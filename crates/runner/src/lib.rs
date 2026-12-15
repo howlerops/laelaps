@@ -9,6 +9,7 @@ pub mod login;
 pub mod qr;
 pub mod server;
 pub mod settings;
+pub mod setup;
 pub mod sleep;
 pub mod tracer;
 pub mod trust;
