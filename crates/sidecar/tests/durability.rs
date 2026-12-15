@@ -131,28 +131,35 @@ fn text(prompt: &str) -> Vec<ContentBlock> {
     vec![ContentBlock::Text(TextContent::new(prompt))]
 }
 
-/// Builds `acp-mock` once and returns the path of the binary.
+/// Builds `acp-mock` once and returns the path of the binary, as cargo reports it. Asking cargo
+/// keeps this right whatever the target layout: newer cargo puts test binaries under
+/// `<target>/<profile>/build/<pkg>/<hash>/`, not `<target>/<profile>/deps/`, so the binary can no
+/// longer be found from the test's own path.
 fn acp_mock_binary() -> &'static Path {
     static BINARY: OnceLock<PathBuf> = OnceLock::new();
     BINARY.get_or_init(|| {
         let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-        let status = std::process::Command::new(cargo)
-            .args(["build", "-p", "acp-mock", "--bin", "acp-mock"])
-            .status()
+        let output = std::process::Command::new(cargo)
+            .args([
+                "build",
+                "-p",
+                "acp-mock",
+                "--bin",
+                "acp-mock",
+                "--message-format=json-render-diagnostics",
+            ])
+            .stderr(std::process::Stdio::inherit())
+            .output()
             .expect("run cargo build -p acp-mock");
-        assert!(status.success(), "cargo build -p acp-mock failed");
-        // <target>/debug/deps/durability-<hash> -> <target>/debug
-        let exe = std::env::current_exe().expect("test binary path");
-        let profile_dir = exe
-            .parent()
-            .and_then(Path::parent)
-            .expect("test binary sits in <target>/<profile>/deps");
-        let name = if cfg!(windows) {
-            "acp-mock.exe"
-        } else {
-            "acp-mock"
-        };
-        let binary = profile_dir.join(name);
+        assert!(output.status.success(), "cargo build -p acp-mock failed");
+        let binary = String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .filter(|msg| {
+                msg["reason"] == "compiler-artifact" && msg["target"]["name"] == "acp-mock"
+            })
+            .find_map(|msg| msg["executable"].as_str().map(PathBuf::from))
+            .expect("cargo reported no acp-mock executable");
         assert!(binary.exists(), "{} was not built", binary.display());
         binary
     })

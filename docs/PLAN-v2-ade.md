@@ -2,6 +2,11 @@
 
 > Status: plan / RFC · rev 6 · 2026-10-28
 >
+> **Rev 7 (accepted 2026-12-15, ADR 0002)**: oh-my-pi as the default harness, the Herdr app as the main
+> client, nsh.dev for the screens we still own, and the Cloudflare hub narrowed to sandboxes,
+> push/approvals, fleet and flows. See [PLAN-rev7-omp-herdr-nsh.md](PLAN-rev7-omp-herdr-nsh.md);
+> where it differs from this file (clients, harness, hub scope), rev 7 wins.
+>
 > - Rev 4 incorporated the four-lens review.
 > - Rev 5 adds the consistency + strategy reviews and these decisions:
 >   - **A2A at the edges**: one internal event envelope everywhere we control;

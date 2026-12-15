@@ -50,7 +50,18 @@ pub struct Harness {
 /// - gemini: `gemini --acp` (npm `@google/gemini-cli` 0.66.0, where `--experimental-acp` is a
 ///   deprecated alias).
 /// - goose: `goose acp`, not yet checked against a real binary.
+/// - omp (oh-my-pi): native `omp acp` (npm `@oh-my-pi/pi-coding-agent` 19.6.1, needs Bun),
+///   checked 2026-12-15 (M7-001): `protocolVersion: 1`, loadSession, session list/fork/resume/
+///   close, MCP http+sse. It is first in the table, so `sm` picks it by default where it is
+///   installed (plan rev 7, D1).
 pub const HARNESSES: &[Harness] = &[
+    Harness {
+        name: "omp",
+        acp: &[Entry {
+            program: "omp",
+            args: &["acp"],
+        }],
+    },
     Harness {
         name: "claude",
         acp: &[
