@@ -46,7 +46,9 @@ export type BridgeMessage =
   | { v: 1; kind: "shutdown" };
 
 /** One line from sm to omp. `answer` is omp's: "once", "session" or "deny". */
-export type SmCommand = { kind: "resolve_approval"; approval_id: string; answer: "once" | "session" | "deny" };
+export type SmCommand =
+  | { kind: "resolve_approval"; approval_id: string; answer: "once" | "session" | "deny" }
+  | { kind: "cancel" };
 
 /** Where lines go; a socket in use, an array in tests. */
 export interface Sink {
@@ -115,7 +117,17 @@ function messageId(message: any): string {
   return `m${message?.timestamp ?? 0}`;
 }
 
-export function install(pi: Pi, sink: Sink): void {
+export function install(rawPi: Pi, sink: Sink): void {
+  // The latest context omp handed us; it can stop the running turn.
+  let current: any = null;
+  const pi: Pi = {
+    on(name, handler) {
+      rawPi.on(name, (event, ctx) => {
+        if (ctx) current = ctx;
+        return handler(event, ctx);
+      });
+    },
+  };
   const send = (msg: BridgeMessage) => sink.write(`${JSON.stringify(msg)}\n`);
   // Answers for approvals, kept with the context that can resolve them.
   const open = new Map<string, any>();
@@ -127,7 +139,11 @@ export function install(pi: Pi, sink: Sink): void {
     } catch {
       return;
     }
-    if (cmd.kind !== "resolve_approval") return;
+    if (cmd?.kind === "cancel") {
+      if (current && !current.isIdle?.()) current.abort?.();
+      return;
+    }
+    if (cmd?.kind !== "resolve_approval") return;
     if (!["once", "session", "deny"].includes(cmd.answer)) return;
     const ctx = open.get(cmd.approval_id);
     if (!ctx) return;

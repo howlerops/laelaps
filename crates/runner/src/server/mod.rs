@@ -401,7 +401,7 @@ async fn run_with(
     let trust = TrustStore::new(&options.state_dir, &options.home);
     let audit = Audit::new(&options.state_dir);
 
-    let result = router::Router::new(
+    let mut router = router::Router::new(
         router::Context {
             hub: login.hub.clone(),
             machine_id: login.machine_id,
@@ -424,9 +424,11 @@ async fn run_with(
         commands,
         projects,
         local_requests,
-    )
-    .run(options.continue_last, shutdown, client_task, stop_tx)
-    .await;
+    );
+    router.start_omp_bridge();
+    let result = router
+        .run(options.continue_last, shutdown, client_task, stop_tx)
+        .await;
     sleep_hook.abort();
     if let Some(task) = signin_task {
         task.abort();

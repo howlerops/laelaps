@@ -483,3 +483,226 @@ pub async fn listen_and_print(
     let _ = std::fs::remove_file(socket);
     Ok(())
 }
+
+// ---- the hub side (M7-006 part 2) ---------------------------------------------------------
+
+/// The socket file `sm rc` listens on: `<state dir>/omp.sock`. omp sessions find it through
+/// `SM_OMP_BRIDGE`.
+pub fn socket_path(state_dir: &std::path::Path) -> std::path::PathBuf {
+    state_dir.join("omp.sock")
+}
+
+/// Registers a runner-started thread with the hub (`TunnelSink` in use, a fake in tests).
+pub trait ThreadOpener: Send + Sync + 'static {
+    fn open_thread(
+        &self,
+        thread_id: &str,
+        title: &str,
+        workspace: &str,
+    ) -> Result<(), sidecar::bridge::SinkError>;
+}
+
+impl ThreadOpener for crate::tunnel::TunnelSink {
+    fn open_thread(
+        &self,
+        thread_id: &str,
+        title: &str,
+        workspace: &str,
+    ) -> Result<(), sidecar::bridge::SinkError> {
+        self.mark_local_thread(thread_id);
+        self.thread_open(
+            thread_id,
+            title,
+            "omp",
+            &protocol::tunnel::Workspace {
+                path: workspace.to_owned(),
+                branch: None,
+                spawn: None,
+            },
+        )
+        .map(|_| ())
+    }
+}
+
+/// The hub thread for an omp session: stable, so a resumed omp session lands in the same thread.
+pub fn thread_id_for(session_id: &str) -> String {
+    let clean: String = session_id
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .take(64)
+        .collect();
+    if clean.is_empty() {
+        UlidIds::new().next_id("th_omp_")
+    } else {
+        format!("th_omp_{}", clean.to_ascii_lowercase())
+    }
+}
+
+/// What the router needs to send a thread's hub commands to its omp session.
+#[derive(Debug)]
+pub struct Attached {
+    pub thread_id: String,
+    pub commands: tokio::sync::mpsc::UnboundedSender<sidecar::bridge::IncomingCommand>,
+}
+
+/// Runs one omp connection: waits for the `session` line, opens the hub thread, then sends
+/// each line's TurnEvents to `sink` and applies the hub's commands for that thread
+/// (`approval` → `resolve_approval`, `cancel` → `cancel`; others are refused). Each command is
+/// acked on `processed` once applied or refused. Returns the thread id (if one was opened)
+/// when omp disconnects.
+pub async fn serve<S, O>(
+    stream: tokio::net::UnixStream,
+    sink: S,
+    opener: &O,
+    machine_id: Option<String>,
+    attach: tokio::sync::mpsc::UnboundedSender<Attached>,
+    processed: tokio::sync::mpsc::UnboundedSender<(u64, String)>,
+) -> anyhow::Result<Option<String>>
+where
+    S: sidecar::bridge::EventSink,
+    O: ThreadOpener,
+{
+    use protocol::tunnel::{Command, CommandErrorCode, Outcome};
+    use sidecar::bridge::CommandFailure;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let now = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+            .unwrap_or_default()
+    };
+    let (read, mut write) = stream.into_split();
+    let mut lines = BufReader::new(read).lines();
+
+    // The session line comes first; nothing is sent before the thread is open.
+    let (session_id, cwd) = loop {
+        let Some(line) = lines.next_line().await? else {
+            return Ok(None);
+        };
+        if let Ok(BridgeMessage::Session { session_id, cwd }) = parse_line(&line) {
+            break (session_id, cwd);
+        }
+    };
+    let thread_id = thread_id_for(&session_id);
+    let workspace = cwd.unwrap_or_default();
+    let title = std::path::Path::new(&workspace)
+        .file_name()
+        .map(|name| format!("omp · {}", name.to_string_lossy()))
+        .unwrap_or_else(|| "omp".to_owned());
+    opener.open_thread(&thread_id, &title, &workspace)?;
+    let mut bridge = OmpBridge::new(&thread_id, machine_id);
+    bridge.on_message(
+        BridgeMessage::Session {
+            session_id,
+            cwd: None,
+        },
+        now(),
+    );
+    let (tx, mut commands) = tokio::sync::mpsc::unbounded_channel();
+    let _ = attach.send(Attached {
+        thread_id: thread_id.clone(),
+        commands: tx,
+    });
+
+    let mut shut_down = false;
+    loop {
+        tokio::select! {
+            line = lines.next_line() => {
+                let Some(line) = line? else { break };
+                let msg = match parse_line(&line) {
+                    Ok(msg) => msg,
+                    Err(err) => {
+                        tracing::debug!(?err, "skipping omp bridge line");
+                        continue;
+                    }
+                };
+                shut_down |= msg == BridgeMessage::Shutdown;
+                let envelopes = bridge.on_message(msg, now());
+                if !envelopes.is_empty() {
+                    sink.send(envelopes).await.map_err(|e| anyhow::anyhow!(e.0))?;
+                }
+                if shut_down {
+                    break;
+                }
+            }
+            Some(incoming) = commands.recv() => {
+                let reply = match &incoming.command {
+                    Command::Approval { interrupt_id, outcome, .. } => {
+                        let option = match outcome {
+                            Outcome::Selected { option_id } => option_id.as_str(),
+                            // A cancelled approval is a no.
+                            _ => "reject_once",
+                        };
+                        bridge.answer(interrupt_id, option).ok_or((
+                            CommandErrorCode::UnknownInterrupt,
+                            format!("no open omp approval {interrupt_id}"),
+                        ))
+                    }
+                    Command::Cancel { .. } => Ok("{\"kind\":\"cancel\"}\n".to_owned()),
+                    _ => Err((
+                        CommandErrorCode::Unsupported,
+                        "this omp session runs in its own terminal; prompt it there".to_owned(),
+                    )),
+                };
+                match reply {
+                    Ok(line) => write.write_all(line.as_bytes()).await?,
+                    Err((code, message)) => {
+                        sink.command_result(CommandFailure {
+                            idempotency_key: incoming.idempotency_key.clone(),
+                            code,
+                            message,
+                        })
+                        .await
+                        .map_err(|e| anyhow::anyhow!(e.0))?;
+                    }
+                }
+                let _ = processed.send((incoming.seq, incoming.idempotency_key));
+            }
+        }
+    }
+    if !shut_down {
+        let envelopes = bridge.on_message(BridgeMessage::Shutdown, now());
+        if !envelopes.is_empty() {
+            sink.send(envelopes)
+                .await
+                .map_err(|e| anyhow::anyhow!(e.0))?;
+        }
+    }
+    Ok(Some(thread_id))
+}
+
+/// Listens on `socket` (mode 0600) and runs [`serve`] for each omp session that connects.
+/// Connections end on their own; the listener runs until the task is dropped.
+pub async fn listen<S, O>(
+    socket: std::path::PathBuf,
+    sink: S,
+    opener: Arc<O>,
+    machine_id: Option<String>,
+    attach: tokio::sync::mpsc::UnboundedSender<Attached>,
+    processed: tokio::sync::mpsc::UnboundedSender<(u64, String)>,
+) -> anyhow::Result<()>
+where
+    S: sidecar::bridge::EventSink + Clone,
+    O: ThreadOpener,
+{
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::remove_file(&socket);
+    let listener = tokio::net::UnixListener::bind(&socket)?;
+    std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))?;
+    loop {
+        let (stream, _) = listener.accept().await?;
+        let (sink, opener, machine_id, attach, processed) = (
+            sink.clone(),
+            opener.clone(),
+            machine_id.clone(),
+            attach.clone(),
+            processed.clone(),
+        );
+        tokio::spawn(async move {
+            if let Err(err) = serve(stream, sink, &*opener, machine_id, attach, processed).await {
+                tracing::warn!("omp bridge session ended: {err:#}");
+            }
+        });
+    }
+}

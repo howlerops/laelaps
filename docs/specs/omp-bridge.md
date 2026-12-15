@@ -63,7 +63,23 @@ omp reports `by: "local"` and `sm` records `InterruptResolved` itself (resolved 
 - `packages/omp-bridge/e2e/run.sh`: real omp (pinned in CI) with a scripted model, through the
   extension and `sm omp-bridge --listen`, must produce a complete run.
 
-## Not yet
+## In `sm rc`
 
-`sm omp-bridge --listen` prints the TurnEvents. Sending them to the hub and taking the hub's
-answers back (through the runner's tunnel, as `sm --rc` does) is the second half of M7-006.
+`sm rc` listens on `<state dir>/omp.sock` (mode 0600) and logs `omp bridge: SM_OMP_BRIDGE=<path>`
+at start. Each connection is one omp session:
+
+- The first line must be `session`. `sm` opens a hub thread for it, id `th_omp_<session id>`
+  (lowercase letters and digits, at most 64), title `omp · <cwd folder>`, agent `omp`, and marks
+  it local, so the hub knows the terminal owns it.
+- Every later line is mapped as above and sent up the runner's tunnel; the hub assigns `seq`.
+- A hub approval answer for an open interrupt is written back as `resolve_approval`
+  (`allow_once` → `once`, `allow_always` → `session`, anything else → `deny`). An answer for an
+  unknown interrupt is refused with `unknown_interrupt`.
+- A hub cancel is written back as `{"kind":"cancel"}`; the extension calls `ctx.abort()`
+  when a turn is running.
+- A hub prompt is refused with `unsupported`: the omp session runs in its own terminal, so it is
+  prompted there.
+- If the socket closes without `shutdown`, the open run ends with `harness_exited`.
+
+`sm omp-bridge --listen <socket>` still exists for debugging: it prints the TurnEvents and
+answers nothing.

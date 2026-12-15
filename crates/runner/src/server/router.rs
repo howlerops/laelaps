@@ -25,6 +25,7 @@ use super::signin;
 use super::worktree::Worktree;
 use super::{PermissionMode, Sink, SpawnMode, names, session_dir};
 use crate::harness::{self, Found};
+use crate::omp_bridge;
 use crate::qr;
 use crate::trust::{self, Asker, Audit, TrustStore, Verdict};
 use crate::tunnel::{Exit, TunnelCommands, TunnelSink};
@@ -77,6 +78,11 @@ pub(super) struct Router {
     ended_rx: mpsc::UnboundedReceiver<(String, Option<String>)>,
     /// `sm rc close` requests from the control socket.
     local: mpsc::UnboundedReceiver<local::Request>,
+    /// omp sessions that tee themselves through the omp bridge (M7-006), by thread id.
+    omp: HashMap<String, mpsc::UnboundedSender<IncomingCommand>>,
+    omp_tx: mpsc::UnboundedSender<omp_bridge::Attached>,
+    omp_rx: mpsc::UnboundedReceiver<omp_bridge::Attached>,
+    omp_listener: Option<JoinHandle<()>>,
 }
 
 /// A thread id is a directory name: nothing that could leave the sessions directory.
@@ -108,6 +114,7 @@ impl Router {
     ) -> Self {
         let (processed_tx, processed_rx) = mpsc::unbounded_channel();
         let (ended_tx, ended_rx) = mpsc::unbounded_channel();
+        let (omp_tx, omp_rx) = mpsc::unbounded_channel();
         Self {
             ctx,
             sink,
@@ -119,7 +126,29 @@ impl Router {
             ended_tx,
             ended_rx,
             local,
+            omp: HashMap::new(),
+            omp_tx,
+            omp_rx,
+            omp_listener: None,
         }
+    }
+
+    /// Listens for omp sessions on `<state dir>/omp.sock` (`SM_OMP_BRIDGE` for the
+    /// `@sprite-machine/omp-bridge` extension). Each one becomes a hub thread on this machine.
+    pub fn start_omp_bridge(&mut self) {
+        let socket = omp_bridge::socket_path(&self.ctx.state_dir);
+        let sink = self.sink.clone();
+        let opener = Arc::new(self.sink.clone());
+        let machine_id = Some(self.ctx.machine_id.clone());
+        let (attach, processed) = (self.omp_tx.clone(), self.processed_tx.clone());
+        tracing::info!("omp bridge: SM_OMP_BRIDGE={}", socket.display());
+        self.omp_listener = Some(tokio::spawn(async move {
+            if let Err(err) =
+                omp_bridge::listen(socket, sink, opener, machine_id, attach, processed).await
+            {
+                tracing::warn!("omp bridge stopped: {err:#}");
+            }
+        }));
     }
 
     pub async fn run(
@@ -153,6 +182,9 @@ impl Router {
                         self.ended(&thread_id, error).await;
                     }
                     Some(request) = self.local.recv() => self.local_close(request).await,
+                    Some(attached) = self.omp_rx.recv() => {
+                        self.omp.insert(attached.thread_id, attached.commands);
+                    }
                     _ = idle_check.tick() => self.end_idle_sessions().await,
                     joined = &mut client_task => {
                         client_result = Some(joined);
@@ -189,6 +221,20 @@ impl Router {
                     format!("invalid thread id {thread_id:?}"),
                 )
                 .await;
+        }
+        if let Some(omp) = self.omp.get(&thread_id) {
+            if let Err(mpsc::error::SendError(incoming)) = omp.send(incoming) {
+                // The omp session has disconnected; the thread is no longer live here.
+                self.omp.remove(&thread_id);
+                return self
+                    .reject(
+                        &incoming,
+                        CommandErrorCode::UnknownThread,
+                        format!("omp session for {thread_id} has ended"),
+                    )
+                    .await;
+            }
+            return Ok(());
         }
         let outcome = match &incoming.command {
             Command::Dispatch { .. } => self.dispatch(&incoming, &thread_id).await,
@@ -764,6 +810,9 @@ impl Router {
 
     /// Ends every session: the bridges stop (and their agents with them), then the worktrees go.
     async fn wind_down(&mut self) {
+        if let Some(listener) = self.omp_listener.take() {
+            listener.abort();
+        }
         let ids: Vec<String> = self.sessions.keys().cloned().collect();
         for thread_id in ids {
             self.close(&thread_id).await;
