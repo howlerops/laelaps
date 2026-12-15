@@ -4,11 +4,13 @@
 pub mod checkpoint;
 pub mod embed;
 pub mod harness;
+pub mod herdr;
 pub mod login;
 pub mod omp_bridge;
 pub mod qr;
 pub mod server;
 pub mod settings;
+pub mod setup;
 pub mod sleep;
 pub mod tracer;
 pub mod trust;

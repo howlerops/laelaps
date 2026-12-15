@@ -139,8 +139,9 @@ running sandboxes costs Cloudflare Containers usage, priced before anything is s
   hub, runner and nsh screens still stand on their own.
 - **Herdr's phone app shows terminals, not approval cards.** Structured approvals come
   from the hub (push + nsh page), so a phone without Herdr still works.
-- **nsh is pre-1.0** and its docs don't confirm WebSocket support. The spike decides; the
-  fallback is streaming fetch, or keeping `web/` as is.
-- **omp needs Bun** on every machine and in the workspace image; `sm setup` installs it.
+- **nsh is pre-1.0.** WebSocket support is confirmed: the M7-004 spike (`spikes/nsh/`) held a
+  live thread subscription headless and in the terminal. API churn before 1.0 is the remaining risk.
+- **omp needs Bun** on every machine and in the workspace image; `sm setup` says how to install
+  it and installs nothing itself.
 - **Two event sources for omp** (extension vs ACP) must produce the same TurnEvents; one
   golden test suite covers both.
