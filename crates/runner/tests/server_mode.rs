@@ -58,12 +58,16 @@ async fn mock_agent_child() {
     println!();
     // What the runner sent is kept in `recorded-<n>.json` (a dump every 20 ms).
     let recorder = acp_mock::Recorder::new();
+    // Written to a temp file and renamed, so a test never reads a half-written dump.
     let dump = dir.join(format!("recorded-{n}.json"));
+    let partial = dir.join(format!("recorded-{n}.json.partial"));
     let dumper = {
         let recorder = recorder.clone();
         tokio::spawn(async move {
             loop {
-                let _ = fs::write(&dump, Value::Array(recorder.messages()).to_string());
+                if fs::write(&partial, Value::Array(recorder.messages()).to_string()).is_ok() {
+                    let _ = fs::rename(&partial, &dump);
+                }
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
         })
