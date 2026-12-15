@@ -1,0 +1,12 @@
+{
+  "name": "Sprite Machine thread spike",
+  "id": "dev.howlerops.spritemachine.spike.thread",
+  "capabilities": {
+    "network": {
+      "hosts": ["127.0.0.1"]
+    },
+    "process": {
+      "env": ["SM_HUB_WS", "SM_THREAD"]
+    }
+  }
+}
