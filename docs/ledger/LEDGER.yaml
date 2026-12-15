@@ -19,7 +19,7 @@ env:
   CARGO_PROFILE_DEV_DEBUG: line-tables-only # disk: full debuginfo filled the ~40 GB allowance repeatedly (2026-10-29)
   CARGO_PROFILE_TEST_DEBUG: line-tables-only
 phase_order: [P0, P1, P2, P3, P4, P5, P6, P7]
-milestone_order: [M0, M1a, M1b, M2, M2b, M3, M4, M5, M5c, M5b, M6]
+milestone_order: [M0, M1a, M1b, M2, M2b, M3, M4, M5, M5c, M5b, M6, M7] # M7 = rev 7 proposal (docs/PLAN-rev7-omp-herdr-nsh.md)
 items:
   # ════════════════════════ M0 — foundations, specs, tracer bullet; Workspace DO + sandbox spikes ════════════════════════
   - id: M0-001
@@ -7713,3 +7713,183 @@ items:
       - 'A thread started in plan on a default machine is reopened in plan after an idle close; test; tunnel.md reopen sentence updated'
     verify:
       - 'cargo test -p runner --test server_mode'
+
+  # ════════════════════════ M7 — rev 7 proposal: omp harness, Herdr app, nsh.dev screens (docs/PLAN-rev7-omp-herdr-nsh.md) ════════════════════════
+  - id: M7-001
+    title: "omp (oh-my-pi) harness row: native `omp acp`, first in the table so sm picks it where installed"
+    milestone: M7
+    phase: P2
+    lane: rust
+    priority: 1
+    owner: worker
+    status: done
+    blocked_on: null
+    evidence: "branch rev7/omp-herdr-nsh-plan; omp 19.6.1 answered ACP initialize protocolVersion 1 in a spike (2026-12-15)"
+    deps: []
+    context:
+      - 'docs/PLAN-rev7-omp-herdr-nsh.md'
+    acceptance:
+      - "discovery finds omp as `omp acp`; capabilities list omp first"
+    verify:
+      - "cargo test -p runner --test discovery"
+
+  - id: M7-002
+    title: "omp ACP conformance through sm with a real omp binary (no model): initialize, session/new config options (mode, model), resume, fork, steering; mapping goldens"
+    milestone: M7
+    phase: P2
+    lane: rust
+    priority: 1
+    owner: worker
+    status: todo
+    blocked_on: null
+    deps: [M7-001]
+    context:
+      - 'docs/PLAN-rev7-omp-herdr-nsh.md'
+    acceptance:
+      - "a test drives a real `omp acp` (skipped when omp or bun is missing) through the runner bridge to session/new and records goldens"
+    verify:
+      - "cargo test -p runner"
+
+  - id: M7-003
+    title: "ADR 0002: rev 7 direction (omp harness, Herdr app as main client, nsh.dev screens, narrowed hub)"
+    milestone: M7
+    phase: P2
+    lane: docs
+    priority: 1
+    owner: leader
+    status: blocked
+    blocked_on: "D1-D5: Jacob's answers on docs/PLAN-rev7-omp-herdr-nsh.md \u00a74"
+    deps: []
+    context:
+      - 'docs/PLAN-rev7-omp-herdr-nsh.md'
+    acceptance:
+      - "docs/adr/0002-rev7.md records each decision and its reason; PLAN-v2-ade.md folds in rev 7"
+    verify: []
+
+  - id: M7-004
+    title: "nsh.dev spike: one inbox screen over client-core (nshm Rust module), TUI and web builds, a live hub subscription"
+    milestone: M7
+    phase: P2
+    lane: client
+    priority: 1
+    owner: worker
+    status: todo
+    blocked_on: null
+    deps: []
+    context:
+      - 'docs/PLAN-rev7-omp-herdr-nsh.md'
+    acceptance:
+      - "spikes/nsh/ builds a TUI and a static web build of the inbox; README records whether WebSocket or streaming fetch works"
+    verify: []
+
+  - id: M7-005
+    title: "herdr-core spike: hc template that runs sm/omp, OSC 7501 status from the sm TUI, hc JSON-RPC terminal.list from a test"
+    milestone: M7
+    phase: P2
+    lane: rust
+    priority: 1
+    owner: worker
+    status: todo
+    blocked_on: null
+    deps: []
+    context:
+      - 'docs/PLAN-rev7-omp-herdr-nsh.md'
+    acceptance:
+      - "spikes/herdr/ README with commands and results"
+    verify: []
+
+  - id: M7-006
+    title: "@sprite-machine/omp-bridge: omp extension that tees session events and permission requests to the local sm socket; sm maps them to TurnEvents; hub approvals resolve in omp"
+    milestone: M7
+    phase: P2
+    lane: ts
+    priority: 1
+    owner: worker
+    status: blocked
+    blocked_on: "D1, D2 (Jacob)"
+    deps: [M7-002]
+    context:
+      - 'docs/PLAN-rev7-omp-herdr-nsh.md'
+    acceptance:
+      - "same goldens as the ACP path for one scripted turn with an approval"
+    verify: []
+
+  - id: M7-007
+    title: "sm setup / sm doctor: install or check omp (Bun) and Herdr's omp integration; walk omp provider logins; credentials stay in ~/.omp"
+    milestone: M7
+    phase: P2
+    lane: rust
+    priority: 1
+    owner: worker
+    status: blocked
+    blocked_on: "D1, D5 (Jacob)"
+    deps: [M7-001]
+    context:
+      - 'docs/PLAN-rev7-omp-herdr-nsh.md'
+    acceptance:
+      - "sm setup on a clean machine ends with omp signed in to at least one provider; nothing secret leaves the machine"
+    verify: []
+
+  - id: M7-008
+    title: "SPEC-007 + sm connect: raw byte stream over the tunnel so `hc machine add <name> --via \"sm connect <name>\"` reaches a machine or sandbox through the hub"
+    milestone: M7
+    phase: P2
+    lane: rust
+    priority: 1
+    owner: worker
+    status: blocked
+    blocked_on: "D2, D4 (Jacob); M2-015d hub deploy"
+    deps: [M7-005]
+    context:
+      - 'docs/PLAN-rev7-omp-herdr-nsh.md'
+    acceptance:
+      - "hc terminal.list over sm connect against a paired runner in the e2e stack"
+    verify: []
+
+  - id: M7-009
+    title: "nsh app MVP: inbox, approvals, machines; `sm ui` in a Herdr pane and the hub web page; retire web/"
+    milestone: M7
+    phase: P4
+    lane: client
+    priority: 1
+    owner: worker
+    status: blocked
+    blocked_on: "D3 (Jacob); M7-004 spike passes"
+    deps: [M7-004]
+    context:
+      - 'docs/PLAN-rev7-omp-herdr-nsh.md'
+    acceptance:
+      - "Playwright suite of web/ ported and green against the nsh web build"
+    verify: []
+
+  - id: M7-010
+    title: "Freeze crates/client-gpui on branch gpui-final; remove it and its CI jobs from main"
+    milestone: M7
+    phase: P2
+    lane: rust
+    priority: 1
+    owner: leader
+    status: blocked
+    blocked_on: "D2 (Jacob)"
+    deps: []
+    context:
+      - 'docs/PLAN-rev7-omp-herdr-nsh.md'
+    acceptance:
+      - "cargo test --workspace green without client-gpui"
+    verify: []
+
+  - id: M7-011
+    title: "Workspace image ships omp (Bun) and hc; a sandbox shows up as a Herdr machine via sm connect"
+    milestone: M7
+    phase: P4
+    lane: rust
+    priority: 1
+    owner: worker
+    status: blocked
+    blocked_on: "D2 (Jacob); P4 hub deploy"
+    deps: [M7-008, M0-008c]
+    context:
+      - 'docs/PLAN-rev7-omp-herdr-nsh.md'
+    acceptance:
+      - "a sandbox appears in hc machine ls and runs omp"
+    verify: []

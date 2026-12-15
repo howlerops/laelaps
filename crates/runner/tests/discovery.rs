@@ -56,6 +56,7 @@ fn summary(found: &[Found]) -> Vec<(&'static str, String, Vec<String>)> {
 
 fn all_adapters(dir: &Path) {
     for name in [
+        "omp",
         "claude-agent-acp",
         "codex-acp",
         "opencode",
@@ -76,7 +77,7 @@ fn none_found_when_path_is_empty() {
 }
 
 #[test]
-fn finds_all_six_harnesses_with_their_acp_invocation() {
+fn finds_all_seven_harnesses_with_their_acp_invocation() {
     let bin = TempDir::new().unwrap();
     all_adapters(bin.path());
     let home = TempDir::new().unwrap();
@@ -86,6 +87,7 @@ fn finds_all_six_harnesses_with_their_acp_invocation() {
     assert_eq!(
         summary(&found),
         vec![
+            ("omp", "omp".to_owned(), strings(&["acp"])),
             ("claude", "claude-agent-acp".to_owned(), strings(&[])),
             ("codex", "codex-acp".to_owned(), strings(&[])),
             ("opencode", "opencode".to_owned(), strings(&["acp"])),
@@ -242,7 +244,7 @@ fn harness_names_are_in_table_order_whatever_order_discovery_gave() {
 
     assert_eq!(
         caps.harnesses,
-        ["claude", "codex", "opencode", "pi", "gemini", "goose"]
+        ["omp", "claude", "codex", "opencode", "pi", "gemini", "goose"]
     );
     assert_eq!(caps.max_sessions, 4);
 }
