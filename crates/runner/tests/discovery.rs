@@ -244,7 +244,9 @@ fn harness_names_are_in_table_order_whatever_order_discovery_gave() {
 
     assert_eq!(
         caps.harnesses,
-        ["omp", "claude", "codex", "opencode", "pi", "gemini", "goose"]
+        [
+            "omp", "claude", "codex", "opencode", "pi", "gemini", "goose"
+        ]
     );
     assert_eq!(caps.max_sessions, 4);
 }

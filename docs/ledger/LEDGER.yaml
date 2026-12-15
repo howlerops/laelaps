@@ -7740,8 +7740,9 @@ items:
     lane: rust
     priority: 1
     owner: worker
-    status: todo
+    status: done
     blocked_on: null
+    evidence: "crates/sidecar/tests/omp_conformance.rs passes against omp 19.6.1 (initialize v1, session/new mode+model, set mode plan); skips without omp"
     deps: [M7-001]
     context:
       - 'docs/PLAN-rev7-omp-herdr-nsh.md'
@@ -7757,8 +7758,9 @@ items:
     lane: docs
     priority: 1
     owner: leader
-    status: blocked
-    blocked_on: "D1-D5: Jacob's answers on docs/PLAN-rev7-omp-herdr-nsh.md \u00a74"
+    status: done
+    blocked_on: null
+    evidence: "docs/adr/0002-rev7.md"
     deps: []
     context:
       - 'docs/PLAN-rev7-omp-herdr-nsh.md'
@@ -7805,8 +7807,8 @@ items:
     lane: ts
     priority: 1
     owner: worker
-    status: blocked
-    blocked_on: "D1, D2 (Jacob)"
+    status: todo
+    blocked_on: null
     deps: [M7-002]
     context:
       - 'docs/PLAN-rev7-omp-herdr-nsh.md'
@@ -7821,8 +7823,8 @@ items:
     lane: rust
     priority: 1
     owner: worker
-    status: blocked
-    blocked_on: "D1, D5 (Jacob)"
+    status: todo
+    blocked_on: null
     deps: [M7-001]
     context:
       - 'docs/PLAN-rev7-omp-herdr-nsh.md'
@@ -7838,7 +7840,7 @@ items:
     priority: 1
     owner: worker
     status: blocked
-    blocked_on: "D2, D4 (Jacob); M2-015d hub deploy"
+    blocked_on: "M2-015d hub deploy"
     deps: [M7-005]
     context:
       - 'docs/PLAN-rev7-omp-herdr-nsh.md'
@@ -7854,7 +7856,7 @@ items:
     priority: 1
     owner: worker
     status: blocked
-    blocked_on: "D3 (Jacob); M7-004 spike passes"
+    blocked_on: "M7-004 spike passes"
     deps: [M7-004]
     context:
       - 'docs/PLAN-rev7-omp-herdr-nsh.md'
@@ -7869,8 +7871,8 @@ items:
     lane: rust
     priority: 1
     owner: leader
-    status: blocked
-    blocked_on: "D2 (Jacob)"
+    status: todo
+    blocked_on: null
     deps: []
     context:
       - 'docs/PLAN-rev7-omp-herdr-nsh.md'
@@ -7886,7 +7888,7 @@ items:
     priority: 1
     owner: worker
     status: blocked
-    blocked_on: "D2 (Jacob); P4 hub deploy"
+    blocked_on: "P4 hub deploy"
     deps: [M7-008, M0-008c]
     context:
       - 'docs/PLAN-rev7-omp-herdr-nsh.md'

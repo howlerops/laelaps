@@ -1,8 +1,7 @@
 # sprite-machine rev 7 (proposal): oh-my-pi harness, Herdr app as the main client, nsh.dev for our own screens
 
-> Status: **proposal, 2026-12-15**. Decisions D1–D5 below wait on Jacob. Nothing here
-> changes `docs/PLAN-v2-ade.md` until he answers; then rev 7 is folded into it and the
-> ledger items marked "proposed" become real.
+> Status: **accepted, 2026-12-15**. Jacob chose all five decisions (D1–D5); see
+> [ADR 0002](adr/0002-rev7.md). Where this file and `docs/PLAN-v2-ade.md` differ, this file wins.
 >
 > Starting point: `main` at `65c7be3` (2026-11-10, CI green). Ledger 192/364 done:
 > P0, P1 done; P2 66/71; P3 68/69; P4 4/94; P5 0/32; P6 0/28; P7 1/17.
