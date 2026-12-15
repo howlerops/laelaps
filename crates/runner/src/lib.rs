@@ -4,6 +4,7 @@
 pub mod checkpoint;
 pub mod embed;
 pub mod harness;
+pub mod herdr;
 pub mod login;
 pub mod qr;
 pub mod server;
