@@ -19,13 +19,15 @@
 //! folders) is not offered to the hub at all.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use protocol::acp;
-use protocol::mapping::acp_turn::{AcpTurnMapper, LocalPrompt, StartTask};
+use protocol::mapping::acp_turn::{AcpTurnMapper, IdSource, LocalPrompt, StartTask};
 use protocol::turn_event::{
     Actor, ActorKind, ContentPart, Envelope, ResolvedOutcome, format_timestamp,
 };
 use serde_json::{Value, json};
+use sidecar::bridge::{IdGenerator, UlidIds};
 
 /// The bridge line protocol version this build speaks.
 pub const PROTOCOL_VERSION: u64 = 1;
@@ -211,26 +213,50 @@ pub fn local_user() -> Actor {
     }
 }
 
+/// The mapper's ids from the shared generator: ULIDs in use, so ids never repeat when `sm`
+/// restarts on the same thread.
+struct Ids(Arc<dyn IdGenerator>);
+
+impl IdSource for Ids {
+    fn next_id(&mut self, prefix: &str) -> String {
+        self.0.next_id(prefix)
+    }
+}
+
+impl std::fmt::Debug for Ids {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Ids")
+    }
+}
+
 /// One omp session's bridge state (one hub thread).
 #[derive(Debug)]
 pub struct OmpBridge {
-    mapper: AcpTurnMapper,
+    mapper: AcpTurnMapper<Ids>,
+    ids: Ids,
     session_id: String,
     machine_id: Option<String>,
-    tasks: u64,
-    interrupts: u64,
     /// Open interrupt id → omp approval id.
     open: BTreeMap<String, String>,
 }
 
 impl OmpBridge {
+    /// A bridge with ULID ids (`task_…`, `run_…`, `int_…`).
     pub fn new(thread_id: impl Into<String>, machine_id: Option<String>) -> Self {
+        Self::with_ids(thread_id, machine_id, Arc::new(UlidIds::new()))
+    }
+
+    /// A bridge with ids from `ids` (tests use `SequentialGenerator`).
+    pub fn with_ids(
+        thread_id: impl Into<String>,
+        machine_id: Option<String>,
+        ids: Arc<dyn IdGenerator>,
+    ) -> Self {
         Self {
-            mapper: AcpTurnMapper::with_sequential_ids(thread_id),
+            mapper: AcpTurnMapper::new(thread_id, Ids(ids.clone())),
+            ids: Ids(ids),
             session_id: "omp".to_owned(),
             machine_id,
-            tasks: 0,
-            interrupts: 0,
             open: BTreeMap::new(),
         }
     }
@@ -262,8 +288,7 @@ impl OmpBridge {
                 Vec::new()
             }
             BridgeMessage::RunStarted { prompt } => {
-                self.tasks += 1;
-                let mut start = StartTask::new(format!("task_omp{}", self.tasks));
+                let mut start = StartTask::new(self.ids.next_id("task_"));
                 start.agent_id = Some("omp".to_owned());
                 start.machine_id = self.machine_id.clone();
                 // omp's own TUI takes the prompt, so the hub has not seen it: the runner
@@ -323,8 +348,7 @@ impl OmpBridge {
                     // Only omp's own dialog can answer it; the hub would show a dead button.
                     return Vec::new();
                 }
-                self.interrupts += 1;
-                let interrupt_id = format!("int_omp{}", self.interrupts);
+                let interrupt_id = self.ids.next_id("int_");
                 let request = json!({
                     "sessionId": self.session_id,
                     "toolCall": {

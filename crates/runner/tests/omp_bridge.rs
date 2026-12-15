@@ -8,6 +8,14 @@ use runner::omp_bridge::{BridgeMessage, LineError, OmpBridge, parse_line, tool_k
 
 const T0: u64 = 1_797_368_060_000;
 
+fn new_bridge(thread: &str, machine: Option<String>) -> OmpBridge {
+    OmpBridge::with_ids(
+        thread,
+        machine,
+        std::sync::Arc::new(sidecar::bridge::SequentialGenerator::new()),
+    )
+}
+
 /// Feeds lines (as the extension writes them) and returns the stamped envelopes.
 fn run(bridge: &mut OmpBridge, lines: &[&str]) -> Vec<Envelope> {
     let mut out = Vec::new();
@@ -54,7 +62,7 @@ const READ_RUN: &[&str] = &[
 
 #[test]
 fn a_real_omp_run_maps_to_a_complete_valid_log() {
-    let mut bridge = OmpBridge::new("th_omp", Some("mac_1".to_owned()));
+    let mut bridge = new_bridge("th_omp", Some("mac_1".to_owned()));
     let log = stamp(run(&mut bridge, READ_RUN));
     validate_complete(&log).expect("valid complete log");
     assert_eq!(
@@ -100,26 +108,24 @@ const AFTER_APPROVAL: &[&str] = &[
 
 #[test]
 fn an_approval_pauses_the_run_and_the_hubs_answer_goes_back_to_omp() {
-    let mut bridge = OmpBridge::new("th_omp", None);
+    let mut bridge = new_bridge("th_omp", None);
     let mut log = run(&mut bridge, APPROVAL_RUN);
     let json = serde_json::to_value(&log).expect("json");
     let interrupt = &json[log.len() - 2]["event"];
     assert_eq!(interrupt["type"], "Interrupt");
-    assert_eq!(interrupt["interrupt_id"], "int_omp1");
+    assert_eq!(interrupt["interrupt_id"], "int_1");
     assert_eq!(json[log.len() - 1]["event"]["outcome"]["type"], "interrupt");
     let text = interrupt.to_string();
     for option in ["allow_once", "allow_always", "reject_once"] {
         assert!(text.contains(option), "{option} offered: {text}");
     }
     assert!(text.contains("Run ls -la?"), "omp's prompt is the title");
-    assert_eq!(bridge.open_interrupts().collect::<Vec<_>>(), ["int_omp1"]);
+    assert_eq!(bridge.open_interrupts().collect::<Vec<_>>(), ["int_1"]);
 
     // The phone picks "Allow for this session": omp gets "session".
-    assert_eq!(bridge.answer("int_omp9", "allow_once"), None);
-    assert_eq!(bridge.answer("int_omp1", "nope"), None);
-    let line = bridge
-        .answer("int_omp1", "allow_always")
-        .expect("answer line");
+    assert_eq!(bridge.answer("int_9", "allow_once"), None);
+    assert_eq!(bridge.answer("int_1", "nope"), None);
+    let line = bridge.answer("int_1", "allow_always").expect("answer line");
     assert!(line.ends_with('\n') && line.matches('\n').count() == 1);
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&line).expect("json"),
@@ -129,11 +135,11 @@ fn an_approval_pauses_the_run_and_the_hubs_answer_goes_back_to_omp() {
     // The hub records its own InterruptResolved; omp then reports the approval resolved.
     log.push(Envelope::new(
         "th_omp",
-        Some("task_omp1".to_owned()),
+        Some("task_1".to_owned()),
         None,
         "2026-12-15T21:00:00.000Z",
         InterruptResolved {
-            interrupt_id: "int_omp1".to_owned(),
+            interrupt_id: "int_1".to_owned(),
             outcome: ResolvedOutcome::Selected {
                 option_id: "allow_always".to_owned(),
             },
@@ -160,12 +166,12 @@ fn an_approval_pauses_the_run_and_the_hubs_answer_goes_back_to_omp() {
     let log = stamp(log);
     validate_complete(&log).expect("valid complete log");
     assert_eq!(bridge.open_interrupts().count(), 0);
-    assert_eq!(bridge.answer("int_omp1", "allow_once"), None, "closed");
+    assert_eq!(bridge.answer("int_1", "allow_once"), None, "closed");
 }
 
 #[test]
 fn an_approval_answered_in_omp_resolves_the_interrupt_locally() {
-    let mut bridge = OmpBridge::new("th_omp", None);
+    let mut bridge = new_bridge("th_omp", None);
     let mut log = run(&mut bridge, APPROVAL_RUN);
     let resolved = parse_line(
         r#"{"v":1,"kind":"approval_resolved","approval_id":"ap1","approved":false,"by":"local"}"#,
@@ -186,7 +192,7 @@ fn an_approval_answered_in_omp_resolves_the_interrupt_locally() {
 
 #[test]
 fn an_approval_omp_alone_can_answer_is_not_offered_to_the_hub() {
-    let mut bridge = OmpBridge::new("th_omp", None);
+    let mut bridge = new_bridge("th_omp", None);
     let mut lines = APPROVAL_RUN.to_vec();
     lines[3] = r#"{"v":1,"kind":"approval_requested","approval_id":"ap1","tool_call_id":"tc1","tool_name":"bash","answerable":false}"#;
     let log = run(&mut bridge, &lines);
@@ -197,7 +203,7 @@ fn an_approval_omp_alone_can_answer_is_not_offered_to_the_hub() {
 
 #[test]
 fn errors_and_exits_end_the_run() {
-    let mut bridge = OmpBridge::new("th_omp", None);
+    let mut bridge = new_bridge("th_omp", None);
     let log = run(
         &mut bridge,
         &[
@@ -210,7 +216,7 @@ fn errors_and_exits_end_the_run() {
     assert!(types(&log).contains(&"ReasoningMessageContent".to_owned()));
     validate_complete(&stamp(log)).expect("valid");
 
-    let mut bridge = OmpBridge::new("th_omp", None);
+    let mut bridge = new_bridge("th_omp", None);
     let log = run(
         &mut bridge,
         &[
@@ -226,7 +232,7 @@ fn errors_and_exits_end_the_run() {
     validate_complete(&stamp(log)).expect("valid");
 
     // A second prompt is a new task.
-    let mut bridge = OmpBridge::new("th_omp", None);
+    let mut bridge = new_bridge("th_omp", None);
     let log = run(
         &mut bridge,
         &[
@@ -237,7 +243,7 @@ fn errors_and_exits_end_the_run() {
         ],
     );
     let tasks: Vec<_> = log.iter().filter_map(|e| e.task_id.clone()).collect();
-    assert!(tasks.contains(&"task_omp1".to_owned()) && tasks.contains(&"task_omp2".to_owned()));
+    assert!(tasks.contains(&"task_1".to_owned()) && tasks.contains(&"task_2".to_owned()));
     validate_complete(&stamp(log)).expect("valid");
 }
 
@@ -287,7 +293,7 @@ fn the_bridge_matches_the_acp_path_for_a_turn_with_an_approval() {
     let ts = |i: u64| format_timestamp(T0 + i * 10);
     let mut acp_log = Vec::new();
     let mut m = AcpTurnMapper::with_sequential_ids("th_omp");
-    let mut start = StartTask::new("task_omp1");
+    let mut start = StartTask::new("task_1");
     start.agent_id = Some("omp".to_owned());
     start.user_message = Some(LocalPrompt {
         parts: vec![ContentPart::Text {
@@ -317,11 +323,11 @@ fn the_bridge_matches_the_acp_path_for_a_turn_with_an_approval() {
     .expect("request");
     acp_log.extend(m.on_request_permission(
         &request,
-        "int_omp1",
+        "int_1",
         &format_timestamp(T0 + 30 + runner::omp_bridge::APPROVAL_TTL_MS),
         &ts(3),
     ));
-    m.note_interrupt_resolved("int_omp1");
+    m.note_interrupt_resolved("int_1");
     acp_log.extend(m.resume(&format_timestamp(T0 + 1000)));
     acp_log.extend(update(
         &mut m,
@@ -335,7 +341,7 @@ fn the_bridge_matches_the_acp_path_for_a_turn_with_an_approval() {
     ));
     acp_log.extend(m.on_prompt_response(acp::StopReason::EndTurn, &ts(2)));
 
-    let mut bridge = OmpBridge::new("th_omp", None);
+    let mut bridge = new_bridge("th_omp", None);
     let mut bridge_log = run(&mut bridge, APPROVAL_RUN);
     bridge_log.extend(
         bridge.on_message(
