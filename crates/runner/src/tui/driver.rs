@@ -5,6 +5,7 @@
 use client_core::sync::Incoming;
 use client_core::{Connectivity, ThreadSync};
 use protocol::tunnel::Outcome;
+use protocol::turn_event::Envelope;
 use ratatui::Terminal;
 use tokio::sync::mpsc;
 
@@ -61,6 +62,22 @@ where
     B: Backend,
     T: ratatui::backend::Backend,
 {
+    run_reporting(app, backend, terminal, keys, &mut |_: &Envelope| {}).await
+}
+
+/// [`run`], and `on_event` sees each event of the thread as the UI applies it (the host writes
+/// Herdr's status reports from it, see [`crate::herdr::Tracker`]).
+pub async fn run_reporting<B, T>(
+    app: &mut App,
+    backend: &mut B,
+    terminal: &mut Terminal<T>,
+    keys: &mut mpsc::Receiver<Key>,
+    on_event: &mut dyn FnMut(&Envelope),
+) -> Result<(), T::Error>
+where
+    B: Backend,
+    T: ratatui::backend::Backend,
+{
     let thread_id = app.view().thread_id().to_owned();
     let start = app.start();
     draw(app, terminal)?;
@@ -84,6 +101,9 @@ where
                 let Some(feed) = feed else { return Ok(()) };
                 match feed {
                     Feed::Thread(incoming) => {
+                        if let Incoming::Event(envelope) = &incoming {
+                            on_event(envelope);
+                        }
                         let actions = app.incoming(incoming);
                         if !execute(actions, app, backend).await {
                             return Ok(());

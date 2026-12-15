@@ -30,6 +30,7 @@ use super::session::{
 };
 use super::term::{self, TerminalGuard};
 use crate::harness;
+use crate::herdr;
 use crate::login::flow::normalize_hub;
 use crate::login::{CredentialStore, KeychainCredentials};
 use crate::qr;
@@ -178,11 +179,46 @@ pub async fn run(options: Options) -> Result<()> {
     let result = {
         let mut screen = TerminalGuard::enter().context("take over the terminal")?;
         let mut keys = term::read_keys();
-        driver::run(&mut app, &mut session, screen.terminal(), &mut keys).await
+        if herdr::in_herdr() {
+            // Herdr reads the agent's state from OSC 7501 reports on the terminal; they are
+            // written between draws, on the same stdout the screen uses.
+            let mut tracker = herdr::Tracker::new(herdr_title(&options.cwd));
+            write_status(&tracker.start());
+            let mut report = |envelope: &Envelope| {
+                if let Some(text) = tracker.on_envelope(envelope) {
+                    write_status(&text);
+                }
+            };
+            driver::run_reporting(
+                &mut app,
+                &mut session,
+                screen.terminal(),
+                &mut keys,
+                &mut report,
+            )
+            .await
+        } else {
+            driver::run(&mut app, &mut session, screen.terminal(), &mut keys).await
+        }
     };
     bridge_task.abort();
     link.shutdown().await;
     result.context("the terminal failed")
+}
+
+/// The session's name in Herdr: `sm · <folder>`.
+fn herdr_title(cwd: &std::path::Path) -> String {
+    match cwd.file_name() {
+        Some(name) => format!("sm · {}", name.to_string_lossy()),
+        None => "sm".to_owned(),
+    }
+}
+
+/// Writes one OSC 7501 report to the terminal. A failed write only loses the report.
+fn write_status(text: &str) {
+    use std::io::Write as _;
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(text.as_bytes()).and_then(|()| out.flush());
 }
 
 pub(crate) fn now_ms() -> u64 {
