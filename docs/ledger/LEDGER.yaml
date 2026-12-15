@@ -7775,7 +7775,8 @@ items:
     lane: client
     priority: 1
     owner: worker
-    status: todo
+    status: review
+    evidence: "spikes/nsh: nsh 0.9.0 app holds the thread subscription over WebSocket; nsh test passes headless (catch-up, live, streamed delta); tui target drew the same screen. Web target not tried."
     blocked_on: null
     deps: []
     context:
@@ -7829,7 +7830,7 @@ items:
     lane: rust
     priority: 1
     owner: worker
-    status: todo
+    status: review
     blocked_on: null
     deps: [M7-001]
     context:
@@ -7877,7 +7878,7 @@ items:
     lane: rust
     priority: 1
     owner: leader
-    status: todo
+    status: review
     blocked_on: null
     deps: []
     context:

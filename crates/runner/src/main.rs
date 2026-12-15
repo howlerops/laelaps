@@ -16,7 +16,10 @@ use runner::tunnel::Timing;
 pub const CRATE: &str = env!("CARGO_PKG_NAME");
 
 const USAGE: &str = "usage: sm | sm --rc [name] | sm login --hub <url> | sm logout | sm status | sm rc [flags] | \
-sm rc close <thread id> | sm trust <dir> | sm untrust <dir> | sm mobile [--hub <url>]";
+sm rc close <thread id> | sm trust <dir> | sm untrust <dir> | sm mobile [--hub <url>] | sm doctor | \
+sm setup [provider]";
+const DOCTOR_USAGE: &str = "usage: sm doctor";
+const SETUP_USAGE: &str = "usage: sm setup [provider]";
 const MOBILE_USAGE: &str = "usage: sm mobile [--hub <url>]";
 const LOGIN_USAGE: &str = "usage: sm login --hub <url> [--yes]";
 const LOGOUT_USAGE: &str = "usage: sm logout";
@@ -40,6 +43,8 @@ async fn main() -> Result<()> {
         Some("untrust") => run_trust(&args[1..], false),
         Some("mobile") => run_mobile(&args[1..]),
         Some("omp-bridge") => run_omp_bridge(&args[1..]).await,
+        Some("doctor") => run_doctor(&args[1..]),
+        Some("setup") => run_setup(&args[1..]),
         Some("--rc") if args.len() <= 2 => run_tui(true, args.get(1).cloned()).await,
         Some("--version" | "-V") => {
             println!("{CRATE} {}", env!("CARGO_PKG_VERSION"));
@@ -264,6 +269,50 @@ async fn run_close(args: &[String]) -> Result<()> {
 
 /// Where the sidecar keeps its state: `SM_STATE_DIR`, else `$XDG_STATE_HOME/sm`, else
 /// `~/.local/state/sm`.
+fn setup_report() -> runner::setup::Report {
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    runner::setup::Report::collect(&std::env::var_os("PATH").unwrap_or_default(), &home)
+}
+
+/// `sm doctor`: which harnesses this machine has, and what `sm setup` would do next.
+fn run_doctor(args: &[String]) -> Result<()> {
+    if !args.is_empty() {
+        bail!("{DOCTOR_USAGE}");
+    }
+    print!("{}", setup_report().render());
+    Ok(())
+}
+
+/// `sm setup [provider]`: says how to install what is missing for omp, or hands the terminal to
+/// `omp login` so the user signs in to their model providers. `sm` installs nothing itself.
+fn run_setup(args: &[String]) -> Result<()> {
+    use runner::setup::{Step, login_args};
+    let provider = match args {
+        [] => None,
+        [p] if !p.starts_with('-') => Some(p.as_str()),
+        _ => bail!("{SETUP_USAGE}"),
+    };
+    match setup_report().next_step() {
+        Step::Login(omp) => {
+            let status = std::process::Command::new(&omp)
+                .args(login_args(provider))
+                .status()
+                .with_context(|| format!("starting {}", omp.display()))?;
+            if !status.success() {
+                bail!("omp login exited with {status}");
+            }
+            println!("signed in; `sm` now starts omp by default");
+            Ok(())
+        }
+        step => {
+            println!("{}", step.describe());
+            Ok(())
+        }
+    }
+}
+
 fn state_dir() -> Result<PathBuf> {
     let non_empty = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
     if let Some(dir) = non_empty("SM_STATE_DIR") {
