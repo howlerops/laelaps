@@ -71,6 +71,8 @@ jobs:
         run: npm install -g wrangler@4.154.0
       - name: Tracer bullet (e2e tracer)
         run: cargo run -p cli -- e2e tracer
+      - name: omp session through a real hub (e2e omp, M7-006)
+        run: cargo run -p cli -- e2e omp
 
   omp-bridge:
     # M7-006: the omp extension's unit tests, then real omp (pinned) end to end through `sm`

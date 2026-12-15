@@ -81,5 +81,7 @@ at start. Each connection is one omp session:
   prompted there.
 - If the socket closes without `shutdown`, the open run ends with `harness_exited`.
 
+`cargo run -p cli -- e2e omp` checks this against a local hub (`wrangler dev`).
+
 `sm omp-bridge --listen <socket>` still exists for debugging: it prints the TurnEvents and
 answers nothing.
