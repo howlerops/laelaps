@@ -1346,9 +1346,11 @@ name = "hub"
 version = "0.1.0"
 dependencies = [
  "aes-gcm",
+ "agui-edge",
  "axum",
  "base64 0.22.1",
  "fleet-mcp",
+ "futures-channel",
  "getrandom 0.2.17",
  "hkdf",
  "hmac",

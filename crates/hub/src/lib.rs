@@ -3,6 +3,7 @@
 //! Platform-neutral code (`router`, the thread and machine cores) builds and tests natively. The
 //! Worker glue (`worker` and the Durable Objects) is wasm32 only, so `cargo test -p hub` runs on the host.
 
+pub mod agui;
 pub mod attachments;
 pub mod audit;
 pub mod auth;

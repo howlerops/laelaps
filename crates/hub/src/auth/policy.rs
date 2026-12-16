@@ -30,9 +30,12 @@ pub fn thread_policy(method: &str, path: &str) -> Option<Policy> {
         });
     }
     let segments: Vec<&str> = path.trim_matches('/').split('/').collect();
-    let (dev, rest) = match segments.as_slice() {
-        ["v1", "threads", rest @ ..] => (false, rest),
-        ["v1", "dev", "threads", rest @ ..] => (true, rest),
+    // The AG-UI routes (M2-007b) take the policy of their native twin: the event stream is a
+    // subscribe (viewer), a run is a prompt or an approval (member, audited as a prompt).
+    let (dev, agui, rest) = match segments.as_slice() {
+        ["v1", "threads", rest @ ..] => (false, false, rest),
+        ["v1", "dev", "threads", rest @ ..] => (true, false, rest),
+        ["agui", "threads", rest @ ..] => (false, true, rest),
         _ => return None,
     };
     let (thread_id, tail) = rest.split_first()?;
@@ -45,6 +48,13 @@ pub fn thread_policy(method: &str, path: &str) -> Option<Policy> {
             extra,
         })
     };
+    if agui {
+        return match (method, tail) {
+            ("GET", ["events"]) => make(Role::Viewer, None, None),
+            ("POST", ["runs"]) => make(Role::Member, Some("thread.prompt"), None),
+            _ => None,
+        };
+    }
     match (dev, method, tail) {
         (false, "GET", []) | (false, "GET", ["subscribe"]) | (false, "GET", ["pending"]) => {
             make(Role::Viewer, None, None)
@@ -192,6 +202,19 @@ mod tests {
             thread_policy("GET", "/v1/threads/t1").expect("policy").role,
             Role::Viewer
         );
+    }
+
+    #[test]
+    fn agui_routes_take_the_policy_of_their_native_twin() {
+        let p = thread_policy("GET", "/agui/threads/t1/events").expect("policy");
+        assert_eq!((p.role, p.action), (Role::Viewer, None));
+        assert_eq!(p.thread_id, "t1");
+        let p = thread_policy("POST", "/agui/threads/t1/runs").expect("policy");
+        assert_eq!((p.role, p.action), (Role::Member, Some("thread.prompt")));
+        assert!(thread_policy("POST", "/agui/threads/t1/events").is_none());
+        assert!(thread_policy("GET", "/agui/threads/t1/runs").is_none());
+        assert!(thread_policy("GET", "/agui/threads/t1").is_none());
+        assert!(thread_policy("POST", "/agui/threads/t1/prompts").is_none());
     }
 
     #[test]

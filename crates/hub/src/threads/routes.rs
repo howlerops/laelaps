@@ -18,6 +18,8 @@
 //! | `POST /v1/threads/{id}/cancel`                       | same                      |
 //! | `POST /v1/threads/{id}/session`                      | member, `Idempotency-Key`; §5.5a (M2-008b), see `session_config` |
 //! | `POST /v1/dev/threads/{id}/events`                   | same, and 404 unless `DEV_FIXTURES=1` |
+//! | `GET  /agui/threads/{id}/events` (SSE)               | viewer+, or `?ticket=` like subscribe (an `EventSource` sends no header); AG-UI (M2-007b) |
+//! | `POST /agui/threads/{id}/runs` (SSE answer)          | member; a `RunAgentInput`, audited as `thread.prompt` |
 //!
 //! Roles and audit (M2-003a, `auth/policy.rs`): reads need viewer; prompts, approvals and cancel
 //! need member, and so does deleting a pending task (M2-008k). Every mutation writes an audit row first.
@@ -89,6 +91,9 @@ pub fn thread_routes() -> Router<AppState> {
         .route("/v1/threads/{thread_id}/cancel", post(forward))
         .route("/v1/threads/{thread_id}/session", post(forward))
         .route("/v1/dev/threads/{thread_id}/events", post(forward))
+        // AG-UI (M2-007b, `crate::agui`): Server-Sent Events from the Thread DO.
+        .route("/agui/threads/{thread_id}/events", get(forward))
+        .route("/agui/threads/{thread_id}/runs", post(forward))
 }
 
 #[worker::send]
@@ -128,7 +133,8 @@ async fn forward_inner(
     // SPEC-006: a browser WebSocket carries no Authorization header, so the subscribe upgrade
     // may present `?ticket=` instead. The ticket never travels past this function.
     let ticket = if req.method() == Method::GET
-        && req.uri().path().ends_with("/subscribe")
+        && (req.uri().path().ends_with("/subscribe")
+            || (req.uri().path().starts_with("/agui/") && req.uri().path().ends_with("/events")))
         && !req.headers().contains_key(AUTHORIZATION)
     {
         ticket::ticket_in_query(req.uri().query()).map(str::to_owned)

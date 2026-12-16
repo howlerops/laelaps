@@ -8396,6 +8396,7 @@ items:
     title: 'hub: AG-UI routes POST /agui/threads/{id}/runs and GET /agui/threads/{id}/events (SSE)'
     milestone: M2
     phase: P5
+    status: "done"
     size: M
     risk: medium
     deps: [M2-007]
@@ -8411,7 +8412,7 @@ items:
       - 'Same auth and org checks as the native thread routes'
     verify:
       - 'bash scripts/hub-test.sh agui'
-
+    evidence: 'GET /agui/threads/{id}/events and POST /agui/threads/{id}/runs as SSE from the Thread DO, primed replay from Last-Event-ID, runId idempotency, resume maps to interrupt answers, native-twin auth. hub lib 360 passed (5 agui), live hub-test agui 3 passed, thread_do 7 passed. Report: docs/ledger/reports/M2-007b.md'
 
   - id: M5-014c
     title: 'fleet: task tokens to the runner and harness, and child spend against the parent budget'
@@ -8435,3 +8436,4 @@ items:
     verify:
       - scripts/hub-test.sh fleet_route
       - cargo test -p runner
+

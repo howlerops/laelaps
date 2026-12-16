@@ -2694,3 +2694,250 @@ fn import_into_a_deleted_thread_clears_the_mark_and_refuses_a_gap() {
     assert!(!core.is_deleted().expect("flag"));
     assert_eq!(exported(&mut core, "th_1"), text);
 }
+
+// ---- AG-UI routes (M2-007b) ---------------------------------------------------------------
+
+fn agui_run_body(run_id: &str, text: &str) -> Value {
+    json!({
+        "threadId": "th_1",
+        "runId": run_id,
+        "messages": [
+            {"role": "assistant", "id": "msg_0", "content": "earlier"},
+            {"role": "user", "id": "msg_1", "content": text}
+        ],
+        "tools": [],
+        "context": []
+    })
+}
+
+/// `(id, data)` of each SSE frame, after the `retry:` preamble.
+fn sse_frames(body: &str) -> Vec<(u64, Value)> {
+    assert!(
+        body.starts_with("retry: "),
+        "stream opens with retry: {body}"
+    );
+    body.split("\n\n")
+        .filter(|block| block.starts_with("id: "))
+        .map(|block| {
+            let mut lines = block.lines();
+            let id = lines.next().unwrap()["id: ".len()..].parse().unwrap();
+            let data = serde_json::from_str(&lines.next().unwrap()["data: ".len()..]).unwrap();
+            (id, data)
+        })
+        .collect()
+}
+
+fn agui_events(core: &mut ThreadCore<MemoryStore>, last_event_id: Option<u64>) -> String {
+    let mut req = request(
+        "GET",
+        "/agui/threads/th_1/events",
+        "usr_1",
+        None,
+        Value::Null,
+    );
+    if let Some(seq) = last_event_id {
+        req.query
+            .push(("last_event_id".to_owned(), seq.to_string()));
+    }
+    let response = api::handle(core, &req, NOW);
+    assert_eq!(response.status, 200, "{:?}", response.body);
+    assert_eq!(response.content_type, Some("text/event-stream"));
+    response.body.as_str().unwrap().to_owned()
+}
+
+#[test]
+fn agui_run_queues_the_last_user_message_once_and_answers_the_stream_cursor() {
+    let mut core = core();
+    let head = core.head_seq();
+    let path = "/agui/threads/th_1/runs";
+    let body = agui_run_body("run_client_1", "hello there");
+    let first = api::handle(
+        &mut core,
+        &request("POST", path, "usr_1", None, body.clone()),
+        NOW,
+    );
+    assert_eq!(first.status, 202, "{:?}", first.body);
+    assert_eq!(first.body["stream_after"], head);
+    assert_eq!(first.body["run_id"], "run_client_1");
+    let task_id = first.body["task_id"].as_str().expect("task id").to_owned();
+    assert_eq!(
+        task_id, "tk_run_client_1",
+        "the task is named after the client's run"
+    );
+    let commands = core.pending_commands(10).unwrap();
+    assert_eq!(commands.len(), 1, "one prompt command: {commands:?}");
+    assert!(commands[0].to_string().contains("hello there"));
+    assert!(commands[0].to_string().contains(&task_id));
+
+    let retry = api::handle(&mut core, &request("POST", path, "usr_1", None, body), NOW);
+    assert_eq!(retry, first, "the runId is the idempotency key");
+    assert_eq!(
+        core.pending_commands(10).unwrap().len(),
+        1,
+        "nothing queued twice"
+    );
+
+    let mut wrong = agui_run_body("run_client_2", "x");
+    wrong["threadId"] = json!("th_other");
+    let response = api::handle(&mut core, &request("POST", path, "usr_1", None, wrong), NOW);
+    assert_eq!(response.status, 400);
+
+    let mut no_user = agui_run_body("run_client_3", "x");
+    no_user["messages"].as_array_mut().unwrap().pop();
+    let response = api::handle(
+        &mut core,
+        &request("POST", path, "usr_1", None, no_user),
+        NOW,
+    );
+    assert_eq!(response.status, 400);
+
+    let mut anonymous = request(
+        "POST",
+        path,
+        "usr_1",
+        None,
+        agui_run_body("run_client_4", "x"),
+    );
+    anonymous.actor = None;
+    assert_eq!(api::handle(&mut core, &anonymous, NOW).status, 401);
+}
+
+#[test]
+fn agui_events_replay_from_last_event_id_equals_the_tail_of_the_full_stream() {
+    let mut core = core();
+    start_task(&mut core, "tk_1", "run_1");
+    append(&mut core, text_start("tk_1", "run_1"));
+    append(&mut core, text_end("tk_1", "run_1"));
+    append(&mut core, success("tk_1", "run_1"));
+    start_task(&mut core, "tk_2", "run_2");
+    append(&mut core, text_start("tk_2", "run_2"));
+    append(&mut core, text_end("tk_2", "run_2"));
+    append(
+        &mut core,
+        interrupt("tk_2", "run_2", "int_2", NOW + 600_000),
+    );
+    append(&mut core, pause("tk_2", "run_2", &["int_2"]));
+
+    let full = sse_frames(&agui_events(&mut core, None));
+    let types: Vec<&str> = full
+        .iter()
+        .map(|(_, e)| e["type"].as_str().unwrap())
+        .collect();
+    assert_eq!(types.first(), Some(&"RUN_STARTED"), "{types:?}");
+    assert!(types.contains(&"RUN_FINISHED"), "{types:?}");
+    assert!(
+        full.windows(2).all(|w| w[0].0 <= w[1].0),
+        "ids never go back"
+    );
+    let last = full.last().unwrap();
+    assert_eq!(last.1["type"], "RUN_FINISHED");
+    assert_eq!(last.1["outcome"]["type"], "interrupt", "{}", last.1);
+
+    for after in 0..=core.head_seq() {
+        let tail = sse_frames(&agui_events(&mut core, Some(after)));
+        let expected: Vec<(u64, Value)> =
+            full.iter().filter(|(id, _)| *id > after).cloned().collect();
+        assert_eq!(tail, expected, "replay after {after}");
+    }
+
+    let mut bad = request(
+        "GET",
+        "/agui/threads/th_1/events",
+        "usr_1",
+        None,
+        Value::Null,
+    );
+    bad.query.push(("after".to_owned(), "-1".to_owned()));
+    assert_eq!(api::handle(&mut core, &bad, NOW).status, 400);
+}
+
+#[test]
+fn agui_resume_answers_the_open_interrupt_of_its_task() {
+    let mut core = core();
+    paused_with_interrupt(&mut core, NOW + 600_000);
+    let path = "/agui/threads/th_1/runs";
+    let body = json!({
+        "threadId": "th_1",
+        "runId": "run_client_r",
+        "messages": [],
+        "resume": [{"interruptId": "int_1", "status": "resolved", "payload": {"optionId": "allow"}}]
+    });
+    let response = api::handle(&mut core, &request("POST", path, "usr_1", None, body), NOW);
+    assert_eq!(response.status, 202, "{:?}", response.body);
+    assert_eq!(response.body["task_id"], "tk_1");
+    let commands = core.pending_commands(10).unwrap();
+    assert!(
+        commands.iter().any(|c| c.to_string().contains("allow")),
+        "the approval goes to the runner: {commands:?}"
+    );
+    // The interrupt is answered: a second answer from someone else loses.
+    let late = api::handle(
+        &mut core,
+        &request(
+            "POST",
+            "/v1/threads/th_1/interrupts/int_1",
+            "usr_2",
+            Some("idk_late"),
+            json!({"outcome": {"type": "selected", "option_id": "allow"}}),
+        ),
+        NOW,
+    );
+    assert_eq!(late.status, 409);
+}
+
+#[test]
+fn agui_resume_maps_payloads_to_outcomes() {
+    use crate::agui::{RunCommand, parse_run};
+    let run = |item: Value| {
+        parse_run(
+            "th_1",
+            &json!({"threadId": "th_1", "runId": "r1", "messages": [], "resume": [item]}),
+        )
+        .unwrap()
+        .command
+    };
+    assert_eq!(
+        run(json!({"interruptId": "i", "status": "resolved", "payload": {"optionId": "deny"}})),
+        RunCommand::Resume(vec![(
+            "i".into(),
+            ResolvedOutcome::Selected {
+                option_id: "deny".into()
+            }
+        )])
+    );
+    assert_eq!(
+        run(json!({"interruptId": "i", "status": "resolved", "payload": {"name": "x"}})),
+        RunCommand::Resume(vec![(
+            "i".into(),
+            ResolvedOutcome::Submitted {
+                data: json!({"name": "x"})
+            }
+        )])
+    );
+    assert_eq!(
+        run(json!({"interruptId": "i", "status": "cancelled"})),
+        RunCommand::Resume(vec![("i".into(), ResolvedOutcome::Cancelled)])
+    );
+    let parts = parse_run(
+        "th_1",
+        &json!({"threadId": "th_1", "runId": "r2", "messages": [
+            {"role": "user", "id": "m", "content": [
+                {"type": "text", "text": "a"}, {"type": "binary", "mimeType": "image/png"}, {"type": "text", "text": "b"}
+            ]}
+        ]}),
+    )
+    .unwrap()
+    .command;
+    let RunCommand::Prompt(prompt) = parts else {
+        panic!("a prompt")
+    };
+    assert_eq!(prompt.message_id.as_deref(), Some("m"));
+    assert_eq!(prompt.parts.len(), 2, "only text parts are taken");
+    assert!(
+        parse_run(
+            "th_1",
+            &json!({"threadId": "th_1", "runId": "local:x", "messages": []})
+        )
+        .is_err()
+    );
+}

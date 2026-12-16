@@ -18,6 +18,8 @@
 
 use std::cell::RefCell;
 
+use futures_channel::mpsc::{UnboundedSender, unbounded};
+
 use protocol::tunnel::Actor;
 use protocol::turn_event::{Envelope, Event};
 use serde_json::{Value, json};
@@ -28,6 +30,7 @@ use worker::{
     WebSocketPair, WebSocketRequestResponsePair, durable_object,
 };
 
+use crate::agui;
 use crate::machines::internal::{THREAD_BINDING, call, push_body, push_to_machine};
 use crate::machines::store::HostKind;
 use crate::tasks::index::changes_index;
@@ -49,6 +52,17 @@ pub struct Thread {
     /// The command ids last pushed to the Machine DO (M2B-002), so an unchanged outbox is not
     /// pushed again. `None` after construction: the first push after a wake is unconditional.
     last_pushed: RefCell<Option<Vec<u64>>>,
+    /// Open AG-UI event streams (M2-007b), fed with every append. Lost when the object is
+    /// evicted; the client reconnects with `Last-Event-ID` and is primed from the log.
+    sse: RefCell<Vec<SseSink>>,
+}
+
+/// One open `text/event-stream` answer.
+struct SseSink {
+    tx: UnboundedSender<Result<Vec<u8>, worker::Error>>,
+    projector: agui_edge::Projector,
+    /// For a `POST .../runs` stream: the task whose run's end closes it.
+    until: Option<String>,
 }
 
 impl DurableObject for Thread {
@@ -58,6 +72,7 @@ impl DurableObject for Thread {
             env,
             core: RefCell::new(None),
             last_pushed: RefCell::new(None),
+            sse: RefCell::new(Vec::new()),
         }
     }
 
@@ -70,6 +85,17 @@ impl DurableObject for Thread {
         let method = req.method();
         if method == Method::Get && path.ends_with("/subscribe") && path.starts_with("/v1/") {
             return self.subscribe(&req, &url, &thread_id);
+        }
+        if method == Method::Get && path.starts_with("/agui/") && path.ends_with("/events") {
+            let last_event_id = req.headers().get("Last-Event-ID")?;
+            let after = url
+                .query_pairs()
+                .find(|(key, _)| key == "after")
+                .map(|(_, value)| value.into_owned());
+            return match agui::cursor(last_event_id.as_deref(), after.as_deref()) {
+                Ok(after) => self.agui_stream(&thread_id, after, None),
+                Err(error) => json_error(&error),
+            };
         }
 
         let body = if matches!(method, Method::Get | Method::Head) {
@@ -133,6 +159,7 @@ impl DurableObject for Thread {
         for cancel in cancels {
             self.cancel_child(&thread_id, &cancel).await;
         }
+        self.feed_sse(&appended);
         if request.method == "DELETE" && response.status == 204 && is_thread_path(&request.path) {
             self.after_delete(&thread_id, purged).await;
         }
@@ -150,6 +177,12 @@ impl DurableObject for Thread {
         }
         if pushes_commands(&request.method, &request.path, &appended) {
             self.push_commands(&thread_id).await;
+        }
+        // AG-UI: a queued run answers with its event stream (M2-007b).
+        if response.status == 202 && request.path.starts_with("/agui/") {
+            let after = response.body["stream_after"].as_u64().unwrap_or(0);
+            let task = response.body["task_id"].as_str().map(str::to_owned);
+            return self.agui_stream(&thread_id, after, task);
         }
         respond(&response)
     }
@@ -437,6 +470,62 @@ impl Thread {
 
     /// Sends one text message to every subscriber. A socket that fails is closed by the
     /// runtime; the client resubscribes with `?after=` (turn-event.md §3).
+    /// An AG-UI event stream (M2-007b): the frames after `after`, then live frames as envelopes
+    /// are appended. With `until`, it ends after that task's run ends.
+    fn agui_stream(
+        &self,
+        thread_id: &str,
+        after: u64,
+        until: Option<String>,
+    ) -> worker::Result<Response> {
+        let replay = match self.with_core(thread_id, |core| {
+            agui::replay(core, after, until.as_deref())
+        }) {
+            Ok(Ok(replay)) => replay,
+            Ok(Err(error)) | Err(error) => return json_error(&error),
+        };
+        let (tx, rx) = unbounded::<Result<Vec<u8>, worker::Error>>();
+        let _ = tx.unbounded_send(Ok(replay.text.into_bytes()));
+        if !replay.ended {
+            self.sse.borrow_mut().push(SseSink {
+                tx,
+                projector: replay.projector,
+                until,
+            });
+        }
+        // With `ended`, `tx` drops here and the stream closes after the replay.
+        let mut response = Response::from_stream(rx)?;
+        let headers = response.headers_mut();
+        headers.set("Content-Type", agui::EVENT_STREAM)?;
+        headers.set("Cache-Control", "no-store")?;
+        headers.set("X-Accel-Buffering", "no")?;
+        Ok(response)
+    }
+
+    /// Feeds appended envelopes to the open AG-UI streams; drops the ones whose client went
+    /// away or whose run ended.
+    fn feed_sse(&self, appended: &[Envelope]) {
+        if appended.is_empty() {
+            return;
+        }
+        self.sse.borrow_mut().retain_mut(|sink| {
+            for envelope in appended {
+                let text = agui::frames(&mut sink.projector, envelope);
+                if !text.is_empty() && sink.tx.unbounded_send(Ok(text.into_bytes())).is_err() {
+                    return false;
+                }
+                if sink
+                    .until
+                    .as_deref()
+                    .is_some_and(|task| agui::ends_run_of(envelope, task))
+                {
+                    return false;
+                }
+            }
+            !sink.tx.is_closed()
+        });
+    }
+
     fn broadcast(&self, text: &str) {
         for ws in self.state.get_websockets() {
             let _ = ws.send_with_str(text);
