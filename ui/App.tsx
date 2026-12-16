@@ -826,17 +826,21 @@ function Members() {
                           />
                         )}
                       </Each>
+                      <If when={armed() !== m().user_id}>
+                        <Action id={`remove-${m().user_id}`} label="Remove" onPress={() => armed.set(m().user_id)} />
+                      </If>
+                    </View>
+                  </If>
+                  {/* Removing takes a second, separate press: its own button on its own row, so a
+                      quick second click on Remove cannot confirm it. */}
+                  <If when={manageable() && armed() === m().user_id}>
+                    <View style={{ flexDirection: "row", gap: 8 }}>
                       <Action
-                        id={`remove-${m().user_id}`}
-                        label={armed() === m().user_id ? `Confirm remove ${name()}` : "Remove"}
-                        onPress={() => {
-                          if (armed() !== m().user_id) {
-                            armed.set(m().user_id);
-                            return;
-                          }
-                          void run(() => request("DELETE", `/v1/members/${encodeURIComponent(m().user_id)}`));
-                        }}
+                        id={`confirm-remove-${m().user_id}`}
+                        label={`Confirm remove ${name()}`}
+                        onPress={() => void run(() => request("DELETE", `/v1/members/${encodeURIComponent(m().user_id)}`))}
                       />
+                      <Action id={`cancel-remove-${m().user_id}`} label="Cancel" onPress={() => armed.set("")} />
                     </View>
                   </If>
                 </View>

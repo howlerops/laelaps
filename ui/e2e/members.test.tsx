@@ -72,12 +72,15 @@ test("an admin sees everyone, invites by GitHub login, changes roles and removes
   expect(await poll(() => roleOf(admin.session.token, member.login), "viewer")).toBe("viewer");
   await app.waitFor(`text:/@${member.login} · viewer$/`, { timeout: 15000 });
 
-  // Remove takes two presses, and the removed member's session stops working.
+  // Remove asks first (Cancel takes it back), and the removed member's session stops working.
   expect((await api("GET", "/v1/members", { token: removable.session.token })).status).toBe(200);
+  await app.press(`id:remove-${idOf(removable)}`);
+  await app.press(`id:cancel-remove-${idOf(removable)}`);
+  await app.waitFor(`id:confirm-remove-${idOf(removable)}`, { state: "gone", timeout: 15000 });
   await app.press(`id:remove-${idOf(removable)}`);
   await app.waitFor(`text:/^Confirm remove /`, { timeout: 15000 });
   await app.waitFor(`id:member-${idOf(removable)}`, { timeout: 1000 });
-  await app.press(`id:remove-${idOf(removable)}`);
+  await app.press(`id:confirm-remove-${idOf(removable)}`);
   await app.waitFor(`id:member-${idOf(removable)}`, { state: "gone", timeout: 15000 });
   expect((await api("GET", "/v1/members", { token: removable.session.token })).status).toBe(401);
 });
