@@ -2,7 +2,7 @@
 
 _Rewritten by `scripts/ledger-status.py` on every ledger commit._
 
-done 246/327 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
+done 247/328 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
 
 ## Per phase
 
@@ -13,7 +13,7 @@ done 246/327 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | P2 | 81 | 75 | 0 |
 | P3 | 68 | 68 | 0 |
 | P4 | 68 | 39 | 0 |
-| P5 | 32 | 12 | 0 |
+| P5 | 33 | 13 | 0 |
 | P6 | 24 | 2 | 0 |
 | P7 | 5 | 1 | 0 |
 
@@ -75,7 +75,6 @@ done 246/327 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | M2-004 | worker | rust | todo | A2A edge IN: BYO agent registry with SSRF guard + card verification |
 | M2-005 | worker | rust | todo | A2A edge IN: ingest A2A → TurnEvent with exact dedup + snapshot reconciliation |
 | M2-006 | worker | rust | todo | A2A edge IN: push-webhook ingest via a Queue |
-| M2-007 | worker | rust | todo | AG-UI edge adapter: TurnEvent→AG-UI (+ golden) and HTTP+SSE routes |
 | M2B-018 | worker | rust | todo | Runner relays private BYO A2A agents through the tunnel |
 | M2B-review | leader | rust | todo | M2b exit review |
 | M5-007 | worker | rust | todo | MCP injection via session/new + outbound-handler auth + native fallback |
@@ -86,6 +85,7 @@ done 246/327 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | M5-017 | worker | rust | todo | ACP v2 (draft) adapter behind feature flag |
 | M7-013 | worker | client | todo | nsh app: Loadout picker/editor, saved prompts, harness matrix, onboarding (model key, BYO A2A), agents list; was M5-016, M3-003b, M3-012b |
 | M5-014b | worker | rust | todo | hub: delegation glue (D1 links, Thread DO calls to Delegator, task tokens) and the /mcp/fleet route |
+| M2-007b | worker | rust | todo | hub: AG-UI routes POST /agui/threads/{id}/runs and GET /agui/threads/{id}/events (SSE) |
 
 ## P6 open items
 

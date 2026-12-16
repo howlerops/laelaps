@@ -1,0 +1,44 @@
+{"type":"RUN_STARTED","threadId":"th_9","runId":"run_1","timestamp":1797415204000}
+{"type":"STATE_DELTA","delta":[{"op":"add","path":"/thread","value":{"title":"Parser","pending_tasks":[]}}],"timestamp":1797415201000}
+{"type":"TEXT_MESSAGE_START","messageId":"msg_1","role":"user","timestamp":1797415203000}
+{"type":"TEXT_MESSAGE_CONTENT","messageId":"msg_1","delta":"Fix the parser","timestamp":1797415203000}
+{"type":"TEXT_MESSAGE_END","messageId":"msg_1","timestamp":1797415203000}
+{"type":"TEXT_MESSAGE_START","messageId":"msg_2","role":"assistant","timestamp":1797415205000}
+{"type":"TEXT_MESSAGE_CONTENT","messageId":"msg_2","delta":"I'll edit parser.rs.","timestamp":1797415206000}
+{"type":"TEXT_MESSAGE_END","messageId":"msg_2","timestamp":1797415207000}
+{"type":"REASONING_START","messageId":"rsn_1","timestamp":1797415208000}
+{"type":"REASONING_MESSAGE_START","messageId":"rsn_1","role":"reasoning","timestamp":1797415208000}
+{"type":"REASONING_MESSAGE_CONTENT","messageId":"rsn_1","delta":"The bug is the comma.","timestamp":1797415209000}
+{"type":"REASONING_MESSAGE_END","messageId":"rsn_1","timestamp":1797415210000}
+{"type":"REASONING_END","messageId":"rsn_1","timestamp":1797415210000}
+{"type":"TOOL_CALL_START","toolCallId":"tc_1","toolCallName":"Edit parser.rs","parentMessageId":"msg_2","timestamp":1797415211000}
+{"type":"ACTIVITY_SNAPSHOT","messageId":"tc_1:src/parser.rs","activityType":"DIFF","content":{"toolCallId":"tc_1","path":"src/parser.rs","oldText":"a,b","newText":"fn parse() {\n}\n"},"timestamp":1797415214000}
+{"type":"ACTIVITY_SNAPSHOT","messageId":"plan","activityType":"PLAN","content":{"entries":[{"content":"Edit","priority":"high","status":"in_progress"}]},"timestamp":1797415215000}
+{"type":"TOOL_CALL_ARGS","toolCallId":"tc_1","delta":"{\"path\":\"src/parser.rs\"}","timestamp":1797415217000}
+{"type":"TOOL_CALL_END","toolCallId":"tc_1","timestamp":1797415217000}
+{"type":"RUN_FINISHED","threadId":"th_9","runId":"run_1","outcome":{"type":"interrupt","interrupts":[{"id":"int_1","reason":"confirmation","toolCallId":"tc_1","expiresAt":"2026-12-16T10:10:00.000Z","metadata":{"title":"Edit parser.rs","options":[{"optionId":"allow","name":"Allow","kind":"allow_once"},{"optionId":"reject","name":"Reject","kind":"reject_once"}]}}]},"timestamp":1797415217000}
+{"type":"RUN_STARTED","threadId":"th_9","runId":"run_2","parentRunId":"run_1","timestamp":1797415219000}
+{"type":"TOOL_CALL_RESULT","messageId":"tc_1.result","toolCallId":"tc_1","content":"edited","role":"tool","timestamp":1797415222000}
+{"type":"ACTIVITY_DELTA","messageId":"plan","activityType":"PLAN","patch":[{"op":"replace","path":"/entries/0/status","value":"completed"}],"timestamp":1797415223000}
+{"type":"SUBAGENT_STARTED","name":"reviewer","timestamp":1797415224000,"subagentRunId":"sub_1"}
+{"type":"TEXT_MESSAGE_START","messageId":"msg_c2","role":"assistant","timestamp":1797415263000,"subagentRunId":"sub_1"}
+{"type":"TEXT_MESSAGE_CONTENT","messageId":"msg_c2","delta":"Looks good.","timestamp":1797415264000,"subagentRunId":"sub_1"}
+{"type":"TEXT_MESSAGE_END","messageId":"msg_c2","timestamp":1797415265000,"subagentRunId":"sub_1"}
+{"type":"SUBAGENT_FINISHED","result":"Looks good.","outcome":{"type":"success"},"timestamp":1797415231000,"subagentRunId":"sub_1"}
+{"type":"STATE_DELTA","delta":[{"op":"replace","path":"/usage/context_used","value":900}],"timestamp":1797415232000}
+{"type":"CUSTOM","name":"sm.checkpoint","value":{"checkpointId":"ck_1","kind":"shadow_git","gitRef":"refs/sm/checkpoints/th_9/1","filesChanged":1},"timestamp":1797415233000}
+{"type":"TEXT_MESSAGE_START","messageId":"msg_3","role":"assistant","timestamp":1797415234000}
+{"type":"TEXT_MESSAGE_CONTENT","messageId":"msg_3","delta":"Fixed.","timestamp":1797415235000}
+{"type":"TEXT_MESSAGE_END","messageId":"msg_3","timestamp":1797415236000}
+{"type":"RUN_FINISHED","threadId":"th_9","runId":"run_2","result":{"stopReason":"end_turn"},"outcome":{"type":"success"},"timestamp":1797415237000}
+{"type":"RUN_STARTED","threadId":"th_9","runId":"run_3","timestamp":1797415240000}
+{"type":"STATE_DELTA","delta":[{"op":"replace","path":"/thread/title","value":"Parser fix"}],"timestamp":1797415238000}
+{"type":"TEXT_MESSAGE_START","messageId":"msg_4","role":"user","timestamp":1797415239000}
+{"type":"TEXT_MESSAGE_CONTENT","messageId":"msg_4","delta":"Run the tests","timestamp":1797415239000}
+{"type":"TEXT_MESSAGE_END","messageId":"msg_4","timestamp":1797415239000}
+{"type":"TOOL_CALL_START","toolCallId":"tc_2","toolCallName":"cargo test","timestamp":1797415241000}
+{"type":"ACTIVITY_SNAPSHOT","messageId":"term_1","activityType":"TERMINAL","content":{"terminalId":"term_1","toolCallId":"tc_2","command":"cargo test"},"timestamp":1797415242000}
+{"type":"ACTIVITY_DELTA","messageId":"term_1","activityType":"TERMINAL","patch":[{"op":"add","path":"/output","value":"running 3 tests\n"}],"timestamp":1797415243000}
+{"type":"CUSTOM","name":"sm.presence","value":{"machineId":"mch_1","state":"online","since":"2026-12-16T09:00:00.000Z"},"timestamp":1797415244000}
+{"type":"TOOL_CALL_END","toolCallId":"tc_2","timestamp":1797415245000}
+{"type":"RUN_ERROR","message":"Cancelled by usr_1","code":"cancelled","timestamp":1797415246000}
