@@ -8396,8 +8396,9 @@ items:
     phase: P4
     lane: client
     priority: 1
-    owner: worker
-    status: todo
+    owner: leader
+    status: "done"
+    evidence: 'Done in parts, each with its report: M7-009b1 dev-only CORS and ui/e2e in a browser in CI, M7-009b2 members, M7-009b3 GitHub sign-in, M7-009b4 outbox, M7-009b5 attachments, M7-009b6 push (ui/web-host.js through nsh.json web.host), M7-009b7 the app at /, M7-009b8 web/ retired with every spec ported or covered. ui/e2e runs headless, in the terminal host and in headless Chrome in CI. The app-as-phone version of rc.spec.js is M7-009b9.'
     blocked_on: null
     deps: [M7-009a]
     context:
