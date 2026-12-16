@@ -44,6 +44,10 @@ use crate::tasks::index::{
 };
 use crate::tasks::title::derive_title;
 
+#[path = "subagents.rs"]
+mod subagents;
+pub use subagents::{CreateChildBody, DelegateBody};
+
 /// The longest title a client may set (`POST /v1/threads`, `PATCH /v1/threads/{id}`).
 const MAX_TITLE_CHARS: usize = 200;
 
@@ -203,6 +207,9 @@ pub struct ThreadCore<S: ThreadStore> {
     /// The `(org_id, attachment_id)` pairs a delete found in the log, for the DO to remove from
     /// R2 and D1 ([`ThreadCore::take_purged_attachments`]).
     purged_attachments: Vec<(String, String)>,
+    /// Child tasks to cancel because their parent task ended (M5-014b,
+    /// [`ThreadCore::take_child_cancels`]).
+    child_cancels: Vec<crate::delegation::CancelChild>,
 }
 
 impl<S: ThreadStore> std::fmt::Debug for ThreadCore<S> {
@@ -225,6 +232,7 @@ impl ThreadCore<MemoryStore> {
             outbox: Vec::new(),
             retained_runs: Some(RETAINED_RUNS),
             purged_attachments: Vec::new(),
+            child_cancels: Vec::new(),
         }
     }
 }
@@ -288,6 +296,7 @@ impl<S: ThreadStore> ThreadCore<S> {
             outbox: Vec::new(),
             retained_runs: Some(RETAINED_RUNS),
             purged_attachments: Vec::new(),
+            child_cancels: Vec::new(),
         };
         core.rebuild_validator()?;
         Ok(core)
@@ -374,7 +383,15 @@ impl<S: ThreadStore> ThreadCore<S> {
         self.append_inner(envelope, now_ms)
     }
 
-    fn append_inner(&mut self, mut envelope: Envelope, now_ms: u64) -> Result<Envelope, ApiError> {
+    /// Appends one envelope with the delegation glue around it (M5-014b): a task that started
+    /// subagents gets their closes before it ends, and held closes after it resumes
+    /// (`threads::subagents`).
+    fn append_inner(&mut self, envelope: Envelope, now_ms: u64) -> Result<Envelope, ApiError> {
+        self.append_linked(envelope, now_ms)
+    }
+
+    /// Appends one envelope and nothing around it but the next pending task.
+    fn append_one(&mut self, mut envelope: Envelope, now_ms: u64) -> Result<Envelope, ApiError> {
         if envelope.thread_id != self.thread_id {
             return Err(ApiError::invalid_request(format!(
                 "envelope thread_id {} is not this thread ({})",
@@ -519,6 +536,13 @@ impl<S: ThreadStore> ThreadCore<S> {
                 {
                     task.status = TaskStatus::Finished;
                     self.store.put_task(&task)?;
+                }
+                if ends_task(&envelope.event) {
+                    // How the task ended, for a parent asking after its child (M5-014b).
+                    self.store.put_meta(
+                        &subagents::outcome_key(&task_id),
+                        &subagents::outcome_of(envelope),
+                    )?;
                 }
                 // `done` is a run that finished with success; an error leaves the thread idle.
                 let succeeded =

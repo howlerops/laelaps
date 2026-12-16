@@ -24,6 +24,7 @@ use protocol::turn_event::{
     Envelope, Event, MAX_ENVELOPE_BYTES, Raw, RawEventSource, RunErrorReason, RunOutcome,
     RunReason, SubagentError, SubagentFinished, SubagentStarted, format_timestamp, is_valid_id,
 };
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::threads::PromptBody;
@@ -52,7 +53,8 @@ impl Default for Limits {
 }
 
 /// Where a link stands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum LinkStatus {
     /// The child task is running and the parent shows it as open.
     Open,
@@ -66,7 +68,7 @@ pub enum LinkStatus {
 }
 
 /// One parent/child link.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Link {
     pub subagent_run_id: String,
     pub parent_thread_id: String,
@@ -82,13 +84,16 @@ pub struct Link {
     pub wait: bool,
     pub status: LinkStatus,
     /// The close to append in the parent once it resumes (`Closing`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_close: Option<Event>,
     /// The child's assistant text so far, for the result.
+    #[serde(default)]
     pub text: String,
 }
 
-/// Where links live: the hub keeps them in D1 next to the task index; tests use
-/// [`MemoryLinks`].
+/// Where links live: the hub keeps a parent's links in its own Thread Durable Object
+/// (`threads::subagents`, loaded into a [`MemoryLinks`] per request); tests use
+/// [`MemoryLinks`] directly.
 pub trait LinkStore {
     fn put(&mut self, link: Link);
     fn get(&self, subagent_run_id: &str) -> Option<Link>;
@@ -102,6 +107,24 @@ pub trait LinkStore {
 pub struct MemoryLinks {
     links: BTreeMap<String, (u64, Link)>,
     next: u64,
+}
+
+impl MemoryLinks {
+    /// A store holding `links`, in this order.
+    pub fn from_links(links: impl IntoIterator<Item = Link>) -> Self {
+        let mut store = Self::default();
+        for link in links {
+            store.put(link);
+        }
+        store
+    }
+
+    /// Every link, in the order they were made.
+    pub fn all(&self) -> Vec<Link> {
+        let mut out: Vec<&(u64, Link)> = self.links.values().collect();
+        out.sort_by_key(|(order, _)| *order);
+        out.into_iter().map(|(_, l)| l.clone()).collect()
+    }
 }
 
 impl LinkStore for MemoryLinks {
@@ -344,6 +367,7 @@ impl<L: LinkStore> Delegator<L> {
                 "thread_id": parent.thread_id,
                 "task_id": parent.task_id,
                 "subagent_run_id": ids.subagent_run_id,
+                "child_task_id": ids.child_task_id,
                 "depth": depth,
             }),
         );
