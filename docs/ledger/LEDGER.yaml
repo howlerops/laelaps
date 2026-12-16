@@ -2089,6 +2089,7 @@ items:
     title: 'hub: scheduled sweep of expired queued commands and event_id/forwarded records (Cron Trigger -> Machine DO alarm)'
     milestone: M2b
     phase: P4
+    status: "done"
     lane: rust
     size: S
     risk: low
@@ -2102,6 +2103,7 @@ items:
       - 'A machine that never reconnects still has its 7-day-expired commands failed (RunError{expired}) and old dedupe records pruned, driven by a DO alarm; native test with an injected clock'
     verify:
       - 'cargo test -p hub machines::'
+    evidence: 'The Machine DO alarm runs MachineCore::sweep when the oldest outbox row, event_id record or forwarded record is due: offline, 7-day-old commands fail RunError{expired} (resume state cleared if one was on the wire); dedupe and forwarded records are pruned; the alarm is re-armed for the next due time. Native tests with an injected clock in machines/tests.rs. Report: docs/ledger/reports/M2B-002a.md'
 
   - id: M2B-004a
     title: 'Tunnel durability: commit down commands on processed (not on receive), atomic restart_outbound_stream + outbound_since, honour welcome.max_inflight'
@@ -2384,6 +2386,7 @@ items:
     title: 'hub attachments: idempotency record in D1 (unique (org,user,key)) instead of R2; sweep of attachments never uploaded after 24 h'
     milestone: M2
     phase: P4
+    status: "done"
     lane: rust
     size: S
     risk: low
@@ -2400,6 +2403,7 @@ items:
     verify:
       - 'cargo test -p hub'
       - 'bash scripts/hub-test.sh attachments'
+    evidence: 'Migration 0019 attachments table holds the idempotency record with UNIQUE (org_id, user_id, idempotency_key); INSERT ON CONFLICT DO NOTHING, the loser replays. Upload marks uploaded_ms; the hourly cron sweeps rows and blobs with no upload a day after creation. Native tests with an injected clock; live scripts/hub-test.sh attachments: 7 passed incl. 8 concurrent creates make one attachment. Report: docs/ledger/reports/M2-009a.md'
 
   - id: M2B-004e
     title: 'runner: start the sleep watcher at startup with a logind delay inhibitor; macOS sleep watcher (IOKit) implemented'
@@ -2636,6 +2640,7 @@ items:
     title: 'hub: live test that a runner thread_open for a thread mapped to another org is nacked forbidden; thread_hosts rows removed with their org/machine'
     milestone: M2
     phase: P4
+    status: "done"
     lane: rust
     size: S
     risk: low
@@ -2652,6 +2657,7 @@ items:
     verify:
       - 'bash scripts/hub-test.sh machine_do'
       - 'cargo test -p hub'
+    evidence: 'Live test: org B''s runner thread_open for org A''s thread is nacked forbidden, the host row and event count unchanged. Migration 0018 triggers delete thread_hosts rows with their machine or org; revoking keeps them. Native test in tasks/tests.rs; scripts/hub-test.sh machine_do: 16 passed. Report: docs/ledger/reports/M2-008f.md'
 
   - id: M2B-007a
     title: 'sm rc follow-ups: permission mode applied before the first prompt; agent mcp_capabilities exposed by the bridge so http/sse MCP servers pass; stale worktree sweep at start; session end (close command / idle timeout)'
@@ -6792,6 +6798,7 @@ items:
     title: 'hub: live test for the cron task-index reconcile (dev fixture drops a tasks row; /__scheduled; the thread is listed again)'
     milestone: M2
     phase: P4
+    status: "done"
     lane: rust
     size: S
     risk: low
@@ -6805,11 +6812,13 @@ items:
       - 'Live test: a hosted thread whose index row was dropped is listed again after one scheduled run; the dev route exists only with DEV_FIXTURES=1'
     verify:
       - 'bash scripts/hub-test.sh tasks'
+    evidence: 'Dev fixture DELETE /v1/dev/fixtures/threads/{id}/index (admin, DEV_FIXTURES only) drops a tasks row; live test in tests/tasks.rs drops it, runs GET /__scheduled, and sees the thread listed again. scripts/hub-test.sh tasks: 14 passed. Report: docs/ledger/reports/M2-010f.md'
 
   - id: M2-010g
     title: 'hub: page the task-index reconcile through all hosted threads (cursor or checked_at), so large orgs are fully visited'
     milestone: M2
     phase: P4
+    status: "done"
     lane: rust
     size: S
     risk: low
@@ -6824,6 +6833,7 @@ items:
       - 'Successive passes visit every hosted thread (native test with 450 threads and 200 per pass: all visited within 3 passes)'
     verify:
       - 'cargo test -p hub'
+    evidence: 'Migration 0017 adds thread_hosts.reconciled_at_ms; reconcile takes threads with no index row first, then the least recently visited, and stamps each one the DO answered. Native test: 450 threads at 200 per pass all visited in 3 passes. cargo test -p hub passed. Report: docs/ledger/reports/M2-010g.md'
   - id: M2-010h
     title: 'hub: GET /v1/threads rows carry pending_interrupts, workspace and archived'
     milestone: M2
@@ -7217,6 +7227,7 @@ items:
     title: 'hub: a terminal answer is attributed to the paired user (resolved_by carries the user id, name "terminal") instead of local:<machine_id>'
     milestone: M2b
     phase: P4
+    status: "done"
     lane: rust
     size: S
     risk: low
@@ -7231,6 +7242,7 @@ items:
       - 'InterruptResolved.resolved_by for a terminal answer names the user who paired the machine; live test'
     verify:
       - 'bash scripts/hub-test.sh machine_do'
+    evidence: 'Provision stores the pairing user (approver or registering admin); terminal answers and runner prompts are by that user, name terminal, device the machine; local:<machine> only for a machine provisioned before this. Native test plus live scripts/hub-test.sh machine_do: 16 passed. Report: docs/ledger/reports/M2B-010e.md'
 
   - id: M2-003d
     title: 'Create the GitHub OAuth App for the hub and set its secrets'

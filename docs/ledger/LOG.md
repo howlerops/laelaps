@@ -349,3 +349,4 @@
 - 2026-12-16 leader: M7-008 done. SPEC-008 sm connect (hub relay on the Machine DO, runner pipes behind --allow-connect, cli e2e connect in CI). Real hc run stays with M7-005a.
 - 2026-12-16 leader: M7-009 done. nsh app in ui/ (sign-in, inbox, machines, sessions, transcript, composer), sm ui, 18 nsh tests against a local hub headless and in the terminal host, CI job ui. Web build and retiring web/ moved to M7-009a.
 - 2026-12-16 leader: wave A done (M2-008l encoded ticket keys, M2-011b no VAPID placeholder + durable retry record, M2B-005g logout revokes, M2B-007c rc hygiene, M3-011e answered-at in the TUI, M3-004b fetch_machines). PR 11 (M7-009) merged.
+- 2026-12-16 leader: wave B done (M2-010f live reconcile test, M2-010g reconcile paging, M2B-002a DO alarm sweep, M2B-010e terminal answers by the pairing user, M2-008f other-org thread_open refused + thread_hosts cleanup, M2-009a attachment idempotency in D1 + never-uploaded sweep).
