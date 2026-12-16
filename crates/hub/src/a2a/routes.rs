@@ -292,6 +292,28 @@ impl Threads for ThreadDo<'_> {
             .map_err(|error| ApiError::internal(format!("thread events: {error}")))
     }
 
+    async fn spend(&self, thread_id: &str) -> Result<f64, ApiError> {
+        let (status, text) = self
+            .send(
+                thread_id,
+                Method::Get,
+                &format!("/internal/threads/{thread_id}/spend"),
+                None,
+                None,
+                None,
+            )
+            .await?;
+        if status == 404 {
+            return Ok(0.0);
+        }
+        if !(200..300).contains(&status) {
+            return Err(answer_error(status, &text));
+        }
+        let answer: Value = serde_json::from_str(&text)
+            .map_err(|error| ApiError::internal(format!("thread spend: {error}")))?;
+        Ok(answer["usd"].as_f64().unwrap_or(0.0))
+    }
+
     async fn cancel(
         &self,
         thread_id: &str,
@@ -730,6 +752,11 @@ async fn flow_agent(
                 .task_events(&child.thread_id, &child.task_id)
                 .await?;
             Ok(flow_steps::status(&log))
+        }
+        "spend" => {
+            let request: flow_steps::SpendRequest = serde_json::from_value(body.clone())
+                .map_err(|error| ApiError::invalid_request(format!("spend: {error}")))?;
+            flow_steps::spend(db, &threads, &request).await
         }
         "cancel" => {
             let request = parse("cancel")?;

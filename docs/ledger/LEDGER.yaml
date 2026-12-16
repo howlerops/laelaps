@@ -6497,6 +6497,8 @@ items:
     phase: P6
     size: M
     risk: medium
+    status: "done"
+    evidence: 'Spend per flow run is its child threads'' cost: each agent attempt has its own child thread, and a thread''s spend (GET /internal/threads/{id}/spend) is its usage snapshot''s USD cost plus its subagents'' links. The Flow DO records every child thread it is given (child_threads table, since step rows keep only the last attempt) and reads the run''s total through the A2A Worker''s flow_agent "spend" action (same-org threads only, up to 500) as its UsageSource; it calls budget::enforce before each event and on its alarm, keeping the last figure in meta. Finished subflows'' usage.usd counts for the parent. Workspace container time is M5C-009c. flow_budget 2 passed (stops a run past budget.usd with "budget: spent $2.50 of the $1.00 limit"; a run under it goes on), budget 12 passed. Report: docs/ledger/reports/M5C-009b.md'
     deps: [M5C-009, M5C-003b]
     paths:
       - 'crates/flows-worker/src/**'
@@ -6507,6 +6509,23 @@ items:
       - 'crates/hub/migrations/0002 (usage_rollups is per org and day, not per run)'
     acceptance:
       - 'Spend is recorded per flow run (its child agent tasks and workspaces, and its subflows), the Flow DO reads it through a UsageSource before each event and calls budget::enforce, and a live test stops a run that passes budget.usd'
+    verify:
+      - 'bash scripts/hub-test.sh flow_budget'
+
+  - id: M5C-009c
+    title: 'Workspace container time of a flow run counts toward budget.usd'
+    milestone: M5c
+    phase: P6
+    size: S
+    risk: low
+    deps: [M5C-009b, M5C-006b]
+    paths:
+      - 'crates/flows-worker/src/**'
+      - 'crates/hub/src/a2a/flow_steps.rs'
+    context:
+      - 'docs/ledger/reports/M5C-009b.md'
+    acceptance:
+      - 'Run steps that use a workspace record the container time they used, priced like the usage records, and the Flow DO adds it to the run''s dollars before each event'
     verify:
       - 'bash scripts/hub-test.sh flow_budget'
 

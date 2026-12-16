@@ -1281,6 +1281,14 @@ fn spent_by<'r>(
                 let iterations = count(output, &["usage", "iterations"]);
                 spent.agent_tasks = spent.agent_tasks.saturating_add(tasks);
                 spent.iterations = spent.iterations.saturating_add(iterations);
+                // A finished subflow's dollars are its own run's (M5C-009b); a running one
+                // stays inside the slice it was given.
+                let usd = output
+                    .and_then(|o| o.pointer("/usage/usd"))
+                    .and_then(Value::as_f64)
+                    .filter(|usd| usd.is_finite() && *usd >= 0.0)
+                    .unwrap_or(0.0);
+                spent.usd += usd;
             }
             _ => {}
         }

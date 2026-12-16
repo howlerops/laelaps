@@ -350,6 +350,31 @@ steps:
 }
 
 #[test]
+fn a_finished_subflows_dollars_count_for_the_parent() {
+    // M5C-009b: the host reads the parent's own child threads; a subflow reports its run's
+    // dollars in `usage.usd`, which the engine adds.
+    let yaml = r#"
+flow: t
+budget: { usd: 5 }
+steps:
+  - id: child
+    subflow: review
+  - id: wrap
+    agent: 'label:leader'
+    prompt: wrap up
+"#;
+    let mut e = engine();
+    let child = only(&e.start("r", flow(yaml), &Map::new(), T0).unwrap(), "child");
+    e.set_usd_spent(1.5);
+    let done = ok(json!({"output": {}, "usage": {"agent_tasks": 1, "usd": 4.0}}));
+    let effects = e.complete(&child, done, T0 + MIN).unwrap();
+    assert!(effects.start.is_empty());
+    assert_eq!(effects.status, RunStatus::Failed);
+    assert_eq!(error(&e), "budget: spent $5.50 of the $5.00 limit");
+    assert_eq!(e.spent(T0 + MIN).unwrap().usd, 5.5);
+}
+
+#[test]
 fn a_used_up_limit_leaves_the_smallest_slice() {
     let parent: flow::schema::Budget =
         serde_yaml_ng::from_str("{ usd: 2, wall_clock: 1m, max_agent_tasks: 2 }").unwrap();

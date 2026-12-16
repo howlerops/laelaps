@@ -11,6 +11,7 @@
 //! | `run` | `{org_id, child}` | the task's status, after the outside agent answered |
 //! | `status` | `{org_id, child}` | `{state, text?, error?}` |
 //! | `cancel` | `{org_id, child}` | `{}` |
+//! | `spend` | `{org_id, thread_ids}` | `{usd, threads}`: what the run's child threads spent (M5C-009b) |
 //!
 //! - **Candidates.** The org's published agents (kind `local`: a harness on one of its
 //!   machines, available while the machine is online) and its outside agents (kind
@@ -26,6 +27,10 @@
 //! - **Status.** Read from the task's events: `succeeded` with the agent's last message once
 //!   the run finishes, `input_required` when it waits on an interrupt, `failed` on a
 //!   `RunError`, `cancelled` when the task was dropped, else `running`.
+//! - **Spend.** The Flow DO's budget (M5C-009b) reads what its run spent: the sum over the
+//!   child threads it made, each the whole thread's cumulative cost plus its subagents' (the
+//!   Thread DO's `spend`). A thread of another org is refused; one that does not exist yet
+//!   counts as nothing.
 //! - **Saved schemas.** `GET /v1/a2a/schemas` (member), `PUT /v1/a2a/schemas/{name}`
 //!   (`{schema}`, admin, `flow_schema.set`) and `DELETE /v1/a2a/schemas/{name}` (admin,
 //!   `flow_schema.delete`) keep the org's named output schemas (D1 `flow_schemas`), which a
@@ -92,6 +97,47 @@ pub struct Child {
     /// The text it was asked (an outside agent's ask sends it on `run`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt: Option<String>,
+}
+
+/// The most child threads one `spend` reads.
+pub const MAX_SPEND_THREADS: usize = 500;
+
+/// `spend`'s body: the run's child threads.
+#[derive(Debug, Clone, Deserialize)]
+pub struct SpendRequest {
+    pub org_id: String,
+    pub thread_ids: Vec<String>,
+}
+
+/// What a flow run's child threads have spent in USD: `{usd, threads}`.
+pub async fn spend(
+    db: &impl Db,
+    threads: &impl Threads,
+    request: &SpendRequest,
+) -> Result<Value, ApiError> {
+    if request.thread_ids.len() > MAX_SPEND_THREADS {
+        return Err(bad(format!(
+            "at most {MAX_SPEND_THREADS} threads in one spend"
+        )));
+    }
+    let ids: std::collections::BTreeSet<&str> =
+        request.thread_ids.iter().map(String::as_str).collect();
+    let mut usd = 0.0;
+    for thread_id in &ids {
+        if !is_valid_id(thread_id) {
+            return Err(bad("thread_ids are thread ids"));
+        }
+        let owner = crate::db::queries::thread_org(db, thread_id)
+            .await
+            .map_err(db_error)?;
+        match owner.as_deref() {
+            Some(org) if org == request.org_id => usd += threads.spend(thread_id).await?,
+            // Not mapped yet (a start that never reached the hub): nothing spent.
+            None => {}
+            Some(_) => return Err(ApiError::not_found(format!("no thread {thread_id}"))),
+        }
+    }
+    Ok(json!({ "usd": (usd * 1e6).round() / 1e6, "threads": ids.len() }))
 }
 
 /// `run`, `status` and `cancel`'s body.

@@ -23,6 +23,7 @@ struct Fakes {
     refuse: RefCell<bool>,
     cancels: RefCell<Vec<(String, String, String)>>,
     dropped: RefCell<std::collections::BTreeSet<String>>,
+    spends: RefCell<BTreeMap<String, f64>>,
 }
 
 fn envelope(thread: &str, task: &str, seq: u64, event: Value) -> Envelope {
@@ -112,6 +113,10 @@ impl Threads for Fakes {
             idempotency_key.to_owned(),
         ));
         Ok(())
+    }
+
+    async fn spend(&self, thread_id: &str) -> Result<f64, ApiError> {
+        Ok(self.spends.borrow().get(thread_id).copied().unwrap_or(0.0))
     }
 
     async fn task_events(&self, thread_id: &str, task_id: &str) -> Result<TaskLog, ApiError> {
@@ -963,4 +968,41 @@ fn push_configs_are_made_read_listed_and_deleted_per_task() {
     });
     assert_eq!(w.rpc(&secret, &agent, bad)["error"]["code"], -32602);
     assert_eq!(rows(&w.db, "SELECT task_id FROM a2a_tasks").len(), 1);
+}
+
+#[test]
+fn a_flow_runs_spend_is_its_child_threads_spend() {
+    // M5C-009b: the Flow DO's budget reads the sum over the threads its run made.
+    let w = world();
+    let _other = seed_org(&w.db, "org_b", "usr_b");
+    for (thread, org) in [
+        ("th_one", "org_a"),
+        ("th_two", "org_a"),
+        ("th_theirs", "org_b"),
+    ] {
+        let mapped = block_on(crate::db::queries::claim_thread_host(
+            &w.db, thread, org, "mch_a",
+        ))
+        .expect("claim");
+        assert!(mapped);
+    }
+    w.threads.spends.borrow_mut().insert("th_one".into(), 1.25);
+    w.threads.spends.borrow_mut().insert("th_two".into(), 0.5);
+    let spend = |ids: &[&str]| {
+        let request = flow_steps::SpendRequest {
+            org_id: "org_a".into(),
+            thread_ids: ids.iter().map(|id| (*id).to_owned()).collect(),
+        };
+        block_on(flow_steps::spend(&w.db, &w.threads, &request))
+    };
+    // A thread named twice counts once; one not mapped yet has spent nothing.
+    let answer = spend(&["th_one", "th_two", "th_one", "th_later"]).expect("spend");
+    assert_eq!(answer["usd"], 1.75);
+    assert_eq!(answer["threads"], 3);
+    assert_eq!(spend(&[]).expect("none")["usd"], 0.0);
+    // Another org's thread is not this run's.
+    let refused = spend(&["th_one", "th_theirs"]).expect_err("other org");
+    assert_eq!(refused.status, 404);
+    let bad = spend(&["not a thread"]).expect_err("bad id");
+    assert_eq!(bad.status, 400);
 }

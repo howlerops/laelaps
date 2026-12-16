@@ -6,9 +6,9 @@
 //! what remains of the parent's budget when the step starts ([`crate::budget::remaining`]),
 //! and the host takes the smaller of that and the child flow's own ([`budget_slice`]) when it
 //! loads the child flow. When the child ends, the host reports what it used in the step's
-//! output as `usage: {agent_tasks, iterations}`, and the parent counts it against its own
-//! limits; the child's dollars reach the parent through the host's
-//! [`crate::budget::UsageSource`], which counts a run's subflows with it.
+//! output as `usage: {agent_tasks, iterations, usd}`, and the parent counts it against its own
+//! limits, the dollars on top of what the host's [`crate::budget::UsageSource`] reads for the
+//! parent's own work. A running child stays inside its slice.
 
 use serde_json::{Map, Value};
 

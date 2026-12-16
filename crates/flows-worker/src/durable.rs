@@ -17,6 +17,13 @@
 //! service binding `A2A`, for the run's `org_id`; while one is open the alarm reads it every
 //! [`POLL_MS`]. `GET` shows a running agent row's `child` (`{agent_id, thread_id, task_id}`).
 //!
+//! **Budget** (M5C-009b). When the run's budget has `usd`, every event but a cancel or a
+//! pause, and every alarm, first reads what the run has spent: the A2A Worker's `spend` sums
+//! the child threads its agent steps made (`child_threads`), and the engine adds what its
+//! finished subflows reported. [`flow::budget::enforce`] then stops the run past the limit,
+//! with `budget: spent $X of the $Y limit`. The last figure read is kept (`flow_meta`
+//! `usd_spent`) for when the hub does not answer.
+//!
 //! After an eviction or a restart the first request or alarm calls [`Engine::recover`], which
 //! starts again only the steps that were running, with their idempotency keys.
 
@@ -48,6 +55,8 @@ const A2A_BINDING: &str = "A2A";
 const DEV_FIXTURES_HEADER: &str = "x-sm-dev-fixtures";
 const ORG_KEY: &str = "org_id";
 const DEV_KEY: &str = "dev";
+/// The run's dollars as last read (M5C-009b).
+const USD_KEY: &str = "usd_spent";
 
 #[durable_object]
 pub struct Flow {
@@ -210,6 +219,35 @@ impl StepRunner for Runner<'_> {
                 worker::console_log!("flow {run_id}: cancel {}: {error}", row.key);
             }
         }
+    }
+}
+
+/// The run's dollars (M5C-009b): what its child threads spent, from the A2A Worker.
+struct HubUsage<'a> {
+    env: &'a Env,
+    dev: bool,
+    org_id: Option<String>,
+    threads: Vec<String>,
+    /// The figure this read got, kept for the next event.
+    read: Cell<Option<f64>>,
+}
+
+impl flow::budget::UsageSource for HubUsage<'_> {
+    async fn usd_spent(&self, _run_id: &str) -> Result<f64, String> {
+        let usd = match &self.org_id {
+            Some(org_id) if !self.threads.is_empty() => {
+                let body = json!({ "org_id": org_id, "thread_ids": self.threads });
+                let answer = hub(self.env, self.dev, "spend", &body)
+                    .await
+                    .map_err(|(status, message)| format!("spend: status {status}: {message}"))?;
+                answer["usd"]
+                    .as_f64()
+                    .ok_or_else(|| "spend: no usd in the answer".to_owned())?
+            }
+            _ => 0.0,
+        };
+        self.read.set(Some(usd));
+        Ok(usd)
     }
 }
 
@@ -392,6 +430,50 @@ impl Flow {
         Ok(())
     }
 
+    /// Reads the run's dollars and stops it past its budget (M5C-009b). Does nothing when
+    /// the budget has no `usd` or the run has ended.
+    async fn enforce(&self, engine: &mut Engine<SqlFlowStore>, now: u64) {
+        let Ok(Some(run)) = flow::engine::FlowStore::load_run(engine.store()) else {
+            return;
+        };
+        let limited = run.flow.budget.as_ref().is_some_and(|b| b.usd.is_some());
+        if run.status.is_final() || !limited {
+            return;
+        }
+        let agents = self.agents();
+        if let Some(last) = agents.meta(USD_KEY).and_then(|v| v.parse::<f64>().ok()) {
+            engine.set_usd_spent(last);
+        }
+        let usage = HubUsage {
+            env: &self.env,
+            dev: agents.meta(DEV_KEY).as_deref() == Some("1"),
+            org_id: agents.meta(ORG_KEY),
+            threads: agents.threads(),
+            read: Cell::new(None),
+        };
+        let run_id = run.run_id;
+        let enforced = match flow::budget::enforce(engine, &usage, now).await {
+            Ok(enforced) => enforced,
+            Err(error) => {
+                worker::console_log!("flow {run_id}: budget: {error}");
+                return;
+            }
+        };
+        match enforced.usage_error {
+            Some(error) => worker::console_log!("flow {run_id}: {error} (kept the last figure)"),
+            None => {
+                if let Some(usd) = usage.read.get()
+                    && let Err(error) = agents.set_meta(USD_KEY, &usd.to_string())
+                {
+                    worker::console_log!("flow {run_id}: budget: {error}");
+                }
+            }
+        }
+        if let Err(error) = self.apply(engine, &run_id, enforced.effects, now).await {
+            worker::console_log!("flow {run_id}: budget: {error}");
+        }
+    }
+
     /// Once per instance: the steps that were running when the last one went away.
     async fn recover(&self, engine: &mut Engine<SqlFlowStore>, now: u64) {
         if self.recovered.replace(true) {
@@ -442,6 +524,10 @@ impl Flow {
         };
         if rest != ["start"] {
             self.recover(&mut engine, now).await;
+        }
+        // Dollars first, so the event is checked against what the run has spent.
+        if method == "POST" && !matches!(rest, ["start"] | ["cancel"] | ["pause"]) {
+            self.enforce(&mut engine, now).await;
         }
         let effects = match (method.as_str(), rest) {
             ("GET", []) => {
@@ -536,6 +622,16 @@ impl DurableObject for Flow {
             Ok(Some(run)) => run.run_id,
             _ => return Response::ok("no run"),
         };
+        self.enforce(&mut engine, now).await;
+        if engine.run_id().is_ok()
+            && flow::engine::FlowStore::load_run(engine.store())
+                .ok()
+                .flatten()
+                .is_some_and(|run| run.status.is_final())
+        {
+            // The budget just stopped it: nothing left to read.
+            return Response::ok("ended");
+        }
         self.poll(&mut engine, &run_id, now).await;
         match engine.alarm(now) {
             Ok(effects) => {

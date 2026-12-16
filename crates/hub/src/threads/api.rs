@@ -44,6 +44,7 @@
 //! | `GET  /internal/threads/{id}/tasks/{task}/events` | `{events: [...]}`: one task's envelopes (A2A, M1A-005a) |
 //! | `POST /internal/threads/{id}/tasks/{task}/cancel` | a cancel the hub asked for (cascade, `cancel_task`) |
 //! | `GET  /internal/threads/{id}/fleet-context`       | `{machine_id, agent, parent}` |
+//! | `GET  /internal/threads/{id}/spend`               | `{usd}`: the whole thread's spend (M5C-009b) |
 //!
 //! The subscription WebSocket (`GET /v1/threads/{id}/subscribe`) needs the runtime and lives in
 //! `do/thread.rs`; its messages come from [`ThreadCore::catch_up`].
@@ -356,6 +357,7 @@ fn route<S: ThreadStore>(
                 .ok_or_else(|| ApiError::invalid_request("task_id is required"))?;
             core.subagents(task_id)
         }
+        ("GET", ["internal", "threads", _, "spend"]) => core.spend(),
         ("GET", ["internal", "threads", _, "tasks", task_id, "state"]) => core.task_state(task_id),
         ("GET", ["internal", "threads", _, "tasks", task_id, "events"]) => {
             core.task_events(task_id)

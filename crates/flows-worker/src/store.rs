@@ -9,7 +9,7 @@ use worker::{SqlStorage, SqlStorageValue};
 
 use crate::agent::TaskRow;
 
-const SCHEMA: [&str; 4] = [
+const SCHEMA: [&str; 5] = [
     "CREATE TABLE IF NOT EXISTS flow_runs (
        run_id TEXT PRIMARY KEY, status TEXT NOT NULL, created_ms INTEGER NOT NULL,
        updated_ms INTEGER NOT NULL, json TEXT NOT NULL)",
@@ -22,6 +22,9 @@ const SCHEMA: [&str; 4] = [
     "CREATE TABLE IF NOT EXISTS flow_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
     // M5C-003b: an agent step's open attempt (crate::agent::TaskRow), keyed by its idempotency key.
     "CREATE TABLE IF NOT EXISTS agent_tasks (key TEXT PRIMARY KEY, json TEXT NOT NULL)",
+    // M5C-009b: every child thread the run's agent steps made, kept after the attempt ends,
+    // so the budget can read what they spent.
+    "CREATE TABLE IF NOT EXISTS child_threads (thread_id TEXT PRIMARY KEY)",
 ];
 
 pub struct SqlFlowStore {
@@ -131,7 +134,11 @@ impl AgentStore {
         self.rows().iter().any(|row| row.key == key)
     }
 
+    /// Saves an open attempt; its child thread is recorded for the budget too.
     pub fn save(&self, row: &TaskRow) -> Result<(), String> {
+        if let Some(thread_id) = row.child["thread_id"].as_str() {
+            self.add_thread(thread_id)?;
+        }
         let json = serde_json::to_string(row).map_err(|e| e.to_string())?;
         self.run(
             "INSERT INTO agent_tasks (key, json) VALUES (?, ?)
@@ -142,6 +149,31 @@ impl AgentStore {
 
     pub fn remove(&self, key: &str) -> Result<(), String> {
         self.run("DELETE FROM agent_tasks WHERE key = ?", vec![text(key)])
+    }
+
+    /// Records a child thread of the run (once).
+    pub fn add_thread(&self, thread_id: &str) -> Result<(), String> {
+        self.run(
+            "INSERT INTO child_threads (thread_id) VALUES (?) ON CONFLICT (thread_id) DO NOTHING",
+            vec![text(thread_id)],
+        )
+    }
+
+    /// Every child thread the run made, in order.
+    pub fn threads(&self) -> Vec<String> {
+        #[derive(Deserialize)]
+        struct ThreadRow {
+            thread_id: String,
+        }
+        let rows: Vec<ThreadRow> = self
+            .sql
+            .exec(
+                "SELECT thread_id FROM child_threads ORDER BY thread_id",
+                None,
+            )
+            .and_then(|cursor| cursor.to_array())
+            .unwrap_or_default();
+        rows.into_iter().map(|row| row.thread_id).collect()
     }
 }
 

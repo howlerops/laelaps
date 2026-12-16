@@ -120,6 +120,9 @@ pub trait Threads {
         thread_id: &str,
         task_id: &str,
     ) -> impl Future<Output = Result<TaskLog, ApiError>>;
+    /// What `thread_id` has spent in USD, all its tasks and subagents (M5C-009b,
+    /// `GET /internal/threads/{id}/spend`). A thread that does not exist has spent nothing.
+    fn spend(&self, thread_id: &str) -> impl Future<Output = Result<f64, ApiError>>;
     /// Cancels `task_id` (`POST /v1/threads/{id}/cancel`) as `actor` (M1A-005c).
     fn cancel(
         &self,
