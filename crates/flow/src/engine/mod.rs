@@ -36,7 +36,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::schema::{ActionSpec, Budget, Flow, Input, Step, StepKind};
-use crate::steps::{human, subflow};
+use crate::steps::{human, run, subflow};
 use eval::Scope;
 
 /// The longest wait between two attempts of a step.
@@ -236,7 +236,8 @@ pub struct StartStep {
     /// A human step: the `Interrupt` turn event to raise and push ([`crate::steps::human`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub interrupt: Option<Value>,
-    /// An action's `with`, or a subflow's `inputs`, with their templates rendered.
+    /// An action's `with`, or a subflow's `inputs`, with their templates rendered; for a `run`
+    /// step, its `command` (each value shell-quoted), `cwd` and `env` ([`crate::steps::run`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub with: Option<Map<String, Value>>,
     /// A subflow: the parent's budget, the most the child may have
@@ -479,7 +480,14 @@ impl Pass<'_> {
                 subflow::inputs(spec, |text| scope.render(text))
                     .map_err(|error| format!("subflow.{error}"))?,
             ),
-            _ => None,
+            _ => match &step.run {
+                Some(spec) => Some(run::rendered(
+                    spec,
+                    |text| scope.render_shell(text),
+                    |text| scope.render(text),
+                )?),
+                None => None,
+            },
         };
         let budget = step
             .subflow

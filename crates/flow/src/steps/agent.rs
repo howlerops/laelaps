@@ -179,7 +179,12 @@ pub enum SchemaSource<'a> {
 /// Reads `output.schema`: JSON text that starts with `{` is the schema itself; anything else
 /// names one.
 pub fn schema_source(spec: &OutputSpec) -> Result<SchemaSource<'_>, String> {
-    let text = spec.schema.trim();
+    schema_source_text(&spec.schema)
+}
+
+/// [`schema_source`] for the text itself (a judge's `judge.schema` reads the same way).
+pub fn schema_source_text(text: &str) -> Result<SchemaSource<'_>, String> {
+    let text = text.trim();
     if !text.starts_with('{') {
         return Ok(SchemaSource::Named(text));
     }

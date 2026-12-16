@@ -26,6 +26,7 @@ use flow::Flow as FlowFile;
 use flow::engine::drive::{Started, StepRunner, drive};
 use flow::engine::{Effects, Engine, EngineError, StartStep, StepFailure, StepOutcome, StepRef};
 use flow::steps::agent::{self as agent_step, Candidate, SchemaSource};
+use flow::steps::judge;
 use serde_json::{Map, Value, json};
 // `#[durable_object]` expands to wasm-bindgen code that expects `wasm_bindgen` in scope.
 use worker::wasm_bindgen;
@@ -126,24 +127,32 @@ impl Runner<'_> {
             .as_ref()
             .ok_or_else(|| refused(format!("step {} names no agent", step.step_ref.step_id)))?;
         let selection = agent_step::selection(agent).map_err(refused)?;
-        let schema: Option<Map<String, Value>> =
-            match &step.step.output {
-                None => None,
-                Some(spec) => {
-                    match agent_step::schema_source(spec).map_err(refused)? {
-                        SchemaSource::Inline(schema) => Some(schema),
-                        SchemaSource::Named(name) => {
-                            let body = json!({ "org_id": org_id, "name": name });
-                            let answer = hub(self.env, self.dev, "schema", &body).await.map_err(
-                                |error| hub_outcome(&format!("load the schema `{name}`"), error),
-                            )?;
-                            Some(answer["schema"].as_object().cloned().ok_or_else(|| {
-                                refused(format!("the schema `{name}` is not an object"))
-                            })?)
-                        }
-                    }
-                }
-            };
+        let judge_spec = step.step.judge.as_ref();
+        let source = match (judge_spec, &step.step.output) {
+            (Some(spec), _) => Some(judge::source(spec).map_err(refused)?),
+            (None, Some(spec)) => Some(agent_step::schema_source(spec).map_err(refused)?),
+            (None, None) => None,
+        };
+        let own: Option<Map<String, Value>> = match source {
+            None => None,
+            Some(SchemaSource::Inline(schema)) => Some(schema),
+            Some(SchemaSource::Named(name)) => {
+                let body = json!({ "org_id": org_id, "name": name });
+                let answer = hub(self.env, self.dev, "schema", &body)
+                    .await
+                    .map_err(|error| hub_outcome(&format!("load the schema `{name}`"), error))?;
+                Some(
+                    answer["schema"]
+                        .as_object()
+                        .cloned()
+                        .ok_or_else(|| refused(format!("the schema `{name}` is not an object")))?,
+                )
+            }
+        };
+        let schema = match judge_spec {
+            Some(spec) => Some(judge::schema(spec, own.unwrap_or_default())),
+            None => own,
+        };
         let answer = hub(
             self.env,
             self.dev,
@@ -160,7 +169,8 @@ impl Runner<'_> {
         let answer = hub(self.env, self.dev, "start", &body)
             .await
             .map_err(|error| hub_outcome("start the agent's task", error))?;
-        let row = TaskRow::new(task, answer["child"].clone());
+        let mut row = TaskRow::new(task, answer["child"].clone());
+        row.judge = judge_spec.is_some();
         self.agents
             .save(&row)
             .map_err(|error| hub_failure("save the task", &error))
@@ -169,7 +179,7 @@ impl Runner<'_> {
 
 impl StepRunner for Runner<'_> {
     async fn start(&mut self, step: &StartStep) -> Started {
-        if step.kind != flow::StepKind::Agent.key() {
+        if step.kind != flow::StepKind::Agent.key() && step.kind != flow::StepKind::Judge.key() {
             return start_builtin(step);
         }
         // Started already (a recovery): the hub has its task, the alarm reads it.

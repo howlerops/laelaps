@@ -17,9 +17,14 @@
 //!    thread); otherwise the attempt completes with the child's ids
 //!    ([`flow::steps::agent::with_child`]). A failed or cancelled task fails the attempt in a
 //!    way `retries` may try again.
+//!
+//! A `judge` step (M5C-006) runs the same way: its schema is `judge.schema` joined with the
+//! verdict shape ([`flow::steps::judge::schema`]), and its `verdict` and `notes` are lifted out of
+//! the answer ([`flow::steps::judge::lift`]).
 
 use flow::engine::{StepFailure, StepOutcome};
 use flow::steps::agent::{AgentTask, ChildTask, Reply, reply, with_child};
+use flow::steps::judge;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -40,6 +45,9 @@ pub struct TaskRow {
     pub corrections: u32,
     /// Whether an outside agent still has to be asked (`run`).
     pub ask: bool,
+    /// A judge step (M5C-006): its `verdict` and `notes` are lifted out of the answer.
+    #[serde(default)]
+    pub judge: bool,
     pub task: AgentTask,
 }
 
@@ -54,6 +62,7 @@ impl TaskRow {
             child,
             corrections: 0,
             ask,
+            judge: false,
             task,
         }
     }
@@ -105,7 +114,14 @@ pub fn next(row: &TaskRow, status: &Value) -> Next {
         "succeeded" => {
             let text = status["text"].as_str().unwrap_or_default();
             match reply(&row.task, text, row.corrections) {
-                Reply::Done(outcome) => Next::Complete(with_child(outcome, &row.child_task())),
+                Reply::Done(outcome) => {
+                    let outcome = if row.judge {
+                        judge::lift(outcome)
+                    } else {
+                        outcome
+                    };
+                    Next::Complete(with_child(outcome, &row.child_task()))
+                }
                 Reply::Correct { message } => Next::Correct {
                     // An outside agent's correction is a new ask: it gets the whole story.
                     prompt: if row.child["kind"] == "outside" {
@@ -170,6 +186,31 @@ mod tests {
             task,
             json!({"agent_id": "agt_1", "kind": kind, "thread_id": "th_1", "task_id": "tk_1"}),
         )
+    }
+
+    #[test]
+    fn a_judge_row_lifts_its_verdict() {
+        let mut judge_row = row("local", true);
+        judge_row.judge = true;
+        let next = next(
+            &judge_row,
+            &json!({"state": "succeeded",
+                    "text": "{\"ok\": true, \"verdict\": \"approve\", \"notes\": \"fine\"}"}),
+        );
+        let Next::Complete(StepOutcome::Succeeded(fields)) = next else {
+            panic!("{next:?}")
+        };
+        assert_eq!(fields["verdict"], "approve");
+        assert_eq!(fields["notes"], "fine");
+        assert_eq!(fields["task"]["task_id"], "tk_1");
+        // A row saved before judges existed reads as an agent step.
+        let old: TaskRow = serde_json::from_value({
+            let mut v = serde_json::to_value(row("local", false)).unwrap();
+            v.as_object_mut().unwrap().remove("judge");
+            v
+        })
+        .unwrap();
+        assert!(!old.judge);
     }
 
     #[test]

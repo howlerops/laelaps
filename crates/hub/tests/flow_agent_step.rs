@@ -348,3 +348,35 @@ fn a_named_schema_is_the_orgs_saved_one() {
     assert_eq!(done["status"], "failed", "{done}");
     assert!(mock.methods().is_empty());
 }
+
+#[test]
+fn a_judge_step_ends_with_its_verdict() {
+    // M5C-006: a judge runs as an agent step; its verdict drives the next step's `when`.
+    let _serial = serial();
+    let mock = MockAgent::start(false);
+    mock.then(says(r#"{"verdict": "approve", "notes": "ship it"}"#));
+    let agent = add_outside(&mock);
+    let run = unique("flow", "judge");
+    let file = format!(
+        r#"
+flow: live-judge
+steps:
+  - id: review
+    agent: 'id:{agent}'
+    prompt: 'Review the change'
+    judge: {{ schema: '{{"type":"object"}}', verdicts: [approve, changes] }}
+  - id: ship
+    when: "steps.review.verdict == 'approve'"
+    action: flow.noop
+"#
+    );
+    let started = start(&run, &file);
+    assert_eq!(started.status, 201, "start: {}", started.body);
+    let done = finished(&run);
+    assert_eq!(done["status"], "succeeded", "{done}");
+    let review = row(&done, "review");
+    assert_eq!(review["output"]["verdict"], "approve", "{done}");
+    assert_eq!(review["output"]["notes"], "ship it", "{done}");
+    assert_eq!(row(&done, "ship")["status"], "succeeded", "{done}");
+    assert_eq!(mock.methods(), ["SendMessage"]);
+}

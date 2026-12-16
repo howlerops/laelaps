@@ -6392,6 +6392,8 @@ items:
     title: 'flow steps: run (workspace exec) + judge (verdict schema)'
     milestone: M5c
     phase: P6
+    status: "done"
+    evidence: 'flow::steps::run: WorkspaceExec trait, ExecRequest from the attempt (command rendered with each {{ }} value shell-quoted, cwd and env rendered plainly, the step timeout, the idempotency key), outcome with exit_code/stdout/stderr (last 16 KiB per stream, host redactor then secret-named env values hidden); non-zero exit is a finished step, an exec error fails retryably. flow::steps::judge: judge.schema (inline or named) joined with the {verdict, notes} shape (verdict in judge.verdicts), verdict and notes lifted out; drives a loop to approve in a test. The Flow DO runs judge steps as agent steps (live flow_agent_step a_judge_step_ends_with_its_verdict). Running run steps over the tunnel is M5C-006b. step_run_judge 8 passed. Report: docs/ledger/reports/M5C-006.md'
     deps: [M5C-003]
     paths:
       - 'crates/flow/src/steps/run*'
@@ -6405,6 +6407,28 @@ items:
       - 'judge enforces the {verdict, notes} schema and drives a loop in a test'
     verify:
       - 'cargo test -p flow --test step_run_judge'
+
+  - id: M5C-006b
+    title: 'Flow DO runs run steps through the runner exec over the tunnel'
+    milestone: M5c
+    phase: P6
+    size: M
+    risk: medium
+    deps: [M5C-006, M5C-008]
+    paths:
+      - 'crates/flows-worker/src/**'
+      - 'crates/hub/src/a2a/flow_steps.rs'
+      - 'crates/hub/src/machines/**'
+      - 'crates/runner/src/**'
+      - 'crates/hub/tests/flow_run_step.rs'
+    context:
+      - 'docs/ledger/reports/M5C-006.md (left for later)'
+      - 'docs/specs/connect.md §4 (exec frames)'
+    acceptance:
+      - 'A run step of a Flow DO run executes on the workspace''s machine through a WorkspaceExec that sends the command over the runner''s tunnel (a non-interactive exec, not the opt-in sm connect pipe), once per idempotency key, with the step timeout enforced on the runner, and completes the step with run::outcome using the hub redactor'
+      - 'No machine or tunnel down fails the attempt retryably; a restart of the DO mid-command does not run it twice'
+    verify:
+      - 'bash scripts/hub-test.sh flow_run_step'
 
   - id: M5C-007
     title: 'flow steps: human gate + action + subflow'
