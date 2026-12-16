@@ -6312,6 +6312,7 @@ items:
     title: 'flow steps: agent (task on a local, managed or BYO agent) with structured output'
     milestone: M5c
     phase: P6
+    status: "done"
     deps: [M5C-002, M2-005]
     paths:
       - 'crates/flow/src/steps/agent*'
@@ -6323,6 +6324,27 @@ items:
       - 'Agent selected by id/label/skill; prompt template rendered from inputs and prior outputs; output validated against JSON Schema (retry once with the validation error); the child task is linked to the flow run and surfaces as Subagent* events'
     verify:
       - 'cargo test -p flow --test step_agent'
+    evidence: 'flow::steps::agent: selection (id/label/skill, model hint, harness) and pick (available, harness, lowest id); the prompt rendered by the engine from inputs and earlier outputs plus the schema; output checked against its JSON Schema (validator agrees with jsonschema on 32 cases), sent back once with the errors, a second miss fails retryably; the task carries the FlowLink (sub_ + idempotency key) so the run maps it to SubagentStarted/Finished and nests the child events. step_agent 10 passed. Host wiring is M5C-003b. Report: docs/ledger/reports/M5C-003.md'
+
+  - id: M5C-003b
+    title: 'Flow DO runs agent steps: picks from the registry, starts the child task, reads the reply with one correction'
+    milestone: M5c
+    phase: P6
+    size: M
+    risk: medium
+    deps: [M5C-003, M5C-010]
+    paths:
+      - 'crates/flows-worker/src/**'
+      - 'crates/hub/src/flows/**'
+      - 'crates/hub/tests/flow_agent_step.rs'
+    context:
+      - 'docs/ledger/reports/M5C-003.md (left for later)'
+      - 'crates/flow/src/steps/agent.rs'
+    acceptance:
+      - 'An agent step started by the Flow DO picks an agent of the run''s org (local, managed or outside) with flow::steps::agent::pick, starts the child task in its own thread with the FlowLink (deduped by the idempotency key), sends one correction when the reply misses the schema, and completes the step with the child''s ids; the run''s SubagentStarted carries the child thread and task ids'
+      - 'A named output schema (path or id) is resolved from the flow''s repo or the org''s saved schemas'
+    verify:
+      - 'bash scripts/hub-test.sh flow_agent_step'
 
   - id: M5C-004
     title: 'flow steps: parallel / map with join modes and concurrency limit'
