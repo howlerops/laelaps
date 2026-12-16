@@ -2,7 +2,7 @@
 
 _Rewritten by `scripts/ledger-status.py` on every ledger commit._
 
-done 249/329 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
+done 250/329 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
 
 ## Per phase
 
@@ -14,7 +14,7 @@ done 249/329 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | P3 | 68 | 68 | 0 |
 | P4 | 68 | 39 | 0 |
 | P5 | 34 | 15 | 0 |
-| P6 | 24 | 2 | 0 |
+| P6 | 24 | 3 | 0 |
 | P7 | 5 | 1 | 0 |
 
 ## P2 open items
@@ -97,7 +97,6 @@ done 249/329 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | M5-011 | worker | rust | todo | netprofile: tailnet + gateway profiles (per spike outcome) |
 | M5-012 | worker | rust | todo | Cloudflare Tunnel + Access path (+ non-HTTP fallback gateway image) |
 | M5-review | leader | rust | todo | M5 exit review |
-| M5C-002 | worker | rust | todo | flow engine core: Flow Durable Object with alarms |
 | M5C-003 | worker | rust | todo | flow steps: agent (task on a local, managed or BYO agent) with structured output |
 | M5C-004 | worker | rust | todo | flow steps: parallel / map with join modes and concurrency limit |
 | M5C-005 | worker | rust | todo | flow steps: loop with until/while, max_iterations, no-progress detection |

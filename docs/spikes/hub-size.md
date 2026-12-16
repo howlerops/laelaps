@@ -207,3 +207,25 @@ Measured with `cargo run -p cli -- e2e tracer`, on this tree, in the same run co
   Dropping the name section alone cannot reach it; the rest of the gzip bundle is hub, protocol,
   serde, axum and workers-rs code, which this item may not change. See the MVP-000f report for
   the blocked_on note.
+
+## After M5C-002 (2026-12-16)
+
+The flow engine (crates/flow: the step state machine, `serde_yaml_ng` and the `cel` interpreter with
+its ANTLR parser) took the hub over the 1 MiB budget when the Flow DO was in the hub. Measured on
+this tree with worker-build and `cli wasm strip-names`, gzip -9 of `index_bg.wasm` plus `index.js`:
+
+| Hub build | Bundle gzip -9 |
+| --- | ---: |
+| main before M5C-002 (with M2-007b AG-UI) | 981,339 |
+| with the Flow DO and the whole flow crate | about 1,356,000 |
+| the same, CEL stubbed out | 1,154,549 |
+| the same, CEL stubbed and YAML replaced by JSON | 1,077,679 |
+
+So CEL is about 200 KB, YAML about 77 KB and the engine itself about 96 KB of the gzip bundle; even
+without CEL and YAML the hub was over budget. The Flow DO moved to its own Worker, `sm-hub-flows`
+(crates/flows-worker), which the hub binds by `script_name` like the Workspace DO. The tracer now
+builds and checks both bundles: the hub at 980,079 bytes (957.1 KiB) and the Flow DO Worker at
+536,234 bytes (523.7 KiB), both under 1,048,576.
+
+The hub has about 67 KB of gzip headroom left. The next large hub feature should check the tracer's
+number before it lands, and the per-crate table above is the place to look for savings.

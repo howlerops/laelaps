@@ -23,10 +23,10 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
-      - name: Hub builds for wasm32
-        run: cargo build -p hub --target wasm32-unknown-unknown
+      - name: Hub and Flow DO Workers build for wasm32
+        run: cargo build -p hub -p flows-worker --target wasm32-unknown-unknown
       - name: No tokio runtime in the hub
-        run: bash scripts/check-no-tokio-runtime.sh hub
+        run: bash scripts/check-no-tokio-runtime.sh hub && bash scripts/check-no-tokio-runtime.sh flows-worker
 
   macos:
     runs-on: macos-latest

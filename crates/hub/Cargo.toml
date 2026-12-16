@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
-description = "The hub Cloudflare Worker (wasm32, no tokio): routes and Durable Objects (thread, machine, flow), D1, R2, queues."
+description = "The hub Cloudflare Worker (wasm32, no tokio): routes and Durable Objects (thread, machine), D1, R2, queues."
 
 # cdylib for worker-build (wasm32); rlib so `cargo test -p hub` builds natively.
 [lib]
@@ -139,4 +139,8 @@ required-features = ["live"]
 
 [[test]]
 name = "fleet_route"
+required-features = ["live"]
+
+[[test]]
+name = "flow_do"
 required-features = ["live"]

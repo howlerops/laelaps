@@ -36,7 +36,8 @@ const CLIENT_TIMEOUT: Duration = Duration::from_secs(60);
 pub(super) const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 /// Cargo profile for the hub bundle; the same name is in `crates/hub/wrangler.toml` `[build]`.
 const WASM_PROFILE: &str = "wasm-release";
-/// The gzip'd hub bundle must stay under this (MVP-000a acceptance: gzip < 1 MiB).
+/// The gzip'd hub bundle must stay under this (MVP-000a acceptance: gzip < 1 MiB). The Flow DO
+/// Worker (crates/flows-worker, M5C-002) has the same budget.
 const BUNDLE_LIMIT_GZIP: u64 = 1024 * 1024;
 
 /// The acp-mock script: one prompt turn with text, a tool call that needs permission (the
@@ -102,6 +103,10 @@ pub(super) async fn interrupted() {
 }
 
 async fn tracer(work: &TempDir) -> Result<()> {
+    // The Flow DO Worker the hub binds by script_name: built and size-checked here; the tracer's
+    // wrangler session runs the hub alone (the tracer starts no flow).
+    let flows_dir = flows_worker_dir(&hub_dir()?)?;
+    build_hub(&flows_dir, work).await?;
     let observed = stack::local_hub(work, &[], |base| async move {
         println!("== runner core (acp-mock + bridge + tunnel) and headless client");
         let machine_id = create_machine(&base).await?;
@@ -123,8 +128,22 @@ async fn tracer(work: &TempDir) -> Result<()> {
     Ok(())
 }
 
-/// Builds the hub bundle with worker-build (`WASM_PROFILE`) and strips its names. Shared with
-/// the other hub-backed e2e checks.
+/// `crates/flows-worker` next to `crates/hub`.
+fn flows_worker_dir(hub_dir: &Path) -> Result<PathBuf> {
+    let dir = hub_dir
+        .parent()
+        .context("crates/hub has no parent")?
+        .join("flows-worker");
+    ensure!(
+        dir.join("wrangler.toml").is_file(),
+        "no {}/wrangler.toml",
+        dir.display()
+    );
+    Ok(dir)
+}
+
+/// Builds a Worker bundle (the hub, or the Flow DO Worker) with worker-build (`WASM_PROFILE`),
+/// strips its names and checks its size. Shared with the other hub-backed e2e checks.
 pub(super) async fn build_hub(hub_dir: &Path, work: &TempDir) -> Result<()> {
     let wasm_dir = wasm_target_dir(hub_dir)?;
     println!(
@@ -420,10 +439,13 @@ fn find_hub_dir(start: &Path) -> Option<PathBuf> {
     })
 }
 
-/// Prints the hub bundle size as the Worker ships it: `gzip -9` of `build/index.js` and
+/// Prints a Worker's bundle size as it ships: `gzip -9` of `build/index.js` and
 /// `build/index_bg.wasm`, each compressed on its own and summed. Fails over the limit.
 fn report_bundle(hub_dir: &Path) -> Result<()> {
     let build = hub_dir.join("build");
+    let worker = hub_dir
+        .file_name()
+        .map_or_else(|| "worker".into(), |name| name.to_string_lossy());
     let mut total = 0_u64;
     for name in ["index.js", "index_bg.wasm"] {
         let path = build.join(name);
@@ -441,7 +463,7 @@ fn report_bundle(hub_dir: &Path) -> Result<()> {
     );
     ensure!(
         total < BUNDLE_LIMIT_GZIP,
-        "hub bundle is {total} bytes gzip'd, over the {BUNDLE_LIMIT_GZIP} byte limit"
+        "{worker} bundle is {total} bytes gzip'd, over the {BUNDLE_LIMIT_GZIP} byte limit"
     );
     Ok(())
 }

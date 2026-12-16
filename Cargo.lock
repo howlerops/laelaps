@@ -1048,6 +1048,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "flows-worker"
+version = "0.1.0"
+dependencies = [
+ "flow",
+ "serde",
+ "serde_json",
+ "worker",
+ "worker-macros",
+]
+
+[[package]]
 name = "fluent-uri"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

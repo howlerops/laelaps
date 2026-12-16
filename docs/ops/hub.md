@@ -58,6 +58,13 @@ script fails. `workers/workspace/wrangler.jsonc` has no `env.production` and nee
 image built (M0-008c), so the workflow does not deploy it: `cd workers/workspace && npm ci && npx wrangler deploy`.
 Redeploy it when its code changes.
 
+The Flow DO Worker (`crates/flows-worker`, M5C-002) is deployed by the same workflow, just before the
+hub: `wrangler deploy --env production` in `crates/flows-worker` (Worker `sm-hub-flows-production`, no
+secrets, no other bindings). The hub's `FLOW` binding names its `Flow` class by `script_name`. It is a
+Worker of its own so the flow engine (YAML, CEL, the step state machine, about 520 KiB gzip'd) stays
+out of the hub's bundle, which the tracer holds under 1 MiB gzip'd; the tracer checks the Flow DO
+Worker's bundle against the same budget.
+
 Then set the secrets below. Recovery: [dr.md](dr.md). Alerts: [alerts.md](alerts.md).
 
 ## Secrets (after the first deploy, M2-014a)

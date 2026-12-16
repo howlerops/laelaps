@@ -62,6 +62,7 @@ pub fn router(env: Env) -> Router {
         .merge(crate::workspace_do::dev::routes())
         .merge(crate::dev_fixtures::routes::routes())
         .merge(crate::fleet::routes::routes())
+        .merge(crate::flows::routes::routes())
         .fallback(not_found)
         .layer(middleware::from_fn_with_state(
             SendWrapper::new(env.clone()),
