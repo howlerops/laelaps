@@ -35,8 +35,8 @@
 //! image bytes), and the terminal's own log holds the same messages and replies.
 //!
 //! `cli e2e rc-runner` is not a check: it is the computer alone, against a hub that is already
-//! running, driven by lines on stdin (see [`runner_main`]). `web/tests/rc.spec.js` started it with
-//! the mobile web page as the phone until web/ was retired (M7-009b8); the nsh app's port is M7-009b9.
+//! running, driven by lines on stdin (see [`runner_main`]). `ui/e2e/rc.test.tsx` runs it (through
+//! `ui/e2e/rcctl.mjs`) with the nsh app as the phone (M7-009b9).
 
 use super::stack;
 use std::collections::HashSet;
@@ -93,7 +93,7 @@ const ATTACH_CAP: u64 = 64 * 1024;
 const ANSWER_WAIT: Duration = Duration::from_secs(10);
 const MAX_RECONNECTS: u32 = 5;
 
-/// What the people type, and what the agent says back, in turn order. `web/tests/rc.spec.js`
+/// What the people type, and what the agent says back, in turn order. `ui/e2e/rc.test.tsx`
 /// repeats these strings.
 const USER: [&str; 5] = [
     "start on the computer",
