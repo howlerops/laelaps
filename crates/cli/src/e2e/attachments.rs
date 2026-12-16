@@ -41,7 +41,7 @@ use runner::login::{CredentialStore, Login};
 use runner::server::{self, Options, PermissionMode};
 use runner::trust::TrustStore;
 use runner::tunnel::Timing;
-use serde_json::{Value, json};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use sidecar::bridge::files::FilePolicy;
 use tokio::sync::oneshot;
@@ -378,37 +378,21 @@ async fn wait_for_task(subscription: &mut Subscription, task: &str) -> Result<Ou
     }
 }
 
-/// `POST /v1/attachments` then the PUT of `bytes` to the signed `upload_url`. The answer's
-/// `part` is the FilePart a prompt carries.
+/// `POST /v1/attachments` then the PUT of `bytes` to the signed `upload_url`, through
+/// `client_core::upload_attachment` (M3-017c). The answer's `part` is the FilePart a prompt
+/// carries; it is returned as JSON so the checks can alter its URL.
 async fn upload(base: &str, name: &str, mime: &str, bytes: &[u8]) -> Result<Value> {
-    let http = reqwest::Client::new();
-    let response = http
-        .post(format!("{base}/v1/attachments"))
-        .bearer_auth(DEV_TOKEN)
-        .header("Idempotency-Key", new_key("att"))
-        .json(&json!({ "name": name, "mime_type": mime, "size": bytes.len() }))
-        .send()
-        .await
-        .context("POST /v1/attachments")?;
-    let status = response.status();
-    let answer: Value = response.json().await.context("attachment answer")?;
-    ensure!(
-        status.as_u16() == 201,
-        "POST /v1/attachments answered HTTP {status}: {answer}"
-    );
-    let upload_url = string_of(&answer, "upload_url")?;
-    let put = http
-        .put(upload_url)
-        .body(bytes.to_vec())
-        .send()
-        .await
-        .context("PUT the attachment bytes")?;
-    ensure!(
-        put.status().as_u16() == 204,
-        "PUT of {name} answered HTTP {}",
-        put.status()
-    );
-    Ok(answer)
+    let uploaded = client_core::upload_attachment(
+        &format!("{base}/v1"),
+        Some(DEV_TOKEN),
+        &new_key("att"),
+        name,
+        mime,
+        bytes,
+    )
+    .await
+    .with_context(|| format!("upload {name}"))?;
+    serde_json::to_value(&uploaded).context("the upload answer")
 }
 
 /// `POST /v1/threads` with the first prompt; the thread's id.
@@ -445,21 +429,20 @@ async fn create_thread(
     Ok(created.thread_id)
 }
 
-/// `POST /v1/threads/{id}/prompts` (client-api.md §5.3).
+/// `POST /v1/threads/{id}/prompts` (client-api.md §5.3) through `client_core::send_prompt`.
 async fn send_prompt(api: &str, thread: &str, task: &str, parts: Vec<Value>) -> Result<()> {
-    let response = reqwest::Client::new()
-        .post(format!("{api}/threads/{thread}/prompts"))
-        .bearer_auth(DEV_TOKEN)
-        .header("Idempotency-Key", new_key("prompt"))
-        .json(&json!({ "task_id": task, "message_id": format!("msg_{task}"), "parts": parts }))
-        .send()
+    let parts = parts
+        .into_iter()
+        .map(|part| serde_json::from_value::<ContentPart>(part).context("a file part"))
+        .collect::<Result<Vec<_>>>()?;
+    let prompt = client_core::Prompt {
+        task_id: task.to_owned(),
+        message_id: format!("msg_{task}"),
+        parts,
+    };
+    client_core::send_prompt(api, Some(DEV_TOKEN), &new_key("prompt"), thread, &prompt)
         .await
-        .context("POST prompts")?;
-    let status = response.status();
-    ensure!(
-        status.as_u16() == 202,
-        "POST prompts for {task} answered HTTP {status}"
-    );
+        .with_context(|| format!("POST prompts for {task}"))?;
     Ok(())
 }
 
