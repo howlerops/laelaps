@@ -8408,6 +8408,29 @@ items:
       - "The app is served at /; web/ removed; the remaining Playwright specs ported or dropped with a reason"
     verify: []
 
+  - id: M7-009b4
+    title: "Composer outbox, queued-message chips and Stop in the nsh app (port of web/src/outbox.js and composer.js)"
+    milestone: M7
+    phase: P4
+    lane: client
+    priority: 1
+    owner: leader
+    status: "done"
+    evidence: 'ui/outbox.ts: a prompt goes into the outbox in storage (sm.outbox) before it is sent and leaves it only once the hub took it; every retry has the same Idempotency-Key; a network, 5xx, 429 or 401 failure waits (retried every 5 s while signed in), any other 4xx stays marked until discarded; sign out clears it. ui/App.tsx Thread: waiting and refused messages as chips with Discard, the hub''s pending_tasks as chips with Remove (DELETE /pending/{task}), Stop while a task runs (POST /cancel), the subscription''s snapshot states. ui/tests/outbox.test.tsx 4 stub-hub tests (retry with the same key, survives a restart, refused then discarded, cleared on sign out); ui/e2e/composer.test.tsx 2 live tests (queued chip and Remove, Stop). The whole run 26 passed headless locally. Report: docs/ledger/reports/M7-009b4.md'
+    blocked_on: null
+    deps: [M7-009a]
+    context:
+      - 'web/src/outbox.js'
+      - 'web/src/composer.js'
+      - 'web/tests/composer.spec.js'
+    acceptance:
+      - "A message survives a failed send and a restart and is sent again with the same Idempotency-Key (nsh test)"
+      - "A message the hub refuses stays marked until discarded; signing out forgets waiting messages (nsh test)"
+      - "Queued tasks show as chips that Remove takes off the hub's queue, and Stop cancels the running task (nsh test against a local hub)"
+    verify:
+      - "cd ui && nsh test tests/outbox.test.tsx"
+      - "bash ui/e2e/run.sh"
+
   - id: M7-010
     title: "Freeze crates/client-gpui on branch gpui-final; remove it and its CI jobs from main"
     milestone: M7

@@ -118,7 +118,8 @@ export function newId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}${random}${counter.toString(36)}`;
 }
 
-type Options = { body?: unknown; token?: string; auth?: boolean; key?: boolean };
+/** `key`: true sends a fresh Idempotency-Key; a string sends that one (the outbox retries with it). */
+type Options = { body?: unknown; token?: string; auth?: boolean; key?: boolean | string };
 
 /** One call. Resolves to the JSON body (null when empty); rejects with ApiError. */
 export async function request<T = unknown>(method: string, path: string, options: Options = {}): Promise<T> {
@@ -127,7 +128,7 @@ export async function request<T = unknown>(method: string, path: string, options
   const auth = options.auth ?? true;
   const headers: Record<string, string> = {};
   if (options.body !== undefined) headers["content-type"] = "application/json";
-  if (options.key) headers["idempotency-key"] = newId("idk");
+  if (options.key) headers["idempotency-key"] = typeof options.key === "string" ? options.key : newId("idk");
   const bearer = options.token ?? (auth ? session()?.token : undefined);
   if (bearer) headers.authorization = `Bearer ${bearer}`;
   const response = await fetch(`${base}${path}`, {

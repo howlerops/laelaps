@@ -33,9 +33,31 @@ export type Transcript = {
   lastSeq: number;
   items: Item[];
   states: Record<string, unknown>;
+  /** The task that is running (Stop cancels it), as web/src/composer.js's TaskTracker keeps it. */
+  task: string | null;
 };
 
-export const empty = (): Transcript => ({ lastSeq: 0, items: [], states: {} });
+export const empty = (): Transcript => ({ lastSeq: 0, items: [], states: {}, task: null });
+
+/** A task waiting behind the running one (`thread.pending_tasks`, turn-event.md §5). */
+export type PendingTask = { task_id: string; preview?: string };
+
+export function pendingTasks(t: Transcript): PendingTask[] {
+  const thread = t.states.thread as { pending_tasks?: unknown } | undefined;
+  const list = thread?.pending_tasks;
+  return Array.isArray(list) ? (list as PendingTask[]).filter((task) => task && typeof task.task_id === "string") : [];
+}
+
+function track(t: Transcript, env: Envelope): void {
+  const task = env.task_id;
+  if (!task) return;
+  const type = env.event.type;
+  if (type === "UserMessage" || type === "RunStarted") t.task = task;
+  else if (t.task === task) {
+    const paused = type === "RunFinished" && (env.event.outcome as E | undefined)?.type === "interrupt";
+    if ((type === "RunFinished" && !paused) || type === "RunError") t.task = null;
+  }
+}
 
 type E = Record<string, unknown>;
 const clone = <T,>(v: T): T => (v === undefined ? v : (JSON.parse(JSON.stringify(v)) as T));
@@ -110,6 +132,7 @@ function message(t: Transcript, kind: string, e: E, env: Envelope, phase: "start
 export function apply(t: Transcript, env: Envelope): boolean {
   if (typeof env.seq !== "number" || env.seq <= t.lastSeq) return false;
   t.lastSeq = env.seq;
+  track(t, env);
   const e = env.event as E;
   const run = env.run_id ?? `seq${env.seq}`;
   switch (env.event.type) {
