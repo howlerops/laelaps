@@ -8455,6 +8455,26 @@ items:
       - "cd ui && nsh test tests/outbox.test.tsx"
       - "bash ui/e2e/run.sh"
 
+  - id: M7-009b2
+    title: "Members screen in the nsh app (port of web/tests/members.spec.js)"
+    milestone: M7
+    phase: P4
+    lane: client
+    priority: 1
+    owner: leader
+    status: "done"
+    evidence: 'ui/App.tsx Members screen (Members in the Home header): everyone sees the list; an admin invites by GitHub login, revokes open invites, changes roles (never above their own) and removes members with a second press; others read "Only admins can invite or change members." ui/e2e/run.sh signs in four GitHub members through the mock (PKCE, as web/tests/helpers.js). ui/e2e/members.test.tsx: 2 tests; the whole run 22 passed headless locally. Report: docs/ledger/reports/M7-009b2.md'
+    blocked_on: null
+    deps: [M7-009a]
+    context:
+      - 'web/src/sessions.js'
+      - 'web/tests/members.spec.js'
+    acceptance:
+      - "The app's members screen does what web/tests/members.spec.js checks, with an nsh test against a local hub"
+    verify:
+      - 'NSH=nsh bash ui/e2e/run.sh'
+
+
   - id: M7-009b5
     title: "Attachments in the nsh app's composer (port of web/src/composer.js upload and web/tests/composer.spec.js attachments)"
     milestone: M7

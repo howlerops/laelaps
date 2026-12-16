@@ -4,7 +4,8 @@
 //   signed out:  hub address, sign in with GitHub, a device code or a sign-in link, confirm
 //   signed in:   Inbox (open approvals on every machine), Machines, Sessions, one session's
 //                transcript with its approvals and a composer (an outbox that survives going
-//                offline, the queued messages with Remove, and Stop while a run is on)
+//                offline, the queued messages with Remove, and Stop while a run is on),
+//                Members (invites for admins)
 //
 // The session is stored only after the person confirms the user and org it names.
 
@@ -44,7 +45,8 @@ type Route =
   | { name: "link"; code?: string }
   | { name: "github"; params: string }
   | { name: "confirm"; pending: Session }
-  | { name: "thread"; id: string };
+  | { name: "thread"; id: string }
+  | { name: "members" };
 
 const route = signal<Route>({ name: "home", tab: "inbox" });
 const ready = signal(false);
@@ -471,6 +473,10 @@ function Home(props: { tab: "inbox" | "machines" | "sessions" }) {
       <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
         <Heading text="Sprite Machine" />
         <Text>{org() ? `${who()} · ${org()}` : who()}</Text>
+      </View>
+      {/* Their own row: a long name or org would push them off a narrow screen. */}
+      <View style={{ flexDirection: "row", gap: 8 }}>
+        <Action id="members" label="Members" onPress={() => go({ name: "members" })} />
         <Action id="signout" label="Sign out" onPress={() => void clearOutbox().then(signOut)} />
       </View>
       <View style={{ flexDirection: "row", gap: 8 }}>
@@ -693,7 +699,174 @@ function openAddress(): void {
     if (!session()) go({ name: "device" });
   } else if (target.kind === "thread") {
     go({ name: "thread", id: target.id });
+  } else if (target.kind === "members") {
+    if (session()) go({ name: "members" });
   }
+}
+
+// ---- members ----------------------------------------------------------------------------------
+// The members screen (client-api.md §5.9, ported from web/src/sessions.js): everyone sees the
+// list; an admin also invites by GitHub login, revokes open invites, changes roles and removes
+// members. The hub enforces every rule (never above your own role, never yourself); the screen
+// only hides what would be refused.
+
+const ROLES = ["viewer", "member", "admin", "owner"];
+const rank = (role: string | undefined) => ROLES.indexOf(role ?? "");
+
+type Member = { user_id: string; display_name?: string; github_login?: string; role: string };
+type Invite = { id: string; github_login: string; role: string };
+
+export function membersFailure(error: unknown): string {
+  if (!(error instanceof ApiError)) return "Could not reach the hub. Try again.";
+  if (error.status === 403) return "Your role does not allow that.";
+  if (error.status === 409) return "That GitHub account is already a member or has an open invite.";
+  if (error.status === 404) return "That member or invite is gone. The list was refreshed.";
+  if (error.status === 400) return "That is not a valid GitHub login.";
+  return "The hub refused that. Try again.";
+}
+
+function Members() {
+  const me = session();
+  const myRank = rank(me?.role);
+  const admin = myRank >= rank("admin");
+  const myId = me?.user?.id;
+  const list = signal<Member[]>([]);
+  const invites = signal<Invite[]>([]);
+  const message = signal("");
+  const login = signal("");
+  const inviteRole = signal("member");
+  const armed = signal("");
+  let alive = true;
+  cleanup(() => {
+    alive = false;
+  });
+  const load = async () => {
+    try {
+      const [m, i] = await Promise.all([
+        request<{ members: Member[] }>("GET", "/v1/members"),
+        admin ? request<{ invites: Invite[] }>("GET", "/v1/invites") : Promise.resolve(null),
+      ]);
+      if (!alive) return;
+      list.set(m?.members ?? []);
+      if (i) invites.set(i.invites ?? []);
+    } catch (error) {
+      if (alive && !(error instanceof ApiError && error.status === 401)) message.set("Could not load the members. Try again.");
+    }
+  };
+  const run = async (call: () => Promise<unknown>) => {
+    message.set("");
+    try {
+      await call();
+    } catch (error) {
+      message.set(membersFailure(error));
+    }
+    armed.set("");
+    await load();
+  };
+  const sendInvite = () => {
+    const value = login().trim().replace(/^@/, "");
+    if (!value) return;
+    void run(async () => {
+      await request("POST", "/v1/invites", { body: { github_login: value, role: inviteRole() } });
+      login.set("");
+    });
+  };
+  const offered = ROLES.filter((r) => rank(r) <= myRank);
+  void load();
+  return (
+    <View style={{ gap: 8, flex: 1 }}>
+      <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+        <Action id="back" label="Back" onPress={() => go({ name: "home", tab: "inbox" })} />
+        <Heading text="Members" />
+        <Text>{me?.org?.name ?? ""}</Text>
+      </View>
+      <If when={message()}>
+        <Text testID="members-message">{message()}</Text>
+      </If>
+      <Scroll style={{ flex: 1 }}>
+        <View style={{ gap: 8 }}>
+          <Each of={list()} key={(m) => m.user_id}>
+            {(m) => {
+              const name = () => m().display_name || m().user_id;
+              const manageable = () => admin && m().user_id !== myId && rank(m().role) <= myRank;
+              return (
+                <View style={{ gap: 4 }}>
+                  <Text testID={`member-${m().user_id}`}>
+                    {`${name()}${m().github_login ? ` @${m().github_login}` : ""} · ${m().role}`}
+                  </Text>
+                  <If when={manageable()}>
+                    <View style={{ flexDirection: "row", gap: 8 }}>
+                      <Each of={offered}>
+                        {(role) => (
+                          <Action
+                            id={`role-${m().user_id}-${role()}`}
+                            label={role() === m().role ? `[${role()}]` : role()}
+                            disabled={role() === m().role}
+                            onPress={() =>
+                              void run(() =>
+                                request("PATCH", `/v1/members/${encodeURIComponent(m().user_id)}`, { body: { role: role() } }),
+                              )
+                            }
+                          />
+                        )}
+                      </Each>
+                      <Action
+                        id={`remove-${m().user_id}`}
+                        label={armed() === m().user_id ? `Confirm remove ${name()}` : "Remove"}
+                        onPress={() => {
+                          if (armed() !== m().user_id) {
+                            armed.set(m().user_id);
+                            return;
+                          }
+                          void run(() => request("DELETE", `/v1/members/${encodeURIComponent(m().user_id)}`));
+                        }}
+                      />
+                    </View>
+                  </If>
+                </View>
+              );
+            }}
+          </Each>
+          <If when={admin}>
+            <View style={{ gap: 6 }}>
+              <Heading text="Invite by GitHub login" />
+              <Input testID="invite-login" value={login()} onChange={(e) => login.set(e.value)} onSubmit={sendInvite} placeholder="GitHub login" />
+              <View style={{ flexDirection: "row", gap: 8 }}>
+                <Each of={offered.filter((r) => r !== "owner")}>
+                  {(role) => (
+                    <Action
+                      id={`invite-role-${role()}`}
+                      label={inviteRole() === role() ? `[${role()}]` : role()}
+                      onPress={() => inviteRole.set(role())}
+                    />
+                  )}
+                </Each>
+              </View>
+              <Action id="invite-send" label="Send invite" onPress={sendInvite} />
+              <If when={invites().length > 0}>
+                <Heading text="Open invites" />
+              </If>
+              <Each of={invites()} key={(i) => i.id}>
+                {(invite) => (
+                  <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+                    <Text testID={`invite-${invite().github_login}`}>{`@${invite().github_login} invited as ${invite().role}`}</Text>
+                    <Action
+                      id={`revoke-${invite().github_login}`}
+                      label="Revoke"
+                      onPress={() => void run(() => request("DELETE", `/v1/invites/${encodeURIComponent(invite().id)}`))}
+                    />
+                  </View>
+                )}
+              </Each>
+            </View>
+          </If>
+          <If when={!admin}>
+            <Text>Only admins can invite or change members.</Text>
+          </If>
+        </View>
+      </Scroll>
+    </View>
+  );
 }
 
 function App() {
@@ -719,6 +892,7 @@ function App() {
         if (r.name === "confirm") return <Confirm pending={r.pending} />;
         if (!session()) return <SignIn />;
         if (r.name === "thread") return <Thread id={r.id} />;
+        if (r.name === "members") return <Members />;
         return <Home tab={r.tab} />;
       }}
     </View>

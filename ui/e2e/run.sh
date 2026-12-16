@@ -88,11 +88,40 @@ const approved = await call("POST", "/v1/devices/approve", { token: ownerToken, 
 if (approved.status !== 200) throw new Error(`devices/approve answered ${approved.status}`);
 const granted = await call("POST", "/v1/devices/token", { body: { device_code: start.body.device_code } });
 if (granted.status !== 200) throw new Error(`devices/token answered ${granted.status}`);
+// Members signed in through GitHub (the mock, web/tests/helpers-ghmock.mjs) for members.test.tsx:
+// the owner invites each login, then the PKCE flow runs without a browser, as web/tests/helpers.js does.
+const { createHash, randomBytes } = await import("node:crypto");
+const githubSession = async (prefix, role) => {
+  const account = { login: `${prefix}-${randomBytes(4).toString("hex")}`, id: 1_000_000 + Math.floor(Math.random() * 900_000_000) };
+  const invited = await call("POST", "/v1/invites", { token: ownerToken, body: { github_login: account.login, role } });
+  if (invited.status !== 201) throw new Error(`invite answered ${invited.status}`);
+  const verifier = randomBytes(32).toString("base64url");
+  const challenge = createHash("sha256").update(verifier).digest("base64url");
+  const state = randomBytes(16).toString("base64url");
+  const redirectUri = `${base}/auth/github/callback`;
+  const query = new URLSearchParams({ redirect_uri: redirectUri, code_challenge: challenge, code_challenge_method: "S256", state });
+  const authorize = await fetch(`${base}/v1/auth/github/authorize?${query}`, { redirect: "manual" });
+  if (authorize.status !== 302) throw new Error(`authorize answered ${authorize.status}`);
+  const hubState = new URL(authorize.headers.get("location")).searchParams.get("state");
+  const callback = await fetch(`${base}/auth/github/callback?${new URLSearchParams({ code: `ghcode.${account.login}.${account.id}`, state: hubState })}`, { redirect: "manual" });
+  if (callback.status !== 302) throw new Error(`callback answered ${callback.status}`);
+  const returned = new URLSearchParams(new URL(callback.headers.get("location")).hash.split("?")[1] || "");
+  if (returned.get("state") !== state) throw new Error("the hub did not echo the state");
+  const token = await call("POST", "/v1/auth/github/token", { body: { code: returned.get("code"), code_verifier: verifier, redirect_uri: redirectUri } });
+  if (token.status !== 201) throw new Error(`github token answered ${token.status}`);
+  return { login: account.login, session: token.body };
+};
+const members = {
+  admin: await githubSession("ui-adm", "admin"),
+  member: await githubSession("ui-mem", "member"),
+  removable: await githubSession("ui-rem", "member"),
+  viewer: await githubSession("ui-view", "viewer"),
+};
 const examples = {};
 for (const file of readdirSync(process.env.EXAMPLES)) {
   if (file.endsWith(".json")) examples[file.slice(0, -5)] = JSON.parse(readFileSync(`${process.env.EXAMPLES}/${file}`, "utf8"));
 }
-const env = { base, ownerToken, minter: granted.body.credential, minterId: granted.body.machine_id, examples };
+const env = { base, ownerToken, minter: granted.body.credential, minterId: granted.body.machine_id, examples, members };
 writeFileSync(process.env.GEN, `// Written by ui/e2e/run.sh for one run; never committed.\nexport const env: any = ${JSON.stringify(env)};\n`);
 '
 
