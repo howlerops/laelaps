@@ -4138,6 +4138,8 @@ items:
     title: 'M2b exit review'
     milestone: M2b
     phase: P5
+    status: "done"
+    evidence: 'Every M2b and WEB item listed with its status and evidence in docs/ledger/reports/M2B-review.md; docs/remote-control-parity.md brought up to date (queued terminal lines, --permission-mode, ACP probes, macOS sleep, relay done, Herdr as the phone client under rev 7). Left: M2B-006b and M2B-020 (human), M2B-016/017 to M4-review. cargo test --workspace pass; e2e rc PASS.'
     owner: leader
     deps: [M2B-005, M2B-008, M2B-009, M2B-013, M2B-015, M2B-018, M2B-019, WEB-004]
     acceptance:
