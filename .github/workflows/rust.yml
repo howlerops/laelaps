@@ -112,6 +112,8 @@ jobs:
         run: nsh --version && nsh check
       - name: The service worker (node tests on fake browser objects)
         run: node --test ui/sw.test.mjs
+      - name: The page's host module (node tests on fake browser objects)
+        run: node --test ui/web-host.test.mjs
       - name: Package the app for the hub (fails loudly if nsh cannot)
         run: SM_REQUIRE_UI=1 bash scripts/hub-assets.sh
       - name: App tests against a local hub (headless)

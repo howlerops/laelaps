@@ -8541,6 +8541,30 @@ items:
       - 'bash scripts/hub-test.sh smoke'
 
 
+  - id: M7-009b6
+    title: "Notifications in the nsh app (port of web/src/push.js and the page's half of web/tests/pwa.spec.js)"
+    milestone: M7
+    phase: P4
+    lane: client
+    priority: 1
+    owner: leader
+    status: "done"
+    evidence: 'ui/web-host.js is the app''s web page host (nsh.json web.host; capability host push.*): it registers /sw.js at scope / and answers push.state, push.enable (the permission prompt, then pushManager.subscribe with the hub''s VAPID key), push.session (the token the worker reads from IndexedDB sm-push) and push.disable. Push is offered only when the app talks to the hub that serves the page, as sw.js answers with relative URLs; elsewhere no token is stored. ui/push.ts is the hub half: Enable notifications, a silent renewal once permission is granted, Turn off, and Sign out removing the subscription before the session is revoked. No control where nothing hosts the app (terminal, desktop) or push is blocked. ui/web-host.test.mjs 7 node tests on fake browser objects; ui/e2e/push.test.tsx 5 tests against a local hub with the test playing the host; the app run 34 passed headless, the push tests pass in the terminal host (where they stop at once). Report: docs/ledger/reports/M7-009b6.md'
+    blocked_on: null
+    deps: [M7-009b5]
+    context:
+      - 'web/src/push.js'
+      - 'web/sw.js'
+      - 'web/tests/pwa.spec.js'
+    acceptance:
+      - "Enable asks with the hub's key and the subscription is registered on the hub; a refused prompt registers nothing (nsh tests against a local hub)"
+      - "Turn off and Sign out remove the subscription from the hub, Sign out before the session is revoked; no control without push (nsh tests)"
+      - "The host module registers the worker at /, subscribes with the key's bytes, hands over and forgets the token, and offers nothing for another origin (node --test ui/web-host.test.mjs)"
+    verify:
+      - "node --test ui/web-host.test.mjs"
+      - "bash ui/e2e/run.sh"
+
+
   - id: M7-010
     title: "Freeze crates/client-gpui on branch gpui-final; remove it and its CI jobs from main"
     milestone: M7

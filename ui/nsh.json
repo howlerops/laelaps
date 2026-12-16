@@ -19,10 +19,14 @@
         "https",
         "http"
       ]
-    }
+    },
+    "host": [
+      "push.*"
+    ]
   },
   "web": {
-    "base": "/"
+    "base": "/",
+    "host": "./web-host.js"
   },
   "schemes": [
     "dev.howlerops.spritemachine"
