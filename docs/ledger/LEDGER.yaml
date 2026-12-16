@@ -7792,14 +7792,17 @@ items:
     lane: rust
     priority: 1
     owner: worker
-    status: todo
+    status: in_progress
     blocked_on: null
     deps: []
     context:
       - 'docs/PLAN-rev7-omp-herdr-nsh.md'
     acceptance:
       - "spikes/herdr/ README with commands and results"
-    verify: []
+    verify:
+      - 'cargo test -p runner --test herdr'
+      - 'cargo test -p runner --test tui the_loop_hands_each_thread_event_to_the_herdr_tracker'
+    evidence: "OSC 7501 encoder and hc template (part 1); sm's terminal session writes idle/working/blocked/done/error reports in a Herdr terminal (part 2). Not yet checked against a real hc: it can't be built in the cloud workspace (codeberg blocked); needs a Mac or Linux box."
 
   - id: M7-006
     title: "@sprite-machine/omp-bridge: omp extension that tees session events and permission requests to the local sm socket; sm maps them to TurnEvents; hub approvals resolve in omp"

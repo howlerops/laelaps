@@ -7,6 +7,8 @@
 //! own sessions, so a Herdr pane running `sm` shows the agent's state like any other agent.
 //! The encoding follows herdr-core's `Status::encode` (crates/herdr-core/src/status.rs).
 
+use protocol::turn_event::{Envelope, Event, InterruptKind, RunOutcome};
+
 /// What the agent in this terminal is doing, in OSC 7501's words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
@@ -85,7 +87,7 @@ pub fn state_for_event(event_type: &str, interrupt_kind: Option<&str>) -> Option
         "RunFinished" => Some(State::Done),
         "RunError" => Some(State::Error),
         "Interrupt" => Some(State::Blocked(match interrupt_kind {
-            Some("question") => BlockedOn::Question,
+            Some("question" | "form") => BlockedOn::Question,
             Some("auth") => BlockedOn::Auth,
             _ => BlockedOn::Permission,
         })),
@@ -111,4 +113,74 @@ fn base64(bytes: &[u8]) -> String {
         }
     }
     out
+}
+
+/// Whether this terminal is one of Herdr's: hc sets `HC_TERMINAL_ID` in the terminals it runs.
+/// `SM_HERDR_STATUS=1` forces the reports on (to try them elsewhere), `0` turns them off.
+pub fn in_herdr() -> bool {
+    match std::env::var("SM_HERDR_STATUS").as_deref() {
+        Ok("1") => true,
+        Ok("0") => false,
+        _ => std::env::var_os("HC_TERMINAL_ID").is_some_and(|id| !id.is_empty()),
+    }
+}
+
+/// Follows a session's TurnEvents and gives the OSC 7501 report to write each time the state
+/// changes. A run that pauses on an interrupt stays blocked (its `RunFinished{interrupt}` is not
+/// done), and replaying a thread from `seq` 1 ends on the state of its last event.
+#[derive(Debug, Default)]
+pub struct Tracker {
+    title: String,
+    last: Option<State>,
+}
+
+impl Tracker {
+    /// `title` names the session in Herdr (for example the thread title or its folder).
+    pub fn new(title: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            last: None,
+        }
+    }
+
+    /// The first report: idle until a run starts.
+    pub fn start(&mut self) -> String {
+        self.last = Some(State::Idle);
+        self.report(State::Idle, "")
+    }
+
+    /// The report to write for `envelope`, if it changes the state.
+    pub fn on_envelope(&mut self, envelope: &Envelope) -> Option<String> {
+        let (kind, msg) = match &envelope.event {
+            Event::Interrupt(i) => (
+                Some(match i.kind {
+                    InterruptKind::Approval => "permission",
+                    InterruptKind::Form => "question",
+                    InterruptKind::Auth => "auth",
+                }),
+                i.title.clone(),
+            ),
+            Event::RunFinished(f) if matches!(f.outcome, RunOutcome::Interrupt { .. }) => {
+                return None;
+            }
+            Event::RunError(e) => (None, e.message.clone()),
+            _ => (None, String::new()),
+        };
+        let state = state_for_event(envelope.event.type_name(), kind)?;
+        if self.last == Some(state) {
+            return None;
+        }
+        self.last = Some(state);
+        Some(self.report(state, &msg))
+    }
+
+    fn report(&self, state: State, msg: &str) -> String {
+        Report {
+            state,
+            progress: None,
+            title: &self.title,
+            msg,
+        }
+        .encode()
+    }
 }

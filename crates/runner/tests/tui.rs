@@ -2613,3 +2613,47 @@ fn steps_subagents_and_raw_events_are_one_line_each() {
 >"#,
     );
 }
+
+#[tokio::test]
+async fn the_loop_hands_each_thread_event_to_the_herdr_tracker() {
+    let mut app = new_app(false);
+    let mut backend = FakeBackend::new();
+    let hub = Arc::clone(&backend.hub);
+    let phone = backend.out.clone();
+    let mut term = terminal(50, 12);
+    let (keys_tx, mut keys_rx) = mpsc::channel(64);
+    let mut tracker = runner::herdr::Tracker::new("sm · app");
+    let mut reports = vec![tracker.start()];
+
+    let script = async {
+        let events = {
+            let mut hub = hub.lock().expect("lock");
+            let mut events = hub.prompt("tk_phone", "add a test", &phone_actor());
+            events.extend(hub.agent_says("tk_phone", "On it."));
+            events.push(hub.finish("tk_phone"));
+            events
+        };
+        for event in events {
+            phone.send(Feed::Thread(event)).expect("feed");
+        }
+        settle().await;
+        keys_tx.send(Key::Ctrl('c')).await.expect("keys");
+    };
+    let mut report = |envelope: &protocol::turn_event::Envelope| {
+        reports.extend(tracker.on_envelope(envelope));
+    };
+    let (result, ()) = tokio::join!(
+        runner::tui::run_reporting(&mut app, &mut backend, &mut term, &mut keys_rx, &mut report),
+        script
+    );
+    result.expect("the loop ends cleanly");
+    let states: Vec<&str> = reports
+        .iter()
+        .map(|r| {
+            r.split([';', ':'])
+                .find(|f| f.starts_with("state="))
+                .unwrap_or("")
+        })
+        .collect();
+    assert_eq!(states, ["state=idle", "state=working", "state=done"]);
+}

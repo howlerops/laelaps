@@ -27,4 +27,4 @@ pub mod session;
 pub mod term;
 
 pub use app::{Action, AnswerResult, App, Key, Remote};
-pub use driver::{Backend, Feed, execute, run};
+pub use driver::{Backend, Feed, execute, run, run_reporting};
