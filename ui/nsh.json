@@ -2,6 +2,7 @@
   "name": "Sprite Machine",
   "id": "dev.howlerops.spritemachine.ui",
   "capabilities": {
+    "picker": true,
     "network": {
       "hosts": [
         "*"

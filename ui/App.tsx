@@ -8,7 +8,7 @@
 //
 // The session is stored only after the person confirms the user and org it names.
 
-import { cleanup, mount, Scroll, signal, Text, UrlScheme, View } from "nsh";
+import { cleanup, mount, platform, Scroll, signal, Text, UrlScheme, View } from "nsh";
 import { Button, Input } from "nsh/base";
 import { Window } from "nsh/desktop";
 import {
@@ -31,6 +31,7 @@ import {
   socketUrl,
   type ThreadRow,
 } from "./hub";
+import { attachments } from "./attachments";
 import { completeGithubSignIn, githubFailure, githubReturn, startGithubSignIn } from "./github";
 import { clearOutbox, enqueue, flushOutbox, outbox, removeEntry, startOutbox } from "./outbox";
 import { apply, empty, type Envelope, type Item, lineOf, pendingTasks, type Transcript } from "./transcript";
@@ -543,13 +544,27 @@ function Thread(props: { id: string }) {
     }
   };
   void open();
+  const files = attachments();
   const send = async () => {
     const text = draft().trim();
-    if (!text) return;
+    if (files.uploading()) {
+      sendNote.set("Wait for the upload to finish.");
+      return;
+    }
+    const ready = files.ready();
+    const parts: unknown[] = [];
+    if (text) parts.push({ type: "text", text });
+    parts.push(...ready);
+    if (parts.length === 0) {
+      if (files.list().length > 0) sendNote.set("Write a message or attach a file.");
+      return;
+    }
+    const preview = text || ready.map((part) => part.name).filter(Boolean).join(", ") || "Attachment";
     // Into the outbox first: the message survives going offline and a restart, and every retry
     // carries the same Idempotency-Key.
-    const entry = await enqueue(props.id, { task_id: newId("tk"), message_id: newId("msg"), parts: [{ type: "text", text }] }, text);
+    const entry = await enqueue(props.id, { task_id: newId("tk"), message_id: newId("msg"), parts }, preview);
     draft.set("");
+    files.sent();
     sendNote.set("Sending…");
     const outcome = (await flushOutbox()).get(entry.key);
     if (outcome?.state === "sent") {
@@ -557,6 +572,11 @@ function Thread(props: { id: string }) {
       sendNote.set(reply?.status === "pending" ? `Queued (${reply.position ?? 1} ahead).` : "Sent.");
     } else if (outcome?.state === "failed") sendNote.set(`The hub refused it (${outcome.status}).`);
     else sendNote.set("Waiting to send. It goes as soon as the hub is reachable.");
+  };
+  const pick = async (photo: boolean) => {
+    sendNote.set("");
+    const problem = await (photo ? files.pickPhoto() : files.pickFiles());
+    if (problem) sendNote.set(problem);
   };
   const stopping = signal(false);
   const stop = async () => {
@@ -625,6 +645,21 @@ function Thread(props: { id: string }) {
           </View>
         )}
       </Each>
+      <Each of={files.list()} key={(file) => file.id}>
+        {(file) => (
+          <View testID={`attachment-${file().name}`} style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+            <Text>{`${file().name}: ${file().status === "uploading" ? "Uploading…" : file().status === "error" ? file().error ?? "failed" : "Ready"}`}</Text>
+            <Action id={`unattach-${file().name}`} label="Remove" onPress={() => files.remove(file().id)} />
+          </View>
+        )}
+      </Each>
+      {/* A terminal has no system picker, so the terminal app offers no Attach or Photo. */}
+      <If when={platform.idiom !== "terminal"}>
+        <View style={{ flexDirection: "row", gap: 8 }}>
+          <Action id="attach" label="Attach" onPress={() => void pick(false)} />
+          <Action id="photo" label="Photo" onPress={() => void pick(true)} />
+        </View>
+      </If>
       <View style={{ flexDirection: "row", gap: 8 }}>
         <Input testID="composer" value={draft()} onChange={(e) => draft.set(e.value)} onSubmit={send} placeholder="Message" style={{ flex: 1 }} />
         <If when={model().task !== null}>

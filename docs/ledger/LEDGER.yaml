@@ -8455,6 +8455,26 @@ items:
       - "cd ui && nsh test tests/outbox.test.tsx"
       - "bash ui/e2e/run.sh"
 
+  - id: M7-009b5
+    title: "Attachments in the nsh app's composer (port of web/src/composer.js upload and web/tests/composer.spec.js attachments)"
+    milestone: M7
+    phase: P4
+    lane: client
+    priority: 1
+    owner: leader
+    status: "done"
+    evidence: 'ui/attachments.ts: Attach (Picker.pickFiles, 20 MB read limit) and Photo (Picker.pickImages); an empty or over-20-MB file is refused before any request; otherwise POST /v1/attachments, PUT of the bytes to the signed upload_url with the type, and the hub''s file part goes in the prompt beside the text (a photo alone sends with no text). Chips show Uploading, Ready or why it failed, each with Remove; Send waits for uploads. The transcript shows a message''s file names. A terminal has no system picker, so the terminal app offers neither button. nsh.json grants the picker capability. ui/e2e/attachments.test.tsx 3 tests against a local hub (the stored bytes read back behind the part''s URL); the whole run 29 passed headless and in the terminal host locally. Report: docs/ledger/reports/M7-009b5.md'
+    blocked_on: null
+    deps: [M7-009b4]
+    context:
+      - 'web/src/composer.js'
+      - 'web/tests/composer.spec.js'
+    acceptance:
+      - "A picked file is uploaded to the signed URL and sent as a file part, its bytes stored behind the part's URL (nsh test against a local hub)"
+      - "A photo goes with no text; a file over 20 MB is refused before any upload and can be removed (nsh tests)"
+    verify:
+      - "bash ui/e2e/run.sh"
+
   - id: M7-010
     title: "Freeze crates/client-gpui on branch gpui-final; remove it and its CI jobs from main"
     milestone: M7
