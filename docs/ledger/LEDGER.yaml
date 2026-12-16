@@ -6005,6 +6005,7 @@ items:
     title: 'netprofile: types, apply, public profile, denied-domain log'
     milestone: M5
     phase: P6
+    status: "done"
     deps: [M5-001]
     paths:
       - 'crates/netprofile/src/lib.rs'
@@ -6017,6 +6018,7 @@ items:
       - 'Profile → Workspace DO egress config (`enableInternet: false` + explicit hostname allowlist for the outbound handler); the denied-host log is parsed into the egress view model'
     verify:
       - 'cargo test -p netprofile --test public'
+    evidence: 'netprofile: EgressConfig::from_network (public profile, enableInternet false, normalised allow and deny with refused-pattern reasons), with_hosts, decide (deny first, *.domain skips the apex, IPs refused), parse_log into the egress view (grouped denied hosts with suggested allow). tests/public.rs 4 passed. Report: docs/ledger/reports/M5-009.md'
 
   - id: M5-010
     title: 'netprofile: wireguard (boringtun) + SOCKS'

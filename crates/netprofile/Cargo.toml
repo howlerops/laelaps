@@ -5,3 +5,9 @@ edition.workspace = true
 license.workspace = true
 publish = false
 description = "Network profiles: egress allowlists, tunnel and gateway configuration."
+
+[dependencies]
+loadout = { path = "../loadout" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
