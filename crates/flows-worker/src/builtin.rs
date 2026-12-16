@@ -61,6 +61,57 @@ impl CompleteBody {
     }
 }
 
+/// `POST .../check`: a flow file to check without starting it (M5C-012).
+#[derive(Debug, Deserialize)]
+pub struct CheckBody {
+    pub flow: String,
+}
+
+/// What `check` answers for a flow file the engine takes: its name, description and inputs
+/// (`{name: {type, required, default?, description?}}`), for a flow published as an A2A agent.
+/// A flow it refuses is its problems, one line each.
+pub fn check(yaml: &str) -> Result<Value, Vec<String>> {
+    let flow = flow::Flow::from_yaml(yaml).map_err(|error| {
+        error
+            .problems()
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+    })?;
+    let mut inputs = Map::new();
+    for (name, input) in &flow.inputs {
+        let (default, description) = match input {
+            flow::schema::Input::Type(_) => (None, None),
+            flow::schema::Input::Full {
+                default,
+                description,
+                ..
+            } => (default.clone(), description.clone()),
+        };
+        let mut entry = Map::new();
+        entry.insert(
+            "type".to_owned(),
+            serde_json::to_value(input.ty()).unwrap_or(Value::Null),
+        );
+        entry.insert("required".to_owned(), Value::Bool(default.is_none()));
+        if let Some(default) = default {
+            entry.insert("default".to_owned(), default);
+        }
+        if let Some(description) = description {
+            entry.insert("description".to_owned(), Value::String(description));
+        }
+        inputs.insert(name.clone(), Value::Object(entry));
+    }
+    let mut out = Map::new();
+    out.insert("flow".to_owned(), Value::String(flow.flow.clone()));
+    out.insert(
+        "description".to_owned(),
+        flow.description.clone().map_or(Value::Null, Value::String),
+    );
+    out.insert("inputs".to_owned(), Value::Object(inputs));
+    Ok(Value::Object(out))
+}
+
 #[cfg(test)]
 mod tests {
     use flow::Flow;
@@ -68,6 +119,27 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn check_names_the_flow_and_its_inputs_or_its_problems() {
+        let checked = check(
+            "flow: plan\ndescription: Plans a change\ninputs:\n  task: string\n  depth:\n    type: integer\n    default: 2\n    description: how deep\nsteps:\n  - id: a\n    action: { name: notify, with: { text: '{{inputs.task}}' } }\n",
+        )
+        .unwrap();
+        assert_eq!(
+            checked,
+            serde_json::json!({
+                "flow": "plan",
+                "description": "Plans a change",
+                "inputs": {
+                    "task": {"type": "string", "required": true},
+                    "depth": {"type": "integer", "required": false, "default": 2, "description": "how deep"},
+                },
+            })
+        );
+        let problems = check("flow: bad\nsteps: []\nnope: 1\n").unwrap_err();
+        assert!(!problems.is_empty());
+    }
 
     #[test]
     fn built_in_actions_finish_at_once_and_the_rest_wait() {

@@ -11,6 +11,7 @@
 //! | `POST /internal/flows/{run}/start` | `{flow: <yaml>, inputs}` |
 //! | `POST /internal/flows/{run}/steps/{step}/complete` | `{attempt, iteration?, output? \| error?, retryable?}` |
 //! | `POST /internal/flows/{run}/cancel`, `pause`, `resume` | |
+//! | `POST /internal/flows/{any}/check` | `{flow: <yaml>}`: its name, description and inputs, or `400` with its problems; starts nothing (M5C-012) |
 //!
 //! After an eviction or a restart the first request or alarm calls [`Engine::recover`], which
 //! starts again only the steps that were running, with their idempotency keys.
@@ -25,7 +26,7 @@ use serde_json::{Value, json};
 use worker::wasm_bindgen;
 use worker::{DurableObject, Env, Request, Response, State, durable_object};
 
-use crate::builtin::{CompleteBody, StartBody, start_builtin};
+use crate::builtin::{CheckBody, CompleteBody, StartBody, check, start_builtin};
 use crate::store::SqlFlowStore;
 
 /// The shortest alarm delay; the engine's deadlines are whole seconds.
@@ -140,6 +141,17 @@ impl Flow {
         };
         let run_id = (*run_id).to_owned();
         let method = req.method().to_string();
+        if method == "POST" && rest == ["check"] {
+            // Touches no storage: the DO stays empty.
+            let body: CheckBody = match req.json().await {
+                Ok(body) => body,
+                Err(error) => return error_reply(400, "invalid_request", error.to_string()),
+            };
+            return match check(&body.flow) {
+                Ok(checked) => json_reply(200, &checked),
+                Err(problems) => error_reply(400, "invalid_request", problems.join("; ")),
+            };
+        }
         let now = now_ms();
         let mut engine = match self.engine() {
             Ok(engine) => engine,

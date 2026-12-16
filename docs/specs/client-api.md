@@ -656,6 +656,38 @@ is **404**) to:
     "lastError"? }]`.
   - The extended card answers `ExtendedAgentCardNotConfiguredError` for now.
 
+**Flows as agents** (M5C-012; `crates/hub/src/a2a/flows.rs`). An org can also publish a flow
+file as an A2A agent; each message starts one run of the flow.
+
+**`GET /v1/a2a/flows`** (member) → 200 `{ "flows": [...] }`, each with its `card_url`.
+
+**`PUT /v1/a2a/flows/{name}`** (admin) `{ "flow", "description"?, "input"?, "inputs"?,
+"skills"? }` → **201** new or 200 replaced, `{ "flow" }`. `flow` is the flow file (at most 48 KiB),
+checked by the Flow DO as a run would be; a file it refuses is **400** `invalid_request` naming
+the problems. `input` names a declared string input that a message's text fills; `inputs` (at most
+16 KiB) sets declared inputs to fixed defaults and must not name `input`. The description falls
+back to the flow's own. Skills as for agents (with none, the card has one skill
+`flow.{flow name}`); at most 50 flows per org. Audited `a2a_flow.set`.
+
+**`DELETE /v1/a2a/flows/{name}`** (admin) → 200 `{ "deleted" }`. Audited `a2a_flow.delete`.
+
+With a key, as for agents:
+
+- **`GET /a2a/flows/{id}/.well-known/agent-card.json`**: the card, at `/a2a/flows/{id}`, with
+  `capabilities.streaming: true` and `capabilities.pushNotifications: false`.
+- **`POST /a2a/flows/{id}`**, JSON-RPC as above:
+  - `SendMessage`: a user message of text and data parts. Data objects set inputs over the
+    published defaults; text parts, joined with a blank line, fill the `input` input (text with no
+    `input` set is `-32602`, and so is a message with neither). Each message starts a new run; its
+    id is the task's `contextId`, and a retried `messageId` starts nothing new. A `contextId` or
+    `taskId` is `UnsupportedOperationError`, a push config `PushNotificationNotSupportedError`.
+  - `GetTask`, `ListTasks`, `SendStreamingMessage`, `SubscribeToTask` and `CancelTask` work as for
+    agents. The task is the run: it works while steps run and ends `COMPLETED`, `FAILED` or
+    `CANCELED` with the run. Each succeeded step with an output is one artifact, `step:{path}`
+    (`:{iteration}` added in a loop), holding that output as one data part; a stream sends the
+    task first, then an `artifactUpdate` as each step finishes and a `statusUpdate` as the run's
+    state changes, and ends when the run does. `CancelTask` cancels the run.
+
 A2A calls have no person to audit; the `a2a_tasks` table is their record.
 
 ### 5.16 Agent registry (edge in)

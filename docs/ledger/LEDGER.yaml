@@ -6501,6 +6501,7 @@ items:
     title: 'Flows as A2A agents (per published flow card)'
     milestone: M5c
     phase: P6
+    status: "done"
     deps: [M5C-003, M1A-005b]
     paths:
       - 'crates/hub/src/a2a/flows*'
@@ -6513,6 +6514,7 @@ items:
       - 'Publishing a flow serves an Agent Card; an inbound SendMessage starts a run and streams step results as A2A events'
     verify:
       - 'bash scripts/hub-test.sh flow_agent'
+    evidence: 'PUT/GET/DELETE /v1/a2a/flows (D1 a2a_flows, checked by the Flow DO), card at /a2a/flows/{id}, SendMessage starts a Flow DO run (task = run), GetTask/ListTasks/CancelTask and SSE streams of step artifacts and status. hub-test flow_agent 3 passed; flows_tests 7 passed. Report: docs/ledger/reports/M5C-012.md'
 
   - id: M5C-013
     title: 'Triggers: manual, GitHub webhooks, Cron Triggers'

@@ -76,7 +76,9 @@ this Worker, not the hub (below). It shares the hub's D1 database and reaches th
 `sm-hub-a2a-production` exists; on the first deploy it deploys `--env bootstrap` (the same Worker
 without the `THREAD` binding) before the hub, and after the hub it deploys `--env production`.
 Until that last step a first deploy's A2A calls that need a thread fail; later deploys skip the
-bootstrap. The tracer checks its bundle against the same budget.
+bootstrap. The tracer checks its bundle against the same budget. Since M5C-012 it also binds the Flow DO
+(`FLOW`, `script_name` `sm-hub-flows-production`, in every env including `bootstrap`) to run flows
+published as A2A agents; the workflow deploys the Flow DO Worker first, so the binding resolves.
 
 The agent registry (client-api.md §5.16, M2-004) also runs there. It is the only part of the hub
 that fetches URLs an admin gives: outside agents' cards and key sets, after asking
