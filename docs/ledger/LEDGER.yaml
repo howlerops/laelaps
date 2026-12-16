@@ -5900,6 +5900,7 @@ items:
     title: 'loadout render: opencode'
     milestone: M5
     phase: P5
+    status: "done"
     deps: [M5-001]
     paths:
       - 'crates/loadout/src/render/opencode*'
@@ -5912,6 +5913,7 @@ items:
       - 'Snapshot test; unsupported features reported'
     verify:
       - 'cargo test -p loadout --test render_opencode'
+    evidence: 'opencode renderer: opencode.json (mcp local/remote + passthrough), .opencode/skills, commands (prompts as commands), agents (mode subagent, tools map), plugins/sm-loadout.ts hooks plugin; SSE adapted, subagent_stop reported. render_opencode 2 tests + snapshots; plugin run under node. Report: docs/ledger/reports/M5-004.md'
 
   - id: M5-005
     title: 'loadout render: pi'
