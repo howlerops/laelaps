@@ -5,6 +5,7 @@
 //! - [`driver`]: the async frame handling around it (validation order of tunnel.md §6, append
 //!   to the Thread DO, presence fan-out), generic over a [`driver::ThreadHost`];
 //! - [`admin`]: `POST /v1/machines`, `DELETE /v1/machines/{id}`, `GET /v1/machines` over `Db`;
+//! - [`connect`]: who may open an `sm connect` pipe, and its audit row (connect.md §2);
 //! - [`credential`]: `smm_` credentials and `rt_` resume tokens (only hashes are stored);
 //! - `sqlite`, `internal` and `routes` (wasm32 only): the DO's SQLite store, the stub calls to
 //!   the other Durable Objects, and the Worker routes. The Durable Object class is
@@ -13,6 +14,7 @@
 //! Everything but the wasm32 glue builds and is unit-tested natively (`tests.rs`).
 
 pub mod admin;
+pub mod connect;
 pub mod core;
 pub mod credential;
 pub mod driver;

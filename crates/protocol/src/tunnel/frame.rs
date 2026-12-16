@@ -119,6 +119,76 @@ pub enum Frame {
     Pong,
     /// Reason for closing, sent just before the WebSocket close (§3.8).
     Close { code: CloseCode, message: String },
+    /// Hub → runner: run `line` for a `sm connect` client (connect.md §4). Not sequenced.
+    ExecOpen {
+        stream_id: String,
+        line: String,
+        from: ConnectFrom,
+    },
+    /// Hub → runner: bytes for the pipe's stdin (base64, at most 32 KiB decoded).
+    ExecIn { stream_id: String, data: String },
+    /// Hub → runner: the pipe's stdin is closed.
+    ExecEof { stream_id: String },
+    /// Hub → runner: the client went away; kill the process.
+    ExecKill { stream_id: String },
+    /// Both ways: cumulative bytes the receiver has taken (connect.md §3 flow control).
+    ExecAck { stream_id: String, bytes: u64 },
+    /// Runner → hub: the process started.
+    ExecOpened { stream_id: String },
+    /// Runner → hub: bytes from the process's stdout (`fd` 1) or stderr (`fd` 2).
+    ExecOut {
+        stream_id: String,
+        fd: u8,
+        data: String,
+    },
+    /// Runner → hub: the process ended (`code` as ssh reports it).
+    ExecExit { stream_id: String, code: i32 },
+    /// Runner → hub: the pipe failed (connect.md §5).
+    ExecError {
+        stream_id: String,
+        code: ExecErrorCode,
+        message: String,
+    },
+}
+
+impl Frame {
+    /// The pipe a connect frame (`exec_*`, connect.md §4) belongs to; `None` for every other
+    /// frame.
+    pub fn exec_stream(&self) -> Option<&str> {
+        match self {
+            Self::ExecOpen { stream_id, .. }
+            | Self::ExecIn { stream_id, .. }
+            | Self::ExecEof { stream_id }
+            | Self::ExecKill { stream_id }
+            | Self::ExecAck { stream_id, .. }
+            | Self::ExecOpened { stream_id }
+            | Self::ExecOut { stream_id, .. }
+            | Self::ExecExit { stream_id, .. }
+            | Self::ExecError { stream_id, .. } => Some(stream_id),
+            _ => None,
+        }
+    }
+}
+
+/// Who opened a connect pipe (connect.md §4), as the hub authenticated them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConnectFrom {
+    pub machine_id: String,
+    pub machine_name: String,
+    pub user_id: String,
+}
+
+/// Why a connect pipe failed (connect.md §5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExecErrorCode {
+    MachineOffline,
+    TunnelLost,
+    ConnectOff,
+    TooMany,
+    SpawnFailed,
+    Protocol,
 }
 
 /// Strict parse of one tunnel frame (§6 step 1): unknown `t`, unknown fields and extra fields on

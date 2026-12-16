@@ -3,6 +3,7 @@
 pub mod a2a;
 pub mod acp;
 pub mod agui;
+pub mod connect;
 pub mod mapping;
 pub mod tunnel;
 pub mod turn_event;

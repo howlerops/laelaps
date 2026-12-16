@@ -2,7 +2,7 @@
 
 _Rewritten by `scripts/ledger-status.py` on every ledger commit._
 
-done 196/322 (57 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
+done 197/322 (57 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
 
 ## Per phase
 
@@ -10,7 +10,7 @@ done 196/322 (57 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | ----- | ----- | ---- | --------- |
 | P0 | 12 | 12 | 0 |
 | P1 | 37 | 37 | 0 |
-| P2 | 81 | 74 | 0 |
+| P2 | 81 | 75 | 0 |
 | P3 | 68 | 68 | 0 |
 | P4 | 65 | 4 | 0 |
 | P5 | 30 | 0 | 0 |
@@ -26,7 +26,6 @@ done 196/322 (57 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | M2-014a | human | rust | todo | Set hub Worker secrets after the first deploy (MASTER_KEY, BOOTSTRAP_OWNER_TOKEN, VAPID_PRIVATE_KEY) + VAPID public key var |
 | M2-015d | worker | rust | blocked | First real hub deploy: set Cloudflare secrets, HUB_URL, Worker secrets and production VAPID public key; run deploy-hub |
 | M2B-020 | human | rust | blocked | Real-device check: Herdr phone app on your laptop omp session, plus a push approval from the hub |
-| M7-008 | worker | rust | todo | SPEC-007 + sm connect: raw byte stream over the tunnel so `hc machine add <name> --via "sm connect <name>"` reaches a machine or sandbox through the hub |
 | M7-005a | human | rust | blocked | Run sm under a real Herdr (hc) on your Mac or Linux box: the sm template opens a pane, its status dot follows the agent |
 
 ## P4 open items

@@ -17,7 +17,8 @@ pub const CRATE: &str = env!("CARGO_PKG_NAME");
 
 const USAGE: &str = "usage: sm | sm --rc [name] | sm login --hub <url> | sm logout | sm status | sm rc [flags] | \
 sm rc close <thread id> | sm trust <dir> | sm untrust <dir> | sm mobile [--hub <url>] | sm doctor | \
-sm setup [provider]";
+sm setup [provider] | sm connect <machine> <command> | sm omp-bridge --listen <socket>";
+const CONNECT_USAGE: &str = "usage: sm connect <machine> <command...>";
 const DOCTOR_USAGE: &str = "usage: sm doctor";
 const SETUP_USAGE: &str = "usage: sm setup [provider]";
 const MOBILE_USAGE: &str = "usage: sm mobile [--hub <url>]";
@@ -45,6 +46,7 @@ async fn main() -> Result<()> {
         Some("omp-bridge") => run_omp_bridge(&args[1..]).await,
         Some("doctor") => run_doctor(&args[1..]),
         Some("setup") => run_setup(&args[1..]),
+        Some("connect") => run_connect_cmd(&args[1..]).await,
         Some("--rc") if args.len() <= 2 => run_tui(true, args.get(1).cloned()).await,
         Some("--version" | "-V") => {
             println!("{CRATE} {}", env!("CARGO_PKG_VERSION"));
@@ -140,6 +142,33 @@ fn run_status(args: &[String]) -> Result<()> {
     status(&CredentialStore::from_env()?, &mut std::io::stdout())
 }
 
+/// `sm connect <machine> <command...>`: runs `command` with `sh -c` on another machine of
+/// the same person, through the hub, like `ssh host command` (SPEC-008, docs/specs/connect.md).
+/// The words after the machine join with spaces, as ssh does. Stdout carries only the command's
+/// output; the exit code is the remote one, or 255 when the pipe fails.
+async fn run_connect_cmd(args: &[String]) -> Result<()> {
+    let [machine, rest @ ..] = args else {
+        bail!("{CONNECT_USAGE}");
+    };
+    if rest.is_empty() || machine.starts_with('-') {
+        bail!("{CONNECT_USAGE}");
+    }
+    let login = CredentialStore::from_env()?
+        .load()?
+        .ok_or_else(|| anyhow!("not logged in: run `sm login --hub <url>`"))?;
+    let target = runner::tunnel::ConnectTarget::new(&login.hub, machine, login.credential)
+        .map_err(|e| anyhow!(e))?;
+    let code = runner::tunnel::run_connect(
+        &target,
+        &rest.join(" "),
+        tokio::io::stdin(),
+        tokio::io::stdout(),
+        tokio::io::stderr(),
+    )
+    .await;
+    std::process::exit(code)
+}
+
 /// `sm rc [flags]` (`sm run` is the same command): the server mode (see `runner::server`). Keeps
 /// this machine's tunnel up and runs the sessions the hub dispatches, until Ctrl-C.
 async fn run_rc(args: &[String]) -> Result<()> {
@@ -189,6 +218,7 @@ async fn run_rc(args: &[String]) -> Result<()> {
     let options = Options {
         credentials,
         allow_remote_terminal: trust::remote_terminal_allowed(&state_dir, rc.allow_remote_terminal),
+        allow_connect: trust::connect_allowed(&state_dir, rc.allow_connect),
         state_dir,
         cwd: std::env::current_dir().context("current directory")?,
         home,

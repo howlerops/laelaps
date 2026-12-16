@@ -7,6 +7,8 @@
 //! | `PATCH /v1/machines/{id}` `{name}`               | session token, admin; audited (M2B-013 rename) |
 //! | `DELETE /v1/machines/{id}`                       | session token, admin; audited                |
 //! | `GET /v1/machines/{id}/tunnel` (WebSocket)       | `Bearer <machine credential>`, checked by the Machine DO |
+//! | `GET /v1/connect/{target}` (WebSocket)           | `Bearer <caller machine credential>`, same person's machines; audited (connect.md) |
+//! | `GET /v1/dev/connect/{target}?from={id}`         | `Bearer dev` + `DEV_FIXTURES=1`: the same pipe without D1 |
 //! | `POST /v1/dev/machines/{id}/credential`          | `Bearer dev` + `DEV_FIXTURES=1`, no D1       |
 //! | `POST /v1/dev/machines/{id}/commands`            | same: push commands as a Thread DO would     |
 //! | `GET /v1/dev/machines/{id}/state`                | same: the Machine DO's state                 |
@@ -55,6 +57,8 @@ pub fn machine_routes() -> Router<AppState> {
         .route("/v1/machines", post(create).get(list))
         .route("/v1/machines/{machine_id}", delete(revoke).patch(rename))
         .route("/v1/machines/{machine_id}/tunnel", get(tunnel))
+        .route("/v1/connect/{target}", get(connect))
+        .route("/v1/dev/connect/{target}", get(dev_connect))
         .route(
             "/v1/dev/machines/{machine_id}/credential",
             post(dev_credential),
@@ -246,6 +250,136 @@ async fn tunnel(
     }
     .await;
     result.unwrap_or_else(|error| error_response(&error))
+}
+
+/// `GET /v1/connect/{target}` (connect.md §2, §3): checks the caller and the target, writes the
+/// audit row, then hands the upgrade to the target's Machine DO with the caller attached.
+#[worker::send]
+async fn connect(
+    State(env): State<AppState>,
+    Path(target): Path<String>,
+    req: Request,
+) -> Response {
+    let result: Result<Response, ApiError> = async {
+        check_connect_upgrade(req.headers())?;
+        if target.is_empty() || target.len() > 128 {
+            return Err(ApiError::invalid_request("target must be 1-128 characters"));
+        }
+        let database = database(&env)?;
+        let db = D1::new(&database);
+        let allowed = crate::machines::connect::authorize(
+            &db,
+            authorization(req.headers()).as_deref(),
+            &target,
+        )
+        .await?;
+        let verdict = trust::tunnel_verdict(&db, &allowed.from.machine_id, dev_fixtures(&env))
+            .await
+            .map_err(|error| ApiError::internal(format!("machines: {error}")))?;
+        if verdict == Verdict::Untrusted {
+            return Err(ApiError::new(
+                403,
+                "device_untrusted",
+                "this machine is not a trusted device of an org that requires trusted devices",
+            ));
+        }
+        crate::machines::connect::record(&db, &allowed, &request_id_of(req.headers())).await?;
+        open_pipe(&env, &allowed.target_id, &allowed.from).await
+    }
+    .await;
+    result.unwrap_or_else(|error| error_response(&error))
+}
+
+/// `GET /v1/dev/connect/{target}?from={machine_id}` (connect.md §6): the dev pipe, no D1.
+#[worker::send]
+async fn dev_connect(
+    State(env): State<AppState>,
+    Path(target): Path<String>,
+    req: Request,
+) -> Response {
+    let result: Result<Response, ApiError> = async {
+        require_dev(&env, req.headers())?;
+        check_connect_upgrade(req.headers())?;
+        let target = valid_machine_id(&target)?;
+        let from = req
+            .uri()
+            .query()
+            .and_then(|query| {
+                query
+                    .split('&')
+                    .find_map(|pair| pair.strip_prefix("from="))
+                    .map(str::to_owned)
+            })
+            .ok_or_else(|| ApiError::invalid_request("from= is required"))?;
+        let from = valid_machine_id(&from)?;
+        let caller = protocol::tunnel::ConnectFrom {
+            machine_id: from.to_owned(),
+            machine_name: from.to_owned(),
+            user_id: crate::auth::DEV_USER_ID.to_owned(),
+        };
+        open_pipe(&env, target, &caller).await
+    }
+    .await;
+    result.unwrap_or_else(|error| error_response(&error))
+}
+
+fn check_connect_upgrade(headers: &HeaderMap) -> Result<(), ApiError> {
+    let header = |name: &str| {
+        headers
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .to_owned()
+    };
+    if !header("upgrade").eq_ignore_ascii_case("websocket") {
+        return Err(ApiError::new(
+            426,
+            "upgrade_required",
+            "expected Upgrade: websocket",
+        ));
+    }
+    let wanted = protocol::connect::SUBPROTOCOL;
+    if !header("sec-websocket-protocol")
+        .split(',')
+        .any(|p| p.trim() == wanted)
+    {
+        return Err(ApiError::new(
+            426,
+            "upgrade_required",
+            format!("subprotocol {wanted} required"),
+        ));
+    }
+    Ok(())
+}
+
+/// A fresh upgrade request to the target's Machine DO (nothing of the client's request but the
+/// upgrade itself), with the caller the hub authenticated.
+async fn open_pipe(
+    env: &Env,
+    target_id: &str,
+    from: &protocol::tunnel::ConnectFrom,
+) -> Result<Response, ApiError> {
+    let internal = |error: worker::Error| ApiError::internal(error.to_string());
+    let headers = worker::Headers::new();
+    headers.set("Upgrade", "websocket").map_err(internal)?;
+    headers
+        .set("Sec-WebSocket-Protocol", protocol::connect::SUBPROTOCOL)
+        .map_err(internal)?;
+    let caller = serde_json::to_string(from).map_err(|e| ApiError::internal(e.to_string()))?;
+    headers
+        .set("X-Sm-Connect-From", &caller)
+        .map_err(internal)?;
+    let mut init = worker::RequestInit::new();
+    init.with_method(Method::Get).with_headers(headers);
+    let url = format!("https://machine/internal/machines/{target_id}/connect");
+    let req = worker::Request::new_with_init(&url, &init).map_err(internal)?;
+    let namespace = env.durable_object(MACHINE_BINDING).map_err(internal)?;
+    let stub = namespace
+        .id_from_name(target_id)
+        .and_then(|id| id.get_stub())
+        .map_err(internal)?;
+    let response = stub.fetch_with_request(req).await.map_err(internal)?;
+    Ok(response.into())
 }
 
 /// `POST /v1/dev/machines/{id}/credential`: mints a credential for `machine_id` and gives it to

@@ -257,6 +257,8 @@ struct Runner {
     welcome: Option<(bool, u64)>,
     seen_down: Vec<u64>,
     next_event: u32,
+    /// Frames passed to `sm connect` clients: stream id, frame.
+    relays: Vec<(String, protocol::connect::HubFrame)>,
 }
 
 impl Runner {
@@ -273,6 +275,7 @@ impl Runner {
             welcome: None,
             seen_down: Vec::new(),
             next_event: 0,
+            relays: Vec::new(),
         }
     }
 
@@ -347,6 +350,7 @@ impl Runner {
                     _ => {}
                 },
                 Out::Close(code, message) => self.closes.push((code, message)),
+                Out::Relay(stream, frame) => self.relays.push((stream, frame)),
             }
         }
     }
@@ -2130,4 +2134,38 @@ fn hello_info_is_what_the_core_checks() {
         Some(Out::Send(frame)) if matches!(**frame, Frame::Welcome { resumed: false, last_up_seq: 0, heartbeat_ms: 20_000, max_inflight: 256, .. })
     ));
     assert_eq!(fx.presence.map(|p| p.since), Some(format_timestamp(NOW)));
+}
+
+#[test]
+fn connect_pipe_frames_from_the_runner_go_to_their_client() {
+    use protocol::connect::HubFrame;
+    let world = new_world();
+    let mut runner = Runner::new();
+    let conn = world.connect(&mut runner, NOW);
+    let opened = json!({"t": "exec_opened", "stream_id": "cx_1"});
+    let out = json!({"t": "exec_out", "stream_id": "cx_1", "fd": 1, "data": "aGk="});
+    let exit = json!({"t": "exec_exit", "stream_id": "cx_1", "code": 3});
+    for frame in [&opened, &out, &exit] {
+        world.deliver(conn, &mut runner, &frame.to_string(), NOW);
+    }
+    assert_eq!(
+        runner.relays,
+        vec![
+            ("cx_1".to_owned(), HubFrame::Opened),
+            (
+                "cx_1".to_owned(),
+                HubFrame::Out {
+                    fd: 1,
+                    data: "aGk=".to_owned()
+                }
+            ),
+            ("cx_1".to_owned(), HubFrame::Exit { code: 3 }),
+        ]
+    );
+    assert!(runner.closes.is_empty());
+    // A down-only pipe frame from the runner is a protocol error.
+    let wrong = json!({"t": "exec_in", "stream_id": "cx_1", "data": ""});
+    world.deliver(conn, &mut runner, &wrong.to_string(), NOW);
+    assert_eq!(runner.closes.len(), 1);
+    assert_eq!(runner.closes[0].0, CloseCode::ProtocolError);
 }

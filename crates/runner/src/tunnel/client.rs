@@ -29,6 +29,7 @@ use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream};
 
 use super::backoff::{Backoff, Jitter, RandomJitter};
 use super::io::{AnswerReply, PromptRefusal, Shared, TunnelCommands, TunnelSink, frame_text};
+use super::pipes::{ConnectPolicy, Pipes};
 use super::tls;
 use super::{SystemWallClock, TunnelConfig, WallClock};
 
@@ -99,6 +100,8 @@ pub struct TunnelClient<C> {
     /// Sleep hints from [`SleepHint`]; each carries a reply that says whether it was sent.
     sleep_tx: mpsc::UnboundedSender<oneshot::Sender<()>>,
     sleep_rx: mpsc::UnboundedReceiver<oneshot::Sender<()>>,
+    /// `sm connect` pipes served on this machine (off unless [`TunnelClient::with_connect`]).
+    pipes: Pipes,
 }
 
 /// How long [`SleepHint::asleep`] waits for the connection to write the hint.
@@ -156,6 +159,7 @@ pub(crate) fn build<C: CredentialSource>(
         up_since: None,
         sleep_tx,
         sleep_rx,
+        pipes: Pipes::new(None),
     };
     (
         client,
@@ -211,6 +215,8 @@ enum Wakeup {
     Processed(String),
     Inbound(Inbound),
     Tick,
+    /// A frame of an `sm connect` pipe for the hub (connect.md §4).
+    Pipe(Box<Frame>),
 }
 
 /// One message from the hub, parsed.
@@ -245,6 +251,13 @@ impl<C: CredentialSource> TunnelClient<C> {
     /// A handle that sends `presence{asleep}` before the OS sleeps. Take it before [`run`].
     ///
     /// [`run`]: TunnelClient::run
+    /// Serves `sm connect` pipes from the caller's own machines (connect.md §2 check 1). Off
+    /// unless called with `Some`.
+    pub fn with_connect(mut self, policy: Option<ConnectPolicy>) -> Self {
+        self.pipes.set_policy(policy);
+        self
+    }
+
     pub fn sleep_hint(&self) -> SleepHint {
         SleepHint {
             tx: self.sleep_tx.clone(),
@@ -330,7 +343,10 @@ impl<C: CredentialSource> TunnelClient<C> {
             Ok(Err(ConnectError::Retry(message))) => return Ok(Ended::Failed(message)),
             Ok(Ok(ws)) => ws,
         };
-        match self.connected(ws, shutdown).await {
+        let ended = self.connected(ws, shutdown).await;
+        // Pipes live only as long as the connection they started on (connect.md §4).
+        self.pipes.abort_all();
+        match ended {
             Ok(ended) => Ok(ended),
             Err(SessErr::Lost(reason)) => Ok(Ended::Failed(reason)),
             Err(SessErr::Fatal(error)) => Err(error),
@@ -526,10 +542,13 @@ impl<C: CredentialSource> TunnelClient<C> {
                 Some(key) = self.processed.recv() => Wakeup::Processed(key),
                 inbound = read(&mut stream) => Wakeup::Inbound(inbound),
                 _ = ticker.tick() => Wakeup::Tick,
+                frame = self.pipes.recv() => Wakeup::Pipe(Box::new(frame)),
             };
             match wakeup {
                 Wakeup::Shutdown => return Ok(goodbye(&mut sink).await),
                 Wakeup::Outbox => {}
+                // Not sequenced (connect.md §4): written straight to the socket.
+                Wakeup::Pipe(frame) => send(&mut sink, serde_json::to_string(&frame)?).await?,
                 Wakeup::Asleep(reply) => {
                     // Presence is not sequenced (§3.7): written straight to the socket.
                     let hint = Frame::Presence {
@@ -649,6 +668,11 @@ impl<C: CredentialSource> TunnelClient<C> {
                             }
                             Frame::Pong => {}
                             Frame::Close { code, .. } => return Ok(Ended::Close(code)),
+                            pipe @ (Frame::ExecOpen { .. }
+                            | Frame::ExecIn { .. }
+                            | Frame::ExecEof { .. }
+                            | Frame::ExecKill { .. }
+                            | Frame::ExecAck { .. }) => self.pipes.handle(pipe),
                             other => {
                                 return Err(protocol_error(
                                     &mut sink,

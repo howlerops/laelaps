@@ -345,10 +345,25 @@ where
             };
             command_result(core, host, &result, now_ms, emit).await?;
         }
+        Frame::ExecOpened { .. }
+        | Frame::ExecOut { .. }
+        | Frame::ExecAck { .. }
+        | Frame::ExecExit { .. }
+        | Frame::ExecError { .. } => {
+            // A pipe of `sm connect` (connect.md §4): passed to its client as is.
+            let stream_id = frame.exec_stream().unwrap_or_default().to_owned();
+            if let Some(relayed) = protocol::connect::up(frame) {
+                emit(Out::Relay(stream_id, relayed));
+            }
+        }
         Frame::Welcome { .. }
         | Frame::Command { .. }
         | Frame::Nack { .. }
-        | Frame::InterruptAnswerResult { .. } => {
+        | Frame::InterruptAnswerResult { .. }
+        | Frame::ExecOpen { .. }
+        | Frame::ExecIn { .. }
+        | Frame::ExecEof { .. }
+        | Frame::ExecKill { .. } => {
             emit(Out::close(
                 CloseCode::ProtocolError,
                 "down-stream frame sent by the runner",
