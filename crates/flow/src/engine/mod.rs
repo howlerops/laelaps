@@ -14,15 +14,21 @@
 //! it fails the attempt. A failed attempt (a timeout or a retryable failure) is tried again
 //! after a backoff while `retries` lasts; a new attempt has a new idempotency key.
 //!
-//! **Kinds.** Sequential steps and `branch` (`if`/`then`/`else`, `switch`/`cases`/`default`)
-//! are run by the engine; every leaf kind (agent, run, judge, human, merge, action, ledger,
-//! subflow) is handed to the [`drive::StepRunner`]. `loop`, `parallel` and `map` are refused
-//! at start until M5C-004 and M5C-005.
+//! **Kinds.** Sequential steps, `branch` (`if`/`then`/`else`, `switch`/`cases`/`default`),
+//! `parallel` and `map` ([`parallel`], M5C-004) are run by the engine; every leaf kind
+//! (agent, run, judge, human, merge, action, ledger, subflow) is handed to the
+//! [`drive::StepRunner`]. `loop` is refused at start until M5C-005, and so is a map inside
+//! another map.
+//!
+//! **Iterations.** A row is keyed by step id and iteration. Iteration 0 is the flow itself;
+//! item `i` of a map runs its body steps as iteration `i + 1`, each with its own
+//! idempotency keys, and sees the item as `<as>` and `index`.
 
 pub mod drive;
 pub mod eval;
+pub mod parallel;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -79,7 +85,8 @@ impl RunStatus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StepStatus {
-    /// Started (a leaf waiting for its runner), or a branch whose arm is running.
+    /// Started: a leaf waiting for its runner, or a branch, parallel or map step (or a
+    /// parallel branch) whose steps are running.
     Running,
     /// The last attempt failed; the next starts at `due_ms`.
     Retrying,
@@ -131,7 +138,8 @@ pub struct RunRow {
     pub updated_ms: u64,
 }
 
-/// A `flow_steps` row: one per step and iteration (always 0 until loops, M5C-005).
+/// A `flow_steps` row: one per step and iteration (0, or a map item's `i + 1`). A parallel
+/// step's branches have rows of their own, under the branch id.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StepRow {
     pub run_id: String,
@@ -302,6 +310,13 @@ enum Walk {
     Failed(String),
 }
 
+/// Where in the flow a walk is: the iteration its rows use, and the names a map item adds.
+#[derive(Debug, Clone, Default)]
+struct Ctx {
+    iteration: u32,
+    locals: Map<String, Value>,
+}
+
 /// One event's working state: the rows (changed ones saved at the end) and the effects.
 struct Pass<'a> {
     run: &'a RunRow,
@@ -310,6 +325,8 @@ struct Pass<'a> {
     start: Vec<StartStep>,
     cancel: Vec<StepRef>,
     now: u64,
+    /// After a restart: start every running leaf again with its attempt and key.
+    reissue: bool,
 }
 
 impl Pass<'_> {
@@ -321,55 +338,96 @@ impl Pass<'_> {
         }
     }
 
-    fn scope(&self) -> Scope {
+    /// The flow's step outputs (iteration 0), with `ctx`'s iteration over them.
+    fn scope(&self, ctx: &Ctx) -> Scope {
         let mut steps = Map::new();
-        for row in self.rows.values() {
-            if let Some(output) = &row.output {
-                steps.insert(row.step_id.clone(), output.clone());
+        for iteration in [0, ctx.iteration] {
+            for row in self.rows.values().filter(|r| r.iteration == iteration) {
+                if let Some(output) = &row.output {
+                    steps.insert(row.step_id.clone(), output.clone());
+                }
+            }
+            if ctx.iteration == 0 {
+                break;
             }
         }
         Scope {
             inputs: self.run.inputs.clone(),
             steps,
+            locals: ctx.locals.clone(),
         }
     }
 
-    fn new_row(&self, step: &Step, status: StepStatus, output: Option<Value>) -> StepRow {
+    fn new_row(
+        &self,
+        id: &str,
+        iteration: u32,
+        status: StepStatus,
+        output: Option<Value>,
+    ) -> StepRow {
         StepRow {
             run_id: self.run.run_id.clone(),
-            step_id: step.id.clone(),
-            iteration: 0,
+            step_id: id.to_owned(),
+            iteration,
             attempt: 1,
             status,
             output,
             error: None,
-            idempotency_key: idempotency_key(&self.run.run_id, &step.id, 0, 1),
+            idempotency_key: idempotency_key(&self.run.run_id, id, iteration, 1),
             started_ms: self.now,
             due_ms: None,
             finished_ms: status.is_final().then_some(self.now),
         }
     }
 
-    fn fail_row(&mut self, step: &Step, error: String) -> Walk {
-        let mut row = self.new_row(step, StepStatus::Failed, Some(json!({"status": "failed"})));
+    fn fail_row(&mut self, step: &Step, ctx: &Ctx, error: String) -> Walk {
+        let mut row = self.new_row(
+            &step.id,
+            ctx.iteration,
+            StepStatus::Failed,
+            Some(json!({"status": "failed"})),
+        );
         row.error = Some(error.clone());
         self.put(row);
         Walk::Failed(format!("step {}: {error}", step.id))
     }
 
+    /// Ends an engine-run row (branch, parallel, map, parallel branch) with `status`.
+    fn finish_row(&mut self, mut row: StepRow, status: StepStatus, output: Value) {
+        row.status = status;
+        row.output = Some(output);
+        row.due_ms = None;
+        row.finished_ms = Some(self.now);
+        self.put(row);
+    }
+
+    fn start_item(&self, step: &Step, row: &StepRow, ctx: &Ctx) -> StartStep {
+        StartStep {
+            run_id: self.run.run_id.clone(),
+            step_ref: row.step_ref(),
+            idempotency_key: row.idempotency_key.clone(),
+            kind: step.kind().map_or("unknown", StepKind::key),
+            prompt: step
+                .prompt
+                .as_deref()
+                .and_then(|p| self.scope(ctx).render(p).ok()),
+            step: step.clone(),
+        }
+    }
+
     /// Starts a leaf step's attempt: renders its prompt and records the deadline.
-    fn start_leaf(&mut self, step: &Step, attempt: u32) -> Option<String> {
-        let prompt = match step.prompt.as_deref().map(|p| self.scope().render(p)) {
+    fn start_leaf(&mut self, step: &Step, ctx: &Ctx, attempt: u32) -> Option<String> {
+        let prompt = match step.prompt.as_deref().map(|p| self.scope(ctx).render(p)) {
             Some(Err(error)) => return Some(format!("prompt: {error}")),
             Some(Ok(prompt)) => Some(prompt),
             None => None,
         };
-        let key = idempotency_key(&self.run.run_id, &step.id, 0, attempt);
+        let key = idempotency_key(&self.run.run_id, &step.id, ctx.iteration, attempt);
         let mut row = self
             .rows
-            .get(&(step.id.clone(), 0))
+            .get(&(step.id.clone(), ctx.iteration))
             .cloned()
-            .unwrap_or_else(|| self.new_row(step, StepStatus::Running, None));
+            .unwrap_or_else(|| self.new_row(&step.id, ctx.iteration, StepStatus::Running, None));
         row.attempt = attempt;
         row.status = StepStatus::Running;
         row.idempotency_key = key.clone();
@@ -391,50 +449,59 @@ impl Pass<'_> {
         None
     }
 
-    fn walk(&mut self, steps: &[Step], paused: bool) -> Walk {
+    /// The first row of a step the walk reached: skipped by `when`, or a branch, parallel or
+    /// map step started (the walk goes on into it). A leaf started, or a failure, ends the
+    /// walk with `Err`.
+    fn begin(&mut self, step: &Step, ctx: &Ctx) -> Result<StepRow, Walk> {
+        let scope = self.scope(ctx);
+        if let Some(when) = &step.when {
+            match scope.condition(when) {
+                Err(error) => return Err(self.fail_row(step, ctx, format!("when: {error}"))),
+                Ok(false) => {
+                    let row = self.new_row(
+                        &step.id,
+                        ctx.iteration,
+                        StepStatus::Skipped,
+                        Some(json!({"status": "skipped"})),
+                    );
+                    self.put(row.clone());
+                    return Ok(row);
+                }
+                Ok(true) => {}
+            }
+        }
+        let output = match step.kind() {
+            Some(StepKind::Branch) => match choose_arm(step, &scope) {
+                Ok(taken) => json!({"status": "running", "taken": taken}),
+                Err(error) => return Err(self.fail_row(step, ctx, error)),
+            },
+            Some(StepKind::Parallel) => json!({"status": "running"}),
+            Some(StepKind::Map) => match parallel::map_items(step, &scope) {
+                Ok(items) => json!({"status": "running", "items": items}),
+                Err(error) => return Err(self.fail_row(step, ctx, error)),
+            },
+            _ => {
+                if let Some(error) = self.start_leaf(step, ctx, 1) {
+                    return Err(self.fail_row(step, ctx, error));
+                }
+                return Err(Walk::Blocked);
+            }
+        };
+        let row = self.new_row(&step.id, ctx.iteration, StepStatus::Running, Some(output));
+        self.put(row.clone());
+        Ok(row)
+    }
+
+    fn walk(&mut self, steps: &[Step], ctx: &Ctx, paused: bool) -> Walk {
         for step in steps {
-            let existing = self.rows.get(&(step.id.clone(), 0)).cloned();
+            let existing = self.rows.get(&(step.id.clone(), ctx.iteration)).cloned();
             let row = match existing {
                 Some(row) => row,
-                None => {
-                    if paused {
-                        return Walk::Blocked;
-                    }
-                    let scope = self.scope();
-                    if let Some(when) = &step.when {
-                        match scope.condition(when) {
-                            Err(error) => return self.fail_row(step, format!("when: {error}")),
-                            Ok(false) => {
-                                let row = self.new_row(
-                                    step,
-                                    StepStatus::Skipped,
-                                    Some(json!({"status": "skipped"})),
-                                );
-                                self.put(row);
-                                continue;
-                            }
-                            Ok(true) => {}
-                        }
-                    }
-                    if step.kind() == Some(StepKind::Branch) {
-                        let taken = match choose_arm(step, &scope) {
-                            Ok(taken) => taken,
-                            Err(error) => return self.fail_row(step, error),
-                        };
-                        let row = self.new_row(
-                            step,
-                            StepStatus::Running,
-                            Some(json!({"status": "running", "taken": taken})),
-                        );
-                        self.put(row.clone());
-                        row
-                    } else {
-                        if let Some(error) = self.start_leaf(step, 1) {
-                            return self.fail_row(step, error);
-                        }
-                        return Walk::Blocked;
-                    }
-                }
+                None if paused => return Walk::Blocked,
+                None => match self.begin(step, ctx) {
+                    Ok(row) => row,
+                    Err(walk) => return walk,
+                },
             };
             match row.status {
                 StepStatus::Succeeded | StepStatus::Skipped => {}
@@ -448,42 +515,74 @@ impl Pass<'_> {
                 StepStatus::Cancelled => {
                     return Walk::Failed(format!("step {} was cancelled", step.id));
                 }
-                StepStatus::Retrying => return Walk::Blocked,
-                StepStatus::Running if step.kind() != Some(StepKind::Branch) => {
+                StepStatus::Retrying => {
+                    // A retry that has come due starts here, where its scope is known.
+                    if !paused
+                        && row.due_ms.is_some_and(|due| due <= self.now)
+                        && let Some(error) = self.start_leaf(step, ctx, row.attempt + 1)
+                    {
+                        return self.fail_row(step, ctx, error);
+                    }
                     return Walk::Blocked;
                 }
-                StepStatus::Running => {
-                    let taken = row
-                        .output
-                        .as_ref()
-                        .and_then(|o| o.get("taken"))
-                        .and_then(Value::as_str)
-                        .unwrap_or("none")
-                        .to_owned();
-                    let arm = arm_steps(step, &taken);
-                    match self.walk(arm, paused) {
-                        Walk::Done => {
-                            let mut done = row;
-                            done.status = StepStatus::Succeeded;
-                            done.output = Some(json!({"status": "succeeded", "taken": taken}));
-                            done.finished_ms = Some(self.now);
-                            self.put(done);
-                        }
-                        Walk::Blocked => return Walk::Blocked,
-                        Walk::Failed(error) => {
-                            let mut failed = row;
-                            failed.status = StepStatus::Failed;
-                            failed.output = Some(json!({"status": "failed", "taken": taken}));
-                            failed.error = Some(error.clone());
-                            failed.finished_ms = Some(self.now);
-                            self.put(failed);
-                            return Walk::Failed(error);
+                StepStatus::Running => match step.kind() {
+                    Some(StepKind::Branch) => {
+                        if let walk @ (Walk::Blocked | Walk::Failed(_)) =
+                            self.walk_branch(step, row, ctx, paused)
+                        {
+                            return walk;
                         }
                     }
-                }
+                    Some(StepKind::Parallel | StepKind::Map) => {
+                        if let walk @ (Walk::Blocked | Walk::Failed(_)) =
+                            self.walk_fan(step, row, ctx, paused)
+                        {
+                            return walk;
+                        }
+                    }
+                    _ => {
+                        if self.reissue {
+                            let start = self.start_item(step, &row, ctx);
+                            self.start.push(start);
+                        }
+                        return Walk::Blocked;
+                    }
+                },
             }
         }
         Walk::Done
+    }
+
+    fn walk_branch(&mut self, step: &Step, row: StepRow, ctx: &Ctx, paused: bool) -> Walk {
+        let taken = row
+            .output
+            .as_ref()
+            .and_then(|o| o.get("taken"))
+            .and_then(Value::as_str)
+            .unwrap_or("none")
+            .to_owned();
+        let arm = arm_steps(step, &taken);
+        match self.walk(arm, ctx, paused) {
+            Walk::Done => {
+                self.finish_row(
+                    row,
+                    StepStatus::Succeeded,
+                    json!({"status": "succeeded", "taken": taken}),
+                );
+                Walk::Done
+            }
+            Walk::Blocked => Walk::Blocked,
+            Walk::Failed(error) => {
+                let mut failed = row;
+                failed.error = Some(error.clone());
+                self.finish_row(
+                    failed,
+                    StepStatus::Failed,
+                    json!({"status": "failed", "taken": taken}),
+                );
+                Walk::Failed(error)
+            }
+        }
     }
 }
 
@@ -541,29 +640,36 @@ fn arm_steps<'s>(step: &'s Step, taken: &str) -> &'s [Step] {
     arm.map_or(&[], Vec::as_slice)
 }
 
-/// Steps the engine cannot run yet, as `id (kind)`.
-fn unsupported(steps: &[Step], out: &mut Vec<String>) {
+/// Steps the engine cannot run yet, as `id (why)`: loops, and a map inside a map.
+fn unsupported(steps: &[Step], in_map: bool, out: &mut Vec<String>) {
     for step in steps {
-        match step.kind() {
-            Some(kind @ (StepKind::Loop | StepKind::Parallel | StepKind::Map)) => {
-                out.push(format!("{} ({})", step.id, kind.key()));
-            }
-            Some(StepKind::Branch) => {
-                if let Some(branch) = &step.branch {
-                    for arm in [&branch.then, &branch.r#else, &branch.default]
-                        .into_iter()
-                        .flatten()
-                    {
-                        unsupported(arm, out);
-                    }
-                    for arm in branch.cases.values() {
-                        unsupported(arm, out);
-                    }
-                }
-            }
-            _ => {}
-        }
+        unsupported_step(step, in_map, out);
     }
+}
+
+fn unsupported_step(step: &Step, in_map: bool, out: &mut Vec<String>) {
+    match step.kind() {
+        Some(StepKind::Loop) => out.push(format!("{} (loop)", step.id)),
+        Some(StepKind::Map) if in_map => out.push(format!("{} (a map inside a map)", step.id)),
+        _ => {}
+    }
+    let in_map = in_map || step.kind() == Some(StepKind::Map);
+    for child in step.children() {
+        unsupported_step(child, in_map, out);
+    }
+}
+
+/// Whether the runner runs this step (not the engine).
+pub fn is_leaf(step: &Step) -> bool {
+    !matches!(
+        step.kind(),
+        Some(StepKind::Branch | StepKind::Parallel | StepKind::Map | StepKind::Loop)
+    )
+}
+
+/// Whether `step_id` names a leaf step: only those have runner work to start or cancel.
+fn leaf_id(steps: &[Step], step_id: &str) -> bool {
+    find_step(steps, step_id).is_some_and(is_leaf)
 }
 
 /// The run's inputs: each declared input from `given` or its default; unknown names refused.
@@ -645,7 +751,7 @@ impl<S: FlowStore> Engine<S> {
             EngineError::Invalid(problems.join("; "))
         })?;
         let mut refused = Vec::new();
-        unsupported(&flow.steps, &mut refused);
+        unsupported(&flow.steps, false, &mut refused);
         if !refused.is_empty() {
             return Err(EngineError::Invalid(format!(
                 "this engine does not run these steps yet: {}",
@@ -663,7 +769,7 @@ impl<S: FlowStore> Engine<S> {
             updated_ms: now,
         };
         self.store.save_run(&run).map_err(EngineError::Store)?;
-        self.advance(run, BTreeMap::new(), Vec::new(), now)
+        self.advance(run, BTreeMap::new(), Vec::new(), now, false)
     }
 
     /// An attempt finished. A result for an attempt that is no longer running (late, or
@@ -702,7 +808,7 @@ impl<S: FlowStore> Engine<S> {
         };
         rows.insert(key.clone(), row);
         changed.push(key);
-        self.advance(run, rows, changed, now)
+        self.advance(run, rows, changed, now, false)
     }
 
     /// The alarm: fails attempts past their deadline and starts the retries that are due.
@@ -714,31 +820,26 @@ impl<S: FlowStore> Engine<S> {
         }
         let mut changed = Vec::new();
         let mut cancel = Vec::new();
-        let mut restart = Vec::new();
         let keys: Vec<_> = rows.keys().cloned().collect();
         for key in keys {
             let row = rows[&key].clone();
             let Some(step) = find_step(&run.flow.steps, &row.step_id) else {
                 continue;
             };
-            if !row.due_ms.is_some_and(|due| due <= now) {
+            if row.status != StepStatus::Running
+                || !is_leaf(step)
+                || !row.due_ms.is_some_and(|due| due <= now)
+            {
                 continue;
             }
-            match row.status {
-                StepStatus::Running if step.kind() != Some(StepKind::Branch) => {
-                    let timeout = step.timeout.as_ref().map_or(0, |t| t.as_secs());
-                    cancel.push(row.step_ref());
-                    let failure = StepFailure::new(format!("timed out after {timeout}s"), true);
-                    rows.insert(key.clone(), fail_attempt(row, &failure, step.retries, now));
-                    changed.push(key);
-                }
-                StepStatus::Retrying if run.status == RunStatus::Running => {
-                    restart.push((step.clone(), row.attempt + 1));
-                }
-                _ => {}
-            }
+            let timeout = step.timeout.as_ref().map_or(0, |t| t.as_secs());
+            cancel.push(row.step_ref());
+            let failure = StepFailure::new(format!("timed out after {timeout}s"), true);
+            rows.insert(key.clone(), fail_attempt(row, &failure, step.retries, now));
+            changed.push(key);
         }
-        let mut effects = self.advance_with(run, rows, changed, restart, now)?;
+        // The walk starts the retries that are due.
+        let mut effects = self.advance(run, rows, changed, now, false)?;
         effects.cancel.splice(0..0, cancel);
         Ok(effects)
     }
@@ -748,43 +849,7 @@ impl<S: FlowStore> Engine<S> {
     pub fn recover(&mut self, now: u64) -> EngineResult<Effects> {
         let run = self.run()?;
         let rows = self.rows()?;
-        let mut effects = self.advance(run.clone(), rows.clone(), Vec::new(), now)?;
-        if run.status.is_final() {
-            return Ok(effects);
-        }
-        let scope = Pass {
-            run: &run,
-            rows: rows.clone(),
-            dirty: Vec::new(),
-            start: Vec::new(),
-            cancel: Vec::new(),
-            now,
-        }
-        .scope();
-        for row in rows.values() {
-            let Some(step) = find_step(&run.flow.steps, &row.step_id) else {
-                continue;
-            };
-            if row.status != StepStatus::Running || step.kind() == Some(StepKind::Branch) {
-                continue;
-            }
-            if effects
-                .start
-                .iter()
-                .any(|s| s.step_ref.step_id == row.step_id)
-            {
-                continue;
-            }
-            effects.start.push(StartStep {
-                run_id: run.run_id.clone(),
-                step_ref: row.step_ref(),
-                idempotency_key: row.idempotency_key.clone(),
-                kind: step.kind().map_or("unknown", StepKind::key),
-                prompt: step.prompt.as_deref().and_then(|p| scope.render(p).ok()),
-                step: step.clone(),
-            });
-        }
-        Ok(effects)
+        self.advance(run, rows, Vec::new(), now, true)
     }
 
     /// Cancels the run and every step still running or waiting to retry.
@@ -811,10 +876,8 @@ impl<S: FlowStore> Engine<S> {
                 self.store.save_step(row).map_err(EngineError::Store)?;
             }
         }
-        // Branch rows have no runner work to cancel.
-        cancel.retain(|r| {
-            find_step(&run.flow.steps, &r.step_id).and_then(Step::kind) != Some(StepKind::Branch)
-        });
+        // Branch, parallel and map rows have no runner work to cancel.
+        cancel.retain(|r| leaf_id(&run.flow.steps, &r.step_id));
         run.status = RunStatus::Cancelled;
         run.updated_ms = now;
         self.store.save_run(&run).map_err(EngineError::Store)?;
@@ -867,22 +930,11 @@ impl<S: FlowStore> Engine<S> {
     /// Walks the flow over `rows`, saves the changed rows and the run, and answers.
     fn advance(
         &mut self,
-        run: RunRow,
-        rows: BTreeMap<(String, u32), StepRow>,
-        changed: Vec<(String, u32)>,
-        now: u64,
-    ) -> EngineResult<Effects> {
-        self.advance_with(run, rows, changed, Vec::new(), now)
-    }
-
-    /// [`Self::advance`] that first starts the given attempts (due retries).
-    fn advance_with(
-        &mut self,
         mut run: RunRow,
         rows: BTreeMap<(String, u32), StepRow>,
         changed: Vec<(String, u32)>,
-        restart: Vec<(Step, u32)>,
         now: u64,
+        reissue: bool,
     ) -> EngineResult<Effects> {
         let snapshot = run.clone();
         let mut pass = Pass {
@@ -892,21 +944,16 @@ impl<S: FlowStore> Engine<S> {
             start: Vec::new(),
             cancel: Vec::new(),
             now,
+            reissue,
         };
-        let mut failed = None;
-        for (step, attempt) in &restart {
-            if let Some(error) = pass.start_leaf(step, *attempt)
-                && let Walk::Failed(error) = pass.fail_row(step, error)
-            {
-                failed = Some(error);
-            }
-        }
         let walk = if run.status.is_final() {
             Walk::Blocked
-        } else if let Some(error) = failed {
-            Walk::Failed(error)
         } else {
-            pass.walk(&snapshot.flow.steps, run.status == RunStatus::Paused)
+            pass.walk(
+                &snapshot.flow.steps,
+                &Ctx::default(),
+                run.status == RunStatus::Paused,
+            )
         };
         let before = run.status;
         match walk {
@@ -923,8 +970,7 @@ impl<S: FlowStore> Engine<S> {
                     .collect();
                 for mut row in open {
                     if row.status == StepStatus::Running
-                        && find_step(&snapshot.flow.steps, &row.step_id).and_then(Step::kind)
-                            != Some(StepKind::Branch)
+                        && leaf_id(&snapshot.flow.steps, &row.step_id)
                     {
                         pass.cancel.push(row.step_ref());
                     }
@@ -999,28 +1045,41 @@ fn fail_attempt(row: StepRow, failure: &StepFailure, retries: Option<u32>, now: 
     }
 }
 
-/// A step anywhere in the flow (ids are unique flow-wide).
+/// A step anywhere in the flow (ids are unique flow-wide), parallel branches and map and
+/// loop bodies included.
 pub fn find_step<'s>(steps: &'s [Step], id: &str) -> Option<&'s Step> {
+    steps.iter().find_map(|step| find_in(step, id))
+}
+
+fn find_in<'s>(step: &'s Step, id: &str) -> Option<&'s Step> {
+    if step.id == id {
+        return Some(step);
+    }
+    step.children()
+        .into_iter()
+        .find_map(|child| find_in(child, id))
+}
+
+/// Every step id under `steps`, and the ids of the parallel branches among them.
+fn descendant_ids(steps: &[Step], out: &mut HashSet<String>) {
     for step in steps {
-        if step.id == id {
-            return Some(step);
-        }
-        if let Some(branch) = &step.branch {
-            let arms = [&branch.then, &branch.r#else, &branch.default]
-                .into_iter()
-                .flatten()
-                .chain(branch.cases.values());
-            for arm in arms {
-                if let Some(found) = find_step(arm, id) {
-                    return Some(found);
-                }
+        out.insert(step.id.clone());
+        if let Some(p) = &step.parallel {
+            for branch in &p.branches {
+                out.insert(branch.id.clone());
+                descendant_ids(&branch.steps, out);
             }
         }
-        if let Some(children) = &step.steps
-            && let Some(found) = find_step(children, id)
-        {
-            return Some(found);
+        if let Some(body) = &step.steps {
+            descendant_ids(body, out);
+        }
+        if let Some(b) = &step.branch {
+            for arm in [&b.then, &b.r#else, &b.default].into_iter().flatten() {
+                descendant_ids(arm, out);
+            }
+            for arm in b.cases.values() {
+                descendant_ids(arm, out);
+            }
         }
     }
-    None
 }

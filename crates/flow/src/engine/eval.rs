@@ -8,11 +8,13 @@ use ::cel::objects::{Key, Map as CelMap};
 use ::cel::{Context, Program, Value as Cel};
 use serde_json::{Map, Number, Value};
 
-/// What an expression can read: `inputs.<name>` and `steps.<id>.<field>`.
+/// What an expression can read: `inputs.<name>`, `steps.<id>.<field>`, and inside a map
+/// step's body the item's own names (`<as>` and `index`).
 #[derive(Debug, Clone, Default)]
 pub struct Scope {
     pub inputs: Map<String, Value>,
     pub steps: Map<String, Value>,
+    pub locals: Map<String, Value>,
 }
 
 impl Scope {
@@ -20,6 +22,9 @@ impl Scope {
         let mut context = Context::default();
         context.add_variable_from_value("inputs", to_cel(&Value::Object(self.inputs.clone())));
         context.add_variable_from_value("steps", to_cel(&Value::Object(self.steps.clone())));
+        for (name, value) in &self.locals {
+            context.add_variable_from_value(name.clone(), to_cel(value));
+        }
         context
     }
 
@@ -131,7 +136,11 @@ mod tests {
         }) else {
             unreachable!()
         };
-        Scope { inputs, steps }
+        Scope {
+            inputs,
+            steps,
+            locals: Map::new(),
+        }
     }
 
     #[test]
