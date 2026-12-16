@@ -62,6 +62,11 @@ Every non-2xx response has this body:
 | 422    | `idempotency_mismatch`, `invalid_sequence`                                    | key reused with another body                           |
 | 429    | `rate_limited`                                                                | with `Retry-After`                                     |
 
+Every `/v1/...` request counts against a per-caller limit (M2-013): 600 requests per 60 seconds,
+and 30 subscribe attempts per 60 seconds, keyed by the bearer token (or the client IP without
+one). Past it the hub answers `429 rate_limited` with `Retry-After: 60`. The limit is per
+Cloudflare location and approximate; clients back off and retry after the header's seconds.
+
 ## 5. Routes
 
 All paths are under `https://<hub>/v1`.

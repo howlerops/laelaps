@@ -259,6 +259,10 @@ impl Thread {
         let pair = WebSocketPair::new()?;
         // Hibernation API: the runtime owns the socket; events arrive via websocket_* methods.
         self.state.accept_web_socket(&pair.server);
+        crate::telemetry::emit(
+            &self.env,
+            &crate::telemetry::subscribers(self.state.get_websockets().len()),
+        );
         // Answered by the runtime without waking the DO. Setting it per accept is idempotent.
         self.state
             .set_websocket_auto_response(&WebSocketRequestResponsePair::new(PING, PONG)?);

@@ -169,6 +169,10 @@ pub async fn consume(batch: MessageBatch<serde_json::Value>, env: &Env) -> Resul
             }
         }
     }
+    crate::telemetry::emit(
+        env,
+        &crate::telemetry::push(delivered, failed, removed, retried),
+    );
     worker::console_log!(
         "{{\"queue\":\"{}\",\"messages\":{},\"delivered\":{delivered},\"skipped\":{skipped},\"removed\":{removed},\"failed\":{failed},\"requeued\":{requeued},\"retried\":{retried}}}",
         batch.queue(),

@@ -22,7 +22,7 @@
 use axum::{
     Json, Router,
     body::Body,
-    extract::Request,
+    extract::{Request, State},
     http::{HeaderValue, Method, StatusCode, Uri},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -57,7 +57,10 @@ pub fn router(env: Env) -> Router {
         .merge(crate::workspace_do::dev::routes())
         .merge(crate::dev_fixtures::routes::routes())
         .fallback(not_found)
-        .layer(middleware::from_fn(observe))
+        .layer(middleware::from_fn_with_state(
+            SendWrapper::new(env.clone()),
+            observe,
+        ))
         .with_state(SendWrapper::new(env))
 }
 
@@ -130,7 +133,8 @@ async fn not_found(method: Method, uri: Uri) -> Response {
 }
 
 /// Assigns the request id, times the request and writes the access-log line.
-async fn observe(req: Request, next: Next) -> Response {
+#[worker::send]
+async fn observe(State(env): State<AppState>, req: Request, next: Next) -> Response {
     let started = worker::Date::now().as_millis();
     let method = req.method().to_string();
     // The whole path-and-query goes to `router::access_log`, which logs the path only.
@@ -138,6 +142,7 @@ async fn observe(req: Request, next: Next) -> Response {
         || req.uri().path().to_owned(),
         |value| value.as_str().to_owned(),
     );
+    let path = req.uri().path().to_owned();
     let incoming = req
         .headers()
         .get(REQUEST_ID_HEADER)
@@ -145,7 +150,39 @@ async fn observe(req: Request, next: Next) -> Response {
         .map(str::to_owned);
     let id = router::request_id(incoming.as_deref(), started);
 
-    let mut response = next.run(req).await;
+    // M2-013: per-caller limits before any handler runs.
+    let header = |name: &str| {
+        req.headers()
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned)
+    };
+    let dev_fixtures = crate::auth::dev_fixtures_enabled(
+        env.var("DEV_FIXTURES")
+            .ok()
+            .map(|var| var.to_string())
+            .as_deref(),
+    );
+    let limited = crate::ratelimit::classify(
+        &method,
+        &path,
+        header("authorization").as_deref(),
+        header("cf-connecting-ip").as_deref(),
+        dev_fixtures,
+    );
+    let mut refused = None;
+    if let Some((limiter, key)) = limited
+        && !crate::ratelimit::check(&env, limiter, key).await
+    {
+        refused = Some(limiter);
+    }
+    let mut response = match refused {
+        Some(limiter) => {
+            crate::telemetry::emit(&env, &crate::telemetry::rate_limited(limiter.name()));
+            rate_limited()
+        }
+        None => next.run(req).await,
+    };
     if let Ok(value) = HeaderValue::from_str(&id) {
         response.headers_mut().insert(REQUEST_ID_HEADER, value);
     }
@@ -155,5 +192,22 @@ async fn observe(req: Request, next: Next) -> Response {
         "{}",
         router::access_log(&id, &method, &path_and_query, status, elapsed)
     );
+    crate::telemetry::emit(
+        &env,
+        &crate::telemetry::request(&method, &path, status, elapsed),
+    );
+    if let Some(point) = crate::telemetry::auth_failure(&path, status) {
+        crate::telemetry::emit(&env, &point);
+    }
+    response
+}
+
+/// `429 rate_limited` (client-api.md §4) with `Retry-After`.
+fn rate_limited() -> Response {
+    let body = router::api_error("rate_limited", "too many requests; retry later");
+    let mut response = (StatusCode::TOO_MANY_REQUESTS, Json(body)).into_response();
+    if let Ok(value) = HeaderValue::from_str(&crate::ratelimit::RETRY_AFTER_SECONDS.to_string()) {
+        response.headers_mut().insert("retry-after", value);
+    }
     response
 }
