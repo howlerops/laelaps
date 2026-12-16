@@ -23,7 +23,7 @@ use crate::machines::internal::{THREAD_BINDING, call};
 use crate::threads::ApiError;
 use crate::worker::AppState;
 
-use super::{KEY_VAR, POLL_MS, agents, child_task};
+use super::{KEY_VAR, POLL_MS, agents, child_task, resolve};
 
 /// How long a dev token lives (the live tests).
 const DEV_TOKEN_TTL_MS: u64 = 60 * 60 * 1000;
@@ -42,7 +42,7 @@ fn header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers.get(name).and_then(|value| value.to_str().ok())
 }
 
-fn fleet_key(env: &Env) -> Option<Vec<u8>> {
+pub(crate) fn fleet_key(env: &Env) -> Option<Vec<u8>> {
     env.secret(KEY_VAR)
         .map(|secret| secret.to_string())
         .or_else(|_| env.var(KEY_VAR).map(|var| var.to_string()))
@@ -311,6 +311,22 @@ impl HubBackend {
 }
 
 impl Backend for HubBackend {
+    /// A thread token (the one the runner gets, M5-014c) has no task: it speaks for the task
+    /// running now. Depth and budget come from the thread as it is now; a token can only narrow
+    /// them (the larger depth, the smaller budget).
+    async fn resolve_caller(&mut self, caller: Caller) -> Result<Caller, BackendError> {
+        self.check_org(&caller).await?;
+        let context = self
+            .thread(
+                &caller.thread_id,
+                Method::Get,
+                &format!("/internal/threads/{}/fleet-context", caller.thread_id),
+                None,
+            )
+            .await?;
+        resolve(caller, &context)
+    }
+
     async fn list_agents(&mut self, caller: &Caller) -> Result<Vec<AgentInfo>, BackendError> {
         Ok(self.agents_for(caller).await?.0)
     }
@@ -343,6 +359,7 @@ impl Backend for HubBackend {
                     "description": request.description,
                     "prompt": [{ "type": "text", "text": request.prompt }],
                     "wait": request.wait,
+                    "budget_usd": request.budget_usd,
                 })),
             )
             .await?;

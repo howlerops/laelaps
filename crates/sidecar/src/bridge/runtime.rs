@@ -132,6 +132,7 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
                 message_id,
                 parts,
                 author,
+                ..
             } => {
                 let start = Start {
                     thread_id,

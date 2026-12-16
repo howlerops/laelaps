@@ -616,6 +616,7 @@ impl Backend for Session {
             message_id,
             parts: vec![ContentPart::Text { text }],
             author: local_actor(),
+            fleet_token: None,
         })
         .await;
         Ok(())

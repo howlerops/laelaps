@@ -71,6 +71,7 @@ fn prompt() -> Command {
             name: None,
             device_id: None,
         },
+        fleet_token: None,
     }
 }
 

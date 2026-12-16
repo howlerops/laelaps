@@ -199,6 +199,7 @@ impl Rig {
             message_id: "msg_u".into(),
             parts: vec![ContentPart::Text { text: "go".into() }],
             author: user(),
+            fleet_token: None,
         });
         self.until(|e| matches!(e.event, Event::RunFinished(_)))
             .await
@@ -497,6 +498,7 @@ async fn an_initial_mode_the_agent_does_not_advertise_fails_the_task_without_a_p
         message_id: "msg_u".into(),
         parts: vec![ContentPart::Text { text: "go".into() }],
         author: user(),
+        fleet_token: None,
     });
     let events = rig.until(|e| matches!(e.event, Event::RunError(_))).await;
     assert!(matches!(events.last().unwrap().event, Event::RunError(_)));

@@ -89,6 +89,12 @@ pub struct Link {
     /// The child's assistant text so far, for the result.
     #[serde(default)]
     pub text: String,
+    /// The most the child may spend, in USD (M5-014c); `None` when its parent had no budget.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget_usd: Option<f64>,
+    /// What the child (and its own children) has spent so far, in USD, as it last reported.
+    #[serde(default)]
+    pub spent_usd: f64,
 }
 
 /// Where links live: the hub keeps a parent's links in its own Thread Durable Object
@@ -187,6 +193,8 @@ pub struct DelegateRequest {
     pub prompt: Vec<ContentPart>,
     /// `delegate(…, wait: true)`: the parent waits for the result.
     pub wait: bool,
+    /// The child's budget in USD, already capped by what the parent has left (M5-014c).
+    pub budget_usd: Option<f64>,
 }
 
 /// The ids for a new delegation, made by the caller (it owns id generation).
@@ -342,6 +350,8 @@ impl<L: LinkStore> Delegator<L> {
             status: LinkStatus::Open,
             pending_close: None,
             text: String::new(),
+            budget_usd: request.budget_usd,
+            spent_usd: 0.0,
         };
         let started = Envelope::new(
             parent.thread_id.clone(),
@@ -369,6 +379,7 @@ impl<L: LinkStore> Delegator<L> {
                 "subagent_run_id": ids.subagent_run_id,
                 "child_task_id": ids.child_task_id,
                 "depth": depth,
+                "budget_usd": request.budget_usd,
             }),
         );
         let child_prompt = PromptBody {

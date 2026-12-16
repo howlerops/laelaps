@@ -138,7 +138,15 @@ impl DurableObject for Thread {
                 let response = api::handle(core, &request, now_ms());
                 let appended = core.take_appended();
                 // M5-014b: a child thread's delegated task reports to its parent.
-                let to_parent = core.for_parent(&appended).ok().flatten();
+                // M5-014c: with what its task has spent, for the parent's budget.
+                let to_parent =
+                    core.for_parent(&appended)
+                        .ok()
+                        .flatten()
+                        .map(|(parent, envelopes)| {
+                            let spent = core.spend_for_parent().ok().flatten();
+                            (parent, envelopes, spent)
+                        });
                 (
                     response,
                     appended,
@@ -153,8 +161,9 @@ impl DurableObject for Thread {
         for envelope in &appended {
             self.broadcast(&event_message(envelope).to_string());
         }
-        if let Some((parent, envelopes)) = to_parent {
-            self.report_to_parent(&thread_id, &parent, envelopes).await;
+        if let Some((parent, envelopes, spent)) = to_parent {
+            self.report_to_parent(&thread_id, &parent, envelopes, spent)
+                .await;
         }
         for cancel in cancels {
             self.cancel_child(&thread_id, &cancel).await;
@@ -429,11 +438,21 @@ impl Thread {
     }
 
     /// Hands the envelopes of this child thread's delegated task to its parent thread
-    /// (M5-014b). A failure is logged: the child's log has them, and the parent closes the
-    /// subagent when its own task ends.
-    async fn report_to_parent(&self, thread_id: &str, parent: &str, envelopes: Vec<Envelope>) {
+    /// (M5-014b), with what the task has spent so far (M5-014c). A failure is logged: the
+    /// child's log has them, and the parent closes the subagent when its own task ends.
+    async fn report_to_parent(
+        &self,
+        thread_id: &str,
+        parent: &str,
+        envelopes: Vec<Envelope>,
+        spent_usd: Option<f64>,
+    ) {
         let path = format!("/internal/threads/{parent}/child-events");
-        let body = json!({ "envelopes": envelopes });
+        let mut body = json!({ "envelopes": envelopes });
+        if let Some(spent) = spent_usd {
+            body["spent_usd"] = json!(spent);
+            body["child_thread_id"] = json!(thread_id);
+        }
         match call(
             &self.env,
             THREAD_BINDING,

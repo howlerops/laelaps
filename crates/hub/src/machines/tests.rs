@@ -533,6 +533,7 @@ fn prompt(id: u32) -> PushCommand {
                 text: format!("prompt {id}"),
             }],
             author: author(),
+            fleet_token: None,
         },
     }
 }

@@ -325,9 +325,18 @@ fn route<S: ThreadStore>(
             #[derive(Deserialize)]
             struct ChildEvents {
                 envelopes: Vec<Envelope>,
+                /// The child task's total spend in USD so far (M5-014c).
+                #[serde(default)]
+                spent_usd: Option<f64>,
+                #[serde(default)]
+                child_thread_id: Option<String>,
             }
             let body: ChildEvents = parse_body(&request.body)?;
-            core.child_events(body.envelopes, now_ms)
+            let reply = core.child_events(body.envelopes, now_ms)?;
+            if let (Some(spent), Some(child)) = (body.spent_usd, body.child_thread_id) {
+                core.record_child_spend(&child, spent)?;
+            }
+            Ok(reply)
         }
         ("POST", ["internal", "threads", _, "subagents", run, "fail"]) => {
             #[derive(Deserialize)]

@@ -37,6 +37,8 @@ struct Hub {
     /// What a child answers when it is waited for; `None` keeps it running.
     answers: BTreeMap<String, Option<String>>,
     next: u32,
+    /// For tokens with no task: the thread's running task, its depth and budget left.
+    running: Option<(String, u32, Option<f64>)>,
 }
 
 impl Hub {
@@ -59,6 +61,18 @@ impl Hub {
 }
 
 impl Backend for Hub {
+    async fn resolve_caller(&mut self, mut caller: Caller) -> Result<Caller, BackendError> {
+        if caller.task_id.is_empty() {
+            let Some((task, depth, budget)) = self.running.clone() else {
+                return Err(BackendError::new("no_running_task", "nothing is running"));
+            };
+            caller.task_id = task;
+            caller.depth = depth;
+            caller.budget_usd = budget;
+        }
+        Ok(caller)
+    }
+
     async fn list_agents(&mut self, _caller: &Caller) -> Result<Vec<AgentInfo>, BackendError> {
         Ok(vec![
             AgentInfo {
@@ -658,4 +672,40 @@ fn bad_arguments_and_backend_refusals_are_tool_errors() {
         json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "rm_rf"}}),
     );
     assert_eq!(reply.json_body().unwrap()["error"]["code"], -32602);
+}
+
+#[test]
+fn a_thread_token_speaks_for_the_running_task_with_its_live_budget() {
+    let mut server = server();
+    let thread_token = token::mint(KEY, &claims("", 0, None)).unwrap();
+    let result = tool(&mut server, &thread_token, "list_agents", json!({}));
+    assert_eq!(result["isError"], true);
+    assert_eq!(
+        result["structuredContent"]["error"]["code"],
+        "no_running_task"
+    );
+
+    server.backend_mut().running = Some(("tk_live".into(), 1, Some(2.5)));
+    tool(
+        &mut server,
+        &thread_token,
+        "delegate",
+        json!({"agent": "coder", "prompt": "x", "wait": false}),
+    );
+    let (caller, request) = server.backend().delegated.last().unwrap().clone();
+    assert_eq!(caller.task_id, "tk_live");
+    assert_eq!(request.depth, 2);
+    assert_eq!(request.budget_usd, Some(2.5));
+
+    server.backend_mut().running = Some(("tk_live".into(), 1, Some(0.0)));
+    let result = tool(
+        &mut server,
+        &thread_token,
+        "delegate",
+        json!({"agent": "coder", "prompt": "x"}),
+    );
+    assert_eq!(
+        result["structuredContent"]["error"]["code"],
+        "budget_exhausted"
+    );
 }

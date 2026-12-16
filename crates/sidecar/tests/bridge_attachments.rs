@@ -147,6 +147,7 @@ impl Run {
             message_id: format!("msg_u_{task}"),
             parts,
             author: user(),
+            fleet_token: None,
         });
     }
 

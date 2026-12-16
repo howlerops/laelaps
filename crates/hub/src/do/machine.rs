@@ -462,12 +462,44 @@ impl Machine {
     fn send_out(&self, ws: &WebSocket, out: Out) {
         match out {
             Out::Send(frame) => {
+                let frame = self.with_fleet_token(*frame);
                 if let Ok(text) = serde_json::to_string(&frame) {
                     let _ = ws.send_with_str(&text);
                 }
             }
             Out::Close(code, message) => close_socket(ws, code, &message),
             Out::Relay(stream_id, frame) => self.relay(&stream_id, &frame),
+        }
+    }
+
+    /// A `prompt` / `dispatch` command gets a fresh thread token for the fleet MCP server
+    /// (M5-014c) as it goes out, so a replay after a reconnect carries a live one. No key, or
+    /// the core busy, sends the command as it was.
+    fn with_fleet_token(&self, frame: Frame) -> Frame {
+        let Frame::Command {
+            seq,
+            idempotency_key,
+            issued_at,
+            command,
+        } = frame
+        else {
+            return frame;
+        };
+        let key = crate::fleet::routes::fleet_key(&self.env);
+        let org = self
+            .core()
+            .ok()
+            .and_then(|core| core.try_borrow().ok().map(|c| c.state().org_id.clone()))
+            .filter(|org| !org.is_empty());
+        let command = match (key, org) {
+            (Some(key), Some(org)) => crate::fleet::with_fleet_token(command, &key, &org, now_ms()),
+            _ => command,
+        };
+        Frame::Command {
+            seq,
+            idempotency_key,
+            issued_at,
+            command,
         }
     }
 

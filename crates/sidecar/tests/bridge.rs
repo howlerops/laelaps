@@ -200,6 +200,7 @@ impl Harness {
                 message_id: format!("msg_u_{task}"),
                 parts: vec![ContentPart::Text { text: text.into() }],
                 author: user(),
+                fleet_token: None,
             },
         );
         key
@@ -444,6 +445,7 @@ async fn a_prompt_typed_locally_makes_the_bridge_emit_user_message() {
         message_id: "msg_u1".into(),
         parts: vec![ContentPart::Text { text: "go".into() }],
         author: user(),
+        fleet_token: None,
     });
     let stream = h.until(is_success).await;
     assert_eq!(types(&stream)[..2], ["UserMessage", "RunStarted"]);
@@ -479,6 +481,7 @@ async fn a_hub_prompt_with_a_local_looking_key_gets_no_user_message() {
             message_id: "msg_u1".into(),
             parts: vec![ContentPart::Text { text: "go".into() }],
             author: user(),
+            fleet_token: None,
         },
     );
     let stream = h.until(is_success).await;
@@ -551,6 +554,7 @@ async fn duplicate_idempotency_keys_are_ignored() {
             message_id: "msg_u_tk_1".into(),
             parts: vec![ContentPart::Text { text: "one".into() }],
             author: user(),
+            fleet_token: None,
         },
     );
     // ... and a command with a new key still runs, after it.
@@ -651,6 +655,7 @@ async fn a_second_prompt_while_a_task_runs_and_capacity_are_refused() {
             text: "again".into(),
         }],
         author: user(),
+        fleet_token: None,
     });
     let failure = h.failure().await;
     assert_eq!(failure.code, CommandErrorCode::Invalid);
@@ -664,6 +669,7 @@ async fn a_second_prompt_while_a_task_runs_and_capacity_are_refused() {
             text: "other".into(),
         }],
         author: user(),
+        fleet_token: None,
     });
     let failure = h.failure().await;
     assert_eq!(failure.code, CommandErrorCode::Capacity);
