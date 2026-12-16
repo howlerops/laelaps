@@ -15,6 +15,7 @@ protocol = { path = "../protocol" }
 # The fleet MCP server (M5C-011) the Worker serves at /mcp/fleet (M5-014b).
 fleet-mcp = { path = "../fleet-mcp" }
 # The AG-UI projection (M2-007) behind the /agui routes (M2-007b).
+a2a-edge = { path = "../a2a-edge" }
 agui-edge = { path = "../agui-edge" }
 serde.workspace = true
 serde_json.workspace = true
@@ -147,4 +148,8 @@ required-features = ["live"]
 
 [[test]]
 name = "triggers"
+required-features = ["live"]
+
+[[test]]
+name = "a2a_basic"
 required-features = ["live"]

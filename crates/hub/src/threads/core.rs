@@ -1221,6 +1221,25 @@ impl<S: ThreadStore> ThreadCore<S> {
         Ok(Reply::text("application/x-ndjson", lines))
     }
 
+    /// `GET /internal/threads/{id}/tasks/{task}/events` (M1A-005a): `{events: [...]}`, the
+    /// envelopes of one task above the retention floor, without raw payloads. The A2A edge
+    /// projects them into an A2A task. A task with no events yet has an empty list.
+    pub fn task_events(&self, task_id: &str) -> Result<Reply, ApiError> {
+        self.ensure_exists()?;
+        let floor = self.event_floor()?;
+        let events: Vec<Envelope> = self
+            .store
+            .read_range(floor + 1, self.head)?
+            .into_iter()
+            .filter(|envelope| envelope.task_id.as_deref() == Some(task_id))
+            .map(|mut envelope| {
+                envelope.raw = None;
+                envelope
+            })
+            .collect();
+        Ok(Reply::new(200, json!({ "events": events })))
+    }
+
     /// `POST /internal/threads/{id}/import` (M2-015b, docs/ops/dr.md): rebuilds a thread from a
     /// backup. `info` is the thread info the backup kept (`machine_id`, `agent`, `workspace`,
     /// `permission_mode`, `title`); `events` is its exported log in `seq` order. Each envelope

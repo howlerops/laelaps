@@ -552,6 +552,53 @@ an event the trigger does not start on (or when it is off), 200 for `ping`, and 
 `{ "run_id", "duplicate": true }` for a delivery id (`X-GitHub-Delivery`) seen before. A start
 that fails lets go of the delivery id, so GitHub's redelivery tries again.
 
+### 5.15 A2A agents (edge out)
+
+An org can publish fleet agents to any A2A 1.0 client (plan §1 "Our agents & flows → the world";
+`crates/hub/src/a2a`). An agent is one harness on one machine, in one workspace. Clients use an
+org A2A key, never a session.
+
+**`GET /v1/a2a/keys`** (admin) → 200 `{ "keys": [...] }`: `id`, `name`, `prefix`, `created_by`,
+`created_at_ms`, `last_used_at_ms` (written at most once a minute), `revoked_at_ms`. Never the key.
+
+**`POST /v1/a2a/keys`** (admin) `{ "name" }` → **201** `{ "key", "secret" }`. `secret` (`sma_...`)
+is shown only here; the hub keeps its hash. A name is unique in the org (**409** `conflict`); an
+org keeps at most 50 keys, revoked ones too (**409** `limit_reached`). Audited `a2a_key.create`.
+
+**`DELETE /v1/a2a/keys/{id}`** (admin) → 200; the key stops working at once. Audited
+`a2a_key.revoke`.
+
+**`GET /v1/a2a/agents`** (member) → 200 `{ "agents": [...] }`, each with its `card_url`.
+
+**`PUT /v1/a2a/agents/{name}`** (admin) `{ "machine_id", "harness", "workspace": { "path",
+"branch"?, "spawn"? }, "description"?, "permission_mode"?, "skills"? }` → **201** new or 200
+replaced, `{ "agent" }`. The machine must be the org's and not revoked, and must offer the
+harness when it lists any; the workspace must pass the machine's spawn check. At most 16 skills
+(`{ "id", "name", "description"?, "tags"?, "examples"? }`) and 50 agents per org. Audited `a2a_agent.set`.
+
+**`DELETE /v1/a2a/agents/{name}`** (admin) → 200. Audited `a2a_agent.delete`.
+
+A client sends `Authorization: Bearer sma_...` (**401** without a live key; another org's agent
+is **404**) to:
+
+- **`GET /a2a/agents/{id}/.well-known/agent-card.json`**: the agent's card, with one JSON-RPC
+  interface at `/a2a/agents/{id}`, bearer auth, the skills, and no streaming or push yet.
+- **`POST /a2a/agents/{id}`**: one JSON-RPC 2.0 request with header `A2A-Version: 1.0` (a missing
+  or other version is `VersionNotSupportedError`). Errors are JSON-RPC errors in a 200 answer.
+  - `SendMessage` with a user message of text parts (another part kind is
+    `ContentTypeNotSupportedError`). Without `contextId` it makes a thread on the agent's machine
+    with the message as its first prompt; the task is that prompt's task and `contextId` is the
+    thread. With only `contextId`, the message is that thread's next prompt and a new task whose
+    `referenceTaskIds` names the one before; a context of another agent or org is `-32602`. A
+    `taskId` (answering a task that waits for input) is `UnsupportedOperationError` for now. Ids come from the key and `messageId`, so a retried message makes nothing new. The
+    answer is the task as it stands.
+  - `GetTask` `{ "id", "historyLength"? }` projects the thread's TurnEvents for that task to an A2A
+    task (`TaskNotFoundError` for a task the key's org did not make).
+  - Streaming, push notifications, `ListTasks`, `CancelTask` and the extended card answer
+    `UnsupportedOperationError` (or the matching A2A error) for now.
+
+A2A calls have no person to audit; the `a2a_tasks` table is their record.
+
 ## 6. Who emits what
 
 | Event                                             | Emitted by | When                                                                                                                  |

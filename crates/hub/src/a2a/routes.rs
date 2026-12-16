@@ -1,0 +1,275 @@
+//! The A2A routes (wasm32 only); the logic is in `mod.rs`.
+
+use axum::{
+    Json, Router,
+    extract::{Request, State},
+    http::{HeaderMap, StatusCode, header::AUTHORIZATION},
+    response::{IntoResponse, Response},
+    routing::{delete, get, post, put},
+};
+use protocol::a2a::rpc::VERSION_HEADER;
+use protocol::tunnel::Actor;
+use protocol::turn_event::Envelope;
+use serde_json::Value;
+use worker::wasm_bindgen::JsValue;
+use worker::{Env, Headers, Method, RequestInit};
+
+use super::{AgentBackend, Threads, agent_for, authenticate_key, gate, handle};
+use crate::auth::dev_fixtures_enabled;
+use crate::auth::github_routes::hub_origin;
+use crate::auth::routes::error_response;
+use crate::auth::service::parse_body;
+use crate::db::d1::D1;
+use crate::machines::internal::THREAD_BINDING;
+use crate::router::{REQUEST_ID_HEADER, request_id};
+use crate::threads::ApiError;
+use crate::worker::AppState;
+
+const MAX_BODY_BYTES: usize = 64 * 1024;
+const ACTOR_HEADER: &str = "x-sm-actor";
+
+/// The A2A admin and agent routes; merged into the Worker router by `worker.rs`.
+pub fn a2a_routes() -> Router<AppState> {
+    Router::new()
+        .route("/v1/a2a/keys", get(run).post(run))
+        .route("/v1/a2a/keys/{id}", delete(run))
+        .route("/v1/a2a/agents", get(run))
+        .route("/v1/a2a/agents/{name}", put(run).delete(run))
+        .route("/a2a/agents/{id}/.well-known/agent-card.json", get(run))
+        .route("/a2a/agents/{id}", post(run))
+}
+
+/// The Thread DOs, through their stubs.
+struct ThreadDo<'a>(&'a Env);
+
+impl ThreadDo<'_> {
+    async fn send(
+        &self,
+        thread_id: &str,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+        actor: Option<&Actor>,
+        idempotency_key: Option<&str>,
+    ) -> Result<(u16, String), ApiError> {
+        let internal = |error: worker::Error| ApiError::internal(format!("thread: {error}"));
+        let namespace = self.0.durable_object(THREAD_BINDING).map_err(internal)?;
+        let stub = namespace
+            .id_from_name(thread_id)
+            .and_then(|id| id.get_stub())
+            .map_err(internal)?;
+        let headers = Headers::new();
+        if let Some(actor) = actor {
+            let actor = serde_json::to_string(actor)
+                .map_err(|error| ApiError::internal(error.to_string()))?;
+            headers.set(ACTOR_HEADER, &actor).map_err(internal)?;
+        }
+        if let Some(key) = idempotency_key {
+            headers.set("Idempotency-Key", key).map_err(internal)?;
+        }
+        let mut init = RequestInit::new();
+        init.with_method(method);
+        if let Some(body) = body {
+            headers
+                .set("content-type", "application/json")
+                .map_err(internal)?;
+            init.with_body(Some(JsValue::from_str(&body.to_string())));
+        }
+        init.with_headers(headers);
+        let request = worker::Request::new_with_init(&format!("https://do.internal{path}"), &init)
+            .map_err(internal)?;
+        let mut response = stub.fetch_with_request(request).await.map_err(internal)?;
+        let status = response.status_code();
+        let text = response.text().await.map_err(internal)?;
+        Ok((status, text))
+    }
+}
+
+/// The DO's error as ours: its status, code and message.
+fn answer_error(status: u16, text: &str) -> ApiError {
+    let body: Value = serde_json::from_str(text).unwrap_or(Value::Null);
+    let message = body
+        .get("message")
+        .and_then(Value::as_str)
+        .map_or_else(|| format!("thread: status {status}"), str::to_owned);
+    let code = match status {
+        404 => "not_found",
+        409 => "conflict",
+        400..=499 => "invalid_request",
+        _ => "internal",
+    };
+    ApiError::new(status, code, message)
+}
+
+impl ThreadDo<'_> {
+    /// A POST to the thread's DO that answers 2xx or the DO's error.
+    async fn post(
+        &self,
+        thread_id: &str,
+        path: &str,
+        body: &Value,
+        actor: &Actor,
+        idempotency_key: &str,
+    ) -> Result<(), ApiError> {
+        let (status, text) = self
+            .send(
+                thread_id,
+                Method::Post,
+                path,
+                Some(body),
+                Some(actor),
+                Some(idempotency_key),
+            )
+            .await?;
+        if (200..300).contains(&status) {
+            Ok(())
+        } else {
+            Err(answer_error(status, &text))
+        }
+    }
+}
+
+impl Threads for ThreadDo<'_> {
+    async fn create(
+        &self,
+        thread_id: &str,
+        body: &Value,
+        actor: &Actor,
+        idempotency_key: &str,
+    ) -> Result<(), ApiError> {
+        let path = format!("/internal/threads/{thread_id}/create");
+        self.post(thread_id, &path, body, actor, idempotency_key)
+            .await
+    }
+
+    async fn prompt(
+        &self,
+        thread_id: &str,
+        body: &Value,
+        actor: &Actor,
+        idempotency_key: &str,
+    ) -> Result<(), ApiError> {
+        let path = format!("/v1/threads/{thread_id}/prompts");
+        self.post(thread_id, &path, body, actor, idempotency_key)
+            .await
+    }
+
+    async fn task_events(&self, thread_id: &str, task_id: &str) -> Result<Vec<Envelope>, ApiError> {
+        let (status, text) = self
+            .send(
+                thread_id,
+                Method::Get,
+                &format!("/internal/threads/{thread_id}/tasks/{task_id}/events"),
+                None,
+                None,
+                None,
+            )
+            .await?;
+        if !(200..300).contains(&status) {
+            return Err(answer_error(status, &text));
+        }
+        #[derive(serde::Deserialize)]
+        struct Events {
+            events: Vec<Envelope>,
+        }
+        serde_json::from_str::<Events>(&text)
+            .map(|answer| answer.events)
+            .map_err(|error| ApiError::internal(format!("thread events: {error}")))
+    }
+}
+
+fn now_ms() -> i64 {
+    i64::try_from(worker::Date::now().as_millis()).unwrap_or(i64::MAX)
+}
+
+fn db(env: &Env) -> Result<worker::D1Database, ApiError> {
+    env.d1("DB")
+        .map_err(|error| ApiError::internal(format!("D1 binding DB: {error}")))
+}
+
+fn authorization(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+}
+
+/// One handler for every A2A route: it reads the body once and picks the route from the
+/// method and path (one handler keeps the Worker bundle small).
+#[worker::send]
+async fn run(State(env): State<AppState>, req: Request) -> Response {
+    let method = req.method().to_string();
+    let path = req.uri().path().to_owned();
+    let (parts, body) = req.into_parts();
+    let result = async {
+        let bytes = axum::body::to_bytes(body, MAX_BODY_BYTES)
+            .await
+            .map_err(|_| ApiError::new(413, "too_large", "the request is over 64 KiB"))?;
+        let database = db(&env)?;
+        let db = D1::new(&database);
+        let headers = &parts.headers;
+        let origin = hub_origin(&env, headers);
+        let now = now_ms();
+        if let Some(rest) = path.strip_prefix("/a2a/agents/") {
+            // A client with an A2A key: the card or one JSON-RPC request.
+            let (id, card) = match rest.strip_suffix("/.well-known/agent-card.json") {
+                Some(id) => (id, true),
+                None => (rest, false),
+            };
+            let key = authenticate_key(&db, authorization(headers), now).await?;
+            let agent = agent_for(&db, &key, id).await?;
+            if card {
+                return Ok((200, agent.card(&origin)));
+            }
+            let version = headers
+                .get(VERSION_HEADER)
+                .and_then(|value| value.to_str().ok());
+            let threads = ThreadDo(&env);
+            let mut backend = AgentBackend {
+                db: &db,
+                threads: &threads,
+                key: &key,
+                agent: &agent,
+                now_ms: now,
+            };
+            // Boxed, so its state machine is not inlined into this one (bundle size).
+            let answer: std::pin::Pin<Box<dyn std::future::Future<Output = Value> + '_>> =
+                Box::pin(a2a_edge::server::rpc::handle(&mut backend, version, &bytes));
+            let answer = answer.await;
+            return Ok((200, answer));
+        }
+        // An admin route with a session.
+        let body: Value = parse_body(&bytes)?;
+        let dev = dev_fixtures_enabled(
+            env.var("DEV_FIXTURES")
+                .ok()
+                .map(|v| v.to_string())
+                .as_deref(),
+        );
+        let (caller, policy) = gate(&db, authorization(headers), dev, &method, &path).await?;
+        let incoming = headers
+            .get(REQUEST_ID_HEADER)
+            .and_then(|value| value.to_str().ok());
+        let request_id = request_id(incoming, worker::Date::now().as_millis());
+        let admin: std::pin::Pin<Box<dyn std::future::Future<Output = _> + '_>> = Box::pin(handle(
+            &db,
+            &caller,
+            &policy,
+            &method,
+            &path,
+            &body,
+            &origin,
+            now,
+            &request_id,
+        ));
+        admin.await
+    }
+    .await;
+    match result {
+        Ok((status, body)) => (
+            StatusCode::from_u16(status).unwrap_or(StatusCode::OK),
+            Json(body),
+        )
+            .into_response(),
+        Err(error) => error_response(&error),
+    }
+}

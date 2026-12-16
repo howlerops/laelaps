@@ -91,7 +91,7 @@ fn request_id_of(headers: &HeaderMap) -> String {
     request_id(incoming, worker::Date::now().as_millis())
 }
 
-fn hub_origin(env: &Env, headers: &HeaderMap) -> String {
+pub(crate) fn hub_origin(env: &Env, headers: &HeaderMap) -> String {
     if let Some(url) = var(env, "HUB_PUBLIC_URL") {
         return url.trim_end_matches('/').to_owned();
     }

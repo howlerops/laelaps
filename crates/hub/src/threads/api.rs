@@ -41,6 +41,7 @@
 //! | `POST /internal/threads/{id}/subagents/{run}/fail`| `{message}`: the child could not be created |
 //! | `GET  /internal/threads/{id}/subagents?task_id=`  | `{subagents: [...]}` a task started |
 //! | `GET  /internal/threads/{id}/tasks/{task}/state`  | `{task_id, status, error?, code?}` |
+//! | `GET  /internal/threads/{id}/tasks/{task}/events` | `{events: [...]}`: one task's envelopes (A2A, M1A-005a) |
 //! | `POST /internal/threads/{id}/tasks/{task}/cancel` | a cancel the hub asked for (cascade, `cancel_task`) |
 //! | `GET  /internal/threads/{id}/fleet-context`       | `{machine_id, agent, parent}` |
 //!
@@ -356,6 +357,9 @@ fn route<S: ThreadStore>(
             core.subagents(task_id)
         }
         ("GET", ["internal", "threads", _, "tasks", task_id, "state"]) => core.task_state(task_id),
+        ("GET", ["internal", "threads", _, "tasks", task_id, "events"]) => {
+            core.task_events(task_id)
+        }
         ("POST", ["internal", "threads", _, "tasks", task_id, "cancel"]) => {
             core.cancel_delegated(task_id, now_ms)
         }
