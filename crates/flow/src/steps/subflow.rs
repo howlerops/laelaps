@@ -2,10 +2,13 @@
 //! `inputs` templates and hands the runner a budget slice; the host starts the child run
 //! with them and posts its result back through `complete`.
 //!
-//! **Budget slice.** A child never gets more than its parent allows: each limit is the
-//! smaller of the parent flow's and the child flow's own ([`budget_slice`]). The engine knows
-//! only the parent's when the step starts, so it passes that; the host takes the smaller of
-//! it and the child's when it loads the child flow.
+//! **Budget slice.** A child never gets more than its parent has left: the engine passes
+//! what remains of the parent's budget when the step starts ([`crate::budget::remaining`]),
+//! and the host takes the smaller of that and the child flow's own ([`budget_slice`]) when it
+//! loads the child flow. When the child ends, the host reports what it used in the step's
+//! output as `usage: {agent_tasks, iterations}`, and the parent counts it against its own
+//! limits; the child's dollars reach the parent through the host's
+//! [`crate::budget::UsageSource`], which counts a run's subflows with it.
 
 use serde_json::{Map, Value};
 
@@ -36,9 +39,12 @@ pub fn budget_slice(parent: Option<&Budget>, child: Option<&Budget>) -> Option<B
             parent.and_then(|b| b.max_agent_tasks.as_ref()),
             child.and_then(|b| b.max_agent_tasks.as_ref()),
         ),
+        max_iterations: least(
+            parent.and_then(|b| b.max_iterations.as_ref()),
+            child.and_then(|b| b.max_iterations.as_ref()),
+        ),
     };
-    (slice.usd.is_some() || slice.wall_clock.is_some() || slice.max_agent_tasks.is_some())
-        .then_some(slice)
+    crate::budget::any_limit(&slice).then_some(slice)
 }
 
 /// The child's inputs, rendered by `render` (each value is a template; the child's input

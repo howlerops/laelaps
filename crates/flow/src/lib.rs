@@ -5,6 +5,7 @@
 //! template only reads inputs and step outputs that exist where it runs. [`engine::Engine`]
 //! runs a flow: a pure state machine over a run's stored rows (M5C-002).
 
+pub mod budget;
 pub mod cel;
 pub mod engine;
 pub mod schema;

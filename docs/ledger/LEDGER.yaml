@@ -6477,6 +6477,8 @@ items:
     title: 'Budgets and guardrails across a flow run'
     milestone: M5c
     phase: P6
+    status: "done"
+    evidence: 'flow::budget: UsageSource trait (async dollars per run; a fake in tests), Spent, check before each step attempt (agent and judge attempts count as tasks), before each loop iteration (budget.max_iterations, new, across loops) and after every event while the run waits (dollars, wall clock); the engine sets an alarm at the wall-clock deadline. Past a limit nothing more starts, running steps are cancelled and the run fails with "budget: ...". budget::enforce reads the source and checks (a failed read keeps the last figure). A subflow step gets budget::remaining of each limit and its reported usage {agent_tasks, iterations} counts for the parent. Dollars from the hub per run are M5C-009b. budget 11 passed. Report: docs/ledger/reports/M5C-009.md'
     deps: [M5C-003, M2-016]
     paths:
       - 'crates/flow/src/budget/**'
@@ -6488,6 +6490,25 @@ items:
       - 'USD (from a UsageSource trait: D1 usage_rollups (container usage + model spend) in production, a fake in tests), wall clock, task count and iterations checked before each step; exceeding stops the run with a clear reason; subflows draw from the parent budget'
     verify:
       - 'cargo test -p flow --test budget'
+
+  - id: M5C-009b
+    title: 'Flow DO reads each run''s dollars (container usage + model spend) as its UsageSource'
+    milestone: M5c
+    phase: P6
+    size: M
+    risk: medium
+    deps: [M5C-009, M5C-003b]
+    paths:
+      - 'crates/flows-worker/src/**'
+      - 'crates/hub/src/a2a/flow_steps.rs'
+      - 'crates/hub/migrations/**'
+    context:
+      - 'crates/flow/src/budget'
+      - 'crates/hub/migrations/0002 (usage_rollups is per org and day, not per run)'
+    acceptance:
+      - 'Spend is recorded per flow run (its child agent tasks and workspaces, and its subflows), the Flow DO reads it through a UsageSource before each event and calls budget::enforce, and a live test stops a run that passes budget.usd'
+    verify:
+      - 'bash scripts/hub-test.sh flow_budget'
 
   - id: M5C-010
     title: 'TurnEvent projection for flow runs (Step*, Subagent*, flow state)'

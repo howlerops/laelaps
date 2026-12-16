@@ -163,6 +163,9 @@ impl Validator {
             if b.max_agent_tasks == Some(0) {
                 self.problem("budget.max_agent_tasks", "must be at least 1");
             }
+            if b.max_iterations == Some(0) {
+                self.problem("budget.max_iterations", "must be at least 1");
+            }
         }
         if flow.steps.is_empty() {
             self.problem("steps", "a flow needs at least one step");

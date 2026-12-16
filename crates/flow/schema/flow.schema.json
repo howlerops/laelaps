@@ -116,6 +116,16 @@
       "description": "Limits checked before every step (PLAN §4.9 Guardrails).",
       "properties": {
         "max_agent_tasks": {
+          "description": "Agent and judge attempts the run may start, a subflow's included.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_iterations": {
+          "description": "Loop iterations the run may start, across all its loops (and its subflows').",
           "format": "uint32",
           "minimum": 0,
           "type": [
