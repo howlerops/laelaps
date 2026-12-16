@@ -50,6 +50,9 @@ scratch_created=0
 FLOWS_DIR=$(cd "$HUB_DIR/../flows-worker" && pwd)
 flows_scratch_created=0
 [[ -e $FLOWS_DIR/.wrangler ]] || flows_scratch_created=1
+A2A_DIR=$(cd "$HUB_DIR/../a2a-worker" && pwd)
+a2a_scratch_created=0
+[[ -e $A2A_DIR/.wrangler ]] || a2a_scratch_created=1
 
 stop_wrangler() {
   local pid=$1
@@ -76,6 +79,7 @@ cleanup() {
   fi
   if (( scratch_created )); then rm -rf "$HUB_DIR/.wrangler"; fi
   if (( flows_scratch_created )); then rm -rf "$FLOWS_DIR/.wrangler"; fi
+  if (( a2a_scratch_created )); then rm -rf "$A2A_DIR/.wrangler"; fi
   rm -rf "$STATE"
   exit "$status"
 }
@@ -158,11 +162,12 @@ PORT=$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{
 BASE="http://127.0.0.1:$PORT"
 # M5C-002: wrangler is started by a function so the restart watcher below can start it again on
 # the same port and persist dir. The current pid is kept in $STATE/wrangler.pid. One session runs
-# both Workers: the hub (first config, on $PORT) and sm-hub-flows (the Flow DO the hub binds by
-# script_name, crates/flows-worker); the --var bindings go to the hub.
+# the three Workers: the hub (first config, on $PORT), sm-hub-flows (the Flow DO the hub binds by
+# script_name, crates/flows-worker) and sm-hub-a2a (the A2A routes the hub forwards to,
+# crates/a2a-worker, M2-004a); the --var bindings go to the hub.
 start_wrangler() {
   (cd "$HUB_DIR" && exec env HUB_WASM_TARGET_DIR="$WASM_TARGET_DIR" HUB_STRIP_BIN="$STRIP_BIN" setsid wrangler dev \
-    -c wrangler.toml -c ../flows-worker/wrangler.toml --local --test-scheduled --inspector-port 0 --ip 127.0.0.1 --port "$PORT" \
+    -c wrangler.toml -c ../flows-worker/wrangler.toml -c ../a2a-worker/wrangler.toml --local --test-scheduled --inspector-port 0 --ip 127.0.0.1 --port "$PORT" \
     --persist-to "$STATE/persist" --var "BOOTSTRAP_OWNER_TOKEN:$BOOTSTRAP_OWNER_TOKEN" \
     --var "ATTACHMENT_SIGNING_KEY:$ATTACHMENT_SIGNING_KEY" --var "MASTER_KEY:$MASTER_KEY" \
     --var "FLEET_TOKEN_KEY:$FLEET_TOKEN_KEY" "${dev_fixtures_args[@]}" \

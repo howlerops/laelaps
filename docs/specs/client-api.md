@@ -558,6 +558,11 @@ An org can publish fleet agents to any A2A 1.0 client (plan §1 "Our agents & fl
 `crates/hub/src/a2a`). An agent is one harness on one machine, in one workspace. Clients use an
 org A2A key, never a session.
 
+Since M2-004a these routes are served by the A2A Worker (`sm-hub-a2a`, `crates/a2a-worker`), which
+the hub forwards every `/v1/a2a/...` and `/a2a/...` request to; clients still call the hub, and
+the paths, answers and errors below are the same. If the hub cannot reach that Worker it answers
+**502** `a2a_unavailable`.
+
 **`GET /v1/a2a/keys`** (admin) → 200 `{ "keys": [...] }`: `id`, `name`, `prefix`, `created_by`,
 `created_at_ms`, `last_used_at_ms` (written at most once a minute), `revoked_at_ms`. Never the key.
 

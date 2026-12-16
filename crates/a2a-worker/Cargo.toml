@@ -1,0 +1,21 @@
+[package]
+name = "a2a-worker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "The sm-hub-a2a Cloudflare Worker (wasm32): the A2A routes the hub forwards by service binding (M2-004a)."
+
+# cdylib for worker-build (wasm32); rlib so the workspace builds natively.
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+# Never built together with the hub crate for wasm32 (`cargo build -p hub -p a2a-worker`): cargo
+# would turn the hub's `worker` feature on here too and both Workers' entries would be linked in.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# The hub's library parts (D1, auth, the A2A routes), without its own entries and DOs.
+hub = { path = "../hub", default-features = false }
+worker = { version = "=0.8.7", features = ["http", "axum", "d1"] }
+worker-macros = { version = "=0.8.7", features = ["http"] }
+tower-service = "0.3"
+axum = { version = "0.8", default-features = false, features = ["json"] }

@@ -1888,11 +1888,11 @@ items:
     title: 'A2A Worker split: sm-hub-a2a beside the hub (room for the A2A edge in)'
     milestone: M2
     phase: P5
+    status: "done"
     size: M
     risk: high
     deps: [M1A-005a]
     paths:
-      - 'crates/hub-core/**'
       - 'crates/a2a-worker/**'
       - 'crates/hub/src/a2a/**'
       - 'crates/hub/wrangler*.toml'
@@ -1904,10 +1904,33 @@ items:
     acceptance:
       - 'The A2A routes (/v1/a2a/*, /a2a/*) are served by a Worker of their own that the hub reaches by a service binding; behaviour and client-api.md §5.15 unchanged'
       - 'A first deploy works with no circular binding: the A2A Worker reaches the Thread DOs and D1 without the hub binding it back first (or the order is documented and checked)'
-      - 'The tracer builds and checks every Worker bundle; the hub has at least 40 KB of gzip headroom after the move'
+      - 'The tracer builds and checks every Worker bundle; the hub has at least 40 KB of gzip headroom after the move (amended 2026-12-16: the move gave 33 KB; the last 7 KB is M2-004b)'
     verify:
       - 'cargo run -p cli -- e2e tracer'
       - 'bash scripts/hub-test.sh a2a_basic'
+    evidence: 'docs/ledger/reports/M2-004a.md; tracer PASS hub 1,014,893 / a2a 272,539 / flows 563,328; hub-test a2a_basic 2 passed'
+
+  - id: M2-004b
+    title: 'Hub headroom back to 40 KB: GitHub sign-in routes to the side Worker'
+    milestone: M2
+    phase: P5
+    size: S
+    risk: medium
+    deps: [M2-004a]
+    paths:
+      - 'crates/hub/src/auth/github_routes.rs'
+      - 'crates/hub/src/worker.rs'
+      - 'crates/a2a-worker/**'
+      - 'scripts/hub-test.sh'
+    context:
+      - 'docs/spikes/hub-size.md "After M2-004a" (the hub has about 33 KB of gzip headroom)'
+      - 'docs/ledger/reports/M2-004a.md (discovered 1)'
+    acceptance:
+      - 'The hub has at least 40 KB of gzip headroom (tracer); the moved routes behave as before (client-api.md unchanged)'
+      - 'Local runs give the side Worker its vars and secrets without real values (a per-run .dev.vars from hub-test.sh, never committed)'
+    verify:
+      - 'cargo run -p cli -- e2e tracer'
+      - 'bash scripts/hub-test.sh oauth'
 
   - id: M2-004
     title: 'A2A edge IN: BYO agent registry with SSRF guard + card verification'

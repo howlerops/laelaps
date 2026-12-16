@@ -12,6 +12,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "a2a-worker"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "hub",
+ "tower-service",
+ "worker",
+ "worker-macros",
+]
+
+[[package]]
 name = "acp-bridge"
 version = "0.1.0"
 

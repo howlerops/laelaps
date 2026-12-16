@@ -61,6 +61,12 @@ name = "FLOW"
 class_name = "Flow"
 script_name = "sm-hub-flows"
 
+# M2-004a: the A2A Worker (crates/a2a-worker) serves /v1/a2a/... and /a2a/...; the hub forwards
+# them through this binding (hub::a2a::forward).
+[[services]]
+binding = "A2A"
+service = "sm-hub-a2a"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["TracerHub"]
@@ -194,6 +200,10 @@ class_name = "Machine"
 name = "FLOW"
 class_name = "Flow"
 script_name = "sm-hub-flows-production"
+
+[[env.production.services]]
+binding = "A2A"
+service = "sm-hub-a2a-production"
 
 [[env.production.migrations]]
 tag = "v1"

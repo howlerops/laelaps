@@ -40,8 +40,9 @@ pub mod worker;
 #[path = "queues/notify.rs"]
 pub mod queues_notify;
 
-/// Durable Object skeletons (THREAD, MACHINE, FLOW).
-#[cfg(target_arch = "wasm32")]
+/// Durable Object skeletons (THREAD, MACHINE). Exported by the hub Worker only (feature
+/// `worker`): the A2A Worker (crates/a2a-worker) builds this crate without them.
+#[cfg(all(target_arch = "wasm32", feature = "worker"))]
 #[path = "do/mod.rs"]
 pub mod durable_objects;
 

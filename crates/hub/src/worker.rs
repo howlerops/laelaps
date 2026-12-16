@@ -29,11 +29,11 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
+#[cfg(feature = "worker")]
 use tower_service::Service;
-use worker::{
-    Context, Env, HttpRequest, MessageBatch, ScheduleContext, ScheduledEvent, event,
-    send::SendWrapper,
-};
+#[cfg(feature = "worker")]
+use worker::{Context, HttpRequest, MessageBatch, ScheduleContext, ScheduledEvent, event};
+use worker::{Env, send::SendWrapper};
 
 use crate::router::{self, REQUEST_ID_HEADER};
 
@@ -64,7 +64,7 @@ pub fn router(env: Env) -> Router {
         .merge(crate::fleet::routes::routes())
         .merge(crate::flows::routes::routes())
         .merge(crate::triggers::routes::trigger_routes())
-        .merge(crate::a2a::routes::a2a_routes())
+        .merge(crate::a2a::forward::routes())
         .fallback(not_found)
         .layer(middleware::from_fn_with_state(
             SendWrapper::new(env.clone()),
@@ -73,13 +73,25 @@ pub fn router(env: Env) -> Router {
         .with_state(SendWrapper::new(env))
 }
 
+/// The A2A Worker's router (crates/a2a-worker, M2-004a): the A2A routes the hub forwards, and
+/// the JSON 404. No `observe` layer: the hub's already rate-limited, logged and counted the
+/// request, and sets `x-request-id` on the answer.
+pub fn a2a_router(env: Env) -> Router {
+    Router::new()
+        .merge(crate::a2a::routes::a2a_routes())
+        .fallback(not_found)
+        .with_state(SendWrapper::new(env))
+}
+
 /// The HTTP entry point: every request goes through [`router`].
+#[cfg(feature = "worker")]
 #[event(fetch)]
 async fn fetch(req: HttpRequest, env: Env, _ctx: Context) -> worker::Result<Response<Body>> {
     Ok(router(env).call(req).await?)
 }
 
 /// The Queue consumer for `sm-notify`: Web Push delivery (M2-011, `queues/notify.rs`).
+#[cfg(feature = "worker")]
 #[event(queue)]
 async fn queue(
     batch: MessageBatch<serde_json::Value>,
@@ -93,6 +105,7 @@ async fn queue(
 /// attempt counters, expired GitHub sign-in requests, codes and invites (M2-003e), old NOTIFY retry records (M2-011b) and attachments never uploaded (M2-009a), re-wraps org credentials during a master key rotation
 /// (M2-002), prunes old thread events and terminal output (M2-012c), and reconciles the task index (M2-010a).
 /// Every run also sweeps due flow schedules (M5C-013); the five-minute cron does only that.
+#[cfg(feature = "worker")]
 #[event(scheduled)]
 async fn scheduled(event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
     crate::triggers::routes::sweep_scheduled(&env).await;
@@ -109,6 +122,7 @@ async fn scheduled(event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
     crate::tasks::reconcile::run(&env).await;
 }
 
+#[cfg(feature = "worker")]
 /// The cron trigger's ticket purge (M2-008j): expired subscribe tickets and spent ones past their
 /// grace (`auth/ticket.rs`).
 async fn purge_subscribe_tickets(env: &Env) {
@@ -123,6 +137,7 @@ async fn purge_subscribe_tickets(env: &Env) {
     }
 }
 
+#[cfg(feature = "worker")]
 /// The cron trigger's purge of retry records the NOTIFY queue left behind (M2-011b): a message
 /// the queue gave up on keeps its `notify_settled` rows, so rows older than a day go.
 async fn purge_notify_settled(env: &Env) {
