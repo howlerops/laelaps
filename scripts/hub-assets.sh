@@ -27,8 +27,10 @@ HTML
 
 if command -v "$NSH" >/dev/null 2>&1; then
   out=$(mktemp -d)
-  if "$NSH" package --target web ui -o "$out/site" >"$out/log" 2>&1 && [[ -f $out/site/index.html ]]; then
-    cp -R "$out/site/." crates/hub/.assets.tmp/app/
+  # nsh writes the site into a folder named after the app under -o ("site/Sprite Machine/").
+  if "$NSH" package --target web ui -o "$out/site" >"$out/log" 2>&1 \
+    && index=$(find "$out/site" -maxdepth 2 -name index.html -print -quit) && [[ -n $index ]]; then
+    cp -R "$(dirname "$index")/." crates/hub/.assets.tmp/app/
     echo "hub-assets: the app is at /app/ ($(find crates/hub/.assets.tmp/app -type f | wc -l) files)"
   else
     cat "$out/log" >&2
