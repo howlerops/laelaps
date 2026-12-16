@@ -118,6 +118,8 @@ process.stdout.write(`${d} ${point.toString("base64url")}`);
 VAPID_PRIVATE_KEY=${VAPID_KEYS% *}
 VAPID_PUBLIC_KEY=${VAPID_KEYS#* }
 [[ -n $VAPID_PRIVATE_KEY && -n $VAPID_PUBLIC_KEY ]] || fail "could not generate a VAPID key"
+# M5-014b: a random per-run fleet task-token key (never a real one); the dev token route mints with it.
+FLEET_TOKEN_KEY=$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')
 # M2-002: a random per-run master key for org credentials (never a real one), base64 of 32 bytes.
 MASTER_KEY=$(head -c 32 /dev/urandom | base64 | tr -d '\n')
 
@@ -152,7 +154,7 @@ echo "== wrangler dev --local --test-scheduled on port $PORT"
 (cd "$HUB_DIR" && exec env HUB_WASM_TARGET_DIR="$WASM_TARGET_DIR" HUB_STRIP_BIN="$STRIP_BIN" setsid wrangler dev --local --test-scheduled --inspector-port 0 --ip 127.0.0.1 --port "$PORT" \
   --persist-to "$STATE/persist" --var "BOOTSTRAP_OWNER_TOKEN:$BOOTSTRAP_OWNER_TOKEN" \
   --var "ATTACHMENT_SIGNING_KEY:$ATTACHMENT_SIGNING_KEY" --var "MASTER_KEY:$MASTER_KEY" \
-  "${dev_fixtures_args[@]}" \
+  --var "FLEET_TOKEN_KEY:$FLEET_TOKEN_KEY" "${dev_fixtures_args[@]}" \
   --var "VAPID_PRIVATE_KEY:$VAPID_PRIVATE_KEY" --var "VAPID_PUBLIC_KEY:$VAPID_PUBLIC_KEY" \
   --var "APPLE_TEAM_ID:$APPLE_TEAM_ID" --var "APPLE_BUNDLE_ID:$APPLE_BUNDLE_ID" \
   --var "ANDROID_PACKAGE_NAME:$ANDROID_PACKAGE_NAME" \

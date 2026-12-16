@@ -35,6 +35,14 @@
 //! | `POST /internal/threads/{id}/import`              | `{info, floor?, events}` from a backup (M2-015b); `201` |
 //! | `GET  /internal/threads/{id}/floor`               | `{seq, states, carry}`: the retention floor (M2-012c) |
 //! | `POST /internal/threads/{id}/prune`               | `{events_ttl_ms, terminal_ttl_ms}`: retention (M2-012c) |
+//! | `POST /internal/threads/{id}/delegate`            | `{task_id, agent_id, prompt, wait?, name?, description?, tool_call_id?}`: a subagent (M5-014b); `201` with the child's ids and create body |
+//! | `POST /internal/threads/{id}/create-child`        | `{create, parent, actor}`: creates the child thread of a delegation |
+//! | `POST /internal/threads/{id}/child-events`        | `{envelopes}` a child thread stored for a delegated task |
+//! | `POST /internal/threads/{id}/subagents/{run}/fail`| `{message}`: the child could not be created |
+//! | `GET  /internal/threads/{id}/subagents?task_id=`  | `{subagents: [...]}` a task started |
+//! | `GET  /internal/threads/{id}/tasks/{task}/state`  | `{task_id, status, error?, code?}` |
+//! | `POST /internal/threads/{id}/tasks/{task}/cancel` | a cancel the hub asked for (cascade, `cancel_task`) |
+//! | `GET  /internal/threads/{id}/fleet-context`       | `{machine_id, agent, parent}` |
 //!
 //! The subscription WebSocket (`GET /v1/threads/{id}/subscribe`) needs the runtime and lives in
 //! `do/thread.rs`; its messages come from [`ThreadCore::catch_up`].
@@ -47,8 +55,8 @@ use serde_json::{Map, Value, json};
 use protocol::turn_event::is_valid_id;
 
 use super::core::{
-    CreateThreadBody, PromptBody, Reply, SessionBody, ThreadCore, UpdateThreadBody, request_hash,
-    valid_idempotency_key,
+    CreateChildBody, CreateThreadBody, DelegateBody, PromptBody, Reply, SessionBody, ThreadCore,
+    UpdateThreadBody, request_hash, valid_idempotency_key,
 };
 use super::error::ApiError;
 use super::store::ThreadStore;
@@ -287,6 +295,45 @@ fn route<S: ThreadStore>(
             let body: PruneBody = parse_body(&request.body)?;
             core.prune(now_ms, body.events_ttl_ms, body.terminal_ttl_ms)
         }
+        // Delegation (M5-014b, `threads::subagents`): the fleet tools and the child threads.
+        ("POST", ["internal", "threads", _, "delegate"]) => {
+            let body: DelegateBody = parse_body(&request.body)?;
+            core.delegate(body, now_ms)
+        }
+        ("POST", ["internal", "threads", _, "create-child"]) => {
+            let body: CreateChildBody = parse_body(&request.body)?;
+            core.create_child(body, now_ms)
+        }
+        ("POST", ["internal", "threads", _, "child-events"]) => {
+            #[derive(Deserialize)]
+            struct ChildEvents {
+                envelopes: Vec<Envelope>,
+            }
+            let body: ChildEvents = parse_body(&request.body)?;
+            core.child_events(body.envelopes, now_ms)
+        }
+        ("POST", ["internal", "threads", _, "subagents", run, "fail"]) => {
+            #[derive(Deserialize)]
+            struct Fail {
+                message: String,
+            }
+            let body: Fail = parse_body(&request.body)?;
+            core.fail_subagent(run, &body.message, now_ms)
+        }
+        ("GET", ["internal", "threads", _, "subagents"]) => {
+            let task_id = request
+                .query
+                .iter()
+                .find(|(key, _)| key == "task_id")
+                .map(|(_, value)| value.as_str())
+                .ok_or_else(|| ApiError::invalid_request("task_id is required"))?;
+            core.subagents(task_id)
+        }
+        ("GET", ["internal", "threads", _, "tasks", task_id, "state"]) => core.task_state(task_id),
+        ("POST", ["internal", "threads", _, "tasks", task_id, "cancel"]) => {
+            core.cancel_delegated(task_id, now_ms)
+        }
+        ("GET", ["internal", "threads", _, "fleet-context"]) => core.fleet_context(),
         ("POST", ["internal", "threads", _, "init"]) => {
             let info: Map<String, Value> = parse_body(&request.body)?;
             core.init_thread(&info, now_ms)?;

@@ -12,6 +12,7 @@ pub mod delegation;
 pub mod dev_fixtures;
 pub mod devices;
 pub mod dispatch;
+pub mod fleet;
 pub mod links;
 pub mod machines;
 pub mod members;

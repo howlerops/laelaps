@@ -191,6 +191,14 @@ impl SequenceValidator {
         }
     }
 
+    /// The open task and its open run, as `(task_id, run_id)`; `None` between runs (also while
+    /// the task is paused on an interrupt).
+    pub fn open_run(&self) -> Option<(&str, &str)> {
+        let task = self.task.as_ref()?;
+        let run = task.run.as_ref()?;
+        Some((task.id.as_str(), run.id.as_str()))
+    }
+
     /// `true` when no task is open: the log so far ends at a task boundary.
     pub fn at_task_boundary(&self) -> bool {
         self.task.is_none()

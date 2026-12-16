@@ -12,6 +12,8 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 protocol = { path = "../protocol" }
+# The fleet MCP server (M5C-011) the Worker serves at /mcp/fleet (M5-014b).
+fleet-mcp = { path = "../fleet-mcp" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -124,4 +126,8 @@ required-features = ["live"]
 
 [[test]]
 name = "org_settings"
+required-features = ["live"]
+
+[[test]]
+name = "fleet_route"
 required-features = ["live"]

@@ -28,7 +28,7 @@ use worker::{
     WebSocketPair, WebSocketRequestResponsePair, durable_object,
 };
 
-use crate::machines::internal::{push_body, push_to_machine};
+use crate::machines::internal::{THREAD_BINDING, call, push_body, push_to_machine};
 use crate::machines::store::HostKind;
 use crate::tasks::index::changes_index;
 use crate::threads::api::{self, ApiRequest, ApiResponse, thread_id_of};
@@ -107,19 +107,31 @@ impl DurableObject for Thread {
         };
 
         // No await from here to the response: the writes of this request commit together.
-        let (response, appended, purged) = match self.with_core(&thread_id, |core| {
-            let response = api::handle(core, &request, now_ms());
-            (
-                response,
-                core.take_appended(),
-                core.take_purged_attachments(),
-            )
-        }) {
-            Ok(done) => done,
-            Err(error) => return json_error(&error),
-        };
+        let (response, appended, purged, cancels, to_parent) =
+            match self.with_core(&thread_id, |core| {
+                let response = api::handle(core, &request, now_ms());
+                let appended = core.take_appended();
+                // M5-014b: a child thread's delegated task reports to its parent.
+                let to_parent = core.for_parent(&appended).ok().flatten();
+                (
+                    response,
+                    appended,
+                    core.take_purged_attachments(),
+                    core.take_child_cancels(),
+                    to_parent,
+                )
+            }) {
+                Ok(done) => done,
+                Err(error) => return json_error(&error),
+            };
         for envelope in &appended {
             self.broadcast(&event_message(envelope).to_string());
+        }
+        if let Some((parent, envelopes)) = to_parent {
+            self.report_to_parent(&thread_id, &parent, envelopes).await;
+        }
+        for cancel in cancels {
+            self.cancel_child(&thread_id, &cancel).await;
         }
         if request.method == "DELETE" && response.status == 204 && is_thread_path(&request.path) {
             self.after_delete(&thread_id, purged).await;
@@ -380,6 +392,46 @@ impl Thread {
         };
         if let Err(message) = crate::tasks::sync::reconcile_thread(&self.env, &row).await {
             worker::console_log!("thread {thread_id}: task index reconcile: {message}");
+        }
+    }
+
+    /// Hands the envelopes of this child thread's delegated task to its parent thread
+    /// (M5-014b). A failure is logged: the child's log has them, and the parent closes the
+    /// subagent when its own task ends.
+    async fn report_to_parent(&self, thread_id: &str, parent: &str, envelopes: Vec<Envelope>) {
+        let path = format!("/internal/threads/{parent}/child-events");
+        let body = json!({ "envelopes": envelopes });
+        match call(
+            &self.env,
+            THREAD_BINDING,
+            parent,
+            Method::Post,
+            &path,
+            Some(&body),
+        )
+        .await
+        {
+            Ok((200, _)) => {}
+            Ok((status, text)) => {
+                worker::console_log!("thread {thread_id}: report to {parent}: {status} {text}")
+            }
+            Err(error) => worker::console_log!("thread {thread_id}: report to {parent}: {error}"),
+        }
+    }
+
+    /// Cancels a child task whose parent task ended (M5-014b).
+    async fn cancel_child(&self, thread_id: &str, cancel: &crate::delegation::CancelChild) {
+        let child = &cancel.child_thread_id;
+        let path = format!(
+            "/internal/threads/{child}/tasks/{}/cancel",
+            cancel.child_task_id
+        );
+        match call(&self.env, THREAD_BINDING, child, Method::Post, &path, None).await {
+            Ok((status, _)) if status < 300 => {}
+            Ok((status, text)) => {
+                worker::console_log!("thread {thread_id}: cancel child {child}: {status} {text}")
+            }
+            Err(error) => worker::console_log!("thread {thread_id}: cancel child {child}: {error}"),
         }
     }
 

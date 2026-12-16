@@ -1348,6 +1348,7 @@ dependencies = [
  "aes-gcm",
  "axum",
  "base64 0.22.1",
+ "fleet-mcp",
  "getrandom 0.2.17",
  "hkdf",
  "hmac",
