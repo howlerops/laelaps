@@ -49,15 +49,41 @@ token with Notifications edit permission, which the deploy token must not have.
 
 ## Custom metrics (Analytics Engine)
 
-For rates the platform does not show (push delivery failures, auth failures, rate-limit hits, per-org
-usage), the hub can write data points to an Analytics Engine dataset: binding `METRICS` in
-`[[env.production.analytics_engine_datasets]]`, dataset `sm_hub`. This is not wired yet (discovered
-work in the M2-015 report). Once it is, query with the SQL API:
+The hub writes data points to the `METRICS` binding, dataset `sm_hub_metrics` (wrangler.toml, both
+the local and the production config; `crates/hub/src/telemetry`). Blob 1 is the event name and the
+index; no point names a user, token or id (paths are reduced to their template).
+
+| Event (`blob1`) | Other blobs | Doubles |
+| --------------- | ----------- | ------- |
+| `request` | `blob2` method, `blob3` route template, `blob4` status class (`2xx`) | `double1` duration ms, `double2` status |
+| `auth_failure` | `blob2` route template, `blob3` `401` or `403` | `double1` 1 |
+| `rate_limited` | `blob2` `api` or `subscribe` | `double1` 1 |
+| `push` | | `double1` delivered, `double2` failed, `double3` removed, `double4` retried |
+| `subscribers` | | `double1` open subscriptions on the thread just subscribed |
+
+Rules to add once data flows (Observability alert on an Analytics Engine query, or a scheduled
+check against the SQL API):
+
+| Alert | Query | Start threshold | Severity |
+| ----- | ----- | --------------- | -------- |
+| Push failures | `sum(double2)` of `push` per 15 minutes | over 20 | warn |
+| Auth failures | `count()` of `auth_failure` per 5 minutes | over 200 (a scan or a broken client) | warn |
+| Rate limits | `count()` of `rate_limited` per 5 minutes | over 100 | warn |
+| Slow API | p95 of `double1` for `request` where `blob3` starts `/v1/` | over 1000 ms for 15 minutes | warn |
+
+Query with the SQL API (needs an Account Analytics read token):
 
 ```
-SELECT toStartOfInterval(timestamp, INTERVAL '5' MINUTE) AS t, blob1 AS event, sum(_sample_interval * double1) AS n
-FROM sm_hub WHERE timestamp > NOW() - INTERVAL '1' HOUR GROUP BY t, event ORDER BY t
+SELECT toStartOfInterval(timestamp, INTERVAL '5' MINUTE) AS t, blob1 AS event,
+       sum(_sample_interval * double1) AS n
+FROM sm_hub_metrics WHERE timestamp > NOW() - INTERVAL '1' HOUR
+GROUP BY t, event ORDER BY t
 ```
 
-Analytics Engine has no alert rules of its own: poll that query from a scheduled job and send to the
-same destinations, or chart it in Grafana with a threshold alert.
+## Rate limits
+
+`RATE_LIMIT_API` (600 requests per 60 seconds) covers every `/v1/...` request and
+`RATE_LIMIT_SUBSCRIBE` (30 per 60 seconds) the WebSocket subscribe, both keyed by a hash of the
+bearer token, or by the client IP when there is none (`crates/hub/src/ratelimit`). A refused
+request is `429 rate_limited` with `Retry-After: 60` and a `rate_limited` point. The limits live in
+wrangler.toml (`[[env.production.ratelimits]]`); change them there and redeploy.

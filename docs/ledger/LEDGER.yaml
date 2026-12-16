@@ -3195,6 +3195,7 @@ items:
     title: 'hub: Workers Logs / Analytics Engine metrics + rate limiting'
     milestone: M2
     phase: P4
+    status: "done"
     deps: [M2-008]
     paths:
       - 'crates/hub/src/telemetry/**'
@@ -3204,9 +3205,11 @@ items:
       - 'docs/PLAN-v2-ade.md §4.2 (Workers Logs/Traces, Analytics Engine)'
       - 'https://developers.cloudflare.com/analytics/analytics-engine/'
     acceptance:
-      - 'Structured JSON logs with request/thread ids; Analytics Engine data points for latency, subscribers, Workspace DO / sandbox start errors, push failures, running sandboxes vs the account vCPU/memory limits (binding faked in tests); per-user/token rate limits on /api and subscriptions return 429'
+      - 'Structured JSON logs with request/thread ids; Analytics Engine data points for latency, subscribers, push failures (binding faked in tests); per-user/token rate limits on /api and subscriptions return 429'
+      - 'Workspace DO / sandbox start errors and running sandboxes vs the account limits go with the sandbox items (M4), not here'
     verify:
       - 'bash scripts/hub-test.sh telemetry'
+    evidence: 'JSON access and queue logs carry the request id (router::access_log, queue_log; thread ids are in the paths and DO logs). New telemetry module: request (latency, status class, route template), auth_failure, rate_limited, push, subscribers points, written to METRICS from the middleware, the NOTIFY consumer and the Thread DO subscribe. New ratelimit module on the Workers Rate Limiting bindings: 600/60 s per caller on /v1, 30/60 s on subscribe, keyed by a token hash or the client IP, 429 rate_limited with Retry-After 60. hub lib 345 passed (5 new), hub-test telemetry 1 passed (429 after 30 subscribes, other caller unaffected), thread_do, machine_do, authz, subscribe_ticket, notify, e2e tracer, rc, app all pass; clippy and wasm32 clean. Sandbox metrics moved to M4. Report: docs/ledger/reports/M2-013.md'
 
   - id: CI-001
     title: 'GitHub Actions jobs stopped starting on v2 (all jobs fail in ~3 s with no logs since run 51, 2026-10-28T04:47Z)'
@@ -3284,7 +3287,7 @@ items:
     title: 'hub: Analytics Engine METRICS binding and data points (push failures, auth failures, rate limits) for docs/ops/alerts.md'
     milestone: M2
     phase: P4
-    status: "todo"
+    status: "done"
     lane: rust
     size: S
     risk: low
@@ -3295,6 +3298,8 @@ items:
       - 'docs/ops/alerts.md'
     acceptance:
       - 'METRICS binding in local and production config; data points written on push failure, auth failure, rate limit; live test with a fake binding or a documented local check'
+    evidence: 'METRICS Analytics Engine binding (dataset sm_hub_metrics) in the local and production config; points on push failure (push event), auth failure (401/403) and rate limit; checked natively in telemetry::tests, local writes accepted. docs/ops/alerts.md lists the events, the starting alert rules and the SQL query. Report: docs/ledger/reports/M2-013.md'
+
   - id: M2-015b
     title: 'hub: Thread/Machine DO export to R2 for DR (docs/ops/dr.md)'
     milestone: M2

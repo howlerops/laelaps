@@ -99,6 +99,25 @@ max_batch_timeout = 1
 max_retries = 5
 retry_delay = 5
 
+# ---- Metrics and rate limits (M2-013, M2-015a) --------------------------------------------
+# METRICS: Analytics Engine data points (crates/hub/src/telemetry, docs/ops/alerts.md). Local runs
+# accept the writes and keep nothing.
+[[analytics_engine_datasets]]
+binding = "METRICS"
+dataset = "sm_hub_metrics"
+
+# Per-caller limits (crates/hub/src/ratelimit): every /v1 request, and the WebSocket subscribe.
+# namespace_id is any number unique within the account.
+[[ratelimits]]
+name = "RATE_LIMIT_API"
+namespace_id = "1001"
+simple = { limit = 600, period = 60 }
+
+[[ratelimits]]
+name = "RATE_LIMIT_SUBSCRIBE"
+namespace_id = "1002"
+simple = { limit = 30, period = 60 }
+
 # ---- Static Assets: the mobile web page (plan §4.2) ----------------------------------------
 
 [assets]
@@ -196,3 +215,17 @@ directory = "../../web"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
 run_worker_first = ["/*", "!/", "!/index.html", "!/styles.css", "!/src/*", "!/pair", "!/pair/*", "!/sw.js", "!/manifest.webmanifest", "!/icons/*"]
+
+[[env.production.analytics_engine_datasets]]
+binding = "METRICS"
+dataset = "sm_hub_metrics"
+
+[[env.production.ratelimits]]
+name = "RATE_LIMIT_API"
+namespace_id = "1001"
+simple = { limit = 600, period = 60 }
+
+[[env.production.ratelimits]]
+name = "RATE_LIMIT_SUBSCRIBE"
+namespace_id = "1002"
+simple = { limit = 30, period = 60 }

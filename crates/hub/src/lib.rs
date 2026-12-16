@@ -15,8 +15,10 @@ pub mod machines;
 pub mod members;
 pub mod notify;
 pub mod presets;
+pub mod ratelimit;
 pub mod router;
 pub mod tasks;
+pub mod telemetry;
 pub mod threads;
 pub mod workspace_do;
 
