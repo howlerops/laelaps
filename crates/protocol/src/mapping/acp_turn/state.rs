@@ -94,6 +94,23 @@ impl StateTracker {
         }
     }
 
+    /// Whether the `usage` state holds a non-null `key`.
+    pub fn usage_has(&self, key: &str) -> bool {
+        self.usage
+            .as_ref()
+            .and_then(|usage| usage.get(key))
+            .is_some_and(|value| !value.is_null())
+    }
+
+    /// The session's cumulative cost as the last `usage` state has it: amount and currency.
+    pub fn usage_cost(&self) -> Option<(f64, String)> {
+        let cost = self.usage.as_ref()?.get("cost")?;
+        Some((
+            cost.get("amount")?.as_f64()?,
+            cost.get("currency")?.as_str()?.to_owned(),
+        ))
+    }
+
     /// Replaces the whole `session` state (`session/new`): always a snapshot.
     pub fn reset_session(&mut self, changes: Vec<(&str, Value)>) -> Map<String, Value> {
         let mut state = session_seed();

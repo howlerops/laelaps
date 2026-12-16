@@ -237,6 +237,13 @@ snapshot of the same scope). Scope: thread (both ids null) for every `scope` val
 | `thread`  | — (hub: title, pending-task queue)                                                              | `{title, pending_tasks: [{task_id, preview, author}], machine_id?}`                                                                    |
 | `flow`    | — (flow engine)                                                                                 | `{graph, iterations, budget, ledger?}` (defined by M5C-010)                                                                            |
 
+`usage.turn_cost` is the open task's share of the cumulative `cost`: the cost now minus the
+cost when the task started (zero for a session the mapper saw start with `session/new`). It is
+left out while the task's starting cost is unknown (a session joined mid-way), and set to
+`null` when an earlier task's figure would otherwise stand (for instance after a currency
+change). It stays at the last task's value between tasks. Token counts are not mapped yet:
+ACP carries them only in the unstable `PromptResponse.usage`.
+
 A producer must emit a `StateSnapshot` for a scope before the first `StateDelta` of that
 scope in a thread. The hub re-synthesises snapshots at subscription time (§6).
 
