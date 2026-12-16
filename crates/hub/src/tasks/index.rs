@@ -65,7 +65,13 @@ pub struct IndexRow {
 pub fn changes_index(method: &str, path: &str, appended: &[Envelope]) -> bool {
     match method {
         "PATCH" | "DELETE" => return true,
-        "POST" if path.ends_with("/init") || path.ends_with("/create") => return true,
+        "POST"
+            if path.ends_with("/init")
+                || path.ends_with("/create")
+                || path.ends_with("/import") =>
+        {
+            return true;
+        }
         _ => {}
     }
     appended.iter().any(|envelope| match &envelope.event {

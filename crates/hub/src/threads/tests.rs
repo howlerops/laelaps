@@ -2564,3 +2564,133 @@ fn delete_purges_the_content_cancels_the_running_task_and_names_the_attachments(
         "the thread is gone for every client route"
     );
 }
+
+fn exported(core: &mut ThreadCore<MemoryStore>, thread: &str) -> String {
+    let answer = api::handle(
+        core,
+        &request(
+            "GET",
+            &format!("/v1/threads/{thread}/export"),
+            "usr_1",
+            None,
+            Value::Null,
+        ),
+        NOW,
+    );
+    assert_eq!(answer.status, 200, "export: {:?}", answer.body);
+    match answer.body {
+        Value::String(text) => text,
+        other => panic!("export body is text: {other:?}"),
+    }
+}
+
+fn import_request(thread: &str, body: Value) -> ApiRequest {
+    request(
+        "POST",
+        &format!("/internal/threads/{thread}/import"),
+        "usr_1",
+        None,
+        body,
+    )
+}
+
+#[test]
+fn import_rebuilds_an_exported_thread_with_the_same_log_and_states() {
+    let mut core = core();
+    created(&mut core, create_body(false));
+    start_task(&mut core, "tk_1", "run_1");
+    append(&mut core, success("tk_1", "run_1"));
+    let text = exported(&mut core, "th_1");
+    let events: Vec<Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("envelope"))
+        .collect();
+    let info = match core.thread_info().expect("info").body {
+        Value::Object(info) => info,
+        other => panic!("info: {other:?}"),
+    };
+
+    let mut restored = ThreadCore::new_in_memory("th_1");
+    let answer = api::handle(
+        &mut restored,
+        &import_request("th_1", json!({ "info": info, "events": events })),
+        NOW,
+    );
+    assert_eq!(answer.status, 201, "import: {:?}", answer.body);
+    assert_eq!(answer.body["head_seq"], json!(events.len()));
+    assert_eq!(
+        exported(&mut restored, "th_1"),
+        text,
+        "same log, line for line"
+    );
+    assert_eq!(
+        restored.thread_info().expect("info").body,
+        core.thread_info().expect("info").body,
+        "same info and states"
+    );
+    assert_eq!(
+        restored.index_row(NOW).expect("row").title,
+        "Upgrade axum".to_owned()
+    );
+
+    // A second import into the now non-empty thread is refused and changes nothing.
+    let again = api::handle(
+        &mut restored,
+        &import_request("th_1", json!({ "info": info, "events": events })),
+        NOW,
+    );
+    assert_eq!(again.status, 409);
+    assert_eq!(again.body["error"], json!("thread_exists"));
+    assert_eq!(restored.head_seq(), events.len() as u64);
+}
+
+#[test]
+fn import_into_a_deleted_thread_clears_the_mark_and_refuses_a_gap() {
+    let mut core = core();
+    created(&mut core, create_body(false));
+    let text = exported(&mut core, "th_1");
+    let events: Vec<Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("envelope"))
+        .collect();
+    let deleted = api::handle(
+        &mut core,
+        &request(
+            "DELETE",
+            "/v1/threads/th_1",
+            "usr_1",
+            Some("idk_del"),
+            Value::Null,
+        ),
+        NOW,
+    );
+    assert_eq!(deleted.status, 204);
+    assert!(core.is_deleted().expect("flag"));
+
+    // A log with a hole is refused before anything is appended.
+    let mut holed = events.clone();
+    holed[0]["seq"] = json!(2);
+    let refused = api::handle(
+        &mut core,
+        &import_request("th_1", json!({ "events": holed })),
+        NOW,
+    );
+    assert_eq!(refused.status, 400, "gap: {:?}", refused.body);
+
+    let mut fresh = ThreadCore::new_in_memory("th_1");
+    let empty = api::handle(
+        &mut fresh,
+        &import_request("th_1", json!({ "events": [] })),
+        NOW,
+    );
+    assert_eq!(empty.status, 400);
+
+    let answer = api::handle(
+        &mut core,
+        &import_request("th_1", json!({ "events": events })),
+        NOW,
+    );
+    assert_eq!(answer.status, 201, "import after delete: {:?}", answer.body);
+    assert!(!core.is_deleted().expect("flag"));
+    assert_eq!(exported(&mut core, "th_1"), text);
+}

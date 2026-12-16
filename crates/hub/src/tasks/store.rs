@@ -14,7 +14,8 @@ pub const PAGE_SIZE: usize = 50;
 
 /// Inserts the thread's row, or updates it. `archived_at` keeps its first value while the thread
 /// stays archived and clears when it is unarchived; `detached_at` the same while the runner
-/// keeps the thread closed; `deleted_at` never clears.
+/// keeps the thread closed; `deleted_at` never clears here; only a restore from a backup
+/// clears it (`backups::restore_one`).
 const UPSERT: &str = "INSERT INTO tasks \
      (id, org_id, thread_id, title, title_source, status, machine_id, agent, workspace_path, \
       last_seq, archived_at, deleted_at, updated_at, pending_interrupts, detached_at) \

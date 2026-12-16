@@ -998,6 +998,65 @@ impl<S: ThreadStore> ThreadCore<S> {
         Ok(Reply::text("application/x-ndjson", lines))
     }
 
+    /// `POST /internal/threads/{id}/import` (M2-015b, docs/ops/dr.md): rebuilds a thread from a
+    /// backup. `info` is the thread info the backup kept (`machine_id`, `agent`, `workspace`,
+    /// `permission_mode`, `title`); `events` is its exported log in `seq` order. Each envelope
+    /// goes through the normal append path (redaction, `seq` stamping, §5 validation, state), so
+    /// the rebuilt log has the same `seq` numbers and the same states as the exported one.
+    ///
+    /// Only an empty thread takes an import: one that never existed, or one that was deleted
+    /// (its log is purged, so the import also clears the deleted mark). `409 thread_exists`
+    /// otherwise. No command is queued: a run that was in progress at export time comes back
+    /// as running with no runner, and `POST .../cancel` ends it.
+    pub fn import(
+        &mut self,
+        info: &Map<String, Value>,
+        events: Vec<Envelope>,
+        now_ms: u64,
+    ) -> Result<Reply, ApiError> {
+        if self.head != 0 {
+            return Err(ApiError::new(
+                409,
+                "thread_exists",
+                format!(
+                    "thread {} has events; only an empty thread takes an import",
+                    self.thread_id
+                ),
+            ));
+        }
+        if events.is_empty() {
+            return Err(ApiError::invalid_request(
+                "an import needs at least one event",
+            ));
+        }
+        let mut kept = Map::new();
+        for key in IMPORT_INFO_KEYS {
+            if let Some(value) = info.get(*key).filter(|value| !value.is_null()) {
+                kept.insert((*key).to_owned(), value.clone());
+            }
+        }
+        self.store.put_meta("info", &Value::Object(kept))?;
+        if self.flag("deleted")? {
+            self.store.put_meta("deleted", &Value::Bool(false))?;
+        }
+        self.validator = SequenceValidator::new();
+        for (index, mut envelope) in events.into_iter().enumerate() {
+            let expected = u64::try_from(index).unwrap_or(u64::MAX).saturating_add(1);
+            if envelope.seq != expected {
+                return Err(ApiError::invalid_request(format!(
+                    "event {expected} has seq {}; the export must be complete and in order",
+                    envelope.seq
+                )));
+            }
+            envelope.seq = 0;
+            self.append_inner(envelope, now_ms)?;
+        }
+        Ok(Reply::new(
+            201,
+            json!({ "thread_id": self.thread_id, "head_seq": self.head }),
+        ))
+    }
+
     /// `true` once the thread was deleted.
     pub fn is_deleted(&self) -> Result<bool, ApiError> {
         self.flag("deleted")
@@ -2055,3 +2114,12 @@ fn collect_attachment_refs(value: &Value, out: &mut Vec<(String, String)>) {
         _ => {}
     }
 }
+
+/// The thread info keys a backup restores ([`ThreadCore::import`]).
+const IMPORT_INFO_KEYS: &[&str] = &[
+    "machine_id",
+    "agent",
+    "workspace",
+    "permission_mode",
+    "title",
+];

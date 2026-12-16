@@ -270,6 +270,10 @@ fn route<S: ThreadStore>(
             core.index_row(0)?;
             Ok(Reply::new(204, Value::Null))
         }
+        ("POST", ["internal", "threads", _, "import"]) => {
+            let body: ImportBody = parse_body(&request.body)?;
+            core.import(&body.info, body.events, now_ms)
+        }
         ("POST", ["internal", "threads", _, "init"]) => {
             let info: Map<String, Value> = parse_body(&request.body)?;
             core.init_thread(&info, now_ms)?;
@@ -280,6 +284,14 @@ fn route<S: ThreadStore>(
             request.path
         ))),
     }
+}
+
+/// The body of `POST /internal/threads/{id}/import` (backups, M2-015b).
+#[derive(serde::Deserialize)]
+struct ImportBody {
+    #[serde(default)]
+    info: Map<String, Value>,
+    events: Vec<protocol::turn_event::Envelope>,
 }
 
 fn parse_body<T: serde::de::DeserializeOwned>(body: &Value) -> Result<T, ApiError> {

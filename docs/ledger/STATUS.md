@@ -2,7 +2,7 @@
 
 _Rewritten by `scripts/ledger-status.py` on every ledger commit._
 
-done 228/324 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
+done 229/324 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
 
 ## Per phase
 
@@ -12,7 +12,7 @@ done 228/324 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | P1 | 37 | 37 | 0 |
 | P2 | 81 | 75 | 0 |
 | P3 | 68 | 68 | 0 |
-| P4 | 67 | 35 | 0 |
+| P4 | 67 | 36 | 0 |
 | P5 | 30 | 0 | 0 |
 | P6 | 24 | 0 | 0 |
 | P7 | 5 | 1 | 0 |
@@ -44,7 +44,6 @@ done 228/324 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | M1A-017 | leader | rust | todo | E2E on the deployed preview env: claude-agent-acp in a sandbox with outbound-handler key injection, driven through the hub |
 | M2-002 | worker | rust | todo | hub: secrets via Secrets Store / Worker secrets + envelope encryption in D1 (org settings) |
 | M2-012c | worker | rust | todo | hub: TTL pruning of thread events by the hourly cron (events 90 d, terminal streams 30 d, per-org override) |
-| M2-015b | worker | rust | todo | hub: Thread/Machine DO export to R2 for DR (docs/ops/dr.md) |
 | M2-015c | worker | ts | todo | workers/workspace: env.production config + deploy workflow once the workspace image exists |
 | M2-review | leader | rust | todo | M2 exit review |
 | M4-001 | worker | rust | todo | Workspace image release pipeline: versioned tags, SBOM per version in R2, image versions in the hub |

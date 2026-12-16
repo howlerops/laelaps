@@ -14,6 +14,7 @@ prefixed `sm-hub`; nothing existing is touched.
 | -------- | --------------- | ---------------------------------- | ------------------------------------------ |
 | D1       | `sm-hub`        | `DB`                               | `wrangler d1 create sm-hub`                |
 | R2       | `sm-hub-blobs`  | `BLOBS`                            | `wrangler r2 bucket create sm-hub-blobs`   |
+| R2       | `sm-hub-backups` | `BACKUPS`                         | `wrangler r2 bucket create sm-hub-backups` |
 | Queue    | `sm-hub-notify` | `NOTIFY` (producer + consumer)     | `wrangler queues create sm-hub-notify`     |
 
 Run from `crates/hub/` with `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` set. Then put
