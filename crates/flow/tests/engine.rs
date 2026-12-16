@@ -442,24 +442,30 @@ fn pause_holds_new_steps_and_resume_starts_them() {
 }
 
 #[test]
-fn start_refuses_bad_inputs_and_kinds_not_supported_yet() {
+fn start_refuses_bad_inputs_and_nested_iterations() {
     let missing = engine().start("r", flow(SEQUENCE), &Map::new(), T0);
     assert!(matches!(missing, Err(EngineError::Invalid(m)) if m.contains("goal is required")));
     let unknown = engine().start("r", flow(SEQUENCE), &obj(json!({"goal": "g", "x": 1})), T0);
     assert!(matches!(unknown, Err(EngineError::Invalid(m)) if m.contains("unknown input x")));
-    let looped = flow(
+    let nested = flow(
         r#"
 flow: l
 steps:
   - id: again
     loop: { until: "true", max_iterations: 3 }
     steps:
-      - id: work
-        run: make
+      - id: inner
+        loop: { until: "true", max_iterations: 3 }
+        steps:
+          - id: work
+            run: make
 "#,
     );
-    let refused = engine().start("r", looped, &Map::new(), T0);
-    assert!(matches!(refused, Err(EngineError::Invalid(m)) if m.contains("again (loop)")));
+    let refused = engine().start("r", nested, &Map::new(), T0);
+    assert!(
+        matches!(&refused, Err(EngineError::Invalid(m)) if m.contains("inner (a loop inside a map or loop)")),
+        "{refused:?}"
+    );
     let mut twice = engine();
     twice.start("r", flow(RETRY), &Map::new(), T0).unwrap();
     assert!(matches!(

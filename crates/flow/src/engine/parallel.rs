@@ -169,6 +169,7 @@ impl Pass<'_> {
                 Ctx {
                     iteration: i as u32 + 1,
                     locals,
+                    item: true,
                 }
             }
         }
