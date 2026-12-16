@@ -58,7 +58,7 @@ for (const url of files) {
 const root = await (await fetch(`${base}/`)).text();
 if (root.includes("id=\"nsh-app\"")) throw new Error("/ should still be the web/ page");
 console.log(`the hub serves the app at /app/ and its ${files.length} files`);
-'
+' || { grep -iE 'hub-assets|nsh|error' "$LOG" | tail -40 >&2; exit 1; }
 fi
 
 SM_BASE_URL=$BASE GEN=$GEN EXAMPLES=$REPO/crates/protocol/schemas/turn-event/examples node --input-type=module -e '

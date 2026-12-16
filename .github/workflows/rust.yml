@@ -104,6 +104,8 @@ jobs:
       - name: Type check
         working-directory: ui
         run: nsh --version && nsh check
+      - name: Package the app for the hub (fails loudly if nsh cannot)
+        run: SM_REQUIRE_UI=1 bash scripts/hub-assets.sh
       - name: App tests against a local hub (headless)
         run: bash ui/e2e/run.sh
       - name: App tests in the terminal host
