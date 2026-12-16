@@ -191,14 +191,18 @@ fn invalid_loadouts_are_rejected() {
 #[test]
 fn the_json_schema_is_exported_and_current() {
     let schema = json_schema();
-    let text = serde_json::to_string_pretty(&schema).unwrap() + "\n";
     let path = format!("{}/schema/loadout.schema.json", env!("CARGO_MANIFEST_DIR"));
     if std::env::var_os("LOADOUT_UPDATE_SCHEMA").is_some() {
+        let text = serde_json::to_string_pretty(&schema).unwrap() + "\n";
         std::fs::write(&path, &text).unwrap();
     }
-    let checked_in = std::fs::read_to_string(&path).unwrap_or_default();
-    assert_eq!(
-        checked_in, text,
+    // Compared as JSON values: key order depends on whether some other crate in the
+    // build turns on serde_json's preserve_order feature.
+    let checked_in: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap_or_default())
+            .unwrap_or_default();
+    assert!(
+        checked_in == schema,
         "{path} is stale: run LOADOUT_UPDATE_SCHEMA=1 cargo test -p loadout --test merge"
     );
     let props = schema["properties"].as_object().unwrap();
