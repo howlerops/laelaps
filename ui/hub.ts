@@ -67,15 +67,28 @@ export function normalizeHub(raw: string): string | null {
   return text;
 }
 
-/** On the web, the hub that served this page: the origin of an address under `/app/` (the app's
- * `web.base`, where the hub serves it, M7-009a). Null anywhere else, the dev server included. */
-export function pageHub(address: string | null): string | null {
-  const match = /^(https?:\/\/[^/?#]+)\/app(\/|$|[?#])/.exec(address ?? "");
+/** On the web, the origin of the page's address (`https://hub.example.com`), where a hub serves the
+ * app at `/` (M7-009b7). Null for any other kind of address. */
+export function pageOrigin(address: string | null): string | null {
+  const match = /^(https?:\/\/[^/?#\s]+)(?:[/?#]|$)/.exec(address ?? "");
   return match ? normalizeHub(match[1]) : null;
 }
 
-/** Reads the hub and the session: the environment's hub wins, then (on the web) the page's own
- * hub, then the stored one. */
+/** Whether `origin` is a hub: its `/healthz` answers `{"name":"hub"}`. A dev server, or any other
+ * page, is not, and the app asks for the hub's address there. */
+export async function isHub(origin: string): Promise<boolean> {
+  try {
+    const reply = await fetch(`${origin}/healthz`, { headers: { accept: "application/json" } });
+    if (!reply.ok) return false;
+    const body = (await reply.json()) as { name?: unknown } | null;
+    return body?.name === "hub";
+  } catch {
+    return false;
+  }
+}
+
+/** Reads the hub and the session: the environment's hub wins, then (on the web) the hub that served
+ * the page, then the stored one. */
 export async function load(): Promise<void> {
   let fromEnv: string | null = null;
   try {
@@ -83,7 +96,8 @@ export async function load(): Promise<void> {
   } catch {
     // no process environment on this platform (the web)
   }
-  const fromPage = platform.os === "web" ? pageHub(UrlScheme.url()) : null;
+  const origin = !fromEnv && platform.os === "web" ? pageOrigin(UrlScheme.url()) : null;
+  const fromPage = origin && (await isHub(origin)) ? origin : null;
   const stored = normalizeHub((await Storage.getItem(HUB_KEY)) ?? "");
   hub.set(fromEnv ?? fromPage ?? stored);
   try {

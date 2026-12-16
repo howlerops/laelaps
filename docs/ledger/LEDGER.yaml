@@ -8475,6 +8475,32 @@ items:
     verify:
       - "bash ui/e2e/run.sh"
 
+  - id: M7-009b7
+    title: "The hub serves the nsh app at / (web.base \"/\"), with its service worker at /sw.js; the app opens what the page's address names"
+    milestone: M7
+    phase: P4
+    lane: client
+    priority: 1
+    owner: leader
+    status: "done"
+    evidence: 'ui/nsh.json web.base "/"; scripts/hub-assets.sh packages the app into the assets root and copies ui/sw.js (moved from web/sw.js) to /sw.js, no longer web/. ui/sw.js keeps the app''s digest-named files as the page loads them (network first, at most 80, never /v1 or itself), the page for offline, and takes the notification icon from the manifest. wrangler.toml run_worker_first lets the app''s files, /, /pair and /pair/* through to the assets and everything else to the Worker; worker.rs /app, /app/ and /app/* 308 to /. ui/hub.ts: on the web the page''s origin is the hub when its /healthz names one (isHub), so the dev server still asks. ui/address.ts: /pair?code= opens the sign-in link (checked at once, confirm stays the person''s, the address set back to /), /pair/device the device sign-in, /#/t/<id> the thread, /#/members the members page. Tests: crates/hub/tests/smoke.rs the_app_is_at_the_root (passes with the placeholder locally), ui/tests/address.test.ts and pagehub.test.ts, ui/e2e/address.test.tsx (isHub against the local hub, headless and tui), ui/sw.test.mjs 5 node tests, ui/e2e/run.sh checks / , /pair, /sw.js and the /app/ redirect with nsh. Report: docs/ledger/reports/M7-009b7.md'
+    blocked_on: null
+    deps: [M7-009a]
+    context:
+      - 'scripts/hub-assets.sh'
+      - 'crates/hub/wrangler.toml'
+      - 'web/src/app.js'
+      - 'web/sw.js'
+    acceptance:
+      - "GET / is the packaged app, /pair and /pair/device are the same page, /sw.js is the service worker, /app and /app/* redirect to / (hub smoke test; ui/e2e/run.sh with nsh)"
+      - "On the web the app uses the hub that served it, and asks for an address anywhere else (nsh tests)"
+      - "A sign-in link, the device page, a thread link and the members link open their screens (nsh tests)"
+    verify:
+      - "bash scripts/hub-test.sh smoke"
+      - "node --test ui/sw.test.mjs"
+      - "bash ui/e2e/run.sh"
+
+
   - id: M7-010
     title: "Freeze crates/client-gpui on branch gpui-final; remove it and its CI jobs from main"
     milestone: M7

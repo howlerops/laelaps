@@ -1,39 +1,40 @@
-// The service worker (WEB-004): caches the app shell so the page opens offline, shows Web Push
-// notifications and answers their Allow / Deny actions (client-api.md §5.8). Classic script.
+// The service worker (WEB-004, M7-009b7): keeps the app's files so the page opens offline, shows
+// Web Push notifications and answers their Allow / Deny actions (client-api.md §5.8). Classic
+// script. scripts/hub-assets.sh copies it to the hub's /sw.js; the app registers it (ui/web-host.js).
 //
-// - API responses (/v1/*) are never cached: only the shell files below.
+// - The app's files (nsh package --target web) carry a digest in their names, so a deploy brings
+//   new names and the worker cannot list them ahead: it keeps each one the page loads (network
+//   first, so a new deploy is never hidden by an old copy), and the page itself (/) for offline.
+// - API responses (/v1/*) and every other path the Worker answers are never kept.
 // - A push carries ids only. The worker shows the payload's generic title, and adds the thread's
 //   title when it can fetch it with the session token the page stored in IndexedDB (database
 //   `sm-push`, store `kv`, key `session`). The token is only ever sent in an Authorization header.
 // - Allow / Deny use the option ids the payload carries and an Idempotency-Key; no unauthenticated
 //   route exists, so without a stored session (or on any failure) the click opens the thread.
 
-const CACHE = 'sm-shell-v1';
-const SHELL = [
-  '/',
-  '/styles.css',
-  '/manifest.webmanifest',
-  '/icons/icon-192.png',
-  '/icons/icon-512.png',
-  '/src/api.js',
-  '/src/app.js',
-  '/src/approval.js',
-  '/src/composer.js',
-  '/src/outbox.js',
-  '/src/pairing.js',
-  '/src/push.js',
-  '/src/render.js',
-  '/src/sessions.js',
-  '/src/thread.js',
-  '/src/transcript.js',
-];
+const CACHE = 'sm-app-v1';
+/** At most this many files are kept; the oldest go first (old deploys' names). */
+const KEEP = 80;
+/** The app's own files: what nsh package writes, by name. */
+const FILE = /^\/(?:[A-Za-z0-9_.@-]+\.(?:js|mjs|wasm|css|png|svg|ico|webp|woff2?|ttf|json|webmanifest)|(?:assets|icons|snippets\.[A-Za-z0-9_-]+|browser\.[A-Za-z0-9_-]+)\/[A-Za-z0-9_./@-]+)$/;
 const ID = /^[A-Za-z0-9_.-]{1,128}$/;
+
+/** Whether `pathname` is one of the app's files the worker keeps (never the API, never itself). */
+function kept(pathname) {
+  return pathname !== '/sw.js' && !pathname.startsWith('/v1/') && !pathname.includes('..') && FILE.test(pathname);
+}
+
+async function trim(cache) {
+  const keys = await cache.keys();
+  for (const key of keys.slice(0, Math.max(0, keys.length - KEEP))) await cache.delete(key);
+}
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(CACHE)
-      .then((cache) => cache.addAll(SHELL.map((path) => new Request(path, { cache: 'reload' }))))
+      .then((cache) => cache.add(new Request('/', { cache: 'reload' })))
+      .catch(() => undefined)
       .then(() => self.skipWaiting()),
   );
 });
@@ -47,20 +48,24 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-// Network first, so a new deploy is never hidden by an old copy; the cache answers when offline.
+// Network first; the cache answers when offline. A navigation offline gets the page (/), whose
+// router shows what the address names.
 self.addEventListener('fetch', (event) => {
   const request = event.request;
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
   const navigation = request.mode === 'navigate';
-  if (!navigation && !SHELL.includes(url.pathname)) return;
+  if (!navigation && !kept(url.pathname)) return;
   event.respondWith(
     fetch(request)
       .then((response) => {
-        if (!navigation && response.ok) {
+        const page = navigation && url.pathname === '/';
+        if ((page || !navigation) && response.ok && response.type === 'basic') {
           const copy = response.clone();
-          event.waitUntil(caches.open(CACHE).then((cache) => cache.put(url.pathname, copy)));
+          event.waitUntil(
+            caches.open(CACHE).then((cache) => cache.put(page ? '/' : url.pathname, copy).then(() => trim(cache))),
+          );
         }
         return response;
       })
@@ -118,6 +123,19 @@ async function threadTitle(threadId) {
   }
 }
 
+/** The app's icon for a notification: the manifest's (nsh names its icons with a digest). */
+async function iconUrl() {
+  try {
+    const reply = await fetch('/manifest.webmanifest', { cache: 'no-store' });
+    const icons = reply.ok ? (await reply.json()).icons : [];
+    const list = Array.isArray(icons) ? icons.filter((i) => i && typeof i.src === 'string') : [];
+    const pick = list.find((i) => String(i.sizes || '').split(' ').includes('192x192')) || list[0];
+    return pick ? new URL(pick.src, self.location.origin + '/manifest.webmanifest').pathname : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 async function showPush(event) {
   let data = {};
   try {
@@ -133,7 +151,7 @@ async function showPush(event) {
     .slice(0, Math.max(0, Number(self.Notification && Notification.maxActions) || 2));
   const options = {
     body: threadId ? await threadTitle(threadId) : '',
-    icon: '/icons/icon-192.png',
+    icon: await iconUrl(),
     tag: String(data.task_id || threadId || 'sprite-machine'),
     data: {
       thread_id: threadId,

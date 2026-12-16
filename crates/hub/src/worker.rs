@@ -8,7 +8,8 @@
 //! Routes:
 //!
 //! - `GET /healthz`: build info (`{"name","version"}`).
-//! - `GET /app`: 308 to `/app/`, the nsh app (static assets, M7-009a).
+//! - `GET /app`, `/app/...`: 308 to `/`, where the nsh app now is (static assets, M7-009b7); the
+//!   app was under `/app/` before (M7-009a), so old bookmarks and installs still land on it.
 //! - `/v1/threads/...` and `/v1/dev/threads/...`: the Thread DO routes (M2-008, `threads/routes.rs`).
 //! - `/v1/machines/...` and `/v1/dev/machines/...`: the machine admin API and the runner tunnel to
 //!   the Machine DO (M2B-002, `machines/routes.rs`).
@@ -45,6 +46,8 @@ pub fn router(env: Env) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
         .route("/app", get(app_redirect))
+        .route("/app/", get(app_redirect))
+        .route("/app/{*rest}", get(app_redirect))
         .merge(crate::auth::routes::auth_routes())
         .merge(crate::members::routes::member_routes())
         .merge(crate::presets::routes::preset_routes())
@@ -155,11 +158,12 @@ async fn purge_notify_settled(env: &Env) {
     }
 }
 
-/// The app's files are under `/app/` (its `web.base`); `/app` alone is not a file.
+/// The app was under `/app/` (M7-009a) and is at `/` now (M7-009b7): an old address, the page an
+/// older install starts at included, lands on the app.
 async fn app_redirect() -> axum::response::Response {
     axum::response::Response::builder()
         .status(308)
-        .header("location", "/app/")
+        .header("location", "/")
         .body(Body::empty())
         .unwrap_or_default()
 }

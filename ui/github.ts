@@ -3,8 +3,8 @@
 //
 //   start:    a fresh verifier and state are kept in the app's storage (one pending sign-in, single
 //             use, 10 minutes), and the browser opens the hub's authorize route.
-//   return:   the hub sends the result to the app. On the web (the app at /app/) it is the page's
-//             address `/app/#/auth/github?code=&state=`; on a device it is a link of the app's own
+//   return:   the hub sends the result to the app. On the web (the app at /, M7-009b7) it is the
+//             page's address `/#/auth/github?code=&state=`; on a device it is a link of the app's own
 //             scheme, `dev.howlerops.spritemachine:/auth/github?code=&state=` (nsh.json `schemes`).
 //   complete: the code and the verifier are traded for a session (POST /v1/auth/github/token).
 //
@@ -12,7 +12,7 @@
 // because on the web the return is a new tab (`openUrl` opens one) of the same origin.
 
 import { openUrl, platform, Storage } from "nsh";
-import { ApiError, pageHub, request, type Session } from "./hub";
+import { ApiError, pageOrigin, request, type Session } from "./hub";
 
 export const APP_REDIRECT = "dev.howlerops.spritemachine:/auth/github";
 const PENDING_KEY = "sm.github.pending";
@@ -55,9 +55,10 @@ export async function challengeOf(verifier: string): Promise<string> {
   return base64url(new Uint8Array(digest));
 }
 
-/** Where the hub sends the result: the app's page on the web, its scheme elsewhere. */
+/** Where the hub sends the result: the app's page on the web (the page the hub served), its scheme
+ * elsewhere. */
 export function redirectFor(base: string, page: string | null): string {
-  return platform.os === "web" && pageHub(page) === base ? `${base}/app/auth/github/callback` : APP_REDIRECT;
+  return platform.os === "web" && pageOrigin(page) === base ? `${base}/auth/github/callback` : APP_REDIRECT;
 }
 
 /** Keeps a fresh verifier and state, then opens the hub's authorize route in the browser. */
@@ -85,7 +86,7 @@ export async function startGithubSignIn(base: string, page: string | null): Prom
 /** The result's parameters when `url` is the hub's return to this app, else null. */
 export function githubReturn(url: string | null): URLSearchParams | null {
   if (!url) return null;
-  const web = /^https?:\/\/[^/?#]+\/app\/#\/auth\/github\?(.*)$/.exec(url);
+  const web = /^https?:\/\/[^/?#]+\/#\/auth\/github\?(.*)$/.exec(url);
   if (web) return new URLSearchParams(web[1]);
   if (url.startsWith(`${APP_REDIRECT}?`)) return new URLSearchParams(url.slice(APP_REDIRECT.length + 1));
   return null;
