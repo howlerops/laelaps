@@ -32,6 +32,7 @@
 //! `cli e2e rc-runner` is not a check: it is the computer alone, against a hub that is already
 //! running (`web/tests/rc.spec.js` starts it), driven by lines on stdin (see [`runner_main`]).
 
+use super::stack;
 use std::collections::HashSet;
 use std::fs;
 use std::io::Read;
@@ -40,7 +41,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use super::tracer::{self, TempDir, Wrangler};
+use super::tracer::{self, TempDir};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -157,31 +158,13 @@ pub async fn run() -> Result<()> {
 }
 
 async fn rc(work: &TempDir) -> Result<()> {
-    let hub_dir = tracer::hub_dir()?;
-    tracer::build_hub(&hub_dir, work).await?;
-
-    println!("== d1 migrations (local)");
-    tracer::migrate(&hub_dir, work)?;
-
-    let port = tracer::free_port()?;
-    let base = format!("http://127.0.0.1:{port}");
-    println!("== wrangler dev --local on port {port} (ATTACHMENT_SIGNING_KEY for this run)");
-    let wrangler = Wrangler::start(
-        &hub_dir,
-        port,
-        work,
-        &[format!("ATTACHMENT_SIGNING_KEY:{}", signing_key()?)],
-    )?;
-    wrangler.wait_ready(&base).await?;
-    let checked = tokio::time::timeout(Duration::from_secs(300), exercise(&base))
-        .await
-        .map_err(|_| anyhow!("the rc check did not finish in 300 s"))
-        .and_then(|result| result);
-    let stopped = wrangler.stop();
-    checked?;
-    stopped?;
-    println!("wrangler stopped");
-    Ok(())
+    let vars = [format!("ATTACHMENT_SIGNING_KEY:{}", signing_key()?)];
+    stack::local_hub(work, &vars, |base| async move {
+        tokio::time::timeout(Duration::from_secs(300), exercise(&base))
+            .await
+            .map_err(|_| anyhow!("the rc check did not finish in 300 s"))?
+    })
+    .await
 }
 
 /// `cli e2e rc-runner`: the computer alone, against a running hub. Not a check.

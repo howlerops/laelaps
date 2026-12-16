@@ -27,6 +27,7 @@
 //! 3. A corrupted upload: the create declares the sha256 of one body and the `PUT` sends other
 //!    bytes of the same size. The hub answers 422 and keeps nothing (M1A-014b).
 
+use super::stack;
 use std::ffi::OsString;
 use std::fs;
 use std::io::Read;
@@ -49,7 +50,7 @@ use sha2::{Digest, Sha256};
 use sidecar::bridge::files::FilePolicy;
 use tokio::sync::oneshot;
 
-use super::tracer::{self, TempDir, Wrangler};
+use super::tracer::{self, TempDir};
 
 const DEV_TOKEN: &str = "dev";
 /// The harness name the runner advertises for the stub `opencode`; the thread's `agent`.
@@ -117,28 +118,13 @@ pub async fn agent() -> Result<()> {
 }
 
 async fn attachments(work: &TempDir) -> Result<()> {
-    let hub_dir = tracer::hub_dir()?;
-    tracer::build_hub(&hub_dir, work).await?;
-
-    println!("== d1 migrations (local)");
-    tracer::migrate(&hub_dir, work)?;
-
-    let port = tracer::free_port()?;
-    let base = format!("http://127.0.0.1:{port}");
-    println!("== wrangler dev --local on port {port} (ATTACHMENT_SIGNING_KEY for this run)");
-    let wrangler = Wrangler::start(
-        &hub_dir,
-        port,
+    let vars = [format!("ATTACHMENT_SIGNING_KEY:{}", signing_key()?)];
+    stack::local_hub(
         work,
-        &[format!("ATTACHMENT_SIGNING_KEY:{}", signing_key()?)],
-    )?;
-    wrangler.wait_ready(&base).await?;
-    let checked = exercise(&base, work).await;
-    let stopped = wrangler.stop();
-    checked?;
-    stopped?;
-    println!("wrangler stopped");
-    Ok(())
+        &vars,
+        |base| async move { exercise(&base, work).await },
+    )
+    .await
 }
 
 /// Starts the machine, the runner and the checks, then stops the runner.

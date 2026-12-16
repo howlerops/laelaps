@@ -16,7 +16,8 @@
 
 use std::time::{Duration, Instant};
 
-use super::tracer::{self, TempDir, Wrangler};
+use super::stack;
+use super::tracer::{self, TempDir};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use client_core::outbox::new_idempotency_key;
 use client_core::{
@@ -25,13 +26,10 @@ use client_core::{
 };
 use protocol::tunnel::{ContentPart, Outcome, Workspace};
 use protocol::turn_event::{Envelope, Event, InterruptKind, PermissionOptionKind, RunOutcome};
-use tokio::sync::{mpsc, oneshot};
 
-const AGENT_ID: &str = "agt_acp_mock";
 /// The placeholder token of `DEV_FIXTURES=1` (client-api.md §2).
 const DEV_TOKEN: &str = "dev";
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(60);
-const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 /// Reconnect attempts after a dropped socket before the exchange fails.
 const MAX_RECONNECTS: u32 = 5;
 
@@ -51,27 +49,12 @@ pub async fn run() -> Result<()> {
 }
 
 async fn app(work: &TempDir) -> Result<()> {
-    let hub_dir = tracer::hub_dir()?;
-    tracer::build_hub(&hub_dir, work).await?;
-
-    println!("== d1 migrations (local)");
-    tracer::migrate(&hub_dir, work)?;
-
-    let port = tracer::free_port()?;
-    let base = format!("http://127.0.0.1:{port}");
-    println!("== wrangler dev --local on port {port}");
-    let wrangler = Wrangler::start(&hub_dir, port, work, &[])?;
-    wrangler.wait_ready(&base).await?;
-
-    println!("== runner (acp-mock + bridge + tunnel) and headless client-core");
-    let observed = match tracer::create_machine(&base).await {
-        Ok(machine_id) => run_loop(&base, &machine_id).await,
-        Err(error) => Err(error),
-    };
-    let stop = wrangler.stop();
-    let envelopes = observed?;
-    stop?;
-    println!("wrangler stopped");
+    let envelopes = stack::local_hub(work, &[], |base| async move {
+        println!("== runner (acp-mock + bridge + tunnel) and headless client-core");
+        let machine_id = tracer::create_machine(&base).await?;
+        run_loop(&base, &machine_id).await
+    })
+    .await?;
 
     println!("== event sequence (seq · type · detail)");
     for envelope in &envelopes {
@@ -80,77 +63,16 @@ async fn app(work: &TempDir) -> Result<()> {
     tracer::check_sequence(&envelopes)
 }
 
-/// Wires acp-mock → bridge → tunnel client in-process (as `tracer::run_loop` does), runs the
-/// headless client against the hub, then shuts the runner side down.
+/// Runs the headless client against the hub while the in-process runner core runs.
 async fn run_loop(base: &str, machine_id: &str) -> Result<Vec<Envelope>> {
-    let script = acp_mock::Script::from_value(&tracer::script()).context("app acp-mock script")?;
-    let (client_io, agent_io) = tokio::io::duplex(1 << 16);
-    let (agent_reader, agent_writer) = tokio::io::split(agent_io);
-    let agent = tokio::spawn(acp_mock::run(script, agent_reader, agent_writer));
-
-    let (command_tx, command_rx) = mpsc::channel(64);
-    let (event_tx, event_rx) = mpsc::channel(256);
-    let (client_reader, client_writer) = tokio::io::split(client_io);
-    let cwd = std::env::current_dir().context("current dir")?;
-    let cwd_text = cwd.to_string_lossy().into_owned();
-    let mut bridge = tokio::spawn(sidecar::tracer::run(
-        sidecar::tracer::BridgeConfig {
-            machine_id: machine_id.to_owned(),
-            agent_id: AGENT_ID.to_owned(),
-            cwd,
-        },
-        client_reader,
-        client_writer,
-        command_rx,
-        event_tx,
-    ));
-
-    let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
-    let ws_base = base.replacen("http", "ws", 1);
-    let mut tunnel = tokio::spawn(runner::tracer::run(
-        runner::tracer::TunnelConfig {
-            hub_ws_base: ws_base,
-            machine_id: machine_id.to_owned(),
-            runner_version: env!("CARGO_PKG_VERSION").to_owned(),
-        },
-        event_rx,
-        command_tx,
-        async {
-            let _ = shutdown_rx.await;
-        },
-    ));
-
-    let client = async {
-        tokio::time::timeout(CLIENT_TIMEOUT, drive(base, machine_id, &cwd_text))
+    stack::runner_core(base, machine_id, |workspace| async move {
+        tokio::time::timeout(CLIENT_TIMEOUT, drive(base, machine_id, &workspace))
             .await
             .map_err(|_| {
                 anyhow!("client did not see RunFinished{{success}} within {CLIENT_TIMEOUT:?}")
             })?
-    };
-    let observed = tokio::select! {
-        observed = client => observed,
-        result = &mut bridge => Err(tracer::task_ended("bridge", result)),
-        result = &mut tunnel => Err(tracer::task_ended("tunnel client", result)),
-    };
-
-    // Orderly shutdown, as in `tracer::run_loop`.
-    let _ = shutdown_tx.send(());
-    if !tunnel.is_finished() {
-        match tokio::time::timeout(STOP_TIMEOUT, &mut tunnel).await {
-            Ok(Ok(Err(error))) => tracing::warn!("tunnel client: {error:#}"),
-            Ok(_) => {}
-            Err(_) => tunnel.abort(),
-        }
-    }
-    if !bridge.is_finished()
-        && tokio::time::timeout(STOP_TIMEOUT, &mut bridge)
-            .await
-            .is_err()
-    {
-        bridge.abort();
-    }
-    agent.abort();
-    observed
+    })
+    .await
 }
 
 /// The headless client: creates the task, subscribes to its thread, answers the approval
@@ -236,7 +158,7 @@ async fn drive(base: &str, machine_id: &str, workspace: &str) -> Result<Vec<Enve
 async fn create_thread(api: &str, machine_id: &str, workspace: &str, seed: &str) -> Result<String> {
     let request = CreateThread {
         machine_id: machine_id.to_owned(),
-        agent: AGENT_ID.to_owned(),
+        agent: stack::AGENT_ID.to_owned(),
         workspace: Workspace {
             path: workspace.to_owned(),
             branch: None,
