@@ -6150,6 +6150,7 @@ items:
     title: 'E2E: third-party BYO A2A agent'
     milestone: M5
     phase: P5
+    status: "done"
     deps: [M2-005]
     paths:
       - 'examples/byo-agent/**'
@@ -6161,6 +6162,7 @@ items:
       - 'A sample agent registered by URL renders as chat + artifacts through the A2A edge into the Thread DO; best-effort dedup exercised; hub under `wrangler dev`'
     verify:
       - 'cargo run -p cli -- e2e byo'
+    evidence: 'leader; cargo run -p cli -- e2e byo PASS (direct by URL, drop and resubscribe, dedup, and relayed through sm rc)'
 
   - id: M5-014
     title: 'Delegation + Subagent events'

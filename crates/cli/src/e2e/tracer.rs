@@ -520,11 +520,15 @@ pub(super) struct Wrangler {
 impl Wrangler {
     /// wrangler's bundling scratch `crates/hub/.wrangler` stays in the checkout; it is ignored by
     /// `crates/hub/.gitignore`. `extra_vars` are passed as `--var NAME:VALUE`.
-    pub(super) fn start(
+    ///
+    /// `siblings` (`crates/<name>`) run in the same session, so the hub's bindings to them
+    /// resolve locally (as `scripts/hub-test.sh` runs them); empty runs the hub alone.
+    pub(super) fn start_with(
         hub_dir: &Path,
         port: u16,
         work: &TempDir,
         extra_vars: &[String],
+        siblings: &[&str],
     ) -> Result<Self> {
         let log = work.path.join("wrangler.log");
         let persist = work.path.join("persist");
@@ -536,8 +540,20 @@ impl Wrangler {
         command
             .current_dir(hub_dir)
             // `--inspector-port 0`: the default 9229 is shared by every wrangler on the machine.
+            .arg("dev")
+            .args(if siblings.is_empty() {
+                Vec::new()
+            } else {
+                std::iter::once("wrangler.toml".to_owned())
+                    .chain(
+                        siblings
+                            .iter()
+                            .map(|name| format!("../{name}/wrangler.toml")),
+                    )
+                    .flat_map(|config| ["-c".to_owned(), config])
+                    .collect()
+            })
             .args([
-                "dev",
                 "--local",
                 "--inspector-port",
                 "0",
