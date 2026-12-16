@@ -60,6 +60,7 @@ use super::core::{
 };
 use super::error::ApiError;
 use super::store::ThreadStore;
+use crate::agui;
 
 /// Commands returned by one `GET /internal/.../commands` call when `limit` is absent.
 const DEFAULT_COMMAND_LIMIT: usize = 100;
@@ -114,6 +115,7 @@ pub fn thread_id_of(path: &str) -> Option<String> {
     let segments: Vec<&str> = path.trim_matches('/').split('/').collect();
     match segments.as_slice() {
         ["v1", "threads", id, ..]
+        | ["agui", "threads", id, ..]
         | ["v1", "dev", "threads", id, ..]
         | ["internal", "threads", id, ..] => Some((*id).to_owned()),
         _ => None,
@@ -140,7 +142,7 @@ fn route<S: ThreadStore>(
     let method = request.method.as_str();
     // A soft-deleted thread answers 404 on every client route, like an unknown one. The
     // internal routes (the runner's events, the reindex) still reach it.
-    if segments.first() == Some(&"v1") {
+    if matches!(segments.first(), Some(&"v1") | Some(&"agui")) {
         core.ensure_live()?;
     }
     match (method, segments.as_slice()) {
@@ -154,6 +156,21 @@ fn route<S: ThreadStore>(
         }),
         ("GET", ["v1", "threads", _, "export"]) => core.export(),
         ("GET", ["v1", "threads", _, "pending"]) => core.list_pending(),
+        ("GET", ["agui", "threads", _, "events"]) => {
+            let query = |name: &str| {
+                request
+                    .query
+                    .iter()
+                    .find(|(key, _)| key == name)
+                    .map(|(_, value)| value.as_str())
+            };
+            let after = agui::cursor(query("last_event_id"), query("after"))?;
+            let replay = agui::replay(core, after, None)?;
+            Ok(Reply::text(agui::EVENT_STREAM, replay.text))
+        }
+        ("POST", ["agui", "threads", thread_id, "runs"]) => {
+            agui_run(core, request, thread_id, now_ms)
+        }
         ("POST", ["v1", "threads", _, "prompts"]) => {
             let body: PromptBody = parse_body(&request.body)?;
             write(core, request, now_ms, |core, actor, key| {
@@ -390,6 +407,62 @@ where
     }
     let hash = request_hash(&request.method, &request.path, &request.body);
     core.idempotent(actor, key, &hash, now_ms, |core| op(core, actor, key))
+}
+
+/// `POST /agui/threads/{id}/runs` (M2-007b): queues the prompt, or answers the interrupts, of a
+/// `RunAgentInput` under its `runId` and answers `202 {stream_after, task_id}`. The DO turns that
+/// answer into the run's event stream: every frame after `stream_after` until the run of
+/// `task_id` finishes, pauses or fails. A retried POST gets the stored answer, so its stream
+/// replays the same run.
+fn agui_run<S: ThreadStore>(
+    core: &mut ThreadCore<S>,
+    request: &ApiRequest,
+    thread_id: &str,
+    now_ms: u64,
+) -> Result<Reply, ApiError> {
+    let actor = request
+        .actor
+        .as_ref()
+        .ok_or_else(|| ApiError::unauthorized("missing or invalid access token"))?;
+    let run = agui::parse_run(thread_id, &request.body)?;
+    let hash = request_hash(&request.method, &request.path, &request.body);
+    let stream_after = core.head_seq();
+    match run.command {
+        agui::RunCommand::Prompt(body) => {
+            let key = agui::write_key(&run.run_id, 0);
+            core.idempotent(actor, &key, &hash, now_ms, |core| {
+                let reply = core.submit_prompt(actor, &key, body, now_ms)?;
+                let task_id = reply.body.get("task_id").cloned().unwrap_or(Value::Null);
+                Ok(Reply::new(
+                    202,
+                    json!({ "stream_after": stream_after, "task_id": task_id, "run_id": run.run_id }),
+                ))
+            })
+        }
+        agui::RunCommand::Resume(answers) => {
+            let task_id = match answers.first() {
+                Some((interrupt_id, _)) => agui::task_of_interrupt(core, interrupt_id)?,
+                None => None,
+            };
+            let mut reply = None;
+            for (index, (interrupt_id, outcome)) in answers.into_iter().enumerate() {
+                let key = agui::write_key(&run.run_id, index);
+                let item_hash = format!("{hash}.{index}");
+                let task_id = task_id.clone();
+                let run_id = run.run_id.clone();
+                reply = Some(core.idempotent(actor, &key, &item_hash, now_ms, |core| {
+                    core.answer_interrupt(actor, &key, &interrupt_id, outcome, now_ms)?;
+                    Ok(Reply::new(
+                        202,
+                        json!({ "stream_after": stream_after, "task_id": task_id, "run_id": run_id }),
+                    ))
+                })?);
+            }
+            // The first answer's reply carries the cursor from before the first write, also
+            // when a later one is replayed.
+            reply.ok_or_else(|| ApiError::invalid_request("resume is empty"))
+        }
+    }
 }
 
 /// Appends one envelope (the body) or several (`{"envelopes": [...]}`); answers

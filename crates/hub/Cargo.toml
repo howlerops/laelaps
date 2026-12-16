@@ -14,6 +14,8 @@ crate-type = ["cdylib", "rlib"]
 protocol = { path = "../protocol" }
 # The fleet MCP server (M5C-011) the Worker serves at /mcp/fleet (M5-014b).
 fleet-mcp = { path = "../fleet-mcp" }
+# The AG-UI projection (M2-007) behind the /agui routes (M2-007b).
+agui-edge = { path = "../agui-edge" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -115,6 +117,13 @@ worker = { version = "=0.8.7", features = ["http", "axum", "d1", "queue"] }
 worker-macros = { version = "=0.8.7", features = ["http"] }
 axum = { version = "0.8", default-features = false, features = ["json"] }
 tower-service = "0.3"
+# The live AG-UI event stream (M2-007b): the Thread DO feeds an unbounded channel whose receiver
+# is the Server-Sent Events body. Already in the lock file (through worker).
+futures-channel = "0.3"
+
+[[test]]
+name = "agui"
+required-features = ["live"]
 
 [[test]]
 name = "subscribe_ticket"
