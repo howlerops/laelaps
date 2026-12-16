@@ -7,7 +7,9 @@
 //! | `GET /v1/attachments/{org}/{id}?exp&sig`                     | the signed URL only (no session)                  |
 //!
 //! The two signed routes need no session: the URL is the credential, and its HMAC covers the
-//! operation, the object, the expiry and (for a PUT) the size and type. They do not touch D1.
+//! operation, the object, the expiry and (for a PUT) the size and type. The `GET` does not touch
+//! D1; the `PUT` marks the attachment's row uploaded (M2-009a). [`sweep_scheduled`] is the cron
+//! trigger's removal of attachments never uploaded.
 //! The signing key comes from the `ATTACHMENT_SIGNING_KEY` secret or var; without it the routes
 //! fail closed. `scripts/hub-test.sh` passes a random per-run key as a `--var`.
 
@@ -156,6 +158,24 @@ impl Blobs for R2 {
             content_type,
         }))
     }
+
+    async fn delete(&self, key: &str) -> Result<(), BlobError> {
+        self.0.delete(key).await.map_err(blob_error)
+    }
+}
+
+/// The cron trigger's sweep of attachments never uploaded a day after creation (M2-009a).
+pub async fn sweep_scheduled(env: &Env) {
+    let result = async {
+        let database = database(env)?;
+        let blobs = bucket(env)?;
+        super::service::sweep(&D1::new(&database), &blobs, now_ms()).await
+    }
+    .await;
+    match result {
+        Ok(removed) => worker::console_log!("attachment sweep: {removed} never uploaded"),
+        Err(error) => worker::console_log!("attachment sweep failed: {}", error.message),
+    }
 }
 
 fn respond(result: Result<Value, ApiError>) -> Response {
@@ -217,13 +237,17 @@ async fn upload(
     let result = async {
         let signer = signer(&env)?;
         let blobs = bucket(&env)?;
+        let database = database(&env)?;
+        let db = D1::new(&database);
         let (parts, body) = req.into_parts();
         let service = Attachments::new(&blobs, &signer);
         let grant = service.check_upload(now_ms(), &org_id, &attachment_id, parts.uri.query())?;
         let bytes = axum::body::to_bytes(body, MAX_BYTES as usize)
             .await
             .map_err(|_| ApiError::new(413, "invalid_request", "an attachment is at most 20 MB"))?;
-        service.store_upload(&grant, Vec::from(bytes)).await?;
+        service
+            .store_upload(&db, &grant, now_ms(), Vec::from(bytes))
+            .await?;
         Ok::<Response, ApiError>(StatusCode::NO_CONTENT.into_response())
     }
     .await;

@@ -280,6 +280,31 @@ fn the_same_key_replays_and_another_body_under_it_is_422() {
 }
 
 #[test]
+fn concurrent_creates_with_one_key_make_one_attachment() {
+    // M2-009a: eight requests with the same key and body at once. The D1 row's UNIQUE
+    // (org, user, key) lets one insert; every other request answers with that one's attachment.
+    let key = unique("race");
+    let body = create_body("race.txt", "text/plain", 7);
+    let answers: Vec<Value> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..8)
+            .map(|_| scope.spawn(|| create(&key, &body)))
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| {
+                let reply = handle.join().expect("request thread");
+                assert_eq!(reply.status, 201, "every racer answers 201");
+                reply.json()
+            })
+            .collect()
+    });
+    let first = &answers[0];
+    for answer in &answers {
+        assert_eq!(answer, first, "all racers share one attachment");
+    }
+}
+
+#[test]
 fn an_upload_of_the_wrong_size_or_over_twenty_megabytes_is_refused() {
     let short = created("short", "application/octet-stream", 16);
     let wrong = send(

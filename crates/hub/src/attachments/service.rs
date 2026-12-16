@@ -1,12 +1,16 @@
-//! The attachment logic (M2-009) over [`Db`] (audit rows) and [`Blobs`] (R2). Runtime-agnostic:
-//! `routes.rs` reads the request, the env and the clock, and calls these.
+//! The attachment logic (M2-009) over [`Db`] (the `attachments` row, audit rows) and [`Blobs`]
+//! (R2). Runtime-agnostic: `routes.rs` reads the request, the env and the clock, and calls these.
 //!
 //! - [`Attachments::create`]: `POST /v1/attachments` (member, Idempotency-Key, audited). Answers
 //!   the two signed URLs and the FilePart. The same key with the same body replays the stored
-//!   answer for 24 hours; the same key with another body is `422 idempotency_mismatch`.
+//!   answer for 24 hours; the same key with another body is `422 idempotency_mismatch`. The
+//!   record is the attachment's D1 row (M2-009a): `UNIQUE (org_id, user_id, idempotency_key)`
+//!   lets one of two concurrent requests insert, and the other replays its answer.
 //! - [`Attachments::check_upload`] and [`Attachments::store_upload`]: the signed `PUT`. The
 //!   signature names the declared size and MIME type; the bytes must match the size and be at
-//!   most 20 MB.
+//!   most 20 MB. A stored upload marks the row uploaded.
+//! - [`sweep`]: the cron trigger's removal of attachments with no upload a day after creation,
+//!   row and any blob (M2-009a).
 //! - [`Attachments::content`]: the signed `GET`, answered with the bytes and the stored type.
 //!
 //! Object keys are org-scoped (`orgs/{org}/attachments/...`). Every signed URL names its org and
@@ -14,15 +18,14 @@
 
 use protocol::turn_event::{format_timestamp, is_valid_id};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 use super::sign::{Claims, Op, Signer};
 use super::store::{BlobError, Blobs, Stored};
 use super::{MAX_BYTES, URL_TTL_MS};
 use crate::audit::{self, Event};
 use crate::auth::Principal;
-use crate::auth::token::{hex, new_id};
-use crate::db::{Db, Role};
+use crate::auth::token::new_id;
+use crate::db::{Db, DbError, Param, Role, int, text};
 use crate::threads::{ApiError, IDEMPOTENCY_TTL_MS, request_hash, valid_idempotency_key};
 
 /// The path the create route is mounted at. It is part of the idempotency request hash.
@@ -42,6 +45,8 @@ pub struct Declared {
 /// What a valid signed upload URL grants: where the bytes go and what they must be.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UploadGrant {
+    pub org_id: String,
+    pub attachment_id: String,
     pub key: String,
     pub size: u64,
     pub mime: String,
@@ -63,11 +68,49 @@ pub fn object_key(org_id: &str, attachment_id: &str) -> String {
     format!("orgs/{org_id}/attachments/blob/{attachment_id}")
 }
 
-/// The R2 key of the idempotency record of `(user, key)` within an org. The key is hashed, so
-/// any client-chosen text is safe in an object name.
-fn idempotency_object_key(org_id: &str, user_id: &str, idempotency_key: &str) -> String {
-    let digest = Sha256::digest(format!("{user_id}\n{idempotency_key}").as_bytes());
-    format!("orgs/{org_id}/attachments/idempotency/{}", hex(&digest))
+/// How many never-uploaded attachments one [`sweep`] removes at most. The cron runs hourly.
+pub const SWEEP_BATCH: i64 = 500;
+
+/// The idempotency record of an attachment: its row's key columns.
+struct Record {
+    attachment_id: String,
+    request_hash: String,
+    response_json: String,
+    created_ms: u64,
+}
+
+fn db_failure(error: DbError) -> ApiError {
+    ApiError::internal(format!("attachments: database: {error}"))
+}
+
+fn ms(value: u64) -> Param {
+    Param::Int(i64::try_from(value).unwrap_or(i64::MAX))
+}
+
+/// The row that holds `(org, user, key)`, if any.
+async fn find_record<D: Db>(
+    db: &D,
+    org_id: &str,
+    user_id: &str,
+    key: &str,
+) -> Result<Option<Record>, ApiError> {
+    let rows = db
+        .query(
+            "SELECT attachment_id, request_hash, response_json, created_ms FROM attachments \
+             WHERE org_id = ? AND user_id = ? AND idempotency_key = ?",
+            &[org_id.into(), user_id.into(), key.into()],
+        )
+        .await
+        .map_err(db_failure)?;
+    let Some(row) = rows.first() else {
+        return Ok(None);
+    };
+    Ok(Some(Record {
+        attachment_id: text(row, "attachment_id").map_err(db_failure)?,
+        request_hash: text(row, "request_hash").map_err(db_failure)?,
+        response_json: text(row, "response_json").map_err(db_failure)?,
+        created_ms: u64::try_from(int(row, "created_ms").map_err(db_failure)?).unwrap_or(0),
+    }))
 }
 
 /// Checks the body of `POST /v1/attachments`: a name, a `type/subtype` MIME type and a size of
@@ -146,26 +189,22 @@ fn refused() -> ApiError {
     ApiError::new(403, "forbidden", "the URL is not valid or has expired")
 }
 
-/// `Some(response)` when the stored record answers this request (same body, not expired);
-/// `None` when the key is unused or its record has expired; a mismatch is `422`.
-fn replay(stored: &Stored, hash: &str, now_ms: u64) -> Result<Option<Value>, ApiError> {
-    let record: Value = serde_json::from_slice(&stored.bytes)
-        .map_err(|error| ApiError::internal(format!("attachments: idempotency record: {error}")))?;
-    let created_ms = record
-        .get("created_ms")
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
-    if now_ms.saturating_sub(created_ms) >= IDEMPOTENCY_TTL_MS {
+/// The record's answer when it is within the idempotency window and was made for the same body;
+/// `None` once the window has passed; a different body is `422`.
+fn replay(record: &Record, hash: &str, now_ms: u64) -> Result<Option<Value>, ApiError> {
+    if now_ms.saturating_sub(record.created_ms) >= IDEMPOTENCY_TTL_MS {
         return Ok(None);
     }
-    if record.get("request_hash").and_then(Value::as_str) != Some(hash) {
+    if record.request_hash != hash {
         return Err(ApiError::new(
             422,
             "idempotency_mismatch",
             "this Idempotency-Key was already used with another body",
         ));
     }
-    Ok(record.get("response").cloned())
+    serde_json::from_str(&record.response_json)
+        .map(Some)
+        .map_err(|error| ApiError::internal(format!("attachments: idempotency record: {error}")))
 }
 
 fn blob_failure(error: BlobError) -> ApiError {
@@ -251,16 +290,21 @@ impl<'a, B: Blobs> Attachments<'a, B> {
         }
         let declared = parse_declared(request.body)?;
         let hash = request_hash("POST", CREATE_PATH, request.body);
-        let slot = idempotency_object_key(&principal.org_id, &principal.user_id, key);
-        let replayed = match self.blobs.get(&slot).await.map_err(blob_failure)? {
-            Some(stored) => replay(&stored, &hash, now_ms)?,
-            None => None,
-        };
-        if let Some(response) = replayed {
-            return Ok(response);
+        let org_id = principal.org_id.as_str();
+        let user_id = principal.user_id.as_str();
+        if let Some(record) = find_record(db, org_id, user_id, key).await? {
+            if let Some(response) = replay(&record, &hash, now_ms)? {
+                return Ok(response);
+            }
+            // Past the window: the key is free again. The old attachment keeps its row.
+            db.execute(
+                "UPDATE attachments SET idempotency_key = NULL WHERE attachment_id = ?",
+                &[record.attachment_id.as_str().into()],
+            )
+            .await
+            .map_err(db_failure)?;
         }
 
-        let org_id = principal.org_id.as_str();
         let attachment_id = new_id("att")?;
         let expires_ms = now_ms.saturating_add(URL_TTL_MS);
         let upload = upload_url(
@@ -291,7 +335,36 @@ impl<'a, B: Blobs> Attachments<'a, B> {
             },
         });
 
-        audit::record(
+        let inserted = db
+            .execute(
+                "INSERT INTO attachments (attachment_id, org_id, user_id, idempotency_key, \
+                 request_hash, response_json, created_ms) VALUES (?, ?, ?, ?, ?, ?, ?) \
+                 ON CONFLICT (org_id, user_id, idempotency_key) DO NOTHING",
+                &[
+                    attachment_id.as_str().into(),
+                    org_id.into(),
+                    user_id.into(),
+                    key.into(),
+                    hash.as_str().into(),
+                    response.to_string().into(),
+                    ms(now_ms),
+                ],
+            )
+            .await
+            .map_err(db_failure)?;
+        if inserted == 0 {
+            // A concurrent request with this key inserted first: answer as it did.
+            let record = find_record(db, org_id, user_id, key)
+                .await?
+                .ok_or_else(|| {
+                    ApiError::internal("attachments: the idempotency record went missing")
+                })?;
+            return replay(&record, &hash, now_ms)?.ok_or_else(|| {
+                ApiError::internal("attachments: the idempotency record expired at once")
+            });
+        }
+
+        let audited = audit::record(
             db,
             &Event::by(
                 principal,
@@ -302,16 +375,17 @@ impl<'a, B: Blobs> Attachments<'a, B> {
                 json!({ "mime_type": declared.mime_type, "size": declared.size }),
             ),
         )
-        .await?;
-        let record = json!({
-            "request_hash": hash,
-            "created_ms": now_ms,
-            "response": response,
-        });
-        self.blobs
-            .put(&slot, record.to_string().into_bytes(), "application/json")
-            .await
-            .map_err(blob_failure)?;
+        .await;
+        if let Err(error) = audited {
+            // Without its audit row the attachment does not exist; a retry makes it again.
+            let _ = db
+                .execute(
+                    "DELETE FROM attachments WHERE attachment_id = ?",
+                    &[attachment_id.as_str().into()],
+                )
+                .await;
+            return Err(error);
+        }
         Ok(response)
     }
 
@@ -344,15 +418,24 @@ impl<'a, B: Blobs> Attachments<'a, B> {
             .verify(&claims, signature, now_ms)
             .map_err(|_| refused())?;
         Ok(UploadGrant {
+            org_id: org_id.to_owned(),
+            attachment_id: attachment_id.to_owned(),
             key: object_key(org_id, attachment_id),
             size,
             mime: mime.to_owned(),
         })
     }
 
-    /// Stores the bytes of a checked upload. Above 20 MB is `413`; a size other than the declared
-    /// one is `400`. Nothing is stored unless both hold.
-    pub async fn store_upload(&self, grant: &UploadGrant, bytes: Vec<u8>) -> Result<(), ApiError> {
+    /// Stores the bytes of a checked upload and marks the attachment uploaded. Above 20 MB is
+    /// `413`; a size other than the declared one is `400`. Nothing is stored unless both hold. An
+    /// attachment the sweep already removed is `404`, and the bytes are deleted again.
+    pub async fn store_upload<D: Db>(
+        &self,
+        db: &D,
+        grant: &UploadGrant,
+        now_ms: u64,
+        bytes: Vec<u8>,
+    ) -> Result<(), ApiError> {
         let len = bytes.len() as u64;
         if len > MAX_BYTES {
             return Err(ApiError::new(
@@ -370,7 +453,24 @@ impl<'a, B: Blobs> Attachments<'a, B> {
         self.blobs
             .put(&grant.key, bytes, &grant.mime)
             .await
-            .map_err(blob_failure)
+            .map_err(blob_failure)?;
+        let marked = db
+            .execute(
+                "UPDATE attachments SET uploaded_ms = ? WHERE org_id = ? AND attachment_id = ?",
+                &[
+                    ms(now_ms),
+                    grant.org_id.as_str().into(),
+                    grant.attachment_id.as_str().into(),
+                ],
+            )
+            .await
+            .map_err(db_failure)?;
+        if marked == 0 {
+            // The sweep removed the row while the bytes were on their way: remove them too.
+            self.blobs.delete(&grant.key).await.map_err(blob_failure)?;
+            return Err(ApiError::not_found("this attachment no longer exists"));
+        }
+        Ok(())
     }
 
     /// Serves a content URL: `403` for a bad or expired signature, `404` when nothing has been
@@ -406,4 +506,42 @@ impl<'a, B: Blobs> Attachments<'a, B> {
             .map_err(blob_failure)?
             .ok_or_else(|| ApiError::not_found("no content has been uploaded for this attachment"))
     }
+}
+
+/// The cron trigger's sweep (M2-009a): attachments with no upload [`URL_TTL_MS`] after creation,
+/// when their upload URL has expired, lose their row and any blob, oldest first and at most
+/// [`SWEEP_BATCH`] per run. The row goes first, only while it is still not uploaded, so an upload
+/// that lands meanwhile either marks its row first (and is kept) or finds it gone (and deletes its
+/// own bytes). Answers how many were removed.
+pub async fn sweep<D: Db, B: Blobs>(db: &D, blobs: &B, now_ms: u64) -> Result<usize, ApiError> {
+    let cutoff = now_ms.saturating_sub(URL_TTL_MS);
+    let rows = db
+        .query(
+            "SELECT attachment_id, org_id FROM attachments \
+             WHERE uploaded_ms IS NULL AND created_ms <= ? ORDER BY created_ms LIMIT ?",
+            &[ms(cutoff), Param::Int(SWEEP_BATCH)],
+        )
+        .await
+        .map_err(db_failure)?;
+    let mut removed = 0;
+    for row in &rows {
+        let attachment_id = text(row, "attachment_id").map_err(db_failure)?;
+        let org_id = text(row, "org_id").map_err(db_failure)?;
+        let deleted = db
+            .execute(
+                "DELETE FROM attachments WHERE attachment_id = ? AND uploaded_ms IS NULL",
+                &[attachment_id.as_str().into()],
+            )
+            .await
+            .map_err(db_failure)?;
+        if deleted == 0 {
+            continue;
+        }
+        blobs
+            .delete(&object_key(&org_id, &attachment_id))
+            .await
+            .map_err(blob_failure)?;
+        removed += 1;
+    }
+    Ok(removed)
 }
