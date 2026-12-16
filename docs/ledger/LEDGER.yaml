@@ -6242,7 +6242,7 @@ items:
     verify:
       - 'cargo test -p flow --test engine'
       - 'bash scripts/hub-test.sh flow_do'
-    evidence: 'crates/flow engine: replay-walking state machine over flow_runs/flow_steps (sequence, when, branch, CEL prompts, timeouts and retries with backoff on alarm_at, cancel, pause/resume, recover with the same idempotency keys) behind FlowStore and StepRunner; the Flow DO runs it over DO SQLite with DO alarms; DEV_FIXTURES routes. flow engine 10 passed; live flow_do 5 passed (real alarms, wrangler restart mid-step keeps finished steps and the running attempt). loop/parallel/map refused until M5C-005. Report: docs/ledger/reports/M5C-002.md'
+    evidence: 'crates/flow engine: replay-walking state machine over flow_runs/flow_steps (sequence, when, branch, CEL prompts, timeouts and retries with backoff on alarm_at, cancel, pause/resume, recover with the same idempotency keys) behind FlowStore and StepRunner; the Flow DO runs it over DO SQLite with DO alarms, in its own Worker sm-hub-flows (crates/flows-worker, bound by script_name) so the hub bundle stays under 1 MiB (hub 980079, flows 536234 bytes gzip, tracer checks both); DEV_FIXTURES routes on the hub. flow engine 10 passed; live flow_do 5 passed (real alarms, wrangler restart mid-step keeps finished steps and the running attempt). loop/parallel/map refused until M5C-005. Report: docs/ledger/reports/M5C-002.md'
 
   - id: M5C-003
     title: 'flow steps: agent (task on a local, managed or BYO agent) with structured output'

@@ -1,0 +1,39 @@
+# The sm-hub-flows Worker (M5C-002): the Flow Durable Object, one per flow run. The hub binds the
+# class by script_name (crates/hub/wrangler.toml, binding FLOW); this Worker has no routes of its
+# own. Local runs: scripts/hub-test.sh starts it in the same `wrangler dev` session as the hub
+# (`-c ../hub/wrangler.toml -c ../flows-worker/wrangler.toml`). Production is [env.production]
+# (Worker sm-hub-flows-production), deployed by .github/workflows/deploy-hub.yml before the hub.
+name = "sm-hub-flows"
+main = "build/index.js"
+compatibility_date = "2026-10-01"
+
+[build]
+# Same steps as the hub's [build] (crates/hub/wrangler.toml): worker-build with the wasm-release
+# profile, then the prebuilt `cli wasm strip-names` (never cargo from wrangler dev). wrangler runs
+# the command in the directory it was started in, which is crates/hub for scripts/hub-test.sh
+# (both Workers in one session) and this directory for a deploy; "../flows-worker" is this
+# directory from either.
+cwd = "../flows-worker"
+command = "env ${HUB_WASM_TARGET_DIR:+CARGO_TARGET_DIR=$HUB_WASM_TARGET_DIR} worker-build --profile wasm-release && ${HUB_STRIP_BIN:-${CARGO_TARGET_DIR:-../../target}/debug/cli} wasm strip-names build/index_bg.wasm"
+
+# SQLite-backed: a class cannot switch storage later.
+[[durable_objects.bindings]]
+name = "FLOW"
+class_name = "Flow"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Flow"]
+
+# ---- Production --------------------------------------------------------------------------------
+
+[env.production]
+build = { cwd = "../flows-worker", command = "env ${HUB_WASM_TARGET_DIR:+CARGO_TARGET_DIR=$HUB_WASM_TARGET_DIR} worker-build --profile wasm-release && ${HUB_STRIP_BIN:-${CARGO_TARGET_DIR:-../../target}/debug/cli} wasm strip-names build/index_bg.wasm" }
+
+[[env.production.durable_objects.bindings]]
+name = "FLOW"
+class_name = "Flow"
+
+[[env.production.migrations]]
+tag = "v1"
+new_sqlite_classes = ["Flow"]

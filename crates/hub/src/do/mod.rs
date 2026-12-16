@@ -3,12 +3,11 @@
 //!
 //! - [`Thread`]: one per thread / flow run (M2-008, `thread.rs`, implemented).
 //! - [`Machine`]: one per runner, the tunnel endpoint (M2B-002, `machine.rs`, implemented).
-//! - [`Flow`]: one per flow run, the durable state machine with alarms (M5C-002, `flow.rs`, implemented).
+//!
+//! The Flow DO (one per flow run, M5C-002) is in its own Worker, crates/flows-worker.
 
-mod flow;
 mod machine;
 mod thread;
 
-pub use flow::Flow;
 pub use machine::Machine;
 pub use thread::Thread;

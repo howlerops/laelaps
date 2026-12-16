@@ -44,7 +44,7 @@ name = "WORKSPACE"
 class_name = "WorkspaceDO"
 script_name = "sm-workspace"
 
-# Skeletons (crates/hub/src/do/mod.rs), filled in by M2-008, M2B-002 and the flow item.
+# Skeletons (crates/hub/src/do/mod.rs), filled in by M2-008 and M2B-002.
 [[durable_objects.bindings]]
 name = "THREAD"
 class_name = "Thread"
@@ -53,17 +53,22 @@ class_name = "Thread"
 name = "MACHINE"
 class_name = "Machine"
 
+# FLOW: the Flow DO (M5C-002), one per flow run, in its own Worker `sm-hub-flows`
+# (crates/flows-worker) so the flow engine stays out of this bundle. Its class has its own
+# migrations there. scripts/hub-test.sh runs both Workers in one `wrangler dev` session.
 [[durable_objects.bindings]]
 name = "FLOW"
 class_name = "Flow"
+script_name = "sm-hub-flows"
 
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["TracerHub"]
 
+# The hub has never been deployed, so v2 is edited in place: Flow moved to sm-hub-flows (M5C-002).
 [[migrations]]
 tag = "v2"
-new_sqlite_classes = ["Thread", "Machine", "Flow"]
+new_sqlite_classes = ["Thread", "Machine"]
 
 # MVP-000d: the tracer's in-memory hub is gone; its class is deleted.
 [[migrations]]
@@ -154,7 +159,8 @@ DEV_FIXTURES = "1"
 # production`, then `wrangler deploy --env production`. The Worker is named sm-hub-production.
 # The resources are the ones in docs/ops/hub.md. Secrets (MASTER_KEY, BOOTSTRAP_OWNER_TOKEN,
 # VAPID_PRIVATE_KEY, ATTACHMENT_SIGNING_KEY) are set with `wrangler secret put --env production`,
-# never here. Needs the Workspace DO Worker `sm-workspace` (workers/workspace) deployed first.
+# never here. Needs the Workspace DO Worker `sm-workspace` (workers/workspace) and the Flow DO
+# Worker `sm-hub-flows-production` (crates/flows-worker) deployed first.
 
 [env.production]
 # Same as the top-level [build] (a build command is not inherited into an environment).
@@ -186,6 +192,7 @@ class_name = "Machine"
 [[env.production.durable_objects.bindings]]
 name = "FLOW"
 class_name = "Flow"
+script_name = "sm-hub-flows-production"
 
 [[env.production.migrations]]
 tag = "v1"
@@ -193,7 +200,7 @@ new_sqlite_classes = ["TracerHub"]
 
 [[env.production.migrations]]
 tag = "v2"
-new_sqlite_classes = ["Thread", "Machine", "Flow"]
+new_sqlite_classes = ["Thread", "Machine"]
 
 [[env.production.migrations]]
 tag = "v3"

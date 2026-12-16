@@ -47,6 +47,9 @@ WRANGLER_PID=""
 # wrangler's bundling scratch (crates/hub/.wrangler) is removed on exit when this run created it.
 scratch_created=0
 [[ -e $HUB_DIR/.wrangler ]] || scratch_created=1
+FLOWS_DIR=$(cd "$HUB_DIR/../flows-worker" && pwd)
+flows_scratch_created=0
+[[ -e $FLOWS_DIR/.wrangler ]] || flows_scratch_created=1
 
 stop_wrangler() {
   local pid=$1
@@ -72,6 +75,7 @@ cleanup() {
     tail -n 60 "$LOG" >&2 || true
   fi
   if (( scratch_created )); then rm -rf "$HUB_DIR/.wrangler"; fi
+  if (( flows_scratch_created )); then rm -rf "$FLOWS_DIR/.wrangler"; fi
   rm -rf "$STATE"
   exit "$status"
 }
@@ -153,9 +157,12 @@ fi
 PORT=$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
 BASE="http://127.0.0.1:$PORT"
 # M5C-002: wrangler is started by a function so the restart watcher below can start it again on
-# the same port and persist dir. The current pid is kept in $STATE/wrangler.pid.
+# the same port and persist dir. The current pid is kept in $STATE/wrangler.pid. One session runs
+# both Workers: the hub (first config, on $PORT) and sm-hub-flows (the Flow DO the hub binds by
+# script_name, crates/flows-worker); the --var bindings go to the hub.
 start_wrangler() {
-  (cd "$HUB_DIR" && exec env HUB_WASM_TARGET_DIR="$WASM_TARGET_DIR" HUB_STRIP_BIN="$STRIP_BIN" setsid wrangler dev --local --test-scheduled --inspector-port 0 --ip 127.0.0.1 --port "$PORT" \
+  (cd "$HUB_DIR" && exec env HUB_WASM_TARGET_DIR="$WASM_TARGET_DIR" HUB_STRIP_BIN="$STRIP_BIN" setsid wrangler dev \
+    -c wrangler.toml -c ../flows-worker/wrangler.toml --local --test-scheduled --inspector-port 0 --ip 127.0.0.1 --port "$PORT" \
     --persist-to "$STATE/persist" --var "BOOTSTRAP_OWNER_TOKEN:$BOOTSTRAP_OWNER_TOKEN" \
     --var "ATTACHMENT_SIGNING_KEY:$ATTACHMENT_SIGNING_KEY" --var "MASTER_KEY:$MASTER_KEY" \
     --var "FLEET_TOKEN_KEY:$FLEET_TOKEN_KEY" "${dev_fixtures_args[@]}" \

@@ -2,8 +2,8 @@
 //! [`flow::engine::Engine`] over [`SqlFlowStore`] and keeps one DO alarm at the earliest step
 //! deadline or retry the engine asks for.
 //!
-//! Internal routes (only reachable through a DO stub; the dev routes in `flows/routes.rs`
-//! forward to them):
+//! Internal routes (only reachable through a DO stub; the hub's dev routes in
+//! `crates/hub/src/flows/routes.rs` forward to them):
 //!
 //! | Route | |
 //! | --- | --- |
@@ -25,8 +25,8 @@ use serde_json::{Value, json};
 use worker::wasm_bindgen;
 use worker::{DurableObject, Env, Request, Response, State, durable_object};
 
-use crate::flows::sqlite::SqlFlowStore;
-use crate::flows::{CompleteBody, StartBody, start_builtin};
+use crate::builtin::{CompleteBody, StartBody, start_builtin};
+use crate::store::SqlFlowStore;
 
 /// The shortest alarm delay; the engine's deadlines are whole seconds.
 const MIN_ALARM_MS: u64 = 50;
@@ -38,11 +38,11 @@ pub struct Flow {
     recovered: Cell<bool>,
 }
 
-/// The hub's leaf runner for now: built-in actions finish at once, the rest wait for
+/// The leaf runner for now: built-in actions finish at once, the rest wait for
 /// `complete` (agents and commands come with M5C-003 and M5C-006).
-struct HubRunner;
+struct BuiltinRunner;
 
-impl StepRunner for HubRunner {
+impl StepRunner for BuiltinRunner {
     async fn start(&mut self, step: &StartStep) -> Started {
         start_builtin(step)
     }
@@ -91,7 +91,7 @@ impl Flow {
         effects: Effects,
         now: u64,
     ) -> Result<(), EngineError> {
-        let effects = drive(engine, &mut HubRunner, run_id, effects, now).await?;
+        let effects = drive(engine, &mut BuiltinRunner, run_id, effects, now).await?;
         let storage = self.state.storage();
         let result = match effects.alarm_at {
             Some(at) => {
