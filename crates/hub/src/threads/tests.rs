@@ -655,6 +655,104 @@ fn pending_tasks_queue_while_a_task_runs_and_start_in_order() {
     assert_eq!((started.status, started.code), (409, "task_started"));
 }
 
+/// A key the redactor knows (`threads::redact`), inside an otherwise plain prompt.
+const LEAKY: &str =
+    "use sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE-FAKEFAKEFAKEFAKEFAKEFAKEFAKE please";
+
+fn text_parts(parts: &[ContentPart]) -> Vec<String> {
+    parts
+        .iter()
+        .filter_map(|part| match part {
+            ContentPart::Text { text } => Some(text.clone()),
+            ContentPart::File { .. } => None,
+        })
+        .collect()
+}
+
+#[test]
+fn stored_prompts_are_redacted_and_the_raw_prompt_lives_only_in_the_unacked_command() {
+    // M2-008g. A started task's stored parts and every pending preview are redacted; the queued
+    // prompt command carries the raw text to the runner and is dropped once acked.
+    let mut core = core();
+    let me = actor("usr_1");
+    core.submit_prompt(&me, "idk_1", prompt("tk_1", LEAKY), NOW)
+        .expect("start");
+    let task = core.store().get_task("tk_1").expect("get").expect("task");
+    assert!(
+        text_parts(&task.parts)
+            .iter()
+            .all(|text| !text.contains("sk-ant-") && text.contains("[redacted:")),
+        "a started task keeps no raw prompt: {:?}",
+        task.parts
+    );
+    assert!(!task.preview.contains("sk-ant-"));
+    let queued = core.store().unacked_commands(10).expect("commands");
+    let raw = queued
+        .iter()
+        .find_map(|record| match &record.command {
+            Command::Prompt { parts, .. } => Some(text_parts(parts)),
+            _ => None,
+        })
+        .expect("the prompt command");
+    assert_eq!(raw, [LEAKY], "the runner gets the prompt as typed");
+
+    // Acked: the command, raw prompt and all, is gone from the store.
+    let ids: Vec<u64> = queued.iter().map(|record| record.id).collect();
+    assert_eq!(core.ack_commands(&ids).expect("ack"), ids.len());
+    assert!(
+        core.store()
+            .unacked_commands(10)
+            .expect("commands")
+            .is_empty()
+    );
+    assert_eq!(core.ack_commands(&ids).expect("ack again"), 0);
+
+    // Pending behind a running task: the preview served by GET /pending is redacted; once it
+    // starts its stored parts are redacted too.
+    append(&mut core, started("tk_1", "run_1"));
+    core.submit_prompt(&me, "idk_2", prompt("tk_2", LEAKY), NOW)
+        .expect("queue");
+    let listed = core.list_pending().expect("list").body;
+    let preview = listed["pending"][0]["preview"].as_str().expect("preview");
+    assert!(
+        preview.starts_with("use [redacted:") && !preview.contains("sk-ant-"),
+        "{preview}"
+    );
+    let state = core.states_at(core.head_seq()).expect("states")["thread"].clone();
+    assert!(!state.to_string().contains("sk-ant-"));
+    append(&mut core, success("tk_1", "run_1"));
+    let task = core.store().get_task("tk_2").expect("get").expect("task");
+    assert!(
+        text_parts(&task.parts)
+            .iter()
+            .all(|t| !t.contains("sk-ant-"))
+    );
+    let raw: Vec<Vec<String>> = commands(&core)
+        .into_iter()
+        .filter_map(|c| match c {
+            Command::Prompt { parts, .. } => Some(text_parts(&parts)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(raw, [vec![LEAKY.to_owned()]]);
+}
+
+#[test]
+fn a_preview_is_redacted_before_it_is_cut() {
+    // A secret that starts near the end of the preview window must not leave its first
+    // characters behind once the preview is cut.
+    let mut core = core();
+    let me = actor("usr_1");
+    let padding = "x ".repeat(34);
+    let text = format!("{padding}{LEAKY}");
+    start_task(&mut core, "tk_1", "run_1");
+    core.submit_prompt(&me, "idk_2", prompt("tk_2", &text), NOW)
+        .expect("queue");
+    let listed = core.list_pending().expect("list").body;
+    let preview = listed["pending"][0]["preview"].as_str().expect("preview");
+    assert!(!preview.contains("sk-ant"), "{preview}");
+}
+
 #[test]
 fn prompts_validate_ids_and_parts() {
     let mut core = core();

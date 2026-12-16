@@ -32,7 +32,7 @@ use std::collections::VecDeque;
 
 use super::error::ApiError;
 use super::patch::apply_patch;
-use super::redact::redact_envelope;
+use super::redact::{redact_envelope, redact_parts, redact_text};
 use super::store::{
     CommandRecord, IdempotencyRecord, InterruptRecord, MemoryStore, Resolution, RunRecord,
     TaskRecord, TaskStatus, ThreadStore,
@@ -427,10 +427,14 @@ impl<S: ThreadStore> ThreadCore<S> {
                 if task.message_id.is_empty() {
                     // The placeholder of a task announced by `thread_open`: the message is here.
                     task.message_id = message.message_id.clone();
-                    task.parts = message.parts.clone();
                     task.author = message.author.clone();
-                    task.preview = preview_of(&message.parts);
                     task.queued_at = envelope.ts.clone();
+                }
+                if task.message_id == message.message_id {
+                    // The envelope is already redacted: a started task keeps no raw prompt
+                    // (M2-008g). Only a pending task's parts are raw, until it starts.
+                    task.parts = message.parts.clone();
+                    task.preview = preview_of(&message.parts);
                 }
                 task.status = TaskStatus::Running;
                 self.store.put_task(&task)?;
@@ -1139,6 +1143,7 @@ impl<S: ThreadStore> ThreadCore<S> {
             self.begin_task(&task, now_ms)?;
             self.store.put_task(&TaskRecord {
                 status: TaskStatus::Running,
+                parts: redact_parts(&task.parts),
                 ..task.clone()
             })?;
             self.queue_prompt_command(&task, now_ms)?;
@@ -1849,12 +1854,16 @@ fn text_of(info: &Map<String, Value>, key: &str) -> String {
         .to_owned()
 }
 
+/// The first characters of the first part, with secrets redacted before it is cut (M2-008g), so
+/// the pending list never shows a secret, nor the start of one.
 fn preview_of(parts: &[ContentPart]) -> String {
     parts
         .first()
         .map(|part| match part {
-            ContentPart::Text { text } => text.chars().take(PREVIEW_CHARS).collect(),
-            ContentPart::File { name, .. } => name.chars().take(PREVIEW_CHARS).collect(),
+            ContentPart::Text { text } => redact_text(text).chars().take(PREVIEW_CHARS).collect(),
+            ContentPart::File { name, .. } => {
+                redact_text(name).chars().take(PREVIEW_CHARS).collect()
+            }
         })
         .unwrap_or_default()
 }

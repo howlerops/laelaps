@@ -9,6 +9,7 @@
 
 use std::borrow::Cow;
 
+use protocol::tunnel::ContentPart;
 use protocol::turn_event::Envelope;
 use serde_json::Value;
 
@@ -73,6 +74,32 @@ pub fn redact_value(value: &mut Value) -> bool {
         }
         _ => false,
     }
+}
+
+/// The parts of a prompt with every secret redacted: the text of a text part and the name of a
+/// file part (M2-008g). A file's URL is the hub's own signed URL and is kept.
+pub fn redact_parts(parts: &[ContentPart]) -> Vec<ContentPart> {
+    parts
+        .iter()
+        .map(|part| match part {
+            ContentPart::Text { text } => ContentPart::Text {
+                text: redact_text(text).into_owned(),
+            },
+            ContentPart::File {
+                name,
+                mime_type,
+                url,
+                size,
+                sha256,
+            } => ContentPart::File {
+                name: redact_text(name).into_owned(),
+                mime_type: mime_type.clone(),
+                url: url.clone(),
+                size: *size,
+                sha256: sha256.clone(),
+            },
+        })
+        .collect()
 }
 
 /// Redacts `event` and `raw` of an envelope in place (turn-event.md §2). Only the changed parts
