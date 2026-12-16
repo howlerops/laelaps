@@ -22,6 +22,21 @@ where
     F: FnOnce(String) -> Fut,
     Fut: Future<Output = Result<T>>,
 {
+    local_hub_with(work, vars, &[], check).await
+}
+
+/// [`local_hub`] with the sibling Workers in `siblings` (`flows-worker`, `a2a-worker`) running in
+/// the same wrangler session, for checks that call the routes they serve.
+pub(super) async fn local_hub_with<T, F, Fut>(
+    work: &TempDir,
+    vars: &[String],
+    siblings: &[&str],
+    check: F,
+) -> Result<T>
+where
+    F: FnOnce(String) -> Fut,
+    Fut: Future<Output = Result<T>>,
+{
     let hub_dir = tracer::hub_dir()?;
     tracer::build_hub(&hub_dir, work).await?;
 
@@ -42,7 +57,7 @@ where
             names.join(", ")
         );
     }
-    let wrangler = Wrangler::start(&hub_dir, port, work, vars)?;
+    let wrangler = Wrangler::start_with(&hub_dir, port, work, vars, siblings)?;
     wrangler.wait_ready(&base).await?;
     let checked = check(base).await;
     let stopped = wrangler.stop();

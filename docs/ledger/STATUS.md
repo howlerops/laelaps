@@ -2,7 +2,7 @@
 
 _Rewritten by `scripts/ledger-status.py` on every ledger commit._
 
-done 268/332 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
+done 269/332 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
 
 ## Per phase
 
@@ -13,7 +13,7 @@ done 268/332 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | P2 | 81 | 75 | 0 |
 | P3 | 68 | 68 | 0 |
 | P4 | 68 | 39 | 0 |
-| P5 | 36 | 26 | 0 |
+| P5 | 36 | 27 | 0 |
 | P6 | 25 | 10 | 0 |
 | P7 | 5 | 1 | 0 |
 
@@ -72,7 +72,6 @@ done 268/332 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | M5-007 | worker | rust | todo | MCP injection via session/new + outbound-handler auth + native fallback |
 | M5-008a | worker | rust | todo | Conformance runner framework + claude |
 | M5-008b | worker | rust | todo | Conformance: codex, opencode, pi, gemini, goose |
-| M5-013 | worker | rust | todo | E2E: third-party BYO A2A agent |
 | M5-015 | worker | client | todo | Usage/cost dashboard (Cloudflare container usage + model spend) |
 | M5-017 | worker | rust | todo | ACP v2 (draft) adapter behind feature flag |
 | M7-013 | worker | client | todo | nsh app: Loadout picker/editor, saved prompts, harness matrix, onboarding (model key, BYO A2A), agents list; was M5-016, M3-003b, M3-012b |
