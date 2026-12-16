@@ -27,6 +27,8 @@ export type Item = {
   resolvedBy?: unknown;
   message?: string;
   name?: string;
+  /** A user message's file names. */
+  files?: string[];
 };
 
 export type Transcript = {
@@ -70,6 +72,13 @@ const textOf = (parts: unknown): string =>
         .map((p) => String((p as E).text ?? ""))
         .join("\n")
     : "";
+
+const filesOf = (parts: unknown): string[] =>
+  Array.isArray(parts)
+    ? parts
+        .filter((p) => p && typeof p === "object" && (p as E).type === "file")
+        .map((p) => String((p as E).name ?? "file"))
+    : [];
 
 function upsert(t: Transcript, kind: string, key: string, env: Envelope, fields: Partial<Item>): Item {
   const id = `${kind}:${key}`;
@@ -137,7 +146,7 @@ export function apply(t: Transcript, env: Envelope): boolean {
   const run = env.run_id ?? `seq${env.seq}`;
   switch (env.event.type) {
     case "UserMessage":
-      upsert(t, "user", str(e.message_id) ?? `seq${env.seq}`, env, { text: textOf(e.parts) });
+      upsert(t, "user", str(e.message_id) ?? `seq${env.seq}`, env, { text: textOf(e.parts), files: filesOf(e.parts) });
       break;
     case "TextMessageStart":
       message(t, "text", e, env, "start");
@@ -216,7 +225,7 @@ export function apply(t: Transcript, env: Envelope): boolean {
 export function lineOf(item: Item): string | null {
   switch (item.kind) {
     case "user":
-      return `You: ${item.text ?? ""}`;
+      return `You: ${[item.text ?? "", item.files?.length ? `[${item.files.join(", ")}]` : ""].filter(Boolean).join(" ")}`;
     case "text":
       return `Agent: ${item.text ?? ""}`;
     case "reasoning":
