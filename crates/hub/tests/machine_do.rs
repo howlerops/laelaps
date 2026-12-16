@@ -1477,11 +1477,9 @@ fn runner_audit_frames_land_in_the_audit_log_once_and_bad_ones_are_nacked() {
     assert_eq!(refused[0]["detail"]["machine_id"], machine.as_str());
     assert_eq!(refused[0]["detail"]["dir"], "/src");
     assert!(
-        entries
-            .iter()
-            .any(|e| e["action"] == "runner.trust_granted"
-                && e["target_kind"] == "machine"
-                && e["target_id"] == machine.as_str()),
+        entries.iter().any(|e| e["action"] == "runner.trust_granted"
+            && e["target_kind"] == "machine"
+            && e["target_id"] == machine.as_str()),
         "{entries:?}"
     );
     assert!(!entries.iter().any(|e| e["action"] == "runner.lunch"));

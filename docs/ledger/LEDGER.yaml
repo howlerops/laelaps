@@ -7480,6 +7480,7 @@ items:
     title: 'cli e2e rc renders the TUI screen (ratatui TestBackend via a runner::tui test driver) and types /rc by hand; covers the rest of M2B-010b'
     milestone: M2b
     phase: P4
+    status: "done"
     lane: rust
     size: S
     risk: low
@@ -7494,6 +7495,7 @@ items:
       - 'e2e rc asserts the rendered screen shows the phone message, the approval resolved by the phone and remote: on after the restore; /rc typed by hand registers the session'
     verify:
       - 'cargo run -p cli -- e2e rc'
+    evidence: 'runner::tui::render::screen_text draws on a TestBackend; e2e rc types /rc by hand and asserts remote: off/on, the phone message, the approval answered by usr_dev, remote: on (offline) during the cut and remote: on after the restore. cargo run -p cli -- e2e rc PASS. Report: docs/ledger/reports/M2B-019b.md'
 
   - id: WEB-006a
     title: 'web cleanup: GitHub sign-in and members code in their own modules (added to the sw.js shell list); route() idempotent for the #/auth/github return; handle 503 not_configured before redirecting to authorize; refresh the role from the hub after a role change'
