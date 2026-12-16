@@ -35,7 +35,8 @@
 //! image bytes), and the terminal's own log holds the same messages and replies.
 //!
 //! `cli e2e rc-runner` is not a check: it is the computer alone, against a hub that is already
-//! running (`web/tests/rc.spec.js` starts it), driven by lines on stdin (see [`runner_main`]).
+//! running, driven by lines on stdin (see [`runner_main`]). `web/tests/rc.spec.js` started it with
+//! the mobile web page as the phone until web/ was retired (M7-009b8); the nsh app's port is M7-009b9.
 
 use super::stack;
 use std::collections::HashSet;

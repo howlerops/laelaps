@@ -23,7 +23,8 @@ pub async fn run(args: &[&str]) -> Result<()> {
         ["connect"] => connect::run().await,
         // Not a check: `sm connect` through the dev route, for herdr's `--via` in that check.
         ["connect-via", base, target, line] => connect::via(base, target, line).await,
-        // Not a check: the computer alone, for `web/tests/rc.spec.js`.
+        // Not a check: the computer alone, for a check that drives a phone screen against it
+        // (web/tests/rc.spec.js did until web/ was retired; the nsh app's port is M7-009b9).
         ["rc-runner"] => rc::runner_main().await,
         // Not a check: the agent process the attachments check's stub harness starts.
         ["attachments-agent"] => attachments::agent().await,

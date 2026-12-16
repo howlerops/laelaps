@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# WEB-001: start the hub for the browser tests, like scripts/hub-test.sh: apply the local D1
+# Start the hub for the app's tests (ui/e2e/run.sh), like scripts/hub-test.sh: apply the local D1
 # migrations into a throwaway state dir, then `wrangler dev --local` on $SM_PORT with random
 # per-run secrets (BOOTSTRAP_OWNER_TOKEN, ATTACHMENT_SIGNING_KEY from the environment, set by
-# playwright.config.js) and DEV_FIXTURES=1. Runs until it gets SIGTERM; then wrangler's whole
+# run.sh) and DEV_FIXTURES=1. Runs until it gets SIGTERM; then wrangler's whole
 # process group (workerd included) is killed and the state dir removed.
+#
+# Moved from web/tests/helpers-hub.sh when web/ was retired (M7-009b8).
 #
 # Local only. Never runs `wrangler deploy`, `wrangler login` or anything `--remote`.
 set -euo pipefail
@@ -85,7 +87,7 @@ a2a_dev_vars_created=1
   GITHUB_CLIENT_ID "$GITHUB_CLIENT_ID" GITHUB_CLIENT_SECRET "$GITHUB_CLIENT_SECRET" \
   GITHUB_API_BASE "http://127.0.0.1:$MOCK_GITHUB_PORT" >"$A2A_DIR/.dev.vars")
 
-node "$REPO/web/tests/helpers-ghmock.mjs" "$MOCK_GITHUB_PORT" "$GITHUB_CLIENT_ID" "$GITHUB_CLIENT_SECRET" &
+node "$REPO/ui/e2e/ghmock.mjs" "$MOCK_GITHUB_PORT" "$GITHUB_CLIENT_ID" "$GITHUB_CLIENT_SECRET" &
 MOCK_PID=$!
 
 # MVP-000h: the wrangler [build] strip step runs a prebuilt cli binary by path, never cargo. Build

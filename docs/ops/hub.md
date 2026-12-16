@@ -39,14 +39,14 @@ inherited by Wrangler environments) is in place (M2-015).
 
 `[env.production]` in `crates/hub/wrangler.toml` binds the resources above (Worker name
 `sm-hub-production`). [`.github/workflows/deploy-hub.yml`](../../.github/workflows/deploy-hub.yml) runs on a
-push to `v2` that touches `crates/hub/`, `crates/protocol/`, `web/`, `ui/` or the workflow, and on manual
+push to `v2` that touches `crates/hub/`, `crates/protocol/`, `ui/` or the workflow, and on manual
 dispatch: build cli and the hub (`wasm-release`), `wrangler d1 migrations apply DB --remote --env production`,
 `wrangler deploy --env production`, then `GET /healthz` must be 200.
 
-The static assets come from `scripts/hub-assets.sh`, which the `[build]` command runs: the phone web
-page (`web/`) at `/` and the nsh app (`ui/`, `nsh package --target web`) at `/app/` (M7-009a). The
-workflow installs nsh and sets `SM_REQUIRE_UI=1`, so a deploy without the packaged app fails. A local
-`wrangler dev` without nsh serves a placeholder at `/app/`.
+The static assets come from `scripts/hub-assets.sh`, which the `[build]` command runs: the nsh app
+(`ui/`, `nsh package --target web`) at `/` and its service worker (`ui/sw.js`) at `/sw.js`
+(M7-009b7; `/app/…` answers 308 to `/`). The workflow installs nsh and sets `SM_REQUIRE_UI=1`, so a
+deploy without the packaged app fails. A local `wrangler dev` without nsh serves a placeholder at `/`.
 
 Set in the repo (Settings, Secrets and variables, Actions); names only here:
 

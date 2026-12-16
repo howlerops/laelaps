@@ -8396,8 +8396,9 @@ items:
     phase: P4
     lane: client
     priority: 1
-    owner: worker
-    status: todo
+    owner: leader
+    status: "done"
+    evidence: 'Done in parts, each with its report: M7-009b1 dev-only CORS and ui/e2e in a browser in CI, M7-009b2 members, M7-009b3 GitHub sign-in, M7-009b4 outbox, M7-009b5 attachments, M7-009b6 push (ui/web-host.js through nsh.json web.host), M7-009b7 the app at /, M7-009b8 web/ retired with every spec ported or covered. ui/e2e runs headless, in the terminal host and in headless Chrome in CI. The app-as-phone version of rc.spec.js is M7-009b9.'
     blocked_on: null
     deps: [M7-009a]
     context:
@@ -8562,6 +8563,47 @@ items:
       - "The host module registers the worker at /, subscribes with the key's bytes, hands over and forgets the token, and offers nothing for another origin (node --test ui/web-host.test.mjs)"
     verify:
       - "node --test ui/web-host.test.mjs"
+      - "bash ui/e2e/run.sh"
+
+
+  - id: M7-009b8
+    title: "Retire web/: the old page and its Playwright specs go, the test hub moves to ui/e2e, e2e rc runs in CI"
+    milestone: M7
+    phase: P4
+    lane: client
+    priority: 1
+    owner: leader
+    status: "done"
+    evidence: 'web/ removed (page, src, styles, icons, manifest, package files, Playwright config and specs). web/tests/helpers-hub.sh and helpers-ghmock.mjs moved to ui/e2e/hub.sh and ui/e2e/ghmock.mjs, which ui/e2e/run.sh starts. Each spec is ported or covered: pairing.spec (ui/e2e/signin.test.tsx, sessions.test.tsx; /pair routing in the hub smoke test), composer.spec (composer, approvals and attachments tests), transcript.spec (transcript.test.tsx), signin_github.spec (github.test.tsx), members.spec (M7-009b2), pwa.spec (ui/sw.test.mjs and ui/web-host.test.mjs, M7-009b6/b7), sessions.unit.mjs (sessions.test.tsx). rc.spec.js drove the same steps as cargo run -p cli -- e2e rc with the page as the phone; neither ran in CI before, and e2e rc now does (rust.yml linux job; passed locally in 112 s); the app-as-phone port is M7-009b9. crates/hub/.assets, which a build writes, is no longer tracked. deploy-hub.yml, README, docs/ops/hub.md, docs/ux/a11y.md and docs/remote-control-parity.md updated. ui/e2e/run.sh 41 passed headless, hub smoke 5 passed locally. Report: docs/ledger/reports/M7-009b8.md'
+    blocked_on: null
+    deps: [M7-009b7]
+    context:
+      - 'web/tests/'
+      - 'ui/e2e/run.sh'
+    acceptance:
+      - "web/ is gone and nothing in the repo starts or reads it (git grep)"
+      - "ui/e2e runs against the moved test hub; e2e rc runs in CI"
+    verify:
+      - "bash ui/e2e/run.sh"
+      - "cargo run -p cli -- e2e rc"
+
+
+  - id: M7-009b9
+    title: "Start on the computer, continue in the nsh app: rc.spec.js's steps with the app as the phone"
+    milestone: M7
+    phase: P4
+    lane: client
+    priority: 3
+    owner: worker
+    status: todo
+    blocked_on: null
+    deps: [M7-009b8]
+    context:
+      - 'crates/cli/src/e2e/rc.rs'
+      - 'ui/e2e/run.sh'
+    acceptance:
+      - "ui/e2e/run.sh starts cargo run -p cli -- e2e rc-runner beside the hub; an nsh test finds the session, answers an approval, sends an image and follows a dropped and restored tunnel, and its transcript matches a replay from the hub"
+    verify:
       - "bash ui/e2e/run.sh"
 
 

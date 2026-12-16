@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# M7-009: the app's hub tests. Starts a local hub as the browser tests do (web/tests/helpers-hub.sh:
+# M7-009: the app's hub tests. Starts a local hub (ui/e2e/hub.sh:
 # wrangler dev --local, DEV_FIXTURES=1, random per-run secrets), bootstraps its owner, pairs one
 # machine that mints sign-in links, writes ui/e2e/env.gen.ts and runs `nsh test` in ui/ (its own tests and these) one file
 # at a time (one hub, one org). Local only: never deploys and never reaches a real hub.
@@ -29,7 +29,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-bash "$REPO/web/tests/helpers-hub.sh" >"$LOG" 2>&1 &
+bash "$REPO/ui/e2e/hub.sh" >"$LOG" 2>&1 &
 HUB_PID=$!
 
 # A cold wasm build of the hub is the long part.
@@ -98,8 +98,8 @@ const approved = await call("POST", "/v1/devices/approve", { token: ownerToken, 
 if (approved.status !== 200) throw new Error(`devices/approve answered ${approved.status}`);
 const granted = await call("POST", "/v1/devices/token", { body: { device_code: start.body.device_code } });
 if (granted.status !== 200) throw new Error(`devices/token answered ${granted.status}`);
-// Members signed in through GitHub (the mock, web/tests/helpers-ghmock.mjs) for members.test.tsx:
-// the owner invites each login, then the PKCE flow runs without a browser, as web/tests/helpers.js does.
+// Members signed in through GitHub (the mock, ui/e2e/ghmock.mjs) for members.test.tsx:
+// the owner invites each login, then the PKCE flow runs without a browser.
 const { createHash, randomBytes } = await import("node:crypto");
 const githubSession = async (prefix, role) => {
   const account = { login: `${prefix}-${randomBytes(4).toString("hex")}`, id: 1_000_000 + Math.floor(Math.random() * 900_000_000) };
