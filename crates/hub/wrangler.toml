@@ -87,6 +87,11 @@ migrations_dir = "migrations"
 binding = "BLOBS"
 bucket_name = "sm-blobs"
 
+# M2-015b: org backups of the Thread DO logs (docs/ops/dr.md).
+[[r2_buckets]]
+binding = "BACKUPS"
+bucket_name = "sm-backups"
+
 [[queues.producers]]
 binding = "NOTIFY"
 queue = "sm-notify"
@@ -198,6 +203,10 @@ migrations_dir = "migrations"
 [[env.production.r2_buckets]]
 binding = "BLOBS"
 bucket_name = "sm-hub-blobs"
+
+[[env.production.r2_buckets]]
+binding = "BACKUPS"
+bucket_name = "sm-hub-backups"
 
 [[env.production.queues.producers]]
 binding = "NOTIFY"

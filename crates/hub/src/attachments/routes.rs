@@ -128,7 +128,7 @@ pub async fn delete_thread_attachments(
 }
 
 /// The R2 bucket behind the [`Blobs`] trait.
-struct R2(worker::Bucket);
+pub(crate) struct R2(pub(crate) worker::Bucket);
 
 fn bucket(env: &Env) -> Result<R2, ApiError> {
     env.bucket(BLOBS_BINDING)

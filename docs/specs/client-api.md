@@ -437,6 +437,34 @@ presets (**409 `conflict`** past that). Audited as `preset.create`.
 **`DELETE /v1/presets/{id}`** (member) → 200 `{ "deleted": id }`; an id of another org, or one
 already deleted, is **404**. Audited as `preset.delete`.
 
+### 5.11 Backups
+
+An org's thread logs, copied to R2 for disaster recovery (docs/ops/dr.md). Owner only on every
+route. A backup covers the org's threads in `thread_id` order, 25 a call: the first page is
+written by the create, the rest by `continue`. Each thread is its export (§5.2c) at
+`dr/{org}/{backup}/threads/{thread}.jsonl` in the `BACKUPS` bucket; `manifest.json` beside them
+lists each thread's host machine and info. A deleted or never-created thread is counted in
+`skipped_count` and not written. A backup is `{ "id", "status": "running" | "complete",
+"created_at_ms", "updated_at_ms", "thread_count", "skipped_count", "bytes" }`.
+
+**`POST /v1/backups`** → **201** `{ "backup": {...}, "page": { "exported", "skipped", "bytes" } }`.
+Audited as `backup.create`.
+
+**`POST /v1/backups/{id}/continue`** → 200, the same shape, for the next page; on a complete
+backup an empty page. Audited as `backup.continue`.
+
+**`GET /v1/backups`** → 200 `{ "backups": [...] }`, newest first, at most 100.
+**`GET /v1/backups/{id}`** → 200 `{ "backup": {...} }`; another org's id is **404**.
+
+**`POST /v1/backups/{id}/restore`** `{ "thread_id"? , "after"? }` → 200 `{ "restored": [ids],
+"skipped": [ { "thread_id", "reason" } ], "next_after": id | null }`. With `thread_id`, that
+thread (**404** when the backup does not hold it); otherwise the next 25 after `after`. A thread
+is rebuilt only when it is empty now: one that was deleted, or that the hub lost. The rebuilt log
+has the same `seq` numbers and states; its task row comes back. Reasons: `exists` (it has events;
+nothing is overwritten), `other_org` (another org hosts that id), `missing_object` (the R2 object
+is gone). Replayed events send no notifications. Attachments the thread named are not in the
+backup; a deleted thread's attachments stay deleted. Audited as `backup.restore`.
+
 ## 6. Who emits what
 
 | Event                                             | Emitted by | When                                                                                                                  |

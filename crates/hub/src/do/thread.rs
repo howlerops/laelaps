@@ -131,7 +131,11 @@ impl DurableObject for Thread {
         }
         // M2-011: an Interrupt, a finished run or a failed run notifies; the NOTIFY queue job
         // carries ids only (`notify::job`).
-        crate::queues_notify::enqueue(&self.env, &crate::notify::job::jobs_for(&appended)).await;
+        // A restore replays old events: they notified when they first happened.
+        if !request.path.ends_with("/import") {
+            crate::queues_notify::enqueue(&self.env, &crate::notify::job::jobs_for(&appended))
+                .await;
+        }
         if pushes_commands(&request.method, &request.path, &appended) {
             self.push_commands(&thread_id).await;
         }

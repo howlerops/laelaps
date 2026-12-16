@@ -6,6 +6,7 @@
 pub mod attachments;
 pub mod audit;
 pub mod auth;
+pub mod backups;
 pub mod db;
 pub mod dev_fixtures;
 pub mod devices;

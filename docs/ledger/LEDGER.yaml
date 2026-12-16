@@ -3304,7 +3304,7 @@ items:
     title: 'hub: Thread/Machine DO export to R2 for DR (docs/ops/dr.md)'
     milestone: M2
     phase: P4
-    status: "todo"
+    status: "done"
     lane: rust
     size: M
     risk: medium
@@ -3313,7 +3313,10 @@ items:
       - 'crates/hub/src/**'
       - 'docs/ops/dr.md'
     acceptance:
-      - 'Owner-only route or cron that exports DO event logs to R2; restore path documented; live test'
+      - 'Owner-only route that exports Thread DO event logs to R2; restore route and path documented; live test'
+      - 'Machine DO data is rebuildable (presence from runner reconnects, machine rows in D1), so it is not exported (docs/ops/dr.md)'
+    evidence: 'Owner-only /v1/backups routes (create, continue, list, get, restore; client-api.md §5.11) write each thread export to the BACKUPS bucket under dr/{org}/{backup}/ with a manifest, 25 threads a call, progress in D1 backups (migration 0022). Restore rebuilds an empty or deleted thread through the new Thread DO import (ThreadCore::import: same seq and states, no notifications), puts back thread_hosts and clears the task row delete mark; live threads are skipped as exists. hub lib 349 passed (4 new), hub-test backups 1 passed (owner only, delete then restore gives the same export line for line, live thread skipped, audit rows). docs/ops/dr.md has the backup loop, restore and bucket setup. Report: docs/ledger/reports/M2-015b.md'
+
   - id: M2-015c
     title: 'workers/workspace: env.production config + deploy workflow once the workspace image exists'
     milestone: M2

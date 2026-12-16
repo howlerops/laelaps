@@ -47,6 +47,10 @@ name = "telemetry"
 required-features = ["live"]
 
 [[test]]
+name = "backups"
+required-features = ["live"]
+
+[[test]]
 name = "retention"
 required-features = ["live"]
 

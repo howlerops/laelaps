@@ -92,9 +92,33 @@ DO SQLite storage has no Time Travel.
 
 - Rebuildable: Machine presence and Flow timers come back from D1 and runner reconnects. A lost
   Thread event log is lost history, not lost accounts.
-- Export: there is no export API yet (discovered work in the M2-015 report). Until then export a
-  Thread through the hub API (events from `after=0`, as the org owner) and keep the JSON in R2.
-  The Workspace DO exports through `backup(dir)` into `sm-workspace-backups`.
+- Export: `POST /v1/backups` as an org owner copies every Thread log of the org into the
+  `BACKUPS` bucket (`sm-hub-backups` in production), 25 threads a call; repeat
+  `POST /v1/backups/{id}/continue` until `status` is `complete` (client-api.md §5.11). Run it
+  weekly per org, and before any release that touches the Thread DO or its storage:
+
+  ```
+  id=$(curl -fsS -X POST -H "Authorization: Bearer $OWNER_TOKEN" "$HUB_URL/v1/backups" | jq -r .backup.id)
+  until [ "$(curl -fsS -H "Authorization: Bearer $OWNER_TOKEN" "$HUB_URL/v1/backups/$id" | jq -r .backup.status)" = complete ]; do
+    curl -fsS -X POST -H "Authorization: Bearer $OWNER_TOKEN" "$HUB_URL/v1/backups/$id/continue" >/dev/null
+  done
+  ```
+
+  Keep the token in the shell only. The Workspace DO exports through `backup(dir)` into
+  `sm-workspace-backups`.
+- Restore: `POST /v1/backups/{id}/restore` with `{"thread_id": "th_..."}` for one thread, or
+  `{}` then `{"after": next_after}` until `next_after` is `null` for all of them. Only an empty
+  thread is rebuilt (deleted, or lost with its storage); a thread with events is skipped as
+  `exists`, never overwritten. The log comes back with the same `seq` numbers and states, the
+  task row and `thread_hosts` row come back, and no push is sent for the replayed events. A run
+  that was in progress at backup time comes back as running with no runner: cancel it. The
+  thread's attachments are not in the backup.
+- Restore into a new account or a rebuilt hub: copy the bucket's `dr/` prefix across first
+  (`rclone` or `wrangler r2 object get/put`), restore D1 (above) so the `backups` row exists,
+  then restore as above.
+- Create the production bucket once before the first deploy that carries the binding:
+  `wrangler r2 bucket create sm-hub-backups`, and add a lifecycle rule that deletes `dr/`
+  objects after 90 days.
 - A `deleted_classes` migration deletes that class's data for good. Never ship one without an
   export and an explicit decision in the PR.
 - Recreating the Worker does not need DO data: `deploy-hub` recreates the bindings and DO ids
