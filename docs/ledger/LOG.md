@@ -363,4 +363,4 @@
 2026-12-16 wave E part 5: M5-004 opencode Loadout renderer. Leader did it itself.
 2026-12-16 wave E part 6: M5-006 Gemini CLI and Goose Loadout renderers. Leader did it itself.
 2026-12-16 wave F part 1: M5-009 netprofile public profile and egress view. Leader did it itself.
-- 2026-12-16 wave F part 2: M5C-001 flow file schema, CEL checks and validation. Leader did it itself.
+2026-12-16 wave F part 2: M5C-001 flow file schema, CEL checks and validation. Leader did it itself.
