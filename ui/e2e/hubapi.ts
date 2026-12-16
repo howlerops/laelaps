@@ -118,3 +118,17 @@ export function storage(signedIn?: any): Record<string, string> {
   if (signedIn) values["sm.session"] = JSON.stringify(signedIn);
   return values;
 }
+
+/** One request to the computer of rc.test.tsx (ui/e2e/rcctl.mjs, which run.sh starts). */
+export async function computer(path: string, body: unknown = {}, timeout = 30000): Promise<any> {
+  const bridge = await open("./Bridge.tsx", {
+    storage: { req: JSON.stringify({ method: "POST", url: `${env.rc}${path}`, headers: { "content-type": "application/json" }, body }) },
+    network: "live",
+  });
+  await bridge.waitFor("text:/^res:/", { timeout });
+  const line = (await bridge.texts()).find((t: string) => t.startsWith("res:"))!;
+  const reply = JSON.parse(line.slice(4));
+  if (reply.status !== 200) throw new Error(`rcctl ${path} answered ${reply.status}: ${JSON.stringify(reply.body)}`);
+  if (reply.body?.error) throw new Error(`rc-runner: ${reply.body.error}`);
+  return reply.body;
+}

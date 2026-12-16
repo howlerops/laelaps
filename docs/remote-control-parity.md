@@ -13,8 +13,8 @@ The right columns are this repository.
 
 - **done**: built and covered by an automated test; the evidence column names it.
 - **done (e2e)**: also exercised end to end by `cargo run -p cli -- e2e rc` (headless client-core
-  as the phone; in CI since M7-009b8). `web/tests/rc.spec.js` ran the same steps with the mobile
-  web page as the phone until web/ was retired; the nsh app's port of it is M7-009b9.
+  as the phone; in CI since M7-009b8). `ui/e2e/rc.test.tsx` runs the same steps with the nsh app
+  as the phone (`bash ui/e2e/run.sh`, M7-009b9).
 - **partial**: works, with a named gap.
 - **planned**: not built; the milestone that builds it.
 - **differs**: deliberately not the same; the reason.

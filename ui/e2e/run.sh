@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # M7-009: the app's hub tests. Starts a local hub (ui/e2e/hub.sh:
 # wrangler dev --local, DEV_FIXTURES=1, random per-run secrets), bootstraps its owner, pairs one
-# machine that mints sign-in links, writes ui/e2e/env.gen.ts and runs `nsh test` in ui/ (its own tests and these) one file
-# at a time (one hub, one org). Local only: never deploys and never reaches a real hub.
+# machine that mints sign-in links, starts the computer for rc.test.tsx (ui/e2e/rcctl.mjs over
+# `cli e2e rc-runner`), writes ui/e2e/env.gen.ts and runs `nsh test` in ui/ (its own tests and
+# these) one file at a time (one hub, one org). Local only: never deploys and never reaches a real hub.
 set -euo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -18,16 +19,34 @@ export SM_PORT BOOTSTRAP_OWNER_TOKEN ATTACHMENT_SIGNING_KEY
 BASE=http://127.0.0.1:$SM_PORT
 
 HUB_PID=""
+RC_PID=""
 LOG=$(mktemp)
+RC_DIR=$(mktemp -d)
 cleanup() {
   rm -f "$GEN"
-  if [[ -n $HUB_PID ]]; then
-    kill -TERM "$HUB_PID" 2>/dev/null || true
-    wait "$HUB_PID" 2>/dev/null || true
-  fi
+  for pid in $RC_PID $HUB_PID; do
+    kill -TERM "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+  done
   rm -f "$LOG"
+  rm -rf "$RC_DIR"
 }
 trap cleanup EXIT
+
+# M7-009b9: the computer of rc.test.tsx is `cli e2e rc-runner`. Worktrees can share one cargo
+# target directory, so the binary cargo reports is copied here and checked for the command.
+(cd "$REPO" && cargo build -q -p cli --message-format=json) | node -e '
+let out = ""; process.stdin.on("data", (c) => (out += c)).on("end", () => {
+  const built = out.split("\n").filter((l) => l.startsWith("{")).map((l) => JSON.parse(l))
+    .filter((m) => m.reason === "compiler-artifact" && m.executable && m.target.name === "cli");
+  if (!built.length) { console.error("cargo did not report a cli executable"); process.exit(1); }
+  require("fs").copyFileSync(built[built.length - 1].executable, process.argv[1]);
+});' "$RC_DIR/cli"
+chmod +x "$RC_DIR/cli"
+probe=$("$RC_DIR/cli" e2e rc-runner </dev/null 2>&1 || true)
+if [[ $probe != *"SM_RC_BASE is not set"* ]]; then
+  echo "FAIL: the cli binary built here has no rc-runner command" >&2; exit 1
+fi
 
 bash "$REPO/ui/e2e/hub.sh" >"$LOG" 2>&1 &
 HUB_PID=$!
@@ -65,6 +84,12 @@ console.log(`the hub serves the app at / and its ${files.length} files`);
 ' || { grep -iE 'hub-assets|nsh|error' "$LOG" | tail -40 >&2; exit 1; }
 fi
 
+SM_RC_BIN=$RC_DIR/cli SM_BASE_URL=$BASE node "$REPO/ui/e2e/rcctl.mjs" "$RC_DIR/port" &
+RC_PID=$!
+for _ in $(seq 1 50); do [[ -s $RC_DIR/port ]] && break; sleep 0.1; done
+[[ -s $RC_DIR/port ]] || { echo "FAIL: rcctl did not start" >&2; exit 1; }
+RC_URL=http://127.0.0.1:$(cat "$RC_DIR/port")
+
 # The target the tests run on (`--target web|tui|...`; none: headless), for tests that can only
 # answer the system's own dialogs headless (app.onPick).
 TARGET=headless
@@ -75,7 +100,7 @@ for arg in "$@"; do
   prev=$arg
 done
 
-SM_TARGET=$TARGET SM_BASE_URL=$BASE GEN=$GEN EXAMPLES=$REPO/crates/protocol/schemas/turn-event/examples node --input-type=module -e '
+SM_RC_URL=$RC_URL SM_TARGET=$TARGET SM_BASE_URL=$BASE GEN=$GEN EXAMPLES=$REPO/crates/protocol/schemas/turn-event/examples node --input-type=module -e '
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 const base = process.env.SM_BASE_URL;
 const call = async (method, path, { token, body } = {}) => {
@@ -131,7 +156,7 @@ const examples = {};
 for (const file of readdirSync(process.env.EXAMPLES)) {
   if (file.endsWith(".json")) examples[file.slice(0, -5)] = JSON.parse(readFileSync(`${process.env.EXAMPLES}/${file}`, "utf8"));
 }
-const env = { target: process.env.SM_TARGET, base, ownerToken, minter: granted.body.credential, minterId: granted.body.machine_id, examples, members };
+const env = { target: process.env.SM_TARGET, rc: process.env.SM_RC_URL, base, ownerToken, minter: granted.body.credential, minterId: granted.body.machine_id, examples, members };
 writeFileSync(process.env.GEN, `// Written by ui/e2e/run.sh for one run; never committed.\nexport const env: any = ${JSON.stringify(env)};\n`);
 '
 

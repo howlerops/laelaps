@@ -8595,7 +8595,8 @@ items:
     lane: client
     priority: 3
     owner: worker
-    status: todo
+    status: "done"
+    evidence: 'ui/e2e/rc.test.tsx (one nsh test) with ui/e2e/rcctl.mjs: run.sh builds cli, checks that e2e rc-runner answers, and starts rcctl beside the hub; rcctl runs the computer (cli e2e rc-runner: TUI session, bridge, acp-mock, tunnel through a cuttable proxy) and passes the test''s lines to it. The app finds the session the computer started, sends a photo (picked in the app headless; on tui and web rcctl uploads the same PNG and sends the same prompt), answers two approvals while the terminal types, follows a cut and restored tunnel with nothing lost or repeated, and its transcript matches the hub''s log (seq 1..N, 5 user messages with unique ids, the 7 replies, 2 interrupts resolved once, 5 successful runs, no RunError) and the terminal''s own log; the agent got the image bytes. Passed locally headless (6.3 s) and --target tui (12.2 s); full ui/e2e/run.sh 49 passed headless. Report: docs/ledger/reports/M7-009b9.md'
     blocked_on: null
     deps: [M7-009b8]
     context:
