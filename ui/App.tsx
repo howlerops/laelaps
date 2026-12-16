@@ -3,7 +3,8 @@
 //
 //   signed out:  hub address, sign in with a device code or a sign-in link, confirm
 //   signed in:   Inbox (open approvals on every machine), Machines, Sessions, one session's
-//                transcript with its approvals and a composer
+//                transcript with its approvals and a composer (an outbox that survives going
+//                offline, the queued messages with Remove, and Stop while a run is on)
 //
 // The session is stored only after the person confirms the user and org it names.
 
@@ -30,7 +31,8 @@ import {
   socketUrl,
   type ThreadRow,
 } from "./hub";
-import { apply, empty, type Envelope, type Item, lineOf, type Transcript } from "./transcript";
+import { clearOutbox, enqueue, flushOutbox, outbox, removeEntry, startOutbox } from "./outbox";
+import { apply, empty, type Envelope, type Item, lineOf, pendingTasks, type Transcript } from "./transcript";
 
 type Route =
   | { name: "home"; tab: "inbox" | "machines" | "sessions" }
@@ -412,7 +414,7 @@ function Home(props: { tab: "inbox" | "machines" | "sessions" }) {
       <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
         <Heading text="Sprite Machine" />
         <Text>{org() ? `${who()} · ${org()}` : who()}</Text>
-        <Action id="signout" label="Sign out" onPress={() => void signOut()} />
+        <Action id="signout" label="Sign out" onPress={() => void clearOutbox().then(signOut)} />
       </View>
       <View style={{ flexDirection: "row", gap: 8 }}>
         {tab("inbox", count() ? `Inbox (${count()})` : "Inbox")}
@@ -458,13 +460,16 @@ function Thread(props: { id: string }) {
       socket = ws;
       ws.onmessage = (event: { data: unknown }) => {
         if (typeof event.data !== "string") return;
-        let message: { type?: string; envelope?: Envelope };
+        let message: { type?: string; envelope?: Envelope; states?: Record<string, unknown>; at_seq?: number };
         try {
           message = JSON.parse(event.data);
         } catch {
           return;
         }
-        if (message.type === "event" && message.envelope) {
+        if (message.type === "snapshot" && message.states && typeof message.at_seq === "number") {
+          // The state as of the replay start; when ours is already past it, ours is newer.
+          if (model().lastSeq <= message.at_seq) model.set({ ...model(), states: message.states });
+        } else if (message.type === "event" && message.envelope) {
           const next = { ...model(), items: model().items };
           if (apply(next, message.envelope)) model.set(next);
         } else if (message.type === "live") connection.set("Live");
@@ -489,18 +494,44 @@ function Thread(props: { id: string }) {
   const send = async () => {
     const text = draft().trim();
     if (!text) return;
+    // Into the outbox first: the message survives going offline and a restart, and every retry
+    // carries the same Idempotency-Key.
+    const entry = await enqueue(props.id, { task_id: newId("tk"), message_id: newId("msg"), parts: [{ type: "text", text }] }, text);
+    draft.set("");
     sendNote.set("Sending…");
-    try {
-      const reply = await request<{ status: string; position?: number }>("POST", path("/prompts"), {
-        body: { task_id: newId("tk"), message_id: newId("msg"), parts: [{ type: "text", text }] },
-        key: true,
-      });
-      draft.set("");
+    const outcome = (await flushOutbox()).get(entry.key);
+    if (outcome?.state === "sent") {
+      const reply = outcome.reply;
       sendNote.set(reply?.status === "pending" ? `Queued (${reply.position ?? 1} ahead).` : "Sent.");
+    } else if (outcome?.state === "failed") sendNote.set(`The hub refused it (${outcome.status}).`);
+    else sendNote.set("Waiting to send. It goes as soon as the hub is reachable.");
+  };
+  const stopping = signal(false);
+  const stop = async () => {
+    const task = model().task;
+    if (!task || stopping()) return;
+    stopping.set(true);
+    sendNote.set("");
+    try {
+      await request("POST", path("/cancel"), { body: { task_id: task }, key: true });
+      sendNote.set("Stopping…");
+    } catch {
+      sendNote.set("Could not stop the run. Try again.");
+    }
+    stopping.set(false);
+  };
+  const removePending = async (taskId: string) => {
+    sendNote.set("");
+    try {
+      await request("DELETE", path(`/pending/${encodeURIComponent(taskId)}`), { key: true });
     } catch (error) {
-      sendNote.set(error instanceof ApiError ? `Could not send (${error.status}). Try again.` : "No connection. Try again.");
+      // Already started or gone: the queue the hub sends next shows it.
+      if (!(error instanceof ApiError && error.status === 404)) {
+        sendNote.set(`Could not remove it${error instanceof ApiError ? ` (${error.status})` : ""}. Try again.`);
+      }
     }
   };
+  const waiting = () => outbox().filter((entry) => entry.thread_id === props.id);
   const lines = () => model().items.filter((item: Item) => lineOf(item) !== null);
   return (
     <View style={{ gap: 8, flex: 1 }}>
@@ -526,8 +557,27 @@ function Thread(props: { id: string }) {
           </Each>
         </View>
       </Scroll>
+      <Each of={pendingTasks(model())} key={(task) => task.task_id}>
+        {(task) => (
+          <View testID={`pending-${task().task_id}`} style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+            <Text>{`Queued: ${task().preview || task().task_id}`}</Text>
+            <Action id={`remove-${task().task_id}`} label="Remove" onPress={() => void removePending(task().task_id)} />
+          </View>
+        )}
+      </Each>
+      <Each of={waiting()} key={(entry) => entry.key}>
+        {(entry) => (
+          <View testID={`outbox-${entry().key}`} style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+            <Text>{entry().error ? `Not sent (${entry().error}): ${entry().preview}` : `Waiting to send: ${entry().preview}`}</Text>
+            <Action id={`discard-${entry().key}`} label="Discard" onPress={() => void removeEntry(entry().key)} />
+          </View>
+        )}
+      </Each>
       <View style={{ flexDirection: "row", gap: 8 }}>
         <Input testID="composer" value={draft()} onChange={(e) => draft.set(e.value)} onSubmit={send} placeholder="Message" style={{ flex: 1 }} />
+        <If when={model().task !== null}>
+          <Action id="stop" label="Stop" disabled={stopping()} onPress={() => void stop()} />
+        </If>
         <Action id="send" label="Send" onPress={send} />
       </View>
       <If when={sendNote()}>
@@ -539,6 +589,9 @@ function Thread(props: { id: string }) {
 
 function App() {
   void load().then(() => ready.set(true));
+  // Queued messages go out every few seconds while any wait; a 401 leaves them for the next sign-in.
+  const stopOutbox = startOutbox();
+  cleanup(stopOutbox);
   return (
     <View style={{ flex: 1, padding: 16 }}>
       {() => {
