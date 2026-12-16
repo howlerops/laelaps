@@ -1,4 +1,5 @@
-//! The A2A routes (wasm32 only); the logic is in `mod.rs`.
+//! The A2A routes (wasm32 only); the logic is in `mod.rs`. They run in the A2A Worker
+//! (crates/a2a-worker, M2-004a), which the hub forwards to (`forward.rs`).
 
 use axum::{
     Json, Router,
@@ -14,6 +15,7 @@ use serde_json::Value;
 use worker::wasm_bindgen::JsValue;
 use worker::{Env, Headers, Method, RequestInit};
 
+use super::forward::DEV_FIXTURES_HEADER;
 use super::{AgentBackend, Threads, agent_for, authenticate_key, gate, handle};
 use crate::auth::dev_fixtures_enabled;
 use crate::auth::github_routes::hub_origin;
@@ -239,11 +241,12 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
         }
         // An admin route with a session.
         let body: Value = parse_body(&bytes)?;
+        // The hub forwards every A2A request and says whether its dev fixtures are on
+        // (`forward.rs`); this Worker has no public URL of its own.
         let dev = dev_fixtures_enabled(
-            env.var("DEV_FIXTURES")
-                .ok()
-                .map(|v| v.to_string())
-                .as_deref(),
+            headers
+                .get(DEV_FIXTURES_HEADER)
+                .and_then(|value| value.to_str().ok()),
         );
         let (caller, policy) = gate(&db, authorization(headers), dev, &method, &path).await?;
         let incoming = headers

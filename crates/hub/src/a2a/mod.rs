@@ -43,6 +43,9 @@ use crate::threads::ApiError;
 #[cfg(target_arch = "wasm32")]
 pub mod routes;
 
+#[cfg(target_arch = "wasm32")]
+pub mod forward;
+
 #[cfg(test)]
 mod tests;
 

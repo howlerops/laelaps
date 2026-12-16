@@ -25,8 +25,12 @@ jobs:
       - run: cargo test --workspace
       - name: Hub and Flow DO Workers build for wasm32
         run: cargo build -p hub -p flows-worker --target wasm32-unknown-unknown
+      # M2-004a: built on its own. Built with the hub, cargo would turn on the hub's `worker`
+      # feature for it and link the hub's entry points twice.
+      - name: A2A Worker builds for wasm32
+        run: cargo build -p a2a-worker --target wasm32-unknown-unknown
       - name: No tokio runtime in the hub
-        run: bash scripts/check-no-tokio-runtime.sh hub && bash scripts/check-no-tokio-runtime.sh flows-worker
+        run: bash scripts/check-no-tokio-runtime.sh hub && bash scripts/check-no-tokio-runtime.sh flows-worker && bash scripts/check-no-tokio-runtime.sh a2a-worker
 
   macos:
     runs-on: macos-latest

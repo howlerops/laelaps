@@ -1,0 +1,21 @@
+//! The `sm-hub-a2a` Worker (M2-004a): the A2A routes (client-api.md §5.15). The hub hands every
+//! `/v1/a2a/...` and `/a2a/...` request on through its service binding `A2A`
+//! (`hub::a2a::forward`); this Worker has no public URL of its own.
+//!
+//! The A2A edge is in its own Worker so it stays out of the hub's bundle, which has a 1 MiB gzip
+//! budget (the tracer checks every bundle against it; docs/spikes/hub-size.md). The code is the
+//! hub crate's (`hub::a2a`), built without the hub's entries and Durable Objects. This Worker
+//! reaches the same D1 database and the hub's Thread DOs (by `script_name`).
+
+#[cfg(target_arch = "wasm32")]
+mod entry {
+    use axum::{body::Body, response::Response};
+    use tower_service::Service;
+    use worker::{Context, Env, HttpRequest, event};
+
+    /// Every request goes through the hub's A2A router.
+    #[event(fetch)]
+    pub async fn main(req: HttpRequest, env: Env, _ctx: Context) -> worker::Result<Response<Body>> {
+        Ok(hub::worker::a2a_router(env).call(req).await?)
+    }
+}

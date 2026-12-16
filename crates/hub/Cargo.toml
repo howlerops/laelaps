@@ -34,6 +34,11 @@ aes-gcm = { version = "0.10", default-features = false, features = ["aes", "allo
 base64 = "0.22"
 
 [features]
+# The hub Worker's own exports: its `fetch`, `queue` and `scheduled` entries and the Thread and
+# Machine DO classes. On by default; the A2A Worker (crates/a2a-worker, M2-004a) turns it off and
+# uses the library parts (D1, auth, the A2A routes) with entries of its own.
+default = ["worker"]
+worker = []
 # Integration tests that need a running hub (HUB_URL). Off by default, so `cargo test -p hub`
 # stays a plain native run. `scripts/hub-test.sh <name>` turns it on.
 live = []

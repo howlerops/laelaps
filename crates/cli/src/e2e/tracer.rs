@@ -37,7 +37,8 @@ pub(super) const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 /// Cargo profile for the hub bundle; the same name is in `crates/hub/wrangler.toml` `[build]`.
 const WASM_PROFILE: &str = "wasm-release";
 /// The gzip'd hub bundle must stay under this (MVP-000a acceptance: gzip < 1 MiB). The Flow DO
-/// Worker (crates/flows-worker, M5C-002) has the same budget.
+/// Worker (crates/flows-worker, M5C-002) and the A2A Worker (crates/a2a-worker, M2-004a) have the
+/// same budget.
 const BUNDLE_LIMIT_GZIP: u64 = 1024 * 1024;
 
 /// The acp-mock script: one prompt turn with text, a tool call that needs permission (the
@@ -103,10 +104,13 @@ pub(super) async fn interrupted() {
 }
 
 async fn tracer(work: &TempDir) -> Result<()> {
-    // The Flow DO Worker the hub binds by script_name: built and size-checked here; the tracer's
-    // wrangler session runs the hub alone (the tracer starts no flow).
-    let flows_dir = flows_worker_dir(&hub_dir()?)?;
-    build_hub(&flows_dir, work).await?;
+    // The Workers the hub binds (the Flow DO Worker by script_name, the A2A Worker by service
+    // binding): built and size-checked here; the tracer's wrangler session runs the hub alone
+    // (the tracer starts no flow and calls no A2A route).
+    for sibling in ["flows-worker", "a2a-worker"] {
+        let dir = sibling_worker_dir(&hub_dir()?, sibling)?;
+        build_hub(&dir, work).await?;
+    }
     let observed = stack::local_hub(work, &[], |base| async move {
         println!("== runner core (acp-mock + bridge + tunnel) and headless client");
         let machine_id = create_machine(&base).await?;
@@ -128,12 +132,12 @@ async fn tracer(work: &TempDir) -> Result<()> {
     Ok(())
 }
 
-/// `crates/flows-worker` next to `crates/hub`.
-fn flows_worker_dir(hub_dir: &Path) -> Result<PathBuf> {
+/// `crates/<name>` next to `crates/hub` (the flows and A2A Workers).
+fn sibling_worker_dir(hub_dir: &Path, name: &str) -> Result<PathBuf> {
     let dir = hub_dir
         .parent()
         .context("crates/hub has no parent")?
-        .join("flows-worker");
+        .join(name);
     ensure!(
         dir.join("wrangler.toml").is_file(),
         "no {}/wrangler.toml",
@@ -142,7 +146,7 @@ fn flows_worker_dir(hub_dir: &Path) -> Result<PathBuf> {
     Ok(dir)
 }
 
-/// Builds a Worker bundle (the hub, or the Flow DO Worker) with worker-build (`WASM_PROFILE`),
+/// Builds a Worker bundle (the hub, the Flow DO Worker or the A2A Worker) with worker-build (`WASM_PROFILE`),
 /// strips its names and checks its size. Shared with the other hub-backed e2e checks.
 pub(super) async fn build_hub(hub_dir: &Path, work: &TempDir) -> Result<()> {
     let wasm_dir = wasm_target_dir(hub_dir)?;

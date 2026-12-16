@@ -65,6 +65,15 @@ Worker of its own so the flow engine (YAML, CEL, the step state machine, about 5
 out of the hub's bundle, which the tracer holds under 1 MiB gzip'd; the tracer checks the Flow DO
 Worker's bundle against the same budget.
 
+The A2A Worker (`crates/a2a-worker`, M2-004a, Worker `sm-hub-a2a-production`, no public URL, no
+secrets) serves the A2A routes (client-api.md §5.15); the hub forwards them through its `A2A`
+service binding. It shares the hub's D1 database and reaches the hub's Thread DOs by
+`script_name`, so the two Workers bind each other. The workflow checks whether
+`sm-hub-a2a-production` exists; on the first deploy it deploys `--env bootstrap` (the same Worker
+without the `THREAD` binding) before the hub, and after the hub it deploys `--env production`.
+Until that last step a first deploy's A2A calls that need a thread fail; later deploys skip the
+bootstrap. The tracer checks its bundle against the same budget.
+
 Then set the secrets below. Recovery: [dr.md](dr.md). Alerts: [alerts.md](alerts.md).
 
 ## Secrets (after the first deploy, M2-014a)

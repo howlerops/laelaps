@@ -269,3 +269,31 @@ it, so the two cannot bind each other on a first deploy; and the hub crate expor
 `hub-core` library crate (Db, auth, threads API types) with two thin Worker crates on top is the
 likely shape. Until then, the largest functions (twiggy) are the Thread DO's `fetch` (about
 131 KB raw) and the Machine DO's `enqueue` (about 114 KB raw).
+
+## After M2-004a (2026-12-16)
+
+The A2A routes moved to a Worker of their own, `sm-hub-a2a` (`crates/a2a-worker`), which the hub
+forwards to through the service binding `A2A` (`crates/hub/src/a2a/forward.rs`). No `hub-core`
+crate was needed: the hub crate gained a default `worker` feature that gates its `#[event]`
+handlers and its Durable Object classes, and `a2a-worker` depends on it with
+`default-features = false`, so it links the A2A routes and what they use and nothing else. The
+two must never be built in one cargo command for wasm32 (feature unification would turn `worker`
+back on and link the hub's entry points twice), so CI builds `a2a-worker` on its own.
+
+| Worker | gzip -9 bytes | headroom under 1 MiB |
+| --- | --- | --- |
+| hub (`sm-hub`) | 1,014,893 | 33,683 |
+| A2A (`sm-hub-a2a`) | 272,539 | 776,037 |
+| flows (`sm-hub-flows`) | 563,328 | 485,248 |
+
+The move freed about 33 KB in the hub, less than the 46 KB A2A added: the forwarder is about
+4 KB, and the rest of the difference is code the A2A routes share with the hub (D1, auth, the
+Thread DO client), which both Workers now carry. The item's target was 40 KB of headroom, so the
+last 7 KB is a follow-up (M2-004b). The cheapest candidate is the GitHub sign-in routes
+(`auth::github_routes`, about 37 KB raw, its callback alone 19 KB), which need only D1, two vars
+and one secret, but its local tests pass those as `--var`, which reach only the first Worker of a
+`wrangler dev` session, so the side Worker would need a `.dev.vars` file from `hub-test.sh`.
+Boxing the trigger run handler's future saved 91 bytes and was not kept.
+
+The A2A edge in (M2-004 registry, M2-005 ingest) goes into the A2A Worker, which has about
+760 KB of room.

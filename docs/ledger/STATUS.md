@@ -2,7 +2,7 @@
 
 _Rewritten by `scripts/ledger-status.py` on every ledger commit._
 
-done 257/330 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
+done 258/331 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
 
 ## Per phase
 
@@ -13,7 +13,7 @@ done 257/330 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | P2 | 81 | 75 | 0 |
 | P3 | 68 | 68 | 0 |
 | P4 | 68 | 39 | 0 |
-| P5 | 35 | 17 | 0 |
+| P5 | 36 | 18 | 0 |
 | P6 | 24 | 8 | 0 |
 | P7 | 5 | 1 | 0 |
 
@@ -71,7 +71,7 @@ done 257/330 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | M1A-008 | worker | rust | todo | A2A edge OUT: push notification configs + webhook delivery via a Queue |
 | M1A-015 | worker | rust | todo | A2A TCK against the hub A2A edge under wrangler dev (pinned commit) |
 | M1A-review | leader | rust | todo | M1a exit review |
-| M2-004a | worker | rust | todo | A2A Worker split: sm-hub-a2a beside the hub (room for the A2A edge in) |
+| M2-004b | worker | rust | todo | Hub headroom back to 40 KB: GitHub sign-in routes to the side Worker |
 | M2-004 | worker | rust | todo | A2A edge IN: BYO agent registry with SSRF guard + card verification |
 | M2-005 | worker | rust | todo | A2A edge IN: ingest A2A → TurnEvent with exact dedup + snapshot reconciliation |
 | M2-006 | worker | rust | todo | A2A edge IN: push-webhook ingest via a Queue |

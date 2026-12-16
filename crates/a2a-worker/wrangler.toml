@@ -1,0 +1,64 @@
+# The sm-hub-a2a Worker (M2-004a): the A2A routes (client-api.md §5.15), served for the hub. The
+# hub forwards every /v1/a2a/... and /a2a/... request through its service binding A2A
+# (crates/hub/wrangler.toml); this Worker has no public URL (workers_dev and preview URLs off, no
+# routes). It shares the hub's D1 database and reaches the hub's Thread DOs by script_name.
+# Local runs: scripts/hub-test.sh starts it in the same `wrangler dev` session as the hub.
+#
+# First deploy (crates/hub and this Worker bind each other): deploy-hub.yml deploys
+# [env.bootstrap] (this Worker without the THREAD binding) when sm-hub-a2a-production does not
+# exist yet, then the hub, then [env.production].
+name = "sm-hub-a2a"
+main = "build/index.js"
+compatibility_date = "2026-10-01"
+workers_dev = false
+preview_urls = false
+
+[build]
+# Same steps as the Flow DO Worker's [build] (crates/flows-worker/wrangler.toml); "../a2a-worker"
+# is this directory from crates/hub (scripts/hub-test.sh) and from here (a deploy).
+cwd = "../a2a-worker"
+command = "env ${HUB_WASM_TARGET_DIR:+CARGO_TARGET_DIR=$HUB_WASM_TARGET_DIR} worker-build --profile wasm-release && ${HUB_STRIP_BIN:-${CARGO_TARGET_DIR:-../../target}/debug/cli} wasm strip-names build/index_bg.wasm"
+
+[[durable_objects.bindings]]
+name = "THREAD"
+class_name = "Thread"
+script_name = "sm-hub"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "sm-hub"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "../hub/migrations"
+
+# ---- Production --------------------------------------------------------------------------------
+
+[env.production]
+workers_dev = false
+preview_urls = false
+build = { cwd = "../a2a-worker", command = "env ${HUB_WASM_TARGET_DIR:+CARGO_TARGET_DIR=$HUB_WASM_TARGET_DIR} worker-build --profile wasm-release && ${HUB_STRIP_BIN:-${CARGO_TARGET_DIR:-../../target}/debug/cli} wasm strip-names build/index_bg.wasm" }
+
+[[env.production.durable_objects.bindings]]
+name = "THREAD"
+class_name = "Thread"
+script_name = "sm-hub-production"
+
+[[env.production.d1_databases]]
+binding = "DB"
+database_name = "sm-hub"
+database_id = "6b65194f-4317-471b-a718-f89d8fdcfbeb"
+migrations_dir = "../hub/migrations"
+
+# The first deploy only: the same Worker name, without the THREAD binding (sm-hub-production does
+# not exist yet). Its A2A calls that need a thread answer 500 until [env.production] is deployed
+# right after the hub.
+[env.bootstrap]
+name = "sm-hub-a2a-production"
+workers_dev = false
+preview_urls = false
+build = { cwd = "../a2a-worker", command = "env ${HUB_WASM_TARGET_DIR:+CARGO_TARGET_DIR=$HUB_WASM_TARGET_DIR} worker-build --profile wasm-release && ${HUB_STRIP_BIN:-${CARGO_TARGET_DIR:-../../target}/debug/cli} wasm strip-names build/index_bg.wasm" }
+
+[[env.bootstrap.d1_databases]]
+binding = "DB"
+database_name = "sm-hub"
+database_id = "6b65194f-4317-471b-a718-f89d8fdcfbeb"
+migrations_dir = "../hub/migrations"

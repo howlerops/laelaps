@@ -3,6 +3,10 @@ name: deploy-hub
 # M2-015: deploys the v2 hub Worker (crates/hub) to Cloudflare, environment `production` of
 # crates/hub/wrangler.toml. See docs/ops/hub.md. First it deploys the Flow DO Worker
 # (crates/flows-worker, sm-hub-flows-production, M5C-002), which the hub binds by script_name.
+# M2-004a: the A2A Worker (crates/a2a-worker, sm-hub-a2a-production) and the hub bind each other
+# (the hub's A2A service binding; its THREAD binding by script_name). On the first deploy, when
+# sm-hub-a2a-production does not exist yet, its [env.bootstrap] (no THREAD binding) goes first;
+# after the hub, [env.production] replaces it. Later deploys skip the bootstrap.
 #
 # Secrets: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID. Variable or secret: HUB_URL (the hub's
 # public https origin, for the post-deploy /healthz check). Without CLOUDFLARE_API_TOKEN (forks,
@@ -16,6 +20,8 @@ on:
     paths:
       - 'crates/hub/**'
       - 'crates/flows-worker/**'
+      - 'crates/a2a-worker/**'
+      - 'crates/a2a-edge/**'
       - 'crates/flow/**'
       - 'crates/protocol/**'
       - 'web/**'
@@ -121,6 +127,34 @@ jobs:
           workingDirectory: crates/flows-worker
           command: deploy --env production
 
+      - name: Does the A2A Worker exist yet?
+        if: steps.creds.outputs.enabled == 'true'
+        id: a2a
+        run: |
+          code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 30 \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/sm-hub-a2a-production/settings")
+          echo "GET sm-hub-a2a-production settings -> $code"
+          case "$code" in
+            200) echo "bootstrap=false" >> "$GITHUB_OUTPUT" ;;
+            404) echo "bootstrap=true" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::could not tell whether sm-hub-a2a-production exists (HTTP $code)"; exit 1 ;;
+          esac
+
+      # First deploy only: the hub's A2A service binding needs this Worker to exist.
+      - name: Deploy the A2A Worker (bootstrap, no THREAD binding)
+        if: steps.creds.outputs.enabled == 'true' && steps.a2a.outputs.bootstrap == 'true'
+        uses: cloudflare/wrangler-action@v3.14.1
+        env:
+          CARGO_PROFILE_RELEASE_STRIP: 'false'
+          HUB_STRIP_BIN: ${{ github.workspace }}/target/debug/cli
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: '4.154.0'
+          workingDirectory: crates/a2a-worker
+          command: deploy --env bootstrap
+
       - name: Deploy hub Worker
         if: steps.creds.outputs.enabled == 'true'
         uses: cloudflare/wrangler-action@v3.14.1
@@ -133,6 +167,20 @@ jobs:
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           wranglerVersion: '4.154.0'
           workingDirectory: crates/hub
+          command: deploy --env production
+
+      # M2-004a: after the hub, so its THREAD binding (sm-hub-production's Thread class) resolves.
+      - name: Deploy the A2A Worker
+        if: steps.creds.outputs.enabled == 'true'
+        uses: cloudflare/wrangler-action@v3.14.1
+        env:
+          CARGO_PROFILE_RELEASE_STRIP: 'false'
+          HUB_STRIP_BIN: ${{ github.workspace }}/target/debug/cli
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: '4.154.0'
+          workingDirectory: crates/a2a-worker
           command: deploy --env production
 
       - name: Post-deploy health check (/healthz must be 200)
