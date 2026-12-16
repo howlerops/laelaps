@@ -15,8 +15,8 @@ use std::cell::RefCell;
 use std::future::Future;
 
 use protocol::tunnel::{
-    Actor, ActorKind, AnswerStatus, CloseCode, Command, ContentPart, Frame, MAX_FRAME_BYTES,
-    NackCode, Outcome, PresenceState, parse_frame,
+    AUDIT_ACTIONS, Actor, ActorKind, AnswerStatus, CloseCode, Command, ContentPart, Frame,
+    MAX_AUDIT_DETAIL_BYTES, MAX_FRAME_BYTES, NackCode, Outcome, PresenceState, parse_frame,
 };
 use protocol::turn_event::{
     Envelope, MAX_ENVELOPE_BYTES, Presence, RunError, RunErrorReason, RunReason, RunStarted,
@@ -150,6 +150,10 @@ pub trait ThreadHost {
         source_ids: &[String],
     ) -> impl Future<Output = Result<(), HostError>>;
 
+    /// Appends one runner audit entry to D1's `audit_log` (tunnel.md §3.6c, best effort: a
+    /// missing binding or a refused row is logged; the runner keeps its own file).
+    fn record_audit(&self, entry: &MachineAudit<'_>) -> impl Future<Output = ()>;
+
     /// Mirrors presence into D1 (`machines.presence`, best effort).
     fn record_presence(
         &self,
@@ -165,6 +169,22 @@ pub trait ThreadHost {
         machine_id: &str,
         capabilities: &Value,
     ) -> impl Future<Output = ()>;
+}
+
+/// One `audit` frame as it goes to D1's audit log.
+#[derive(Debug, Clone)]
+pub struct MachineAudit<'a> {
+    pub org_id: &'a str,
+    /// The user who paired the machine, if one was recorded.
+    pub actor_user_id: Option<&'a str>,
+    pub machine_id: &'a str,
+    /// `runner.<action>`.
+    pub action: String,
+    pub thread_id: Option<&'a str>,
+    /// The frame's `event_id`.
+    pub request_id: &'a str,
+    /// The runner's detail with `machine_id` and `at` added.
+    pub detail: Value,
 }
 
 /// One `interrupt_answer` as it goes to the Thread DO.
@@ -324,6 +344,24 @@ where
             event_id,
             thread_id,
         } => thread_close(core, host, (seq, &event_id, &thread_id), now_ms, emit).await?,
+        Frame::Audit {
+            seq,
+            event_id,
+            action,
+            at,
+            thread_id,
+            detail,
+        } => {
+            let frame = UpAudit {
+                seq,
+                event_id: &event_id,
+                action: &action,
+                at: &at,
+                thread_id: thread_id.as_deref(),
+                detail: &detail,
+            };
+            audit(core, host, &frame, now_ms, emit).await?;
+        }
         Frame::InterruptAnswer {
             seq,
             event_id,
@@ -493,6 +531,91 @@ where
     }
     core.borrow_mut()
         .complete_up(epoch, seq, Some(event_id), now_ms)?;
+    if let Some(refusal) = refusal {
+        emit(refusal);
+    }
+    Ok(())
+}
+
+/// The fields of an `audit` frame.
+#[derive(Clone, Copy)]
+struct UpAudit<'a> {
+    seq: u64,
+    event_id: &'a str,
+    action: &'a str,
+    at: &'a str,
+    thread_id: Option<&'a str>,
+    detail: &'a Value,
+}
+
+/// `audit` (tunnel.md §3.6c): one runner audit entry, appended to the org's audit log once (a
+/// retransmit on a fresh stream is acked again without a second row). An unknown action or a
+/// detail that is not an object is `nack{invalid_envelope}`; a detail over the limit is
+/// `nack{too_large}`. The thread, if named, need not be hosted here.
+async fn audit<S, H>(
+    core: &Core<S>,
+    host: &H,
+    frame: &UpAudit<'_>,
+    now_ms: u64,
+    emit: &mut impl FnMut(Out),
+) -> StoreResult<()>
+where
+    S: MachineStore,
+    H: ThreadHost,
+{
+    let Some(epoch) = up_preface(core, frame.seq, emit) else {
+        return Ok(());
+    };
+    let mut refusal = None;
+    if !core.borrow().event_seen(frame.event_id, now_ms)? {
+        let size = serde_json::to_vec(frame.detail).map_or(usize::MAX, |bytes| bytes.len());
+        if !AUDIT_ACTIONS.contains(&frame.action) {
+            refusal = Some(nack(
+                frame.seq,
+                NackCode::InvalidEnvelope,
+                format!("unknown audit action {:?}", frame.action),
+            ));
+        } else if !frame.detail.is_object() {
+            refusal = Some(nack(
+                frame.seq,
+                NackCode::InvalidEnvelope,
+                "audit detail must be an object".to_owned(),
+            ));
+        } else if size > MAX_AUDIT_DETAIL_BYTES {
+            refusal = Some(nack(
+                frame.seq,
+                NackCode::TooLarge,
+                format!("audit detail is {size} bytes, the limit is {MAX_AUDIT_DETAIL_BYTES}"),
+            ));
+        } else {
+            let (org_id, machine_id, paired) = {
+                let core = core.borrow();
+                let state = core.state();
+                (
+                    state.org_id.clone(),
+                    state.machine_id.clone(),
+                    state.paired_user_id.clone(),
+                )
+            };
+            let mut detail = frame.detail.clone();
+            if let Some(map) = detail.as_object_mut() {
+                map.insert("machine_id".to_owned(), json!(machine_id));
+                map.insert("at".to_owned(), json!(frame.at));
+            }
+            host.record_audit(&MachineAudit {
+                org_id: &org_id,
+                actor_user_id: paired.as_deref(),
+                machine_id: &machine_id,
+                action: format!("runner.{}", frame.action),
+                thread_id: frame.thread_id,
+                request_id: frame.event_id,
+                detail,
+            })
+            .await;
+        }
+    }
+    core.borrow_mut()
+        .complete_up(epoch, frame.seq, Some(frame.event_id), now_ms)?;
     if let Some(refusal) = refusal {
         emit(refusal);
     }

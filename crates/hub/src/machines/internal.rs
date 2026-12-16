@@ -13,7 +13,8 @@ use worker::{Env, Headers, Method, Request, RequestInit};
 use super::admin::{self, MachineControl};
 use super::core::{PresenceChange, PushCommand};
 use super::driver::{
-    AnswerVerdict, HostError, MachineAnswer, MachinePrompt, ThreadHost, push_command_from_json,
+    AnswerVerdict, HostError, MachineAnswer, MachineAudit, MachinePrompt, ThreadHost,
+    push_command_from_json,
 };
 use super::store::HostKind;
 use crate::db::d1::D1;
@@ -360,6 +361,20 @@ impl ThreadHost for WorkerHost<'_> {
             admin::record_presence(&D1::new(&database), machine_id, &state, &change.since).await
         {
             worker::console_log!("machine {machine_id}: presence mirror failed: {error}");
+        }
+    }
+
+    async fn record_audit(&self, entry: &MachineAudit<'_>) {
+        let Ok(database) = self.env.d1("DB") else {
+            return;
+        };
+        if let Err(error) = crate::audit::record_runner(&D1::new(&database), entry).await {
+            worker::console_log!(
+                "machine {}: audit row {} not stored: {}",
+                entry.machine_id,
+                entry.action,
+                error.message
+            );
         }
     }
 

@@ -10,8 +10,8 @@ use std::task::{Context, Poll, Waker};
 
 use protocol::tunnel::{
     Actor, ActorKind, AnswerStatus, Capabilities, CloseCode, Command, CommandErrorCode,
-    ContentPart, DedupeWindow, Disposition, Frame, NackCode, PresenceState, Receiver, Sender,
-    Verdict,
+    ContentPart, DedupeWindow, Disposition, Frame, MAX_AUDIT_DETAIL_BYTES, NackCode, PresenceState,
+    Receiver, Sender, Verdict,
 };
 use protocol::turn_event::{Envelope, TextMessageContent, format_timestamp};
 use rusqlite::params_from_iter;
@@ -52,6 +52,8 @@ type LocalPrompt = (String, String, String, String, String);
 #[derive(Default)]
 struct FakeHost {
     appended: RefCell<Vec<(HostKind, String, Value)>>,
+    /// `record_audit` calls, as JSON.
+    audits: RefCell<Vec<Value>>,
     /// The `event_id` passed with each append (`None` for hub-made envelopes).
     appended_ids: RefCell<Vec<Option<String>>>,
     fail_next: RefCell<VecDeque<HostError>>,
@@ -228,6 +230,19 @@ impl ThreadHost for FakeHost {
                 |_| String::new(),
                 |v| v.as_str().unwrap_or_default().to_owned(),
             ));
+        ready(())
+    }
+
+    fn record_audit(&self, entry: &driver::MachineAudit<'_>) -> impl Future<Output = ()> {
+        self.audits.borrow_mut().push(json!({
+            "org_id": entry.org_id,
+            "actor_user_id": entry.actor_user_id,
+            "machine_id": entry.machine_id,
+            "action": entry.action,
+            "thread_id": entry.thread_id,
+            "request_id": entry.request_id,
+            "detail": entry.detail,
+        }));
         ready(())
     }
 
@@ -1066,6 +1081,74 @@ fn a_runner_event_by_its_terminal_user_is_stored_as_the_user_who_paired_the_mach
         authors[1], phone,
         "another actor is kept as the runner sent it"
     );
+}
+
+#[test]
+fn an_audit_frame_is_recorded_once_as_runner_action_and_a_bad_one_is_nacked() {
+    let world = new_world();
+    world
+        .core
+        .borrow_mut()
+        .set_paired_user("usr_owner")
+        .expect("paired user");
+    let mut runner = Runner::new();
+    let conn = world.connect(&mut runner, NOW);
+    let audit = |action: &str, thread: Option<&str>, detail: Value| {
+        let mut frame = json!({
+            "t": "audit", "event_id": format!("evt_{action}"), "action": action,
+            "at": "2026-12-16T05:20:01.123Z", "detail": detail,
+        });
+        if let Some(thread) = thread {
+            frame["thread_id"] = json!(thread);
+        }
+        frame
+    };
+    runner.up_frame(audit(
+        "trust_declined",
+        None,
+        json!({"dir": "/src/app", "by": "prompt"}),
+    ));
+    runner.up_frame(audit(
+        "dispatch_refused",
+        Some("th_elsewhere"),
+        json!({"code": "workspace_untrusted"}),
+    ));
+    runner.up_frame(audit("format_disk", None, json!({})));
+    runner.up_frame(audit("trust_granted", None, json!("not an object")));
+    runner.up_frame(audit(
+        "connect_open",
+        None,
+        json!({"line": "x".repeat(MAX_AUDIT_DETAIL_BYTES)}),
+    ));
+    world.pump_up(conn, &mut runner, NOW);
+    let audits = world.host.audits.borrow().clone();
+    assert_eq!(audits.len(), 2, "{audits:?}");
+    assert_eq!(audits[0]["action"], "runner.trust_declined");
+    assert_eq!(audits[0]["actor_user_id"], "usr_owner");
+    assert_eq!(audits[0]["org_id"], "org_1");
+    assert_eq!(audits[0]["thread_id"], Value::Null);
+    assert_eq!(audits[0]["request_id"], "evt_trust_declined");
+    assert_eq!(audits[0]["detail"]["dir"], "/src/app");
+    assert_eq!(audits[0]["detail"]["machine_id"], MACHINE);
+    assert_eq!(audits[0]["detail"]["at"], "2026-12-16T05:20:01.123Z");
+    assert_eq!(
+        audits[1]["thread_id"], "th_elsewhere",
+        "a thread this machine does not host is fine"
+    );
+    let codes: Vec<NackCode> = runner.nacks.iter().map(|(_, code)| *code).collect();
+    assert_eq!(
+        codes,
+        vec![
+            NackCode::InvalidEnvelope,
+            NackCode::InvalidEnvelope,
+            NackCode::TooLarge
+        ]
+    );
+
+    // A fresh stream resends the first one: no second row.
+    runner.up_frame(audit("trust_declined", None, json!({"dir": "/src/app"})));
+    world.pump_up(conn, &mut runner, NOW);
+    assert_eq!(world.host.audits.borrow().len(), 2);
 }
 
 #[test]

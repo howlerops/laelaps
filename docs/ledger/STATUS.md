@@ -2,7 +2,7 @@
 
 _Rewritten by `scripts/ledger-status.py` on every ledger commit._
 
-done 221/322 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
+done 223/323 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
 
 ## Per phase
 
@@ -12,7 +12,7 @@ done 221/322 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | P1 | 37 | 37 | 0 |
 | P2 | 81 | 75 | 0 |
 | P3 | 68 | 68 | 0 |
-| P4 | 65 | 28 | 0 |
+| P4 | 66 | 30 | 0 |
 | P5 | 30 | 0 | 0 |
 | P6 | 24 | 0 | 0 |
 | P7 | 5 | 1 | 0 |
@@ -43,7 +43,6 @@ done 221/322 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | M1A-016 | worker | rust | todo | Deploy `sm --host sandbox`: the Workspace DO starts the image with the runner as entrypoint and a short-lived machine credential (env); the runner dials the hub tunnel |
 | M1A-017 | leader | rust | todo | E2E on the deployed preview env: claude-agent-acp in a sandbox with outbound-handler key injection, driven through the hub |
 | M2-002 | worker | rust | todo | hub: secrets via Secrets Store / Worker secrets + envelope encryption in D1 (org settings) |
-| M2B-008c | leader | docs | todo | Spec decision: runner audit events reach the hub (trust granted/declined, dispatch refused) — a tunnel up frame or a TurnEvent |
 | M2-012 | worker | rust | todo | hub: retention via Cron Triggers, secret redaction before persistence, delete/export |
 | M2-013 | worker | rust | todo | hub: Workers Logs / Analytics Engine metrics + rate limiting |
 | M2-015a | worker | rust | todo | hub: Analytics Engine METRICS binding and data points (push failures, auth failures, rate limits) for docs/ops/alerts.md |

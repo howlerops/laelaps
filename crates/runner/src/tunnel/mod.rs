@@ -13,6 +13,7 @@
 //!
 //! The protocol crate stays pure; connection timers and backoff live here.
 
+mod audit_ship;
 mod backoff;
 mod client;
 mod connect_client;
@@ -20,6 +21,7 @@ mod io;
 mod pipes;
 mod tls;
 
+pub use audit_ship::{SHIP_EVERY, ship as ship_audit, ship_once as ship_audit_once};
 pub use backoff::{Backoff, Jitter, RandomJitter};
 pub use client::{CredentialSource, Exit, SleepHint, StaticCredential, TunnelClient};
 pub use connect_client::{ConnectTarget, run_connect};

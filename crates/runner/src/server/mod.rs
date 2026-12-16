@@ -409,6 +409,12 @@ async fn run_with(
     let client_task = tokio::spawn(client.run(async {
         let _ = stop_rx.await;
     }));
+    // The local audit log goes up too (tunnel.md §3.6c); the task ends with the client.
+    tokio::spawn(crate::tunnel::ship_audit(
+        options.state_dir.clone(),
+        sink.clone(),
+        crate::tunnel::SHIP_EVERY,
+    ));
 
     if options.allow_remote_terminal {
         tracing::warn!("remote terminal is allowed on this machine");

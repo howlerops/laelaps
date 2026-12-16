@@ -164,6 +164,12 @@ impl Embedded {
                 tracing::warn!("the tunnel stopped: {error:#}");
             }
         });
+        // The local audit log goes up too (tunnel.md §3.6c); the task ends with the client.
+        tokio::spawn(crate::tunnel::ship_audit(
+            config.state_dir.clone(),
+            sink.clone(),
+            crate::tunnel::SHIP_EVERY,
+        ));
 
         let sessions: Arc<Sessions> = Arc::default();
         let (processed_tx, processed_rx) = mpsc::unbounded_channel();
