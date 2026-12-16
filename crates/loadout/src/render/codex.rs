@@ -41,63 +41,13 @@ pub fn render(l: &Loadout, h: &Harness) -> Rendered {
         .or_insert_with(|| MODEL_KEY_PLACEHOLDER.into());
     r.place_skills(l, SKILLS);
 
-    let skill_names: Vec<String> = r
-        .skills
-        .iter()
-        .map(|s: &SkillPlacement| s.name.clone())
-        .collect();
-    let as_skill = |r: &mut Rendered,
-                    section: &'static str,
-                    name: &str,
-                    desc: Option<&str>,
-                    body: &str,
-                    why: &str| {
-        let path = format!("{SKILLS}/{name}/SKILL.md");
-        if skill_names.iter().any(|n| n == name) || r.files.contains_key(&path) {
-            r.report(
-                Level::Unsupported,
-                section,
-                name,
-                "a skill of the same name already exists; rename one",
-            );
-            return;
-        }
-        let description = desc
-            .map(str::to_owned)
-            .unwrap_or_else(|| format!("The {name} {section} entry"));
-        r.files.insert(
-            path,
-            markdown(
-                &[
-                    ("name", Some(json!(name))),
-                    ("description", Some(json!(description))),
-                ],
-                body,
-            ),
-        );
-        r.report(Level::Adapted, section, name, why);
-    };
-    for (name, c) in Loadout::present(&l.commands) {
-        as_skill(
-            &mut r,
-            "commands",
-            name,
-            c.description.as_deref(),
-            &c.prompt,
-            "Codex has no project slash commands; rendered as a skill, run as $name (no $ARGUMENTS)",
-        );
-    }
-    for (name, p) in Loadout::present(&l.prompts) {
-        let (body, _) = positional(&p.template);
-        as_skill(
-            &mut r,
-            "prompts",
-            name,
-            p.description.as_deref(),
-            &body,
-            "Codex has no saved prompts; rendered as a skill, run as $name",
-        );
-    }
+    as_skills(
+        l,
+        &mut r,
+        SKILLS,
+        "Codex has no project slash commands; rendered as a skill, run as $name (no $ARGUMENTS)",
+        "Codex has no saved prompts; rendered as a skill, run as $name",
+    );
 
     let mut config = match l.harness_plugins.get("codex") {
         Some(Some(Value::Object(m))) => m.clone(),
@@ -215,4 +165,59 @@ fn merge_table(config: &mut Map<String, Value>, key: &str, entries: Map<String, 
 
 fn toml_text(v: &Value) -> String {
     toml::to_string(&sorted(v)).expect("a rendered codex config is valid TOML")
+}
+
+/// Commands and prompts as skills under `dir`, for harnesses with neither. A name
+/// already taken by a skill or an earlier entry is reported.
+pub(crate) fn as_skills(
+    l: &Loadout,
+    r: &mut Rendered,
+    dir: &str,
+    command_why: &str,
+    prompt_why: &str,
+) {
+    let skill_names: Vec<String> = r
+        .skills
+        .iter()
+        .map(|s: &SkillPlacement| s.name.clone())
+        .collect();
+    let mut one = |section: &'static str, name: &str, desc: Option<&str>, body: &str, why: &str| {
+        let path = format!("{dir}/{name}/SKILL.md");
+        if skill_names.iter().any(|n| n == name) || r.files.contains_key(&path) {
+            r.report(
+                Level::Unsupported,
+                section,
+                name,
+                "a skill of the same name already exists; rename one",
+            );
+            return;
+        }
+        let description = desc
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("The {name} {section} entry"));
+        r.files.insert(
+            path,
+            markdown(
+                &[
+                    ("name", Some(json!(name))),
+                    ("description", Some(json!(description))),
+                ],
+                body,
+            ),
+        );
+        r.report(Level::Adapted, section, name, why);
+    };
+    for (name, c) in Loadout::present(&l.commands) {
+        one(
+            "commands",
+            name,
+            c.description.as_deref(),
+            &c.prompt,
+            command_why,
+        );
+    }
+    for (name, p) in Loadout::present(&l.prompts) {
+        let (body, _) = positional(&p.template);
+        one("prompts", name, p.description.as_deref(), &body, prompt_why);
+    }
 }

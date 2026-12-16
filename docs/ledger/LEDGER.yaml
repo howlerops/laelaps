@@ -5938,6 +5938,7 @@ items:
     title: 'loadout render: gemini + goose'
     milestone: M5
     phase: P5
+    status: "done"
     deps: [M5-001]
     paths:
       - 'crates/loadout/src/render/gemini*'
@@ -5950,6 +5951,7 @@ items:
       - 'Snapshot tests; unsupported features reported'
     verify:
       - 'cargo test -p loadout --test render_gemini_goose'
+    evidence: 'gemini renderer (.gemini skills, commands TOML with {{args}}, agents with translated tool names, settings.json mcpServers + hooks + passthrough) and goose renderer (.agents/skills, commands and prompts as skills, MCP via session/new, GOOSE_* env; SSE, subagents and hooks reported). render_gemini_goose 3 tests + snapshots. Report: docs/ledger/reports/M5-006.md'
 
   - id: M5-007
     title: 'MCP injection via session/new + outbound-handler auth + native fallback'

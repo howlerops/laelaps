@@ -1,0 +1,18 @@
+kind: Goose
+launch: goose acp
+
+== env
+
+== skills
+
+== session/new.mcpServers
+[
+  {
+    "headers": [],
+    "name": "fleet",
+    "type": "http",
+    "url": "${SM_HUB_URL}/mcp/fleet"
+  }
+]
+
+== reports

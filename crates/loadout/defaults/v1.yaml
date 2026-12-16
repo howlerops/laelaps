@@ -12,6 +12,8 @@ harnesses:
   pi: { command: pi-acp, version: "0.0.36" }
   codex: { registry: codex-acp, version: "0.16.0" }
   opencode: { command: opencode, args: [acp] }
+  gemini: { command: gemini, args: [--acp] }
+  goose: { command: goose, args: [acp] }
 mcp_servers:
   fleet: { type: http, url: "${SM_HUB_URL}/mcp/fleet" }
 harness_plugins:

@@ -361,3 +361,4 @@
 2026-12-16 wave E part 3: M7-015 omp, M5-005 pi and M5-002 claude Loadout renderers, default Loadout from the v1 manifest. Leader did each item itself.
 2026-12-16 wave E part 4: M5-003 codex Loadout renderer. Leader did it itself.
 2026-12-16 wave E part 5: M5-004 opencode Loadout renderer. Leader did it itself.
+2026-12-16 wave E part 6: M5-006 Gemini CLI and Goose Loadout renderers. Leader did it itself.
