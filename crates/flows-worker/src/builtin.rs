@@ -1,28 +1,27 @@
 //! The leaf steps this Worker runs itself, and the bodies of the Flow DO's routes.
 //!
-//! The steps this Worker runs itself are the built-in actions below; every other leaf
-//! (agent, run, judge, human, ...) stays running until its result is posted to the DO's
-//! `steps/{id}/complete` route, which M5C-003 and later items call when the work ends.
+//! The steps this Worker runs itself are the built-in actions of the flow crate's registry
+//! ([`flow::steps::action`]); every other leaf (agent, run, judge, human, subflow, a plugin's
+//! action) stays running until its result is posted to the DO's `steps/{id}/complete` route,
+//! which M5C-003 and later items call when the work ends. A human gate's `Interrupt` is in
+//! the run's state (`GET`, `interrupts`) until it is answered or times out.
 
 use flow::engine::drive::Started;
 use flow::engine::{StartStep, StepFailure, StepOutcome};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
-/// What starting a leaf step does in this Worker today.
-///
-/// - `action: flow.noop`: succeeds at once with no fields.
-/// - `action: flow.fail`: fails at once, retryable (a test aid for retries).
-/// - anything else: runs elsewhere; its result comes back through `complete`.
+/// What starting a leaf step does in this Worker today: a built-in action (`flow.noop`,
+/// `flow.fail`, `notify`, `github.open_pr`) finishes at once on its rendered `with`; anything
+/// else runs elsewhere, and its result comes back through `complete`.
 pub fn start_builtin(step: &StartStep) -> Started {
-    let action = step.step.action.as_ref().map(|a| a.name());
-    match action {
-        Some("flow.noop") => Started::Finished(StepOutcome::Succeeded(Map::new())),
-        Some("flow.fail") => Started::Finished(StepOutcome::Failed(StepFailure::new(
-            "flow.fail always fails",
-            true,
-        ))),
-        _ => Started::Pending,
+    let Some(action) = &step.step.action else {
+        return Started::Pending;
+    };
+    let with = step.with.clone().unwrap_or_default();
+    match flow::steps::action::run(action, &with) {
+        Some(outcome) => Started::Finished(outcome),
+        None => Started::Pending,
     }
 }
 

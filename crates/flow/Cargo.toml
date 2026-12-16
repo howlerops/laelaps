@@ -16,6 +16,9 @@ schemars = "1"
 # CEL parser and interpreter. Default features pull in regex and chrono; the flow
 # engine runs inside the hub Worker (wasm32), so keep it lean.
 cel = { version = "0.16", default-features = false }
+# Turn-event types: a human step raises an `Interrupt` (M5C-007) and reads its answer back
+# from an `InterruptResolved` outcome.
+protocol = { path = "../protocol" }
 
 [dev-dependencies]
 jsonschema = { version = "=0.60.2", default-features = false }

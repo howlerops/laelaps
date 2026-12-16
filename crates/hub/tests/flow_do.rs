@@ -1,6 +1,8 @@
 //! M5C-002 live: the Flow Durable Object under `wrangler dev`. Sequence, `when` and branch
 //! steps; a timeout with a retry on real DO alarms; cancel; pause and resume; and a restart of
 //! `wrangler dev` in the middle of a step that does not run the finished steps again.
+//! M5C-007: a human gate's `Interrupt` in the run's state, answered or timed out on an alarm,
+//! and a built-in `notify` action that finishes inside the DO.
 //!
 //! Run with `bash scripts/hub-test.sh flow_do`.
 
@@ -176,6 +178,56 @@ fn a_step_that_times_out_is_retried_on_an_alarm_and_then_fails() {
     let failed = wait_for(&run, "the run to fail", |s| s["status"] == "failed");
     assert_eq!(row(&failed, "slow")["status"], "failed");
     assert_eq!(row(&failed, "slow")["attempt"], 2);
+}
+
+const GATE: &str = r#"
+flow: live-gate
+inputs:
+  repo: { type: string }
+steps:
+  - id: ship
+    human: { prompt: 'Ship {{inputs.repo}}?', timeout: 2s, on_timeout: reject }
+  - id: tell
+    action: { name: notify, with: { text: 'ship {{inputs.repo}}: {{steps.ship.approved}} by {{steps.ship.by}}' } }
+"#;
+
+#[test]
+fn a_human_gate_raises_an_interrupt_and_carries_on_when_answered_or_timed_out() {
+    let _guard = serial();
+    // Answered: the interrupt is open until the answer, then the notify action runs in the DO.
+    let run = unique("flow", "gate");
+    let first = start(&run, GATE, json!({"repo": "sm"}));
+    let interrupt = &first["interrupts"][0];
+    assert_eq!(interrupt["type"], "Interrupt", "{first}");
+    assert_eq!(interrupt["kind"], "approval");
+    assert_eq!(interrupt["title"], "Ship sm?");
+    assert_eq!(interrupt["interrupt_id"], format!("{run}:ship:0:1"));
+    assert!(
+        interrupt["expires_at"]
+            .as_str()
+            .is_some_and(|t| t.ends_with('Z'))
+    );
+    let done = complete(
+        &run,
+        "ship",
+        1,
+        json!({"approved": true, "response": null, "by": "jacob"}),
+    );
+    assert_eq!(done["status"], "succeeded", "{done}");
+    assert_eq!(done["interrupts"], json!([]));
+    assert_eq!(
+        row(&done, "tell")["output"]["output"]["text"],
+        "ship sm: true by jacob"
+    );
+    // Nobody answers: the alarm applies on_timeout (reject) and the flow goes on.
+    let run = unique("flow", "gate-timeout");
+    start(&run, GATE, json!({"repo": "sm"}));
+    let timed_out = wait_for(&run, "the gate to time out", |s| s["status"] == "succeeded");
+    assert_eq!(row(&timed_out, "ship")["output"]["by"], "timeout");
+    assert_eq!(
+        row(&timed_out, "tell")["output"]["output"]["text"],
+        "ship sm: false by timeout"
+    );
 }
 
 const TWO: &str = r#"
