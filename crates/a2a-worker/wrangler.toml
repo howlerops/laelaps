@@ -53,6 +53,18 @@ max_retries = 10
 retry_delay = 5
 max_concurrency = 1
 
+# M1A-008: push notifications to A2A clients. The hub's Thread DO queues a task whose status changed
+# (producer A2A_PUSH_OUT in crates/hub/wrangler.toml); this Worker's queue entry POSTs the status
+# to each of the task's webhooks. A failed delivery is retried with backoff (retry_delay is the
+# floor; crates/a2a-edge/src/server/push.rs); after 5 failures in a row the config is disabled.
+[[queues.consumers]]
+queue = "sm-a2a-push-out"
+max_batch_size = 10
+max_batch_timeout = 1
+max_retries = 10
+retry_delay = 10
+max_concurrency = 1
+
 # Pushes per outside agent (crates/hub/src/ratelimit, Limiter::A2aPush); namespace_id is unique
 # within the account (the hub's limiters are 1001 and 1002).
 [[ratelimits]]
@@ -90,13 +102,21 @@ max_retries = 10
 retry_delay = 5
 max_concurrency = 1
 
+[[env.production.queues.consumers]]
+queue = "sm-hub-a2a-push-out"
+max_batch_size = 10
+max_batch_timeout = 1
+max_retries = 10
+retry_delay = 10
+max_concurrency = 1
+
 [[env.production.ratelimits]]
 name = "RATE_LIMIT_A2A_PUSH"
 namespace_id = "1003"
 simple = { limit = 600, period = 60 }
 
 # The first deploy only: the same Worker name, without the THREAD binding (sm-hub-production does
-# not exist yet) and without the push Queue (its webhook answers 500 until [env.production]). Its A2A calls that need a thread answer 500 until [env.production] is deployed
+# not exist yet) and without the push Queues (its webhook answers 500, and no client is notified, until [env.production]). Its A2A calls that need a thread answer 500 until [env.production] is deployed
 # right after the hub.
 [env.bootstrap]
 name = "sm-hub-a2a-production"

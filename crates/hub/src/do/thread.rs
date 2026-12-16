@@ -188,6 +188,12 @@ impl DurableObject for Thread {
         if !request.path.ends_with("/import") {
             crate::queues_notify::enqueue(&self.env, &crate::notify::job::jobs_for(&appended))
                 .await;
+            // M1A-008: a task whose status changed, for its A2A clients' webhooks.
+            crate::queues_a2a_push_out::enqueue(
+                &self.env,
+                &crate::a2a::push_out::jobs_for(&appended),
+            )
+            .await;
         }
         if pushes_commands(&request.method, &request.path, &appended) {
             self.push_commands(&thread_id).await;

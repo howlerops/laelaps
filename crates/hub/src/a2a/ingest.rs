@@ -313,9 +313,9 @@ mod tests {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub(crate) use wasm::ThreadSink;
-#[cfg(target_arch = "wasm32")]
 pub use wasm::run;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use wasm::{Guarded, ThreadSink};
 
 #[cfg(target_arch = "wasm32")]
 mod wasm {
@@ -352,12 +352,15 @@ mod wasm {
         NetError::Other(error.to_string())
     }
 
-    /// `fetch` after the SSRF guard, never following a redirect.
-    struct Guarded<'a> {
-        urls: &'a UrlPolicy,
+    /// `fetch` after the SSRF guard, never following a redirect (push notifications use it
+    /// too, M1A-008).
+    pub(crate) struct Guarded<'a> {
+        pub(crate) urls: &'a UrlPolicy,
+        /// How long the agent has to answer (ms).
+        pub(crate) timeout_ms: u64,
     }
 
-    struct FetchBody(Option<ByteStream>);
+    pub(crate) struct FetchBody(Option<ByteStream>);
 
     impl Body for FetchBody {
         async fn chunk(&mut self) -> Result<Option<Vec<u8>>, NetError> {
@@ -398,7 +401,7 @@ mod wasm {
             let request = worker::Request::new_with_init(url, &init).map_err(other)?;
             let controller = AbortController::default();
             let signal = controller.signal();
-            let timer = Delay::from(Duration::from_millis(30_000));
+            let timer = Delay::from(Duration::from_millis(self.timeout_ms));
             let fetch = Fetch::Request(request);
             let mut response =
                 match select(pin!(fetch.send_with_signal(&signal)), pin!(timer)).await {
@@ -568,7 +571,10 @@ mod wasm {
         } else {
             None
         };
-        let transport = Guarded { urls };
+        let transport = Guarded {
+            urls,
+            timeout_ms: 30_000,
+        };
         let request = Request {
             push: push
                 .as_ref()

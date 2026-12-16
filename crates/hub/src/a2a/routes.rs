@@ -54,8 +54,8 @@ pub fn a2a_routes() -> Router<AppState> {
         .route("/v1/agents/{id}/messages", post(run))
 }
 
-/// The Thread DOs, through their stubs.
-struct ThreadDo<'a>(&'a Env);
+/// The Thread DOs, through their stubs (the push notification consumer reads tasks with it too).
+pub(crate) struct ThreadDo<'a>(pub(crate) &'a Env);
 
 impl ThreadDo<'_> {
     async fn send(
@@ -252,6 +252,13 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
         let headers = &parts.headers;
         let origin = hub_origin(&env, headers);
         let now = now_ms();
+        // The hub forwards every A2A request and says whether its dev fixtures are on
+        // (`forward.rs`); this Worker has no public URL of its own.
+        let dev = dev_fixtures_enabled(
+            headers
+                .get(DEV_FIXTURES_HEADER)
+                .and_then(|value| value.to_str().ok()),
+        );
         if let Some(config_id) = push_config {
             // An outside agent's push: checked here, read into its task by the Queue consumer.
             let token = headers
@@ -295,6 +302,10 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
                 key: &key,
                 agent: &agent,
                 now_ms: now,
+                // Loopback webhooks only in dev runs (M1A-008).
+                urls: &UrlPolicy {
+                    allow_loopback: dev,
+                },
             };
             // Our extension's parts only for a client that names it (M1A-005c).
             let extensions = a2a_edge::server::ext::requested(
@@ -333,13 +344,6 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
         }
         // An admin route with a session.
         let body: Value = parse_body(&bytes)?;
-        // The hub forwards every A2A request and says whether its dev fixtures are on
-        // (`forward.rs`); this Worker has no public URL of its own.
-        let dev = dev_fixtures_enabled(
-            headers
-                .get(DEV_FIXTURES_HEADER)
-                .and_then(|value| value.to_str().ok()),
-        );
         let (caller, policy) = gate(&db, authorization(headers), dev, &method, &path).await?;
         let incoming = headers
             .get(REQUEST_ID_HEADER)

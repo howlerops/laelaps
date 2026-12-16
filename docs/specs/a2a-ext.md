@@ -114,3 +114,13 @@ from the saved reader, so a repeated push adds nothing and an item about another
 dropped. Two pushes never save over each other (the save is guarded by the config's push
 count; the loser is retried). When the task reaches a final state, or the ask fails, the config
 is closed and its token stops working (`410`).
+
+## Push notifications to a client (M1A-008)
+
+A client of our agents can name a webhook for a task instead of holding a stream open
+([client-api.md §5.15](client-api.md)). Each notification is one stream item, as a stream frame's
+`result` would be, but only for status changes: a `statusUpdate` while
+the task works or waits, and the whole `task` once it is final, with its artifacts and without
+history. Text deltas and tool updates are not pushed one by one; a client that wants them reads
+the task (`GetTask`) or subscribes (`SubscribeToTask`). Our extension's parts go only to a client
+that asks for them on a request, so pushed tasks are plain A2A.

@@ -117,6 +117,13 @@ max_batch_timeout = 1
 max_retries = 5
 retry_delay = 5
 
+# M1A-008: push notifications to A2A clients. The Thread DO queues {thread_id, task_id} when a
+# task's status changes; the A2A Worker consumes the queue (crates/a2a-worker/wrangler.toml) and
+# POSTs to the clients' webhooks.
+[[queues.producers]]
+binding = "A2A_PUSH_OUT"
+queue = "sm-a2a-push-out"
+
 # ---- Metrics and rate limits (M2-013, M2-015a) --------------------------------------------
 # METRICS: Analytics Engine data points (crates/hub/src/telemetry, docs/ops/alerts.md). Local runs
 # accept the writes and keep nothing.
@@ -242,6 +249,10 @@ max_batch_size = 10
 max_batch_timeout = 1
 max_retries = 5
 retry_delay = 5
+
+[[env.production.queues.producers]]
+binding = "A2A_PUSH_OUT"
+queue = "sm-hub-a2a-push-out"
 
 [env.production.assets]
 directory = ".assets"

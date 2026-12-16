@@ -17,6 +17,7 @@ prefixed `sm-hub`; nothing existing is touched.
 | R2       | `sm-hub-backups` | `BACKUPS`                         | `wrangler r2 bucket create sm-hub-backups` |
 | Queue    | `sm-hub-notify` | `NOTIFY` (producer + consumer)     | `wrangler queues create sm-hub-notify`     |
 | Queue    | `sm-hub-a2a-push-in` | `A2A_PUSH` in crates/a2a-worker/wrangler.toml (producer + consumer, M2-006) | `wrangler queues create sm-hub-a2a-push-in` |
+| Queue    | `sm-hub-a2a-push-out` | `A2A_PUSH_OUT` (producer, the Thread DO); consumer in crates/a2a-worker/wrangler.toml (M1A-008) | `wrangler queues create sm-hub-a2a-push-out` |
 
 Run from `crates/hub/` with `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` set. Then put
 the D1 `database_id` printed by `d1 create` into `wrangler.toml` under `[env.production]`

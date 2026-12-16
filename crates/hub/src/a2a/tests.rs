@@ -235,6 +235,9 @@ impl World {
                 key: &key,
                 agent: &agent,
                 now_ms: now,
+                urls: &a2a_edge::client::registry::UrlPolicy {
+                    allow_loopback: false,
+                },
             };
             Ok(rpc(&mut backend, version, body.to_string().as_bytes()).await)
         })
@@ -845,4 +848,118 @@ fn cancel_task_goes_through_the_thread_and_is_idempotent() {
         got["result"]["status"]["state"], "TASK_STATE_CANCELED",
         "{got}"
     );
+}
+
+#[test]
+fn push_configs_are_made_read_listed_and_deleted_per_task() {
+    let w = world();
+    let secret = w.key("ci");
+    let agent = w.publish("fixer");
+    let card = block_on(agent_by_id(&w.db, &agent))
+        .expect("db")
+        .expect("agent");
+    assert_eq!(card.card(ORIGIN)["capabilities"]["pushNotifications"], true);
+
+    // A push config on the message comes with the task.
+    let mut message = send("m-push", "Fix it", None);
+    message["params"]["configuration"] = json!({
+        "taskPushNotificationConfig": { "url": "https://hooks.example/a2a", "token": "t1" },
+    });
+    let answer = w.rpc(&secret, &agent, message.clone());
+    let task = answer["result"]["task"]["id"]
+        .as_str()
+        .expect("task")
+        .to_owned();
+    assert_eq!(
+        answer["result"]["task"]["metadata"]["pushNotificationConfigs"][0]["state"],
+        "active"
+    );
+    // A retry replaces it rather than adding one.
+    w.rpc(&secret, &agent, message);
+    let listed = w.rpc(
+        &secret,
+        &agent,
+        call("ListTaskPushNotificationConfigs", json!({ "taskId": task })),
+    );
+    let configs = listed["result"]["configs"].as_array().expect("configs");
+    assert_eq!(configs.len(), 1);
+    assert_eq!(configs[0]["url"], "https://hooks.example/a2a");
+    assert_eq!(configs[0]["token"], "t1");
+
+    // Create, get, delete.
+    let made = w.rpc(
+        &secret,
+        &agent,
+        call(
+            "CreateTaskPushNotificationConfig",
+            json!({ "taskId": task, "id": "second", "url": "https://other.example/h" }),
+        ),
+    );
+    assert_eq!(made["result"]["id"], "second");
+    assert_eq!(made["result"]["taskId"], json!(task));
+    let got = w.rpc(
+        &secret,
+        &agent,
+        call(
+            "GetTaskPushNotificationConfig",
+            json!({ "taskId": task, "id": "second" }),
+        ),
+    );
+    assert_eq!(got["result"]["url"], "https://other.example/h");
+    let deleted = w.rpc(
+        &secret,
+        &agent,
+        call(
+            "DeleteTaskPushNotificationConfig",
+            json!({ "taskId": task, "id": "second" }),
+        ),
+    );
+    assert_eq!(deleted["result"], Value::Null);
+    let gone = w.rpc(
+        &secret,
+        &agent,
+        call(
+            "GetTaskPushNotificationConfig",
+            json!({ "taskId": task, "id": "second" }),
+        ),
+    );
+    assert_eq!(gone["error"]["code"], -32602);
+
+    // Refused: plain http, a private address, authentication, someone else's task.
+    for (url, extra) in [
+        ("http://hooks.example/a2a", json!({})),
+        ("https://10.0.0.5/a2a", json!({})),
+        (
+            "https://hooks.example/a2a",
+            json!({ "authentication": { "scheme": "Bearer", "credentials": "x" } }),
+        ),
+    ] {
+        let mut params = json!({ "taskId": task, "url": url });
+        params
+            .as_object_mut()
+            .expect("object")
+            .extend(extra.as_object().expect("object").clone());
+        let refused = w.rpc(
+            &secret,
+            &agent,
+            call("CreateTaskPushNotificationConfig", params),
+        );
+        assert_eq!(refused["error"]["code"], -32602, "{url}: {refused}");
+    }
+    let unknown = w.rpc(
+        &secret,
+        &agent,
+        call(
+            "CreateTaskPushNotificationConfig",
+            json!({ "taskId": "tk_nope", "url": "https://hooks.example/a2a" }),
+        ),
+    );
+    assert_eq!(unknown["error"]["code"], -32001);
+    // A bad config on a message makes no task.
+    let mut bad = send("m-bad", "Fix it", None);
+    bad["params"]["configuration"] = json!({
+        "taskPushNotificationConfig": { "url": "http://hooks.example/a2a" },
+    });
+    assert_eq!(w.rpc(&secret, &agent, bad)["error"]["code"], -32602);
+    assert_eq!(rows(&w.db, "SELECT task_id FROM a2a_tasks").len(), 1);
 }

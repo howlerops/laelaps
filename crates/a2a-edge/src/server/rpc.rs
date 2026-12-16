@@ -4,16 +4,17 @@
 //! `VersionNotSupportedError`), parses the envelope, and hands the typed params of a served method to a
 //! [`Backend`]. Standard JSON-RPC errors (`-32700` parse, `-32600` request, `-32601` method,
 //! `-32602` params) come from here; A2A errors come from the backend. Methods a server does not
-//! offer yet answer `UnsupportedOperationError` (push configs: `PushNotificationNotSupported`,
-//! the extended card: `ExtendedAgentCardNotConfigured`). Every answer is HTTP 200, as JSON-RPC
+//! offer answer `UnsupportedOperationError` (push configs on a backend without them:
+//! `PushNotificationNotSupported`; the extended card: `ExtendedAgentCardNotConfigured`). Every answer is HTTP 200, as JSON-RPC
 //! over HTTP expects.
 
 use std::future::Future;
 
 use protocol::a2a::rpc::{A2aError, Id, Method, RpcError, VERSION_HEADER, codes};
 use protocol::a2a::{
-    GetTaskRequest, ListTasksRequest, ListTasksResponse, PROTOCOL_VERSION, SendMessageResponse,
-    Task, TaskIdRequest,
+    GetTaskRequest, ListPushConfigsRequest, ListPushConfigsResponse, ListTasksRequest,
+    ListTasksResponse, PROTOCOL_VERSION, PushConfigRequest, SendMessageResponse, Task,
+    TaskIdRequest, TaskPushNotificationConfig,
 };
 use serde_json::Value;
 
@@ -33,6 +34,8 @@ pub struct SendParams {
     pub parts: Vec<Value>,
     /// `configuration.historyLength`.
     pub history_length: Option<i32>,
+    /// `configuration.taskPushNotificationConfig`, as JSON (M1A-008).
+    pub push: Option<Value>,
 }
 
 impl SendParams {
@@ -83,6 +86,10 @@ impl SendParams {
             task_id: optional("taskId")?,
             parts,
             history_length,
+            push: params
+                .pointer("/configuration/taskPushNotificationConfig")
+                .filter(|value| !value.is_null())
+                .cloned(),
         })
     }
 }
@@ -130,6 +137,46 @@ pub trait Backend {
         &mut self,
         request: TaskIdRequest,
     ) -> impl Future<Output = Result<Task, RpcError>>;
+    /// `CreateTaskPushNotificationConfig` (M1A-008; [`super::push`]). Unsupported unless the
+    /// backend sends push notifications.
+    fn create_push_config(
+        &mut self,
+        request: TaskPushNotificationConfig,
+    ) -> impl Future<Output = Result<TaskPushNotificationConfig, RpcError>> {
+        let _ = request;
+        async { Err(no_push()) }
+    }
+    /// `GetTaskPushNotificationConfig`.
+    fn get_push_config(
+        &mut self,
+        request: PushConfigRequest,
+    ) -> impl Future<Output = Result<TaskPushNotificationConfig, RpcError>> {
+        let _ = request;
+        async { Err(no_push()) }
+    }
+    /// `ListTaskPushNotificationConfigs`.
+    fn list_push_configs(
+        &mut self,
+        request: ListPushConfigsRequest,
+    ) -> impl Future<Output = Result<ListPushConfigsResponse, RpcError>> {
+        let _ = request;
+        async { Err(no_push()) }
+    }
+    /// `DeleteTaskPushNotificationConfig`.
+    fn delete_push_config(
+        &mut self,
+        request: PushConfigRequest,
+    ) -> impl Future<Output = Result<(), RpcError>> {
+        let _ = request;
+        async { Err(no_push()) }
+    }
+}
+
+fn no_push() -> RpcError {
+    RpcError::a2a(
+        A2aError::PushNotificationNotSupported,
+        "this agent does not send push notifications",
+    )
 }
 
 /// `Err` unless the `A2A-Version` header is `1.0` (surrounding spaces ignored).
@@ -298,13 +345,34 @@ pub async fn handle(backend: &mut impl Backend, version: Option<&str>, body: &[u
                 .map(|task| to_value(&task)),
             Err(error) => Err(error),
         },
-        Method::CreateTaskPushNotificationConfig
-        | Method::GetTaskPushNotificationConfig
-        | Method::ListTaskPushNotificationConfigs
-        | Method::DeleteTaskPushNotificationConfig => Err(unsupported(
-            A2aError::PushNotificationNotSupported,
-            "this agent does not send push notifications yet",
-        )),
+        Method::CreateTaskPushNotificationConfig => match params(method, raw) {
+            Ok(request) => backend
+                .create_push_config(request)
+                .await
+                .map(|config| to_value(&config)),
+            Err(error) => Err(error),
+        },
+        Method::GetTaskPushNotificationConfig => match params(method, raw) {
+            Ok(request) => backend
+                .get_push_config(request)
+                .await
+                .map(|config| to_value(&config)),
+            Err(error) => Err(error),
+        },
+        Method::ListTaskPushNotificationConfigs => match params(method, raw) {
+            Ok(request) => backend
+                .list_push_configs(request)
+                .await
+                .map(|answer| to_value(&answer)),
+            Err(error) => Err(error),
+        },
+        Method::DeleteTaskPushNotificationConfig => match params(method, raw) {
+            Ok(request) => backend
+                .delete_push_config(request)
+                .await
+                .map(|()| Value::Null),
+            Err(error) => Err(error),
+        },
         Method::GetExtendedAgentCard => Err(unsupported(
             A2aError::ExtendedAgentCardNotConfigured,
             "this agent has no extended card",

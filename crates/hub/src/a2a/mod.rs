@@ -25,6 +25,7 @@
 
 use std::future::Future;
 
+use a2a_edge::client::registry::UrlPolicy;
 use a2a_edge::server::cancel::{self, Cancel};
 use a2a_edge::server::card::{self, CardSpec, SkillSpec};
 use a2a_edge::server::list::{Cursor, MAX_PAGE_SIZE, Query};
@@ -33,8 +34,9 @@ use a2a_edge::server::stream::{StreamCall, TaskStream, task_not_found};
 use a2a_edge::server::task::project;
 use protocol::a2a::rpc::{A2aError, Id, RpcError, codes};
 use protocol::a2a::{
-    GetTaskRequest, ListTasksRequest, ListTasksResponse, SendMessageResponse, Task, TaskIdRequest,
-    TaskState,
+    GetTaskRequest, ListPushConfigsRequest, ListPushConfigsResponse, ListTasksRequest,
+    ListTasksResponse, PushConfigRequest, SendMessageResponse, Task, TaskIdRequest,
+    TaskPushNotificationConfig, TaskState,
 };
 use protocol::tunnel::{Actor, ActorKind, ContentPart};
 use protocol::turn_event::{Envelope, is_valid_id};
@@ -51,6 +53,7 @@ use crate::threads::ApiError;
 
 pub mod ingest;
 pub mod push_in;
+pub mod push_out;
 pub mod registry;
 
 #[cfg(target_arch = "wasm32")]
@@ -464,7 +467,7 @@ impl Agent {
             skills: self.skills.clone(),
             provider: None,
             streaming: true,
-            push_notifications: false,
+            push_notifications: true,
         }))
     }
 
@@ -882,6 +885,8 @@ pub struct AgentBackend<'a, D, T> {
     pub key: &'a Key,
     pub agent: &'a Agent,
     pub now_ms: i64,
+    /// What a push config's URL may be (loopback in dev runs only; M1A-008).
+    pub urls: &'a UrlPolicy,
 }
 
 impl<D: Db, T: Threads> AgentBackend<'_, D, T> {
@@ -902,6 +907,45 @@ impl<D: Db, T: Threads> AgentBackend<'_, D, T> {
             task.status.state = TaskState::Canceled;
         }
         Ok(task)
+    }
+
+    /// `task` with its push configs' state in its metadata (M1A-008).
+    async fn with_push_states(&self, mut task: Task) -> Result<Task, RpcError> {
+        let states = push_out::states(self.db, &task.id)
+            .await
+            .map_err(internal)?;
+        push_out::annotate(&mut task, states);
+        Ok(task)
+    }
+
+    /// A client's push config, checked (`InvalidParams` when it is not a config).
+    fn checked_push(
+        &self,
+        config: &TaskPushNotificationConfig,
+    ) -> Result<a2a_edge::server::push::Checked, RpcError> {
+        a2a_edge::server::push::check(config, self.urls)
+    }
+
+    async fn save_push(
+        &self,
+        task_id: &str,
+        checked: a2a_edge::server::push::Checked,
+    ) -> Result<TaskPushNotificationConfig, RpcError> {
+        let owner = push_out::Owner {
+            org_id: &self.key.org_id,
+            agent_id: &self.agent.id,
+            key_id: &self.key.id,
+        };
+        push_out::upsert(
+            self.db,
+            task_id,
+            owner,
+            checked,
+            self.urls.allow_loopback,
+            self.now_ms,
+        )
+        .await
+        .map_err(rpc_error)
     }
 
     /// The caller's task of this agent, or `TaskNotFoundError`.
@@ -1013,6 +1057,25 @@ impl<D: Db, T: Threads> Backend for AgentBackend<'_, D, T> {
     async fn send_message(&mut self, request: SendParams) -> Result<SendMessageResponse, RpcError> {
         let parts = prompt_parts(&request)?;
         let history_length = request.history_length;
+        // A push config on the message (M1A-008): checked before anything is made. Without an
+        // id it gets one from the message, so a retried message replaces it.
+        let push = match &request.push {
+            Some(value) => {
+                let config: TaskPushNotificationConfig = serde_json::from_value(value.clone())
+                    .map_err(|error| {
+                        invalid_params(format!("taskPushNotificationConfig: {error}"))
+                    })?;
+                let mut checked = self.checked_push(&config)?;
+                if checked.id.is_none() {
+                    checked.id = Some(format!(
+                        "ppc_{}",
+                        derived(&["a2a-push", &self.key.id, &request.message_id])
+                    ));
+                }
+                Some(checked)
+            }
+            None => None,
+        };
         let message = &request;
         if let Some(task_id) = message.task_id.as_deref() {
             return match task_row(self.db, &self.key.org_id, task_id)
@@ -1043,8 +1106,12 @@ impl<D: Db, T: Threads> Backend for AgentBackend<'_, D, T> {
             .await
             .map_err(internal)?
         {
+            if let Some(checked) = push {
+                self.save_push(&task_id, checked).await?;
+            }
+            let task = self.project(&task_id, &row, history_length).await?;
             return Ok(SendMessageResponse::Task(
-                self.project(&task_id, &row, history_length).await?,
+                self.with_push_states(task).await?,
             ));
         }
         let actor = self.key.actor();
@@ -1141,8 +1208,12 @@ impl<D: Db, T: Threads> Backend for AgentBackend<'_, D, T> {
                 prev_task_id: None,
             }
         };
+        if let Some(checked) = push {
+            self.save_push(&task_id, checked).await?;
+        }
+        let task = self.project(&task_id, &row, history_length).await?;
         Ok(SendMessageResponse::Task(
-            self.project(&task_id, &row, history_length).await?,
+            self.with_push_states(task).await?,
         ))
     }
 
@@ -1155,8 +1226,10 @@ impl<D: Db, T: Threads> Backend for AgentBackend<'_, D, T> {
             .map_err(internal)?
         {
             Some(row) if row.agent_id == self.agent.id => {
-                self.project(&request.id, &row, request.history_length)
-                    .await
+                let task = self
+                    .project(&request.id, &row, request.history_length)
+                    .await?;
+                self.with_push_states(task).await
             }
             _ => Err(RpcError::a2a(
                 A2aError::TaskNotFound,
@@ -1269,6 +1342,62 @@ impl<D: Db, T: Threads> Backend for AgentBackend<'_, D, T> {
         cancel::decide(&request.id, task.status.state)?;
         Ok(task)
     }
+
+    async fn create_push_config(
+        &mut self,
+        request: TaskPushNotificationConfig,
+    ) -> Result<TaskPushNotificationConfig, RpcError> {
+        let Some(task_id) = request.task_id.clone().filter(|id| !id.is_empty()) else {
+            return Err(invalid_params("taskId is required"));
+        };
+        self.own_task(&task_id).await?;
+        let checked = self.checked_push(&request)?;
+        self.save_push(&task_id, checked).await
+    }
+
+    async fn get_push_config(
+        &mut self,
+        request: PushConfigRequest,
+    ) -> Result<TaskPushNotificationConfig, RpcError> {
+        self.own_task(&request.task_id).await?;
+        push_out::get(self.db, &request.task_id, &request.id)
+            .await
+            .map_err(internal)?
+            .ok_or_else(|| no_push_config(&request))
+    }
+
+    async fn list_push_configs(
+        &mut self,
+        request: ListPushConfigsRequest,
+    ) -> Result<ListPushConfigsResponse, RpcError> {
+        self.own_task(&request.task_id).await?;
+        // At most `MAX_CONFIGS_PER_TASK`: one page.
+        Ok(ListPushConfigsResponse {
+            configs: push_out::list(self.db, &request.task_id)
+                .await
+                .map_err(internal)?,
+            next_page_token: String::new(),
+        })
+    }
+
+    async fn delete_push_config(&mut self, request: PushConfigRequest) -> Result<(), RpcError> {
+        self.own_task(&request.task_id).await?;
+        if push_out::delete(self.db, &request.task_id, &request.id)
+            .await
+            .map_err(internal)?
+        {
+            Ok(())
+        } else {
+            Err(no_push_config(&request))
+        }
+    }
+}
+
+fn no_push_config(request: &PushConfigRequest) -> RpcError {
+    invalid_params(format!(
+        "task {} has no push config {}",
+        request.task_id, request.id
+    ))
 }
 
 impl<D: Db, T: Threads> AgentBackend<'_, D, T> {

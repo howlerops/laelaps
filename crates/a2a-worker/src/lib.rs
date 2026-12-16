@@ -6,7 +6,8 @@
 //! budget (the tracer checks every bundle against it; docs/spikes/hub-size.md). The code is the
 //! hub crate's (`hub::a2a`), built without the hub's entries and Durable Objects. This Worker
 //! reaches the same D1 database and the hub's Thread DOs (by `script_name`). It also consumes the
-//! A2A push Queue (M2-006): outside agents' updates, checked by the webhook route.
+//! A2A push Queues: outside agents' updates, checked by the webhook route (M2-006), and push
+//! notifications to A2A clients (M1A-008).
 
 #[cfg(target_arch = "wasm32")]
 mod entry {
@@ -20,13 +21,18 @@ mod entry {
         Ok(hub::worker::a2a_router(env).call(req).await?)
     }
 
-    /// The Queue consumer for `sm-a2a-push-in`: outside agents' pushes (M2-006).
+    /// The Queue consumers, by queue name: `…-push-out` is push notifications to A2A clients
+    /// (M1A-008); the other (`…-push-in`) is outside agents' pushes (M2-006).
     #[event(queue)]
     pub async fn queue(
         batch: MessageBatch<serde_json::Value>,
         env: Env,
         _ctx: Context,
     ) -> worker::Result<()> {
-        hub::queues_a2a_push_in::consume(batch, &env).await
+        if batch.queue().ends_with("-push-out") {
+            hub::queues_a2a_push_out::consume(batch, &env).await
+        } else {
+            hub::queues_a2a_push_in::consume(batch, &env).await
+        }
     }
 }

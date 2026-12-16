@@ -589,7 +589,7 @@ is **404**) to:
 
 - **`GET /a2a/agents/{id}/.well-known/agent-card.json`**: the agent's card, with one JSON-RPC
   interface at `/a2a/agents/{id}`, bearer auth, the skills, `capabilities.streaming: true`
-  (M1A-005b) and no push yet.
+  (M1A-005b) and `capabilities.pushNotifications: true` (M1A-008).
 - **`POST /a2a/agents/{id}`**: one JSON-RPC 2.0 request with header `A2A-Version: 1.0` (a missing
   or other version is `VersionNotSupportedError`). Errors are JSON-RPC errors in a 200 answer.
   - `SendMessage` with a user message of text parts (another part kind is
@@ -631,8 +631,30 @@ is **404**) to:
     artifact `ext/kind` metadata, in stream frames and in plain answers alike, and its stream
     answer carries `A2A-Extensions` naming it. Any other client gets plain A2A: text messages,
     text and diff artifacts, states. `ext/seq` is on every update either way.
-  - Push notifications and the extended card answer `UnsupportedOperationError` (or the matching
-    A2A error) for now.
+  - **Push notifications** (M1A-008; `crates/hub/src/a2a/push_out.rs`). A client names a
+    webhook for one of its tasks with `CreateTaskPushNotificationConfig` `{ "taskId", "id"?,
+    "url", "token"? }`, or with `configuration.taskPushNotificationConfig` on `SendMessage` (a
+    bad config there makes no task; without an `id` it gets one from the message, so a retry
+    replaces it). The `url` must be `https` to a public address (the registry's URL guard;
+    `-32602` otherwise), `id` is 1 to 100 of `[A-Za-z0-9_.:-]` (default `ppc_` and 32 hex),
+    `token` is at most 512 bytes, `authentication` is refused (`-32602`), and a task has at most
+    10 configs. Creating an `id` again replaces that config and enables it again.
+    `GetTaskPushNotificationConfig` and `DeleteTaskPushNotificationConfig` `{ "taskId", "id" }`
+    (an unknown `id` is `-32602`; delete answers `null`) and
+    `ListTaskPushNotificationConfigs` `{ "taskId" }` (one page) read and remove them. Another
+    org's or an unknown task is `TaskNotFoundError`.
+    Each time the task's status changes (a run starts, finishes, fails, asks or is answered), the
+    webhook gets one `POST` with `Content-Type: application/a2a+json`, the token in
+    `X-A2A-Notification-Token`, and one stream item: a `statusUpdate` while the task works or
+    waits, the whole `task` (artifacts, no history) once it is final. Each status is sent once
+    per config; statuses that change faster than the Queue `sm-hub-a2a-push-out` delivers are
+    sent as the newest. The webhook has 15 s to answer 2xx; redirects are not followed, and the
+    name is resolved and checked again before every delivery. A failed delivery is retried after
+    10 s, doubling to at most 5 minutes; after 5 failures in a row the config is disabled.
+    `GetTask` and `SendMessage` answers show each config in
+    `metadata.pushNotificationConfigs`: `[{ "id", "state": "active" | "disabled", "failures",
+    "lastError"? }]`.
+  - The extended card answers `ExtendedAgentCardNotConfiguredError` for now.
 
 A2A calls have no person to audit; the `a2a_tasks` table is their record.
 
