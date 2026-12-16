@@ -166,6 +166,28 @@ impl Threads for DoThreads<'_> {
         }
     }
 
+    async fn floor(&self, thread_id: &str) -> Result<Option<Value>, ApiError> {
+        let mut response = self
+            .call(
+                thread_id,
+                Method::Get,
+                &format!("/internal/threads/{thread_id}/floor"),
+                None,
+            )
+            .await?;
+        match response.status_code() {
+            200 => response
+                .json()
+                .await
+                .map(Some)
+                .map_err(|error| ApiError::internal(format!("thread floor: {error}"))),
+            404 => Ok(None),
+            status => Err(ApiError::internal(format!(
+                "thread floor answered {status}"
+            ))),
+        }
+    }
+
     async fn import(&self, thread_id: &str, body: &Value) -> Result<(u16, Value), ApiError> {
         let mut response = self
             .call(

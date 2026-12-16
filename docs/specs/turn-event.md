@@ -375,6 +375,16 @@ Catch-up algorithm (Thread DO):
    the log; a client that needs them pages the event log (future route), not the subscription.
 5. If the store fails mid-replay, the hub sends `{"type":"error","code":"internal"}` instead of
    `live` and closes; the client reconnects with its last applied seq.
+6. **Event floor** (M2-012c): retention deletes the oldest events. The hourly job cuts the log
+   at the last task boundary (no task open) whose events are all older than the org's event
+   period (default 90 days, client-api.md §5.13); the newest event is never cut. The state
+   floor moves up to the cut, so the states as of the event floor are kept.
+   `GET /v1/threads/{id}` reports it as `event_floor` (0 when nothing was pruned). A subscribe
+   with `after` below the event floor gets `hello.replay_from` = event floor + 1 and a snapshot
+   as of the event floor, as in step 4; the pruned events are gone and no route returns them.
+   Terminal `Activity` output older than the terminal period (default 30 days) is cleared in
+   place: the event keeps its seq, `content.output` becomes `""` and `content.pruned` is
+   `true`.
 
 Clients **send** nothing on the subscription except `{"type":"ping"}` (answered with
 `{"type":"pong"}`); commands (prompts, approvals, cancel) go through the HTTP API with

@@ -163,6 +163,17 @@ impl ThreadStore for SqlStore {
         .collect()
     }
 
+    fn delete_events_through(&mut self, through: u64) -> StoreResult<()> {
+        self.run("DELETE FROM events WHERE seq <= ?", vec![int(through)])
+    }
+
+    fn rewrite_event(&mut self, envelope: &Envelope) -> StoreResult<()> {
+        self.run(
+            "UPDATE events SET json = ? WHERE seq = ?",
+            vec![to_json(envelope)?, int(envelope.seq)],
+        )
+    }
+
     fn put_run(&mut self, run: &RunRecord) -> StoreResult<()> {
         let end = run.end_seq.map_or(SqlStorageValue::Null, int);
         self.run(

@@ -27,7 +27,7 @@ use serde_json::{Map, Value, json};
 
 use self::state::StateTracker;
 pub use self::validate::{
-    Rule, SequenceError, SequenceValidator, validate_complete, validate_sequence,
+    Rule, SequenceError, SequenceValidator, ValidatorCarry, validate_complete, validate_sequence,
 };
 use crate::acp;
 use crate::turn_event::{

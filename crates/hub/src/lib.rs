@@ -17,6 +17,7 @@ pub mod members;
 pub mod notify;
 pub mod presets;
 pub mod ratelimit;
+pub mod retention;
 pub mod router;
 pub mod secrets;
 pub mod tasks;

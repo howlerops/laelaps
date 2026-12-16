@@ -96,18 +96,18 @@ pub fn validate_complete(envelopes: &[Envelope]) -> Result<(), SequenceError> {
     validator.finish()
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct OpenRun {
     id: String,
     open_messages: BTreeSet<String>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Paused {
     run_id: String,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct Task {
     id: String,
     runs: usize,
@@ -124,7 +124,7 @@ struct Task {
 }
 
 /// Incremental form of [`validate_sequence`].
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct SequenceValidator {
     index: usize,
     last_seq: Option<u64>,
@@ -151,9 +151,49 @@ fn scope_of(event: &Event) -> Option<Scope> {
     }
 }
 
+/// What a [`SequenceValidator`] carries across task boundaries: the state scopes and activities
+/// that had their snapshot, and the task ids already finished. A log whose prefix was pruned
+/// (the hub's retention, M2-012c) resumes from it with [`SequenceValidator::resume`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ValidatorCarry {
+    #[serde(default)]
+    pub scopes: Vec<StateScope>,
+    #[serde(default)]
+    pub activities: BTreeSet<String>,
+    #[serde(default)]
+    pub finished_tasks: BTreeSet<String>,
+}
+
 impl SequenceValidator {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A validator for a log whose events up to `last_seq` are gone, at a task boundary: the next
+    /// envelope must have `seq = last_seq + 1`, and `carry` stands in for what they established.
+    pub fn resume(last_seq: u64, carry: ValidatorCarry) -> Self {
+        Self {
+            index: 0,
+            last_seq: (last_seq > 0).then_some(last_seq),
+            scopes: carry.scopes,
+            activities: carry.activities,
+            finished_tasks: carry.finished_tasks,
+            task: None,
+        }
+    }
+
+    /// The part of the state that outlives a task, for [`SequenceValidator::resume`].
+    pub fn carry(&self) -> ValidatorCarry {
+        ValidatorCarry {
+            scopes: self.scopes.clone(),
+            activities: self.activities.clone(),
+            finished_tasks: self.finished_tasks.clone(),
+        }
+    }
+
+    /// `true` when no task is open: the log so far ends at a task boundary.
+    pub fn at_task_boundary(&self) -> bool {
+        self.task.is_none()
     }
 
     /// Checks `envelope` against everything pushed before it.

@@ -84,6 +84,10 @@ pub trait Threads {
     /// The thread's JSONL export; `None` when the DO answers 404 (unknown or deleted).
     fn export(&self, thread_id: &str) -> impl Future<Output = Result<Option<String>, ApiError>>;
 
+    /// The retention floor (`GET /internal/threads/{id}/floor`: `{seq, states, carry}`);
+    /// `None` when the DO answers 404.
+    fn floor(&self, thread_id: &str) -> impl Future<Output = Result<Option<Value>, ApiError>>;
+
     /// `POST /internal/threads/{id}/import` with `body`: the DO's status and JSON answer.
     fn import(
         &self,
@@ -269,6 +273,11 @@ async fn write_page<D: Db, B: Blobs, T: Threads>(
                 skipped += 1;
                 continue;
             };
+            // A log retention pruned starts above 1; the restore needs the floor it stands on.
+            let Some(floor) = floor_for(ctx.threads, &thread_id, &log).await? else {
+                skipped += 1;
+                continue;
+            };
             let size = i64::try_from(log.len()).unwrap_or(i64::MAX);
             ctx.blobs
                 .put(
@@ -285,6 +294,7 @@ async fn write_page<D: Db, B: Blobs, T: Threads>(
                 "head_seq": info.get("head_seq").cloned().unwrap_or(Value::Null),
                 "bytes": size,
                 "info": restorable_info(&info),
+                "floor": floor,
             }));
             exported += 1;
             bytes = bytes.saturating_add(size);
@@ -321,6 +331,34 @@ async fn write_page<D: Db, B: Blobs, T: Threads>(
         "backup": view(&row)?,
         "page": { "exported": exported, "skipped": skipped, "bytes": bytes },
     }))
+}
+
+/// The floor the exported `log` starts on: `Value::Null` when it starts at seq 1, else the
+/// thread's `{seq, states, carry}`. A prune between the export and the read moves the floor, so
+/// a mismatch reads it once more; `None` when it still does not match (the thread is skipped).
+async fn floor_for(
+    threads: &impl Threads,
+    thread_id: &str,
+    log: &str,
+) -> Result<Option<Value>, ApiError> {
+    let first = log
+        .lines()
+        .find(|line| !line.trim().is_empty())
+        .and_then(|line| serde_json::from_str::<Value>(line).ok())
+        .and_then(|envelope| envelope.get("seq").and_then(Value::as_u64))
+        .unwrap_or(1);
+    if first <= 1 {
+        return Ok(Some(Value::Null));
+    }
+    for _ in 0..2 {
+        let Some(floor) = threads.floor(thread_id).await? else {
+            return Ok(None);
+        };
+        if floor.get("seq").and_then(Value::as_u64) == Some(first - 1) {
+            return Ok(Some(floor));
+        }
+    }
+    Ok(None)
 }
 
 /// The thread info keys `ThreadCore::import` restores.
@@ -466,7 +504,10 @@ async fn restore_one<D: Db, B: Blobs, T: Threads>(
         .map(serde_json::from_str::<Value>)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| ApiError::internal(format!("backup of {thread_id}: {error}")))?;
-    let body = json!({ "info": entry["info"], "events": events });
+    let body = match entry.get("floor").filter(|floor| !floor.is_null()) {
+        Some(floor) => json!({ "info": entry["info"], "floor": floor, "events": events }),
+        None => json!({ "info": entry["info"], "events": events }),
+    };
     match ctx.threads.import(thread_id, &body).await? {
         (201, _) => {}
         (409, _) => return Ok(Some("exists")),

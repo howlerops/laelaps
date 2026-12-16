@@ -354,3 +354,4 @@
 - 2026-12-16 leader: wave D part 1 done (M1A-014b declared upload sha256, M2B-014c shared hub test helpers, M3-017b one e2e stack, M2B-015a thread_close detaches a local session, M2B-010f shared answers off the screen loop, M2B-010c sm flags + live link state + paired-user author). PRs 13, 14 merged.
 - 2026-12-16 wave D part 2: M3-011b, M2-012 (PR 17), M2-013 + M2-015a (PR 18), M2-015b (PR 19). Leader did each item itself: no non-Opus workers in this session.
 2026-12-16 wave D part 3: M2-002 org credentials envelope-encrypted in D1 (PR 20). Leader did it itself.
+2026-12-16 wave D part 4: M2-012c TTL pruning of thread events by the hourly cron. Leader did it itself.

@@ -19,12 +19,12 @@
 //! the Durable Object does not yield between its storage writes, so a request's writes commit
 //! together.
 
-use protocol::mapping::acp_turn::SequenceValidator;
+use protocol::mapping::acp_turn::{SequenceValidator, ValidatorCarry};
 use protocol::tunnel::{Actor, ActorKind, Command, ContentPart, Outcome, Workspace};
 use protocol::turn_event::{
-    Envelope, Event, InterruptKind, InterruptResolved, MAX_ENVELOPE_BYTES, PatchOp, PatchOpKind,
-    ResolvedOutcome, RunError, RunErrorReason, RunOutcome, RunReason, RunStarted, StateDelta,
-    StateScope, StateSnapshot, ThreadSeq, UserMessage, format_timestamp, is_valid_id,
+    ActivityType, Envelope, Event, InterruptKind, InterruptResolved, MAX_ENVELOPE_BYTES, PatchOp,
+    PatchOpKind, ResolvedOutcome, RunError, RunErrorReason, RunOutcome, RunReason, RunStarted,
+    StateDelta, StateScope, StateSnapshot, ThreadSeq, UserMessage, format_timestamp, is_valid_id,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -80,6 +80,19 @@ pub const RETAINED_RUNS: usize = 50;
 
 /// The meta key of the state floor: the seq the state history is compacted to (0 = not compacted).
 const STATE_FLOOR_KEY: &str = "state_floor";
+
+/// The meta key of the event floor (M2-012c): `{"seq", "carry"}`. Events with `seq <= seq` were
+/// pruned by retention; `carry` is what the §5 validator knew at that point.
+const EVENT_FLOOR_KEY: &str = "event_floor";
+
+/// The meta key of the terminal sweep: the last `seq` whose terminal output retention checked.
+const TERMINAL_SWEPT_KEY: &str = "terminal_swept";
+
+/// At most this many events are read per retention phase per call; the hourly cron continues.
+pub const PRUNE_SCAN_LIMIT: u64 = 5_000;
+
+/// One day in milliseconds (retention settings are in days).
+pub const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 
 /// The four state scopes, in the order of the `snapshot` message.
 pub const SCOPES: [StateScope; 4] = [
@@ -331,8 +344,13 @@ impl<S: ThreadStore> ThreadCore<S> {
     }
 
     fn rebuild_validator(&mut self) -> Result<(), ApiError> {
-        let mut validator = SequenceValidator::new();
-        let mut from = 1;
+        let (floor, carry) = self.floor_record()?;
+        let mut validator = if floor > 0 {
+            SequenceValidator::resume(floor, carry)
+        } else {
+            SequenceValidator::new()
+        };
+        let mut from = floor + 1;
         while from <= self.head {
             let to = (from + REBUILD_CHUNK - 1).min(self.head);
             for envelope in self.store.read_range(from, to)? {
@@ -610,6 +628,179 @@ impl<S: ThreadStore> ThreadCore<S> {
         self.store.put_meta(STATE_FLOOR_KEY, &json!(floor))?;
         Ok(())
     }
+
+    // ---- retention (M2-012c) ----------------------------------------------------------------
+
+    /// The event floor: events with `seq <=` it were pruned by retention. `0` when none were.
+    pub fn event_floor(&self) -> Result<u64, ApiError> {
+        Ok(self.floor_record()?.0)
+    }
+
+    fn floor_record(&self) -> Result<(u64, ValidatorCarry), ApiError> {
+        let Some(record) = self.store.get_meta(EVENT_FLOOR_KEY)? else {
+            return Ok((0, ValidatorCarry::default()));
+        };
+        let seq = record.get("seq").and_then(Value::as_u64).unwrap_or(0);
+        let carry = record
+            .get("carry")
+            .cloned()
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|error| ApiError::internal(format!("event floor carry: {error}")))?
+            .unwrap_or_default();
+        Ok((seq, carry))
+    }
+
+    /// `GET /internal/threads/{id}/floor` (backups): the event floor with the states as of it
+    /// and the validator carry, so an import of the exported log can stand on it.
+    pub fn floor(&self) -> Result<Reply, ApiError> {
+        self.ensure_exists()?;
+        let (seq, carry) = self.floor_record()?;
+        let states = if seq > 0 {
+            self.states_at(seq)?
+        } else {
+            json!({})
+        };
+        Ok(Reply::new(
+            200,
+            json!({ "seq": seq, "states": states, "carry": carry }),
+        ))
+    }
+
+    /// `POST /internal/threads/{id}/prune` (the hourly cron, docs/specs/turn-event.md §6 step 6):
+    ///
+    /// 1. Events older than `events_ttl_ms` go, as a prefix of the log that ends at a task
+    ///    boundary and never at the head. The states as of the new floor stay (each scope keeps
+    ///    its latest change at or before it), so a catch-up from below the floor gets a snapshot
+    ///    from the floor.
+    /// 2. Terminal output (`Activity` of type `terminal`) older than `terminal_ttl_ms` is
+    ///    cleared in place: `output` becomes empty and `pruned: true` is set. The event and its
+    ///    `seq` stay, so the log stays gap-free.
+    ///
+    /// The scan stops at the first event that is not old enough (producer timestamps are in
+    /// order in practice; one out of order only delays the cut) and reads at most
+    /// [`PRUNE_SCAN_LIMIT`] events per phase. A deleted or empty thread is a no-op.
+    pub fn prune(
+        &mut self,
+        now_ms: u64,
+        events_ttl_ms: u64,
+        terminal_ttl_ms: u64,
+    ) -> Result<Reply, ApiError> {
+        if self.head == 0 || self.flag("deleted")? {
+            return Ok(Reply::new(
+                200,
+                json!({ "event_floor": 0, "pruned_events": 0, "cleared_terminal": 0 }),
+            ));
+        }
+        let before = self.event_floor()?;
+        let floor = self.prune_events(now_ms.saturating_sub(events_ttl_ms))?;
+        let cleared = self.clear_terminal_output(now_ms.saturating_sub(terminal_ttl_ms), floor)?;
+        Ok(Reply::new(
+            200,
+            json!({
+                "event_floor": floor,
+                "pruned_events": floor - before,
+                "cleared_terminal": cleared,
+            }),
+        ))
+    }
+
+    fn prune_events(&mut self, cutoff_ms: u64) -> Result<u64, ApiError> {
+        let (floor, carry) = self.floor_record()?;
+        let last = self.head.saturating_sub(1);
+        let mut validator = if floor > 0 {
+            SequenceValidator::resume(floor, carry)
+        } else {
+            SequenceValidator::new()
+        };
+        let mut cut: Option<(u64, ValidatorCarry)> = None;
+        let mut from = floor + 1;
+        let end = last.min(floor.saturating_add(PRUNE_SCAN_LIMIT));
+        'scan: while from <= end {
+            let to = (from + REBUILD_CHUNK - 1).min(end);
+            for envelope in self.store.read_range(from, to)? {
+                if !older_than(&envelope, cutoff_ms) {
+                    break 'scan;
+                }
+                validator.push(&envelope).map_err(|error| {
+                    ApiError::internal(format!("the stored log violates turn-event.md §5: {error}"))
+                })?;
+                if validator.at_task_boundary() {
+                    cut = Some((envelope.seq, validator.carry()));
+                }
+            }
+            from = to + 1;
+        }
+        let Some((cut, carry)) = cut else {
+            return Ok(floor);
+        };
+        for scope in SCOPES {
+            self.store.compact_states(scope, cut)?;
+        }
+        if cut > self.state_floor()? {
+            self.store.put_meta(STATE_FLOOR_KEY, &json!(cut))?;
+        }
+        self.store.delete_events_through(cut)?;
+        self.store
+            .put_meta(EVENT_FLOOR_KEY, &json!({ "seq": cut, "carry": carry }))?;
+        Ok(cut)
+    }
+
+    fn clear_terminal_output(&mut self, cutoff_ms: u64, floor: u64) -> Result<u64, ApiError> {
+        let swept = self
+            .store
+            .get_meta(TERMINAL_SWEPT_KEY)?
+            .and_then(|seq| seq.as_u64())
+            .unwrap_or(0)
+            .max(floor);
+        let end = self.head.min(swept.saturating_add(PRUNE_SCAN_LIMIT));
+        let mut from = swept + 1;
+        let mut checked = swept;
+        let mut cleared = 0;
+        'scan: while from <= end {
+            let to = (from + REBUILD_CHUNK - 1).min(end);
+            for mut envelope in self.store.read_range(from, to)? {
+                if !older_than(&envelope, cutoff_ms) {
+                    break 'scan;
+                }
+                checked = envelope.seq;
+                if let Event::Activity(activity) = &mut envelope.event
+                    && activity.activity_type == ActivityType::Terminal
+                    && let Some(content) = activity.content.as_mut()
+                    && content
+                        .get("output")
+                        .and_then(Value::as_str)
+                        .is_some_and(|output| !output.is_empty())
+                {
+                    content.insert("output".to_owned(), json!(""));
+                    content.insert("pruned".to_owned(), json!(true));
+                    self.store.rewrite_event(&envelope)?;
+                    cleared += 1;
+                }
+            }
+            from = to + 1;
+        }
+        if checked > swept {
+            self.store.put_meta(TERMINAL_SWEPT_KEY, &json!(checked))?;
+        }
+        Ok(cleared)
+    }
+}
+
+/// The event floor an import stands on (`POST /internal/threads/{id}/import`, M2-012c).
+#[derive(Debug, Clone, Deserialize)]
+pub struct ImportFloor {
+    pub seq: u64,
+    #[serde(default)]
+    pub states: Map<String, Value>,
+    #[serde(default)]
+    pub carry: ValidatorCarry,
+}
+
+/// `true` when the envelope's timestamp is before `cutoff_ms`. An unparsable timestamp is never
+/// old: retention keeps what it cannot date.
+fn older_than(envelope: &Envelope, cutoff_ms: u64) -> bool {
+    parse_timestamp(&envelope.ts).is_some_and(|ts| ts < cutoff_ms)
 }
 
 impl<S: ThreadStore + Clone> ThreadCore<S> {
@@ -863,6 +1054,7 @@ impl<S: ThreadStore> ThreadCore<S> {
                 "workspace": info.get("workspace").cloned().unwrap_or(Value::Null),
                 "permission_mode": info.get("permission_mode").cloned().unwrap_or(Value::Null),
                 "head_seq": self.head,
+                "event_floor": self.event_floor()?,
                 "states": states,
             }),
         ))
@@ -989,7 +1181,8 @@ impl<S: ThreadStore> ThreadCore<S> {
     pub fn export(&self) -> Result<Reply, ApiError> {
         self.ensure_exists()?;
         let mut lines = String::new();
-        for envelope in self.store.read_range(1, self.head)? {
+        let floor = self.event_floor()?;
+        for envelope in self.store.read_range(floor + 1, self.head)? {
             let line = serde_json::to_string(&envelope)
                 .map_err(|error| ApiError::internal(format!("export: {error}")))?;
             lines.push_str(&line);
@@ -1008,9 +1201,14 @@ impl<S: ThreadStore> ThreadCore<S> {
     /// (its log is purged, so the import also clears the deleted mark). `409 thread_exists`
     /// otherwise. No command is queued: a run that was in progress at export time comes back
     /// as running with no runner, and `POST .../cancel` ends it.
+    ///
+    /// A log that retention pruned (M2-012c) is exported from its event floor; `floor` (from
+    /// `GET /internal/threads/{id}/floor`) then gives the floor's `seq`, the states as of it and
+    /// the validator carry, and the first event must be `seq + 1`.
     pub fn import(
         &mut self,
         info: &Map<String, Value>,
+        floor: Option<ImportFloor>,
         events: Vec<Envelope>,
         now_ms: u64,
     ) -> Result<Reply, ApiError> {
@@ -1039,9 +1237,28 @@ impl<S: ThreadStore> ThreadCore<S> {
         if self.flag("deleted")? {
             self.store.put_meta("deleted", &Value::Bool(false))?;
         }
+        let base = floor.as_ref().map_or(0, |floor| floor.seq);
         self.validator = SequenceValidator::new();
+        if let Some(floor) = floor.filter(|floor| floor.seq > 0) {
+            for (name, state) in &floor.states {
+                let scope: StateScope = serde_json::from_value(json!(name)).map_err(|_| {
+                    ApiError::invalid_request(format!("unknown state scope {name} in the floor"))
+                })?;
+                self.store.put_state(scope, floor.seq, state)?;
+            }
+            self.store.put_meta(STATE_FLOOR_KEY, &json!(floor.seq))?;
+            self.store.put_meta(
+                EVENT_FLOOR_KEY,
+                &json!({ "seq": floor.seq, "carry": floor.carry }),
+            )?;
+            self.validator = SequenceValidator::resume(floor.seq, floor.carry);
+            self.head = floor.seq;
+        }
         for (index, mut envelope) in events.into_iter().enumerate() {
-            let expected = u64::try_from(index).unwrap_or(u64::MAX).saturating_add(1);
+            let expected = u64::try_from(index)
+                .unwrap_or(u64::MAX)
+                .saturating_add(base)
+                .saturating_add(1);
             if envelope.seq != expected {
                 return Err(ApiError::invalid_request(format!(
                     "event {expected} has seq {}; the export must be complete and in order",

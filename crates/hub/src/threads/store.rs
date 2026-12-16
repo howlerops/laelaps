@@ -139,6 +139,11 @@ pub trait ThreadStore {
     fn append_event(&mut self, envelope: &Envelope) -> StoreResult<()>;
     /// Envelopes with `from <= seq <= to`, in order.
     fn read_range(&self, from: u64, to: u64) -> StoreResult<Vec<Envelope>>;
+    /// Deletes every event with `seq <= through` (retention, M2-012c). The head event is never
+    /// among them, so [`ThreadStore::head_seq`] does not move.
+    fn delete_events_through(&mut self, through: u64) -> StoreResult<()>;
+    /// Replaces the stored envelope with the same `seq` (retention clears old terminal output).
+    fn rewrite_event(&mut self, envelope: &Envelope) -> StoreResult<()>;
 
     // ---- runs ----
     fn put_run(&mut self, run: &RunRecord) -> StoreResult<()>;
@@ -250,6 +255,25 @@ impl ThreadStore for MemoryStore {
             .filter(|envelope| envelope.seq >= from && envelope.seq <= to)
             .cloned()
             .collect())
+    }
+
+    fn delete_events_through(&mut self, through: u64) -> StoreResult<()> {
+        self.log.retain(|envelope| envelope.seq > through);
+        Ok(())
+    }
+
+    fn rewrite_event(&mut self, envelope: &Envelope) -> StoreResult<()> {
+        match self
+            .log
+            .iter_mut()
+            .find(|stored| stored.seq == envelope.seq)
+        {
+            Some(stored) => {
+                *stored = envelope.clone();
+                Ok(())
+            }
+            None => Err(StoreError::new(format!("no event {}", envelope.seq))),
+        }
     }
 
     fn put_run(&mut self, run: &RunRecord) -> StoreResult<()> {

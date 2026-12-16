@@ -3179,6 +3179,7 @@ items:
     title: 'hub: TTL pruning of thread events by the hourly cron (events 90 d, terminal streams 30 d, per-org override)'
     milestone: M2
     phase: P4
+    status: "done"
     deps: [M2-012]
     paths:
       - 'crates/hub/src/threads/**'
@@ -3192,6 +3193,7 @@ items:
       - 'The scheduled() handler prunes events older than the TTL; terminal streams after 30 d; a per-org override; the test fires it through /__scheduled'
     verify:
       - 'bash scripts/hub-test.sh retention'
+    evidence: 'ThreadCore::prune cuts the event log at the last task boundary older than the org''s event period (never the head), keeps the states as of the cut and the validator''s carry as an event floor, and clears terminal Activity output older than the terminal period in place (output '''', pruned true). The hourly cron sweeps thread_hosts 50 a run (cursor in D1 retention_sweep, migration 0024) with each org''s periods; GET/PUT /v1/retention (viewer/admin, audited org.retention.set) sets them. Thread info reports event_floor; catch-up and export start after it; backups carry the floor and restore rebuilds from it. Spec turn-event 6 step 6, client-api 5.13. hub lib 358 passed, hub-test retention 2 passed, backups 1, thread_do 7, d1_schema 17, clippy native and wasm32 clean. The work lives in retention/ rather than tasks/reconcile.rs. Report: docs/ledger/reports/M2-012c.md'
 
   - id: M2-013
     title: 'hub: Workers Logs / Analytics Engine metrics + rate limiting'
