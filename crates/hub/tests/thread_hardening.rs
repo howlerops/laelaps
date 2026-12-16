@@ -391,6 +391,12 @@ impl ThreadStore for Probe {
     fn append_event(&mut self, envelope: &Envelope) -> StoreResult<()> {
         self.inner.append_event(envelope)
     }
+    fn delete_events_through(&mut self, through: u64) -> StoreResult<()> {
+        self.inner.delete_events_through(through)
+    }
+    fn rewrite_event(&mut self, envelope: &Envelope) -> StoreResult<()> {
+        self.inner.rewrite_event(envelope)
+    }
     fn read_range(&self, from: u64, to: u64) -> StoreResult<Vec<Envelope>> {
         if self.fail_reads.get() {
             return Err(hub::threads::StoreError::new("disk on fire"));

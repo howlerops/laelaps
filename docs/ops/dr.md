@@ -113,6 +113,10 @@ DO SQLite storage has no Time Travel.
   task row and `thread_hosts` row come back, and no push is sent for the replayed events. A run
   that was in progress at backup time comes back as running with no runner: cancel it. The
   thread's attachments are not in the backup.
+- A thread that retention has pruned (client-api.md §5.13) is backed up from its event floor:
+  the manifest entry's `floor` holds the floor seq, the states as of it and the validator's
+  carry, and the restore rebuilds the log from there with the same floor. Events pruned before
+  the backup are not in it.
 - Restore into a new account or a rebuilt hub: copy the bucket's `dr/` prefix across first
   (`rclone` or `wrangler r2 object get/put`), restore D1 (above) so the `backups` row exists,
   then restore as above.

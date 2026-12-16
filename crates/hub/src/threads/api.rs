@@ -32,6 +32,9 @@
 //! | `POST /internal/threads/{id}/init`                | `{machine_id, agent, workspace, permission_mode, title, detached?}` |
 //! | `POST /internal/threads/{id}/local-prompts`      | `{task_id, message_id, parts, actor}` from a terminal prompt; queued like `POST /prompts` |
 //! | `POST /internal/threads/{id}/interrupt-answers`   | `{answer_id, interrupt_id, outcome, actor}` from a terminal answer; `{status, resolved_by?, message}` |
+//! | `POST /internal/threads/{id}/import`              | `{info, floor?, events}` from a backup (M2-015b); `201` |
+//! | `GET  /internal/threads/{id}/floor`               | `{seq, states, carry}`: the retention floor (M2-012c) |
+//! | `POST /internal/threads/{id}/prune`               | `{events_ttl_ms, terminal_ttl_ms}`: retention (M2-012c) |
 //!
 //! The subscription WebSocket (`GET /v1/threads/{id}/subscribe`) needs the runtime and lives in
 //! `do/thread.rs`; its messages come from [`ThreadCore::catch_up`].
@@ -272,7 +275,17 @@ fn route<S: ThreadStore>(
         }
         ("POST", ["internal", "threads", _, "import"]) => {
             let body: ImportBody = parse_body(&request.body)?;
-            core.import(&body.info, body.events, now_ms)
+            core.import(&body.info, body.floor, body.events, now_ms)
+        }
+        ("GET", ["internal", "threads", _, "floor"]) => core.floor(),
+        ("POST", ["internal", "threads", _, "prune"]) => {
+            #[derive(Deserialize)]
+            struct PruneBody {
+                events_ttl_ms: u64,
+                terminal_ttl_ms: u64,
+            }
+            let body: PruneBody = parse_body(&request.body)?;
+            core.prune(now_ms, body.events_ttl_ms, body.terminal_ttl_ms)
         }
         ("POST", ["internal", "threads", _, "init"]) => {
             let info: Map<String, Value> = parse_body(&request.body)?;
@@ -291,6 +304,8 @@ fn route<S: ThreadStore>(
 struct ImportBody {
     #[serde(default)]
     info: Map<String, Value>,
+    #[serde(default)]
+    floor: Option<super::core::ImportFloor>,
     events: Vec<protocol::turn_event::Envelope>,
 }
 

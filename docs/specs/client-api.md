@@ -191,7 +191,7 @@ them when absent. Threads started on the runner itself (TUI, `/rc`) appear throu
 - A deleted thread (`DELETE /v1/threads/{thread_id}`) is `404 not_found` on every
   `/v1/threads/{thread_id}/...` route, the same answer as an unknown thread, and is not listed.
 
-**`GET /v1/threads/{thread_id}`** → 200 `{ "thread_id", "title", "machine_id", "agent", "workspace", "head_seq", "states": { "session": {…}, "usage": {…}, "thread": {…} } }`
+**`GET /v1/threads/{thread_id}`** → 200 `{ "thread_id", "title", "machine_id", "agent", "workspace", "head_seq", "event_floor", "states": { "session": {…}, "usage": {…}, "thread": {…} } }`
 (same `states` as the subscription `snapshot` message).
 
 **`GET /v1/threads/{thread_id}/subscribe?after=<seq>`**: WebSocket, turn-event.md §6.
@@ -227,7 +227,7 @@ The audit log keeps the `thread.*` rows (they name ids, not content).
 `Content-Type: application/x-ndjson`, `Cache-Control: no-store`: the stored event log as JSONL,
 one turn-event envelope per line in `seq` order, each line ending in `\n`. Secrets are redacted
 before events are stored (M2-012), so the export is redacted too. 404 for an unknown or deleted
-thread.
+thread. After retention has pruned the log (§5.13) the export starts at `event_floor + 1`.
 
 ### 5.3 Prompts and pending tasks
 
@@ -443,7 +443,7 @@ An org's thread logs, copied to R2 for disaster recovery (docs/ops/dr.md). Owner
 route. A backup covers the org's threads in `thread_id` order, 25 a call: the first page is
 written by the create, the rest by `continue`. Each thread is its export (§5.2c) at
 `dr/{org}/{backup}/threads/{thread}.jsonl` in the `BACKUPS` bucket; `manifest.json` beside them
-lists each thread's host machine and info. A deleted or never-created thread is counted in
+lists each thread's host machine, info and, for a pruned thread, its event floor (§5.13). A deleted or never-created thread is counted in
 `skipped_count` and not written. A backup is `{ "id", "status": "running" | "complete",
 "created_at_ms", "updated_at_ms", "thread_count", "skipped_count", "bytes" }`.
 
@@ -495,6 +495,22 @@ Audited as `org_secret.test`.
 
 **`DELETE /v1/secrets/{name}`** → 200 `{ "deleted": name }`; **404** when there is none. Audited
 as `org_secret.delete`.
+
+### 5.13 Retention
+
+How long the hub keeps an org's thread events (plan §4.2). The hourly job prunes each thread:
+events older than `event_retention_days` go, cut at a task boundary, and terminal output older
+than `terminal_retention_days` is cleared in place (turn-event.md §6 step 6). A thread's info
+(`GET /v1/threads/{id}`) reports `event_floor`, the last pruned seq (0 when none).
+
+**`GET /v1/retention`** (viewer) → 200 `{ "event_retention_days", "terminal_retention_days" }`;
+the defaults are 90 and 30.
+
+**`PUT /v1/retention`** (admin) `{ "event_retention_days"?, "terminal_retention_days"? }` → 200,
+the same shape. Each is a whole number of days from 1 to 3650, and at least one is set; any
+other field is **400**. A shorter period applies on the next sweep, which reaches every thread
+within a few runs (50 threads a run). Audited as `org.retention.set` with the old and new
+values.
 
 ## 6. Who emits what
 

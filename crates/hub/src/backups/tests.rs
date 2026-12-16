@@ -119,6 +119,21 @@ impl Threads for Dos {
         Ok(self.export_text(thread_id))
     }
 
+    async fn floor(&self, thread_id: &str) -> Result<Option<Value>, ApiError> {
+        Ok(
+            match self.call(
+                thread_id,
+                "GET",
+                &format!("/internal/threads/{thread_id}/floor"),
+                None,
+                Value::Null,
+            ) {
+                (200, floor) => Some(floor),
+                _ => None,
+            },
+        )
+    }
+
     async fn import(&self, thread_id: &str, body: &Value) -> Result<(u16, Value), ApiError> {
         Ok(self.call(
             thread_id,
