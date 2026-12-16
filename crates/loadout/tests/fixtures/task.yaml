@@ -1,0 +1,10 @@
+# The task layer.
+harness: omp
+commands:
+  ship: { prompt: Open a PR for this branch. }
+hooks:
+  fmt: ~
+subagents:
+  reviewer: { description: Strict reviewer, prompt: Be strict. }
+env:
+  TASK_ID: t-42

@@ -2,7 +2,7 @@
 
 _Rewritten by `scripts/ledger-status.py` on every ledger commit._
 
-done 232/325 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
+done 236/325 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
 
 ## Per phase
 
@@ -13,7 +13,7 @@ done 232/325 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | P2 | 81 | 75 | 0 |
 | P3 | 68 | 68 | 0 |
 | P4 | 68 | 39 | 0 |
-| P5 | 30 | 0 | 0 |
+| P5 | 30 | 4 | 0 |
 | P6 | 24 | 0 | 0 |
 | P7 | 5 | 1 | 0 |
 
@@ -66,9 +66,6 @@ done 232/325 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 
 | Item | Owner | Lane | Status | Title |
 | ---- | ----- | ---- | ------ | ----- |
-| M0-004 | leader | docs | todo | Decide A2A 1.0 type source for the A2A edge (crate vs codegen) |
-| M0-005 | worker | rust | todo | protocol::a2a — A2A 1.0 types + 1.0 fixtures (edge only) |
-| M0-007 | worker | rust | todo | protocol::agui — AG-UI 1.0 event types (edge only) |
 | M1A-005a | worker | rust | todo | A2A edge OUT: Agent Card per fleet agent + SendMessage + GetTask (hub Worker routes) |
 | M1A-005b | worker | rust | todo | A2A edge OUT: TurnEvent→A2A mapping + SendStreamingMessage + SubscribeToTask (SSE) |
 | M1A-005c | worker | rust | todo | A2A edge OUT: ListTasks, CancelTask, extension negotiation |
@@ -81,7 +78,6 @@ done 232/325 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | M2-007 | worker | rust | todo | AG-UI edge adapter: TurnEvent→AG-UI (+ golden) and HTTP+SSE routes |
 | M2B-018 | worker | rust | todo | Runner relays private BYO A2A agents through the tunnel |
 | M2B-review | leader | rust | todo | M2b exit review |
-| M5-001 | worker | rust | todo | loadout: schema, merge, JSON Schema export |
 | M5-002 | worker | rust | todo | loadout render: claude |
 | M5-003 | worker | rust | todo | loadout render: codex |
 | M5-004 | worker | rust | todo | loadout render: opencode |

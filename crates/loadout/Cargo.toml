@@ -5,3 +5,11 @@ edition.workspace = true
 license.workspace = true
 publish = false
 description = "Loadouts: YAML model, org/workspace/task merge, per-harness renderers."
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+# YAML: the maintained fork of serde_yaml (pure Rust libyaml port, builds for wasm32).
+serde_yaml_ng = "0.10"
+schemars = "1"

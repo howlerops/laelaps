@@ -1,0 +1,1 @@
+{"jsonrpc": "2.0", "id": 4, "result": {"tasks": [{"id": "task-1", "contextId": "ctx-1", "status": {"state": "TASK_STATE_FAILED"}}], "nextPageToken": "abc", "pageSize": 1, "totalSize": 2}}

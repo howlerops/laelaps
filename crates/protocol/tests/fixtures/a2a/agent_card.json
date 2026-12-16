@@ -1,0 +1,25 @@
+{
+  "name": "sprite-machine coder",
+  "description": "Writes and runs code in a sandbox.",
+  "supportedInterfaces": [
+    {"url": "https://hub.example.com/a2a/v1", "protocolBinding": "JSONRPC", "protocolVersion": "1.0"},
+    {"url": "https://hub.example.com/a2a/rest", "protocolBinding": "HTTP+JSON", "protocolVersion": "1.0", "tenant": "acme"}
+  ],
+  "provider": {"url": "https://example.com", "organization": "Example"},
+  "version": "2.0.0",
+  "documentationUrl": "https://example.com/docs",
+  "capabilities": {
+    "streaming": true,
+    "pushNotifications": true,
+    "extensions": [{"uri": "https://example.com/ext/flows/v1", "description": "Flow runs", "required": false, "params": {"max": 3}}],
+    "extendedAgentCard": true
+  },
+  "securitySchemes": {"bearer": {"httpAuthSecurityScheme": {"scheme": "Bearer"}}},
+  "securityRequirements": [{"schemes": {"bearer": {"list": []}}}],
+  "defaultInputModes": ["text/plain", "application/json"],
+  "defaultOutputModes": ["text/plain"],
+  "skills": [
+    {"id": "fix-bug", "name": "Fix a bug", "description": "Finds and fixes a failing test.", "tags": ["code"], "examples": ["Fix the failing test in crates/hub"], "inputModes": ["text/plain"], "outputModes": ["text/plain"]}
+  ],
+  "iconUrl": "https://example.com/icon.png"
+}

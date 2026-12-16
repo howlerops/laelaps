@@ -1,0 +1,13 @@
+# The workspace layer: replaces one skill, removes a harness, tightens the allowlist.
+harness: claude
+harnesses:
+  opencode: ~
+skills:
+  planning: { path: .agents/skills/planning }
+mcp_servers:
+  db: { type: sse, url: "https://db.internal.example.com/sse", headers: { X-Team: core } }
+network:
+  allow: [github.com]
+  locked: true
+env:
+  CI: ~

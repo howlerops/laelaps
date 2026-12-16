@@ -1,0 +1,13 @@
+{
+  "jsonrpc": "2.0",
+  "id": "req-1",
+  "result": {
+    "task": {
+      "id": "task-1",
+      "contextId": "ctx-1",
+      "status": {"state": "TASK_STATE_COMPLETED", "timestamp": "2026-12-16T01:02:03.456Z"},
+      "artifacts": [{"artifactId": "art-1", "name": "summary", "parts": [{"text": "It is a PDF."}]}],
+      "history": [{"messageId": "msg-1", "role": "ROLE_USER", "parts": [{"text": "Summarize this file"}]}]
+    }
+  }
+}
