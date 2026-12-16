@@ -376,3 +376,4 @@
 2026-12-16 wave F part 11: M5C-007 human gate (Interrupt, deadline, on_timeout), built-in action registry and subflow inputs and budget slice. Leader did it itself.
 2026-12-16 wave F part 12: M5C-010 flow runs as TurnEvents (steps, subagents, flow state, gate pause and resume), goldens recorded from the real engine. Leader did it itself.
 2026-12-16 wave F part 13: M5C-013 flow triggers (GitHub webhooks, schedules, manual runs) done. Leader did it itself.
+2026-12-16 wave F part 14: M1A-005a A2A edge out (keys, agents, card, SendMessage, GetTask) done; hub bundle trimmed under budget, discovered M2-004a (A2A Worker split). Leader did it itself.

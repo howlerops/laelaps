@@ -229,3 +229,43 @@ builds and checks both bundles: the hub at 980,079 bytes (957.1 KiB) and the Flo
 
 The hub has about 67 KB of gzip headroom left. The next large hub feature should check the tracer's
 number before it lands, and the per-crate table above is the place to look for savings.
+
+## After M1A-005a (2026-12-16)
+
+The hub grew with each P6 feature; the tracer's numbers (gzip -9 of `index_bg.wasm` plus
+`index.js`, after `cli wasm strip-names`):
+
+| Hub after | Bundle gzip -9 |
+| --- | ---: |
+| M5C-002 (Flow DO moved out) | 980,079 |
+| M5C-010 flow turns (PR 38) | 985,004 |
+| M5C-013 flow triggers (PR 39) | 1,011,155 |
+| M1A-005a A2A out, first build | 1,057,679 |
+| M1A-005a as merged | 1,048,230 |
+
+A2A out added about 46 KB at first. Taking pieces out one at a time showed about 8 KB for the key
+and agent admin routes, about 21 KB for the JSON-RPC path after key auth (4 KB of it the task projection) and the rest for the route,
+key auth and the card. These trims brought it under the budget, with no behaviour change:
+
+- `a2a-edge` reads `SendMessage` params by hand (`SendParams`) instead of deserializing
+  `SendMessageRequest`, and builds the JSON-RPC answer as a `Value`, so `Response<T>`'s flattened
+  serializer is not made once per result type.
+- The agent's workspace is checked by hand, not by deserializing `tunnel::Workspace`.
+- One `ThreadDo::post` serves create and prompt; `put_agent` reads its answer with
+  `agent_by_id`.
+- `a2a::routes::run` awaits the JSON-RPC handler and the admin handler as boxed futures, so their
+  state machines are not inlined into the route's (about 2 KB). Boxing is not a general win:
+  boxing each admin route separately, or the Machine DO's `driver::handle_text`, made the bundle
+  1.4 to 2.7 KB larger. Measure each one.
+- Replacing `json!` with a small object builder made it 550 bytes larger, so `json!` stays.
+
+**The hub is full: about 350 bytes of headroom.** The next hub feature needs room first. The
+plan is an A2A Worker (`sm-hub-a2a`, like `sm-hub-flows`) for the A2A edge out and the A2A edge
+in (M2-004 registry, M2-005 ingest), which the hub reaches by a service binding. Two things to
+design first: the A2A Worker needs the Thread DO (bound by `script_name = "sm-hub"`) while the
+hub binds the A2A Worker, and Cloudflare deploys a binding's target before the Worker that binds
+it, so the two cannot bind each other on a first deploy; and the hub crate exports its
+`#[event]` handlers and DOs, so a second Worker cannot depend on it as it is. A small
+`hub-core` library crate (Db, auth, threads API types) with two thin Worker crates on top is the
+likely shape. Until then, the largest functions (twiggy) are the Thread DO's `fetch` (about
+131 KB raw) and the Machine DO's `enqueue` (about 114 KB raw).

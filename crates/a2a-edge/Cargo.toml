@@ -5,3 +5,8 @@ edition.workspace = true
 license.workspace = true
 publish = false
 description = "A2A 1.0 edge adapter: client for BYO agents (in) and server for our agents and flows (out)."
+
+[dependencies]
+protocol = { path = "../protocol" }
+serde.workspace = true
+serde_json.workspace = true

@@ -845,6 +845,7 @@ items:
     title: 'A2A edge OUT: Agent Card per fleet agent + SendMessage + GetTask (hub Worker routes)'
     milestone: M1a
     phase: P5
+    status: "done"
     deps: [M0-005, M2-008, M2B-002]
     paths:
       - 'crates/a2a-edge/src/server/card*'
@@ -863,6 +864,7 @@ items:
     verify:
       - 'cargo test -p a2a-edge --test server_basic'
       - 'bash scripts/hub-test.sh a2a_basic'
+    evidence: 'Hub A2A edge out: keys and agents admin routes (migration 0026), card per agent, JSON-RPC SendMessage (new thread or next prompt with referenceTaskIds, ids derived from key and messageId) and GetTask projecting the Thread DO log; A2A-Version and per-org key auth. server_basic 14 passed, a2a_basic live 2 passed, hub 394 lib tests; tracer hub bundle 1,048,230 gzip (not raised). Discovered M2-004a (A2A Worker split). Report: docs/ledger/reports/M1A-005a.md'
 
   - id: M1A-005b
     title: 'A2A edge OUT: TurnEvent→A2A mapping + SendStreamingMessage + SubscribeToTask (SSE)'
@@ -1882,11 +1884,36 @@ items:
     verify:
       - 'bash scripts/hub-test.sh oauth'
 
+  - id: M2-004a
+    title: 'A2A Worker split: sm-hub-a2a beside the hub (room for the A2A edge in)'
+    milestone: M2
+    phase: P5
+    size: M
+    risk: high
+    deps: [M1A-005a]
+    paths:
+      - 'crates/hub-core/**'
+      - 'crates/a2a-worker/**'
+      - 'crates/hub/src/a2a/**'
+      - 'crates/hub/wrangler*.toml'
+      - 'crates/cli/src/e2e/tracer.rs'
+    context:
+      - 'docs/spikes/hub-size.md "After M1A-005a" (the hub has about 350 bytes of gzip headroom)'
+      - 'docs/ledger/reports/M1A-005a.md (discovered 1)'
+      - 'https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/'
+    acceptance:
+      - 'The A2A routes (/v1/a2a/*, /a2a/*) are served by a Worker of their own that the hub reaches by a service binding; behaviour and client-api.md §5.15 unchanged'
+      - 'A first deploy works with no circular binding: the A2A Worker reaches the Thread DOs and D1 without the hub binding it back first (or the order is documented and checked)'
+      - 'The tracer builds and checks every Worker bundle; the hub has at least 40 KB of gzip headroom after the move'
+    verify:
+      - 'cargo run -p cli -- e2e tracer'
+      - 'bash scripts/hub-test.sh a2a_basic'
+
   - id: M2-004
     title: 'A2A edge IN: BYO agent registry with SSRF guard + card verification'
     milestone: M2
     phase: P5
-    deps: [M2-003a, M0-005, M2B-002]
+    deps: [M2-003a, M0-005, M2B-002, M2-004a]
     paths:
       - 'crates/a2a-edge/src/client/registry*'
       - 'crates/hub/src/a2a/registry*'
