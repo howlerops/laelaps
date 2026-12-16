@@ -48,6 +48,7 @@ pub fn router(env: Env) -> Router {
         .merge(crate::members::routes::member_routes())
         .merge(crate::presets::routes::preset_routes())
         .merge(crate::backups::routes::backup_routes())
+        .merge(crate::secrets::routes::secret_routes())
         .merge(crate::threads::routes::thread_routes())
         .merge(crate::machines::routes::machine_routes())
         .merge(crate::devices::routes::device_routes())
@@ -82,7 +83,8 @@ async fn queue(
 }
 
 /// The Cron Trigger (wrangler.toml `[triggers]`): purges expired device pairings and old
-/// attempt counters, expired GitHub sign-in requests, codes and invites (M2-003e), old NOTIFY retry records (M2-011b) and attachments never uploaded (M2-009a), and reconciles the task index (M2-010a).
+/// attempt counters, expired GitHub sign-in requests, codes and invites (M2-003e), old NOTIFY retry records (M2-011b) and attachments never uploaded (M2-009a), re-wraps org credentials during a master key rotation
+/// (M2-002), and reconciles the task index (M2-010a).
 #[event(scheduled)]
 async fn scheduled(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
     crate::devices::routes::purge_scheduled(&env).await;
@@ -90,6 +92,7 @@ async fn scheduled(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
     purge_subscribe_tickets(&env).await;
     purge_notify_settled(&env).await;
     crate::attachments::routes::sweep_scheduled(&env).await;
+    crate::secrets::routes::rewrap_scheduled(&env).await;
     crate::tasks::reconcile::run(&env).await;
 }
 

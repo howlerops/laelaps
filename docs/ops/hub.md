@@ -70,3 +70,6 @@ Var `BOOTSTRAP_OWNER_GITHUB_LOGIN` (optional, M2-003f): set it to the GitHub log
 
 Generate the master key with `openssl rand -base64 32`. Never paste any of these into chat,
 a commit, a log or the ledger.
+
+The master key can come from a Secrets Store binding instead (`MASTER_KEY_STORE`, commented in
+`wrangler.toml`). Rotating it, and the per-credential rotation, are in docs/ops/secrets.md.
