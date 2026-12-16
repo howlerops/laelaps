@@ -20,6 +20,7 @@ use a2a_edge::client::registry::UrlPolicy;
 use super::forward::DEV_FIXTURES_HEADER;
 use super::registry;
 use super::registry_net::WorkerNet;
+use super::stream;
 use super::{AgentBackend, Threads, agent_for, authenticate_key, gate, handle};
 use crate::auth::dev_fixtures_enabled;
 use crate::auth::github_routes::hub_origin;
@@ -228,7 +229,7 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
             let key = authenticate_key(&db, authorization(headers), now).await?;
             let agent = agent_for(&db, &key, id).await?;
             if card {
-                return Ok((200, agent.card(&origin)));
+                return Ok(json(200, agent.card(&origin)));
             }
             let version = headers
                 .get(VERSION_HEADER)
@@ -241,11 +242,27 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
                 agent: &agent,
                 now_ms: now,
             };
+            if let Some(call) = a2a_edge::server::stream::streaming_call(version, &bytes) {
+                // SendStreamingMessage, SubscribeToTask (M1A-005b): an SSE answer.
+                let (id, call) = match call {
+                    Ok(call) => call,
+                    Err(body) => return Ok(json(200, body)),
+                };
+                let target: std::pin::Pin<Box<dyn std::future::Future<Output = _> + '_>> =
+                    Box::pin(backend.stream_target(id.clone(), call));
+                return Ok(match target.await {
+                    Ok((thread_id, stream)) => match stream::open(&env, &thread_id, stream).await {
+                        Ok(response) => response,
+                        Err(error) => json(200, rpc_error_body(id, error)),
+                    },
+                    Err(error) => json(200, a2a_edge::server::rpc::error_body(id, error)),
+                });
+            }
             // Boxed, so its state machine is not inlined into this one (bundle size).
             let answer: std::pin::Pin<Box<dyn std::future::Future<Output = Value> + '_>> =
                 Box::pin(a2a_edge::server::rpc::handle(&mut backend, version, &bytes));
             let answer = answer.await;
-            return Ok((200, answer));
+            return Ok(json(200, answer));
         }
         // An admin route with a session.
         let body: Value = parse_body(&bytes)?;
@@ -279,7 +296,7 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
                     now,
                     &request_id,
                 ));
-            return answer.await;
+            return answer.await.map(|(status, body)| json(status, body));
         }
         let admin: std::pin::Pin<Box<dyn std::future::Future<Output = _> + '_>> = Box::pin(handle(
             &db,
@@ -292,15 +309,26 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
             now,
             &request_id,
         ));
-        admin.await
+        admin.await.map(|(status, body)| json(status, body))
     }
     .await;
     match result {
-        Ok((status, body)) => (
-            StatusCode::from_u16(status).unwrap_or(StatusCode::OK),
-            Json(body),
-        )
-            .into_response(),
+        Ok(response) => response,
         Err(error) => error_response(&error),
     }
+}
+
+fn json(status: u16, body: Value) -> Response {
+    (
+        StatusCode::from_u16(status).unwrap_or(StatusCode::OK),
+        Json(body),
+    )
+        .into_response()
+}
+
+/// A stream that could not open, as a JSON-RPC internal error.
+fn rpc_error_body(id: protocol::a2a::rpc::Id, error: ApiError) -> Value {
+    let error =
+        protocol::a2a::rpc::RpcError::new(protocol::a2a::rpc::codes::INTERNAL_ERROR, error.message);
+    a2a_edge::server::rpc::error_body(id, error)
 }

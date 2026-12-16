@@ -1,0 +1,393 @@
+{
+  "items": [
+    {
+      "statusUpdate": {
+        "taskId": "tk_1",
+        "contextId": "th_1",
+        "status": {
+          "state": "TASK_STATE_WORKING",
+          "timestamp": "2026-12-16T10:00:02.000Z"
+        },
+        "metadata": {
+          "ext/seq": 2
+        }
+      }
+    },
+    {
+      "statusUpdate": {
+        "taskId": "tk_1",
+        "contextId": "th_1",
+        "status": {
+          "state": "TASK_STATE_WORKING",
+          "message": {
+            "messageId": "tk_1:6",
+            "contextId": "th_1",
+            "taskId": "tk_1",
+            "role": "ROLE_AGENT",
+            "parts": [
+              {
+                "data": {
+                  "message_id": "msg_r1",
+                  "text": "Look at main.rs"
+                },
+                "metadata": {
+                  "ext/kind": "reasoning"
+                }
+              }
+            ],
+            "extensions": [
+              "https://github.com/howlerops/sprite-machine/a2a/ext/turn-event/v1"
+            ]
+          },
+          "timestamp": "2026-12-16T10:00:06.000Z"
+        },
+        "metadata": {
+          "ext/seq": 6
+        }
+      }
+    },
+    {
+      "statusUpdate": {
+        "taskId": "tk_1",
+        "contextId": "th_1",
+        "status": {
+          "state": "TASK_STATE_WORKING",
+          "message": {
+            "messageId": "tk_1:7",
+            "contextId": "th_1",
+            "taskId": "tk_1",
+            "role": "ROLE_AGENT",
+            "parts": [
+              {
+                "data": {
+                  "type": "ToolCallStart",
+                  "tool_call_id": "tc_1",
+                  "title": "Read src/main.rs",
+                  "kind": "read",
+                  "status": "pending"
+                },
+                "metadata": {
+                  "ext/kind": "tool"
+                }
+              }
+            ],
+            "extensions": [
+              "https://github.com/howlerops/sprite-machine/a2a/ext/turn-event/v1"
+            ]
+          },
+          "timestamp": "2026-12-16T10:00:07.000Z"
+        },
+        "metadata": {
+          "ext/seq": 7
+        }
+      }
+    },
+    {
+      "statusUpdate": {
+        "taskId": "tk_1",
+        "contextId": "th_1",
+        "status": {
+          "state": "TASK_STATE_WORKING",
+          "message": {
+            "messageId": "tk_1:8",
+            "contextId": "th_1",
+            "taskId": "tk_1",
+            "role": "ROLE_AGENT",
+            "parts": [
+              {
+                "data": {
+                  "type": "ToolCallArgs",
+                  "tool_call_id": "tc_1",
+                  "raw_input": {
+                    "path": "src/main.rs"
+                  }
+                },
+                "metadata": {
+                  "ext/kind": "tool"
+                }
+              }
+            ],
+            "extensions": [
+              "https://github.com/howlerops/sprite-machine/a2a/ext/turn-event/v1"
+            ]
+          },
+          "timestamp": "2026-12-16T10:00:08.000Z"
+        },
+        "metadata": {
+          "ext/seq": 8
+        }
+      }
+    },
+    {
+      "statusUpdate": {
+        "taskId": "tk_1",
+        "contextId": "th_1",
+        "status": {
+          "state": "TASK_STATE_WORKING",
+          "message": {
+            "messageId": "tk_1:9",
+            "contextId": "th_1",
+            "taskId": "tk_1",
+            "role": "ROLE_AGENT",
+            "parts": [
+              {
+                "data": {
+                  "type": "ToolCallResult",
+                  "tool_call_id": "tc_1",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "fn main() {}"
+                    }
+                  ]
+                },
+                "metadata": {
+                  "ext/kind": "tool"
+                }
+              }
+            ],
+            "extensions": [
+              "https://github.com/howlerops/sprite-machine/a2a/ext/turn-event/v1"
+            ]
+          },
+          "timestamp": "2026-12-16T10:00:09.000Z"
+        },
+        "metadata": {
+          "ext/seq": 9
+        }
+      }
+    },
+    {
+      "statusUpdate": {
+        "taskId": "tk_1",
+        "contextId": "th_1",
+        "status": {
+          "state": "TASK_STATE_WORKING",
+          "message": {
+            "messageId": "tk_1:10",
+            "contextId": "th_1",
+            "taskId": "tk_1",
+            "role": "ROLE_AGENT",
+            "parts": [
+              {
+                "data": {
+                  "type": "ToolCallEnd",
+                  "tool_call_id": "tc_1",
+                  "status": "completed"
+                },
+                "metadata": {
+                  "ext/kind": "tool"
+                }
+              }
+            ],
+            "extensions": [
+              "https://github.com/howlerops/sprite-machine/a2a/ext/turn-event/v1"
+            ]
+          },
+          "timestamp": "2026-12-16T10:00:10.000Z"
+        },
+        "metadata": {
+          "ext/seq": 10
+        }
+      }
+    },
+    {
+      "statusUpdate": {
+        "taskId": "tk_1",
+        "contextId": "th_1",
+        "status": {
+          "state": "TASK_STATE_WORKING",
+          "message": {
+            "messageId": "tk_1:11",
+            "contextId": "th_1",
+            "taskId": "tk_1",
+            "role": "ROLE_AGENT",
+            "parts": [
+              {
+                "data": {
+                  "type": "Activity",
+                  "activity_id": "plan",
+                  "activity_type": "plan",
+                  "mode": "snapshot",
+                  "content": {
+                    "entries": [
+                      {
+                        "content": "Fix the bug",
+                        "priority": "high",
+                        "status": "in_progress"
+                      }
+                    ]
+                  }
+                },
+                "metadata": {
+                  "ext/kind": "plan"
+                }
+              }
+            ],
+            "extensions": [
+              "https://github.com/howlerops/sprite-machine/a2a/ext/turn-event/v1"
+            ]
+          },
+          "timestamp": "2026-12-16T10:00:11.000Z"
+        },
+        "metadata": {
+          "ext/seq": 11
+        }
+      }
+    },
+    {
+      "statusUpdate": {
+        "taskId": "tk_1",
+        "contextId": "th_1",
+        "status": {
+          "state": "TASK_STATE_WORKING",
+          "message": {
+            "messageId": "tk_1:12",
+            "contextId": "th_1",
+            "taskId": "tk_1",
+            "role": "ROLE_AGENT",
+            "parts": [
+              {
+                "data": {
+                  "type": "Activity",
+                  "activity_id": "tc_1:policy",
+                  "activity_type": "policy",
+                  "mode": "snapshot",
+                  "content": {
+                    "tool_call_id": "tc_1",
+                    "decision": "allow",
+                    "rule": "read-only"
+                  }
+                },
+                "metadata": {
+                  "ext/kind": "policy"
+                }
+              }
+            ],
+            "extensions": [
+              "https://github.com/howlerops/sprite-machine/a2a/ext/turn-event/v1"
+            ]
+          },
+          "timestamp": "2026-12-16T10:00:12.000Z"
+        },
+        "metadata": {
+          "ext/seq": 12
+        }
+      }
+    },
+    {
+      "statusUpdate": {
+        "taskId": "tk_1",
+        "contextId": "th_1",
+        "status": {
+          "state": "TASK_STATE_WORKING",
+          "message": {
+            "messageId": "tk_1:13",
+            "contextId": "th_1",
+            "taskId": "tk_1",
+            "role": "ROLE_AGENT",
+            "parts": [
+              {
+                "data": {
+                  "type": "StateDelta",
+                  "scope": "session",
+                  "patch": [
+                    {
+                      "op": "replace",
+                      "path": "/mode",
+                      "value": "code"
+                    }
+                  ]
+                },
+                "metadata": {
+                  "ext/kind": "session-config"
+                }
+              }
+            ],
+            "extensions": [
+              "https://github.com/howlerops/sprite-machine/a2a/ext/turn-event/v1"
+            ]
+          },
+          "timestamp": "2026-12-16T10:00:13.000Z"
+        },
+        "metadata": {
+          "ext/seq": 13
+        }
+      }
+    },
+    {
+      "statusUpdate": {
+        "taskId": "tk_1",
+        "contextId": "th_1",
+        "status": {
+          "state": "TASK_STATE_WORKING",
+          "timestamp": "2026-12-16T10:00:14.000Z"
+        },
+        "metadata": {
+          "ext/usage": {
+            "type": "StateDelta",
+            "scope": "usage",
+            "patch": [
+              {
+                "op": "replace",
+                "path": "/context_used",
+                "value": 1200
+              }
+            ]
+          },
+          "ext/seq": 14
+        }
+      }
+    },
+    {
+      "statusUpdate": {
+        "taskId": "tk_1",
+        "contextId": "th_1",
+        "status": {
+          "state": "TASK_STATE_WORKING",
+          "message": {
+            "messageId": "msg_a1",
+            "contextId": "th_1",
+            "taskId": "tk_1",
+            "role": "ROLE_AGENT",
+            "parts": [
+              {
+                "text": "Fixed it."
+              }
+            ]
+          },
+          "timestamp": "2026-12-16T10:00:19.000Z"
+        },
+        "metadata": {
+          "ext/seq": 19
+        }
+      }
+    },
+    {
+      "statusUpdate": {
+        "taskId": "tk_1",
+        "contextId": "th_1",
+        "status": {
+          "state": "TASK_STATE_COMPLETED",
+          "message": {
+            "messageId": "msg_a1",
+            "contextId": "th_1",
+            "taskId": "tk_1",
+            "role": "ROLE_AGENT",
+            "parts": [
+              {
+                "text": "Fixed it."
+              }
+            ]
+          },
+          "timestamp": "2026-12-16T10:00:21.000Z"
+        },
+        "metadata": {
+          "ext/seq": 21
+        }
+      }
+    }
+  ],
+  "state": "TASK_STATE_COMPLETED",
+  "ended": true
+}

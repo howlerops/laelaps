@@ -1,0 +1,57 @@
+{
+  "task_id": "tk_1",
+  "context_id": "th_1",
+  "events": [
+    {
+      "v": 1,
+      "seq": 1,
+      "thread_id": "th_1",
+      "task_id": "tk_1",
+      "run_id": "run_1",
+      "ts": "2026-12-16T10:00:01.000Z",
+      "event": {
+        "type": "RunStarted",
+        "reason": "prompt"
+      }
+    },
+    {
+      "v": 1,
+      "seq": 2,
+      "thread_id": "th_1",
+      "task_id": "tk_1",
+      "run_id": "run_1",
+      "ts": "2026-12-16T10:00:02.000Z",
+      "event": {
+        "type": "TextMessageStart",
+        "message_id": "msg_a1",
+        "role": "assistant"
+      }
+    },
+    {
+      "v": 1,
+      "seq": 3,
+      "thread_id": "th_1",
+      "task_id": "tk_1",
+      "run_id": "run_1",
+      "ts": "2026-12-16T10:00:03.000Z",
+      "event": {
+        "type": "TextMessageContent",
+        "message_id": "msg_a1",
+        "delta": "Starting"
+      }
+    },
+    {
+      "v": 1,
+      "seq": 4,
+      "thread_id": "th_1",
+      "task_id": "tk_1",
+      "run_id": "run_1",
+      "ts": "2026-12-16T10:00:04.000Z",
+      "event": {
+        "type": "RunError",
+        "reason": "cancelled",
+        "message": "cancelled by Sam"
+      }
+    }
+  ]
+}

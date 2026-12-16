@@ -2,7 +2,7 @@
 
 _Rewritten by `scripts/ledger-status.py` on every ledger commit._
 
-done 260/331 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
+done 261/331 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
 
 ## Per phase
 
@@ -13,7 +13,7 @@ done 260/331 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | P2 | 81 | 75 | 0 |
 | P3 | 68 | 68 | 0 |
 | P4 | 68 | 39 | 0 |
-| P5 | 36 | 20 | 0 |
+| P5 | 36 | 21 | 0 |
 | P6 | 24 | 8 | 0 |
 | P7 | 5 | 1 | 0 |
 
@@ -66,7 +66,6 @@ done 260/331 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 
 | Item | Owner | Lane | Status | Title |
 | ---- | ----- | ---- | ------ | ----- |
-| M1A-005b | worker | rust | todo | A2A edge OUT: TurnEvent→A2A mapping + SendStreamingMessage + SubscribeToTask (SSE) |
 | M1A-005c | worker | rust | todo | A2A edge OUT: ListTasks, CancelTask, extension negotiation |
 | M1A-008 | worker | rust | todo | A2A edge OUT: push notification configs + webhook delivery via a Queue |
 | M1A-015 | worker | rust | todo | A2A TCK against the hub A2A edge under wrangler dev (pinned commit) |

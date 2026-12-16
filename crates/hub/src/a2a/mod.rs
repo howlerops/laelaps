@@ -27,8 +27,9 @@ use std::future::Future;
 
 use a2a_edge::server::card::{self, CardSpec, SkillSpec};
 use a2a_edge::server::rpc::{Backend, SendParams, part_text};
+use a2a_edge::server::stream::{StreamCall, TaskStream, task_not_found};
 use a2a_edge::server::task::project;
-use protocol::a2a::rpc::{A2aError, RpcError, codes};
+use protocol::a2a::rpc::{A2aError, Id, RpcError, codes};
 use protocol::a2a::{GetTaskRequest, SendMessageResponse, Task};
 use protocol::tunnel::{Actor, ActorKind, ContentPart};
 use protocol::turn_event::{Envelope, is_valid_id};
@@ -53,6 +54,9 @@ pub mod routes;
 
 #[cfg(target_arch = "wasm32")]
 pub mod forward;
+
+#[cfg(target_arch = "wasm32")]
+pub mod stream;
 
 #[cfg(test)]
 mod tests;
@@ -431,7 +435,7 @@ impl Agent {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             skills: self.skills.clone(),
             provider: None,
-            streaming: false,
+            streaming: true,
             push_notifications: false,
         }))
     }
@@ -1118,6 +1122,42 @@ impl<D: Db, T: Threads> Backend for AgentBackend<'_, D, T> {
                 A2aError::TaskNotFound,
                 format!("no task {}", request.id),
             )),
+        }
+    }
+}
+
+impl<D: Db, T: Threads> AgentBackend<'_, D, T> {
+    /// The task a streaming call reads (M1A-005b), and its thread: for `SendStreamingMessage`
+    /// the task the message makes (sent like `SendMessage`, so a retry makes nothing new), for
+    /// `SubscribeToTask` the caller's task of this agent. The stream itself is the Thread DO's
+    /// `GET /internal/threads/{id}/tasks/{task}/stream` through [`TaskStream`].
+    pub async fn stream_target(
+        &mut self,
+        id: Id,
+        call: StreamCall,
+    ) -> Result<(String, TaskStream), RpcError> {
+        let (task_id, history_length) = match call {
+            StreamCall::Send(params) => {
+                let history_length = params.history_length;
+                match self.send_message(params).await? {
+                    SendMessageResponse::Task(task) => (task.id, history_length),
+                    SendMessageResponse::Message(_) => {
+                        return Err(RpcError::new(codes::INTERNAL_ERROR, "no task to stream"));
+                    }
+                }
+            }
+            StreamCall::Subscribe(task_id) => (task_id, None),
+        };
+        match task_row(self.db, &self.key.org_id, &task_id)
+            .await
+            .map_err(internal)?
+        {
+            Some(row) if row.agent_id == self.agent.id => {
+                let refs = row.prev_task_id.iter().cloned().collect();
+                let stream = TaskStream::new(id, &task_id, &row.thread_id, refs, history_length);
+                Ok((row.thread_id, stream))
+            }
+            _ => Err(task_not_found(&task_id)),
         }
     }
 }

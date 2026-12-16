@@ -32,7 +32,7 @@ pub use self::core::{
     CATCH_UP_PAGE, CatchUp, CreateChildBody, CreateThreadBody, DAY_MS, DelegateBody,
     EVENT_ID_TTL_MS, IDEMPOTENCY_TTL_MS, ImportFloor, PRUNE_SCAN_LIMIT, PromptBody, RETAINED_RUNS,
     Reply, Resolved, SCOPES, SessionBody, SessionConfigBody, ThreadCore, event_message,
-    request_hash, scope_name, valid_idempotency_key,
+    ndjson_line, request_hash, scope_name, valid_idempotency_key,
 };
 pub use self::error::ApiError;
 pub use self::patch::apply_patch;

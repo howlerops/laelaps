@@ -1,0 +1,74 @@
+# A2A extension: TurnEvents over A2A (v1)
+
+Extension URI: `https://github.com/howlerops/sprite-machine/a2a/ext/turn-event/v1`
+
+How the hub's A2A edge (`/a2a/agents/{id}`, [client-api.md §5.15](client-api.md)) carries a
+task's TurnEvents ([turn-event.md](turn-event.md)) over A2A 1.0 streams, and how our own A2A
+client reads them back (the edge in, M2-005). The mapping is
+`crates/protocol/src/mapping/turn_a2a.rs` (M1A-005b); the stream is
+`crates/a2a-edge/src/server/stream.rs`.
+
+## Streams
+
+`SendStreamingMessage` and `SubscribeToTask` answer `text/event-stream`. Each frame is one
+line `data: <JSON-RPC 2.0 response>` and a blank line; the response's `id` is the request's.
+
+1. The first frame is the task as it stands (`result.task`), with its history.
+2. Then one frame per item (`result.statusUpdate` or `result.artifactUpdate`), in thread log
+   order, for each later TurnEvent of the task.
+3. The stream ends at a final state (`COMPLETED`, `FAILED`, `CANCELED`), or when the run
+   pauses on interrupts (`INPUT_REQUIRED`, `AUTH_REQUIRED`). A task already final answers the
+   first frame alone. A client that loses the stream, or wants to follow a paused task, calls
+   `SubscribeToTask` again.
+
+Every subscriber reads the same thread log, so all of them see the same items in the same
+order.
+
+## Conventions
+
+- **`metadata["ext/seq"]`** on every status and artifact update: the TurnEvent's thread `seq`.
+  It rises through a stream. A reader that reconnects drops items whose `(taskId, ext/seq)` it
+  already has.
+- **Extension parts.** Details A2A has no field for travel in a `DataPart` whose
+  `metadata["ext/kind"]` names them: `reasoning`, `tool`, `plan`, `policy`, `approval`, `form`,
+  `auth`, `interrupt.resolved`, `session-config`, `subagent`, `flow`, `checkpoint`. The part's
+  `data` is the TurnEvent's `event` object as-is (snake_case, with `type`), except `reasoning`,
+  which is `{ "message_id", "text" }`. A message with such a part lists the extension URI in
+  `extensions`.
+- **Usage** travels as `metadata["ext/usage"]` (the `StateSnapshot`/`StateDelta` event) on a
+  status update.
+- **Diffs** are artifacts `<toolCallId>:<path>` (`media_type` `text/x-diff`) holding a unified diff, split into parts
+  of at most 2000 lines: the first has `append: false` and `metadata` `{ "ext/kind": "tool.diff",
+  "path", "tool_call_id", "new_file" }`, later ones `append: true`, the last `lastChunk: true`.
+  Joining the parts in order gives the whole diff.
+- **Terminals** are artifacts (`text/plain`): a snapshot replaces (`append: false`, metadata
+  `ext/kind` `terminal` and the command, cwd and exit), an append adds output, and the artifact
+  is `lastChunk` once it has an exit code.
+
+## Mapping
+
+| TurnEvent                              | A2A                                                                    |
+| -------------------------------------- | ---------------------------------------------------------------------- |
+| `UserMessage`                          | nothing (it is in the leading `Task`'s history)                        |
+| `RunStarted`                           | status `WORKING`                                                       |
+| `TextMessage{Start,Content,End}`       | at `End`, a status `WORKING` message of one `TextPart` (its message id) |
+| `Reasoning*`                           | at `End`, a status `DataPart` `reasoning`                              |
+| `ToolCall{Start,Args,Result,End}`      | a status `DataPart` `tool` each                                        |
+| `Activity{diff}`                       | artifact `<toolCallId>:<path>` (`<activityId>` without a tool call): a unified diff (`text/x-diff`, `ext/kind` `tool.diff`) in parts of at most [`DIFF_CHUNK_LINES`] lines, with `append`/`lastChunk` |
+| `Activity{plan}` / `{policy}`          | a status `DataPart` `plan` / `policy`                                  |
+| `Activity{terminal}`                   | artifact `<activityId>` (`text/plain`, `ext/kind` `terminal`): snapshot replaces, append appends, `lastChunk` once it has `exit` |
+| `Interrupt{approval\|form}`            | status `INPUT_REQUIRED`: the title (`TextPart`) + `DataPart` `approval` / `form` |
+| `Interrupt{auth}`                      | status `AUTH_REQUIRED` + `DataPart` `auth`                             |
+| `InterruptResolved`                    | a status `DataPart` `interrupt.resolved` (`WORKING` once none is open) |
+| `StateSnapshot/Delta{session}`         | a status `DataPart` `session-config` (thread-scoped ones too, while the task runs) |
+| `StateSnapshot/Delta{usage}`           | a status update with `metadata["ext/usage"]` = the event               |
+| `Subagent{Started,Finished,Error}`     | a status `DataPart` `subagent`; the child task in `referenceTaskIds`   |
+| `Step{Started,Finished}`               | a status `DataPart` `flow`                                             |
+| `Checkpoint`                           | artifact `<checkpointId>`: one `DataPart` `checkpoint`, `lastChunk`    |
+| `RunFinished{success}`                 | status `COMPLETED` (message: the last assistant message)               |
+| `RunFinished{interrupt}`               | status `INPUT_REQUIRED` / `AUTH_REQUIRED` again; the stream ends       |
+| `RunError{cancelled\|error}`           | status `CANCELED` / `FAILED` (message: the error)                      |
+| `Presence`, `Raw`, other scopes        | nothing                                                                |
+
+A message id is the TurnEvent's own where it has one, otherwise `<taskId>:<seq>` (interrupts)
+or `<taskId>:status` (the error of a failed or cancelled task).

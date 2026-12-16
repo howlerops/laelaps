@@ -304,7 +304,7 @@ fn to_value<T: serde::Serialize>(value: &T) -> Value {
 
 /// A response body, built by hand: the same JSON as `protocol::a2a::rpc::Response`, whose
 /// flattened outcome costs the Worker bundle a serializer per result type.
-fn response(id: Id, key: &str, value: Value) -> Value {
+pub fn response(id: Id, key: &str, value: Value) -> Value {
     let id = match id {
         Id::Str(text) => Value::String(text),
         Id::Num(n) => Value::from(n),

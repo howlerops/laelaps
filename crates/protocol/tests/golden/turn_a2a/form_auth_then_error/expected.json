@@ -1,0 +1,214 @@
+{
+  "items": [
+    {
+      "statusUpdate": {
+        "taskId": "tk_1",
+        "contextId": "th_1",
+        "status": {
+          "state": "TASK_STATE_WORKING",
+          "timestamp": "2026-12-16T10:00:01.000Z"
+        },
+        "metadata": {
+          "ext/seq": 1
+        }
+      }
+    },
+    {
+      "statusUpdate": {
+        "taskId": "tk_1",
+        "contextId": "th_1",
+        "status": {
+          "state": "TASK_STATE_INPUT_REQUIRED",
+          "message": {
+            "messageId": "tk_1:2",
+            "contextId": "th_1",
+            "taskId": "tk_1",
+            "role": "ROLE_AGENT",
+            "parts": [
+              {
+                "text": "Which branch?"
+              },
+              {
+                "data": {
+                  "type": "Interrupt",
+                  "interrupt_id": "int_f",
+                  "kind": "form",
+                  "title": "Which branch?",
+                  "expires_at": "2026-12-16T10:10:00.000Z",
+                  "response_schema": {
+                    "type": "object",
+                    "properties": {
+                      "branch": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                },
+                "metadata": {
+                  "ext/kind": "form"
+                }
+              }
+            ],
+            "extensions": [
+              "https://github.com/howlerops/sprite-machine/a2a/ext/turn-event/v1"
+            ]
+          },
+          "timestamp": "2026-12-16T10:00:02.000Z"
+        },
+        "metadata": {
+          "ext/seq": 2
+        }
+      }
+    },
+    {
+      "statusUpdate": {
+        "taskId": "tk_1",
+        "contextId": "th_1",
+        "status": {
+          "state": "TASK_STATE_AUTH_REQUIRED",
+          "message": {
+            "messageId": "tk_1:3",
+            "contextId": "th_1",
+            "taskId": "tk_1",
+            "role": "ROLE_AGENT",
+            "parts": [
+              {
+                "text": "Sign in to GitHub"
+              },
+              {
+                "data": {
+                  "type": "Interrupt",
+                  "interrupt_id": "int_a",
+                  "kind": "auth",
+                  "title": "Sign in to GitHub",
+                  "expires_at": "2026-12-16T10:10:00.000Z",
+                  "url": "https://github.com/login/device"
+                },
+                "metadata": {
+                  "ext/kind": "auth"
+                }
+              }
+            ],
+            "extensions": [
+              "https://github.com/howlerops/sprite-machine/a2a/ext/turn-event/v1"
+            ]
+          },
+          "timestamp": "2026-12-16T10:00:03.000Z"
+        },
+        "metadata": {
+          "ext/seq": 3
+        }
+      }
+    },
+    {
+      "statusUpdate": {
+        "taskId": "tk_1",
+        "contextId": "th_1",
+        "status": {
+          "state": "TASK_STATE_INPUT_REQUIRED",
+          "message": {
+            "messageId": "tk_1:4",
+            "contextId": "th_1",
+            "taskId": "tk_1",
+            "role": "ROLE_AGENT",
+            "parts": [
+              {
+                "data": {
+                  "type": "InterruptResolved",
+                  "interrupt_id": "int_a",
+                  "outcome": {
+                    "type": "expired"
+                  },
+                  "resolved_by": {
+                    "kind": "system",
+                    "id": "hub"
+                  }
+                },
+                "metadata": {
+                  "ext/kind": "interrupt.resolved"
+                }
+              }
+            ],
+            "extensions": [
+              "https://github.com/howlerops/sprite-machine/a2a/ext/turn-event/v1"
+            ]
+          },
+          "timestamp": "2026-12-16T10:00:04.000Z"
+        },
+        "metadata": {
+          "ext/seq": 4
+        }
+      }
+    },
+    {
+      "statusUpdate": {
+        "taskId": "tk_1",
+        "contextId": "th_1",
+        "status": {
+          "state": "TASK_STATE_WORKING",
+          "message": {
+            "messageId": "tk_1:5",
+            "contextId": "th_1",
+            "taskId": "tk_1",
+            "role": "ROLE_AGENT",
+            "parts": [
+              {
+                "data": {
+                  "type": "InterruptResolved",
+                  "interrupt_id": "int_f",
+                  "outcome": {
+                    "type": "submitted",
+                    "data": {
+                      "branch": "main"
+                    }
+                  },
+                  "resolved_by": {
+                    "kind": "user",
+                    "id": "usr_1",
+                    "name": "Sam"
+                  }
+                },
+                "metadata": {
+                  "ext/kind": "interrupt.resolved"
+                }
+              }
+            ],
+            "extensions": [
+              "https://github.com/howlerops/sprite-machine/a2a/ext/turn-event/v1"
+            ]
+          },
+          "timestamp": "2026-12-16T10:00:05.000Z"
+        },
+        "metadata": {
+          "ext/seq": 5
+        }
+      }
+    },
+    {
+      "statusUpdate": {
+        "taskId": "tk_1",
+        "contextId": "th_1",
+        "status": {
+          "state": "TASK_STATE_FAILED",
+          "message": {
+            "messageId": "tk_1:status",
+            "contextId": "th_1",
+            "taskId": "tk_1",
+            "role": "ROLE_AGENT",
+            "parts": [
+              {
+                "text": "the harness exited with code 1"
+              }
+            ]
+          },
+          "timestamp": "2026-12-16T10:00:06.000Z"
+        },
+        "metadata": {
+          "ext/seq": 6
+        }
+      }
+    }
+  ],
+  "state": "TASK_STATE_FAILED",
+  "ended": true
+}

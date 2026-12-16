@@ -1,0 +1,179 @@
+{
+  "task_id": "tk_1",
+  "context_id": "th_1",
+  "events": [
+    {
+      "v": 1,
+      "seq": 1,
+      "thread_id": "th_1",
+      "task_id": "tk_1",
+      "run_id": "run_1",
+      "ts": "2026-12-16T10:00:01.000Z",
+      "event": {
+        "type": "RunStarted",
+        "reason": "prompt"
+      }
+    },
+    {
+      "v": 1,
+      "seq": 2,
+      "thread_id": "th_1",
+      "task_id": "tk_1",
+      "run_id": "run_1",
+      "ts": "2026-12-16T10:00:02.000Z",
+      "event": {
+        "type": "Activity",
+        "activity_id": "tc_2:src/lib.rs",
+        "activity_type": "diff",
+        "mode": "snapshot",
+        "content": {
+          "tool_call_id": "tc_2",
+          "path": "src/lib.rs",
+          "old_text": "pub fn a() {}\npub fn b() {}\n",
+          "new_text": "pub fn a() {}\npub fn b() -> u8 { 1 }\n"
+        }
+      }
+    },
+    {
+      "v": 1,
+      "seq": 3,
+      "thread_id": "th_1",
+      "task_id": "tk_1",
+      "run_id": "run_1",
+      "ts": "2026-12-16T10:00:03.000Z",
+      "event": {
+        "type": "Activity",
+        "activity_id": "tc_3:notes.md",
+        "activity_type": "diff",
+        "mode": "snapshot",
+        "content": {
+          "tool_call_id": "tc_3",
+          "path": "notes.md",
+          "old_text": null,
+          "new_text": "# Notes\n",
+          "chunk": {
+            "index": 0,
+            "last": false
+          }
+        }
+      }
+    },
+    {
+      "v": 1,
+      "seq": 4,
+      "thread_id": "th_1",
+      "task_id": "tk_1",
+      "run_id": "run_1",
+      "ts": "2026-12-16T10:00:04.000Z",
+      "event": {
+        "type": "Activity",
+        "activity_id": "tc_3:notes.md",
+        "activity_type": "diff",
+        "mode": "append",
+        "content": {
+          "tool_call_id": "tc_3",
+          "path": "notes.md",
+          "old_text": null,
+          "new_text": "two\n",
+          "chunk": {
+            "index": 1,
+            "last": true
+          }
+        }
+      }
+    },
+    {
+      "v": 1,
+      "seq": 5,
+      "thread_id": "th_1",
+      "task_id": "tk_1",
+      "run_id": "run_1",
+      "ts": "2026-12-16T10:00:05.000Z",
+      "event": {
+        "type": "Activity",
+        "activity_id": "term_1",
+        "activity_type": "terminal",
+        "mode": "snapshot",
+        "content": {
+          "terminal_id": "term_1",
+          "tool_call_id": "tc_4",
+          "command": "cargo test",
+          "cwd": "/work"
+        }
+      }
+    },
+    {
+      "v": 1,
+      "seq": 6,
+      "thread_id": "th_1",
+      "task_id": "tk_1",
+      "run_id": "run_1",
+      "ts": "2026-12-16T10:00:06.000Z",
+      "event": {
+        "type": "Activity",
+        "activity_id": "term_1",
+        "activity_type": "terminal",
+        "mode": "append",
+        "content": {
+          "terminal_id": "term_1",
+          "output": "running 1 test\n"
+        }
+      }
+    },
+    {
+      "v": 1,
+      "seq": 7,
+      "thread_id": "th_1",
+      "task_id": "tk_1",
+      "run_id": "run_1",
+      "ts": "2026-12-16T10:00:07.000Z",
+      "event": {
+        "type": "Activity",
+        "activity_id": "term_1",
+        "activity_type": "terminal",
+        "mode": "snapshot",
+        "content": {
+          "terminal_id": "term_1",
+          "tool_call_id": "tc_4",
+          "command": "cargo test",
+          "cwd": "/work",
+          "output": "running 1 test\nok\n",
+          "exit": {
+            "exit_code": 0,
+            "signal": null
+          }
+        }
+      }
+    },
+    {
+      "v": 1,
+      "seq": 8,
+      "thread_id": "th_1",
+      "task_id": "tk_1",
+      "run_id": "run_1",
+      "ts": "2026-12-16T10:00:08.000Z",
+      "event": {
+        "type": "Checkpoint",
+        "checkpoint_id": "cp_1",
+        "kind": "shadow_git",
+        "git_ref": "refs/sm/checkpoints/th_1/1",
+        "label": "turn 1",
+        "files_changed": 2
+      }
+    },
+    {
+      "v": 1,
+      "seq": 9,
+      "thread_id": "th_1",
+      "task_id": "tk_1",
+      "run_id": "run_1",
+      "ts": "2026-12-16T10:00:09.000Z",
+      "event": {
+        "type": "RunFinished",
+        "outcome": {
+          "type": "success"
+        }
+      }
+    }
+  ]
+}

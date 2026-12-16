@@ -1,0 +1,217 @@
+{
+  "items": [
+    {
+      "statusUpdate": {
+        "taskId": "tk_1",
+        "contextId": "th_1",
+        "status": {
+          "state": "TASK_STATE_WORKING",
+          "timestamp": "2026-12-16T10:00:01.000Z"
+        },
+        "metadata": {
+          "ext/seq": 1
+        }
+      }
+    },
+    {
+      "artifactUpdate": {
+        "taskId": "tk_1",
+        "contextId": "th_1",
+        "artifact": {
+          "artifactId": "tc_2:src/lib.rs",
+          "name": "src/lib.rs",
+          "parts": [
+            {
+              "text": "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1,2 +1,2 @@\n pub fn a() {}\n-pub fn b() {}\n+pub fn b() -> u8 { 1 }\n",
+              "mediaType": "text/x-diff"
+            }
+          ],
+          "metadata": {
+            "ext/kind": "tool.diff",
+            "path": "src/lib.rs",
+            "tool_call_id": "tc_2",
+            "new_file": false
+          },
+          "extensions": [
+            "https://github.com/howlerops/sprite-machine/a2a/ext/turn-event/v1"
+          ]
+        },
+        "append": false,
+        "lastChunk": true,
+        "metadata": {
+          "ext/seq": 2
+        }
+      }
+    },
+    {
+      "artifactUpdate": {
+        "taskId": "tk_1",
+        "contextId": "th_1",
+        "artifact": {
+          "artifactId": "tc_3:notes.md",
+          "name": "notes.md",
+          "parts": [
+            {
+              "text": "--- /dev/null\n+++ b/notes.md\n@@ -0,0 +1,2 @@\n+# Notes\n+two\n",
+              "mediaType": "text/x-diff"
+            }
+          ],
+          "metadata": {
+            "ext/kind": "tool.diff",
+            "path": "notes.md",
+            "tool_call_id": "tc_3",
+            "new_file": true
+          },
+          "extensions": [
+            "https://github.com/howlerops/sprite-machine/a2a/ext/turn-event/v1"
+          ]
+        },
+        "append": false,
+        "lastChunk": true,
+        "metadata": {
+          "ext/seq": 4
+        }
+      }
+    },
+    {
+      "artifactUpdate": {
+        "taskId": "tk_1",
+        "contextId": "th_1",
+        "artifact": {
+          "artifactId": "term_1",
+          "name": "cargo test",
+          "parts": [
+            {
+              "text": "",
+              "mediaType": "text/plain"
+            }
+          ],
+          "metadata": {
+            "ext/kind": "terminal",
+            "terminal_id": "term_1",
+            "tool_call_id": "tc_4",
+            "command": "cargo test",
+            "cwd": "/work"
+          },
+          "extensions": [
+            "https://github.com/howlerops/sprite-machine/a2a/ext/turn-event/v1"
+          ]
+        },
+        "append": false,
+        "lastChunk": false,
+        "metadata": {
+          "ext/seq": 5
+        }
+      }
+    },
+    {
+      "artifactUpdate": {
+        "taskId": "tk_1",
+        "contextId": "th_1",
+        "artifact": {
+          "artifactId": "term_1",
+          "parts": [
+            {
+              "text": "running 1 test\n",
+              "mediaType": "text/plain"
+            }
+          ],
+          "extensions": [
+            "https://github.com/howlerops/sprite-machine/a2a/ext/turn-event/v1"
+          ]
+        },
+        "append": true,
+        "lastChunk": false,
+        "metadata": {
+          "ext/seq": 6
+        }
+      }
+    },
+    {
+      "artifactUpdate": {
+        "taskId": "tk_1",
+        "contextId": "th_1",
+        "artifact": {
+          "artifactId": "term_1",
+          "name": "cargo test",
+          "parts": [
+            {
+              "text": "running 1 test\nok\n",
+              "mediaType": "text/plain"
+            }
+          ],
+          "metadata": {
+            "ext/kind": "terminal",
+            "terminal_id": "term_1",
+            "tool_call_id": "tc_4",
+            "command": "cargo test",
+            "cwd": "/work",
+            "exit": {
+              "exit_code": 0,
+              "signal": null
+            }
+          },
+          "extensions": [
+            "https://github.com/howlerops/sprite-machine/a2a/ext/turn-event/v1"
+          ]
+        },
+        "append": false,
+        "lastChunk": true,
+        "metadata": {
+          "ext/seq": 7
+        }
+      }
+    },
+    {
+      "artifactUpdate": {
+        "taskId": "tk_1",
+        "contextId": "th_1",
+        "artifact": {
+          "artifactId": "cp_1",
+          "name": "turn 1",
+          "parts": [
+            {
+              "data": {
+                "type": "Checkpoint",
+                "checkpoint_id": "cp_1",
+                "kind": "shadow_git",
+                "git_ref": "refs/sm/checkpoints/th_1/1",
+                "label": "turn 1",
+                "files_changed": 2
+              },
+              "metadata": {
+                "ext/kind": "checkpoint"
+              }
+            }
+          ],
+          "metadata": {
+            "ext/kind": "checkpoint"
+          },
+          "extensions": [
+            "https://github.com/howlerops/sprite-machine/a2a/ext/turn-event/v1"
+          ]
+        },
+        "append": false,
+        "lastChunk": true,
+        "metadata": {
+          "ext/seq": 8
+        }
+      }
+    },
+    {
+      "statusUpdate": {
+        "taskId": "tk_1",
+        "contextId": "th_1",
+        "status": {
+          "state": "TASK_STATE_COMPLETED",
+          "timestamp": "2026-12-16T10:00:09.000Z"
+        },
+        "metadata": {
+          "ext/seq": 9
+        }
+      }
+    }
+  ],
+  "state": "TASK_STATE_COMPLETED",
+  "ended": true
+}
