@@ -150,7 +150,7 @@ pub fn render(l: &Loadout, h: &Harness) -> Rendered {
 }
 
 /// Loadout hooks as Claude Code `settings.json` hook groups, keyed by event.
-fn hooks(l: &Loadout) -> Map<String, Value> {
+pub(crate) fn hooks(l: &Loadout) -> Map<String, Value> {
     let mut out: Map<String, Value> = Map::new();
     for (_, h) in Loadout::present(&l.hooks) {
         let event = match h.event {

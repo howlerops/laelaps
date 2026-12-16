@@ -5882,6 +5882,7 @@ items:
     title: 'loadout render: codex'
     milestone: M5
     phase: P5
+    status: "done"
     deps: [M5-001]
     paths:
       - 'crates/loadout/src/render/codex*'
@@ -5893,6 +5894,7 @@ items:
       - 'Snapshot test; unsupported features reported'
     verify:
       - 'cargo test -p loadout --test render_codex'
+    evidence: 'codex renderer: .agents/skills, commands and prompts as skills, .codex/config.toml (MCP, hooks with features.hooks, roles with .codex/agents/<name>.toml, passthrough), SSE reported. render_codex 2 tests + snapshots, loadout tests pass with and without preserve_order. Report: docs/ledger/reports/M5-003.md'
 
   - id: M5-004
     title: 'loadout render: opencode'

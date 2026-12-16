@@ -2,7 +2,7 @@
 
 _Rewritten by `scripts/ledger-status.py` on every ledger commit._
 
-done 239/326 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
+done 240/326 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
 
 ## Per phase
 
@@ -13,7 +13,7 @@ done 239/326 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | P2 | 81 | 75 | 0 |
 | P3 | 68 | 68 | 0 |
 | P4 | 68 | 39 | 0 |
-| P5 | 31 | 7 | 0 |
+| P5 | 31 | 8 | 0 |
 | P6 | 24 | 0 | 0 |
 | P7 | 5 | 1 | 0 |
 
@@ -78,7 +78,6 @@ done 239/326 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | M2-007 | worker | rust | todo | AG-UI edge adapter: TurnEvent→AG-UI (+ golden) and HTTP+SSE routes |
 | M2B-018 | worker | rust | todo | Runner relays private BYO A2A agents through the tunnel |
 | M2B-review | leader | rust | todo | M2b exit review |
-| M5-003 | worker | rust | todo | loadout render: codex |
 | M5-004 | worker | rust | todo | loadout render: opencode |
 | M5-006 | worker | rust | todo | loadout render: gemini + goose |
 | M5-007 | worker | rust | todo | MCP injection via session/new + outbound-handler auth + native fallback |

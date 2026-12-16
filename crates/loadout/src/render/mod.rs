@@ -9,9 +9,10 @@
 //! `network` and `policy` are not harness-native: the workspace outbound handler and
 //! the runner's permission responder apply them, so renderers leave them alone.
 //!
-//! Harnesses done so far: omp (the default, rev 7), pi, claude.
+//! Harnesses done so far: omp (the default, rev 7), pi, claude, codex.
 
 pub mod claude;
+pub mod codex;
 pub mod omp;
 pub mod pi;
 
@@ -32,6 +33,7 @@ pub enum Kind {
     Omp,
     Pi,
     Claude,
+    Codex,
 }
 
 impl Kind {
@@ -49,6 +51,7 @@ impl Kind {
             ("claude", _) | (_, "claude" | "claude-agent-acp" | "claude-code-acp") => {
                 Some(Kind::Claude)
             }
+            ("codex", _) | (_, "codex" | "codex-acp") => Some(Kind::Codex),
             _ => None,
         }
     }
@@ -133,6 +136,7 @@ pub fn render(loadout: &Loadout, harness: Option<&str>) -> Result<Rendered, Rend
         Kind::Omp => omp::render(loadout, h),
         Kind::Pi => pi::render(loadout, h),
         Kind::Claude => claude::render(loadout, h),
+        Kind::Codex => codex::render(loadout, h),
     };
     r.reports.sort();
     Ok(r)
