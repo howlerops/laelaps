@@ -6098,6 +6098,7 @@ items:
     title: 'Delegation + Subagent events'
     milestone: M5
     phase: P5
+    status: "done"
     size: M
     deps: [M2-008]
     paths:
@@ -6111,6 +6112,7 @@ items:
       - 'Child tasks on other agents; parent/child links; Subagent* events closed before RunFinished'
     verify:
       - 'cargo test -p hub --test delegation'
+    evidence: 'hub::delegation::Delegator: depth and fan-out limits, parent/child links (child thread info keeps parent), Raw{child} nesting, SubagentFinished/Error closed before the parent RunFinished/RunError, cancel cascade, held closes across a pause. cargo test -p hub --test delegation 9 passed. Report: docs/ledger/reports/M5-014.md'
 
   - id: M5-015
     title: 'Usage/cost dashboard (Cloudflare container usage + model spend)'
