@@ -189,6 +189,7 @@ fn request() -> Request<'static> {
         message: message(),
         max_resubscribes: 2,
         streaming: true,
+        push: None,
     }
 }
 
@@ -399,4 +400,36 @@ fn the_sse_reader_joins_data_lines_and_skips_the_rest() {
     let mut reader = SseReader::new();
     let big = vec![b'x'; a2a_edge::client::ingest::MAX_EVENT_BYTES + 1];
     assert!(reader.feed(&big).is_err());
+}
+
+#[test]
+fn a_push_config_rides_along_with_a_plain_message() {
+    let agent = FakeAgent::default();
+    let reply = json!({"jsonrpc": "2.0", "id": 1, "result": {"task": {
+        "id": "rt_1", "contextId": "rc_1", "status": {"state": "TASK_STATE_WORKING"}}}});
+    agent.scripts.borrow_mut().push_back(Script {
+        status: 200,
+        content_type: "application/json",
+        chunks: vec![reply.to_string().into_bytes()],
+        breaks: false,
+    });
+    let mut sink = Collect::default();
+    let mut ours = mapper();
+    let mut ask = request();
+    ask.streaming = false;
+    ask.max_resubscribes = 0;
+    ask.push = Some(a2a_edge::client::push::config(
+        "https://hub.example",
+        "pcf_1",
+        "smp_t",
+    ));
+    let report = block_on(ingest(&agent, &mut sink, &mut ours, ask)).unwrap();
+    assert!(!report.ended && !report.paused, "{report:?}");
+    assert_eq!(report.remote_task_id.as_deref(), Some("rt_1"));
+    let calls = agent.calls.borrow();
+    let (_, body) = &calls[0];
+    assert_eq!(body["method"], "SendMessage");
+    let push = &body["params"]["configuration"]["taskPushNotificationConfig"];
+    assert_eq!(push["url"], "https://hub.example/a2a/push/pcf_1", "{body}");
+    assert_eq!(push["token"], "smp_t");
 }

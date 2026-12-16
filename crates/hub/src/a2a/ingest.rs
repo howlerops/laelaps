@@ -125,6 +125,8 @@ pub struct Outside {
     /// Where JSON-RPC goes: the card's `JSONRPC` interface, else the agent's URL.
     pub rpc_url: String,
     pub streaming: bool,
+    /// The card says the agent pushes updates (`capabilities.pushNotifications`).
+    pub push: bool,
 }
 
 /// The caller's `byo` agent `agent_id` (`404` for another org's alike) and that the thread is
@@ -164,22 +166,26 @@ pub async fn prepare(
     if thread_org.as_deref() != Some(caller.org_id.as_str()) {
         return Err(ApiError::not_found(format!("no thread {}", ask.thread_id)));
     }
-    let (rpc_url, streaming) = from_card(card.as_ref(), &url);
+    let (rpc_url, streaming, push) = from_card(card.as_ref(), &url);
     Ok(Outside {
         id: agent_id.to_owned(),
         name: text(row, "name").map_err(db_error)?,
         rpc_url,
         streaming,
+        push,
     })
 }
 
-/// The JSON-RPC URL and streaming flag a card gives (its `JSONRPC` interface for 1.0), else the
-/// agent's URL and streaming on (the driver reads a JSON answer too).
-pub fn from_card(card: Option<&Value>, url: &str) -> (String, bool) {
+/// The JSON-RPC URL, streaming flag and push flag a card gives (its `JSONRPC` interface for
+/// 1.0), else the agent's URL, streaming on (the driver reads a JSON answer too) and no push.
+pub fn from_card(card: Option<&Value>, url: &str) -> (String, bool, bool) {
     let Some(card) = card else {
-        return (url.to_owned(), true);
+        return (url.to_owned(), true, false);
     };
     let streaming = card["capabilities"]["streaming"].as_bool().unwrap_or(false);
+    let push = card["capabilities"]["pushNotifications"]
+        .as_bool()
+        .unwrap_or(false);
     let interface = card["supportedInterfaces"]
         .as_array()
         .into_iter()
@@ -191,11 +197,21 @@ pub fn from_card(card: Option<&Value>, url: &str) -> (String, bool) {
                     .is_some_and(|v| v.starts_with("1."))
         })
         .and_then(|interface| interface["url"].as_str());
-    (interface.unwrap_or(url).to_owned(), streaming)
+    (interface.unwrap_or(url).to_owned(), streaming, push)
+}
+
+/// Whether an ask hands the agent a push config: only an agent that pushes and does not
+/// stream (a streaming agent answers on the stream, which the ask reads to the end).
+pub fn wants_push(outside: &Outside) -> bool {
+    outside.push && !outside.streaming
 }
 
 /// The answer to the caller.
-pub fn answer(task_id: &str, report: Result<&a2a_edge::client::ingest::Report, &str>) -> Value {
+pub fn answer(
+    task_id: &str,
+    report: Result<&a2a_edge::client::ingest::Report, &str>,
+    push: bool,
+) -> Value {
     match report {
         Ok(report) => json!({
             "task_id": task_id,
@@ -203,6 +219,7 @@ pub fn answer(task_id: &str, report: Result<&a2a_edge::client::ingest::Report, &
             "state": if report.ended { "ended" } else if report.paused { "waiting" } else { "open" },
             "events": report.appended,
             "resubscribes": report.resubscribes,
+            "push": push && !report.ended,
         }),
         Err(code) => json!({ "task_id": task_id, "state": "failed", "error": code }),
     }
@@ -267,20 +284,36 @@ mod tests {
         });
         assert_eq!(
             from_card(Some(&card), "https://a.example"),
-            ("https://a.example/rpc".to_owned(), true)
+            ("https://a.example/rpc".to_owned(), true, false)
         );
         let plain = json!({"capabilities": {}, "supportedInterfaces": []});
         assert_eq!(
             from_card(Some(&plain), "https://a.example"),
-            ("https://a.example".to_owned(), false)
+            ("https://a.example".to_owned(), false, false)
         );
         assert_eq!(
             from_card(None, "https://a.example"),
-            ("https://a.example".to_owned(), true)
+            ("https://a.example".to_owned(), true, false)
         );
+        let pushes = json!({"capabilities": {"pushNotifications": true}});
+        let (_, streaming, push) = from_card(Some(&pushes), "https://a.example");
+        let outside = Outside {
+            id: "agt_1".into(),
+            name: "a".into(),
+            rpc_url: "https://a.example".into(),
+            streaming,
+            push,
+        };
+        assert!(wants_push(&outside));
+        assert!(!wants_push(&Outside {
+            streaming: true,
+            ..outside
+        }));
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+pub(crate) use wasm::ThreadSink;
 #[cfg(target_arch = "wasm32")]
 pub use wasm::run;
 
@@ -303,8 +336,9 @@ mod wasm {
         RequestRedirect,
     };
 
+    use super::super::push_in;
     use super::super::registry_net::WorkerNet;
-    use super::{Ask, INTERRUPT_TTL_MS, MAX_RESUBSCRIBES, Outside, answer};
+    use super::{Ask, INTERRUPT_TTL_MS, MAX_RESUBSCRIBES, Outside, answer, wants_push};
     use crate::audit::{self, Event};
     use crate::auth::Principal;
     use crate::db::Db;
@@ -390,16 +424,19 @@ mod wasm {
         }
     }
 
-    /// The Thread DO's exact-once append.
-    struct ThreadSink<'a> {
-        env: &'a Env,
-        thread_id: &'a str,
-        task_id: &'a str,
+    /// The Thread DO's exact-once append (the push consumer uses it too).
+    pub(crate) struct ThreadSink<'a> {
+        pub(crate) env: &'a Env,
+        pub(crate) thread_id: &'a str,
+        pub(crate) task_id: &'a str,
     }
 
     impl ThreadSink<'_> {
         /// Appends each at most once; `Ok(n)` is how many were new.
-        async fn append_once(&self, events: Vec<(String, Envelope)>) -> Result<usize, String> {
+        pub(crate) async fn append_once(
+            &self,
+            events: Vec<(String, Envelope)>,
+        ) -> Result<usize, String> {
             let body = json!({
                 "events": events
                     .into_iter()
@@ -467,6 +504,7 @@ mod wasm {
         env: &Env,
         db: &impl Db,
         urls: &UrlPolicy,
+        origin: &str,
         caller: &Principal,
         agent_id: &str,
         body: &Value,
@@ -513,8 +551,28 @@ mod wasm {
             device_id: None,
         };
         let mut mapper = A2aTurn::new(&task_id, agent, format_timestamp(now + INTERRUPT_TTL_MS));
+        // An agent that pushes and does not stream gets a push config for this one task.
+        let push = if wants_push(&outside) {
+            Some(
+                push_in::create(
+                    db,
+                    &caller.org_id,
+                    agent_id,
+                    &ask.thread_id,
+                    &task_id,
+                    &mapper,
+                    now_ms,
+                )
+                .await?,
+            )
+        } else {
+            None
+        };
         let transport = Guarded { urls };
         let request = Request {
+            push: push
+                .as_ref()
+                .map(|config| a2a_edge::client::push::config(origin, &config.id, &config.token)),
             url: &outside.rpc_url,
             headers: &[],
             message: ask.a2a_message(),
@@ -527,15 +585,25 @@ mod wasm {
         };
         let result: std::pin::Pin<Box<dyn std::future::Future<Output = _> + '_>> =
             Box::pin(ingest::ingest(&transport, &mut sink, &mut mapper, request));
-        match result.await {
-            Ok(report) => Ok((200, answer(&task_id, Ok(&report)))),
+        let result = result.await;
+        let done = i64::try_from(worker::Date::now().as_millis()).unwrap_or(now_ms);
+        match result {
+            Ok(report) => {
+                if let Some(config) = &push {
+                    push_in::ready(db, &config.id, &mapper, done).await?;
+                }
+                Ok((200, answer(&task_id, Ok(&report), push.is_some())))
+            }
             Err(error) => {
+                if let Some(config) = &push {
+                    let _ = push_in::close(db, &config.id, done).await;
+                }
                 // The task ends here, so it never stays running.
                 let close = mapper.fail(&format!("the agent could not be read: {}", error.code()));
                 if !close.is_empty() {
                     let _ = sink.append(close).await;
                 }
-                Ok((502, answer(&task_id, Err(error.code()))))
+                Ok((502, answer(&task_id, Err(error.code()), false)))
             }
         }
     }

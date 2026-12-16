@@ -58,8 +58,9 @@ pub struct Ingested {
     pub event: Event,
 }
 
-/// One outside task's stream, read into one hub task.
-#[derive(Debug, Clone)]
+/// One outside task's stream, read into one hub task. It serializes, so a reader that takes
+/// items one at a time across requests (push webhooks, M2-006) keeps its place between them.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct A2aTurn {
     /// The hub task the events belong to.
     task_id: String,

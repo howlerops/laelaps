@@ -5,17 +5,28 @@
 //! The A2A edge is in its own Worker so it stays out of the hub's bundle, which has a 1 MiB gzip
 //! budget (the tracer checks every bundle against it; docs/spikes/hub-size.md). The code is the
 //! hub crate's (`hub::a2a`), built without the hub's entries and Durable Objects. This Worker
-//! reaches the same D1 database and the hub's Thread DOs (by `script_name`).
+//! reaches the same D1 database and the hub's Thread DOs (by `script_name`). It also consumes the
+//! A2A push Queue (M2-006): outside agents' updates, checked by the webhook route.
 
 #[cfg(target_arch = "wasm32")]
 mod entry {
     use axum::{body::Body, response::Response};
     use tower_service::Service;
-    use worker::{Context, Env, HttpRequest, event};
+    use worker::{Context, Env, HttpRequest, MessageBatch, event};
 
     /// Every request goes through the hub's A2A router.
     #[event(fetch)]
     pub async fn main(req: HttpRequest, env: Env, _ctx: Context) -> worker::Result<Response<Body>> {
         Ok(hub::worker::a2a_router(env).call(req).await?)
+    }
+
+    /// The Queue consumer for `sm-a2a-push-in`: outside agents' pushes (M2-006).
+    #[event(queue)]
+    pub async fn queue(
+        batch: MessageBatch<serde_json::Value>,
+        env: Env,
+        _ctx: Context,
+    ) -> worker::Result<()> {
+        hub::queues_a2a_push_in::consume(batch, &env).await
     }
 }

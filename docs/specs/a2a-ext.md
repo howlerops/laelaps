@@ -103,3 +103,14 @@ An agent that does not use this extension still maps:
 - **The end.** `COMPLETED` finishes the run; `FAILED`, `REJECTED` and `CANCELED` end it with a
   `RunError`, after closing every open message, tool call and step. An agent that cannot be read
   ends the task the same way.
+
+## Pushes from an outside agent (M2-006)
+
+An outside agent whose card says it pushes and does not stream is asked with a push config for
+the one task (`a2a_edge::client::push::config`; webhook in `client-api.md` §5.16). Its later
+updates are read with the same mapping and the same dedup as a stream: the ask saves its reader
+(`A2aTurn`, serialized in D1) once it has read the agent's first answer, and each push continues
+from the saved reader, so a repeated push adds nothing and an item about another task is
+dropped. Two pushes never save over each other (the save is guarded by the config's push
+count; the loser is retried). When the task reaches a final state, or the ask fails, the config
+is closed and its token stops working (`410`).

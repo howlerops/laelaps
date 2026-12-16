@@ -697,7 +697,8 @@ appended at most once (by `ext/seq`, else by its content), and a leading `Task` 
 not appended again. The answer comes once the task has ended or waits on input:
 
 - **200** `{ "task_id", "remote_task_id", "state": "ended" | "waiting" | "open", "events",
-  "resubscribes" }`.
+  "resubscribes", "push" }`. `push` is true when the agent was handed a push config and the task
+  is still open: its later updates come to the push webhook below.
 - **200** `{ "task_id", "state": "already_asked" }`: the same ask again; nothing is appended and
   the agent is not called.
 - **502** `{ "task_id", "state": "failed", "error" }`, where `error` is `agent_timeout`,
@@ -708,6 +709,26 @@ not appended again. The answer comes once the task has ended or waits on input:
   such agent or thread in the org), **400** `bad_request`.
 
 Audited `agent.message`.
+
+**Push webhook** (M2-006; `crates/hub/src/a2a/push_in.rs`). When the card says
+`capabilities.pushNotifications: true` and `streaming: false`, the ask sends
+`configuration.taskPushNotificationConfig` with `SendMessage`: `url`
+`{origin}/a2a/push/{config_id}`, `id` the config id and a `token` (`smp_` and 64 hex) made for that
+one task; the hub keeps only its SHA-256. The agent posts each later update there:
+
+**`POST /a2a/push/{config_id}`** (no session; header `X-A2A-Notification-Token`) with one A2A stream
+item (`{ "task" }`, `{ "message" }`, `{ "statusUpdate" }` or `{ "artifactUpdate" }`, or a bare
+Task), at most 96 KiB (one Queue message).
+
+- **202** `{ "queued": true }`: the token matched (compared in constant time) and the push is on
+  the Queue `sm-hub-a2a-push-in`. Its consumer drops a push about another task than the agent's,
+  reads the rest with the task's saved reader (each item at most once, by `ext/seq`, else by its
+  content), and appends through the Thread DO's exact-once append. A push that comes before the
+  ask has read the agent's first answer is retried.
+- **401** `unauthenticated` (token missing or wrong), **404** (no such config), **410**
+  `push_closed` (the task ended or the ask failed: the config is closed and its token no longer
+  works), **413** `too_large`, **400** `invalid_request` (not a stream item), **429**
+  `rate_limited` with `Retry-After` (600 pushes per 60 s per agent, `RATE_LIMIT_A2A_PUSH`).
 
 ## 6. Who emits what
 

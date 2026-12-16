@@ -383,3 +383,4 @@
 2026-12-16 wave F part 18: M1A-005b done (A2A streaming: TurnEvent mapping with golden tests, SendStreamingMessage and SubscribeToTask over the Thread DO log; hub 53 KB under budget). Leader did it itself.
 2026-12-16 wave F part 19: M2-005 done (A2A edge in: outside agents' streams read into a thread with exact dedup, resubscribe on drops and snapshot reconciliation; runs in the A2A Worker). Leader did it itself.
 2026-12-16 wave F part 20: M1A-005c done (A2A ListTasks with filters and pages, CancelTask through the Thread DO, extension parts only for clients that ask). Leader did it itself.
+2026-12-16 wave F part 21: M2-006 done (A2A edge in: outside agents push their updates to a per-task webhook; checked, rate-limited and queued, read into the thread once by the A2A Worker's Queue consumer; token closed at task end). Leader did it itself.

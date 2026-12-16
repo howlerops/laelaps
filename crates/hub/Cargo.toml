@@ -175,5 +175,9 @@ name = "a2a_ingest"
 required-features = ["live"]
 
 [[test]]
+name = "a2a_push_in"
+required-features = ["live"]
+
+[[test]]
 name = "agents"
 required-features = ["live"]
