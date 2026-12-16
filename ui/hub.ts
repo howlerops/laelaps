@@ -2,7 +2,7 @@
 // shapes the screens read. A 401 on an authenticated call ends the session (the app shows
 // sign-in again). Every POST that changes something carries an Idempotency-Key (§3).
 
-import { signal, Storage } from "nsh";
+import { platform, signal, Storage, UrlScheme } from "nsh";
 
 export type Session = {
   token: string;
@@ -67,11 +67,25 @@ export function normalizeHub(raw: string): string | null {
   return text;
 }
 
-/** Reads the hub and the session: the environment's hub wins over the stored one. */
+/** On the web, the hub that served this page: the origin of an address under `/app/` (the app's
+ * `web.base`, where the hub serves it, M7-009a). Null anywhere else, the dev server included. */
+export function pageHub(address: string | null): string | null {
+  const match = /^(https?:\/\/[^/?#]+)\/app(\/|$|[?#])/.exec(address ?? "");
+  return match ? normalizeHub(match[1]) : null;
+}
+
+/** Reads the hub and the session: the environment's hub wins, then (on the web) the page's own
+ * hub, then the stored one. */
 export async function load(): Promise<void> {
-  const fromEnv = normalizeHub(process.env.SM_HUB ?? "");
+  let fromEnv: string | null = null;
+  try {
+    fromEnv = normalizeHub(process.env.SM_HUB ?? "");
+  } catch {
+    // no process environment on this platform (the web)
+  }
+  const fromPage = platform.os === "web" ? pageHub(UrlScheme.url()) : null;
   const stored = normalizeHub((await Storage.getItem(HUB_KEY)) ?? "");
-  hub.set(fromEnv ?? stored);
+  hub.set(fromEnv ?? fromPage ?? stored);
   try {
     const raw = JSON.parse((await Storage.getItem(SESSION_KEY)) ?? "null");
     session.set(raw && typeof raw.token === "string" ? (raw as Session) : null);

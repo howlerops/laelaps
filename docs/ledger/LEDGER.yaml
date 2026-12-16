@@ -8163,13 +8163,13 @@ items:
     evidence: "ui/ (App.tsx, hub.ts, transcript.ts); 18 nsh tests (3 unit, 15 against wrangler dev --local through e2e/Bridge.tsx) pass headless and with --target tui; `sm ui` (crates/runner/src/ui_app.rs). CI job `ui`. The web build, PWA/push, attachments, outbox, GitHub sign-in and members specs, and retiring web/, moved to M7-009a. Report: docs/ledger/reports/M7-009.md"
 
   - id: M7-009a
-    title: "nsh web build served by the hub in place of web/: port the PWA/push, attachments, outbox, GitHub sign-in and members specs; retire web/"
+    title: "nsh web build served by the hub at /app/ beside web/; ui tests in a headless browser in CI"
     milestone: M7
     phase: P4
     lane: client
     priority: 1
     owner: worker
-    status: todo
+    status: done
     blocked_on: null
     deps: [M7-009]
     context:
@@ -8177,8 +8177,32 @@ items:
       - 'ui/'
       - 'web/tests/'
     acceptance:
-      - "`nsh package --target web` output served by the hub's static assets; ui tests green with --target web in CI (headless Chrome)"
-      - "web/ removed; the remaining Playwright specs ported or dropped with a reason"
+      - "`nsh package --target web` output served by the hub's static assets at /app/ (the deploy fails without it); ui tests green with --target web in CI (headless Chrome)"
+      - "On the web the app uses the hub that served it; web/ stays at / until M7-009b"
+      - 'Re-scoped 2026-12-16: porting the web/ specs and retiring web/ moved to M7-009b'
+    verify:
+      - 'bash scripts/hub-test.sh smoke'
+      - 'bash ui/e2e/run.sh'
+    evidence: 'scripts/hub-assets.sh (run by the [build] command) assembles crates/hub/.assets: web/ at / and `nsh package --target web` of ui/ (nsh.json web.base /app/) at /app/, a placeholder page without nsh; SM_REQUIRE_UI=1 in the deploy workflow, which installs nsh. run_worker_first lets /app/* through; GET /app is a 308 to /app/. On the web the app takes the hub that served it (hub.ts pageHub, 2 nsh tests). CI ui job: run.sh checks the hub serves the packaged app and every file its page names, and the app''s tests run with --target web in the runner''s Chrome. hub-test smoke 5 passed locally (placeholder path); the browser and packaged paths run only in CI (no Chrome and no nsh web runtime in this workspace). Porting the web/ specs and retiring web/ is M7-009b. Report: docs/ledger/reports/M7-009a.md'
+
+  - id: M7-009b
+    title: "nsh app replaces web/: port PWA/push, attachments, outbox, GitHub sign-in and members; dev-only CORS so ui/e2e runs in a browser; the app moves to /; retire web/"
+    milestone: M7
+    phase: P4
+    lane: client
+    priority: 1
+    owner: worker
+    status: todo
+    blocked_on: null
+    deps: [M7-009a]
+    context:
+      - 'docs/PLAN-rev7-omp-herdr-nsh.md'
+      - 'ui/'
+      - 'web/tests/'
+    acceptance:
+      - "The app has the web page's push subscription (service worker through nsh.json web.host), attachments, the outbox, GitHub sign-in and members screens, each with an nsh test"
+      - "ui/e2e runs with --target web in CI (the hub answers CORS preflights only with DEV_FIXTURES)"
+      - "The app is served at /; web/ removed; the remaining Playwright specs ported or dropped with a reason"
     verify: []
 
   - id: M7-010

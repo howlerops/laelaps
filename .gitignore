@@ -50,3 +50,5 @@ target/
 web/test-results/
 web/playwright-report/
 web/node_modules/
+crates/hub/.assets/
+crates/hub/.assets.tmp/

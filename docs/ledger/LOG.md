@@ -355,3 +355,4 @@
 - 2026-12-16 wave D part 2: M3-011b, M2-012 (PR 17), M2-013 + M2-015a (PR 18), M2-015b (PR 19). Leader did each item itself: no non-Opus workers in this session.
 2026-12-16 wave D part 3: M2-002 org credentials envelope-encrypted in D1 (PR 20). Leader did it itself.
 2026-12-16 wave D part 4: M2-012c TTL pruning of thread events by the hourly cron. Leader did it itself.
+2026-12-16 wave D part 5: M7-009a nsh app served by the hub at /app/; M7-009b filed. Leader did it itself.

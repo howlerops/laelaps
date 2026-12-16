@@ -40,6 +40,27 @@ for _ in $(seq 1 1200); do
 done
 curl -fsS "$BASE/healthz" >/dev/null || { tail -50 "$LOG" >&2; echo "FAIL: the hub did not answer /healthz" >&2; exit 1; }
 
+# M7-009a: with nsh installed the hub serves the packaged app at /app/ (scripts/hub-assets.sh), and
+# every file its page names loads from the hub. SM_EXPECT_APP=0 skips this (nsh built from a checkout
+# without its web runtime packages nothing).
+if [[ ${SM_EXPECT_APP:-1} == 1 ]]; then
+  SM_BASE_URL=$BASE node --input-type=module -e '
+const base = process.env.SM_BASE_URL;
+const page = await (await fetch(`${base}/app/`)).text();
+if (!page.includes("id=\"nsh-app\"")) throw new Error(`/app/ is not the packaged app: ${page.slice(0, 300)}`);
+const files = [...page.matchAll(/(?:src|href)="([^"]+)"/g)].map((m) => new URL(m[1], `${base}/app/`).href);
+if (files.length === 0) throw new Error("the app page names no files");
+for (const url of files) {
+  const reply = await fetch(url);
+  const body = await reply.text();
+  if (reply.status !== 200 || body.includes("id=\"nsh-app\"") || body.startsWith("{\"error\"")) throw new Error(`${url} answered ${reply.status}`);
+}
+const root = await (await fetch(`${base}/`)).text();
+if (root.includes("id=\"nsh-app\"")) throw new Error("/ should still be the web/ page");
+console.log(`the hub serves the app at /app/ and its ${files.length} files`);
+' || { grep -iE 'hub-assets|nsh|error' "$LOG" | tail -40 >&2; exit 1; }
+fi
+
 SM_BASE_URL=$BASE GEN=$GEN EXAMPLES=$REPO/crates/protocol/schemas/turn-event/examples node --input-type=module -e '
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 const base = process.env.SM_BASE_URL;
