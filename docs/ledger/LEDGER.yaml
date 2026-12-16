@@ -6384,6 +6384,7 @@ items:
     title: 'fleet-mcp: agent-initiated delegation tools'
     milestone: M5c
     phase: P5
+    status: "done"
     size: M
     deps: [M5-014, M2-008]
     paths:
@@ -6396,6 +6397,7 @@ items:
       - 'Auth bound to the calling task; depth (default 3), fan-out and budget inherited; child tasks linked to the parent'
     verify:
       - 'cargo test -p fleet-mcp --test tools'
+    evidence: 'fleet_mcp::FleetServer: MCP streamable HTTP (stateless JSON, versions 2025-11-25/06-18/03-26), list_agents, delegate, await_task, cancel_task, start_flow over a Backend trait; HMAC task tokens bind every call to the calling task; depth and budget inherited and capped; await/cancel only own children. tools 9 passed, wasm32 ok. The hub route and Backend moved to new item M5-014b. Report: docs/ledger/reports/M5C-011.md'
 
   - id: M5C-012
     title: 'Flows as A2A agents (per published flow card)'
@@ -8361,3 +8363,27 @@ items:
       - cargo test -p loadout --test render_omp
     evidence: 'loadout::render (Rendered plan: files, skill placements, ACP session/new.mcpServers, env, launch, reports of what was adapted or unsupported) and render::omp: .omp/skills, commands, prompts ({{name}} to $1..), agents, hooks/pre/sm-loadout.ts on the pi.on hook API (pre_tool_use blocks on a failing command; checked under node), mcp.json, settings.json from harness_plugins.omp. render_omp 3 passed, snapshots in tests/snapshots; also passes with serde_json preserve_order; wasm32 ok. Report: docs/ledger/reports/M5-002.md'
 
+
+  - id: M5-014b
+    title: 'hub: delegation glue (D1 links, Thread DO calls to Delegator, task tokens) and the /mcp/fleet route'
+    milestone: M5
+    phase: P5
+    lane: rust
+    size: M
+    risk: med
+    deps:
+      - M5-014
+      - M5C-011
+    context:
+      - docs/ledger/reports/M5-014.md (Not in this item)
+      - docs/ledger/reports/M5C-011.md (Not in this item)
+    paths:
+      - crates/hub/src/delegation/**
+      - crates/hub/src/fleet/**
+      - crates/hub/migrations/*subagent_links*
+      - crates/hub/tests/fleet_route.rs
+    acceptance:
+      - 'A D1 LinkStore; the Thread DO runs parent_event before storing and child_event after; the child thread is created and prompted; the runner gets a task token per task; POST /mcp/fleet serves fleet_mcp::FleetServer over a hub Backend; live test delegates, awaits and cancels'
+      - 'Budget spent by a child counts against its parent'
+    verify:
+      - scripts/hub-test.sh fleet_route

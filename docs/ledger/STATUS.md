@@ -2,7 +2,7 @@
 
 _Rewritten by `scripts/ledger-status.py` on every ledger commit._
 
-done 245/326 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
+done 246/327 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
 
 ## Per phase
 
@@ -13,7 +13,7 @@ done 245/326 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | P2 | 81 | 75 | 0 |
 | P3 | 68 | 68 | 0 |
 | P4 | 68 | 39 | 0 |
-| P5 | 31 | 11 | 0 |
+| P5 | 32 | 12 | 0 |
 | P6 | 24 | 2 | 0 |
 | P7 | 5 | 1 | 0 |
 
@@ -84,8 +84,8 @@ done 245/326 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | M5-013 | worker | rust | todo | E2E: third-party BYO A2A agent |
 | M5-015 | worker | client | todo | Usage/cost dashboard (Cloudflare container usage + model spend) |
 | M5-017 | worker | rust | todo | ACP v2 (draft) adapter behind feature flag |
-| M5C-011 | worker | rust | todo | fleet-mcp: agent-initiated delegation tools |
 | M7-013 | worker | client | todo | nsh app: Loadout picker/editor, saved prompts, harness matrix, onboarding (model key, BYO A2A), agents list; was M5-016, M3-003b, M3-012b |
+| M5-014b | worker | rust | todo | hub: delegation glue (D1 links, Thread DO calls to Delegator, task tokens) and the /mcp/fleet route |
 
 ## P6 open items
 
