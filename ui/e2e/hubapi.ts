@@ -5,6 +5,8 @@ import { open } from "nsh/test";
 import { env } from "./env.gen";
 
 export const base = env.base;
+/** What `run.sh` ran the tests on: "headless", or the `--target` given ("web", "tui", ...). */
+export const target: string = env.target;
 export const ownerToken = env.ownerToken;
 
 let counter = 0;
