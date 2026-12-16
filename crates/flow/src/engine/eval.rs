@@ -1,31 +1,59 @@
 //! Evaluating the flow's CEL at run time: `when` conditions, branch `if` / `switch`, and
 //! `{{ }}` templates, over `inputs` and the outputs of the steps that have run.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use ::cel::objects::{Key, Map as CelMap};
 use ::cel::{Context, Program, Value as Cel};
 use serde_json::{Map, Number, Value};
 
-/// What an expression can read: `inputs.<name>`, `steps.<id>.<field>`, and inside a map
-/// step's body the item's own names (`<as>` and `index`).
+/// What an expression can read: `inputs.<name>`, `steps.<id>.<field>`, the names a map item
+/// or a loop iteration adds (`<as>` and `index`, `iteration`), and a loop body step's
+/// earlier iterations as `steps.<id>[i]`.
 #[derive(Debug, Clone, Default)]
 pub struct Scope {
     pub inputs: Map<String, Value>,
     pub steps: Map<String, Value>,
     pub locals: Map<String, Value>,
+    /// A loop body step's output per iteration (index `i` is iteration `i`).
+    pub history: BTreeMap<String, Vec<Value>>,
 }
 
 impl Scope {
     fn context(&self) -> Context<'static, 'static> {
         let mut context = Context::default();
         context.add_variable_from_value("inputs", to_cel(&Value::Object(self.inputs.clone())));
-        context.add_variable_from_value("steps", to_cel(&Value::Object(self.steps.clone())));
+        context.add_variable_from_value("steps", self.steps_value());
         for (name, value) in &self.locals {
             context.add_variable_from_value(name.clone(), to_cel(value));
         }
         context
+    }
+
+    /// `steps`: each step's fields by name, and for a loop body step also its iterations by
+    /// number.
+    fn steps_value(&self) -> Cel {
+        let mut steps: HashMap<Key, Cel> = HashMap::new();
+        for (id, output) in &self.steps {
+            let value = match (self.history.get(id), output) {
+                (Some(history), Value::Object(fields)) => {
+                    let mut map: HashMap<Key, Cel> = fields
+                        .iter()
+                        .map(|(k, v)| (Key::String(Arc::new(k.clone())), to_cel(v)))
+                        .collect();
+                    for (i, past) in history.iter().enumerate() {
+                        map.insert(Key::Int(i as i64), to_cel(past));
+                    }
+                    Cel::Map(CelMap { map: Arc::new(map) })
+                }
+                _ => to_cel(output),
+            };
+            steps.insert(Key::String(Arc::new(id.clone())), value);
+        }
+        Cel::Map(CelMap {
+            map: Arc::new(steps),
+        })
     }
 
     /// The value of one expression, as JSON.
@@ -140,6 +168,7 @@ mod tests {
             inputs,
             steps,
             locals: Map::new(),
+            history: BTreeMap::new(),
         }
     }
 

@@ -120,6 +120,8 @@ pub struct StepInfo {
     pub kind: StepKind,
     /// For a judge with `verdicts`, the allowed words.
     pub verdicts: Vec<String>,
+    /// Inside a loop's body: `steps.<id>[i]` is the step's output in iteration `i`.
+    pub in_loop: bool,
 }
 
 /// The names an expression may use at one place in the flow.
@@ -275,10 +277,30 @@ impl Checker<'_, '_> {
             }
             Expr::Call(call) => {
                 let target = call.target.as_ref().map(|t| self.infer(t).value());
-                let args: Vec<Ty> = call.args.iter().map(|a| self.infer(a).value()).collect();
+                let raw: Vec<Ty> = call.args.iter().map(|a| self.infer(a)).collect();
+                if let (op::INDEX | op::OPT_INDEX, [Ty::Step(id), index]) =
+                    (call.func_name.as_str(), raw.as_slice())
+                {
+                    return self.iteration_of(id, &index.clone().value());
+                }
+                let args: Vec<Ty> = raw.into_iter().map(Ty::value).collect();
                 self.call(&call.func_name, target, &args, &call.args)
             }
         }
+    }
+
+    /// `steps.<id>[i]`: a loop body step's output in iteration `i`, with the step's fields.
+    fn iteration_of(&mut self, id: &str, index: &Ty) -> Ty {
+        if !self.scope.steps.get(id).is_some_and(|info| info.in_loop) {
+            self.err(format!(
+                "steps.{id} is not inside a loop, so steps.{id}[i] has no iterations"
+            ));
+            return Ty::Dyn;
+        }
+        if !matches!(index, Ty::Int | Ty::Uint | Ty::Dyn) {
+            self.err(format!("steps.{id}[i] needs a number, not a {index}"));
+        }
+        Ty::Step(id.to_owned())
     }
 
     fn ident(&mut self, name: &str) -> Ty {

@@ -37,7 +37,7 @@ pub(crate) fn check(flow: &Flow) -> Vec<Problem> {
     let mut v = Validator::default();
     v.top(flow);
     let mut seen = HashMap::new();
-    v.ids(&flow.steps, "", &mut seen);
+    v.ids(&flow.steps, "", &mut seen, false);
     let mut visible = HashSet::new();
     v.walk(&flow.steps, "", &mut visible, &[]);
     v.problems
@@ -171,7 +171,13 @@ impl Validator {
 
     /// Pass 1: ids are well formed and unique across the whole flow (branch ids too),
     /// and every step with a kind is recorded for the expression checker.
-    fn ids(&mut self, steps: &[Step], parent: &str, seen: &mut HashMap<String, String>) {
+    fn ids(
+        &mut self,
+        steps: &[Step],
+        parent: &str,
+        seen: &mut HashMap<String, String>,
+        in_loop: bool,
+    ) {
         for step in steps {
             let path = join(parent, &step.id);
             self.id(&step.id, &path, seen);
@@ -181,26 +187,29 @@ impl Validator {
                     .as_ref()
                     .map(|j| j.verdicts.clone())
                     .unwrap_or_default();
-                self.infos
-                    .entry(step.id.clone())
-                    .or_insert(StepInfo { kind, verdicts });
+                self.infos.entry(step.id.clone()).or_insert(StepInfo {
+                    kind,
+                    verdicts,
+                    in_loop,
+                });
             }
             if let Some(p) = &step.parallel {
                 for b in &p.branches {
                     let bpath = join(&path, &b.id);
                     self.id(&b.id, &bpath, seen);
-                    self.ids(&b.steps, &bpath, seen);
+                    self.ids(&b.steps, &bpath, seen, in_loop);
                 }
             }
             if let Some(body) = &step.steps {
-                self.ids(body, &path, seen);
+                let in_loop = in_loop || step.kind() == Some(StepKind::Loop);
+                self.ids(body, &path, seen, in_loop);
             }
             if let Some(b) = &step.branch {
                 for arm in [&b.then, &b.r#else, &b.default].into_iter().flatten() {
-                    self.ids(arm, &path, seen);
+                    self.ids(arm, &path, seen, in_loop);
                 }
                 for arm in b.cases.values() {
-                    self.ids(arm, &path, seen);
+                    self.ids(arm, &path, seen, in_loop);
                 }
             }
         }

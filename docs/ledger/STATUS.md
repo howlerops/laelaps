@@ -2,7 +2,7 @@
 
 _Rewritten by `scripts/ledger-status.py` on every ledger commit._
 
-done 252/329 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
+done 253/329 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
 
 ## Per phase
 
@@ -14,7 +14,7 @@ done 252/329 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | P3 | 68 | 68 | 0 |
 | P4 | 68 | 39 | 0 |
 | P5 | 34 | 16 | 0 |
-| P6 | 24 | 4 | 0 |
+| P6 | 24 | 5 | 0 |
 | P7 | 5 | 1 | 0 |
 
 ## P2 open items
@@ -97,7 +97,6 @@ done 252/329 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | M5-012 | worker | rust | todo | Cloudflare Tunnel + Access path (+ non-HTTP fallback gateway image) |
 | M5-review | leader | rust | todo | M5 exit review |
 | M5C-003 | worker | rust | todo | flow steps: agent (task on a local, managed or BYO agent) with structured output |
-| M5C-005 | worker | rust | todo | flow steps: loop with until/while, max_iterations, no-progress detection |
 | M5C-006 | worker | rust | todo | flow steps: run (workspace exec) + judge (verdict schema) |
 | M5C-007 | worker | rust | todo | flow steps: human gate + action + subflow |
 | M5C-008 | worker | rust | todo | Workspace strategies: shared, worktree-per-branch, sandbox-per-branch + merge step |

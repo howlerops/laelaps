@@ -15,17 +15,19 @@
 //! after a backoff while `retries` lasts; a new attempt has a new idempotency key.
 //!
 //! **Kinds.** Sequential steps, `branch` (`if`/`then`/`else`, `switch`/`cases`/`default`),
-//! `parallel` and `map` ([`parallel`], M5C-004) are run by the engine; every leaf kind
+//! `parallel` and `map` ([`parallel`], M5C-004) and `loop` are run by the engine; every leaf kind
 //! (agent, run, judge, human, merge, action, ledger, subflow) is handed to the
-//! [`drive::StepRunner`]. `loop` is refused at start until M5C-005, and so is a map inside
-//! another map.
+//! [`drive::StepRunner`]. `loop` is the engine's too ([`loops`], M5C-005). A map or loop
+//! inside another map or loop is refused at start.
 //!
 //! **Iterations.** A row is keyed by step id and iteration. Iteration 0 is the flow itself;
-//! item `i` of a map runs its body steps as iteration `i + 1`, each with its own
-//! idempotency keys, and sees the item as `<as>` and `index`.
+//! item `i` of a map, and iteration `i` of a loop, run their body steps as iteration `i + 1`,
+//! each with its own idempotency keys. A map item sees `<as>` and `index`; a loop iteration
+//! sees `iteration`, and its body steps' earlier iterations as `steps.<id>[i]`.
 
 pub mod drive;
 pub mod eval;
+pub mod loops;
 pub mod parallel;
 
 use std::collections::{BTreeMap, HashSet};
@@ -315,6 +317,8 @@ enum Walk {
 struct Ctx {
     iteration: u32,
     locals: Map<String, Value>,
+    /// A map item: its own rows (at `iteration`) are in scope.
+    item: bool,
 }
 
 /// One event's working state: the rows (changed ones saved at the end) and the effects.
@@ -327,6 +331,8 @@ struct Pass<'a> {
     now: u64,
     /// After a restart: start every running leaf again with its attempt and key.
     reissue: bool,
+    /// Every step id inside a loop's body: their rows are per iteration.
+    loop_ids: HashSet<String>,
 }
 
 impl Pass<'_> {
@@ -338,23 +344,41 @@ impl Pass<'_> {
         }
     }
 
-    /// The flow's step outputs (iteration 0), with `ctx`'s iteration over them.
+    /// What an expression sees at `ctx`: the flow's step outputs (iteration 0); a loop body
+    /// step's latest iteration (up to `ctx`'s, inside the loop) with its earlier ones as
+    /// history; and inside a map item, that item's own rows.
     fn scope(&self, ctx: &Ctx) -> Scope {
+        let limit = if ctx.iteration == 0 {
+            u32::MAX
+        } else {
+            ctx.iteration
+        };
         let mut steps = Map::new();
-        for iteration in [0, ctx.iteration] {
-            for row in self.rows.values().filter(|r| r.iteration == iteration) {
-                if let Some(output) = &row.output {
+        let mut history: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+        for row in self.rows.values() {
+            let Some(output) = &row.output else { continue };
+            if row.iteration == 0 {
+                steps.insert(row.step_id.clone(), output.clone());
+            } else if self.loop_ids.contains(&row.step_id) {
+                if row.iteration <= limit {
+                    // Rows come in iteration order, so the last one written is the latest.
                     steps.insert(row.step_id.clone(), output.clone());
+                    let past = history.entry(row.step_id.clone()).or_default();
+                    let index = (row.iteration - 1) as usize;
+                    if past.len() <= index {
+                        past.resize(index + 1, Value::Null);
+                    }
+                    past[index] = output.clone();
                 }
-            }
-            if ctx.iteration == 0 {
-                break;
+            } else if ctx.item && row.iteration == ctx.iteration {
+                steps.insert(row.step_id.clone(), output.clone());
             }
         }
         Scope {
             inputs: self.run.inputs.clone(),
             steps,
             locals: ctx.locals.clone(),
+            history,
         }
     }
 
@@ -476,6 +500,7 @@ impl Pass<'_> {
                 Err(error) => return Err(self.fail_row(step, ctx, error)),
             },
             Some(StepKind::Parallel) => json!({"status": "running"}),
+            Some(StepKind::Loop) => json!({"status": "running", "iterations": 0}),
             Some(StepKind::Map) => match parallel::map_items(step, &scope) {
                 Ok(items) => json!({"status": "running", "items": items}),
                 Err(error) => return Err(self.fail_row(step, ctx, error)),
@@ -536,6 +561,13 @@ impl Pass<'_> {
                     Some(StepKind::Parallel | StepKind::Map) => {
                         if let walk @ (Walk::Blocked | Walk::Failed(_)) =
                             self.walk_fan(step, row, ctx, paused)
+                        {
+                            return walk;
+                        }
+                    }
+                    Some(StepKind::Loop) => {
+                        if let walk @ (Walk::Blocked | Walk::Failed(_)) =
+                            self.walk_loop(step, row, ctx, paused)
                         {
                             return walk;
                         }
@@ -640,23 +672,46 @@ fn arm_steps<'s>(step: &'s Step, taken: &str) -> &'s [Step] {
     arm.map_or(&[], Vec::as_slice)
 }
 
-/// Steps the engine cannot run yet, as `id (why)`: loops, and a map inside a map.
-fn unsupported(steps: &[Step], in_map: bool, out: &mut Vec<String>) {
+/// Steps the engine cannot run, as `id (why)`: a map or loop inside another map or loop
+/// (both number their rows by iteration).
+fn unsupported(steps: &[Step], in_iteration: bool, out: &mut Vec<String>) {
     for step in steps {
-        unsupported_step(step, in_map, out);
+        unsupported_step(step, in_iteration, out);
     }
 }
 
-fn unsupported_step(step: &Step, in_map: bool, out: &mut Vec<String>) {
-    match step.kind() {
-        Some(StepKind::Loop) => out.push(format!("{} (loop)", step.id)),
-        Some(StepKind::Map) if in_map => out.push(format!("{} (a map inside a map)", step.id)),
-        _ => {}
+fn unsupported_step(step: &Step, in_iteration: bool, out: &mut Vec<String>) {
+    let iterates = matches!(step.kind(), Some(StepKind::Map | StepKind::Loop));
+    if iterates && in_iteration {
+        out.push(format!(
+            "{} (a {} inside a map or loop)",
+            step.id,
+            step.kind().map_or("step", StepKind::key)
+        ));
     }
-    let in_map = in_map || step.kind() == Some(StepKind::Map);
     for child in step.children() {
-        unsupported_step(child, in_map, out);
+        unsupported_step(child, in_iteration || iterates, out);
     }
+}
+
+/// Every step id (and parallel branch id) inside a loop's body.
+fn loop_ids(steps: &[Step]) -> HashSet<String> {
+    fn visit(step: &Step, out: &mut HashSet<String>) {
+        if step.kind() == Some(StepKind::Loop) {
+            if let Some(body) = &step.steps {
+                descendant_ids(body, out);
+            }
+        } else {
+            for child in step.children() {
+                visit(child, out);
+            }
+        }
+    }
+    let mut out = HashSet::new();
+    for step in steps {
+        visit(step, &mut out);
+    }
+    out
 }
 
 /// Whether the runner runs this step (not the engine).
@@ -754,7 +809,7 @@ impl<S: FlowStore> Engine<S> {
         unsupported(&flow.steps, false, &mut refused);
         if !refused.is_empty() {
             return Err(EngineError::Invalid(format!(
-                "this engine does not run these steps yet: {}",
+                "this engine does not run these steps: {}",
                 refused.join(", ")
             )));
         }
@@ -945,6 +1000,7 @@ impl<S: FlowStore> Engine<S> {
             cancel: Vec::new(),
             now,
             reissue,
+            loop_ids: loop_ids(&snapshot.flow.steps),
         };
         let walk = if run.status.is_final() {
             Walk::Blocked

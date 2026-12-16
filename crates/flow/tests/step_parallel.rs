@@ -585,7 +585,9 @@ steps:
     let refused = engine().start("r", flow(yaml), &obj(json!({"rows": []})), T0);
     match refused {
         Err(error) => assert!(
-            error.to_string().contains("inner (a map inside a map)"),
+            error
+                .to_string()
+                .contains("inner (a map inside a map or loop)"),
             "{error}"
         ),
         Ok(_) => panic!("a map inside a map started"),

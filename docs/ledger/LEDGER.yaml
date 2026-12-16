@@ -6282,6 +6282,7 @@ items:
     title: 'flow steps: loop with until/while, max_iterations, no-progress detection'
     milestone: M5c
     phase: P6
+    status: "done"
     deps: [M5C-002]
     paths:
       - 'crates/flow/src/steps/loop*'
@@ -6293,6 +6294,7 @@ items:
       - 'Stops on condition, on max_iterations, or when an iteration produces the same diff / same failing test set as the previous one; iteration outputs addressable as steps.x[i]'
     verify:
       - 'cargo test -p flow --test step_loop'
+    evidence: 'Engine runs loop (crates/flow/src/engine/loops.rs): while before and until after each iteration, max_iterations, no progress on the same diff or the same failing tests twice; iterations as rows i+1 with their own keys; steps.x[i] at run time and in the checker. cargo test -p flow --test step_loop: 12 passed; workspace tests and tracer pass. Report: docs/ledger/reports/M5C-005.md'
 
   - id: M5C-006
     title: 'flow steps: run (workspace exec) + judge (verdict schema)'

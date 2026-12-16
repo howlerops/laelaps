@@ -372,3 +372,4 @@
 2026-12-16 wave F part 7: M5C-002 flow engine core and the Flow Durable Object with alarms. Leader did it itself.
 2026-12-16 wave F part 8: M5-014c fleet thread tokens to the runner and harness, child spend against the parent budget. Leader did it itself.
 2026-12-16 wave F part 9: M5C-004 parallel and map steps with join modes and a concurrency limit. Leader did it itself.
+2026-12-16 wave F part 10: M5C-005 loop steps with until/while, max_iterations, no-progress detection and steps.x[i]. Leader did it itself.
