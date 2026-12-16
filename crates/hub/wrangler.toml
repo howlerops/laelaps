@@ -78,8 +78,9 @@ deleted_classes = ["TracerHub"]
 # ---- Cron Triggers --------------------------------------------------------------------------
 
 # Hourly: purge expired device pairings and old rate-limit counters (devices::limits::purge).
+# Every five minutes: start due flow schedules (triggers::sweep, M5C-013).
 [triggers]
-crons = ["17 * * * *"]
+crons = ["17 * * * *", "*/5 * * * *"]
 
 # ---- D1, R2, Queues -----------------------------------------------------------------------
 
@@ -165,7 +166,7 @@ DEV_FIXTURES = "1"
 [env.production]
 # Same as the top-level [build] (a build command is not inherited into an environment).
 build = { command = "env ${HUB_WASM_TARGET_DIR:+CARGO_TARGET_DIR=$HUB_WASM_TARGET_DIR} worker-build --profile wasm-release && ${HUB_STRIP_BIN:-${CARGO_TARGET_DIR:-../../target}/debug/cli} wasm strip-names build/index_bg.wasm && bash ../../scripts/hub-assets.sh" }
-triggers = { crons = ["17 * * * *"] }
+triggers = { crons = ["17 * * * *", "*/5 * * * *"] }
 
 [env.production.vars]
 APPLE_TEAM_ID = ""
