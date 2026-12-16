@@ -11,6 +11,8 @@ async function openThread() {
   const thread = (await addHostedThread(machine.machine_id, title)).thread_id;
   const app = await open(APP, { storage: storage(await session()), network: "live" });
   await app.press("id:tab-sessions");
+  // The list loads after the tab opens, so wait for the row before pressing it.
+  await app.waitFor(`id:session-${thread}`, { timeout: 15000 });
   await app.press(`id:session-${thread}`);
   await app.waitFor("text:Live", { timeout: 15000 });
   return { app, thread, title };

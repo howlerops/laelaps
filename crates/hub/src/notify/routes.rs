@@ -161,7 +161,8 @@ async fn put_prefs(State(env): State<AppState>, req: Request) -> Response {
 }
 
 /// The key the phone passes to `pushManager.subscribe({applicationServerKey})`: derived from
-/// the VAPID secret, else the `VAPID_PUBLIC_KEY` var, else `404`.
+/// the VAPID secret. Without the secret: `503 push_not_configured` (M2-011b; there is no
+/// placeholder key to fall back to).
 #[worker::send]
 async fn vapid_public_key(State(env): State<AppState>, req: Request) -> Response {
     let result = async {
@@ -170,13 +171,7 @@ async fn vapid_public_key(State(env): State<AppState>, req: Request) -> Response
         caller(&env, &db, req.headers()).await?;
         let key = load_vapid(&env)
             .map(|vapid| vapid.public_key().to_owned())
-            .or_else(|| {
-                env.var("VAPID_PUBLIC_KEY")
-                    .ok()
-                    .map(|var| var.to_string())
-                    .filter(|key| !key.is_empty())
-            })
-            .ok_or_else(|| ApiError::not_found("web push is not configured on this hub"))?;
+            .ok_or_else(crate::notify::service::push_not_configured)?;
         Ok::<_, ApiError>(json!({ "public_key": key }))
     }
     .await;

@@ -9,7 +9,7 @@
 //! - [`store`]: the credential store: a `0600` file (the persistence path on Linux), with the
 //!   macOS Keychain (`keyring`, platform-native backend) in front of it; `SM_CREDENTIAL_FILE`
 //!   forces the file (CI, containers);
-//! - [`account`]: `sm logout` (wipe the credential) and `sm status` (hub, machine, presence);
+//! - [`account`]: `sm logout` (revoke at the hub, then wipe the credential) and `sm status` (hub, machine, presence);
 //! - [`credentials`]: [`KeychainCredentials`], the tunnel's `CredentialSource` over that store.
 //!
 //! The credential goes into the tunnel's `Authorization` header and nowhere else: never a URL,

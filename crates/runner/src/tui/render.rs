@@ -325,7 +325,11 @@ fn interrupt_lines(view: &InterruptView, width: usize, lines: &mut Vec<Line<'sta
     let yellow = Style::new().fg(Color::Yellow);
     wrap_into(lines, "? ", &view.interrupt.title, width, yellow);
     let state = if let Some(resolution) = &view.resolution {
-        let by = actor_name(&resolution.resolved_by);
+        // Who answered and when (the envelope's time, M3-011e).
+        let by = match view.resolved_at.as_deref().and_then(clock) {
+            Some(at) => format!("{} at {at}", actor_name(&resolution.resolved_by)),
+            None => actor_name(&resolution.resolved_by).to_owned(),
+        };
         match &resolution.outcome {
             ResolvedOutcome::Selected { option_id } => {
                 let name = view
@@ -352,6 +356,29 @@ fn interrupt_lines(view: &InterruptView, width: usize, lines: &mut Vec<Line<'sta
         }
     };
     wrap_into(lines, "    ", &state, width, DIM);
+}
+
+/// `HH:MM` and the zone of an RFC 3339 time (`2026-10-28T10:00:00.000Z` is `10:00 UTC`,
+/// `...T10:00:00+02:00` is `10:00 +02:00`), or `None` for anything else.
+fn clock(ts: &str) -> Option<String> {
+    let time = ts.get(11..16)?;
+    let well_formed = ts.as_bytes().get(10) == Some(&b'T')
+        && time.as_bytes().get(2) == Some(&b':')
+        && time
+            .bytes()
+            .enumerate()
+            .all(|(i, b)| i == 2 || b.is_ascii_digit());
+    if !well_formed {
+        return None;
+    }
+    let rest = &ts[16..];
+    let zone = if rest.ends_with('Z') || rest.ends_with('z') {
+        "UTC".to_owned()
+    } else {
+        let at = rest.rfind(['+', '-'])?;
+        rest[at..].to_owned()
+    };
+    Some(format!("{time} {zone}"))
 }
 
 fn actor_name(actor: &Actor) -> &str {
@@ -426,5 +453,28 @@ fn wrap_into(lines: &mut Vec<Line<'static>>, prefix: &str, text: &str, width: us
             used = text_width(rest);
         }
         push(row);
+    }
+}
+
+#[cfg(test)]
+mod clock_tests {
+    use super::clock;
+
+    #[test]
+    fn rfc3339_times_show_hours_minutes_and_zone() {
+        assert_eq!(
+            clock("2026-10-28T10:00:00.000Z").as_deref(),
+            Some("10:00 UTC")
+        );
+        assert_eq!(
+            clock("2026-10-28T22:05:59+02:00").as_deref(),
+            Some("22:05 +02:00")
+        );
+        assert_eq!(
+            clock("2026-10-28T07:30:00-07:00").as_deref(),
+            Some("07:30 -07:00")
+        );
+        assert_eq!(clock("yesterday"), None);
+        assert_eq!(clock("2026-10-28 10:00"), None);
     }
 }

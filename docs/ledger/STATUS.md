@@ -2,7 +2,7 @@
 
 _Rewritten by `scripts/ledger-status.py` on every ledger commit._
 
-done 198/323 (57 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
+done 204/323 (57 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
 
 ## Per phase
 
@@ -12,7 +12,7 @@ done 198/323 (57 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | P1 | 37 | 37 | 0 |
 | P2 | 81 | 75 | 0 |
 | P3 | 68 | 68 | 0 |
-| P4 | 66 | 5 | 0 |
+| P4 | 66 | 11 | 0 |
 | P5 | 30 | 0 | 0 |
 | P6 | 24 | 0 | 0 |
 | P7 | 5 | 1 | 0 |
@@ -46,7 +46,6 @@ done 198/323 (57 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | M2B-002a | worker | rust | todo | hub: scheduled sweep of expired queued commands and event_id/forwarded records (Cron Trigger -> Machine DO alarm) |
 | M2-009a | worker | rust | todo | hub attachments: idempotency record in D1 (unique (org,user,key)) instead of R2; sweep of attachments never uploaded after 24 h |
 | M2-008f | worker | rust | todo | hub: live test that a runner thread_open for a thread mapped to another org is nacked forbidden; thread_hosts rows removed with their org/machine |
-| M2B-007c | worker | rust | todo | sm rc hygiene: control socket created under a 0700 dir (no umask window); delete an sm/<name> branch with no commits when its worktree is removed; -c restores the last session's worktree; no worktree left behind when the store fails to open |
 | M2B-008c | leader | docs | todo | Spec decision: runner audit events reach the hub (trust granted/declined, dispatch refused) — a tunnel up frame or a TurnEvent |
 | M2-008g | worker | rust | todo | hub privacy: redact secrets in stored prompt parts (tasks table, pending preview); the queued prompt/dispatch command keeps the raw prompt only until delivered |
 | M1A-014b | worker | rust | todo | Attachments hardening: FilePolicy fields private (loopback only via the test-support constructor); FilePart sha256 from the hub checked by the runner end to end |
@@ -61,7 +60,6 @@ done 198/323 (57 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | M3-009b | worker | rust | todo | spec + ACP mapping: usage carries turn_tokens/total_tokens (input/output) and the mapping emits turn_cost |
 | M3-009c | worker | client | todo | client-core: record usage at each task start so per-turn figures survive a batch replay (move UsageTracker logic) |
 | M3-011b | worker | rust | todo | hub + client-core: workspace approval presets API (allow_always syncs to the hub) |
-| M3-011e | worker | rust | todo | runner TUI: show the resolution time (InterruptView.resolved_at) on answered approvals |
 | M4-001 | worker | rust | todo | Workspace image release pipeline: versioned tags, SBOM per version in R2, image versions in the hub |
 | M4-002 | worker | rust | todo | hub: workspace create = Workspace DO start + egress allowlist + instance size + admission against account limits |
 | M4-003 | worker | rust | todo | hub: workspace from GitHub repo/branch/issue |
@@ -75,8 +73,6 @@ done 198/323 (57 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | M2B-016 | worker | rust | todo | Handoff: Continue in cloud (local → sandbox workspace) |
 | M2B-017 | worker | rust | todo | Handoff: Pull to my computer (cloud → local) |
 | M4-review | leader | rust | todo | M4 exit review |
-| M2-011b | worker | rust | todo | Push follow-ups 2: drop the VAPID_PUBLIC_KEY placeholder from wrangler.toml (no key = 503 on the vapid route); a failed re-queue of a follow-up job never re-sends delivered subscriptions |
-| M2B-005g | worker | rust | todo | runner: sm logout revokes the machine at the hub before wiping (DELETE /v1/devices/self with the stored credential; wipe anyway if the hub is unreachable and say an admin must revoke) |
 | M2-010f | worker | rust | todo | hub: live test for the cron task-index reconcile (dev fixture drops a tasks row; /__scheduled; the thread is listed again) |
 | M2-010g | worker | rust | todo | hub: page the task-index reconcile through all hosted threads (cursor or checked_at), so large orgs are fully visited |
 | M3-017b | worker | rust | todo | cli e2e: one shared runner-side stack (acp-mock, bridge, tunnel) for tracer, app and attachments |
@@ -87,8 +83,6 @@ done 198/323 (57 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | M2B-010e | worker | rust | todo | hub: a terminal answer is attributed to the paired user (resolved_by carries the user id, name "terminal") instead of local:<machine_id> |
 | M2-003d | human | rust | blocked | Create the GitHub OAuth App for the hub and set its secrets |
 | M2B-019b | worker | rust | todo | cli e2e rc renders the TUI screen (ratatui TestBackend via a runner::tui test driver) and types /rc by hand; covers the rest of M2B-010b |
-| M2-008l | worker | rust | todo | hub: strip a ticket whose key is percent-encoded (%74icket=) before the Thread DO; decode keys before matching |
-| M3-004b | worker | rust | todo | client-core: fetch_machines (GET /v1/machines) helper; the composer and the web page use it |
 | M2B-019g | worker | rust | todo | runner: TunnelSink::thread_open takes the running task; tui/host.rs stops building the frame itself; cli e2e rc passes the session task |
 | M7-009a | worker | client | todo | nsh web build served by the hub in place of web/: port the PWA/push, attachments, outbox, GitHub sign-in and members specs; retire web/ |
 | M7-011 | worker | rust | todo | Workspace image ships omp (Bun) and hc; a sandbox shows up as a Herdr machine via sm connect |

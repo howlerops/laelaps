@@ -1,6 +1,7 @@
 //! The local control socket of `sm rc`: `sm rc close <thread id>` asks the running server to end
-//! an idle session, as an idle close does. It is a unix socket at `<state dir>/rc.sock`, mode
-//! 0600, so only the owner of the state directory can talk to it. One request per connection,
+//! an idle session, as an idle close does. It is a unix socket at `<state dir>/control/rc.sock`,
+//! mode 0600, in a directory that is 0700 before the socket is bound (M2B-007c): there is no
+//! moment when another user can reach it, whatever the umask. One request per connection,
 //! one line each way: `close <thread id>` gets `ok`, or `err <reason>`.
 
 use std::os::unix::fs::PermissionsExt;
@@ -15,9 +16,27 @@ use tokio::task::JoinHandle;
 /// Longest request line read (a thread id is at most 128 bytes).
 const MAX_LINE: u64 = 512;
 
+/// The owner-only directory that holds the socket.
+pub fn control_dir(state_dir: &Path) -> PathBuf {
+    state_dir.join("control")
+}
+
 /// The socket of the server whose state directory is `state_dir`.
 pub fn socket_path(state_dir: &Path) -> PathBuf {
-    state_dir.join("rc.sock")
+    control_dir(state_dir).join("rc.sock")
+}
+
+/// Makes the control directory (and the state directory) and sets it to 0700, also when it
+/// existed with another mode.
+fn private_dir(dir: &Path) -> Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
+        .with_context(|| format!("create {}", dir.display()))?;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+        .with_context(|| format!("restrict {}", dir.display()))
 }
 
 /// A request from a local client, for the router to answer.
@@ -36,6 +55,7 @@ pub struct Listener {
 impl Listener {
     /// Binds the socket in `state_dir` and returns it with the requests it receives.
     pub fn bind(state_dir: &Path) -> Result<(Self, mpsc::UnboundedReceiver<Request>)> {
+        private_dir(&control_dir(state_dir))?;
         let path = socket_path(state_dir);
         // A socket a crashed server left behind. A live one is another `sm rc` on this state.
         if std::os::unix::net::UnixStream::connect(&path).is_ok() {

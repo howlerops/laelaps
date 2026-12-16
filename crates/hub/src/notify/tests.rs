@@ -21,7 +21,8 @@ use super::provider::{
     Subscription, WebPush,
 };
 use super::service::{
-    collapse_batch, get_prefs, process_job, put_prefs, subscribe, unsubscribe, validate_endpoint,
+    Requeue, Settle, collapse_batch, get_prefs, process_job, put_prefs, settle_message, subscribe,
+    unsubscribe, validate_endpoint,
 };
 use super::webpush::{Vapid, b64_decode, b64_encode, decrypt};
 use crate::auth::Principal;
@@ -760,6 +761,131 @@ fn a_partly_failed_job_is_followed_up_for_its_failed_subscriptions_only() {
         job = next;
     }
     assert_eq!(job.attempt, MAX_ATTEMPTS - 1);
+}
+
+/// A NOTIFY queue that takes or refuses every follow-up.
+struct FakeQueue {
+    works: bool,
+    sent: RefCell<Vec<NotifyJob>>,
+}
+
+impl Requeue for FakeQueue {
+    async fn send(&self, job: &NotifyJob) -> Result<(), String> {
+        if !self.works {
+            return Err("queue unavailable".into());
+        }
+        self.sent.borrow_mut().push(job.clone());
+        Ok(())
+    }
+}
+
+fn fail_for(user: &'static str) -> Providers<FailFor, Apns, Fcm> {
+    Providers {
+        web: FailFor {
+            failing: user,
+            sent: RefCell::new(Vec::new()),
+        },
+        apns: Apns,
+        fcm: Fcm,
+    }
+}
+
+#[test]
+fn a_failed_requeue_retries_the_message_without_resending_delivered_subscriptions() {
+    let db = subscribed_world();
+    let job = job_for("th_1", Kind::TaskDone);
+    let down = FakeQueue {
+        works: false,
+        sent: RefCell::new(Vec::new()),
+    };
+
+    // First try: ada and vic get it, bob answers 503, and the follow-up cannot be queued.
+    let providers = fail_for("u_bob");
+    let (report, settle) =
+        block_on(settle_message(&db, &providers, &down, &job, "msg_1", NOON)).expect("settle");
+    assert_eq!(settle, Settle::Retry);
+    assert_eq!((report.delivered, report.pending.len()), (2, 1));
+    assert_eq!(
+        db.count("notify_settled"),
+        2,
+        "the two delivered ids are on record"
+    );
+
+    // The retry of the same message (same id) sends to bob only, then is acknowledged and its
+    // record is gone.
+    let up = FakeQueue {
+        works: true,
+        sent: RefCell::new(Vec::new()),
+    };
+    let providers = fail_for("none");
+    let (report, settle) =
+        block_on(settle_message(&db, &providers, &up, &job, "msg_1", NOON)).expect("settle");
+    assert_eq!(settle, Settle::Ack);
+    assert_eq!(providers.web.sent.borrow().as_slice(), ["u_bob"]);
+    assert_eq!((report.delivered, report.pending.len()), (1, 0));
+    assert!(up.sent.borrow().is_empty(), "nothing left to follow up");
+    assert_eq!(db.count("notify_settled"), 0);
+
+    // Another message for the same job is not affected by that record.
+    let providers = fail_for("none");
+    let (report, _) =
+        block_on(settle_message(&db, &providers, &up, &job, "msg_2", NOON)).expect("settle");
+    assert_eq!(report.delivered, 3);
+}
+
+#[test]
+fn a_working_requeue_acks_and_follows_up_with_the_pending_subscriptions_only() {
+    let db = subscribed_world();
+    let job = job_for("th_1", Kind::TaskDone);
+    let up = FakeQueue {
+        works: true,
+        sent: RefCell::new(Vec::new()),
+    };
+    let providers = fail_for("u_bob");
+    let (report, settle) =
+        block_on(settle_message(&db, &providers, &up, &job, "msg_1", NOON)).expect("settle");
+    assert_eq!(settle, Settle::Ack);
+    let queued = up.sent.borrow();
+    assert_eq!(queued.len(), 1);
+    assert_eq!(
+        queued[0].subscriptions.as_deref(),
+        Some(report.pending.as_slice())
+    );
+    assert_eq!(queued[0].attempt, 1);
+    assert_eq!(
+        db.count("notify_settled"),
+        0,
+        "no record when the follow-up is queued"
+    );
+}
+
+#[test]
+fn old_retry_records_are_purged_and_new_ones_kept() {
+    let db = subscribed_world();
+    block_on(super::store::record_settled(
+        &db,
+        "msg_old",
+        &["s1".into()],
+        1_000,
+    ))
+    .expect("rec");
+    block_on(super::store::record_settled(
+        &db,
+        "msg_new",
+        &["s2".into()],
+        9_000,
+    ))
+    .expect("rec");
+    let deleted = block_on(super::store::purge_settled(&db, 5_000)).expect("purge");
+    assert_eq!(deleted, 1);
+    let left = block_on(super::store::settled_for(&db, "msg_new")).expect("read");
+    assert!(left.contains("s2"));
+}
+
+#[test]
+fn the_vapid_route_without_a_key_is_a_typed_503() {
+    let error = super::service::push_not_configured();
+    assert_eq!((error.status, error.code), (503, "push_not_configured"));
 }
 
 #[test]

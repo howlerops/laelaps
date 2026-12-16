@@ -1,7 +1,7 @@
 //! The notification logic over the [`Db`] trait, so it runs natively in the unit tests: the
 //! subscription and prefs endpoints, and the queue consumer's per-job work ([`process_job`]).
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use serde_json::{Value, json};
 
@@ -21,6 +21,16 @@ const MAX_ENDPOINT_LEN: usize = 2048;
 
 fn db_failure(error: DbError) -> ApiError {
     ApiError::internal(format!("notify: {error}"))
+}
+
+/// The answer of `GET /v1/push/vapid-public-key` when the hub has no `VAPID_PRIVATE_KEY` secret
+/// (M2-011b: there is no placeholder key to fall back to).
+pub fn push_not_configured() -> ApiError {
+    ApiError::new(
+        503,
+        "push_not_configured",
+        "web push is not configured on this hub (no VAPID key)",
+    )
 }
 
 /// Whether `endpoint` may receive pushes: an `https` URL with a public host name. With
@@ -204,6 +214,9 @@ pub struct JobReport {
     /// Subscriptions that failed temporarily (5xx, 429, network) and still need the notification:
     /// the queue re-sends the job with only these ([`NotifyJob::follow_up`]).
     pub pending: Vec<String>,
+    /// Subscriptions this send is done with (delivered, gone or failed for good): what a retry of
+    /// the same message must not send to again ([`settle_message`]).
+    pub settled: Vec<String>,
 }
 
 /// The consumer's work for one job: find the thread's org, then for every deliverable
@@ -225,6 +238,24 @@ where
     A: PushProvider,
     F: PushProvider,
 {
+    process_job_except(db, providers, job, &BTreeSet::new(), now_ms).await
+}
+
+/// [`process_job`], leaving out the subscriptions in `settled` (an earlier try of the same queue
+/// message already reached them).
+pub async fn process_job_except<D, W, A, F>(
+    db: &D,
+    providers: &Providers<W, A, F>,
+    job: &NotifyJob,
+    settled: &BTreeSet<String>,
+    now_ms: u64,
+) -> Result<JobReport, DbError>
+where
+    D: Db,
+    W: PushProvider,
+    A: PushProvider,
+    F: PushProvider,
+{
     let mut report = JobReport::default();
     let Some(org_id) = store::org_of_thread(db, &job.thread_id).await? else {
         return Ok(report);
@@ -233,6 +264,9 @@ where
     let mut prefs_by_user: HashMap<String, Prefs> = HashMap::new();
     for target in store::targets(db, &org_id).await? {
         let subscription = &target.subscription;
+        if settled.contains(&subscription.id) {
+            continue;
+        }
         // A follow-up job sends to its pending subscriptions only.
         if job
             .subscriptions
@@ -264,16 +298,82 @@ where
             .send(&subscription, &notification, now_ms / 1000)
             .await
         {
-            Delivery::Delivered => report.delivered += 1,
+            Delivery::Delivered => {
+                report.delivered += 1;
+                report.settled.push(subscription.id);
+            }
             Delivery::Gone => match store::delete_subscription(db, &subscription.id).await {
-                Ok(()) => report.removed += 1,
+                Ok(()) => {
+                    report.removed += 1;
+                    report.settled.push(subscription.id);
+                }
                 Err(_) => report.pending.push(subscription.id),
             },
             Delivery::Retry(_) => report.pending.push(subscription.id),
-            Delivery::Failed(_) | Delivery::NotConfigured => report.failed += 1,
+            Delivery::Failed(_) | Delivery::NotConfigured => {
+                report.failed += 1;
+                report.settled.push(subscription.id);
+            }
         }
     }
     Ok(report)
+}
+
+/// Puts a follow-up job on the NOTIFY queue (the Workers queue binding; a recorder in tests).
+pub trait Requeue {
+    fn send(&self, job: &NotifyJob) -> impl std::future::Future<Output = Result<(), String>>;
+}
+
+/// What the consumer does with a queue message after [`settle_message`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Settle {
+    /// Done: delivered, given up on, or followed up by a re-queued job.
+    Ack,
+    /// The follow-up could not be queued: retry this message. Its settled subscriptions are on
+    /// record, so the retry sends only to the rest.
+    Retry,
+}
+
+/// One queue message, start to end: skip what an earlier try of this message (`message_id`, the
+/// queue's id, the same on every retry) already settled, send, then either re-queue a follow-up
+/// for the pending subscriptions or, when that fails, record what this try settled and ask for a
+/// retry. A delivered subscription is never sent the same message twice: if even the record
+/// cannot be written, the message is acknowledged and its pending subscriptions are given up.
+pub async fn settle_message<D, W, A, F, Q>(
+    db: &D,
+    providers: &Providers<W, A, F>,
+    requeue: &Q,
+    job: &NotifyJob,
+    message_id: &str,
+    now_ms: u64,
+) -> Result<(JobReport, Settle), DbError>
+where
+    D: Db,
+    W: PushProvider,
+    A: PushProvider,
+    F: PushProvider,
+    Q: Requeue,
+{
+    let earlier = store::settled_for(db, message_id).await?;
+    let report = process_job_except(db, providers, job, &earlier, now_ms).await?;
+    let settle = match job.follow_up(report.pending.clone()) {
+        None => Settle::Ack,
+        Some(follow_up) => match requeue.send(&follow_up).await {
+            Ok(()) => Settle::Ack,
+            Err(_) => {
+                let now = i64::try_from(now_ms).unwrap_or(i64::MAX);
+                match store::record_settled(db, message_id, &report.settled, now).await {
+                    Ok(()) => Settle::Retry,
+                    Err(_) => Settle::Ack,
+                }
+            }
+        },
+    };
+    if settle == Settle::Ack && !earlier.is_empty() {
+        // Best effort: the cron trigger removes what is left.
+        let _ = store::forget_settled(db, message_id).await;
+    }
+    Ok((report, settle))
 }
 
 /// Which jobs of one queue batch to run: for each task (a thread without a task id counts as its

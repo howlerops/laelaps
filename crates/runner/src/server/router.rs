@@ -161,7 +161,7 @@ impl Router {
         let mut client_result = None;
         let result = async {
             if continue_last {
-                self.continue_last();
+                self.continue_last().await;
             }
             tokio::pin!(shutdown);
             let period = (self.ctx.idle_timeout / 4)
@@ -348,6 +348,8 @@ impl Router {
                 .and_then(SpawnMode::parse)
                 .unwrap_or(self.ctx.spawn);
             let name = names::session_name(&self.ctx.name_prefix);
+            // The store first: a store that cannot be opened leaves no worktree behind.
+            let store = open_store(&self.ctx.state_dir, thread_id)?;
             let (worktree, cwd) = match mode {
                 SpawnMode::SameDir => (None, requested.clone()),
                 SpawnMode::Worktree => {
@@ -363,7 +365,6 @@ impl Router {
                     }
                 }
             };
-            let store = open_store(&self.ctx.state_dir, thread_id)?;
             // A remote request is never looser than the machine's own mode.
             let mode = self.ctx.permission_mode.capped(permission_mode);
             self.start_session(thread_id, &found, cwd.clone(), worktree, store, mode)
@@ -533,7 +534,7 @@ impl Router {
 
     /// `-c`: the last session of the current directory is started again and registered with the
     /// hub as a session started on this runner.
-    fn continue_last(&mut self) {
+    async fn continue_last(&mut self) {
         let Some(last) = self.projects.last_session(&self.ctx.cwd) else {
             tracing::warn!("no earlier session for {}", self.ctx.cwd.display());
             return;
@@ -562,14 +563,35 @@ impl Router {
                 return;
             }
         }
+        // A worktree that was removed with its session is added back, as a prompt does
+        // (M2B-007c); without a record, or when that fails, carry on in the project itself.
+        let mut worktree = None;
+        let cwd = if last.cwd.is_dir() {
+            last.cwd.clone()
+        } else {
+            match Worktree::load(&session_dir(&self.ctx.state_dir, &last.thread_id)) {
+                Some(found) => match found.restore().await {
+                    Ok(()) => {
+                        let cwd = if last.cwd.is_dir() {
+                            last.cwd.clone()
+                        } else {
+                            found.path.clone()
+                        };
+                        worktree = Some(found);
+                        cwd
+                    }
+                    Err(error) => {
+                        tracing::warn!(
+                            "the last session's worktree could not be added back: {error:#}"
+                        );
+                        last.workspace.clone()
+                    }
+                },
+                None => last.workspace.clone(),
+            }
+        };
         let started = (|| -> Result<(), String> {
             let found = self.find(&last.harness).map_err(|(_, m)| m)?;
-            // A worktree that was removed with its session: carry on in the project itself.
-            let cwd = if last.cwd.is_dir() {
-                last.cwd.clone()
-            } else {
-                last.workspace.clone()
-            };
             let store = open_store(&self.ctx.state_dir, &last.thread_id).map_err(|(_, m)| m)?;
             store
                 .upsert_thread(&last.thread_id, &last.harness, &cwd.to_string_lossy())
@@ -589,11 +611,14 @@ impl Router {
                 )
                 .map_err(|e| e.to_string())?;
             let mode = self.recorded_mode(&last.thread_id);
-            self.spawn_session(&last.thread_id, &found, cwd, None, store, mode)
+            self.spawn_session(&last.thread_id, &found, cwd, worktree.clone(), store, mode)
                 .map_err(|(_, m)| m)
         })();
         if let Err(message) = started {
             tracing::warn!("could not continue the last session: {message}");
+            if let Some(worktree) = worktree {
+                worktree.remove().await;
+            }
         }
     }
 

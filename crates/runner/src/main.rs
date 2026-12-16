@@ -35,7 +35,7 @@ async fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("login") => run_login(&args[1..]).await,
-        Some("logout") => run_logout(&args[1..]),
+        Some("logout") => run_logout(&args[1..]).await,
         Some("status") => run_status(&args[1..]),
         Some("rc") if args.get(1).map(String::as_str) == Some("close") => {
             run_close(&args[2..]).await
@@ -127,12 +127,13 @@ async fn run_login(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// `sm logout`: forgets the stored credential (keychain and file) on this machine.
-fn run_logout(args: &[String]) -> Result<()> {
+/// `sm logout`: revokes this machine at the hub, then forgets the stored credential (keychain and
+/// file). The credential is wiped even when the hub cannot be reached.
+async fn run_logout(args: &[String]) -> Result<()> {
     if !args.is_empty() {
         bail!("{LOGOUT_USAGE}");
     }
-    logout(&CredentialStore::from_env()?, &mut std::io::stdout())
+    logout(&CredentialStore::from_env()?, &mut std::io::stdout()).await
 }
 
 /// `sm status`: the stored hub, machine id and whether a credential is present. Never the

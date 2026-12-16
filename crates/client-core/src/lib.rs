@@ -16,6 +16,7 @@
 
 pub mod cache;
 pub mod connectivity;
+pub mod machines;
 pub mod outbox;
 pub mod patch;
 pub mod sync;
@@ -25,6 +26,7 @@ pub mod view;
 
 pub use cache::{Cache, CacheError};
 pub use connectivity::{Connection, Connectivity, banner_state};
+pub use machines::{FetchMachinesError, Machine, fetch_machines};
 pub use outbox::{
     Clock, FlushReport, HttpTransport, Intent, IntentState, ManualClock, Method, Outbox,
     OutboxError, PostRequest, PostResponse, QueuedIntent, Random, RetryPolicy, SessionConfig,

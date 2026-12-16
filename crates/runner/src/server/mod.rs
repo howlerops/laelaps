@@ -27,7 +27,7 @@
 //!
 //! A session ends when the hub cancels its idle thread, after `--idle-timeout` (default 2 h)
 //! without a task, or when `sm rc close <thread id>` asks for it ([`local`], a unix socket at
-//! `<state dir>/rc.sock`). Its clean worktree is removed and its slot is free. A later prompt for
+//! `<state dir>/control/rc.sock`). Its clean worktree is removed and its slot is free. A later prompt for
 //! the thread starts the session again: a worktree is added back on the session's branch
 //! (`sm/<name>`) and the agent resumes its ACP session. At start, worktrees under
 //! `<state dir>/worktrees` that no session owns are removed when clean and listed in one

@@ -77,12 +77,13 @@ async fn queue(
 }
 
 /// The Cron Trigger (wrangler.toml `[triggers]`): purges expired device pairings and old
-/// attempt counters, expired GitHub sign-in requests, codes and invites (M2-003e), and reconciles the task index (M2-010a).
+/// attempt counters, expired GitHub sign-in requests, codes and invites (M2-003e), old NOTIFY retry records (M2-011b), and reconciles the task index (M2-010a).
 #[event(scheduled)]
 async fn scheduled(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
     crate::devices::routes::purge_scheduled(&env).await;
     crate::auth::github_routes::purge_scheduled(&env).await;
     purge_subscribe_tickets(&env).await;
+    purge_notify_settled(&env).await;
     crate::tasks::reconcile::run(&env).await;
 }
 
@@ -97,6 +98,22 @@ async fn purge_subscribe_tickets(env: &Env) {
     match crate::auth::ticket::purge(&crate::db::d1::D1::new(&database), now_ms).await {
         Ok(deleted) => worker::console_log!("subscribe ticket purge: {deleted} tickets"),
         Err(error) => worker::console_log!("subscribe ticket purge failed: {}", error.message),
+    }
+}
+
+/// The cron trigger's purge of retry records the NOTIFY queue left behind (M2-011b): a message
+/// the queue gave up on keeps its `notify_settled` rows, so rows older than a day go.
+async fn purge_notify_settled(env: &Env) {
+    let Ok(database) = env.d1("DB") else {
+        worker::console_log!("notify record purge failed: no D1 binding DB");
+        return;
+    };
+    let now_ms = i64::try_from(worker::Date::now().as_millis()).unwrap_or(i64::MAX);
+    let before = now_ms.saturating_sub(24 * 60 * 60 * 1000);
+    let db = crate::db::d1::D1::new(&database);
+    match crate::notify::store::purge_settled(&db, before).await {
+        Ok(deleted) => worker::console_log!("notify record purge: {deleted} rows"),
+        Err(error) => worker::console_log!("notify record purge failed: {error}"),
     }
 }
 

@@ -18,7 +18,7 @@
 //!
 //! - [`webpush`]: the crypto (`encrypt`, checked against the RFC 8291 Appendix A vector) and
 //!   [`webpush::Vapid`] (ES256 JWT; key from the Worker secret `VAPID_PRIVATE_KEY`, base64url of the
-//!   32-byte scalar, never logged). `VAPID_PUBLIC_KEY` in wrangler.toml is a dev placeholder;
+//!   32-byte scalar, never logged). wrangler.toml holds no VAPID key (M2-011b);
 //!   the real public key is derived from the secret and served by `GET /v1/push/vapid-public-key`.
 //! - [`provider`]: the [`provider::PushProvider`] trait with [`provider::WebPush`] and the APNs
 //!   and FCM stubs, which answer `NotConfigured` (P3, P7).

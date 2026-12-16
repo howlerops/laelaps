@@ -1,7 +1,8 @@
 //! `--spawn worktree`: one `git worktree add` per session under a runner-owned directory, on a
-//! branch of its own (`sm/<session name>`). The worktree is removed when the session ends; the
-//! branch stays, so the session's commits are kept. A prompt for the thread later adds the
-//! worktree back on that branch ([`Worktree::restore`]).
+//! branch of its own (`sm/<session name>`). The worktree is removed when the session ends; a
+//! branch with commits beyond the commit it started from stays, so the session's commits are
+//! kept, and a branch without any is deleted (M2B-007c). A prompt for the thread later adds the
+//! worktree back on that branch, or on a new one from the same commit ([`Worktree::restore`]).
 
 use std::path::{Path, PathBuf};
 
@@ -18,6 +19,9 @@ pub struct Worktree {
     pub path: PathBuf,
     /// The branch the worktree is on.
     pub branch: String,
+    /// The commit the branch started from (`None` in a record older than M2B-007c: such a branch
+    /// is never deleted).
+    pub base: Option<String>,
 }
 
 /// The record of a session's worktree, in the session's directory.
@@ -56,16 +60,25 @@ impl Worktree {
             .await
             .with_context(|| format!("{} is not in a git repository", dir.display()))?;
         let prefix = git(dir, &["rev-parse", "--show-prefix"]).await?;
+        let base = git(dir, &["rev-parse", "HEAD"]).await?;
         std::fs::create_dir_all(root).with_context(|| format!("create {}", root.display()))?;
         let worktree = Self {
             repo: PathBuf::from(top),
             path: root.join(name),
             branch: format!("sm/{name}"),
+            base: Some(base),
         };
         let path = worktree.path.to_string_lossy().into_owned();
         git(
             &worktree.repo,
-            &["worktree", "add", "-b", &worktree.branch, &path, "HEAD"],
+            &[
+                "worktree",
+                "add",
+                "-b",
+                &worktree.branch,
+                &path,
+                base_of(&worktree),
+            ],
         )
         .await?;
         let cwd = if prefix.is_empty() {
@@ -77,16 +90,51 @@ impl Worktree {
     }
 
     /// Adds the worktree back at its path, on its existing branch: the session's commits are
-    /// there as they were when the session ended.
+    /// there as they were when the session ended. A branch that was deleted because it had no
+    /// commits is made again from the commit it started from.
     pub async fn restore(&self) -> Result<()> {
         if let Some(parent) = self.path.parent() {
             std::fs::create_dir_all(parent)
                 .with_context(|| format!("create {}", parent.display()))?;
         }
         let path = self.path.to_string_lossy().into_owned();
-        git(&self.repo, &["worktree", "add", &path, &self.branch])
-            .await
-            .map(|_| ())
+        if self.branch_exists().await {
+            git(&self.repo, &["worktree", "add", &path, &self.branch]).await?;
+        } else {
+            git(
+                &self.repo,
+                &["worktree", "add", "-b", &self.branch, &path, base_of(self)],
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
+    async fn branch_exists(&self) -> bool {
+        let reference = format!("refs/heads/{}", self.branch);
+        git(
+            &self.repo,
+            &["rev-parse", "--verify", "--quiet", &reference],
+        )
+        .await
+        .is_ok()
+    }
+
+    /// Deletes the branch when it has no commits beyond its base: nothing of the session's would
+    /// be lost, and no `sm/<name>` branch is left behind for every session.
+    async fn drop_branch_without_commits(&self) {
+        let Some(base) = &self.base else {
+            return;
+        };
+        let range = format!("{base}..{}", self.branch);
+        match git(&self.repo, &["rev-list", "--count", &range]).await {
+            Ok(count) if count == "0" => {
+                if let Err(error) = git(&self.repo, &["branch", "-D", &self.branch]).await {
+                    tracing::warn!(branch = %self.branch, "branch kept: {error:#}");
+                }
+            }
+            _ => {}
+        }
     }
 
     /// Records the worktree in `session_dir`, so a later prompt for the session can add it back.
@@ -97,6 +145,7 @@ impl Worktree {
             "repo": self.repo,
             "path": self.path,
             "branch": self.branch,
+            "base": self.base,
         });
         let file = session_dir.join(RECORD);
         std::fs::write(&file, record.to_string())
@@ -111,16 +160,24 @@ impl Worktree {
             repo: PathBuf::from(record["repo"].as_str()?),
             path: PathBuf::from(record["path"].as_str()?),
             branch: record["branch"].as_str()?.to_owned(),
+            base: record["base"].as_str().map(str::to_owned),
         })
     }
 
-    /// Removes the worktree. One with uncommitted changes is kept (and reported): the agent's
-    /// work is not thrown away.
+    /// Removes the worktree, and its branch when that has no commits of its own. One with
+    /// uncommitted changes is kept (and reported): the agent's work is not thrown away.
     pub async fn remove(&self) {
         if let Err(error) = git_remove(&self.repo, &self.path).await {
             tracing::warn!(worktree = %self.path.display(), "worktree kept: {error:#}");
+            return;
         }
+        self.drop_branch_without_commits().await;
     }
+}
+
+/// The commit a new branch for `worktree` starts from: its base, else `HEAD`.
+fn base_of(worktree: &Worktree) -> &str {
+    worktree.base.as_deref().unwrap_or("HEAD")
 }
 
 /// The repository a worktree at `path` was added from.
