@@ -1,0 +1,61 @@
+kind: Goose
+launch: goose acp
+
+== env
+GOOSE_MODEL=gpt-5
+RUST_BACKTRACE=1
+
+== skills
+house-style -> .agents/skills/house-style from Path(".agents/skills/house-style")
+planning -> .agents/skills/planning from Git { url: "https://github.com/example/skills.git", rev: Some("v1.2.0"), subdir: Some("planning") }
+
+== session/new.mcpServers
+[
+  {
+    "args": [
+      "--readonly"
+    ],
+    "command": "docs-mcp",
+    "env": [
+      {
+        "name": "DOCS_ROOT",
+        "value": "/docs"
+      }
+    ],
+    "name": "docs"
+  },
+  {
+    "headers": [],
+    "name": "fleet",
+    "type": "http",
+    "url": "${SM_HUB_URL}/mcp/fleet"
+  }
+]
+
+== reports
+Adapted commands "review": Goose has no project slash commands; rendered as a skill (no $ARGUMENTS)
+Adapted prompts "bug": Goose has no saved prompts; rendered as a skill
+Unsupported harness_plugins "goose": extensions: only GOOSE_* string settings can be carried, as env
+Unsupported hooks "child": Goose has no tool or session hooks
+Unsupported hooks "fmt": Goose has no tool or session hooks
+Unsupported hooks "guard": Goose has no tool or session hooks
+Unsupported hooks "hello": Goose has no tool or session hooks
+Unsupported mcp_servers "db": Goose drops SSE servers from session/new; serve it over streamable HTTP
+Unsupported prompts "review": a skill of the same name already exists; rename one
+Unsupported subagents "reviewer": Goose has no project subagents; use a recipe in the user's Goose config
+
+== file .agents/skills/bug/SKILL.md
+---
+name: bug
+description: Bug report
+---
+
+Fix $1 in $2, then add a test for $1.
+
+== file .agents/skills/review/SKILL.md
+---
+name: review
+description: Review the diff
+---
+
+Review the changes since $ARGUMENTS.

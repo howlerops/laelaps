@@ -1,0 +1,29 @@
+kind: Opencode
+launch: opencode acp
+
+== env
+
+== skills
+
+== session/new.mcpServers
+[
+  {
+    "headers": [],
+    "name": "fleet",
+    "type": "http",
+    "url": "${SM_HUB_URL}/mcp/fleet"
+  }
+]
+
+== reports
+
+== file opencode.json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "fleet": {
+      "type": "remote",
+      "url": "${SM_HUB_URL}/mcp/fleet"
+    }
+  }
+}

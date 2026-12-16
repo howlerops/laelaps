@@ -13,3 +13,9 @@ thiserror.workspace = true
 # YAML: the maintained fork of serde_yaml (pure Rust libyaml port, builds for wasm32).
 serde_yaml_ng = "0.10"
 schemars = "1"
+# TOML for the codex renderer (pure Rust, builds for wasm32).
+toml = { version = "0.9", default-features = false, features = ["serde", "display"] }
+
+[dev-dependencies]
+# Tests read the rendered config.toml back.
+toml = { version = "0.9", default-features = false, features = ["parse", "serde"] }

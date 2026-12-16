@@ -1,0 +1,24 @@
+kind: Codex
+launch: npx -y @zed-industries/codex-acp@0.16.0
+
+== env
+OPENAI_API_KEY=sm-placeholder-injected-by-outbound-handler
+
+== skills
+
+== session/new.mcpServers
+[
+  {
+    "headers": [],
+    "name": "fleet",
+    "type": "http",
+    "url": "${SM_HUB_URL}/mcp/fleet"
+  }
+]
+
+== reports
+Adapted harness "codex": Codex reads .codex/config.toml only in a project the user trusts; MCP servers also go in session/new
+
+== file .codex/config.toml
+[mcp_servers.fleet]
+url = "${SM_HUB_URL}/mcp/fleet"

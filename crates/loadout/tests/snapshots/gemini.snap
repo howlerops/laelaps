@@ -1,0 +1,146 @@
+kind: Gemini
+launch: npx -y @google/gemini-cli@0.74.0 --acp
+
+== env
+GEMINI_API_KEY=sm-placeholder-injected-by-outbound-handler
+RUST_BACKTRACE=1
+
+== skills
+house-style -> .gemini/skills/house-style from Path(".agents/skills/house-style")
+planning -> .gemini/skills/planning from Git { url: "https://github.com/example/skills.git", rev: Some("v1.2.0"), subdir: Some("planning") }
+
+== session/new.mcpServers
+[
+  {
+    "headers": [
+      {
+        "name": "X-Team",
+        "value": "core"
+      }
+    ],
+    "name": "db",
+    "type": "sse",
+    "url": "https://db.internal.example.com/sse"
+  },
+  {
+    "args": [
+      "--readonly"
+    ],
+    "command": "docs-mcp",
+    "env": [
+      {
+        "name": "DOCS_ROOT",
+        "value": "/docs"
+      }
+    ],
+    "name": "docs"
+  },
+  {
+    "headers": [],
+    "name": "fleet",
+    "type": "http",
+    "url": "${SM_HUB_URL}/mcp/fleet"
+  }
+]
+
+== reports
+Adapted hooks "fmt": matcher tool names translated to Gemini's
+Adapted hooks "guard": matcher tool names translated to Gemini's
+Adapted prompts "bug": rendered as a command; Gemini has one {{args}}, so each placeholder became <name> and the arguments are appended
+Adapted subagents "reviewer": Gemini wants a model id, not a hint; the agent inherits the session model
+Adapted subagents "reviewer": tool names translated to Gemini's
+Unsupported hooks "child": Gemini has no subagent-stop event; run it on stop instead
+Unsupported prompts "review": a command of the same name already exists; rename one
+
+== file .gemini/agents/reviewer.md
+---
+name: reviewer
+description: Reviews diffs
+kind: local
+tools:
+- read_file
+- grep_search
+---
+
+You review code.
+
+== file .gemini/commands/bug.toml
+description = "Bug report"
+prompt = "Fix <issue> in <area>, then add a test for <issue>."
+
+== file .gemini/commands/review.toml
+description = "Review the diff"
+prompt = "Review the changes since {{args}}."
+
+== file .gemini/settings.json
+{
+  "general": {
+    "vimMode": true
+  },
+  "hooks": {
+    "AfterTool": [
+      {
+        "hooks": [
+          {
+            "command": "cargo fmt --all",
+            "name": "fmt",
+            "timeout": 60000,
+            "type": "command"
+          }
+        ],
+        "matcher": "replace|write_file"
+      }
+    ],
+    "BeforeTool": [
+      {
+        "hooks": [
+          {
+            "command": "./scripts/guard.sh",
+            "name": "guard",
+            "type": "command"
+          }
+        ],
+        "matcher": "run_shell_command"
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "command": "echo team",
+            "type": "command"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "command": "echo ready",
+            "name": "hello",
+            "type": "command"
+          }
+        ]
+      }
+    ]
+  },
+  "mcpServers": {
+    "db": {
+      "headers": {
+        "X-Team": "core"
+      },
+      "url": "https://db.internal.example.com/sse"
+    },
+    "docs": {
+      "args": [
+        "--readonly"
+      ],
+      "command": "docs-mcp",
+      "env": {
+        "DOCS_ROOT": "/docs"
+      }
+    },
+    "fleet": {
+      "httpUrl": "${SM_HUB_URL}/mcp/fleet"
+    }
+  }
+}

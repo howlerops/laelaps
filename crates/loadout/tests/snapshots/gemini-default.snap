@@ -1,0 +1,28 @@
+kind: Gemini
+launch: gemini --acp
+
+== env
+GEMINI_API_KEY=sm-placeholder-injected-by-outbound-handler
+
+== skills
+
+== session/new.mcpServers
+[
+  {
+    "headers": [],
+    "name": "fleet",
+    "type": "http",
+    "url": "${SM_HUB_URL}/mcp/fleet"
+  }
+]
+
+== reports
+
+== file .gemini/settings.json
+{
+  "mcpServers": {
+    "fleet": {
+      "httpUrl": "${SM_HUB_URL}/mcp/fleet"
+    }
+  }
+}

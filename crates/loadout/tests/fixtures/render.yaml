@@ -6,6 +6,10 @@ harnesses:
   omp: { command: omp, args: [acp] }
   claude: { registry: claude-agent-acp, version: "0.99.0" }
   pi: { command: pi-acp }
+  codex: { registry: codex-acp, version: "0.16.0" }
+  opencode: { command: opencode, args: [acp] }
+  gemini: { registry: gemini, version: "0.74.0" }
+  goose: { command: goose, args: [acp] }
 skills:
   planning: { description: Plan before coding, git: "https://github.com/example/skills.git", rev: v1.2.0, subdir: planning }
   house-style: { path: .agents/skills/house-style }
@@ -26,6 +30,12 @@ hooks:
   hello: { event: session_start, command: echo ready }
   child: { event: subagent_stop, command: echo child done }
 harness_plugins:
+  gemini: { general: { vimMode: true }, hooks: { SessionStart: [{ hooks: [{ type: command, command: echo team }] }] } }
+  goose: { GOOSE_MODEL: gpt-5, extensions: [] }
+  opencode: { theme: tokyonight, plugin: ["opencode-wakatime"] }
+  codex:
+    model: gpt-5-codex
+    mcp_servers: { extra: { command: extra-mcp } }
   claude:
     extraKnownMarketplaces: { omc: { source: { source: git, url: "https://github.com/Yeachan-Heo/oh-my-claudecode.git" } } }
     enabledPlugins: { "oh-my-claudecode@omc": true }

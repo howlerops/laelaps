@@ -5882,6 +5882,7 @@ items:
     title: 'loadout render: codex'
     milestone: M5
     phase: P5
+    status: "done"
     deps: [M5-001]
     paths:
       - 'crates/loadout/src/render/codex*'
@@ -5893,11 +5894,13 @@ items:
       - 'Snapshot test; unsupported features reported'
     verify:
       - 'cargo test -p loadout --test render_codex'
+    evidence: 'codex renderer: .agents/skills, commands and prompts as skills, .codex/config.toml (MCP, hooks with features.hooks, roles with .codex/agents/<name>.toml, passthrough), SSE reported. render_codex 2 tests + snapshots, loadout tests pass with and without preserve_order. Report: docs/ledger/reports/M5-003.md'
 
   - id: M5-004
     title: 'loadout render: opencode'
     milestone: M5
     phase: P5
+    status: "done"
     deps: [M5-001]
     paths:
       - 'crates/loadout/src/render/opencode*'
@@ -5910,6 +5913,7 @@ items:
       - 'Snapshot test; unsupported features reported'
     verify:
       - 'cargo test -p loadout --test render_opencode'
+    evidence: 'opencode renderer: opencode.json (mcp local/remote + passthrough), .opencode/skills, commands (prompts as commands), agents (mode subagent, tools map), plugins/sm-loadout.ts hooks plugin; SSE adapted, subagent_stop reported. render_opencode 2 tests + snapshots; plugin run under node. Report: docs/ledger/reports/M5-004.md'
 
   - id: M5-005
     title: 'loadout render: pi'
@@ -5934,6 +5938,7 @@ items:
     title: 'loadout render: gemini + goose'
     milestone: M5
     phase: P5
+    status: "done"
     deps: [M5-001]
     paths:
       - 'crates/loadout/src/render/gemini*'
@@ -5946,6 +5951,7 @@ items:
       - 'Snapshot tests; unsupported features reported'
     verify:
       - 'cargo test -p loadout --test render_gemini_goose'
+    evidence: 'gemini renderer (.gemini skills, commands TOML with {{args}}, agents with translated tool names, settings.json mcpServers + hooks + passthrough) and goose renderer (.agents/skills, commands and prompts as skills, MCP via session/new, GOOSE_* env; SSE, subagents and hooks reported). render_gemini_goose 3 tests + snapshots. Report: docs/ledger/reports/M5-006.md'
 
   - id: M5-007
     title: 'MCP injection via session/new + outbound-handler auth + native fallback'

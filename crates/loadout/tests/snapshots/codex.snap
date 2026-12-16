@@ -1,0 +1,110 @@
+kind: Codex
+launch: npx -y @zed-industries/codex-acp@0.16.0
+
+== env
+OPENAI_API_KEY=sm-placeholder-injected-by-outbound-handler
+RUST_BACKTRACE=1
+
+== skills
+house-style -> .agents/skills/house-style from Path(".agents/skills/house-style")
+planning -> .agents/skills/planning from Git { url: "https://github.com/example/skills.git", rev: Some("v1.2.0"), subdir: Some("planning") }
+
+== session/new.mcpServers
+[
+  {
+    "args": [
+      "--readonly"
+    ],
+    "command": "docs-mcp",
+    "env": [
+      {
+        "name": "DOCS_ROOT",
+        "value": "/docs"
+      }
+    ],
+    "name": "docs"
+  },
+  {
+    "headers": [],
+    "name": "fleet",
+    "type": "http",
+    "url": "${SM_HUB_URL}/mcp/fleet"
+  }
+]
+
+== reports
+Adapted commands "review": Codex has no project slash commands; rendered as a skill, run as $name (no $ARGUMENTS)
+Adapted harness "codex": Codex reads .codex/config.toml only in a project the user trusts; MCP servers also go in session/new
+Adapted prompts "bug": Codex has no saved prompts; rendered as a skill, run as $name
+Adapted subagents "reviewer": Codex roles take no model hint or tool list; both were left out
+Unsupported mcp_servers "db": Codex speaks stdio and streamable HTTP MCP only, not SSE
+Unsupported prompts "review": a skill of the same name already exists; rename one
+
+== file .agents/skills/bug/SKILL.md
+---
+name: bug
+description: Bug report
+---
+
+Fix $1 in $2, then add a test for $1.
+
+== file .agents/skills/review/SKILL.md
+---
+name: review
+description: Review the diff
+---
+
+Review the changes since $ARGUMENTS.
+
+== file .codex/agents/reviewer.toml
+developer_instructions = "You review code."
+
+== file .codex/config.toml
+model = "gpt-5-codex"
+
+[agents.reviewer]
+config_file = "agents/reviewer.toml"
+description = "Reviews diffs"
+
+[features]
+hooks = true
+
+[[hooks.PostToolUse]]
+matcher = "Edit|Write"
+
+[[hooks.PostToolUse.hooks]]
+command = "cargo fmt --all"
+timeout = 60
+type = "command"
+
+[[hooks.PreToolUse]]
+matcher = "Bash"
+
+[[hooks.PreToolUse.hooks]]
+command = "./scripts/guard.sh"
+type = "command"
+
+[[hooks.SessionStart]]
+
+[[hooks.SessionStart.hooks]]
+command = "echo ready"
+type = "command"
+
+[[hooks.SubagentStop]]
+
+[[hooks.SubagentStop.hooks]]
+command = "echo child done"
+type = "command"
+
+[mcp_servers.docs]
+args = ["--readonly"]
+command = "docs-mcp"
+
+[mcp_servers.docs.env]
+DOCS_ROOT = "/docs"
+
+[mcp_servers.extra]
+command = "extra-mcp"
+
+[mcp_servers.fleet]
+url = "${SM_HUB_URL}/mcp/fleet"
