@@ -98,8 +98,8 @@ const approved = await call("POST", "/v1/devices/approve", { token: ownerToken, 
 if (approved.status !== 200) throw new Error(`devices/approve answered ${approved.status}`);
 const granted = await call("POST", "/v1/devices/token", { body: { device_code: start.body.device_code } });
 if (granted.status !== 200) throw new Error(`devices/token answered ${granted.status}`);
-// Members signed in through GitHub (the mock, web/tests/helpers-ghmock.mjs) for members.test.tsx:
-// the owner invites each login, then the PKCE flow runs without a browser, as web/tests/helpers.js does.
+// Members signed in through GitHub (the mock, ui/e2e/ghmock.mjs) for members.test.tsx:
+// the owner invites each login, then the PKCE flow runs without a browser.
 const { createHash, randomBytes } = await import("node:crypto");
 const githubSession = async (prefix, role) => {
   const account = { login: `${prefix}-${randomBytes(4).toString("hex")}`, id: 1_000_000 + Math.floor(Math.random() * 900_000_000) };

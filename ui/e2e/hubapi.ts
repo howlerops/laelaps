@@ -1,4 +1,4 @@
-// The hub from the tests (ui/e2e), as web/tests/helpers.js has it for the browser tests: each call
+// The hub from the tests (ui/e2e), as the retired web/ tests had it (web/tests/helpers.js): each call
 // goes through Bridge.tsx. ui/e2e/run.sh starts the hub and writes env.gen.ts (its address, the
 // owner's session, a paired machine that mints sign-in links, and the turn-event examples).
 import { open } from "nsh/test";
