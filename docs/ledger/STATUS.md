@@ -2,7 +2,7 @@
 
 _Rewritten by `scripts/ledger-status.py` on every ledger commit._
 
-done 269/332 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
+done 274/335 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
 
 ## Per phase
 
@@ -12,9 +12,9 @@ done 269/332 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | P1 | 37 | 37 | 0 |
 | P2 | 81 | 75 | 0 |
 | P3 | 68 | 68 | 0 |
-| P4 | 68 | 39 | 0 |
+| P4 | 68 | 40 | 0 |
 | P5 | 36 | 27 | 0 |
-| P6 | 25 | 10 | 0 |
+| P6 | 28 | 14 | 0 |
 | P7 | 5 | 1 | 0 |
 
 ## P2 open items
@@ -32,7 +32,6 @@ done 269/332 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 
 | Item | Owner | Lane | Status | Title |
 | ---- | ----- | ---- | ------ | ----- |
-| M0-008c | worker | rust | todo | images/workspace: pinned workspace image (Dockerfile; toolchains, ACP adapters from a committed lockfile with integrity, `sm`), built in CI |
 | M0-010 | leader | rust | todo | Sandbox spike: DirectoryBackup + restore into a new sandbox, snapshots (beta), 1 GB timings, restore after an image bump |
 | M0-011 | leader | rust | todo | Sandbox spike: idle stop → backup → wake → restore; runner tunnel reconnect |
 | M0-013 | leader | rust | todo | Sandbox spike: outbound-handler credential injection (api.anthropic.com, api.github.com), enableInternet false allowlist, denied-host log |
@@ -87,10 +86,9 @@ done 269/332 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | M5-011 | worker | rust | todo | netprofile: tailnet + gateway profiles (per spike outcome) |
 | M5-012 | worker | rust | todo | Cloudflare Tunnel + Access path (+ non-HTTP fallback gateway image) |
 | M5-review | leader | rust | todo | M5 exit review |
-| M5C-003b | worker | rust | todo | Flow DO runs agent steps: picks from the registry, starts the child task, reads the reply with one correction |
-| M5C-006 | worker | rust | todo | flow steps: run (workspace exec) + judge (verdict schema) |
+| M5C-006b | worker | rust | todo | Flow DO runs run steps through the runner exec over the tunnel |
 | M5C-008 | worker | rust | todo | Workspace strategies: shared, worktree-per-branch, sandbox-per-branch + merge step |
-| M5C-009 | worker | rust | todo | Budgets and guardrails across a flow run |
+| M5C-009c | worker | rust | todo | Workspace container time of a flow run counts toward budget.usd |
 | M5C-014 | worker | rust | todo | Built-in templates incl. ledger (leader/worker/review) |
 | M5C-017 | worker | rust | todo | E2E: ledger template completes a toy goal with fixture agents |
 | M5C-review | leader | rust | todo | M5c exit review |

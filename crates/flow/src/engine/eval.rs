@@ -75,6 +75,25 @@ impl Scope {
 
     /// Replaces each `{{ expr }}` with its value: strings as they are, anything else as JSON.
     pub fn render(&self, text: &str) -> Result<String, String> {
+        self.render_with(text, |value, out| out.push_str(value))
+    }
+
+    /// As [`Self::render`], with each value put in single quotes for a POSIX shell, so a `run`
+    /// command's `{{ inputs.goal }}` stays one word whatever the input holds (a published
+    /// flow's inputs can come from an outside caller).
+    pub fn render_shell(&self, text: &str) -> Result<String, String> {
+        self.render_with(text, |value, out| {
+            out.push('\'');
+            out.push_str(&value.replace('\'', "'\\''"));
+            out.push('\'');
+        })
+    }
+
+    fn render_with(
+        &self,
+        text: &str,
+        mut put: impl FnMut(&str, &mut String),
+    ) -> Result<String, String> {
         let mut out = String::with_capacity(text.len());
         let mut rest = text;
         while let Some(start) = rest.find("{{") {
@@ -84,9 +103,9 @@ impl Scope {
                 .find("}}")
                 .ok_or_else(|| format!("unclosed {{{{ in {text:?}"))?;
             match self.eval(after[..end].trim())? {
-                Value::String(s) => out.push_str(&s),
-                Value::Null => {}
-                other => out.push_str(&other.to_string()),
+                Value::String(s) => put(&s, &mut out),
+                Value::Null => put("", &mut out),
+                other => put(&other.to_string(), &mut out),
             }
             rest = &after[end + 2..];
         }

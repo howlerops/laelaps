@@ -139,11 +139,21 @@ pub async fn prepare(
     agent_id: &str,
     ask: &Ask,
 ) -> Result<Outside, ApiError> {
+    prepare_for(db, &caller.org_id, agent_id, ask).await
+}
+
+/// [`prepare`] for `org_id` (a flow run's agent step, M5C-003b, has no caller).
+pub async fn prepare_for(
+    db: &impl Db,
+    org_id: &str,
+    agent_id: &str,
+    ask: &Ask,
+) -> Result<Outside, ApiError> {
     let rows = db
         .query(
             "SELECT id, kind, name, url, card_json, relay_machine_id FROM agents \
              WHERE id = ? AND org_id = ?",
-            &[agent_id.into(), caller.org_id.as_str().into()],
+            &[agent_id.into(), org_id.into()],
         )
         .await
         .map_err(db_error)?;
@@ -166,7 +176,7 @@ pub async fn prepare(
     let thread_org = crate::db::queries::thread_org(db, &ask.thread_id)
         .await
         .map_err(db_error)?;
-    if thread_org.as_deref() != Some(caller.org_id.as_str()) {
+    if thread_org.as_deref() != Some(org_id) {
         return Err(ApiError::not_found(format!("no thread {}", ask.thread_id)));
     }
     let (rpc_url, streaming, push) = from_card(card.as_ref(), &url);
@@ -318,7 +328,7 @@ mod tests {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub use wasm::run;
+pub use wasm::{Asker, ask_outside, run};
 #[cfg(target_arch = "wasm32")]
 pub(crate) use wasm::{Guarded, ThreadSink};
 
@@ -573,6 +583,42 @@ mod wasm {
         let ask = Ask::parse(body)?;
         let outside: Outside = super::prepare(db, caller, agent_id, &ask).await?;
         let task_id = ask.task_id(&caller.org_id, agent_id);
+        let asker = Asker {
+            org_id: &caller.org_id,
+            author: caller.actor(),
+            audit: Some((caller, request_id)),
+        };
+        ask_outside(
+            env, db, urls, origin, &asker, &outside, &ask, &task_id, now_ms,
+        )
+        .await
+    }
+
+    /// Who asks: the org, the author of the task's `UserMessage`, and the caller to audit
+    /// (`agent.message`) when a person asks. A flow's agent step (M5C-003b) asks as the run.
+    pub struct Asker<'a> {
+        pub org_id: &'a str,
+        pub author: Actor,
+        pub audit: Option<(&'a Principal, &'a str)>,
+    }
+
+    /// Asks `outside` into `ask.thread_id` as task `task_id`: the `UserMessage` once, then what
+    /// the agent streams, until its task ends, pauses or is lost. The same ask again answers
+    /// `already_asked` and does not call the agent.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn ask_outside(
+        env: &Env,
+        db: &impl Db,
+        urls: &UrlPolicy,
+        origin: &str,
+        asker: &Asker<'_>,
+        outside: &Outside,
+        ask: &Ask,
+        task_id: &str,
+        now_ms: i64,
+    ) -> Result<(u16, Value), ApiError> {
+        let agent_id = outside.id.as_str();
+        let task_id = task_id.to_owned();
         let now = u64::try_from(now_ms).unwrap_or(0);
         let mut sink = ThreadSink {
             env,
@@ -583,7 +629,7 @@ mod wasm {
         let new = sink
             .append_once(vec![(
                 opened,
-                ask.user_message(&task_id, caller.actor(), now),
+                ask.user_message(&task_id, asker.author.clone(), now),
             )])
             .await
             .map_err(|error| ApiError::new(409, "thread_busy", error))?;
@@ -591,18 +637,20 @@ mod wasm {
             // The same ask again: its task is there already, and the agent is not asked twice.
             return Ok((200, json!({ "task_id": task_id, "state": "already_asked" })));
         }
-        audit::record(
-            db,
-            &Event::by(
-                caller,
-                "agent.message",
-                "agent",
-                agent_id,
-                request_id,
-                json!({ "thread_id": ask.thread_id, "task_id": task_id, "name": outside.name }),
-            ),
-        )
-        .await?;
+        if let Some((caller, request_id)) = asker.audit {
+            audit::record(
+                db,
+                &Event::by(
+                    caller,
+                    "agent.message",
+                    "agent",
+                    agent_id,
+                    request_id,
+                    json!({ "thread_id": ask.thread_id, "task_id": task_id, "name": outside.name }),
+                ),
+            )
+            .await?;
+        }
         let agent = Actor {
             kind: ActorKind::Agent,
             id: outside.id.clone(),
@@ -611,11 +659,11 @@ mod wasm {
         };
         let mut mapper = A2aTurn::new(&task_id, agent, format_timestamp(now + INTERRUPT_TTL_MS));
         // An agent that pushes and does not stream gets a push config for this one task.
-        let push = if wants_push(&outside) {
+        let push = if wants_push(outside) {
             Some(
                 push_in::create(
                     db,
-                    &caller.org_id,
+                    asker.org_id,
                     agent_id,
                     &ask.thread_id,
                     &task_id,
@@ -631,7 +679,7 @@ mod wasm {
         let relayed = match &outside.relay_machine_id {
             Some(machine) => Some((
                 machine.as_str(),
-                UrlPolicy::relayed(covering(db, &caller.org_id, machine, &outside.rpc_url).await?),
+                UrlPolicy::relayed(covering(db, asker.org_id, machine, &outside.rpc_url).await?),
             )),
             None => None,
         };

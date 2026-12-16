@@ -524,6 +524,32 @@ impl<S: ThreadStore> ThreadCore<S> {
         Ok(own + children)
     }
 
+    /// `GET /internal/threads/{id}/spend` (M5C-009b): what the whole thread has spent in USD,
+    /// `{usd}`: the session's cumulative `usage.cost` (every task of the thread) plus what its
+    /// subagents reported. A flow run's agent attempt has a thread of its own, so this is the
+    /// attempt's spend, its correction included. A cost in another currency counts as nothing.
+    pub fn spend(&self) -> Result<Reply, ApiError> {
+        self.ensure_exists()?;
+        Ok(Reply::new(
+            200,
+            json!({ "usd": round_usd(self.thread_spend_usd()?) }),
+        ))
+    }
+
+    /// The thread's total spend in USD (see [`Self::spend`]).
+    pub fn thread_spend_usd(&self) -> Result<f64, ApiError> {
+        let states = self.states_at(self.head)?;
+        let own = states
+            .pointer("/usage/cost")
+            .filter(|cost| cost.get("currency").and_then(Value::as_str) == Some("USD"))
+            .and_then(|cost| cost.get("amount"))
+            .and_then(Value::as_f64)
+            .filter(|amount| amount.is_finite() && *amount >= 0.0)
+            .unwrap_or(0.0);
+        let children: f64 = self.stored_links()?.iter().map(|link| link.spent_usd).sum();
+        Ok(own + children)
+    }
+
     /// When this is a child thread: what its delegated task has spent, for the parent.
     pub fn spend_for_parent(&self) -> Result<Option<f64>, ApiError> {
         let Some(parent) = self.parent_info()? else {

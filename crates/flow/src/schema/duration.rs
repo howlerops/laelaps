@@ -51,6 +51,22 @@ impl Duration {
     pub fn as_secs(&self) -> u64 {
         self.secs
     }
+
+    /// `secs` written the way a flow file would (`1h30m`, `45s`); `None` for 0.
+    pub fn from_secs(secs: u64) -> Option<Self> {
+        if secs == 0 {
+            return None;
+        }
+        let mut text = String::new();
+        let mut left = secs;
+        for (unit, size) in [('d', 86_400), ('h', 3_600), ('m', 60), ('s', 1)] {
+            if left >= size {
+                text.push_str(&format!("{}{unit}", left / size));
+                left %= size;
+            }
+        }
+        Some(Self { text, secs })
+    }
 }
 
 impl fmt::Display for Duration {
@@ -108,5 +124,15 @@ mod tests {
         ] {
             assert!(Duration::parse(bad).is_err(), "{bad} should be rejected");
         }
+    }
+
+    #[test]
+    fn writes_seconds_back_as_text() {
+        assert_eq!(Duration::from_secs(5_400).unwrap().to_string(), "1h30m");
+        assert_eq!(Duration::from_secs(90_061).unwrap().to_string(), "1d1h1m1s");
+        assert_eq!(Duration::from_secs(45).unwrap().to_string(), "45s");
+        assert!(Duration::from_secs(0).is_none());
+        let back = Duration::parse(&Duration::from_secs(3_725).unwrap().to_string()).unwrap();
+        assert_eq!(back.as_secs(), 3_725);
     }
 }

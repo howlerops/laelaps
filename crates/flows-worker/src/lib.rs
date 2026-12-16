@@ -10,6 +10,7 @@
 //! - `store`: [`flow::engine::FlowStore`] over the DO's SQLite (wasm32).
 //! - `durable`: the Flow DO, its internal routes and alarms (wasm32).
 
+pub mod agent;
 pub mod builtin;
 #[cfg(target_arch = "wasm32")]
 mod durable;

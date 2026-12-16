@@ -84,8 +84,12 @@ pub struct Budget {
     pub usd: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wall_clock: Option<Duration>,
+    /// Agent and judge attempts the run may start, a subflow's included.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_agent_tasks: Option<u32>,
+    /// Loop iterations the run may start, across all its loops (and its subflows').
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_iterations: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

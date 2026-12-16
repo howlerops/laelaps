@@ -113,20 +113,6 @@ jobs:
           workingDirectory: crates/hub
           command: d1 migrations apply DB --remote --env production
 
-      # M5C-002: the hub's FLOW binding names this Worker's Flow class, so it goes first.
-      - name: Deploy the Flow DO Worker
-        if: steps.creds.outputs.enabled == 'true'
-        uses: cloudflare/wrangler-action@v3.14.1
-        env:
-          CARGO_PROFILE_RELEASE_STRIP: 'false'
-          HUB_STRIP_BIN: ${{ github.workspace }}/target/debug/cli
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          wranglerVersion: '4.154.0'
-          workingDirectory: crates/flows-worker
-          command: deploy --env production
-
       - name: Does the A2A Worker exist yet?
         if: steps.creds.outputs.enabled == 'true'
         id: a2a
@@ -140,6 +126,22 @@ jobs:
             404) echo "bootstrap=true" >> "$GITHUB_OUTPUT" ;;
             *) echo "::error::could not tell whether sm-hub-a2a-production exists (HTTP $code)"; exit 1 ;;
           esac
+
+      # M5C-002: the hub's FLOW binding names this Worker's Flow class, so it goes first.
+      # M5C-003b: it binds the A2A Worker (service A2A); on the first deploy that Worker does not
+      # exist yet, so its [env.bootstrap] (no A2A binding) goes first and [env.production] last.
+      - name: Deploy the Flow DO Worker
+        if: steps.creds.outputs.enabled == 'true'
+        uses: cloudflare/wrangler-action@v3.14.1
+        env:
+          CARGO_PROFILE_RELEASE_STRIP: 'false'
+          HUB_STRIP_BIN: ${{ github.workspace }}/target/debug/cli
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: '4.154.0'
+          workingDirectory: crates/flows-worker
+          command: deploy --env ${{ steps.a2a.outputs.bootstrap == 'true' && 'bootstrap' || 'production' }}
 
       # First deploy only: the hub's A2A service binding needs this Worker to exist.
       - name: Deploy the A2A Worker (bootstrap, no THREAD binding)
@@ -181,6 +183,21 @@ jobs:
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           wranglerVersion: '4.154.0'
           workingDirectory: crates/a2a-worker
+          command: deploy --env production
+
+      # First deploy only: now that sm-hub-a2a-production exists, the Flow DO Worker with its A2A
+      # binding (M5C-003b).
+      - name: Deploy the Flow DO Worker (with its A2A binding)
+        if: steps.creds.outputs.enabled == 'true' && steps.a2a.outputs.bootstrap == 'true'
+        uses: cloudflare/wrangler-action@v3.14.1
+        env:
+          CARGO_PROFILE_RELEASE_STRIP: 'false'
+          HUB_STRIP_BIN: ${{ github.workspace }}/target/debug/cli
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: '4.154.0'
+          workingDirectory: crates/flows-worker
           command: deploy --env production
 
       - name: Post-deploy health check (/healthz must be 200)

@@ -21,6 +21,7 @@ use std::collections::{BTreeSet, HashSet};
 use serde_json::{Value, json};
 
 use super::{Ctx, Pass, StepRow, StepStatus, Walk, descendant_ids};
+use crate::budget::Next;
 use crate::schema::{LoopSpec, Step};
 
 impl Pass<'_> {
@@ -78,6 +79,9 @@ impl Pass<'_> {
                     Ok(false) => return self.end_loop(step, row, started, "condition", None),
                     Ok(true) => {}
                 }
+            }
+            if let Some(reason) = self.over_budget(Next::Iteration) {
+                return Walk::Failed(reason);
             }
             started += 1;
             row.output = Some(json!({"status": "running", "iterations": started}));

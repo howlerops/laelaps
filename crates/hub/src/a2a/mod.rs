@@ -53,6 +53,7 @@ use crate::db::{Db, DbError, Param, Role, Row, int, opt_text, text};
 use crate::dispatch;
 use crate::threads::ApiError;
 
+pub mod flow_steps;
 pub mod flows;
 pub mod ingest;
 pub mod push_in;
@@ -119,6 +120,9 @@ pub trait Threads {
         thread_id: &str,
         task_id: &str,
     ) -> impl Future<Output = Result<TaskLog, ApiError>>;
+    /// What `thread_id` has spent in USD, all its tasks and subagents (M5C-009b,
+    /// `GET /internal/threads/{id}/spend`). A thread that does not exist has spent nothing.
+    fn spend(&self, thread_id: &str) -> impl Future<Output = Result<f64, ApiError>>;
     /// Cancels `task_id` (`POST /v1/threads/{id}/cancel`) as `actor` (M1A-005c).
     fn cancel(
         &self,
@@ -189,6 +193,14 @@ pub fn a2a_policy(method: &str, path: &str) -> Option<OrgPolicy> {
         ("DELETE", ["v1", "a2a", "flows", name]) => {
             make(Role::Admin, Some("a2a_flow.delete"), Some(name))
         }
+        // Saved output schemas of flow agent steps (M5C-003b, `flow_steps.rs`).
+        ("GET", ["v1", "a2a", "schemas"]) => make(Role::Member, None, None),
+        ("PUT", ["v1", "a2a", "schemas", name]) => {
+            make(Role::Admin, Some("flow_schema.set"), Some(name))
+        }
+        ("DELETE", ["v1", "a2a", "schemas", name]) => {
+            make(Role::Admin, Some("flow_schema.delete"), Some(name))
+        }
         // The registry of agents (M2-004, `registry.rs`).
         ("GET", ["v1", "agents"]) => make(Role::Member, None, None),
         ("POST", ["v1", "agents"]) => make(Role::Admin, Some("agent.create"), None),
@@ -236,6 +248,9 @@ pub async fn handle(
         // Served by `registry::handle` and `flows::handle`, which also need the network or
         // the Flow DOs.
         return Err(ApiError::not_found(format!("no route for {method} {path}")));
+    }
+    if flow_steps::is_schemas_path(path) {
+        return flow_steps::schemas(db, caller, method, path, body, now_ms, request_id).await;
     }
     let target = policy.target.as_deref().unwrap_or_default();
     let keys = path.trim_matches('/').starts_with("v1/a2a/keys");

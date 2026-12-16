@@ -35,8 +35,9 @@ use std::collections::{BTreeMap, HashSet};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use crate::budget::{self, Next, Spent};
 use crate::schema::{ActionSpec, Budget, Flow, Input, Step, StepKind};
-use crate::steps::{human, subflow};
+use crate::steps::{human, run, subflow};
 use eval::Scope;
 
 /// The longest wait between two attempts of a step.
@@ -236,11 +237,12 @@ pub struct StartStep {
     /// A human step: the `Interrupt` turn event to raise and push ([`crate::steps::human`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub interrupt: Option<Value>,
-    /// An action's `with`, or a subflow's `inputs`, with their templates rendered.
+    /// An action's `with`, or a subflow's `inputs`, with their templates rendered; for a `run`
+    /// step, its `command` (each value shell-quoted), `cwd` and `env` ([`crate::steps::run`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub with: Option<Map<String, Value>>,
-    /// A subflow: the parent's budget, the most the child may have
-    /// ([`crate::steps::subflow::budget_slice`]).
+    /// A subflow: what is left of the parent's budget, the most the child may have
+    /// ([`crate::budget::remaining`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub budget: Option<Budget>,
     /// The step as the flow file has it.
@@ -314,6 +316,8 @@ type EngineResult<T> = std::result::Result<T, EngineError>;
 /// The state machine over one run's store.
 pub struct Engine<S: FlowStore> {
     store: S,
+    /// Dollars the run has spent, as the host last read them ([`crate::budget`]).
+    usd_spent: f64,
 }
 
 /// Where a walk of a step list ended.
@@ -344,9 +348,21 @@ struct Pass<'a> {
     reissue: bool,
     /// Every step id inside a loop's body: their rows are per iteration.
     loop_ids: HashSet<String>,
+    /// The run's dollars, from the host ([`Engine::set_usd_spent`]).
+    usd_spent: f64,
 }
 
 impl Pass<'_> {
+    /// What the run has used: the engine's own counts and the host's dollars.
+    fn spent(&self) -> Spent {
+        spent_by(self.run, self.rows.values(), self.usd_spent, self.now)
+    }
+
+    /// Why `next` may not start under the run's budget, if it may not.
+    fn over_budget(&self, next: Next) -> Option<String> {
+        budget::check(self.run.flow.budget.as_ref(), &self.spent(), next)
+    }
+
     fn put(&mut self, row: StepRow) {
         let key = (row.step_id.clone(), row.iteration);
         self.rows.insert(key.clone(), row);
@@ -479,12 +495,19 @@ impl Pass<'_> {
                 subflow::inputs(spec, |text| scope.render(text))
                     .map_err(|error| format!("subflow.{error}"))?,
             ),
-            _ => None,
+            _ => match &step.run {
+                Some(spec) => Some(run::rendered(
+                    spec,
+                    |text| scope.render_shell(text),
+                    |text| scope.render(text),
+                )?),
+                None => None,
+            },
         };
         let budget = step
             .subflow
             .as_ref()
-            .and_then(|_| subflow::budget_slice(self.run.flow.budget.as_ref(), None));
+            .and_then(|_| budget::remaining(self.run.flow.budget.as_ref(), &self.spent()));
         Ok(StartStep {
             run_id: self.run.run_id.clone(),
             step_ref: row.step_ref(),
@@ -580,6 +603,9 @@ impl Pass<'_> {
                 Err(error) => return Err(self.fail_row(step, ctx, error)),
             },
             _ => {
+                if let Some(reason) = self.over_budget(leaf_next(step)) {
+                    return Err(Walk::Failed(reason));
+                }
                 if let Some(error) = self.start_leaf(step, ctx, 1) {
                     return Err(self.fail_row(step, ctx, error));
                 }
@@ -616,11 +642,13 @@ impl Pass<'_> {
                 }
                 StepStatus::Retrying => {
                     // A retry that has come due starts here, where its scope is known.
-                    if !paused
-                        && row.due_ms.is_some_and(|due| due <= self.now)
-                        && let Some(error) = self.start_leaf(step, ctx, row.attempt + 1)
-                    {
-                        return self.fail_row(step, ctx, error);
+                    if !paused && row.due_ms.is_some_and(|due| due <= self.now) {
+                        if let Some(reason) = self.over_budget(leaf_next(step)) {
+                            return Walk::Failed(reason);
+                        }
+                        if let Some(error) = self.start_leaf(step, ctx, row.attempt + 1) {
+                            return self.fail_row(step, ctx, error);
+                        }
                     }
                     return Walk::Blocked;
                 }
@@ -836,7 +864,40 @@ fn resolve_inputs(flow: &Flow, given: &Map<String, Value>) -> EngineResult<Map<S
 
 impl<S: FlowStore> Engine<S> {
     pub fn new(store: S) -> Self {
-        Self { store }
+        Self {
+            store,
+            usd_spent: 0.0,
+        }
+    }
+
+    /// The run's dollars so far, read by the host from its [`budget::UsageSource`]; the
+    /// next event checks them against the budget's `usd`.
+    pub fn set_usd_spent(&mut self, usd: f64) {
+        if usd.is_finite() && usd >= 0.0 {
+            self.usd_spent = usd;
+        }
+    }
+
+    pub fn run_id(&self) -> EngineResult<String> {
+        Ok(self.run()?.run_id)
+    }
+
+    /// What the run has used so far ([`budget::Spent`]).
+    pub fn spent(&self, now: u64) -> EngineResult<Spent> {
+        let run = self.run()?;
+        let rows = self.store.load_steps().map_err(EngineError::Store)?;
+        Ok(spent_by(&run, rows.iter(), self.usd_spent, now))
+    }
+
+    /// Checks the run against its budget now (after new dollars, say): past a limit it
+    /// stops, cancelling what is running.
+    pub fn check_budget(&mut self, now: u64) -> EngineResult<Effects> {
+        let run = self.run()?;
+        let rows = self.rows()?;
+        if run.status.is_final() {
+            return self.effects(&run, &rows);
+        }
+        self.advance(run, rows, Vec::new(), now, false)
     }
 
     pub fn store(&self) -> &S {
@@ -1044,7 +1105,7 @@ impl<S: FlowStore> Engine<S> {
         let run = self.run()?;
         let rows = self.store.load_steps().map_err(EngineError::Store)?;
         let interrupts = open_interrupts(&run, &rows);
-        Ok(json!({
+        let state = json!({
             "run_id": run.run_id,
             "flow": run.flow.flow,
             "status": run.status,
@@ -1056,7 +1117,8 @@ impl<S: FlowStore> Engine<S> {
             "interrupts": interrupts,
             "graph": graph(&run.flow.steps),
             "budget": run.flow.budget,
-        }))
+        });
+        Ok(state)
     }
 
     /// Walks the flow over `rows`, saves the changed rows and the run, and answers.
@@ -1078,6 +1140,7 @@ impl<S: FlowStore> Engine<S> {
             now,
             reissue,
             loop_ids: loop_ids(&snapshot.flow.steps),
+            usd_spent: self.usd_spent,
         };
         let walk = if run.status.is_final() {
             Walk::Blocked
@@ -1087,6 +1150,14 @@ impl<S: FlowStore> Engine<S> {
                 &Ctx::default(),
                 run.status == RunStatus::Paused,
             )
+        };
+        // A run that is only waiting is still held to its dollars and its clock.
+        let walk = match walk {
+            Walk::Blocked if !run.status.is_final() => match pass.over_budget(Next::Wait) {
+                Some(reason) => Walk::Failed(reason),
+                None => Walk::Blocked,
+            },
+            walk => walk,
         };
         let before = run.status;
         match walk {
@@ -1145,6 +1216,7 @@ impl<S: FlowStore> Engine<S> {
                     _ => false,
                 })
                 .filter_map(|row| row.due_ms)
+                .chain(wall_clock_deadline(run))
                 .min()
         };
         Ok(Effects {
@@ -1154,6 +1226,74 @@ impl<S: FlowStore> Engine<S> {
             status: run.status,
         })
     }
+}
+
+/// What `next` a leaf step's attempt is, for the budget.
+fn leaf_next(step: &Step) -> Next {
+    Next::Step {
+        agent: matches!(step.kind(), Some(StepKind::Agent | StepKind::Judge)),
+    }
+}
+
+/// When the run's wall clock runs out, if its budget has one.
+fn wall_clock_deadline(run: &RunRow) -> Option<u64> {
+    let limit = run.flow.budget.as_ref()?.wall_clock.as_ref()?;
+    Some(run.created_ms + limit.as_secs() * 1_000)
+}
+
+/// What a run has used, from its rows: each agent or judge row's attempts, each loop's
+/// iterations, and what finished subflows report as `usage`.
+fn spent_by<'r>(
+    run: &RunRow,
+    rows: impl Iterator<Item = &'r StepRow>,
+    usd: f64,
+    now: u64,
+) -> Spent {
+    let mut spent = Spent {
+        usd,
+        elapsed_ms: now.saturating_sub(run.created_ms),
+        ..Spent::default()
+    };
+    for row in rows {
+        let Some(step) = find_step(&run.flow.steps, &row.step_id) else {
+            continue;
+        };
+        let count = |output: Option<&Value>, path: &[&str]| -> u32 {
+            let mut value = output;
+            for key in path {
+                value = value.and_then(|v| v.get(*key));
+            }
+            value
+                .and_then(Value::as_u64)
+                .map_or(0, |n| u32::try_from(n).unwrap_or(u32::MAX))
+        };
+        match step.kind() {
+            Some(StepKind::Agent | StepKind::Judge) => {
+                spent.agent_tasks = spent.agent_tasks.saturating_add(row.attempt);
+            }
+            Some(StepKind::Loop) => {
+                let n = count(row.output.as_ref(), &["iterations"]);
+                spent.iterations = spent.iterations.saturating_add(n);
+            }
+            Some(StepKind::Subflow) => {
+                let output = row.output.as_ref();
+                let tasks = count(output, &["usage", "agent_tasks"]);
+                let iterations = count(output, &["usage", "iterations"]);
+                spent.agent_tasks = spent.agent_tasks.saturating_add(tasks);
+                spent.iterations = spent.iterations.saturating_add(iterations);
+                // A finished subflow's dollars are its own run's (M5C-009b); a running one
+                // stays inside the slice it was given.
+                let usd = output
+                    .and_then(|o| o.pointer("/usage/usd"))
+                    .and_then(Value::as_f64)
+                    .filter(|usd| usd.is_finite() && *usd >= 0.0)
+                    .unwrap_or(0.0);
+                spent.usd += usd;
+            }
+            _ => {}
+        }
+    }
+    spent
 }
 
 /// A failed attempt: another one after a backoff while retries last, else the step fails.

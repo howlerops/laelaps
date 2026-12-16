@@ -191,5 +191,13 @@ name = "agents"
 required-features = ["live"]
 
 [[test]]
+name = "flow_agent_step"
+required-features = ["live"]
+
+[[test]]
+name = "flow_budget"
+required-features = ["live"]
+
+[[test]]
 name = "relay_live"
 required-features = ["live"]

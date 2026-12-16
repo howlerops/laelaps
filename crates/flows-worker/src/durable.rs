@@ -8,10 +8,21 @@
 //! | Route | |
 //! | --- | --- |
 //! | `GET /internal/flows/{run}` | the run and its step rows |
-//! | `POST /internal/flows/{run}/start` | `{flow: <yaml>, inputs}` |
+//! | `POST /internal/flows/{run}/start` | `{flow: <yaml>, inputs, org_id?, dev?}` |
 //! | `POST /internal/flows/{run}/steps/{step}/complete` | `{attempt, iteration?, output? \| error?, retryable?}` |
 //! | `POST /internal/flows/{run}/cancel`, `pause`, `resume` | |
 //! | `POST /internal/flows/{any}/check` | `{flow: <yaml>}`: its name, description and inputs, or `400` with its problems; starts nothing (M5C-012) |
+//!
+//! An agent step (M5C-003b, [`crate::agent`]) runs as a child task the hub makes through the
+//! service binding `A2A`, for the run's `org_id`; while one is open the alarm reads it every
+//! [`POLL_MS`]. `GET` shows a running agent row's `child` (`{agent_id, thread_id, task_id}`).
+//!
+//! **Budget** (M5C-009b). When the run's budget has `usd`, every event but a cancel or a
+//! pause, and every alarm, first reads what the run has spent: the A2A Worker's `spend` sums
+//! the child threads its agent steps made (`child_threads`), and the engine adds what its
+//! finished subflows reported. [`flow::budget::enforce`] then stops the run past the limit,
+//! with `budget: spent $X of the $Y limit`. The last figure read is kept (`flow_meta`
+//! `usd_spent`) for when the hub does not answer.
 //!
 //! After an eviction or a restart the first request or alarm calls [`Engine::recover`], which
 //! starts again only the steps that were running, with their idempotency keys.
@@ -20,40 +31,227 @@ use std::cell::Cell;
 
 use flow::Flow as FlowFile;
 use flow::engine::drive::{Started, StepRunner, drive};
-use flow::engine::{Effects, Engine, EngineError, StartStep, StepRef};
-use serde_json::{Value, json};
+use flow::engine::{Effects, Engine, EngineError, StartStep, StepFailure, StepOutcome, StepRef};
+use flow::steps::agent::{self as agent_step, Candidate, SchemaSource};
+use flow::steps::judge;
+use serde_json::{Map, Value, json};
 // `#[durable_object]` expands to wasm-bindgen code that expects `wasm_bindgen` in scope.
 use worker::wasm_bindgen;
-use worker::{DurableObject, Env, Request, Response, State, durable_object};
+use worker::wasm_bindgen::JsValue;
+use worker::{
+    DurableObject, Env, Headers, Method, Request, RequestInit, Response, State, durable_object,
+};
 
+use crate::agent::{Next, POLL_MS, TaskRow, hub_failure, next};
 use crate::builtin::{CheckBody, CompleteBody, StartBody, check, start_builtin};
-use crate::store::SqlFlowStore;
+use crate::store::{AgentStore, SqlFlowStore};
 
 /// The shortest alarm delay; the engine's deadlines are whole seconds.
 const MIN_ALARM_MS: u64 = 50;
 
+/// The A2A Worker (crates/a2a-worker), whose `/internal/flow-agents/*` routes serve agent steps.
+const A2A_BINDING: &str = "A2A";
+/// The hub's dev fixtures flag, sent on for runs its dev route started.
+const DEV_FIXTURES_HEADER: &str = "x-sm-dev-fixtures";
+const ORG_KEY: &str = "org_id";
+const DEV_KEY: &str = "dev";
+/// The run's dollars as last read (M5C-009b).
+const USD_KEY: &str = "usd_spent";
+
 #[durable_object]
 pub struct Flow {
     state: State,
-    _env: Env,
+    env: Env,
     recovered: Cell<bool>,
 }
 
-/// The leaf runner for now: built-in actions finish at once, the rest wait for
-/// `complete` (an agent step's task comes with M5C-003b, commands with M5C-006).
-struct BuiltinRunner;
+/// One call to the A2A Worker: its JSON answer, or the status and message of a refusal.
+async fn hub(env: &Env, dev: bool, action: &str, body: &Value) -> Result<Value, (u16, String)> {
+    let call = async {
+        let fetcher = env.service(A2A_BINDING)?;
+        let headers = Headers::new();
+        headers.set("content-type", "application/json")?;
+        if dev {
+            headers.set(DEV_FIXTURES_HEADER, "1")?;
+        }
+        let mut init = RequestInit::new();
+        init.with_method(Method::Post)
+            .with_headers(headers)
+            .with_body(Some(JsValue::from_str(&body.to_string())));
+        let request = Request::new_with_init(
+            &format!("https://a2a.internal/internal/flow-agents/{action}"),
+            &init,
+        )?;
+        // Built alone, `worker` answers a `worker::Response`; built beside the hub, whose `http`
+        // feature unifies in, it answers an `http::Response`. Converting covers both.
+        #[allow(clippy::useless_conversion)]
+        let mut response = worker::Response::try_from(fetcher.fetch_request(request).await?)
+            .map_err(|error| worker::Error::RustError(format!("{error:?}")))?;
+        let status = response.status_code();
+        let text = response.text().await?;
+        Ok::<_, worker::Error>((status, text))
+    };
+    let (status, text) = call.await.map_err(|error| (0, error.to_string()))?;
+    let answer: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    if (200..300).contains(&status) {
+        Ok(answer)
+    } else {
+        let message = answer["message"]
+            .as_str()
+            .map_or_else(|| format!("status {status}"), str::to_owned);
+        Err((status, message))
+    }
+}
 
-impl StepRunner for BuiltinRunner {
+/// A refusal (`4xx`) will not change on another attempt; anything else may.
+fn hub_outcome(what: &str, (status, message): (u16, String)) -> StepOutcome {
+    if (400..500).contains(&status) {
+        StepOutcome::Failed(StepFailure::new(
+            format!("could not {what}: {message}"),
+            false,
+        ))
+    } else {
+        hub_failure(what, &message)
+    }
+}
+
+fn refused(message: impl Into<String>) -> StepOutcome {
+    StepOutcome::Failed(StepFailure::new(message, false))
+}
+
+/// The leaf runner: built-in actions finish at once; an agent step's attempt becomes a child
+/// task on one of the run's org's agents (M5C-003b); the rest wait for `complete` (commands
+/// come with M5C-006).
+struct Runner<'a> {
+    env: &'a Env,
+    agents: AgentStore,
+    org_id: Option<String>,
+    dev: bool,
+}
+
+impl Runner<'_> {
+    async fn start_agent(&mut self, step: &StartStep) -> Result<(), StepOutcome> {
+        let org_id = self.org_id.clone().ok_or_else(|| {
+            refused("this run was started without an org, so it has no agents to ask")
+        })?;
+        let agent = step
+            .step
+            .agent
+            .as_ref()
+            .ok_or_else(|| refused(format!("step {} names no agent", step.step_ref.step_id)))?;
+        let selection = agent_step::selection(agent).map_err(refused)?;
+        let judge_spec = step.step.judge.as_ref();
+        let source = match (judge_spec, &step.step.output) {
+            (Some(spec), _) => Some(judge::source(spec).map_err(refused)?),
+            (None, Some(spec)) => Some(agent_step::schema_source(spec).map_err(refused)?),
+            (None, None) => None,
+        };
+        let own: Option<Map<String, Value>> = match source {
+            None => None,
+            Some(SchemaSource::Inline(schema)) => Some(schema),
+            Some(SchemaSource::Named(name)) => {
+                let body = json!({ "org_id": org_id, "name": name });
+                let answer = hub(self.env, self.dev, "schema", &body)
+                    .await
+                    .map_err(|error| hub_outcome(&format!("load the schema `{name}`"), error))?;
+                Some(
+                    answer["schema"]
+                        .as_object()
+                        .cloned()
+                        .ok_or_else(|| refused(format!("the schema `{name}` is not an object")))?,
+                )
+            }
+        };
+        let schema = match judge_spec {
+            Some(spec) => Some(judge::schema(spec, own.unwrap_or_default())),
+            None => own,
+        };
+        let answer = hub(
+            self.env,
+            self.dev,
+            "candidates",
+            &json!({ "org_id": org_id }),
+        )
+        .await
+        .map_err(|error| hub_outcome("list the org's agents", error))?;
+        let candidates: Vec<Candidate> =
+            serde_json::from_value(answer["candidates"].clone()).unwrap_or_default();
+        let picked = agent_step::pick(&selection, &candidates).map_err(StepOutcome::Failed)?;
+        let task = agent_step::task(step, &selection, picked, schema.as_ref()).map_err(refused)?;
+        let body = TaskRow::start_body(&org_id, &task, &task.prompt, 0);
+        let answer = hub(self.env, self.dev, "start", &body)
+            .await
+            .map_err(|error| hub_outcome("start the agent's task", error))?;
+        let mut row = TaskRow::new(task, answer["child"].clone());
+        row.judge = judge_spec.is_some();
+        self.agents
+            .save(&row)
+            .map_err(|error| hub_failure("save the task", &error))
+    }
+}
+
+impl StepRunner for Runner<'_> {
     async fn start(&mut self, step: &StartStep) -> Started {
-        start_builtin(step)
+        if step.kind != flow::StepKind::Agent.key() && step.kind != flow::StepKind::Judge.key() {
+            return start_builtin(step);
+        }
+        // Started already (a recovery): the hub has its task, the alarm reads it.
+        if self.agents.has(&step.idempotency_key) {
+            return Started::Pending;
+        }
+        match self.start_agent(step).await {
+            Ok(()) => Started::Pending,
+            Err(outcome) => Started::Finished(outcome),
+        }
     }
 
     async fn cancel(&mut self, run_id: &str, step: &StepRef) {
-        worker::console_log!(
-            "flow {run_id}: cancel {} attempt {}",
-            step.step_id,
-            step.attempt
-        );
+        for row in self.agents.rows() {
+            if row.step_id != step.step_id
+                || row.iteration != step.iteration
+                || row.attempt != step.attempt
+            {
+                continue;
+            }
+            if let Some(org_id) = &self.org_id {
+                let body = json!({ "org_id": org_id, "child": row.child });
+                if let Err((_, error)) = hub(self.env, self.dev, "cancel", &body).await {
+                    worker::console_log!("flow {run_id}: cancel {}: {error}", row.key);
+                }
+            }
+            if let Err(error) = self.agents.remove(&row.key) {
+                worker::console_log!("flow {run_id}: cancel {}: {error}", row.key);
+            }
+        }
+    }
+}
+
+/// The run's dollars (M5C-009b): what its child threads spent, from the A2A Worker.
+struct HubUsage<'a> {
+    env: &'a Env,
+    dev: bool,
+    org_id: Option<String>,
+    threads: Vec<String>,
+    /// The figure this read got, kept for the next event.
+    read: Cell<Option<f64>>,
+}
+
+impl flow::budget::UsageSource for HubUsage<'_> {
+    async fn usd_spent(&self, _run_id: &str) -> Result<f64, String> {
+        let usd = match &self.org_id {
+            Some(org_id) if !self.threads.is_empty() => {
+                let body = json!({ "org_id": org_id, "thread_ids": self.threads });
+                let answer = hub(self.env, self.dev, "spend", &body)
+                    .await
+                    .map_err(|(status, message)| format!("spend: status {status}: {message}"))?;
+                answer["usd"]
+                    .as_f64()
+                    .ok_or_else(|| "spend: no usd in the answer".to_owned())?
+            }
+            _ => 0.0,
+        };
+        self.read.set(Some(usd));
+        Ok(usd)
     }
 }
 
@@ -84,6 +282,126 @@ impl Flow {
         SqlFlowStore::open(self.state.storage().sql()).map(Engine::new)
     }
 
+    fn agents(&self) -> AgentStore {
+        AgentStore::new(self.state.storage().sql())
+    }
+
+    fn runner(&self) -> Runner<'_> {
+        let agents = self.agents();
+        Runner {
+            env: &self.env,
+            org_id: agents.meta(ORG_KEY),
+            dev: agents.meta(DEV_KEY).as_deref() == Some("1"),
+            agents,
+        }
+    }
+
+    /// Reads each open agent task once and finishes the attempts whose task ended.
+    async fn poll(&self, engine: &mut Engine<SqlFlowStore>, run_id: &str, now: u64) {
+        let runner = self.runner();
+        let Some(org_id) = runner.org_id.clone() else {
+            return;
+        };
+        for mut row in runner.agents.rows() {
+            let body = json!({ "org_id": org_id, "child": row.child });
+            let action = if row.ask { "run" } else { "status" };
+            let status = match hub(&self.env, runner.dev, action, &body).await {
+                Ok(status) => status,
+                Err(error) if row.ask => {
+                    // The ask itself failed: so does the attempt.
+                    let outcome = hub_outcome("ask the agent", error);
+                    self.finish(engine, run_id, &runner.agents, &row, outcome, now)
+                        .await;
+                    continue;
+                }
+                Err((_, error)) => {
+                    worker::console_log!("flow {run_id}: {} status: {error}", row.key);
+                    continue;
+                }
+            };
+            if row.ask {
+                row.ask = false;
+                if let Err(error) = runner.agents.save(&row) {
+                    worker::console_log!("flow {run_id}: {}: {error}", row.key);
+                }
+            }
+            match next(&row, &status) {
+                Next::Wait => {}
+                Next::Complete(outcome) => {
+                    self.finish(engine, run_id, &runner.agents, &row, outcome, now)
+                        .await;
+                }
+                Next::Correct { prompt } => {
+                    let correction = row.corrections + 1;
+                    let body = TaskRow::start_body(&org_id, &row.task, &prompt, correction);
+                    match hub(&self.env, runner.dev, "start", &body).await {
+                        Ok(answer) => {
+                            row.child = answer["child"].clone();
+                            row.corrections = correction;
+                            row.ask = row.child["kind"] == "outside";
+                            if let Err(error) = runner.agents.save(&row) {
+                                worker::console_log!("flow {run_id}: {}: {error}", row.key);
+                            }
+                        }
+                        Err(error) => {
+                            let outcome = hub_outcome("send the correction", error);
+                            self.finish(engine, run_id, &runner.agents, &row, outcome, now)
+                                .await;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Ends an agent step's attempt: its row goes, the engine moves on.
+    async fn finish(
+        &self,
+        engine: &mut Engine<SqlFlowStore>,
+        run_id: &str,
+        agents: &AgentStore,
+        row: &TaskRow,
+        outcome: StepOutcome,
+        now: u64,
+    ) {
+        if let Err(error) = agents.remove(&row.key) {
+            worker::console_log!("flow {run_id}: {}: {error}", row.key);
+        }
+        let step = StepRef {
+            step_id: row.step_id.clone(),
+            iteration: row.iteration,
+            attempt: row.attempt,
+        };
+        let applied = match engine.complete(&step, outcome, now) {
+            Ok(effects) => self.apply(engine, run_id, effects, now).await,
+            Err(error) => Err(error),
+        };
+        if let Err(error) = applied {
+            worker::console_log!("flow {run_id}: {} complete: {error}", row.key);
+        }
+    }
+
+    /// The run's state, with each running agent attempt's child task.
+    fn state(&self, engine: &Engine<SqlFlowStore>) -> Result<Value, EngineError> {
+        let mut state = engine.state()?;
+        let open = self.agents().rows();
+        if let Some(steps) = state["steps"].as_array_mut() {
+            for step in steps {
+                let child = open.iter().find(|row| {
+                    step["step_id"] == row.step_id.as_str()
+                        && step["iteration"] == row.iteration
+                        && step["attempt"] == row.attempt
+                });
+                if let Some(row) = child {
+                    step["child"] = row.child_view();
+                } else if let Some(task) = step["output"].get("task").cloned() {
+                    step["child"] = task;
+                }
+            }
+        }
+        Ok(state)
+    }
+
     /// Runs the effects and sets (or clears) the alarm.
     async fn apply(
         &self,
@@ -92,9 +410,16 @@ impl Flow {
         effects: Effects,
         now: u64,
     ) -> Result<(), EngineError> {
-        let effects = drive(engine, &mut BuiltinRunner, run_id, effects, now).await?;
+        let mut runner = self.runner();
+        let effects = drive(engine, &mut runner, run_id, effects, now).await?;
+        // While an agent task is open, the alarm also comes to read it.
+        let poll = (!runner.agents.rows().is_empty()).then_some(now + POLL_MS);
+        let alarm_at = match (effects.alarm_at, poll) {
+            (Some(at), Some(poll)) => Some(at.min(poll)),
+            (at, poll) => at.or(poll),
+        };
         let storage = self.state.storage();
-        let result = match effects.alarm_at {
+        let result = match alarm_at {
             Some(at) => {
                 let delay = at.saturating_sub(now).max(MIN_ALARM_MS);
                 storage
@@ -107,6 +432,50 @@ impl Flow {
             worker::console_log!("flow {run_id}: alarm: {error}");
         }
         Ok(())
+    }
+
+    /// Reads the run's dollars and stops it past its budget (M5C-009b). Does nothing when
+    /// the budget has no `usd` or the run has ended.
+    async fn enforce(&self, engine: &mut Engine<SqlFlowStore>, now: u64) {
+        let Ok(Some(run)) = flow::engine::FlowStore::load_run(engine.store()) else {
+            return;
+        };
+        let limited = run.flow.budget.as_ref().is_some_and(|b| b.usd.is_some());
+        if run.status.is_final() || !limited {
+            return;
+        }
+        let agents = self.agents();
+        if let Some(last) = agents.meta(USD_KEY).and_then(|v| v.parse::<f64>().ok()) {
+            engine.set_usd_spent(last);
+        }
+        let usage = HubUsage {
+            env: &self.env,
+            dev: agents.meta(DEV_KEY).as_deref() == Some("1"),
+            org_id: agents.meta(ORG_KEY),
+            threads: agents.threads(),
+            read: Cell::new(None),
+        };
+        let run_id = run.run_id;
+        let enforced = match flow::budget::enforce(engine, &usage, now).await {
+            Ok(enforced) => enforced,
+            Err(error) => {
+                worker::console_log!("flow {run_id}: budget: {error}");
+                return;
+            }
+        };
+        match enforced.usage_error {
+            Some(error) => worker::console_log!("flow {run_id}: {error} (kept the last figure)"),
+            None => {
+                if let Some(usd) = usage.read.get()
+                    && let Err(error) = agents.set_meta(USD_KEY, &usd.to_string())
+                {
+                    worker::console_log!("flow {run_id}: budget: {error}");
+                }
+            }
+        }
+        if let Err(error) = self.apply(engine, &run_id, enforced.effects, now).await {
+            worker::console_log!("flow {run_id}: budget: {error}");
+        }
     }
 
     /// Once per instance: the steps that were running when the last one went away.
@@ -160,9 +529,13 @@ impl Flow {
         if rest != ["start"] {
             self.recover(&mut engine, now).await;
         }
+        // Dollars first, so the event is checked against what the run has spent.
+        if method == "POST" && !matches!(rest, ["start"] | ["cancel"] | ["pause"]) {
+            self.enforce(&mut engine, now).await;
+        }
         let effects = match (method.as_str(), rest) {
             ("GET", []) => {
-                return match engine.state() {
+                return match self.state(&engine) {
                     Ok(state) => json_reply(200, &state),
                     Err(error) => engine_error(&error),
                 };
@@ -181,6 +554,19 @@ impl Flow {
                     }
                 };
                 self.recovered.set(true);
+                let agents = self.agents();
+                let meta = [
+                    (ORG_KEY, body.org_id.as_deref()),
+                    (DEV_KEY, body.dev.then_some("1")),
+                ];
+                for (key, value) in meta {
+                    if let Some(value) = value
+                        && agents.meta(key).is_none()
+                        && let Err(error) = agents.set_meta(key, value)
+                    {
+                        return error_reply(500, "internal", error);
+                    }
+                }
                 engine.start(&run_id, file, &body.inputs, now)
             }
             ("POST", ["steps", step_id, "complete"]) => {
@@ -206,7 +592,7 @@ impl Flow {
                 if let Err(error) = self.apply(&mut engine, &run_id, effects, now).await {
                     return engine_error(&error);
                 }
-                match engine.state() {
+                match self.state(&engine) {
                     Ok(state) => json_reply(if started { 201 } else { 200 }, &state),
                     Err(error) => engine_error(&error),
                 }
@@ -220,7 +606,7 @@ impl DurableObject for Flow {
     fn new(state: State, env: Env) -> Self {
         Self {
             state,
-            _env: env,
+            env,
             recovered: Cell::new(false),
         }
     }
@@ -240,6 +626,17 @@ impl DurableObject for Flow {
             Ok(Some(run)) => run.run_id,
             _ => return Response::ok("no run"),
         };
+        self.enforce(&mut engine, now).await;
+        if engine.run_id().is_ok()
+            && flow::engine::FlowStore::load_run(engine.store())
+                .ok()
+                .flatten()
+                .is_some_and(|run| run.status.is_final())
+        {
+            // The budget just stopped it: nothing left to read.
+            return Response::ok("ended");
+        }
+        self.poll(&mut engine, &run_id, now).await;
         match engine.alarm(now) {
             Ok(effects) => {
                 if let Err(error) = self.apply(&mut engine, &run_id, effects, now).await {
