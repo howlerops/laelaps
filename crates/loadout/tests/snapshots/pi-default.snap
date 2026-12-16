@@ -1,0 +1,38 @@
+kind: Pi
+launch: npx -y pi-acp@0.0.36
+
+== env
+PI_SKIP_VERSION_CHECK=1
+
+== skills
+
+== session/new.mcpServers
+[
+  {
+    "headers": [],
+    "name": "fleet",
+    "type": "http",
+    "url": "${SM_HUB_URL}/mcp/fleet"
+  }
+]
+
+== reports
+
+== file .mcp.json
+{
+  "mcpServers": {
+    "fleet": {
+      "type": "http",
+      "url": "${SM_HUB_URL}/mcp/fleet"
+    }
+  }
+}
+
+== file .pi/settings.json
+{
+  "packages": [
+    "npm:context-mode",
+    "npm:pi-mcp-adapter",
+    "npm:pi-rtk-optimizer"
+  ]
+}

@@ -1,0 +1,93 @@
+kind: Claude
+launch: npx -y @agentclientprotocol/claude-agent-acp@0.99.0
+
+== env
+ANTHROPIC_API_KEY=sm-placeholder-injected-by-outbound-handler
+
+== skills
+
+== session/new.mcpServers
+[
+  {
+    "headers": [],
+    "name": "fleet",
+    "type": "http",
+    "url": "${SM_HUB_URL}/mcp/fleet"
+  }
+]
+
+== reports
+
+== file .claude/settings.json
+{
+  "enabledPlugins": {
+    "agent-orchestration@claude-code-workflows": true,
+    "agent-sdk-dev@claude-code-plugins": true,
+    "backend-development@claude-code-workflows": true,
+    "clangd-lsp@claude-plugins-official": true,
+    "code-documentation@claude-code-workflows": true,
+    "code-refactoring@claude-code-workflows": true,
+    "code-review-ai@claude-code-workflows": true,
+    "comprehensive-review@claude-code-workflows": true,
+    "context-management@claude-code-workflows": true,
+    "database-design@claude-code-workflows": true,
+    "database-migrations@claude-code-workflows": true,
+    "debugging-toolkit@claude-code-workflows": true,
+    "feature-dev@claude-code-plugins": true,
+    "frontend-design@claude-code-plugins": true,
+    "frontend-mobile-development@claude-code-workflows": true,
+    "frontend-mobile-security@claude-code-workflows": true,
+    "full-stack-orchestration@claude-code-workflows": true,
+    "git-pr-workflows@claude-code-workflows": true,
+    "hookify@claude-code-plugins": true,
+    "javascript-typescript@claude-code-workflows": true,
+    "llm-application-dev@claude-code-workflows": true,
+    "multi-platform-apps@claude-code-workflows": true,
+    "oh-my-claudecode@omc": true,
+    "performance-testing-review@claude-code-workflows": true,
+    "pyright-lsp@claude-plugins-official": true,
+    "python-development@claude-code-workflows": true,
+    "ralph-wiggum@claude-code-plugins": true,
+    "rust-analyzer-lsp@claude-plugins-official": true,
+    "security-scanning@claude-code-workflows": true,
+    "systems-programming@claude-code-workflows": true
+  },
+  "env": {
+    "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1"
+  },
+  "extraKnownMarketplaces": {
+    "claude-code-plugins": {
+      "source": {
+        "source": "git",
+        "url": "https://github.com/anthropics/claude-code.git"
+      }
+    },
+    "claude-code-workflows": {
+      "source": {
+        "source": "git",
+        "url": "https://github.com/wshobson/agents.git"
+      }
+    },
+    "omc": {
+      "source": {
+        "source": "git",
+        "url": "https://github.com/Yeachan-Heo/oh-my-claudecode.git"
+      }
+    }
+  },
+  "statusLine": {
+    "command": "node $HOME/.claude/hud/omc-hud.mjs",
+    "type": "command"
+  },
+  "theme": "light"
+}
+
+== file .mcp.json
+{
+  "mcpServers": {
+    "fleet": {
+      "type": "http",
+      "url": "${SM_HUB_URL}/mcp/fleet"
+    }
+  }
+}
