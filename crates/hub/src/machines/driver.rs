@@ -60,6 +60,29 @@ pub fn local_user(machine_id: &str, paired_user_id: Option<&str>) -> Actor {
     }
 }
 
+/// The id a runner gives the person at its own terminal in the events it produces (a prompt
+/// typed there, an approval answered there before the session was shared).
+pub const RUNNER_LOCAL_ID: &str = "local";
+
+/// The envelope with each actor the runner named as its terminal's person (`kind: user`,
+/// `id: "local"`) replaced by [`local_user`], so the hub shows who that is. Other actors stay.
+fn with_terminal_user<S: MachineStore>(core: &Core<S>, envelope: &Value) -> Value {
+    let mut envelope = envelope.clone();
+    let Some(event) = envelope.get_mut("event").and_then(Value::as_object_mut) else {
+        return envelope;
+    };
+    for key in ["author", "resolved_by"] {
+        let local = event.get(key).is_some_and(|actor| {
+            actor.get("kind").and_then(Value::as_str) == Some("user")
+                && actor.get("id").and_then(Value::as_str) == Some(RUNNER_LOCAL_ID)
+        });
+        if local && let Ok(actor) = serde_json::to_value(terminal_user(core)) {
+            event.insert(key.to_owned(), actor);
+        }
+    }
+    envelope
+}
+
 fn terminal_user<S: MachineStore>(core: &Core<S>) -> Actor {
     let core = core.borrow();
     let state = core.state();
@@ -444,11 +467,12 @@ where
     let mut refusal: Option<Out> = None;
     // A fresh stream resends what the old one delivered: the `event_id` says so (§4.4).
     if !core.borrow().event_seen(event_id, now_ms)? {
-        match validate_envelope(core, envelope)? {
+        let envelope = with_terminal_user(core, envelope);
+        match validate_envelope(core, &envelope)? {
             Err((code, message)) => refusal = Some(nack(seq, code, message)),
             Ok((host_kind, thread_id)) => {
                 match host
-                    .append(host_kind, &thread_id, Some(event_id), envelope)
+                    .append(host_kind, &thread_id, Some(event_id), &envelope)
                     .await
                 {
                     Ok(()) => {}

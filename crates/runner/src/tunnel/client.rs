@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Result, anyhow, bail};
+use client_core::Connectivity;
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 use protocol::tunnel::{
@@ -280,12 +281,17 @@ impl<C: CredentialSource> TunnelClient<C> {
         self.shared
             .closed
             .store(true, std::sync::atomic::Ordering::Release);
+        self.shared.set_link(Connectivity::Offline);
         result
     }
 
     async fn run_loop(&mut self, mut shutdown: Pin<&mut impl Future<Output = ()>>) -> Result<Exit> {
         loop {
+            self.shared.set_link(Connectivity::Connecting);
             let ended = self.session(shutdown.as_mut()).await?;
+            if !matches!(ended, Ended::Shutdown) {
+                self.shared.set_link(Connectivity::Offline);
+            }
             if let Some(since) = self.up_since.take()
                 && since.elapsed() >= self.config.timing.stable_after
             {
@@ -535,6 +541,7 @@ impl<C: CredentialSource> TunnelClient<C> {
         let mut last_tick = Instant::now();
         let mut last_wall = self.wall.now_ms();
         self.up_since = Some(Instant::now());
+        self.shared.set_link(Connectivity::Online);
         pump(&self.shared, &mut sender, &mut sink).await?;
 
         loop {

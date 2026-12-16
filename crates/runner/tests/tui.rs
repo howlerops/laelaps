@@ -1647,6 +1647,8 @@ mod session {
         handle: Handle,
         hub: Arc<Recording>,
         registrations: Arc<AtomicUsize>,
+        /// The tunnel's connection state, as the registration hands it to the session.
+        link: tokio::sync::watch::Sender<Connectivity>,
         app: App,
         _bridge: tokio::task::JoinHandle<()>,
         _dirs: Vec<TempDir>,
@@ -1685,16 +1687,19 @@ mod session {
 
         let hub = Arc::new(Recording::default());
         let registrations = Arc::new(AtomicUsize::new(0));
+        let (link, link_rx) = tokio::sync::watch::channel(Connectivity::Online);
         let registrar: Registrar = {
             let hub = Arc::clone(&hub);
             let registrations = Arc::clone(&registrations);
             Box::new(move |_handle| {
                 registrations.fetch_add(1, Ordering::SeqCst);
                 let upstream: Arc<dyn Upstream> = hub.clone();
+                let link = link_rx.clone();
                 Box::pin(async move {
                     Ok(Registration {
                         upstream,
                         url: URL.to_owned(),
+                        link: Some(link),
                     })
                 })
             })
@@ -1730,6 +1735,7 @@ mod session {
             session,
             hub,
             registrations,
+            link,
             app: new_app(auto_connect),
             _bridge: bridge,
             _dirs: vec![state, work],
@@ -2332,6 +2338,65 @@ mod session {
                 .all(|envelope| envelope.seq == 0)
         );
         assert!(screen(&rig.app).contains("remote: on"));
+    }
+
+    /// The header follows the tunnel while the session is shared: it reconnects ("connecting"),
+    /// it is down ("offline"), and back ("on"). After `/rc` stops sharing, the tunnel's state no
+    /// longer reaches the screen; sharing again shows where it stands then.
+    #[tokio::test]
+    async fn the_header_follows_the_tunnel_while_the_session_is_shared() {
+        let mut rig = rig(vec![plain_turn("One.")], false).await;
+        rig.start().await;
+        rig.link.send_replace(Connectivity::Connecting);
+        rig.say("/rc").await;
+        rig.until("connecting", |app| {
+            app.connectivity() == Connectivity::Connecting
+        })
+        .await;
+        assert_screen(
+            &screen_sized(&rig.app, 64, 3),
+            r#"
+ sm  th_tui1  [idle]                    remote: on (connecting)
+remote on: https://hub.example/t/th_tui1
+>"#,
+        );
+
+        rig.link.send_replace(Connectivity::Online);
+        rig.until("online", |app| app.connectivity() == Connectivity::Online)
+            .await;
+        assert_screen(
+            &screen_sized(&rig.app, 64, 3),
+            r#"
+ sm  th_tui1  [idle]                                 remote: on
+remote on: https://hub.example/t/th_tui1
+>"#,
+        );
+
+        rig.link.send_replace(Connectivity::Offline);
+        rig.until("offline", |app| app.connectivity() == Connectivity::Offline)
+            .await;
+        assert_screen(
+            &screen_sized(&rig.app, 64, 3),
+            r#"
+ sm  th_tui1  [idle]                       remote: on (offline)
+remote on: https://hub.example/t/th_tui1
+>"#,
+        );
+
+        // Not shared: the tunnel's state stays off the screen.
+        rig.say("/rc").await;
+        rig.link.send_replace(Connectivity::Online);
+        rig.say("hello").await;
+        rig.until("the turn", |app| rig_done(app, "tk_t11")).await;
+        assert!(screen(&rig.app).contains("remote: off"));
+        assert_eq!(rig.app.connectivity(), Connectivity::Offline);
+
+        // Shared again: the state it has now.
+        rig.say("/rc").await;
+        rig.until("online again", |app| {
+            app.connectivity() == Connectivity::Online
+        })
+        .await;
     }
 
     /// Without it nothing registers until `/rc`, which then sends what happened before; a second

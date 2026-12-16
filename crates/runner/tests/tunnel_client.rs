@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
+use client_core::Connectivity;
 use futures_util::{SinkExt, StreamExt};
 use protocol::tunnel::{Capabilities, CloseCode, Command, ContentPart, Workspace};
 use protocol::turn_event::Envelope;
@@ -510,6 +511,38 @@ async fn hello_comes_first_and_nothing_else_until_welcome() {
     conn.welcome(false, "rt_1", 0, 20_000).await;
     let events = conn.events(1).await;
     assert_eq!(events[0].0, 1);
+}
+
+#[tokio::test]
+async fn the_link_state_is_connecting_until_welcome_offline_when_lost_and_after_stop() {
+    let mut rig = Rig::new().await;
+    let link = rig.sink.link_state();
+    assert_eq!(*link.borrow(), Connectivity::Connecting);
+    rig.start();
+    let mut conn = rig.hub.next_conn().await;
+    conn.hello().await;
+    assert_eq!(*link.borrow(), Connectivity::Connecting, "no welcome yet");
+    conn.welcome(false, "rt_1", 0, 20_000).await;
+    wait_until(|| *link.borrow() == Connectivity::Online).await;
+
+    // The socket goes: offline, then connecting again on the next try, then online.
+    let mut seen = link.clone();
+    seen.mark_unchanged();
+    conn.drop_socket();
+    let mut again = rig.hub.next_conn().await;
+    again.hello().await;
+    assert_ne!(
+        *link.borrow(),
+        Connectivity::Online,
+        "lost until the next welcome"
+    );
+    again.welcome(true, "rt_2", 0, 20_000).await;
+    wait_until(|| *link.borrow() == Connectivity::Online).await;
+    assert!(seen.has_changed().unwrap(), "the loss was reported");
+
+    rig.stop.take().expect("started").send(()).unwrap();
+    rig.finished().await.unwrap();
+    assert_eq!(*link.borrow(), Connectivity::Offline);
 }
 
 #[tokio::test]

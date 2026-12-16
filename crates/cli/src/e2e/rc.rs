@@ -1049,6 +1049,7 @@ impl Runner {
                     .map(|(upstream, url)| Registration {
                         upstream: Arc::clone(upstream),
                         url: url.clone(),
+                        link: None,
                     })
                     .ok_or_else(|| "the tunnel is not ready".to_owned());
                 Box::pin(async move { registration })
@@ -1275,6 +1276,10 @@ async fn ui_loop(
                     Feed::Reset => {}
                     Feed::Connectivity(state) => app.set_connectivity(state),
                     Feed::Refused { task_id, message } => app.refused(&task_id, &message),
+                    Feed::Answered {
+                        interrupt_id,
+                        result,
+                    } => app.answered(&interrupt_id, result),
                 }
             }
         }

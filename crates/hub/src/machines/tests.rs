@@ -1028,6 +1028,47 @@ fn a_runner_prompt_for_a_foreign_thread_or_a_refused_one_is_nacked_and_a_retrans
 }
 
 #[test]
+fn a_runner_event_by_its_terminal_user_is_stored_as_the_user_who_paired_the_machine() {
+    let world = new_world();
+    world
+        .core
+        .borrow_mut()
+        .set_paired_user("usr_owner")
+        .expect("paired user");
+    let mut runner = Runner::new();
+    let conn = world.connect(&mut runner, NOW);
+    let local = json!({"kind": "user", "id": "local", "name": "terminal"});
+    let phone = json!({"kind": "user", "id": "usr_phone", "name": "Pat"});
+    let message = |message_id: &str, author: &Value| {
+        json!({
+            "v": 1, "seq": 0, "thread_id": THREAD, "task_id": "tk_1", "run_id": null,
+            "ts": format_timestamp(NOW),
+            "event": {"type": "UserMessage", "message_id": message_id,
+                      "parts": [{"type": "text", "text": "hi"}], "author": author},
+        })
+    };
+    runner.event_value(message("msg_1", &local));
+    runner.event_value(message("msg_2", &phone));
+    world.pump_up(conn, &mut runner, NOW);
+    let authors: Vec<Value> = world
+        .host
+        .appended
+        .borrow()
+        .iter()
+        .filter(|(_, _, e)| e["event"]["type"] == "UserMessage")
+        .map(|(_, _, e)| e["event"]["author"].clone())
+        .collect();
+    assert_eq!(authors.len(), 2);
+    assert_eq!(authors[0]["id"], "usr_owner");
+    assert_eq!(authors[0]["name"], "terminal");
+    assert_eq!(authors[0]["device_id"], MACHINE);
+    assert_eq!(
+        authors[1], phone,
+        "another actor is kept as the runner sent it"
+    );
+}
+
+#[test]
 fn runner_events_carry_their_event_id_to_the_thread_host() {
     let world = new_world();
     let mut runner = Runner::new();

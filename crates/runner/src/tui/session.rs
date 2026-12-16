@@ -42,7 +42,7 @@ use sidecar::acp::reattach::rfc3339;
 use sidecar::bridge::{
     CommandFailure, CommandSource, EventSink, IncomingCommand, Origin, SinkError,
 };
-use tokio::sync::{Mutex, mpsc};
+use tokio::sync::{Mutex, mpsc, watch};
 
 use super::app::AnswerResult;
 use super::driver::{Backend, Feed};
@@ -129,6 +129,10 @@ pub struct Registration {
     pub upstream: Arc<dyn Upstream>,
     /// The session link (`<hub>/t/<thread id>`).
     pub url: String,
+    /// Where the connection to the hub stands, as it changes (the tunnel's
+    /// [`crate::tunnel::TunnelSink::link_state`]). `None`: shown as online for as long as the
+    /// session is shared.
+    pub link: Option<watch::Receiver<Connectivity>>,
 }
 
 /// Starts the connection to the hub when `/rc` first asks for it. It gets the session's
@@ -175,6 +179,8 @@ struct Inner {
     local_prompts: HashMap<String, String>,
     next_key: u64,
     now_ms: Arc<dyn Fn() -> u64 + Send + Sync>,
+    /// Passes the connection's state to the screen while the session is shared.
+    link_task: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl Inner {
@@ -473,6 +479,7 @@ impl Session {
             local_prompts: HashMap::new(),
             next_key: 0,
             now_ms,
+            link_task: None,
         }));
         let sink = LogSink {
             inner: Arc::clone(&inner),
@@ -542,7 +549,26 @@ impl Backend for Session {
             inner.opened = true;
         }
         inner.upstream = Some(registration.upstream);
-        let _ = inner.feed.send(Feed::Connectivity(Connectivity::Online));
+        match registration.link {
+            Some(mut link) => {
+                let state = *link.borrow_and_update();
+                let _ = inner.feed.send(Feed::Connectivity(state));
+                let feed = inner.feed.clone();
+                if let Some(old) = inner.link_task.replace(tokio::spawn(async move {
+                    while link.changed().await.is_ok() {
+                        let state = *link.borrow_and_update();
+                        if feed.send(Feed::Connectivity(state)).is_err() {
+                            break;
+                        }
+                    }
+                })) {
+                    old.abort();
+                }
+            }
+            None => {
+                let _ = inner.feed.send(Feed::Connectivity(Connectivity::Online));
+            }
+        }
         // What happened before `/rc` goes first.
         inner.flush().await?;
         Ok(registration.url)
@@ -550,6 +576,9 @@ impl Backend for Session {
 
     async fn unregister(&mut self) {
         let mut inner = self.handle.inner.lock().await;
+        if let Some(task) = inner.link_task.take() {
+            task.abort();
+        }
         if let Some(upstream) = inner.upstream.take()
             && inner.opened
         {

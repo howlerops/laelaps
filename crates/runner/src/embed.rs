@@ -238,6 +238,7 @@ impl Embedded {
                 let (sink, url) = (sink.clone(), url.clone());
                 Box::pin(async move {
                     Ok(Registration {
+                        link: Some(sink.link_state()),
                         upstream: Arc::new(TunnelUpstream(sink)),
                         url,
                     })
