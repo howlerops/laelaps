@@ -465,6 +465,37 @@ nothing is overwritten), `other_org` (another org hosts that id), `missing_objec
 is gone). Replayed events send no notifications. Attachments the thread named are not in the
 backup; a deleted thread's attachments stay deleted. Audited as `backup.restore`.
 
+### 5.12 Org credentials
+
+The org's service credentials: GitHub tokens, bring-your-own agent API keys, Cloudflare Access
+service tokens and Cloudflare deploy tokens (docs/ops/secrets.md). Admin and owner only on every
+route. The hub stores a value envelope-encrypted in D1 (AES-256-GCM with a fresh data key per
+row, the data key wrapped by the master key) and never returns it. A model key is not stored at
+all: the row names a Cloudflare Secrets Store secret, and the key stays there. Without a master
+key configured, every route that seals or opens a value is **503** `not_configured`.
+
+A credential is `{ "name", "kind", "version", "hint", "secret_name", "created_at_ms",
+"updated_at_ms", "last_tested_at_ms", "last_test_ok" }`. `name` is 1 to 64 of `[a-z0-9_.-]`,
+starting with a letter or digit. `kind` is `github_token`, `agent_api_key`,
+`access_service_token`, `cloudflare_deploy_token` or `model_key`. `hint` is the last four
+characters of a value of 12 or more, else empty. `secret_name` is set only on a `model_key`.
+
+**`GET /v1/secrets`** → 200 `{ "secrets": [...] }`, by name.
+
+**`PUT /v1/secrets/{name}`** `{ "kind", "value" }`, or `{ "kind": "model_key", "secret_name" }` →
+**201** on create, 200 on a rotation, `{ "secret": {...} }`. A rotation bumps `version` and clears
+the last test. A value is at most 8 KiB; an org holds at most 200 credentials (**409**
+`conflict`). Any other field is **400**. Audited as `org_secret.set` with the kind and version,
+never the value.
+
+**`POST /v1/secrets/{name}/test`** → 200 `{ "name", "kind", "ok", "problem" }`: the value
+decrypts with the current or previous master key and has the shape of its kind (`ghp_` and the
+other GitHub prefixes, `ID.access:SECRET` for an Access token). It does not call the provider.
+Audited as `org_secret.test`.
+
+**`DELETE /v1/secrets/{name}`** → 200 `{ "deleted": name }`; **404** when there is none. Audited
+as `org_secret.delete`.
+
 ## 6. Who emits what
 
 | Event                                             | Emitted by | When                                                                                                                  |

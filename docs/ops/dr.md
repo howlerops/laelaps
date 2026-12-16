@@ -132,6 +132,7 @@ DO SQLite storage has no Time Travel.
 | Bad deploy | `wrangler rollback --env production` from `crates/hub`, or revert and re-run `deploy-hub`. D1 migrations are not rolled back, so write them backward compatible |
 | API token leaked | Rotate it (dashboard: My Profile, API Tokens), update the repo secret `CLOUDFLARE_API_TOKEN` |
 | `MASTER_KEY` lost | Per-org credentials in D1 are unreadable; orgs re-enter them. Keep it in the password manager |
+| `MASTER_KEY` leaked | Rotate it with `MASTER_KEY_PREVIOUS`, then re-set every credential and revoke the old tokens (docs/ops/secrets.md) |
 | Cloudflare outage | Wait; there is no second region. cloudflarestatus.com |
 
 ## Drill log

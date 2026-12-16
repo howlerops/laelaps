@@ -353,3 +353,4 @@
 - 2026-12-16 leader: wave C done (M2-008g redacted stored prompts, M3-017c client-core prompt and upload helpers, M2B-019g one thread_open builder, M2B-010d answer verdicts survive a reconnect, M3-009b turn_cost; M3-006c and M3-009c dropped with client-gpui under D2). PR 12 (wave A) merged.
 - 2026-12-16 leader: wave D part 1 done (M1A-014b declared upload sha256, M2B-014c shared hub test helpers, M3-017b one e2e stack, M2B-015a thread_close detaches a local session, M2B-010f shared answers off the screen loop, M2B-010c sm flags + live link state + paired-user author). PRs 13, 14 merged.
 - 2026-12-16 wave D part 2: M3-011b, M2-012 (PR 17), M2-013 + M2-015a (PR 18), M2-015b (PR 19). Leader did each item itself: no non-Opus workers in this session.
+2026-12-16 wave D part 3: M2-002 org credentials envelope-encrypted in D1 (PR 20). Leader did it itself.

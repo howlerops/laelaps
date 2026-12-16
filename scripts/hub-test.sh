@@ -118,6 +118,8 @@ process.stdout.write(`${d} ${point.toString("base64url")}`);
 VAPID_PRIVATE_KEY=${VAPID_KEYS% *}
 VAPID_PUBLIC_KEY=${VAPID_KEYS#* }
 [[ -n $VAPID_PRIVATE_KEY && -n $VAPID_PUBLIC_KEY ]] || fail "could not generate a VAPID key"
+# M2-002: a random per-run master key for org credentials (never a real one), base64 of 32 bytes.
+MASTER_KEY=$(head -c 32 /dev/urandom | base64 | tr -d '\n')
 
 # M2-010a: harmless test values for the app-link vars (a made-up team, bundle, package and
 # fingerprint, not a real app), so tests/links.rs can check the configured documents live.
@@ -149,7 +151,8 @@ BASE="http://127.0.0.1:$PORT"
 echo "== wrangler dev --local --test-scheduled on port $PORT"
 (cd "$HUB_DIR" && exec env HUB_WASM_TARGET_DIR="$WASM_TARGET_DIR" HUB_STRIP_BIN="$STRIP_BIN" setsid wrangler dev --local --test-scheduled --inspector-port 0 --ip 127.0.0.1 --port "$PORT" \
   --persist-to "$STATE/persist" --var "BOOTSTRAP_OWNER_TOKEN:$BOOTSTRAP_OWNER_TOKEN" \
-  --var "ATTACHMENT_SIGNING_KEY:$ATTACHMENT_SIGNING_KEY" "${dev_fixtures_args[@]}" \
+  --var "ATTACHMENT_SIGNING_KEY:$ATTACHMENT_SIGNING_KEY" --var "MASTER_KEY:$MASTER_KEY" \
+  "${dev_fixtures_args[@]}" \
   --var "VAPID_PRIVATE_KEY:$VAPID_PRIVATE_KEY" --var "VAPID_PUBLIC_KEY:$VAPID_PUBLIC_KEY" \
   --var "APPLE_TEAM_ID:$APPLE_TEAM_ID" --var "APPLE_BUNDLE_ID:$APPLE_BUNDLE_ID" \
   --var "ANDROID_PACKAGE_NAME:$ANDROID_PACKAGE_NAME" \
@@ -174,5 +177,8 @@ done
 (( ready )) || fail "wrangler dev not ready after 240s (GET /healthz != 200)"
 
 echo "== cargo test -p hub --features live --test $name (HUB_URL=$BASE, DEV_FIXTURES=$HUB_DEV_FIXTURES)"
-(cd "$REPO" && HUB_URL="$BASE" HUB_DEV_FIXTURES="$HUB_DEV_FIXTURES" cargo test -p hub --features live --test "$name" -- --nocapture)
+# HUB_DIR and HUB_PERSIST let a test read the local state itself (tests/org_settings.rs scans
+# the local D1 files for plaintext).
+(cd "$REPO" && HUB_URL="$BASE" HUB_DEV_FIXTURES="$HUB_DEV_FIXTURES" HUB_DIR="$HUB_DIR" \
+  HUB_PERSIST="$STATE/persist" cargo test -p hub --features live --test "$name" -- --nocapture)
 echo "PASS hub-test $name"

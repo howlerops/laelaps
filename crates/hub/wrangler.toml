@@ -238,3 +238,12 @@ simple = { limit = 600, period = 60 }
 name = "RATE_LIMIT_SUBSCRIBE"
 namespace_id = "1002"
 simple = { limit = 30, period = 60 }
+
+# M2-002 (docs/ops/secrets.md): the master key for org credentials, from the Secrets Store.
+# Until the account's store exists the hub reads the Worker secret MASTER_KEY instead
+# (`wrangler secret put MASTER_KEY --env production`); with neither, the credential routes
+# answer 503. Uncomment with the real store id and secret name.
+# [[env.production.secrets_store_secrets]]
+# binding = "MASTER_KEY_STORE"
+# store_id = "<secrets store id>"
+# secret_name = "sm-hub-master-key"

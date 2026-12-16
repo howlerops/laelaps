@@ -1810,6 +1810,7 @@ items:
     title: 'hub: secrets via Secrets Store / Worker secrets + envelope encryption in D1 (org settings)'
     milestone: M2
     phase: P4
+    status: "done"
     deps: [M2-016, M2-003a]
     paths:
       - 'crates/hub/src/secrets/**'
@@ -1823,10 +1824,11 @@ items:
       - 'https://developers.cloudflare.com/secrets-store/'
     acceptance:
       - 'Master key from a Secrets Store binding (Worker secret in dev); per-org service credentials (GitHub tokens, BYO agent API keys, Access service tokens, Cloudflare deploy tokens for promotion) envelope-encrypted (AES-GCM, per-row data key) in D1; model keys stay in Secrets Store and are referenced by secret name only'
-      - 'Org settings API set/rotate/test; a test dumps the local D1 (`wrangler d1 export --local`) and finds no plaintext token; rotation runbook in docs/ops/secrets.md'
+      - 'Org settings API set/rotate/test; a test reads the local D1 files (database and write-ahead log; `wrangler d1 export` has no --persist-to) and finds no plaintext token; rotation runbook in docs/ops/secrets.md'
     verify:
       - 'cargo test -p hub --test secrets'
       - 'bash scripts/hub-test.sh org_settings'
+    evidence: 'Org credentials API (GET/PUT/DELETE /v1/secrets, POST /v1/secrets/{name}/test, admin only, audited without values): AES-256-GCM per-row data key wrapped by the master key (Secrets Store binding MASTER_KEY_STORE, else secret MASTER_KEY), model keys by Secrets Store name only, MASTER_KEY_PREVIOUS plus hourly re-wrap for rotation. secrets lib 2 + tests/secrets 3 passed; hub-test org_settings 1 passed (no token text in the local D1 files after set and rotate); hub lib 351, d1_schema 17, authz 10; clippy native and wasm32 clean. Runbook docs/ops/secrets.md. Report: docs/ledger/reports/M2-002.md'
 
   - id: M2-003a
     title: 'hub: session tokens, auth middleware, roles + audit log in D1, bootstrap owner'
