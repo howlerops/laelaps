@@ -75,6 +75,14 @@ pub trait Upstream: Send + Sync {
         self.open(thread_id, title, agent, workspace)
     }
 
+    /// Says the session stopped sharing (`thread_close`, tunnel.md §3.4a): the hub keeps the
+    /// thread but leaves it out of the phone's list until the next [`Upstream::open`]. The
+    /// default does nothing.
+    fn close(&self, thread_id: &str) -> Result<(), String> {
+        let _ = thread_id;
+        Ok(())
+    }
+
     /// Sends envelopes (producer side, `seq` 0) in order.
     fn send<'a>(&'a self, envelopes: Vec<Envelope>) -> UpstreamFuture<'a>;
 
@@ -539,7 +547,16 @@ impl Backend for Session {
     }
 
     async fn unregister(&mut self) {
-        self.handle.inner.lock().await.upstream = None;
+        let mut inner = self.handle.inner.lock().await;
+        if let Some(upstream) = inner.upstream.take()
+            && inner.opened
+        {
+            // The next `register` opens the thread again, which lists it again.
+            if let Err(error) = upstream.close(&inner.thread_id) {
+                tracing::warn!("thread_close not sent: {error}");
+            }
+            inner.opened = false;
+        }
     }
 
     async fn prompt(

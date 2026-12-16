@@ -143,7 +143,7 @@ ids (so an offline client can render its own message before the hub answers); th
 them when absent. Threads started on the runner itself (TUI, `/rc`) appear through tunnel
 `thread_open` instead; clients learn about them from `GET /v1/threads`.
 
-**`GET /v1/threads?machine_id=&status=&agent=&workspace=&q=&archived=&cursor=`** → 200 `{ "threads": [ { "thread_id", "title", "machine_id", "agent", "status": "idle|running|needs_you|done|failed|cancelled", "updated_at", "last_seq", "workspace", "archived", "pending_interrupts" } ], "next_cursor": null }`
+**`GET /v1/threads?machine_id=&status=&agent=&workspace=&q=&archived=&detached=&cursor=`** → 200 `{ "threads": [ { "thread_id", "title", "machine_id", "agent", "status": "idle|running|needs_you|done|failed|cancelled", "updated_at", "last_seq", "workspace", "archived", "detached", "pending_interrupts" } ], "next_cursor": null }`
 (the D1 task index; `q` is FTS search, M2-\*).
 
 - `workspace`: the thread's workspace path (the `workspace.path` it was created with), or `null`
@@ -151,6 +151,11 @@ them when absent. Threads started on the runner itself (TUI, `/rc`) appear throu
 - `archived`: `true` for an archived thread. Archived threads are left out of the list unless
   the query has `archived=true`, which lists them **in addition to** the active ones (each row
   says which it is); deleted threads are never listed.
+- `detached`: `true` for a thread whose local session on its machine stopped sharing or ended
+  (`thread_close`, tunnel.md §3.4a). Detached threads are left out unless the query has
+  `detached=true`, which lists them in addition to the others; the thread itself, its history
+  and `GET /v1/threads/{thread_id}` are unchanged, and it is listed again once the session
+  shares again.
 - `pending_interrupts`: every open interrupt of the thread, oldest first, each
   `{ "interrupt_id", "title", "kind", "options": [ { "option_id", "name", "kind" } ] }`.
   `kind` is `approval|form|auth`. An `approval` lists its ACP options exactly as the agent sent

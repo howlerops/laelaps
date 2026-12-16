@@ -296,6 +296,11 @@ where
             }
             thread_open(core, host, (seq, &event_id, &thread_id), info, now_ms, emit).await?;
         }
+        Frame::ThreadClose {
+            seq,
+            event_id,
+            thread_id,
+        } => thread_close(core, host, (seq, &event_id, &thread_id), now_ms, emit).await?,
         Frame::InterruptAnswer {
             seq,
             event_id,
@@ -657,7 +662,24 @@ where
     if !core.borrow().event_seen(event_id, now_ms)? {
         let machine_id = core.borrow().machine_id().to_owned();
         if protocol::turn_event::is_valid_id(thread_id) {
-            if core.borrow().hosted(thread_id)?.is_none() {
+            if core.borrow().hosted(thread_id)?.is_some() {
+                // Already hosted here: a reopen after `thread_close` (§3.4a) lists it again,
+                // and a task already running by then counts as busy.
+                let running = info.get("running_task").cloned();
+                match set_detached(core, host, thread_id, false, running).await {
+                    Ok(()) => {}
+                    Err(HostError::Rejected { code, message }) => {
+                        refusal = Some(nack(seq, code, message));
+                    }
+                    Err(HostError::Unavailable(message)) => {
+                        emit(Out::close(
+                            CloseCode::ServerRestart,
+                            format!("thread host unavailable: {message}"),
+                        ));
+                        return Ok(());
+                    }
+                }
+            } else {
                 match host.thread_machine(thread_id).await {
                     Ok(Some(owner)) if owner != machine_id => {
                         refusal = Some(nack(
@@ -708,6 +730,85 @@ where
                 seq,
                 NackCode::InvalidEnvelope,
                 "thread_id must be 1-128 characters of [A-Za-z0-9_:.-]",
+            ));
+        }
+    }
+    core.borrow_mut()
+        .complete_up(epoch, seq, Some(event_id), now_ms)?;
+    if let Some(refusal) = refusal {
+        emit(refusal);
+    }
+    Ok(())
+}
+
+/// Marks a thread this machine hosts as detached (its runner session closed it) or attached
+/// again, through the Thread DO's init hook (`{"detached": bool}`), which refreshes its index row.
+/// A reopen may name the task the runner is running (`running_task`, §3.4).
+async fn set_detached<S, H>(
+    core: &Core<S>,
+    host: &H,
+    thread_id: &str,
+    detached: bool,
+    running_task: Option<Value>,
+) -> Result<(), HostError>
+where
+    S: MachineStore,
+    H: ThreadHost,
+{
+    let mut info = {
+        let core = core.borrow();
+        json!({
+            "machine_id": core.machine_id(),
+            "org_id": core.state().org_id,
+            "detached": detached,
+        })
+    };
+    if let (Some(task), Some(map)) = (running_task, info.as_object_mut()) {
+        map.insert("running_task".to_owned(), task);
+    }
+    host.init_thread(thread_id, &info).await
+}
+
+/// `thread_close` (tunnel.md §3.4a): the local session that opened a thread has ended. The thread
+/// keeps its history and its host; it leaves `GET /v1/threads` until a later `thread_open`. A
+/// thread this machine does not host is refused with `nack{forbidden}`.
+async fn thread_close<S, H>(
+    core: &Core<S>,
+    host: &H,
+    (seq, event_id, thread_id): (u64, &str, &str),
+    now_ms: u64,
+    emit: &mut impl FnMut(Out),
+) -> StoreResult<()>
+where
+    S: MachineStore,
+    H: ThreadHost,
+{
+    let Some(epoch) = up_preface(core, seq, emit) else {
+        return Ok(());
+    };
+    let mut refusal: Option<Out> = None;
+    if !core.borrow().event_seen(event_id, now_ms)? {
+        let hosted = protocol::turn_event::is_valid_id(thread_id)
+            && core.borrow().hosted(thread_id)?.is_some();
+        if hosted {
+            match set_detached(core, host, thread_id, true, None).await {
+                Ok(()) => {}
+                Err(HostError::Rejected { code, message }) => {
+                    refusal = Some(nack(seq, code, message));
+                }
+                Err(HostError::Unavailable(message)) => {
+                    emit(Out::close(
+                        CloseCode::ServerRestart,
+                        format!("thread host unavailable: {message}"),
+                    ));
+                    return Ok(());
+                }
+            }
+        } else {
+            refusal = Some(nack(
+                seq,
+                NackCode::Forbidden,
+                format!("thread {thread_id} is not hosted by this machine"),
             ));
         }
     }

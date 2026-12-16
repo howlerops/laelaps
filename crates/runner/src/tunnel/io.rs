@@ -267,6 +267,25 @@ impl TunnelSink {
         Ok(seq)
     }
 
+    /// Queues `thread_close` (tunnel.md §3.4a) for a thread this runner opened: its local
+    /// session has ended or stopped sharing. The hub keeps the thread but leaves it out of the
+    /// thread list. The thread counts as not opened again, so its events are refused until the
+    /// next [`TunnelSink::thread_open`], which lists it again. Returns the outbox seq.
+    pub fn thread_close(&self, thread_id: &str) -> Result<u64, SinkError> {
+        let mut local = self.shared.lock_local_threads();
+        if local.get(thread_id) != Some(&true) {
+            return Err(SinkError(format!(
+                "thread {thread_id} is not open on this runner"
+            )));
+        }
+        let seq = self.shared.enqueue(json!({
+            "t": "thread_close",
+            "thread_id": thread_id,
+        }))?;
+        local.insert(thread_id.to_owned(), false);
+        Ok(seq)
+    }
+
     /// Sends an interrupt answer typed on this runner up and waits for the hub's verdict
     /// (tunnel.md §3.6a). The frame is in the durable outbox first, so it survives a dead
     /// socket; `Err` means no verdict came within `wait` (or the hub refused the frame), and

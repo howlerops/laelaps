@@ -200,6 +200,25 @@ fn thread_open_with_a_running_task_roundtrips() {
 }
 
 #[test]
+fn thread_close_example_roundtrips() {
+    let frame = roundtrip_frame(
+        r#"{
+  "t": "thread_close",
+  "seq": 121,
+  "event_id": "evt_01JBW52C1Q",
+  "thread_id": "th_01JBW52B6Z"
+}"#,
+    );
+    match frame {
+        Frame::ThreadClose { seq, thread_id, .. } => {
+            assert_eq!(seq, 121);
+            assert_eq!(thread_id, "th_01JBW52B6Z");
+        }
+        other => panic!("expected thread_close, got {other:?}"),
+    }
+}
+
+#[test]
 fn command_frame_with_prompt_roundtrips() {
     // §3.5 example with the `"...": "per kind, below"` placeholder replaced by the real
     // `prompt` command from §3.5 (the `prompt` example, verbatim).

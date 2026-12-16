@@ -99,6 +99,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0019_attachments.sql",
         include_str!("../../migrations/0019_attachments.sql"),
     ),
+    (
+        "0020_tasks_detached.sql",
+        include_str!("../../migrations/0020_tasks_detached.sql"),
+    ),
 ];
 
 /// One result row: column name to JSON value (what D1 returns for an object row).

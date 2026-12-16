@@ -140,6 +140,7 @@ fn row(thread: &str, title: &str, updated_at: &str) -> IndexRow {
         status: STATUS_OPEN,
         archived: false,
         deleted: false,
+        detached: false,
         pending_interrupts: Vec::new(),
         updated_at: updated_at.to_owned(),
         last_seq: 3,
@@ -188,6 +189,7 @@ fn an_upsert_is_listed_with_the_client_shape() {
             "last_seq": 3,
             "workspace": "/src/app",
             "archived": false,
+            "detached": false,
             "pending_interrupts": [],
         })
     );
@@ -265,6 +267,49 @@ fn archived_and_deleted_threads_are_left_out_unless_asked_for() {
     let mut both = list(&db, "org_a", &with_archived);
     both.sort();
     assert_eq!(both, vec!["th_archived", "th_live"], "deleted stays out");
+}
+
+#[test]
+fn a_detached_thread_leaves_the_list_until_it_is_opened_again() {
+    let db = Fake::new();
+    block_on(upsert(
+        &db,
+        "org_a",
+        &row("th_live", "live", "2026-10-28T10:00:00.000Z"),
+    ))
+    .expect("live");
+    let mut closed = row("th_closed", "closed", "2026-10-28T10:00:00.000Z");
+    closed.detached = true;
+    block_on(upsert(&db, "org_a", &closed)).expect("detach");
+    assert_eq!(list(&db, "org_a", &ListQuery::default()), vec!["th_live"]);
+
+    let with_detached = parse_list_query(Some("detached=true")).expect("parse");
+    let rows = block_on(list_threads(&db, "org_a", &with_detached, 10)).expect("list");
+    let closed_row = rows
+        .iter()
+        .find(|row| row.thread_id == "th_closed")
+        .expect("listed with detached=true");
+    assert_eq!(closed_row.to_json()["detached"], true);
+
+    // A second close keeps the first time; an open clears it.
+    let mut again = row("th_closed", "closed", "2026-10-28T11:00:00.000Z");
+    again.detached = true;
+    block_on(upsert(&db, "org_a", &again)).expect("detach again");
+    let stamped = block_on(db.query(
+        "SELECT detached_at FROM tasks WHERE thread_id = 'th_closed'",
+        &[],
+    ))
+    .expect("query");
+    assert_eq!(stamped[0]["detached_at"], "2026-10-28T10:00:00.000Z");
+    block_on(upsert(
+        &db,
+        "org_a",
+        &row("th_closed", "closed", "2026-10-28T12:00:00.000Z"),
+    ))
+    .expect("reopen");
+    let mut both = list(&db, "org_a", &ListQuery::default());
+    both.sort();
+    assert_eq!(both, vec!["th_closed", "th_live"]);
 }
 
 #[test]

@@ -202,6 +202,8 @@ pub async fn run(options: Options) -> Result<()> {
         }
     };
     bridge_task.abort();
+    // A shared session that ends leaves the phone's thread list (`thread_close`, §3.4a).
+    driver::Backend::unregister(&mut session).await;
     link.shutdown().await;
     result.context("the terminal failed")
 }
@@ -385,6 +387,13 @@ impl Upstream for TunnelUpstream {
         self.0.mark_local_thread(thread_id);
         self.0
             .thread_open_running(thread_id, title, agent, workspace, running_task)
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    }
+
+    fn close(&self, thread_id: &str) -> Result<(), String> {
+        self.0
+            .thread_close(thread_id)
             .map(|_| ())
             .map_err(|error| error.to_string())
     }

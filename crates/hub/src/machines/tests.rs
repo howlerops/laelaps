@@ -1211,6 +1211,54 @@ fn thread_open_registers_a_thread_unless_another_machine_hosts_it() {
 }
 
 #[test]
+fn thread_close_detaches_a_hosted_thread_and_thread_open_attaches_it_again() {
+    let world = new_world();
+    let mut runner = Runner::new();
+    let conn = world.connect(&mut runner, NOW);
+    let open = |event_id: &str| {
+        json!({
+            "t": "thread_open",
+            "event_id": event_id,
+            "thread_id": "th_local",
+            "title": "fix flaky test",
+            "agent": "claude",
+            "workspace": { "path": "/p" },
+        })
+    };
+    let close = |event_id: &str, thread: &str| json!({ "t": "thread_close", "event_id": event_id, "thread_id": thread });
+    runner.up_frame(open("evt_a"));
+    runner.up_frame(close("evt_b", "th_local"));
+    // Closing a thread this machine does not host is refused.
+    runner.up_frame(close("evt_c", "th_elsewhere"));
+    runner.up_frame(open("evt_d"));
+    world.pump_up(conn, &mut runner, NOW);
+
+    assert_eq!(runner.nacks, vec![(3, NackCode::Forbidden)]);
+    let inits = world.host.inits.borrow();
+    assert_eq!(inits.len(), 3, "{inits:?}");
+    assert_eq!(inits[0].1["title"], "fix flaky test");
+    assert!(inits[0].1.get("detached").is_none());
+    assert_eq!(inits[1].0, "th_local");
+    assert_eq!(inits[1].1["detached"], true);
+    assert_eq!(inits[1].1["machine_id"], MACHINE);
+    assert_eq!(inits[1].1["org_id"], "org_1");
+    assert_eq!(
+        inits[2].1["detached"], false,
+        "a reopen lists the thread again"
+    );
+    assert!(
+        inits[2].1.get("title").is_none(),
+        "a reopen keeps the thread's title"
+    );
+    drop(inits);
+    assert_eq!(
+        world.core.borrow().hosted("th_local").expect("hosted"),
+        Some(HostKind::Thread),
+        "a closed thread stays hosted here"
+    );
+}
+
+#[test]
 fn thread_open_passes_the_task_the_runner_is_already_running_to_the_thread() {
     let world = new_world();
     let mut runner = Runner::new();

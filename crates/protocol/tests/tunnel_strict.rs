@@ -55,6 +55,10 @@ fn frame_fixtures() -> Vec<(&'static str, Value)> {
             }),
         ),
         (
+            "thread_close",
+            json!({ "t": "thread_close", "seq": 2, "event_id": "evt_2", "thread_id": "th_1" }),
+        ),
+        (
             "command_result",
             json!({
                 "t": "command_result", "seq": 3, "event_id": "evt_3", "idempotency_key": "idk_1",

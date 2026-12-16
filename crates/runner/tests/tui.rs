@@ -1496,6 +1496,8 @@ mod session {
     #[derive(Default)]
     struct Recording {
         opened: Mutex<Vec<(String, String)>>,
+        /// The threads closed when sharing stopped (`thread_close`).
+        closed: Mutex<Vec<String>>,
         /// The task each registration named as already running (`None`: idle).
         running: Mutex<Vec<Option<String>>>,
         sent: Mutex<Vec<Envelope>>,
@@ -1537,6 +1539,11 @@ mod session {
                 .lock()
                 .expect("lock")
                 .push((thread_id.to_owned(), title.to_owned()));
+            Ok(())
+        }
+
+        fn close(&self, thread_id: &str) -> Result<(), String> {
+            self.closed.lock().expect("lock").push(thread_id.to_owned());
             Ok(())
         }
 
@@ -2296,7 +2303,8 @@ mod session {
     }
 
     /// Without it nothing registers until `/rc`, which then sends what happened before; a second
-    /// `/rc` stops sending, and the next one catches up without a second `thread_open`.
+    /// `/rc` stops sending and closes the thread (it leaves the phone's list), and the next one
+    /// opens it again and catches up, each event sent once.
     #[tokio::test]
     async fn without_auto_connect_the_session_registers_after_rc_and_catches_up() {
         let mut rig = rig(
@@ -2325,17 +2333,22 @@ mod session {
         let screen_now = screen(&rig.app);
         assert!(screen_now.contains(&format!("link: {URL}")), "{screen_now}");
 
-        // Stop sharing: the next turn stays here.
+        // Stop sharing: the thread is closed and the next turn stays here.
         rig.say("/rc").await;
         assert_eq!(*rig.app.remote(), Remote::Off);
+        assert_eq!(
+            *rig.hub.closed.lock().expect("lock"),
+            vec![THREAD.to_owned()]
+        );
         rig.say("second").await;
         rig.until("turn two", |app| rig_done(app, "tk_t12")).await;
         assert_eq!(rig.hub.kinds(), after_rc);
 
-        // Share again: what was missed is sent, and the thread is not opened a second time.
+        // Share again: the thread is opened again and what was missed is sent.
         rig.say("/rc").await;
         assert_eq!(rig.registrations.load(Ordering::SeqCst), 2);
-        assert_eq!(rig.hub.opened.lock().expect("lock").len(), 1);
+        assert_eq!(rig.hub.opened.lock().expect("lock").len(), 2);
+        assert_eq!(rig.hub.closed.lock().expect("lock").len(), 1);
         assert!(rig.hub.kinds().len() > after_rc.len());
         let sent = rig.hub.sent.lock().expect("lock");
         let user_messages = sent

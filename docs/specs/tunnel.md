@@ -45,7 +45,7 @@ runner                                   Machine DO (hub)                       
 ## 3. Frames
 
 Every frame is an object with a `t` (type) field. Field names are `snake_case`.
-Sequenced frames (`event`, `thread_open`, `command_result`, `interrupt_answer`, `prompt_submit` up; `command` down) carry
+Sequenced frames (`event`, `thread_open`, `thread_close`, `command_result`, `interrupt_answer`, `prompt_submit` up; `command` down) carry
 `seq`; the rest do not.
 
 | Frame            | Direction | Sequenced | Purpose                                                     |
@@ -54,6 +54,7 @@ Sequenced frames (`event`, `thread_open`, `command_result`, `interrupt_answer`, 
 | `welcome`        | down      | no        | Hub's answer to `hello`: new resume token, cursors.         |
 | `event`          | up        | yes       | One TurnEvent envelope.                                     |
 | `thread_open`    | up        | yes       | Registers a thread started on the runner (TUI, `/rc`).      |
+| `thread_close`   | up        | yes       | The local session of a `thread_open` stopped sharing or ended; the thread leaves the list. |
 | `command_result` | up        | yes       | Outcome of a command that the runner could not apply.       |
 | `interrupt_answer` | up      | yes       | An interrupt answer typed on the runner (TUI); the hub arbitrates it. |
 | `interrupt_answer_result` | down | no     | The hub's verdict on one `interrupt_answer`.                |
@@ -168,6 +169,23 @@ sent down to an agent that is busy. The runner's `UserMessage` for the task fill
 and its `RunFinished{success}` / `RunError` ends it, as for any task; the hub sends no `prompt`
 command for it. A `running_task` that is not a valid id is `nack{invalid_envelope}`. Omit it when
 the agent is idle.
+
+### 3.4a `thread_close` (up)
+
+The local session that registered a thread with `thread_open` stopped sharing (`/rc` off, the
+desktop app's toggle) or ended (the TUI quit, the embedded runner stopped). The thread stays on
+the hub, hosted by this machine, with all its history; it is left out of `GET /v1/threads`
+unless the query has `detached=true` (client-api.md §5.2).
+
+```json
+{ "t": "thread_close", "seq": 121, "event_id": "evt_01JBW52C1Q", "thread_id": "th_01JBW52B6Z" }
+```
+
+A later `thread_open` for the same thread (the session shares again) lists it again; the hub
+keeps the thread's title and history and applies only `running_task`. After `thread_close` the
+runner treats the thread as not opened: its events are refused until that `thread_open`. A
+`thread_close` for a thread this machine does not host is `nack{forbidden}`. Threads created by
+a `dispatch` are never closed this way.
 
 ### 3.5 `command` (down)
 
@@ -507,7 +525,7 @@ connection has stayed up for 60 s.
 
 ### 4.1 Streams
 
-- **Up stream**: frames `event`, `thread_open`, `command_result`, `interrupt_answer`, `prompt_submit`, numbered by the runner from
+- **Up stream**: frames `event`, `thread_open`, `thread_close`, `command_result`, `interrupt_answer`, `prompt_submit`, numbered by the runner from
   1, gap-free.
 - **Down stream**: `command` frames, numbered by the Machine DO from 1, gap-free.
 - A stream lives as long as its **resume-token chain** (§4.3). A fresh stream (§4.4)
@@ -582,7 +600,7 @@ On `resumed: false` both sides restart numbering at 1:
 For every up frame, the Machine DO checks, in order:
 
 1. The frame parses and matches this spec; else `close{protocol_error}`.
-2. `event.envelope.thread_id` (or `thread_open.thread_id`, `interrupt_answer.thread_id`, `prompt_submit.thread_id`) is a thread hosted by this
+2. `event.envelope.thread_id` (or `thread_open.thread_id`, `thread_close.thread_id`, `interrupt_answer.thread_id`, `prompt_submit.thread_id`) is a thread hosted by this
    machine (registered by `thread_open` or created by a `dispatch` to it); else `nack{forbidden}`.
 3. The envelope validates against `crates/protocol/schemas/turn-event/envelope.schema.json`
    and its size ≤ 256 KiB; else `nack{invalid_envelope}` / `nack{too_large}`.

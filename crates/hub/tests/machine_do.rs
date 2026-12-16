@@ -1193,6 +1193,80 @@ fn a_task_started_before_the_thread_was_opened_makes_the_first_phone_prompt_wait
     assert_eq!(messages, ["tk_off", "tk_ph1"]);
 }
 
+// ---- thread_close (M2B-015a) ----------------------------------------------------------------
+
+/// Whether `GET /v1/threads` (with an extra query) lists `thread`, as the dev user.
+fn thread_listed(thread: &str, query: &str) -> bool {
+    let reply = http("GET", &format!("/v1/threads?{query}"), true, None, None);
+    assert_eq!(reply.status, 200, "list: {}", reply.body);
+    reply.json()["threads"]
+        .as_array()
+        .expect("threads")
+        .iter()
+        .any(|row| row["thread_id"] == thread)
+}
+
+/// Polls the list until `thread` is (or is not) in it.
+fn wait_listed(thread: &str, query: &str, wanted: bool) {
+    let deadline = Instant::now() + POLL_TIMEOUT;
+    while thread_listed(thread, query) != wanted {
+        assert!(
+            Instant::now() < deadline,
+            "{thread} listed with `{query}` should be {wanted}"
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// A local session that stops sharing closes its thread: it leaves the phone's list (it is still
+/// there with `detached=true`, history intact), and sharing again lists it once more.
+#[test]
+fn a_closed_thread_leaves_the_list_until_its_session_opens_it_again() {
+    let machine = unique("mch", "closethread");
+    let thread = unique("th", "closethread");
+    let credential = dev_credential(&machine);
+    let mut runner = Runner::first(&machine, &credential);
+    runner.open_thread(&thread);
+    runner.event(user_message(&thread));
+    runner.read_acks();
+    assert!(runner.nacks.is_empty(), "nacks: {:?}", runner.nacks);
+    wait_listed(&thread, "", true);
+
+    runner.up_frame(json!({
+        "t": "thread_close",
+        "event_id": format!("evt_close_{thread}"),
+        "thread_id": thread,
+    }));
+    // Closing a thread this machine does not host is refused.
+    runner.up_frame(json!({
+        "t": "thread_close",
+        "event_id": format!("evt_close_other_{thread}"),
+        "thread_id": unique("th", "notmine"),
+    }));
+    runner.read_acks();
+    assert_eq!(runner.nacks.len(), 1, "nacks: {:?}", runner.nacks);
+    wait_listed(&thread, "", false);
+    assert!(thread_listed(&thread, "detached=true"));
+    let reply = http("GET", &format!("/v1/threads/{thread}"), true, None, None);
+    assert_eq!(reply.status, 200, "the thread itself stays: {}", reply.body);
+    assert!(
+        thread_events(&thread)
+            .iter()
+            .any(|e| type_of(e) == "UserMessage"),
+        "history intact"
+    );
+
+    runner.open_thread(&thread);
+    runner.read_acks();
+    assert_eq!(
+        runner.nacks.len(),
+        1,
+        "a reopen is accepted: {:?}",
+        runner.nacks
+    );
+    wait_listed(&thread, "", true);
+}
+
 // ---- a thread of another org (M2-008f) -----------------------------------------------------
 
 /// The owner session of a second org, from the hub's one bootstrap (`BOOTSTRAP_OWNER_TOKEN`,

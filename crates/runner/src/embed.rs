@@ -8,9 +8,10 @@
 //!
 //! - [`Embedded::connect`] registers the session (`thread_open`, then everything the session has
 //!   logged so far, then each new event), so the phone sees it and can send prompts and answers;
-//! - [`Embedded::disconnect`] stops sending. The hub keeps the thread and what it already has
-//!   (tunnel.md has no frame that removes a thread); commands for it are refused
-//!   (`unknown_thread`) until the next `connect`.
+//! - [`Embedded::disconnect`] stops sending and closes the thread (`thread_close`, tunnel.md
+//!   §3.4a): the hub keeps the thread and what it already has but leaves it out of the phone's
+//!   list; commands for it are refused (`unknown_thread`) until the next `connect`, which opens
+//!   it again.
 //!
 //! A `dispatch` (a new session started from the phone) is refused with `unsupported`: the
 //! embedded runner runs the sessions of its own user, not `sm rc`'s server mode.
@@ -345,7 +346,8 @@ impl Embedded {
         Ok(url)
     }
 
-    /// Stops sending the session to the hub. The thread stays on the hub; it gets nothing new.
+    /// Stops sending the session to the hub. The thread stays on the hub, out of the phone's
+    /// list (`thread_close`); it gets nothing new until the next [`Embedded::connect`].
     pub async fn disconnect(&self, thread_id: &str) -> Result<()> {
         let local = self.session(thread_id)?;
         let mut session = local.session.lock().await;
@@ -377,9 +379,16 @@ impl Embedded {
             .is_some_and(|task| !task.is_finished())
     }
 
-    /// Ends the sessions and says goodbye to the hub.
+    /// Ends the sessions and says goodbye to the hub. A connected session leaves the phone's
+    /// thread list first (`thread_close`).
     pub async fn stop(&self) {
-        self.lock_sessions().clear();
+        let sessions: Vec<Arc<LocalSession>> =
+            self.lock_sessions().drain().map(|(_, s)| s).collect();
+        for local in sessions {
+            if local.connected.swap(false, Ordering::SeqCst) {
+                local.session.lock().await.unregister().await;
+            }
+        }
         for task in self
             .background
             .lock()

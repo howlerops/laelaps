@@ -47,6 +47,9 @@ pub struct IndexRow {
     pub status: &'static str,
     pub archived: bool,
     pub deleted: bool,
+    /// The runner session that hosts the thread closed it (`thread_close`, tunnel.md §3.4a);
+    /// cleared when the runner opens it again. The list leaves such threads out by default.
+    pub detached: bool,
     /// Every open interrupt of the thread's running tasks (approval, form and auth).
     pub pending_interrupts: Vec<PendingInterrupt>,
     /// The time of the change that produced this row (ISO-8601 UTC).
