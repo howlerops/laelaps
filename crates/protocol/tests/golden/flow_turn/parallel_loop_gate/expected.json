@@ -1,0 +1,854 @@
+[
+  {
+    "v": 1,
+    "seq": 1,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": null,
+    "ts": "2027-01-15T08:00:00.000Z",
+    "event": {
+      "type": "UserMessage",
+      "message_id": "msg_1",
+      "parts": [
+        {
+          "type": "text",
+          "text": "Run flow review with {\"repo\":\"sm\"}"
+        }
+      ],
+      "author": {
+        "kind": "user",
+        "id": "jacob"
+      }
+    }
+  },
+  {
+    "v": 1,
+    "seq": 2,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_1",
+    "ts": "2027-01-15T08:00:00.000Z",
+    "event": {
+      "type": "RunStarted",
+      "reason": "prompt"
+    }
+  },
+  {
+    "v": 1,
+    "seq": 3,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_1",
+    "ts": "2027-01-15T08:00:00.000Z",
+    "event": {
+      "type": "StepStarted",
+      "step_id": "both",
+      "step_name": "both"
+    }
+  },
+  {
+    "v": 1,
+    "seq": 4,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_1",
+    "ts": "2027-01-15T08:00:00.000Z",
+    "event": {
+      "type": "StepStarted",
+      "step_id": "both.docs",
+      "step_name": "docs"
+    }
+  },
+  {
+    "v": 1,
+    "seq": 5,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_1",
+    "ts": "2027-01-15T08:00:00.000Z",
+    "event": {
+      "type": "StepStarted",
+      "step_id": "both.docs.write_docs",
+      "step_name": "write_docs"
+    }
+  },
+  {
+    "v": 1,
+    "seq": 6,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_1",
+    "ts": "2027-01-15T08:00:00.000Z",
+    "event": {
+      "type": "SubagentStarted",
+      "subagent_run_id": "sub_fr_review:write_docs:0:1",
+      "name": "write_docs"
+    }
+  },
+  {
+    "v": 1,
+    "seq": 7,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_1",
+    "ts": "2027-01-15T08:00:00.000Z",
+    "event": {
+      "type": "StepStarted",
+      "step_id": "both.code",
+      "step_name": "code"
+    }
+  },
+  {
+    "v": 1,
+    "seq": 8,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_1",
+    "ts": "2027-01-15T08:00:00.000Z",
+    "event": {
+      "type": "StepStarted",
+      "step_id": "both.code.build",
+      "step_name": "build"
+    }
+  },
+  {
+    "v": 1,
+    "seq": 9,
+    "thread_id": "fr_review",
+    "task_id": null,
+    "run_id": null,
+    "ts": "2027-01-15T08:00:00.000Z",
+    "event": {
+      "type": "StateSnapshot",
+      "scope": "flow",
+      "snapshot": {
+        "graph": [
+          {
+            "id": "both",
+            "path": "both",
+            "kind": "parallel",
+            "status": "running"
+          },
+          {
+            "id": "docs",
+            "path": "both.docs",
+            "kind": "parallel_branch",
+            "status": "running"
+          },
+          {
+            "id": "write_docs",
+            "path": "both.docs.write_docs",
+            "kind": "agent",
+            "status": "running"
+          },
+          {
+            "id": "code",
+            "path": "both.code",
+            "kind": "parallel_branch",
+            "status": "running"
+          },
+          {
+            "id": "build",
+            "path": "both.code.build",
+            "kind": "run",
+            "status": "running"
+          },
+          {
+            "id": "again",
+            "path": "again",
+            "kind": "loop",
+            "status": "pending"
+          },
+          {
+            "id": "fix",
+            "path": "again.fix",
+            "kind": "agent",
+            "status": "pending"
+          },
+          {
+            "id": "check",
+            "path": "again.check",
+            "kind": "run",
+            "status": "pending"
+          },
+          {
+            "id": "ship",
+            "path": "ship",
+            "kind": "human",
+            "status": "pending"
+          }
+        ],
+        "iterations": {
+          "again": 0
+        },
+        "budget": {
+          "limits": {
+            "wall_clock": "2h",
+            "max_agent_tasks": 6
+          },
+          "agent_tasks": 1
+        }
+      }
+    }
+  },
+  {
+    "v": 1,
+    "seq": 10,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_1",
+    "ts": "2027-01-15T08:00:01.000Z",
+    "event": {
+      "type": "StepFinished",
+      "step_id": "both.code.build",
+      "step_name": "build",
+      "outcome": "success"
+    }
+  },
+  {
+    "v": 1,
+    "seq": 11,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_1",
+    "ts": "2027-01-15T08:00:01.000Z",
+    "event": {
+      "type": "StepFinished",
+      "step_id": "both.code",
+      "step_name": "code",
+      "outcome": "success"
+    }
+  },
+  {
+    "v": 1,
+    "seq": 12,
+    "thread_id": "fr_review",
+    "task_id": null,
+    "run_id": null,
+    "ts": "2027-01-15T08:00:01.000Z",
+    "event": {
+      "type": "StateDelta",
+      "scope": "flow",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/graph/3/status",
+          "value": "succeeded"
+        },
+        {
+          "op": "replace",
+          "path": "/graph/4/status",
+          "value": "succeeded"
+        }
+      ]
+    }
+  },
+  {
+    "v": 1,
+    "seq": 13,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_1",
+    "ts": "2027-01-15T08:00:02.000Z",
+    "event": {
+      "type": "SubagentFinished",
+      "subagent_run_id": "sub_fr_review:write_docs:0:1",
+      "result": {
+        "output": "docs written",
+        "status": "succeeded"
+      }
+    }
+  },
+  {
+    "v": 1,
+    "seq": 14,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_1",
+    "ts": "2027-01-15T08:00:02.000Z",
+    "event": {
+      "type": "StepFinished",
+      "step_id": "both.docs.write_docs",
+      "step_name": "write_docs",
+      "outcome": "success"
+    }
+  },
+  {
+    "v": 1,
+    "seq": 15,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_1",
+    "ts": "2027-01-15T08:00:02.000Z",
+    "event": {
+      "type": "StepFinished",
+      "step_id": "both.docs",
+      "step_name": "docs",
+      "outcome": "success"
+    }
+  },
+  {
+    "v": 1,
+    "seq": 16,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_1",
+    "ts": "2027-01-15T08:00:02.000Z",
+    "event": {
+      "type": "StepFinished",
+      "step_id": "both",
+      "step_name": "both",
+      "outcome": "success"
+    }
+  },
+  {
+    "v": 1,
+    "seq": 17,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_1",
+    "ts": "2027-01-15T08:00:02.000Z",
+    "event": {
+      "type": "StepStarted",
+      "step_id": "again",
+      "step_name": "again"
+    }
+  },
+  {
+    "v": 1,
+    "seq": 18,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_1",
+    "ts": "2027-01-15T08:00:02.000Z",
+    "event": {
+      "type": "StepStarted",
+      "step_id": "again.fix",
+      "step_name": "fix",
+      "iteration": 1
+    }
+  },
+  {
+    "v": 1,
+    "seq": 19,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_1",
+    "ts": "2027-01-15T08:00:02.000Z",
+    "event": {
+      "type": "SubagentStarted",
+      "subagent_run_id": "sub_fr_review:fix:1:1",
+      "name": "fix"
+    }
+  },
+  {
+    "v": 1,
+    "seq": 20,
+    "thread_id": "fr_review",
+    "task_id": null,
+    "run_id": null,
+    "ts": "2027-01-15T08:00:02.000Z",
+    "event": {
+      "type": "StateDelta",
+      "scope": "flow",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/graph/0/status",
+          "value": "succeeded"
+        },
+        {
+          "op": "replace",
+          "path": "/graph/1/status",
+          "value": "succeeded"
+        },
+        {
+          "op": "replace",
+          "path": "/graph/2/status",
+          "value": "succeeded"
+        },
+        {
+          "op": "replace",
+          "path": "/graph/5/status",
+          "value": "running"
+        },
+        {
+          "op": "replace",
+          "path": "/graph/6/status",
+          "value": "running"
+        },
+        {
+          "op": "replace",
+          "path": "/iterations/again",
+          "value": 1
+        },
+        {
+          "op": "replace",
+          "path": "/budget/agent_tasks",
+          "value": 2
+        }
+      ]
+    }
+  },
+  {
+    "v": 1,
+    "seq": 21,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_1",
+    "ts": "2027-01-15T08:00:02.100Z",
+    "event": {
+      "type": "Raw",
+      "source": "child",
+      "child_thread_id": "th_fix_1",
+      "event": {
+        "v": 1,
+        "seq": 3,
+        "thread_id": "th_fix_1",
+        "task_id": "tk_child",
+        "run_id": "run_1",
+        "ts": "2027-01-15T08:00:02.100Z",
+        "event": {
+          "type": "TextMessageContent",
+          "message_id": "msg_1",
+          "delta": "Looking at the failing test"
+        }
+      }
+    }
+  },
+  {
+    "v": 1,
+    "seq": 22,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_1",
+    "ts": "2027-01-15T08:00:03.100Z",
+    "event": {
+      "type": "SubagentFinished",
+      "subagent_run_id": "sub_fr_review:fix:1:1",
+      "result": {
+        "output": "first fix",
+        "status": "succeeded"
+      }
+    }
+  },
+  {
+    "v": 1,
+    "seq": 23,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_1",
+    "ts": "2027-01-15T08:00:03.100Z",
+    "event": {
+      "type": "StepFinished",
+      "step_id": "again.fix",
+      "step_name": "fix",
+      "iteration": 1,
+      "outcome": "success"
+    }
+  },
+  {
+    "v": 1,
+    "seq": 24,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_1",
+    "ts": "2027-01-15T08:00:03.100Z",
+    "event": {
+      "type": "StepStarted",
+      "step_id": "again.check",
+      "step_name": "check",
+      "iteration": 1
+    }
+  },
+  {
+    "v": 1,
+    "seq": 25,
+    "thread_id": "fr_review",
+    "task_id": null,
+    "run_id": null,
+    "ts": "2027-01-15T08:00:03.100Z",
+    "event": {
+      "type": "StateDelta",
+      "scope": "flow",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/graph/6/status",
+          "value": "succeeded"
+        },
+        {
+          "op": "replace",
+          "path": "/graph/7/status",
+          "value": "running"
+        }
+      ]
+    }
+  },
+  {
+    "v": 1,
+    "seq": 26,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_1",
+    "ts": "2027-01-15T08:00:04.100Z",
+    "event": {
+      "type": "StepFinished",
+      "step_id": "again.check",
+      "step_name": "check",
+      "iteration": 1,
+      "outcome": "success"
+    }
+  },
+  {
+    "v": 1,
+    "seq": 27,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_1",
+    "ts": "2027-01-15T08:00:04.100Z",
+    "event": {
+      "type": "StepStarted",
+      "step_id": "again.fix",
+      "step_name": "fix",
+      "iteration": 2
+    }
+  },
+  {
+    "v": 1,
+    "seq": 28,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_1",
+    "ts": "2027-01-15T08:00:04.100Z",
+    "event": {
+      "type": "SubagentStarted",
+      "subagent_run_id": "sub_fr_review:fix:2:1",
+      "name": "fix"
+    }
+  },
+  {
+    "v": 1,
+    "seq": 29,
+    "thread_id": "fr_review",
+    "task_id": null,
+    "run_id": null,
+    "ts": "2027-01-15T08:00:04.100Z",
+    "event": {
+      "type": "StateDelta",
+      "scope": "flow",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/graph/6/status",
+          "value": "running"
+        },
+        {
+          "op": "replace",
+          "path": "/graph/7/status",
+          "value": "succeeded"
+        },
+        {
+          "op": "replace",
+          "path": "/iterations/again",
+          "value": 2
+        },
+        {
+          "op": "replace",
+          "path": "/budget/agent_tasks",
+          "value": 3
+        }
+      ]
+    }
+  },
+  {
+    "v": 1,
+    "seq": 30,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_1",
+    "ts": "2027-01-15T08:00:04.200Z",
+    "event": {
+      "type": "Raw",
+      "source": "child",
+      "child_thread_id": "th_fix_2",
+      "event": {
+        "v": 1,
+        "seq": 3,
+        "thread_id": "th_fix_2",
+        "task_id": "tk_child",
+        "run_id": "run_1",
+        "ts": "2027-01-15T08:00:04.200Z",
+        "event": {
+          "type": "TextMessageContent",
+          "message_id": "msg_1",
+          "delta": "Trying again"
+        }
+      }
+    }
+  },
+  {
+    "v": 1,
+    "seq": 31,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_1",
+    "ts": "2027-01-15T08:00:05.200Z",
+    "event": {
+      "type": "SubagentFinished",
+      "subagent_run_id": "sub_fr_review:fix:2:1",
+      "result": {
+        "output": "second fix",
+        "status": "succeeded"
+      }
+    }
+  },
+  {
+    "v": 1,
+    "seq": 32,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_1",
+    "ts": "2027-01-15T08:00:05.200Z",
+    "event": {
+      "type": "StepFinished",
+      "step_id": "again.fix",
+      "step_name": "fix",
+      "iteration": 2,
+      "outcome": "success"
+    }
+  },
+  {
+    "v": 1,
+    "seq": 33,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_1",
+    "ts": "2027-01-15T08:00:05.200Z",
+    "event": {
+      "type": "StepStarted",
+      "step_id": "again.check",
+      "step_name": "check",
+      "iteration": 2
+    }
+  },
+  {
+    "v": 1,
+    "seq": 34,
+    "thread_id": "fr_review",
+    "task_id": null,
+    "run_id": null,
+    "ts": "2027-01-15T08:00:05.200Z",
+    "event": {
+      "type": "StateDelta",
+      "scope": "flow",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/graph/6/status",
+          "value": "succeeded"
+        },
+        {
+          "op": "replace",
+          "path": "/graph/7/status",
+          "value": "running"
+        }
+      ]
+    }
+  },
+  {
+    "v": 1,
+    "seq": 35,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_1",
+    "ts": "2027-01-15T08:00:06.200Z",
+    "event": {
+      "type": "StepFinished",
+      "step_id": "again.check",
+      "step_name": "check",
+      "iteration": 2,
+      "outcome": "success"
+    }
+  },
+  {
+    "v": 1,
+    "seq": 36,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_1",
+    "ts": "2027-01-15T08:00:06.200Z",
+    "event": {
+      "type": "StepFinished",
+      "step_id": "again",
+      "step_name": "again",
+      "outcome": "success"
+    }
+  },
+  {
+    "v": 1,
+    "seq": 37,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_1",
+    "ts": "2027-01-15T08:00:06.200Z",
+    "event": {
+      "type": "StepStarted",
+      "step_id": "ship",
+      "step_name": "ship"
+    }
+  },
+  {
+    "v": 1,
+    "seq": 38,
+    "thread_id": "fr_review",
+    "task_id": null,
+    "run_id": null,
+    "ts": "2027-01-15T08:00:06.200Z",
+    "event": {
+      "type": "StateDelta",
+      "scope": "flow",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/graph/5/status",
+          "value": "succeeded"
+        },
+        {
+          "op": "replace",
+          "path": "/graph/7/status",
+          "value": "succeeded"
+        },
+        {
+          "op": "replace",
+          "path": "/graph/8/status",
+          "value": "running"
+        }
+      ]
+    }
+  },
+  {
+    "v": 1,
+    "seq": 39,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_1",
+    "ts": "2027-01-15T08:00:06.200Z",
+    "event": {
+      "type": "Interrupt",
+      "interrupt_id": "fr_review:ship:0:1",
+      "kind": "approval",
+      "title": "Ship sm?",
+      "expires_at": "2027-01-15T09:00:06.200Z",
+      "options": [
+        {
+          "option_id": "approve",
+          "name": "Approve",
+          "kind": "allow_once"
+        },
+        {
+          "option_id": "reject",
+          "name": "Reject",
+          "kind": "reject_once"
+        }
+      ]
+    }
+  },
+  {
+    "v": 1,
+    "seq": 40,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_1",
+    "ts": "2027-01-15T08:00:06.200Z",
+    "event": {
+      "type": "RunFinished",
+      "outcome": {
+        "type": "interrupt",
+        "interrupt_ids": [
+          "fr_review:ship:0:1"
+        ]
+      }
+    }
+  },
+  {
+    "v": 1,
+    "seq": 41,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": null,
+    "ts": "2027-01-15T08:00:07.200Z",
+    "event": {
+      "type": "InterruptResolved",
+      "interrupt_id": "fr_review:ship:0:1",
+      "outcome": {
+        "type": "selected",
+        "option_id": "approve"
+      },
+      "resolved_by": {
+        "kind": "user",
+        "id": "jacob"
+      }
+    }
+  },
+  {
+    "v": 1,
+    "seq": 42,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_2",
+    "ts": "2027-01-15T08:00:07.200Z",
+    "event": {
+      "type": "RunStarted",
+      "reason": "resume",
+      "parent_run_id": "run_1"
+    }
+  },
+  {
+    "v": 1,
+    "seq": 43,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_2",
+    "ts": "2027-01-15T08:00:07.200Z",
+    "event": {
+      "type": "StepFinished",
+      "step_id": "ship",
+      "step_name": "ship",
+      "outcome": "success"
+    }
+  },
+  {
+    "v": 1,
+    "seq": 44,
+    "thread_id": "fr_review",
+    "task_id": null,
+    "run_id": null,
+    "ts": "2027-01-15T08:00:07.200Z",
+    "event": {
+      "type": "StateDelta",
+      "scope": "flow",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/graph/8/status",
+          "value": "succeeded"
+        }
+      ]
+    }
+  },
+  {
+    "v": 1,
+    "seq": 45,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_2",
+    "ts": "2027-01-15T08:00:07.200Z",
+    "event": {
+      "type": "RunFinished",
+      "outcome": {
+        "type": "success"
+      }
+    }
+  }
+]

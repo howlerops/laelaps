@@ -1,0 +1,188 @@
+{
+  "thread_id": "fr_review",
+  "task_id": "tk_flow",
+  "steps": [
+    {
+      "op": "start",
+      "ts": "2027-01-15T08:00:00.000Z",
+      "author": {
+        "kind": "user",
+        "id": "jacob"
+      },
+      "state": {
+        "run_id": "fr_review",
+        "flow": "review",
+        "status": "running",
+        "error": null,
+        "inputs": {},
+        "created_ms": 1800000000000,
+        "updated_ms": 1800000000000,
+        "steps": [
+          {
+            "run_id": "fr_review",
+            "step_id": "ship",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "running",
+            "output": {
+              "status": "running",
+              "prompt": "Ship it?"
+            },
+            "idempotency_key": "fr_review:ship:0:1",
+            "started_ms": 1800000000000,
+            "due_ms": 1800000002000
+          }
+        ],
+        "interrupts": [
+          {
+            "interrupt_id": "fr_review:ship:0:1",
+            "kind": "approval",
+            "title": "Ship it?",
+            "expires_at": "2027-01-15T08:00:02.000Z",
+            "options": [
+              {
+                "option_id": "approve",
+                "name": "Approve",
+                "kind": "allow_once"
+              },
+              {
+                "option_id": "reject",
+                "name": "Reject",
+                "kind": "reject_once"
+              }
+            ],
+            "type": "Interrupt"
+          }
+        ],
+        "graph": [
+          {
+            "id": "ship",
+            "path": "ship",
+            "kind": "human"
+          },
+          {
+            "id": "tell",
+            "path": "tell",
+            "kind": "action"
+          }
+        ],
+        "budget": null
+      }
+    },
+    {
+      "op": "observe",
+      "ts": "2027-01-15T08:00:02.000Z",
+      "state": {
+        "run_id": "fr_review",
+        "flow": "review",
+        "status": "running",
+        "error": null,
+        "inputs": {},
+        "created_ms": 1800000000000,
+        "updated_ms": 1800000002000,
+        "steps": [
+          {
+            "run_id": "fr_review",
+            "step_id": "ship",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "approved": false,
+              "response": null,
+              "by": "timeout",
+              "status": "succeeded"
+            },
+            "idempotency_key": "fr_review:ship:0:1",
+            "started_ms": 1800000000000,
+            "finished_ms": 1800000002000
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "tell",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "running",
+            "idempotency_key": "fr_review:tell:0:1",
+            "started_ms": 1800000002000
+          }
+        ],
+        "interrupts": [],
+        "graph": [
+          {
+            "id": "ship",
+            "path": "ship",
+            "kind": "human"
+          },
+          {
+            "id": "tell",
+            "path": "tell",
+            "kind": "action"
+          }
+        ],
+        "budget": null
+      }
+    },
+    {
+      "op": "observe",
+      "ts": "2027-01-15T08:00:03.000Z",
+      "state": {
+        "run_id": "fr_review",
+        "flow": "review",
+        "status": "succeeded",
+        "error": null,
+        "inputs": {},
+        "created_ms": 1800000000000,
+        "updated_ms": 1800000003000,
+        "steps": [
+          {
+            "run_id": "fr_review",
+            "step_id": "ship",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "approved": false,
+              "response": null,
+              "by": "timeout",
+              "status": "succeeded"
+            },
+            "idempotency_key": "fr_review:ship:0:1",
+            "started_ms": 1800000000000,
+            "finished_ms": 1800000002000
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "tell",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "output": {
+                "text": "approved: false"
+              },
+              "status": "succeeded"
+            },
+            "idempotency_key": "fr_review:tell:0:1",
+            "started_ms": 1800000002000,
+            "finished_ms": 1800000003000
+          }
+        ],
+        "interrupts": [],
+        "graph": [
+          {
+            "id": "ship",
+            "path": "ship",
+            "kind": "human"
+          },
+          {
+            "id": "tell",
+            "path": "tell",
+            "kind": "action"
+          }
+        ],
+        "budget": null
+      }
+    }
+  ]
+}

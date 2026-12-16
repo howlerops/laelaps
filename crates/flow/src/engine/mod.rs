@@ -1054,6 +1054,8 @@ impl<S: FlowStore> Engine<S> {
             "updated_ms": run.updated_ms,
             "steps": rows,
             "interrupts": interrupts,
+            "graph": graph(&run.flow.steps),
+            "budget": run.flow.budget,
         }))
     }
 
@@ -1186,6 +1188,36 @@ fn fail_attempt(row: StepRow, failure: &StepFailure, retries: Option<u32>, now: 
             ..row
         }
     }
+}
+
+/// Every step of the flow in order, parents before their steps: `{id, path, kind}`, where
+/// `path` is the dotted path from the top (`implement.verify`) and a parallel branch is
+/// `kind: "parallel_branch"`. The turn-event projection names steps by `path`.
+pub fn graph(steps: &[Step]) -> Vec<Value> {
+    fn walk(steps: &[Step], prefix: &str, out: &mut Vec<Value>) {
+        for step in steps {
+            let path = if prefix.is_empty() {
+                step.id.clone()
+            } else {
+                format!("{prefix}.{}", step.id)
+            };
+            let kind = step.kind().map_or("unknown", StepKind::key);
+            out.push(json!({"id": step.id, "path": path, "kind": kind}));
+            if let Some(parallel) = &step.parallel {
+                for branch in &parallel.branches {
+                    let inner = format!("{path}.{}", branch.id);
+                    out.push(json!({"id": branch.id, "path": inner, "kind": "parallel_branch"}));
+                    walk(&branch.steps, &inner, out);
+                }
+            } else {
+                let kids: Vec<Step> = step.children().into_iter().cloned().collect();
+                walk(&kids, &path, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(steps, "", &mut out);
+    out
 }
 
 /// The `Interrupt` of every human gate still waiting for an answer (none once the run is
