@@ -148,6 +148,12 @@ impl BackendError {
 /// The hub side: its agent registry, Delegator, task index and flow engine.
 #[allow(async_fn_in_trait)]
 pub trait Backend {
+    /// Fills in what the token leaves to the hub (M5-014c), before any tool runs: a token
+    /// with an empty `task_id` speaks for its thread's running task, and the depth and the
+    /// budget left can be read live. The default keeps the token's claims.
+    async fn resolve_caller(&mut self, caller: Caller) -> Result<Caller, BackendError> {
+        Ok(caller)
+    }
     async fn list_agents(&mut self, caller: &Caller) -> Result<Vec<AgentInfo>, BackendError>;
     /// Starts the child and links it to `caller`. Fan-out and agent access are the
     /// backend's to enforce.
@@ -418,6 +424,8 @@ pub async fn call<B: Backend>(
     name: &str,
     arguments: &Value,
 ) -> ToolResult {
+    let resolved = backend.resolve_caller(caller.clone()).await?;
+    let caller = &resolved;
     match name {
         "list_agents" => {
             let NoArgs {} = args(arguments)?;

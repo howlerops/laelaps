@@ -1,13 +1,15 @@
 //! Live suite for `POST /mcp/fleet` (M5-014b): a task with a fleet token lists the agents,
 //! delegates to one, waits for the child's answer, and cancels another child, end to end
-//! through the Worker, D1 and the Thread Durable Objects. Run with
+//! through the Worker, D1 and the Thread Durable Objects. And (M5-014c) a prompt reaches the
+//! runner with a thread token that speaks for the running task and its budget. Run with
 //! `bash scripts/hub-test.sh fleet_route`.
 
 mod common;
 
 use std::time::{Duration, Instant};
 
-use common::{http, http_as, init_thread, prompt, serial, unique};
+use common::tunnel::Runner;
+use common::{dev_credential, http, http_as, init_thread, prompt, serial, unique};
 use protocol::turn_event::format_timestamp;
 use serde_json::{Value, json};
 
@@ -212,4 +214,96 @@ fn a_task_delegates_waits_for_the_answer_and_cancels() {
     let (_, other_token) = running_parent("other");
     let (foreign, error) = call(&other_token, "await_task", json!({ "task_id": child_task }));
     assert!(error, "a foreign task is a tool error: {foreign}");
+}
+
+/// What the harness reports the thread's open task has cost so far (thread-scoped state).
+fn cost(thread: &str, amount: f64) {
+    let envelope = json!({
+        "v": 1,
+        "seq": 0,
+        "thread_id": thread,
+        "task_id": null,
+        "run_id": null,
+        "ts": format_timestamp(common::now_ms()),
+        "event": {
+            "type": "StateSnapshot",
+            "scope": "usage",
+            "snapshot": { "turn_cost": { "amount": amount, "currency": "USD" } },
+        },
+    });
+    let reply = http(
+        "POST",
+        &format!("/v1/dev/threads/{thread}/events"),
+        true,
+        None,
+        Some(&envelope),
+    );
+    assert_eq!(reply.status, 200, "dev cost on {thread}: {}", reply.body);
+}
+
+#[test]
+fn a_prompt_brings_the_runner_a_token_for_the_running_task_and_its_budget() {
+    let _guard = serial();
+    let machine = unique("mch", "tok");
+    let credential = dev_credential(&machine);
+    let mut runner = Runner::first(&machine, &credential);
+    let thread = unique("th", "tok");
+    let reply = http(
+        "POST",
+        &format!("/v1/dev/threads/{thread}/init"),
+        true,
+        None,
+        Some(&json!({
+            "machine_id": machine,
+            "agent": "claude",
+            "title": "fleet token",
+            "workspace": {"path": "/tmp/work"},
+            "permission_mode": "default",
+            "budget_usd": 1.0,
+        })),
+    );
+    assert_eq!(reply.status, 200, "thread init: {}", reply.body);
+    let started = prompt(&thread, "tk_p", &unique("idk", "tok"));
+    assert_eq!(started.status, 202, "prompt: {}", started.body);
+
+    runner.read_commands(1);
+    let command = &runner.commands[0]["command"];
+    assert_eq!(command["kind"], "prompt", "{command}");
+    let token = command["fleet_token"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no fleet token on the prompt: {command}"))
+        .to_owned();
+    assert!(token.starts_with("smt1."), "{token}");
+
+    runner_event(
+        &thread,
+        "tk_p",
+        "run_p",
+        json!({ "type": "RunStarted", "reason": "prompt" }),
+    );
+    cost(&thread, 0.75);
+
+    // The thread token speaks for tk_p: its child shows up under it.
+    let (child, error) = call(
+        &token,
+        "delegate",
+        json!({ "agent": "claude", "prompt": "Check the tests.", "wait": false }),
+    );
+    assert!(!error, "delegate with the thread token: {child}");
+    assert!(
+        export_types(&thread).contains(&"SubagentStarted".to_owned()),
+        "the running task shows the child"
+    );
+    let (seen, error) = call(&token, "get_task", json!({ "task_id": child["task_id"] }));
+    assert!(!error, "get_task: {seen}");
+
+    // Once the task has spent its budget, it cannot start another child.
+    cost(&thread, 1.0);
+    let (refused, error) = call(
+        &token,
+        "delegate",
+        json!({ "agent": "claude", "prompt": "One more.", "wait": false }),
+    );
+    assert!(error, "a spent budget is a tool error: {refused}");
+    assert_eq!(refused["error"]["code"], "budget_exhausted", "{refused}");
 }

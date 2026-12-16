@@ -290,6 +290,18 @@ MCP servers for the thread's ACP session (`session/new`, `session/resume`, `sess
 runner's local configuration (a default list plus per-thread entries). A later revision adds a
 loadout reference to `dispatch`; credentials never travel in commands.
 
+**`fleet_token`** (optional, on `prompt` and `dispatch`; M5-014c). A token the hub mints as it
+sends the command, for its own fleet MCP endpoint (`POST <hub>/mcp/fleet`, fleet-mcp). It is not
+a provider or account credential: it is signed with the hub's `FLEET_TOKEN_KEY`, names only the
+org, the thread and (for `dispatch`) the agent, carries no task, depth or budget, and lasts 7
+days. The hub reads the task running now, the thread's depth and what is left of its budget when
+the token is used, so it can only speak for that thread's own work. The hub mints a fresh one
+each time it sends the command, replays included. The runner keeps the newest token per thread
+and offers the harness an http MCP server named `fleet` with `Authorization: Bearer <token>`
+whenever it opens the thread's session, if the agent advertises http MCP servers; it replaces a
+local server of the same name. The runner keeps it in memory only; the hub adds it to the frame
+as it goes out and never stores it in the outbox. Absent when the hub has no fleet key.
+
 **`cancel`**: cancel the running task (ACP `session/cancel`; open permissions answered
 `cancelled`). The runner emits `InterruptResolved{cancelled}` for open interrupts and
 `RunError{cancelled}`.

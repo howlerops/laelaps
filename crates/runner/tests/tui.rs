@@ -1854,6 +1854,7 @@ mod session {
                     text: text.to_owned(),
                 }],
                 author,
+                fleet_token: None,
             },
             origin: Origin::Hub,
         }

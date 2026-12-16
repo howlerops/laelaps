@@ -22,6 +22,11 @@ pub enum Command {
         message_id: String,
         parts: Vec<ContentPart>,
         author: Actor,
+        /// A token for the hub's fleet MCP server (`/mcp/fleet`) that speaks for this thread's
+        /// running task (M5-014c). The hub adds it as it sends the command; the runner offers
+        /// the harness that server with it. Absent when the hub has no fleet key.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fleet_token: Option<String>,
     },
     /// The accepted answer to an interrupt.
     Approval {
@@ -41,6 +46,9 @@ pub enum Command {
         message_id: String,
         parts: Vec<ContentPart>,
         author: Actor,
+        /// As for [`Command::Prompt`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fleet_token: Option<String>,
     },
     /// Cancel the running task.
     Cancel { thread_id: String, task_id: String },

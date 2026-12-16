@@ -170,6 +170,7 @@ impl Harness {
             message_id: "msg_u".into(),
             parts: vec![ContentPart::Text { text: "go".into() }],
             author: user(),
+            fleet_token: None,
         });
     }
 

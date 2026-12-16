@@ -68,6 +68,9 @@ pub struct DelegateBody {
     pub prompt: Vec<ContentPart>,
     #[serde(default = "yes")]
     pub wait: bool,
+    /// The child's budget in USD, capped by the caller's remaining budget (M5-014c).
+    #[serde(default)]
+    pub budget_usd: Option<f64>,
 }
 
 fn yes() -> bool {
@@ -133,6 +136,8 @@ impl<S: ThreadStore> ThreadCore<S> {
                 wait: true,
                 status: LinkStatus::Closed,
                 pending_close: None,
+                budget_usd: parent.get("budget_usd").and_then(Value::as_f64),
+                spent_usd: 0.0,
                 text: String::new(),
             });
         }
@@ -274,6 +279,7 @@ impl<S: ThreadStore> ThreadCore<S> {
                     description: body.description,
                     prompt: body.prompt,
                     wait: body.wait,
+                    budget_usd: body.budget_usd,
                 },
                 ids,
                 now_ms,
@@ -448,17 +454,120 @@ impl<S: ThreadStore> ThreadCore<S> {
     }
 
     /// `GET /internal/threads/{id}/fleet-context`: what the fleet tools need of the caller's
-    /// thread: its machine and its own agent.
+    /// thread: its machine and its own agent, and for the running task (M5-014c) its id, its
+    /// delegation depth, its budget in USD and what it has spent and has left.
     pub fn fleet_context(&self) -> Result<Reply, ApiError> {
         self.ensure_exists()?;
         let info = self.info()?;
+        let parent = info.get("parent").and_then(Value::as_object);
+        let depth = parent
+            .and_then(|p| p.get("depth"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let budget = info.get("budget_usd").and_then(Value::as_f64).or_else(|| {
+            parent
+                .and_then(|p| p.get("budget_usd"))
+                .and_then(Value::as_f64)
+        });
+        let running = self.running_task_id()?;
+        let spent = match &running {
+            Some(task_id) => self.task_spend_usd(task_id)?,
+            None => 0.0,
+        };
+        let remaining = budget.map(|budget| round_usd((budget - spent).max(0.0)));
         Ok(Reply::new(
             200,
             json!({
                 "machine_id": info.get("machine_id"),
                 "agent": info.get("agent"),
                 "parent": info.get("parent"),
+                "running_task_id": running,
+                "depth": depth,
+                "budget_usd": budget,
+                "spent_usd": round_usd(spent),
+                "remaining_usd": remaining,
             }),
         ))
     }
+
+    /// The task that is running now, if any (a thread runs one task at a time).
+    fn running_task_id(&self) -> Result<Option<String>, ApiError> {
+        if let Some((task, _)) = self.validator.open_run() {
+            return Ok(Some(task.to_owned()));
+        }
+        Ok(self
+            .store
+            .tasks_with_status(TaskStatus::Running)?
+            .into_iter()
+            .map(|task| task.task_id)
+            .min())
+    }
+
+    /// What a task has spent in USD (M5-014c): the thread's `usage.turn_cost` (the open or
+    /// last task's share of the session cost, §4.6) plus what its subagents reported. A cost
+    /// in another currency counts as nothing; a figure left from the task before counts until
+    /// the next usage update replaces it, so the sum errs high, never low.
+    pub fn task_spend_usd(&self, task_id: &str) -> Result<f64, ApiError> {
+        let states = self.states_at(self.head)?;
+        let own = states
+            .pointer("/usage/turn_cost")
+            .filter(|cost| cost.get("currency").and_then(Value::as_str) == Some("USD"))
+            .and_then(|cost| cost.get("amount"))
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
+        let children: f64 = self
+            .stored_links()?
+            .iter()
+            .filter(|link| link.parent_task_id == task_id)
+            .map(|link| link.spent_usd)
+            .sum();
+        Ok(own + children)
+    }
+
+    /// When this is a child thread: what its delegated task has spent, for the parent.
+    pub fn spend_for_parent(&self) -> Result<Option<f64>, ApiError> {
+        let Some(parent) = self.parent_info()? else {
+            return Ok(None);
+        };
+        let Some(child_task) = parent.get("child_task_id").and_then(Value::as_str) else {
+            return Ok(None);
+        };
+        self.task_spend_usd(child_task)
+            .map(|spent| Some(round_usd(spent)))
+    }
+
+    /// A child's report of its task's total spend: kept on the link, never lowered.
+    pub fn record_child_spend(
+        &mut self,
+        child_thread_id: &str,
+        spent_usd: f64,
+    ) -> Result<(), ApiError> {
+        if !spent_usd.is_finite() || spent_usd < 0.0 {
+            return Err(ApiError::invalid_request(
+                "spent_usd must be a number, 0 or more",
+            ));
+        }
+        let mut links = self.stored_links()?;
+        let mut changed = false;
+        for link in links
+            .iter_mut()
+            .filter(|link| link.child_thread_id == child_thread_id)
+        {
+            if spent_usd > link.spent_usd {
+                link.spent_usd = spent_usd;
+                changed = true;
+            }
+        }
+        if changed {
+            let value = serde_json::to_value(links)
+                .map_err(|error| ApiError::internal(error.to_string()))?;
+            self.store.put_meta(LINKS_KEY, &value)?;
+        }
+        Ok(())
+    }
+}
+
+/// USD to a nanodollar, so sums of floats compare cleanly.
+fn round_usd(amount: f64) -> f64 {
+    (amount * 1e9).round() / 1e9
 }

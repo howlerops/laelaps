@@ -66,6 +66,9 @@ struct Session {
 
 type Reject = (CommandErrorCode, String);
 
+/// A thread's newest fleet token, shared with its session's MCP provider.
+type FleetToken = Arc<std::sync::Mutex<Option<String>>>;
+
 pub(super) struct Router {
     ctx: Context,
     sink: TunnelSink,
@@ -83,6 +86,9 @@ pub(super) struct Router {
     omp_tx: mpsc::UnboundedSender<omp_bridge::Attached>,
     omp_rx: mpsc::UnboundedReceiver<omp_bridge::Attached>,
     omp_listener: Option<JoinHandle<()>>,
+    /// The newest fleet token the hub sent for each thread (M5-014c). A session's MCP provider
+    /// reads it whenever the session opens, so a reopened session gets a live one.
+    fleet_tokens: HashMap<String, FleetToken>,
 }
 
 /// A thread id is a directory name: nothing that could leave the sessions directory.
@@ -130,6 +136,7 @@ impl Router {
             omp_tx,
             omp_rx,
             omp_listener: None,
+            fleet_tokens: HashMap::new(),
         }
     }
 
@@ -209,10 +216,29 @@ impl Router {
         }
     }
 
+    /// The thread's fleet token slot, made on first use.
+    fn fleet_token(&mut self, thread_id: &str) -> FleetToken {
+        Arc::clone(self.fleet_tokens.entry(thread_id.to_owned()).or_default())
+    }
+
     // ---- commands ---------------------------------------------------------------------------
 
     async fn handle(&mut self, incoming: IncomingCommand) -> Result<()> {
         let thread_id = thread_of(&incoming.command).to_owned();
+        if let Command::Prompt {
+            fleet_token: Some(token),
+            ..
+        }
+        | Command::Dispatch {
+            fleet_token: Some(token),
+            ..
+        } = &incoming.command
+        {
+            let slot = self.fleet_token(&thread_id);
+            *slot
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(token.clone());
+        }
         if !valid_thread_id(&thread_id) {
             return self
                 .reject(
@@ -682,21 +708,31 @@ impl Router {
         // http / sse servers need the agent's `mcp_capabilities`, known after `initialize`.
         let home = self.ctx.home.clone();
         let mcp_cwd = cwd.clone();
-        config.mcp_provider =
-            Some(McpProvider::new(
-                move |_thread, caps| match harness::local_mcp_servers(
-                    &home,
-                    &mcp_cwd,
-                    caps,
-                    &harness::mcp::process_env(),
-                ) {
-                    Ok(servers) => servers,
-                    Err(error) => {
-                        tracing::warn!("no local MCP servers for the session: {error:#}");
-                        Vec::new()
-                    }
-                },
-            ));
+        // The hub's fleet MCP server, with the thread's newest token (M5-014c).
+        let fleet = self.fleet_token(thread_id);
+        let hub = signin::http_base(&self.ctx.hub).ok();
+        config.mcp_provider = Some(McpProvider::new(move |_thread, caps| {
+            let local = match harness::local_mcp_servers(
+                &home,
+                &mcp_cwd,
+                caps,
+                &harness::mcp::process_env(),
+            ) {
+                Ok(servers) => servers,
+                Err(error) => {
+                    tracing::warn!("no local MCP servers for the session: {error:#}");
+                    Vec::new()
+                }
+            };
+            let token = fleet
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone();
+            match &hub {
+                Some(hub) => harness::mcp::with_fleet_server(local, hub, token.as_deref(), caps),
+                None => local,
+            }
+        }));
         let state = Arc::new(SessionState::default());
         let (tx, rx) = mpsc::unbounded_channel();
         let sink = SessionSink {

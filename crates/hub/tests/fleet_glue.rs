@@ -10,7 +10,8 @@ use hub::threads::{MemoryStore, ThreadCore, ThreadStore};
 use protocol::tunnel::{Actor, ActorKind};
 use protocol::turn_event::{
     Envelope, Event, RunError, RunErrorReason, RunFinished, RunOutcome, RunReason, RunStarted,
-    StopReason, TextMessageContent, TextMessageEnd, TextMessageStart, format_timestamp,
+    StateScope, StateSnapshot, StopReason, TextMessageContent, TextMessageEnd, TextMessageStart,
+    format_timestamp,
 };
 use serde_json::{Value, json};
 
@@ -74,11 +75,12 @@ impl Hub {
         let appended = core.take_appended();
         let cancels = core.take_child_cancels();
         let forward = core.for_parent(&appended).expect("for_parent");
+        let spent = core.spend_for_parent().expect("spend_for_parent");
         if let Some((parent, envelopes)) = forward {
             let reply = self.call(
                 "POST",
                 &format!("/internal/threads/{parent}/child-events"),
-                json!({ "envelopes": envelopes }),
+                json!({ "envelopes": envelopes, "spent_usd": spent, "child_thread_id": thread }),
             );
             assert_eq!(reply.status, 200, "child-events: {}", reply.body);
         }
@@ -100,10 +102,12 @@ impl Hub {
         let envelopes: Vec<Value> = events
             .into_iter()
             .map(|event| {
+                // State events are thread-scoped: no task or run (turn-event rule 3).
+                let scoped = !matches!(event, Event::StateSnapshot(_) | Event::StateDelta(_));
                 serde_json::to_value(Envelope::new(
                     thread,
-                    Some(task.into()),
-                    Some(run.into()),
+                    scoped.then(|| task.into()),
+                    scoped.then(|| run.into()),
                     format_timestamp(NOW),
                     event,
                 ))
@@ -459,4 +463,116 @@ fn the_fleet_context_names_the_machine_and_agent() {
     assert_eq!(reply.status, 200);
     assert_eq!(reply.body["machine_id"], "mch_1");
     assert_eq!(reply.body["agent"], "claude");
+}
+
+/// What the harness reports the task has cost so far, in USD.
+fn cost(amount: f64) -> Event {
+    StateSnapshot {
+        scope: StateScope::Usage,
+        snapshot: json!({"turn_cost": {"amount": amount, "currency": "USD"}})
+            .as_object()
+            .cloned()
+            .unwrap(),
+    }
+    .into()
+}
+
+fn context(hub: &mut Hub, thread: &str) -> Value {
+    let reply = hub.call(
+        "GET",
+        &format!("/internal/threads/{thread}/fleet-context"),
+        Value::Null,
+    );
+    assert_eq!(reply.status, 200, "fleet-context: {}", reply.body);
+    reply.body
+}
+
+#[test]
+fn a_childs_spend_counts_against_its_parents_budget() {
+    let mut hub = Hub::default();
+    let reply = hub.call(
+        "POST",
+        "/internal/threads/th_b/init",
+        json!({
+            "machine_id": "mch_1",
+            "agent": "omp",
+            "workspace": {"path": "/w"},
+            "permission_mode": "default",
+            "budget_usd": 2.0,
+        }),
+    );
+    assert_eq!(reply.status, 200, "init: {}", reply.body);
+    assert_eq!(context(&mut hub, "th_b")["running_task_id"], Value::Null);
+    let reply = hub.call(
+        "POST",
+        "/v1/threads/th_b/prompts",
+        json!({"task_id": "tk_p", "parts": [{"type": "text", "text": "plan"}]}),
+    );
+    assert!(reply.status < 300, "prompt: {}", reply.body);
+    hub.events(
+        "th_b",
+        "tk_p",
+        "run_p",
+        vec![started(RunReason::Prompt), cost(0.5)],
+    );
+
+    let parent = context(&mut hub, "th_b");
+    assert_eq!(parent["running_task_id"], "tk_p");
+    assert_eq!(parent["depth"], 0);
+    assert_eq!(parent["budget_usd"], 2.0);
+    assert_eq!(parent["spent_usd"], 0.5);
+    assert_eq!(parent["remaining_usd"], 1.5);
+
+    let reply = hub.call(
+        "POST",
+        "/internal/threads/th_b/delegate",
+        json!({
+            "task_id": "tk_p",
+            "agent_id": "codex",
+            "prompt": [{"type": "text", "text": "review it"}],
+            "wait": false,
+            "budget_usd": 1.0,
+        }),
+    );
+    assert_eq!(reply.status, 201, "delegate: {}", reply.body);
+    let d = reply.body;
+    let child = d["child_thread_id"].as_str().unwrap().to_owned();
+    let task = d["child_task_id"].as_str().unwrap().to_owned();
+    let reply = hub.call(
+        "POST",
+        &format!("/internal/threads/{child}/create-child"),
+        json!({"create": d["create"], "parent": d["parent"], "actor": {"kind": "agent", "id": "omp"}}),
+    );
+    assert_eq!(reply.status, 201, "create-child: {}", reply.body);
+
+    // The child runs and spends; the parent sees it.
+    hub.events(
+        &child,
+        &task,
+        "run_c",
+        vec![started(RunReason::Prompt), cost(0.4)],
+    );
+    let mine = context(&mut hub, &child);
+    assert_eq!(mine["running_task_id"], task.as_str());
+    assert_eq!(mine["depth"], 1);
+    assert_eq!(mine["budget_usd"], 1.0);
+    assert_eq!(mine["remaining_usd"], 0.6);
+    let parent = context(&mut hub, "th_b");
+    assert_eq!(parent["spent_usd"], 0.9);
+    assert_eq!(parent["remaining_usd"], 1.1);
+
+    // A lower report never takes spend back; a bad one is refused.
+    let reply = hub.call(
+        "POST",
+        "/internal/threads/th_b/child-events",
+        json!({"envelopes": [], "spent_usd": 0.1, "child_thread_id": child}),
+    );
+    assert_eq!(reply.status, 200, "child-events: {}", reply.body);
+    assert_eq!(context(&mut hub, "th_b")["spent_usd"], 0.9);
+    let reply = hub.call(
+        "POST",
+        "/internal/threads/th_b/child-events",
+        json!({"envelopes": [], "spent_usd": -1.0, "child_thread_id": child}),
+    );
+    assert_eq!(reply.status, 400, "negative spend: {}", reply.body);
 }

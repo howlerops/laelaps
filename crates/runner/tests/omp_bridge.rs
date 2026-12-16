@@ -493,6 +493,7 @@ mod hub_side {
                             text: "hi".to_owned(),
                         }],
                         author: actor(),
+                        fleet_token: None,
                     },
                 ))
                 .unwrap();

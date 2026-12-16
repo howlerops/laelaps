@@ -77,6 +77,7 @@ async fn prompt_permission_resume_end_turn() {
             message_id: "msg_u1".into(),
             parts: vec![ContentPart::Text { text: "go".into() }],
             author: user(),
+            fleet_token: None,
         })
         .await
         .expect("send prompt");

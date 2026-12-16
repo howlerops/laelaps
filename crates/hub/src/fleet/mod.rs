@@ -15,10 +15,17 @@
 //! - `cancel_task`: the child DO cancels the task as the hub (`System` actor).
 //! - `start_flow`: refused until the flow engine (M5C-002) is in.
 //!
-//! Not here yet (M5-014c): minting the token into each task's `prompt` / `dispatch` command so
-//! a harness gets it, and counting a child's spend against its parent's budget.
+//!
+//! Tokens to the runner (M5-014c): the Machine DO mints a thread token into each `prompt` /
+//! `dispatch` command it sends ([`with_fleet_token`]); the runner hands it to the harness as
+//! the `fleet` MCP server's bearer. A thread token names no task, so [`resolve`] fills in the
+//! task running now and the thread's live depth and budget (`fleet-context`). A child's spend
+//! is counted against its parent's budget: the child DO reports what it spent with its events
+//! and the parent keeps it on the link (`threads::subagents`).
 
-use fleet_mcp::{AgentInfo, ChildTask, TaskState};
+use fleet_mcp::token::{TaskClaims, mint};
+use fleet_mcp::{AgentInfo, BackendError, Caller, ChildTask, TaskState};
+use protocol::tunnel::Command;
 use serde_json::Value;
 
 #[cfg(target_arch = "wasm32")]
@@ -117,6 +124,69 @@ pub fn child_task(
     }
 }
 
+/// How long a thread token lasts. The Machine DO mints a fresh one with every prompt, so this
+/// only has to outlast one task (and its children).
+pub const TOKEN_TTL_MS: u64 = 7 * 24 * 60 * 60 * 1000;
+
+/// The caller as the thread is now: a token with no task speaks for the task running now; the
+/// depth is the larger of the token's and the thread's; the budget the smaller of the token's
+/// and what is left of the thread's. `context` is the Thread DO's `fleet-context` reply.
+pub fn resolve(mut caller: Caller, context: &Value) -> Result<Caller, BackendError> {
+    if caller.task_id.is_empty() {
+        caller.task_id = context
+            .get("running_task_id")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| {
+                BackendError::new("no_running_task", "this thread has no task running now")
+            })?;
+    }
+    if caller.agent_id.is_empty()
+        && let Some(agent) = context.get("agent").and_then(Value::as_str)
+    {
+        caller.agent_id = agent.to_owned();
+    }
+    let depth = context.get("depth").and_then(Value::as_u64).unwrap_or(0);
+    caller.depth = caller.depth.max(u32::try_from(depth).unwrap_or(u32::MAX));
+    let left = context.get("remaining_usd").and_then(Value::as_f64);
+    caller.budget_usd = match (caller.budget_usd, left) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    };
+    Ok(caller)
+}
+
+/// `command` with a thread token for its thread, when it is a `prompt` or `dispatch`; other
+/// commands come back as they were. `org_id` is the machine's org.
+pub fn with_fleet_token(command: Command, key: &[u8], org_id: &str, now_ms: u64) -> Command {
+    let claims = |thread_id: &str, agent_id: &str| TaskClaims {
+        org_id: org_id.to_owned(),
+        agent_id: agent_id.to_owned(),
+        thread_id: thread_id.to_owned(),
+        task_id: String::new(),
+        run_id: String::new(),
+        depth: 0,
+        budget_usd: None,
+        expires_ms: now_ms + TOKEN_TTL_MS,
+    };
+    let mut command = command;
+    match &mut command {
+        Command::Prompt {
+            thread_id,
+            fleet_token,
+            ..
+        } => *fleet_token = mint(key, &claims(thread_id, "")).ok(),
+        Command::Dispatch {
+            thread_id,
+            agent,
+            fleet_token,
+            ..
+        } => *fleet_token = mint(key, &claims(thread_id, agent)).ok(),
+        _ => {}
+    }
+    command
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -171,5 +241,130 @@ mod tests {
         assert_eq!(task_state("pending"), TaskState::Pending);
         assert_eq!(task_state("cancelled"), TaskState::Cancelled);
         assert_eq!(task_state("succeeded"), TaskState::Succeeded);
+    }
+
+    fn thread_caller() -> Caller {
+        Caller {
+            org_id: "org_1".into(),
+            agent_id: String::new(),
+            thread_id: "th_1".into(),
+            task_id: String::new(),
+            run_id: String::new(),
+            depth: 0,
+            budget_usd: None,
+        }
+    }
+
+    #[test]
+    fn a_thread_token_speaks_for_the_running_task_with_what_is_left() {
+        let context = json!({
+            "agent": "omp",
+            "running_task_id": "tk_7",
+            "depth": 1,
+            "budget_usd": 2.0,
+            "spent_usd": 0.5,
+            "remaining_usd": 1.5,
+        });
+        let caller = resolve(thread_caller(), &context).unwrap();
+        assert_eq!(caller.task_id, "tk_7");
+        assert_eq!(caller.agent_id, "omp");
+        assert_eq!(caller.depth, 1);
+        assert_eq!(caller.budget_usd, Some(1.5));
+    }
+
+    #[test]
+    fn a_token_can_only_narrow_the_thread() {
+        let mut caller = thread_caller();
+        caller.task_id = "tk_1".into();
+        caller.agent_id = "claude".into();
+        caller.depth = 2;
+        caller.budget_usd = Some(0.25);
+        let context =
+            json!({"agent": "omp", "running_task_id": "tk_9", "depth": 1, "remaining_usd": 1.0});
+        let caller = resolve(caller, &context).unwrap();
+        assert_eq!(caller.task_id, "tk_1");
+        assert_eq!(caller.agent_id, "claude");
+        assert_eq!(caller.depth, 2);
+        assert_eq!(caller.budget_usd, Some(0.25));
+        let open = resolve(
+            Caller {
+                budget_usd: Some(3.0),
+                ..thread_caller()
+            },
+            &json!({"running_task_id": "tk_1", "remaining_usd": null}),
+        )
+        .unwrap();
+        assert_eq!(open.budget_usd, Some(3.0));
+    }
+
+    #[test]
+    fn a_thread_with_nothing_running_refuses_a_thread_token() {
+        let error = resolve(thread_caller(), &json!({"running_task_id": null})).unwrap_err();
+        assert_eq!(error.code, "no_running_task");
+    }
+
+    #[test]
+    fn prompts_and_dispatches_carry_a_thread_token() {
+        use fleet_mcp::token::verify;
+        use protocol::tunnel::{Actor, ActorKind, ContentPart};
+
+        let key = [7u8; 32];
+        let author = Actor {
+            kind: ActorKind::User,
+            id: "usr_1".into(),
+            name: None,
+            device_id: None,
+        };
+        let prompt = Command::Prompt {
+            thread_id: "th_1".into(),
+            task_id: "tk_1".into(),
+            message_id: "msg_1".into(),
+            parts: vec![ContentPart::Text { text: "hi".into() }],
+            author: author.clone(),
+            fleet_token: None,
+        };
+        let Command::Prompt {
+            fleet_token: Some(token),
+            ..
+        } = with_fleet_token(prompt, &key, "org_1", 1_000)
+        else {
+            panic!("no token on the prompt");
+        };
+        let claims = verify(&key, &token, 2_000).unwrap();
+        assert_eq!(
+            (
+                claims.org_id.as_str(),
+                claims.thread_id.as_str(),
+                claims.task_id.as_str()
+            ),
+            ("org_1", "th_1", "")
+        );
+        assert_eq!(claims.expires_ms, 1_000 + TOKEN_TTL_MS);
+
+        let dispatch: Command = serde_json::from_value(json!({
+            "kind": "dispatch", "thread_id": "th_2", "task_id": "tk_2", "agent": "omp",
+            "workspace": {"path": "/w"},
+            "permission_mode": "default", "message_id": "msg_2",
+            "parts": [{"type": "text", "text": "go"}],
+            "author": serde_json::to_value(&author).unwrap(),
+        }))
+        .unwrap();
+        let Command::Dispatch {
+            fleet_token: Some(token),
+            ..
+        } = with_fleet_token(dispatch, &key, "org_1", 1_000)
+        else {
+            panic!("no token on the dispatch");
+        };
+        assert_eq!(verify(&key, &token, 2_000).unwrap().agent_id, "omp");
+
+        let cancel = Command::Cancel {
+            thread_id: "th_1".into(),
+            task_id: "tk_1".into(),
+        };
+        assert_eq!(
+            with_fleet_token(cancel.clone(), &key, "org_1", 1_000),
+            cancel
+        );
     }
 }

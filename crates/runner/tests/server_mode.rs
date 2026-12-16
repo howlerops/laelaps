@@ -792,6 +792,45 @@ async fn http_mcp_servers_are_left_out_when_the_agent_does_not_advertise_them() 
     running.stop().await;
 }
 
+#[tokio::test]
+async fn a_dispatch_with_a_fleet_token_gives_the_agent_the_hubs_fleet_server() {
+    let mut script = one("x");
+    script["mcp_capabilities"] = json!({ "http": true });
+    let rig = Rig::new(&[script]).await;
+    let running = start(rig.options());
+    let (mut conn, _) = rig.hub.accept().await;
+    conn.command(json!({
+        "kind": "dispatch", "thread_id": "th_1", "task_id": "tk_1", "agent": "opencode",
+        "workspace": { "path": rig.work() }, "permission_mode": "default",
+        "message_id": "msg_tk_1", "parts": [{ "type": "text", "text": "hi" }],
+        "author": { "kind": "user", "id": "usr_1", "device_id": "dev_1" },
+        "fleet_token": "smt1.test-token",
+    }))
+    .await;
+    conn.until(run_finished("tk_1")).await;
+    received(&rig, |m| m.iter().any(|x| x == "session/prompt")).await;
+
+    let text = fs::read_to_string(rig.root.join("mock/recorded-1.json")).unwrap();
+    let messages: Vec<Value> = serde_json::from_str(&text).unwrap();
+    let new = messages
+        .iter()
+        .find(|m| m["method"] == "session/new")
+        .expect("session/new");
+    let servers = new["params"]["mcpServers"].as_array().unwrap();
+    assert_eq!(servers.len(), 1, "{new}");
+    let fleet = &servers[0];
+    assert_eq!(fleet["name"], "fleet", "{new}");
+    assert_eq!(fleet["type"], "http", "{new}");
+    let url = fleet["url"].as_str().unwrap();
+    assert!(
+        url.starts_with("http") && url.ends_with("/mcp/fleet"),
+        "{url}"
+    );
+    assert_eq!(fleet["headers"][0]["name"], "Authorization");
+    assert_eq!(fleet["headers"][0]["value"], "Bearer smt1.test-token");
+    running.stop().await;
+}
+
 /// A worktree of `repo` at `rig.state()/worktrees/<name>`.
 fn add_worktree(rig: &Rig, repo: &Path, name: &str) -> PathBuf {
     let path = rig.state().join("worktrees").join(name);

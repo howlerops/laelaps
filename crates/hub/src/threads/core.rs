@@ -870,6 +870,8 @@ impl<S: ThreadStore> ThreadCore<S> {
             "title",
             // The delegation that made this a child thread (M5-014).
             "parent",
+            // The thread's own budget in USD for each task's fleet delegations (M5-014c).
+            "budget_usd",
         ] {
             if let Some(value) = info.get(key) {
                 merged.insert(key.to_owned(), value.clone());
@@ -1046,6 +1048,7 @@ impl<S: ThreadStore> ThreadCore<S> {
             message_id: task.message_id.clone(),
             parts: task.parts.clone(),
             author: actor.clone(),
+            fleet_token: None,
         };
         self.store
             .queue_command(idempotency_key, &format_timestamp(now_ms), &command)?;
@@ -1667,6 +1670,7 @@ impl<S: ThreadStore> ThreadCore<S> {
             message_id: task.message_id.clone(),
             parts: task.parts.clone(),
             author: task.author.clone(),
+            fleet_token: None,
         };
         self.store
             .queue_command(&task.idempotency_key, &format_timestamp(now_ms), &command)?;
@@ -2367,4 +2371,5 @@ const IMPORT_INFO_KEYS: &[&str] = &[
     "permission_mode",
     "title",
     "parent",
+    "budget_usd",
 ];

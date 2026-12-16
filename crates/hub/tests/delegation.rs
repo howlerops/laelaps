@@ -201,6 +201,7 @@ impl Fleet {
                 description: Some(format!("work {n}")),
                 prompt: text("do the thing"),
                 wait,
+                budget_usd: None,
             },
             NewIds {
                 subagent_run_id: format!("sub_{n}"),
@@ -630,6 +631,7 @@ fn bad_requests_are_refused() {
         description: None,
         prompt,
         wait: true,
+        budget_usd: None,
     };
     let ids = |sub: &str| NewIds {
         subagent_run_id: sub.into(),

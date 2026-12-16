@@ -238,11 +238,94 @@ fn string_map(value: Option<&Value>) -> Option<Vec<(String, String)>> {
     }
 }
 
+/// The name the hub's fleet MCP server goes by in a session (M5-014c).
+pub const FLEET_SERVER: &str = "fleet";
+
+/// `servers` with the hub's fleet MCP server (`<hub>/mcp/fleet`, the thread token as its
+/// bearer) in place of any local server of that name. Left as they were when there is no
+/// token or the agent does not advertise http MCP servers. `hub` is the hub's http(s) base.
+pub fn with_fleet_server(
+    mut servers: Vec<McpServer>,
+    hub: &str,
+    token: Option<&str>,
+    caps: &McpCapabilities,
+) -> Vec<McpServer> {
+    let Some(token) = token.filter(|token| !token.is_empty()) else {
+        return servers;
+    };
+    if !caps.http {
+        tracing::info!("no fleet MCP server for the session: the agent does not advertise http");
+        return servers;
+    }
+    if servers.iter().any(|server| name_of(server) == FLEET_SERVER) {
+        tracing::warn!(
+            server = FLEET_SERVER,
+            "a local MCP server of this name gives way to the hub's"
+        );
+        servers.retain(|server| name_of(server) != FLEET_SERVER);
+    }
+    let url = format!("{}/mcp/fleet", hub.trim_end_matches('/'));
+    servers.push(McpServer::Http(
+        McpServerHttp::new(FLEET_SERVER, url).headers(vec![HttpHeader::new(
+            "Authorization",
+            format!("Bearer {token}"),
+        )]),
+    ));
+    servers
+}
+
 fn name_of(server: &McpServer) -> &str {
     match server {
         McpServer::Stdio(s) => &s.name,
         McpServer::Http(h) => &h.name,
         McpServer::Sse(s) => &s.name,
         _ => "",
+    }
+}
+
+#[cfg(test)]
+mod fleet_tests {
+    use super::*;
+
+    fn local(name: &str) -> McpServer {
+        McpServer::Http(McpServerHttp::new(name, "http://127.0.0.1:9/mcp"))
+    }
+
+    #[test]
+    fn a_session_with_a_token_gets_the_hubs_fleet_server() {
+        let caps = McpCapabilities::new().http(true);
+        let servers = with_fleet_server(
+            vec![local("docs"), local(FLEET_SERVER)],
+            "https://hub.example.com/",
+            Some("smt1.abc"),
+            &caps,
+        );
+        assert_eq!(servers.len(), 2);
+        let McpServer::Http(fleet) = &servers[1] else {
+            panic!("the fleet server is http");
+        };
+        assert_eq!(fleet.name, FLEET_SERVER);
+        assert_eq!(fleet.url, "https://hub.example.com/mcp/fleet");
+        assert_eq!(fleet.headers[0].name, "Authorization");
+        assert_eq!(fleet.headers[0].value, "Bearer smt1.abc");
+        assert_eq!(name_of(&servers[0]), "docs");
+    }
+
+    #[test]
+    fn no_token_or_no_http_leaves_the_servers_alone() {
+        let http = McpCapabilities::new().http(true);
+        let none = McpCapabilities::new();
+        assert_eq!(
+            with_fleet_server(vec![local("docs")], "https://hub", None, &http).len(),
+            1
+        );
+        assert_eq!(
+            with_fleet_server(vec![local("docs")], "https://hub", Some(""), &http).len(),
+            1
+        );
+        assert_eq!(
+            with_fleet_server(vec![local("docs")], "https://hub", Some("smt1.x"), &none).len(),
+            1
+        );
     }
 }

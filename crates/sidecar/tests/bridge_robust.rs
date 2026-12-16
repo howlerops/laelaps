@@ -363,6 +363,7 @@ impl Rig {
                     text: "go".to_owned(),
                 }],
                 author: user(),
+                fleet_token: None,
             },
         );
     }

@@ -8420,6 +8420,7 @@ items:
     title: 'fleet: task tokens to the runner and harness, and child spend against the parent budget'
     milestone: M5
     phase: P5
+    status: "done"
     lane: rust
     size: M
     risk: med
@@ -8438,4 +8439,5 @@ items:
     verify:
       - scripts/hub-test.sh fleet_route
       - cargo test -p runner
+    evidence: 'Thread tokens (fleet_token on prompt/dispatch) minted by the Machine DO as frames go out; Backend::resolve_caller and fleet::resolve fill in the running task, depth and remaining budget from fleet-context; the runner offers the harness an http fleet MCP server with the bearer; child spend reported with child-events and kept on the link, delegate refused with budget_exhausted. fleet lib 6, fleet_glue 8, fleet-mcp tools 10, runner server_mode fleet test, live fleet_route 3 passed; tracer hub 961.5 KiB. Not tried with real omp or Claude logins. Report: docs/ledger/reports/M5-014c.md'
 
