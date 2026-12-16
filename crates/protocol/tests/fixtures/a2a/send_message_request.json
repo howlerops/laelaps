@@ -1,0 +1,20 @@
+{
+  "jsonrpc": "2.0",
+  "id": "req-1",
+  "method": "SendMessage",
+  "params": {
+    "message": {
+      "messageId": "msg-1",
+      "role": "ROLE_USER",
+      "parts": [
+        {"text": "Summarize this file", "mediaType": "text/plain"},
+        {"url": "https://example.com/doc.pdf", "mediaType": "application/pdf", "filename": "doc.pdf"},
+        {"raw": "aGVsbG8=", "mediaType": "application/octet-stream"},
+        {"data": {"priority": "high", "tags": ["a", "b"]}}
+      ],
+      "contextId": "ctx-1"
+    },
+    "configuration": {"acceptedOutputModes": ["text/plain"], "historyLength": 5, "returnImmediately": false},
+    "metadata": {"source": "test"}
+  }
+}

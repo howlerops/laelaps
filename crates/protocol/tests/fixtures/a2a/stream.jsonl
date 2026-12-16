@@ -1,0 +1,5 @@
+{"jsonrpc": "2.0", "id": "s-1", "result": {"task": {"id": "task-2", "contextId": "ctx-2", "status": {"state": "TASK_STATE_SUBMITTED"}}}}
+{"jsonrpc": "2.0", "id": "s-1", "result": {"statusUpdate": {"taskId": "task-2", "contextId": "ctx-2", "status": {"state": "TASK_STATE_WORKING", "message": {"messageId": "m-3", "role": "ROLE_AGENT", "parts": [{"text": "Working on it"}]}}}}}
+{"jsonrpc": "2.0", "id": "s-1", "result": {"artifactUpdate": {"taskId": "task-2", "contextId": "ctx-2", "artifact": {"artifactId": "a-1", "parts": [{"text": "part one"}]}, "append": false, "lastChunk": false}}}
+{"jsonrpc": "2.0", "id": "s-1", "result": {"artifactUpdate": {"taskId": "task-2", "contextId": "ctx-2", "artifact": {"artifactId": "a-1", "parts": [{"text": " part two"}]}, "append": true, "lastChunk": true}}}
+{"jsonrpc": "2.0", "id": "s-1", "result": {"statusUpdate": {"taskId": "task-2", "contextId": "ctx-2", "status": {"state": "TASK_STATE_INPUT_REQUIRED"}, "metadata": {"why": "needs a choice"}}}}

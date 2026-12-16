@@ -1,0 +1,10 @@
+{"type": "RUN_STARTED", "threadId": "th-2", "runId": "run-2"}
+{"type": "TOOL_CALL_START", "toolCallId": "tc-9", "toolCallName": "deploy"}
+{"type": "TOOL_CALL_END", "toolCallId": "tc-9"}
+{"type": "SUBAGENT_STARTED", "subagentRunId": "sa-2", "name": "deployer"}
+{"type": "SUBAGENT_FINISHED", "subagentRunId": "sa-2", "outcome": {"type": "suspended", "interruptIds": ["int-1"]}}
+{"type": "STATE_SNAPSHOT", "snapshot": {"pending": "deploy"}}
+{"type": "RUN_FINISHED", "threadId": "th-2", "runId": "run-2", "outcome": {"type": "interrupt", "interrupts": [{"id": "int-1", "reason": "confirmation", "message": "Deploy to production?", "toolCallId": "tc-9", "responseSchema": {"type": "object", "properties": {"approved": {"type": "boolean"}}}, "expiresAt": "2026-12-17T00:00:00.000Z", "subagentRunId": "sa-2"}, {"id": "int-2", "reason": "sm:pick_branch"}]}}
+{"type": "RUN_STARTED", "threadId": "th-2", "runId": "run-3", "parentRunId": "run-2", "input": {"threadId": "th-2", "runId": "run-3", "parentRunId": "run-2", "messages": [], "tools": [], "context": [], "resume": [{"interruptId": "int-1", "status": "resolved", "payload": {"approved": true}}, {"interruptId": "int-2", "status": "cancelled"}]}}
+{"type": "TOOL_CALL_RESULT", "messageId": "m-9", "toolCallId": "tc-9", "content": "deployed"}
+{"type": "RUN_FINISHED", "threadId": "th-2", "runId": "run-3"}

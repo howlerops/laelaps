@@ -1,0 +1,30 @@
+{"type": "RUN_STARTED", "threadId": "th-1", "runId": "run-1", "timestamp": 1765850000000}
+{"type": "STEP_STARTED", "stepName": "plan"}
+{"type": "REASONING_START", "messageId": "r-1"}
+{"type": "REASONING_MESSAGE_START", "messageId": "r-1m", "role": "reasoning"}
+{"type": "REASONING_MESSAGE_CONTENT", "messageId": "r-1m", "delta": "Look at the test first."}
+{"type": "REASONING_MESSAGE_END", "messageId": "r-1m"}
+{"type": "REASONING_ENCRYPTED_VALUE", "subtype": "message", "entityId": "r-1m", "encryptedValue": "b3BhcXVl"}
+{"type": "REASONING_END", "messageId": "r-1"}
+{"type": "STEP_FINISHED", "stepName": "plan"}
+{"type": "TEXT_MESSAGE_START", "messageId": "m-1", "role": "assistant"}
+{"type": "TEXT_MESSAGE_CONTENT", "messageId": "m-1", "delta": "Running the tests"}
+{"type": "TEXT_MESSAGE_END", "messageId": "m-1"}
+{"type": "TOOL_CALL_START", "toolCallId": "tc-1", "toolCallName": "shell", "parentMessageId": "m-1"}
+{"type": "TOOL_CALL_ARGS", "toolCallId": "tc-1", "delta": "{\"cmd\": \"cargo test\"}"}
+{"type": "TOOL_CALL_END", "toolCallId": "tc-1"}
+{"type": "TOOL_CALL_RESULT", "messageId": "m-2", "toolCallId": "tc-1", "content": "ok", "role": "tool"}
+{"type": "SUBAGENT_STARTED", "subagentRunId": "sa-1", "name": "reviewer", "description": "Reviews the diff", "parentToolCallId": "tc-1"}
+{"type": "TEXT_MESSAGE_CHUNK", "messageId": "m-3", "role": "assistant", "delta": "Looks ", "subagentRunId": "sa-1"}
+{"type": "TEXT_MESSAGE_CHUNK", "delta": "good", "subagentRunId": "sa-1"}
+{"type": "SUBAGENT_FINISHED", "subagentRunId": "sa-1", "result": {"approved": true}, "outcome": {"type": "success"}}
+{"type": "TOOL_CALL_CHUNK", "toolCallId": "tc-2", "toolCallName": "write_file", "delta": "{\"path\":"}
+{"type": "TOOL_CALL_CHUNK", "delta": "\"a.rs\"}"}
+{"type": "STATE_SNAPSHOT", "snapshot": {"files": [], "phase": "edit"}}
+{"type": "STATE_DELTA", "delta": [{"op": "replace", "path": "/phase", "value": "done"}]}
+{"type": "ACTIVITY_SNAPSHOT", "messageId": "act-1", "activityType": "PLAN", "content": {"steps": ["a", "b"]}, "replace": true}
+{"type": "ACTIVITY_DELTA", "messageId": "act-1", "activityType": "PLAN", "patch": [{"op": "add", "path": "/steps/-", "value": "c"}]}
+{"type": "MESSAGES_SNAPSHOT", "messages": [{"role": "user", "id": "u-1", "content": "Fix it"}, {"role": "assistant", "id": "m-1", "content": "Running the tests", "toolCalls": [{"id": "tc-1", "type": "function", "function": {"name": "shell", "arguments": "{\"cmd\": \"cargo test\"}"}}]}, {"role": "tool", "id": "m-2", "content": "ok", "toolCallId": "tc-1"}, {"role": "system", "id": "s-1", "content": "Be brief"}, {"role": "developer", "id": "d-1", "content": "Rules", "name": "dev"}, {"role": "activity", "id": "act-1", "activityType": "PLAN", "content": {"steps": ["a"]}}, {"role": "reasoning", "id": "r-1m", "content": "Look at the test first."}]}
+{"type": "RAW", "event": {"anything": 1}, "source": "omp"}
+{"type": "CUSTOM", "name": "sm.cost", "value": {"usd": 0.01}, "metadata": {"k": "v"}, "rawEvent": {"x": 1}}
+{"type": "RUN_FINISHED", "threadId": "th-1", "runId": "run-1", "result": {"ok": true}, "outcome": {"type": "success"}}

@@ -342,6 +342,7 @@ items:
     title: 'Decide A2A 1.0 type source for the A2A edge (crate vs codegen)'
     milestone: M0
     phase: P5
+    status: "done"
     lane: docs
     priority: 1
     owner: leader
@@ -357,11 +358,13 @@ items:
       - 'States that A2A types are used only by crates/a2a-edge and crates/hub/src/a2a (edge only); nothing inside the runner/hub core depends on them'
     verify:
       - 'test -s crates/protocol/src/a2a/DECISION.md'
+    evidence: 'crates/protocol/src/a2a/DECISION.md: hand-written serde types in protocol::a2a after the lf.a2a.v1 proto JSON mapping (no crate, no codegen; crates checked still model 0.3 or pull a runtime into a wasm crate); lists the four 1.0 wire rules and that only crates/a2a-edge and crates/hub/src/a2a import it. Report: docs/ledger/reports/M0-005.md'
 
   - id: M0-005
     title: 'protocol::a2a — A2A 1.0 types + 1.0 fixtures (edge only)'
     milestone: M0
     phase: P5
+    status: "done"
     priority: 1
     size: M
     deps: [M0-004]
@@ -378,6 +381,7 @@ items:
       - 'Only crates/a2a-edge and crates/hub/src/a2a import protocol::a2a (`grep -rl "protocol::a2a" crates --include=*.rs` lists nothing else)'
     verify:
       - 'cargo test -p protocol --test a2a_roundtrip --test a2a_wire'
+    evidence: 'protocol::a2a (card, interfaces, Message, unified Part, Task, TaskState, status and artifact events, StreamResponse and SendMessageResponse oneofs, push config, request bodies) and a2a::rpc (PascalCase Method, typed Call, Request/Response, error codes -32001..-32009 with ErrorInfo). 10 fixtures; a2a_roundtrip 6 passed, a2a_wire 7 passed; wasm32 build ok; grep lists only protocol tests. Report: docs/ledger/reports/M0-005.md'
 
   - id: M0-006
     title: 'protocol::acp — re-export ACP v1 schema from the official Rust SDK (agent-client-protocol 3.x)'
@@ -407,6 +411,7 @@ items:
     title: 'protocol::agui — AG-UI 1.0 event types (edge only)'
     milestone: M0
     phase: P5
+    status: "done"
     priority: 1
     deps: [M0-002]
     paths:
@@ -423,6 +428,7 @@ items:
       - 'Used only by crates/agui-edge (edge adapter for third-party UIs); our own clients consume TurnEvents'
     verify:
       - 'cargo test -p protocol --test agui_roundtrip --test agui_pairing'
+    evidence: 'protocol::agui: all 1.0 events (lifecycle, text, tool call, state, activity, reasoning, subagent, raw, custom) tagged SCREAMING_SNAKE, RunFinished outcome with interrupts, RunAgentInput with resume[] and check_resume, agui::pairing::Validator. agui_roundtrip 6 passed, agui_pairing 6 passed (content without start, unclosed subagent, more). Report: docs/ledger/reports/M0-007.md'
 
   - id: M0-008a
     title: 'workers/workspace: TypeScript Workspace DO skeleton (@cloudflare/sandbox 1.0), wrangler config, typed RPC surface, vitest'

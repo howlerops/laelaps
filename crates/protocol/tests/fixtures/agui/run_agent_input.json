@@ -1,0 +1,17 @@
+{
+  "threadId": "th-2",
+  "runId": "run-3",
+  "parentRunId": "run-2",
+  "state": {"pending": "deploy"},
+  "messages": [
+    {"role": "user", "id": "u-1", "content": [{"type": "text", "text": "Deploy it"}]},
+    {"role": "assistant", "id": "m-1", "toolCalls": [{"id": "tc-9", "type": "function", "function": {"name": "deploy", "arguments": "{}"}}]}
+  ],
+  "tools": [{"name": "deploy", "description": "Deploys the app", "parameters": {"type": "object", "properties": {}}}],
+  "context": [{"description": "repo", "value": "howlerops/sprite-machine"}],
+  "forwardedProps": {"ui": "third-party"},
+  "resume": [
+    {"interruptId": "int-1", "status": "resolved", "payload": {"approved": true}, "metadata": {"by": "user"}},
+    {"interruptId": "int-2", "status": "cancelled"}
+  ]
+}
