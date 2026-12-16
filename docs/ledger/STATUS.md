@@ -2,7 +2,7 @@
 
 _Rewritten by `scripts/ledger-status.py` on every ledger commit._
 
-done 273/335 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
+done 274/335 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
 
 ## Per phase
 
@@ -12,7 +12,7 @@ done 273/335 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | P1 | 37 | 37 | 0 |
 | P2 | 81 | 75 | 0 |
 | P3 | 68 | 68 | 0 |
-| P4 | 68 | 39 | 0 |
+| P4 | 68 | 40 | 0 |
 | P5 | 36 | 27 | 0 |
 | P6 | 28 | 14 | 0 |
 | P7 | 5 | 1 | 0 |
@@ -32,7 +32,6 @@ done 273/335 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 
 | Item | Owner | Lane | Status | Title |
 | ---- | ----- | ---- | ------ | ----- |
-| M0-008c | worker | rust | todo | images/workspace: pinned workspace image (Dockerfile; toolchains, ACP adapters from a committed lockfile with integrity, `sm`), built in CI |
 | M0-010 | leader | rust | todo | Sandbox spike: DirectoryBackup + restore into a new sandbox, snapshots (beta), 1 GB timings, restore after an image bump |
 | M0-011 | leader | rust | todo | Sandbox spike: idle stop → backup → wake → restore; runner tunnel reconnect |
 | M0-013 | leader | rust | todo | Sandbox spike: outbound-handler credential injection (api.anthropic.com, api.github.com), enableInternet false allowlist, denied-host log |

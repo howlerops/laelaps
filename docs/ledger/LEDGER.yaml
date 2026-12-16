@@ -493,6 +493,8 @@ items:
     milestone: M0
     phase: P4
     size: M
+    status: "done"
+    evidence: 'images/workspace/Dockerfile: cloudflare/sandbox:1.0.3 and node:24.24.0-trixie-slim pinned by digest; Sandbox SDK 1.0 images bring their own OS, so the sandbox image is a stage whose sandbox-shim (same version as workers/workspace''s @cloudflare/sandbox) is copied in. Rust 1.100.1 through a sha256-checked rustup-init, a musl `sm` checked against SM_SHA256, ACP adapters by npm ci --ignore-scripts from a lockfile where all 122 packages have integrity (check-scripts.sh fails on a missing hash or an install script not in allow-scripts.txt, which is empty). Users runner (~/.sm 0700) and harness (/workspace), runner may sudo to harness only; CMD sm --host sandbox (the flag itself is M4-002). build.sh --dry-run needs no docker; workspace-image.yml builds the image, checks users and modes in it, writes an SPDX SBOM, and pushes to the Cloudflare registry from main once the Cloudflare secrets are set. CI image job green on PR 53. Report: docs/ledger/reports/M0-008c.md'
     deps: [M0-008a, M2B-004]
     paths:
       - 'images/workspace/**'
