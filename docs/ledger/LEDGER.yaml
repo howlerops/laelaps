@@ -8500,7 +8500,6 @@ items:
       - "node --test ui/sw.test.mjs"
       - "bash ui/e2e/run.sh"
 
-
   - id: M7-010
     title: "Freeze crates/client-gpui on branch gpui-final; remove it and its CI jobs from main"
     milestone: M7
