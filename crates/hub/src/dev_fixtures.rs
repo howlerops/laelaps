@@ -1,11 +1,12 @@
-//! Test-only fixture routes for the mobile web page's browser tests (WEB-001, wasm32 only).
+//! Test-only fixture routes for the browser tests (WEB-001) and live hub tests (wasm32 only).
 //!
 //! | Route                                                  | Effect                                |
 //! | ------------------------------------------------------ | ------------------------------------- |
 //! | `POST /v1/dev/fixtures/machines/{machine_id}/presence` | `{state}`: set a machine's presence in D1 |
 //! | `POST /v1/dev/fixtures/threads`                        | `{machine_id, title, status?, thread_id?, init?}`: upsert a thread index row; `init: true` also hosts it in the caller's org and runs the Thread DO init hook (WEB-002) |
+//! | `DELETE /v1/dev/fixtures/threads/{thread_id}/index`    | drop the caller's org's index row for a thread, so a live test can watch the cron reconcile write it again (M2-010f) |
 //!
-//! Both answer `404 not_found` unless the Worker var `DEV_FIXTURES` is `1`, and otherwise need an
+//! All answer `404 not_found` unless the Worker var `DEV_FIXTURES` is `1`, and otherwise need an
 //! admin session of the org they change (the org comes from the session, never from the body).
 //! They do what a runner's tunnel and a Thread DO do for real; the page only ever reads D1.
 

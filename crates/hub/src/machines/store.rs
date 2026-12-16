@@ -38,6 +38,9 @@ pub struct MachineState {
     /// Empty until the machine is provisioned.
     pub machine_id: String,
     pub org_id: String,
+    /// The user who paired or registered the machine (M2B-010e): the actor of what is typed or
+    /// answered on its terminal. `None` for a machine provisioned before this was recorded.
+    pub paired_user_id: Option<String>,
     /// SHA-256 (hex) of the credential; `None` once revoked.
     pub credential_hash: Option<String>,
     pub revoked: bool,
@@ -185,6 +188,17 @@ pub trait MachineStore {
 
     /// Drops dedupe and forwarded records past their windows.
     fn prune(&mut self, now_ms: u64) -> StoreResult<()>;
+
+    /// The time of the oldest `event_id` record and of the oldest forwarded record, so the
+    /// sweep alarm knows when the next one falls out of its window (M2B-002a).
+    fn oldest_records(&self) -> StoreResult<OldestRecords>;
+}
+
+/// See [`MachineStore::oldest_records`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct OldestRecords {
+    pub event_ms: Option<u64>,
+    pub forwarded_ms: Option<u64>,
 }
 
 /// How long forwarded-command records are kept (the runner's idempotency window, §3.5).
@@ -324,5 +338,12 @@ impl MachineStore for MemoryStore {
         self.forwarded
             .retain(|r| now_ms.saturating_sub(r.updated_ms) < FORWARDED_TTL_MS);
         Ok(())
+    }
+
+    fn oldest_records(&self) -> StoreResult<OldestRecords> {
+        Ok(OldestRecords {
+            event_ms: self.events.oldest(),
+            forwarded_ms: self.forwarded.iter().map(|r| r.updated_ms).min(),
+        })
     }
 }

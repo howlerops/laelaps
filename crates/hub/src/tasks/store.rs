@@ -124,8 +124,10 @@ pub async fn stored(
 pub const RECONCILE_LIMIT: usize = 200;
 
 /// The hosted threads a reconcile checks, at most `limit`: threads with no index row first
-/// (created before migration 0008, or a first upsert that failed), then the rest by most recent
-/// index change. Threads already marked deleted are left out. Each id is paired with its org.
+/// (created before migration 0008, or a first upsert that failed), then the ones the reconcile
+/// visited longest ago (`thread_hosts.reconciled_at_ms`, 0 for never), so successive passes
+/// walk every hosted thread (M2-010g). Threads already marked deleted are left out. Each id is
+/// paired with its org.
 pub async fn reconcile_candidates(
     db: &impl Db,
     limit: usize,
@@ -135,13 +137,24 @@ pub async fn reconcile_candidates(
             "SELECT h.org_id AS org_id, h.thread_id AS thread_id FROM thread_hosts AS h \
              LEFT JOIN tasks AS t ON t.org_id = h.org_id AND t.thread_id = h.thread_id \
              WHERE t.thread_id IS NULL OR t.deleted_at IS NULL \
-             ORDER BY (t.thread_id IS NULL) DESC, t.updated_at DESC, h.thread_id LIMIT ?",
+             ORDER BY (t.thread_id IS NULL) DESC, h.reconciled_at_ms, h.thread_id LIMIT ?",
             &[Param::Int(i64::try_from(limit).unwrap_or(i64::MAX))],
         )
         .await?;
     rows.iter()
         .map(|row| Ok((text(row, "org_id")?, text(row, "thread_id")?)))
         .collect()
+}
+
+/// Records that the reconcile visited `thread_id` at `now_ms`, so the next pass starts with
+/// threads it has not seen for longer.
+pub async fn mark_reconciled(db: &impl Db, thread_id: &str, now_ms: i64) -> Result<(), DbError> {
+    db.execute(
+        "UPDATE thread_hosts SET reconciled_at_ms = ? WHERE thread_id = ?",
+        &[Param::Int(now_ms), thread_id.into()],
+    )
+    .await
+    .map(|_| ())
 }
 
 /// One row of the thread list.

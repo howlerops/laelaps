@@ -395,7 +395,12 @@ async fn dev_credential(
         let machine_id = valid_machine_id(&machine_id)?;
         let credential = new_credential()?;
         DoControl { env: &env }
-            .provision_replacing(machine_id, DEV_ORG_ID, &hash(&credential))
+            .provision_replacing(
+                machine_id,
+                DEV_ORG_ID,
+                &hash(&credential),
+                crate::auth::DEV_USER_ID,
+            )
             .await?;
         Ok(json!({ "machine_id": machine_id, "credential": credential }))
     }

@@ -87,6 +87,14 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0016_notify_settled.sql",
         include_str!("../../migrations/0016_notify_settled.sql"),
     ),
+    (
+        "0017_thread_hosts_reconciled.sql",
+        include_str!("../../migrations/0017_thread_hosts_reconciled.sql"),
+    ),
+    (
+        "0018_thread_hosts_cleanup.sql",
+        include_str!("../../migrations/0018_thread_hosts_cleanup.sql"),
+    ),
 ];
 
 /// One result row: column name to JSON value (what D1 returns for an object row).
