@@ -20,6 +20,19 @@ async function browser(authorize: string, account: { login: string; id: number }
   return back.location!;
 }
 
+/** Hands the app the link the system would (`openWithUrl`). nsh can do that headless only for now
+ * (`--target tui` rejects with ERR_NSH_TEST_UNSUPPORTED): there the test stops after the parts the
+ * host can run (the authorize request and the hub's redirect); the headless run covers the rest. */
+async function deliver(app: Awaited<ReturnType<typeof open>>, url: string): Promise<boolean> {
+  try {
+    await app.openWithUrl(url);
+    return true;
+  } catch (error) {
+    if ((error as { code?: string }).code === "ERR_NSH_TEST_UNSUPPORTED") return false;
+    throw error;
+  }
+}
+
 const account = (prefix: string) => ({ login: unique(prefix).toLowerCase(), id: 2_000_000 + Math.floor(Math.random() * 900_000_000) });
 
 async function start() {
@@ -44,7 +57,7 @@ test("an invited account signs in through GitHub and confirms; the session works
   const returned = await browser(authorize, who);
   expect(returned.startsWith(`${SCHEME}?`)).toBe(true);
   expect(new URLSearchParams(returned.split("?")[1]).get("state")).toBe(state);
-  await app.openWithUrl(returned);
+  if (!(await deliver(app, returned))) return;
   await app.waitFor("text:Confirm sign-in", { timeout: 15000 });
   await app.waitFor("text:Role: member", { timeout: 15000 });
   await app.press("id:confirm");
@@ -56,7 +69,7 @@ test("an account with no invite is turned away with no session", async () => {
   const { app, authorize } = await start();
   const returned = await browser(authorize, account("ui-nogh"));
   expect(new URLSearchParams(returned.split("?")[1]).get("error")).toBe("access_denied");
-  await app.openWithUrl(returned);
+  if (!(await deliver(app, returned))) return;
   await app.waitFor("text:/no access/", { timeout: 15000 });
   await app.waitFor("id:github", { timeout: 15000 });
 });
@@ -68,10 +81,10 @@ test("a return with another state, or a second return, trades nothing", async ()
   const returned = await browser(authorize, who);
   const params = new URLSearchParams(returned.split("?")[1]);
   params.set("state", "someone-elses-state");
-  await app.openWithUrl(`${SCHEME}?${params}`);
+  if (!(await deliver(app, `${SCHEME}?${params}`))) return;
   await app.waitFor("text:/not started here/", { timeout: 15000 });
   // The pending sign-in was burned by the bad return: the real one is refused too.
-  await app.openWithUrl(returned);
+  await deliver(app, returned);
   await app.waitFor("text:/not started here/", { timeout: 15000 });
   await app.waitFor("text:Confirm sign-in", { state: "gone", timeout: 1000 });
   // The hub's code was never traded, so it is still unused for its verifier: nobody but the app
