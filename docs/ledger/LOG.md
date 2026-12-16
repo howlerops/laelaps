@@ -365,3 +365,4 @@
 2026-12-16 wave F part 1: M5-009 netprofile public profile and egress view. Leader did it itself.
 2026-12-16 wave F part 2: M5C-001 flow file schema, CEL checks and validation. Leader did it itself.
 2026-12-16 wave F part 3: M5-014 delegation and Subagent events in the hub. Leader did it itself.
+2026-12-16 wave F part 4: M5C-011 fleet MCP server and delegation tools; new item M5-014b for the hub glue and /mcp/fleet route. Leader did it itself.
