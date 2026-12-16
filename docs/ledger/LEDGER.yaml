@@ -4679,7 +4679,7 @@ items:
     title: 'hub + client-core: workspace approval presets API (allow_always syncs to the hub)'
     milestone: M3
     phase: P4
-    status: "todo"
+    status: "done"
     lane: rust
     size: M
     risk: medium
@@ -4692,7 +4692,9 @@ items:
       - 'crates/client-gpui/src/approval/**'
     acceptance:
       - 'Spec + hub route to store/list workspace presets; live test'
-      - 'client-core call; ApprovalController syncs LocalPresets and sets synced=true'
+      - 'client-core call; ApprovalController syncs LocalPresets and sets synced=true (re-scoped under D2: client-gpui is gone, so client-core preset_for_answer builds the preset an allow_always answer asks for)'
+    evidence: 'client-api.md 5.10; hub presets module and migration 0021; hub lib 338, live hub-test.sh presets passed; client-core list/add/delete_preset and preset_for_answer with tests. ApprovalController part re-scoped (client-gpui removed under D2). Report: docs/ledger/reports/M3-011b.md'
+
   - id: M3-011c
     title: 'client-gpui shell: wire ApprovalController into the app connection (ThreadView, Outbox, Cache, 1 s tick, flush after answer)'
     milestone: M3

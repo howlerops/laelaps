@@ -111,6 +111,27 @@ pub fn member_policy(method: &str, path: &str) -> Option<OrgPolicy> {
     }
 }
 
+/// The policy of an approval preset route (client-api.md §5.10), or `None` if it is not one.
+/// Viewers read; members add and delete.
+pub fn preset_policy(method: &str, path: &str) -> Option<OrgPolicy> {
+    let segments: Vec<&str> = path.trim_matches('/').split('/').collect();
+    let make = |role, action, target: Option<&str>| {
+        Some(OrgPolicy {
+            role,
+            action,
+            target: target.map(str::to_owned),
+        })
+    };
+    match (method, segments.as_slice()) {
+        ("GET", ["v1", "presets"]) => make(Role::Viewer, None, None),
+        ("POST", ["v1", "presets"]) => make(Role::Member, Some("preset.create"), None),
+        ("DELETE", ["v1", "presets", preset_id]) => {
+            make(Role::Member, Some("preset.delete"), Some(preset_id))
+        }
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

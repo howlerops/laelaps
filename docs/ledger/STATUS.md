@@ -2,7 +2,7 @@
 
 _Rewritten by `scripts/ledger-status.py` on every ledger commit._
 
-done 224/323 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
+done 225/323 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
 
 ## Per phase
 
@@ -12,7 +12,7 @@ done 224/323 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | P1 | 37 | 37 | 0 |
 | P2 | 81 | 75 | 0 |
 | P3 | 68 | 68 | 0 |
-| P4 | 66 | 31 | 0 |
+| P4 | 66 | 32 | 0 |
 | P5 | 30 | 0 | 0 |
 | P6 | 24 | 0 | 0 |
 | P7 | 5 | 1 | 0 |
@@ -49,7 +49,6 @@ done 224/323 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | M2-015b | worker | rust | todo | hub: Thread/Machine DO export to R2 for DR (docs/ops/dr.md) |
 | M2-015c | worker | ts | todo | workers/workspace: env.production config + deploy workflow once the workspace image exists |
 | M2-review | leader | rust | todo | M2 exit review |
-| M3-011b | worker | rust | todo | hub + client-core: workspace approval presets API (allow_always syncs to the hub) |
 | M4-001 | worker | rust | todo | Workspace image release pipeline: versioned tags, SBOM per version in R2, image versions in the hub |
 | M4-002 | worker | rust | todo | hub: workspace create = Workspace DO start + egress allowlist + instance size + admission against account limits |
 | M4-003 | worker | rust | todo | hub: workspace from GitHub repo/branch/issue |

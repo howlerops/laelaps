@@ -46,6 +46,7 @@ pub fn router(env: Env) -> Router {
         .merge(crate::auth::routes::auth_routes())
         .merge(crate::auth::github_routes::github_routes())
         .merge(crate::members::routes::member_routes())
+        .merge(crate::presets::routes::preset_routes())
         .merge(crate::threads::routes::thread_routes())
         .merge(crate::machines::routes::machine_routes())
         .merge(crate::devices::routes::device_routes())

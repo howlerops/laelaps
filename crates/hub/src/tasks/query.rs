@@ -157,7 +157,7 @@ fn filter(value: String, name: &str) -> Result<String, ApiError> {
 }
 
 /// Percent-decodes one query component (`+` is a space). Malformed escapes are a `400`.
-fn decode(text: &str) -> Result<String, ApiError> {
+pub(crate) fn decode(text: &str) -> Result<String, ApiError> {
     let malformed = || ApiError::invalid_request("query string has a malformed percent escape");
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());

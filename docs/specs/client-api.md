@@ -383,6 +383,30 @@ Hub configuration: var `GITHUB_CLIENT_ID`, Worker secret `GITHUB_CLIENT_SECRET`,
 authorize, token and user at a mock GitHub; unset means github.com and api.github.com. Unset client
 id: **503 `not_configured`**.
 
+### 5.10 Approval presets
+
+A preset lets the approvals in one workspace be allowed without asking: those of one ACP tool
+kind (`read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`, `switch_mode`,
+`other`), those of one tool call title, or those matching both. `workspace` is the thread's
+`workspace.path`; `machine_id` narrows it to one machine (absent: any machine). A client adds one
+when someone answers an approval with an `allow_always` option (client-core
+`preset_for_answer`); the runner's auto-allow (M4-008) reads them and resolves a matching
+interrupt with `resolved_by {kind:"policy"}`. Presets only allow; a refusal is never remembered.
+
+**`GET /v1/presets?workspace=&machine_id=`** (viewer) → 200 `{ "presets": [ { "id", "workspace",
+"machine_id", "tool_kind", "title", "decision": "allow", "created_by", "created_at_ms" } ] }`,
+oldest first. Absent fields are `null`. With `machine_id`, that machine's presets and those for
+any machine. An unknown query parameter is **400 `invalid_request`**.
+
+**`POST /v1/presets`** (member) `{ "workspace", "machine_id"?, "tool_kind"?, "title"? }` → **201**
+`{ "preset": {...} }`, or **200** with the existing preset when one says the same. `workspace`
+(at most 1024 characters) and one of `tool_kind` or `title` (at most 512) are required; another
+field, an unknown kind or a wrong type is **400 `invalid_request`**. An org keeps at most 1000
+presets (**409 `conflict`** past that). Audited as `preset.create`.
+
+**`DELETE /v1/presets/{id}`** (member) → 200 `{ "deleted": id }`; an id of another org, or one
+already deleted, is **404**. Audited as `preset.delete`.
+
 ## 6. Who emits what
 
 | Event                                             | Emitted by | When                                                                                                                  |

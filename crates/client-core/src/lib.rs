@@ -22,6 +22,7 @@ pub mod connectivity;
 pub mod machines;
 pub mod outbox;
 pub mod patch;
+pub mod presets;
 pub mod prompts;
 pub mod sync;
 pub mod threads;
@@ -36,6 +37,9 @@ pub use outbox::{
     Clock, FlushReport, HttpTransport, Intent, IntentState, ManualClock, Method, Outbox,
     OutboxError, PostRequest, PostResponse, QueuedIntent, Random, RetryPolicy, SessionConfig,
     StartedRemoval, SystemClock, SystemRandom, Transport, TransportError,
+};
+pub use presets::{
+    ApprovalPreset, NewPreset, add_preset, delete_preset, list_presets, preset_for_answer,
 };
 pub use prompts::{HubRequestError, Prompt, PromptAccepted, send_prompt};
 pub use sync::{Applied, Subscription, SubscriptionError, SyncError, ThreadSync};
