@@ -199,6 +199,31 @@ the ticket on the upgrade. A missing, reused, expired or other-thread ticket →
 The session token never appears in a URL, and the ticket never appears in logs or audit
 details. A ticket whose session was revoked before use is refused.
 
+### 5.2b Delete a thread
+
+**`DELETE /v1/threads/{thread_id}`** (admin, `Idempotency-Key`, audited as `thread.delete`) → 204.
+The delete removes the thread's content (M2-012b):
+
+- the Thread DO drops its event log, runs, states, tasks, interrupts, queued commands and
+  idempotency records; it keeps only the `deleted` mark and the host info (machine, agent,
+  workspace), so every `/v1/threads/{thread_id}/...` route answers 404, a repeat delete included;
+- the task index keeps a tombstone row (`deleted_at` set, the title and open interrupts blank),
+  so the list leaves the thread out and the Worker answers 404 before reaching the DO;
+- every hub attachment a prompt named (`/v1/attachments/{org_id}/{attachment_id}` URLs of the
+  thread's own org) loses its R2 object and its D1 row, so its signed URLs answer 404;
+- open subscriptions are closed (1000 `thread deleted`);
+- a task the runner is running gets a `cancel` command; its late output is accepted and dropped.
+
+The audit log keeps the `thread.*` rows (they name ids, not content).
+
+### 5.2c Export a thread
+
+**`GET /v1/threads/{thread_id}/export`** (member, audited as `thread.export`) → 200
+`Content-Type: application/x-ndjson`, `Cache-Control: no-store`: the stored event log as JSONL,
+one turn-event envelope per line in `seq` order, each line ending in `\n`. Secrets are redacted
+before events are stored (M2-012), so the export is redacted too. 404 for an unknown or deleted
+thread.
+
 ### 5.3 Prompts and pending tasks
 
 **`POST /v1/threads/{thread_id}/prompts`**

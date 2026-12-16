@@ -113,6 +113,20 @@ fn signer(env: &Env) -> Result<Signer, ApiError> {
     })
 }
 
+/// The Thread DO's half of a thread delete (M2-012b): removes the thread's attachments of
+/// `org_id` from D1 and R2 (`service::delete_for_thread`). Answers how many were removed.
+pub async fn delete_thread_attachments(
+    env: &Env,
+    org_id: &str,
+    attachment_ids: &[String],
+) -> Result<usize, ApiError> {
+    let database = env
+        .d1("DB")
+        .map_err(|error| ApiError::internal(format!("D1 binding DB: {error}")))?;
+    let blobs = bucket(env)?;
+    super::service::delete_for_thread(&D1::new(&database), &blobs, org_id, attachment_ids).await
+}
+
 /// The R2 bucket behind the [`Blobs`] trait.
 struct R2(worker::Bucket);
 

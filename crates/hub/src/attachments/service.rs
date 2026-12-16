@@ -594,6 +594,36 @@ pub async fn sweep<D: Db, B: Blobs>(db: &D, blobs: &B, now_ms: u64) -> Result<us
     Ok(removed)
 }
 
+/// Deletes the attachments a deleted thread named (M2-012b): each row of `org_id` with one of
+/// `attachment_ids`, then its blob. An id of another org, or one already gone, is skipped, so a
+/// prompt that pasted someone else's URL cannot delete it. Answers how many rows were removed.
+pub async fn delete_for_thread<D: Db, B: Blobs>(
+    db: &D,
+    blobs: &B,
+    org_id: &str,
+    attachment_ids: &[String],
+) -> Result<usize, ApiError> {
+    let mut removed = 0;
+    for attachment_id in attachment_ids {
+        let deleted = db
+            .execute(
+                "DELETE FROM attachments WHERE org_id = ? AND attachment_id = ?",
+                &[org_id.into(), attachment_id.as_str().into()],
+            )
+            .await
+            .map_err(db_failure)?;
+        if deleted == 0 {
+            continue;
+        }
+        blobs
+            .delete(&object_key(org_id, attachment_id))
+            .await
+            .map_err(blob_failure)?;
+        removed += 1;
+    }
+    Ok(removed)
+}
+
 /// Lowercase hex SHA-256 of `bytes`.
 fn sha256_hex(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};

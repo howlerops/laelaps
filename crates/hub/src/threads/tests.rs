@@ -1988,7 +1988,7 @@ fn archive_and_delete_are_reflected_in_the_index_row() {
         .expect("unarchive");
     assert!(!core.index_row(NOW).expect("row").archived);
 
-    let deleted = core.delete_thread().expect("delete");
+    let deleted = core.delete_thread(NOW).expect("delete");
     assert_eq!(deleted.status, 204);
     assert!(core.index_row(NOW).expect("row").deleted);
 }
@@ -2242,7 +2242,7 @@ fn a_deleted_thread_is_404_not_found_on_every_client_route() {
         NOW,
     );
     assert_eq!(before.status, 200);
-    core.delete_thread().expect("delete");
+    core.delete_thread(NOW).expect("delete");
     for (method, path, body) in &routes {
         let answer = api::handle(
             &mut core,
@@ -2281,7 +2281,7 @@ fn rename_and_delete_of_an_unknown_thread_are_404_and_a_bad_body_is_400() {
             .status,
         404
     );
-    assert_eq!(core.delete_thread().expect_err("unknown").status, 404);
+    assert_eq!(core.delete_thread(NOW).expect_err("unknown").status, 404);
 
     created(&mut core, create_body(false));
     assert_eq!(
@@ -2430,4 +2430,137 @@ fn a_cancel_of_the_offline_task_goes_down_as_a_cancel_command() {
         commands(&core).as_slice(),
         [Command::Cancel { task_id, .. }] if task_id == "tk_off"
     ));
+}
+
+#[test]
+fn export_returns_the_log_as_jsonl_in_seq_order() {
+    let mut core = core();
+    created(&mut core, create_body(false));
+    start_task(&mut core, "tk_1", "run_1");
+    append(&mut core, success("tk_1", "run_1"));
+    let answer = api::handle(
+        &mut core,
+        &request("GET", "/v1/threads/th_1/export", "usr_1", None, Value::Null),
+        NOW,
+    );
+    assert_eq!(answer.status, 200);
+    assert_eq!(answer.content_type, Some("application/x-ndjson"));
+    let Value::String(text) = &answer.body else {
+        panic!("export body is text: {:?}", answer.body);
+    };
+    assert!(text.ends_with('\n'));
+    let seqs: Vec<u64> = text
+        .lines()
+        .map(|line| {
+            let envelope: Envelope = serde_json::from_str(line).expect("each line is an envelope");
+            envelope.seq
+        })
+        .collect();
+    let expected: Vec<u64> = (1..=seqs.len() as u64).collect();
+    assert_eq!(seqs, expected, "every stored event once, in order");
+    assert!(seqs.len() >= 3, "prompt, start and finish: {seqs:?}");
+
+    let unknown = api::handle(
+        &mut ThreadCore::new_in_memory("th_2"),
+        &request("GET", "/v1/threads/th_2/export", "usr_1", None, Value::Null),
+        NOW,
+    );
+    assert_eq!(unknown.status, 404);
+}
+
+#[test]
+fn delete_purges_the_content_cancels_the_running_task_and_names_the_attachments() {
+    let mut core = core();
+    created(&mut core, create_body(false));
+    let with_file = PromptBody {
+        task_id: Some("tk_1".to_owned()),
+        message_id: None,
+        parts: vec![
+            ContentPart::Text {
+                text: "see the log".to_owned(),
+            },
+            ContentPart::File {
+                name: "log.txt".to_owned(),
+                mime_type: "text/plain".to_owned(),
+                url: "https://hub.test/v1/attachments/org_1/att_1?exp=1&sig=x".to_owned(),
+                size: Some(3),
+                sha256: None,
+            },
+        ],
+    };
+    core.submit_prompt(&actor("usr_1"), "idk_tk_1", with_file, NOW)
+        .expect("prompt");
+    append(&mut core, started("tk_1", "run_1"));
+    core.update_thread(rename(Some("Secret plan"), None), NOW)
+        .expect("rename");
+
+    let answer = api::handle(
+        &mut core,
+        &request(
+            "DELETE",
+            "/v1/threads/th_1",
+            "usr_1",
+            Some("idk_del"),
+            Value::Null,
+        ),
+        NOW,
+    );
+    assert_eq!(answer.status, 204);
+    assert_eq!(
+        core.take_purged_attachments(),
+        vec![("org_1".to_owned(), "att_1".to_owned())]
+    );
+
+    // Nothing of the content is left: no events, no title, no task.
+    let row = core.index_row(NOW).expect("tombstone row");
+    assert!(row.deleted);
+    assert_eq!(row.title, "");
+    assert_eq!(row.last_seq, 0);
+    assert!(row.pending_interrupts.is_empty());
+    // The running task gets a cancel, and nothing else is queued.
+    assert_eq!(
+        commands(&core),
+        vec![Command::Cancel {
+            thread_id: "th_1".to_owned(),
+            task_id: "tk_1".to_owned(),
+        }]
+    );
+    // Every client route is 404, the export included.
+    let export = api::handle(
+        &mut core,
+        &request("GET", "/v1/threads/th_1/export", "usr_1", None, Value::Null),
+        NOW,
+    );
+    assert_eq!(export.status, 404);
+    // The runner's late output is accepted and dropped.
+    let late = api::handle(
+        &mut core,
+        &request(
+            "POST",
+            "/internal/threads/th_1/events",
+            "ignored",
+            None,
+            serde_json::to_value(success("tk_1", "run_1")).expect("json"),
+        ),
+        NOW,
+    );
+    assert_eq!(late.status, 200);
+    assert_eq!(late.body["deleted"], true);
+    assert_eq!(core.index_row(NOW).expect("row").last_seq, 0);
+    // A repeat of the delete, even with the same key, finds no thread.
+    let replay = api::handle(
+        &mut core,
+        &request(
+            "DELETE",
+            "/v1/threads/th_1",
+            "usr_1",
+            Some("idk_del"),
+            Value::Null,
+        ),
+        NOW,
+    );
+    assert_eq!(
+        replay.status, 404,
+        "the thread is gone for every client route"
+    );
 }

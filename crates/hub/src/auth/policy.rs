@@ -54,6 +54,8 @@ pub fn thread_policy(method: &str, path: &str) -> Option<Policy> {
         (false, "POST", ["subscribe-ticket"]) => make(Role::Viewer, None, None),
         (false, "PATCH", []) => make(Role::Member, Some("thread.update"), None),
         (false, "DELETE", []) => make(Role::Admin, Some("thread.delete"), None),
+        // The transcript leaves the hub, so it is audited and needs member (M2-012a).
+        (false, "GET", ["export"]) => make(Role::Member, Some("thread.export"), None),
         (false, "POST", ["prompts"]) => make(Role::Member, Some("thread.prompt"), None),
         (false, "POST", ["cancel"]) => make(Role::Member, Some("thread.cancel"), None),
         (false, "POST", ["session"]) => make(Role::Member, Some("thread.session"), None),

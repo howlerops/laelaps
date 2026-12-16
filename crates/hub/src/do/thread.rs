@@ -107,15 +107,22 @@ impl DurableObject for Thread {
         };
 
         // No await from here to the response: the writes of this request commit together.
-        let (response, appended) = match self.with_core(&thread_id, |core| {
+        let (response, appended, purged) = match self.with_core(&thread_id, |core| {
             let response = api::handle(core, &request, now_ms());
-            (response, core.take_appended())
+            (
+                response,
+                core.take_appended(),
+                core.take_purged_attachments(),
+            )
         }) {
             Ok(done) => done,
             Err(error) => return json_error(&error),
         };
         for envelope in &appended {
             self.broadcast(&event_message(envelope).to_string());
+        }
+        if request.method == "DELETE" && response.status == 204 && is_thread_path(&request.path) {
+            self.after_delete(&thread_id, purged).await;
         }
         if request.path.ends_with("/reindex") {
             self.reconcile_index(&thread_id).await;
@@ -310,6 +317,41 @@ impl Thread {
         }
     }
 
+    /// After `DELETE /v1/threads/{id}` (M2-012b): closes every subscription and removes the
+    /// attachments the log named that belong to the thread's org (R2 and D1). The content is
+    /// already purged from this DO's storage; a failure here is logged, and the hourly sweep
+    /// does not cover uploaded attachments, so it is reported loudly.
+    async fn after_delete(&self, thread_id: &str, purged: Vec<(String, String)>) {
+        for ws in self.state.get_websockets() {
+            let _ = ws.close(Some(1000), Some("thread deleted"));
+        }
+        let org_id = match thread_org(&self.env, thread_id).await {
+            Ok(Some(org_id)) => org_id,
+            Ok(None) => return,
+            Err(message) => {
+                worker::console_error!("thread {thread_id}: delete: org lookup: {message}");
+                return;
+            }
+        };
+        let ids: Vec<String> = purged
+            .into_iter()
+            .filter(|(org, _)| *org == org_id)
+            .map(|(_, id)| id)
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        match crate::attachments::routes::delete_thread_attachments(&self.env, &org_id, &ids).await
+        {
+            Ok(removed) => {
+                worker::console_log!("thread {thread_id}: delete: {removed} attachments removed");
+            }
+            Err(error) => {
+                worker::console_error!("thread {thread_id}: delete: attachments: {}", error.body())
+            }
+        }
+    }
+
     /// Upserts this thread's row in the D1 task index (M2-010, `tasks::sync`). A failure is only
     /// logged: the events are stored, and the next change to the thread upserts the row again.
     async fn sync_index(&self, thread_id: &str) {
@@ -343,6 +385,12 @@ impl Thread {
 }
 
 fn respond(response: &ApiResponse) -> worker::Result<Response> {
+    if let (Some(content_type), Value::String(text)) = (response.content_type, &response.body) {
+        let mut answer = Response::ok(text.clone())?.with_status(response.status);
+        answer.headers_mut().set("Content-Type", content_type)?;
+        answer.headers_mut().set("Cache-Control", "no-store")?;
+        return Ok(answer);
+    }
     if response.status == 204 || response.body.is_null() {
         return Ok(Response::empty()?.with_status(response.status));
     }
@@ -355,4 +403,25 @@ fn json_error(error: &ApiError) -> worker::Result<Response> {
 
 fn now_ms() -> u64 {
     worker::Date::now().as_millis()
+}
+
+/// `true` for `/v1/threads/{id}` itself (not a sub-route like `/pending/{task}`).
+fn is_thread_path(path: &str) -> bool {
+    matches!(
+        path.trim_matches('/')
+            .split('/')
+            .collect::<Vec<_>>()
+            .as_slice(),
+        ["v1", "threads", _]
+    )
+}
+
+/// The org that owns the thread's host row (`thread_hosts`), as the task index uses it.
+async fn thread_org(env: &Env, thread_id: &str) -> Result<Option<String>, String> {
+    let database = env
+        .d1("DB")
+        .map_err(|error| format!("D1 binding DB: {error}"))?;
+    crate::db::queries::thread_org(&crate::db::d1::D1::new(&database), thread_id)
+        .await
+        .map_err(|error| error.to_string())
 }

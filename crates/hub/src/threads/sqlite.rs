@@ -443,4 +443,25 @@ impl ThreadStore for SqlStore {
             .and_then(|row| row.json.parse().ok())
             .ok_or_else(|| err("counter update returned no value"))
     }
+    fn purge(&mut self, keep_meta: &[&str]) -> StoreResult<()> {
+        for table in [
+            "events",
+            "runs",
+            "states",
+            "tasks",
+            "interrupts",
+            "commands",
+            "idempotency",
+            "event_ids",
+        ] {
+            self.run(&format!("DELETE FROM {table}"), Vec::new())?;
+        }
+        let mut keep: Vec<SqlStorageValue> = vec![text("counter")];
+        keep.extend(keep_meta.iter().map(|key| text(key)));
+        let marks = vec!["?"; keep.len()].join(", ");
+        self.run(
+            &format!("DELETE FROM meta WHERE key NOT IN ({marks})"),
+            keep,
+        )
+    }
 }

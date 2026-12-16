@@ -490,6 +490,9 @@ impl ThreadStore for Probe {
     fn next_counter(&mut self) -> StoreResult<u64> {
         self.inner.next_counter()
     }
+    fn purge(&mut self, keep_meta: &[&str]) -> StoreResult<()> {
+        self.inner.purge(keep_meta)
+    }
 }
 
 #[test]

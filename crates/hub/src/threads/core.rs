@@ -104,11 +104,27 @@ pub fn scope_name(scope: StateScope) -> &'static str {
 pub struct Reply {
     pub status: u16,
     pub body: Value,
+    /// Set for an answer that is not JSON (the export's JSONL): `body` is then a
+    /// `Value::String` sent as is with this `Content-Type`.
+    pub content_type: Option<&'static str>,
 }
 
 impl Reply {
     pub fn new(status: u16, body: Value) -> Self {
-        Self { status, body }
+        Self {
+            status,
+            body,
+            content_type: None,
+        }
+    }
+
+    /// A 200 answer whose body is `text`, sent as `content_type`.
+    pub fn text(content_type: &'static str, text: String) -> Self {
+        Self {
+            status: 200,
+            body: Value::String(text),
+            content_type: Some(content_type),
+        }
     }
 }
 
@@ -171,6 +187,9 @@ pub struct ThreadCore<S: ThreadStore> {
     outbox: Vec<Envelope>,
     /// `None`: never compact the state history.
     retained_runs: Option<usize>,
+    /// The `(org_id, attachment_id)` pairs a delete found in the log, for the DO to remove from
+    /// R2 and D1 ([`ThreadCore::take_purged_attachments`]).
+    purged_attachments: Vec<(String, String)>,
 }
 
 impl<S: ThreadStore> std::fmt::Debug for ThreadCore<S> {
@@ -192,6 +211,7 @@ impl ThreadCore<MemoryStore> {
             head: 0,
             outbox: Vec::new(),
             retained_runs: Some(RETAINED_RUNS),
+            purged_attachments: Vec::new(),
         }
     }
 }
@@ -254,6 +274,7 @@ impl<S: ThreadStore> ThreadCore<S> {
             head,
             outbox: Vec::new(),
             retained_runs: Some(RETAINED_RUNS),
+            purged_attachments: Vec::new(),
         };
         core.rebuild_validator()?;
         Ok(core)
@@ -301,6 +322,12 @@ impl<S: ThreadStore> ThreadCore<S> {
     /// operation may have appended some).
     pub fn take_appended(&mut self) -> Vec<Envelope> {
         std::mem::take(&mut self.outbox)
+    }
+
+    /// The attachments the last delete found in the log, as `(org_id, attachment_id)`; the DO
+    /// deletes their R2 objects and D1 rows (M2-012b).
+    pub fn take_purged_attachments(&mut self) -> Vec<(String, String)> {
+        std::mem::take(&mut self.purged_attachments)
     }
 
     fn rebuild_validator(&mut self) -> Result<(), ApiError> {
@@ -910,12 +937,70 @@ impl<S: ThreadStore> ThreadCore<S> {
         ))
     }
 
-    /// `DELETE /v1/threads/{id}` (admin): a soft delete. The index drops the thread and the
-    /// event log stays. 204; `404` for an unknown thread.
-    pub fn delete_thread(&mut self) -> Result<Reply, ApiError> {
+    /// `DELETE /v1/threads/{id}` (admin, client-api.md §5.2b): deletes the thread's content.
+    /// The event log, runs, states, tasks, interrupts, the commands outbox and the idempotency
+    /// records are dropped; what stays is the `deleted` flag and the thread's info without its
+    /// title (machine, workspace, agent), so every client route answers 404 and the index row
+    /// keeps a blank tombstone. A task the runner is running gets a `cancel` command (queued
+    /// after the purge, so the runner stops it). The attachments named in the log are handed to
+    /// the DO ([`ThreadCore::take_purged_attachments`]). 204; `404` for an unknown thread.
+    pub fn delete_thread(&mut self, now_ms: u64) -> Result<Reply, ApiError> {
         self.ensure_exists()?;
+        let running: Vec<String> = self
+            .store
+            .tasks_with_status(TaskStatus::Running)?
+            .into_iter()
+            .filter(|task| task.has_run)
+            .map(|task| task.task_id)
+            .collect();
+        let mut attachments = Vec::new();
+        for envelope in self.store.read_range(1, self.head)? {
+            if let Ok(value) = serde_json::to_value(&envelope) {
+                collect_attachment_refs(&value, &mut attachments);
+            }
+        }
+        attachments.sort();
+        attachments.dedup();
+        let mut info = self.info()?;
+        info.remove("title");
+        self.store.purge(&["archived", "detached"])?;
+        self.store.put_meta("info", &Value::Object(info))?;
         self.store.put_meta("deleted", &json!(true))?;
+        self.head = 0;
+        self.validator = SequenceValidator::new();
+        for task_id in running {
+            let command = Command::Cancel {
+                thread_id: self.thread_id.clone(),
+                task_id: task_id.clone(),
+            };
+            self.store.queue_command(
+                &format!("delete:{task_id}"),
+                &format_timestamp(now_ms),
+                &command,
+            )?;
+        }
+        self.purged_attachments = attachments;
         Ok(Reply::new(204, Value::Null))
+    }
+
+    /// `GET /v1/threads/{id}/export` (member, client-api.md §5.2c): the stored event log as
+    /// JSONL, one envelope per line in `seq` order. The log is redacted before it is stored, so
+    /// the export is too. `404` for an unknown or deleted thread.
+    pub fn export(&self) -> Result<Reply, ApiError> {
+        self.ensure_exists()?;
+        let mut lines = String::new();
+        for envelope in self.store.read_range(1, self.head)? {
+            let line = serde_json::to_string(&envelope)
+                .map_err(|error| ApiError::internal(format!("export: {error}")))?;
+            lines.push_str(&line);
+            lines.push('\n');
+        }
+        Ok(Reply::text("application/x-ndjson", lines))
+    }
+
+    /// `true` once the thread was deleted.
+    pub fn is_deleted(&self) -> Result<bool, ApiError> {
+        self.flag("deleted")
     }
 
     /// The thread's row in the D1 task index (tasks::index) as of `now_ms`. The Thread DO
@@ -1941,5 +2026,32 @@ fn check_outcome(record: &InterruptRecord, outcome: &ResolvedOutcome) -> Result<
         }
         ResolvedOutcome::Expired => bad("expired is set by the system, not by a client".to_owned()),
         _ => Ok(()),
+    }
+}
+
+/// Every `(org_id, attachment_id)` a hub attachment URL in `value` names
+/// (`.../v1/attachments/{org_id}/{attachment_id}?...`, `attachments::service::content_url`).
+fn collect_attachment_refs(value: &Value, out: &mut Vec<(String, String)>) {
+    match value {
+        Value::String(text) => {
+            let mut rest = text.as_str();
+            while let Some(at) = rest.find("/v1/attachments/") {
+                rest = &rest[at + "/v1/attachments/".len()..];
+                let mut parts = rest.split(['/', '?', '#', '"', ' ']);
+                if let (Some(org), Some(id)) = (parts.next(), parts.next())
+                    && is_valid_id(org)
+                    && is_valid_id(id)
+                {
+                    out.push((org.to_owned(), id.to_owned()));
+                }
+            }
+        }
+        Value::Array(items) => items
+            .iter()
+            .for_each(|item| collect_attachment_refs(item, out)),
+        Value::Object(map) => map
+            .values()
+            .for_each(|item| collect_attachment_refs(item, out)),
+        _ => {}
     }
 }

@@ -77,6 +77,8 @@ pub struct ApiRequest {
 pub struct ApiResponse {
     pub status: u16,
     pub body: Value,
+    /// `Some` for a non-JSON answer: `body` is a `Value::String` sent with this type.
+    pub content_type: Option<&'static str>,
 }
 
 impl From<Result<Reply, ApiError>> for ApiResponse {
@@ -85,10 +87,12 @@ impl From<Result<Reply, ApiError>> for ApiResponse {
             Ok(reply) => Self {
                 status: reply.status,
                 body: reply.body,
+                content_type: reply.content_type,
             },
             Err(error) => Self {
                 status: error.status,
                 body: error.body(),
+                content_type: None,
             },
         }
     }
@@ -134,9 +138,10 @@ fn route<S: ThreadStore>(
             let body: UpdateThreadBody = parse_body(&request.body)?;
             core.update_thread(body, now_ms)
         }
-        ("DELETE", ["v1", "threads", _]) => {
-            write(core, request, now_ms, |core, _, _| core.delete_thread())
-        }
+        ("DELETE", ["v1", "threads", _]) => write(core, request, now_ms, |core, _, _| {
+            core.delete_thread(now_ms)
+        }),
+        ("GET", ["v1", "threads", _, "export"]) => core.export(),
         ("GET", ["v1", "threads", _, "pending"]) => core.list_pending(),
         ("POST", ["v1", "threads", _, "prompts"]) => {
             let body: PromptBody = parse_body(&request.body)?;
@@ -183,6 +188,11 @@ fn route<S: ThreadStore>(
                 )));
             }
             append_events(core, &request.body, now_ms)
+        }
+        // A deleted thread keeps no events: a running task's late output is accepted and
+        // dropped, so the runner's stream moves on (M2-012b).
+        ("POST", ["internal", "threads", _, "events"]) if core.is_deleted()? => {
+            Ok(Reply::new(200, json!({ "stored": [], "deleted": true })))
         }
         ("POST", ["internal", "threads", _, "events"]) => {
             append_events(core, &request.body, now_ms)

@@ -43,6 +43,10 @@ name = "smoke"
 required-features = ["live"]
 
 [[test]]
+name = "retention"
+required-features = ["live"]
+
+[[test]]
 name = "presets"
 required-features = ["live"]
 

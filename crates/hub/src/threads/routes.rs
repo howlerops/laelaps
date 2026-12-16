@@ -7,7 +7,8 @@
 //! | `GET  /v1/threads?machine_id=&status=&q=&cursor=`    | session token (viewer+); the org's threads from the D1 index (M2-010, `tasks::routes`) |
 //! | `GET  /v1/threads/{id}`                              | session token (viewer+), or `Bearer dev` + `DEV_FIXTURES=1` |
 //! | `PATCH /v1/threads/{id}`                             | member; `{title?, archived?}` (M2-010) |
-//! | `DELETE /v1/threads/{id}`                            | admin, `Idempotency-Key`; soft delete (M2-010) |
+//! | `DELETE /v1/threads/{id}`                            | admin, `Idempotency-Key`; deletes the content, R2 attachments included (M2-012b) |
+//! | `GET  /v1/threads/{id}/export`                       | member; the event log as JSONL (M2-012a) |
 //! | `GET  /v1/threads/{id}/subscribe?after=<seq>` (WebSocket) | same, or `?ticket=` instead of the header (SPEC-006) |
 //! | `POST /v1/threads/{id}/subscribe-ticket`             | viewer+; 201 `{ticket, expires_at}` for the browser subscribe (SPEC-006, M2-008h) |
 //! | `POST /v1/threads/{id}/prompts`                      | same                      |
@@ -79,6 +80,7 @@ pub fn thread_routes() -> Router<AppState> {
         )
         .route("/v1/threads/{thread_id}/prompts", post(forward))
         .route("/v1/threads/{thread_id}/pending", get(forward))
+        .route("/v1/threads/{thread_id}/export", get(forward))
         .route("/v1/threads/{thread_id}/pending/{task_id}", delete(forward))
         .route(
             "/v1/threads/{thread_id}/interrupts/{interrupt_id}",

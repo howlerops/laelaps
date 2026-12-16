@@ -238,3 +238,29 @@ pub fn serial() -> MutexGuard<'static, ()> {
     static LOCK: Mutex<()> = Mutex::new(());
     LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
+
+/// One request with a raw body and no `Authorization` (the signed attachment URLs).
+pub fn http_bytes(method: &str, target: &str, body: &[u8]) -> Reply {
+    let mut stream = connect();
+    let mut head = format!(
+        "{method} {target} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n",
+        authority()
+    );
+    if !body.is_empty() {
+        head.push_str("Content-Type: application/octet-stream\r\n");
+    }
+    head.push_str(&format!("Content-Length: {}\r\n\r\n", body.len()));
+    stream.write_all(head.as_bytes()).expect("send head");
+    stream.write_all(body).expect("send body");
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw).expect("read response");
+    parse_reply(&String::from_utf8_lossy(&raw))
+}
+
+/// The path and query of a URL the hub returned (its origin is `HUB_URL`).
+pub fn target_of(url: &str) -> String {
+    let origin = format!("http://{}", authority());
+    url.strip_prefix(&origin)
+        .unwrap_or_else(|| panic!("a hub URL must start with {origin}: {url}"))
+        .to_owned()
+}
