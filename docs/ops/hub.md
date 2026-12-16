@@ -54,11 +54,18 @@ Set in the repo (Settings, Secrets and variables, Actions); names only here:
   `CLOUDFLARE_ACCOUNT_ID`. Without them the job prints a notice and ends green, deploying nothing.
 - `HUB_URL` (variable or secret): the hub's https origin, for the health check. Unset: the check is skipped.
 
-Before the first hub deploy, deploy the Workspace DO Worker by hand: the hub's `WORKSPACE` binding
-points at the script `sm-workspace` (`workers/workspace`), and a deploy that references a missing
-script fails. `workers/workspace/wrangler.jsonc` has no `env.production` and needs its container
-image built (M0-008c), so the workflow does not deploy it: `cd workers/workspace && npm ci && npx wrangler deploy`.
-Redeploy it when its code changes.
+Before the first hub deploy, the Workspace DO Worker must exist: the hub's `WORKSPACE` binding points
+at the script `sm-workspace` (`workers/workspace`), and a deploy that references a missing script
+fails. [`.github/workflows/deploy-workspace.yml`](../../.github/workflows/deploy-workspace.yml)
+(M2-015c) deploys it. On every run it builds the musl `sm`, writes its sha256 into the image's
+`build_vars`, and runs `wrangler deploy --dry-run --env production`, which builds the workspace image
+(`images/workspace`, M0-008c) with Docker. On a push to `main` that touches `workers/workspace/`,
+`images/workspace/`, `crates/runner/` or `crates/protocol/`, or on manual dispatch, it then runs
+`wrangler deploy --env production` (Worker `sm-workspace`, its container as a Durable Object-managed
+image `workspace`) with the same `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`; without them it
+prints a notice and ends green. The token also needs Containers edit, and the account needs the R2
+bucket `sm-workspace-backups` and Workers Paid (Containers). Run it once (manual dispatch) before the
+first `deploy-hub`; later code changes on `main` redeploy it.
 
 The Flow DO Worker (`crates/flows-worker`, M5C-002) is deployed by the same workflow, just before the
 hub: `wrangler deploy --env production` in `crates/flows-worker` (Worker `sm-hub-flows-production`, no
