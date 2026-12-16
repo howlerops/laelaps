@@ -5,3 +5,17 @@ edition.workspace = true
 license.workspace = true
 publish = false
 description = "Multi-agent flow definitions, CEL conditions and the step state machine."
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+# YAML: the maintained fork of serde_yaml (pure Rust, builds for wasm32), as in loadout.
+serde_yaml_ng = "0.10"
+schemars = "1"
+# CEL parser and interpreter. Default features pull in regex and chrono; the flow
+# engine runs inside the hub Worker (wasm32), so keep it lean.
+cel = { version = "0.16", default-features = false }
+
+[dev-dependencies]
+jsonschema = { version = "=0.60.2", default-features = false }

@@ -1,0 +1,959 @@
+{
+  "$defs": {
+    "ActionSpec": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "with": {
+              "additionalProperties": true,
+              "type": "object"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "A built-in action (`github.open_pr`, `notify`, ...) or a plugin's (`plugin:<name>.<action>`)."
+    },
+    "AgentRef": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "properties": {
+            "harness": {
+              "description": "Ask for a particular harness (`omp`, `claude`, ...).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "model_hint": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "select": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "select"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "Which agent gets the task: `id:<agent>`, `label:<label>`, `skill:<skill>`, or a bare\nagent id; the long form adds a model hint."
+    },
+    "BranchSpec": {
+      "additionalProperties": false,
+      "description": "`if` / `then` / `else`, or `switch` / `cases` / `default`.",
+      "properties": {
+        "cases": {
+          "additionalProperties": {
+            "items": {
+              "$ref": "#/$defs/Step"
+            },
+            "type": "array"
+          },
+          "type": "object"
+        },
+        "default": {
+          "items": {
+            "$ref": "#/$defs/Step"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "else": {
+          "items": {
+            "$ref": "#/$defs/Step"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "if": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "switch": {
+          "description": "CEL expression whose value picks a case.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "then": {
+          "items": {
+            "$ref": "#/$defs/Step"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Budget": {
+      "additionalProperties": false,
+      "description": "Limits checked before every step (PLAN §4.9 Guardrails).",
+      "properties": {
+        "max_agent_tasks": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "usd": {
+          "description": "Spend limit in US dollars: container usage plus model spend.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "wall_clock": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ConflictPolicy": {
+      "enum": [
+        "human",
+        "stop"
+      ],
+      "type": "string"
+    },
+    "Duration": {
+      "description": "A length of time such as 30s, 90m, 2h, 1d or 1h30m.",
+      "pattern": "^([0-9]+[dhms])+$",
+      "type": "string"
+    },
+    "HumanSpec": {
+      "additionalProperties": false,
+      "description": "An approval or form gate, sent as an `Interrupt` with a push notification.",
+      "properties": {
+        "form": {
+          "description": "JSON Schema of a form to fill in instead of a yes/no answer.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "on_timeout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OnTimeout"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "prompt"
+      ],
+      "type": "object"
+    },
+    "Input": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/InputType"
+        },
+        {
+          "properties": {
+            "default": true,
+            "description": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "$ref": "#/$defs/InputType"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "A flow input: a bare type (`repo: string`) or the long form with a default."
+    },
+    "InputType": {
+      "enum": [
+        "string",
+        "number",
+        "integer",
+        "boolean",
+        "list",
+        "object"
+      ],
+      "type": "string"
+    },
+    "Join": {
+      "description": "all, any, or quorum(n).",
+      "pattern": "^(all|any|quorum\\([1-9][0-9]*\\))$",
+      "type": "string"
+    },
+    "JudgeSpec": {
+      "additionalProperties": false,
+      "description": "The verdict an agent step must return: `{verdict, notes}` by default.",
+      "properties": {
+        "schema": {
+          "type": "string"
+        },
+        "verdicts": {
+          "description": "The allowed verdicts; when set, comparisons with other words are rejected.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "schema"
+      ],
+      "type": "object"
+    },
+    "LedgerSpec": {
+      "additionalProperties": false,
+      "description": "The built-in leader / worker / review pattern.",
+      "properties": {
+        "goal": {
+          "description": "Template: what the ledger should achieve.",
+          "type": "string"
+        },
+        "leader": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "max_attempts": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_workers": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "verify": {
+          "description": "Command every item must pass before review.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "workers": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "goal"
+      ],
+      "type": "object"
+    },
+    "LoopSpec": {
+      "additionalProperties": false,
+      "description": "Repeats the step's `steps` while (or until) a CEL condition holds.",
+      "properties": {
+        "max_iterations": {
+          "description": "Required: every loop has a ceiling.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "no_progress": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NoProgress"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "until": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "while": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "max_iterations"
+      ],
+      "type": "object"
+    },
+    "MapSpec": {
+      "additionalProperties": false,
+      "description": "Runs the step's `steps` once per element of a list.",
+      "properties": {
+        "as": {
+          "default": "item",
+          "description": "Name of the element inside the body; `index` holds its position.",
+          "type": "string"
+        },
+        "concurrency": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "join": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Join"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "over": {
+          "description": "CEL expression that yields the list.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "over"
+      ],
+      "type": "object"
+    },
+    "MergeSpec": {
+      "additionalProperties": false,
+      "description": "Merges branch worktrees or sandboxes back into the main workspace.",
+      "properties": {
+        "from": {
+          "description": "The `parallel` or `map` steps whose branches to merge.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "on_conflict": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OnConflict"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "from"
+      ],
+      "type": "object"
+    },
+    "NoProgress": {
+      "additionalProperties": false,
+      "description": "Stop a loop early when an iteration changes nothing.",
+      "properties": {
+        "same_diff_twice": {
+          "type": "boolean"
+        },
+        "same_failing_tests": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "OnConflict": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ConflictPolicy"
+        },
+        {
+          "properties": {
+            "agent": {
+              "$ref": "#/$defs/AgentRef"
+            }
+          },
+          "required": [
+            "agent"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "Who resolves a merge conflict."
+    },
+    "OnTimeout": {
+      "oneOf": [
+        {
+          "const": "stop",
+          "description": "Stop the flow.",
+          "type": "string"
+        },
+        {
+          "const": "approve",
+          "description": "Treat as approved.",
+          "type": "string"
+        },
+        {
+          "const": "reject",
+          "description": "Treat as rejected and carry on.",
+          "type": "string"
+        }
+      ]
+    },
+    "OutputSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "schema": {
+          "description": "Path or id of the JSON Schema the output must match.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema"
+      ],
+      "type": "object"
+    },
+    "Parallel": {
+      "additionalProperties": false,
+      "properties": {
+        "branches": {
+          "items": {
+            "$ref": "#/$defs/ParallelBranch"
+          },
+          "type": "array"
+        },
+        "concurrency": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "join": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Join"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "branches"
+      ],
+      "type": "object"
+    },
+    "ParallelBranch": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "Unique across the flow, like a step id.",
+          "type": "string"
+        },
+        "steps": {
+          "items": {
+            "$ref": "#/$defs/Step"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "steps"
+      ],
+      "type": "object"
+    },
+    "RunSpec": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "properties": {
+            "command": {
+              "type": "string"
+            },
+            "cwd": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "env": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            }
+          },
+          "required": [
+            "command"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "A command in the flow's workspace; exit code, stdout and stderr become the output."
+    },
+    "Step": {
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "agent"
+          ]
+        },
+        {
+          "required": [
+            "parallel"
+          ]
+        },
+        {
+          "required": [
+            "map"
+          ]
+        },
+        {
+          "required": [
+            "loop"
+          ]
+        },
+        {
+          "required": [
+            "branch"
+          ]
+        },
+        {
+          "required": [
+            "run"
+          ]
+        },
+        {
+          "required": [
+            "judge"
+          ]
+        },
+        {
+          "required": [
+            "human"
+          ]
+        },
+        {
+          "required": [
+            "merge"
+          ]
+        },
+        {
+          "required": [
+            "action"
+          ]
+        },
+        {
+          "required": [
+            "ledger"
+          ]
+        },
+        {
+          "required": [
+            "subflow"
+          ]
+        }
+      ],
+      "description": "One step. Exactly one of the kind keys is set (or `agent` with `judge`).",
+      "properties": {
+        "action": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ActionSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "agent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "attachments": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "branch": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BranchSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "human": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HumanSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "description": "Unique across the whole flow; `steps.<id>` in expressions.",
+          "type": "string"
+        },
+        "judge": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/JudgeSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ledger": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LedgerSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "loop": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LoopSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "map": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MapSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "merge": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MergeSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "output": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OutputSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Structured output for `agent` steps, validated against a JSON Schema."
+        },
+        "parallel": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Parallel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "prompt": {
+          "description": "Prompt template for `agent` and `judge` steps; `{{ expr }}` holds CEL.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "retries": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "run": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "steps": {
+          "description": "The body of a `loop` or `map` step.",
+          "items": {
+            "$ref": "#/$defs/Step"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "subflow": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SubflowSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "when": {
+          "description": "CEL guard: the step is skipped when this is false.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "Strategy": {
+      "description": "How parallel branches get their workspace.",
+      "oneOf": [
+        {
+          "const": "shared",
+          "description": "Sequential steps on one workspace.",
+          "type": "string"
+        },
+        {
+          "const": "worktree-per-branch",
+          "description": "One git worktree per branch on the same machine.",
+          "type": "string"
+        },
+        {
+          "const": "sandbox-per-branch",
+          "description": "A new sandbox per branch, restored from the parent's latest backup.",
+          "type": "string"
+        }
+      ]
+    },
+    "SubflowSpec": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "properties": {
+            "flow": {
+              "type": "string"
+            },
+            "inputs": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Input values as templates.",
+              "type": "object"
+            },
+            "version": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "flow"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "Calls another flow by name."
+    },
+    "Workspace": {
+      "additionalProperties": false,
+      "properties": {
+        "strategy": {
+          "$ref": "#/$defs/Strategy"
+        }
+      },
+      "required": [
+        "strategy"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "A flow file.",
+  "properties": {
+    "budget": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Budget"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "description": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "flow": {
+      "description": "The flow's name: lower case letters, digits, `-`, `_` and `.`.",
+      "type": "string"
+    },
+    "inputs": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Input"
+      },
+      "description": "Named inputs, readable in expressions as `inputs.<name>`.",
+      "type": "object"
+    },
+    "steps": {
+      "items": {
+        "$ref": "#/$defs/Step"
+      },
+      "type": "array"
+    },
+    "version": {
+      "description": "The version of this flow definition, bumped by its author.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "workspace": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Workspace"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "flow",
+    "steps"
+  ],
+  "title": "Flow",
+  "type": "object"
+}

@@ -1,12 +1,10 @@
 //! Multi-agent flow definitions, CEL conditions and the step state machine.
+//!
+//! [`Flow::from_yaml`] loads a flow file (PLAN §4.9) and checks it: every step has one
+//! kind, ids are unique, loops have a ceiling, and each CEL condition and `{{ }}`
+//! template only reads inputs and step outputs that exist where it runs.
 
-/// Crate name, used by the skeleton smoke test.
-pub const CRATE: &str = env!("CARGO_PKG_NAME");
+pub mod cel;
+pub mod schema;
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn crate_name_is_set() {
-        assert_eq!(super::CRATE, "flow");
-    }
-}
+pub use schema::{Flow, FlowError, Problem, Step, StepKind, json_schema};
