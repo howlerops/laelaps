@@ -24,6 +24,8 @@ check_pins() {
   [[ "$sandbox" =~ ^docker\.io/cloudflare/sandbox:1\.0\.[0-9]+@sha256:[0-9a-f]{64}$ ]] \
     || fail "SANDBOX_IMAGE must be cloudflare/sandbox:1.0.x pinned by digest, got '$sandbox'"
   [[ "$base" =~ @sha256:[0-9a-f]{64}$ ]] || fail "BASE_IMAGE must be pinned by digest, got '$base'"
+  [[ "$(arg BUN_IMAGE)" =~ ^docker\.io/oven/bun:[0-9]+\.[0-9]+\.[0-9]+-debian@sha256:[0-9a-f]{64}$ ]] \
+    || fail "BUN_IMAGE must be oven/bun:<x.y.z>-debian pinned by digest, got '$(arg BUN_IMAGE)'"
   [[ "$(arg RUSTUP_INIT_SHA256)" =~ ^[0-9a-f]{64}$ ]] || fail "RUSTUP_INIT_SHA256 is not a sha256"
   [[ "$(arg RUST_VERSION)" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "RUST_VERSION must be an exact version"
   grep -q '^ARG SM_SHA256$' "$dockerfile" || fail "the Dockerfile must take SM_SHA256 with no default"
@@ -51,7 +53,8 @@ Workspace image build plan
   shim:      $(arg SANDBOX_IMAGE)
   base:      $(arg BASE_IMAGE)
   rust:      $(arg RUST_VERSION) via rustup-init $(arg RUSTUP_VERSION) (sha256 $(arg RUSTUP_INIT_SHA256))
-  adapters:  npm ci --ignore-scripts from adapters/package-lock.json
+  bun:       $(arg BUN_IMAGE)
+  adapters:  npm ci --ignore-scripts from adapters/package-lock.json (claude-agent-acp, codex-acp, omp)
   sm:        bin/sm (x86_64-unknown-linux-musl, built in CI, sha256 passed as SM_SHA256)
   users:     runner (owns /home/runner/.sm, 0700), harness (owns /workspace)
   cmd:       sm --host sandbox

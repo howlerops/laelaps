@@ -8472,6 +8472,23 @@ items:
     verify: []
     evidence: 'merged PR 3 (4d6ae3b): client-gpui parked on branch gpui-final, removed from main and CI'
 
+  - id: M7-011a
+    title: "Workspace image ships omp (Bun) so the default harness runs in a sandbox"
+    milestone: M7
+    phase: P4
+    lane: rust
+    priority: 1
+    owner: leader
+    status: "done"
+    evidence: 'images/workspace: Bun from oven/bun:1.4.5-debian pinned by digest (build.sh checks the pin), @oh-my-pi/pi-coding-agent 19.6.1 in adapters/package-lock.json (187 packages with integrity, no install scripts), /usr/local/bin/omp, omp --version at build. build.sh --dry-run OK; the image job builds it in CI. Report: docs/ledger/reports/M7-011a.md'
+    blocked_on: null
+    deps: [M0-008c]
+    context:
+      - 'docs/PLAN-rev7-omp-herdr-nsh.md'
+    acceptance:
+      - "omp and bun are on PATH in the workspace image, pinned, with no install scripts"
+    verify:
+      - 'bash images/workspace/build.sh --dry-run'
   - id: M7-011
     title: "Workspace image ships omp (Bun) and hc; a sandbox shows up as a Herdr machine via sm connect"
     milestone: M7
@@ -8481,9 +8498,10 @@ items:
     owner: worker
     status: todo
     blocked_on: null
-    deps: [M7-008, M0-008c]
+    deps: [M7-008, M0-008c, M7-011a, M1A-016]
     context:
       - 'docs/PLAN-rev7-omp-herdr-nsh.md'
+      - 'hc is installed from releases.herdr.dev (a manifest with a sha256 per build); that host is not reachable from the leader session, so the hc pin waits on it being allowed or on the sha256 of hc 0.1.23 linux-x86_64'
     acceptance:
       - "a sandbox appears in hc machine ls and runs omp"
     verify: []

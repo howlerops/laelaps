@@ -3,9 +3,9 @@
 # The sprite-machine workspace image (M0-008c, docs/PLAN-v2-ade.md §4.3).
 #
 # Built only in CI (.github/workflows/workspace-image.yml), never on a laptop. Every input is
-# pinned: base images by digest, rustup-init and the `sm` binary by sha256, the ACP adapters by
-# the integrity hashes in adapters/package-lock.json. `build.sh --dry-run` checks the pins
-# without a docker daemon.
+# pinned: base images and Bun by digest, rustup-init and the `sm` binary by sha256, the ACP
+# adapters and omp by the integrity hashes in adapters/package-lock.json. `build.sh --dry-run`
+# checks the pins without a docker daemon.
 #
 # Sandbox SDK 1.0: the image brings its own OS and copies `sandbox-shim` from the
 # cloudflare/sandbox image whose tag matches the `@cloudflare/sandbox` package in
@@ -15,8 +15,12 @@
 
 ARG SANDBOX_IMAGE=docker.io/cloudflare/sandbox:1.0.3@sha256:fc1740c3cba26461f0ab1771287c84018ab2cca43a70ebb823087c85d780aaec
 ARG BASE_IMAGE=docker.io/library/node:24.24.0-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577e25f9cbf303aa6f7
+# Bun for omp (oh-my-pi, the default harness under rev 7; it needs Bun >= 1.4.4).
+ARG BUN_IMAGE=docker.io/oven/bun:1.4.5-debian@sha256:3dddea58e1f8f2240eca906b023fedb944f9a8352515a35309fd0c879fe00aaa
 
 FROM ${SANDBOX_IMAGE} AS sandbox
+
+FROM ${BUN_IMAGE} AS bun
 
 FROM ${BASE_IMAGE}
 
@@ -39,6 +43,10 @@ RUN apt-get update \
 
 # The sandbox shim from the matching cloudflare/sandbox image.
 COPY --from=sandbox /usr/local/bin/sandbox-shim /usr/local/bin/sandbox-shim
+
+# Bun from the pinned oven/bun image, for omp.
+COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
+RUN ln -s /usr/local/bin/bun /usr/local/bin/bunx && bun --version
 
 # Users: `runner` runs `sm` and owns its state (~/.sm, 0700); `harness` runs the agent and owns
 # /workspace. The harness cannot read the runner's credentials.
@@ -72,7 +80,9 @@ RUN cd /opt/adapters \
  && bash check-scripts.sh \
  && ln -s /opt/adapters/node_modules/.bin/claude-agent-acp /usr/local/bin/claude-agent-acp \
  && ln -s /opt/adapters/node_modules/.bin/codex-acp /usr/local/bin/codex-acp \
- && chmod -R a+rX /opt/adapters
+ && ln -s /opt/adapters/node_modules/.bin/omp /usr/local/bin/omp \
+ && chmod -R a+rX /opt/adapters \
+ && HOME=/tmp/omp-check omp --version && rm -rf /tmp/omp-check
 
 # The runner itself: the musl `sm` CI built, checked against SM_SHA256.
 COPY bin/sm /usr/local/bin/sm
