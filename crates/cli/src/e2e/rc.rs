@@ -16,13 +16,18 @@
 //! approval answers through a [`client_core::Outbox`] on the real `/v1` routes.
 //!
 //! The run:
+//! 0. The session starts unshared (`remote: off`); `/rc` is typed by hand and the header turns to
+//!    `remote: on`. The screen is rendered on a ratatui `TestBackend`
+//!    ([`runner::tui::render::screen_text`]) and read by the steps below.
 //! 1. The terminal types a message; the phone finds the session in the hub's list and sees it.
 //! 2. The phone sends a message and an image (`POST /v1/attachments` and a signed PUT first).
-//!    The agent asks for approval; the terminal types a message while the phone answers.
+//!    The agent asks for approval; the terminal types a message while the phone answers. The
+//!    terminal's screen shows the phone's message and the approval as answered by the phone.
 //! 3. The phone sends another message; the agent asks for approval. The tunnel is cut: the
 //!    machine leaves `online`. The phone answers and the terminal types while it is down, and
 //!    nothing moves on the phone. The tunnel is restored; the turn finishes and the queued
-//!    terminal message runs.
+//!    terminal message runs. The terminal's header follows the tunnel: `remote: on (offline)` or
+//!    `(connecting)` while it is down, `remote: on` again after the restore.
 //!
 //! It passes when the transcript the phone follows live and a fresh replay of it from the hub are
 //! the same, with `seq` 1..N without a gap, every message and every agent reply exactly once, both
@@ -47,8 +52,8 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use client_core::sync::Incoming;
 use client_core::{
-    Applied, Cache, Clock, HttpTransport, Intent, IntentState, Outbox, RetryPolicy, Subscription,
-    SubscriptionError, SystemClock, SystemRandom, ThreadSync,
+    Applied, Cache, Clock, Connectivity, HttpTransport, Intent, IntentState, Outbox, RetryPolicy,
+    Subscription, SubscriptionError, SystemClock, SystemRandom, ThreadSync,
 };
 use protocol::tunnel::{
     AnswerStatus, Capabilities, Command, CommandErrorCode, ContentPart, Outcome, Workspace,
@@ -187,6 +192,7 @@ pub async fn runner_main() -> Result<()> {
         machine_id: var("SM_RC_MACHINE")?,
         credential: var("SM_RC_CREDENTIAL")?,
         title: std::env::var("SM_RC_TITLE").unwrap_or_else(|_| SESSION_TITLE.to_owned()),
+        auto_connect: true,
     };
     let runner = Runner::start(&config).await?;
     runner.wait_shared().await?;
@@ -237,6 +243,7 @@ async fn exercise(base: &str) -> Result<()> {
         machine_id: machine_id.clone(),
         credential,
         title: SESSION_TITLE.to_owned(),
+        auto_connect: false,
     })
     .await?;
     let checked = steps(base, &machine_id, &runner).await;
@@ -250,7 +257,20 @@ async fn exercise(base: &str) -> Result<()> {
 
 async fn steps(base: &str, machine_id: &str, runner: &Runner) -> Result<Vec<Envelope>> {
     let api = format!("{base}/v1");
+    println!("== 0. the terminal starts unshared; /rc is typed by hand");
+    runner
+        .wait_screen("remote: off in the header", |screen| {
+            header(screen).contains("remote: off")
+        })
+        .await?;
+    runner.type_line("/rc").await?;
     runner.wait_shared().await?;
+    runner
+        .wait_screen("remote: on in the header", |screen| {
+            header(screen).ends_with("remote: on")
+        })
+        .await?;
+    println!("typed /rc: the session is registered and the header says remote: on");
 
     println!("== 1. the terminal types; the phone finds the session and sees it");
     runner.type_line(USER[0]).await?;
@@ -296,6 +316,15 @@ async fn steps(base: &str, machine_id: &str, runner: &Runner) -> Result<Vec<Enve
     phone
         .until("the approval turn", |seen| finished(seen) == 2)
         .await?;
+    let screen = runner
+        .wait_screen("the phone's message and its approval", |screen| {
+            screen.contains(USER[1]) && answered_by_phone(screen)
+        })
+        .await?;
+    println!(
+        "the terminal shows the phone's message and \"{}\"",
+        answered_line(&screen).unwrap_or_default()
+    );
     // The line typed while the phone's turn ran is queued behind it and runs after it.
     phone
         .until("the typed turn", |seen| finished(seen) == 3)
@@ -312,6 +341,13 @@ async fn steps(base: &str, machine_id: &str, runner: &Runner) -> Result<Vec<Enve
     runner.proxy.cut();
     let state = wait_presence(base, machine_id, |state| state != "online").await?;
     println!("tunnel cut; the hub shows the machine as {state}");
+    runner
+        .wait_screen("remote: on (offline) or (connecting)", |screen| {
+            let header = header(screen);
+            header.contains("remote: on (offline)") || header.contains("remote: on (connecting)")
+        })
+        .await?;
+    println!("the terminal header shows the tunnel down");
     runner.type_line(USER[4]).await?;
     let status = phone.answer(&interrupt, "allow").await?;
     println!("phone answered the approval while the tunnel is down: HTTP {status}");
@@ -324,6 +360,12 @@ async fn steps(base: &str, machine_id: &str, runner: &Runner) -> Result<Vec<Enve
     runner.proxy.restore();
     wait_presence(base, machine_id, |state| state == "online").await?;
     println!("tunnel restored; the machine is online again");
+    runner
+        .wait_screen("remote: on again after the restore", |screen| {
+            header(screen).ends_with("remote: on")
+        })
+        .await?;
+    println!("the terminal header says remote: on again");
     phone
         .until("the cut turn", |seen| finished(seen) == 4)
         .await?;
@@ -356,6 +398,25 @@ async fn steps(base: &str, machine_id: &str, runner: &Runner) -> Result<Vec<Enve
 }
 
 // ---- verification -----------------------------------------------------------------------------
+
+/// The header row of a rendered screen.
+fn header(screen: &str) -> &str {
+    screen.lines().next().unwrap_or_default().trim_end()
+}
+
+/// The rendered line saying who answered the approval, if any.
+fn answered_line(screen: &str) -> Option<&str> {
+    screen
+        .lines()
+        .map(str::trim)
+        .find(|line| line.starts_with("answered:"))
+}
+
+/// The screen shows an approval answered by someone other than the terminal.
+fn answered_by_phone(screen: &str) -> bool {
+    answered_line(screen)
+        .is_some_and(|line| line.contains("(by ") && !line.contains("(by terminal"))
+}
 
 /// The number of `RunFinished{success}` events.
 fn finished(seen: &[Envelope]) -> usize {
@@ -970,7 +1031,12 @@ struct RunnerConfig {
     machine_id: String,
     credential: String,
     title: String,
+    /// Share at start (`autoConnect`), as `rc-runner` does; without, the check types `/rc`.
+    auto_connect: bool,
 }
+
+/// The terminal screen the checks read: wide and tall enough that the whole transcript fits.
+const SCREEN: (u16, u16) = (110, 240);
 
 /// What the terminal session shows, for the checks.
 #[derive(Clone, Default)]
@@ -979,6 +1045,8 @@ struct Snapshot {
     shared: bool,
     /// Every event of the terminal's own log, as the UI saw it.
     events: Vec<Envelope>,
+    /// The rendered screen ([`runner::tui::render::screen_text`]).
+    screen: String,
 }
 
 /// The `sm --rc` session without a terminal.
@@ -993,7 +1061,7 @@ struct Runner {
 }
 
 /// The tunnel and the session link, once the tunnel is built.
-type Slot = Arc<Mutex<Option<(Arc<dyn Upstream>, String)>>>;
+type Slot = Arc<Mutex<Option<(Arc<dyn Upstream>, String, watch::Receiver<Connectivity>)>>>;
 
 struct Parts {
     ui: JoinHandle<()>,
@@ -1006,7 +1074,8 @@ struct Parts {
 
 impl Runner {
     /// Wires `tui::host`'s pieces together: the session, the bridge over an in-process acp-mock,
-    /// the tunnel (through the proxy) and the UI loop, registered at start (`autoConnect`).
+    /// the tunnel (through the proxy) and the UI loop; registered at start with `auto_connect`, else
+    /// by a typed `/rc`.
     async fn start(config: &RunnerConfig) -> Result<Self> {
         let work = TempDir::create()?;
         let project = work.path.join("project");
@@ -1046,10 +1115,10 @@ impl Runner {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .as_ref()
-                    .map(|(upstream, url)| Registration {
+                    .map(|(upstream, url, link)| Registration {
                         upstream: Arc::clone(upstream),
                         url: url.clone(),
-                        link: None,
+                        link: Some(link.clone()),
                     })
                     .ok_or_else(|| "the tunnel is not ready".to_owned());
                 Box::pin(async move { registration })
@@ -1136,14 +1205,19 @@ impl Runner {
         let url = format!("{}/t/{thread_id}", config.base.trim_end_matches('/'));
         *slot
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) =
-            Some((Arc::new(TunnelUpstream(tunnel_sink)), url));
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((
+            Arc::new(TunnelUpstream(tunnel_sink.clone())),
+            url,
+            tunnel_sink.link_state(),
+        ));
 
         let (keys, mut key_rx) = mpsc::channel::<Key>(256);
         let (snap_tx, snapshot) = watch::channel(Snapshot::default());
         let mut app = App::new(
             &thread_id,
-            Settings { auto_connect: true },
+            Settings {
+                auto_connect: config.auto_connect,
+            },
             &thread_id.trim_start_matches("th_").to_ascii_lowercase(),
         );
         let ui = tokio::spawn(async move {
@@ -1180,6 +1254,19 @@ impl Runner {
             .map_err(|_| anyhow!("the session was not shared with the hub within {WAIT:?}"))?
             .map_err(|_| anyhow!("the terminal session ended"))?;
         Ok(())
+    }
+
+    /// Waits until the rendered screen satisfies `ready`; returns it.
+    async fn wait_screen(&self, what: &str, ready: impl Fn(&str) -> bool) -> Result<String> {
+        let mut snapshot = self.snapshot.clone();
+        match tokio::time::timeout(WAIT, snapshot.wait_for(|s| ready(&s.screen))).await {
+            Ok(Ok(s)) => Ok(s.screen.clone()),
+            Ok(Err(_)) => bail!("the terminal session ended while waiting for {what}"),
+            Err(_) => bail!(
+                "the terminal screen did not show {what} within {WAIT:?}:\n{}",
+                self.snapshot().screen
+            ),
+        }
     }
 
     /// The terminal types `line` and presses Enter.
@@ -1242,6 +1329,7 @@ async fn ui_loop(
         snapshot.send_modify(|s| {
             s.shared = matches!(app.remote(), runner::tui::Remote::On { .. });
             s.events.extend(event);
+            s.screen = runner::tui::render::screen_text(app, SCREEN.0, SCREEN.1);
         });
     };
     let start = app.start();

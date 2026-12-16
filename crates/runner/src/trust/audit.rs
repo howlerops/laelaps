@@ -1,6 +1,7 @@
 //! The runner's local audit log: `<state dir>/audit.jsonl`, one JSON object per line with `at`
-//! (UTC, ms), `event` and the event's fields. The protocol has no frame for runner audit events
-//! yet, so trust decisions are kept here (see the M2B-008 report).
+//! (UTC, ms), `event` and the event's fields. It is the record of last resort: while a tunnel
+//! is up, `crate::tunnel::ship_audit` sends each new line to the hub's audit log as an `audit`
+//! frame (tunnel.md §3.6c).
 
 use std::fs;
 use std::io::Write;

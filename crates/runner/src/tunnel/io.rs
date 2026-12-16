@@ -228,6 +228,16 @@ impl TunnelSink {
             .take()
     }
 
+    /// Queues `audit` frame bodies (tunnel.md §3.6c) in order.
+    pub(crate) fn enqueue_audit(&self, bodies: Vec<Value>) -> Result<Vec<u64>, SinkError> {
+        self.shared.enqueue_all(bodies)
+    }
+
+    /// `true` once the tunnel client stopped for good.
+    pub fn is_closed(&self) -> bool {
+        self.shared.closed.load(Ordering::Acquire)
+    }
+
     /// Where the connection to the hub stands, as it changes (`Connecting` until the first
     /// `welcome`).
     pub fn link_state(&self) -> watch::Receiver<Connectivity> {

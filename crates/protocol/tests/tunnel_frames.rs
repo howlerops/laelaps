@@ -219,6 +219,39 @@ fn thread_close_example_roundtrips() {
 }
 
 #[test]
+fn audit_example_roundtrips() {
+    let frame = roundtrip_frame(
+        r#"{
+  "t": "audit",
+  "seq": 130,
+  "event_id": "evt_01JBW58A2K",
+  "action": "trust_declined",
+  "at": "2026-12-16T05:20:01.123Z",
+  "detail": {
+    "dir": "/home/pat/src/app",
+    "by": "prompt"
+  }
+}"#,
+    );
+    match frame {
+        Frame::Audit {
+            seq,
+            action,
+            thread_id,
+            detail,
+            ..
+        } => {
+            assert_eq!(seq, 130);
+            assert_eq!(action, "trust_declined");
+            assert_eq!(thread_id, None);
+            assert_eq!(detail["by"], "prompt");
+        }
+        other => panic!("expected audit, got {other:?}"),
+    }
+    assert!(protocol::tunnel::AUDIT_ACTIONS.contains(&"dispatch_refused"));
+}
+
+#[test]
 fn command_frame_with_prompt_roundtrips() {
     // §3.5 example with the `"...": "per kind, below"` placeholder replaced by the real
     // `prompt` command from §3.5 (the `prompt` example, verbatim).

@@ -109,6 +109,38 @@ pub async fn record(db: &impl Db, event: &Event<'_>) -> Result<(), ApiError> {
     Ok(())
 }
 
+/// Appends one row for an entry a runner sent up (tunnel.md §3.6c): no device, the paired user
+/// if any, `target_kind` `thread` or `machine`. The detail is redacted first.
+pub async fn record_runner(
+    db: &impl Db,
+    entry: &crate::machines::driver::MachineAudit<'_>,
+) -> Result<(), ApiError> {
+    let id = new_id("aud")?;
+    let detail = serde_json::to_string(&redact(&entry.detail))
+        .map_err(|error| ApiError::internal(format!("audit detail: {error}")))?;
+    let (target_kind, target_id) = match entry.thread_id {
+        Some(thread) => ("thread", thread),
+        None => ("machine", entry.machine_id),
+    };
+    db.execute(
+        "INSERT INTO audit_log (id, org_id, actor_user_id, actor_device_id, action, target_kind, \
+         target_id, request_id, detail_json) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?)",
+        &[
+            id.into(),
+            entry.org_id.into(),
+            Param::opt(entry.actor_user_id),
+            Param::Text(entry.action.clone()),
+            target_kind.into(),
+            target_id.into(),
+            entry.request_id.into(),
+            Param::Text(detail),
+        ],
+    )
+    .await
+    .map_err(|error| ApiError::internal(format!("audit: {error}")))?;
+    Ok(())
+}
+
 /// An audit row as the dev read route returns it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {

@@ -21,6 +21,28 @@ use super::app::{App, Remote};
 const DIM: Style = Style::new().fg(Color::DarkGray);
 const BOLD: Style = Style::new().add_modifier(Modifier::BOLD);
 
+/// The screen `app` shows on a `width` x `height` terminal, as text: one line per row, trailing
+/// blanks cut. Drawn through a ratatui `TestBackend`, as the event loop draws a real terminal,
+/// for checks that run without one (`cli e2e rc`).
+pub fn screen_text(app: &App, width: u16, height: u16) -> String {
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height))
+        .expect("a TestBackend terminal");
+    terminal
+        .draw(|frame| render(app, frame.area(), frame.buffer_mut()))
+        .expect("draw on a TestBackend");
+    let buffer = terminal.backend().buffer();
+    let area = buffer.area;
+    (area.top()..area.bottom())
+        .map(|y| {
+            let row: String = (area.left()..area.right())
+                .map(|x| buffer[(x, y)].symbol())
+                .collect();
+            row.trim_end().to_owned()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Draws `app` over all of `area`.
 pub fn render(app: &App, area: Rect, buf: &mut Buffer) {
     Clear.render(area, buf);

@@ -1420,3 +1420,67 @@ fn a_terminal_answer_whose_verdict_was_lost_gets_it_again_and_is_applied_once() 
     assert_eq!(resolved.len(), 1, "resolved once: {resolved:?}");
     assert_eq!(resolved[0]["event"]["outcome"]["option_id"], "allow");
 }
+
+#[test]
+fn runner_audit_frames_land_in_the_audit_log_once_and_bad_ones_are_nacked() {
+    let name = unique("box", "audit");
+    let created = http(
+        "POST",
+        "/v1/machines",
+        true,
+        None,
+        Some(&json!({"name": name, "kind": "sandbox"})),
+    )
+    .json();
+    let machine = created["machine"]["id"].as_str().expect("id").to_owned();
+    let credential = created["credential"]
+        .as_str()
+        .expect("credential")
+        .to_owned();
+    let thread = unique("th", "audit");
+    let event = unique("evt", "audit");
+
+    let mut runner = Runner::first(&machine, &credential);
+    let frame = json!({
+        "t": "audit", "event_id": event, "action": "dispatch_refused",
+        "at": "2026-12-16T05:20:01.123Z", "thread_id": thread,
+        "detail": {"dir": "/src", "reason": "untrusted"},
+    });
+    runner.up_frame(frame.clone());
+    runner.up_frame(json!({
+        "t": "audit", "event_id": unique("evt", "audit_trust"), "action": "trust_granted",
+        "at": "2026-12-16T05:20:02.000Z", "detail": {"dir": "/src"},
+    }));
+    runner.up_frame(json!({
+        "t": "audit", "event_id": unique("evt", "audit_bad"), "action": "lunch",
+        "at": "2026-12-16T05:20:03.000Z", "detail": {},
+    }));
+    runner.read_acks();
+    assert_eq!(runner.nacks.len(), 1, "{:?}", runner.nacks);
+    assert_eq!(runner.nacks[0]["code"], "invalid_envelope");
+
+    // The same frame again (a resend after a lost ack) adds no second row.
+    let saved = runner.crash(None);
+    let mut runner = Runner::connect(&machine, &credential, saved);
+    runner.up_frame(frame);
+    runner.read_acks();
+
+    let audit = http("GET", "/v1/dev/audit?limit=1000", true, None, None);
+    assert_eq!(audit.status, 200, "{}", audit.body);
+    let entries = audit.json()["entries"].as_array().expect("entries").clone();
+    let refused: Vec<&Value> = entries
+        .iter()
+        .filter(|e| e["action"] == "runner.dispatch_refused" && e["target_id"] == thread.as_str())
+        .collect();
+    assert_eq!(refused.len(), 1, "{entries:?}");
+    assert_eq!(refused[0]["target_kind"], "thread");
+    assert_eq!(refused[0]["detail"]["machine_id"], machine.as_str());
+    assert_eq!(refused[0]["detail"]["dir"], "/src");
+    assert!(
+        entries.iter().any(|e| e["action"] == "runner.trust_granted"
+            && e["target_kind"] == "machine"
+            && e["target_id"] == machine.as_str()),
+        "{entries:?}"
+    );
+    assert!(!entries.iter().any(|e| e["action"] == "runner.lunch"));
+}

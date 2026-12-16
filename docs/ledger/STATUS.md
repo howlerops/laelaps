@@ -2,7 +2,7 @@
 
 _Rewritten by `scripts/ledger-status.py` on every ledger commit._
 
-done 221/322 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
+done 224/323 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
 
 ## Per phase
 
@@ -12,7 +12,7 @@ done 221/322 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | P1 | 37 | 37 | 0 |
 | P2 | 81 | 75 | 0 |
 | P3 | 68 | 68 | 0 |
-| P4 | 65 | 28 | 0 |
+| P4 | 66 | 31 | 0 |
 | P5 | 30 | 0 | 0 |
 | P6 | 24 | 0 | 0 |
 | P7 | 5 | 1 | 0 |
@@ -43,7 +43,6 @@ done 221/322 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | M1A-016 | worker | rust | todo | Deploy `sm --host sandbox`: the Workspace DO starts the image with the runner as entrypoint and a short-lived machine credential (env); the runner dials the hub tunnel |
 | M1A-017 | leader | rust | todo | E2E on the deployed preview env: claude-agent-acp in a sandbox with outbound-handler key injection, driven through the hub |
 | M2-002 | worker | rust | todo | hub: secrets via Secrets Store / Worker secrets + envelope encryption in D1 (org settings) |
-| M2B-008c | leader | docs | todo | Spec decision: runner audit events reach the hub (trust granted/declined, dispatch refused) — a tunnel up frame or a TurnEvent |
 | M2-012 | worker | rust | todo | hub: retention via Cron Triggers, secret redaction before persistence, delete/export |
 | M2-013 | worker | rust | todo | hub: Workers Logs / Analytics Engine metrics + rate limiting |
 | M2-015a | worker | rust | todo | hub: Analytics Engine METRICS binding and data points (push failures, auth failures, rate limits) for docs/ops/alerts.md |
@@ -65,7 +64,6 @@ done 221/322 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | M2B-017 | worker | rust | todo | Handoff: Pull to my computer (cloud → local) |
 | M4-review | leader | rust | todo | M4 exit review |
 | M2-003d | human | rust | blocked | Create the GitHub OAuth App for the hub and set its secrets |
-| M2B-019b | worker | rust | todo | cli e2e rc renders the TUI screen (ratatui TestBackend via a runner::tui test driver) and types /rc by hand; covers the rest of M2B-010b |
 | M7-009a | worker | client | todo | nsh web build served by the hub in place of web/: port the PWA/push, attachments, outbox, GitHub sign-in and members specs; retire web/ |
 | M7-011 | worker | rust | todo | Workspace image ships omp (Bun) and hc; a sandbox shows up as a Herdr machine via sm connect |
 | M7-012 | worker | client | todo | nsh app: sandbox screens (checkpoint timeline, terminal, files, preview and lifecycle, credentials and egress allowlist); was M4-011a-e |

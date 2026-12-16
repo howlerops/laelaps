@@ -6,7 +6,22 @@ use serde_json::Value;
 use super::command::Command;
 use super::types::{Actor, ContentPart, Outcome, Workspace};
 
-/// Every tunnel frame. Sequenced frames (`event`, `thread_open`, `thread_close`, `command_result`, `interrupt_answer`, `prompt_submit` up;
+/// The `action`s of an `audit` frame (§3.6c). Anything else is refused.
+pub const AUDIT_ACTIONS: &[&str] = &[
+    "trust_granted",
+    "trust_declined",
+    "trust_removed",
+    "dispatch_refused",
+    "connect_open",
+    "connect_exit",
+    "connect_refused",
+    "spawn_failed",
+];
+
+/// The largest `detail` of an `audit` frame, in bytes of serialized JSON (§3.6c).
+pub const MAX_AUDIT_DETAIL_BYTES: usize = 4096;
+
+/// Every tunnel frame. Sequenced frames (`event`, `thread_open`, `thread_close`, `command_result`, `interrupt_answer`, `prompt_submit`, `audit` up;
 /// `command` down) carry `seq`; the rest do not.
 ///
 /// `ping` and `pong` serialize to exactly `{"t":"ping"}` and `{"t":"pong"}` (§3.7), so the
@@ -61,6 +76,19 @@ pub enum Frame {
         seq: u64,
         event_id: String,
         thread_id: String,
+    },
+    /// Runner → hub: one entry of the runner's own audit log (§3.6c). `action` is one of
+    /// [`AUDIT_ACTIONS`]; the hub stores it as `runner.<action>`.
+    Audit {
+        seq: u64,
+        event_id: String,
+        action: String,
+        /// The runner's clock (informational).
+        at: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread_id: Option<String>,
+        /// A JSON object of at most [`MAX_AUDIT_DETAIL_BYTES`] serialized.
+        detail: Value,
     },
     /// Runner → hub: outcome of a command that could not be applied (§3.6).
     CommandResult {

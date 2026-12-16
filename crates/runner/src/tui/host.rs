@@ -337,6 +337,12 @@ impl Link {
                 tracing::warn!("the tunnel stopped: {error:#}");
             }
         });
+        // The local audit log goes up too (tunnel.md §3.6c); the task ends with the client.
+        tokio::spawn(crate::tunnel::ship_audit(
+            self.state_dir.clone(),
+            sink.clone(),
+            crate::tunnel::SHIP_EVERY,
+        ));
         if let Some(mut refusals) = sink.prompt_refusals() {
             let handle = handle.clone();
             tokio::spawn(async move {

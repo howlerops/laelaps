@@ -2925,6 +2925,7 @@ items:
     title: 'Spec decision: runner audit events reach the hub (trust granted/declined, dispatch refused) — a tunnel up frame or a TurnEvent'
     milestone: M2b
     phase: P4
+    status: "done"
     lane: docs
     owner: leader
     deps: [M2B-008]
@@ -2936,6 +2937,30 @@ items:
       - 'tunnel.md defines how runner audit events reach the hub audit log; implementation item filed'
     verify:
       - 'grep -q audit docs/specs/tunnel.md'
+    evidence: 'docs/specs/tunnel.md 3.6c defines the audit up frame; implementation filed as M2B-008d. Report: docs/ledger/reports/M2B-008c.md'
+
+  - id: M2B-008d
+    title: 'runner audit frame: protocol Frame::Audit, runner sends each audit.jsonl entry up when logged in, Machine DO appends it to audit_log as runner.<action>'
+    milestone: M2b
+    phase: P4
+    status: "done"
+    lane: rust
+    size: S
+    risk: low
+    deps: [M2B-008c]
+    paths:
+      - 'crates/protocol/src/tunnel/**'
+      - 'crates/runner/src/trust/**'
+      - 'crates/runner/src/tunnel/**'
+      - 'crates/hub/src/machines/**'
+    context:
+      - 'docs/specs/tunnel.md §3.6c'
+    acceptance:
+      - 'Frame::Audit round-trips (tunnel_frames, tunnel_strict); an unknown action or a detail over 4 KiB is nacked'
+      - 'trust and dispatch_refused entries made offline reach the hub once after reconnect; the audit_log row has runner.<action>, the paired user, no device (a machine is not a device) and the machine in detail and target; live machine_do test'
+    verify:
+      - 'cargo test -p protocol && cargo test -p runner && bash scripts/hub-test.sh machine_do'
+    evidence: 'Frame::Audit; runner tunnel/audit_ship.rs ships audit.jsonl past a cursor; Machine DO writes runner.<action> rows once per event_id. runner tunnel_client audit test, hub lib 336, live machine_do 19 passed, e2e connect/tracer/rc PASS. Report: docs/ledger/reports/M2B-008d.md'
 
   - id: M2-008g
     title: 'hub privacy: redact secrets in stored prompt parts (tasks table, pending preview); the queued prompt/dispatch command keeps the raw prompt only until delivered'
@@ -7455,6 +7480,7 @@ items:
     title: 'cli e2e rc renders the TUI screen (ratatui TestBackend via a runner::tui test driver) and types /rc by hand; covers the rest of M2B-010b'
     milestone: M2b
     phase: P4
+    status: "done"
     lane: rust
     size: S
     risk: low
@@ -7469,6 +7495,7 @@ items:
       - 'e2e rc asserts the rendered screen shows the phone message, the approval resolved by the phone and remote: on after the restore; /rc typed by hand registers the session'
     verify:
       - 'cargo run -p cli -- e2e rc'
+    evidence: 'runner::tui::render::screen_text draws on a TestBackend; e2e rc types /rc by hand and asserts remote: off/on, the phone message, the approval answered by usr_dev, remote: on (offline) during the cut and remote: on after the restore. cargo run -p cli -- e2e rc PASS. Report: docs/ledger/reports/M2B-019b.md'
 
   - id: WEB-006a
     title: 'web cleanup: GitHub sign-in and members code in their own modules (added to the sw.js shell list); route() idempotent for the #/auth/github return; handle 503 not_configured before redirecting to authorize; refresh the role from the hub after a role change'

@@ -45,7 +45,7 @@ runner                                   Machine DO (hub)                       
 ## 3. Frames
 
 Every frame is an object with a `t` (type) field. Field names are `snake_case`.
-Sequenced frames (`event`, `thread_open`, `thread_close`, `command_result`, `interrupt_answer`, `prompt_submit` up; `command` down) carry
+Sequenced frames (`event`, `thread_open`, `thread_close`, `command_result`, `interrupt_answer`, `prompt_submit`, `audit` up; `command` down) carry
 `seq`; the rest do not.
 
 | Frame            | Direction | Sequenced | Purpose                                                     |
@@ -59,6 +59,7 @@ Sequenced frames (`event`, `thread_open`, `thread_close`, `command_result`, `int
 | `interrupt_answer` | up      | yes       | An interrupt answer typed on the runner (TUI); the hub arbitrates it. |
 | `interrupt_answer_result` | down | no     | The hub's verdict on one `interrupt_answer`.                |
 | `prompt_submit`  | up        | yes       | A prompt typed on the runner (TUI) in a shared session; the hub queues it. |
+| `audit`          | up        | yes       | One entry of the runner's own audit log (trust, refused dispatch, `sm connect`); the hub appends it to the org's audit log. |
 | `command`        | down      | yes       | prompt, approval, dispatch, cancel.                         |
 | `ack`            | both      | no        | Cumulative ack of the peer's stream.                        |
 | `nack`           | down      | no        | The hub rejected one up frame (it still counts as acked).   |
@@ -438,6 +439,49 @@ prompt for the bridge.
   to the bridge, one at a time, as before. This is the only case in which the runner decides
   when its own prompt runs.
 
+### 3.6c `audit` (up)
+
+Decided in M2B-008c. The runner records some decisions only it can make: a workspace trusted,
+declined or untrusted, a dispatch it refused because the workspace is not trusted, an
+`sm connect` pipe opened, ended or failed to start. They are written to its local
+`<state dir>/audit.jsonl` (the record of last resort, kept even with no hub) and, when the
+machine is logged in, also sent up as one `audit` frame each:
+
+```json
+{ "t": "audit", "seq": 130, "event_id": "evt_01JBW58A2K",
+  "action": "trust_declined", "at": "2026-12-16T05:20:01.123Z",
+  "thread_id": null,
+  "detail": { "dir": "/home/pat/src/app", "by": "prompt" } }
+```
+
+Why a frame of its own and not a TurnEvent: these entries are about the machine, not about one
+thread. A trust question is asked before any thread exists, a pipe has no thread, and a refused
+dispatch's thread may never have been accepted. TurnEvents are thread-scoped and appear in the
+thread's history for every reader of it (turn-event.md §2); audit rows are read by org owners
+only. The frame is sequenced, so an entry made while offline waits in the outbox (§5) and
+reaches the hub exactly once (§4); `event_id` dedupes a retransmit on a fresh stream.
+
+- `action` is one of `trust_granted`, `trust_declined`, `trust_removed`, `dispatch_refused`,
+  `connect_open`, `connect_exit`, `connect_refused`, `spawn_failed`. Any other value is
+  `nack{invalid_envelope}`, so a new action is a spec change here first.
+- `at` is the runner's clock (informational; the hub stamps its own `created_at`).
+- `thread_id`, optional: the thread the entry is about (a refused dispatch). It need not be
+  hosted by this machine, and is not checked against §6 rule 2.
+- `detail` is a JSON object of at most 4 KiB serialized; larger is `nack{too_large}`. The runner
+  cuts `sm connect` command lines to its own limit before it records them.
+
+The Machine DO appends one row to `audit_log` per accepted frame: `org_id` of the machine,
+`actor_user_id` the user who paired the machine (`null` before one was recorded),
+`actor_device_id` `null` (a machine is not a device), `action` prefixed `runner.`
+(`runner.trust_declined`), `target_kind` `thread` when `thread_id` is set and `machine`
+otherwise, `target_id` that id, `request_id` the frame's `event_id`, and `detail_json` the
+detail with `machine_id` and the runner's `at` added, redacted by the hub's audit writer like
+any other row. Owners read them with the other audit rows. There is no reply frame;
+the `ack` covers it. The runner never learns whether a row was stored beyond that ack, and
+keeps its local file either way.
+
+The machine identity and the org come from the socket's credential, never from the frame.
+
 ### 3.7 `ack`, `nack`, `presence`, `ping` / `pong`
 
 ```json
@@ -601,7 +645,7 @@ For every up frame, the Machine DO checks, in order:
 
 1. The frame parses and matches this spec; else `close{protocol_error}`.
 2. `event.envelope.thread_id` (or `thread_open.thread_id`, `thread_close.thread_id`, `interrupt_answer.thread_id`, `prompt_submit.thread_id`) is a thread hosted by this
-   machine (registered by `thread_open` or created by a `dispatch` to it); else `nack{forbidden}`.
+   machine (registered by `thread_open` or created by a `dispatch` to it); else `nack{forbidden}`. `audit` is exempt (§3.6c).
 3. The envelope validates against `crates/protocol/schemas/turn-event/envelope.schema.json`
    and its size ≤ 256 KiB; else `nack{invalid_envelope}` / `nack{too_large}`.
 4. The Thread DO accepts it under turn-event.md §5; else `nack{invalid_sequence}`.

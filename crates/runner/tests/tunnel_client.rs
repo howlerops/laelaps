@@ -1974,3 +1974,43 @@ async fn an_answer_not_yet_acked_is_resent_once_after_a_reconnect() {
         "nothing else goes up"
     );
 }
+
+// ---- audit shipping (tunnel.md §3.6c) -------------------------------------------------------
+
+#[tokio::test]
+async fn audit_log_lines_go_up_once_as_audit_frames() {
+    let mut rig = Rig::new().await;
+    let dir = rig._dir.as_ref().unwrap().path().to_path_buf();
+    let mut conn = rig.connect(20_000).await;
+    std::fs::write(
+        dir.join("audit.jsonl"),
+        concat!(
+            r#"{"at":"2026-12-16T05:20:01.123Z","event":"trust_granted","dir":"/src"}"#,
+            "\n",
+            r#"{"at":"2026-12-16T05:20:02.000Z","event":"lunch"}"#,
+            "\n",
+            r#"{"at":"2026-12-16T05:20:03.000Z","event":"dispatch_refused","thread_id":"th_1","dir":"/x"}"#,
+            "\n",
+            r#"{"at":"2026-12-16T05:20:04.000Z","event":"connect_open""#,
+        ),
+    )
+    .unwrap();
+    assert_eq!(runner::tunnel::ship_audit_once(&dir, &rig.sink).unwrap(), 2);
+    let first = conn.recv().await;
+    assert_eq!(first["t"], "audit", "{first}");
+    assert_eq!(first["action"], "trust_granted");
+    assert_eq!(first["detail"]["dir"], "/src");
+    let second = conn.recv().await;
+    assert_eq!(second["action"], "dispatch_refused");
+    assert_eq!(second["thread_id"], "th_1");
+    // Nothing new: nothing sent. The half-written last line waits until it is whole.
+    assert_eq!(runner::tunnel::ship_audit_once(&dir, &rig.sink).unwrap(), 0);
+    let mut log = std::fs::OpenOptions::new()
+        .append(true)
+        .open(dir.join("audit.jsonl"))
+        .unwrap();
+    std::io::Write::write_all(&mut log, b"}\n").unwrap();
+    assert_eq!(runner::tunnel::ship_audit_once(&dir, &rig.sink).unwrap(), 1);
+    assert_eq!(conn.recv().await["action"], "connect_open");
+    assert!(conn.recv_within(Duration::from_millis(200)).await.is_none());
+}
