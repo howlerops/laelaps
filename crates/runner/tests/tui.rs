@@ -1510,6 +1510,8 @@ mod session {
         /// When set, the hub accepts and sends the `approval` command back, as the Thread DO
         /// does for the winner, with the command's `seq`.
         approve_with: Mutex<Option<(Handle, u64)>>,
+        /// When set, the hub's verdict waits until this is notified (a slow hub).
+        hold: Mutex<Option<Arc<tokio::sync::Notify>>>,
     }
 
     impl Upstream for Recording {
@@ -1591,9 +1593,13 @@ mod session {
                 .take()
                 .unwrap_or_else(|| Err("no verdict scripted".to_owned()));
             let approve = self.approve_with.lock().expect("lock").clone();
+            let hold = self.hold.lock().expect("lock").clone();
             let interrupt = interrupt_id.to_owned();
             let outcome = outcome.clone();
             Box::pin(async move {
+                if let Some(hold) = hold {
+                    hold.notified().await;
+                }
                 if let (Ok(HubVerdict::Accepted), Some((handle, seq))) = (&verdict, approve) {
                     handle
                         .hub_command(IncomingCommand {
@@ -1785,7 +1791,33 @@ mod session {
                     }
                     Feed::Connectivity(state) => self.app.set_connectivity(state),
                     Feed::Refused { task_id, message } => self.app.refused(&task_id, &message),
+                    Feed::Answered {
+                        interrupt_id,
+                        result,
+                    } => self.app.answered(&interrupt_id, result),
                     Feed::Reset => panic!("the session never resets"),
+                }
+            }
+        }
+
+        /// Answers through the session as the screen would, and waits for the hub's verdict,
+        /// which a shared session sends as a feed item (other feed items are shown meanwhile).
+        async fn answer_verdict(&mut self, interrupt: &str, outcome: Outcome) -> AnswerResult {
+            let first = self.session.answer(interrupt, outcome).await;
+            if first != AnswerResult::Pending {
+                return first;
+            }
+            loop {
+                let feed = timeout(STEP, self.session.next())
+                    .await
+                    .expect("the verdict arrives")
+                    .expect("the session ended");
+                match feed {
+                    Feed::Answered {
+                        interrupt_id,
+                        result,
+                    } if interrupt_id == interrupt => return result,
+                    other => self.apply(other).await,
                 }
             }
         }
@@ -2517,6 +2549,41 @@ mod session {
         );
     }
 
+    /// A slow hub: the screen keeps taking keys while the terminal's answer waits for the verdict,
+    /// the approval shows as pending meanwhile, and the verdict (then the hub's `approval`
+    /// command) settles it when it comes.
+    #[tokio::test]
+    async fn the_screen_keeps_working_while_a_shared_answer_waits_for_the_hub() {
+        let mut rig = rig(vec![permission_turn("Running.", "All green.")], true).await;
+        rig.start().await;
+        let hold = Arc::new(tokio::sync::Notify::new());
+        *rig.hub.hold.lock().expect("lock") = Some(hold.clone());
+        *rig.hub.verdict.lock().expect("lock") = Some(Ok(HubVerdict::Accepted));
+        *rig.hub.approve_with.lock().expect("lock") = Some((rig.handle.clone(), 7));
+        rig.say_shared("run the tests", 1).await;
+        rig.until("the approval", open_approval).await;
+        let task = rig.app.view().tasks()[0].task_id.clone();
+
+        // Enter returns at once although the hub has not answered.
+        timeout(Duration::from_secs(2), rig.press(Key::Enter))
+            .await
+            .expect("the answer does not block the screen");
+        for c in "next".chars() {
+            rig.press(Key::Char(c)).await;
+        }
+        assert!(screen(&rig.app).contains("next"), "{}", screen(&rig.app));
+        assert!(!rig.task_succeeded(&task));
+
+        hold.notify_one();
+        rig.until("the turn to finish", |app| rig_done(app, &task))
+            .await;
+        let shown = screen_sized(&rig.app, 60, 16);
+        assert!(
+            shown.contains("answered: Allow (by terminal at "),
+            "{shown}"
+        );
+    }
+
     /// The phone answered first: the hub refuses the terminal's answer, the terminal says
     /// "already answered", nothing of the terminal's choice reaches the agent, and the phone's
     /// choice (its `approval` command) is what runs.
@@ -2541,7 +2608,7 @@ mod session {
         let reject = Outcome::Selected {
             option_id: "reject".to_owned(),
         };
-        let result = rig.session.answer(&interrupt, reject.clone()).await;
+        let result = rig.answer_verdict(&interrupt, reject.clone()).await;
         assert_eq!(
             result,
             AnswerResult::AlreadyAnswered {
@@ -2596,7 +2663,7 @@ mod session {
         let allow = Outcome::Selected {
             option_id: "allow".to_owned(),
         };
-        let result = rig.session.answer(&interrupt, allow.clone()).await;
+        let result = rig.answer_verdict(&interrupt, allow.clone()).await;
         assert_eq!(
             result,
             AnswerResult::Failed("the hub has not answered yet".to_owned())
@@ -2612,7 +2679,7 @@ mod session {
 
         *rig.hub.verdict.lock().expect("lock") =
             Some(Ok(HubVerdict::Rejected("expired: too late".to_owned())));
-        let result = rig.session.answer(&interrupt, allow).await;
+        let result = rig.answer_verdict(&interrupt, allow).await;
         assert_eq!(result, AnswerResult::Failed("expired: too late".to_owned()));
     }
 }

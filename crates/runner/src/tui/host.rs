@@ -39,7 +39,7 @@ use crate::settings::Settings;
 use crate::trust::{self, Asker, Audit, TrustStore};
 use crate::tunnel::{Timing, TunnelCommands, TunnelConfig, TunnelSink, tunnel};
 
-/// How long an answer typed here waits for the hub's verdict.
+/// How long an answer typed here waits for the hub's verdict (off the screen's loop).
 const ANSWER_WAIT: Duration = Duration::from_secs(10);
 
 /// How long the tunnel gets to say goodbye at exit.

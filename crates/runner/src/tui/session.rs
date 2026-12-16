@@ -21,7 +21,9 @@
 //!   answer typed here goes up as an `interrupt_answer` and is applied only after the hub accepts
 //!   it, through the `approval` command the hub sends back like it does for a phone's answer.
 //!   If the phone answered first the hub says so ([`AnswerResult::AlreadyAnswered`] with the
-//!   winner) and the agent runs the phone's choice. Only a session that is not shared decides
+//!   winner) and the agent runs the phone's choice. The wait for that verdict runs off the
+//!   screen's loop: the answer returns [`AnswerResult::Pending`] and the verdict comes back as a
+//!   [`Feed::Answered`] item. Only a session that is not shared decides
 //!   alone: the first answer to reach its own log wins, and the bridge refuses a second
 //!   command (`unknown_interrupt`).
 
@@ -602,14 +604,27 @@ impl Backend for Session {
         };
         // Shared: the hub decides. Nothing is applied here; the hub's `approval` command (which
         // reaches the log and the agent like a phone's answer) is the only way it gets applied.
+        // The verdict can take up to the answer wait (a reconnect, a slow hub), so it is awaited
+        // off the UI loop and comes back as a feed item.
         if let Some(upstream) = inner.upstream.clone() {
             let thread_id = inner.thread_id.clone();
+            let feed = inner.feed.clone();
+            let interrupt_id = interrupt_id.to_owned();
             drop(inner);
-            return match upstream.answer(&thread_id, interrupt_id, &outcome).await {
-                Ok(HubVerdict::Accepted) => AnswerResult::Accepted,
-                Ok(HubVerdict::AlreadyAnswered { by }) => AnswerResult::AlreadyAnswered { by },
-                Ok(HubVerdict::Rejected(message)) | Err(message) => AnswerResult::Failed(message),
-            };
+            tokio::spawn(async move {
+                let result = match upstream.answer(&thread_id, &interrupt_id, &outcome).await {
+                    Ok(HubVerdict::Accepted) => AnswerResult::Accepted,
+                    Ok(HubVerdict::AlreadyAnswered { by }) => AnswerResult::AlreadyAnswered { by },
+                    Ok(HubVerdict::Rejected(message)) | Err(message) => {
+                        AnswerResult::Failed(message)
+                    }
+                };
+                let _ = feed.send(Feed::Answered {
+                    interrupt_id,
+                    result,
+                });
+            });
+            return AnswerResult::Pending;
         }
         // Not shared: the first answer to reach this log wins.
         // In the log first, so the bridge's events that follow come after it.

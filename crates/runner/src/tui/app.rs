@@ -54,6 +54,9 @@ pub enum Remote {
 #[derive(Debug, Clone, PartialEq)]
 pub enum AnswerResult {
     Accepted,
+    /// Sent to the hub; its verdict comes later as [`super::driver::Feed::Answered`], so the
+    /// screen keeps drawing and taking keys meanwhile. The answer stays marked pending.
+    Pending,
     /// `409 already_resolved`: another device answered first. `by` is who, when the hub said.
     AlreadyAnswered {
         by: Option<Actor>,
@@ -367,6 +370,8 @@ impl App {
         match result {
             // The hub's `InterruptResolved` follows and clears the pending mark.
             AnswerResult::Accepted => {}
+            // The verdict follows as a feed item; the pending mark stays until then.
+            AnswerResult::Pending => {}
             AnswerResult::AlreadyAnswered { by } => {
                 let winner = by.unwrap_or_else(|| Actor {
                     kind: ActorKind::User,
