@@ -6432,6 +6432,7 @@ items:
     title: 'Triggers: manual, GitHub webhooks, Cron Triggers'
     milestone: M5c
     phase: P6
+    status: "done"
     deps: [M5C-002, M2-003b]
     paths:
       - 'crates/hub/src/triggers/**'
@@ -6444,6 +6445,7 @@ items:
       - 'GitHub webhook signature verified; issue labelled / PR comment `/agent` / CI failed start a flow with mapped inputs; schedules run from the scheduled() handler (Cron Triggers) with jitter and an overlap policy'
     verify:
       - 'bash scripts/hub-test.sh triggers'
+    evidence: 'GitHub webhook signature (HMAC-SHA256, constant time) checked; issue labelled, /agent PR comment and CI failed start a flow with templated inputs once per delivery; schedules swept by the */5 Cron Trigger with stable jitter and an overlap policy; manual runs. Native 19 tests; live bash scripts/hub-test.sh triggers 2 passed. Report: docs/ledger/reports/M5C-013.md'
 
   - id: M5C-014
     title: 'Built-in templates incl. ledger (leader/worker/review)'

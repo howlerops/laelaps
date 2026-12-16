@@ -512,6 +512,46 @@ other field is **400**. A shorter period applies on the next sweep, which reache
 within a few runs (50 threads a run). Audited as `org.retention.set` with the old and new
 values.
 
+### 5.14 Flow triggers
+
+What starts a flow run besides a person (plan §4.9). A trigger has a unique `name` in the org,
+a `flow` (the flow file, YAML, at most 64 KiB), `inputs` (input templates) and a `kind`:
+`manual`, `github` or `schedule`. In `inputs`, a string that is exactly `{{path}}` takes the
+value at that path with its JSON type (`null` when missing); text around a template makes it
+text (`""` when missing). Paths read `{event, trigger: {id, name, kind}, fired_at_ms}`.
+
+**`GET /v1/triggers`** (member) → 200 `{ "triggers": [...] }`, by name. Never the webhook secret.
+
+**`PUT /v1/triggers/{name}`** (admin) `{ "kind", "flow", "inputs"?, "enabled"?, "github"?,
+"schedule"?, "rotate_secret"? }` → **201** new or 200 replaced, `{ "trigger" }`.
+- `github: { "repo": "owner/name", "on": [...], "label"? }`, `on` from `issue_labelled`,
+  `pr_comment` (a person's comment on a pull request that starts with `/agent`; `event.command`
+  is the rest) and `ci_failed` (`workflow_run` completed with conclusion `failure`). `label`
+  goes only with `issue_labelled`. The answer has `trigger.webhook_path`, and `webhook_secret`
+  (`whsec_...`) when the trigger is new or `rotate_secret` is true: the only time the hub
+  shows it. Point a repository webhook (content type JSON, those events) at the path with that
+  secret. Needs the master key (**503** `not_configured` without it).
+- `schedule: { "cron", "jitter"?, "overlap"? }`: five fields, UTC (minute hour day month
+  weekday; `*`, lists, ranges, steps); `jitter` 0 to 3600 seconds, the same delay every time
+  for a given trigger and time; `overlap` `skip` (default: a time is skipped while the last run
+  still goes) or `allow`. The Cron Trigger sweeps due schedules every five minutes; a missed
+  time is not caught up. The trigger shows `next_at_ms` and `next_due_ms` (with the jitter).
+- A trigger's kind does not change (**409**); an org keeps at most 100 (**409**
+  `limit_reached`). Audited as `flow_trigger.set`.
+
+**`DELETE /v1/triggers/{name}`** (admin) → 200 `{ "deleted": name }`. Audited
+`flow_trigger.delete`.
+
+**`POST /v1/triggers/{name}/run`** (member) `{ "inputs"? }` → **201** `{ "run_id", "trigger" }`.
+Any kind, on or off; `inputs` replace the rendered ones key by key. A flow the engine refuses
+is **400**. Audited `flow_trigger.run`.
+
+**`POST /v1/hooks/github/{trigger_id}`** (no session; GitHub's `X-Hub-Signature-256` is the
+check, **401** when it does not match) → 202 `{ "run_id" }` started, 202 `{ "ignored" }` for
+an event the trigger does not start on (or when it is off), 200 for `ping`, and 200
+`{ "run_id", "duplicate": true }` for a delivery id (`X-GitHub-Delivery`) seen before. A start
+that fails lets go of the delivery id, so GitHub's redelivery tries again.
+
 ## 6. Who emits what
 
 | Event                                             | Emitted by | When                                                                                                                  |

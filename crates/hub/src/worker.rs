@@ -63,6 +63,7 @@ pub fn router(env: Env) -> Router {
         .merge(crate::dev_fixtures::routes::routes())
         .merge(crate::fleet::routes::routes())
         .merge(crate::flows::routes::routes())
+        .merge(crate::triggers::routes::trigger_routes())
         .fallback(not_found)
         .layer(middleware::from_fn_with_state(
             SendWrapper::new(env.clone()),
@@ -90,8 +91,13 @@ async fn queue(
 /// The Cron Trigger (wrangler.toml `[triggers]`): purges expired device pairings and old
 /// attempt counters, expired GitHub sign-in requests, codes and invites (M2-003e), old NOTIFY retry records (M2-011b) and attachments never uploaded (M2-009a), re-wraps org credentials during a master key rotation
 /// (M2-002), prunes old thread events and terminal output (M2-012c), and reconciles the task index (M2-010a).
+/// Every run also sweeps due flow schedules (M5C-013); the five-minute cron does only that.
 #[event(scheduled)]
-async fn scheduled(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
+async fn scheduled(event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
+    crate::triggers::routes::sweep_scheduled(&env).await;
+    if event.cron() == crate::triggers::SWEEP_CRON {
+        return;
+    }
     crate::devices::routes::purge_scheduled(&env).await;
     crate::auth::github_routes::purge_scheduled(&env).await;
     purge_subscribe_tickets(&env).await;
