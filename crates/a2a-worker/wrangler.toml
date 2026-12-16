@@ -30,6 +30,12 @@ name = "THREAD"
 class_name = "Thread"
 script_name = "sm-hub"
 
+# M5C-012: published flows run on the Flow DOs of the sm-hub-flows Worker (crates/flows-worker).
+[[durable_objects.bindings]]
+name = "FLOW"
+class_name = "Flow"
+script_name = "sm-hub-flows"
+
 [[d1_databases]]
 binding = "DB"
 database_name = "sm-hub"
@@ -84,6 +90,11 @@ name = "THREAD"
 class_name = "Thread"
 script_name = "sm-hub-production"
 
+[[env.production.durable_objects.bindings]]
+name = "FLOW"
+class_name = "Flow"
+script_name = "sm-hub-flows-production"
+
 [[env.production.d1_databases]]
 binding = "DB"
 database_name = "sm-hub"
@@ -123,6 +134,12 @@ name = "sm-hub-a2a-production"
 workers_dev = false
 preview_urls = false
 build = { cwd = "../a2a-worker", command = "env ${HUB_WASM_TARGET_DIR:+CARGO_TARGET_DIR=$HUB_WASM_TARGET_DIR} worker-build --profile wasm-release && ${HUB_STRIP_BIN:-${CARGO_TARGET_DIR:-../../target}/debug/cli} wasm strip-names build/index_bg.wasm" }
+
+# The Flow DO Worker is deployed before both (deploy-hub.yml), so the bootstrap binds it too.
+[[env.bootstrap.durable_objects.bindings]]
+name = "FLOW"
+class_name = "Flow"
+script_name = "sm-hub-flows-production"
 
 [[env.bootstrap.d1_databases]]
 binding = "DB"

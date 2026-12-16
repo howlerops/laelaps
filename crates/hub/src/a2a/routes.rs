@@ -45,6 +45,11 @@ pub fn a2a_routes() -> Router<AppState> {
         .route("/v1/a2a/agents/{name}", put(run).delete(run))
         .route("/a2a/agents/{id}/.well-known/agent-card.json", get(run))
         .route("/a2a/agents/{id}", post(run))
+        // Flows as A2A agents (M5C-012, `flows.rs`).
+        .route("/v1/a2a/flows", get(run))
+        .route("/v1/a2a/flows/{name}", put(run).delete(run))
+        .route("/a2a/flows/{id}/.well-known/agent-card.json", get(run))
+        .route("/a2a/flows/{id}", post(run))
         // Push webhooks from outside agents (M2-006, `push_in.rs`).
         .route("/a2a/push/{id}", post(run))
         // The registry of agents (M2-004, `registry.rs`).
@@ -52,6 +57,89 @@ pub fn a2a_routes() -> Router<AppState> {
         .route("/v1/agents/{id}", delete(run))
         .route("/v1/agents/{id}/refresh", post(run))
         .route("/v1/agents/{id}/messages", post(run))
+}
+
+/// The Flow DOs (crates/flows-worker), through their stubs (M5C-012).
+pub(crate) struct FlowDo<'a>(pub(crate) &'a Env);
+
+/// The Flow DO a flow file is checked on: `check` touches no storage.
+const CHECK_RUN: &str = "fr_check";
+
+fn flow_answer(status: u16, text: String) -> Result<String, ApiError> {
+    match status {
+        200..=299 => Ok(text),
+        _ => Err(answer_error(status, &text)),
+    }
+}
+
+impl FlowDo<'_> {
+    async fn call(
+        &self,
+        run_id: &str,
+        method: Method,
+        rest: &str,
+        body: Option<&Value>,
+    ) -> Result<(u16, String), ApiError> {
+        crate::machines::internal::call(
+            self.0,
+            crate::flows::FLOW_BINDING,
+            run_id,
+            method,
+            &format!("/internal/flows/{run_id}{rest}"),
+            body,
+        )
+        .await
+        .map_err(|error| ApiError::internal(format!("flow run: {error}")))
+    }
+}
+
+impl super::flows::FlowHost for FlowDo<'_> {
+    async fn check(&self, flow: &str) -> Result<Value, ApiError> {
+        let body = serde_json::json!({ "flow": flow });
+        let (status, text) = self
+            .call(CHECK_RUN, Method::Post, "/check", Some(&body))
+            .await?;
+        let text = flow_answer(status, text)?;
+        serde_json::from_str(&text)
+            .map_err(|error| ApiError::internal(format!("flow check: {error}")))
+    }
+
+    async fn start(
+        &self,
+        run_id: &str,
+        flow: &str,
+        inputs: &serde_json::Map<String, Value>,
+    ) -> Result<(), ApiError> {
+        let body = serde_json::json!({ "flow": flow, "inputs": inputs });
+        let (status, text) = self
+            .call(run_id, Method::Post, "/start", Some(&body))
+            .await?;
+        match status {
+            // 409: it has started already (a retried message).
+            409 => Ok(()),
+            _ => flow_answer(status, text).map(|_| ()),
+        }
+    }
+
+    async fn state(&self, run_id: &str) -> Result<Option<Value>, ApiError> {
+        let (status, text) = self.call(run_id, Method::Get, "", None).await?;
+        if status == 404 {
+            return Ok(None);
+        }
+        let text = flow_answer(status, text)?;
+        serde_json::from_str(&text)
+            .map(Some)
+            .map_err(|error| ApiError::internal(format!("flow state: {error}")))
+    }
+
+    async fn cancel(&self, run_id: &str) -> Result<(), ApiError> {
+        let (status, text) = self.call(run_id, Method::Post, "/cancel", None).await?;
+        match status {
+            // 409: it has ended.
+            409 => Ok(()),
+            _ => flow_answer(status, text).map(|_| ()),
+        }
+    }
 }
 
 /// The Thread DOs, through their stubs (the push notification consumer reads tasks with it too).
@@ -281,6 +369,58 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
                 .map_err(|error| ApiError::new(503, "unavailable", format!("queue: {error}")))?;
             return Ok(json(202, push_in::accepted_body()));
         }
+        if let Some(rest) = path.strip_prefix("/a2a/flows/") {
+            // A published flow (M5C-012): its card or one JSON-RPC request.
+            let (id, card) = match rest.strip_suffix("/.well-known/agent-card.json") {
+                Some(id) => (id, true),
+                None => (rest, false),
+            };
+            let key = authenticate_key(&db, authorization(headers), now).await?;
+            let flow = super::flows::flow_for(&db, &key, id).await?;
+            if card {
+                return Ok(json(200, flow.card(&origin)));
+            }
+            let version = headers
+                .get(VERSION_HEADER)
+                .and_then(|value| value.to_str().ok());
+            let host = FlowDo(&env);
+            let mut backend = super::flows::FlowBackend {
+                db: &db,
+                host: &host,
+                key: &key,
+                flow: &flow,
+                now_ms: now,
+            };
+            let extensions = a2a_edge::server::ext::requested(
+                headers
+                    .get(a2a_edge::server::ext::EXTENSIONS_HEADER)
+                    .and_then(|value| value.to_str().ok()),
+            );
+            if let Some(call) = a2a_edge::server::stream::streaming_call(version, &bytes) {
+                let (id, call) = match call {
+                    Ok(call) => call,
+                    Err(body) => return Ok(json(200, body)),
+                };
+                let target: std::pin::Pin<Box<dyn std::future::Future<Output = _> + '_>> =
+                    Box::pin(backend.stream_target(id.clone(), call));
+                return Ok(match target.await {
+                    Ok(stream) => {
+                        match stream::open_flow(&env, stream.with_extensions(extensions)).await {
+                            Ok(response) => response,
+                            Err(error) => json(200, rpc_error_body(id, error)),
+                        }
+                    }
+                    Err(error) => json(200, a2a_edge::server::rpc::error_body(id, error)),
+                });
+            }
+            let answer: std::pin::Pin<Box<dyn std::future::Future<Output = Value> + '_>> =
+                Box::pin(a2a_edge::server::rpc::handle(&mut backend, version, &bytes));
+            let mut answer = answer.await;
+            if !extensions {
+                a2a_edge::server::ext::answer(&mut answer);
+            }
+            return Ok(json(200, answer));
+        }
         if let Some(rest) = path.strip_prefix("/a2a/agents/") {
             // A client with an A2A key: the card or one JSON-RPC request.
             let (id, card) = match rest.strip_suffix("/.well-known/agent-card.json") {
@@ -364,6 +504,22 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
                     &caller,
                     agent_id,
                     &body,
+                    now,
+                    &request_id,
+                ));
+            return answer.await.map(|(status, body)| json(status, body));
+        }
+        if super::flows::is_flows_path(&path) {
+            let host = FlowDo(&env);
+            let answer: std::pin::Pin<Box<dyn std::future::Future<Output = _> + '_>> =
+                Box::pin(super::flows::handle(
+                    &db,
+                    &host,
+                    &caller,
+                    &policy,
+                    &method,
+                    &body,
+                    &origin,
                     now,
                     &request_id,
                 ));

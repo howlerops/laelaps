@@ -124,3 +124,13 @@ the task works or waits, and the whole `task` once it is final, with its artifac
 history. Text deltas and tool updates are not pushed one by one; a client that wants them reads
 the task (`GetTask`) or subscribes (`SubscribeToTask`). Our extension's parts go only to a client
 that asks for them on a request, so pushed tasks are plain A2A.
+
+## Flows as agents (M5C-012)
+
+A flow published as an agent ([client-api.md §5.15](client-api.md)) has no TurnEvent log of its
+own: its task is projected from the flow run's state. The run's steps map as a fleet agent's turn
+does (a run that starts is `WORKING`, one that ends is final), and each succeeded step with an
+output adds one artifact, `step:{path}` (plus `:{iteration}` in a loop), whose one data part is the
+step's output and whose metadata holds `stepId`, `iteration` and `attempt`. A stream sends each
+artifact once, as an `artifactUpdate` with `lastChunk: true`, when its step finishes. Our
+extension's parts go only to a client that asks for them, as above.

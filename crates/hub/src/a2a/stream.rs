@@ -71,3 +71,78 @@ pub async fn open(env: &Env, thread_id: &str, stream: TaskStream) -> Result<Resp
     }
     Ok(response.into())
 }
+
+/// How often a flow's stream reads the run, and for how long at most (M5C-012).
+const FLOW_READ_EVERY_MS: u64 = 1_000;
+const FLOW_MAX_READS: u32 = 600;
+/// An SSE comment after this many quiet reads, so nothing between closes an idle stream.
+const FLOW_KEEPALIVE_READS: u32 = 15;
+
+/// A published flow's streaming answer: the run's state read from its Flow DO about once a
+/// second, through [`super::flows::FlowStream`]. It ends when the run ends or waits on a gate,
+/// or after ten minutes; the client resumes with `SubscribeToTask`.
+pub async fn open_flow(env: &Env, stream: super::flows::FlowStream) -> Result<Response, ApiError> {
+    let internal = |error: worker::Error| ApiError::internal(format!("flow stream: {error}"));
+    let extensions_on = stream.extensions();
+    let first = {
+        let mut stream = stream;
+        let host = super::routes::FlowDo(env);
+        let state = super::flows::FlowHost::state(&host, stream.run_id()).await?;
+        let text = stream
+            .read_value(state)
+            .map_err(|error| ApiError::internal(error.message))?;
+        (text, stream)
+    };
+    let env = env.clone();
+    let body = futures_util::stream::unfold(
+        (Some(first.0), first.1, env, 0u32, 0u32),
+        |(mut pending, mut stream, env, mut reads, mut quiet)| async move {
+            loop {
+                if let Some(text) = pending.take()
+                    && !text.is_empty()
+                {
+                    return Some((
+                        Ok::<Vec<u8>, worker::Error>(text.into_bytes()),
+                        (None, stream, env, reads, 0),
+                    ));
+                }
+                if stream.done() || reads >= FLOW_MAX_READS {
+                    return None;
+                }
+                worker::Delay::from(std::time::Duration::from_millis(FLOW_READ_EVERY_MS)).await;
+                reads += 1;
+                let host = super::routes::FlowDo(&env);
+                let state = super::flows::FlowHost::state(&host, stream.run_id()).await;
+                let text = match state.map(|state| stream.read_value(state)) {
+                    Ok(Ok(text)) => text,
+                    _ => return None,
+                };
+                if text.is_empty() {
+                    quiet += 1;
+                    if quiet >= FLOW_KEEPALIVE_READS {
+                        quiet = 0;
+                        pending = Some(": keepalive\n\n".to_owned());
+                    }
+                } else {
+                    pending = Some(text);
+                }
+            }
+        },
+    );
+    let mut response = worker::Response::from_stream(body).map_err(internal)?;
+    let headers = response.headers_mut();
+    headers
+        .set("Content-Type", EVENT_STREAM)
+        .map_err(internal)?;
+    headers.set("Cache-Control", "no-store").map_err(internal)?;
+    headers.set("X-Accel-Buffering", "no").map_err(internal)?;
+    if extensions_on {
+        headers
+            .set(
+                a2a_edge::server::ext::EXTENSIONS_HEADER,
+                a2a_edge::server::EXT_TURN_EVENT,
+            )
+            .map_err(internal)?;
+    }
+    Ok(response.into())
+}

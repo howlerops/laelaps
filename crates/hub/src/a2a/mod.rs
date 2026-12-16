@@ -20,6 +20,8 @@
 //! `DELETE /v1/a2a/agents/{name}` (admin, `a2a_agent.delete`). A2A calls have no person to
 //! audit; `a2a_tasks` is their record.
 //!
+//! Flows published as A2A agents (M5C-012) are `flows.rs`, at `/a2a/flows/{id}`.
+//!
 //! The edge in (M2-004) is `registry.rs`: the org's registry of agents at `/v1/agents`, with the
 //! URL guard and card checks for outside (`byo`) agents.
 
@@ -51,6 +53,7 @@ use crate::db::{Db, DbError, Param, Role, Row, int, opt_text, text};
 use crate::dispatch;
 use crate::threads::ApiError;
 
+pub mod flows;
 pub mod ingest;
 pub mod push_in;
 pub mod push_out;
@@ -73,6 +76,9 @@ mod tests;
 
 #[cfg(test)]
 mod registry_tests;
+
+#[cfg(test)]
+mod flows_tests;
 
 /// Every A2A key starts with this.
 pub const KEY_PREFIX: &str = "sma_";
@@ -175,6 +181,14 @@ pub fn a2a_policy(method: &str, path: &str) -> Option<OrgPolicy> {
         ("DELETE", ["v1", "a2a", "agents", name]) => {
             make(Role::Admin, Some("a2a_agent.delete"), Some(name))
         }
+        // Flows as A2A agents (M5C-012, `flows.rs`).
+        ("GET", ["v1", "a2a", "flows"]) => make(Role::Member, None, None),
+        ("PUT", ["v1", "a2a", "flows", name]) => {
+            make(Role::Admin, Some("a2a_flow.set"), Some(name))
+        }
+        ("DELETE", ["v1", "a2a", "flows", name]) => {
+            make(Role::Admin, Some("a2a_flow.delete"), Some(name))
+        }
         // The registry of agents (M2-004, `registry.rs`).
         ("GET", ["v1", "agents"]) => make(Role::Member, None, None),
         ("POST", ["v1", "agents"]) => make(Role::Admin, Some("agent.create"), None),
@@ -218,8 +232,9 @@ pub async fn handle(
     now_ms: i64,
     request_id: &str,
 ) -> Result<(u16, Value), ApiError> {
-    if registry::is_registry_path(path) {
-        // Served by `registry::handle`, which also needs the network.
+    if registry::is_registry_path(path) || flows::is_flows_path(path) {
+        // Served by `registry::handle` and `flows::handle`, which also need the network or
+        // the Flow DOs.
         return Err(ApiError::not_found(format!("no route for {method} {path}")));
     }
     let target = policy.target.as_deref().unwrap_or_default();
