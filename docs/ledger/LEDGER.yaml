@@ -2941,6 +2941,7 @@ items:
     title: 'hub privacy: redact secrets in stored prompt parts (tasks table, pending preview); the queued prompt/dispatch command keeps the raw prompt only until delivered'
     milestone: M2
     phase: P4
+    status: "done"
     lane: rust
     size: S
     risk: medium
@@ -2954,6 +2955,7 @@ items:
       - 'TaskRecord.parts and the GET /pending preview are stored/served redacted (threads::redact); the outbound prompt/dispatch command carries the raw text to the runner and its stored copy is dropped (or redacted) once acked; tests'
     verify:
       - 'cargo test -p hub'
+    evidence: 'Stored task parts and previews are redacted (redact_parts, preview redacted before the 80-char cut); the raw prompt lives only in the unacked command row, deleted on ack (MemoryStore and SQLite). threads:: 57 passed. Report: docs/ledger/reports/M2-008g.md'
 
   - id: SPEC-006
     title: 'Spec: browser-usable auth for the thread subscription (single-use subscribe ticket)'
@@ -4422,7 +4424,7 @@ items:
     title: 'client-core: shared upload helper (Uploader/HttpUploader + checks) for desktop, CLI and web parity'
     milestone: M3
     phase: P4
-    status: "todo"
+    status: "done"
     lane: client
     size: S
     risk: low
@@ -4433,6 +4435,8 @@ items:
       - 'crates/client-gpui/src/compose/attach.rs'
     acceptance:
       - 'client-gpui uses the client-core helper; tests moved'
+    evidence: 'dropped: client-gpui removed under D2 (Herdr is the main app); the shared upload helper is M3-017c'
+
   - id: M3-006d
     title: 'composer: new task from attachments alone; image thumbnail in the chip; byte-level upload progress; re-sign attachment URLs older than 24 h before send'
     milestone: M3
@@ -4543,7 +4547,7 @@ items:
     title: 'spec + ACP mapping: usage carries turn_tokens/total_tokens (input/output) and the mapping emits turn_cost'
     milestone: M3
     phase: P4
-    status: "todo"
+    status: "done"
     lane: rust
     size: S
     risk: medium
@@ -4556,11 +4560,13 @@ items:
       - 'crates/client-gpui/tests/plan_usage.rs'
     acceptance:
       - 'turn-event.md §4.6 documents token fields; mapping fills them from ACP usage when present; the usage widget prefers them over context growth (tests)'
+    evidence: 'Re-scoped under D2 (the gpui usage widget is gone): the ACP mapping emits usage.turn_cost (task share of the cumulative cost; left out when the start is unknown, null after a currency change); turn-event.md 4.6 says so. Tokens not mapped: ACP has them only in the unstable PromptResponse.usage. golden_acp_turn 82 passed. Report: docs/ledger/reports/M3-009b.md'
+
   - id: M3-009c
     title: 'client-core: record usage at each task start so per-turn figures survive a batch replay (move UsageTracker logic)'
     milestone: M3
     phase: P4
-    status: "todo"
+    status: "done"
     lane: client
     size: S
     risk: low
@@ -4572,6 +4578,7 @@ items:
       - 'crates/client-gpui/tests/plan_usage.rs'
     acceptance:
       - 'Replaying a thread in one batch gives the same per-turn figures as live (test)'
+    evidence: 'dropped: UsageTracker lived in client-gpui, removed under D2; the usage state is replay-safe as a document and turn_cost now comes from the mapping (M3-009b)'
 
   - id: M3-010
     title: 'client: diff viewer'
@@ -7183,6 +7190,7 @@ items:
     title: 'client-core: send_prompt and upload_attachment helpers (POST prompts, POST /v1/attachments + PUT); e2e checks use them'
     milestone: M3
     phase: P4
+    status: "done"
     lane: rust
     size: S
     risk: low
@@ -7198,11 +7206,13 @@ items:
     verify:
       - 'cargo test -p client-core'
       - 'cargo run -p cli -- e2e attachments'
+    evidence: 'client-core send_prompt and upload_attachment with typed HubRequestError/UploadError and size and mime checks before the POST; e2e attachments uses them. 5 tests against an axum fake hub; cargo run -p cli -- e2e attachments PASS. Report: docs/ledger/reports/M3-017c.md'
 
   - id: M2B-010d
     title: 'tunnel: interrupt_answer_result survives a reconnect (the hub re-sends the stored verdict for a duplicate answer_id; no 10 s timeout in the TUI)'
     milestone: M2b
     phase: P4
+    status: "done"
     lane: rust
     size: S
     risk: medium
@@ -7222,7 +7232,27 @@ items:
     verify:
       - 'bash scripts/hub-test.sh machine_do'
       - 'cargo test -p runner --test tui'
+    evidence: 'The runner queues again each answer still waiting whose frame the hub processed (same answer_id, new frame) on every connection; the Machine DO sends every interrupt_answer, a seen event_id too, to the Thread DO, whose idempotency record replays the first verdict. Spec 3.6a; native, tunnel_client and live machine_do (17 passed, drop between answer and result, resumed and fresh). Report: docs/ledger/reports/M2B-010d.md'
 
+
+  - id: M2B-010f
+    title: 'tui: answer without blocking the screen (the verdict arrives as a feed item, no inline wait)'
+    milestone: M2b
+    phase: P4
+    status: "todo"
+    lane: rust
+    size: S
+    risk: low
+    deps: [M2B-010d]
+    paths:
+      - 'crates/runner/src/tui/**'
+      - 'crates/runner/tests/tui.rs'
+    context:
+      - 'docs/ledger/reports/M2B-010d.md (Limits)'
+    acceptance:
+      - 'The TUI keeps drawing and taking keys while an answer waits; the verdict or the approval command updates the card; test'
+    verify:
+      - 'cargo test -p runner --test tui'
   - id: M2B-010e
     title: 'hub: a terminal answer is attributed to the paired user (resolved_by carries the user id, name "terminal") instead of local:<machine_id>'
     milestone: M2b
@@ -7842,6 +7872,7 @@ items:
     title: 'runner: TunnelSink::thread_open takes the running task; tui/host.rs stops building the frame itself; cli e2e rc passes the session task'
     milestone: M2b
     phase: P4
+    status: "done"
     lane: rust
     size: S
     risk: low
@@ -7857,6 +7888,7 @@ items:
     verify:
       - 'cargo test -p runner'
       - 'cargo run -p cli -- e2e rc'
+    evidence: 'TunnelSink::thread_open_running is the one builder of thread_open (optional running_task); thread_open and the TUI host open_running call it. runner tests pass, new tunnel_client test, e2e rc PASS. Report: docs/ledger/reports/M2B-019g.md'
 
   - id: M3-004c
     title: 'runner: a thread keeps its effective (capped) permission mode across an idle-close reopen, instead of falling back to the looser local mode'
