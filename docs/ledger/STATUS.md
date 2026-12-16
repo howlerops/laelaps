@@ -2,7 +2,7 @@
 
 _Rewritten by `scripts/ledger-status.py` on every ledger commit._
 
-done 244/326 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
+done 245/326 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
 
 ## Per phase
 
@@ -13,7 +13,7 @@ done 244/326 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | P2 | 81 | 75 | 0 |
 | P3 | 68 | 68 | 0 |
 | P4 | 68 | 39 | 0 |
-| P5 | 31 | 10 | 0 |
+| P5 | 31 | 11 | 0 |
 | P6 | 24 | 2 | 0 |
 | P7 | 5 | 1 | 0 |
 
@@ -82,7 +82,6 @@ done 244/326 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | M5-008a | worker | rust | todo | Conformance runner framework + claude |
 | M5-008b | worker | rust | todo | Conformance: codex, opencode, pi, gemini, goose |
 | M5-013 | worker | rust | todo | E2E: third-party BYO A2A agent |
-| M5-014 | worker | rust | todo | Delegation + Subagent events |
 | M5-015 | worker | client | todo | Usage/cost dashboard (Cloudflare container usage + model spend) |
 | M5-017 | worker | rust | todo | ACP v2 (draft) adapter behind feature flag |
 | M5C-011 | worker | rust | todo | fleet-mcp: agent-initiated delegation tools |

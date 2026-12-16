@@ -844,6 +844,8 @@ impl<S: ThreadStore> ThreadCore<S> {
             "workspace",
             "permission_mode",
             "title",
+            // The delegation that made this a child thread (M5-014).
+            "parent",
         ] {
             if let Some(value) = info.get(key) {
                 merged.insert(key.to_owned(), value.clone());
@@ -1044,9 +1046,7 @@ impl<S: ThreadStore> ThreadCore<S> {
             .or_else(|| states.pointer("/thread/title"))
             .cloned()
             .unwrap_or(Value::Null);
-        Ok(Reply::new(
-            200,
-            json!({
+        let mut body = json!({
                 "thread_id": self.thread_id,
                 "title": title,
                 "machine_id": info.get("machine_id").cloned().unwrap_or(Value::Null),
@@ -1056,8 +1056,11 @@ impl<S: ThreadStore> ThreadCore<S> {
                 "head_seq": self.head,
                 "event_floor": self.event_floor()?,
                 "states": states,
-            }),
-        ))
+        });
+        if let Some(parent) = info.get("parent") {
+            body["parent"] = parent.clone();
+        }
+        Ok(Reply::new(200, body))
     }
 
     /// The machine that hosts the thread (set by `init_thread`), if known.
@@ -2339,4 +2342,5 @@ const IMPORT_INFO_KEYS: &[&str] = &[
     "workspace",
     "permission_mode",
     "title",
+    "parent",
 ];
