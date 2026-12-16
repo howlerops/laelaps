@@ -97,7 +97,7 @@ fn database(env: &Env) -> Result<worker::D1Database, ApiError> {
         .map_err(|error| ApiError::internal(format!("D1 binding DB: {error}")))
 }
 
-async fn read_body(req: Request) -> Result<(HeaderMap, Value), ApiError> {
+pub(crate) async fn read_body(req: Request) -> Result<(HeaderMap, Value), ApiError> {
     let (parts, body) = req.into_parts();
     let bytes = axum::body::to_bytes(body, MAX_BODY_BYTES)
         .await
@@ -123,7 +123,7 @@ fn valid_machine_id(id: &str) -> Result<&str, ApiError> {
 }
 
 /// The dev routes need `DEV_FIXTURES=1` (else they do not exist) and the literal `Bearer dev`.
-fn require_dev(env: &Env, headers: &HeaderMap) -> Result<(), ApiError> {
+pub(crate) fn require_dev(env: &Env, headers: &HeaderMap) -> Result<(), ApiError> {
     if !dev_fixtures(env) {
         return Err(ApiError::not_found("no such route"));
     }
@@ -409,7 +409,7 @@ async fn dev_credential(
 }
 
 /// Forwards a JSON body or a GET to a DO route and returns its status and body.
-async fn forward_json(
+pub(crate) async fn forward_json(
     env: &Env,
     binding: &str,
     name: &str,

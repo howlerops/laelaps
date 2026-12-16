@@ -369,3 +369,4 @@
 2026-12-16 wave F part 5: M2-007 AG-UI projection and golden tests; new item M2-007b for the hub AG-UI routes. Leader did it itself.
 2026-12-16 wave F part 5: M5-014b delegation glue in the Thread DOs and the /mcp/fleet route; new item M5-014c for runner tokens and budget. Leader did it itself.
 2026-12-16 wave F part 6: M2-007b AG-UI SSE routes on the hub. Leader did it itself.
+2026-12-16 wave F part 7: M5C-002 flow engine core and the Flow Durable Object with alarms. Leader did it itself.

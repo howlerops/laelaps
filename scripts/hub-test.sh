@@ -64,6 +64,8 @@ stop_wrangler() {
 cleanup() {
   local status=$?
   trap - EXIT INT TERM
+  if [[ -n ${RESTART_WATCHER:-} ]]; then kill "$RESTART_WATCHER" 2>/dev/null || true; wait "$RESTART_WATCHER" 2>/dev/null || true; fi
+  if [[ -f $STATE/wrangler.pid ]]; then WRANGLER_PID=$(cat "$STATE/wrangler.pid"); fi
   stop_wrangler "$WRANGLER_PID"
   if (( status != 0 )) && [[ -f $LOG ]]; then
     echo "---- wrangler log (tail) ----" >&2
@@ -150,33 +152,68 @@ fi
 
 PORT=$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
 BASE="http://127.0.0.1:$PORT"
-echo "== wrangler dev --local --test-scheduled on port $PORT"
-(cd "$HUB_DIR" && exec env HUB_WASM_TARGET_DIR="$WASM_TARGET_DIR" HUB_STRIP_BIN="$STRIP_BIN" setsid wrangler dev --local --test-scheduled --inspector-port 0 --ip 127.0.0.1 --port "$PORT" \
-  --persist-to "$STATE/persist" --var "BOOTSTRAP_OWNER_TOKEN:$BOOTSTRAP_OWNER_TOKEN" \
-  --var "ATTACHMENT_SIGNING_KEY:$ATTACHMENT_SIGNING_KEY" --var "MASTER_KEY:$MASTER_KEY" \
-  --var "FLEET_TOKEN_KEY:$FLEET_TOKEN_KEY" "${dev_fixtures_args[@]}" \
-  --var "VAPID_PRIVATE_KEY:$VAPID_PRIVATE_KEY" --var "VAPID_PUBLIC_KEY:$VAPID_PUBLIC_KEY" \
-  --var "APPLE_TEAM_ID:$APPLE_TEAM_ID" --var "APPLE_BUNDLE_ID:$APPLE_BUNDLE_ID" \
-  --var "ANDROID_PACKAGE_NAME:$ANDROID_PACKAGE_NAME" \
-  --var "ANDROID_SHA256_CERT_FINGERPRINTS:$ANDROID_SHA256_CERT_FINGERPRINTS" "${github_args[@]}" \
-  --show-interactive-dev-session=false) >"$LOG" 2>&1 </dev/null &
-WRANGLER_PID=$!
+# M5C-002: wrangler is started by a function so the restart watcher below can start it again on
+# the same port and persist dir. The current pid is kept in $STATE/wrangler.pid.
+start_wrangler() {
+  (cd "$HUB_DIR" && exec env HUB_WASM_TARGET_DIR="$WASM_TARGET_DIR" HUB_STRIP_BIN="$STRIP_BIN" setsid wrangler dev --local --test-scheduled --inspector-port 0 --ip 127.0.0.1 --port "$PORT" \
+    --persist-to "$STATE/persist" --var "BOOTSTRAP_OWNER_TOKEN:$BOOTSTRAP_OWNER_TOKEN" \
+    --var "ATTACHMENT_SIGNING_KEY:$ATTACHMENT_SIGNING_KEY" --var "MASTER_KEY:$MASTER_KEY" \
+    --var "FLEET_TOKEN_KEY:$FLEET_TOKEN_KEY" "${dev_fixtures_args[@]}" \
+    --var "VAPID_PRIVATE_KEY:$VAPID_PRIVATE_KEY" --var "VAPID_PUBLIC_KEY:$VAPID_PUBLIC_KEY" \
+    --var "APPLE_TEAM_ID:$APPLE_TEAM_ID" --var "APPLE_BUNDLE_ID:$APPLE_BUNDLE_ID" \
+    --var "ANDROID_PACKAGE_NAME:$ANDROID_PACKAGE_NAME" \
+    --var "ANDROID_SHA256_CERT_FINGERPRINTS:$ANDROID_SHA256_CERT_FINGERPRINTS" "${github_args[@]}" \
+    --show-interactive-dev-session=false) >>"$LOG" 2>&1 </dev/null &
+  echo $! >"$STATE/wrangler.pid"
+}
 
-# wrangler dev reruns the [build] command (warm, a few seconds). Ready = /healthz answers 200.
-ready=0
-for i in $(seq 1 240); do
-  if ! jobs -rp | grep -qx "$WRANGLER_PID"; then
-    fail "wrangler dev exited early"
-  fi
-  code=$(curl -s --max-time 2 -o /dev/null -w '%{http_code}' "$BASE/healthz" || true)
-  if [[ $code == 200 ]]; then
-    echo "ready after ~${i}s"
-    ready=1
-    break
-  fi
-  sleep 1
-done
-(( ready )) || fail "wrangler dev not ready after 240s (GET /healthz != 200)"
+# Ready = /healthz answers 200 (wrangler dev reruns the [build] command, warm, a few seconds).
+wait_ready() {
+  local pid i code
+  pid=$(cat "$STATE/wrangler.pid")
+  for i in $(seq 1 240); do
+    kill -0 "$pid" 2>/dev/null || return 2
+    code=$(curl -s --max-time 2 -o /dev/null -w '%{http_code}' "$BASE/healthz" || true)
+    if [[ $code == 200 ]]; then
+      echo "ready after ~${i}s"
+      return 0
+    fi
+    sleep 1
+  done
+  return 1
+}
+
+echo "== wrangler dev --local --test-scheduled on port $PORT"
+start_wrangler
+WRANGLER_PID=$(cat "$STATE/wrangler.pid")
+wait_ready || case $? in
+  2) fail "wrangler dev exited early" ;;
+  *) fail "wrangler dev not ready after 240s (GET /healthz != 200)" ;;
+esac
+
+# M5C-002: a test that writes $HUB_RESTART_REQUEST gets wrangler stopped and started again (same
+# port, same persisted state); $HUB_RESTART_DONE appears when /healthz answers again, holding
+# "ok" or "fail".
+HUB_RESTART_REQUEST=$STATE/restart.request
+HUB_RESTART_DONE=$STATE/restart.done
+export HUB_RESTART_REQUEST HUB_RESTART_DONE
+(
+  while true; do
+    if [[ -e $HUB_RESTART_REQUEST ]]; then
+      rm -f "$HUB_RESTART_REQUEST" "$HUB_RESTART_DONE"
+      echo "== restart wrangler (requested by the test)" >>"$LOG"
+      stop_wrangler "$(cat "$STATE/wrangler.pid")"
+      for _ in $(seq 1 50); do
+        curl -s --max-time 1 -o /dev/null "$BASE/healthz" || break
+        sleep 0.2
+      done
+      start_wrangler
+      if wait_ready >>"$LOG" 2>&1; then echo ok >"$HUB_RESTART_DONE"; else echo fail >"$HUB_RESTART_DONE"; fi
+    fi
+    sleep 0.3
+  done
+) &
+RESTART_WATCHER=$!
 
 echo "== cargo test -p hub --features live --test $name (HUB_URL=$BASE, DEV_FIXTURES=$HUB_DEV_FIXTURES)"
 # HUB_DIR and HUB_PERSIST let a test read the local state itself (tests/org_settings.rs scans

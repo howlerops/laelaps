@@ -6224,6 +6224,7 @@ items:
     title: 'flow engine core: Flow Durable Object with alarms'
     milestone: M5c
     phase: P6
+    status: "done"
     size: M
     risk: high
     deps: [M5C-001, M2-001, M2-008]
@@ -6241,6 +6242,7 @@ items:
     verify:
       - 'cargo test -p flow --test engine'
       - 'bash scripts/hub-test.sh flow_do'
+    evidence: 'crates/flow engine: replay-walking state machine over flow_runs/flow_steps (sequence, when, branch, CEL prompts, timeouts and retries with backoff on alarm_at, cancel, pause/resume, recover with the same idempotency keys) behind FlowStore and StepRunner; the Flow DO runs it over DO SQLite with DO alarms; DEV_FIXTURES routes. flow engine 10 passed; live flow_do 5 passed (real alarms, wrangler restart mid-step keeps finished steps and the running attempt). loop/parallel/map refused until M5C-005. Report: docs/ledger/reports/M5C-002.md'
 
   - id: M5C-003
     title: 'flow steps: agent (task on a local, managed or BYO agent) with structured output'

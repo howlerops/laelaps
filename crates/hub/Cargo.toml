@@ -16,6 +16,8 @@ protocol = { path = "../protocol" }
 fleet-mcp = { path = "../fleet-mcp" }
 # The AG-UI projection (M2-007) behind the /agui routes (M2-007b).
 agui-edge = { path = "../agui-edge" }
+# The flow engine (M5C-002) the Flow DO runs.
+flow = { path = "../flow" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -139,4 +141,8 @@ required-features = ["live"]
 
 [[test]]
 name = "fleet_route"
+required-features = ["live"]
+
+[[test]]
+name = "flow_do"
 required-features = ["live"]
