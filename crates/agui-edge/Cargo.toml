@@ -5,3 +5,8 @@ edition.workspace = true
 license.workspace = true
 publish = false
 description = "AG-UI 1.0 edge adapter for third-party UIs."
+
+[dependencies]
+protocol = { path = "../protocol" }
+serde.workspace = true
+serde_json.workspace = true

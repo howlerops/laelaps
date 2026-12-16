@@ -18,7 +18,7 @@ use serde_json::Value;
 pub use crate::tunnel::{Actor, ActorKind, ContentPart};
 pub use event::*;
 pub use seq::{StampError, ThreadSeq};
-pub use time::format_timestamp;
+pub use time::{format_timestamp, parse_timestamp};
 
 /// Envelope version carried in `v` (§2).
 pub const ENVELOPE_VERSION: u8 = 1;

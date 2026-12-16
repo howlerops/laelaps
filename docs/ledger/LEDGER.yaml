@@ -1948,6 +1948,7 @@ items:
     title: 'AG-UI edge adapter: TurnEvent→AG-UI (+ golden) and HTTP+SSE routes'
     milestone: M2
     phase: P5
+    status: "done"
     size: M
     risk: high
     deps: [M0-007, M1A-006a, M2-008]
@@ -1964,6 +1965,7 @@ items:
     verify:
       - 'cargo test -p agui-edge --test golden'
       - 'bash scripts/hub-test.sh agui'
+    evidence: 'Projector in crates/agui-edge; golden tests over 38 acp_turn logs plus a hand-built thread; hub routes moved to M2-007b. Report docs/ledger/reports/M2-007.md'
 
   - id: M2-008
     title: 'hub: Thread Durable Object (event log, subscriptions, interrupts, pending tasks, cancel)'
@@ -8387,3 +8389,22 @@ items:
       - 'Budget spent by a child counts against its parent'
     verify:
       - scripts/hub-test.sh fleet_route
+  - id: M2-007b
+    title: 'hub: AG-UI routes POST /agui/threads/{id}/runs and GET /agui/threads/{id}/events (SSE)'
+    milestone: M2
+    phase: P5
+    size: M
+    risk: medium
+    deps: [M2-007]
+    context:
+      - 'docs/ledger/reports/M2-007.md (the projector these routes serve)'
+      - 'docs/specs/turn-event.md §6 (subscription and ?after=seq catch-up), §7'
+    paths:
+      - 'crates/hub/src/agui/**'
+      - 'crates/hub/tests/agui.rs'
+    acceptance:
+      - 'POST /agui/threads/{id}/runs takes RunAgentInput: a new user message submits a prompt (ThreadCore::submit_prompt); resume entries answer open interrupts (resolve_interrupt); the reply is SSE of that run''s AG-UI events'
+      - 'GET /agui/threads/{id}/events streams agui_edge::Projector output from the Thread DO log as SSE; a reconnect primes the projector from the current task start'
+      - 'Same auth and org checks as the native thread routes'
+    verify:
+      - 'bash scripts/hub-test.sh agui'
