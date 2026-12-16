@@ -1,0 +1,27 @@
+flow: test-fix-review
+inputs: { repo: string, goal: string }
+budget: { usd: 20, wall_clock: 2h, max_agent_tasks: 40 }
+workspace: { strategy: shared } # shared | worktree-per-branch | sandbox-per-branch
+steps:
+  - id: plan
+    agent: { select: 'skill:planning', model_hint: opus }
+    prompt: 'Plan how to achieve: {{inputs.goal}}'
+    output: { schema: plan.json } # structured output, validated
+  - id: implement
+    loop:
+      until: "steps.verify.exit_code == 0 && steps.review.verdict == 'approve'"
+      max_iterations: 5
+      no_progress: { same_diff_twice: true } # stop if an iteration changes nothing
+    steps:
+      - id: code
+        agent: { select: 'label:worker', model_hint: haiku }
+        prompt: "{{steps.plan.output}}\n\nFix: {{steps.review.notes}}"
+      - id: verify
+        run: 'cargo test --workspace' # executed in the workspace via exec
+      - id: review
+        agent: { select: 'label:reviewer' }
+        judge: { schema: verdict.json } # {verdict: approve|changes, notes}
+  - id: gate
+    human: { prompt: 'Open a PR?', timeout: 24h, on_timeout: stop }
+  - id: ship
+    action: github.open_pr

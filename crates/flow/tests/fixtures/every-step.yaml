@@ -1,0 +1,93 @@
+# One of every §4.9 step type, in the long and short forms.
+flow: every-step
+version: 2
+description: Uses every step type once.
+inputs:
+  repo: string
+  lenses: { type: list, default: [security, performance] }
+  strict: { type: boolean, default: true }
+budget: { usd: 5.5, wall_clock: 1h30m, max_agent_tasks: 10 }
+workspace: { strategy: worktree-per-branch }
+steps:
+  - id: plan
+    agent: 'skill:planning'
+    prompt: 'Plan the work on {{inputs.repo}}'
+    attachments: ['{{inputs.repo}}/README.md']
+    output: { schema: plan.json }
+    timeout: 10m
+    retries: 2
+  - id: reviews
+    map: { over: inputs.lenses, as: lens, join: all, concurrency: 2 }
+    steps:
+      - id: lens_review
+        agent: { select: 'label:reviewer', model_hint: haiku, harness: omp }
+        prompt: 'Review {{inputs.repo}} for {{lens}} (item {{index}})'
+  - id: fanout
+    parallel:
+      join: quorum(1)
+      concurrency: 2
+      branches:
+        - id: docs
+          steps:
+            - id: write_docs
+              agent: 'id:writer'
+              prompt: '{{steps.plan.output}}'
+        - id: tests
+          steps:
+            - id: write_tests
+              agent: 'label:worker'
+              prompt: 'Write tests for {{steps.plan.output}}'
+  - id: combine
+    merge:
+      from: [fanout]
+      on_conflict: { agent: 'label:merger' }
+  - id: check
+    run: { command: 'cargo test --workspace', cwd: crates, env: { RUST_LOG: info } }
+  - id: decide
+    branch:
+      if: 'steps.check.exit_code != 0 && size(steps.reviews.results) > 0'
+      then:
+        - id: fix
+          agent: 'label:worker'
+          prompt: 'Fix: {{steps.check.stderr}}'
+      else:
+        - id: celebrate
+          action: { name: notify, with: { text: 'Green on {{inputs.repo}}' } }
+  - id: route
+    branch:
+      switch: 'steps.check.exit_code == 0 ? "ok" : "failed"'
+      cases:
+        ok:
+          - id: approve
+            agent: 'label:reviewer'
+            judge: { schema: verdict.json, verdicts: [approve, changes] }
+        failed:
+          - id: escalate
+            human: { prompt: 'Tests still fail on {{inputs.repo}}', timeout: 4h, on_timeout: reject }
+      default:
+        - id: noop
+          run: 'true'
+  - id: polish
+    when: 'inputs.strict'
+    loop:
+      while: 'iteration < 3 && !steps.lint.stdout.contains("clean")'
+      max_iterations: 3
+      no_progress: { same_diff_twice: true, same_failing_tests: true }
+    steps:
+      - id: lint
+        run: cargo clippy
+  - id: items
+    ledger:
+      goal: 'Ship {{inputs.repo}}'
+      leader: { select: 'label:leader', model_hint: opus }
+      workers: 'label:worker'
+      verify: cargo test
+      max_workers: 4
+      max_attempts: 2
+  - id: release
+    when: "steps.approve.verdict == 'approve' && steps.items.waiting == 0"
+    subflow: { flow: promote, version: 1, inputs: { repo: '{{inputs.repo}}' } }
+  - id: ship
+    action: github.open_pr
+  - id: again
+    subflow: test-fix-review
