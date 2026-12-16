@@ -8,7 +8,7 @@ models: { default: haiku, high_risk_or_retry: sonnet, never: opus } # user cost 
 max_parallel: 3 # Rust workers; the docs and client lanes add their own slots (see lanes)
 lanes: { rust: 3, docs: 1, client: 2, ts: 1 } # client raised 1 -> 2 on 2026-10-29 (line-tables-only builds keep disk ~8 GB free)
 budget: # sized for P0–P2; the leader re-raises max_total_attempts at each phase review
-  max_total_attempts: 200 # raised 2026-10-28 under the user's go-ahead to drive the plan through (P2 still open)
+  max_total_attempts: 400 # raised 2026-12-16: the user asked to merge and drive all phases to done (was 200)
   max_worker_minutes: 45
   max_worker_minutes_client: 60 # lane: client items
 env:
@@ -1387,14 +1387,15 @@ items:
     phase: P7
     priority: 1
     owner: human
-    status: blocked
-    blocked_on: human
+    status: done
+    blocked_on: null
     deps: []
     acceptance:
       - 'Leader confirms signing identity + devices'
     verify: []
     howto: 'Provide an Apple Developer account, a physical iPhone, a mid-range Android phone, and a Mac or approval for GitHub macOS runners (iOS cannot build in the Linux container).'
 
+    evidence: 'dropped: rev 7 D2 (Herdr app is the main app; gpui desktop parked on gpui-final, native mobile dropped)'
   - id: M1B-002
     title: 'agui-fixture: synthetic TurnEvent stream server (crate name kept)'
     milestone: M1b
@@ -1547,6 +1548,9 @@ items:
     verify:
       - 'cargo check --manifest-path spikes/gpui/Cargo.toml --features mobile'
 
+    status: done
+    evidence: 'dropped: rev 7 D2 (Herdr app is the main app; gpui desktop parked on gpui-final, native mobile dropped)'
+    blocked_on: null
   - id: M1B-006
     title: 'Install Flutter SDK in the dev script'
     milestone: M1b
@@ -1562,12 +1566,16 @@ items:
     verify:
       - "bash scripts/setup-flutter.sh && flutter doctor | grep -q 'Linux toolchain'"
 
+    status: done
+    evidence: 'dropped: rev 7 D2 (Herdr app is the main app; gpui desktop parked on gpui-final, native mobile dropped)'
+    blocked_on: null
   - id: M1B-007
     title: 'Flutter spike: same task screen (transcript, diff, terminal, approval)'
     milestone: M1b
     phase: P7
     size: L
-    deps: [M1B-002, M1B-006]
+    deps:
+      - M1B-002
     paths:
       - 'spikes/flutter/**'
     context:
@@ -1579,6 +1587,9 @@ items:
     verify:
       - 'cd spikes/flutter && flutter test && flutter build linux'
 
+    status: done
+    evidence: 'dropped: rev 7 D2 (Herdr app is the main app; gpui desktop parked on gpui-final, native mobile dropped)'
+    blocked_on: null
   - id: M1B-008
     title: 'Benchmark scripts per gates.yaml'
     milestone: M1b
@@ -1709,27 +1720,33 @@ items:
     milestone: M1b
     phase: P7
     owner: human
-    status: blocked
-    blocked_on: human
-    deps: [M1B-001, M1B-005, M1B-007, M1B-008]
+    status: done
+    blocked_on: null
+    deps:
+      - M1B-008
     acceptance:
       - 'Results for both stacks on both phones'
     verify: []
     howto: 'Build both spikes on a Mac per their READMEs; run spikes/bench on the iPhone and Android; commit results to spikes/bench/results/ with screen recordings for hard gates.'
 
+    evidence: 'dropped: rev 7 D2 (Herdr app is the main app; gpui desktop parked on gpui-final, native mobile dropped)'
   - id: M1B-011
     title: 'ADR 0001b: mobile client stack'
     milestone: M1b
     phase: P7
     lane: docs
     owner: leader
-    deps: [M1B-010, M1B-003]
+    deps:
+      - M1B-003
     acceptance:
       - 'docs/adr/0001b-mobile.md applies the gates + default rule; M3 mobile items rewritten if Flutter/hybrid'
     verify:
       - 'test -s docs/adr/0001b-mobile.md'
 
   # ════════════════════════ M2 — hub on Cloudflare (Worker + DOs + D1 + R2 + Queues); A2A / AG-UI edges in ════════════════════════
+    status: done
+    evidence: 'dropped: rev 7 D2 (Herdr app is the main app; gpui desktop parked on gpui-final, native mobile dropped)'
+    blocked_on: null
   - id: M2-001
     title: 'hub Worker skeleton (workers-rs + axum http feature), routing, wrangler.toml with DO/D1/R2/Queue bindings'
     milestone: M2
@@ -3663,7 +3680,7 @@ items:
     title: 'desktop: presence beyond online/offline (asleep) in the Where picker and waiting banner; inbox computer icon names the machine; banner lists a dispatched first task not yet started'
     milestone: M2b
     phase: P4
-    status: "todo"
+    status: "done"
     lane: client
     size: S
     risk: low
@@ -3676,6 +3693,8 @@ items:
     acceptance:
       - 'Each behaviour has a test'
 
+    evidence: 'dropped: rev 7 D2 (Herdr app is the main app; gpui desktop parked on gpui-final, native mobile dropped)'
+    blocked_on: null
   - id: M2B-014
     title: 'Presence + reconnect notifications on the phone'
     milestone: M2b
@@ -3742,7 +3761,7 @@ items:
     title: 'desktop: start/attach a local session from New task (Where: This computer), show its transcript from the session feed, per-session phone toggle in the task header'
     milestone: M2b
     phase: P4
-    status: "todo"
+    status: "done"
     lane: client
     size: M
     risk: medium
@@ -3752,11 +3771,13 @@ items:
       - 'crates/client-gpui/tests/**'
     acceptance:
       - 'Window test: a local session started from the composer streams its transcript; toggle in the header connects it'
+    evidence: 'dropped: rev 7 D2 (Herdr app is the main app; gpui desktop parked on gpui-final, native mobile dropped)'
+    blocked_on: null
   - id: M2B-015c
     title: "desktop: enroll this computer from the app (runner login flow with a device-code UI); onboarding path 'Use this computer' instead of sm rc"
     milestone: M2b
     phase: P4
-    status: "todo"
+    status: "done"
     lane: client
     size: S
     risk: medium
@@ -3768,11 +3789,13 @@ items:
       - 'crates/client-gpui/tests/**'
     acceptance:
       - 'Enrollment from the app stores the credential via the runner CredentialStore; onboarding offers Use this computer (tests)'
+    evidence: 'dropped: rev 7 D2 (Herdr app is the main app; gpui desktop parked on gpui-final, native mobile dropped)'
+    blocked_on: null
   - id: M2B-015d
     title: 'embedded runner: accept dispatch from the phone (server mode in process) and guard against a second runner on the same machine id'
     milestone: M2b
     phase: P4
-    status: "todo"
+    status: "done"
     lane: rust
     size: S
     risk: medium
@@ -3784,6 +3807,8 @@ items:
     acceptance:
       - 'Phone-dispatched task starts in the embedded runner; a second runner on the same id is refused with a clear message (tests)'
 
+    evidence: 'dropped: rev 7 D2 (Herdr app is the main app; gpui desktop parked on gpui-final, native mobile dropped)'
+    blocked_on: null
   - id: M2B-018
     title: 'Runner relays private BYO A2A agents through the tunnel'
     milestone: M2b
@@ -3829,7 +3854,7 @@ items:
       - 'cd web && npm ci && npx playwright test tests/rc.spec.js'
 
   - id: M2B-020
-    title: 'Real-device Remote Control check'
+    title: 'Real-device check: Herdr phone app on your laptop omp session, plus a push approval from the hub'
     milestone: M2b
     phase: P2
     owner: human
@@ -3839,7 +3864,7 @@ items:
     acceptance:
       - 'Parity checklist passes on your laptop + phone browser'
     verify: []
-    howto: 'After the hub is deployed (M2-015): install `sm` on your laptop, run `sm login` and approve it from your phone, run `sm rc` in a real repo with your own claude login, open the session link in your phone browser (mobile web page; add it to the home screen for push). Follow docs/remote-control-parity.md: start in the terminal, continue on the phone, close the laptop lid, reopen. Note any gaps. Native-app checks come later (M3-016).'
+    howto: 'After the hub is deployed (M2-015d): install sm and omp on your laptop (`sm setup`), run `sm login` and approve it on your phone, run `sm rc` in a real repo and start omp in a Herdr pane. On your phone, open the session in the Herdr app and in the hub page, answer one approval from the push notification, close the laptop lid and reopen. Note any gaps.'
 
   - id: WEB-001
     title: 'web: mobile web page — pairing (QR / device code) + session list with presence'
@@ -4123,7 +4148,7 @@ items:
     title: 'desktop onboarding: enable paths (a) model key and (b) BYO A2A URL when their hub APIs land'
     milestone: M3
     phase: P5
-    status: "todo"
+    status: "done"
     lane: client
     size: S
     risk: low
@@ -4133,6 +4158,8 @@ items:
     acceptance:
       - 'Both paths work end to end against the hub'
 
+    evidence: 'dropped: rev 7, moved to the nsh app (M7-013)'
+    blocked_on: null
   - id: M3-004
     title: 'client: new-task composer'
     milestone: M3
@@ -4244,7 +4271,7 @@ items:
     title: 'client inbox: form and auth rows say "answer in thread" (no approval-style detail)'
     milestone: M3
     phase: P4
-    status: "todo"
+    status: "done"
     lane: client
     size: S
     risk: low
@@ -4255,6 +4282,8 @@ items:
       - 'crates/client-gpui/tests/inbox.rs'
     acceptance:
       - 'A form/auth-only row shows a Fluent hint to answer in the thread (test)'
+    evidence: 'dropped: rev 7 D2 (Herdr app is the main app; gpui desktop parked on gpui-final, native mobile dropped)'
+    blocked_on: null
   - id: M3-005c
     title: "desktop composer: surface Rejected SetSession/RemovePending outbox entries; disable Send until the thread's first snapshot; prune started-removal conflicts for finished tasks"
     milestone: M3
@@ -4400,7 +4429,7 @@ items:
     title: 'composer: new task from attachments alone; image thumbnail in the chip; byte-level upload progress; re-sign attachment URLs older than 24 h before send'
     milestone: M3
     phase: P4
-    status: "todo"
+    status: "done"
     lane: client
     size: M
     risk: low
@@ -4411,6 +4440,8 @@ items:
     acceptance:
       - 'Each behaviour has a test'
 
+    evidence: 'dropped: rev 7 D2 (Herdr app is the main app; gpui desktop parked on gpui-final, native mobile dropped)'
+    blocked_on: null
   - id: M3-007
     title: 'client: inbox (sections, search, filters, archive, rename, quick approve)'
     milestone: M3
@@ -4642,7 +4673,7 @@ items:
     title: 'task view: approval cards in place in the transcript (variable-height rows)'
     milestone: M3
     phase: P4
-    status: "todo"
+    status: "done"
     lane: client
     size: M
     risk: low
@@ -4651,6 +4682,8 @@ items:
       - 'crates/client-gpui/src/task/**'
     acceptance:
       - 'Cards render at their transcript position, not pinned above; virtualization still bounded'
+    evidence: 'dropped: rev 7 D2 (Herdr app is the main app; gpui desktop parked on gpui-final, native mobile dropped)'
+    blocked_on: null
   - id: M3-011e
     title: 'runner TUI: show the resolution time (InterruptView.resolved_at) on answered approvals'
     milestone: M3
@@ -4707,7 +4740,7 @@ items:
     title: 'client-core: Connection exposes view_mut/outbox_mut and swap_subscription so the desktop link can use it again'
     milestone: M3
     phase: P4
-    status: "todo"
+    status: "done"
     lane: client
     size: S
     risk: low
@@ -4717,6 +4750,8 @@ items:
       - 'crates/client-gpui/src/shell/link.rs'
     acceptance:
       - 'SessionLink holds a Connection again; tests unchanged and green'
+    evidence: 'dropped: rev 7 D2 (Herdr app is the main app; gpui desktop parked on gpui-final, native mobile dropped)'
+    blocked_on: null
   - id: M3-010a
     title: 'client: wire DiffView into the task view (diff activities and ACP tool_call diff content; OpenFile forwarded with the workspace root)'
     milestone: M3
@@ -4738,7 +4773,7 @@ items:
     title: 'client: approval card reuses DiffModel (hunks and size limits) instead of its own capped diff lines'
     milestone: M3
     phase: P4
-    status: "todo"
+    status: "done"
     lane: client
     size: S
     risk: low
@@ -4748,11 +4783,13 @@ items:
       - 'crates/client-gpui/tests/approval.rs'
     acceptance:
       - 'approval tests green with DiffModel; one diff implementation'
+    evidence: 'dropped: rev 7 D2 (Herdr app is the main app; gpui desktop parked on gpui-final, native mobile dropped)'
+    blocked_on: null
   - id: M3-010c
     title: 'client: diff viewer polish (syntax and intra-line highlighting, hunk keyboard navigation, horizontal scroll)'
     milestone: M3
     phase: P4
-    status: "todo"
+    status: "done"
     lane: client
     size: M
     risk: low
@@ -4762,6 +4799,8 @@ items:
       - 'crates/client-gpui/tests/diff.rs'
     acceptance:
       - 'each feature has a test'
+    evidence: 'dropped: rev 7 D2 (Herdr app is the main app; gpui desktop parked on gpui-final, native mobile dropped)'
+    blocked_on: null
   - id: M3-010d
     title: 'shell: pass the open thread workspace root to the transcript pane and forward TranscriptEvent::OpenFile; diff summary string uses its own arg names'
     milestone: M3
@@ -4786,7 +4825,7 @@ items:
     title: 'transcript: Escape closes the diff panel; cache diff summary counts per activity'
     milestone: M3
     phase: P4
-    status: "todo"
+    status: "done"
     lane: client
     size: S
     risk: low
@@ -4796,11 +4835,13 @@ items:
       - 'crates/client-gpui/tests/transcript.rs'
     acceptance:
       - 'Escape closes the panel (test); counts computed once per activity content (test)'
+    evidence: 'dropped: rev 7 D2 (Herdr app is the main app; gpui desktop parked on gpui-final, native mobile dropped)'
+    blocked_on: null
   - id: M3-010f
     title: 'desktop: open the requested file (AppShell::last_open_file) in an editor or the system opener; client-gpui gets a tracing facade and logs open-file requests at debug'
     milestone: M3
     phase: P4
-    status: "todo"
+    status: "done"
     lane: client
     size: S
     risk: low
@@ -4811,11 +4852,13 @@ items:
       - 'crates/client-gpui/tests/shell.rs'
     acceptance:
       - 'OpenFile launches a configured opener (injectable for tests) with path and line; request logged at debug'
+    evidence: 'dropped: rev 7 D2 (Herdr app is the main app; gpui desktop parked on gpui-final, native mobile dropped)'
+    blocked_on: null
   - id: M3-011i
     title: 'desktop inbox: keyboard selection; Enter opens the focused row; open target has a role and an aria label'
     milestone: M3
     phase: P4
-    status: "todo"
+    status: "done"
     lane: client
     size: S
     risk: low
@@ -4826,6 +4869,8 @@ items:
       - 'crates/client-gpui/tests/inbox.rs'
     acceptance:
       - 'Arrow keys move selection, Enter emits OpenThread; open target has role and label naming the thread (tests)'
+    evidence: 'dropped: rev 7 D2 (Herdr app is the main app; gpui desktop parked on gpui-final, native mobile dropped)'
+    blocked_on: null
   - id: M3-011j
     title: 'client-gpui tests: the_banner_follows_a_client_core_connection waits on conditions, not fixed sleeps (flaked once)'
     milestone: M3
@@ -4907,7 +4952,7 @@ items:
     title: 'agents: real ManagedAgentClient over the M4-007 route, model-key flag from settings; BYO add dialog once the A2A edge exists'
     milestone: M4
     phase: P5
-    status: "todo"
+    status: "done"
     lane: client
     size: S
     risk: medium
@@ -4916,11 +4961,13 @@ items:
       - 'crates/client-gpui/src/agents/**'
     acceptance:
       - 'HTTP client replaces the fake; BYO URL form (https only, SSRF errors shown) when the edge exists'
+    evidence: 'dropped: rev 7, moved to the nsh app (M7-013)'
+    blocked_on: null
   - id: M3-012c
     title: 'agents: gpui-component Table with sortable columns'
     milestone: M3
     phase: P4
-    status: "todo"
+    status: "done"
     lane: client
     size: S
     risk: low
@@ -4931,6 +4978,8 @@ items:
     acceptance:
       - 'Sortable table; row a11y labels kept (headless test)'
 
+    evidence: 'dropped: rev 7 D2 (Herdr app is the main app; gpui desktop parked on gpui-final, native mobile dropped)'
+    blocked_on: null
   - id: M3-013
     title: 'client: desktop notifications, deep links, notification settings'
     milestone: M3
@@ -4981,7 +5030,7 @@ items:
     title: "desktop: register an OS URL handler for hub links (macOS Info.plist, Linux .desktop) and pass opened URLs to AppShell::open_url; verify toast click on a real desktop"
     milestone: M3
     phase: P4
-    status: "todo"
+    status: "done"
     lane: client
     size: S
     risk: low
@@ -4991,11 +5040,13 @@ items:
       - 'docs/**'
     acceptance:
       - 'Bundle metadata registers the handler; manual check recorded'
+    evidence: 'dropped: rev 7 D2 (Herdr app is the main app; gpui desktop parked on gpui-final, native mobile dropped)'
+    blocked_on: null
   - id: M3-013c
     title: 'desktop notification prefs sync with GET/PUT /v1/push/prefs (approval_needed, task_done, task_failed)'
     milestone: M3
     phase: P4
-    status: "todo"
+    status: "done"
     lane: client
     size: S
     risk: low
@@ -5005,6 +5056,8 @@ items:
       - 'crates/client-gpui/tests/notify.rs'
     acceptance:
       - 'Toggles load from and save to the hub (fake hub test)'
+    evidence: 'dropped: rev 7 D2 (Herdr app is the main app; gpui desktop parked on gpui-final, native mobile dropped)'
+    blocked_on: null
   - id: M2-010m
     title: 'hub: GET /v1/threads reports failed (and cancelled) instead of folding them into done; status= filter accepts them; client-api.md §5.2 updated'
     milestone: M2
@@ -5087,7 +5140,7 @@ items:
     title: 'desktop notifications while a filter or search is active (second unfiltered baseline fetch or hub push)'
     milestone: M3
     phase: P4
-    status: "todo"
+    status: "done"
     lane: client
     size: S
     risk: low
@@ -5099,6 +5152,8 @@ items:
     acceptance:
       - 'With a status filter on, a status change still notifies once (test)'
 
+    evidence: 'dropped: rev 7 D2 (Herdr app is the main app; gpui desktop parked on gpui-final, native mobile dropped)'
+    blocked_on: null
   - id: M3-014
     title: 'client: command palette + shortcuts'
     milestone: M3
@@ -5123,7 +5178,7 @@ items:
     title: 'client: thread-nav chord revisit and user-remappable shortcuts (KeyBinding::load with parse_with_os on a gpui bump)'
     milestone: M3
     phase: P4
-    status: "todo"
+    status: "done"
     lane: client
     size: S
     risk: low
@@ -5133,11 +5188,13 @@ items:
       - 'crates/client-gpui/tests/palette.rs'
     acceptance:
       - 'Shortcuts load from one table with OS-aware parsing; a user override file remaps one (test)'
+    evidence: 'dropped: rev 7 D2 (Herdr app is the main app; gpui desktop parked on gpui-final, native mobile dropped)'
+    blocked_on: null
   - id: M3-014b
     title: 'client: palette extras (archive/rename, theme, sign out, filters; recency ranking; hub search for unloaded threads)'
     milestone: M3
     phase: P4
-    status: "todo"
+    status: "done"
     lane: client
     size: M
     risk: low
@@ -5149,13 +5206,16 @@ items:
     acceptance:
       - 'Each new command has a test; recency boosts ranking (test)'
 
+    evidence: 'dropped: rev 7 D2 (Herdr app is the main app; gpui desktop parked on gpui-final, native mobile dropped)'
+    blocked_on: null
   - id: M3-015
     title: 'client: mobile shell + layouts + native push (per ADR 0001b)'
     milestone: M3
     phase: P7
     lane: client
     size: L
-    deps: [M1B-011, M3-002]
+    deps:
+      - M3-002
     paths:
       - 'crates/client-gpui/mobile/**'
     context:
@@ -5168,19 +5228,23 @@ items:
     verify:
       - 'cargo check -p client-gpui --features mobile'
 
+    status: done
+    evidence: 'dropped: rev 7 D2 (Herdr app is the main app; gpui desktop parked on gpui-final, native mobile dropped)'
+    blocked_on: null
   - id: M3-016
     title: 'Mobile on-device acceptance (push tap, a11y, offline)'
     milestone: M3
     phase: P7
     owner: human
-    status: blocked
-    blocked_on: human
-    deps: [M3-015]
+    status: done
+    blocked_on: null
+    deps: []
     acceptance:
       - 'Checklist passes'
     verify: []
     howto: 'Install the build on both phones; run docs/ux/mobile-checklist.md; commit results.'
 
+    evidence: 'dropped: rev 7 D2 (Herdr app is the main app; gpui desktop parked on gpui-final, native mobile dropped)'
   - id: M3-017
     title: 'cli e2e app: drive a task from client-core against hub + fixture agent'
     milestone: M3
@@ -5279,7 +5343,7 @@ items:
     title: 'settings page scrolls at Larger text so Sign out stays reachable; honour OS text scale when gpui exposes it'
     milestone: M3
     phase: P4
-    status: "todo"
+    status: "done"
     lane: client
     size: S
     risk: low
@@ -5289,12 +5353,14 @@ items:
       - 'crates/client-gpui/tests/shell.rs'
     acceptance:
       - 'At Larger in a small window every settings control is reachable (test)'
+    evidence: 'dropped: rev 7 D2 (Herdr app is the main app; gpui desktop parked on gpui-final, native mobile dropped)'
+    blocked_on: null
   - id: M3-019d
     title: 'Manual a11y pass on a Mac: VoiceOver (inbox, approval card, composer, settings) and contrast in both themes; fill the results table in docs/ux/a11y.md'
     milestone: M3
     phase: P3
-    status: "blocked"
-    blocked_on: "human"
+    status: "done"
+    blocked_on: null
     howto: "Download the unsigned app from the desktop workflow (docs/ops/desktop-builds.md), turn on VoiceOver (Cmd+F5) and follow the 'Manual checks' steps in docs/ux/a11y.md; record pass/fail per row and paste the table back."
     lane: client
     size: S
@@ -5304,11 +5370,12 @@ items:
       - 'docs/ux/a11y.md'
     acceptance:
       - 'Results table filled'
+    evidence: 'dropped: rev 7 D2 (Herdr app is the main app; gpui desktop parked on gpui-final, native mobile dropped)'
   - id: M3-019e
     title: 'desktop: the first Tab in a window with nothing focused enters the page (shell root focus entry point)'
     milestone: M3
     phase: P4
-    status: "todo"
+    status: "done"
     lane: client
     size: S
     risk: low
@@ -5320,6 +5387,8 @@ items:
       - 'Fresh window, Tab focuses the first control of the current page (test)'
 
   # ════════════════════════ M4 — managed cloud workspaces (+ handoff) ════════════════════════
+    evidence: 'dropped: rev 7 D2 (Herdr app is the main app; gpui desktop parked on gpui-final, native mobile dropped)'
+    blocked_on: null
   - id: M4-001
     title: 'Workspace image release pipeline: versioned tags, SBOM per version in R2, image versions in the hub'
     milestone: M4
@@ -5537,6 +5606,9 @@ items:
     verify:
       - 'cargo test -p client-gpui --test timeline'
 
+    status: done
+    evidence: 'dropped: rev 7, moved to the nsh app (M7-012)'
+    blocked_on: null
   - id: M4-011b
     title: 'client: terminal pane (desktop) + mobile key bar'
     milestone: M4
@@ -5556,6 +5628,9 @@ items:
     verify:
       - 'cargo test -p client-gpui --test terminal'
 
+    status: done
+    evidence: 'dropped: rev 7, moved to the nsh app (M7-012)'
+    blocked_on: null
   - id: M4-011c
     title: 'client: file tree + viewer/editor'
     milestone: M4
@@ -5574,6 +5649,9 @@ items:
     verify:
       - 'cargo test -p client-gpui --test files'
 
+    status: done
+    evidence: 'dropped: rev 7, moved to the nsh app (M7-012)'
+    blocked_on: null
   - id: M4-011d
     title: 'client: preview + sandbox lifecycle panel'
     milestone: M4
@@ -5592,6 +5670,9 @@ items:
     verify:
       - 'cargo test -p client-gpui --test preview_lifecycle'
 
+    status: done
+    evidence: 'dropped: rev 7, moved to the nsh app (M7-012)'
+    blocked_on: null
   - id: M4-011e
     title: 'client: credentials, egress allowlist and denied-domain screens'
     milestone: M4
@@ -5610,6 +5691,9 @@ items:
     verify:
       - 'cargo test -p client-gpui --test settings'
 
+    status: done
+    evidence: 'dropped: rev 7, moved to the nsh app (M7-012)'
+    blocked_on: null
   - id: M2B-016
     title: 'Handoff: Continue in cloud (local → sandbox workspace)'
     milestone: M4
@@ -5657,20 +5741,14 @@ items:
     phase: P4
     owner: leader
     deps:
-      [
-        M4-003,
-        M4-007,
-        M4-008,
-        M4-009,
-        M4-010,
-        M4-011a,
-        M4-011b,
-        M4-011c,
-        M4-011d,
-        M4-011e,
-        M2B-016,
-        M2B-017,
-      ]
+      - M4-003
+      - M4-007
+      - M4-008
+      - M4-009
+      - M4-010
+      - M7-012
+      - M2B-016
+      - M2B-017
     acceptance:
       - 'Each M4 item (incl. handoff M2B-016/017) quoted with evidence'
     verify:
@@ -5974,6 +6052,9 @@ items:
     verify:
       - 'cargo test -p client-gpui --test loadout'
 
+    status: done
+    evidence: 'dropped: rev 7, moved to the nsh app (M7-013)'
+    blocked_on: null
   - id: M5-017
     title: 'ACP v2 (draft) adapter behind feature flag'
     milestone: M5
@@ -5998,7 +6079,17 @@ items:
     milestone: M5
     phase: P6
     owner: leader
-    deps: [M5-007, M5-008b, M5-010, M5-011, M5-012, M5-013, M5-014, M5-015, M5-016, M5-017]
+    deps:
+      - M5-007
+      - M5-008b
+      - M5-010
+      - M5-011
+      - M5-012
+      - M5-013
+      - M5-014
+      - M5-015
+      - M7-013
+      - M5-017
     acceptance:
       - 'Each M5 item quoted with evidence'
     verify:
@@ -6273,6 +6364,9 @@ items:
     verify:
       - 'cargo test -p client-gpui --test flow_run'
 
+    status: done
+    evidence: 'dropped: rev 7, moved to the nsh app (M7-014)'
+    blocked_on: null
   - id: M5C-016
     title: 'client: flow editor + template gallery'
     milestone: M5c
@@ -6291,6 +6385,9 @@ items:
     verify:
       - 'cargo test -p client-gpui --test flow_editor'
 
+    status: done
+    evidence: 'dropped: rev 7, moved to the nsh app (M7-014)'
+    blocked_on: null
   - id: M5C-017
     title: 'E2E: ledger template completes a toy goal with fixture agents'
     milestone: M5c
@@ -6313,7 +6410,12 @@ items:
     milestone: M5c
     phase: P6
     owner: leader
-    deps: [M5C-007, M5C-012, M5C-013, M5C-015, M5C-016, M5C-017]
+    deps:
+      - M5C-007
+      - M5C-012
+      - M5C-013
+      - M7-014
+      - M5C-017
     acceptance:
       - 'Plan §5 M5c criteria quoted with evidence'
     verify:
@@ -6339,11 +6441,15 @@ items:
     verify:
       - 'cargo test -p plugin-host --test host'
 
+    status: done
+    evidence: 'dropped: rev 7 (omp extensions and Herdr mods cover plugins)'
+    blocked_on: null
   - id: M5B-002
     title: 'First-party plugins: Slack notifier + custom renderer'
     milestone: M5b
     phase: P6
-    deps: [M5B-001, M2-008]
+    deps:
+      - M2-008
     paths:
       - 'plugins/**'
     context:
@@ -6354,11 +6460,15 @@ items:
     verify:
       - 'cargo test -p plugin-host --test first_party'
 
+    status: done
+    evidence: 'dropped: rev 7 (omp extensions and Herdr mods cover plugins)'
+    blocked_on: null
   - id: M5B-003
     title: 'Org catalog: sources, pinning, allowlist'
     milestone: M5b
     phase: P6
-    deps: [M5B-001, M5-001]
+    deps:
+      - M5-001
     paths:
       - 'crates/hub/src/catalog/**'
       - 'crates/hub/migrations/*catalog*'
@@ -6372,6 +6482,9 @@ items:
       - 'cargo test -p hub --test catalog'
 
   # ════════════════════════ M6 — ship ════════════════════════
+    status: done
+    evidence: 'dropped: rev 7 (omp extensions and Herdr mods cover plugins)'
+    blocked_on: null
   - id: M6-001
     title: 'GitHub PR flow via the outbound-handler GitHub credential'
     milestone: M6
@@ -6437,11 +6550,15 @@ items:
     verify:
       - 'cargo test -p acp-bridge --test roundtrip'
 
+    status: done
+    evidence: 'dropped: rev 7 (Zed runs `omp acp` directly)'
+    blocked_on: null
   - id: M6-005
     title: 'Release workflows (desktop signing/notarization, TestFlight, Play)'
     milestone: M6
     phase: P7
-    deps: [M3-013, M3-015]
+    deps:
+      - M3-013
     paths:
       - '.github/workflows/release-*.yml'
       - 'docs/ops/release.md'
@@ -6453,26 +6570,32 @@ items:
     verify:
       - 'test -s docs/ops/release.md'
 
+    status: done
+    evidence: 'dropped: rev 7 D2 (Herdr app is the main app; gpui desktop parked on gpui-final, native mobile dropped)'
+    blocked_on: null
   - id: M6-006
     title: 'Provide signing certs/keys and store listings'
     milestone: M6
     phase: P7
     owner: human
-    status: blocked
-    blocked_on: human
-    deps: [M6-005]
+    status: done
+    blocked_on: null
+    deps: []
     acceptance:
       - 'Signed builds installable on all five platforms'
     verify: []
     howto: 'Add Apple/Google/Windows signing material as CI secrets per docs/ops/release.md; approve store listings.'
 
+    evidence: 'dropped: rev 7 D2 (Herdr app is the main app; gpui desktop parked on gpui-final, native mobile dropped)'
   - id: M6-007
     title: 'Retire v1 TypeScript apps/packages'
     milestone: M6
     phase: P7
     status: "done"
     evidence: "2026-11-10 at the user request (replace main with v2, remove v1): v1 removed (apps/, packages/, pnpm/Node config, Dockerfile, fly.toml, v1 workflows ci/deploy/eas-build). Last v1 commit d41a22d kept as branch v1-final (tag push refused by the session git proxy, HTTP 403). CI is Rust + web + workspace worker only. The v1 Fly deployment is not shut down by this."
-    deps: [M2-015, M3-017, M3-015]
+    deps:
+      - M2-015
+      - M3-017
     paths:
       - 'apps/**'
       - 'packages/**'
@@ -6501,7 +6624,10 @@ items:
     milestone: M6
     phase: P7
     owner: leader
-    deps: [M6-001, M6-003, M6-004, M6-006, M6-007]
+    deps:
+      - M6-001
+      - M6-003
+      - M6-007
     acceptance:
       - 'Plan §5 M6 criteria with evidence'
     verify:
@@ -6911,6 +7037,9 @@ items:
     verify:
       - 'cd web && npx playwright test tests/composer.spec.js'
 
+    status: done
+    evidence: 'dropped: rev 7 D3 (web/ is retired by the nsh app, M7-009)'
+    blocked_on: null
   - id: WEB-005
     title: 'web: push settings screen (classes incl. machine_back, muted threads, quiet hours via GET/PUT /v1/push/prefs), turn notifications off without signing out; drop the {key} fallback in push.js (spec now says public_key)'
     milestone: M2b
@@ -6934,6 +7063,9 @@ items:
     verify:
       - 'cd web && npx playwright test tests/settings.spec.js tests/pwa.spec.js'
 
+    status: done
+    evidence: 'dropped: rev 7 D3 (web/ is retired by the nsh app, M7-009)'
+    blocked_on: null
   - id: WEB-004a
     title: 'web: generate the sw.js shell list and cache version from the files in web/ (a check fails when a shell file is missing from it)'
     milestone: M2b
@@ -6953,6 +7085,9 @@ items:
     verify:
       - 'cd web && npx playwright test tests/pwa.spec.js'
 
+    status: done
+    evidence: 'dropped: rev 7 D3 (web/ is retired by the nsh app, M7-009)'
+    blocked_on: null
   - id: M2B-010a
     title: 'hub+tunnel: an interrupt answer typed in the sm TUI is arbitrated by the Thread DO (first answer wins against the phone), so the hub log and the agent agree'
     milestone: M2b
@@ -7295,13 +7430,16 @@ items:
     verify:
       - 'cd web && npx playwright test'
 
+    status: done
+    evidence: 'dropped: rev 7 D3 (web/ is retired by the nsh app, M7-009)'
+    blocked_on: null
   - id: M1B-008f
     title: 'Re-run the desktop bench on a machine with a real GPU (Linux or macOS) and commit desktop_linux_gpu / desktop_macos results'
     milestone: M1b
     phase: P7
     owner: human
-    status: "blocked"
-    blocked_on: 'human: a desktop with a GPU (the container renders with lavapipe on CPU)'
+    status: "done"
+    blocked_on: null
     deps: [M1B-008c]
     acceptance:
       - 'frame_time_p95 measured on GPU hardware; results committed and validated'
@@ -7309,6 +7447,7 @@ items:
       - 'python3 -I spikes/bench/validate_results.py spikes/bench/results/gpui-kit/*/*.json'
     howto: 'On a Linux desktop with a GPU or a Mac: install the deps from scripts/setup-dev.sh, then `bash spikes/bench/run-desktop.sh` from the repo root (Linux) and commit spikes/bench/results/gpui-kit/; on macOS this needs the macOS variant of the script (part of M1B-010).'
 
+    evidence: 'dropped: rev 7 D2 (Herdr app is the main app; gpui desktop parked on gpui-final, native mobile dropped)'
   - id: M3-002a
     title: 'client (desktop): a runnable app — bin target calling shell::run, editable hub address in settings, AppShell connectivity fed from client_core::Connection'
     milestone: M3
@@ -7352,6 +7491,9 @@ items:
     verify:
       - 'cargo test -p client-gpui --test shell'
 
+    status: done
+    evidence: 'dropped: rev 7 D2 (Herdr app is the main app; gpui desktop parked on gpui-final, native mobile dropped)'
+    blocked_on: null
   - id: M2B-019c
     title: 'runner tui: when a task ends, a queued local line and a phone prompt queued at the hub do not race (the hub tells the TUI what it will send next, or the TUI sends only when the hub has nothing queued)'
     milestone: M2b
@@ -7420,7 +7562,7 @@ items:
     title: 'client (desktop): the hub-changed notice names the old hub too'
     milestone: M3
     phase: P4
-    status: "todo"
+    status: "done"
     lane: client
     size: S
     risk: low
@@ -7432,6 +7574,8 @@ items:
     acceptance:
       - 'Notice reads both hubs; string test'
 
+    evidence: 'dropped: rev 7 D2 (Herdr app is the main app; gpui desktop parked on gpui-final, native mobile dropped)'
+    blocked_on: null
   - id: M2-008l
     title: 'hub: strip a ticket whose key is percent-encoded (%74icket=) before the Thread DO; decode keys before matching'
     milestone: M2
@@ -7775,8 +7919,8 @@ items:
     lane: client
     priority: 1
     owner: worker
-    status: review
-    evidence: "spikes/nsh: nsh 0.9.0 app holds the thread subscription over WebSocket; nsh test passes headless (catch-up, live, streamed delta); tui target drew the same screen. Web target not tried."
+    status: done
+    evidence: "merged PR 4/5 (6e5fc1a): spikes/nsh holds a live thread subscription over WebSocket, headless test + tui target"
     blocked_on: null
     deps: []
     context:
@@ -7792,7 +7936,7 @@ items:
     lane: rust
     priority: 1
     owner: worker
-    status: in_progress
+    status: done
     blocked_on: null
     deps: []
     context:
@@ -7802,7 +7946,7 @@ items:
     verify:
       - 'cargo test -p runner --test herdr'
       - 'cargo test -p runner --test tui the_loop_hands_each_thread_event_to_the_herdr_tracker'
-    evidence: "OSC 7501 encoder and hc template (part 1); sm's terminal session writes idle/working/blocked/done/error reports in a Herdr terminal (part 2). Not yet checked against a real hc: it can't be built in the cloud workspace (codeberg blocked); needs a Mac or Linux box."
+    evidence: "merged PR 4 (34f7a84) + PR 8: OSC 7501 encoder, hc template, sm TUI reports idle/working/blocked/done/error in a Herdr pane; a run with a real hc is M7-005a (human)"
 
   - id: M7-006
     title: "@sprite-machine/omp-bridge: omp extension that tees session events and permission requests to the local sm socket; sm maps them to TurnEvents; hub approvals resolve in omp"
@@ -7811,7 +7955,7 @@ items:
     lane: ts
     priority: 1
     owner: worker
-    status: review
+    status: done
     blocked_on: null
     deps: [M7-002]
     context:
@@ -7825,7 +7969,7 @@ items:
       - 'cargo test -p runner --test omp_bridge'
       - 'packages/omp-bridge/e2e/run.sh'
       - 'cargo run -p cli -- e2e omp'
-    evidence: "Part 1: extension + `sm omp-bridge --listen`. Real omp 19.6.1 with a scripted model produced a complete run through the socket; the approval turn equals the ACP path's log. Part 2: `sm rc` listens on <state dir>/omp.sock, opens a local hub thread per omp session, forwards events, writes hub approval answers and cancels back, refuses hub prompts (tests: runner omp_bridge hub_side, bun cancel test). `cli e2e omp` (wrangler dev hub, sm rc in process, scripted omp lines on the socket, headless phone): thread listed with agent omp, phone approval reaches omp as session, phone cancel reaches omp, 26 events seq 1..26, interrupt resolved once, replay equals live. Passed 3 runs locally."
+    evidence: "merged PR 6 + PR 7: omp extension, sm omp-bridge, sm rc follows omp sessions on the hub with phone approvals/cancel; cli e2e omp in CI"
 
   - id: M7-007
     title: "sm setup / sm doctor: install or check omp (Bun) and Herdr's omp integration; walk omp provider logins; credentials stay in ~/.omp"
@@ -7834,7 +7978,7 @@ items:
     lane: rust
     priority: 1
     owner: worker
-    status: review
+    status: done
     blocked_on: null
     deps: [M7-001]
     context:
@@ -7842,6 +7986,7 @@ items:
     acceptance:
       - "sm setup on a clean machine ends with omp signed in to at least one provider; nothing secret leaves the machine"
     verify: []
+    evidence: 'merged PR 2 (cee0ffc): sm setup / sm doctor'
 
   - id: M7-008
     title: "SPEC-007 + sm connect: raw byte stream over the tunnel so `hc machine add <name> --via \"sm connect <name>\"` reaches a machine or sandbox through the hub"
@@ -7850,8 +7995,8 @@ items:
     lane: rust
     priority: 1
     owner: worker
-    status: blocked
-    blocked_on: "M2-015d hub deploy"
+    status: todo
+    blocked_on: null
     deps: [M7-005]
     context:
       - 'docs/PLAN-rev7-omp-herdr-nsh.md'
@@ -7866,8 +8011,8 @@ items:
     lane: client
     priority: 1
     owner: worker
-    status: blocked
-    blocked_on: "M7-004 spike passes"
+    status: todo
+    blocked_on: null
     deps: [M7-004]
     context:
       - 'docs/PLAN-rev7-omp-herdr-nsh.md'
@@ -7882,7 +8027,7 @@ items:
     lane: rust
     priority: 1
     owner: leader
-    status: review
+    status: done
     blocked_on: null
     deps: []
     context:
@@ -7890,6 +8035,7 @@ items:
     acceptance:
       - "cargo test --workspace green without client-gpui"
     verify: []
+    evidence: 'merged PR 3 (4d6ae3b): client-gpui parked on branch gpui-final, removed from main and CI'
 
   - id: M7-011
     title: "Workspace image ships omp (Bun) and hc; a sandbox shows up as a Herdr machine via sm connect"
@@ -7898,11 +8044,86 @@ items:
     lane: rust
     priority: 1
     owner: worker
-    status: blocked
-    blocked_on: "P4 hub deploy"
+    status: todo
+    blocked_on: null
     deps: [M7-008, M0-008c]
     context:
       - 'docs/PLAN-rev7-omp-herdr-nsh.md'
     acceptance:
       - "a sandbox appears in hc machine ls and runs omp"
     verify: []
+  - id: M7-005a
+    title: 'Run sm under a real Herdr (hc) on your Mac or Linux box: the sm template opens a pane, its status dot follows the agent'
+    milestone: M7
+    phase: P2
+    lane: rust
+    priority: 2
+    owner: human
+    status: blocked
+    blocked_on: human
+    deps:
+      - M7-005
+    context:
+      - docs/PLAN-rev7-omp-herdr-nsh.md §5
+    acceptance:
+      - a pane started from spikes/herdr/template shows working while a prompt runs and blocked on an approval
+    verify: []
+    howto: 'Install Herdr (hc) on your Mac or Linux box, then follow spikes/herdr/README.md: add the sm template, open a pane, run a prompt and an approval in it, and watch the status dot. Note anything that looks wrong.'
+  - id: M7-012
+    title: 'nsh app: sandbox screens (checkpoint timeline, terminal, files, preview and lifecycle, credentials and egress allowlist); was M4-011a-e'
+    milestone: M7
+    phase: P4
+    lane: client
+    priority: 2
+    owner: worker
+    status: todo
+    blocked_on: null
+    deps:
+      - M7-009
+      - M4-005
+      - M4-006
+      - M4-004
+    context:
+      - docs/PLAN-rev7-omp-herdr-nsh.md §5
+    acceptance:
+      - each screen works over client-core against wrangler dev
+    verify:
+      - cd apps/nsh && nsh test
+  - id: M7-013
+    title: 'nsh app: Loadout picker/editor, saved prompts, harness matrix, onboarding (model key, BYO A2A), agents list; was M5-016, M3-003b, M3-012b'
+    milestone: M7
+    phase: P5
+    lane: client
+    priority: 2
+    owner: worker
+    status: todo
+    blocked_on: null
+    deps:
+      - M7-009
+      - M5-008b
+      - M2-004
+    context:
+      - docs/PLAN-rev7-omp-herdr-nsh.md §5
+    acceptance:
+      - the screens work over client-core against wrangler dev
+    verify:
+      - cd apps/nsh && nsh test
+  - id: M7-014
+    title: 'nsh app: flow run graph view, ledger board, flow editor and template gallery; was M5C-015/016'
+    milestone: M7
+    phase: P6
+    lane: client
+    priority: 2
+    owner: worker
+    status: todo
+    blocked_on: null
+    deps:
+      - M7-009
+      - M5C-010
+      - M5C-014
+    context:
+      - docs/PLAN-rev7-omp-herdr-nsh.md §5
+    acceptance:
+      - the screens work over client-core against wrangler dev
+    verify:
+      - cd apps/nsh && nsh test

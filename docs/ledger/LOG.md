@@ -344,3 +344,5 @@
 - 2026-11-03 leader: merged M3-019a (keyboard approvals already worked; now guarded by tests). Filed M3-019e.
 - 2026-11-03 leader: CI all green on b2bf24a (linux, tracer, macos tests, desktop app build); macOS app artifact uploaded. M3-018 done. P3 complete apart from human items.
 - 2026-11-10 leader: user asked to replace main with v2 and remove v1. Removed v1 (M6-007, ahead of P7); v1-final branch at d41a22d; workflows run on main and v2; ledger branch -> main; README added. The v1 Fly app keeps running until shut down by hand.
+- 2026-12-16 leader: merged PRs 1-8 (rev 7 plan, sm setup/doctor, gpui parked, Herdr status, nsh spike, omp bridge + hub). M7-004/005/006/007/010 done; M7-005a (human: real hc run) filed.
+- 2026-12-16 leader: user asked to merge and drive all phases to done. Applied rev 7 §5: 44 desktop/mobile/Zed/WASM-plugin/web items dropped, M4-011a-e/M5-016/M3-003b/M3-012b/M5C-015/016 moved to new nsh items M7-012/013/014, M2B-020 rewritten for Herdr. Budget 200 -> 400. STATUS.md now written by scripts/ledger-status.py.
