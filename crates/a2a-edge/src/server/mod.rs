@@ -5,8 +5,13 @@
 //! - [`task`]: a Thread DO task's TurnEvents as an A2A `Task` (what `GetTask` answers).
 //! - [`stream`]: a task's TurnEvents as an SSE stream (`SendStreamingMessage`,
 //!   `SubscribeToTask`, M1A-005b).
+//! - [`list`], [`cancel`]: `ListTasks` paging and filters, and what `CancelTask` does (M1A-005c).
+//! - [`ext`]: extension negotiation: our extension's parts only for clients that ask for it.
 
+pub mod cancel;
 pub mod card;
+pub mod ext;
+pub mod list;
 pub mod rpc;
 pub mod stream;
 pub mod task;

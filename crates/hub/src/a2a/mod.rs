@@ -25,12 +25,17 @@
 
 use std::future::Future;
 
+use a2a_edge::server::cancel::{self, Cancel};
 use a2a_edge::server::card::{self, CardSpec, SkillSpec};
+use a2a_edge::server::list::{Cursor, MAX_PAGE_SIZE, Query};
 use a2a_edge::server::rpc::{Backend, SendParams, part_text};
 use a2a_edge::server::stream::{StreamCall, TaskStream, task_not_found};
 use a2a_edge::server::task::project;
 use protocol::a2a::rpc::{A2aError, Id, RpcError, codes};
-use protocol::a2a::{GetTaskRequest, SendMessageResponse, Task};
+use protocol::a2a::{
+    GetTaskRequest, ListTasksRequest, ListTasksResponse, SendMessageResponse, Task, TaskIdRequest,
+    TaskState,
+};
 use protocol::tunnel::{Actor, ActorKind, ContentPart};
 use protocol::turn_event::{Envelope, is_valid_id};
 use serde_json::{Map, Value, json};
@@ -103,7 +108,24 @@ pub trait Threads {
         &self,
         thread_id: &str,
         task_id: &str,
-    ) -> impl Future<Output = Result<Vec<Envelope>, ApiError>>;
+    ) -> impl Future<Output = Result<TaskLog, ApiError>>;
+    /// Cancels `task_id` (`POST /v1/threads/{id}/cancel`) as `actor` (M1A-005c).
+    fn cancel(
+        &self,
+        thread_id: &str,
+        task_id: &str,
+        actor: &Actor,
+        idempotency_key: &str,
+    ) -> impl Future<Output = Result<(), ApiError>>;
+}
+
+/// One task's part of a thread's log.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TaskLog {
+    pub events: Vec<Envelope>,
+    /// The task was dropped from the thread's queue before it started: it has no events and
+    /// never will, and counts as cancelled.
+    pub dropped: bool,
 }
 
 fn db_error(error: DbError) -> ApiError {
@@ -868,19 +890,31 @@ impl<D: Db, T: Threads> AgentBackend<'_, D, T> {
         row: &TaskRow,
         history_length: Option<i32>,
     ) -> Result<Task, RpcError> {
-        let events = self
+        let log = self
             .threads
             .task_events(&row.thread_id, task_id)
             .await
             .map_err(internal)?;
         let refs: Vec<String> = row.prev_task_id.iter().cloned().collect();
-        Ok(project(
-            task_id,
-            &row.thread_id,
-            &events,
-            &refs,
-            history_length,
-        ))
+        let mut task = project(task_id, &row.thread_id, &log.events, &refs, history_length);
+        if log.dropped && !task.status.state.is_terminal() {
+            task.status.state = TaskState::Canceled;
+        }
+        Ok(task)
+    }
+
+    /// The caller's task of this agent, or `TaskNotFoundError`.
+    async fn own_task(&self, task_id: &str) -> Result<TaskRow, RpcError> {
+        match task_row(self.db, &self.key.org_id, task_id)
+            .await
+            .map_err(internal)?
+        {
+            Some(row) if row.agent_id == self.agent.id => Ok(row),
+            _ => Err(RpcError::a2a(
+                A2aError::TaskNotFound,
+                format!("no task {task_id}"),
+            )),
+        }
     }
 
     async fn record(
@@ -1128,6 +1162,111 @@ impl<D: Db, T: Threads> Backend for AgentBackend<'_, D, T> {
                 format!("no task {}", request.id),
             )),
         }
+    }
+
+    async fn list_tasks(
+        &mut self,
+        request: ListTasksRequest,
+    ) -> Result<ListTasksResponse, RpcError> {
+        let query = Query::new(request)?;
+        let scan = if query.counts_rows() {
+            query.page_size
+        } else {
+            MAX_PAGE_SIZE
+        };
+        let mut sql = String::from(
+            "SELECT task_id, thread_id, prev_task_id, created_at_ms FROM a2a_tasks \
+             WHERE org_id = ? AND agent_id = ?",
+        );
+        let mut params: Vec<Param> = vec![
+            self.key.org_id.as_str().into(),
+            self.agent.id.as_str().into(),
+        ];
+        if let Some(context) = query.context_id.as_deref() {
+            sql.push_str(" AND thread_id = ?");
+            params.push(context.into());
+        }
+        let total = if query.counts_rows() {
+            let rows = self
+                .db
+                .query(
+                    &sql.replacen(
+                        "task_id, thread_id, prev_task_id, created_at_ms",
+                        "COUNT(*) AS n",
+                        1,
+                    ),
+                    &params,
+                )
+                .await
+                .map_err(|error| internal(db_error(error)))?;
+            rows.first()
+                .and_then(|row| int(row, "n").ok())
+                .and_then(|n| i32::try_from(n).ok())
+        } else {
+            None
+        };
+        if let Some(after) = &query.after {
+            sql.push_str(" AND (created_at_ms < ? OR (created_at_ms = ? AND task_id < ?))");
+            params.push(after.created_at_ms.into());
+            params.push(after.created_at_ms.into());
+            params.push(after.task_id.as_str().into());
+        }
+        sql.push_str(" ORDER BY created_at_ms DESC, task_id DESC LIMIT ?");
+        params.push(i64::try_from(scan + 1).unwrap_or(i64::MAX).into());
+        let rows = self
+            .db
+            .query(&sql, &params)
+            .await
+            .map_err(|error| internal(db_error(error)))?;
+        let mut tasks = Vec::new();
+        let mut last: Option<Cursor> = None;
+        let mut more = rows.len() > scan;
+        for (at, row) in rows.iter().take(scan).enumerate() {
+            let task_id = text(row, "task_id").map_err(|e| internal(db_error(e)))?;
+            let found = TaskRow {
+                agent_id: self.agent.id.clone(),
+                thread_id: text(row, "thread_id").map_err(|e| internal(db_error(e)))?,
+                prev_task_id: opt_text(row, "prev_task_id").map_err(|e| internal(db_error(e)))?,
+            };
+            let task = self.project(&task_id, &found, None).await?;
+            last = Some(Cursor {
+                created_at_ms: int(row, "created_at_ms").map_err(|e| internal(db_error(e)))?,
+                task_id,
+            });
+            if let Some(task) = query.keep(task) {
+                tasks.push(task);
+                if tasks.len() == query.page_size {
+                    more = more || at + 1 < rows.len().min(scan);
+                    break;
+                }
+            }
+        }
+        Ok(ListTasksResponse {
+            tasks,
+            next_page_token: match (more, last) {
+                (true, Some(cursor)) => cursor.token(),
+                _ => String::new(),
+            },
+            page_size: i32::try_from(query.page_size).ok(),
+            total_size: total,
+        })
+    }
+
+    async fn cancel_task(&mut self, request: TaskIdRequest) -> Result<Task, RpcError> {
+        let row = self.own_task(&request.id).await?;
+        let task = self.project(&request.id, &row, None).await?;
+        if cancel::decide(&request.id, task.status.state)? == Cancel::AlreadyCanceled {
+            return Ok(task);
+        }
+        let key = format!("a2a.{}", derived(&["a2a-cancel", &request.id]));
+        self.threads
+            .cancel(&row.thread_id, &request.id, &self.key.actor(), &key)
+            .await
+            .map_err(rpc_error)?;
+        let task = self.project(&request.id, &row, None).await?;
+        // It may have ended on its own meanwhile.
+        cancel::decide(&request.id, task.status.state)?;
+        Ok(task)
     }
 }
 

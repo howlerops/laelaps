@@ -1221,8 +1221,8 @@ impl<S: ThreadStore> ThreadCore<S> {
         Ok(Reply::text("application/x-ndjson", lines))
     }
 
-    /// `GET /internal/threads/{id}/tasks/{task}/events` (M1A-005a): `{events: [...]}`, the
-    /// envelopes of one task above the retention floor, without raw payloads. The A2A edge
+    /// `GET /internal/threads/{id}/tasks/{task}/events` (M1A-005a): `{events: [...], dropped}`,
+    /// the envelopes of one task above the retention floor, without raw payloads. The A2A edge
     /// projects them into an A2A task. A task with no events yet has an empty list.
     pub fn task_events(&self, task_id: &str) -> Result<Reply, ApiError> {
         self.ensure_exists()?;
@@ -1237,7 +1237,15 @@ impl<S: ThreadStore> ThreadCore<S> {
                 envelope
             })
             .collect();
-        Ok(Reply::new(200, json!({ "events": events })))
+        // Dropped from the queue before it started (a cancel of a pending task): no events
+        // will come, and the A2A edge answers it as cancelled (M1A-005c).
+        let dropped = self.store.get_task(task_id)?.is_some_and(|task| {
+            task.status == TaskStatus::Finished && task.cancel_requested && !task.has_run
+        });
+        Ok(Reply::new(
+            200,
+            json!({ "events": events, "dropped": dropped }),
+        ))
     }
 
     /// `GET /internal/threads/{id}/tasks/{task}/stream` (M1A-005b): the replay half of an A2A

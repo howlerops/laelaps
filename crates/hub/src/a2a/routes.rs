@@ -21,7 +21,7 @@ use super::forward::DEV_FIXTURES_HEADER;
 use super::registry;
 use super::registry_net::WorkerNet;
 use super::stream;
-use super::{AgentBackend, Threads, agent_for, authenticate_key, gate, handle};
+use super::{AgentBackend, TaskLog, Threads, agent_for, authenticate_key, gate, handle};
 use crate::auth::dev_fixtures_enabled;
 use crate::auth::github_routes::hub_origin;
 use crate::auth::routes::error_response;
@@ -166,7 +166,7 @@ impl Threads for ThreadDo<'_> {
             .await
     }
 
-    async fn task_events(&self, thread_id: &str, task_id: &str) -> Result<Vec<Envelope>, ApiError> {
+    async fn task_events(&self, thread_id: &str, task_id: &str) -> Result<TaskLog, ApiError> {
         let (status, text) = self
             .send(
                 thread_id,
@@ -183,10 +183,28 @@ impl Threads for ThreadDo<'_> {
         #[derive(serde::Deserialize)]
         struct Events {
             events: Vec<Envelope>,
+            #[serde(default)]
+            dropped: bool,
         }
         serde_json::from_str::<Events>(&text)
-            .map(|answer| answer.events)
+            .map(|answer| TaskLog {
+                events: answer.events,
+                dropped: answer.dropped,
+            })
             .map_err(|error| ApiError::internal(format!("thread events: {error}")))
+    }
+
+    async fn cancel(
+        &self,
+        thread_id: &str,
+        task_id: &str,
+        actor: &Actor,
+        idempotency_key: &str,
+    ) -> Result<(), ApiError> {
+        let path = format!("/v1/threads/{thread_id}/cancel");
+        let body = serde_json::json!({ "task_id": task_id });
+        self.post(thread_id, &path, &body, actor, idempotency_key)
+            .await
     }
 }
 
@@ -243,6 +261,12 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
                 agent: &agent,
                 now_ms: now,
             };
+            // Our extension's parts only for a client that names it (M1A-005c).
+            let extensions = a2a_edge::server::ext::requested(
+                headers
+                    .get(a2a_edge::server::ext::EXTENSIONS_HEADER)
+                    .and_then(|value| value.to_str().ok()),
+            );
             if let Some(call) = a2a_edge::server::stream::streaming_call(version, &bytes) {
                 // SendStreamingMessage, SubscribeToTask (M1A-005b): an SSE answer.
                 let (id, call) = match call {
@@ -252,17 +276,24 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
                 let target: std::pin::Pin<Box<dyn std::future::Future<Output = _> + '_>> =
                     Box::pin(backend.stream_target(id.clone(), call));
                 return Ok(match target.await {
-                    Ok((thread_id, stream)) => match stream::open(&env, &thread_id, stream).await {
-                        Ok(response) => response,
-                        Err(error) => json(200, rpc_error_body(id, error)),
-                    },
+                    Ok((thread_id, stream)) => {
+                        match stream::open(&env, &thread_id, stream.with_extensions(extensions))
+                            .await
+                        {
+                            Ok(response) => response,
+                            Err(error) => json(200, rpc_error_body(id, error)),
+                        }
+                    }
                     Err(error) => json(200, a2a_edge::server::rpc::error_body(id, error)),
                 });
             }
             // Boxed, so its state machine is not inlined into this one (bundle size).
             let answer: std::pin::Pin<Box<dyn std::future::Future<Output = Value> + '_>> =
                 Box::pin(a2a_edge::server::rpc::handle(&mut backend, version, &bytes));
-            let answer = answer.await;
+            let mut answer = answer.await;
+            if !extensions {
+                a2a_edge::server::ext::answer(&mut answer);
+            }
             return Ok(json(200, answer));
         }
         // An admin route with a session.

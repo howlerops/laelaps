@@ -11,7 +11,10 @@
 use std::future::Future;
 
 use protocol::a2a::rpc::{A2aError, Id, Method, RpcError, VERSION_HEADER, codes};
-use protocol::a2a::{GetTaskRequest, PROTOCOL_VERSION, SendMessageResponse, Task};
+use protocol::a2a::{
+    GetTaskRequest, ListTasksRequest, ListTasksResponse, PROTOCOL_VERSION, SendMessageResponse,
+    Task, TaskIdRequest,
+};
 use serde_json::Value;
 
 /// The fields of a `SendMessage` request a server reads. The full `SendMessageRequest` also
@@ -108,7 +111,7 @@ pub fn part_text(part: &Value) -> Result<Option<&str>, RpcError> {
     }
 }
 
-/// What a server's methods do. Only the methods M1A-005a serves; the rest answer
+/// What a server's methods do. Methods a server does not offer answer
 /// `UnsupportedOperationError` from [`handle`].
 pub trait Backend {
     fn send_message(
@@ -117,6 +120,16 @@ pub trait Backend {
     ) -> impl Future<Output = Result<SendMessageResponse, RpcError>>;
     fn get_task(&mut self, request: GetTaskRequest)
     -> impl Future<Output = Result<Task, RpcError>>;
+    /// `ListTasks` (M1A-005c; [`super::list`]).
+    fn list_tasks(
+        &mut self,
+        request: ListTasksRequest,
+    ) -> impl Future<Output = Result<ListTasksResponse, RpcError>>;
+    /// `CancelTask` (M1A-005c; [`super::cancel`]).
+    fn cancel_task(
+        &mut self,
+        request: TaskIdRequest,
+    ) -> impl Future<Output = Result<Task, RpcError>>;
 }
 
 /// `Err` unless the `A2A-Version` header is `1.0` (surrounding spaces ignored).
@@ -271,10 +284,20 @@ pub async fn handle(backend: &mut impl Backend, version: Option<&str>, body: &[u
             A2aError::UnsupportedOperation,
             "this agent does not stream yet",
         )),
-        Method::ListTasks | Method::CancelTask => Err(unsupported(
-            A2aError::UnsupportedOperation,
-            "not available yet",
-        )),
+        Method::ListTasks => match params(method, raw) {
+            Ok(request) => backend
+                .list_tasks(request)
+                .await
+                .map(|answer| to_value(&answer)),
+            Err(error) => Err(error),
+        },
+        Method::CancelTask => match params(method, raw) {
+            Ok(request) => backend
+                .cancel_task(request)
+                .await
+                .map(|task| to_value(&task)),
+            Err(error) => Err(error),
+        },
         Method::CreateTaskPushNotificationConfig
         | Method::GetTaskPushNotificationConfig
         | Method::ListTaskPushNotificationConfigs

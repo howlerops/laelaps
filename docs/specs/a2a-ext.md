@@ -24,6 +24,17 @@ line `data: <JSON-RPC 2.0 response>` and a blank line; the response's `id` is th
 Every subscriber reads the same thread log, so all of them see the same items in the same
 order.
 
+## Asking for the extension (M1A-005c)
+
+The extension is optional (A2A §3.2.6). A client that wants it lists the URI above in the
+`A2A-Extensions` request header (a comma-separated list; other URIs in it are ignored). Only
+then do stream frames and plain answers carry extension parts, `ext/usage` and artifact
+`ext/kind` metadata, and the stream answer's own `A2A-Extensions` header names the URI. Without
+it, extension parts are left out, a message left with no parts is dropped (its status update
+still goes, without a message), and diffs and terminals keep their parts without the
+`ext/kind` metadata. `ext/seq` stays on every update either way. Our own client (M2-005) always
+asks.
+
 ## Conventions
 
 - **`metadata["ext/seq"]`** on every status and artifact update: the TurnEvent's thread `seq`.

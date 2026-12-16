@@ -90,6 +90,8 @@ pub struct TaskStream {
     context_id: String,
     reference_task_ids: Vec<String>,
     history_length: Option<i32>,
+    /// The client asked for our extension (`A2A-Extensions`, [`super::ext`]).
+    extensions: bool,
     /// Bytes after the last newline.
     pending: Vec<u8>,
     /// The task's stored envelopes, until the head line.
@@ -113,11 +115,33 @@ impl TaskStream {
             context_id: context_id.into(),
             reference_task_ids,
             history_length,
+            extensions: true,
             pending: Vec::new(),
             stored: Vec::new(),
             mapper: None,
             done: false,
         }
+    }
+
+    /// Leaves our extension's content out unless `on` ([`super::ext`]).
+    pub fn with_extensions(mut self, on: bool) -> Self {
+        self.extensions = on;
+        self
+    }
+
+    /// `true` when the stream sends our extension's content.
+    pub fn extensions(&self) -> bool {
+        self.extensions
+    }
+
+    /// One item's frame, without extension content when the client did not ask for it.
+    fn send(&self, item: StreamResponse) -> String {
+        let item = if self.extensions {
+            Some(item)
+        } else {
+            super::ext::item(item)
+        };
+        item.map(|item| frame(&self.id, &item)).unwrap_or_default()
     }
 
     /// The task the stream reads.
@@ -167,7 +191,7 @@ impl TaskStream {
                 if !items.is_empty() && mapper.ended() {
                     self.done = true;
                 }
-                items.iter().map(|item| frame(&self.id, item)).collect()
+                items.into_iter().map(|item| self.send(item)).collect()
             }
         }
     }
@@ -193,6 +217,6 @@ impl TaskStream {
             self.done = true;
         }
         self.mapper = Some(mapper);
-        frame(&self.id, &StreamResponse::Task(task))
+        self.send(StreamResponse::Task(task))
     }
 }

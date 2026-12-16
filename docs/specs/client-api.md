@@ -610,8 +610,29 @@ is **404**) to:
     maps (text, tools, diffs in 2000-line chunks, interrupts, usage, subagents, checkpoints) is
     in [a2a-ext.md](a2a-ext.md). Errors before the stream opens (bad version, bad params, an
     unknown task) are a plain JSON-RPC error answer.
-  - Push notifications, `ListTasks`, `CancelTask` and the extended card answer
-    `UnsupportedOperationError` (or the matching A2A error) for now.
+  - `ListTasks` `{ "contextId"?, "status"?, "pageSize"?, "pageToken"?, "historyLength"?,
+    "statusTimestampAfter"?, "includeArtifacts"? }` (M1A-005c) answers `{ "tasks",
+    "nextPageToken", "pageSize", "totalSize"? }`: the agent's tasks the key's org made, newest
+    first. `pageSize` is 1 to 50 (default 20); `nextPageToken` is `""` on the last page and is
+    passed back as `pageToken` unchanged. `contextId` keeps one thread's tasks, `status` one
+    state, `statusTimestampAfter` (RFC 3339) tasks whose status changed later. `totalSize` is
+    there only without a `status` or timestamp filter. Artifacts are left out unless
+    `includeArtifacts` is true; `historyLength` keeps the last N history messages. A bad token or
+    value is `-32602`.
+  - `CancelTask` `{ "id" }` (M1A-005c) asks the thread to cancel the task, as
+    `POST /v1/threads/{id}/cancel` does, and answers the task as it then stands. A task the
+    runner has not started is dropped and reads `CANCELED` at once; a running one stays
+    `WORKING` until the runner's `RunError{cancelled}` makes it `CANCELED`. Asking again is
+    safe: a cancelled task answers itself, and a repeat while it runs asks nothing new. A task
+    that is `COMPLETED`, `FAILED` or `REJECTED` is `TaskNotCancelableError` (`-32002`); another
+    org's or an unknown task is `TaskNotFoundError` (`-32001`).
+  - **Extensions** (M1A-005c). Our TurnEvent extension is optional. Only a request whose
+    `A2A-Extensions` header lists its URI gets its `ext/kind` parts, `ext/usage` metadata and
+    artifact `ext/kind` metadata, in stream frames and in plain answers alike, and its stream
+    answer carries `A2A-Extensions` naming it. Any other client gets plain A2A: text messages,
+    text and diff artifacts, states. `ext/seq` is on every update either way.
+  - Push notifications and the extended card answer `UnsupportedOperationError` (or the matching
+    A2A error) for now.
 
 A2A calls have no person to audit; the `a2a_tasks` table is their record.
 
