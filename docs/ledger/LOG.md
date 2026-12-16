@@ -358,3 +358,4 @@
 2026-12-16 wave D part 5: M7-009a nsh app served by the hub at /app/; M7-009b filed. Leader did it itself.
 2026-12-16 wave E part 1: M0-004 + M0-005 A2A 1.0 types, M0-007 AG-UI 1.0 events and pairing validator. Leader did each item itself.
 2026-12-16 wave E part 2: M5-001 Loadout schema, merge and JSON Schema. Leader did it itself.
+2026-12-16 wave E part 3: M7-015 omp, M5-005 pi and M5-002 claude Loadout renderers, default Loadout from the v1 manifest. Leader did each item itself.

@@ -1,0 +1,161 @@
+kind: Claude
+launch: npx -y @agentclientprotocol/claude-agent-acp@0.99.0
+
+== env
+ANTHROPIC_API_KEY=sm-placeholder-injected-by-outbound-handler
+RUST_BACKTRACE=1
+
+== skills
+house-style -> .claude/skills/house-style from Path(".agents/skills/house-style")
+planning -> .claude/skills/planning from Git { url: "https://github.com/example/skills.git", rev: Some("v1.2.0"), subdir: Some("planning") }
+
+== session/new.mcpServers
+[
+  {
+    "headers": [
+      {
+        "name": "X-Team",
+        "value": "core"
+      }
+    ],
+    "name": "db",
+    "type": "sse",
+    "url": "https://db.internal.example.com/sse"
+  },
+  {
+    "args": [
+      "--readonly"
+    ],
+    "command": "docs-mcp",
+    "env": [
+      {
+        "name": "DOCS_ROOT",
+        "value": "/docs"
+      }
+    ],
+    "name": "docs"
+  },
+  {
+    "headers": [],
+    "name": "fleet",
+    "type": "http",
+    "url": "${SM_HUB_URL}/mcp/fleet"
+  }
+]
+
+== reports
+Adapted prompts "bug": Claude Code has no saved prompts; rendered as a slash command with positional arguments
+Unsupported prompts "review": a command of the same name already exists; rename one
+
+== file .claude/agents/reviewer.md
+---
+name: reviewer
+description: Reviews diffs
+tools: Read, Grep
+model: opus
+---
+
+You review code.
+
+== file .claude/commands/bug.md
+---
+description: Bug report
+argument-hint: <issue> <area>
+---
+
+Fix $1 in $2, then add a test for $1.
+
+== file .claude/commands/review.md
+---
+description: Review the diff
+argument-hint: <base>
+---
+
+Review the changes since $ARGUMENTS.
+
+== file .claude/settings.json
+{
+  "enabledPlugins": {
+    "oh-my-claudecode@omc": true
+  },
+  "extraKnownMarketplaces": {
+    "omc": {
+      "source": {
+        "source": "git",
+        "url": "https://github.com/Yeachan-Heo/oh-my-claudecode.git"
+      }
+    }
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "command": "cargo fmt --all",
+            "timeout": 60,
+            "type": "command"
+          }
+        ],
+        "matcher": "Edit|Write"
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "command": "./scripts/guard.sh",
+            "type": "command"
+          }
+        ],
+        "matcher": "Bash"
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "command": "echo ready",
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "command": "echo child done",
+            "type": "command"
+          }
+        ]
+      }
+    ]
+  }
+}
+
+== file .mcp.json
+{
+  "mcpServers": {
+    "db": {
+      "headers": {
+        "X-Team": "core"
+      },
+      "type": "sse",
+      "url": "https://db.internal.example.com/sse"
+    },
+    "docs": {
+      "args": [
+        "--readonly"
+      ],
+      "command": "docs-mcp",
+      "env": {
+        "DOCS_ROOT": "/docs"
+      },
+      "type": "stdio"
+    },
+    "fleet": {
+      "type": "http",
+      "url": "${SM_HUB_URL}/mcp/fleet"
+    }
+  }
+}

@@ -13,7 +13,7 @@ fn layer(name: &str) -> Loadout {
 fn every_key_parses_and_roundtrips() {
     let org = layer("org");
     assert_eq!(org.harness.as_deref(), Some("omp"));
-    assert_eq!(org.harnesses.len(), 3);
+    assert_eq!(org.harnesses.len(), 4);
     assert_eq!(org.skills.len(), 2);
     assert!(matches!(
         org.mcp_servers["fleet"],
@@ -69,7 +69,7 @@ fn org_workspace_task_precedence() {
 
     // Named entries: replaced whole, removed by null, added.
     assert!(!m.harnesses.contains_key("opencode"));
-    assert_eq!(m.harnesses.len(), 2);
+    assert_eq!(m.harnesses.len(), 3);
     let planning = m.skills["planning"].as_ref().unwrap();
     assert_eq!(planning.path.as_deref(), Some(".agents/skills/planning"));
     assert!(

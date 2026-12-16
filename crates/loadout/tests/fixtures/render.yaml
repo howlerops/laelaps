@@ -1,0 +1,37 @@
+# Input for the renderer snapshot tests: every section a renderer handles, plus the
+# cases each has to adapt or report (a prompt named like a command, subagent-stop).
+version: 1
+harness: omp
+harnesses:
+  omp: { command: omp, args: [acp] }
+  claude: { registry: claude-agent-acp, version: "0.99.0" }
+  pi: { command: pi-acp }
+skills:
+  planning: { description: Plan before coding, git: "https://github.com/example/skills.git", rev: v1.2.0, subdir: planning }
+  house-style: { path: .agents/skills/house-style }
+mcp_servers:
+  fleet: { type: http, url: "${SM_HUB_URL}/mcp/fleet" }
+  docs: { type: stdio, command: docs-mcp, args: [--readonly], env: { DOCS_ROOT: /docs } }
+  db: { type: sse, url: "https://db.internal.example.com/sse", headers: { X-Team: core } }
+commands:
+  review: { description: Review the diff, argument_hint: "<base>", prompt: "Review the changes since $ARGUMENTS." }
+prompts:
+  bug: { description: Bug report, template: "Fix {{issue}} in {{area}}, then add a test for {{issue}}." }
+  review: { template: "A prompt that clashes with the review command." }
+subagents:
+  reviewer: { description: Reviews diffs, prompt: You review code., model_hint: opus, tools: [Read, Grep] }
+hooks:
+  fmt: { event: post_tool_use, matcher: "Edit|Write", command: cargo fmt --all, timeout_secs: 60 }
+  guard: { event: pre_tool_use, matcher: Bash, command: ./scripts/guard.sh }
+  hello: { event: session_start, command: echo ready }
+  child: { event: subagent_stop, command: echo child done }
+harness_plugins:
+  claude:
+    extraKnownMarketplaces: { omc: { source: { source: git, url: "https://github.com/Yeachan-Heo/oh-my-claudecode.git" } } }
+    enabledPlugins: { "oh-my-claudecode@omc": true }
+  pi: { packages: ["npm:context-mode"] }
+  omp: { extensions: ["npm:@example/omp-ext@1.0.0"] }
+network: { profile: public, allow: [github.com] }
+policy: { preset: auto-read }
+env:
+  RUST_BACKTRACE: "1"

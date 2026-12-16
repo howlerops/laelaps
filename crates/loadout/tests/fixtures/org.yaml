@@ -5,6 +5,7 @@ harnesses:
   omp: { command: omp, args: [acp] }
   claude: { registry: claude-agent-acp, version: "0.9.2" }
   opencode: { command: opencode, args: [acp] }
+  pi: { command: pi-acp }
 skills:
   planning: { description: Plan before coding, git: "https://github.com/example/skills.git", rev: v1.2.0, subdir: planning }
   house-style: { path: .agents/skills/house-style }
@@ -20,7 +21,9 @@ subagents:
 hooks:
   fmt: { event: post_tool_use, matcher: "Edit|Write", command: cargo fmt --all, timeout_secs: 60 }
 harness_plugins:
-  claude: { marketplaces: [{ name: omc, git: "https://github.com/Yeachan-Heo/oh-my-claudecode.git" }], plugins: ["oh-my-claudecode@omc"] }
+  claude:
+    extraKnownMarketplaces: { omc: { source: { source: git, url: "https://github.com/Yeachan-Heo/oh-my-claudecode.git" } } }
+    enabledPlugins: { "oh-my-claudecode@omc": true }
   pi: { packages: ["npm:context-mode"] }
 network:
   profile: public

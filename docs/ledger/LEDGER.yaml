@@ -5863,6 +5863,7 @@ items:
     title: 'loadout render: claude'
     milestone: M5
     phase: P5
+    status: "done"
     deps: [M5-001]
     paths:
       - 'crates/loadout/src/render/claude*'
@@ -5875,6 +5876,7 @@ items:
       - 'The v1 manifest is reproduced as the default Loadout, which includes the fleet MCP server (M5C-011) for managed agents'
     verify:
       - 'cargo test -p loadout --test render_claude'
+    evidence: 'render::claude: .claude/skills, commands, agents, settings.json (hooks merged with harness_plugins.claude untouched), .mcp.json; ANTHROPIC_API_KEY is the placeholder the outbound handler replaces. defaults/v1.yaml reproduces the v1 manifest (30 plugins, 3 marketplaces, env, statusLine, theme, pi packages) plus the fleet MCP server, with omp as the default harness; loadout::default_loadout(). render_claude 2 passed. Report: docs/ledger/reports/M5-002.md'
 
   - id: M5-003
     title: 'loadout render: codex'
@@ -5913,6 +5915,7 @@ items:
     title: 'loadout render: pi'
     milestone: M5
     phase: P5
+    status: "done"
     deps: [M5-001]
     paths:
       - 'crates/loadout/src/render/pi*'
@@ -5925,6 +5928,7 @@ items:
       - 'Snapshot test incl. pi.dev packages passthrough; adapter pinned'
     verify:
       - 'cargo test -p loadout --test render_pi'
+    evidence: 'render::pi: launch pinned to npx -y pi-acp@0.0.36 (unscoped npm pi-acp; pi itself is @mariozechner/pi-coding-agent), .pi/skills, prompts (commands become prompt templates), extensions/sm-loadout.ts, settings.json with harness_plugins.pi (pi.dev packages) untouched; MCP through .mcp.json only when npm:pi-mcp-adapter is a package, otherwise reported; subagents reported. render_pi 3 passed. Report: docs/ledger/reports/M5-002.md'
 
   - id: M5-006
     title: 'loadout render: gemini + goose'
@@ -8320,3 +8324,28 @@ items:
       - the screens work over client-core against wrangler dev
     verify:
       - cd apps/nsh && nsh test
+
+  - id: M7-015
+    title: 'loadout render: omp (the default harness, rev 7 renderers do omp first)'
+    milestone: M7
+    phase: P5
+    lane: core
+    priority: 1
+    owner: worker
+    status: "done"
+    blocked_on: null
+    deps:
+      - M5-001
+    context:
+      - docs/PLAN-rev7-omp-herdr-nsh.md §5 (renderers do omp first)
+      - "docs/PLAN-v2-ade.md §4.6 (Renderers per harness)"
+    paths:
+      - crates/loadout/src/render/mod.rs
+      - crates/loadout/src/render/omp*
+      - crates/loadout/tests/render_omp.rs
+    acceptance:
+      - 'Snapshot of the rendered .omp/ tree (skills, commands, prompts, agents, hooks module, mcp.json, settings passthrough); unsupported features reported'
+    verify:
+      - cargo test -p loadout --test render_omp
+    evidence: 'loadout::render (Rendered plan: files, skill placements, ACP session/new.mcpServers, env, launch, reports of what was adapted or unsupported) and render::omp: .omp/skills, commands, prompts ({{name}} to $1..), agents, hooks/pre/sm-loadout.ts on the pi.on hook API (pre_tool_use blocks on a failing command; checked under node), mcp.json, settings.json from harness_plugins.omp. render_omp 3 passed, snapshots in tests/snapshots; also passes with serde_json preserve_order; wasm32 ok. Report: docs/ledger/reports/M5-002.md'
+

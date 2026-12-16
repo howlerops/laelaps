@@ -1,0 +1,28 @@
+kind: Omp
+launch: omp acp
+
+== env
+
+== skills
+
+== session/new.mcpServers
+[
+  {
+    "headers": [],
+    "name": "fleet",
+    "type": "http",
+    "url": "${SM_HUB_URL}/mcp/fleet"
+  }
+]
+
+== reports
+
+== file .omp/mcp.json
+{
+  "mcpServers": {
+    "fleet": {
+      "type": "http",
+      "url": "${SM_HUB_URL}/mcp/fleet"
+    }
+  }
+}

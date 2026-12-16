@@ -1,0 +1,66 @@
+# The default Loadout: the v1 sprite-machine setup (manifest/ on branch v1-final),
+# carried into v2. omp is the default harness (rev 7, D1); Claude Code and pi keep
+# their v1 plugins and packages, passed through untouched.
+#
+# The fleet MCP server (M5C-011) lets managed agents delegate. Its URL is expanded
+# from SM_HUB_URL by the runner; the outbound handler adds the per-task auth.
+version: 1
+harness: omp
+harnesses:
+  omp: { command: omp, args: [acp] }
+  claude: { registry: claude-agent-acp, version: "0.99.0" }
+  pi: { command: pi-acp, version: "0.0.36" }
+mcp_servers:
+  fleet: { type: http, url: "${SM_HUB_URL}/mcp/fleet" }
+harness_plugins:
+  # .claude/settings.json keys, from v1 manifest/claude-settings/settings.json and
+  # manifest/plugins.json. skipDangerousModePermissionPrompt is left out: approvals
+  # are the runner's job (policy), not the harness's.
+  claude:
+    env:
+      CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: "1"
+    statusLine:
+      type: command
+      command: node $HOME/.claude/hud/omc-hud.mjs
+    theme: light
+    extraKnownMarketplaces:
+      claude-code-plugins:
+        source: { source: git, url: "https://github.com/anthropics/claude-code.git" }
+      claude-code-workflows:
+        source: { source: git, url: "https://github.com/wshobson/agents.git" }
+      omc:
+        source: { source: git, url: "https://github.com/Yeachan-Heo/oh-my-claudecode.git" }
+    enabledPlugins:
+      agent-orchestration@claude-code-workflows: true
+      agent-sdk-dev@claude-code-plugins: true
+      backend-development@claude-code-workflows: true
+      clangd-lsp@claude-plugins-official: true
+      code-documentation@claude-code-workflows: true
+      code-refactoring@claude-code-workflows: true
+      code-review-ai@claude-code-workflows: true
+      comprehensive-review@claude-code-workflows: true
+      context-management@claude-code-workflows: true
+      database-design@claude-code-workflows: true
+      database-migrations@claude-code-workflows: true
+      debugging-toolkit@claude-code-workflows: true
+      feature-dev@claude-code-plugins: true
+      frontend-design@claude-code-plugins: true
+      frontend-mobile-development@claude-code-workflows: true
+      frontend-mobile-security@claude-code-workflows: true
+      full-stack-orchestration@claude-code-workflows: true
+      git-pr-workflows@claude-code-workflows: true
+      hookify@claude-code-plugins: true
+      javascript-typescript@claude-code-workflows: true
+      llm-application-dev@claude-code-workflows: true
+      multi-platform-apps@claude-code-workflows: true
+      oh-my-claudecode@omc: true
+      performance-testing-review@claude-code-workflows: true
+      pyright-lsp@claude-plugins-official: true
+      python-development@claude-code-workflows: true
+      ralph-wiggum@claude-code-plugins: true
+      rust-analyzer-lsp@claude-plugins-official: true
+      security-scanning@claude-code-workflows: true
+      systems-programming@claude-code-workflows: true
+  # .pi/settings.json keys, from v1 manifest/pi-plugins.json.
+  pi:
+    packages: ["npm:context-mode", "npm:pi-mcp-adapter", "npm:pi-rtk-optimizer"]
