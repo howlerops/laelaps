@@ -181,7 +181,8 @@ ANDROID_PACKAGE_NAME = ""
 ANDROID_SHA256_CERT_FINGERPRINTS = ""
 # The VAPID public key is derived from the secret VAPID_PRIVATE_KEY (M2-011b); no var.
 VAPID_SUBJECT = "mailto:push@sprite-machine.invalid"
-# BOOTSTRAP_OWNER_GITHUB_LOGIN (optional, docs/ops/hub.md): add here to name the first owner.
+# GitHub sign-in vars (GITHUB_CLIENT_ID, BOOTSTRAP_OWNER_GITHUB_LOGIN) and its secret belong to the
+# A2A Worker, which serves those routes (crates/a2a-worker/wrangler.toml, M2-004b).
 
 [[env.production.durable_objects.bindings]]
 name = "WORKSPACE"

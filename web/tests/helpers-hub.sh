@@ -12,6 +12,10 @@ set -euo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 HUB_DIR=$REPO/crates/hub
+# M2-004b: the GitHub sign-in routes run in the A2A Worker (crates/a2a-worker), started in the same
+# session. --var reaches only the hub, so the A2A Worker reads its GitHub values from a per-run
+# .dev.vars beside its wrangler.toml (gitignored, removed on exit).
+A2A_DIR=$REPO/crates/a2a-worker
 
 # CI-002: the wasm32 build goes to a target dir keyed by this worktree's root, like
 # scripts/hub-test.sh, so another worktree's build never replaces the hub this run serves.
@@ -37,7 +41,7 @@ VAPID_PRIVATE_KEY=${VAPID_KEYS% *}
 VAPID_PUBLIC_KEY=${VAPID_KEYS#* }
 
 # WEB-006: a mock GitHub on a free local port (never github.com), a fake client id and a random
-# per-run client secret (never a real one). The hub gets them as --var; GITHUB_API_BASE points at
+# per-run client secret (never a real one). The A2A Worker gets them in .dev.vars; GITHUB_API_BASE points at
 # the mock. Only the GitHub sign-in and members specs use it.
 GITHUB_CLIENT_ID=test-client-id
 GITHUB_CLIENT_SECRET=$(od -An -tx1 -N24 /dev/urandom | tr -d ' \n')
@@ -48,6 +52,9 @@ WRANGLER_PID=""
 MOCK_PID=""
 scratch_created=0
 [[ -e $HUB_DIR/.wrangler ]] || scratch_created=1
+a2a_scratch_created=0
+[[ -e $A2A_DIR/.wrangler ]] || a2a_scratch_created=1
+a2a_dev_vars_created=0
 
 cleanup() {
   trap - EXIT INT TERM
@@ -62,6 +69,8 @@ cleanup() {
     wait "$WRANGLER_PID" 2>/dev/null || true
   fi
   if (( scratch_created )); then rm -rf "$HUB_DIR/.wrangler"; fi
+  if (( a2a_scratch_created )); then rm -rf "$A2A_DIR/.wrangler"; fi
+  if (( a2a_dev_vars_created )); then rm -f "$A2A_DIR/.dev.vars"; fi
   rm -rf "$STATE"
 }
 trap 'cleanup; exit 0' TERM INT
@@ -69,6 +78,12 @@ trap cleanup EXIT
 
 (cd "$HUB_DIR" && wrangler d1 migrations apply DB --local --persist-to "$STATE/persist") \
   >"$STATE/d1.log" 2>&1 || { cat "$STATE/d1.log" >&2; echo "FAIL: d1 migrations apply" >&2; exit 1; }
+
+[[ ! -e $A2A_DIR/.dev.vars ]] || { echo "FAIL: $A2A_DIR/.dev.vars exists; move it aside" >&2; exit 1; }
+a2a_dev_vars_created=1
+(umask 077 && printf '%s="%s"\n' \
+  GITHUB_CLIENT_ID "$GITHUB_CLIENT_ID" GITHUB_CLIENT_SECRET "$GITHUB_CLIENT_SECRET" \
+  GITHUB_API_BASE "http://127.0.0.1:$MOCK_GITHUB_PORT" >"$A2A_DIR/.dev.vars")
 
 node "$REPO/web/tests/helpers-ghmock.mjs" "$MOCK_GITHUB_PORT" "$GITHUB_CLIENT_ID" "$GITHUB_CLIENT_SECRET" &
 MOCK_PID=$!
@@ -79,14 +94,12 @@ MOCK_PID=$!
 STRIP_BIN=$STATE/cli-strip
 cp "${CARGO_TARGET_DIR:-$REPO/target}/debug/cli" "$STRIP_BIN" || { echo "FAIL: copy the cli binary" >&2; exit 1; }
 
-(cd "$HUB_DIR" && exec env HUB_WASM_TARGET_DIR="$WASM_TARGET_DIR" HUB_STRIP_BIN="$STRIP_BIN" setsid wrangler dev --local --ip 127.0.0.1 --port "$SM_PORT" \
+(cd "$HUB_DIR" && exec env HUB_WASM_TARGET_DIR="$WASM_TARGET_DIR" HUB_STRIP_BIN="$STRIP_BIN" setsid wrangler dev -c wrangler.toml -c ../a2a-worker/wrangler.toml --local --ip 127.0.0.1 --port "$SM_PORT" \
   --persist-to "$STATE/persist" \
   --var "BOOTSTRAP_OWNER_TOKEN:$BOOTSTRAP_OWNER_TOKEN" \
   --var "ATTACHMENT_SIGNING_KEY:$ATTACHMENT_SIGNING_KEY" \
   --var "DEV_FIXTURES:1" \
   --var "VAPID_PRIVATE_KEY:$VAPID_PRIVATE_KEY" --var "VAPID_PUBLIC_KEY:$VAPID_PUBLIC_KEY" \
-  --var "GITHUB_CLIENT_ID:$GITHUB_CLIENT_ID" --var "GITHUB_CLIENT_SECRET:$GITHUB_CLIENT_SECRET" \
-  --var "GITHUB_API_BASE:http://127.0.0.1:$MOCK_GITHUB_PORT" \
   --show-interactive-dev-session=false) &
 WRANGLER_PID=$!
 wait "$WRANGLER_PID"

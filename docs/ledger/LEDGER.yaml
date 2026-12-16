@@ -1914,6 +1914,7 @@ items:
     title: 'Hub headroom back to 40 KB: GitHub sign-in routes to the side Worker'
     milestone: M2
     phase: P5
+    status: "done"
     size: S
     risk: medium
     deps: [M2-004a]
@@ -1931,6 +1932,7 @@ items:
     verify:
       - 'cargo run -p cli -- e2e tracer'
       - 'bash scripts/hub-test.sh oauth'
+    evidence: 'docs/ledger/reports/M2-004b.md; hub headroom 53,045 bytes, hub-test oauth 11, tracer PASS'
 
   - id: M2-004
     title: 'A2A edge IN: BYO agent registry with SSRF guard + card verification'
@@ -7448,7 +7450,7 @@ items:
     acceptance:
       - 'A GitHub OAuth App exists with callback https://<hub>/auth/github/callback; GITHUB_CLIENT_SECRET is a Worker secret; GITHUB_CLIENT_ID and HUB_PUBLIC_URL are set for the hub; migration 0014 applied'
     verify: []
-    howto: 'github.com → Settings → Developer settings → OAuth Apps → New. Homepage = the hub URL, callback = <hub>/auth/github/callback. Then in crates/hub: `wrangler secret put GITHUB_CLIENT_SECRET`, add GITHUB_CLIENT_ID and HUB_PUBLIC_URL to the deployed environment vars, `wrangler d1 migrations apply DB`. Leave GITHUB_API_BASE unset. Needs M2-014 (Cloudflare resources) first.'
+    howto: 'github.com → Settings → Developer settings → OAuth Apps → New. Homepage = the hub URL, callback = <hub>/auth/github/callback. Then in crates/a2a-worker (it serves GitHub sign-in since M2-004b): `wrangler secret put GITHUB_CLIENT_SECRET --env production`, add GITHUB_CLIENT_ID and HUB_PUBLIC_URL to its `[env.production.vars]`; in crates/hub: `wrangler d1 migrations apply DB`. Leave GITHUB_API_BASE unset. Needs M2-014 (Cloudflare resources) first.'
 
   - id: M2-003e
     title: 'hub (security): GitHub sign-in hardening — per-IP limit on unauthenticated authorize starts; purge expired oauth_requests/oauth_codes/org_invites in the hourly cron; link a pre-created user by login only if created < 7 days ago and confirm on first sign-in (GitHub logins can be renamed and re-registered)'
