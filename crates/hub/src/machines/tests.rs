@@ -891,7 +891,7 @@ fn an_interrupt_answer_goes_to_the_thread_host_as_the_local_user_and_the_verdict
 }
 
 #[test]
-fn an_interrupt_answer_for_a_thread_the_machine_does_not_host_is_nacked_and_a_retransmit_is_not_resolved_twice()
+fn an_interrupt_answer_for_a_thread_the_machine_does_not_host_is_nacked_and_a_retransmit_gets_its_verdict_again()
  {
     let world = new_world();
     let mut runner = Runner::new();
@@ -902,14 +902,25 @@ fn an_interrupt_answer_for_a_thread_the_machine_does_not_host_is_nacked_and_a_re
     assert!(world.host.answers.borrow().is_empty());
     assert!(runner.results.is_empty());
 
-    // The same frame again on a fresh stream (same event_id): acked, not resolved again.
+    // The same frame again on a fresh stream (same event_id): it goes to the thread host
+    // again with the same answer_id (whose idempotency record replays the first verdict,
+    // M2B-010d), and the runner gets a result for it.
     runner.up_frame(answer_frame("evt_b", THREAD, "ans_2"));
     world.pump_up(conn, &mut runner, NOW);
+    assert_eq!(runner.results.len(), 1);
     let mut again = runner.restarted();
     let conn = world.connect(&mut again, NOW + 1);
     again.up_frame(answer_frame("evt_b", THREAD, "ans_2"));
     world.pump_up(conn, &mut again, NOW + 1);
-    assert_eq!(world.host.answers.borrow().len(), 1, "evt_b resolved once");
+    let answers = world.host.answers.borrow();
+    assert_eq!(answers.len(), 2);
+    assert_eq!(answers[0].1, "ans_2");
+    assert_eq!(
+        answers[1].1, "ans_2",
+        "the same answer_id: replayed, not new"
+    );
+    assert_eq!(again.results.len(), 1, "the retransmit gets its verdict");
+    assert_eq!(again.results[0].0, "ans_2");
 }
 
 fn prompt_frame(event_id: &str, thread: &str, task_id: &str, text: &str) -> Value {

@@ -1906,3 +1906,73 @@ fn a_thread_open_for_a_thread_another_org_hosts_is_nacked_forbidden_and_changes_
     );
     assert_eq!(hidden.status, 404, "{}", hidden.body);
 }
+
+// ---- a terminal answer whose verdict was lost (M2B-010d, tunnel.md §3.6a) --------------------
+
+/// The hub processes a terminal answer, but the socket drops before the runner reads the
+/// verdict. After a resumed reconnect the runner sends the same `answer_id` again in a new
+/// frame, and after a restart from an old backup it resends the old frame: each time the hub
+/// answers with the first verdict, and the log and the agent see the answer once.
+#[test]
+fn a_terminal_answer_whose_verdict_was_lost_gets_it_again_and_is_applied_once() {
+    let machine = unique("mch", "anslost");
+    let thread = unique("th", "anslost");
+    let credential = dev_credential(&machine);
+    let mut runner = Runner::first(&machine, &credential);
+    runner.thread = thread.clone();
+    paused_on_interrupt(&mut runner, &thread);
+
+    answer_up(&mut runner, "ans_lost", "int_1", "allow");
+    wait_state(&machine, "the answer processed", |s| s["up_last"] == 6);
+    let saved = runner.crash(None);
+    wait_state(&machine, "the loss to be noticed", |s| {
+        s["connected"] == false
+    });
+
+    // Resumed: the hub processed the frame, so the runner sends the answer again as a new frame.
+    let mut runner = Runner::connect(&machine, &credential, saved);
+    assert!(runner.resumed(), "welcome: {}", runner.welcome);
+    runner.thread = thread.clone();
+    let again = json!({
+        "t": "interrupt_answer",
+        "event_id": format!("evt_again_{thread}"),
+        "thread_id": thread.clone(),
+        "interrupt_id": "int_1",
+        "answer_id": "ans_lost",
+        "outcome": {"type": "selected", "option_id": "allow"},
+    });
+    runner.up_frame(again.clone());
+    runner.read_results(1);
+    let result = &runner.results[0];
+    assert_eq!(result["answer_id"], "ans_lost");
+    assert_eq!(result["status"], "accepted", "the first verdict: {result}");
+    assert_eq!(result["resolved_by"]["name"], "terminal");
+    runner.read_acks();
+    assert!(runner.nacks.is_empty(), "nacks: {:?}", runner.nacks);
+
+    // Restarted from an old backup (no token): the outbox still holds that frame, which goes
+    // up again with the event_id the hub has seen, and gets the same verdict.
+    runner.read_commands(1);
+    let mut kept = runner.up.clone();
+    kept.enqueue(again);
+    let saved = runner.crash(None);
+    wait_state(&machine, "the loss to be noticed", |s| {
+        s["connected"] == false
+    });
+    let restarted = Persisted {
+        up: kept,
+        token: None,
+        last_down: 0,
+        ..saved
+    };
+    let mut runner = Runner::connect(&machine, &credential, restarted);
+    assert!(!runner.resumed(), "welcome: {}", runner.welcome);
+    runner.read_results(1);
+    assert_eq!(runner.results[0]["answer_id"], "ans_lost");
+    assert_eq!(runner.results[0]["status"], "accepted");
+    runner.read_acks();
+
+    let resolved = resolutions(&thread);
+    assert_eq!(resolved.len(), 1, "resolved once: {resolved:?}");
+    assert_eq!(resolved[0]["event"]["outcome"]["option_id"], "allow");
+}

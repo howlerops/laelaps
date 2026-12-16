@@ -1831,3 +1831,84 @@ async fn a_command_received_but_not_applied_is_applied_exactly_once_after_a_cras
     bridge.abort();
     agent.kill();
 }
+
+// ---- interrupt answers across a reconnect (M2B-010d, tunnel.md §3.6a) ------------------------
+
+/// The hub processed an answer typed here (acked it), then the socket dropped before the
+/// verdict. On the resumed connection the runner sends the same `answer_id` again, and the
+/// verdict the hub sends for it ends the wait.
+#[tokio::test]
+async fn an_answer_whose_verdict_was_lost_goes_up_again_after_a_reconnect() {
+    let mut rig = Rig::new().await;
+    let mut conn = rig.connect(20_000).await;
+    let sink = rig.sink.clone();
+    let waiting = tokio::spawn(async move {
+        sink.interrupt_answer(
+            "th_1",
+            "int_1",
+            &protocol::tunnel::Outcome::Selected {
+                option_id: "allow".to_owned(),
+            },
+            Duration::from_secs(10),
+        )
+        .await
+    });
+    let first = conn.recv().await;
+    assert_eq!(first["t"], "interrupt_answer");
+    let answer_id = first["answer_id"].as_str().unwrap().to_owned();
+    let seq = first["seq"].as_u64().unwrap();
+    conn.ack(seq).await;
+    rig.wait_acked(seq).await;
+    conn.drop_socket();
+
+    let mut again = rig.hub.next_conn().await;
+    again.hello().await;
+    again.welcome(true, "rt_2", seq, 20_000).await;
+    let resent = again.recv().await;
+    assert_eq!(resent["t"], "interrupt_answer");
+    assert_eq!(resent["answer_id"], answer_id.as_str(), "the same answer");
+    assert_ne!(resent["event_id"], first["event_id"], "a new frame");
+    assert!(resent["seq"].as_u64().unwrap() > seq);
+    again
+        .send(json!({
+            "t": "interrupt_answer_result", "answer_id": answer_id,
+            "status": "accepted", "message": "accepted",
+        }))
+        .await;
+    let verdict = waiting.await.unwrap().expect("the verdict arrives");
+    assert_eq!(verdict.status, protocol::tunnel::AnswerStatus::Accepted);
+}
+
+/// An answer still in the outbox when the socket drops is resent as it is, not queued twice.
+#[tokio::test]
+async fn an_answer_not_yet_acked_is_resent_once_after_a_reconnect() {
+    let mut rig = Rig::new().await;
+    let mut conn = rig.connect(20_000).await;
+    let sink = rig.sink.clone();
+    let _waiting = tokio::spawn(async move {
+        sink.interrupt_answer(
+            "th_1",
+            "int_1",
+            &protocol::tunnel::Outcome::Selected {
+                option_id: "allow".to_owned(),
+            },
+            Duration::from_secs(10),
+        )
+        .await
+    });
+    let first = conn.recv().await;
+    conn.drop_socket();
+
+    let mut again = rig.hub.next_conn().await;
+    again.hello().await;
+    again.welcome(true, "rt_2", 0, 20_000).await;
+    let resent = again.recv().await;
+    assert_eq!(resent["event_id"], first["event_id"], "the same frame");
+    assert!(
+        again
+            .recv_within(Duration::from_millis(300))
+            .await
+            .is_none(),
+        "nothing else goes up"
+    );
+}

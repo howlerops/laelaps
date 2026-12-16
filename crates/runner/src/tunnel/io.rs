@@ -29,8 +29,9 @@ pub(crate) struct Shared {
     /// `thread_open`. Held across the check and the enqueue, so `thread_open` is always the
     /// first frame of its thread in the outbox.
     pub local_threads: Mutex<HashMap<String, bool>>,
-    /// Interrupt answers waiting for the hub's verdict, by `answer_id` (tunnel.md §3.6a).
-    pub answers: Mutex<HashMap<String, oneshot::Sender<Result<AnswerReply, String>>>>,
+    /// Interrupt answers waiting for the hub's verdict, by `answer_id` (tunnel.md §3.6a), with
+    /// the frame body so a reconnect can send the answer again.
+    pub answers: Mutex<HashMap<String, PendingAnswer>>,
     /// Prompts typed here that the hub nacked (tunnel.md §3.6b), for the host to show.
     pub refusals_tx: mpsc::UnboundedSender<PromptRefusal>,
     /// The receiving end of `refusals_tx`; taken once by [`TunnelSink::prompt_refusals`].
@@ -43,6 +44,13 @@ pub(crate) struct Shared {
 pub struct PromptRefusal {
     pub task_id: String,
     pub message: String,
+}
+
+/// One `interrupt_answer` still waiting for its verdict.
+pub(crate) struct PendingAnswer {
+    tx: oneshot::Sender<Result<AnswerReply, String>>,
+    /// The frame body as it was queued (no `seq` or `event_id`).
+    body: Value,
 }
 
 /// The hub's verdict on one `interrupt_answer` (tunnel.md §3.6a).
@@ -75,10 +83,7 @@ impl Shared {
         }
     }
 
-    fn lock_answers(
-        &self,
-    ) -> std::sync::MutexGuard<'_, HashMap<String, oneshot::Sender<Result<AnswerReply, String>>>>
-    {
+    fn lock_answers(&self) -> std::sync::MutexGuard<'_, HashMap<String, PendingAnswer>> {
         self.answers
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -87,8 +92,36 @@ impl Shared {
     /// Hands the hub's verdict (or its refusal of the frame) to whoever waits for `answer_id`.
     pub fn finish_answer(&self, answer_id: &str, verdict: Result<AnswerReply, String>) {
         if let Some(waiter) = self.lock_answers().remove(answer_id) {
-            let _ = waiter.send(verdict);
+            let _ = waiter.tx.send(verdict);
         }
+    }
+
+    /// Queues again every answer still waiting for a verdict whose frame is no longer in the
+    /// outbox from `after_seq` on (tunnel.md §3.6a): the hub processed it, but the connection
+    /// dropped before `interrupt_answer_result` arrived. The copy has a new seq and `event_id`
+    /// and the same `answer_id`, so the hub resolves nothing twice and sends its stored verdict.
+    /// Called on a new connection before the outbox is resent. Returns how many were queued.
+    pub fn requeue_answers(&self, after_seq: u64) -> Result<usize, SinkError> {
+        let state = self
+            .store
+            .outbox_state()
+            .map_err(|e| SinkError(format!("outbox read failed: {e}")))?;
+        let in_outbox: std::collections::HashSet<&str> = state
+            .unacked
+            .iter()
+            .filter(|row| row.seq > after_seq)
+            .filter_map(|row| row.body.get("answer_id").and_then(Value::as_str))
+            .collect();
+        let bodies: Vec<Value> = self
+            .lock_answers()
+            .iter()
+            .filter(|(id, _)| !in_outbox.contains(id.as_str()))
+            .map(|(_, pending)| pending.body.clone())
+            .collect();
+        if bodies.is_empty() {
+            return Ok(0);
+        }
+        self.enqueue_all(bodies).map(|seqs| seqs.len())
     }
 
     /// Writes one up frame body to the durable outbox (before it can be sent) and wakes the
@@ -247,14 +280,21 @@ impl TunnelSink {
     ) -> Result<AnswerReply, String> {
         let answer_id = new_event_id().replacen("evt_", "ans_", 1);
         let (tx, rx) = oneshot::channel();
-        self.shared.lock_answers().insert(answer_id.clone(), tx);
-        let queued = self.shared.enqueue(json!({
+        let body = json!({
             "t": "interrupt_answer",
             "thread_id": thread_id,
             "interrupt_id": interrupt_id,
             "answer_id": answer_id,
             "outcome": outcome,
-        }));
+        });
+        self.shared.lock_answers().insert(
+            answer_id.clone(),
+            PendingAnswer {
+                tx,
+                body: body.clone(),
+            },
+        );
+        let queued = self.shared.enqueue(body);
         if let Err(error) = queued {
             self.shared.lock_answers().remove(&answer_id);
             return Err(error.to_string());

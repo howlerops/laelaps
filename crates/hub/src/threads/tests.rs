@@ -1278,6 +1278,22 @@ fn a_terminal_answer_that_wins_is_resolved_like_the_phone_route_and_the_phone_th
     );
 }
 
+/// A terminal answer sent again with the same `answer_id` (the runner reconnected before the
+/// verdict arrived, M2B-010d) gets the first verdict back and resolves nothing twice.
+#[test]
+fn a_terminal_answer_sent_again_gets_the_first_verdict_and_changes_nothing() {
+    let mut core = core();
+    paused_with_interrupt(&mut core, NOW + 600_000);
+    let first = machine_answer(&mut core, "ans_1", "int_1");
+    assert_eq!(first["status"], "accepted");
+    assert_eq!(core.take_appended().len(), 1);
+
+    let again = machine_answer(&mut core, "ans_1", "int_1");
+    assert_eq!(again, first, "the stored verdict, not already_resolved");
+    assert!(core.take_appended().is_empty());
+    assert_eq!(approvals(&core).len(), 1, "one approval command");
+}
+
 #[test]
 fn a_terminal_answer_that_loses_to_the_phone_is_refused_with_the_winner_and_changes_nothing() {
     let mut core = core();

@@ -496,6 +496,11 @@ impl<C: CredentialSource> TunnelClient<C> {
             store.restart_outbound_stream()?;
             store.restart_down_stream()?;
         }
+        // An answer the hub processed whose verdict never arrived goes up again (§3.6a).
+        let processed = if resumed { last_up_seq } else { 0 };
+        if let Err(error) = self.shared.requeue_answers(processed) {
+            tracing::warn!(%error, "could not send waiting interrupt answers again");
+        }
         let state = store.outbox_state()?;
         self.shared
             .last_seq
