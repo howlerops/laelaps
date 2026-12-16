@@ -84,6 +84,22 @@ describe("omp-bridge", () => {
     expect(JSON.stringify(lines[0])).not.toContain("secret");
   });
 
+  test("a cancel from sm stops the running turn", () => {
+    const { pi, emit } = fakePi();
+    const { sink, fromSm } = memorySink();
+    install(pi, sink);
+    let aborted = 0;
+    let idle = false;
+    const ctx = { isIdle: () => idle, abort: () => aborted++ };
+    fromSm({ kind: "cancel" }); // no context yet
+    emit("before_agent_start", { reason: "prompt", prompt: "go", systemPrompt: [] }, ctx);
+    fromSm({ kind: "cancel" });
+    expect(aborted).toBe(1);
+    idle = true;
+    fromSm({ kind: "cancel" }); // nothing running
+    expect(aborted).toBe(1);
+  });
+
   test("a failed model call ends the run as run_error", () => {
     const { pi, emit } = fakePi();
     const { sink, lines } = memorySink();

@@ -363,3 +363,265 @@ fn the_bridge_matches_the_acp_path_for_a_turn_with_an_approval() {
     };
     assert_eq!(strip(bridge_log), strip(acp_log));
 }
+
+// ---- the hub side (part 2) ------------------------------------------------------------------
+
+mod hub_side {
+    use std::sync::Mutex;
+
+    use protocol::tunnel::{Command, CommandErrorCode, ContentPart, Outcome};
+    use runner::omp_bridge::{Attached, ThreadOpener, serve, thread_id_for};
+    use sidecar::bridge::{IncomingCommand, MemorySink, Origin, SinkError, SinkItem};
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::UnixStream;
+    use tokio::sync::mpsc;
+
+    #[derive(Default)]
+    struct Opener(Mutex<Vec<(String, String, String)>>);
+
+    impl ThreadOpener for Opener {
+        fn open_thread(&self, t: &str, title: &str, ws: &str) -> Result<(), SinkError> {
+            self.0
+                .lock()
+                .unwrap()
+                .push((t.to_owned(), title.to_owned(), ws.to_owned()));
+            Ok(())
+        }
+    }
+
+    fn command(seq: u64, command: Command) -> IncomingCommand {
+        IncomingCommand {
+            seq,
+            idempotency_key: format!("idk_{seq}"),
+            command,
+            origin: Origin::Hub,
+        }
+    }
+
+    fn actor() -> super::Actor {
+        super::Actor {
+            kind: super::ActorKind::User,
+            id: "usr_1".to_owned(),
+            name: None,
+            device_id: None,
+        }
+    }
+
+    async fn next_events(rx: &mut mpsc::UnboundedReceiver<SinkItem>) -> Vec<String> {
+        match rx.recv().await.expect("sink item") {
+            SinkItem::Events(envs) => super::types(&envs),
+            SinkItem::Failure(f) => panic!("unexpected failure {f:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn an_omp_session_becomes_a_hub_thread_and_takes_the_hubs_commands() {
+        let (omp, sm) = UnixStream::pair().expect("pair");
+        let (sink, mut items) = MemorySink::new();
+        let opener = Opener::default();
+        let (attach_tx, mut attach_rx) = mpsc::unbounded_channel::<Attached>();
+        let (processed_tx, mut processed_rx) = mpsc::unbounded_channel();
+        let server = async {
+            serve(
+                sm,
+                sink,
+                &opener,
+                Some("mac_1".to_owned()),
+                attach_tx,
+                processed_tx,
+            )
+            .await
+        };
+
+        let client = async {
+            let (read, mut write) = omp.into_split();
+            let mut from_sm = BufReader::new(read).lines();
+            let mut say = async |line: &str| {
+                write
+                    .write_all(format!("{line}\n").as_bytes())
+                    .await
+                    .unwrap();
+            };
+            say(r#"{"v":1,"kind":"session","session_id":"01a2-7b7c","cwd":"/home/j/sprite-machine"}"#).await;
+            say(super::APPROVAL_RUN[1]).await;
+            say(super::APPROVAL_RUN[2]).await;
+            say(super::APPROVAL_RUN[3]).await;
+
+            let attached = attach_rx.recv().await.expect("attached");
+            assert_eq!(attached.thread_id, "th_omp_01a27b7c");
+            assert_eq!(next_events(&mut items).await, ["UserMessage", "RunStarted"]);
+            assert_eq!(
+                next_events(&mut items).await,
+                ["TextMessageStart", "TextMessageContent"]
+            );
+            let paused = next_events(&mut items).await;
+            assert_eq!(paused.last().map(String::as_str), Some("RunFinished"));
+            assert!(paused.contains(&"Interrupt".to_owned()));
+
+            // An answer for an interrupt that is not open here is refused.
+            attached
+                .commands
+                .send(command(
+                    1,
+                    Command::Approval {
+                        thread_id: attached.thread_id.clone(),
+                        task_id: "t".to_owned(),
+                        interrupt_id: "int_nope".to_owned(),
+                        outcome: Outcome::Selected {
+                            option_id: "allow_once".to_owned(),
+                        },
+                        resolved_by: actor(),
+                    },
+                ))
+                .unwrap();
+            match items.recv().await.expect("failure") {
+                SinkItem::Failure(f) => assert_eq!(f.code, CommandErrorCode::UnknownInterrupt),
+                other => panic!("{other:?}"),
+            }
+            assert_eq!(processed_rx.recv().await, Some((1, "idk_1".to_owned())));
+
+            // A prompt from the phone is refused: omp takes prompts in its own terminal.
+            attached
+                .commands
+                .send(command(
+                    2,
+                    Command::Prompt {
+                        thread_id: attached.thread_id.clone(),
+                        task_id: "t2".to_owned(),
+                        message_id: "m".to_owned(),
+                        parts: vec![ContentPart::Text {
+                            text: "hi".to_owned(),
+                        }],
+                        author: actor(),
+                    },
+                ))
+                .unwrap();
+            match items.recv().await.expect("failure") {
+                SinkItem::Failure(f) => assert_eq!(f.code, CommandErrorCode::Unsupported),
+                other => panic!("{other:?}"),
+            }
+            assert_eq!(processed_rx.recv().await, Some((2, "idk_2".to_owned())));
+
+            // A cancel goes to omp.
+            attached
+                .commands
+                .send(command(
+                    3,
+                    Command::Cancel {
+                        thread_id: attached.thread_id.clone(),
+                        task_id: "t".to_owned(),
+                    },
+                ))
+                .unwrap();
+            assert_eq!(
+                from_sm.next_line().await.unwrap().as_deref(),
+                Some(r#"{"kind":"cancel"}"#)
+            );
+            assert_eq!(processed_rx.recv().await, Some((3, "idk_3".to_owned())));
+
+            // omp answers its own dialog and exits mid-run.
+            say(r#"{"v":1,"kind":"approval_resolved","approval_id":"ap1","approved":false,"by":"local"}"#).await;
+            assert_eq!(
+                next_events(&mut items).await,
+                ["InterruptResolved", "RunStarted"]
+            );
+            drop(write);
+            // The tool call the approval opened ends failed, then the run.
+            assert_eq!(next_events(&mut items).await, ["ToolCallEnd", "RunError"]);
+        };
+        let (result, ()) = tokio::join!(server, client);
+        assert_eq!(result.expect("serve"), Some("th_omp_01a27b7c".to_owned()));
+        assert_eq!(
+            opener.0.lock().unwrap().as_slice(),
+            [(
+                "th_omp_01a27b7c".to_owned(),
+                "omp · sprite-machine".to_owned(),
+                "/home/j/sprite-machine".to_owned()
+            )]
+        );
+    }
+
+    #[tokio::test]
+    async fn the_hubs_approval_answer_reaches_omp() {
+        let (omp, sm) = UnixStream::pair().expect("pair");
+        let (sink, mut items) = MemorySink::new();
+        let opener = Opener::default();
+        let (attach_tx, mut attach_rx) = mpsc::unbounded_channel::<Attached>();
+        let (processed_tx, mut processed_rx) = mpsc::unbounded_channel();
+        let server = async { serve(sm, sink, &opener, None, attach_tx, processed_tx).await };
+        let client = async {
+            let (read, mut write) = omp.into_split();
+            let mut from_sm = BufReader::new(read).lines();
+            for line in super::APPROVAL_RUN {
+                write
+                    .write_all(format!("{line}\n").as_bytes())
+                    .await
+                    .unwrap();
+            }
+            let attached = attach_rx.recv().await.expect("attached");
+            let mut interrupt_id = None;
+            while interrupt_id.is_none() {
+                if let SinkItem::Events(envs) = items.recv().await.expect("events") {
+                    for env in envs {
+                        let v = serde_json::to_value(&env.event).unwrap();
+                        if v["type"] == "Interrupt" {
+                            interrupt_id = v["interrupt_id"].as_str().map(str::to_owned);
+                        }
+                    }
+                }
+            }
+            let interrupt_id = interrupt_id.unwrap();
+            assert!(
+                interrupt_id.starts_with("int_") && interrupt_id.len() > 20,
+                "ULID: {interrupt_id}"
+            );
+            attached
+                .commands
+                .send(command(
+                    7,
+                    Command::Approval {
+                        thread_id: attached.thread_id.clone(),
+                        task_id: "t".to_owned(),
+                        interrupt_id,
+                        outcome: Outcome::Selected {
+                            option_id: "allow_always".to_owned(),
+                        },
+                        resolved_by: actor(),
+                    },
+                ))
+                .unwrap();
+            let line = from_sm.next_line().await.unwrap().expect("line");
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&line).unwrap(),
+                serde_json::json!({"kind": "resolve_approval", "approval_id": "ap1", "answer": "session"})
+            );
+            assert_eq!(processed_rx.recv().await, Some((7, "idk_7".to_owned())));
+            write
+                .write_all(b"{\"v\":1,\"kind\":\"approval_resolved\",\"approval_id\":\"ap1\",\"approved\":true,\"by\":\"extension\"}\n")
+                .await
+                .unwrap();
+            assert_eq!(next_events(&mut items).await, ["RunStarted"]);
+            for line in super::AFTER_APPROVAL {
+                write
+                    .write_all(format!("{line}\n").as_bytes())
+                    .await
+                    .unwrap();
+            }
+            write
+                .write_all(b"{\"v\":1,\"kind\":\"shutdown\"}\n")
+                .await
+                .unwrap();
+        };
+        let (result, ()) = tokio::join!(server, client);
+        assert!(result.expect("serve").is_some());
+    }
+
+    #[test]
+    fn thread_ids_are_stable_and_valid() {
+        assert_eq!(thread_id_for("01A2-7b7c"), "th_omp_01a27b7c");
+        assert!(thread_id_for("---").starts_with("th_omp_"));
+        assert!(protocol::turn_event::is_valid_id(&thread_id_for(
+            "01a27b7c-1614-748a-9a93-70ae4cf7e347"
+        )));
+    }
+}
