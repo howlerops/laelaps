@@ -2,7 +2,7 @@
 
 _Rewritten by `scripts/ledger-status.py` on every ledger commit._
 
-done 259/331 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
+done 260/331 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
 
 ## Per phase
 
@@ -13,7 +13,7 @@ done 259/331 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | P2 | 81 | 75 | 0 |
 | P3 | 68 | 68 | 0 |
 | P4 | 68 | 39 | 0 |
-| P5 | 36 | 19 | 0 |
+| P5 | 36 | 20 | 0 |
 | P6 | 24 | 8 | 0 |
 | P7 | 5 | 1 | 0 |
 
@@ -71,7 +71,6 @@ done 259/331 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | M1A-008 | worker | rust | todo | A2A edge OUT: push notification configs + webhook delivery via a Queue |
 | M1A-015 | worker | rust | todo | A2A TCK against the hub A2A edge under wrangler dev (pinned commit) |
 | M1A-review | leader | rust | todo | M1a exit review |
-| M2-004b | worker | rust | todo | Hub headroom back to 40 KB: GitHub sign-in routes to the side Worker |
 | M2-005 | worker | rust | todo | A2A edge IN: ingest A2A → TurnEvent with exact dedup + snapshot reconciliation |
 | M2-006 | worker | rust | todo | A2A edge IN: push-webhook ingest via a Queue |
 | M2B-018 | worker | rust | todo | Runner relays private BYO A2A agents through the tunnel |
@@ -125,5 +124,5 @@ done 259/331 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | M2-015d | P2 | In GitHub repo Settings > Secrets and variables > Actions add secrets CLOUDFLARE_API_TOKEN (token with Workers Scripts:Edit, D1:Edit, Workers R2 Storage:Edit, Queues:Edit) and CLOUDFLARE_ACCOUNT_ID, and variable HUB_URL (the hub origin, e.g. https://sm-hub-production.<subdomain>.workers.dev). Set Worker secrets with `wrangler secret put <NAME> --env production` from crates/hub (MASTER_KEY, BOOTSTRAP_OWNER_TOKEN, VAPID_PRIVATE_KEY, ATTACHMENT_SIGNING_KEY; see docs/ops/hub.md). Deploy sm-workspace first (M2-015c) or the WORKSPACE binding fails. Then run the deploy-hub workflow (Actions tab > deploy-hub > Run workflow). |
 | M2B-020 | P2 | After the hub is deployed (M2-015d): install sm and omp on your laptop (`sm setup`), run `sm login` and approve it on your phone, run `sm rc` in a real repo and start omp in a Herdr pane. On your phone, open the session in the Herdr app and in the hub page, answer one approval from the push notification, close the laptop lid and reopen. Note any gaps. |
 | M6-002 | P7 | Create a Cloudflare API token scoped to the promotion target account (it may be a different account from the hub's): Account → Workers Scripts Edit, Containers Edit (or "Cloudchamber"), Workers R2 Storage Edit and D1 Edit if the promoted service uses them; Zone → Workers Routes Edit only for a custom domain. Enter it in the app's org settings (stored encrypted, M2-002). Record its scopes (no secret) in docs/ops/deploy-tokens.md. Never paste it into chat. |
-| M2-003d | P4 | github.com → Settings → Developer settings → OAuth Apps → New. Homepage = the hub URL, callback = <hub>/auth/github/callback. Then in crates/hub: `wrangler secret put GITHUB_CLIENT_SECRET`, add GITHUB_CLIENT_ID and HUB_PUBLIC_URL to the deployed environment vars, `wrangler d1 migrations apply DB`. Leave GITHUB_API_BASE unset. Needs M2-014 (Cloudflare resources) first. |
+| M2-003d | P4 | github.com → Settings → Developer settings → OAuth Apps → New. Homepage = the hub URL, callback = <hub>/auth/github/callback. Then in crates/a2a-worker (it serves GitHub sign-in since M2-004b): `wrangler secret put GITHUB_CLIENT_SECRET --env production`, add GITHUB_CLIENT_ID and HUB_PUBLIC_URL to its `[env.production.vars]`; in crates/hub: `wrangler d1 migrations apply DB`. Leave GITHUB_API_BASE unset. Needs M2-014 (Cloudflare resources) first. |
 | M7-005a | P2 | Install Herdr (hc) on your Mac or Linux box, then follow spikes/herdr/README.md: add the sm template, open a pane, run a prompt and an approval in it, and watch the status dot. Note anything that looks wrong. |

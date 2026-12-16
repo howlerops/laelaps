@@ -46,7 +46,6 @@ pub fn router(env: Env) -> Router {
         .route("/healthz", get(healthz))
         .route("/app", get(app_redirect))
         .merge(crate::auth::routes::auth_routes())
-        .merge(crate::auth::github_routes::github_routes())
         .merge(crate::members::routes::member_routes())
         .merge(crate::presets::routes::preset_routes())
         .merge(crate::backups::routes::backup_routes())
@@ -73,12 +72,13 @@ pub fn router(env: Env) -> Router {
         .with_state(SendWrapper::new(env))
 }
 
-/// The A2A Worker's router (crates/a2a-worker, M2-004a): the A2A routes the hub forwards, and
-/// the JSON 404. No `observe` layer: the hub's already rate-limited, logged and counted the
+/// The A2A Worker's router (crates/a2a-worker, M2-004a): the A2A and agent registry routes and
+/// the GitHub sign-in routes (M2-004b) the hub forwards, and the JSON 404. No `observe` layer: the hub's already rate-limited, logged and counted the
 /// request, and sets `x-request-id` on the answer.
 pub fn a2a_router(env: Env) -> Router {
     Router::new()
         .merge(crate::a2a::routes::a2a_routes())
+        .merge(crate::auth::github_routes::github_routes())
         .fallback(not_found)
         .with_state(SendWrapper::new(env))
 }

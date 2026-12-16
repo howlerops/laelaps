@@ -65,9 +65,11 @@ Worker of its own so the flow engine (YAML, CEL, the step state machine, about 5
 out of the hub's bundle, which the tracer holds under 1 MiB gzip'd; the tracer checks the Flow DO
 Worker's bundle against the same budget.
 
-The A2A Worker (`crates/a2a-worker`, M2-004a, Worker `sm-hub-a2a-production`, no public URL, no
-secrets) serves the A2A routes (client-api.md §5.15); the hub forwards them through its `A2A`
-service binding. It shares the hub's D1 database and reaches the hub's Thread DOs by
+The A2A Worker (`crates/a2a-worker`, M2-004a, Worker `sm-hub-a2a-production`, no public URL)
+serves the A2A routes (client-api.md §5.15) and, since M2-004b, the GitHub sign-in routes
+(`/v1/auth/github/...` and `/auth/github/callback`); the hub forwards them through its `A2A`
+service binding and hands their redirects back unfollowed. So the GitHub sign-in config lives on
+this Worker, not the hub (below). It shares the hub's D1 database and reaches the hub's Thread DOs by
 `script_name`, so the two Workers bind each other. The workflow checks whether
 `sm-hub-a2a-production` exists; on the first deploy it deploys `--env bootstrap` (the same Worker
 without the `THREAD` binding) before the hub, and after the hub it deploys `--env production`.
@@ -91,7 +93,15 @@ wrangler secret put BOOTSTRAP_OWNER_TOKEN --env production # you choose it; used
 wrangler secret put VAPID_PRIVATE_KEY --env production     # Web Push; the public key goes in [env.production.vars]
 ```
 
-Var `BOOTSTRAP_OWNER_GITHUB_LOGIN` (optional, M2-003f): set it to the GitHub login of the first owner in `[env.production.vars]`; that owner's first GitHub sign-in then makes them the owner, however old their account is. Once they have signed in, the var does nothing more.
+GitHub sign-in (M2-003d) is served by the A2A Worker (M2-004b), so its config goes there, in
+`crates/a2a-worker`:
+
+```
+wrangler secret put GITHUB_CLIENT_SECRET --env production  # the OAuth App's client secret
+```
+
+and the vars `GITHUB_CLIENT_ID` and, if set, `HUB_PUBLIC_URL` in its `[env.production.vars]`.
+Var `BOOTSTRAP_OWNER_GITHUB_LOGIN` (optional, M2-003f): set it to the GitHub login of the first owner in the A2A Worker's `[env.production.vars]`; that owner's first GitHub sign-in then makes them the owner, however old their account is. Once they have signed in, the var does nothing more.
 
 Generate the master key with `openssl rand -base64 32`. Never paste any of these into chat,
 a commit, a log or the ledger.

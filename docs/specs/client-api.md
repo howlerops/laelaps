@@ -408,7 +408,8 @@ An invite is accepted by the first GitHub sign-in of that account, which makes i
 invite's role. Every mutation is audited (`member.invite`, `member.invite.revoke`, `member.role`,
 `member.remove`).
 
-Hub configuration: var `GITHUB_CLIENT_ID`, Worker secret `GITHUB_CLIENT_SECRET`, optional var
+Hub configuration (set on the A2A Worker `sm-hub-a2a`, which serves these routes for the hub since
+M2-004b): var `GITHUB_CLIENT_ID`, Worker secret `GITHUB_CLIENT_SECRET`, optional var
 `HUB_PUBLIC_URL` (default: the request's origin). `GITHUB_API_BASE` (dev and tests only) points
 authorize, token and user at a mock GitHub; unset means github.com and api.github.com. Unset client
 id: **503 `not_configured`**.

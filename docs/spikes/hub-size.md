@@ -309,3 +309,16 @@ the `/v1/agents` forward and the migration.
 | hub (`sm-hub`) | 1,013,803 | 34,773 |
 | A2A (`sm-hub-a2a`) | 432,023 | 616,553 |
 | flows (`sm-hub-flows`) | 563,328 | 485,248 |
+
+## After M2-004b (2026-12-16)
+
+The GitHub sign-in routes (`auth/github_routes.rs`: authorize, callback, token, the outbound
+calls to GitHub) moved to the A2A Worker; the hub forwards their three paths like the A2A ones and
+hands the `302`s back unfollowed (`redirect: manual`). The hub keeps the cron purge of expired
+sign-in rows.
+
+| Worker | gzip -9 bytes | headroom under 1 MiB |
+| --- | --- | --- |
+| hub (`sm-hub`) | 995,531 | 53,045 |
+| A2A (`sm-hub-a2a`) | 457,556 | 591,020 |
+| flows (`sm-hub-flows`) | 563,328 | 485,248 |

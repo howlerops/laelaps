@@ -53,6 +53,7 @@ flows_scratch_created=0
 A2A_DIR=$(cd "$HUB_DIR/../a2a-worker" && pwd)
 a2a_scratch_created=0
 [[ -e $A2A_DIR/.wrangler ]] || a2a_scratch_created=1
+a2a_dev_vars_created=0
 
 stop_wrangler() {
   local pid=$1
@@ -80,6 +81,7 @@ cleanup() {
   if (( scratch_created )); then rm -rf "$HUB_DIR/.wrangler"; fi
   if (( flows_scratch_created )); then rm -rf "$FLOWS_DIR/.wrangler"; fi
   if (( a2a_scratch_created )); then rm -rf "$A2A_DIR/.wrangler"; fi
+  if (( a2a_dev_vars_created )); then rm -f "$A2A_DIR/.dev.vars"; fi
   rm -rf "$STATE"
   exit "$status"
 }
@@ -156,6 +158,17 @@ if [[ $name == oauth ]]; then
   BOOTSTRAP_OWNER_GITHUB_LOGIN=boss-$(od -An -tx1 -N4 /dev/urandom | tr -d ' \n')
   export BOOTSTRAP_OWNER_GITHUB_LOGIN
   github_args+=(--var "BOOTSTRAP_OWNER_GITHUB_LOGIN:$BOOTSTRAP_OWNER_GITHUB_LOGIN")
+  # M2-004b: the GitHub sign-in routes run in the A2A Worker, which --var never reaches (only the
+  # first Worker of a session gets them). It reads the same values from a per-run .dev.vars beside
+  # its wrangler.toml (gitignored, removed on exit). A .dev.vars this script did not write is
+  # never overwritten.
+  [[ ! -e $A2A_DIR/.dev.vars ]] || fail "$A2A_DIR/.dev.vars exists; move it aside for the oauth suite"
+  a2a_dev_vars_created=1
+  (umask 077 && printf '%s="%s"\n' \
+    GITHUB_CLIENT_ID "$GITHUB_CLIENT_ID" GITHUB_CLIENT_SECRET "$GITHUB_CLIENT_SECRET" \
+    GITHUB_API_BASE "http://127.0.0.1:$MOCK_GITHUB_PORT" \
+    BOOTSTRAP_OWNER_GITHUB_LOGIN "$BOOTSTRAP_OWNER_GITHUB_LOGIN" >"$A2A_DIR/.dev.vars") \
+    || fail "write $A2A_DIR/.dev.vars"
 fi
 
 PORT=$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
