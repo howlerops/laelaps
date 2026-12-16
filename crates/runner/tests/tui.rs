@@ -1496,6 +1496,8 @@ mod session {
     #[derive(Default)]
     struct Recording {
         opened: Mutex<Vec<(String, String)>>,
+        /// The threads closed when sharing stopped (`thread_close`).
+        closed: Mutex<Vec<String>>,
         /// The task each registration named as already running (`None`: idle).
         running: Mutex<Vec<Option<String>>>,
         sent: Mutex<Vec<Envelope>>,
@@ -1508,6 +1510,8 @@ mod session {
         /// When set, the hub accepts and sends the `approval` command back, as the Thread DO
         /// does for the winner, with the command's `seq`.
         approve_with: Mutex<Option<(Handle, u64)>>,
+        /// When set, the hub's verdict waits until this is notified (a slow hub).
+        hold: Mutex<Option<Arc<tokio::sync::Notify>>>,
     }
 
     impl Upstream for Recording {
@@ -1537,6 +1541,11 @@ mod session {
                 .lock()
                 .expect("lock")
                 .push((thread_id.to_owned(), title.to_owned()));
+            Ok(())
+        }
+
+        fn close(&self, thread_id: &str) -> Result<(), String> {
+            self.closed.lock().expect("lock").push(thread_id.to_owned());
             Ok(())
         }
 
@@ -1584,9 +1593,13 @@ mod session {
                 .take()
                 .unwrap_or_else(|| Err("no verdict scripted".to_owned()));
             let approve = self.approve_with.lock().expect("lock").clone();
+            let hold = self.hold.lock().expect("lock").clone();
             let interrupt = interrupt_id.to_owned();
             let outcome = outcome.clone();
             Box::pin(async move {
+                if let Some(hold) = hold {
+                    hold.notified().await;
+                }
                 if let (Ok(HubVerdict::Accepted), Some((handle, seq))) = (&verdict, approve) {
                     handle
                         .hub_command(IncomingCommand {
@@ -1634,6 +1647,8 @@ mod session {
         handle: Handle,
         hub: Arc<Recording>,
         registrations: Arc<AtomicUsize>,
+        /// The tunnel's connection state, as the registration hands it to the session.
+        link: tokio::sync::watch::Sender<Connectivity>,
         app: App,
         _bridge: tokio::task::JoinHandle<()>,
         _dirs: Vec<TempDir>,
@@ -1672,16 +1687,19 @@ mod session {
 
         let hub = Arc::new(Recording::default());
         let registrations = Arc::new(AtomicUsize::new(0));
+        let (link, link_rx) = tokio::sync::watch::channel(Connectivity::Online);
         let registrar: Registrar = {
             let hub = Arc::clone(&hub);
             let registrations = Arc::clone(&registrations);
             Box::new(move |_handle| {
                 registrations.fetch_add(1, Ordering::SeqCst);
                 let upstream: Arc<dyn Upstream> = hub.clone();
+                let link = link_rx.clone();
                 Box::pin(async move {
                     Ok(Registration {
                         upstream,
                         url: URL.to_owned(),
+                        link: Some(link),
                     })
                 })
             })
@@ -1717,6 +1735,7 @@ mod session {
             session,
             hub,
             registrations,
+            link,
             app: new_app(auto_connect),
             _bridge: bridge,
             _dirs: vec![state, work],
@@ -1778,7 +1797,33 @@ mod session {
                     }
                     Feed::Connectivity(state) => self.app.set_connectivity(state),
                     Feed::Refused { task_id, message } => self.app.refused(&task_id, &message),
+                    Feed::Answered {
+                        interrupt_id,
+                        result,
+                    } => self.app.answered(&interrupt_id, result),
                     Feed::Reset => panic!("the session never resets"),
+                }
+            }
+        }
+
+        /// Answers through the session as the screen would, and waits for the hub's verdict,
+        /// which a shared session sends as a feed item (other feed items are shown meanwhile).
+        async fn answer_verdict(&mut self, interrupt: &str, outcome: Outcome) -> AnswerResult {
+            let first = self.session.answer(interrupt, outcome).await;
+            if first != AnswerResult::Pending {
+                return first;
+            }
+            loop {
+                let feed = timeout(STEP, self.session.next())
+                    .await
+                    .expect("the verdict arrives")
+                    .expect("the session ended");
+                match feed {
+                    Feed::Answered {
+                        interrupt_id,
+                        result,
+                    } if interrupt_id == interrupt => return result,
+                    other => self.apply(other).await,
                 }
             }
         }
@@ -2295,8 +2340,68 @@ mod session {
         assert!(screen(&rig.app).contains("remote: on"));
     }
 
+    /// The header follows the tunnel while the session is shared: it reconnects ("connecting"),
+    /// it is down ("offline"), and back ("on"). After `/rc` stops sharing, the tunnel's state no
+    /// longer reaches the screen; sharing again shows where it stands then.
+    #[tokio::test]
+    async fn the_header_follows_the_tunnel_while_the_session_is_shared() {
+        let mut rig = rig(vec![plain_turn("One.")], false).await;
+        rig.start().await;
+        rig.link.send_replace(Connectivity::Connecting);
+        rig.say("/rc").await;
+        rig.until("connecting", |app| {
+            app.connectivity() == Connectivity::Connecting
+        })
+        .await;
+        assert_screen(
+            &screen_sized(&rig.app, 64, 3),
+            r#"
+ sm  th_tui1  [idle]                    remote: on (connecting)
+remote on: https://hub.example/t/th_tui1
+>"#,
+        );
+
+        rig.link.send_replace(Connectivity::Online);
+        rig.until("online", |app| app.connectivity() == Connectivity::Online)
+            .await;
+        assert_screen(
+            &screen_sized(&rig.app, 64, 3),
+            r#"
+ sm  th_tui1  [idle]                                 remote: on
+remote on: https://hub.example/t/th_tui1
+>"#,
+        );
+
+        rig.link.send_replace(Connectivity::Offline);
+        rig.until("offline", |app| app.connectivity() == Connectivity::Offline)
+            .await;
+        assert_screen(
+            &screen_sized(&rig.app, 64, 3),
+            r#"
+ sm  th_tui1  [idle]                       remote: on (offline)
+remote on: https://hub.example/t/th_tui1
+>"#,
+        );
+
+        // Not shared: the tunnel's state stays off the screen.
+        rig.say("/rc").await;
+        rig.link.send_replace(Connectivity::Online);
+        rig.say("hello").await;
+        rig.until("the turn", |app| rig_done(app, "tk_t11")).await;
+        assert!(screen(&rig.app).contains("remote: off"));
+        assert_eq!(rig.app.connectivity(), Connectivity::Offline);
+
+        // Shared again: the state it has now.
+        rig.say("/rc").await;
+        rig.until("online again", |app| {
+            app.connectivity() == Connectivity::Online
+        })
+        .await;
+    }
+
     /// Without it nothing registers until `/rc`, which then sends what happened before; a second
-    /// `/rc` stops sending, and the next one catches up without a second `thread_open`.
+    /// `/rc` stops sending and closes the thread (it leaves the phone's list), and the next one
+    /// opens it again and catches up, each event sent once.
     #[tokio::test]
     async fn without_auto_connect_the_session_registers_after_rc_and_catches_up() {
         let mut rig = rig(
@@ -2325,17 +2430,22 @@ mod session {
         let screen_now = screen(&rig.app);
         assert!(screen_now.contains(&format!("link: {URL}")), "{screen_now}");
 
-        // Stop sharing: the next turn stays here.
+        // Stop sharing: the thread is closed and the next turn stays here.
         rig.say("/rc").await;
         assert_eq!(*rig.app.remote(), Remote::Off);
+        assert_eq!(
+            *rig.hub.closed.lock().expect("lock"),
+            vec![THREAD.to_owned()]
+        );
         rig.say("second").await;
         rig.until("turn two", |app| rig_done(app, "tk_t12")).await;
         assert_eq!(rig.hub.kinds(), after_rc);
 
-        // Share again: what was missed is sent, and the thread is not opened a second time.
+        // Share again: the thread is opened again and what was missed is sent.
         rig.say("/rc").await;
         assert_eq!(rig.registrations.load(Ordering::SeqCst), 2);
-        assert_eq!(rig.hub.opened.lock().expect("lock").len(), 1);
+        assert_eq!(rig.hub.opened.lock().expect("lock").len(), 2);
+        assert_eq!(rig.hub.closed.lock().expect("lock").len(), 1);
         assert!(rig.hub.kinds().len() > after_rc.len());
         let sent = rig.hub.sent.lock().expect("lock");
         let user_messages = sent
@@ -2504,6 +2614,41 @@ mod session {
         );
     }
 
+    /// A slow hub: the screen keeps taking keys while the terminal's answer waits for the verdict,
+    /// the approval shows as pending meanwhile, and the verdict (then the hub's `approval`
+    /// command) settles it when it comes.
+    #[tokio::test]
+    async fn the_screen_keeps_working_while_a_shared_answer_waits_for_the_hub() {
+        let mut rig = rig(vec![permission_turn("Running.", "All green.")], true).await;
+        rig.start().await;
+        let hold = Arc::new(tokio::sync::Notify::new());
+        *rig.hub.hold.lock().expect("lock") = Some(hold.clone());
+        *rig.hub.verdict.lock().expect("lock") = Some(Ok(HubVerdict::Accepted));
+        *rig.hub.approve_with.lock().expect("lock") = Some((rig.handle.clone(), 7));
+        rig.say_shared("run the tests", 1).await;
+        rig.until("the approval", open_approval).await;
+        let task = rig.app.view().tasks()[0].task_id.clone();
+
+        // Enter returns at once although the hub has not answered.
+        timeout(Duration::from_secs(2), rig.press(Key::Enter))
+            .await
+            .expect("the answer does not block the screen");
+        for c in "next".chars() {
+            rig.press(Key::Char(c)).await;
+        }
+        assert!(screen(&rig.app).contains("next"), "{}", screen(&rig.app));
+        assert!(!rig.task_succeeded(&task));
+
+        hold.notify_one();
+        rig.until("the turn to finish", |app| rig_done(app, &task))
+            .await;
+        let shown = screen_sized(&rig.app, 60, 16);
+        assert!(
+            shown.contains("answered: Allow (by terminal at "),
+            "{shown}"
+        );
+    }
+
     /// The phone answered first: the hub refuses the terminal's answer, the terminal says
     /// "already answered", nothing of the terminal's choice reaches the agent, and the phone's
     /// choice (its `approval` command) is what runs.
@@ -2528,7 +2673,7 @@ mod session {
         let reject = Outcome::Selected {
             option_id: "reject".to_owned(),
         };
-        let result = rig.session.answer(&interrupt, reject.clone()).await;
+        let result = rig.answer_verdict(&interrupt, reject.clone()).await;
         assert_eq!(
             result,
             AnswerResult::AlreadyAnswered {
@@ -2583,7 +2728,7 @@ mod session {
         let allow = Outcome::Selected {
             option_id: "allow".to_owned(),
         };
-        let result = rig.session.answer(&interrupt, allow.clone()).await;
+        let result = rig.answer_verdict(&interrupt, allow.clone()).await;
         assert_eq!(
             result,
             AnswerResult::Failed("the hub has not answered yet".to_owned())
@@ -2599,7 +2744,7 @@ mod session {
 
         *rig.hub.verdict.lock().expect("lock") =
             Some(Ok(HubVerdict::Rejected("expired: too late".to_owned())));
-        let result = rig.session.answer(&interrupt, allow).await;
+        let result = rig.answer_verdict(&interrupt, allow).await;
         assert_eq!(result, AnswerResult::Failed("expired: too late".to_owned()));
     }
 }

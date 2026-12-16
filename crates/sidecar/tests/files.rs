@@ -1,7 +1,7 @@
 //! Tests for user file parts → ACP prompt blocks (`bridge::files`, PLAN-v2 §4.1).
 //!
 //! Downloads go to a local plain-HTTP server (a raw TCP listener, so the chunked and redirect
-//! cases are exact). Those tests set [`FilePolicy::insecure_loopback_for_tests`], the explicit
+//! cases are exact). Those tests use `FilePolicy::loopback_for_tests`, the explicit
 //! test-only allowance; the production default never sets it, and a test checks that default.
 //! The SSRF tests run under the production default, or inject a resolver.
 
@@ -149,10 +149,12 @@ fn file(name: &str, mime_type: &str, url: String) -> ContentPart {
 
 /// The policy the local test server needs: plain http and loopback allowed.
 fn test_policy() -> FilePolicy {
-    FilePolicy {
-        insecure_loopback_for_tests: true,
-        ..FilePolicy::default()
-    }
+    FilePolicy::loopback_for_tests(DEFAULT_MAX_BYTES)
+}
+
+/// [`test_policy`] with another size cap.
+fn test_policy_capped(max_bytes: u64) -> FilePolicy {
+    FilePolicy::loopback_for_tests(max_bytes)
 }
 
 fn workspace() -> (tempfile::TempDir, Workspace) {
@@ -293,10 +295,7 @@ async fn text_file_is_stored_under_sm_attachments_and_referenced() {
 async fn size_cap_is_enforced_by_content_length() {
     let addr = serve().await;
     let (dir, ws) = workspace();
-    let policy = FilePolicy {
-        max_bytes: 50,
-        ..test_policy()
-    };
+    let policy = test_policy_capped(50);
     let parts = [file(
         "big.bin",
         "application/octet-stream",
@@ -316,10 +315,7 @@ async fn size_cap_is_enforced_while_streaming_without_content_length() {
     let (_dir, ws) = workspace();
     let url = format!("http://{addr}/big-chunked");
 
-    let over = FilePolicy {
-        max_bytes: 50,
-        ..test_policy()
-    };
+    let over = test_policy_capped(50);
     let error = prompt_blocks(
         &[file("big.bin", "application/octet-stream", url.clone())],
         &ws,
@@ -330,10 +326,7 @@ async fn size_cap_is_enforced_while_streaming_without_content_length() {
     assert!(matches!(error, AttachmentError::TooLarge { .. }));
 
     // Exactly the cap is accepted.
-    let exact = FilePolicy {
-        max_bytes: 100,
-        ..test_policy()
-    };
+    let exact = test_policy_capped(100);
     prompt_blocks(
         &[file("big.bin", "application/octet-stream", url)],
         &ws,
@@ -455,10 +448,8 @@ async fn private_and_loopback_addresses_are_rejected() {
                 _ => Vec::new(),
             })
         });
-    let policy = FilePolicy {
-        resolver: Some(resolver),
-        ..FilePolicy::default()
-    };
+    let mut policy = FilePolicy::default();
+    policy.resolver = Some(resolver);
     for host in ["files.example.test", "mixed.example.test"] {
         let url = format!("https://{host}/x");
         let error = prompt_blocks(&[file("x", "text/plain", url)], &ws, &policy)
@@ -623,6 +614,6 @@ async fn an_attachments_directory_that_links_outside_the_workspace_is_refused() 
 #[test]
 fn production_default_never_allows_the_test_flag() {
     let policy = FilePolicy::default();
-    assert!(!policy.insecure_loopback_for_tests);
+    assert!(!policy.allows_loopback());
     assert_eq!(policy.max_bytes, 20 * 1024 * 1024);
 }

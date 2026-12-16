@@ -6,7 +6,7 @@ use serde_json::Value;
 use super::command::Command;
 use super::types::{Actor, ContentPart, Outcome, Workspace};
 
-/// Every tunnel frame. Sequenced frames (`event`, `thread_open`, `command_result`, `interrupt_answer`, `prompt_submit` up;
+/// Every tunnel frame. Sequenced frames (`event`, `thread_open`, `thread_close`, `command_result`, `interrupt_answer`, `prompt_submit` up;
 /// `command` down) carry `seq`; the rest do not.
 ///
 /// `ping` and `pong` serialize to exactly `{"t":"ping"}` and `{"t":"pong"}` (§3.7), so the
@@ -53,6 +53,14 @@ pub enum Frame {
         /// The task the runner is running right now, started before this registration (§3.4).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         running_task: Option<String>,
+    },
+    /// Runner → hub: the local session that opened the thread has ended (§3.4a). The hub keeps
+    /// the thread and its history but leaves it out of the thread list until a later
+    /// `thread_open` for the same thread.
+    ThreadClose {
+        seq: u64,
+        event_id: String,
+        thread_id: String,
     },
     /// Runner → hub: outcome of a command that could not be applied (§3.6).
     CommandResult {

@@ -13,11 +13,12 @@ use crate::db::{Db, DbError, Param, Row, int, text};
 pub const PAGE_SIZE: usize = 50;
 
 /// Inserts the thread's row, or updates it. `archived_at` keeps its first value while the thread
-/// stays archived and clears when it is unarchived; `deleted_at` never clears.
+/// stays archived and clears when it is unarchived; `detached_at` the same while the runner
+/// keeps the thread closed; `deleted_at` never clears.
 const UPSERT: &str = "INSERT INTO tasks \
      (id, org_id, thread_id, title, title_source, status, machine_id, agent, workspace_path, \
-      last_seq, archived_at, deleted_at, updated_at, pending_interrupts) \
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+      last_seq, archived_at, deleted_at, updated_at, pending_interrupts, detached_at) \
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
      ON CONFLICT (org_id, thread_id) DO UPDATE SET \
        title = excluded.title, \
        title_source = excluded.title_source, \
@@ -30,12 +31,15 @@ const UPSERT: &str = "INSERT INTO tasks \
                           ELSE COALESCE(tasks.archived_at, excluded.archived_at) END, \
        deleted_at = COALESCE(tasks.deleted_at, excluded.deleted_at), \
        updated_at = excluded.updated_at, \
-       pending_interrupts = excluded.pending_interrupts";
+       pending_interrupts = excluded.pending_interrupts, \
+       detached_at = CASE WHEN excluded.detached_at IS NULL THEN NULL \
+                          ELSE COALESCE(tasks.detached_at, excluded.detached_at) END";
 
 /// Writes the thread's index row for `org_id`. The task id is the thread id: both are unique.
 pub async fn upsert(db: &impl Db, org_id: &str, row: &IndexRow) -> Result<(), DbError> {
     let archived_at = row.archived.then(|| row.updated_at.clone());
     let deleted_at = row.deleted.then(|| row.updated_at.clone());
+    let detached_at = row.detached.then(|| row.updated_at.clone());
     db.execute(
         UPSERT,
         &[
@@ -55,6 +59,7 @@ pub async fn upsert(db: &impl Db, org_id: &str, row: &IndexRow) -> Result<(), Db
             serde_json::to_string(&row.pending_interrupts)
                 .unwrap_or_else(|_| "[]".to_owned())
                 .into(),
+            Param::opt(detached_at),
         ],
     )
     .await?;
@@ -72,6 +77,7 @@ pub struct StoredIndex {
     pub workspace_path: String,
     pub archived: bool,
     pub deleted: bool,
+    pub detached: bool,
     pub pending_interrupts: Vec<PendingInterrupt>,
 }
 
@@ -85,6 +91,7 @@ impl StoredIndex {
             && self.workspace_path == row.workspace_path
             && self.archived == row.archived
             && self.deleted == row.deleted
+            && self.detached == row.detached
             && self.pending_interrupts == row.pending_interrupts
     }
 }
@@ -99,7 +106,7 @@ pub async fn stored(
         .query(
             "SELECT status, title, machine_id, agent, workspace_path, \
              archived_at IS NOT NULL AS archived, deleted_at IS NOT NULL AS deleted, \
-             pending_interrupts \
+             detached_at IS NOT NULL AS detached, pending_interrupts \
              FROM tasks WHERE org_id = ? AND thread_id = ?",
             &[org_id.into(), thread_id.into()],
         )
@@ -114,6 +121,7 @@ pub async fn stored(
                 workspace_path: text(row, "workspace_path")?,
                 archived: int(row, "archived")? != 0,
                 deleted: int(row, "deleted")? != 0,
+                detached: int(row, "detached")? != 0,
                 pending_interrupts: parse_pending(row),
             })
         })
@@ -171,6 +179,8 @@ pub struct ThreadSummary {
     /// The thread's workspace path; empty when the thread has none (listed as `null`).
     pub workspace_path: String,
     pub archived: bool,
+    /// The runner closed the thread (tunnel.md §3.4a); listed only with `detached=true`.
+    pub detached: bool,
     /// The open interrupts (approval, form, auth); only `needs_you` rows have any.
     pub pending_interrupts: Vec<PendingInterrupt>,
     /// The row's `seq`, the tie-breaker of the cursor.
@@ -190,6 +200,7 @@ impl ThreadSummary {
             "last_seq": self.last_seq,
             "workspace": (!self.workspace_path.is_empty()).then_some(self.workspace_path.as_str()),
             "archived": self.archived,
+            "detached": self.detached,
             "pending_interrupts": self.pending_interrupts,
         })
     }
@@ -214,7 +225,8 @@ pub fn paginate(mut rows: Vec<ThreadSummary>, page: usize) -> (Vec<ThreadSummary
 }
 
 /// The org's threads matching `query`, newest first (`updated_at`, then `seq`), at most `limit`.
-/// Deleted threads are never listed; archived ones only with `include_archived`.
+/// Deleted threads are never listed; archived ones only with `include_archived`, detached ones
+/// only with `include_detached`.
 pub async fn list_threads(
     db: &impl Db,
     org_id: &str,
@@ -224,11 +236,14 @@ pub async fn list_threads(
     let mut sql = String::from(
         "SELECT t.seq, t.thread_id, t.title, t.machine_id, t.agent, t.status, t.updated_at, \
          t.last_seq, t.workspace_path, t.archived_at IS NOT NULL AS archived, \
-         t.pending_interrupts FROM tasks AS t WHERE t.org_id = ? AND t.deleted_at IS NULL",
+         t.detached_at IS NOT NULL AS detached, t.pending_interrupts FROM tasks AS t WHERE t.org_id = ? AND t.deleted_at IS NULL",
     );
     let mut params: Vec<Param> = vec![org_id.into()];
     if !query.include_archived {
         sql.push_str(" AND t.archived_at IS NULL");
+    }
+    if !query.include_detached {
+        sql.push_str(" AND t.detached_at IS NULL");
     }
     if let Some(machine_id) = &query.machine_id {
         sql.push_str(" AND t.machine_id = ?");
@@ -290,6 +305,7 @@ fn summary_from_row(row: &Row) -> Result<ThreadSummary, DbError> {
         last_seq: int(row, "last_seq")?,
         workspace_path: text(row, "workspace_path")?,
         archived: int(row, "archived")? != 0,
+        detached: int(row, "detached")? != 0,
         pending_interrupts,
         seq: int(row, "seq")?,
     })

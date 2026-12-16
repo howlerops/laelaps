@@ -7,11 +7,12 @@ use std::sync::{Arc, Mutex};
 
 use std::time::Duration;
 
+use client_core::Connectivity;
 use protocol::tunnel::{Actor, AnswerStatus, ContentPart, MAX_FRAME_BYTES, Outcome, Workspace};
 use serde_json::{Value, json};
 use sidecar::bridge::{CommandFailure, CommandSource, EventSink, IncomingCommand, SinkError};
 use sidecar::store::Store;
-use tokio::sync::{Notify, mpsc, oneshot};
+use tokio::sync::{Notify, mpsc, oneshot, watch};
 
 use protocol::turn_event::Envelope;
 
@@ -36,6 +37,9 @@ pub(crate) struct Shared {
     pub refusals_tx: mpsc::UnboundedSender<PromptRefusal>,
     /// The receiving end of `refusals_tx`; taken once by [`TunnelSink::prompt_refusals`].
     pub refusals_rx: Mutex<Option<mpsc::UnboundedReceiver<PromptRefusal>>>,
+    /// Where the connection stands: `Connecting` while it dials and waits for `welcome`,
+    /// `Online` after `welcome`, `Offline` between attempts and once the client stopped.
+    pub link: watch::Sender<Connectivity>,
 }
 
 /// A `prompt_submit` the hub rejected (tunnel.md §3.6b): the line was not queued and did not
@@ -80,7 +84,17 @@ impl Shared {
             answers: Mutex::new(HashMap::new()),
             refusals_tx,
             refusals_rx: Mutex::new(Some(refusals_rx)),
+            link: watch::channel(Connectivity::Connecting).0,
         }
+    }
+
+    /// Records where the connection stands; watchers hear only changes.
+    pub fn set_link(&self, state: Connectivity) {
+        self.link.send_if_modified(|current| {
+            let changed = *current != state;
+            *current = state;
+            changed
+        });
     }
 
     fn lock_answers(&self) -> std::sync::MutexGuard<'_, HashMap<String, PendingAnswer>> {
@@ -214,6 +228,12 @@ impl TunnelSink {
             .take()
     }
 
+    /// Where the connection to the hub stands, as it changes (`Connecting` until the first
+    /// `welcome`).
+    pub fn link_state(&self) -> watch::Receiver<Connectivity> {
+        self.shared.link.subscribe()
+    }
+
     /// Declares `thread_id` as started on this runner (a local session). Until
     /// [`TunnelSink::thread_open`] is called for it, events for it are refused.
     pub fn mark_local_thread(&self, thread_id: &str) {
@@ -264,6 +284,25 @@ impl TunnelSink {
         }
         let seq = self.shared.enqueue(frame)?;
         local.insert(thread_id.to_owned(), true);
+        Ok(seq)
+    }
+
+    /// Queues `thread_close` (tunnel.md §3.4a) for a thread this runner opened: its local
+    /// session has ended or stopped sharing. The hub keeps the thread but leaves it out of the
+    /// thread list. The thread counts as not opened again, so its events are refused until the
+    /// next [`TunnelSink::thread_open`], which lists it again. Returns the outbox seq.
+    pub fn thread_close(&self, thread_id: &str) -> Result<u64, SinkError> {
+        let mut local = self.shared.lock_local_threads();
+        if local.get(thread_id) != Some(&true) {
+            return Err(SinkError(format!(
+                "thread {thread_id} is not open on this runner"
+            )));
+        }
+        let seq = self.shared.enqueue(json!({
+            "t": "thread_close",
+            "thread_id": thread_id,
+        }))?;
+        local.insert(thread_id.to_owned(), false);
         Ok(seq)
     }
 

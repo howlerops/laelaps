@@ -5,6 +5,7 @@ pub mod attachments;
 pub mod connect;
 pub mod omp;
 pub mod rc;
+mod stack;
 pub mod tracer;
 
 use anyhow::{Result, bail};

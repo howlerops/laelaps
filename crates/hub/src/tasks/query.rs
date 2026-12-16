@@ -1,5 +1,5 @@
 //! `GET /v1/threads` query parsing (client-api.md §5.2): `machine_id`, `status`, `agent`,
-//! `workspace`, `q`, `archived` and `cursor`. Pure, so the rules are tested natively; unknown
+//! `workspace`, `q`, `archived`, `detached` and `cursor`. Pure, so the rules are tested natively; unknown
 //! parameters are ignored.
 
 use protocol::turn_event::is_valid_id;
@@ -46,6 +46,8 @@ pub struct ListQuery {
     pub q: Option<String>,
     /// `archived=true` includes archived threads; by default they are left out.
     pub include_archived: bool,
+    /// `detached=true` includes threads their runner closed (tunnel.md §3.4a); left out by default.
+    pub include_detached: bool,
     pub cursor: Option<Cursor>,
 }
 
@@ -125,6 +127,15 @@ pub fn parse_list_query(raw: Option<&str>) -> Result<ListQuery, ApiError> {
                     }
                 };
             }
+            "detached" => {
+                query.include_detached = match value.as_str() {
+                    "" | "false" => false,
+                    "true" => true,
+                    _ => {
+                        return Err(ApiError::invalid_request("detached must be true or false"));
+                    }
+                };
+            }
             "cursor" if !value.is_empty() => {
                 query.cursor = Some(Cursor::decode(&value).ok_or_else(|| {
                     ApiError::invalid_request("cursor is not one this API returned")
@@ -188,7 +199,7 @@ mod tests {
     #[test]
     fn filters_and_status_names_parse() {
         let query = parse_list_query(Some(
-            "machine_id=mch_1&status=needs_you&agent=claude&workspace=%2Fsrc%2Fapp&q=fix+login&archived=true",
+            "machine_id=mch_1&status=needs_you&agent=claude&workspace=%2Fsrc%2Fapp&q=fix+login&archived=true&detached=true",
         ))
         .expect("parse");
         assert_eq!(query.machine_id.as_deref(), Some("mch_1"));
@@ -201,6 +212,7 @@ mod tests {
         assert_eq!(query.workspace_path.as_deref(), Some("/src/app"));
         assert_eq!(query.q.as_deref(), Some("fix login"));
         assert!(query.include_archived);
+        assert!(query.include_detached);
     }
 
     #[test]
@@ -209,6 +221,7 @@ mod tests {
             "machine_id=bad%20id",
             "status=paused",
             "archived=yes",
+            "detached=1",
             "cursor=nonsense",
             "q=%ZZ",
         ] {

@@ -614,7 +614,7 @@ impl<S: ThreadStore> ThreadCore<S> {
 
     /// Stores what the hub knows about the thread (`machine_id`, `agent`, `workspace`,
     /// `permission_mode`, `title`; merged into earlier values) and publishes the `thread`
-    /// state. Called by thread creation (internal hook, `POST /internal/threads/{id}/init`).
+    /// state. `detached` (a bool) records the hosting runner's `thread_close` or reopen. Called by thread creation (internal hook, `POST /internal/threads/{id}/init`).
     pub fn init_thread(&mut self, info: &Map<String, Value>, now_ms: u64) -> Result<(), ApiError> {
         let mut merged = match self.store.get_meta("info")? {
             Some(Value::Object(existing)) => existing,
@@ -633,6 +633,15 @@ impl<S: ThreadStore> ThreadCore<S> {
         }
         self.store
             .put_meta("info", &Value::Object(merged.clone()))?;
+        // `thread_close` / a later `thread_open` from the hosting runner (tunnel.md §3.4a).
+        if let Some(detached) = info.get("detached") {
+            let detached = detached
+                .as_bool()
+                .ok_or_else(|| ApiError::invalid_request("detached must be true or false"))?;
+            if self.flag("detached")? != detached {
+                self.store.put_meta("detached", &Value::Bool(detached))?;
+            }
+        }
         if let Some(task) = info.get("running_task") {
             let task_id = task
                 .as_str()
@@ -984,6 +993,7 @@ impl<S: ThreadStore> ThreadCore<S> {
             status,
             archived: self.flag("archived")?,
             deleted: self.flag("deleted")?,
+            detached: self.flag("detached")?,
             pending_interrupts,
             updated_at: format_timestamp(now_ms),
             last_seq: i64::try_from(self.head).unwrap_or(i64::MAX),
@@ -998,7 +1008,7 @@ impl<S: ThreadStore> ThreadCore<S> {
         })
     }
 
-    /// A boolean lifecycle flag (`archived`, `deleted`); unset is `false`.
+    /// A boolean lifecycle flag (`archived`, `deleted`, `detached`); unset is `false`.
     fn flag(&self, key: &str) -> Result<bool, ApiError> {
         Ok(self
             .store

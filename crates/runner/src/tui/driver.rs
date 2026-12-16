@@ -27,6 +27,11 @@ pub enum Feed {
         task_id: String,
         message: String,
     },
+    /// The hub's verdict on an answer typed here ([`AnswerResult::Pending`] until then).
+    Answered {
+        interrupt_id: String,
+        result: AnswerResult,
+    },
 }
 
 /// The session's host: what the UI asks of it, and what it reports back. The production one is
@@ -44,7 +49,9 @@ pub trait Backend {
         text: String,
     ) -> Result<(), String>;
     /// Answers an interrupt. When the session is shared this is the hub's rule: the first answer
-    /// wins and a second one is a `409`, reported as [`AnswerResult::AlreadyAnswered`].
+    /// wins and a second one is a `409`, reported as [`AnswerResult::AlreadyAnswered`]. A backend
+    /// that has to wait for that verdict answers [`AnswerResult::Pending`] at once and sends the
+    /// verdict as [`Feed::Answered`], so the loop never waits on the hub.
     async fn answer(&mut self, interrupt_id: &str, outcome: Outcome) -> AnswerResult;
     async fn cancel(&mut self, task_id: &str) -> Result<(), String>;
     /// The next message for the UI; `None` when the host has ended. Cancel safe.
@@ -112,6 +119,7 @@ where
                     Feed::Reset => app.replace_sync(ThreadSync::new(thread_id.clone())),
                     Feed::Connectivity(state) => app.set_connectivity(state),
                     Feed::Refused { task_id, message } => app.refused(&task_id, &message),
+                    Feed::Answered { interrupt_id, result } => app.answered(&interrupt_id, result),
                 }
             }
         }

@@ -1994,6 +1994,37 @@ fn archive_and_delete_are_reflected_in_the_index_row() {
 }
 
 #[test]
+fn the_runners_close_and_reopen_are_reflected_in_the_index_row() {
+    let mut core = core();
+    created(&mut core, create_body(false));
+    let detach = |core: &mut ThreadCore<MemoryStore>, body: Value| {
+        let init = request("POST", "/internal/threads/th_1/init", "ignored", None, body);
+        api::handle(core, &init, NOW)
+    };
+    let head = core.index_row(NOW).expect("row").last_seq;
+    let closed = detach(
+        &mut core,
+        json!({"machine_id": "mch_1", "org_id": "org_1", "detached": true}),
+    );
+    assert_eq!(closed.status, 200);
+    let row = core.index_row(NOW).expect("row");
+    assert!(row.detached);
+    assert_eq!(row.last_seq, head, "a close appends nothing to the thread");
+    assert!(crate::tasks::index::changes_index(
+        "POST",
+        "/internal/threads/th_1/init",
+        &[]
+    ));
+
+    let reopened = detach(&mut core, json!({"machine_id": "mch_1", "detached": false}));
+    assert_eq!(reopened.status, 200);
+    assert!(!core.index_row(NOW).expect("row").detached);
+
+    let bad = detach(&mut core, json!({"machine_id": "mch_1", "detached": "yes"}));
+    assert_eq!(bad.status, 400);
+}
+
+#[test]
 fn the_index_status_follows_the_run_and_its_approvals() {
     let mut core = core();
     created(&mut core, create_body(true));

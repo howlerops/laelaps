@@ -29,7 +29,7 @@
 //! | `POST /internal/threads/{id}/create`              | `POST /v1/threads` body; creates the thread (`201`) |
 //! | `GET  /internal/threads/{id}/commands?limit=N`    | `{commands: [...]}` not yet acked  |
 //! | `POST /internal/threads/{id}/commands/ack`        | `{ids: [..]}`                      |
-//! | `POST /internal/threads/{id}/init`                | `{machine_id, agent, workspace, permission_mode, title}` |
+//! | `POST /internal/threads/{id}/init`                | `{machine_id, agent, workspace, permission_mode, title, detached?}` |
 //! | `POST /internal/threads/{id}/local-prompts`      | `{task_id, message_id, parts, actor}` from a terminal prompt; queued like `POST /prompts` |
 //! | `POST /internal/threads/{id}/interrupt-answers`   | `{answer_id, interrupt_id, outcome, actor}` from a terminal answer; `{status, resolved_by?, message}` |
 //!

@@ -20,10 +20,14 @@
 //! 1. A PNG and a text file in one prompt. The agent receives an `image` block with the PNG bytes
 //!    and an `@.sm/attachments/notes.txt` text block. The file in the workspace has the sha256
 //!    that was uploaded.
-//! 2. A FilePart URL with another org in its path, a tampered signature, and an oversize file
-//!    each end their task with `RunError{code:"attachment"}`. The agent never receives their
-//!    prompts, and `.sm/attachments/` holds only `notes.txt`.
+//! 2. A FilePart URL with another org in its path, a tampered signature, an oversize file and a
+//!    part whose `sha256` is not the bytes' each end their task with
+//!    `RunError{code:"attachment"}`. The agent never receives their prompts, and
+//!    `.sm/attachments/` holds only `notes.txt`.
+//! 3. A corrupted upload: the create declares the sha256 of one body and the `PUT` sends other
+//!    bytes of the same size. The hub answers 422 and keeps nothing (M1A-014b).
 
+use super::stack;
 use std::ffi::OsString;
 use std::fs;
 use std::io::Read;
@@ -46,7 +50,7 @@ use sha2::{Digest, Sha256};
 use sidecar::bridge::files::FilePolicy;
 use tokio::sync::oneshot;
 
-use super::tracer::{self, TempDir, Wrangler};
+use super::tracer::{self, TempDir};
 
 const DEV_TOKEN: &str = "dev";
 /// The harness name the runner advertises for the stub `opencode`; the thread's `agent`.
@@ -114,28 +118,13 @@ pub async fn agent() -> Result<()> {
 }
 
 async fn attachments(work: &TempDir) -> Result<()> {
-    let hub_dir = tracer::hub_dir()?;
-    tracer::build_hub(&hub_dir, work).await?;
-
-    println!("== d1 migrations (local)");
-    tracer::migrate(&hub_dir, work)?;
-
-    let port = tracer::free_port()?;
-    let base = format!("http://127.0.0.1:{port}");
-    println!("== wrangler dev --local on port {port} (ATTACHMENT_SIGNING_KEY for this run)");
-    let wrangler = Wrangler::start(
-        &hub_dir,
-        port,
+    let vars = [format!("ATTACHMENT_SIGNING_KEY:{}", signing_key()?)];
+    stack::local_hub(
         work,
-        &[format!("ATTACHMENT_SIGNING_KEY:{}", signing_key()?)],
-    )?;
-    wrangler.wait_ready(&base).await?;
-    let checked = exercise(&base, work).await;
-    let stopped = wrangler.stop();
-    checked?;
-    stopped?;
-    println!("wrangler stopped");
-    Ok(())
+        &vars,
+        |base| async move { exercise(&base, work).await },
+    )
+    .await
 }
 
 /// Starts the machine, the runner and the checks, then stops the runner.
@@ -283,26 +272,27 @@ async fn checks(base: &str, machine_id: &str, project: &Path, mock: &Path) -> Re
         sha256_hex(TEXT)
     );
 
-    // Check 2: three attachments that must each fail the task before the agent sees it.
-    println!("== 2. cross-org, tampered and oversize attachments");
+    // Check 2: four attachments that must each fail the task before the agent sees it.
+    println!("== 2. cross-org, tampered, oversize and wrong-sha256 attachments");
     let cross = upload(base, "cross.txt", "text/plain", TEXT).await?;
     let tampered = upload(base, "tampered.txt", "text/plain", TEXT).await?;
     let oversize = upload(base, "big.txt", "text/plain", &vec![b'x'; 2048]).await?;
+    let wrong_sha = upload(base, "wrong-sha.txt", "text/plain", TEXT).await?;
 
-    let cross_url = with_other_org(string_of(&part(&cross)?, "url")?)?;
-    let tampered_url = with_flipped_signature(string_of(&part(&tampered)?, "url")?)?;
+    let mut cross_part = part(&cross)?;
+    cross_part["url"] = Value::String(with_other_org(string_of(&cross_part, "url")?)?);
+    let mut tampered_part = part(&tampered)?;
+    tampered_part["url"] =
+        Value::String(with_flipped_signature(string_of(&tampered_part, "url")?)?);
+    let mut wrong_sha_part = part(&wrong_sha)?;
+    wrong_sha_part["sha256"] = Value::String(sha256_hex(b"not these bytes"));
     let cases = [
-        ("tk_e2e_cross_org", cross_url, &cross),
-        ("tk_e2e_tampered", tampered_url, &tampered),
-        (
-            "tk_e2e_oversize",
-            string_of(&part(&oversize)?, "url")?.to_owned(),
-            &oversize,
-        ),
+        ("tk_e2e_cross_org", cross_part),
+        ("tk_e2e_tampered", tampered_part),
+        ("tk_e2e_oversize", part(&oversize)?),
+        ("tk_e2e_sha_mismatch", wrong_sha_part),
     ];
-    for (task, url, answer) in cases {
-        let mut file = part(answer)?;
-        file["url"] = Value::String(url);
+    for (task, file) in cases {
         send_prompt(&api, &thread, task, vec![file]).await?;
         match wait_for_task(&mut subscription, task).await? {
             Outcome::Failed { code, message } => {
@@ -316,7 +306,7 @@ async fn checks(base: &str, machine_id: &str, project: &Path, mock: &Path) -> Re
         }
     }
 
-    // The agent got only the first prompt; the three failed tasks never reached it.
+    // The agent got only the first prompt; the four failed tasks never reached it.
     tokio::time::sleep(Duration::from_millis(300)).await;
     let prompts = recorded_prompts(mock);
     ensure!(
@@ -330,6 +320,71 @@ async fn checks(base: &str, machine_id: &str, project: &Path, mock: &Path) -> Re
         ".sm/attachments holds {names:?}, expected only notes.txt"
     );
     println!("agent received 1 prompt; .sm/attachments holds only notes.txt");
+
+    // Check 3: a PUT of other bytes than the ones whose sha256 the create declared.
+    println!("== 3. corrupted upload");
+    corrupted_upload(&api).await?;
+    Ok(())
+}
+
+/// Declares `TEXT` (its size and sha256), then `PUT`s other bytes of the same size. The hub
+/// must answer 422; a second `PUT` of the right bytes then succeeds, so nothing was kept from
+/// the first.
+async fn corrupted_upload(api: &str) -> Result<()> {
+    let http = reqwest::Client::new();
+    let created: Value = http
+        .post(format!("{api}/attachments"))
+        .bearer_auth(DEV_TOKEN)
+        .header("Idempotency-Key", new_key("att"))
+        .json(&serde_json::json!({
+            "name": "corrupted.txt",
+            "mime_type": "text/plain",
+            "size": TEXT.len(),
+            "sha256": sha256_hex(TEXT),
+        }))
+        .send()
+        .await
+        .context("POST /v1/attachments")?
+        .error_for_status()
+        .context("POST /v1/attachments")?
+        .json()
+        .await
+        .context("the create answer")?;
+    let upload_url = string_of(&created, "upload_url")?;
+    let corrupted: Vec<u8> = TEXT.iter().map(|b| b ^ 0x01).collect();
+    let refused = http
+        .put(upload_url)
+        .body(corrupted)
+        .send()
+        .await
+        .context("PUT the corrupted bytes")?;
+    ensure!(
+        refused.status() == reqwest::StatusCode::UNPROCESSABLE_ENTITY,
+        "a corrupted upload got {}, expected 422",
+        refused.status()
+    );
+    let content = http
+        .get(string_of(&created, "url")?)
+        .send()
+        .await
+        .context("GET the attachment")?;
+    ensure!(
+        content.status() == reqwest::StatusCode::NOT_FOUND,
+        "after a refused upload the content answered {}, expected 404",
+        content.status()
+    );
+    let stored = http
+        .put(upload_url)
+        .body(TEXT.to_vec())
+        .send()
+        .await
+        .context("PUT the right bytes")?;
+    ensure!(
+        stored.status().is_success(),
+        "the right bytes after a refused upload got {}",
+        stored.status()
+    );
+    println!("corrupted upload: 422 and nothing stored; the right bytes are then accepted");
     Ok(())
 }
 

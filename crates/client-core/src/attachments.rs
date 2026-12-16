@@ -3,11 +3,14 @@
 //! `part` is the FilePart a prompt carries.
 //!
 //! The size and type are checked here before anything is sent (1 byte to 20 MB, `type/subtype`),
-//! as the hub checks them, so a client gets the same refusal without a round trip.
+//! as the hub checks them, so a client gets the same refusal without a round trip. The create
+//! declares the bytes' SHA-256 too, so the hub refuses a `PUT` of other bytes (422) and the part
+//! carries the digest the runner checks after its download.
 
 use protocol::tunnel::ContentPart;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 
 use crate::outbox::valid_key;
 use crate::prompts::{HubRequestError, call};
@@ -82,7 +85,12 @@ pub async fn upload_attachment(
     let mut builder = http
         .post(format!("{}/attachments", api.trim_end_matches('/')))
         .header("Idempotency-Key", idempotency_key)
-        .json(&json!({ "name": name, "mime_type": mime_type, "size": size }));
+        .json(&json!({
+            "name": name,
+            "mime_type": mime_type,
+            "size": size,
+            "sha256": sha256_hex(bytes),
+        }));
     if let Some(token) = token {
         builder = builder.bearer_auth(token);
     }
@@ -100,4 +108,12 @@ pub async fn upload_attachment(
     )
     .await?;
     Ok(uploaded)
+}
+
+/// The lowercase hex SHA-256 of `bytes`.
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }

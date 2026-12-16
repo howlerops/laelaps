@@ -21,7 +21,9 @@
 //!   answer typed here goes up as an `interrupt_answer` and is applied only after the hub accepts
 //!   it, through the `approval` command the hub sends back like it does for a phone's answer.
 //!   If the phone answered first the hub says so ([`AnswerResult::AlreadyAnswered`] with the
-//!   winner) and the agent runs the phone's choice. Only a session that is not shared decides
+//!   winner) and the agent runs the phone's choice. The wait for that verdict runs off the
+//!   screen's loop: the answer returns [`AnswerResult::Pending`] and the verdict comes back as a
+//!   [`Feed::Answered`] item. Only a session that is not shared decides
 //!   alone: the first answer to reach its own log wins, and the bridge refuses a second
 //!   command (`unknown_interrupt`).
 
@@ -40,7 +42,7 @@ use sidecar::acp::reattach::rfc3339;
 use sidecar::bridge::{
     CommandFailure, CommandSource, EventSink, IncomingCommand, Origin, SinkError,
 };
-use tokio::sync::{Mutex, mpsc};
+use tokio::sync::{Mutex, mpsc, watch};
 
 use super::app::AnswerResult;
 use super::driver::{Backend, Feed};
@@ -73,6 +75,14 @@ pub trait Upstream: Send + Sync {
     ) -> Result<(), String> {
         let _ = running_task;
         self.open(thread_id, title, agent, workspace)
+    }
+
+    /// Says the session stopped sharing (`thread_close`, tunnel.md §3.4a): the hub keeps the
+    /// thread but leaves it out of the phone's list until the next [`Upstream::open`]. The
+    /// default does nothing.
+    fn close(&self, thread_id: &str) -> Result<(), String> {
+        let _ = thread_id;
+        Ok(())
     }
 
     /// Sends envelopes (producer side, `seq` 0) in order.
@@ -119,6 +129,10 @@ pub struct Registration {
     pub upstream: Arc<dyn Upstream>,
     /// The session link (`<hub>/t/<thread id>`).
     pub url: String,
+    /// Where the connection to the hub stands, as it changes (the tunnel's
+    /// [`crate::tunnel::TunnelSink::link_state`]). `None`: shown as online for as long as the
+    /// session is shared.
+    pub link: Option<watch::Receiver<Connectivity>>,
 }
 
 /// Starts the connection to the hub when `/rc` first asks for it. It gets the session's
@@ -165,6 +179,8 @@ struct Inner {
     local_prompts: HashMap<String, String>,
     next_key: u64,
     now_ms: Arc<dyn Fn() -> u64 + Send + Sync>,
+    /// Passes the connection's state to the screen while the session is shared.
+    link_task: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl Inner {
@@ -463,6 +479,7 @@ impl Session {
             local_prompts: HashMap::new(),
             next_key: 0,
             now_ms,
+            link_task: None,
         }));
         let sink = LogSink {
             inner: Arc::clone(&inner),
@@ -532,14 +549,45 @@ impl Backend for Session {
             inner.opened = true;
         }
         inner.upstream = Some(registration.upstream);
-        let _ = inner.feed.send(Feed::Connectivity(Connectivity::Online));
+        match registration.link {
+            Some(mut link) => {
+                let state = *link.borrow_and_update();
+                let _ = inner.feed.send(Feed::Connectivity(state));
+                let feed = inner.feed.clone();
+                if let Some(old) = inner.link_task.replace(tokio::spawn(async move {
+                    while link.changed().await.is_ok() {
+                        let state = *link.borrow_and_update();
+                        if feed.send(Feed::Connectivity(state)).is_err() {
+                            break;
+                        }
+                    }
+                })) {
+                    old.abort();
+                }
+            }
+            None => {
+                let _ = inner.feed.send(Feed::Connectivity(Connectivity::Online));
+            }
+        }
         // What happened before `/rc` goes first.
         inner.flush().await?;
         Ok(registration.url)
     }
 
     async fn unregister(&mut self) {
-        self.handle.inner.lock().await.upstream = None;
+        let mut inner = self.handle.inner.lock().await;
+        if let Some(task) = inner.link_task.take() {
+            task.abort();
+        }
+        if let Some(upstream) = inner.upstream.take()
+            && inner.opened
+        {
+            // The next `register` opens the thread again, which lists it again.
+            if let Err(error) = upstream.close(&inner.thread_id) {
+                tracing::warn!("thread_close not sent: {error}");
+            }
+            inner.opened = false;
+        }
     }
 
     async fn prompt(
@@ -585,14 +633,27 @@ impl Backend for Session {
         };
         // Shared: the hub decides. Nothing is applied here; the hub's `approval` command (which
         // reaches the log and the agent like a phone's answer) is the only way it gets applied.
+        // The verdict can take up to the answer wait (a reconnect, a slow hub), so it is awaited
+        // off the UI loop and comes back as a feed item.
         if let Some(upstream) = inner.upstream.clone() {
             let thread_id = inner.thread_id.clone();
+            let feed = inner.feed.clone();
+            let interrupt_id = interrupt_id.to_owned();
             drop(inner);
-            return match upstream.answer(&thread_id, interrupt_id, &outcome).await {
-                Ok(HubVerdict::Accepted) => AnswerResult::Accepted,
-                Ok(HubVerdict::AlreadyAnswered { by }) => AnswerResult::AlreadyAnswered { by },
-                Ok(HubVerdict::Rejected(message)) | Err(message) => AnswerResult::Failed(message),
-            };
+            tokio::spawn(async move {
+                let result = match upstream.answer(&thread_id, &interrupt_id, &outcome).await {
+                    Ok(HubVerdict::Accepted) => AnswerResult::Accepted,
+                    Ok(HubVerdict::AlreadyAnswered { by }) => AnswerResult::AlreadyAnswered { by },
+                    Ok(HubVerdict::Rejected(message)) | Err(message) => {
+                        AnswerResult::Failed(message)
+                    }
+                };
+                let _ = feed.send(Feed::Answered {
+                    interrupt_id,
+                    result,
+                });
+            });
+            return AnswerResult::Pending;
         }
         // Not shared: the first answer to reach this log wins.
         // In the log first, so the bridge's events that follow come after it.

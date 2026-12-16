@@ -44,7 +44,7 @@ use tokio::net::UnixStream;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::oneshot;
 
-use super::tracer::{self, TempDir, Wrangler};
+use super::tracer::{self, TempDir};
 
 const DEV_TOKEN: &str = "dev";
 const SESSION_ID: &str = "01E2E-0MP";
@@ -68,21 +68,7 @@ pub async fn run() -> Result<()> {
 }
 
 async fn stack(work: &TempDir) -> Result<()> {
-    let hub_dir = tracer::hub_dir()?;
-    tracer::build_hub(&hub_dir, work).await?;
-    println!("== d1 migrations (local)");
-    tracer::migrate(&hub_dir, work)?;
-    let port = tracer::free_port()?;
-    let base = format!("http://127.0.0.1:{port}");
-    println!("== wrangler dev --local on port {port}");
-    let wrangler = Wrangler::start(&hub_dir, port, work, &[])?;
-    wrangler.wait_ready(&base).await?;
-    let checked = exercise(&base, work).await;
-    let stopped = wrangler.stop();
-    checked?;
-    stopped?;
-    println!("wrangler stopped");
-    Ok(())
+    super::stack::local_hub(work, &[], |base| async move { exercise(&base, work).await }).await
 }
 
 /// Starts the machine and the runner, runs the checks, then stops the runner.

@@ -39,7 +39,7 @@ use crate::settings::Settings;
 use crate::trust::{self, Asker, Audit, TrustStore};
 use crate::tunnel::{Timing, TunnelCommands, TunnelConfig, TunnelSink, tunnel};
 
-/// How long an answer typed here waits for the hub's verdict.
+/// How long an answer typed here waits for the hub's verdict (off the screen's loop).
 const ANSWER_WAIT: Duration = Duration::from_secs(10);
 
 /// How long the tunnel gets to say goodbye at exit.
@@ -59,21 +59,49 @@ pub struct Options {
     pub rc: bool,
     /// `sm --rc <name>`: the session's name on the hub.
     pub name: Option<String>,
+    /// `sm --agent <harness>`: that harness, which must be installed. `None`: the first found.
+    pub agent: Option<String>,
+}
+
+/// The harness the session runs: the one `--agent` named, or the first found.
+pub fn pick_agent(found: &[harness::Found], wanted: Option<&str>) -> Result<harness::Found> {
+    let names = |found: &[harness::Found]| {
+        found
+            .iter()
+            .map(|found| found.harness)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    match wanted {
+        Some(wanted) => found
+            .iter()
+            .find(|found| found.harness == wanted)
+            .cloned()
+            .ok_or_else(|| {
+                let installed = if found.is_empty() {
+                    "none".to_owned()
+                } else {
+                    names(found)
+                };
+                anyhow!("{wanted} is not installed here (found: {installed})")
+            }),
+        None => found.first().cloned().ok_or_else(|| {
+            anyhow!(
+                "no coding agent found on PATH: install one of {}",
+                harness::HARNESSES
+                    .iter()
+                    .map(|harness| harness.name)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        }),
+    }
 }
 
 /// Runs the interactive session until the user quits.
 pub async fn run(options: Options) -> Result<()> {
     let found = harness::discover(&options.path_env, &options.home);
-    let Some(agent) = found.first().cloned() else {
-        bail!(
-            "no coding agent found on PATH: install one of {}",
-            harness::HARNESSES
-                .iter()
-                .map(|harness| harness.name)
-                .collect::<Vec<_>>()
-                .join(", ")
-        );
-    };
+    let agent = pick_agent(&found, options.agent.as_deref())?;
 
     // The trust question, at the plain terminal, before the screen is taken over.
     let store = TrustStore::new(&options.state_dir, &options.home);
@@ -202,6 +230,8 @@ pub async fn run(options: Options) -> Result<()> {
         }
     };
     bridge_task.abort();
+    // A shared session that ends leaves the phone's thread list (`thread_close`, §3.4a).
+    driver::Backend::unregister(&mut session).await;
     link.shutdown().await;
     result.context("the terminal failed")
 }
@@ -255,6 +285,7 @@ struct Link {
 struct Started {
     upstream: Arc<dyn Upstream>,
     url: String,
+    link: tokio::sync::watch::Receiver<client_core::Connectivity>,
     stop: std::sync::Mutex<Option<oneshot::Sender<()>>>,
     client: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
@@ -269,6 +300,7 @@ impl Link {
         Ok(Registration {
             upstream: Arc::clone(&started.upstream),
             url: started.url.clone(),
+            link: Some(started.link.clone()),
         })
     }
 
@@ -325,6 +357,7 @@ impl Link {
             ));
         }
         Ok(Started {
+            link: sink.link_state(),
             upstream: Arc::new(TunnelUpstream(sink)),
             url,
             stop: std::sync::Mutex::new(Some(stop_tx)),
@@ -385,6 +418,13 @@ impl Upstream for TunnelUpstream {
         self.0.mark_local_thread(thread_id);
         self.0
             .thread_open_running(thread_id, title, agent, workspace, running_task)
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    }
+
+    fn close(&self, thread_id: &str) -> Result<(), String> {
+        self.0
+            .thread_close(thread_id)
             .map(|_| ())
             .map_err(|error| error.to_string())
     }
@@ -475,5 +515,35 @@ pub(crate) fn command_thread(command: &Command) -> &str {
         | Command::Dispatch { thread_id, .. }
         | Command::Cancel { thread_id, .. }
         | Command::SessionConfig { thread_id, .. } => thread_id,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn found(name: &'static str) -> harness::Found {
+        harness::Found {
+            harness: name,
+            program: PathBuf::from(format!("/bin/{name}")),
+            args: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_agent_is_the_one_named_or_the_first_found() {
+        let both = [found("omp"), found("claude")];
+        assert_eq!(pick_agent(&both, None).unwrap().harness, "omp");
+        assert_eq!(pick_agent(&both, Some("claude")).unwrap().harness, "claude");
+        let missing = pick_agent(&both, Some("codex")).unwrap_err().to_string();
+        assert_eq!(missing, "codex is not installed here (found: omp, claude)");
+        let none = pick_agent(&[], Some("omp")).unwrap_err().to_string();
+        assert!(none.contains("found: none"), "{none}");
+        assert!(
+            pick_agent(&[], None)
+                .unwrap_err()
+                .to_string()
+                .contains("install one of")
+        );
     }
 }

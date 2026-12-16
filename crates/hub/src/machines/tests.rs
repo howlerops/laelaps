@@ -1028,6 +1028,47 @@ fn a_runner_prompt_for_a_foreign_thread_or_a_refused_one_is_nacked_and_a_retrans
 }
 
 #[test]
+fn a_runner_event_by_its_terminal_user_is_stored_as_the_user_who_paired_the_machine() {
+    let world = new_world();
+    world
+        .core
+        .borrow_mut()
+        .set_paired_user("usr_owner")
+        .expect("paired user");
+    let mut runner = Runner::new();
+    let conn = world.connect(&mut runner, NOW);
+    let local = json!({"kind": "user", "id": "local", "name": "terminal"});
+    let phone = json!({"kind": "user", "id": "usr_phone", "name": "Pat"});
+    let message = |message_id: &str, author: &Value| {
+        json!({
+            "v": 1, "seq": 0, "thread_id": THREAD, "task_id": "tk_1", "run_id": null,
+            "ts": format_timestamp(NOW),
+            "event": {"type": "UserMessage", "message_id": message_id,
+                      "parts": [{"type": "text", "text": "hi"}], "author": author},
+        })
+    };
+    runner.event_value(message("msg_1", &local));
+    runner.event_value(message("msg_2", &phone));
+    world.pump_up(conn, &mut runner, NOW);
+    let authors: Vec<Value> = world
+        .host
+        .appended
+        .borrow()
+        .iter()
+        .filter(|(_, _, e)| e["event"]["type"] == "UserMessage")
+        .map(|(_, _, e)| e["event"]["author"].clone())
+        .collect();
+    assert_eq!(authors.len(), 2);
+    assert_eq!(authors[0]["id"], "usr_owner");
+    assert_eq!(authors[0]["name"], "terminal");
+    assert_eq!(authors[0]["device_id"], MACHINE);
+    assert_eq!(
+        authors[1], phone,
+        "another actor is kept as the runner sent it"
+    );
+}
+
+#[test]
 fn runner_events_carry_their_event_id_to_the_thread_host() {
     let world = new_world();
     let mut runner = Runner::new();
@@ -1208,6 +1249,54 @@ fn thread_open_registers_a_thread_unless_another_machine_hosts_it() {
     drop(inits);
     assert_eq!(world.host.deltas(), ["hi"]);
     assert!(runner.up.is_empty());
+}
+
+#[test]
+fn thread_close_detaches_a_hosted_thread_and_thread_open_attaches_it_again() {
+    let world = new_world();
+    let mut runner = Runner::new();
+    let conn = world.connect(&mut runner, NOW);
+    let open = |event_id: &str| {
+        json!({
+            "t": "thread_open",
+            "event_id": event_id,
+            "thread_id": "th_local",
+            "title": "fix flaky test",
+            "agent": "claude",
+            "workspace": { "path": "/p" },
+        })
+    };
+    let close = |event_id: &str, thread: &str| json!({ "t": "thread_close", "event_id": event_id, "thread_id": thread });
+    runner.up_frame(open("evt_a"));
+    runner.up_frame(close("evt_b", "th_local"));
+    // Closing a thread this machine does not host is refused.
+    runner.up_frame(close("evt_c", "th_elsewhere"));
+    runner.up_frame(open("evt_d"));
+    world.pump_up(conn, &mut runner, NOW);
+
+    assert_eq!(runner.nacks, vec![(3, NackCode::Forbidden)]);
+    let inits = world.host.inits.borrow();
+    assert_eq!(inits.len(), 3, "{inits:?}");
+    assert_eq!(inits[0].1["title"], "fix flaky test");
+    assert!(inits[0].1.get("detached").is_none());
+    assert_eq!(inits[1].0, "th_local");
+    assert_eq!(inits[1].1["detached"], true);
+    assert_eq!(inits[1].1["machine_id"], MACHINE);
+    assert_eq!(inits[1].1["org_id"], "org_1");
+    assert_eq!(
+        inits[2].1["detached"], false,
+        "a reopen lists the thread again"
+    );
+    assert!(
+        inits[2].1.get("title").is_none(),
+        "a reopen keeps the thread's title"
+    );
+    drop(inits);
+    assert_eq!(
+        world.core.borrow().hosted("th_local").expect("hosted"),
+        Some(HostKind::Thread),
+        "a closed thread stays hosted here"
+    );
 }
 
 #[test]

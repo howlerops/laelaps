@@ -23,10 +23,11 @@
 //! `attachment`; the caller fails the task with it before any prompt reaches the agent. Error
 //! messages never contain the URL, since a signed URL carries a credential in its query.
 //!
-//! **Test-only allowance.** [`FilePolicy::insecure_loopback_for_tests`] lets the `http` scheme
-//! and loopback addresses through, so the tests can use a local plain-HTTP server. The
-//! production default ([`FilePolicy::default`]) never sets it, and no production code path
-//! constructs a policy with it.
+//! **Test-only allowance.** A policy built by `FilePolicy::loopback_for_tests` lets the `http`
+//! scheme and loopback addresses through, so the tests can use a local plain-HTTP server. The
+//! allowance is a private field: outside this module the only way to set it is that
+//! constructor, which is compiled only with the `test-support` feature. The production default
+//! ([`FilePolicy::default`]) never sets it.
 
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -65,14 +66,22 @@ pub type Resolver = Arc<dyn Fn(&str, u16) -> io::Result<Vec<IpAddr>> + Send + Sy
 
 /// What the attachment fetch is allowed to do.
 #[derive(Clone)]
+/// The allowance for `http` and loopback cannot be set from outside the crate: the field is
+/// private, so a struct literal that names it does not compile.
+///
+/// ```compile_fail
+/// use sidecar::bridge::files::FilePolicy;
+/// let policy = FilePolicy { insecure_loopback_for_tests: true, ..FilePolicy::default() };
+/// ```
 pub struct FilePolicy {
     /// Largest attachment accepted, in bytes.
     pub max_bytes: u64,
     /// Whole-download timeout.
     pub timeout: Duration,
-    /// TEST ONLY. Allows `http` URLs and loopback addresses. Production never sets this:
+    /// TEST ONLY. Allows `http` URLs and loopback addresses. Private, so a policy with it can
+    /// only come from `FilePolicy::loopback_for_tests` (feature `test-support`);
     /// [`FilePolicy::default`] leaves it `false`.
-    pub insecure_loopback_for_tests: bool,
+    insecure_loopback_for_tests: bool,
     /// Host resolver. `None` uses the system resolver.
     pub resolver: Option<Resolver>,
 }
@@ -103,6 +112,12 @@ impl std::fmt::Debug for FilePolicy {
 }
 
 impl FilePolicy {
+    /// Whether this policy lets `http` URLs and loopback addresses through. Only a policy from
+    /// `FilePolicy::loopback_for_tests` does.
+    pub fn allows_loopback(&self) -> bool {
+        self.insecure_loopback_for_tests
+    }
+
     /// TEST ONLY: the production policy with the test allowance (`http` and loopback) and a
     /// `max_bytes` cap. Compiled only with the `test-support` feature, which only the e2e check
     /// enables; `runner::server::run` always uses [`FilePolicy::default`].

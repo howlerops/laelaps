@@ -20,6 +20,7 @@
 //! [`Incoming`]: client_core::sync::Incoming
 
 pub mod app;
+pub mod args;
 pub mod driver;
 pub mod host;
 pub mod render;

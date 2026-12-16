@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
+use client_core::Connectivity;
 use futures_util::{SinkExt, StreamExt};
 use protocol::tunnel::{Capabilities, CloseCode, Command, ContentPart, Workspace};
 use protocol::turn_event::Envelope;
@@ -513,6 +514,38 @@ async fn hello_comes_first_and_nothing_else_until_welcome() {
 }
 
 #[tokio::test]
+async fn the_link_state_is_connecting_until_welcome_offline_when_lost_and_after_stop() {
+    let mut rig = Rig::new().await;
+    let link = rig.sink.link_state();
+    assert_eq!(*link.borrow(), Connectivity::Connecting);
+    rig.start();
+    let mut conn = rig.hub.next_conn().await;
+    conn.hello().await;
+    assert_eq!(*link.borrow(), Connectivity::Connecting, "no welcome yet");
+    conn.welcome(false, "rt_1", 0, 20_000).await;
+    wait_until(|| *link.borrow() == Connectivity::Online).await;
+
+    // The socket goes: offline, then connecting again on the next try, then online.
+    let mut seen = link.clone();
+    seen.mark_unchanged();
+    conn.drop_socket();
+    let mut again = rig.hub.next_conn().await;
+    again.hello().await;
+    assert_ne!(
+        *link.borrow(),
+        Connectivity::Online,
+        "lost until the next welcome"
+    );
+    again.welcome(true, "rt_2", 0, 20_000).await;
+    wait_until(|| *link.borrow() == Connectivity::Online).await;
+    assert!(seen.has_changed().unwrap(), "the loss was reported");
+
+    rig.stop.take().expect("started").send(()).unwrap();
+    rig.finished().await.unwrap();
+    assert_eq!(*link.borrow(), Connectivity::Offline);
+}
+
+#[tokio::test]
 async fn the_resume_token_is_persisted_and_presented_on_reconnect() {
     let mut rig = Rig::new().await;
     let conn = rig.connect(20_000).await;
@@ -588,6 +621,35 @@ async fn a_thread_opened_with_a_running_task_names_it_and_only_then() {
     let second = conn.recv().await;
     assert_eq!(second["thread_id"], "th_2");
     assert!(second.get("running_task").is_none());
+}
+
+#[tokio::test]
+async fn thread_close_follows_its_open_and_a_reopen_is_allowed_after_it() {
+    let mut rig = Rig::new().await;
+    assert!(
+        rig.sink.thread_close("th_1").is_err(),
+        "only a thread this runner opened can be closed"
+    );
+    rig.sink.mark_local_thread("th_1");
+    rig.sink
+        .thread_open("th_1", "fix flaky test", "claude", &workspace())
+        .unwrap();
+    rig.sink.thread_close("th_1").unwrap();
+    assert!(rig.sink.thread_close("th_1").is_err(), "closed once");
+    rig.sink
+        .thread_open("th_1", "fix flaky test", "claude", &workspace())
+        .unwrap();
+    let mut conn = rig.connect(20_000).await;
+
+    let open = conn.recv().await;
+    assert_eq!(open["t"], "thread_open");
+    let close = conn.recv().await;
+    assert_eq!(close["t"], "thread_close");
+    assert_eq!(close["thread_id"], "th_1");
+    assert_eq!(close["seq"], 2);
+    let reopen = conn.recv().await;
+    assert_eq!(reopen["t"], "thread_open");
+    assert_eq!(reopen["seq"], 3);
 }
 
 #[tokio::test]

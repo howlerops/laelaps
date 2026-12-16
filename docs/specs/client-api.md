@@ -143,7 +143,7 @@ ids (so an offline client can render its own message before the hub answers); th
 them when absent. Threads started on the runner itself (TUI, `/rc`) appear through tunnel
 `thread_open` instead; clients learn about them from `GET /v1/threads`.
 
-**`GET /v1/threads?machine_id=&status=&agent=&workspace=&q=&archived=&cursor=`** → 200 `{ "threads": [ { "thread_id", "title", "machine_id", "agent", "status": "idle|running|needs_you|done|failed|cancelled", "updated_at", "last_seq", "workspace", "archived", "pending_interrupts" } ], "next_cursor": null }`
+**`GET /v1/threads?machine_id=&status=&agent=&workspace=&q=&archived=&detached=&cursor=`** → 200 `{ "threads": [ { "thread_id", "title", "machine_id", "agent", "status": "idle|running|needs_you|done|failed|cancelled", "updated_at", "last_seq", "workspace", "archived", "detached", "pending_interrupts" } ], "next_cursor": null }`
 (the D1 task index; `q` is FTS search, M2-\*).
 
 - `workspace`: the thread's workspace path (the `workspace.path` it was created with), or `null`
@@ -151,6 +151,11 @@ them when absent. Threads started on the runner itself (TUI, `/rc`) appear throu
 - `archived`: `true` for an archived thread. Archived threads are left out of the list unless
   the query has `archived=true`, which lists them **in addition to** the active ones (each row
   says which it is); deleted threads are never listed.
+- `detached`: `true` for a thread whose local session on its machine stopped sharing or ended
+  (`thread_close`, tunnel.md §3.4a). Detached threads are left out unless the query has
+  `detached=true`, which lists them in addition to the others; the thread itself, its history
+  and `GET /v1/threads/{thread_id}` are unchanged, and it is listed again once the session
+  shares again.
 - `pending_interrupts`: every open interrupt of the thread, oldest first, each
   `{ "interrupt_id", "title", "kind", "options": [ { "option_id", "name", "kind" } ] }`.
   `kind` is `approval|form|auth`. An `approval` lists its ACP options exactly as the agent sent
@@ -251,9 +256,20 @@ appears as `StateDelta{session}` on the subscription. Values must come from the 
 
 ### 5.6 Attachments
 
-**`POST /v1/attachments`** `{ "name", "mime_type", "size" }` → 201 `{ "upload_url", "url", "expires_at" }`:
-the client PUTs the bytes to the signed R2 `upload_url` (≤ 20 MB) and uses `url` in a
-`{type:"file"}` part. (Implemented with WEB-003 / M1A-014.)
+**`POST /v1/attachments`** `{ "name", "mime_type", "size", "sha256"? }` → 201
+`{ "upload_url", "url", "expires_at", "part" }`: the client PUTs the bytes to the signed R2
+`upload_url` (≤ 20 MB) and puts `part` (a `{type:"file"}` part whose `url` is `url`) in a prompt.
+(Implemented with WEB-003 / M1A-014.)
+
+`sha256` (optional, 64 hex digits, any case; stored lowercase) is the SHA-256 of the bytes. When
+given (M1A-014b):
+
+- the `part` carries it, and the runner refuses the download if the bytes it gets differ
+  (`RunError{code:"attachment"}`, the agent never sees the prompt);
+- the `PUT` of a body whose SHA-256 differs answers **422** and stores nothing, so the
+  attachment stays not uploaded and a later `PUT` of the right bytes is accepted.
+
+Anything else as `sha256` is 400. `client_core::upload_attachment` always sends it.
 
 ### 5.7 Browser sign-in (mobile web page)
 

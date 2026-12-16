@@ -4,6 +4,7 @@
 //! output and exit codes come back, stdin goes through byte for byte (more than one flow-control
 //! window of it), and a machine with no tunnel answers `machine_offline` with exit 255.
 
+use super::stack;
 use std::ffi::OsString;
 use std::fs;
 use std::io::Cursor;
@@ -17,7 +18,7 @@ use runner::tunnel::{ConnectTarget, Timing, run_connect};
 use serde_json::Value;
 use tokio::sync::oneshot;
 
-use super::tracer::{self, TempDir, Wrangler};
+use super::tracer::{self, TempDir};
 
 const DEV_TOKEN: &str = "dev";
 const CALLER: &str = "m_e2e_caller";
@@ -58,21 +59,12 @@ pub async fn run() -> Result<()> {
 }
 
 async fn connect(work: &TempDir, hc: Option<&Path>) -> Result<()> {
-    let hub_dir = tracer::hub_dir()?;
-    tracer::build_hub(&hub_dir, work).await?;
-    println!("== d1 migrations (local)");
-    tracer::migrate(&hub_dir, work)?;
-    let port = tracer::free_port()?;
-    let base = format!("http://127.0.0.1:{port}");
-    println!("== wrangler dev --local on port {port}");
-    let wrangler = Wrangler::start(&hub_dir, port, work, &[])?;
-    wrangler.wait_ready(&base).await?;
-    let checked = exercise(&base, work, hc).await;
-    let stopped = wrangler.stop();
-    checked?;
-    stopped?;
-    println!("wrangler stopped");
-    Ok(())
+    stack::local_hub(
+        work,
+        &[],
+        |base| async move { exercise(&base, work, hc).await },
+    )
+    .await
 }
 
 async fn exercise(base: &str, work: &TempDir, hc: Option<&Path>) -> Result<()> {

@@ -929,3 +929,75 @@ fn a_key_used_again_after_the_window_keeps_the_old_attachment() {
     let (org, id) = ids(path);
     block_on(svc.content(NOW + 1, &org, &id, query)).expect("still there");
 }
+
+// ---- declared sha256 ----------------------------------------------------------------------
+
+/// The SHA-256 of `[1, 1, 1, 1]`.
+const ONES_SHA256: &str = "27ecd0a598e76f8a2fd264d427df0a119903e8eae384e478902541756f089dd1";
+
+fn body_with_sha(size: u64, sha256: &str) -> Value {
+    json!({ "name": "notes.pdf", "mime_type": "application/pdf", "size": size, "sha256": sha256 })
+}
+
+#[test]
+fn a_sha256_that_is_not_sixty_four_hex_digits_is_refused() {
+    for bad in [json!("abc"), json!(ONES_SHA256.replace('2', "g")), json!(7)] {
+        let mut b = body(4);
+        b["sha256"] = bad;
+        assert_eq!(parse_declared(&b).expect_err("refused").status, 400);
+    }
+    let upper = parse_declared(&body_with_sha(4, &ONES_SHA256.to_uppercase())).expect("parsed");
+    assert_eq!(upper.sha256.as_deref(), Some(ONES_SHA256), "kept lowercase");
+    assert_eq!(parse_declared(&body(4)).expect("parsed").sha256, None);
+}
+
+#[test]
+fn a_declared_sha256_is_carried_in_the_file_part() {
+    let db = AuditSink::default();
+    let blobs = MemoryBlobs::new();
+    let s = signer();
+    let svc = Attachments::new(&blobs, &s);
+    let answer = create_at(
+        &svc,
+        &db,
+        &member("org_a"),
+        Some("idk_1"),
+        &body_with_sha(4, ONES_SHA256),
+        NOW,
+    )
+    .expect("created");
+    assert_eq!(answer["part"]["sha256"].as_str(), Some(ONES_SHA256));
+    let plain =
+        create_at(&svc, &db, &member("org_a"), Some("idk_2"), &body(4), NOW).expect("created");
+    assert!(plain["part"].get("sha256").is_none());
+}
+
+#[test]
+fn bytes_that_do_not_match_the_declared_sha256_are_refused_and_not_stored() {
+    let db = AuditSink::default();
+    let blobs = MemoryBlobs::new();
+    let s = signer();
+    let svc = Attachments::new(&blobs, &s);
+    let answer = create_at(
+        &svc,
+        &db,
+        &member("org_a"),
+        Some("idk_1"),
+        &body_with_sha(4, ONES_SHA256),
+        NOW,
+    )
+    .expect("created");
+    let grant = grant_of(&svc, &answer, NOW);
+    let refused = block_on(svc.store_upload(&db, &grant, NOW, vec![2; 4])).expect_err("mismatch");
+    assert_eq!(refused.status, 422);
+    assert!(blobs.keys().iter().all(|key| !key.contains("/blob/")));
+    let uploaded: Option<i64> = db
+        .conn
+        .borrow()
+        .query_row("SELECT uploaded_ms FROM attachments", [], |row| row.get(0))
+        .expect("row");
+    assert_eq!(uploaded, None, "still not uploaded");
+
+    block_on(svc.store_upload(&db, &grant, NOW, vec![1; 4])).expect("the right bytes are stored");
+    assert!(blobs.keys().contains(&grant.key));
+}
