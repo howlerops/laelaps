@@ -356,6 +356,7 @@ impl Rig {
             signin: None,
             asker: None,
             allow_remote_terminal: false,
+            allow_connect: false,
         }
     }
 

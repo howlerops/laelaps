@@ -126,9 +126,21 @@ pub fn terminal_asker(prompt: crate::qr::Prompt) -> Asker {
 /// `"allow_remote_terminal": true` in `<state dir>/settings.json`. Anything else, including a
 /// settings file that does not parse, means no.
 pub fn remote_terminal_allowed(state_dir: &Path, flag: bool) -> bool {
-    flag || fs::read(state_dir.join("settings.json"))
+    flag || setting_on(state_dir, "allow_remote_terminal")
+}
+
+/// Whether this machine serves `sm connect` pipes from its owner's other machines
+/// (docs/specs/connect.md §2 check 1): `--allow-connect`, or `"allow_connect": true` in
+/// `<state dir>/settings.json`. Anything else, including a settings file that does not parse,
+/// means no.
+pub fn connect_allowed(state_dir: &Path, flag: bool) -> bool {
+    flag || setting_on(state_dir, "allow_connect")
+}
+
+fn setting_on(state_dir: &Path, key: &str) -> bool {
+    fs::read(state_dir.join("settings.json"))
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        .and_then(|value| value.get("allow_remote_terminal")?.as_bool())
+        .and_then(|value| value.get(key)?.as_bool())
         .unwrap_or(false)
 }

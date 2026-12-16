@@ -15,12 +15,16 @@
 
 mod backoff;
 mod client;
+mod connect_client;
 mod io;
+mod pipes;
 mod tls;
 
 pub use backoff::{Backoff, Jitter, RandomJitter};
 pub use client::{CredentialSource, Exit, SleepHint, StaticCredential, TunnelClient};
+pub use connect_client::{ConnectTarget, run_connect};
 pub use io::{AnswerReply, PromptRefusal, TunnelCommands, TunnelSink};
+pub use pipes::ConnectPolicy;
 
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};

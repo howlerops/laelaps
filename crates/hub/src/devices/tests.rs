@@ -858,3 +858,134 @@ fn a_machine_revokes_itself_with_its_own_credential_only() {
     // The credential no longer works for anything.
     assert_eq!(call(Some(&bearer)).expect_err("again").status, 401);
 }
+
+/// Pairs one more device machine named `name`; returns its id and `Bearer` header.
+fn paired(
+    db: &Fake,
+    control: &FakeControl,
+    owner: &Principal,
+    name: &str,
+    at: i64,
+) -> (String, String) {
+    let (device_code, user_code) = started(db, at);
+    approve(db, owner, &user_code, at).expect("approve");
+    let granted = poll(db, control, &device_code, at + 6_000).expect("granted");
+    let id = granted["machine_id"].as_str().expect("id").to_owned();
+    block_on(db.execute(
+        "UPDATE machines SET name = ? WHERE id = ?",
+        &[name.into(), id.as_str().into()],
+    ))
+    .expect("rename");
+    let bearer = format!(
+        "Bearer {}",
+        granted["credential"].as_str().expect("credential")
+    );
+    (id, bearer)
+}
+
+#[test]
+fn sm_connect_reaches_only_the_same_persons_machines_and_is_audited() {
+    use crate::machines::connect;
+    let db = Fake::new();
+    let control = FakeControl::default();
+    let owner = owner(&db);
+    let (laptop, laptop_bearer) = paired(&db, &control, &owner, "laptop", T0);
+    let (box_id, _) = paired(&db, &control, &owner, "box", T0 + MINUTE);
+    let call = |auth: Option<&str>, target: &str| block_on(connect::authorize(&db, auth, target));
+
+    // By name and by id; the runner is told who is calling.
+    let allowed = call(Some(&laptop_bearer), "box").expect("by name");
+    assert_eq!(allowed.target_id, box_id);
+    assert_eq!(allowed.from.machine_id, laptop);
+    assert_eq!(allowed.from.machine_name, "laptop");
+    assert_eq!(allowed.from.user_id, owner.user_id);
+    assert_eq!(
+        call(Some(&laptop_bearer), &box_id)
+            .expect("by id")
+            .target_id,
+        box_id
+    );
+
+    assert_eq!(call(None, "box").expect_err("no credential").status, 401);
+    assert_eq!(
+        call(Some("Bearer smm_wrong"), "box")
+            .expect_err("wrong")
+            .status,
+        403
+    );
+    assert_eq!(
+        call(Some(&laptop_bearer), "nope")
+            .expect_err("missing")
+            .status,
+        404
+    );
+    assert_eq!(
+        call(Some(&laptop_bearer), "laptop")
+            .expect_err("itself")
+            .status,
+        400
+    );
+
+    // A machine another person paired reads as missing.
+    block_on(db.execute(
+        "INSERT INTO users (id, display_name) VALUES ('usr_other', 'Other')",
+        &[],
+    ))
+    .expect("user");
+    block_on(db.execute(
+        "UPDATE device_pairings SET approved_by_user_id = 'usr_other' WHERE machine_id = ?",
+        &[box_id.as_str().into()],
+    ))
+    .expect("other owner");
+    assert_eq!(
+        call(Some(&laptop_bearer), "box")
+            .expect_err("not yours")
+            .status,
+        404
+    );
+    block_on(db.execute(
+        "UPDATE device_pairings SET approved_by_user_id = ? WHERE machine_id = ?",
+        &[owner.user_id.as_str().into(), box_id.as_str().into()],
+    ))
+    .expect("back");
+
+    // A revoked target, or a revoked caller, is refused.
+    block_on(db.execute(
+        "UPDATE machines SET revoked_at = 'x' WHERE id = ?",
+        &[box_id.as_str().into()],
+    ))
+    .expect("revoke box");
+    assert_eq!(
+        call(Some(&laptop_bearer), "box")
+            .expect_err("revoked")
+            .status,
+        404
+    );
+    block_on(db.execute(
+        "UPDATE machines SET revoked_at = NULL WHERE id = ?",
+        &[box_id.as_str().into()],
+    ))
+    .expect("unrevoke");
+
+    // Two of your machines with one name: use the id.
+    let (_, _) = paired(&db, &control, &owner, "box", T0 + 2 * MINUTE);
+    assert_eq!(
+        call(Some(&laptop_bearer), "box")
+            .expect_err("ambiguous")
+            .status,
+        409
+    );
+
+    // The audit row names the caller, by the person who paired it.
+    block_on(connect::record(&db, &allowed, "req_c")).expect("audit");
+    let rows = db.rows(
+        "SELECT actor_user_id, action, target_id, detail_json FROM audit_log \
+         WHERE action = 'machine.connect'",
+    );
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["actor_user_id"], owner.user_id.as_str());
+    assert_eq!(rows[0]["target_id"], box_id.as_str());
+    let detail: Value =
+        serde_json::from_str(rows[0]["detail_json"].as_str().expect("detail")).expect("json");
+    assert_eq!(detail["from_machine_id"], laptop.as_str());
+}

@@ -64,6 +64,8 @@ Sequenced frames (`event`, `thread_open`, `command_result`, `interrupt_answer`, 
 | `presence`       | up        | no        | Runner-reported presence hint (going to sleep, busy).       |
 | `ping` / `pong`  | both      | no        | Heartbeat.                                                  |
 | `close`          | both      | no        | Reason for closing, sent just before the WebSocket close.   |
+| `exec_open`, `exec_in`, `exec_eof`, `exec_kill`, `exec_ack` | down | no | One `sm connect` pipe: open it, its stdin, its end, kill it, flow control (SPEC-008, [connect.md](connect.md) §4). |
+| `exec_opened`, `exec_out`, `exec_ack`, `exec_exit`, `exec_error` | up | no | The pipe's answer: started, stdout or stderr, flow control, exit code, refusal (SPEC-008). |
 
 ### 3.1 `hello` (up, first frame)
 

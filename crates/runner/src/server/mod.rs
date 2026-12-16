@@ -55,7 +55,7 @@ use crate::harness;
 use crate::login::{CredentialStore, KeychainCredentials};
 use crate::sleep;
 use crate::trust::{Asker, Audit, TrustStore};
-use crate::tunnel::{Timing, TunnelConfig, tunnel};
+use crate::tunnel::{ConnectPolicy, Timing, TunnelConfig, tunnel};
 
 pub use self::local::close_session;
 pub use self::names::{host_prefix, session_name};
@@ -197,6 +197,9 @@ pub struct Options {
     pub asker: Option<Asker>,
     /// `--allow-remote-terminal` or the state dir setting (see [`trust::remote_terminal_allowed`]).
     pub allow_remote_terminal: bool,
+    /// `--allow-connect` or the state dir setting (see [`trust::connect_allowed`]): serve
+    /// `sm connect` pipes from the owner's other machines (docs/specs/connect.md).
+    pub allow_connect: bool,
 }
 
 /// The flags of `sm rc`.
@@ -211,6 +214,8 @@ pub struct RcArgs {
     pub idle_timeout: Duration,
     /// `--allow-remote-terminal`.
     pub allow_remote_terminal: bool,
+    /// `--allow-connect`.
+    pub allow_connect: bool,
 }
 
 /// `90`, `90s`, `15m` or `2h`.
@@ -231,7 +236,7 @@ fn parse_duration(text: &str) -> Option<Duration> {
 
 pub const RC_USAGE: &str = "usage: sm rc [--hub <url>] [--spawn same-dir|worktree] [--capacity <n>] \
 [--permission-mode default|acceptEdits|plan|bypassPermissions] [--name-prefix <prefix>] \
-[--idle-timeout <n>[s|m|h]] [-c|--continue] [--allow-remote-terminal]";
+[--idle-timeout <n>[s|m|h]] [-c|--continue] [--allow-remote-terminal] [--allow-connect]";
 
 impl RcArgs {
     pub fn parse(args: &[String]) -> Result<Self> {
@@ -244,6 +249,7 @@ impl RcArgs {
             continue_last: false,
             idle_timeout: DEFAULT_IDLE_TIMEOUT,
             allow_remote_terminal: false,
+            allow_connect: false,
         };
         let mut args = args.iter();
         while let Some(flag) = args.next() {
@@ -289,6 +295,7 @@ impl RcArgs {
                 }
                 "-c" | "--continue" => parsed.continue_last = true,
                 "--allow-remote-terminal" => parsed.allow_remote_terminal = true,
+                "--allow-connect" => parsed.allow_connect = true,
                 other => bail!("unknown flag {other:?}\n{RC_USAGE}"),
             }
         }
@@ -388,6 +395,14 @@ async fn run_with(
         .signin
         .map(|sink| signin::spawn(sink, login.clone(), credentials.clone()));
     let (client, sink, commands) = tunnel(config, tunnel_store, credentials);
+    let client = client.with_connect(options.allow_connect.then(|| {
+        tracing::warn!(
+            "sm connect is allowed on this machine: your other machines can run commands here"
+        );
+        ConnectPolicy {
+            audit: Audit::new(&options.state_dir),
+        }
+    }));
     // The hook starts before the tunnel runs, so a sleep that comes early is still hinted.
     let sleep_hook = sleep::spawn(client.sleep_hint());
     let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();

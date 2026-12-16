@@ -51,6 +51,9 @@ pub enum Out {
     Send(Box<Frame>),
     /// Send `close{code}` and close the WebSocket with `4000 + n`.
     Close(CloseCode, String),
+    /// Pass this frame to the `sm connect` client of pipe `stream_id` (connect.md §4); the
+    /// tunnel socket is not touched.
+    Relay(String, protocol::connect::HubFrame),
 }
 
 impl Out {

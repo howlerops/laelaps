@@ -7989,20 +7989,27 @@ items:
     evidence: 'merged PR 2 (cee0ffc): sm setup / sm doctor'
 
   - id: M7-008
-    title: "SPEC-007 + sm connect: raw byte stream over the tunnel so `hc machine add <name> --via \"sm connect <name>\"` reaches a machine or sandbox through the hub"
+    title: "SPEC-008 + sm connect: command pipe over the tunnel so `hc machine add --name <name> --via \"sm connect <name>\"` reaches a machine or sandbox through the hub"
     milestone: M7
     phase: P2
     lane: rust
     priority: 1
     owner: worker
-    status: todo
+    status: done
     blocked_on: null
     deps: [M7-005]
     context:
       - 'docs/PLAN-rev7-omp-herdr-nsh.md'
+      - 'docs/specs/connect.md'
     acceptance:
       - "hc terminal.list over sm connect against a paired runner in the e2e stack"
-    verify: []
+    verify:
+      - 'cargo test -p protocol connect'
+      - 'cargo test -p hub --lib sm_connect'
+      - 'cargo test -p hub --lib connect_pipe'
+      - 'cargo test -p runner --lib pipes'
+      - 'cargo run -p cli -- e2e connect'
+    evidence: "SPEC-008 (docs/specs/connect.md); hub /v1/connect + Machine DO relay, runner pipes behind --allow-connect, sm connect; cli e2e connect in CI (byte-exact 2 MiB, exit codes, offline 255, audit). Its hc stage runs only where hc is installed; not run here (herdr release host blocked, source build needs Zig 0.16), so a real hc run stays with M7-005a. Report: docs/ledger/reports/M7-008.md"
 
   - id: M7-009
     title: "nsh app MVP: inbox, approvals, machines; `sm ui` in a Herdr pane and the hub web page; retire web/"

@@ -13,6 +13,9 @@
 //!   with `heartbeat_timeout` and publishes presence `offline`.
 //! - Internal routes (only reachable through a DO stub): `provision`, `revoke`, `disconnect`, `commands`
 //!   (the push of a Thread DO) and `state`.
+//! - `GET /internal/machines/{id}/connect` (the Worker's `sm connect` route, after its checks):
+//!   a client socket of `sm.connect.v1`, relayed frame by frame to the runner as `exec_*`
+//!   frames (docs/specs/connect.md). The DO keeps no pipe data, only each socket's tags.
 //!
 //! All rules live in `machines::{core, driver}`, which are native-tested; this file only wires
 //! them to sockets, storage and the other objects.
@@ -20,7 +23,8 @@
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::VecDeque;
 
-use protocol::tunnel::{CloseCode, Command, Frame, SUBPROTOCOL};
+use protocol::connect::{self as pipe, ClientFrame, HubFrame};
+use protocol::tunnel::{CloseCode, Command, ConnectFrom, ExecErrorCode, Frame, SUBPROTOCOL};
 use serde::Deserialize;
 use serde_json::{Value, json};
 // `#[durable_object]` expands to wasm-bindgen code that expects `wasm_bindgen` in scope.
@@ -41,6 +45,8 @@ use crate::notify::presence::{MachineBackDebounce, machine_back_job, machine_bac
 use crate::queues_notify;
 
 const TUNNEL_TAG: &str = "tunnel";
+/// Tag of every `sm connect` client socket; each also has `cx:<stream id>`.
+const CONNECT_TAG: &str = "connect";
 /// The storage key of the machine-back debounce (`notify::presence`), one value per machine.
 const BACK_DEBOUNCE_KEY: &str = "machine_back_debounce";
 const PING: &str = r#"{"t":"ping"}"#;
@@ -143,6 +149,7 @@ impl DurableObject for Machine {
                 }
             }
             (Method::Get, ["internal", "machines", _, "state"]) => self.dump(),
+            (Method::Get, ["internal", "machines", _, "connect"]) => self.accept_connect(&req),
             _ => json_response(404, &error_body("not found")),
         }
     }
@@ -152,6 +159,10 @@ impl DurableObject for Machine {
         ws: WebSocket,
         msg: WebSocketIncomingMessage,
     ) -> worker::Result<()> {
+        if let Some(stream_id) = self.pipe_of(&ws) {
+            self.pipe_message(&ws, &stream_id, msg);
+            return Ok(());
+        }
         let conn = ws
             .deserialize_attachment::<u64>()
             .ok()
@@ -178,6 +189,11 @@ impl DurableObject for Machine {
         _reason: String,
         _clean: bool,
     ) -> worker::Result<()> {
+        if let Some(stream_id) = self.pipe_of(&ws) {
+            self.pipe_gone(&stream_id);
+            let _ = ws.close(Some(1000), Some("bye"));
+            return Ok(());
+        }
         let result = self.socket_gone(&ws).await;
         // Complete the close handshake. 1005/1006 cannot be sent, so always answer 1000.
         let _ = ws.close(Some(1000), Some("bye"));
@@ -185,6 +201,10 @@ impl DurableObject for Machine {
     }
 
     async fn websocket_error(&self, ws: WebSocket, _error: worker::Error) -> worker::Result<()> {
+        if let Some(stream_id) = self.pipe_of(&ws) {
+            self.pipe_gone(&stream_id);
+            return Ok(());
+        }
         self.socket_gone(&ws).await
     }
 
@@ -295,6 +315,8 @@ impl Machine {
                         "a newer connection for this machine was accepted",
                     );
                 }
+                // Pipes live only as long as the connection they started on (connect.md §4).
+                self.drop_pipes("the machine reconnected");
                 let conn = core
                     .borrow_mut()
                     .begin_connection(now_ms())
@@ -394,6 +416,163 @@ impl Machine {
                 }
             }
             Out::Close(code, message) => close_socket(ws, code, &message),
+            Out::Relay(stream_id, frame) => self.relay(&stream_id, &frame),
+        }
+    }
+
+    /// The stream id of an `sm connect` client socket; `None` for a tunnel socket.
+    fn pipe_of(&self, ws: &WebSocket) -> Option<String> {
+        self.state
+            .get_tags(ws)
+            .into_iter()
+            .find_map(|tag| tag.strip_prefix("cx:").map(str::to_owned))
+    }
+
+    /// The live tunnel socket of the current connection, if the runner is connected.
+    fn tunnel_socket(&self) -> Option<WebSocket> {
+        let core = self.core().ok()?;
+        let core = core.borrow();
+        if !core.hello_done() {
+            return None;
+        }
+        let conn = core.state().cur_conn;
+        drop(core);
+        self.sockets_of(conn).into_iter().next()
+    }
+
+    fn send_down(&self, frame: &Frame) -> bool {
+        let Some(tunnel) = self.tunnel_socket() else {
+            return false;
+        };
+        match serde_json::to_string(frame) {
+            Ok(text) => tunnel.send_with_str(&text).is_ok(),
+            Err(_) => false,
+        }
+    }
+
+    /// `GET /internal/machines/{id}/connect`: the Worker checked who may connect and passes the
+    /// caller in `X-Sm-Connect-From` (JSON [`ConnectFrom`]). Accepts the client socket; refusals
+    /// that come after the upgrade are an `error` frame and a close (connect.md §3, §5).
+    fn accept_connect(&self, req: &Request) -> worker::Result<Response> {
+        let upgrade = req.headers().get("Upgrade")?.unwrap_or_default();
+        if !upgrade.eq_ignore_ascii_case("websocket") {
+            return Response::error("expected Upgrade: websocket", 426);
+        }
+        let from = req
+            .headers()
+            .get("X-Sm-Connect-From")?
+            .and_then(|raw| serde_json::from_str::<ConnectFrom>(&raw).ok());
+        let Some(from) = from else {
+            return json_response(400, &error_body("missing caller"));
+        };
+        let stream_id = crate::auth::token::new_id("cx")
+            .map_err(|error| worker::Error::RustError(format!("stream id: {error:?}")))?;
+        let pair = WebSocketPair::new()?;
+        let refusal = if self.tunnel_socket().is_none() {
+            Some(pipe::hub_error(
+                ExecErrorCode::MachineOffline,
+                "the machine is not connected to the hub",
+            ))
+        } else if self.state.get_websockets_with_tag(CONNECT_TAG).len() >= pipe::MAX_PIPES {
+            Some(pipe::hub_error(
+                ExecErrorCode::TooMany,
+                "too many sm connect pipes on this machine",
+            ))
+        } else {
+            None
+        };
+        match refusal {
+            Some(frame) => {
+                self.state.accept_web_socket(&pair.server);
+                send_last(&pair.server, &frame);
+            }
+            None => {
+                self.state.accept_websocket_with_tags(
+                    &pair.server,
+                    &[CONNECT_TAG, &format!("cx:{stream_id}")],
+                );
+                pair.server.serialize_attachment(PipeState {
+                    from,
+                    opened: false,
+                })?;
+            }
+        }
+        let mut response = Response::from_websocket(pair.client)?;
+        response
+            .headers_mut()
+            .set("Sec-WebSocket-Protocol", pipe::SUBPROTOCOL)?;
+        Ok(response)
+    }
+
+    /// One frame from an `sm connect` client: checked, then passed down as `exec_*`.
+    fn pipe_message(&self, ws: &WebSocket, stream_id: &str, msg: WebSocketIncomingMessage) {
+        let Ok(Some(mut state)) = ws.deserialize_attachment::<PipeState>() else {
+            return;
+        };
+        let parsed = match msg {
+            WebSocketIncomingMessage::String(text) if text.len() <= MAX_PIPE_FRAME => {
+                pipe::parse_client(&text, state.opened).map_err(|refused| refused.0)
+            }
+            WebSocketIncomingMessage::String(_) => Err("frame larger than 1 MiB".to_owned()),
+            WebSocketIncomingMessage::Binary(_) => Err("binary frames are not allowed".to_owned()),
+        };
+        let frame = match parsed {
+            Ok(frame) => frame,
+            Err(message) => {
+                if state.opened {
+                    self.send_down(&Frame::ExecKill {
+                        stream_id: stream_id.to_owned(),
+                    });
+                }
+                send_last(ws, &pipe::hub_error(ExecErrorCode::Protocol, &message));
+                return;
+            }
+        };
+        if let ClientFrame::Open { .. } = frame {
+            state.opened = true;
+            let _ = ws.serialize_attachment(&state);
+        }
+        let down = pipe::down(stream_id, frame, &state.from);
+        if !self.send_down(&down) {
+            send_last(
+                ws,
+                &pipe::hub_error(
+                    ExecErrorCode::MachineOffline,
+                    "the machine is not connected to the hub",
+                ),
+            );
+        }
+    }
+
+    /// The client of pipe `stream_id` went away: the runner kills the process.
+    fn pipe_gone(&self, stream_id: &str) {
+        self.send_down(&Frame::ExecKill {
+            stream_id: stream_id.to_owned(),
+        });
+    }
+
+    /// A frame from the runner for the client of pipe `stream_id`.
+    fn relay(&self, stream_id: &str, frame: &HubFrame) {
+        for ws in self
+            .state
+            .get_websockets_with_tag(&format!("cx:{stream_id}"))
+        {
+            match frame.is_last() {
+                true => send_last(&ws, frame),
+                false => {
+                    if let Ok(text) = serde_json::to_string(frame) {
+                        let _ = ws.send_with_str(&text);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Ends every open pipe with `tunnel_lost` (the tunnel connection they ran on is gone).
+    fn drop_pipes(&self, why: &str) {
+        let frame = pipe::hub_error(ExecErrorCode::TunnelLost, why);
+        for ws in self.state.get_websockets_with_tag(CONNECT_TAG) {
+            send_last(&ws, &frame);
         }
     }
 
@@ -460,6 +639,13 @@ impl Machine {
             .ok()
             .flatten()
             .unwrap_or(0);
+        if conn != 0
+            && self
+                .core()
+                .is_ok_and(|core| core.borrow().state().cur_conn == conn)
+        {
+            self.drop_pipes("the machine's connection to the hub dropped");
+        }
         self.enqueue(Queued::Gone {
             conn,
             heartbeat_timeout: false,
@@ -667,6 +853,24 @@ impl Machine {
 }
 
 /// Sends `close{code}` and closes the socket with `4000 + n` (tunnel.md §3.8).
+/// What the DO keeps on an `sm connect` client socket (its attachment).
+#[derive(serde::Serialize, Deserialize)]
+struct PipeState {
+    from: ConnectFrom,
+    opened: bool,
+}
+
+/// Largest client frame (connect.md §3).
+const MAX_PIPE_FRAME: usize = protocol::tunnel::MAX_FRAME_BYTES;
+
+/// Sends the pipe's last frame (`exit` or `error`) and closes the client socket.
+fn send_last(ws: &WebSocket, frame: &HubFrame) {
+    if let Ok(text) = serde_json::to_string(frame) {
+        let _ = ws.send_with_str(&text);
+    }
+    let _ = ws.close(Some(1000), Some("done"));
+}
+
 fn close_socket(ws: &WebSocket, code: CloseCode, message: &str) {
     let frame = Frame::Close {
         code,
