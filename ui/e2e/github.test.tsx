@@ -8,10 +8,13 @@ import { api, owner, storage, unique } from "./hubapi";
 const APP = "../App.tsx";
 const SCHEME = "dev.howlerops.spritemachine:/auth/github";
 
-/** The browser's part: authorize -> (mock GitHub, played here) -> callback; the hub's last redirect. */
-async function browser(authorize: string, account: { login: string; id: number } | null): Promise<string> {
+/** The browser's part: authorize -> (mock GitHub, played here) -> callback; the hub's last redirect.
+ * Null with `--target web`: a page's fetch follows redirects itself and never shows one, so there the
+ * test stops after the authorize request the app opened; the headless run covers the rest. */
+async function browser(authorize: string, account: { login: string; id: number } | null): Promise<string | null> {
   const path = authorize.slice(authorize.indexOf("/v1/"));
   const first = await api("GET", path, { redirect: "manual" });
+  if (first.status === 0 && /redirect is only followed by the browser/.test(String(first.body))) return null;
   expect(first.status).toBe(302);
   const hubState = new URL(first.location!).searchParams.get("state")!;
   const code = account ? `ghcode.${account.login}.${account.id}` : "no-such-code";
@@ -55,6 +58,7 @@ test("an invited account signs in through GitHub and confirms; the session works
   expect((await owner("POST", "/v1/invites", { github_login: who.login, role: "member" })).status).toBe(201);
   const { app, authorize, state } = await start();
   const returned = await browser(authorize, who);
+  if (returned === null) return;
   expect(returned.startsWith(`${SCHEME}?`)).toBe(true);
   expect(new URLSearchParams(returned.split("?")[1]).get("state")).toBe(state);
   if (!(await deliver(app, returned))) return;
@@ -68,6 +72,7 @@ test("an invited account signs in through GitHub and confirms; the session works
 test("an account with no invite is turned away with no session", async () => {
   const { app, authorize } = await start();
   const returned = await browser(authorize, account("ui-nogh"));
+  if (returned === null) return;
   expect(new URLSearchParams(returned.split("?")[1]).get("error")).toBe("access_denied");
   if (!(await deliver(app, returned))) return;
   await app.waitFor("text:/no access/", { timeout: 15000 });
@@ -79,6 +84,7 @@ test("a return with another state, or a second return, trades nothing", async ()
   expect((await owner("POST", "/v1/invites", { github_login: who.login, role: "viewer" })).status).toBe(201);
   const { app, authorize } = await start();
   const returned = await browser(authorize, who);
+  if (returned === null) return;
   const params = new URLSearchParams(returned.split("?")[1]);
   params.set("state", "someone-elses-state");
   if (!(await deliver(app, `${SCHEME}?${params}`))) return;
