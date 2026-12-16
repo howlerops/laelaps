@@ -31,6 +31,12 @@ pub struct StartBody {
     pub flow: String,
     #[serde(default)]
     pub inputs: Map<String, Value>,
+    /// The org the run belongs to: its agent steps ask that org's agents (M5C-003b).
+    #[serde(default)]
+    pub org_id: Option<String>,
+    /// Started by the hub's dev route: the A2A Worker may reach loopback agents for it.
+    #[serde(default)]
+    pub dev: bool,
 }
 
 /// `POST .../steps/{step}/complete`: one attempt's result, `output` fields or an `error`.

@@ -67,10 +67,11 @@ pub trait FlowHost {
     /// Checks a flow file without starting it: `{flow, description, inputs: {name: {type,
     /// required, default?, description?}}}`. A flow the engine refuses is `400`.
     fn check(&self, flow: &str) -> impl Future<Output = Result<Value, ApiError>>;
-    /// Starts run `run_id`. A run that has already started is not an error; a flow or inputs
-    /// the engine refuses is `400`.
+    /// Starts run `run_id` for `org_id` (whose agents its agent steps ask, M5C-003b). A run
+    /// that has already started is not an error; a flow or inputs the engine refuses is `400`.
     fn start(
         &self,
+        org_id: &str,
         run_id: &str,
         flow: &str,
         inputs: &Map<String, Value>,
@@ -850,7 +851,11 @@ impl<D: Db, H: FlowHost> FlowBackend<'_, D, H> {
             // A retry: the same task, if it is this flow's.
             self.own_task(&task_id).await?;
         }
-        if let Err(error) = self.host.start(&run_id, &self.flow.flow, &inputs).await {
+        if let Err(error) = self
+            .host
+            .start(&self.key.org_id, &run_id, &self.flow.flow, &inputs)
+            .await
+        {
             if inserted {
                 let _ = self
                     .db

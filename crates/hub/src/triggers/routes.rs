@@ -39,8 +39,14 @@ pub fn trigger_routes() -> Router<AppState> {
 struct FlowDo<'a>(&'a Env);
 
 impl FlowRuns for FlowDo<'_> {
-    async fn start(&self, run_id: &str, flow: &str, inputs: &Value) -> Result<(), ApiError> {
-        let body = json!({ "flow": flow, "inputs": inputs });
+    async fn start(
+        &self,
+        org_id: &str,
+        run_id: &str,
+        flow: &str,
+        inputs: &Value,
+    ) -> Result<(), ApiError> {
+        let body = json!({ "flow": flow, "inputs": inputs, "org_id": org_id });
         let (status, text) = call(
             self.0,
             FLOW_BINDING,

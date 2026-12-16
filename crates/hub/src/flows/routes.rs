@@ -1,5 +1,6 @@
 //! DEV_FIXTURES routes onto the Flow DO (wasm32 only), for the live suite: start a run,
-//! read it, post a step's result, cancel, pause and resume. Public flow routes (an org's
+//! read it, post a step's result, cancel, pause and resume. A start's body may name the run's
+//! `org_id` (whose agents its agent steps ask, M5C-003b). Public flow routes (an org's
 //! runs, triggers) come with M5C-010 and M5C-013.
 
 use std::collections::HashMap;
@@ -54,7 +55,16 @@ async fn forward(
     };
     let body = if method == Method::Post {
         match read_body(req).await {
-            Ok((_, body)) => Some(body),
+            // A run this route starts is a dev run: the A2A Worker may reach its agent steps'
+            // loopback agents (M5C-003b).
+            Ok((_, mut body)) => {
+                if params.get("action").map(String::as_str) == Some("start")
+                    && let Some(fields) = body.as_object_mut()
+                {
+                    fields.insert("dev".to_owned(), serde_json::Value::Bool(true));
+                }
+                Some(body)
+            }
             Err(error) => return error_response(&error),
         }
     } else {

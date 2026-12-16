@@ -84,6 +84,29 @@ pub struct FlowStepRow {
     #[serde(default)]
     pub error: Option<String>,
     pub idempotency_key: String,
+    /// An agent step's child task (M5C-003b): the Flow DO shows it while the attempt runs, and
+    /// a finished attempt's output carries it as `task`.
+    #[serde(default)]
+    pub child: Option<FlowChild>,
+}
+
+/// The task an agent step's attempt runs as, in its own thread.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct FlowChild {
+    pub agent_id: String,
+    pub thread_id: String,
+    pub task_id: String,
+}
+
+impl FlowStepRow {
+    fn child(&self) -> Option<FlowChild> {
+        self.child.clone().or_else(|| {
+            self.output
+                .as_ref()
+                .and_then(|output| output.get("task"))
+                .and_then(|task| serde_json::from_value(task.clone()).ok())
+        })
+    }
 }
 
 fn one() -> u32 {
@@ -312,13 +335,14 @@ impl FlowTurnMapper {
                 self.open_subagents.insert(key.clone(), id.clone());
                 started_now.insert(key.clone());
                 self.agent_tasks += 1;
+                let child = row.child();
                 let started = SubagentStarted {
                     subagent_run_id: id,
                     name: row.step_id.clone(),
                     description: None,
-                    child_thread_id: None,
-                    child_task_id: None,
-                    agent_id: None,
+                    child_thread_id: child.as_ref().map(|c| c.thread_id.clone()),
+                    child_task_id: child.as_ref().map(|c| c.task_id.clone()),
+                    agent_id: child.map(|c| c.agent_id),
                     parent_tool_call_id: None,
                     parent_subagent_run_id: None,
                 };

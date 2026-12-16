@@ -50,6 +50,12 @@ pub fn a2a_routes() -> Router<AppState> {
         .route("/v1/a2a/flows/{name}", put(run).delete(run))
         .route("/a2a/flows/{id}/.well-known/agent-card.json", get(run))
         .route("/a2a/flows/{id}", post(run))
+        // Saved output schemas of flow agent steps (M5C-003b, `flow_steps.rs`).
+        .route("/v1/a2a/schemas", get(run))
+        .route("/v1/a2a/schemas/{name}", put(run).delete(run))
+        // The Flow DOs' agent steps (M5C-003b): only their service binding reaches this
+        // Worker's /internal routes (the hub forwards none).
+        .route("/internal/flow-agents/{action}", post(flow_agents))
         // Push webhooks from outside agents (M2-006, `push_in.rs`).
         .route("/a2a/push/{id}", post(run))
         // The registry of agents (M2-004, `registry.rs`).
@@ -106,11 +112,12 @@ impl super::flows::FlowHost for FlowDo<'_> {
 
     async fn start(
         &self,
+        org_id: &str,
         run_id: &str,
         flow: &str,
         inputs: &serde_json::Map<String, Value>,
     ) -> Result<(), ApiError> {
-        let body = serde_json::json!({ "flow": flow, "inputs": inputs });
+        let body = serde_json::json!({ "flow": flow, "inputs": inputs, "org_id": org_id });
         let (status, text) = self
             .call(run_id, Method::Post, "/start", Some(&body))
             .await?;
@@ -593,4 +600,157 @@ fn rpc_error_body(id: protocol::a2a::rpc::Id, error: ApiError) -> Value {
     let error =
         protocol::a2a::rpc::RpcError::new(protocol::a2a::rpc::codes::INTERNAL_ERROR, error.message);
     a2a_edge::server::rpc::error_body(id, error)
+}
+
+/// The Flow DOs' agent steps (M5C-003b, `flow_steps.rs`): `POST /internal/flow-agents/{action}`.
+/// Only the Flow Worker's service binding reaches it; a run the hub's dev route started says so
+/// (`x-sm-dev-fixtures`), and only then may its outside agents be on loopback.
+#[worker::send]
+async fn flow_agents(State(env): State<AppState>, req: Request) -> Response {
+    let action = req
+        .uri()
+        .path()
+        .rsplit('/')
+        .next()
+        .unwrap_or_default()
+        .to_owned();
+    let (parts, body) = req.into_parts();
+    let result = async {
+        let bytes = axum::body::to_bytes(body, MAX_BODY_BYTES)
+            .await
+            .map_err(|_| ApiError::new(413, "too_large", "the request is too large"))?;
+        let body: Value = parse_body(&bytes)?;
+        let database = db(&env)?;
+        let db = D1::new(&database);
+        let dev = dev_fixtures_enabled(
+            parts
+                .headers
+                .get(DEV_FIXTURES_HEADER)
+                .and_then(|value| value.to_str().ok()),
+        );
+        let answer: std::pin::Pin<Box<dyn std::future::Future<Output = _> + '_>> =
+            Box::pin(flow_agent(&env, &db, &parts.headers, &action, &body, dev));
+        answer.await
+    }
+    .await;
+    match result {
+        Ok(body) => json(200, body),
+        Err(error) => error_response(&error),
+    }
+}
+
+async fn flow_agent(
+    env: &Env,
+    db: &D1<'_>,
+    headers: &HeaderMap,
+    action: &str,
+    body: &Value,
+    dev: bool,
+) -> Result<Value, ApiError> {
+    use super::flow_steps::{self, ChildRequest, StartRequest};
+    let field = |name: &str| {
+        body.get(name)
+            .and_then(Value::as_str)
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| ApiError::invalid_request(format!("{name} is required")))
+    };
+    let threads = ThreadDo(env);
+    let parse = |what: &str| -> Result<ChildRequest, ApiError> {
+        serde_json::from_value(body.clone())
+            .map_err(|error| ApiError::invalid_request(format!("{what}: {error}")))
+    };
+    match action {
+        "candidates" => {
+            let list = flow_steps::candidates(db, field("org_id")?).await?;
+            Ok(serde_json::json!({ "candidates": list }))
+        }
+        "schema" => match flow_steps::saved_schema(db, field("org_id")?, field("name")?).await? {
+            Some(schema) => Ok(serde_json::json!({ "schema": schema })),
+            None => Err(ApiError::not_found("no saved schema of that name")),
+        },
+        "start" => {
+            let request: StartRequest = serde_json::from_value(body.clone())
+                .map_err(|error| ApiError::invalid_request(format!("start: {error}")))?;
+            let child = flow_steps::start(db, &threads, &request).await?;
+            Ok(serde_json::json!({ "child": child }))
+        }
+        "run" => {
+            let request = parse("run")?;
+            flow_steps::check_child(db, &request.org_id, &request.child).await?;
+            let child = &request.child;
+            let ask = super::ingest::Ask {
+                thread_id: child.thread_id.clone(),
+                message_id: child.message_id.clone(),
+                text: child.prompt.clone().unwrap_or_default(),
+            };
+            if ask.text.trim().is_empty() {
+                return Err(ApiError::invalid_request("child.prompt is the ask"));
+            }
+            let outside =
+                super::ingest::prepare_for(db, &request.org_id, &child.agent_id, &ask).await?;
+            let author = protocol::tunnel::Actor {
+                kind: protocol::tunnel::ActorKind::System,
+                id: "flow".to_owned(),
+                name: Some("flow run".to_owned()),
+                device_id: None,
+            };
+            let asker = super::ingest::Asker {
+                org_id: &request.org_id,
+                author,
+                audit: None,
+            };
+            let urls = UrlPolicy {
+                allow_loopback: dev,
+                relayed: None,
+            };
+            let origin = hub_origin(env, headers);
+            let asked: std::pin::Pin<Box<dyn std::future::Future<Output = _> + '_>> =
+                Box::pin(super::ingest::ask_outside(
+                    env,
+                    db,
+                    &urls,
+                    &origin,
+                    &asker,
+                    &outside,
+                    &ask,
+                    &child.task_id,
+                    now_ms(),
+                ));
+            asked.await?;
+            let log = threads
+                .task_events(&child.thread_id, &child.task_id)
+                .await?;
+            Ok(flow_steps::status(&log))
+        }
+        "status" => {
+            let request = parse("status")?;
+            flow_steps::check_child(db, &request.org_id, &request.child).await?;
+            let child = &request.child;
+            let log = threads
+                .task_events(&child.thread_id, &child.task_id)
+                .await?;
+            Ok(flow_steps::status(&log))
+        }
+        "cancel" => {
+            let request = parse("cancel")?;
+            flow_steps::check_child(db, &request.org_id, &request.child).await?;
+            let child = &request.child;
+            if child.kind == "local" {
+                let actor = protocol::tunnel::Actor {
+                    kind: protocol::tunnel::ActorKind::System,
+                    id: "flow".to_owned(),
+                    name: Some("flow run".to_owned()),
+                    device_id: None,
+                };
+                let key = format!("flow.cancel.{}", child.task_id);
+                threads
+                    .cancel(&child.thread_id, &child.task_id, &actor, &key)
+                    .await?;
+            }
+            Ok(serde_json::json!({}))
+        }
+        _ => Err(ApiError::not_found(format!(
+            "no flow-agents action {action}"
+        ))),
+    }
 }
