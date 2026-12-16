@@ -1,0 +1,95 @@
+name: deploy-workspace
+
+# M2-015c: deploys the Workspace DO Worker (workers/workspace, environment `production`, script
+# name `sm-workspace`) with its container image built from images/workspace (M0-008c). The hub
+# binds WORKSPACE to this script, so it must exist before the first hub deploy (docs/ops/hub.md).
+#
+# Every run builds the musl `sm`, writes its sha256 into the image's build_vars and runs
+# `wrangler deploy --dry-run --env production`, which builds the image with Docker. On main (or
+# a manual run) and only when CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID are set, it then
+# deploys. Without them the deploy step ends green after a notice and deploys nothing.
+# Needs the R2 bucket `sm-workspace-backups` in the account (docs/ops/hub.md).
+
+on:
+  push:
+    branches: [main, v2]
+    paths:
+      - 'workers/workspace/**'
+      - 'images/workspace/**'
+      - 'crates/runner/**'
+      - 'crates/protocol/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/deploy-workspace.yml'
+  pull_request:
+    branches: [main, v2]
+    paths:
+      - 'workers/workspace/**'
+      - 'images/workspace/**'
+      - '.github/workflows/deploy-workspace.yml'
+  workflow_dispatch:
+
+# One deploy at a time, never cancelled half way (Worker upload, then the container rollout).
+concurrency:
+  group: deploy-workspace-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+  WRANGLER_SEND_METRICS: 'false'
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the image pins
+        run: bash images/workspace/build.sh --dry-run
+      - name: Install musl tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools
+      - name: Toolchain (from rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: musl
+      - name: Build the musl sm and pin its sha256 in the image's build_vars
+        run: |
+          cargo build --release -p runner --bin sm --target x86_64-unknown-linux-musl
+          install -D -m 0755 target/x86_64-unknown-linux-musl/release/sm images/workspace/bin/sm
+          sum=$(sha256sum images/workspace/bin/sm | cut -d' ' -f1)
+          echo "sm sha256: $sum"
+          grep -q '"SM_SHA256": "__SM_SHA256__"' workers/workspace/wrangler.jsonc
+          sed -i "s/__SM_SHA256__/$sum/" workers/workspace/wrangler.jsonc
+          grep -q "\"SM_SHA256\": \"$sum\"" workers/workspace/wrangler.jsonc
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install the Worker's packages (no install scripts)
+        working-directory: workers/workspace
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Typecheck and test
+        working-directory: workers/workspace
+        run: |
+          npm run typecheck
+          npm test
+      - name: wrangler deploy --dry-run --env production (builds the image)
+        working-directory: workers/workspace
+        run: npx --no-install wrangler deploy --dry-run --env production --outdir "$RUNNER_TEMP/workspace-dry"
+      - name: Deploy (main or manual, with Cloudflare credentials)
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+        working-directory: workers/workspace
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::notice title=deploy-workspace skipped::CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID are not set; the image was built and checked but nothing was deployed. See docs/ops/hub.md."
+            exit 0
+          fi
+          npx --no-install wrangler deploy --env production

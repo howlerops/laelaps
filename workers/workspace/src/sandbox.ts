@@ -55,8 +55,11 @@ export class CloudflareSandbox implements SandboxPort {
 
   async start(opts: { image: string; instance: InstanceType }): Promise<void> {
     try {
+      // A name from wrangler's `images` map (env.production: `workspace`) starts that
+      // digest-pinned image; anything else is passed through as a reference.
+      const image = Object.hasOwn(this.#c.images ?? {}, opts.image) ? this.#c.images[opts.image] : opts.image;
       // Credentials never go in; egress is off until the outbound handler (later item) allows hosts.
-      this.#c.start({ image: opts.image, instance: opts.instance, enableInternet: false });
+      this.#c.start({ image, instance: opts.instance, enableInternet: false });
     } catch (e) {
       throw toPortError(e);
     }

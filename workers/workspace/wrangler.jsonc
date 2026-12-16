@@ -1,6 +1,8 @@
-// Workspace Durable Object worker (plan §4.3). Local dev only for now: never deployed from here.
+// Workspace Durable Object worker (plan §4.3).
 // Local: `wrangler dev --enable-containers=false` with DEV_FAKE_SANDBOX=1 (scripts/dev-smoke.sh).
-// Real container start/stop and backup/restore need a deployed preview environment (FUSE).
+// Real container start/stop and backup/restore need a deployed environment (FUSE): the top level
+// is the preview spike's (M0-009), `env.production` is what .github/workflows/deploy-workspace.yml
+// deploys (M2-015c).
 {
   "name": "sm-workspace",
   "main": "src/index.ts",
@@ -28,5 +30,38 @@
 
   "vars": {
     "BACKUP_PREFIX": "backups/"
+  },
+
+  "env": {
+    // Deployed by .github/workflows/deploy-workspace.yml. The name stays `sm-workspace` because
+    // the hub binds WORKSPACE by that script_name (crates/hub/wrangler.toml). None of these keys
+    // are inherited from the top level, so each is repeated here.
+    "production": {
+      "name": "sm-workspace",
+      "durable_objects": {
+        "bindings": [{ "name": "WORKSPACE", "class_name": "WorkspaceDO" }]
+      },
+      // Sandbox SDK 1.0: the Durable Object owns its container and starts a named image from
+      // `ctx.container.images` (the `workspace` key below, digest-pinned by wrangler at deploy).
+      "containers": [
+        {
+          "class_name": "WorkspaceDO",
+          "scheduling_policy": "durable_object",
+          "images": {
+            "workspace": {
+              "dockerfile": "../../images/workspace/Dockerfile",
+              // The workflow puts the musl `sm` in images/workspace/bin/ and writes its sha256 here
+              // in place of the placeholder; the Dockerfile's `sha256sum -c` fails on the
+              // placeholder, so an image without a checked `sm` never builds.
+              "build_vars": { "SM_SHA256": "__SM_SHA256__" }
+            }
+          }
+        }
+      ],
+      "r2_buckets": [{ "binding": "BACKUPS", "bucket_name": "sm-workspace-backups" }],
+      "vars": {
+        "BACKUP_PREFIX": "backups/"
+      }
+    }
   }
 }
