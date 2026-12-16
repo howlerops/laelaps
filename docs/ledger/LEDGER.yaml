@@ -1990,6 +1990,7 @@ items:
     title: 'A2A edge IN: push-webhook ingest via a Queue'
     milestone: M2
     phase: P5
+    status: "done"
     deps: [M2-005]
     paths:
       - 'crates/a2a-edge/src/client/push*'
@@ -2003,6 +2004,7 @@ items:
       - 'The webhook route checks the per-config token bound to (agent, task) in constant time and enqueues; the Queue consumer rejects foreign taskIds, dedups on ext/seq and appends to the Thread DO; token revoked at task end; per-agent rate limit'
     verify:
       - 'bash scripts/hub-test.sh a2a_push_in'
+    evidence: 'Push configs per task (smp_ token, hash only, migration 0028) sent with SendMessage to agents that push and do not stream; POST /a2a/push/{id} checks the token in constant time, limits per agent (RATE_LIMIT_A2A_PUSH) and queues; the A2A Worker queue consumer drops foreign tasks, dedups with the saved A2aTurn and appends exact-once to the Thread DO; config closed at task end (410). hub push_in unit tests, live a2a_push_in PASS, tracer PASS. Report: docs/ledger/reports/M2-006.md'
 
   - id: M2-007
     title: 'AG-UI edge adapter: TurnEvent→AG-UI (+ golden) and HTTP+SSE routes'

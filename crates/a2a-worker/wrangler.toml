@@ -36,6 +36,30 @@ database_name = "sm-hub"
 database_id = "00000000-0000-0000-0000-000000000000"
 migrations_dir = "../hub/migrations"
 
+# M2-006: outside agents' pushes. The webhook route (POST /a2a/push/{id}) checks the token and
+# queues the push; this Worker's queue entry reads it into its task. A push that comes before the
+# ask has read the agent's first answer is retried (retry_delay), so max_retries covers an ask's
+# 30 s call. max_concurrency 1 keeps two consumers from racing one config (each save is guarded
+# too, crates/hub/src/a2a/push_in.rs).
+[[queues.producers]]
+binding = "A2A_PUSH"
+queue = "sm-a2a-push-in"
+
+[[queues.consumers]]
+queue = "sm-a2a-push-in"
+max_batch_size = 10
+max_batch_timeout = 1
+max_retries = 10
+retry_delay = 5
+max_concurrency = 1
+
+# Pushes per outside agent (crates/hub/src/ratelimit, Limiter::A2aPush); namespace_id is unique
+# within the account (the hub's limiters are 1001 and 1002).
+[[ratelimits]]
+name = "RATE_LIMIT_A2A_PUSH"
+namespace_id = "1003"
+simple = { limit = 600, period = 60 }
+
 # ---- Production --------------------------------------------------------------------------------
 
 [env.production]
@@ -54,8 +78,25 @@ database_name = "sm-hub"
 database_id = "6b65194f-4317-471b-a718-f89d8fdcfbeb"
 migrations_dir = "../hub/migrations"
 
+[[env.production.queues.producers]]
+binding = "A2A_PUSH"
+queue = "sm-hub-a2a-push-in"
+
+[[env.production.queues.consumers]]
+queue = "sm-hub-a2a-push-in"
+max_batch_size = 10
+max_batch_timeout = 1
+max_retries = 10
+retry_delay = 5
+max_concurrency = 1
+
+[[env.production.ratelimits]]
+name = "RATE_LIMIT_A2A_PUSH"
+namespace_id = "1003"
+simple = { limit = 600, period = 60 }
+
 # The first deploy only: the same Worker name, without the THREAD binding (sm-hub-production does
-# not exist yet). Its A2A calls that need a thread answer 500 until [env.production] is deployed
+# not exist yet) and without the push Queue (its webhook answers 500 until [env.production]). Its A2A calls that need a thread answer 500 until [env.production] is deployed
 # right after the hub.
 [env.bootstrap]
 name = "sm-hub-a2a-production"

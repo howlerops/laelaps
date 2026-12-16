@@ -40,6 +40,11 @@ pub mod worker;
 #[path = "queues/notify.rs"]
 pub mod queues_notify;
 
+/// The A2A push Queue consumer (M2-006), run by the A2A Worker (crates/a2a-worker).
+#[cfg(target_arch = "wasm32")]
+#[path = "queues/a2a_push_in.rs"]
+pub mod queues_a2a_push_in;
+
 /// Durable Object skeletons (THREAD, MACHINE). Exported by the hub Worker only (feature
 /// `worker`): the A2A Worker (crates/a2a-worker) builds this crate without them.
 #[cfg(all(target_arch = "wasm32", feature = "worker"))]

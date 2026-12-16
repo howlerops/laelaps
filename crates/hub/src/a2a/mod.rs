@@ -50,6 +50,7 @@ use crate::dispatch;
 use crate::threads::ApiError;
 
 pub mod ingest;
+pub mod push_in;
 pub mod registry;
 
 #[cfg(target_arch = "wasm32")]

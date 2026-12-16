@@ -6,6 +6,7 @@
 //!   cache headers.
 //! - [`ingest`] reads a BYO agent's A2A stream into a hub task (M2-005), resubscribing when it
 //!   drops.
+//! - [`push`] reads the task updates a BYO agent posts to the hub's webhook (M2-006).
 //! - [`jws`] verifies a card's signatures (A2A §8.4): JWS over the RFC 8785 form of the card
 //!   without `signatures`, with the key from a JWKS on the card's own origin.
 //!
@@ -14,4 +15,5 @@
 
 pub mod ingest;
 pub mod jws;
+pub mod push;
 pub mod registry;

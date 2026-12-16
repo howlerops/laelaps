@@ -15,7 +15,7 @@ crate-type = ["cdylib", "rlib"]
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # The hub's library parts (D1, auth, the A2A routes), without its own entries and DOs.
 hub = { path = "../hub", default-features = false }
-worker = { version = "=0.8.7", features = ["http", "axum", "d1"] }
+worker = { version = "=0.8.7", features = ["http", "axum", "d1", "queue"] }
 worker-macros = { version = "=0.8.7", features = ["http"] }
 tower-service = "0.3"
 axum = { version = "0.8", default-features = false, features = ["json"] }

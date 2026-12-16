@@ -39,6 +39,11 @@ pub fn new_token() -> Result<String, ApiError> {
     ))
 }
 
+/// A fresh secret `<prefix>_<64 hex>` (256 random bits), such as an A2A push token (M2-006).
+pub fn new_secret(prefix: &str) -> Result<String, ApiError> {
+    Ok(format!("{prefix}_{}", hex(&random_bytes(TOKEN_BYTES)?)))
+}
+
 /// A fresh id such as `usr_<32 hex>` (128 random bits).
 pub fn new_id(prefix: &str) -> Result<String, ApiError> {
     Ok(format!("{prefix}_{}", hex(&random_bytes(16)?)))

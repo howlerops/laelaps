@@ -1,7 +1,8 @@
 //! Per-caller rate limits on the API and on subscriptions (M2-013), with the Workers Rate
 //! Limiting bindings (wrangler.toml `[[ratelimits]]`): `RATE_LIMIT_API` (600 requests per 60 s)
 //! for every `/v1/...` request, `RATE_LIMIT_SUBSCRIBE` (30 per 60 s) for the WebSocket
-//! subscribe. A refused request is `429 rate_limited` with `Retry-After: 60`.
+//! subscribe. A refused request is `429 rate_limited` with `Retry-After: 60`. The A2A Worker
+//! has `RATE_LIMIT_A2A_PUSH` (600 per 60 s per outside agent) for push webhooks (M2-006).
 //!
 //! The key is the caller: a hash of the bearer token when there is one (so a token never
 //! reaches the limiter, and two sessions of one user are limited apart), else the client IP
@@ -27,6 +28,8 @@ use sha2::{Digest, Sha256};
 pub enum Limiter {
     Api,
     Subscribe,
+    /// Push webhooks from outside agents, per agent (M2-006; in the A2A Worker).
+    A2aPush,
 }
 
 impl Limiter {
@@ -35,6 +38,7 @@ impl Limiter {
         match self {
             Self::Api => "RATE_LIMIT_API",
             Self::Subscribe => "RATE_LIMIT_SUBSCRIBE",
+            Self::A2aPush => "RATE_LIMIT_A2A_PUSH",
         }
     }
 
@@ -43,6 +47,7 @@ impl Limiter {
         match self {
             Self::Api => "api",
             Self::Subscribe => "subscribe",
+            Self::A2aPush => "a2a_push",
         }
     }
 }

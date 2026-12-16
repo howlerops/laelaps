@@ -18,6 +18,7 @@ use worker::{Env, Headers, Method, RequestInit};
 use a2a_edge::client::registry::UrlPolicy;
 
 use super::forward::DEV_FIXTURES_HEADER;
+use super::push_in;
 use super::registry;
 use super::registry_net::WorkerNet;
 use super::stream;
@@ -44,6 +45,8 @@ pub fn a2a_routes() -> Router<AppState> {
         .route("/v1/a2a/agents/{name}", put(run).delete(run))
         .route("/a2a/agents/{id}/.well-known/agent-card.json", get(run))
         .route("/a2a/agents/{id}", post(run))
+        // Push webhooks from outside agents (M2-006, `push_in.rs`).
+        .route("/a2a/push/{id}", post(run))
         // The registry of agents (M2-004, `registry.rs`).
         .route("/v1/agents", get(run).post(run))
         .route("/v1/agents/{id}", delete(run))
@@ -231,14 +234,46 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
     let path = req.uri().path().to_owned();
     let (parts, body) = req.into_parts();
     let result = async {
-        let bytes = axum::body::to_bytes(body, MAX_BODY_BYTES)
-            .await
-            .map_err(|_| ApiError::new(413, "too_large", "the request is over 64 KiB"))?;
+        let push_config = push_in::push_target(&method, &path);
+        let limit = if push_config.is_some() {
+            push_in::MAX_PUSH_BYTES
+        } else {
+            MAX_BODY_BYTES
+        };
+        let bytes = axum::body::to_bytes(body, limit).await.map_err(|_| {
+            ApiError::new(
+                413,
+                "too_large",
+                format!("the request is over {limit} bytes"),
+            )
+        })?;
         let database = db(&env)?;
         let db = D1::new(&database);
         let headers = &parts.headers;
         let origin = hub_origin(&env, headers);
         let now = now_ms();
+        if let Some(config_id) = push_config {
+            // An outside agent's push: checked here, read into its task by the Queue consumer.
+            let token = headers
+                .get(a2a_edge::client::push::TOKEN_HEADER)
+                .and_then(|value| value.to_str().ok());
+            let accepted = push_in::accept(&db, config_id, token, &bytes).await?;
+            if !crate::ratelimit::check(
+                &env,
+                crate::ratelimit::Limiter::A2aPush,
+                format!("agent:{}", accepted.agent_id),
+            )
+            .await
+            {
+                return Ok(rate_limited());
+            }
+            env.queue(push_in::QUEUE_BINDING)
+                .map_err(|error| ApiError::internal(format!("queue binding: {error}")))?
+                .send(&accepted.queued)
+                .await
+                .map_err(|error| ApiError::new(503, "unavailable", format!("queue: {error}")))?;
+            return Ok(json(202, push_in::accepted_body()));
+        }
         if let Some(rest) = path.strip_prefix("/a2a/agents/") {
             // A client with an A2A key: the card or one JSON-RPC request.
             let (id, card) = match rest.strip_suffix("/.well-known/agent-card.json") {
@@ -316,9 +351,18 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
         };
         if let Some(agent_id) = super::ingest::messages_target(&method, &path) {
             // Asking an outside agent into a thread (M2-005).
-            let answer: std::pin::Pin<Box<dyn std::future::Future<Output = _> + '_>> = Box::pin(
-                super::ingest::run(&env, &db, &urls, &caller, agent_id, &body, now, &request_id),
-            );
+            let answer: std::pin::Pin<Box<dyn std::future::Future<Output = _> + '_>> =
+                Box::pin(super::ingest::run(
+                    &env,
+                    &db,
+                    &urls,
+                    &origin,
+                    &caller,
+                    agent_id,
+                    &body,
+                    now,
+                    &request_id,
+                ));
             return answer.await.map(|(status, body)| json(status, body));
         }
         if registry::is_registry_path(&path) {
@@ -355,6 +399,21 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
         Ok(response) => response,
         Err(error) => error_response(&error),
     }
+}
+
+/// `429 rate_limited` with `Retry-After` (client-api.md §4).
+fn rate_limited() -> Response {
+    let mut response = error_response(&ApiError::new(
+        429,
+        "rate_limited",
+        "too many pushes from this agent; retry later",
+    ));
+    if let Ok(value) =
+        axum::http::HeaderValue::from_str(&crate::ratelimit::RETRY_AFTER_SECONDS.to_string())
+    {
+        response.headers_mut().insert("retry-after", value);
+    }
+    response
 }
 
 fn json(status: u16, body: Value) -> Response {

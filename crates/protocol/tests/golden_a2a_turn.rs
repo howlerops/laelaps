@@ -396,3 +396,28 @@ fn an_ext_part_that_is_not_an_event_is_left_out() {
     assert_eq!(types, ["RunStarted"]);
     let _ = Event::TYPE_NAMES;
 }
+
+/// Push webhooks (M2-006) take one item per request, with the mapper saved in between: a mapper
+/// stored and read back after every item answers exactly what one mapper does.
+#[test]
+fn a_mapper_saved_between_items_answers_the_same() {
+    for dir in cases("a2a_turn") {
+        let name = dir.file_name().unwrap().to_string_lossy().into_owned();
+        let input = read_json(&dir.join("input.json"));
+        let items: Vec<StreamResponse> =
+            serde_json::from_value(input["items"].clone()).expect("A2A items");
+        let mut whole = mapper();
+        let expected = ingest(&mut whole, &items);
+        let mut saved = serde_json::to_string(&mapper()).expect("save");
+        let mut events = Vec::new();
+        for item in &items {
+            let mut one: A2aTurn = serde_json::from_str(&saved).expect("load");
+            events.extend(one.push(item));
+            saved = serde_json::to_string(&one).expect("save");
+        }
+        let last: A2aTurn = serde_json::from_str(&saved).expect("load");
+        assert_eq!(as_json(&events), as_json(&expected), "{name}");
+        assert_eq!(last.ended(), whole.ended(), "{name}");
+        assert_eq!(last.remote_task_id(), whole.remote_task_id(), "{name}");
+    }
+}

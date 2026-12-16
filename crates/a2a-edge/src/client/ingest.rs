@@ -70,6 +70,9 @@ pub struct Request<'a> {
     /// The card says it streams: `SendStreamingMessage`; else one `SendMessage`, whose answer
     /// is taken as it is (a task not done yet is left to push notifications, M2-006).
     pub streaming: bool,
+    /// Where the agent posts later updates (M2-006), sent as
+    /// `configuration.taskPushNotificationConfig`.
+    pub push: Option<protocol::a2a::TaskPushNotificationConfig>,
 }
 
 /// Why an ingest stopped before the task ended or paused.
@@ -230,7 +233,11 @@ pub async fn ingest(
     } else {
         "SendMessage"
     };
-    let mut body = call_body(1, method, json!({ "message": request.message }));
+    let mut params = json!({ "message": request.message });
+    if let Some(push) = &request.push {
+        params["configuration"] = json!({ "taskPushNotificationConfig": push });
+    }
+    let mut body = call_body(1, method, params);
     loop {
         let read = read_stream(
             transport,
