@@ -335,10 +335,17 @@ fn devices_agents_and_workspaces_carry_their_checks() {
         .raw("INSERT INTO agents (id, org_id, kind, name) VALUES ('ag_nourl', 'org_acme', 'byo', 'x')")
         .is_err(), "a byo agent needs a URL");
     db.raw(
-        "INSERT INTO agents (id, org_id, kind, name, url, card_json, card_fetched_at) \
-         VALUES ('ag_byo', 'org_acme', 'byo', 'remote', 'https://agent.example', '{\"name\":\"remote\"}', '2026-10-28T09:00:00.000Z')",
+        "INSERT INTO agents (id, org_id, kind, name, url, card_json, card_fetched_at_ms, card_kid, card_alg) \
+         VALUES ('ag_byo', 'org_acme', 'byo', 'remote', 'https://agent.example', '{\"name\":\"remote\"}', 1800000000000, 'k1', 'ES256')",
     )
     .expect("byo agent with card cache");
+    // Since 0027 (M2-004) only byo agents have a URL, and a pinned key has its algorithm.
+    assert!(db
+        .raw("INSERT INTO agents (id, org_id, kind, name, url) VALUES ('ag_m', 'org_acme', 'managed', 'm', 'https://a.example')")
+        .is_err(), "a managed agent has no URL");
+    assert!(db
+        .raw("INSERT INTO agents (id, org_id, kind, name, url, card_kid) VALUES ('ag_kid', 'org_acme', 'byo', 'z', 'https://c.example', 'k1')")
+        .is_err(), "a pinned kid has its alg");
     assert!(db
         .raw("INSERT INTO agents (id, org_id, kind, name, url) VALUES ('ag_kind', 'org_acme', 'robot', 'x', 'https://a.example')")
         .is_err(), "kind is local, managed or byo");

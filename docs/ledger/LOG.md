@@ -378,3 +378,4 @@
 2026-12-16 wave F part 13: M5C-013 flow triggers (GitHub webhooks, schedules, manual runs) done. Leader did it itself.
 2026-12-16 wave F part 14: M1A-005a A2A edge out (keys, agents, card, SendMessage, GetTask) done; hub bundle trimmed under budget, discovered M2-004a (A2A Worker split). Leader did it itself.
 2026-12-16 wave F part 15: M2-004a done (A2A routes in sm-hub-a2a, hub forwards by service binding; hub 33 KB under budget, M2-004b added for the last 7 KB). Leader did it itself.
+2026-12-16 wave F part 16: M2-004 agent registry done (byo URL guard with DNS-over-HTTPS, card fetch with cache headers, signed cards verified and key pinned; runs in the A2A Worker). Leader did it itself.

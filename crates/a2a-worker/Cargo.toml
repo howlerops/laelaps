@@ -19,3 +19,5 @@ worker = { version = "=0.8.7", features = ["http", "axum", "d1"] }
 worker-macros = { version = "=0.8.7", features = ["http"] }
 tower-service = "0.3"
 axum = { version = "0.8", default-features = false, features = ["json"] }
+# Correctly rounded float parsing for card signatures (RFC 8785, M2-004).
+serde_json = { version = "1", features = ["float_roundtrip"] }

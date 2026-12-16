@@ -126,6 +126,9 @@ tower-service = "0.3"
 # The live AG-UI event stream (M2-007b): the Thread DO feeds an unbounded channel whose receiver
 # is the Server-Sent Events body. Already in the lock file (through worker).
 futures-channel = "0.3"
+# The agent registry's fetch timeout (M2-004): a fetch raced against a timer. Already in the
+# lock file (through worker).
+futures-util = { version = "0.3", default-features = false }
 
 [[test]]
 name = "agui"
@@ -157,4 +160,8 @@ required-features = ["live"]
 
 [[test]]
 name = "a2a_basic"
+required-features = ["live"]
+
+[[test]]
+name = "agents"
 required-features = ["live"]

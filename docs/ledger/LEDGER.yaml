@@ -1936,6 +1936,7 @@ items:
     title: 'A2A edge IN: BYO agent registry with SSRF guard + card verification'
     milestone: M2
     phase: P5
+    status: "done"
     deps: [M2-003a, M0-005, M2B-002, M2-004a]
     paths:
       - 'crates/a2a-edge/src/client/registry*'
@@ -1952,6 +1953,7 @@ items:
     verify:
       - 'cargo test -p a2a-edge --test registry'
       - 'bash scripts/hub-test.sh agents'
+    evidence: 'docs/ledger/reports/M2-004.md; registry 15, hub-test agents 3, tracer PASS'
 
   - id: M2-005
     title: 'A2A edge IN: ingest A2A → TurnEvent with exact dedup + snapshot reconciliation'

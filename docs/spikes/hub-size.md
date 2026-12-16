@@ -297,3 +297,15 @@ Boxing the trigger run handler's future saved 91 bytes and was not kept.
 
 The A2A edge in (M2-004 registry, M2-005 ingest) goes into the A2A Worker, which has about
 760 KB of room.
+
+## After M2-004 (2026-12-16)
+
+The agent registry (A2A edge in) runs in the A2A Worker, which grew by about 160 KB: the RSA,
+P-256 and Ed25519 signature checks, the URL parser and the registry itself. The hub only gained
+the `/v1/agents` forward and the migration.
+
+| Worker | gzip -9 bytes | headroom under 1 MiB |
+| --- | --- | --- |
+| hub (`sm-hub`) | 1,013,803 | 34,773 |
+| A2A (`sm-hub-a2a`) | 432,023 | 616,553 |
+| flows (`sm-hub-flows`) | 563,328 | 485,248 |

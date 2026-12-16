@@ -15,7 +15,11 @@ use serde_json::Value;
 use worker::wasm_bindgen::JsValue;
 use worker::{Env, Headers, Method, RequestInit};
 
+use a2a_edge::client::registry::UrlPolicy;
+
 use super::forward::DEV_FIXTURES_HEADER;
+use super::registry;
+use super::registry_net::WorkerNet;
 use super::{AgentBackend, Threads, agent_for, authenticate_key, gate, handle};
 use crate::auth::dev_fixtures_enabled;
 use crate::auth::github_routes::hub_origin;
@@ -39,6 +43,10 @@ pub fn a2a_routes() -> Router<AppState> {
         .route("/v1/a2a/agents/{name}", put(run).delete(run))
         .route("/a2a/agents/{id}/.well-known/agent-card.json", get(run))
         .route("/a2a/agents/{id}", post(run))
+        // The registry of agents (M2-004, `registry.rs`).
+        .route("/v1/agents", get(run).post(run))
+        .route("/v1/agents/{id}", delete(run))
+        .route("/v1/agents/{id}/refresh", post(run))
 }
 
 /// The Thread DOs, through their stubs.
@@ -253,6 +261,26 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
             .get(REQUEST_ID_HEADER)
             .and_then(|value| value.to_str().ok());
         let request_id = request_id(incoming, worker::Date::now().as_millis());
+        if registry::is_registry_path(&path) {
+            // Loopback agents only in dev runs (the live test's mock agent).
+            let urls = UrlPolicy {
+                allow_loopback: dev,
+            };
+            let answer: std::pin::Pin<Box<dyn std::future::Future<Output = _> + '_>> =
+                Box::pin(registry::handle(
+                    &db,
+                    &WorkerNet,
+                    &urls,
+                    &caller,
+                    &policy,
+                    &method,
+                    &path,
+                    &body,
+                    now,
+                    &request_id,
+                ));
+            return answer.await;
+        }
         let admin: std::pin::Pin<Box<dyn std::future::Future<Output = _> + '_>> = Box::pin(handle(
             &db,
             &caller,

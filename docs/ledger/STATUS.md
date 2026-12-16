@@ -2,7 +2,7 @@
 
 _Rewritten by `scripts/ledger-status.py` on every ledger commit._
 
-done 258/331 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
+done 259/331 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
 
 ## Per phase
 
@@ -13,7 +13,7 @@ done 258/331 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | P2 | 81 | 75 | 0 |
 | P3 | 68 | 68 | 0 |
 | P4 | 68 | 39 | 0 |
-| P5 | 36 | 18 | 0 |
+| P5 | 36 | 19 | 0 |
 | P6 | 24 | 8 | 0 |
 | P7 | 5 | 1 | 0 |
 
@@ -72,7 +72,6 @@ done 258/331 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | M1A-015 | worker | rust | todo | A2A TCK against the hub A2A edge under wrangler dev (pinned commit) |
 | M1A-review | leader | rust | todo | M1a exit review |
 | M2-004b | worker | rust | todo | Hub headroom back to 40 KB: GitHub sign-in routes to the side Worker |
-| M2-004 | worker | rust | todo | A2A edge IN: BYO agent registry with SSRF guard + card verification |
 | M2-005 | worker | rust | todo | A2A edge IN: ingest A2A → TurnEvent with exact dedup + snapshot reconciliation |
 | M2-006 | worker | rust | todo | A2A edge IN: push-webhook ingest via a Queue |
 | M2B-018 | worker | rust | todo | Runner relays private BYO A2A agents through the tunnel |

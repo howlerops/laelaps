@@ -604,6 +604,54 @@ is **404**) to:
 
 A2A calls have no person to audit; the `a2a_tasks` table is their record.
 
+### 5.16 Agent registry (edge in)
+
+The org's registry of agents (plan §1.2, §4.2; `crates/hub/src/a2a/registry.rs`, M2-004). An
+agent is `local` (a harness on one of the org's devices), `managed` (a runner the hub launches,
+M4-007) or `byo` (an outside A2A agent, by URL). Only `byo` agents have a URL: `local` and
+`managed` agents reach the hub through their tunnel and skip every URL check. Served by the A2A
+Worker, like §5.15.
+
+**`GET /v1/agents`** (member) → 200 `{ "agents": [...] }`, each `{ "id", "kind", "name", "url",
+"device_id", "card", "card_url", "card_fetched_at_ms", "card_expires_at_ms", "signed_by",
+"created_at", "updated_at" }`. `signed_by` is `{ "kid", "alg" }` once a signed card was seen.
+
+**`POST /v1/agents`** (admin) `{ "kind", "name", "url"?, "device_id"? }` → **201** `{ "agent" }`.
+`byo` needs `url` and the others must not have one; only `local` takes `device_id` (one of the
+org's devices, else **404**). A name is unique in the org (**409** `conflict`); an org keeps at
+most 50 agents (**409** `limit_reached`). For `byo`, before anything is kept:
+
+- The URL must be `https` with no user info, and its host a public name or address: never
+  loopback, private, link-local (169.254.0.0/16, so no metadata service), shared, documentation,
+  multicast or reserved ranges, nor a single-label or `localhost`/`.local`/`.internal` name.
+  **Every** address the name resolves to (DNS-over-HTTPS) must be public. Else **400** `bad_url`
+  or `url_not_public`.
+- The card is fetched from `{url}/.well-known/agent-card.json` (or `url` itself when it already
+  ends in `agent-card.json`). Redirects (at most 3) are checked like the first URL. A fetch has
+  5 s and 64 KiB. Failures are **502** `dns_failed`, `fetch_timeout`, `too_many_redirects`,
+  `fetch_failed` or `card_unavailable`, and **422** `card_too_large`.
+- The card must be an A2A 1.0 Agent Card with a name and at least one interface, and each
+  interface URL must pass the same URL check (**422** `bad_card`).
+- A signed card (A2A §8.4: JWS over the RFC 8785 form of the card without `signatures`) must
+  verify (**422** `bad_signature`): ES256, EdDSA (Ed25519) or RS256 (2048 bits or more); the key
+  comes from the header's `jku` or else `{origin}/.well-known/jwks.json`, which must be on the
+  card's own origin, by `kid`; a `crit` header is refused. The key that verified is pinned.
+
+Audited `agent.create`.
+
+**`POST /v1/agents/{id}/refresh`** (admin) `{ "force"? }` → 200 `{ "agent", "fetched", "changed" }`.
+Only `byo` agents (else **400**). Inside the card's `max-age` (from `Cache-Control`, 1 h when
+absent, at most a day, 0 for `no-store`/`no-cache`) the kept card stands and nothing is fetched,
+unless `force`. Otherwise the URL is checked again, the `ETag` sent back (a 304 keeps the card),
+and with a pinned key the new card must be signed by that `kid`: **422** `signing_key_changed`
+(another key) or `card_unsigned` (no signature). A refused refresh keeps the old card. Audited
+`agent.refresh` when it fetched.
+
+**`DELETE /v1/agents/{id}`** (admin) → 200 `{ "deleted" }`. Audited `agent.delete`.
+
+In dev runs only (the hub's dev fixtures on), `http` and `https` to a loopback address literal
+are allowed too, for the live test's mock agent.
+
 ## 6. Who emits what
 
 | Event                                             | Emitted by | When                                                                                                                  |
