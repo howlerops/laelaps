@@ -2,7 +2,7 @@
 
 _Rewritten by `scripts/ledger-status.py` on every ledger commit._
 
-done 235/324 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
+done 236/325 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
 
 ## Per phase
 
@@ -12,7 +12,7 @@ done 235/324 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | P1 | 37 | 37 | 0 |
 | P2 | 81 | 75 | 0 |
 | P3 | 68 | 68 | 0 |
-| P4 | 67 | 38 | 0 |
+| P4 | 68 | 39 | 0 |
 | P5 | 30 | 4 | 0 |
 | P6 | 24 | 0 | 0 |
 | P7 | 5 | 1 | 0 |
@@ -58,7 +58,7 @@ done 235/324 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | M2B-017 | worker | rust | todo | Handoff: Pull to my computer (cloud → local) |
 | M4-review | leader | rust | todo | M4 exit review |
 | M2-003d | human | rust | blocked | Create the GitHub OAuth App for the hub and set its secrets |
-| M7-009a | worker | client | todo | nsh web build served by the hub in place of web/: port the PWA/push, attachments, outbox, GitHub sign-in and members specs; retire web/ |
+| M7-009b | worker | client | todo | nsh app replaces web/: port PWA/push, attachments, outbox, GitHub sign-in and members; dev-only CORS so ui/e2e runs in a browser; the app moves to /; retire web/ |
 | M7-011 | worker | rust | todo | Workspace image ships omp (Bun) and hc; a sandbox shows up as a Herdr machine via sm connect |
 | M7-012 | worker | client | todo | nsh app: sandbox screens (checkpoint timeline, terminal, files, preview and lifecycle, credentials and egress allowlist); was M4-011a-e |
 

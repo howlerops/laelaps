@@ -223,3 +223,37 @@ fn responses_carry_x_request_id_generated_or_echoed() {
         "x-request-id missing on the 404"
     );
 }
+
+/// M7-009a: the web page is at `/`, the nsh app at `/app/` (scripts/hub-assets.sh), and `/app`
+/// redirects there. Without nsh where the hub was built, `/app/` is a placeholder page; with
+/// `SM_EXPECT_APP=1` (the ui CI job, which has nsh) it must be the packaged app.
+#[test]
+fn the_web_page_is_at_the_root_and_the_app_under_app() {
+    let root = get("/", &[]);
+    assert_eq!(root.status, 200, "GET /: {}", root.body);
+    assert!(
+        root.body.contains("<html"),
+        "GET / is a page: {}",
+        root.body
+    );
+    assert!(
+        !root.body.contains("id=\"nsh-app\""),
+        "GET / is still the web/ page"
+    );
+
+    let bare = get("/app", &[]);
+    assert_eq!(bare.status, 308, "GET /app: {}", bare.body);
+    assert_eq!(bare.header("location"), Some("/app/"));
+
+    let app = get("/app/", &[]);
+    assert_eq!(app.status, 200, "GET /app/: {}", app.body);
+    let packaged = app.body.contains("id=\"nsh-app\"");
+    assert!(
+        packaged || app.body.contains("built without the app"),
+        "GET /app/ is the app or its placeholder: {}",
+        app.body
+    );
+    if std::env::var("SM_EXPECT_APP").as_deref() == Ok("1") {
+        assert!(packaged, "SM_EXPECT_APP=1 but /app/ is the placeholder");
+    }
+}
