@@ -37,6 +37,7 @@ import { attachments } from "./attachments";
 import { addressTarget } from "./address";
 import { completeGithubSignIn, githubFailure, githubReturn, startGithubSignIn } from "./github";
 import { clearOutbox, enqueue, flushOutbox, outbox, removeEntry, startOutbox } from "./outbox";
+import { disablePush, enablePush, push, pushNote, refreshPush } from "./push";
 import { apply, empty, type Envelope, type Item, lineOf, pendingTasks, type Transcript } from "./transcript";
 
 type Route =
@@ -460,6 +461,7 @@ function Sessions() {
 
 function Home(props: { tab: "inbox" | "machines" | "sessions" }) {
   void refresh();
+  void refreshPush();
   const timer = setInterval(() => void refresh(), POLL_MS);
   cleanup(() => clearInterval(timer));
   const who = () => session()?.user?.display_name ?? "You";
@@ -477,8 +479,22 @@ function Home(props: { tab: "inbox" | "machines" | "sessions" }) {
       {/* Their own row: a long name or org would push them off a narrow screen. */}
       <View style={{ flexDirection: "row", gap: 8 }}>
         <Action id="members" label="Members" onPress={() => go({ name: "members" })} />
-        <Action id="signout" label="Sign out" onPress={() => void clearOutbox().then(signOut)} />
+        <Action id="signout" label="Sign out" onPress={() => void clearOutbox().then(() => disablePush()).then(signOut)} />
       </View>
+      <If when={push().supported && push().permission !== "denied"}>
+        <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+          <If when={push().permission === "granted" && push().subscription}>
+            <Text>Notifications on</Text>
+            <Action id="notify-off" label="Turn off" onPress={() => void disablePush("Notifications are off.")} />
+          </If>
+          <If when={!(push().permission === "granted" && push().subscription)}>
+            <Action id="notify" label="Enable notifications" onPress={() => void enablePush()} />
+          </If>
+        </View>
+      </If>
+      <If when={pushNote()}>
+        <Text testID="push-note">{pushNote()}</Text>
+      </If>
       <View style={{ flexDirection: "row", gap: 8 }}>
         {tab("inbox", count() ? `Inbox (${count()})` : "Inbox")}
         {tab("machines", "Machines")}
@@ -810,17 +826,21 @@ function Members() {
                           />
                         )}
                       </Each>
+                      <If when={armed() !== m().user_id}>
+                        <Action id={`remove-${m().user_id}`} label="Remove" onPress={() => armed.set(m().user_id)} />
+                      </If>
+                    </View>
+                  </If>
+                  {/* Removing takes a second, separate press: its own button on its own row, so a
+                      quick second click on Remove cannot confirm it. */}
+                  <If when={manageable() && armed() === m().user_id}>
+                    <View style={{ flexDirection: "row", gap: 8 }}>
                       <Action
-                        id={`remove-${m().user_id}`}
-                        label={armed() === m().user_id ? `Confirm remove ${name()}` : "Remove"}
-                        onPress={() => {
-                          if (armed() !== m().user_id) {
-                            armed.set(m().user_id);
-                            return;
-                          }
-                          void run(() => request("DELETE", `/v1/members/${encodeURIComponent(m().user_id)}`));
-                        }}
+                        id={`confirm-remove-${m().user_id}`}
+                        label={`Confirm remove ${name()}`}
+                        onPress={() => void run(() => request("DELETE", `/v1/members/${encodeURIComponent(m().user_id)}`))}
                       />
+                      <Action id={`cancel-remove-${m().user_id}`} label="Cancel" onPress={() => armed.set("")} />
                     </View>
                   </If>
                 </View>
