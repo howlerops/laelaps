@@ -251,9 +251,20 @@ appears as `StateDelta{session}` on the subscription. Values must come from the 
 
 ### 5.6 Attachments
 
-**`POST /v1/attachments`** `{ "name", "mime_type", "size" }` → 201 `{ "upload_url", "url", "expires_at" }`:
-the client PUTs the bytes to the signed R2 `upload_url` (≤ 20 MB) and uses `url` in a
-`{type:"file"}` part. (Implemented with WEB-003 / M1A-014.)
+**`POST /v1/attachments`** `{ "name", "mime_type", "size", "sha256"? }` → 201
+`{ "upload_url", "url", "expires_at", "part" }`: the client PUTs the bytes to the signed R2
+`upload_url` (≤ 20 MB) and puts `part` (a `{type:"file"}` part whose `url` is `url`) in a prompt.
+(Implemented with WEB-003 / M1A-014.)
+
+`sha256` (optional, 64 hex digits, any case; stored lowercase) is the SHA-256 of the bytes. When
+given (M1A-014b):
+
+- the `part` carries it, and the runner refuses the download if the bytes it gets differ
+  (`RunError{code:"attachment"}`, the agent never sees the prompt);
+- the `PUT` of a body whose SHA-256 differs answers **422** and stores nothing, so the
+  attachment stays not uploaded and a later `PUT` of the right bytes is accepted.
+
+Anything else as `sha256` is 400. `client_core::upload_attachment` always sends it.
 
 ### 5.7 Browser sign-in (mobile web page)
 

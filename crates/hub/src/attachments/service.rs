@@ -40,6 +40,9 @@ pub struct Declared {
     pub name: String,
     pub mime_type: String,
     pub size: u64,
+    /// The bytes' SHA-256 as 64 lowercase hex digits, when the client sent one. The upload must
+    /// match it, and the FilePart carries it so the runner checks the download too.
+    pub sha256: Option<String>,
 }
 
 /// What a valid signed upload URL grants: where the bytes go and what they must be.
@@ -151,10 +154,24 @@ pub fn parse_declared(body: &Value) -> Result<Declared, ApiError> {
             format!("an attachment is at most {MAX_BYTES} bytes (20 MB)"),
         ));
     }
+    let sha256 = match body.get("sha256") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(hex))
+            if hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()) =>
+        {
+            Some(hex.to_ascii_lowercase())
+        }
+        Some(_) => {
+            return Err(ApiError::invalid_request(
+                "sha256 must be 64 hex digits (the SHA-256 of the bytes)",
+            ));
+        }
+    };
     Ok(Declared {
         name,
         mime_type,
         size,
+        sha256,
     })
 }
 
@@ -322,17 +339,21 @@ impl<'a, B: Blobs> Attachments<'a, B> {
             &attachment_id,
             expires_ms,
         );
+        let mut part = json!({
+            "type": "file",
+            "url": url,
+            "name": declared.name,
+            "mime_type": declared.mime_type,
+            "size": declared.size,
+        });
+        if let Some(sha256) = &declared.sha256 {
+            part["sha256"] = json!(sha256);
+        }
         let response = json!({
             "upload_url": upload,
             "url": url,
             "expires_at": format_timestamp(expires_ms),
-            "part": {
-                "type": "file",
-                "url": url,
-                "name": declared.name,
-                "mime_type": declared.mime_type,
-                "size": declared.size,
-            },
+            "part": part,
         });
 
         let inserted = db
@@ -450,6 +471,33 @@ impl<'a, B: Blobs> Attachments<'a, B> {
                 grant.size
             )));
         }
+        let rows = db
+            .query(
+                "SELECT response_json FROM attachments WHERE org_id = ? AND attachment_id = ?",
+                &[
+                    grant.org_id.as_str().into(),
+                    grant.attachment_id.as_str().into(),
+                ],
+            )
+            .await
+            .map_err(db_failure)?;
+        let Some(row) = rows.first() else {
+            return Err(ApiError::not_found("this attachment no longer exists"));
+        };
+        let declared_sha =
+            serde_json::from_str::<Value>(&text(row, "response_json").map_err(db_failure)?)
+                .ok()
+                .and_then(|answer| answer["part"]["sha256"].as_str().map(str::to_owned));
+        if let Some(expected) = declared_sha {
+            let actual = sha256_hex(&bytes);
+            if actual != expected {
+                return Err(ApiError::new(
+                    422,
+                    "invalid_request",
+                    "the body's sha256 does not match the one declared at create",
+                ));
+            }
+        }
         self.blobs
             .put(&grant.key, bytes, &grant.mime)
             .await
@@ -544,4 +592,13 @@ pub async fn sweep<D: Db, B: Blobs>(db: &D, blobs: &B, now_ms: u64) -> Result<us
         removed += 1;
     }
     Ok(removed)
+}
+
+/// Lowercase hex SHA-256 of `bytes`.
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }

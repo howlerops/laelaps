@@ -463,7 +463,7 @@ mod file_policy_tests {
     /// The policy `run` uses in every build: `http` and loopback are refused.
     #[test]
     fn the_production_policy_refuses_loopback() {
-        assert!(!FilePolicy::default().insecure_loopback_for_tests);
+        assert!(!FilePolicy::default().allows_loopback());
     }
 
     /// The loopback policy is built only by the `test-support` constructor, so a build without
@@ -472,7 +472,7 @@ mod file_policy_tests {
     #[test]
     fn the_loopback_policy_comes_only_from_the_test_constructor() {
         let policy = FilePolicy::loopback_for_tests(1024);
-        assert!(policy.insecure_loopback_for_tests);
+        assert!(policy.allows_loopback());
         assert_eq!(policy.max_bytes, 1024);
     }
 }

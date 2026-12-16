@@ -45,3 +45,5 @@ acp-mock = { path = "../acp-mock" }
 # Same pin as crates/protocol.
 jsonschema = { version = "=0.60.2", default-features = false }
 tempfile = "3"
+# The integration tests build their loopback policy with the test-support constructor.
+sidecar = { path = ".", features = ["test-support"] }

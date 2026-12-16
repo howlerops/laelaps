@@ -87,6 +87,7 @@ async fn create(
                 "name": declared["name"],
                 "mime_type": declared["mime_type"],
                 "size": declared["size"],
+                "sha256": declared["sha256"],
             },
         })),
     )
@@ -215,8 +216,12 @@ async fn upload_declares_the_file_then_puts_the_bytes_without_the_token() {
             mime_type,
             url,
             size,
-            ..
+            sha256,
         } => {
+            assert_eq!(
+                sha256.as_deref(),
+                Some("8ef75f3ac6e1a02a2a275e79c6e3bb04b40bb392e69cc30d7952e2ef008fdfe0")
+            );
             assert_eq!(name, "notes.txt");
             assert_eq!(mime_type, "text/plain");
             assert_eq!(url, &uploaded.url);
@@ -233,7 +238,12 @@ async fn upload_declares_the_file_then_puts_the_bytes_without_the_token() {
     let declared: Value = serde_json::from_slice(&seen[0].body).expect("json");
     assert_eq!(
         declared,
-        json!({ "name": "notes.txt", "mime_type": "text/plain", "size": bytes.len() })
+        json!({
+            "name": "notes.txt",
+            "mime_type": "text/plain",
+            "size": bytes.len(),
+            "sha256": "8ef75f3ac6e1a02a2a275e79c6e3bb04b40bb392e69cc30d7952e2ef008fdfe0",
+        })
     );
     assert_eq!(seen[1].route, "PUT upload");
     assert_eq!(
