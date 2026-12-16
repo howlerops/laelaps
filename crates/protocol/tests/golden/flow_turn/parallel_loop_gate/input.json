@@ -1,0 +1,1640 @@
+{
+  "thread_id": "fr_review",
+  "task_id": "tk_flow",
+  "steps": [
+    {
+      "op": "start",
+      "ts": "2027-01-15T08:00:00.000Z",
+      "author": {
+        "kind": "user",
+        "id": "jacob"
+      },
+      "state": {
+        "run_id": "fr_review",
+        "flow": "review",
+        "status": "running",
+        "error": null,
+        "inputs": {
+          "repo": "sm"
+        },
+        "created_ms": 1800000000000,
+        "updated_ms": 1800000000000,
+        "steps": [
+          {
+            "run_id": "fr_review",
+            "step_id": "both",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "running",
+            "output": {
+              "status": "running"
+            },
+            "idempotency_key": "fr_review:both:0:1",
+            "started_ms": 1800000000000
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "build",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "running",
+            "idempotency_key": "fr_review:build:0:1",
+            "started_ms": 1800000000000
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "code",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "running",
+            "output": {
+              "status": "running"
+            },
+            "idempotency_key": "fr_review:code:0:1",
+            "started_ms": 1800000000000
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "docs",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "running",
+            "output": {
+              "status": "running"
+            },
+            "idempotency_key": "fr_review:docs:0:1",
+            "started_ms": 1800000000000
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "write_docs",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "running",
+            "idempotency_key": "fr_review:write_docs:0:1",
+            "started_ms": 1800000000000
+          }
+        ],
+        "interrupts": [],
+        "graph": [
+          {
+            "id": "both",
+            "path": "both",
+            "kind": "parallel"
+          },
+          {
+            "id": "docs",
+            "path": "both.docs",
+            "kind": "parallel_branch"
+          },
+          {
+            "id": "write_docs",
+            "path": "both.docs.write_docs",
+            "kind": "agent"
+          },
+          {
+            "id": "code",
+            "path": "both.code",
+            "kind": "parallel_branch"
+          },
+          {
+            "id": "build",
+            "path": "both.code.build",
+            "kind": "run"
+          },
+          {
+            "id": "again",
+            "path": "again",
+            "kind": "loop"
+          },
+          {
+            "id": "fix",
+            "path": "again.fix",
+            "kind": "agent"
+          },
+          {
+            "id": "check",
+            "path": "again.check",
+            "kind": "run"
+          },
+          {
+            "id": "ship",
+            "path": "ship",
+            "kind": "human"
+          }
+        ],
+        "budget": {
+          "wall_clock": "2h",
+          "max_agent_tasks": 6
+        }
+      }
+    },
+    {
+      "op": "observe",
+      "ts": "2027-01-15T08:00:01.000Z",
+      "state": {
+        "run_id": "fr_review",
+        "flow": "review",
+        "status": "running",
+        "error": null,
+        "inputs": {
+          "repo": "sm"
+        },
+        "created_ms": 1800000000000,
+        "updated_ms": 1800000001000,
+        "steps": [
+          {
+            "run_id": "fr_review",
+            "step_id": "both",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "running",
+            "output": {
+              "status": "running"
+            },
+            "idempotency_key": "fr_review:both:0:1",
+            "started_ms": 1800000000000
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "build",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "exit_code": 0,
+              "stdout": "",
+              "stderr": "",
+              "status": "succeeded"
+            },
+            "idempotency_key": "fr_review:build:0:1",
+            "started_ms": 1800000000000,
+            "finished_ms": 1800000001000
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "code",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "status": "succeeded"
+            },
+            "idempotency_key": "fr_review:code:0:1",
+            "started_ms": 1800000000000,
+            "finished_ms": 1800000001000
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "docs",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "running",
+            "output": {
+              "status": "running"
+            },
+            "idempotency_key": "fr_review:docs:0:1",
+            "started_ms": 1800000000000
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "write_docs",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "running",
+            "idempotency_key": "fr_review:write_docs:0:1",
+            "started_ms": 1800000000000
+          }
+        ],
+        "interrupts": [],
+        "graph": [
+          {
+            "id": "both",
+            "path": "both",
+            "kind": "parallel"
+          },
+          {
+            "id": "docs",
+            "path": "both.docs",
+            "kind": "parallel_branch"
+          },
+          {
+            "id": "write_docs",
+            "path": "both.docs.write_docs",
+            "kind": "agent"
+          },
+          {
+            "id": "code",
+            "path": "both.code",
+            "kind": "parallel_branch"
+          },
+          {
+            "id": "build",
+            "path": "both.code.build",
+            "kind": "run"
+          },
+          {
+            "id": "again",
+            "path": "again",
+            "kind": "loop"
+          },
+          {
+            "id": "fix",
+            "path": "again.fix",
+            "kind": "agent"
+          },
+          {
+            "id": "check",
+            "path": "again.check",
+            "kind": "run"
+          },
+          {
+            "id": "ship",
+            "path": "ship",
+            "kind": "human"
+          }
+        ],
+        "budget": {
+          "wall_clock": "2h",
+          "max_agent_tasks": 6
+        }
+      }
+    },
+    {
+      "op": "observe",
+      "ts": "2027-01-15T08:00:02.000Z",
+      "state": {
+        "run_id": "fr_review",
+        "flow": "review",
+        "status": "running",
+        "error": null,
+        "inputs": {
+          "repo": "sm"
+        },
+        "created_ms": 1800000000000,
+        "updated_ms": 1800000002000,
+        "steps": [
+          {
+            "run_id": "fr_review",
+            "step_id": "both",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "status": "succeeded",
+              "results": {
+                "docs": {
+                  "status": "succeeded",
+                  "steps": {
+                    "write_docs": {
+                      "output": "docs written",
+                      "status": "succeeded"
+                    }
+                  }
+                },
+                "code": {
+                  "status": "succeeded",
+                  "steps": {
+                    "build": {
+                      "exit_code": 0,
+                      "stdout": "",
+                      "stderr": "",
+                      "status": "succeeded"
+                    }
+                  }
+                }
+              }
+            },
+            "idempotency_key": "fr_review:both:0:1",
+            "started_ms": 1800000000000,
+            "finished_ms": 1800000002000
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "build",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "exit_code": 0,
+              "stdout": "",
+              "stderr": "",
+              "status": "succeeded"
+            },
+            "idempotency_key": "fr_review:build:0:1",
+            "started_ms": 1800000000000,
+            "finished_ms": 1800000001000
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "code",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "status": "succeeded"
+            },
+            "idempotency_key": "fr_review:code:0:1",
+            "started_ms": 1800000000000,
+            "finished_ms": 1800000001000
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "docs",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "status": "succeeded"
+            },
+            "idempotency_key": "fr_review:docs:0:1",
+            "started_ms": 1800000000000,
+            "finished_ms": 1800000002000
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "write_docs",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "output": "docs written",
+              "status": "succeeded"
+            },
+            "idempotency_key": "fr_review:write_docs:0:1",
+            "started_ms": 1800000000000,
+            "finished_ms": 1800000002000
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "again",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "running",
+            "output": {
+              "status": "running",
+              "iterations": 1
+            },
+            "idempotency_key": "fr_review:again:0:1",
+            "started_ms": 1800000002000
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "fix",
+            "iteration": 1,
+            "attempt": 1,
+            "status": "running",
+            "idempotency_key": "fr_review:fix:1:1",
+            "started_ms": 1800000002000
+          }
+        ],
+        "interrupts": [],
+        "graph": [
+          {
+            "id": "both",
+            "path": "both",
+            "kind": "parallel"
+          },
+          {
+            "id": "docs",
+            "path": "both.docs",
+            "kind": "parallel_branch"
+          },
+          {
+            "id": "write_docs",
+            "path": "both.docs.write_docs",
+            "kind": "agent"
+          },
+          {
+            "id": "code",
+            "path": "both.code",
+            "kind": "parallel_branch"
+          },
+          {
+            "id": "build",
+            "path": "both.code.build",
+            "kind": "run"
+          },
+          {
+            "id": "again",
+            "path": "again",
+            "kind": "loop"
+          },
+          {
+            "id": "fix",
+            "path": "again.fix",
+            "kind": "agent"
+          },
+          {
+            "id": "check",
+            "path": "again.check",
+            "kind": "run"
+          },
+          {
+            "id": "ship",
+            "path": "ship",
+            "kind": "human"
+          }
+        ],
+        "budget": {
+          "wall_clock": "2h",
+          "max_agent_tasks": 6
+        }
+      }
+    },
+    {
+      "op": "child_event",
+      "ts": "2027-01-15T08:00:02.100Z",
+      "step_id": "fix",
+      "iteration": 1,
+      "child_thread_id": "th_fix_1",
+      "event": {
+        "v": 1,
+        "seq": 3,
+        "thread_id": "th_fix_1",
+        "task_id": "tk_child",
+        "run_id": "run_1",
+        "ts": "2027-01-15T08:00:02.100Z",
+        "event": {
+          "type": "TextMessageContent",
+          "message_id": "msg_1",
+          "delta": "Looking at the failing test"
+        }
+      }
+    },
+    {
+      "op": "observe",
+      "ts": "2027-01-15T08:00:03.100Z",
+      "state": {
+        "run_id": "fr_review",
+        "flow": "review",
+        "status": "running",
+        "error": null,
+        "inputs": {
+          "repo": "sm"
+        },
+        "created_ms": 1800000000000,
+        "updated_ms": 1800000003100,
+        "steps": [
+          {
+            "run_id": "fr_review",
+            "step_id": "both",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "status": "succeeded",
+              "results": {
+                "docs": {
+                  "status": "succeeded",
+                  "steps": {
+                    "write_docs": {
+                      "output": "docs written",
+                      "status": "succeeded"
+                    }
+                  }
+                },
+                "code": {
+                  "status": "succeeded",
+                  "steps": {
+                    "build": {
+                      "exit_code": 0,
+                      "stdout": "",
+                      "stderr": "",
+                      "status": "succeeded"
+                    }
+                  }
+                }
+              }
+            },
+            "idempotency_key": "fr_review:both:0:1",
+            "started_ms": 1800000000000,
+            "finished_ms": 1800000002000
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "build",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "exit_code": 0,
+              "stdout": "",
+              "stderr": "",
+              "status": "succeeded"
+            },
+            "idempotency_key": "fr_review:build:0:1",
+            "started_ms": 1800000000000,
+            "finished_ms": 1800000001000
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "code",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "status": "succeeded"
+            },
+            "idempotency_key": "fr_review:code:0:1",
+            "started_ms": 1800000000000,
+            "finished_ms": 1800000001000
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "docs",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "status": "succeeded"
+            },
+            "idempotency_key": "fr_review:docs:0:1",
+            "started_ms": 1800000000000,
+            "finished_ms": 1800000002000
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "write_docs",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "output": "docs written",
+              "status": "succeeded"
+            },
+            "idempotency_key": "fr_review:write_docs:0:1",
+            "started_ms": 1800000000000,
+            "finished_ms": 1800000002000
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "again",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "running",
+            "output": {
+              "status": "running",
+              "iterations": 1
+            },
+            "idempotency_key": "fr_review:again:0:1",
+            "started_ms": 1800000002000
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "fix",
+            "iteration": 1,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "output": "first fix",
+              "status": "succeeded"
+            },
+            "idempotency_key": "fr_review:fix:1:1",
+            "started_ms": 1800000002000,
+            "finished_ms": 1800000003100
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "check",
+            "iteration": 1,
+            "attempt": 1,
+            "status": "running",
+            "idempotency_key": "fr_review:check:1:1",
+            "started_ms": 1800000003100
+          }
+        ],
+        "interrupts": [],
+        "graph": [
+          {
+            "id": "both",
+            "path": "both",
+            "kind": "parallel"
+          },
+          {
+            "id": "docs",
+            "path": "both.docs",
+            "kind": "parallel_branch"
+          },
+          {
+            "id": "write_docs",
+            "path": "both.docs.write_docs",
+            "kind": "agent"
+          },
+          {
+            "id": "code",
+            "path": "both.code",
+            "kind": "parallel_branch"
+          },
+          {
+            "id": "build",
+            "path": "both.code.build",
+            "kind": "run"
+          },
+          {
+            "id": "again",
+            "path": "again",
+            "kind": "loop"
+          },
+          {
+            "id": "fix",
+            "path": "again.fix",
+            "kind": "agent"
+          },
+          {
+            "id": "check",
+            "path": "again.check",
+            "kind": "run"
+          },
+          {
+            "id": "ship",
+            "path": "ship",
+            "kind": "human"
+          }
+        ],
+        "budget": {
+          "wall_clock": "2h",
+          "max_agent_tasks": 6
+        }
+      }
+    },
+    {
+      "op": "observe",
+      "ts": "2027-01-15T08:00:04.100Z",
+      "state": {
+        "run_id": "fr_review",
+        "flow": "review",
+        "status": "running",
+        "error": null,
+        "inputs": {
+          "repo": "sm"
+        },
+        "created_ms": 1800000000000,
+        "updated_ms": 1800000004100,
+        "steps": [
+          {
+            "run_id": "fr_review",
+            "step_id": "both",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "status": "succeeded",
+              "results": {
+                "docs": {
+                  "status": "succeeded",
+                  "steps": {
+                    "write_docs": {
+                      "output": "docs written",
+                      "status": "succeeded"
+                    }
+                  }
+                },
+                "code": {
+                  "status": "succeeded",
+                  "steps": {
+                    "build": {
+                      "exit_code": 0,
+                      "stdout": "",
+                      "stderr": "",
+                      "status": "succeeded"
+                    }
+                  }
+                }
+              }
+            },
+            "idempotency_key": "fr_review:both:0:1",
+            "started_ms": 1800000000000,
+            "finished_ms": 1800000002000
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "build",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "exit_code": 0,
+              "stdout": "",
+              "stderr": "",
+              "status": "succeeded"
+            },
+            "idempotency_key": "fr_review:build:0:1",
+            "started_ms": 1800000000000,
+            "finished_ms": 1800000001000
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "code",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "status": "succeeded"
+            },
+            "idempotency_key": "fr_review:code:0:1",
+            "started_ms": 1800000000000,
+            "finished_ms": 1800000001000
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "docs",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "status": "succeeded"
+            },
+            "idempotency_key": "fr_review:docs:0:1",
+            "started_ms": 1800000000000,
+            "finished_ms": 1800000002000
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "write_docs",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "output": "docs written",
+              "status": "succeeded"
+            },
+            "idempotency_key": "fr_review:write_docs:0:1",
+            "started_ms": 1800000000000,
+            "finished_ms": 1800000002000
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "again",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "running",
+            "output": {
+              "status": "running",
+              "iterations": 2
+            },
+            "idempotency_key": "fr_review:again:0:1",
+            "started_ms": 1800000002000
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "fix",
+            "iteration": 1,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "output": "first fix",
+              "status": "succeeded"
+            },
+            "idempotency_key": "fr_review:fix:1:1",
+            "started_ms": 1800000002000,
+            "finished_ms": 1800000003100
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "check",
+            "iteration": 1,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "exit_code": 1,
+              "stdout": "",
+              "stderr": "",
+              "status": "succeeded"
+            },
+            "idempotency_key": "fr_review:check:1:1",
+            "started_ms": 1800000003100,
+            "finished_ms": 1800000004100
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "fix",
+            "iteration": 2,
+            "attempt": 1,
+            "status": "running",
+            "idempotency_key": "fr_review:fix:2:1",
+            "started_ms": 1800000004100
+          }
+        ],
+        "interrupts": [],
+        "graph": [
+          {
+            "id": "both",
+            "path": "both",
+            "kind": "parallel"
+          },
+          {
+            "id": "docs",
+            "path": "both.docs",
+            "kind": "parallel_branch"
+          },
+          {
+            "id": "write_docs",
+            "path": "both.docs.write_docs",
+            "kind": "agent"
+          },
+          {
+            "id": "code",
+            "path": "both.code",
+            "kind": "parallel_branch"
+          },
+          {
+            "id": "build",
+            "path": "both.code.build",
+            "kind": "run"
+          },
+          {
+            "id": "again",
+            "path": "again",
+            "kind": "loop"
+          },
+          {
+            "id": "fix",
+            "path": "again.fix",
+            "kind": "agent"
+          },
+          {
+            "id": "check",
+            "path": "again.check",
+            "kind": "run"
+          },
+          {
+            "id": "ship",
+            "path": "ship",
+            "kind": "human"
+          }
+        ],
+        "budget": {
+          "wall_clock": "2h",
+          "max_agent_tasks": 6
+        }
+      }
+    },
+    {
+      "op": "child_event",
+      "ts": "2027-01-15T08:00:04.200Z",
+      "step_id": "fix",
+      "iteration": 2,
+      "child_thread_id": "th_fix_2",
+      "event": {
+        "v": 1,
+        "seq": 3,
+        "thread_id": "th_fix_2",
+        "task_id": "tk_child",
+        "run_id": "run_1",
+        "ts": "2027-01-15T08:00:04.200Z",
+        "event": {
+          "type": "TextMessageContent",
+          "message_id": "msg_1",
+          "delta": "Trying again"
+        }
+      }
+    },
+    {
+      "op": "observe",
+      "ts": "2027-01-15T08:00:05.200Z",
+      "state": {
+        "run_id": "fr_review",
+        "flow": "review",
+        "status": "running",
+        "error": null,
+        "inputs": {
+          "repo": "sm"
+        },
+        "created_ms": 1800000000000,
+        "updated_ms": 1800000005200,
+        "steps": [
+          {
+            "run_id": "fr_review",
+            "step_id": "both",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "status": "succeeded",
+              "results": {
+                "docs": {
+                  "status": "succeeded",
+                  "steps": {
+                    "write_docs": {
+                      "output": "docs written",
+                      "status": "succeeded"
+                    }
+                  }
+                },
+                "code": {
+                  "status": "succeeded",
+                  "steps": {
+                    "build": {
+                      "exit_code": 0,
+                      "stdout": "",
+                      "stderr": "",
+                      "status": "succeeded"
+                    }
+                  }
+                }
+              }
+            },
+            "idempotency_key": "fr_review:both:0:1",
+            "started_ms": 1800000000000,
+            "finished_ms": 1800000002000
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "build",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "exit_code": 0,
+              "stdout": "",
+              "stderr": "",
+              "status": "succeeded"
+            },
+            "idempotency_key": "fr_review:build:0:1",
+            "started_ms": 1800000000000,
+            "finished_ms": 1800000001000
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "code",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "status": "succeeded"
+            },
+            "idempotency_key": "fr_review:code:0:1",
+            "started_ms": 1800000000000,
+            "finished_ms": 1800000001000
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "docs",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "status": "succeeded"
+            },
+            "idempotency_key": "fr_review:docs:0:1",
+            "started_ms": 1800000000000,
+            "finished_ms": 1800000002000
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "write_docs",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "output": "docs written",
+              "status": "succeeded"
+            },
+            "idempotency_key": "fr_review:write_docs:0:1",
+            "started_ms": 1800000000000,
+            "finished_ms": 1800000002000
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "again",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "running",
+            "output": {
+              "status": "running",
+              "iterations": 2
+            },
+            "idempotency_key": "fr_review:again:0:1",
+            "started_ms": 1800000002000
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "fix",
+            "iteration": 1,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "output": "first fix",
+              "status": "succeeded"
+            },
+            "idempotency_key": "fr_review:fix:1:1",
+            "started_ms": 1800000002000,
+            "finished_ms": 1800000003100
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "check",
+            "iteration": 1,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "exit_code": 1,
+              "stdout": "",
+              "stderr": "",
+              "status": "succeeded"
+            },
+            "idempotency_key": "fr_review:check:1:1",
+            "started_ms": 1800000003100,
+            "finished_ms": 1800000004100
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "fix",
+            "iteration": 2,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "output": "second fix",
+              "status": "succeeded"
+            },
+            "idempotency_key": "fr_review:fix:2:1",
+            "started_ms": 1800000004100,
+            "finished_ms": 1800000005200
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "check",
+            "iteration": 2,
+            "attempt": 1,
+            "status": "running",
+            "idempotency_key": "fr_review:check:2:1",
+            "started_ms": 1800000005200
+          }
+        ],
+        "interrupts": [],
+        "graph": [
+          {
+            "id": "both",
+            "path": "both",
+            "kind": "parallel"
+          },
+          {
+            "id": "docs",
+            "path": "both.docs",
+            "kind": "parallel_branch"
+          },
+          {
+            "id": "write_docs",
+            "path": "both.docs.write_docs",
+            "kind": "agent"
+          },
+          {
+            "id": "code",
+            "path": "both.code",
+            "kind": "parallel_branch"
+          },
+          {
+            "id": "build",
+            "path": "both.code.build",
+            "kind": "run"
+          },
+          {
+            "id": "again",
+            "path": "again",
+            "kind": "loop"
+          },
+          {
+            "id": "fix",
+            "path": "again.fix",
+            "kind": "agent"
+          },
+          {
+            "id": "check",
+            "path": "again.check",
+            "kind": "run"
+          },
+          {
+            "id": "ship",
+            "path": "ship",
+            "kind": "human"
+          }
+        ],
+        "budget": {
+          "wall_clock": "2h",
+          "max_agent_tasks": 6
+        }
+      }
+    },
+    {
+      "op": "observe",
+      "ts": "2027-01-15T08:00:06.200Z",
+      "state": {
+        "run_id": "fr_review",
+        "flow": "review",
+        "status": "running",
+        "error": null,
+        "inputs": {
+          "repo": "sm"
+        },
+        "created_ms": 1800000000000,
+        "updated_ms": 1800000006200,
+        "steps": [
+          {
+            "run_id": "fr_review",
+            "step_id": "both",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "status": "succeeded",
+              "results": {
+                "docs": {
+                  "status": "succeeded",
+                  "steps": {
+                    "write_docs": {
+                      "output": "docs written",
+                      "status": "succeeded"
+                    }
+                  }
+                },
+                "code": {
+                  "status": "succeeded",
+                  "steps": {
+                    "build": {
+                      "exit_code": 0,
+                      "stdout": "",
+                      "stderr": "",
+                      "status": "succeeded"
+                    }
+                  }
+                }
+              }
+            },
+            "idempotency_key": "fr_review:both:0:1",
+            "started_ms": 1800000000000,
+            "finished_ms": 1800000002000
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "build",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "exit_code": 0,
+              "stdout": "",
+              "stderr": "",
+              "status": "succeeded"
+            },
+            "idempotency_key": "fr_review:build:0:1",
+            "started_ms": 1800000000000,
+            "finished_ms": 1800000001000
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "code",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "status": "succeeded"
+            },
+            "idempotency_key": "fr_review:code:0:1",
+            "started_ms": 1800000000000,
+            "finished_ms": 1800000001000
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "docs",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "status": "succeeded"
+            },
+            "idempotency_key": "fr_review:docs:0:1",
+            "started_ms": 1800000000000,
+            "finished_ms": 1800000002000
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "write_docs",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "output": "docs written",
+              "status": "succeeded"
+            },
+            "idempotency_key": "fr_review:write_docs:0:1",
+            "started_ms": 1800000000000,
+            "finished_ms": 1800000002000
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "again",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "status": "succeeded",
+              "iterations": 2,
+              "stop_reason": "condition"
+            },
+            "idempotency_key": "fr_review:again:0:1",
+            "started_ms": 1800000002000,
+            "finished_ms": 1800000006200
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "fix",
+            "iteration": 1,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "output": "first fix",
+              "status": "succeeded"
+            },
+            "idempotency_key": "fr_review:fix:1:1",
+            "started_ms": 1800000002000,
+            "finished_ms": 1800000003100
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "check",
+            "iteration": 1,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "exit_code": 1,
+              "stdout": "",
+              "stderr": "",
+              "status": "succeeded"
+            },
+            "idempotency_key": "fr_review:check:1:1",
+            "started_ms": 1800000003100,
+            "finished_ms": 1800000004100
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "fix",
+            "iteration": 2,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "output": "second fix",
+              "status": "succeeded"
+            },
+            "idempotency_key": "fr_review:fix:2:1",
+            "started_ms": 1800000004100,
+            "finished_ms": 1800000005200
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "check",
+            "iteration": 2,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "exit_code": 0,
+              "stdout": "",
+              "stderr": "",
+              "status": "succeeded"
+            },
+            "idempotency_key": "fr_review:check:2:1",
+            "started_ms": 1800000005200,
+            "finished_ms": 1800000006200
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "ship",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "running",
+            "output": {
+              "status": "running",
+              "prompt": "Ship sm?"
+            },
+            "idempotency_key": "fr_review:ship:0:1",
+            "started_ms": 1800000006200,
+            "due_ms": 1800003606200
+          }
+        ],
+        "interrupts": [
+          {
+            "interrupt_id": "fr_review:ship:0:1",
+            "kind": "approval",
+            "title": "Ship sm?",
+            "expires_at": "2027-01-15T09:00:06.200Z",
+            "options": [
+              {
+                "option_id": "approve",
+                "name": "Approve",
+                "kind": "allow_once"
+              },
+              {
+                "option_id": "reject",
+                "name": "Reject",
+                "kind": "reject_once"
+              }
+            ],
+            "type": "Interrupt"
+          }
+        ],
+        "graph": [
+          {
+            "id": "both",
+            "path": "both",
+            "kind": "parallel"
+          },
+          {
+            "id": "docs",
+            "path": "both.docs",
+            "kind": "parallel_branch"
+          },
+          {
+            "id": "write_docs",
+            "path": "both.docs.write_docs",
+            "kind": "agent"
+          },
+          {
+            "id": "code",
+            "path": "both.code",
+            "kind": "parallel_branch"
+          },
+          {
+            "id": "build",
+            "path": "both.code.build",
+            "kind": "run"
+          },
+          {
+            "id": "again",
+            "path": "again",
+            "kind": "loop"
+          },
+          {
+            "id": "fix",
+            "path": "again.fix",
+            "kind": "agent"
+          },
+          {
+            "id": "check",
+            "path": "again.check",
+            "kind": "run"
+          },
+          {
+            "id": "ship",
+            "path": "ship",
+            "kind": "human"
+          }
+        ],
+        "budget": {
+          "wall_clock": "2h",
+          "max_agent_tasks": 6
+        }
+      }
+    },
+    {
+      "op": "observe",
+      "ts": "2027-01-15T08:00:07.200Z",
+      "state": {
+        "run_id": "fr_review",
+        "flow": "review",
+        "status": "succeeded",
+        "error": null,
+        "inputs": {
+          "repo": "sm"
+        },
+        "created_ms": 1800000000000,
+        "updated_ms": 1800000007200,
+        "steps": [
+          {
+            "run_id": "fr_review",
+            "step_id": "both",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "status": "succeeded",
+              "results": {
+                "docs": {
+                  "status": "succeeded",
+                  "steps": {
+                    "write_docs": {
+                      "output": "docs written",
+                      "status": "succeeded"
+                    }
+                  }
+                },
+                "code": {
+                  "status": "succeeded",
+                  "steps": {
+                    "build": {
+                      "exit_code": 0,
+                      "stdout": "",
+                      "stderr": "",
+                      "status": "succeeded"
+                    }
+                  }
+                }
+              }
+            },
+            "idempotency_key": "fr_review:both:0:1",
+            "started_ms": 1800000000000,
+            "finished_ms": 1800000002000
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "build",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "exit_code": 0,
+              "stdout": "",
+              "stderr": "",
+              "status": "succeeded"
+            },
+            "idempotency_key": "fr_review:build:0:1",
+            "started_ms": 1800000000000,
+            "finished_ms": 1800000001000
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "code",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "status": "succeeded"
+            },
+            "idempotency_key": "fr_review:code:0:1",
+            "started_ms": 1800000000000,
+            "finished_ms": 1800000001000
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "docs",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "status": "succeeded"
+            },
+            "idempotency_key": "fr_review:docs:0:1",
+            "started_ms": 1800000000000,
+            "finished_ms": 1800000002000
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "write_docs",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "output": "docs written",
+              "status": "succeeded"
+            },
+            "idempotency_key": "fr_review:write_docs:0:1",
+            "started_ms": 1800000000000,
+            "finished_ms": 1800000002000
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "again",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "status": "succeeded",
+              "iterations": 2,
+              "stop_reason": "condition"
+            },
+            "idempotency_key": "fr_review:again:0:1",
+            "started_ms": 1800000002000,
+            "finished_ms": 1800000006200
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "fix",
+            "iteration": 1,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "output": "first fix",
+              "status": "succeeded"
+            },
+            "idempotency_key": "fr_review:fix:1:1",
+            "started_ms": 1800000002000,
+            "finished_ms": 1800000003100
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "check",
+            "iteration": 1,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "exit_code": 1,
+              "stdout": "",
+              "stderr": "",
+              "status": "succeeded"
+            },
+            "idempotency_key": "fr_review:check:1:1",
+            "started_ms": 1800000003100,
+            "finished_ms": 1800000004100
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "fix",
+            "iteration": 2,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "output": "second fix",
+              "status": "succeeded"
+            },
+            "idempotency_key": "fr_review:fix:2:1",
+            "started_ms": 1800000004100,
+            "finished_ms": 1800000005200
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "check",
+            "iteration": 2,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "exit_code": 0,
+              "stdout": "",
+              "stderr": "",
+              "status": "succeeded"
+            },
+            "idempotency_key": "fr_review:check:2:1",
+            "started_ms": 1800000005200,
+            "finished_ms": 1800000006200
+          },
+          {
+            "run_id": "fr_review",
+            "step_id": "ship",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "succeeded",
+            "output": {
+              "approved": true,
+              "response": null,
+              "by": "jacob",
+              "status": "succeeded"
+            },
+            "idempotency_key": "fr_review:ship:0:1",
+            "started_ms": 1800000006200,
+            "finished_ms": 1800000007200
+          }
+        ],
+        "interrupts": [],
+        "graph": [
+          {
+            "id": "both",
+            "path": "both",
+            "kind": "parallel"
+          },
+          {
+            "id": "docs",
+            "path": "both.docs",
+            "kind": "parallel_branch"
+          },
+          {
+            "id": "write_docs",
+            "path": "both.docs.write_docs",
+            "kind": "agent"
+          },
+          {
+            "id": "code",
+            "path": "both.code",
+            "kind": "parallel_branch"
+          },
+          {
+            "id": "build",
+            "path": "both.code.build",
+            "kind": "run"
+          },
+          {
+            "id": "again",
+            "path": "again",
+            "kind": "loop"
+          },
+          {
+            "id": "fix",
+            "path": "again.fix",
+            "kind": "agent"
+          },
+          {
+            "id": "check",
+            "path": "again.check",
+            "kind": "run"
+          },
+          {
+            "id": "ship",
+            "path": "ship",
+            "kind": "human"
+          }
+        ],
+        "budget": {
+          "wall_clock": "2h",
+          "max_agent_tasks": 6
+        }
+      }
+    }
+  ]
+}

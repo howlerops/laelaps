@@ -1,0 +1,204 @@
+[
+  {
+    "v": 1,
+    "seq": 1,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": null,
+    "ts": "2027-01-15T08:00:00.000Z",
+    "event": {
+      "type": "UserMessage",
+      "message_id": "msg_1",
+      "parts": [
+        {
+          "type": "text",
+          "text": "Run flow review"
+        }
+      ],
+      "author": {
+        "kind": "user",
+        "id": "jacob"
+      }
+    }
+  },
+  {
+    "v": 1,
+    "seq": 2,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_1",
+    "ts": "2027-01-15T08:00:00.000Z",
+    "event": {
+      "type": "RunStarted",
+      "reason": "prompt"
+    }
+  },
+  {
+    "v": 1,
+    "seq": 3,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_1",
+    "ts": "2027-01-15T08:00:00.000Z",
+    "event": {
+      "type": "StepStarted",
+      "step_id": "ship",
+      "step_name": "ship"
+    }
+  },
+  {
+    "v": 1,
+    "seq": 4,
+    "thread_id": "fr_review",
+    "task_id": null,
+    "run_id": null,
+    "ts": "2027-01-15T08:00:00.000Z",
+    "event": {
+      "type": "StateSnapshot",
+      "scope": "flow",
+      "snapshot": {
+        "graph": [
+          {
+            "id": "ship",
+            "path": "ship",
+            "kind": "human",
+            "status": "running"
+          },
+          {
+            "id": "tell",
+            "path": "tell",
+            "kind": "action",
+            "status": "pending"
+          }
+        ],
+        "iterations": {},
+        "budget": {
+          "limits": null,
+          "agent_tasks": 0
+        }
+      }
+    }
+  },
+  {
+    "v": 1,
+    "seq": 5,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_1",
+    "ts": "2027-01-15T08:00:00.000Z",
+    "event": {
+      "type": "Interrupt",
+      "interrupt_id": "fr_review:ship:0:1",
+      "kind": "approval",
+      "title": "Ship it?",
+      "expires_at": "2027-01-15T08:00:02.000Z",
+      "options": [
+        {
+          "option_id": "approve",
+          "name": "Approve",
+          "kind": "allow_once"
+        },
+        {
+          "option_id": "reject",
+          "name": "Reject",
+          "kind": "reject_once"
+        }
+      ]
+    }
+  },
+  {
+    "v": 1,
+    "seq": 6,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_1",
+    "ts": "2027-01-15T08:00:00.000Z",
+    "event": {
+      "type": "RunFinished",
+      "outcome": {
+        "type": "interrupt",
+        "interrupt_ids": [
+          "fr_review:ship:0:1"
+        ]
+      }
+    }
+  },
+  {
+    "v": 1,
+    "seq": 7,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": null,
+    "ts": "2027-01-15T08:00:01.000Z",
+    "event": {
+      "type": "InterruptResolved",
+      "interrupt_id": "fr_review:ship:0:1",
+      "outcome": {
+        "type": "cancelled"
+      },
+      "resolved_by": {
+        "kind": "system",
+        "id": "flow"
+      }
+    }
+  },
+  {
+    "v": 1,
+    "seq": 8,
+    "thread_id": "fr_review",
+    "task_id": null,
+    "run_id": null,
+    "ts": "2027-01-15T08:00:01.000Z",
+    "event": {
+      "type": "StateDelta",
+      "scope": "flow",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/graph/0/status",
+          "value": "cancelled"
+        }
+      ]
+    }
+  },
+  {
+    "v": 1,
+    "seq": 9,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_2",
+    "ts": "2027-01-15T08:00:01.000Z",
+    "event": {
+      "type": "RunStarted",
+      "reason": "resume",
+      "parent_run_id": "run_1"
+    }
+  },
+  {
+    "v": 1,
+    "seq": 10,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_2",
+    "ts": "2027-01-15T08:00:01.000Z",
+    "event": {
+      "type": "StepFinished",
+      "step_id": "ship",
+      "step_name": "ship",
+      "outcome": "cancelled"
+    }
+  },
+  {
+    "v": 1,
+    "seq": 11,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_2",
+    "ts": "2027-01-15T08:00:01.000Z",
+    "event": {
+      "type": "RunError",
+      "reason": "cancelled",
+      "message": "the flow run was cancelled"
+    }
+  }
+]

@@ -235,7 +235,7 @@ snapshot of the same scope). Scope: thread (both ids null) for every `scope` val
 | `session` | `available_commands_update`, `current_mode_update`, `config_option_update`, `session/new` modes | `{available_commands: [{name, description, input_hint?}], current_mode_id, modes: [{id, name, description?}], config_options: [...] }` |
 | `usage`   | `usage_update` (`used`, `size`, `cost`)                                                         | `{context_used, context_size, cost: {amount, currency} \| null, turn_cost?: {amount, currency}}`                                       |
 | `thread`  | — (hub: title, pending-task queue)                                                              | `{title, pending_tasks: [{task_id, preview, author}], machine_id?}`                                                                    |
-| `flow`    | — (flow engine)                                                                                 | `{graph, iterations, budget, ledger?}` (defined by M5C-010)                                                                            |
+| `flow`    | — (flow engine)                                                                                 | `{graph, iterations, budget, ledger?}` (below)                                                                                         |
 
 `usage.turn_cost` is the open task's share of the cumulative `cost`: the cost now minus the
 cost when the task started (zero for a session the mapper saw start with `session/new`). It is
@@ -243,6 +243,17 @@ left out while the task's starting cost is unknown (a session joined mid-way), a
 `null` when an earlier task's figure would otherwise stand (for instance after a currency
 change). It stays at the last task's value between tasks. Token counts are not mapped yet:
 ACP carries them only in the unstable `PromptResponse.usage`.
+
+The `flow` snapshot (`protocol::mapping::flow_turn`, M5C-010):
+
+- `graph`: every step of the flow file, parents first, as `{id, path, kind, status}`. `path`
+  is the dotted path that `StepStarted.step_id` uses, `kind` the step kind (`agent`, `run`,
+  `loop`, `human`, ..., and `parallel_branch` for a branch of a parallel step), and `status`
+  the status of the step's latest row (`pending` before it has one).
+- `iterations`: for every `loop` and `map` step, the iterations (or items) started so far.
+- `budget`: `{limits, agent_tasks}`, the flow's `budget` block (or `null`) and the agent
+  attempts started so far.
+- `ledger`: not produced yet; it waits for the ledger step.
 
 A producer must emit a `StateSnapshot` for a scope before the first `StateDelta` of that
 scope in a thread. The hub re-synthesises snapshots at subscription time (§6).

@@ -2,7 +2,7 @@
 
 _Rewritten by `scripts/ledger-status.py` on every ledger commit._
 
-done 254/329 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
+done 255/329 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
 
 ## Per phase
 
@@ -14,7 +14,7 @@ done 254/329 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | P3 | 68 | 68 | 0 |
 | P4 | 68 | 39 | 0 |
 | P5 | 34 | 16 | 0 |
-| P6 | 24 | 6 | 0 |
+| P6 | 24 | 7 | 0 |
 | P7 | 5 | 1 | 0 |
 
 ## P2 open items
@@ -100,7 +100,6 @@ done 254/329 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | M5C-006 | worker | rust | todo | flow steps: run (workspace exec) + judge (verdict schema) |
 | M5C-008 | worker | rust | todo | Workspace strategies: shared, worktree-per-branch, sandbox-per-branch + merge step |
 | M5C-009 | worker | rust | todo | Budgets and guardrails across a flow run |
-| M5C-010 | worker | rust | todo | TurnEvent projection for flow runs (Step*, Subagent*, flow state) |
 | M5C-012 | worker | rust | todo | Flows as A2A agents (per published flow card) |
 | M5C-013 | worker | rust | todo | Triggers: manual, GitHub webhooks, Cron Triggers |
 | M5C-014 | worker | rust | todo | Built-in templates incl. ledger (leader/worker/review) |

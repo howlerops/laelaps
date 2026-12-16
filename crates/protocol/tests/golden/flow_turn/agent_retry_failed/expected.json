@@ -1,0 +1,220 @@
+[
+  {
+    "v": 1,
+    "seq": 1,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": null,
+    "ts": "2027-01-15T08:00:00.000Z",
+    "event": {
+      "type": "UserMessage",
+      "message_id": "msg_1",
+      "parts": [
+        {
+          "type": "text",
+          "text": "Run flow review"
+        }
+      ],
+      "author": {
+        "kind": "user",
+        "id": "jacob"
+      }
+    }
+  },
+  {
+    "v": 1,
+    "seq": 2,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_1",
+    "ts": "2027-01-15T08:00:00.000Z",
+    "event": {
+      "type": "RunStarted",
+      "reason": "prompt"
+    }
+  },
+  {
+    "v": 1,
+    "seq": 3,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_1",
+    "ts": "2027-01-15T08:00:00.000Z",
+    "event": {
+      "type": "StepStarted",
+      "step_id": "fix",
+      "step_name": "fix"
+    }
+  },
+  {
+    "v": 1,
+    "seq": 4,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_1",
+    "ts": "2027-01-15T08:00:00.000Z",
+    "event": {
+      "type": "SubagentStarted",
+      "subagent_run_id": "sub_fr_review:fix:0:1",
+      "name": "fix"
+    }
+  },
+  {
+    "v": 1,
+    "seq": 5,
+    "thread_id": "fr_review",
+    "task_id": null,
+    "run_id": null,
+    "ts": "2027-01-15T08:00:00.000Z",
+    "event": {
+      "type": "StateSnapshot",
+      "scope": "flow",
+      "snapshot": {
+        "graph": [
+          {
+            "id": "fix",
+            "path": "fix",
+            "kind": "agent",
+            "status": "running"
+          }
+        ],
+        "iterations": {},
+        "budget": {
+          "limits": null,
+          "agent_tasks": 1
+        }
+      }
+    }
+  },
+  {
+    "v": 1,
+    "seq": 6,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_1",
+    "ts": "2027-01-15T08:00:01.000Z",
+    "event": {
+      "type": "SubagentError",
+      "subagent_run_id": "sub_fr_review:fix:0:1",
+      "message": "the model timed out",
+      "code": "retrying"
+    }
+  },
+  {
+    "v": 1,
+    "seq": 7,
+    "thread_id": "fr_review",
+    "task_id": null,
+    "run_id": null,
+    "ts": "2027-01-15T08:00:01.000Z",
+    "event": {
+      "type": "StateDelta",
+      "scope": "flow",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/graph/0/status",
+          "value": "retrying"
+        }
+      ]
+    }
+  },
+  {
+    "v": 1,
+    "seq": 8,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_1",
+    "ts": "2027-01-15T08:00:02.000Z",
+    "event": {
+      "type": "SubagentStarted",
+      "subagent_run_id": "sub_fr_review:fix:0:2",
+      "name": "fix"
+    }
+  },
+  {
+    "v": 1,
+    "seq": 9,
+    "thread_id": "fr_review",
+    "task_id": null,
+    "run_id": null,
+    "ts": "2027-01-15T08:00:02.000Z",
+    "event": {
+      "type": "StateDelta",
+      "scope": "flow",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/graph/0/status",
+          "value": "running"
+        },
+        {
+          "op": "replace",
+          "path": "/budget/agent_tasks",
+          "value": 2
+        }
+      ]
+    }
+  },
+  {
+    "v": 1,
+    "seq": 10,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_1",
+    "ts": "2027-01-15T08:00:03.000Z",
+    "event": {
+      "type": "SubagentError",
+      "subagent_run_id": "sub_fr_review:fix:0:2",
+      "message": "the tests still fail",
+      "code": "failed"
+    }
+  },
+  {
+    "v": 1,
+    "seq": 11,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_1",
+    "ts": "2027-01-15T08:00:03.000Z",
+    "event": {
+      "type": "StepFinished",
+      "step_id": "fix",
+      "step_name": "fix",
+      "outcome": "failed"
+    }
+  },
+  {
+    "v": 1,
+    "seq": 12,
+    "thread_id": "fr_review",
+    "task_id": null,
+    "run_id": null,
+    "ts": "2027-01-15T08:00:03.000Z",
+    "event": {
+      "type": "StateDelta",
+      "scope": "flow",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/graph/0/status",
+          "value": "failed"
+        }
+      ]
+    }
+  },
+  {
+    "v": 1,
+    "seq": 13,
+    "thread_id": "fr_review",
+    "task_id": "tk_flow",
+    "run_id": "run_1",
+    "ts": "2027-01-15T08:00:03.000Z",
+    "event": {
+      "type": "RunError",
+      "reason": "error",
+      "code": "flow_failed",
+      "message": "step fix: the tests still fail"
+    }
+  }
+]

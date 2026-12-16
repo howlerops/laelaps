@@ -1,0 +1,150 @@
+{
+  "thread_id": "fr_review",
+  "task_id": "tk_flow",
+  "steps": [
+    {
+      "op": "start",
+      "ts": "2027-01-15T08:00:00.000Z",
+      "author": {
+        "kind": "user",
+        "id": "jacob"
+      },
+      "state": {
+        "run_id": "fr_review",
+        "flow": "review",
+        "status": "running",
+        "error": null,
+        "inputs": {},
+        "created_ms": 1800000000000,
+        "updated_ms": 1800000000000,
+        "steps": [
+          {
+            "run_id": "fr_review",
+            "step_id": "fix",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "running",
+            "idempotency_key": "fr_review:fix:0:1",
+            "started_ms": 1800000000000
+          }
+        ],
+        "interrupts": [],
+        "graph": [
+          {
+            "id": "fix",
+            "path": "fix",
+            "kind": "agent"
+          }
+        ],
+        "budget": null
+      }
+    },
+    {
+      "op": "observe",
+      "ts": "2027-01-15T08:00:01.000Z",
+      "state": {
+        "run_id": "fr_review",
+        "flow": "review",
+        "status": "running",
+        "error": null,
+        "inputs": {},
+        "created_ms": 1800000000000,
+        "updated_ms": 1800000001000,
+        "steps": [
+          {
+            "run_id": "fr_review",
+            "step_id": "fix",
+            "iteration": 0,
+            "attempt": 1,
+            "status": "retrying",
+            "error": "the model timed out",
+            "idempotency_key": "fr_review:fix:0:1",
+            "started_ms": 1800000000000,
+            "due_ms": 1800000002000
+          }
+        ],
+        "interrupts": [],
+        "graph": [
+          {
+            "id": "fix",
+            "path": "fix",
+            "kind": "agent"
+          }
+        ],
+        "budget": null
+      }
+    },
+    {
+      "op": "observe",
+      "ts": "2027-01-15T08:00:02.000Z",
+      "state": {
+        "run_id": "fr_review",
+        "flow": "review",
+        "status": "running",
+        "error": null,
+        "inputs": {},
+        "created_ms": 1800000000000,
+        "updated_ms": 1800000002000,
+        "steps": [
+          {
+            "run_id": "fr_review",
+            "step_id": "fix",
+            "iteration": 0,
+            "attempt": 2,
+            "status": "running",
+            "error": "the model timed out",
+            "idempotency_key": "fr_review:fix:0:2",
+            "started_ms": 1800000002000
+          }
+        ],
+        "interrupts": [],
+        "graph": [
+          {
+            "id": "fix",
+            "path": "fix",
+            "kind": "agent"
+          }
+        ],
+        "budget": null
+      }
+    },
+    {
+      "op": "observe",
+      "ts": "2027-01-15T08:00:03.000Z",
+      "state": {
+        "run_id": "fr_review",
+        "flow": "review",
+        "status": "failed",
+        "error": "step fix: the tests still fail",
+        "inputs": {},
+        "created_ms": 1800000000000,
+        "updated_ms": 1800000003000,
+        "steps": [
+          {
+            "run_id": "fr_review",
+            "step_id": "fix",
+            "iteration": 0,
+            "attempt": 2,
+            "status": "failed",
+            "output": {
+              "status": "failed"
+            },
+            "error": "the tests still fail",
+            "idempotency_key": "fr_review:fix:0:2",
+            "started_ms": 1800000002000,
+            "finished_ms": 1800000003000
+          }
+        ],
+        "interrupts": [],
+        "graph": [
+          {
+            "id": "fix",
+            "path": "fix",
+            "kind": "agent"
+          }
+        ],
+        "budget": null
+      }
+    }
+  ]
+}

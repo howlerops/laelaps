@@ -6377,6 +6377,7 @@ items:
     title: 'TurnEvent projection for flow runs (Step*, Subagent*, flow state)'
     milestone: M5c
     phase: P6
+    status: "done"
     deps: [M5C-002, SPEC-001]
     paths:
       - 'crates/protocol/src/mapping/flow_turn*'
@@ -6389,6 +6390,7 @@ items:
       - 'thread_id = flow_run.id; golden: a parallel + loop + gate flow produces paired StepStarted/StepFinished, Subagent* per agent task (child events nested as raw), StateSnapshot/StateDelta for graph/iterations/budget, and an Interrupt for the gate'
     verify:
       - 'cargo test -p protocol --test golden_flow_turn'
+    evidence: 'protocol::mapping::flow_turn FlowTurnMapper: Step*, Subagent* per agent attempt with child events as Raw, StateSnapshot/StateDelta {graph, iterations, budget} (turn-event 4.6), gate Interrupt with pause and resume; Engine::state() gained graph and budget. golden_flow_turn 5 passed (parallel + loop + gate, timeout, cancel, retry), inputs recorded from the real engine by flow_turn (5 passed). Report: docs/ledger/reports/M5C-010.md'
 
   - id: M5C-011
     title: 'fleet-mcp: agent-initiated delegation tools'
