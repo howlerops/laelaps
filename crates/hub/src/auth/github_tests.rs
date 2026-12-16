@@ -279,6 +279,14 @@ fn only_loopback_ips_and_the_hubs_own_callback_are_allowed_redirects() {
         classify_redirect("https://hub.example/auth/github/callback", HUB),
         Some(RedirectKind::Web)
     );
+    assert_eq!(
+        classify_redirect("https://hub.example/app/auth/github/callback", HUB),
+        Some(RedirectKind::WebApp)
+    );
+    assert_eq!(
+        classify_redirect("dev.howlerops.spritemachine:/auth/github", HUB),
+        Some(RedirectKind::AppScheme)
+    );
     for bad in [
         "http://localhost:53124/callback",
         "https://127.0.0.1:53124/callback",
@@ -303,6 +311,15 @@ fn only_loopback_ips_and_the_hubs_own_callback_are_allowed_redirects() {
         "https://hub.example.evil.example/auth/github/callback",
         "http://hub.example/auth/github/callback",
         "myapp://callback",
+        "https://hub.example/app/auth/github/callback/",
+        "https://hub.example/app/auth/github/callback?x=1",
+        "https://evil.example/app/auth/github/callback",
+        "http://hub.example/app/auth/github/callback",
+        "dev.howlerops.spritemachine://auth/github",
+        "dev.howlerops.spritemachine:/auth/github?x=1",
+        "dev.howlerops.spritemachine:/auth/github/",
+        "dev.howlerops.spritemachine:/other",
+        "evil.howlerops.spritemachine:/auth/github",
         "",
     ] {
         assert_eq!(classify_redirect(bad, HUB), None, "{bad}");
@@ -665,6 +682,42 @@ fn the_web_page_gets_the_result_in_the_fragment_of_the_hubs_own_origin() {
         error_location(&pending, HUB, "access_denied"),
         format!("https://hub.example/#/auth/github?error=access_denied&state={APP_STATE}")
     );
+}
+
+#[test]
+fn the_nsh_app_gets_the_result_under_app_on_the_web_and_through_its_scheme_on_a_device() {
+    let db = Fake::new();
+    seed_org(&db, "org_a", "usr_owner");
+    for (n, (redirect, prefix, device)) in [
+        (
+            "https://hub.example/app/auth/github/callback",
+            "https://hub.example/app/#/auth/github?code=oac_",
+            "web",
+        ),
+        (
+            "dev.howlerops.spritemachine:/auth/github",
+            "dev.howlerops.spritemachine:/auth/github?code=oac_",
+            "app",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = 2001 + n as i64;
+        let login = format!("appuser{n}");
+        invite(&db, &format!("inv_{n}"), "org_a", &login, "member", T0);
+        let location = sign_in(&db, &alice(id, &login), redirect, T0);
+        assert!(location.starts_with(prefix), "{location}");
+        let code = param_of(&location, "code").expect("code");
+        assert_eq!(param_of(&location, "state").as_deref(), Some(APP_STATE));
+        let granted = token(&db, &code, VERIFIER, redirect, T0 + 1).expect("token");
+        assert!(granted["token"].as_str().unwrap().starts_with("smt_"));
+        let named = db.rows(&format!(
+            "SELECT d.name FROM devices d JOIN sessions s ON s.device_id = d.id JOIN users u ON u.id = s.user_id WHERE u.github_id = {id}"
+        ));
+        assert_eq!(named.len(), 1, "{redirect}");
+        assert_eq!(named[0]["name"], json!(device), "{redirect}");
+    }
 }
 
 #[test]

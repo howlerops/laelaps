@@ -8410,6 +8410,28 @@ items:
       - "The app is served at /; web/ removed; the remaining Playwright specs ported or dropped with a reason"
     verify: []
 
+  - id: M7-009b3
+    title: "Sign in with GitHub in the nsh app (port of web/tests/signin_github.spec.js)"
+    milestone: M7
+    phase: P4
+    lane: client
+    priority: 1
+    owner: leader
+    status: "done"
+    evidence: 'ui/github.ts: PKCE S256, one pending sign-in in the app''s storage (single use, 10 minutes), the authorize route opened with openUrl; the hub returns to /app/#/auth/github on the web or to the app''s scheme dev.howlerops.spritemachine:/auth/github on a device (nsh.json schemes); the code and verifier are traded for a session the person confirms. Hub: two more allowlisted redirect_uri values (crates/hub/src/auth/github.rs, client-api.md §5.9), with unit tests for both and for refused look-alikes; hub lib github 27 passed. ui/e2e/github.test.tsx 3 tests (invited, no invite, wrong state and a second return), ui/tests/github.test.ts 3; the whole run 23 passed headless locally. Report: docs/ledger/reports/M7-009b3.md'
+    blocked_on: null
+    deps: [M7-009a]
+    context:
+      - 'web/src/pairing.js'
+      - 'web/tests/signin_github.spec.js'
+      - 'crates/hub/src/auth/github.rs'
+    acceptance:
+      - "The app signs in with GitHub on the web and on a device, with an nsh test against a local hub and its mock GitHub"
+      - "The hub accepts only the app's exact redirect_uri values; the verifier is never in a URL"
+    verify:
+      - 'NSH=nsh bash ui/e2e/run.sh'
+      - 'cargo test -p hub --lib github'
+
   - id: M7-009b4
     title: "Composer outbox, queued-message chips and Stop in the nsh app (port of web/src/outbox.js and composer.js)"
     milestone: M7

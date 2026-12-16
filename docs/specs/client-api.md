@@ -364,7 +364,9 @@ before it stores the token.
 1. **`GET /v1/auth/github/authorize`** `?redirect_uri&code_challenge&code_challenge_method=S256&state[&org_id]`
    → 302 to GitHub. `redirect_uri` must be exactly one of: `http://127.0.0.1:<port>/callback` or
    `http://[::1]:<port>/callback` (any port; the desktop app listens there, RFC 8252 §7.3), or the
-   hub's own `<origin>/auth/github/callback` (the web page). Anything else (`localhost`, `https`,
+   hub's own `<origin>/auth/github/callback` (the web page), or `<origin>/app/auth/github/callback`
+   (the nsh app on the web, served at `/app/`), or `dev.howlerops.spritemachine:/auth/github` (the
+   nsh app on a device, its private-use scheme, RFC 8252 §7.1). Anything else (`localhost`, `https`,
    another path, a query, another host) is **400 `invalid_request`** with no redirect. `code_challenge`
    is the 43-character S256 challenge; `plain` is refused. `state` (8-128 of `[A-Za-z0-9-._~]`) is
    required and returned unchanged. `org_id` picks the org of the session; default is the
@@ -376,7 +378,9 @@ before it stores the token.
    user **by GitHub user id** (not login). An account with no hub user and no open invite, or with no
    membership in the requested org, gets `…?error=access_denied&state=<state>` and nothing is created.
 3. The hub redirects to `redirect_uri?code=<hub code>&state=<state>` (the web page gets
-   `<origin>/#/auth/github?code=…&state=…`, in the fragment). The code is single use, 2 minutes.
+   `<origin>/#/auth/github?code=…&state=…`, in the fragment; the nsh app on the web
+   `<origin>/app/#/auth/github?…`). The code is single use, 2 minutes. Sessions for the loopback and
+   the app's scheme last as the desktop's; the web pages' as a browser session.
 4. **`POST /v1/auth/github/token`** `{ "code", "code_verifier", "redirect_uri" }` (no auth) → 201
    `{ "token", "expires_at", "user", "org", "role" }` (like §5.7). Any mismatch (unknown, used or expired
    code, wrong verifier, other `redirect_uri`) is **400 `invalid_grant`** and burns the code.
