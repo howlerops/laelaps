@@ -19,7 +19,9 @@
 //! - `redirect_uri` is checked against an allowlist before anything is stored or redirected to:
 //!   a loopback `http://127.0.0.1:<port>/callback` or `http://[::1]:<port>/callback` (RFC 8252
 //!   §7.3; `localhost` is not accepted), or exactly the hub's own `<origin>/auth/github/callback`
-//!   (the web page). A bad one is a `400` JSON answer, never a redirect.
+//!   (the web page), `<origin>/app/auth/github/callback` (the nsh app on the web) or
+//!   [`APP_SCHEME_REDIRECT`] (the nsh app on a device). A bad one is a `400` JSON answer, never a
+//!   redirect.
 //! - only `code_challenge_method=S256`; the app's `state` is required and echoed back.
 //! - the `state` sent to GitHub is random, single use, 10 minutes, and only its SHA-256 is stored;
 //!   it is bound to the hub's PKCE verifier for the GitHub leg and to the app's challenge.
@@ -59,6 +61,12 @@ const BOOTSTRAP_LINKED_MARKER: &str = "@bootstrap";
 /// The path GitHub redirects to; also the web page's `redirect_uri`.
 pub const CALLBACK_PATH: &str = "/auth/github/callback";
 const LOOPBACK_PATH: &str = "/callback";
+/// The nsh app's `redirect_uri` on the web (it is served at `/app/`, M7-009a): the hub sends the
+/// browser back to `/app/#/auth/github?...`. GitHub itself still returns to [`CALLBACK_PATH`].
+pub const WEB_APP_CALLBACK_PATH: &str = "/app/auth/github/callback";
+/// The nsh app's `redirect_uri` on a device: its private-use scheme (ui/nsh.json `schemes`, a
+/// reverse domain name, RFC 8252 §7.1). The system opens the app with the result.
+pub const APP_SCHEME_REDIRECT: &str = "dev.howlerops.spritemachine:/auth/github";
 const DEFAULT_OAUTH_BASE: &str = "https://github.com";
 const DEFAULT_API_BASE: &str = "https://api.github.com";
 
@@ -201,6 +209,10 @@ pub enum RedirectKind {
     Loopback,
     /// The hub's own web page.
     Web,
+    /// The nsh app on the web, at `/app/`.
+    WebApp,
+    /// The nsh app on a device, through its URL scheme.
+    AppScheme,
 }
 
 /// Checks `redirect_uri` against the allowlist; `None` when it is not on it.
@@ -210,6 +222,12 @@ pub fn classify_redirect(redirect_uri: &str, hub_origin: &str) -> Option<Redirec
     }
     if redirect_uri == format!("{hub_origin}{CALLBACK_PATH}") {
         return Some(RedirectKind::Web);
+    }
+    if redirect_uri == format!("{hub_origin}{WEB_APP_CALLBACK_PATH}") {
+        return Some(RedirectKind::WebApp);
+    }
+    if redirect_uri == APP_SCHEME_REDIRECT {
+        return Some(RedirectKind::AppScheme);
     }
     // RFC 8252 §7.3: http, a loopback IP literal, any port, a fixed path; nothing else in the URI.
     let rest = redirect_uri.strip_prefix("http://")?;
@@ -410,11 +428,11 @@ pub fn app_location(pending: &Pending, hub_origin: &str, params: &[(&str, &str)]
         .map(|(key, value)| format!("{key}={}", pct_encode(value)))
         .collect::<Vec<_>>()
         .join("&");
-    // The web page gets the result in the fragment, so it is never sent to a server or logged.
-    if classify_redirect(&pending.redirect_uri, hub_origin) == Some(RedirectKind::Web) {
-        format!("{hub_origin}/#/auth/github?{query}")
-    } else {
-        format!("{}?{query}", pending.redirect_uri)
+    // The web pages get the result in the fragment, so it is never sent to a server or logged.
+    match classify_redirect(&pending.redirect_uri, hub_origin) {
+        Some(RedirectKind::Web) => format!("{hub_origin}/#/auth/github?{query}"),
+        Some(RedirectKind::WebApp) => format!("{hub_origin}/app/#/auth/github?{query}"),
+        _ => format!("{}?{query}", pending.redirect_uri),
     }
 }
 
@@ -583,12 +601,10 @@ pub async fn redeem(
         ));
     }
 
-    let loopback =
-        classify_redirect(&row.redirect_uri, &config.hub_origin) == Some(RedirectKind::Loopback);
-    let (device_name, ttl) = if loopback {
-        ("desktop", DESKTOP_SESSION_TTL_SECONDS)
-    } else {
-        ("web", BROWSER_SESSION_TTL_SECONDS)
+    let (device_name, ttl) = match classify_redirect(&row.redirect_uri, &config.hub_origin) {
+        Some(RedirectKind::Loopback) => ("desktop", DESKTOP_SESSION_TTL_SECONDS),
+        Some(RedirectKind::AppScheme) => ("app", DESKTOP_SESSION_TTL_SECONDS),
+        _ => ("web", BROWSER_SESSION_TTL_SECONDS),
     };
     let Some(session) =
         issue_member_session(db, &row.user_id, &row.org_id, Role::Owner, device_name, ttl).await?

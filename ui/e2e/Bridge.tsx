@@ -13,6 +13,7 @@ function Bridge() {
         method: req.method ?? "GET",
         headers: req.headers ?? {},
         body: req.body === undefined ? undefined : JSON.stringify(req.body),
+        redirect: req.redirect ?? "follow",
       });
       const text = await reply.text();
       let body: unknown = text;
@@ -21,7 +22,7 @@ function Bridge() {
       } catch {
         // not JSON: kept as text
       }
-      out.set(`res:${JSON.stringify({ status: reply.status, body })}`);
+      out.set(`res:${JSON.stringify({ status: reply.status, body, location: reply.headers.get("location") })}`);
     } catch (error) {
       out.set(`res:${JSON.stringify({ status: 0, body: String(error) })}`);
     }

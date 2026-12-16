@@ -398,3 +398,4 @@
 2026-12-16 wave F part 34: M2B-review done (M2b exit review: each M2b and WEB item with evidence, parity doc brought up to date; left for Jacob: M2B-006b, M2B-020; handoff to M4-review). Leader did it itself.
 2026-12-16 wave F part 39: M7-009b4 done (the app's composer outbox: messages kept in storage until the hub takes them, retried with the same key, refused ones kept to discard; queued-task chips with Remove; Stop while a task runs). Leader did it itself.
 2026-12-16 wave F part 33: M4-001 done (workspace image versions: per-org table with an immutable tag and a default, admin API, new workspaces take the default, `cli image release` uploads the SBOM and registers the version from CI). Leader did it itself.
+2026-12-16 wave F part 38: M7-009b3 done (sign in with GitHub in the app: PKCE, the return through /app/ on the web or the app's own scheme on a device, then the usual confirm; the hub allows exactly those two redirect values). Leader did it itself.

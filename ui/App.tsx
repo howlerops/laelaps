@@ -1,14 +1,14 @@
 // Sprite Machine's own screens (plan rev 7, D3; ledger M7-009), one TSX app for the terminal
 // (`sm ui`, in a Herdr pane), the hub's web page and a desktop window.
 //
-//   signed out:  hub address, sign in with a device code or a sign-in link, confirm
+//   signed out:  hub address, sign in with GitHub, a device code or a sign-in link, confirm
 //   signed in:   Inbox (open approvals on every machine), Machines, Sessions, one session's
 //                transcript with its approvals and a composer (an outbox that survives going
 //                offline, the queued messages with Remove, and Stop while a run is on)
 //
 // The session is stored only after the person confirms the user and org it names.
 
-import { cleanup, mount, Scroll, signal, Text, View } from "nsh";
+import { cleanup, mount, Scroll, signal, Text, UrlScheme, View } from "nsh";
 import { Button, Input } from "nsh/base";
 import { Window } from "nsh/desktop";
 import {
@@ -31,6 +31,7 @@ import {
   socketUrl,
   type ThreadRow,
 } from "./hub";
+import { completeGithubSignIn, githubFailure, githubReturn, startGithubSignIn } from "./github";
 import { clearOutbox, enqueue, flushOutbox, outbox, removeEntry, startOutbox } from "./outbox";
 import { apply, empty, type Envelope, type Item, lineOf, pendingTasks, type Transcript } from "./transcript";
 
@@ -38,6 +39,7 @@ type Route =
   | { name: "home"; tab: "inbox" | "machines" | "sessions" }
   | { name: "device" }
   | { name: "link" }
+  | { name: "github"; params: string }
   | { name: "confirm"; pending: Session }
   | { name: "thread"; id: string };
 
@@ -97,6 +99,19 @@ function HubAddress() {
 }
 
 function SignIn() {
+  const github = signal("");
+  const startGithub = async () => {
+    const base = hub();
+    if (!base) return;
+    notice.set("");
+    github.set("Opening GitHub in your browser…");
+    try {
+      await startGithubSignIn(base, UrlScheme.url());
+      github.set("Finish signing in with GitHub in your browser; this app continues when it returns.");
+    } catch (error) {
+      github.set(githubFailure(error));
+    }
+  };
   return (
     <View style={{ gap: 8 }}>
       <Heading text="Sign in" />
@@ -104,7 +119,11 @@ function SignIn() {
         <Text>{notice()}</Text>
       </If>
       <Text>{`Hub: ${hub()}`}</Text>
-      <Text>Pair with a device code, or paste the sign-in link that `sm rc` prints.</Text>
+      <Action id="github" label="Sign in with GitHub" onPress={() => void startGithub()} />
+      <If when={github()}>
+        <Text testID="github-status">{github()}</Text>
+      </If>
+      <Text>Or pair with a device code, or paste the sign-in link that `sm rc` prints.</Text>
       <View style={{ flexDirection: "row", gap: 8 }}>
         <Action id="device" label="Sign in with a device code" onPress={() => go({ name: "device" })} />
         <Action id="link" label="Use a sign-in link" onPress={() => go({ name: "link" })} />
@@ -225,6 +244,39 @@ function Link() {
       </View>
     </View>
   );
+}
+
+/** The hub's return from GitHub: trades the code, then the person confirms as for any sign-in. */
+function GithubReturn(props: { params: string }) {
+  const base = hub();
+  void (async () => {
+    try {
+      const granted = await completeGithubSignIn(new URLSearchParams(props.params), base ?? "");
+      go({ name: "confirm", pending: granted });
+    } catch (error) {
+      notice.set(githubFailure(error));
+      go({ name: "home", tab: "inbox" });
+    }
+  })();
+  return (
+    <View style={{ gap: 8 }}>
+      <Heading text="Signing in" />
+      <Text>Finishing your GitHub sign-in…</Text>
+    </View>
+  );
+}
+
+/** Takes a return from GitHub at most once: the page's address on the web is cleaned at once. */
+let handled = "";
+function takeGithubReturn(url: string | null, clean: boolean): void {
+  const params = githubReturn(url);
+  if (!params || url === handled) return;
+  handled = url ?? "";
+  if (clean) {
+    const base = hub();
+    if (base) UrlScheme.setUrl(`${base}/app/`);
+  }
+  go({ name: "github", params: params.toString() });
 }
 
 function Confirm(props: { pending: Session }) {
@@ -588,7 +640,12 @@ function Thread(props: { id: string }) {
 }
 
 function App() {
-  void load().then(() => ready.set(true));
+  void load().then(() => {
+    takeGithubReturn(UrlScheme.url(), true);
+    ready.set(true);
+  });
+  const stop = UrlScheme.on("open", ({ url }) => takeGithubReturn(url, false));
+  cleanup(stop);
   // Queued messages go out every few seconds while any wait; a 401 leaves them for the next sign-in.
   const stopOutbox = startOutbox();
   cleanup(stopOutbox);
@@ -600,6 +657,7 @@ function App() {
         const r = route();
         if (r.name === "device") return <Device />;
         if (r.name === "link") return <Link />;
+        if (r.name === "github") return <GithubReturn params={r.params} />;
         if (r.name === "confirm") return <Confirm pending={r.pending} />;
         if (!session()) return <SignIn />;
         if (r.name === "thread") return <Thread id={r.id} />;

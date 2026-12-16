@@ -12,9 +12,18 @@
         "SM_HUB",
         "SM_UI_FIXTURES"
       ]
+    },
+    "openUrl": {
+      "schemes": [
+        "https",
+        "http"
+      ]
     }
   },
   "web": {
     "base": "/app/"
-  }
+  },
+  "schemes": [
+    "dev.howlerops.spritemachine"
+  ]
 }

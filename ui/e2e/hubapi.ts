@@ -10,20 +10,20 @@ export const ownerToken = env.ownerToken;
 let counter = 0;
 export const unique = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${(counter++).toString(36)}`;
 
-export type Reply = { status: number; body: any };
+export type Reply = { status: number; body: any; location?: string | null };
 
 /** `{status, body}` of one API call. */
 export async function api(
   method: string,
   path: string,
-  options: { token?: string; body?: unknown; key?: string } = {},
+  options: { token?: string; body?: unknown; key?: string; redirect?: "manual" } = {},
 ): Promise<Reply> {
   const headers: Record<string, string> = {};
   if (options.token) headers.authorization = `Bearer ${options.token}`;
   if (options.key) headers["idempotency-key"] = options.key;
   if (options.body !== undefined) headers["content-type"] = "application/json";
   const bridge = await open("./Bridge.tsx", {
-    storage: { req: JSON.stringify({ method, url: `${base}${path}`, headers, body: options.body }) },
+    storage: { req: JSON.stringify({ method, url: `${base}${path}`, headers, body: options.body, redirect: options.redirect }) },
     network: "live",
   });
   await bridge.waitFor("text:/^res:/", { timeout: 20000 });
