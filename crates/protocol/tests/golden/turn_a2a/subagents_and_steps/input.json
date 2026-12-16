@@ -1,0 +1,149 @@
+{
+  "task_id": "tk_1",
+  "context_id": "th_1",
+  "events": [
+    {
+      "v": 1,
+      "seq": 1,
+      "thread_id": "th_1",
+      "task_id": "tk_1",
+      "run_id": "run_1",
+      "ts": "2026-12-16T10:00:01.000Z",
+      "event": {
+        "type": "RunStarted",
+        "reason": "prompt"
+      }
+    },
+    {
+      "v": 1,
+      "seq": 2,
+      "thread_id": "th_1",
+      "task_id": "tk_1",
+      "run_id": "run_1",
+      "ts": "2026-12-16T10:00:02.000Z",
+      "event": {
+        "type": "StepStarted",
+        "step_id": "implement",
+        "step_name": "Implement",
+        "iteration": 1
+      }
+    },
+    {
+      "v": 1,
+      "seq": 3,
+      "thread_id": "th_1",
+      "task_id": "tk_1",
+      "run_id": "run_1",
+      "ts": "2026-12-16T10:00:03.000Z",
+      "event": {
+        "type": "SubagentStarted",
+        "subagent_run_id": "sub_1",
+        "name": "reviewer",
+        "child_thread_id": "th_c1",
+        "child_task_id": "tk_c1",
+        "agent_id": "agt_codex",
+        "parent_tool_call_id": "tc_9"
+      }
+    },
+    {
+      "v": 1,
+      "seq": 4,
+      "thread_id": "th_1",
+      "task_id": "tk_1",
+      "run_id": "run_1",
+      "ts": "2026-12-16T10:00:04.000Z",
+      "event": {
+        "type": "SubagentFinished",
+        "subagent_run_id": "sub_1",
+        "result": {
+          "verdict": "ok"
+        }
+      }
+    },
+    {
+      "v": 1,
+      "seq": 5,
+      "thread_id": "th_1",
+      "task_id": "tk_1",
+      "run_id": "run_1",
+      "ts": "2026-12-16T10:00:05.000Z",
+      "event": {
+        "type": "SubagentStarted",
+        "subagent_run_id": "sub_2",
+        "name": "tester"
+      }
+    },
+    {
+      "v": 1,
+      "seq": 6,
+      "thread_id": "th_1",
+      "task_id": "tk_1",
+      "run_id": "run_1",
+      "ts": "2026-12-16T10:00:06.000Z",
+      "event": {
+        "type": "SubagentError",
+        "subagent_run_id": "sub_2",
+        "message": "timed out",
+        "code": "timeout"
+      }
+    },
+    {
+      "v": 1,
+      "seq": 7,
+      "thread_id": "th_1",
+      "task_id": "tk_1",
+      "run_id": "run_1",
+      "ts": "2026-12-16T10:00:07.000Z",
+      "event": {
+        "type": "StepFinished",
+        "step_id": "implement",
+        "step_name": "Implement",
+        "iteration": 1,
+        "outcome": "success"
+      }
+    },
+    {
+      "v": 1,
+      "seq": 8,
+      "thread_id": "th_1",
+      "task_id": "tk_1",
+      "run_id": "run_1",
+      "ts": "2026-12-16T10:00:08.000Z",
+      "event": {
+        "type": "Raw",
+        "source": "flow",
+        "event": {
+          "kind": "tick"
+        }
+      }
+    },
+    {
+      "v": 1,
+      "seq": 9,
+      "thread_id": "th_1",
+      "task_id": "tk_other",
+      "run_id": "run_9",
+      "ts": "2026-12-16T10:00:09.000Z",
+      "event": {
+        "type": "RunFinished",
+        "outcome": {
+          "type": "success"
+        }
+      }
+    },
+    {
+      "v": 1,
+      "seq": 10,
+      "thread_id": "th_1",
+      "task_id": "tk_1",
+      "run_id": "run_1",
+      "ts": "2026-12-16T10:00:10.000Z",
+      "event": {
+        "type": "RunFinished",
+        "outcome": {
+          "type": "success"
+        }
+      }
+    }
+  ]
+}

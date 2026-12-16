@@ -1,0 +1,364 @@
+{
+  "task_id": "tk_1",
+  "context_id": "th_1",
+  "events": [
+    {
+      "v": 1,
+      "seq": 1,
+      "thread_id": "th_1",
+      "task_id": null,
+      "run_id": null,
+      "ts": "2026-12-16T10:00:01.000Z",
+      "event": {
+        "type": "UserMessage",
+        "message_id": "msg_u1",
+        "parts": [
+          {
+            "type": "text",
+            "text": "fix the bug"
+          }
+        ],
+        "author": {
+          "kind": "user",
+          "id": "usr_1",
+          "name": "Sam"
+        }
+      }
+    },
+    {
+      "v": 1,
+      "seq": 2,
+      "thread_id": "th_1",
+      "task_id": "tk_1",
+      "run_id": "run_1",
+      "ts": "2026-12-16T10:00:02.000Z",
+      "event": {
+        "type": "RunStarted",
+        "reason": "prompt"
+      }
+    },
+    {
+      "v": 1,
+      "seq": 3,
+      "thread_id": "th_1",
+      "task_id": "tk_1",
+      "run_id": "run_1",
+      "ts": "2026-12-16T10:00:03.000Z",
+      "event": {
+        "type": "ReasoningMessageStart",
+        "message_id": "msg_r1",
+        "role": "reasoning"
+      }
+    },
+    {
+      "v": 1,
+      "seq": 4,
+      "thread_id": "th_1",
+      "task_id": "tk_1",
+      "run_id": "run_1",
+      "ts": "2026-12-16T10:00:04.000Z",
+      "event": {
+        "type": "ReasoningMessageContent",
+        "message_id": "msg_r1",
+        "delta": "Look at "
+      }
+    },
+    {
+      "v": 1,
+      "seq": 5,
+      "thread_id": "th_1",
+      "task_id": "tk_1",
+      "run_id": "run_1",
+      "ts": "2026-12-16T10:00:05.000Z",
+      "event": {
+        "type": "ReasoningMessageContent",
+        "message_id": "msg_r1",
+        "delta": "main.rs"
+      }
+    },
+    {
+      "v": 1,
+      "seq": 6,
+      "thread_id": "th_1",
+      "task_id": "tk_1",
+      "run_id": "run_1",
+      "ts": "2026-12-16T10:00:06.000Z",
+      "event": {
+        "type": "ReasoningMessageEnd",
+        "message_id": "msg_r1"
+      }
+    },
+    {
+      "v": 1,
+      "seq": 7,
+      "thread_id": "th_1",
+      "task_id": "tk_1",
+      "run_id": "run_1",
+      "ts": "2026-12-16T10:00:07.000Z",
+      "event": {
+        "type": "ToolCallStart",
+        "tool_call_id": "tc_1",
+        "title": "Read src/main.rs",
+        "kind": "read",
+        "status": "pending"
+      }
+    },
+    {
+      "v": 1,
+      "seq": 8,
+      "thread_id": "th_1",
+      "task_id": "tk_1",
+      "run_id": "run_1",
+      "ts": "2026-12-16T10:00:08.000Z",
+      "event": {
+        "type": "ToolCallArgs",
+        "tool_call_id": "tc_1",
+        "raw_input": {
+          "path": "src/main.rs"
+        }
+      }
+    },
+    {
+      "v": 1,
+      "seq": 9,
+      "thread_id": "th_1",
+      "task_id": "tk_1",
+      "run_id": "run_1",
+      "ts": "2026-12-16T10:00:09.000Z",
+      "event": {
+        "type": "ToolCallResult",
+        "tool_call_id": "tc_1",
+        "content": [
+          {
+            "type": "text",
+            "text": "fn main() {}"
+          }
+        ]
+      }
+    },
+    {
+      "v": 1,
+      "seq": 10,
+      "thread_id": "th_1",
+      "task_id": "tk_1",
+      "run_id": "run_1",
+      "ts": "2026-12-16T10:00:10.000Z",
+      "event": {
+        "type": "ToolCallEnd",
+        "tool_call_id": "tc_1",
+        "status": "completed"
+      }
+    },
+    {
+      "v": 1,
+      "seq": 11,
+      "thread_id": "th_1",
+      "task_id": "tk_1",
+      "run_id": "run_1",
+      "ts": "2026-12-16T10:00:11.000Z",
+      "event": {
+        "type": "Activity",
+        "activity_id": "plan",
+        "activity_type": "plan",
+        "mode": "snapshot",
+        "content": {
+          "entries": [
+            {
+              "content": "Fix the bug",
+              "priority": "high",
+              "status": "in_progress"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "v": 1,
+      "seq": 12,
+      "thread_id": "th_1",
+      "task_id": "tk_1",
+      "run_id": "run_1",
+      "ts": "2026-12-16T10:00:12.000Z",
+      "event": {
+        "type": "Activity",
+        "activity_id": "tc_1:policy",
+        "activity_type": "policy",
+        "mode": "snapshot",
+        "content": {
+          "tool_call_id": "tc_1",
+          "decision": "allow",
+          "rule": "read-only"
+        }
+      }
+    },
+    {
+      "v": 1,
+      "seq": 13,
+      "thread_id": "th_1",
+      "task_id": null,
+      "run_id": null,
+      "ts": "2026-12-16T10:00:13.000Z",
+      "event": {
+        "type": "StateDelta",
+        "scope": "session",
+        "patch": [
+          {
+            "op": "replace",
+            "path": "/mode",
+            "value": "code"
+          }
+        ]
+      }
+    },
+    {
+      "v": 1,
+      "seq": 14,
+      "thread_id": "th_1",
+      "task_id": null,
+      "run_id": null,
+      "ts": "2026-12-16T10:00:14.000Z",
+      "event": {
+        "type": "StateDelta",
+        "scope": "usage",
+        "patch": [
+          {
+            "op": "replace",
+            "path": "/context_used",
+            "value": 1200
+          }
+        ]
+      }
+    },
+    {
+      "v": 1,
+      "seq": 15,
+      "thread_id": "th_1",
+      "task_id": null,
+      "run_id": null,
+      "ts": "2026-12-16T10:00:15.000Z",
+      "event": {
+        "type": "StateDelta",
+        "scope": "thread",
+        "patch": [
+          {
+            "op": "replace",
+            "path": "/title",
+            "value": "Bug"
+          }
+        ]
+      }
+    },
+    {
+      "v": 1,
+      "seq": 16,
+      "thread_id": "th_1",
+      "task_id": "tk_1",
+      "run_id": "run_1",
+      "ts": "2026-12-16T10:00:16.000Z",
+      "event": {
+        "type": "TextMessageStart",
+        "message_id": "msg_a1",
+        "role": "assistant"
+      }
+    },
+    {
+      "v": 1,
+      "seq": 17,
+      "thread_id": "th_1",
+      "task_id": "tk_1",
+      "run_id": "run_1",
+      "ts": "2026-12-16T10:00:17.000Z",
+      "event": {
+        "type": "TextMessageContent",
+        "message_id": "msg_a1",
+        "delta": "Fixed "
+      }
+    },
+    {
+      "v": 1,
+      "seq": 18,
+      "thread_id": "th_1",
+      "task_id": "tk_1",
+      "run_id": "run_1",
+      "ts": "2026-12-16T10:00:18.000Z",
+      "event": {
+        "type": "TextMessageContent",
+        "message_id": "msg_a1",
+        "delta": "it."
+      }
+    },
+    {
+      "v": 1,
+      "seq": 19,
+      "thread_id": "th_1",
+      "task_id": "tk_1",
+      "run_id": "run_1",
+      "ts": "2026-12-16T10:00:19.000Z",
+      "event": {
+        "type": "TextMessageEnd",
+        "message_id": "msg_a1"
+      }
+    },
+    {
+      "v": 1,
+      "seq": 20,
+      "thread_id": "th_1",
+      "task_id": null,
+      "run_id": null,
+      "ts": "2026-12-16T10:00:20.000Z",
+      "event": {
+        "type": "Presence",
+        "machine_id": "mch_1",
+        "state": "online",
+        "since": "2026-12-16T09:00:00.000Z"
+      }
+    },
+    {
+      "v": 1,
+      "seq": 21,
+      "thread_id": "th_1",
+      "task_id": "tk_1",
+      "run_id": "run_1",
+      "ts": "2026-12-16T10:00:21.000Z",
+      "event": {
+        "type": "RunFinished",
+        "outcome": {
+          "type": "success",
+          "stop_reason": "end_turn"
+        }
+      }
+    },
+    {
+      "v": 1,
+      "seq": 22,
+      "thread_id": "th_1",
+      "task_id": null,
+      "run_id": null,
+      "ts": "2026-12-16T10:00:22.000Z",
+      "event": {
+        "type": "StateDelta",
+        "scope": "usage",
+        "patch": [
+          {
+            "op": "replace",
+            "path": "/context_used",
+            "value": 1300
+          }
+        ]
+      }
+    },
+    {
+      "v": 1,
+      "seq": 23,
+      "thread_id": "th_1",
+      "task_id": "tk_1",
+      "run_id": "run_1",
+      "ts": "2026-12-16T10:00:23.000Z",
+      "event": {
+        "type": "TextMessageStart",
+        "message_id": "msg_late",
+        "role": "assistant"
+      }
+    }
+  ]
+}

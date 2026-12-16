@@ -1,0 +1,43 @@
+{
+  "items": [
+    {
+      "statusUpdate": {
+        "taskId": "tk_1",
+        "contextId": "th_1",
+        "status": {
+          "state": "TASK_STATE_WORKING",
+          "timestamp": "2026-12-16T10:00:01.000Z"
+        },
+        "metadata": {
+          "ext/seq": 1
+        }
+      }
+    },
+    {
+      "statusUpdate": {
+        "taskId": "tk_1",
+        "contextId": "th_1",
+        "status": {
+          "state": "TASK_STATE_CANCELED",
+          "message": {
+            "messageId": "tk_1:status",
+            "contextId": "th_1",
+            "taskId": "tk_1",
+            "role": "ROLE_AGENT",
+            "parts": [
+              {
+                "text": "cancelled by Sam"
+              }
+            ]
+          },
+          "timestamp": "2026-12-16T10:00:04.000Z"
+        },
+        "metadata": {
+          "ext/seq": 4
+        }
+      }
+    }
+  ],
+  "state": "TASK_STATE_CANCELED",
+  "ended": true
+}

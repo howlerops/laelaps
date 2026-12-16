@@ -588,7 +588,8 @@ A client sends `Authorization: Bearer sma_...` (**401** without a live key; anot
 is **404**) to:
 
 - **`GET /a2a/agents/{id}/.well-known/agent-card.json`**: the agent's card, with one JSON-RPC
-  interface at `/a2a/agents/{id}`, bearer auth, the skills, and no streaming or push yet.
+  interface at `/a2a/agents/{id}`, bearer auth, the skills, `capabilities.streaming: true`
+  (M1A-005b) and no push yet.
 - **`POST /a2a/agents/{id}`**: one JSON-RPC 2.0 request with header `A2A-Version: 1.0` (a missing
   or other version is `VersionNotSupportedError`). Errors are JSON-RPC errors in a 200 answer.
   - `SendMessage` with a user message of text parts (another part kind is
@@ -600,7 +601,16 @@ is **404**) to:
     answer is the task as it stands.
   - `GetTask` `{ "id", "historyLength"? }` projects the thread's TurnEvents for that task to an A2A
     task (`TaskNotFoundError` for a task the key's org did not make).
-  - Streaming, push notifications, `ListTasks`, `CancelTask` and the extended card answer
+  - `SendStreamingMessage` (params as `SendMessage`) and `SubscribeToTask` `{ "id" }` (M1A-005b)
+    answer `text/event-stream`, one `data: <JSON-RPC response>` frame per item: the task as it
+    stands first, then a `statusUpdate` or `artifactUpdate` for each TurnEvent of the task after
+    it, in log order. The stream ends when the task reaches a final state (a task already final
+    answers itself alone); a client that loses it subscribes again. Every update carries
+    `metadata["ext/seq"]`, the event's `seq`, so a reader can drop repeats. How each TurnEvent
+    maps (text, tools, diffs in 2000-line chunks, interrupts, usage, subagents, checkpoints) is
+    in [a2a-ext.md](a2a-ext.md). Errors before the stream opens (bad version, bad params, an
+    unknown task) are a plain JSON-RPC error answer.
+  - Push notifications, `ListTasks`, `CancelTask` and the extended card answer
     `UnsupportedOperationError` (or the matching A2A error) for now.
 
 A2A calls have no person to audit; the `a2a_tasks` table is their record.

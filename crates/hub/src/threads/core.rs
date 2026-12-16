@@ -1240,6 +1240,25 @@ impl<S: ThreadStore> ThreadCore<S> {
         Ok(Reply::new(200, json!({ "events": events })))
     }
 
+    /// `GET /internal/threads/{id}/tasks/{task}/stream` (M1A-005b): the replay half of an A2A
+    /// task stream, as NDJSON. One line per envelope of the task above the retention floor,
+    /// without raw payloads, then `{"head":N}`. The Thread DO then sends every envelope it
+    /// appends, one line each, and the A2A Worker maps them (`a2a_edge::server::stream`).
+    pub fn task_stream_replay(&self, task_id: &str) -> Result<String, ApiError> {
+        self.ensure_exists()?;
+        let floor = self.event_floor()?;
+        let mut text = String::new();
+        for mut envelope in self.store.read_range(floor + 1, self.head)? {
+            if envelope.task_id.as_deref() != Some(task_id) {
+                continue;
+            }
+            envelope.raw = None;
+            text.push_str(&ndjson_line(&envelope));
+        }
+        text.push_str(&format!("{{\"head\":{}}}\n", self.head));
+        Ok(text)
+    }
+
     /// `POST /internal/threads/{id}/import` (M2-015b, docs/ops/dr.md): rebuilds a thread from a
     /// backup. `info` is the thread info the backup kept (`machine_id`, `agent`, `workspace`,
     /// `permission_mode`, `title`); `events` is its exported log in `seq` order. Each envelope
@@ -2392,3 +2411,10 @@ const IMPORT_INFO_KEYS: &[&str] = &[
     "parent",
     "budget_usd",
 ];
+
+/// One envelope as an NDJSON line, without its raw payload (M1A-005b).
+pub fn ndjson_line(envelope: &Envelope) -> String {
+    let mut line = serde_json::to_string(envelope).unwrap_or_default();
+    line.push('\n');
+    line
+}

@@ -380,3 +380,4 @@
 2026-12-16 wave F part 15: M2-004a done (A2A routes in sm-hub-a2a, hub forwards by service binding; hub 33 KB under budget, M2-004b added for the last 7 KB). Leader did it itself.
 2026-12-16 wave F part 16: M2-004 agent registry done (byo URL guard with DNS-over-HTTPS, card fetch with cache headers, signed cards verified and key pinned; runs in the A2A Worker). Leader did it itself.
 2026-12-16 wave F part 17: M2-004b done (GitHub sign-in routes moved to the A2A Worker, redirects handed back unfollowed; hub headroom 53 KB). Leader did it itself.
+2026-12-16 wave F part 18: M1A-005b done (A2A streaming: TurnEvent mapping with golden tests, SendStreamingMessage and SubscribeToTask over the Thread DO log; hub 53 KB under budget). Leader did it itself.

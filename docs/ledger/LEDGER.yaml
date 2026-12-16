@@ -870,6 +870,7 @@ items:
     title: 'A2A edge OUT: TurnEvent→A2A mapping + SendStreamingMessage + SubscribeToTask (SSE)'
     milestone: M1a
     phase: P5
+    status: "done"
     size: M
     risk: high
     deps: [M1A-005a, M1A-006a]
@@ -889,6 +890,7 @@ items:
     verify:
       - 'cargo test -p protocol --test golden_turn_a2a'
       - 'bash scripts/hub-test.sh a2a_stream'
+    evidence: 'PR (wave F part 18): turn_a2a mapper + golden (6 cases, 5k-line diff in 3 chunks), a2a-edge TaskStream, Thread DO NDJSON task stream, A2A Worker SSE; hub-test a2a_stream 2 passed, a2a_basic 2, agui 3; tracer PASS, hub 995,549 gzip (53 KB under budget). Report docs/ledger/reports/M1A-005b.md'
 
   - id: M1A-005c
     title: 'A2A edge OUT: ListTasks, CancelTask, extension negotiation'

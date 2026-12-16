@@ -60,7 +60,8 @@ pub struct Thread {
 /// One open `text/event-stream` answer.
 struct SseSink {
     tx: UnboundedSender<Result<Vec<u8>, worker::Error>>,
-    projector: agui_edge::Projector,
+    /// `None` for an A2A task stream (M1A-005b): NDJSON, one line per envelope.
+    projector: Option<agui_edge::Projector>,
     /// For a `POST .../runs` stream: the task whose run's end closes it.
     until: Option<String>,
 }
@@ -96,6 +97,10 @@ impl DurableObject for Thread {
                 Ok(after) => self.agui_stream(&thread_id, after, None),
                 Err(error) => json_error(&error),
             };
+        }
+
+        if method == Method::Get && path.starts_with("/internal/") && path.ends_with("/stream") {
+            return self.task_stream(&thread_id, &path);
         }
 
         let body = if matches!(method, Method::Get | Method::Head) {
@@ -508,7 +513,7 @@ impl Thread {
         if !replay.ended {
             self.sse.borrow_mut().push(SseSink {
                 tx,
-                projector: replay.projector,
+                projector: Some(replay.projector),
                 until,
             });
         }
@@ -521,6 +526,32 @@ impl Thread {
         Ok(response)
     }
 
+    /// `GET /internal/threads/{id}/tasks/{task}/stream` (M1A-005b): the task's stored envelopes,
+    /// `{"head":N}`, then every appended envelope, as NDJSON. The A2A Worker reads it and closes
+    /// it when the task is final; a closed stream is dropped at the next append.
+    fn task_stream(&self, thread_id: &str, path: &str) -> worker::Result<Response> {
+        let segments: Vec<&str> = path.trim_matches('/').split('/').collect();
+        let ["internal", "threads", _, "tasks", task_id, "stream"] = segments.as_slice() else {
+            return json_error(&ApiError::not_found(format!("no route for {path}")));
+        };
+        let replay = match self.with_core(thread_id, |core| core.task_stream_replay(task_id)) {
+            Ok(Ok(replay)) => replay,
+            Ok(Err(error)) | Err(error) => return json_error(&error),
+        };
+        let (tx, rx) = unbounded::<Result<Vec<u8>, worker::Error>>();
+        let _ = tx.unbounded_send(Ok(replay.into_bytes()));
+        self.sse.borrow_mut().push(SseSink {
+            tx,
+            projector: None,
+            until: None,
+        });
+        let mut response = Response::from_stream(rx)?;
+        let headers = response.headers_mut();
+        headers.set("Content-Type", "application/x-ndjson")?;
+        headers.set("Cache-Control", "no-store")?;
+        Ok(response)
+    }
+
     /// Feeds appended envelopes to the open AG-UI streams; drops the ones whose client went
     /// away or whose run ended.
     fn feed_sse(&self, appended: &[Envelope]) {
@@ -529,7 +560,14 @@ impl Thread {
         }
         self.sse.borrow_mut().retain_mut(|sink| {
             for envelope in appended {
-                let text = agui::frames(&mut sink.projector, envelope);
+                let text = match sink.projector.as_mut() {
+                    Some(projector) => agui::frames(projector, envelope),
+                    None => {
+                        let mut envelope = envelope.clone();
+                        envelope.raw = None;
+                        crate::threads::ndjson_line(&envelope)
+                    }
+                };
                 if !text.is_empty() && sink.tx.unbounded_send(Ok(text.into_bytes())).is_err() {
                     return false;
                 }
