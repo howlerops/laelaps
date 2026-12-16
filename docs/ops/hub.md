@@ -62,7 +62,11 @@ Redeploy it when its code changes.
 
 The Flow DO Worker (`crates/flows-worker`, M5C-002) is deployed by the same workflow, just before the
 hub: `wrangler deploy --env production` in `crates/flows-worker` (Worker `sm-hub-flows-production`, no
-secrets, no other bindings). The hub's `FLOW` binding names its `Flow` class by `script_name`. It is a
+secrets). Since M5C-003b it binds the A2A Worker (`A2A`, service `sm-hub-a2a-production`) to run
+flows' agent steps, and a binding to a Worker that does not exist yet fails a deploy. So on the
+first deploy, when `sm-hub-a2a-production` is missing, the workflow deploys the Flow DO Worker
+`--env bootstrap` (the same Worker without `A2A`) first and `--env production` again after the A2A
+Worker exists; until then a first deploy's agent steps fail. The hub's `FLOW` binding names its `Flow` class by `script_name`. It is a
 Worker of its own so the flow engine (YAML, CEL, the step state machine, about 520 KiB gzip'd) stays
 out of the hub's bundle, which the tracer holds under 1 MiB gzip'd; the tracer checks the Flow DO
 Worker's bundle against the same budget.

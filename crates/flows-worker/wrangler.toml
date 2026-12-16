@@ -25,6 +25,12 @@ class_name = "Flow"
 tag = "v1"
 new_sqlite_classes = ["Flow"]
 
+# M5C-003b: agent steps ask the A2A Worker (crates/a2a-worker), which has no public URL, for the
+# run's org's agents and their child tasks (`/internal/flow-agents/*`).
+[[services]]
+binding = "A2A"
+service = "sm-hub-a2a"
+
 # ---- Production --------------------------------------------------------------------------------
 
 [env.production]
@@ -35,5 +41,24 @@ name = "FLOW"
 class_name = "Flow"
 
 [[env.production.migrations]]
+tag = "v1"
+new_sqlite_classes = ["Flow"]
+
+[[env.production.services]]
+binding = "A2A"
+service = "sm-hub-a2a-production"
+
+# The first deploy only: the same Worker without the A2A binding, since sm-hub-a2a-production
+# does not exist yet (a binding to a missing Worker fails the deploy). deploy-hub.yml deploys it
+# first and [env.production] after the A2A Worker. Until then an agent step fails (no binding).
+[env.bootstrap]
+name = "sm-hub-flows-production"
+build = { cwd = "../flows-worker", command = "env ${HUB_WASM_TARGET_DIR:+CARGO_TARGET_DIR=$HUB_WASM_TARGET_DIR} worker-build --profile wasm-release && ${HUB_STRIP_BIN:-${CARGO_TARGET_DIR:-../../target}/debug/cli} wasm strip-names build/index_bg.wasm" }
+
+[[env.bootstrap.durable_objects.bindings]]
+name = "FLOW"
+class_name = "Flow"
+
+[[env.bootstrap.migrations]]
 tag = "v1"
 new_sqlite_classes = ["Flow"]

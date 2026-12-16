@@ -688,6 +688,29 @@ With a key, as for agents:
     task first, then an `artifactUpdate` as each step finishes and a `statusUpdate` as the run's
     state changes, and ends when the run does. `CancelTask` cancels the run.
 
+**Agent steps of a flow** (M5C-003b; `crates/hub/src/a2a/flow_steps.rs`). An `agent:` step of a
+run in the Flow DO picks an agent of the run's org with the step's selector (`id:`, `label:` or
+`skill:`; a published local agent, or an outside agent of §5.16) and asks it in a thread of its own,
+under the run's actor. A local agent gets a new thread on its machine; an outside agent is asked as
+in §5.16. The child's thread and task ids are derived from the step's idempotency key, so a
+restarted Flow DO starts nothing twice. A reply that misses the step's `output.schema` is sent
+back once with what was wrong; the step then ends with the reply's JSON at
+`steps.<id>.output.output` and the child task at `steps.<id>.output.task`, and the run's
+`SubagentStarted` carries the child's thread and task. The Flow DO reaches these through its `A2A`
+service binding (`/internal/flow-agents/{candidates|schema|start|run|status|cancel}`), never from
+outside.
+
+An `output.schema` that is not inline JSON names one of the org's saved schemas:
+
+**`GET /v1/a2a/schemas`** (member) → 200 `{ "schemas": [{ "name", "schema", "updated_at_ms" }] }`.
+
+**`PUT /v1/a2a/schemas/{name}`** (admin) `{ "schema" }` → 200 `{ "schema": { "name", "schema" } }`.
+`name` is 1-64 of `[a-z0-9_.-]`; `schema` is a JSON Schema object of at most 16 KiB; at most 100
+per org (**409** `too_many`). Audited `flow_schema.set`.
+
+**`DELETE /v1/a2a/schemas/{name}`** (admin) → 200 `{ "deleted" }`; **404** if there is none. Audited
+`flow_schema.delete`.
+
 A2A calls have no person to audit; the `a2a_tasks` table is their record.
 
 ### 5.16 Agent registry (edge in)

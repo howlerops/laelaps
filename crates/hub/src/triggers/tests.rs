@@ -29,7 +29,17 @@ struct Runs {
 }
 
 impl FlowRuns for Runs {
-    async fn start(&self, run_id: &str, flow: &str, inputs: &Value) -> Result<(), ApiError> {
+    async fn start(
+        &self,
+        org_id: &str,
+        run_id: &str,
+        flow: &str,
+        inputs: &Value,
+    ) -> Result<(), ApiError> {
+        assert!(
+            org_id.starts_with("org_"),
+            "a run starts for the trigger's org"
+        );
         if *self.refuse.borrow() {
             return Err(ApiError::invalid_request("flow: bad YAML"));
         }

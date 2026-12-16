@@ -6334,6 +6334,8 @@ items:
     title: 'Flow DO runs agent steps: picks from the registry, starts the child task, reads the reply with one correction'
     milestone: M5c
     phase: P6
+    status: "done"
+    evidence: 'Flow DO agent steps through its A2A service binding (/internal/flow-agents/*, crates/hub/src/a2a/flow_steps.rs): candidates are the org''s published local agents and outside agents, flow::steps::agent::pick chooses, the child thread and task ids derive from the idempotency key (restart starts nothing twice), local agents get a new thread on their machine, outside agents are asked as in §5.16; a reply missing the schema is sent back once; the step ends with the reply JSON and the child task, and the run state and SubagentStarted carry the child ids. Named schemas from the org (/v1/a2a/schemas, migration 0032). First deploy deploys sm-hub-flows twice (bootstrap without A2A). hub-test flow_agent_step 2 passed. Report: docs/ledger/reports/M5C-003b.md'
     size: M
     risk: medium
     deps: [M5C-003, M5C-010]

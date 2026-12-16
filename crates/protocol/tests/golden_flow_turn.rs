@@ -265,6 +265,46 @@ fn agent_retry_failed() {
 }
 
 #[test]
+fn an_agent_attempt_names_its_child_task() {
+    // M5C-003b: the Flow DO shows a running agent row's child task; SubagentStarted carries it.
+    let mut input = read_json(&golden_dir().join("agent_retry_failed/input.json"));
+    for step in input["steps"].as_array_mut().expect("steps") {
+        let Some(rows) = step["state"]["steps"].as_array_mut() else {
+            continue;
+        };
+        for row in rows {
+            let attempt = row["attempt"].as_u64().unwrap_or(1);
+            row["child"] = serde_json::json!({
+                "agent_id": "agt_review",
+                "thread_id": format!("th_child{attempt}"),
+                "task_id": format!("tk_child{attempt}"),
+            });
+        }
+    }
+    let log = execute(&input);
+    let started: Vec<_> = log
+        .iter()
+        .filter_map(|e| match &e.event {
+            Event::SubagentStarted(s) => Some(s),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(started.len(), 2);
+    for (i, s) in started.iter().enumerate() {
+        let n = i + 1;
+        assert_eq!(s.agent_id.as_deref(), Some("agt_review"));
+        assert_eq!(
+            s.child_thread_id.as_deref(),
+            Some(format!("th_child{n}").as_str())
+        );
+        assert_eq!(
+            s.child_task_id.as_deref(),
+            Some(format!("tk_child{n}").as_str())
+        );
+    }
+}
+
+#[test]
 fn every_golden_directory_has_a_test() {
     let mut on_disk: Vec<String> = fs::read_dir(golden_dir())
         .expect("golden dir")

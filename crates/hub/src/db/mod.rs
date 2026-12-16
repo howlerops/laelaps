@@ -147,6 +147,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0031_relayed_agents.sql",
         include_str!("../../migrations/0031_relayed_agents.sql"),
     ),
+    (
+        "0032_flow_schemas.sql",
+        include_str!("../../migrations/0032_flow_schemas.sql"),
+    ),
 ];
 
 /// One result row: column name to JSON value (what D1 returns for an object row).

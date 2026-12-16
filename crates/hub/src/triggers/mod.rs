@@ -59,9 +59,11 @@ pub const SWEEP_CRON: &str = "*/5 * * * *";
 
 /// What starts and reads flow runs: the Flow Durable Object on the Worker, a fake in tests.
 pub trait FlowRuns {
-    /// Starts run `run_id` of `flow` (YAML) with `inputs`. A flow the engine refuses is `400`.
+    /// Starts run `run_id` of `flow` (YAML) with `inputs`, for `org_id` (whose agents its agent
+    /// steps ask, M5C-003b). A flow the engine refuses is `400`.
     fn start(
         &self,
+        org_id: &str,
         run_id: &str,
         flow: &str,
         inputs: &Value,
@@ -828,7 +830,10 @@ pub async fn fire(
         inputs.insert(key.clone(), value.clone());
     }
     let inputs = Value::Object(inputs);
-    if let Err(error) = runs.start(&run_id, &trigger.flow, &inputs).await {
+    if let Err(error) = runs
+        .start(&trigger.org_id, &run_id, &trigger.flow, &inputs)
+        .await
+    {
         db.execute(
             "DELETE FROM flow_trigger_fires WHERE trigger_id = ? AND fire_key = ?",
             &[trigger.id.as_str().into(), fire_key.into()],

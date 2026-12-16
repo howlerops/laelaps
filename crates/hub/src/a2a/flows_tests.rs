@@ -48,10 +48,12 @@ impl FlowHost for Host {
 
     async fn start(
         &self,
+        org_id: &str,
         run_id: &str,
         flow: &str,
         inputs: &Map<String, Value>,
     ) -> Result<(), ApiError> {
+        assert!(!org_id.is_empty(), "a run starts for the caller's org");
         if *self.refuse_start.borrow() {
             return Err(ApiError::invalid_request("input task is required"));
         }

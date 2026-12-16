@@ -7,7 +7,9 @@ use serde::Deserialize;
 use serde_json::Value;
 use worker::{SqlStorage, SqlStorageValue};
 
-const SCHEMA: [&str; 2] = [
+use crate::agent::TaskRow;
+
+const SCHEMA: [&str; 4] = [
     "CREATE TABLE IF NOT EXISTS flow_runs (
        run_id TEXT PRIMARY KEY, status TEXT NOT NULL, created_ms INTEGER NOT NULL,
        updated_ms INTEGER NOT NULL, json TEXT NOT NULL)",
@@ -16,6 +18,10 @@ const SCHEMA: [&str; 2] = [
        attempt INTEGER NOT NULL, status TEXT NOT NULL, output TEXT,
        idempotency_key TEXT NOT NULL, started_ms INTEGER NOT NULL, due_ms INTEGER,
        json TEXT NOT NULL, PRIMARY KEY (run_id, step_id, iteration))",
+    // M5C-003b: the run's org (whose agents its agent steps ask) and other run facts.
+    "CREATE TABLE IF NOT EXISTS flow_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+    // M5C-003b: an agent step's open attempt (crate::agent::TaskRow), keyed by its idempotency key.
+    "CREATE TABLE IF NOT EXISTS agent_tasks (key TEXT PRIMARY KEY, json TEXT NOT NULL)",
 ];
 
 pub struct SqlFlowStore {
@@ -61,6 +67,81 @@ impl SqlFlowStore {
             .to_array()
             .map_err(|e| e.to_string())?;
         Ok(rows.into_iter().map(|row| row.json).collect())
+    }
+}
+
+/// The run's facts and its agent steps' open attempts (M5C-003b), beside the engine's tables.
+pub struct AgentStore {
+    sql: SqlStorage,
+}
+
+#[derive(Deserialize)]
+struct MetaRow {
+    value: String,
+}
+
+impl AgentStore {
+    /// Over the same database as [`SqlFlowStore::open`], which made the tables.
+    pub fn new(sql: SqlStorage) -> Self {
+        Self { sql }
+    }
+
+    fn run(&self, query: &str, bindings: Vec<SqlStorageValue>) -> Result<(), String> {
+        self.sql
+            .exec(query, Some(bindings))
+            .map_err(|e| e.to_string())?
+            .to_array::<Value>()
+            .map(drop)
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn meta(&self, key: &str) -> Option<String> {
+        let rows: Vec<MetaRow> = self
+            .sql
+            .exec(
+                "SELECT value FROM flow_meta WHERE key = ?",
+                Some(vec![text(key)]),
+            )
+            .ok()?
+            .to_array()
+            .ok()?;
+        rows.into_iter().next().map(|row| row.value)
+    }
+
+    pub fn set_meta(&self, key: &str, value: &str) -> Result<(), String> {
+        self.run(
+            "INSERT INTO flow_meta (key, value) VALUES (?, ?)
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            vec![text(key), text(value)],
+        )
+    }
+
+    pub fn rows(&self) -> Vec<TaskRow> {
+        let rows: Vec<JsonRow> = self
+            .sql
+            .exec("SELECT json FROM agent_tasks ORDER BY key", None)
+            .and_then(|cursor| cursor.to_array())
+            .unwrap_or_default();
+        rows.into_iter()
+            .filter_map(|row| serde_json::from_str(&row.json).ok())
+            .collect()
+    }
+
+    pub fn has(&self, key: &str) -> bool {
+        self.rows().iter().any(|row| row.key == key)
+    }
+
+    pub fn save(&self, row: &TaskRow) -> Result<(), String> {
+        let json = serde_json::to_string(row).map_err(|e| e.to_string())?;
+        self.run(
+            "INSERT INTO agent_tasks (key, json) VALUES (?, ?)
+             ON CONFLICT (key) DO UPDATE SET json = excluded.json",
+            vec![text(&row.key), text(&json)],
+        )
+    }
+
+    pub fn remove(&self, key: &str) -> Result<(), String> {
+        self.run("DELETE FROM agent_tasks WHERE key = ?", vec![text(key)])
     }
 }
 
