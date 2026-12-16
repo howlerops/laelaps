@@ -199,6 +199,31 @@ the ticket on the upgrade. A missing, reused, expired or other-thread ticket →
 The session token never appears in a URL, and the ticket never appears in logs or audit
 details. A ticket whose session was revoked before use is refused.
 
+### 5.2b Delete a thread
+
+**`DELETE /v1/threads/{thread_id}`** (admin, `Idempotency-Key`, audited as `thread.delete`) → 204.
+The delete removes the thread's content (M2-012b):
+
+- the Thread DO drops its event log, runs, states, tasks, interrupts, queued commands and
+  idempotency records; it keeps only the `deleted` mark and the host info (machine, agent,
+  workspace), so every `/v1/threads/{thread_id}/...` route answers 404, a repeat delete included;
+- the task index keeps a tombstone row (`deleted_at` set, the title and open interrupts blank),
+  so the list leaves the thread out and the Worker answers 404 before reaching the DO;
+- every hub attachment a prompt named (`/v1/attachments/{org_id}/{attachment_id}` URLs of the
+  thread's own org) loses its R2 object and its D1 row, so its signed URLs answer 404;
+- open subscriptions are closed (1000 `thread deleted`);
+- a task the runner is running gets a `cancel` command; its late output is accepted and dropped.
+
+The audit log keeps the `thread.*` rows (they name ids, not content).
+
+### 5.2c Export a thread
+
+**`GET /v1/threads/{thread_id}/export`** (member, audited as `thread.export`) → 200
+`Content-Type: application/x-ndjson`, `Cache-Control: no-store`: the stored event log as JSONL,
+one turn-event envelope per line in `seq` order, each line ending in `\n`. Secrets are redacted
+before events are stored (M2-012), so the export is redacted too. 404 for an unknown or deleted
+thread.
+
 ### 5.3 Prompts and pending tasks
 
 **`POST /v1/threads/{thread_id}/prompts`**
@@ -382,6 +407,30 @@ Hub configuration: var `GITHUB_CLIENT_ID`, Worker secret `GITHUB_CLIENT_SECRET`,
 `HUB_PUBLIC_URL` (default: the request's origin). `GITHUB_API_BASE` (dev and tests only) points
 authorize, token and user at a mock GitHub; unset means github.com and api.github.com. Unset client
 id: **503 `not_configured`**.
+
+### 5.10 Approval presets
+
+A preset lets the approvals in one workspace be allowed without asking: those of one ACP tool
+kind (`read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`, `switch_mode`,
+`other`), those of one tool call title, or those matching both. `workspace` is the thread's
+`workspace.path`; `machine_id` narrows it to one machine (absent: any machine). A client adds one
+when someone answers an approval with an `allow_always` option (client-core
+`preset_for_answer`); the runner's auto-allow (M4-008) reads them and resolves a matching
+interrupt with `resolved_by {kind:"policy"}`. Presets only allow; a refusal is never remembered.
+
+**`GET /v1/presets?workspace=&machine_id=`** (viewer) → 200 `{ "presets": [ { "id", "workspace",
+"machine_id", "tool_kind", "title", "decision": "allow", "created_by", "created_at_ms" } ] }`,
+oldest first. Absent fields are `null`. With `machine_id`, that machine's presets and those for
+any machine. An unknown query parameter is **400 `invalid_request`**.
+
+**`POST /v1/presets`** (member) `{ "workspace", "machine_id"?, "tool_kind"?, "title"? }` → **201**
+`{ "preset": {...} }`, or **200** with the existing preset when one says the same. `workspace`
+(at most 1024 characters) and one of `tool_kind` or `title` (at most 512) are required; another
+field, an unknown kind or a wrong type is **400 `invalid_request`**. An org keeps at most 1000
+presets (**409 `conflict`** past that). Audited as `preset.create`.
+
+**`DELETE /v1/presets/{id}`** (member) → 200 `{ "deleted": id }`; an id of another org, or one
+already deleted, is **404**. Audited as `preset.delete`.
 
 ## 6. Who emits what
 

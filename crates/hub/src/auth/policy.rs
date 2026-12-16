@@ -54,6 +54,8 @@ pub fn thread_policy(method: &str, path: &str) -> Option<Policy> {
         (false, "POST", ["subscribe-ticket"]) => make(Role::Viewer, None, None),
         (false, "PATCH", []) => make(Role::Member, Some("thread.update"), None),
         (false, "DELETE", []) => make(Role::Admin, Some("thread.delete"), None),
+        // The transcript leaves the hub, so it is audited and needs member (M2-012a).
+        (false, "GET", ["export"]) => make(Role::Member, Some("thread.export"), None),
         (false, "POST", ["prompts"]) => make(Role::Member, Some("thread.prompt"), None),
         (false, "POST", ["cancel"]) => make(Role::Member, Some("thread.cancel"), None),
         (false, "POST", ["session"]) => make(Role::Member, Some("thread.session"), None),
@@ -106,6 +108,27 @@ pub fn member_policy(method: &str, path: &str) -> Option<OrgPolicy> {
         ("POST", ["v1", "invites"]) => make(Role::Admin, Some("member.invite"), None),
         ("DELETE", ["v1", "invites", invite_id]) => {
             make(Role::Admin, Some("member.invite.revoke"), Some(invite_id))
+        }
+        _ => None,
+    }
+}
+
+/// The policy of an approval preset route (client-api.md §5.10), or `None` if it is not one.
+/// Viewers read; members add and delete.
+pub fn preset_policy(method: &str, path: &str) -> Option<OrgPolicy> {
+    let segments: Vec<&str> = path.trim_matches('/').split('/').collect();
+    let make = |role, action, target: Option<&str>| {
+        Some(OrgPolicy {
+            role,
+            action,
+            target: target.map(str::to_owned),
+        })
+    };
+    match (method, segments.as_slice()) {
+        ("GET", ["v1", "presets"]) => make(Role::Viewer, None, None),
+        ("POST", ["v1", "presets"]) => make(Role::Member, Some("preset.create"), None),
+        ("DELETE", ["v1", "presets", preset_id]) => {
+            make(Role::Member, Some("preset.delete"), Some(preset_id))
         }
         _ => None,
     }

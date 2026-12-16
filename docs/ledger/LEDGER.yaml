@@ -3157,6 +3157,7 @@ items:
     title: 'hub: retention via Cron Triggers, secret redaction before persistence, delete/export'
     milestone: M2
     phase: P4
+    status: "done"
     deps: [M2-008, M2-016]
     paths:
       - 'crates/hub/src/retention/**'
@@ -3166,8 +3167,27 @@ items:
       - 'crates/hub/src/do/thread*'
     acceptance:
       - 'The acp-mock fake API key is redacted by the Thread DO before persistence and in every projection'
-      - 'The scheduled() handler deletes events past TTL (events 90 d, terminal streams 30 d, per-org override); the test fires it through `wrangler dev --test-scheduled` (/__scheduled)'
       - 'DELETE thread cascades (DO storage + D1 + R2); export API returns a JSONL transcript'
+      - 'TTL pruning moved to M2-012c (needs the replay rule for a pruned log)'
+    verify:
+      - 'bash scripts/hub-test.sh retention'
+    evidence: 'Redaction before persistence was already in place (thread_hardening redaction tests). New: GET /v1/threads/{id}/export (member, audited thread.export) answers the log as JSONL; DELETE purges the Thread DO content (keeps the deleted mark and host info), cancels a running task, drops late runner output, closes subscriptions, removes the named attachments of the thread org from R2 and D1, and leaves a blank tombstone index row. Spec client-api 5.2b/5.2c. hub lib 340 passed, hub-test retention 1 passed, clippy and wasm32 clean. TTL pruning filed as M2-012c. Report: docs/ledger/reports/M2-012.md'
+
+  - id: M2-012c
+    title: 'hub: TTL pruning of thread events by the hourly cron (events 90 d, terminal streams 30 d, per-org override)'
+    milestone: M2
+    phase: P4
+    deps: [M2-012]
+    paths:
+      - 'crates/hub/src/threads/**'
+      - 'crates/hub/src/tasks/reconcile.rs'
+      - 'crates/hub/tests/retention.rs'
+    context:
+      - 'docs/PLAN-v2-ade.md §4.2 (Retention and privacy, Cron Triggers)'
+      - 'docs/specs/turn-event.md §6 (catch-up after=)'
+    acceptance:
+      - 'The spec says what a subscribe with after= below the pruned floor gets (a snapshot from the floor), and GET /v1/threads/{id} reports the floor'
+      - 'The scheduled() handler prunes events older than the TTL; terminal streams after 30 d; a per-org override; the test fires it through /__scheduled'
     verify:
       - 'bash scripts/hub-test.sh retention'
 
@@ -4679,7 +4699,7 @@ items:
     title: 'hub + client-core: workspace approval presets API (allow_always syncs to the hub)'
     milestone: M3
     phase: P4
-    status: "todo"
+    status: "done"
     lane: rust
     size: M
     risk: medium
@@ -4692,7 +4712,9 @@ items:
       - 'crates/client-gpui/src/approval/**'
     acceptance:
       - 'Spec + hub route to store/list workspace presets; live test'
-      - 'client-core call; ApprovalController syncs LocalPresets and sets synced=true'
+      - 'client-core call; ApprovalController syncs LocalPresets and sets synced=true (re-scoped under D2: client-gpui is gone, so client-core preset_for_answer builds the preset an allow_always answer asks for)'
+    evidence: 'client-api.md 5.10; hub presets module and migration 0021; hub lib 338, live hub-test.sh presets passed; client-core list/add/delete_preset and preset_for_answer with tests. ApprovalController part re-scoped (client-gpui removed under D2). Report: docs/ledger/reports/M3-011b.md'
+
   - id: M3-011c
     title: 'client-gpui shell: wire ApprovalController into the app connection (ThreadView, Outbox, Cache, 1 s tick, flush after answer)'
     milestone: M3

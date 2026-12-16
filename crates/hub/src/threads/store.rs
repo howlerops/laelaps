@@ -203,6 +203,12 @@ pub trait ThreadStore {
     fn put_meta(&mut self, key: &str, value: &Value) -> StoreResult<()>;
     /// A per-thread counter that only goes up (id generation).
     fn next_counter(&mut self) -> StoreResult<u64>;
+
+    // ---- delete (M2-012b) ----
+    /// Drops every stored row (events, runs, states, tasks, interrupts, commands, idempotency
+    /// records, event ids) and every meta key not in `keep_meta`. The id counter stays, so ids
+    /// issued after a purge never repeat one issued before it.
+    fn purge(&mut self, keep_meta: &[&str]) -> StoreResult<()>;
 }
 
 /// [`ThreadStore`] in memory.
@@ -454,5 +460,19 @@ impl ThreadStore for MemoryStore {
     fn next_counter(&mut self) -> StoreResult<u64> {
         self.counter += 1;
         Ok(self.counter)
+    }
+
+    fn purge(&mut self, keep_meta: &[&str]) -> StoreResult<()> {
+        self.log.clear();
+        self.runs.clear();
+        self.states.clear();
+        self.tasks.clear();
+        self.interrupts.clear();
+        self.commands.clear();
+        self.idempotency.clear();
+        self.event_ids.clear();
+        self.meta
+            .retain(|(key, _)| keep_meta.contains(&key.as_str()));
+        Ok(())
     }
 }

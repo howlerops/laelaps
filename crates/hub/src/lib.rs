@@ -14,6 +14,7 @@ pub mod links;
 pub mod machines;
 pub mod members;
 pub mod notify;
+pub mod presets;
 pub mod router;
 pub mod tasks;
 pub mod threads;
