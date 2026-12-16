@@ -1,0 +1,87 @@
+{
+  "events": [
+    {
+      "key": "a2a.ca6fc31f75d1b5c7.hc9aeec04cae0e275.0",
+      "run_id": "tk_9.r1",
+      "event": {
+        "type": "RunStarted",
+        "reason": "prompt"
+      }
+    },
+    {
+      "key": "a2a.ca6fc31f75d1b5c7.h432726fa7b51401c.0",
+      "run_id": "tk_9.r1",
+      "event": {
+        "type": "TextMessageStart",
+        "message_id": "a_a_1",
+        "role": "assistant"
+      }
+    },
+    {
+      "key": "a2a.ca6fc31f75d1b5c7.h432726fa7b51401c.1",
+      "run_id": "tk_9.r1",
+      "event": {
+        "type": "TextMessageContent",
+        "message_id": "a_a_1",
+        "delta": "Hello, "
+      }
+    },
+    {
+      "key": "a2a.ca6fc31f75d1b5c7.h2ce056f636ece88f.0",
+      "run_id": "tk_9.r1",
+      "event": {
+        "type": "TextMessageContent",
+        "message_id": "a_a_1",
+        "delta": "world."
+      }
+    },
+    {
+      "key": "a2a.ca6fc31f75d1b5c7.h2ce056f636ece88f.1",
+      "run_id": "tk_9.r1",
+      "event": {
+        "type": "TextMessageEnd",
+        "message_id": "a_a_1"
+      }
+    },
+    {
+      "key": "a2a.ca6fc31f75d1b5c7.h1c21adcb67deb5da.0",
+      "run_id": "tk_9.r1",
+      "event": {
+        "type": "TextMessageStart",
+        "message_id": "m_done",
+        "role": "assistant"
+      }
+    },
+    {
+      "key": "a2a.ca6fc31f75d1b5c7.h1c21adcb67deb5da.1",
+      "run_id": "tk_9.r1",
+      "event": {
+        "type": "TextMessageContent",
+        "message_id": "m_done",
+        "delta": "All done."
+      }
+    },
+    {
+      "key": "a2a.ca6fc31f75d1b5c7.h1c21adcb67deb5da.2",
+      "run_id": "tk_9.r1",
+      "event": {
+        "type": "TextMessageEnd",
+        "message_id": "m_done"
+      }
+    },
+    {
+      "key": "a2a.ca6fc31f75d1b5c7.h1c21adcb67deb5da.3",
+      "run_id": "tk_9.r1",
+      "event": {
+        "type": "RunFinished",
+        "outcome": {
+          "type": "success",
+          "stop_reason": "end_turn"
+        }
+      }
+    }
+  ],
+  "ended": true,
+  "paused": false,
+  "remote_task_id": "rt_9"
+}

@@ -483,25 +483,32 @@ fn agui_run<S: ThreadStore>(
 ///
 /// `{"event_id": "...", "envelope": {...}}` (the frame's shape, tunnel.md §3.3) appends one
 /// envelope at most once per `event_id` in 24 hours: a repeat answers `{"stored": [],
-/// "duplicate": true}` without a second append (tunnel.md §4.2).
+/// "duplicate": true}` without a second append (tunnel.md §4.2). `{"events": [{"event_id",
+/// "envelope"}...]}` does that for several in order, answering `{"stored", "duplicates"}`
+/// (M2-005, the A2A ingest).
 fn append_events<S: ThreadStore>(
     core: &mut ThreadCore<S>,
     body: &Value,
     now_ms: u64,
 ) -> Result<Reply, ApiError> {
-    if let Some(event_id) = body.get("event_id") {
-        let event_id = event_id
-            .as_str()
-            .filter(|id| is_valid_id(id))
-            .ok_or_else(|| {
-                ApiError::invalid_request("event_id must be 1-128 characters of [A-Za-z0-9_:.-]")
-            })?;
-        let envelope = body
-            .get("envelope")
-            .cloned()
-            .ok_or_else(|| ApiError::invalid_request("event_id needs an envelope"))?;
-        let envelope: Envelope = serde_json::from_value(envelope)
-            .map_err(|error| ApiError::invalid_request(format!("invalid envelope: {error}")))?;
+    if let Some(Value::Array(list)) = body.get("events") {
+        // Several of the frame's shape, in order (M2-005): each at most once per `event_id`.
+        let mut stored: Vec<Envelope> = Vec::with_capacity(list.len());
+        let mut duplicates = 0_usize;
+        for item in list {
+            let (event_id, envelope) = once_item(item)?;
+            match core.append_once(event_id, envelope, now_ms)? {
+                Some(envelope) => stored.push(envelope),
+                None => duplicates += 1,
+            }
+        }
+        return Ok(Reply::new(
+            200,
+            json!({ "stored": stored, "duplicates": duplicates }),
+        ));
+    }
+    if body.get("event_id").is_some() {
+        let (event_id, envelope) = once_item(body)?;
         return Ok(match core.append_once(event_id, envelope, now_ms)? {
             Some(stored) => Reply::new(200, json!({ "stored": [stored] })),
             None => Reply::new(200, json!({ "stored": [], "duplicate": true })),
@@ -518,4 +525,22 @@ fn append_events<S: ThreadStore>(
         stored.push(core.append(envelope, now_ms)?);
     }
     Ok(Reply::new(200, json!({ "stored": stored })))
+}
+
+/// `{"event_id", "envelope"}`, checked.
+fn once_item(item: &Value) -> Result<(&str, Envelope), ApiError> {
+    let event_id = item
+        .get("event_id")
+        .and_then(Value::as_str)
+        .filter(|id| is_valid_id(id))
+        .ok_or_else(|| {
+            ApiError::invalid_request("event_id must be 1-128 characters of [A-Za-z0-9_:.-]")
+        })?;
+    let envelope = item
+        .get("envelope")
+        .cloned()
+        .ok_or_else(|| ApiError::invalid_request("event_id needs an envelope"))?;
+    let envelope: Envelope = serde_json::from_value(envelope)
+        .map_err(|error| ApiError::invalid_request(format!("invalid envelope: {error}")))?;
+    Ok((event_id, envelope))
 }

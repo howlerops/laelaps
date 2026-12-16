@@ -1498,6 +1498,54 @@ fn a_repeated_event_id_is_acknowledged_without_a_second_append() {
     assert_eq!(core.head_seq(), head);
 }
 
+/// `{events: [{event_id, envelope}...]}` (M2-005): each at most once, in order, and a batch
+/// sent again appends nothing.
+#[test]
+fn a_batch_of_framed_events_appends_each_once() {
+    let mut core = core();
+    start_task(&mut core, "tk_1", "run_1");
+    core.take_appended();
+    let post = |core: &mut ThreadCore<_>, body: Value, at: u64| {
+        api::handle(
+            core,
+            &request("POST", "/internal/threads/th_1/events", "usr_1", None, body),
+            at,
+        )
+    };
+    let first = json!({ "events": [
+        framed("a2a.x.s1.0", &text_start("tk_1", "run_1")),
+        framed("a2a.x.s1.1", &text_end("tk_1", "run_1")),
+    ]});
+    let answer = post(&mut core, first.clone(), NOW);
+    assert_eq!(answer.status, 200, "{:?}", answer.body);
+    assert_eq!(answer.body["stored"].as_array().unwrap().len(), 2);
+    assert_eq!(answer.body["duplicates"], 0);
+    let head = core.head_seq();
+
+    // Sent again with one more: only the new one is appended.
+    let mut again = first;
+    again["events"].as_array_mut().unwrap().push(framed(
+        "a2a.x.s2.0",
+        &run_event(
+            "tk_1",
+            "run_1",
+            TextMessageStart {
+                message_id: "m2".to_owned(),
+                role: Default::default(),
+            },
+        ),
+    ));
+    let answer = post(&mut core, again, NOW + 1_000);
+    assert_eq!(answer.status, 200, "{:?}", answer.body);
+    assert_eq!(answer.body["stored"].as_array().unwrap().len(), 1);
+    assert_eq!(answer.body["duplicates"], 2);
+    assert_eq!(core.head_seq(), head + 1);
+
+    // A bad item is refused.
+    let bad = json!({ "events": [{ "event_id": "no spaces", "envelope": {} }] });
+    assert_eq!(post(&mut core, bad, NOW + 2_000).status, 400);
+}
+
 #[test]
 fn event_ids_are_remembered_for_24_hours_and_a_failed_append_is_not() {
     let mut core = core();

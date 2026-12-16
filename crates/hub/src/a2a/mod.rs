@@ -44,6 +44,7 @@ use crate::db::{Db, DbError, Param, Role, Row, int, opt_text, text};
 use crate::dispatch;
 use crate::threads::ApiError;
 
+pub mod ingest;
 pub mod registry;
 
 #[cfg(target_arch = "wasm32")]
@@ -154,6 +155,10 @@ pub fn a2a_policy(method: &str, path: &str) -> Option<OrgPolicy> {
         ("DELETE", ["v1", "agents", id]) => make(Role::Admin, Some("agent.delete"), Some(id)),
         ("POST", ["v1", "agents", id, "refresh"]) => {
             make(Role::Admin, Some("agent.refresh"), Some(id))
+        }
+        // Asking an outside agent into a thread (M2-005, `ingest.rs`).
+        ("POST", ["v1", "agents", id, "messages"]) => {
+            make(Role::Member, Some("agent.message"), Some(id))
         }
         _ => None,
     }

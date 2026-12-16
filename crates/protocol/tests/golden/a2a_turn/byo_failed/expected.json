@@ -1,0 +1,24 @@
+{
+  "events": [
+    {
+      "key": "a2a.ca6fc31f75d1b5c7.hc9aeec04cae0e275.0",
+      "run_id": "tk_9.r1",
+      "event": {
+        "type": "RunStarted",
+        "reason": "prompt"
+      }
+    },
+    {
+      "key": "a2a.ca6fc31f75d1b5c7.h7b27e60301e8faea.0",
+      "run_id": "tk_9.r1",
+      "event": {
+        "type": "RunError",
+        "reason": "error",
+        "message": "Out of quota."
+      }
+    }
+  ],
+  "ended": true,
+  "paused": false,
+  "remote_task_id": "rt_9"
+}
