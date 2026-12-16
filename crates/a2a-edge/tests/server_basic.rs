@@ -12,7 +12,8 @@ use a2a_edge::server::rpc::{self, Backend};
 use a2a_edge::server::task::project;
 use protocol::a2a::rpc::{A2aError, RpcError};
 use protocol::a2a::{
-    GetTaskRequest, Message, Part, Role, SendMessageResponse, Task, TaskState, TaskStatus,
+    GetTaskRequest, ListTasksRequest, ListTasksResponse, Message, Part, Role, SendMessageResponse,
+    Task, TaskIdRequest, TaskState, TaskStatus,
 };
 use protocol::turn_event::Envelope;
 use serde_json::{Value, json};
@@ -135,6 +136,26 @@ impl Backend for Fake {
             "tk_1",
             TaskState::Submitted,
         )))
+    }
+
+    async fn list_tasks(
+        &mut self,
+        request: ListTasksRequest,
+    ) -> Result<ListTasksResponse, RpcError> {
+        Ok(ListTasksResponse {
+            tasks: vec![task("tk_1", TaskState::Working)],
+            next_page_token: String::new(),
+            page_size: request.page_size,
+            total_size: Some(1),
+        })
+    }
+
+    async fn cancel_task(&mut self, request: TaskIdRequest) -> Result<Task, RpcError> {
+        if request.id == "tk_1" {
+            Ok(task("tk_1", TaskState::Canceled))
+        } else {
+            Err(RpcError::a2a(A2aError::TaskNotFound, "no such task"))
+        }
     }
 
     async fn get_task(&mut self, request: GetTaskRequest) -> Result<Task, RpcError> {
@@ -276,12 +297,6 @@ fn methods_not_served_yet_say_so() {
             json!({"id": "tk_1"}),
             A2aError::UnsupportedOperation,
         ),
-        ("ListTasks", json!({}), A2aError::UnsupportedOperation),
-        (
-            "CancelTask",
-            json!({"id": "tk_1"}),
-            A2aError::UnsupportedOperation,
-        ),
         (
             "CreateTaskPushNotificationConfig",
             json!({"taskId": "tk_1", "url": "https://example.com/hook"}),
@@ -313,6 +328,39 @@ fn methods_not_served_yet_say_so() {
         error_code(&answer),
         A2aError::ExtendedAgentCardNotConfigured.code()
     );
+}
+
+#[test]
+fn list_and_cancel_reach_the_backend() {
+    let mut fake = Fake::default();
+    let listed = call(
+        &mut fake,
+        Some("1.0"),
+        r#"{"jsonrpc":"2.0","id":1,"method":"ListTasks","params":{"pageSize":5,"status":"TASK_STATE_WORKING"}}"#,
+    );
+    assert_eq!(listed["result"]["tasks"][0]["id"], "tk_1", "{listed}");
+    assert_eq!(listed["result"]["pageSize"], 5);
+    let cancelled = call(
+        &mut fake,
+        Some("1.0"),
+        r#"{"jsonrpc":"2.0","id":2,"method":"CancelTask","params":{"id":"tk_1"}}"#,
+    );
+    assert_eq!(
+        cancelled["result"]["status"]["state"],
+        "TASK_STATE_CANCELED"
+    );
+    let unknown = call(
+        &mut fake,
+        Some("1.0"),
+        r#"{"jsonrpc":"2.0","id":3,"method":"CancelTask","params":{"id":"tk_9"}}"#,
+    );
+    assert_eq!(error_code(&unknown), A2aError::TaskNotFound.code());
+    let bad = call(
+        &mut fake,
+        Some("1.0"),
+        r#"{"jsonrpc":"2.0","id":4,"method":"CancelTask","params":{}}"#,
+    );
+    assert_eq!(error_code(&bad), -32602);
 }
 
 // ---- the task projection ------------------------------------------------------------------

@@ -21,6 +21,8 @@ struct Fakes {
     prompts: RefCell<Vec<(String, Value, String)>>,
     events: RefCell<BTreeMap<String, Vec<Envelope>>>,
     refuse: RefCell<bool>,
+    cancels: RefCell<Vec<(String, String, String)>>,
+    dropped: RefCell<std::collections::BTreeSet<String>>,
 }
 
 fn envelope(thread: &str, task: &str, seq: u64, event: Value) -> Envelope {
@@ -97,8 +99,23 @@ impl Threads for Fakes {
         Ok(())
     }
 
-    async fn task_events(&self, thread_id: &str, task_id: &str) -> Result<Vec<Envelope>, ApiError> {
-        Ok(self
+    async fn cancel(
+        &self,
+        thread_id: &str,
+        task_id: &str,
+        _actor: &Actor,
+        idempotency_key: &str,
+    ) -> Result<(), ApiError> {
+        self.cancels.borrow_mut().push((
+            thread_id.to_owned(),
+            task_id.to_owned(),
+            idempotency_key.to_owned(),
+        ));
+        Ok(())
+    }
+
+    async fn task_events(&self, thread_id: &str, task_id: &str) -> Result<TaskLog, ApiError> {
+        let events = self
             .events
             .borrow()
             .get(thread_id)
@@ -108,7 +125,11 @@ impl Threads for Fakes {
                     .cloned()
                     .collect()
             })
-            .unwrap_or_default())
+            .unwrap_or_default();
+        Ok(TaskLog {
+            events,
+            dropped: self.dropped.borrow().contains(task_id),
+        })
     }
 }
 
@@ -667,4 +688,161 @@ fn the_policy_table() {
     );
     assert!(a2a_policy("PATCH", "/v1/a2a/keys/x").is_none());
     assert!(a2a_policy("GET", "/v1/a2a").is_none());
+}
+
+// ---- ListTasks and CancelTask (M1A-005c) ---------------------------------------------------
+
+fn call(method: &str, params: Value) -> Value {
+    json!({ "jsonrpc": "2.0", "id": 9, "method": method, "params": params })
+}
+
+/// Three tasks of one agent, made a second apart: (task, context) oldest first.
+fn three_tasks(w: &World, secret: &str, agent: &str) -> Vec<(String, String)> {
+    (0..3)
+        .map(|i| {
+            let answer = w
+                .rpc_at(
+                    secret,
+                    agent,
+                    Some("1.0"),
+                    send(&format!("m_list_{i}"), &format!("task {i}"), None),
+                    T0 + i * 1_000,
+                )
+                .expect("send");
+            let task = &answer["result"]["task"];
+            (
+                task["id"].as_str().expect("id").to_owned(),
+                task["contextId"].as_str().expect("context").to_owned(),
+            )
+        })
+        .collect()
+}
+
+fn ids(answer: &Value) -> Vec<String> {
+    answer["result"]["tasks"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no tasks: {answer}"))
+        .iter()
+        .map(|t| t["id"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn list_tasks_pages_newest_first_and_filters() {
+    let w = world();
+    let secret = w.key("ci");
+    let agent = w.publish("fixer");
+    let tasks = three_tasks(&w, &secret, &agent);
+    let other = w.publish("other");
+    three_tasks(&w, &secret, &other);
+
+    let first = w.rpc(&secret, &agent, call("ListTasks", json!({ "pageSize": 2 })));
+    assert_eq!(ids(&first), [tasks[2].0.clone(), tasks[1].0.clone()]);
+    assert_eq!(first["result"]["totalSize"], 3, "{first}");
+    assert_eq!(first["result"]["pageSize"], 2);
+    let token = first["result"]["nextPageToken"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(!token.is_empty());
+    let second = w.rpc(
+        &secret,
+        &agent,
+        call("ListTasks", json!({ "pageSize": 2, "pageToken": token })),
+    );
+    assert_eq!(ids(&second), [tasks[0].0.clone()]);
+    assert_eq!(second["result"]["nextPageToken"], "");
+
+    // One finished task; the status filter finds it, the context filter its context.
+    let (done, context) = &tasks[1];
+    for event in [
+        json!({ "type": "RunStarted", "reason": "prompt" }),
+        json!({ "type": "RunFinished", "outcome": { "type": "success" } }),
+    ] {
+        w.threads.log(context, done, event);
+    }
+    let finished = w.rpc(
+        &secret,
+        &agent,
+        call("ListTasks", json!({ "status": "TASK_STATE_COMPLETED" })),
+    );
+    assert_eq!(ids(&finished), std::slice::from_ref(done));
+    assert!(finished["result"].get("totalSize").is_none(), "{finished}");
+    let in_context = w.rpc(
+        &secret,
+        &agent,
+        call(
+            "ListTasks",
+            json!({ "contextId": context, "historyLength": 0 }),
+        ),
+    );
+    assert_eq!(ids(&in_context), std::slice::from_ref(done));
+    assert!(in_context["result"]["tasks"][0].get("history").is_none());
+
+    let bad = w.rpc(
+        &secret,
+        &agent,
+        call("ListTasks", json!({ "pageToken": "zz" })),
+    );
+    assert_eq!(bad["error"]["code"], -32602, "{bad}");
+}
+
+#[test]
+fn cancel_task_goes_through_the_thread_and_is_idempotent() {
+    let w = world();
+    let secret = w.key("ci");
+    let agent = w.publish("fixer");
+    let tasks = three_tasks(&w, &secret, &agent);
+    let (task, context) = &tasks[0];
+    w.threads.log(
+        context,
+        task,
+        json!({ "type": "RunStarted", "reason": "prompt" }),
+    );
+
+    let asked = w.rpc(&secret, &agent, call("CancelTask", json!({ "id": task })));
+    assert_eq!(asked["result"]["id"], task.as_str(), "{asked}");
+    {
+        let cancels = w.threads.cancels.borrow();
+        assert_eq!(cancels.len(), 1);
+        assert_eq!((&cancels[0].0, &cancels[0].1), (context, task));
+    }
+    // The runner ends it; a cancel again answers it as it is and asks nothing more.
+    w.threads.log(
+        context,
+        task,
+        json!({ "type": "RunError", "reason": "cancelled", "message": "cancelled" }),
+    );
+    let again = w.rpc(&secret, &agent, call("CancelTask", json!({ "id": task })));
+    assert_eq!(
+        again["result"]["status"]["state"], "TASK_STATE_CANCELED",
+        "{again}"
+    );
+    assert_eq!(w.threads.cancels.borrow().len(), 1);
+
+    // A finished task cannot be cancelled; an unknown one is not found.
+    let (done, done_context) = &tasks[1];
+    for event in [
+        json!({ "type": "RunStarted", "reason": "prompt" }),
+        json!({ "type": "RunFinished", "outcome": { "type": "success" } }),
+    ] {
+        w.threads.log(done_context, done, event);
+    }
+    let refused = w.rpc(&secret, &agent, call("CancelTask", json!({ "id": done })));
+    assert_eq!(refused["error"]["code"], -32002, "{refused}");
+    let unknown = w.rpc(
+        &secret,
+        &agent,
+        call("CancelTask", json!({ "id": "tk_nope" })),
+    );
+    assert_eq!(unknown["error"]["code"], -32001, "{unknown}");
+
+    // A task dropped from its thread's queue before it started reads as cancelled.
+    let (queued, _) = &tasks[2];
+    w.threads.dropped.borrow_mut().insert(queued.clone());
+    let got = w.rpc(&secret, &agent, get(queued));
+    assert_eq!(
+        got["result"]["status"]["state"], "TASK_STATE_CANCELED",
+        "{got}"
+    );
 }

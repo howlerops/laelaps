@@ -896,6 +896,7 @@ items:
     title: 'A2A edge OUT: ListTasks, CancelTask, extension negotiation'
     milestone: M1a
     phase: P5
+    status: "done"
     deps: [M1A-005b]
     paths:
       - 'crates/a2a-edge/src/server/list*'
@@ -911,6 +912,7 @@ items:
       - 'ext parts only emitted when A2A-Extensions names them; each Message/Artifact lists its ext URIs'
     verify:
       - 'bash scripts/hub-test.sh a2a_ops'
+    evidence: 'docs/ledger/reports/M1A-005c.md'
 
   - id: M1A-006a
     title: 'protocol::mapping ACP→TurnEvent + golden tests'

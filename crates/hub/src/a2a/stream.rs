@@ -21,6 +21,7 @@ pub async fn open(env: &Env, thread_id: &str, stream: TaskStream) -> Result<Resp
         .and_then(|id| id.get_stub())
         .map_err(internal)?;
     let task_id = stream.task_id().to_owned();
+    let extensions = stream.extensions();
     let mut init = RequestInit::new();
     init.with_method(Method::Get);
     let url = format!("https://do.internal/internal/threads/{thread_id}/tasks/{task_id}/stream");
@@ -59,5 +60,14 @@ pub async fn open(env: &Env, thread_id: &str, stream: TaskStream) -> Result<Resp
         .map_err(internal)?;
     headers.set("Cache-Control", "no-store").map_err(internal)?;
     headers.set("X-Accel-Buffering", "no").map_err(internal)?;
+    if extensions {
+        // The extensions this answer uses (A2A §3.2.6).
+        headers
+            .set(
+                a2a_edge::server::ext::EXTENSIONS_HEADER,
+                a2a_edge::server::EXT_TURN_EVENT,
+            )
+            .map_err(internal)?;
+    }
     Ok(response.into())
 }
