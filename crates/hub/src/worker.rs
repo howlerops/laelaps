@@ -48,6 +48,7 @@ pub fn router(env: Env) -> Router {
         .merge(crate::auth::routes::auth_routes())
         .merge(crate::members::routes::member_routes())
         .merge(crate::presets::routes::preset_routes())
+        .merge(crate::images::routes::image_routes())
         .merge(crate::backups::routes::backup_routes())
         .merge(crate::secrets::routes::secret_routes())
         .merge(crate::retention::routes::retention_routes())

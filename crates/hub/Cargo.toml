@@ -66,6 +66,10 @@ name = "retention"
 required-features = ["live"]
 
 [[test]]
+name = "images"
+required-features = ["live"]
+
+[[test]]
 name = "presets"
 required-features = ["live"]
 

@@ -1,0 +1,11 @@
+{
+  "spdxVersion": "SPDX-2.3",
+  "dataLicense": "CC0-1.0",
+  "SPDXID": "SPDXRef-DOCUMENT",
+  "name": "sm-workspace:fixture",
+  "documentNamespace": "https://example.invalid/spdx/sm-workspace-fixture",
+  "creationInfo": { "created": "2026-12-16T00:00:00Z", "creators": ["Tool: fixture"] },
+  "packages": [
+    { "SPDXID": "SPDXRef-Package-git", "name": "git", "versionInfo": "fixture", "downloadLocation": "NOASSERTION" }
+  ]
+}

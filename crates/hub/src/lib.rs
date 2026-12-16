@@ -17,6 +17,7 @@ pub mod devices;
 pub mod dispatch;
 pub mod fleet;
 pub mod flows;
+pub mod images;
 pub mod links;
 pub mod machines;
 pub mod members;

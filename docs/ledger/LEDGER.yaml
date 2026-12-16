@@ -5551,6 +5551,8 @@ items:
     title: 'Workspace image release pipeline: versioned tags, SBOM per version in R2, image versions in the hub'
     milestone: M4
     phase: P4
+    status: "done"
+    evidence: 'Migration 0033 image_versions (per org, immutable tag, one default) and workspaces.image_tag; crates/hub/src/images: GET/POST /v1/images, POST /v1/images/{tag}/default (admin, audited), GET /v1/workspaces/{id}/image; new workspaces take the default, existing keep theirs. cli image release [--check] validates the manifest and SPDX SBOM, uploads to R2 and registers; workspace-image.yml runs it after a push. hub-test.sh images 1 passed; --check prints the plan; hub lib 431 passed. Report: docs/ledger/reports/M4-001.md'
     size: M
     deps: [M0-008c, M2-016]
     paths:

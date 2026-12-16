@@ -1,0 +1,5 @@
+{
+  "tag": "2026.12.16-fixture",
+  "digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "sbom": "image-release.spdx.json"
+}
