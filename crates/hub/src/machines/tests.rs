@@ -2416,17 +2416,21 @@ fn machines_table_checks_and_agents_kind_is_local_managed_or_byo() {
     );
     assert!(presence.is_err(), "presence is online, asleep or offline");
 
-    // agents.kind exists since 0002 with exactly these three values.
-    let agent = |kind: &str, url: Option<&str>| {
+    // agents.kind exists since 0002 with exactly these three values; since 0027 only BYO agents
+    // have a URL (M2-004).
+    let agent = |id: &str, kind: &str, url: Option<&str>| {
         conn.execute(
             "INSERT INTO agents (id, org_id, kind, name, url) VALUES (?, ?, ?, ?, ?)",
-            rusqlite::params![format!("agt_{kind}"), org, kind, format!("a_{kind}"), url],
+            rusqlite::params![format!("agt_{id}"), org, kind, format!("a_{id}"), url],
         )
     };
-    assert!(agent("local", None).is_ok());
-    assert!(agent("managed", Some("https://a.example")).is_ok());
-    assert!(agent("byo", Some("https://b.example")).is_ok());
-    assert!(agent("other", Some("https://c.example")).is_err());
+    assert!(agent("l", "local", None).is_ok());
+    assert!(agent("m", "managed", None).is_ok());
+    assert!(agent("b", "byo", Some("https://b.example")).is_ok());
+    assert!(agent("o", "other", Some("https://c.example")).is_err());
+    assert!(agent("m2", "managed", Some("https://a.example")).is_err());
+    assert!(agent("l2", "local", Some("https://a.example")).is_err());
+    assert!(agent("b2", "byo", None).is_err());
 }
 
 #[test]

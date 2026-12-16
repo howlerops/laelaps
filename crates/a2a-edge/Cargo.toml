@@ -10,3 +10,19 @@ description = "A2A 1.0 edge adapter: client for BYO agents (in) and server for o
 protocol = { path = "../protocol" }
 serde.workspace = true
 serde_json.workspace = true
+# The client side (M2-004): card URLs, JWKS and JWS checks. All pure Rust, no runtime.
+url = "2"
+base64 = "0.22"
+sha2 = { version = "0.10", features = ["oid"] }
+p256 = { version = "0.13", default-features = false, features = ["ecdsa"] }
+ed25519-dalek = { version = "2", default-features = false }
+rsa = { version = "0.9", default-features = false, features = ["sha2"] }
+
+[dev-dependencies]
+p256 = { version = "0.13", default-features = false, features = ["ecdsa", "arithmetic"] }
+ed25519-dalek = { version = "2", default-features = false, features = ["rand_core"] }
+rsa = { version = "0.9", default-features = false, features = ["sha2", "std"] }
+rand = "0.8"
+# Correctly rounded float parsing, so a card's numbers canonicalise as the signer wrote them
+# (RFC 8785). The A2A Worker turns this on too; the hub's own bundle does not need it.
+serde_json = { workspace = true, features = ["float_roundtrip"] }

@@ -74,6 +74,10 @@ without the `THREAD` binding) before the hub, and after the hub it deploys `--en
 Until that last step a first deploy's A2A calls that need a thread fail; later deploys skip the
 bootstrap. The tracer checks its bundle against the same budget.
 
+The agent registry (client-api.md §5.16, M2-004) also runs there. It is the only part of the hub
+that fetches URLs an admin gives: outside agents' cards and key sets, after asking
+`cloudflare-dns.com` (DNS-over-HTTPS) where each name points. Nothing to configure.
+
 Then set the secrets below. Recovery: [dr.md](dr.md). Alerts: [alerts.md](alerts.md).
 
 ## Secrets (after the first deploy, M2-014a)

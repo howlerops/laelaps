@@ -19,6 +19,9 @@
 //! `GET /v1/a2a/agents` (member), `PUT /v1/a2a/agents/{name}` (admin, `a2a_agent.set`),
 //! `DELETE /v1/a2a/agents/{name}` (admin, `a2a_agent.delete`). A2A calls have no person to
 //! audit; `a2a_tasks` is their record.
+//!
+//! The edge in (M2-004) is `registry.rs`: the org's registry of agents at `/v1/agents`, with the
+//! URL guard and card checks for outside (`byo`) agents.
 
 use std::future::Future;
 
@@ -40,6 +43,11 @@ use crate::db::{Db, DbError, Param, Role, Row, int, opt_text, text};
 use crate::dispatch;
 use crate::threads::ApiError;
 
+pub mod registry;
+
+#[cfg(target_arch = "wasm32")]
+pub mod registry_net;
+
 #[cfg(target_arch = "wasm32")]
 pub mod routes;
 
@@ -48,6 +56,9 @@ pub mod forward;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod registry_tests;
 
 /// Every A2A key starts with this.
 pub const KEY_PREFIX: &str = "sma_";
@@ -133,6 +144,13 @@ pub fn a2a_policy(method: &str, path: &str) -> Option<OrgPolicy> {
         ("DELETE", ["v1", "a2a", "agents", name]) => {
             make(Role::Admin, Some("a2a_agent.delete"), Some(name))
         }
+        // The registry of agents (M2-004, `registry.rs`).
+        ("GET", ["v1", "agents"]) => make(Role::Member, None, None),
+        ("POST", ["v1", "agents"]) => make(Role::Admin, Some("agent.create"), None),
+        ("DELETE", ["v1", "agents", id]) => make(Role::Admin, Some("agent.delete"), Some(id)),
+        ("POST", ["v1", "agents", id, "refresh"]) => {
+            make(Role::Admin, Some("agent.refresh"), Some(id))
+        }
         _ => None,
     }
 }
@@ -165,6 +183,10 @@ pub async fn handle(
     now_ms: i64,
     request_id: &str,
 ) -> Result<(u16, Value), ApiError> {
+    if registry::is_registry_path(path) {
+        // Served by `registry::handle`, which also needs the network.
+        return Err(ApiError::not_found(format!("no route for {method} {path}")));
+    }
     let target = policy.target.as_deref().unwrap_or_default();
     let keys = path.trim_matches('/').starts_with("v1/a2a/keys");
     match (method, keys) {

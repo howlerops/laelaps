@@ -24,11 +24,14 @@ pub const A2A_BINDING: &str = "A2A";
 /// Set by the hub (to `1`) when its dev fixtures are on; read by the A2A Worker only.
 pub const DEV_FIXTURES_HEADER: &str = "x-sm-dev-fixtures";
 
-/// The A2A paths, handed to the A2A Worker.
+/// The A2A and agent registry paths, handed to the A2A Worker.
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/v1/a2a/{*rest}", any(forward))
         .route("/a2a/{*rest}", any(forward))
+        // The registry of agents (M2-004).
+        .route("/v1/agents", any(forward))
+        .route("/v1/agents/{*rest}", any(forward))
 }
 
 #[worker::send]
