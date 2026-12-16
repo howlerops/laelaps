@@ -1,0 +1,6 @@
+# Packages whose npm install scripts may run in the workspace image, one `name@version` a line.
+# `npm ci --ignore-scripts` runs none; check-scripts.sh fails the image build when the lockfile
+# has a package with an install script that is not listed here. Add a line only after reading
+# that script, and say why in the PR.
+#
+# Empty: no package in adapters/package-lock.json has an install script (checked 2026-12-16).

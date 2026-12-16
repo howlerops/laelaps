@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# Builds the workspace image (M0-008c).
+#
+#   build.sh --dry-run          Checks every pin and prints the build plan. Needs no docker
+#                               daemon and no network; safe on a laptop and in any CI job.
+#   build.sh --build <tag>      Runs the real build. CI only (.github/workflows/workspace-image.yml):
+#                               it needs bin/sm (the musl runner), docker buildx and syft.
+#
+# The push to the Cloudflare registry is a separate CI step, so this script never holds a token.
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+dockerfile="$here/Dockerfile"
+fail() { echo "build.sh: $*" >&2; exit 1; }
+
+arg() { # value of `ARG NAME=value` in the Dockerfile
+  sed -n "s/^ARG $1=//p" "$dockerfile" | head -n1
+}
+
+check_pins() {
+  [[ -f "$dockerfile" ]] || fail "no Dockerfile"
+  local sandbox base
+  sandbox="$(arg SANDBOX_IMAGE)"; base="$(arg BASE_IMAGE)"
+  [[ "$sandbox" =~ ^docker\.io/cloudflare/sandbox:1\.0\.[0-9]+@sha256:[0-9a-f]{64}$ ]] \
+    || fail "SANDBOX_IMAGE must be cloudflare/sandbox:1.0.x pinned by digest, got '$sandbox'"
+  [[ "$base" =~ @sha256:[0-9a-f]{64}$ ]] || fail "BASE_IMAGE must be pinned by digest, got '$base'"
+  [[ "$(arg RUSTUP_INIT_SHA256)" =~ ^[0-9a-f]{64}$ ]] || fail "RUSTUP_INIT_SHA256 is not a sha256"
+  [[ "$(arg RUST_VERSION)" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "RUST_VERSION must be an exact version"
+  grep -q '^ARG SM_SHA256$' "$dockerfile" || fail "the Dockerfile must take SM_SHA256 with no default"
+  grep -q 'sha256sum -c' "$dockerfile" || fail "the Dockerfile does not check sha256 sums"
+  grep -q 'npm ci --ignore-scripts' "$dockerfile" || fail "adapters must install with npm ci --ignore-scripts"
+  grep -q 'CMD \["sm", "--host", "sandbox"\]' "$dockerfile" || fail "CMD must be sm --host sandbox"
+
+  # The shim's tag must match the SDK the Workspace DO uses.
+  local pkg="$here/../../workers/workspace/package.json" sdk tag
+  if [[ -f "$pkg" ]]; then
+    sdk="$(sed -n 's/.*"@cloudflare\/sandbox": *"\([^"]*\)".*/\1/p' "$pkg" | head -n1)"
+    tag="$(sed -n 's/.*cloudflare\/sandbox:\([0-9.]*\)@.*/\1/p' <<<"$sandbox")"
+    [[ "$sdk" == "$tag" ]] || fail "sandbox-shim tag $tag does not match @cloudflare/sandbox $sdk in workers/workspace"
+  fi
+
+  [[ -f "$here/adapters/package.json" ]] || fail "no adapters/package.json"
+  [[ -f "$here/adapters/package-lock.json" ]] || fail "no adapters/package-lock.json"
+  [[ -f "$here/adapters/allow-scripts.txt" ]] || fail "no adapters/allow-scripts.txt"
+  bash "$here/check-scripts.sh" "$here/adapters"
+}
+
+plan() {
+  cat <<EOF
+Workspace image build plan
+  shim:      $(arg SANDBOX_IMAGE)
+  base:      $(arg BASE_IMAGE)
+  rust:      $(arg RUST_VERSION) via rustup-init $(arg RUSTUP_VERSION) (sha256 $(arg RUSTUP_INIT_SHA256))
+  adapters:  npm ci --ignore-scripts from adapters/package-lock.json
+  sm:        bin/sm (x86_64-unknown-linux-musl, built in CI, sha256 passed as SM_SHA256)
+  users:     runner (owns /home/runner/.sm, 0700), harness (owns /workspace)
+  cmd:       sm --host sandbox
+  steps:     docker buildx build --platform linux/amd64 --build-arg SM_SHA256=... --load -t <tag>
+             syft <tag> -o spdx-json > sbom.spdx.json
+             push to the Cloudflare registry (separate CI step)
+EOF
+}
+
+case "${1:-}" in
+  --dry-run)
+    check_pins
+    plan
+    ;;
+  --build)
+    tag="${2:?usage: build.sh --build <tag>}"
+    check_pins
+    [[ -x "$here/bin/sm" ]] || fail "bin/sm is missing; CI builds it with cargo build --release --target x86_64-unknown-linux-musl"
+    sum="$(sha256sum "$here/bin/sm" | cut -d' ' -f1)"
+    docker buildx build --platform linux/amd64 --build-arg "SM_SHA256=$sum" --load -t "$tag" "$here"
+    docker run --rm --entrypoint sm "$tag" --version
+    docker run --rm --entrypoint id "$tag" runner
+    docker run --rm --entrypoint id "$tag" harness
+    docker run --rm --entrypoint stat "$tag" -c '%U %a' /home/runner/.sm | grep -qx 'runner 700' \
+      || fail "/home/runner/.sm must be owned by runner, mode 700"
+    docker run --rm --entrypoint stat "$tag" -c '%U' /workspace | grep -qx harness \
+      || fail "/workspace must be owned by harness"
+    syft "$tag" -o spdx-json > "$here/sbom.spdx.json"
+    echo "built $tag (sm sha256 $sum); SBOM at images/workspace/sbom.spdx.json"
+    ;;
+  *)
+    echo "usage: build.sh --dry-run | build.sh --build <tag>" >&2
+    exit 2
+    ;;
+esac

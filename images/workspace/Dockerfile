@@ -1,0 +1,90 @@
+# syntax=docker/dockerfile:1.7
+#
+# The sprite-machine workspace image (M0-008c, docs/PLAN-v2-ade.md §4.3).
+#
+# Built only in CI (.github/workflows/workspace-image.yml), never on a laptop. Every input is
+# pinned: base images by digest, rustup-init and the `sm` binary by sha256, the ACP adapters by
+# the integrity hashes in adapters/package-lock.json. `build.sh --dry-run` checks the pins
+# without a docker daemon.
+#
+# Sandbox SDK 1.0: the image brings its own OS and copies `sandbox-shim` from the
+# cloudflare/sandbox image whose tag matches the `@cloudflare/sandbox` package in
+# workers/workspace (1.0.3); a mismatch fails with SandboxProtocolError. The Workspace DO runs
+# the shim through exec() for Files and DirectoryBackup, so nothing here starts it. CMD is the
+# container's main process: the runner.
+
+ARG SANDBOX_IMAGE=docker.io/cloudflare/sandbox:1.0.3@sha256:fc1740c3cba26461f0ab1771287c84018ab2cca43a70ebb823087c85d780aaec
+ARG BASE_IMAGE=docker.io/library/node:24.24.0-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577e25f9cbf303aa6f7
+
+FROM ${SANDBOX_IMAGE} AS sandbox
+
+FROM ${BASE_IMAGE}
+
+ARG RUST_VERSION=1.100.1
+ARG RUSTUP_VERSION=1.29.3
+ARG RUSTUP_INIT_SHA256=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
+# sha256 of bin/sm, the musl `sm` that CI builds just before the image. Required: the build
+# fails without it.
+ARG SM_SHA256
+
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
+# OS packages from the base's Debian release. `sudo` lets the runner start harness processes
+# as the `harness` user and as no one else (/etc/sudoers.d/runner below). sudo's default
+# env_reset drops the runner's environment, so the harness sees only what the runner passes.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      ca-certificates curl git openssh-client sudo build-essential pkg-config \
+ && rm -rf /var/lib/apt/lists/*
+
+# The sandbox shim from the matching cloudflare/sandbox image.
+COPY --from=sandbox /usr/local/bin/sandbox-shim /usr/local/bin/sandbox-shim
+
+# Users: `runner` runs `sm` and owns its state (~/.sm, 0700); `harness` runs the agent and owns
+# /workspace. The harness cannot read the runner's credentials.
+RUN groupadd --system harness \
+ && useradd --create-home --home-dir /home/runner --shell /bin/bash runner \
+ && useradd --create-home --home-dir /home/harness --gid harness --shell /bin/bash harness \
+ && install -d -o runner -g runner -m 0700 /home/runner/.sm \
+ && install -d -o harness -g harness -m 0755 /workspace \
+ && echo 'runner ALL=(harness) NOPASSWD:SETENV: ALL' > /etc/sudoers.d/runner \
+ && chmod 0440 /etc/sudoers.d/runner \
+ && visudo -cf /etc/sudoers.d/runner
+
+# Rust, installed system-wide for the harness at a pinned version.
+ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH
+RUN curl -fsSLo /tmp/rustup-init \
+      "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/x86_64-unknown-linux-gnu/rustup-init" \
+ && echo "${RUSTUP_INIT_SHA256}  /tmp/rustup-init" | sha256sum -c - \
+ && chmod +x /tmp/rustup-init \
+ && /tmp/rustup-init -y --no-modify-path --profile minimal \
+      --default-toolchain "${RUST_VERSION}" --component rustfmt,clippy \
+ && rm /tmp/rustup-init \
+ && chmod -R a+rX /opt/rustup /opt/cargo \
+ && rustc --version && cargo --version && node --version && git --version
+
+# ACP adapters from the committed lockfile. No install script runs unless its package is in
+# allow-scripts.txt; check-scripts.sh fails the build if a package wants one that is not listed.
+COPY adapters/package.json adapters/package-lock.json adapters/allow-scripts.txt /opt/adapters/
+COPY check-scripts.sh /opt/adapters/check-scripts.sh
+RUN cd /opt/adapters \
+ && npm ci --ignore-scripts --no-audit --no-fund \
+ && bash check-scripts.sh \
+ && ln -s /opt/adapters/node_modules/.bin/claude-agent-acp /usr/local/bin/claude-agent-acp \
+ && ln -s /opt/adapters/node_modules/.bin/codex-acp /usr/local/bin/codex-acp \
+ && chmod -R a+rX /opt/adapters
+
+# The runner itself: the musl `sm` CI built, checked against SM_SHA256.
+COPY bin/sm /usr/local/bin/sm
+RUN test -n "${SM_SHA256}" \
+ && echo "${SM_SHA256}  /usr/local/bin/sm" | sha256sum -c - \
+ && chmod 0755 /usr/local/bin/sm \
+ && /usr/local/bin/sm --version
+
+ENV HOME=/home/runner SM_STATE_DIR=/home/runner/.sm SM_WORKSPACE=/workspace
+WORKDIR /workspace
+USER runner
+
+# The runner is the main process. The Workspace DO gives it a short-lived machine credential
+# in the start() env (M4-002); `sm --host sandbox` keeps it in memory and dials the hub.
+CMD ["sm", "--host", "sandbox"]

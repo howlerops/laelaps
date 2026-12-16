@@ -1,0 +1,86 @@
+name: workspace-image
+
+# M0-008c: builds the workspace image (images/workspace, docs/PLAN-v2-ade.md §4.3).
+#
+# Every run: checks the pins (build.sh --dry-run), builds the musl `sm`, builds the image with
+# its sha256, checks the users and ownership inside it, and writes an SPDX SBOM (syft), kept as
+# an artifact. On main only, and only when CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID are
+# set, it pushes the image to the Cloudflare registry with the Wrangler that workers/workspace
+# pins. Without them the push step ends green after a notice.
+
+on:
+  push:
+    branches: [main, v2]
+    paths:
+      - 'images/workspace/**'
+      - 'crates/runner/**'
+      - 'crates/protocol/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/workspace-image.yml'
+  pull_request:
+    branches: [main, v2]
+    paths:
+      - 'images/workspace/**'
+      - 'crates/runner/**'
+      - 'crates/protocol/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/workspace-image.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: workspace-image-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+  WRANGLER_SEND_METRICS: 'false'
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      IMAGE: sm-workspace:${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the pins
+        run: bash images/workspace/build.sh --dry-run
+      - name: Install musl tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools
+      - name: Toolchain (from rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: musl
+      - name: Build the musl sm
+        run: |
+          cargo build --release -p runner --bin sm --target x86_64-unknown-linux-musl
+          install -D -m 0755 target/x86_64-unknown-linux-musl/release/sm images/workspace/bin/sm
+          sha256sum images/workspace/bin/sm
+      - uses: docker/setup-buildx-action@v3
+      - uses: anchore/sbom-action/download-syft@v0
+      - name: Build the image
+        run: bash images/workspace/build.sh --build "$IMAGE"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: workspace-image-sbom
+          path: images/workspace/sbom.spdx.json
+      - name: Push to the Cloudflare registry
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::notice::CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID is not set; the image was built and checked but not pushed."
+            exit 0
+          fi
+          cd workers/workspace
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx --no-install wrangler containers push "$IMAGE"
