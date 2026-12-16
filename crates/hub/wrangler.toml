@@ -31,7 +31,7 @@ VAPID_SUBJECT = "mailto:push@sprite-machine.invalid"
 # (scripts/hub-test.sh, web/tests/helpers-hub.sh, the tracer) build cli before wrangler starts and
 # set HUB_STRIP_BIN to a per-run copy. A manual `wrangler dev` needs `cargo build -q -p cli` first;
 # without HUB_STRIP_BIN it uses ${CARGO_TARGET_DIR:-../../target}/debug/cli. Then scripts/hub-assets.sh
-# assembles the static assets (.assets: web/ at /, the nsh app at /app/; M7-009a).
+# assembles the static assets (.assets: the nsh app at /, its service worker at /sw.js; M7-009b7).
 command = "env ${HUB_WASM_TARGET_DIR:+CARGO_TARGET_DIR=$HUB_WASM_TARGET_DIR} worker-build --profile wasm-release && ${HUB_STRIP_BIN:-${CARGO_TARGET_DIR:-../../target}/debug/cli} wasm strip-names build/index_bg.wasm && bash ../../scripts/hub-assets.sh"
 
 # ---- Durable Objects (SQLite-backed: a class cannot switch storage later) -------------------
@@ -143,22 +143,22 @@ name = "RATE_LIMIT_SUBSCRIBE"
 namespace_id = "1002"
 simple = { limit = 30, period = 60 }
 
-# ---- Static Assets: the mobile web page (plan §4.2) and the nsh app ------------------------
+# ---- Static Assets: the nsh app (plan §4.2, M7-009b7) -----------------------------------------
 
-# scripts/hub-assets.sh (the [build] command) writes .assets: web/ at / and the nsh app (ui/,
-# `nsh package --target web`, nsh.json web.base "/app/") at /app/ (M7-009a).
+# scripts/hub-assets.sh (the [build] command) writes .assets: the nsh app (ui/, `nsh package
+# --target web`, nsh.json web.base "/") at / and its service worker (ui/sw.js) at /sw.js.
 [assets]
 directory = ".assets"
 binding = "ASSETS"
-# WEB-004: the service worker, the manifest and the icons are the page's own files too.
-# WEB-001: /pair, /pair/device and /#/... are one page (index.html, absolute asset paths): a
-# navigation to /pair falls back to index.html. Everything else goes to the Worker first, except
-# the page's own files, so the API (/v1), the /t/<id> deep-link redirect, the association documents,
-# /healthz and any unknown path keep the Worker's answers (JSON 404), never the page.
-# /app/* is the nsh app's own files (content-addressed names); /app itself goes to the Worker,
-# which redirects it to /app/.
+# /, /pair, /pair/device and /#/... are the app's one page (index.html): a navigation to /pair falls
+# back to index.html, and the app reads the address. Everything else goes to the Worker first,
+# except the app's own files, so the API (/v1), the /t/<id> deep-link redirect, the GitHub callback,
+# the association documents, /healthz, /app (308 to /) and any unknown path keep the Worker's
+# answers (JSON 404), never the page. The app's files have digests in their names, so they are
+# matched by kind: a `*` here matches across `/` too, and no Worker route ends in .js, .wasm, .css
+# or .png (ids never do).
 not_found_handling = "single-page-application"
-run_worker_first = ["/*", "!/", "!/index.html", "!/styles.css", "!/src/*", "!/pair", "!/pair/*", "!/sw.js", "!/manifest.webmanifest", "!/icons/*", "!/app/*"]
+run_worker_first = ["/*", "!/", "!/index.html", "!/pair", "!/pair/*", "!/sw.js", "!/manifest.webmanifest", "!/*.js", "!/*.wasm", "!/*.css", "!/*.png", "!/assets/*", "!/icons/*", "!/snippets.*", "!/browser.*"]
 
 # ---- Dev only -----------------------------------------------------------------------------
 
@@ -258,7 +258,7 @@ queue = "sm-hub-a2a-push-out"
 directory = ".assets"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
-run_worker_first = ["/*", "!/", "!/index.html", "!/styles.css", "!/src/*", "!/pair", "!/pair/*", "!/sw.js", "!/manifest.webmanifest", "!/icons/*", "!/app/*"]
+run_worker_first = ["/*", "!/", "!/index.html", "!/pair", "!/pair/*", "!/sw.js", "!/manifest.webmanifest", "!/*.js", "!/*.wasm", "!/*.css", "!/*.png", "!/assets/*", "!/icons/*", "!/snippets.*", "!/browser.*"]
 
 [[env.production.analytics_engine_datasets]]
 binding = "METRICS"

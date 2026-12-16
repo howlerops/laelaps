@@ -224,36 +224,51 @@ fn responses_carry_x_request_id_generated_or_echoed() {
     );
 }
 
-/// M7-009a: the web page is at `/`, the nsh app at `/app/` (scripts/hub-assets.sh), and `/app`
-/// redirects there. Without nsh where the hub was built, `/app/` is a placeholder page; with
-/// `SM_EXPECT_APP=1` (the ui CI job, which has nsh) it must be the packaged app.
+/// M7-009b7: the nsh app is at `/` (scripts/hub-assets.sh), `/pair` is the same page, the service
+/// worker is at `/sw.js`, and the old `/app` addresses redirect to `/`. Without nsh where the hub was
+/// built, `/` is a placeholder page; with `SM_EXPECT_APP=1` (the ui CI job, which has nsh) it must be
+/// the packaged app. Unknown paths, even ones that look like the app's files under /v1, stay the
+/// Worker's JSON 404.
 #[test]
-fn the_web_page_is_at_the_root_and_the_app_under_app() {
+fn the_app_is_at_the_root() {
     let root = get("/", &[]);
     assert_eq!(root.status, 200, "GET /: {}", root.body);
+    let packaged = root.body.contains("id=\"nsh-app\"");
     assert!(
-        root.body.contains("<html"),
-        "GET / is a page: {}",
+        packaged || root.body.contains("built without the app"),
+        "GET / is the app or its placeholder: {}",
         root.body
     );
-    assert!(
-        !root.body.contains("id=\"nsh-app\""),
-        "GET / is still the web/ page"
-    );
-
-    let bare = get("/app", &[]);
-    assert_eq!(bare.status, 308, "GET /app: {}", bare.body);
-    assert_eq!(bare.header("location"), Some("/app/"));
-
-    let app = get("/app/", &[]);
-    assert_eq!(app.status, 200, "GET /app/: {}", app.body);
-    let packaged = app.body.contains("id=\"nsh-app\"");
-    assert!(
-        packaged || app.body.contains("built without the app"),
-        "GET /app/ is the app or its placeholder: {}",
-        app.body
-    );
     if std::env::var("SM_EXPECT_APP").as_deref() == Ok("1") {
-        assert!(packaged, "SM_EXPECT_APP=1 but /app/ is the placeholder");
+        assert!(packaged, "SM_EXPECT_APP=1 but / is the placeholder");
     }
+
+    let pair = get("/pair?code=abc", &[]);
+    assert_eq!(pair.status, 200, "GET /pair: {}", pair.body);
+    assert_eq!(pair.body, root.body, "/pair is the app's page");
+    let device = get("/pair/device?user_code=ABCD-EFGH", &[]);
+    assert_eq!(device.status, 200, "GET /pair/device: {}", device.body);
+    assert_eq!(device.body, root.body, "/pair/device is the app's page");
+
+    let worker = get("/sw.js", &[]);
+    assert_eq!(worker.status, 200, "GET /sw.js: {}", worker.body);
+    assert!(
+        worker.body.contains("addEventListener('push'"),
+        "GET /sw.js is the service worker: {}",
+        worker.body
+    );
+
+    for old in ["/app", "/app/", "/app/index.html"] {
+        let moved = get(old, &[]);
+        assert_eq!(moved.status, 308, "GET {old}: {}", moved.body);
+        assert_eq!(moved.header("location"), Some("/"), "GET {old}");
+    }
+
+    let api = get("/v1/no-such-route", &[]);
+    assert_eq!(api.status, 404, "GET /v1/no-such-route: {}", api.body);
+    assert!(
+        api.body.starts_with("{"),
+        "the Worker's JSON 404: {}",
+        api.body
+    );
 }

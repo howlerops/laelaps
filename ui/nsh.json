@@ -22,7 +22,7 @@
     }
   },
   "web": {
-    "base": "/app/"
+    "base": "/"
   },
   "schemes": [
     "dev.howlerops.spritemachine"

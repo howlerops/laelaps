@@ -110,13 +110,15 @@ jobs:
       - name: Type check
         working-directory: ui
         run: nsh --version && nsh check
+      - name: The service worker (node tests on fake browser objects)
+        run: node --test ui/sw.test.mjs
       - name: Package the app for the hub (fails loudly if nsh cannot)
         run: SM_REQUIRE_UI=1 bash scripts/hub-assets.sh
       - name: App tests against a local hub (headless)
         run: bash ui/e2e/run.sh
       - name: App tests in the terminal host
         run: bash ui/e2e/run.sh --target tui
-      # M7-009a: the app's own tests in a headless Chrome (the runner's), as the hub's /app/ serves it.
+      # M7-009a: the app's own tests in a headless Chrome (the runner's), as the hub's / serves it.
       # The hub tests (ui/e2e) stay headless and in the terminal: a page on nsh's dev server is
       # another origin than the local hub, and the hub sends no CORS headers (M7-009b).
       - name: App tests in a browser (headless Chrome)

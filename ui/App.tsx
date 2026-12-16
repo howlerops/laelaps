@@ -21,6 +21,7 @@ import {
   newId,
   normalizeHub,
   notice,
+  pageOrigin,
   request,
   revoke,
   saveSession,
@@ -32,6 +33,7 @@ import {
   type ThreadRow,
 } from "./hub";
 import { attachments } from "./attachments";
+import { addressTarget } from "./address";
 import { completeGithubSignIn, githubFailure, githubReturn, startGithubSignIn } from "./github";
 import { clearOutbox, enqueue, flushOutbox, outbox, removeEntry, startOutbox } from "./outbox";
 import { apply, empty, type Envelope, type Item, lineOf, pendingTasks, type Transcript } from "./transcript";
@@ -39,7 +41,7 @@ import { apply, empty, type Envelope, type Item, lineOf, pendingTasks, type Tran
 type Route =
   | { name: "home"; tab: "inbox" | "machines" | "sessions" }
   | { name: "device" }
-  | { name: "link" }
+  | { name: "link"; code?: string }
   | { name: "github"; params: string }
   | { name: "confirm"; pending: Session }
   | { name: "thread"; id: string };
@@ -212,8 +214,8 @@ export function linkCode(text: string): string | null {
   return /^[A-Za-z0-9_-]{8,}$/.test(trimmed) ? trimmed : null;
 }
 
-function Link() {
-  const typed = signal("");
+function Link(props: { code?: string }) {
+  const typed = signal(props.code ?? "");
   const status = signal("");
   const redeem = async () => {
     const code = linkCode(typed());
@@ -232,6 +234,8 @@ function Link() {
       );
     }
   };
+  // Opened from a sign-in link's address (/pair?code=): check it at once; confirming stays theirs.
+  if (props.code) void redeem();
   return (
     <View style={{ gap: 8 }}>
       <Heading text="Use a sign-in link" />
@@ -275,7 +279,7 @@ function takeGithubReturn(url: string | null, clean: boolean): void {
   handled = url ?? "";
   if (clean) {
     const base = hub();
-    if (base) UrlScheme.setUrl(`${base}/app/`);
+    if (base) UrlScheme.setUrl(`${base}/`);
   }
   go({ name: "github", params: params.toString() });
 }
@@ -674,9 +678,28 @@ function Thread(props: { id: string }) {
   );
 }
 
+/** On the web, the screen the page's address names (address.ts): a sign-in link's code is used once,
+ * so its address is set back to the page's own. */
+function openAddress(): void {
+  if (platform.os !== "web") return;
+  const address = UrlScheme.url();
+  const target = addressTarget(address);
+  if (!target) return;
+  if (target.kind === "link") {
+    go({ name: "link", code: target.code });
+    const origin = pageOrigin(address);
+    if (origin) UrlScheme.setUrl(`${origin}/`);
+  } else if (target.kind === "device") {
+    if (!session()) go({ name: "device" });
+  } else if (target.kind === "thread") {
+    go({ name: "thread", id: target.id });
+  }
+}
+
 function App() {
   void load().then(() => {
     takeGithubReturn(UrlScheme.url(), true);
+    if (route().name !== "github") openAddress();
     ready.set(true);
   });
   const stop = UrlScheme.on("open", ({ url }) => takeGithubReturn(url, false));
@@ -691,7 +714,7 @@ function App() {
         if (!hub()) return <HubAddress />;
         const r = route();
         if (r.name === "device") return <Device />;
-        if (r.name === "link") return <Link />;
+        if (r.name === "link") return <Link code={r.code} />;
         if (r.name === "github") return <GithubReturn params={r.params} />;
         if (r.name === "confirm") return <Confirm pending={r.pending} />;
         if (!session()) return <SignIn />;
