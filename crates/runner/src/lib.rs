@@ -16,3 +16,4 @@ pub mod tracer;
 pub mod trust;
 pub mod tui;
 pub mod tunnel;
+pub mod ui_app;
