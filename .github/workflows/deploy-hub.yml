@@ -16,6 +16,8 @@ on:
       - 'crates/hub/**'
       - 'crates/protocol/**'
       - 'web/**'
+      - 'ui/**'
+      - 'scripts/hub-assets.sh'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - '.github/workflows/deploy-hub.yml'
@@ -81,6 +83,15 @@ jobs:
         with:
           node-version: '22'
 
+      # M7-009a: the [build] command packages the nsh app (ui/) into the hub's assets at /app/.
+      - name: Install nsh
+        if: steps.creds.outputs.enabled == 'true'
+        env:
+          NSH_VERSION: v0.9.0
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+
       # The wasm-release profile build happens in wrangler's [build] command (crates/hub/wrangler.toml:
       # worker-build --profile wasm-release, then strip-names). `strip` breaks worker-build 0.8.7.
       - name: Apply D1 migrations (remote)
@@ -98,6 +109,7 @@ jobs:
         uses: cloudflare/wrangler-action@v3.14.1
         env:
           CARGO_PROFILE_RELEASE_STRIP: 'false'
+          SM_REQUIRE_UI: '1'
           HUB_STRIP_BIN: ${{ github.workspace }}/target/debug/cli
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}

@@ -8,6 +8,7 @@
 //! Routes:
 //!
 //! - `GET /healthz`: build info (`{"name","version"}`).
+//! - `GET /app`: 308 to `/app/`, the nsh app (static assets, M7-009a).
 //! - `/v1/threads/...` and `/v1/dev/threads/...`: the Thread DO routes (M2-008, `threads/routes.rs`).
 //! - `/v1/machines/...` and `/v1/dev/machines/...`: the machine admin API and the runner tunnel to
 //!   the Machine DO (M2B-002, `machines/routes.rs`).
@@ -43,6 +44,7 @@ pub type AppState = SendWrapper<Env>;
 pub fn router(env: Env) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
+        .route("/app", get(app_redirect))
         .merge(crate::auth::routes::auth_routes())
         .merge(crate::auth::github_routes::github_routes())
         .merge(crate::members::routes::member_routes())
@@ -126,6 +128,15 @@ async fn purge_notify_settled(env: &Env) {
         Ok(deleted) => worker::console_log!("notify record purge: {deleted} rows"),
         Err(error) => worker::console_log!("notify record purge failed: {error}"),
     }
+}
+
+/// The app's files are under `/app/` (its `web.base`); `/app` alone is not a file.
+async fn app_redirect() -> axum::response::Response {
+    axum::response::Response::builder()
+        .status(308)
+        .header("location", "/app/")
+        .body(Body::empty())
+        .unwrap_or_default()
 }
 
 async fn healthz() -> Json<serde_json::Value> {

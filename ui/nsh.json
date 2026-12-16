@@ -3,10 +3,18 @@
   "id": "dev.howlerops.spritemachine.ui",
   "capabilities": {
     "network": {
-      "hosts": ["*"]
+      "hosts": [
+        "*"
+      ]
     },
     "process": {
-      "env": ["SM_HUB", "SM_UI_FIXTURES"]
+      "env": [
+        "SM_HUB",
+        "SM_UI_FIXTURES"
+      ]
     }
+  },
+  "web": {
+    "base": "/app/"
   }
 }

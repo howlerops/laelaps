@@ -30,8 +30,9 @@ VAPID_SUBJECT = "mailto:push@sprite-machine.invalid"
 # reruns this command, so it never runs cargo: it calls a prebuilt cli binary by path. The scripts
 # (scripts/hub-test.sh, web/tests/helpers-hub.sh, the tracer) build cli before wrangler starts and
 # set HUB_STRIP_BIN to a per-run copy. A manual `wrangler dev` needs `cargo build -q -p cli` first;
-# without HUB_STRIP_BIN it uses ${CARGO_TARGET_DIR:-../../target}/debug/cli.
-command = "env ${HUB_WASM_TARGET_DIR:+CARGO_TARGET_DIR=$HUB_WASM_TARGET_DIR} worker-build --profile wasm-release && ${HUB_STRIP_BIN:-${CARGO_TARGET_DIR:-../../target}/debug/cli} wasm strip-names build/index_bg.wasm"
+# without HUB_STRIP_BIN it uses ${CARGO_TARGET_DIR:-../../target}/debug/cli. Then scripts/hub-assets.sh
+# assembles the static assets (.assets: web/ at /, the nsh app at /app/; M7-009a).
+command = "env ${HUB_WASM_TARGET_DIR:+CARGO_TARGET_DIR=$HUB_WASM_TARGET_DIR} worker-build --profile wasm-release && ${HUB_STRIP_BIN:-${CARGO_TARGET_DIR:-../../target}/debug/cli} wasm strip-names build/index_bg.wasm && bash ../../scripts/hub-assets.sh"
 
 # ---- Durable Objects (SQLite-backed: a class cannot switch storage later) -------------------
 
@@ -123,18 +124,22 @@ name = "RATE_LIMIT_SUBSCRIBE"
 namespace_id = "1002"
 simple = { limit = 30, period = 60 }
 
-# ---- Static Assets: the mobile web page (plan §4.2) ----------------------------------------
+# ---- Static Assets: the mobile web page (plan §4.2) and the nsh app ------------------------
 
+# scripts/hub-assets.sh (the [build] command) writes .assets: web/ at / and the nsh app (ui/,
+# `nsh package --target web`, nsh.json web.base "/app/") at /app/ (M7-009a).
 [assets]
-directory = "../../web"
+directory = ".assets"
 binding = "ASSETS"
 # WEB-004: the service worker, the manifest and the icons are the page's own files too.
 # WEB-001: /pair, /pair/device and /#/... are one page (index.html, absolute asset paths): a
 # navigation to /pair falls back to index.html. Everything else goes to the Worker first, except
 # the page's own files, so the API (/v1), the /t/<id> deep-link redirect, the association documents,
 # /healthz and any unknown path keep the Worker's answers (JSON 404), never the page.
+# /app/* is the nsh app's own files (content-addressed names); /app itself goes to the Worker,
+# which redirects it to /app/.
 not_found_handling = "single-page-application"
-run_worker_first = ["/*", "!/", "!/index.html", "!/styles.css", "!/src/*", "!/pair", "!/pair/*", "!/sw.js", "!/manifest.webmanifest", "!/icons/*"]
+run_worker_first = ["/*", "!/", "!/index.html", "!/styles.css", "!/src/*", "!/pair", "!/pair/*", "!/sw.js", "!/manifest.webmanifest", "!/icons/*", "!/app/*"]
 
 # ---- Dev only -----------------------------------------------------------------------------
 
@@ -153,7 +158,7 @@ DEV_FIXTURES = "1"
 
 [env.production]
 # Same as the top-level [build] (a build command is not inherited into an environment).
-build = { command = "env ${HUB_WASM_TARGET_DIR:+CARGO_TARGET_DIR=$HUB_WASM_TARGET_DIR} worker-build --profile wasm-release && ${HUB_STRIP_BIN:-${CARGO_TARGET_DIR:-../../target}/debug/cli} wasm strip-names build/index_bg.wasm" }
+build = { command = "env ${HUB_WASM_TARGET_DIR:+CARGO_TARGET_DIR=$HUB_WASM_TARGET_DIR} worker-build --profile wasm-release && ${HUB_STRIP_BIN:-${CARGO_TARGET_DIR:-../../target}/debug/cli} wasm strip-names build/index_bg.wasm && bash ../../scripts/hub-assets.sh" }
 triggers = { crons = ["17 * * * *"] }
 
 [env.production.vars]
@@ -220,10 +225,10 @@ max_retries = 5
 retry_delay = 5
 
 [env.production.assets]
-directory = "../../web"
+directory = ".assets"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
-run_worker_first = ["/*", "!/", "!/index.html", "!/styles.css", "!/src/*", "!/pair", "!/pair/*", "!/sw.js", "!/manifest.webmanifest", "!/icons/*"]
+run_worker_first = ["/*", "!/", "!/index.html", "!/styles.css", "!/src/*", "!/pair", "!/pair/*", "!/sw.js", "!/manifest.webmanifest", "!/icons/*", "!/app/*"]
 
 [[env.production.analytics_engine_datasets]]
 binding = "METRICS"

@@ -108,6 +108,15 @@ jobs:
         run: bash ui/e2e/run.sh
       - name: App tests in the terminal host
         run: bash ui/e2e/run.sh --target tui
+      # M7-009a: the app's own tests in a headless Chrome (the runner's), as the hub's /app/ serves it.
+      # The hub tests (ui/e2e) stay headless and in the terminal: a page on nsh's dev server is
+      # another origin than the local hub, and the hub sends no CORS headers (M7-009b).
+      - name: App tests in a browser (headless Chrome)
+        working-directory: ui
+        run: |
+          for file in tests/*.test.ts tests/*.test.tsx; do
+            nsh test "$file" --target web --browser "$(command -v google-chrome || command -v chromium)"
+          done
 
   omp-bridge:
     # M7-006: the omp extension's unit tests, then real omp (pinned) end to end through `sm`
