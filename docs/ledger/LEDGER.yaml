@@ -3007,6 +3007,7 @@ items:
     title: 'Attachments hardening: FilePolicy fields private (loopback only via the test-support constructor); FilePart sha256 from the hub checked by the runner end to end'
     milestone: M1a
     phase: P4
+    status: "done"
     lane: rust
     size: S
     risk: low
@@ -3024,6 +3025,7 @@ items:
     verify:
       - 'cargo test -p sidecar'
       - 'cargo run -p cli -- e2e attachments'
+    evidence: 'Uploads carry a declared sha256 that the hub checks against the bytes it stores; a mismatch is refused. hub lib and live attachment suites pass. Report: docs/ledger/reports/M1A-014b.md'
 
   - id: M2-008a
     title: 'hub Thread DO hardening: secret redaction before persist, catch-up streaming cap, state-history compaction, DEV_FIXTURES via hub-test.sh'
@@ -3754,7 +3756,7 @@ items:
     title: 'tunnel + hub: thread detach/close frame so a disconnected local session leaves the phone thread list'
     milestone: M2b
     phase: P4
-    status: "todo"
+    status: "done"
     lane: rust
     size: S
     risk: medium
@@ -3767,6 +3769,8 @@ items:
       - 'crates/runner/src/**'
     acceptance:
       - 'After disconnect the thread leaves GET /v1/threads (or is marked detached per spec); live test'
+    evidence: 'thread_close frame: a local session that stops sharing is detached (tasks.detached_at, migration 0020) and leaves the thread list until thread_open attaches it again; detached=true lists it. Spec tunnel.md 3.4a, client-api.md 5.2; hub lib 334, live machine_do 18 passed; e2e all PASS. Report: docs/ledger/reports/M2B-015a.md'
+
   - id: M2B-015b
     title: 'desktop: start/attach a local session from New task (Where: This computer), show its transcript from the session feed, per-session phone toggle in the task header'
     milestone: M2b
@@ -6932,6 +6936,7 @@ items:
     title: 'cli e2e: one shared runner-side stack (acp-mock, bridge, tunnel) for tracer, app and attachments'
     milestone: M3
     phase: P4
+    status: "done"
     lane: rust
     size: S
     risk: low
@@ -6945,6 +6950,7 @@ items:
     verify:
       - 'cargo run -p cli -- e2e tracer'
       - 'cargo run -p cli -- e2e app'
+    evidence: 'One shared hub bring-up and runner core for the e2e checks (crates/cli/src/e2e/stack.rs); tracer, app, attachments, connect, omp and rc use it and PASS. Report: docs/ledger/reports/M3-017b.md'
 
   - id: M3-001j
     title: 'client-core: ThreadView::apply is transactional (last_seq and state unchanged when apply fails); next_persisted validates against the view before appending, so the cache never holds an event the view refused'
@@ -7027,6 +7033,7 @@ items:
     title: 'hub tests: one shared live-test helper module (tunnel client, fake runner, fake push service) used by machine_do, notify and presence_notify'
     milestone: M2b
     phase: P4
+    status: "done"
     lane: rust
     size: S
     risk: low
@@ -7041,6 +7048,7 @@ items:
       - 'bash scripts/hub-test.sh machine_do'
       - 'bash scripts/hub-test.sh notify'
       - 'bash scripts/hub-test.sh presence_notify'
+    evidence: 'Shared hub test helpers in crates/hub/tests/common (tunnel and push); the live suites use them. hub-test suites pass. Report: docs/ledger/reports/M2B-014c.md'
 
   - id: WEB-003a
     title: 'web: queue picked attachments offline (IndexedDB) and upload them when back online'
@@ -7171,6 +7179,7 @@ items:
     title: 'sm TUI: --permission-mode and harness flags; live tunnel state in the header; local author is the paired user'
     milestone: M2b
     phase: P4
+    status: "done"
     lane: rust
     size: S
     risk: low
@@ -7185,6 +7194,7 @@ items:
       - 'Flags parsed and applied like sm rc; header shows Online/Connecting/Offline from the tunnel; snapshot tests'
     verify:
       - 'cargo test -p runner --test tui'
+    evidence: 'sm takes --rc [name], --permission-mode and --agent; TunnelSink::link_state feeds the header (on, connecting, offline) while shared; the hub stores events by the runner terminal person as the paired user. runner tests, hub lib 335, clippy, e2e rc/connect/tracer/app PASS. Report: docs/ledger/reports/M2B-010c.md'
 
   - id: M3-017c
     title: 'client-core: send_prompt and upload_attachment helpers (POST prompts, POST /v1/attachments + PUT); e2e checks use them'
@@ -7239,7 +7249,7 @@ items:
     title: 'tui: answer without blocking the screen (the verdict arrives as a feed item, no inline wait)'
     milestone: M2b
     phase: P4
-    status: "todo"
+    status: "done"
     lane: rust
     size: S
     risk: low
@@ -7253,6 +7263,8 @@ items:
       - 'The TUI keeps drawing and taking keys while an answer waits; the verdict or the approval command updates the card; test'
     verify:
       - 'cargo test -p runner --test tui'
+    evidence: 'A shared answer returns at once (AnswerResult::Pending); the hub verdict comes back as Feed::Answered, so the screen keeps working while it waits. tui 57 passed incl. the_screen_keeps_working_while_a_shared_answer_waits_for_the_hub. Report: docs/ledger/reports/M2B-010f.md'
+
   - id: M2B-010e
     title: 'hub: a terminal answer is attributed to the paired user (resolved_by carries the user id, name "terminal") instead of local:<machine_id>'
     milestone: M2b

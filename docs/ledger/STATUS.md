@@ -2,7 +2,7 @@
 
 _Rewritten by `scripts/ledger-status.py` on every ledger commit._
 
-done 215/322 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
+done 221/322 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
 
 ## Per phase
 
@@ -12,7 +12,7 @@ done 215/322 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | P1 | 37 | 37 | 0 |
 | P2 | 81 | 75 | 0 |
 | P3 | 68 | 68 | 0 |
-| P4 | 65 | 22 | 0 |
+| P4 | 65 | 28 | 0 |
 | P5 | 30 | 0 | 0 |
 | P6 | 24 | 0 | 0 |
 | P7 | 5 | 1 | 0 |
@@ -44,14 +44,12 @@ done 215/322 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | M1A-017 | leader | rust | todo | E2E on the deployed preview env: claude-agent-acp in a sandbox with outbound-handler key injection, driven through the hub |
 | M2-002 | worker | rust | todo | hub: secrets via Secrets Store / Worker secrets + envelope encryption in D1 (org settings) |
 | M2B-008c | leader | docs | todo | Spec decision: runner audit events reach the hub (trust granted/declined, dispatch refused) — a tunnel up frame or a TurnEvent |
-| M1A-014b | worker | rust | todo | Attachments hardening: FilePolicy fields private (loopback only via the test-support constructor); FilePart sha256 from the hub checked by the runner end to end |
 | M2-012 | worker | rust | todo | hub: retention via Cron Triggers, secret redaction before persistence, delete/export |
 | M2-013 | worker | rust | todo | hub: Workers Logs / Analytics Engine metrics + rate limiting |
 | M2-015a | worker | rust | todo | hub: Analytics Engine METRICS binding and data points (push failures, auth failures, rate limits) for docs/ops/alerts.md |
 | M2-015b | worker | rust | todo | hub: Thread/Machine DO export to R2 for DR (docs/ops/dr.md) |
 | M2-015c | worker | ts | todo | workers/workspace: env.production config + deploy workflow once the workspace image exists |
 | M2-review | leader | rust | todo | M2 exit review |
-| M2B-015a | worker | rust | todo | tunnel + hub: thread detach/close frame so a disconnected local session leaves the phone thread list |
 | M3-011b | worker | rust | todo | hub + client-core: workspace approval presets API (allow_always syncs to the hub) |
 | M4-001 | worker | rust | todo | Workspace image release pipeline: versioned tags, SBOM per version in R2, image versions in the hub |
 | M4-002 | worker | rust | todo | hub: workspace create = Workspace DO start + egress allowlist + instance size + admission against account limits |
@@ -66,10 +64,6 @@ done 215/322 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | M2B-016 | worker | rust | todo | Handoff: Continue in cloud (local → sandbox workspace) |
 | M2B-017 | worker | rust | todo | Handoff: Pull to my computer (cloud → local) |
 | M4-review | leader | rust | todo | M4 exit review |
-| M3-017b | worker | rust | todo | cli e2e: one shared runner-side stack (acp-mock, bridge, tunnel) for tracer, app and attachments |
-| M2B-014c | worker | rust | todo | hub tests: one shared live-test helper module (tunnel client, fake runner, fake push service) used by machine_do, notify and presence_notify |
-| M2B-010c | worker | rust | todo | sm TUI: --permission-mode and harness flags; live tunnel state in the header; local author is the paired user |
-| M2B-010f | worker | rust | todo | tui: answer without blocking the screen (the verdict arrives as a feed item, no inline wait) |
 | M2-003d | human | rust | blocked | Create the GitHub OAuth App for the hub and set its secrets |
 | M2B-019b | worker | rust | todo | cli e2e rc renders the TUI screen (ratatui TestBackend via a runner::tui test driver) and types /rc by hand; covers the rest of M2B-010b |
 | M7-009a | worker | client | todo | nsh web build served by the hub in place of web/: port the PWA/push, attachments, outbox, GitHub sign-in and members specs; retire web/ |
