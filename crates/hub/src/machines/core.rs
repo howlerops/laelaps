@@ -244,6 +244,16 @@ impl<S: MachineStore> MachineCore<S> {
 
     // ---- provisioning, auth, revocation ------------------------------------------------------
 
+    /// Records the user who paired or registered the machine (M2B-010e); see
+    /// [`MachineState::paired_user_id`].
+    pub fn set_paired_user(&mut self, user_id: &str) -> StoreResult<()> {
+        if self.state.paired_user_id.as_deref() == Some(user_id) {
+            return Ok(());
+        }
+        self.state.paired_user_id = Some(user_id.to_owned());
+        self.save()
+    }
+
     /// Stores the machine's identity and credential hash (admin API or the dev route).
     /// `replace` swaps the credential of an already provisioned machine of the same identity
     /// (the DEV_FIXTURES credential route; the admin API never replaces).
@@ -603,21 +613,83 @@ impl<S: MachineStore> MachineCore<S> {
 
     /// Drops rows older than 7 days that never went on the wire (tunnel.md §5).
     fn expire_unsent(&mut self, now_ms: u64, fx: &mut Effects) -> StoreResult<()> {
-        let rows = self.store.outbox()?;
         let on_wire = usize::try_from(self.state.down_sent.saturating_sub(self.state.down_base))
             .unwrap_or(usize::MAX);
+        self.expire_after(on_wire, now_ms, fx).map(|_| ())
+    }
+
+    /// Fails and drops outbox rows past `skip` that are 7 days old. Returns how many went.
+    fn expire_after(&mut self, skip: usize, now_ms: u64, fx: &mut Effects) -> StoreResult<usize> {
+        let rows = self.store.outbox()?;
         let expired: Vec<OutboxRow> = rows
             .into_iter()
-            .skip(on_wire)
+            .skip(skip)
             .filter(|row| now_ms.saturating_sub(row.enqueued_ms) >= COMMAND_TTL_MS)
             .collect();
         if expired.is_empty() {
-            return Ok(());
+            return Ok(0);
         }
+        let count = expired.len();
         self.finish_rows(&expired, ForwardState::Expired, now_ms)?;
         fx.add_acks(&expired);
         fx.expired.extend(expired);
-        Ok(())
+        Ok(count)
+    }
+
+    /// The scheduled sweep (M2B-002a), run by the Machine DO's alarm so a machine that never
+    /// reconnects still has its 7-day-old commands failed (`RunError{expired}` for prompt and
+    /// dispatch) and its old dedupe records pruned. With a runner connected only commands not on
+    /// the wire expire, as at `hello`. With none connected every 7-day-old command expires:
+    /// the resume token it was sent under is at most as old and has expired too, so the next
+    /// `hello` starts a fresh stream; the token is dropped anyway when a sent row goes, so
+    /// the stream positions can never point past the outbox.
+    pub fn sweep(&mut self, now_ms: u64) -> StoreResult<Effects> {
+        let mut fx = Effects::default();
+        if !self.is_provisioned() {
+            return Ok(fx);
+        }
+        if self.state.cur_conn == 0 {
+            let on_wire =
+                usize::try_from(self.state.down_sent.saturating_sub(self.state.down_base))
+                    .unwrap_or(usize::MAX);
+            let rows = self.store.outbox()?;
+            let sent_expired = rows
+                .iter()
+                .take(on_wire)
+                .any(|row| now_ms.saturating_sub(row.enqueued_ms) >= COMMAND_TTL_MS);
+            if self.expire_after(0, now_ms, &mut fx)? > 0 && sent_expired {
+                self.state.resume_hash = None;
+                self.state.down_base = 0;
+                self.state.down_sent = 0;
+                self.save()?;
+            }
+        } else {
+            self.expire_unsent(now_ms, &mut fx)?;
+        }
+        self.store.prune(now_ms)?;
+        Ok(fx)
+    }
+
+    /// When the sweep next has work: the first queued command turns 7 days old, or the first
+    /// dedupe record leaves its window. `None` when nothing is held.
+    pub fn next_sweep_ms(&self) -> StoreResult<Option<u64>> {
+        if !self.is_provisioned() {
+            return Ok(None);
+        }
+        let outbox = self
+            .store
+            .outbox()?
+            .iter()
+            .map(|row| row.enqueued_ms + COMMAND_TTL_MS)
+            .min();
+        let oldest = self.store.oldest_records()?;
+        let events = oldest
+            .event_ms
+            .map(|ms| ms + protocol::tunnel::EVENT_ID_TTL_MS);
+        let forwarded = oldest
+            .forwarded_ms
+            .map(|ms| ms + super::store::FORWARDED_TTL_MS);
+        Ok([outbox, events, forwarded].into_iter().flatten().min())
     }
 
     /// Commands pushed by a Thread DO: queue the new ones, withdraw the

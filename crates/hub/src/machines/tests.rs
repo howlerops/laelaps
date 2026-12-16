@@ -840,7 +840,7 @@ fn an_interrupt_answer_goes_to_the_thread_host_as_the_local_user_and_the_verdict
     world.host.verdicts.borrow_mut().extend([
         AnswerVerdict {
             status: AnswerStatus::Accepted,
-            resolved_by: Some(driver::local_user(MACHINE)),
+            resolved_by: Some(driver::local_user(MACHINE, None)),
             message: "accepted".to_owned(),
         },
         AnswerVerdict {
@@ -921,6 +921,31 @@ fn prompt_frame(event_id: &str, thread: &str, task_id: &str, text: &str) -> Valu
         "message_id": format!("msg_{task_id}"),
         "parts": [{ "type": "text", "text": text }],
     })
+}
+
+#[test]
+fn a_terminal_answer_and_prompt_are_by_the_user_who_paired_the_machine() {
+    let world = new_world();
+    world
+        .core
+        .borrow_mut()
+        .set_paired_user("usr_owner")
+        .expect("paired user");
+    let mut runner = Runner::new();
+    let conn = world.connect(&mut runner, NOW);
+    runner.up_frame(answer_frame("evt_a", THREAD, "ans_1"));
+    runner.up_frame(prompt_frame("evt_b", THREAD, "tk_1", "typed here"));
+    world.pump_up(conn, &mut runner, NOW);
+    assert_eq!(world.host.answers.borrow()[0].3, "usr_owner");
+    assert_eq!(world.host.prompts.borrow()[0].4, "usr_owner");
+    let actor = driver::local_user(MACHINE, Some("usr_owner"));
+    assert_eq!(actor.name.as_deref(), Some("terminal"));
+    assert_eq!(actor.device_id.as_deref(), Some(MACHINE));
+    // The state survives a reopen of the object.
+    assert_eq!(
+        world.core.borrow().state().paired_user_id.as_deref(),
+        Some("usr_owner")
+    );
 }
 
 #[test]
@@ -1481,6 +1506,118 @@ fn queued_commands_expire_after_seven_days_and_fail_their_task() {
     );
 }
 
+// ---- the scheduled sweep (M2B-002a) ---------------------------------------------------------
+
+fn sweep(world: &World, now: u64) -> Vec<Out> {
+    let mut outs = Vec::new();
+    block_on(driver::sweep(&world.core, &world.host, now, &mut |o| {
+        outs.push(o)
+    }))
+    .expect("sweep");
+    outs
+}
+
+fn next_sweep(world: &World) -> Option<u64> {
+    world.core.borrow().next_sweep_ms().expect("next sweep")
+}
+
+#[test]
+fn a_machine_that_never_connects_has_its_commands_expired_and_records_pruned_by_the_sweep() {
+    let world = new_world();
+    let mut runner = Runner::new();
+    assert_eq!(next_sweep(&world), None, "nothing held, no alarm");
+    world.push(&mut runner, vec![prompt(1)], false, NOW);
+    world.push(&mut runner, vec![prompt(2)], false, NOW + DAY);
+    assert_eq!(next_sweep(&world), Some(NOW + 7 * DAY));
+
+    // Too early: nothing happens.
+    assert!(sweep(&world, NOW + 7 * DAY - 1).is_empty());
+    assert_eq!(world.core.borrow().store().outbox_len(), 2);
+    assert!(world.host.types().is_empty());
+
+    // Day 7: the first command fails its task and leaves the queue; the second waits.
+    sweep(&world, NOW + 7 * DAY);
+    assert_eq!(world.core.borrow().store().outbox_len(), 1);
+    assert_eq!(world.host.types(), ["RunStarted", "RunError"]);
+    let appended = world.host.appended.borrow();
+    let error = appended
+        .iter()
+        .find(|a| a.2["event"]["type"] == "RunError")
+        .expect("RunError");
+    assert_eq!(error.2["task_id"], "tk_1");
+    assert_eq!(error.2["event"]["code"], "expired");
+    drop(appended);
+    assert!(
+        world
+            .host
+            .acked
+            .borrow()
+            .iter()
+            .any(|(_, ids)| ids == &["1".to_owned()])
+    );
+    assert_eq!(next_sweep(&world), Some(NOW + 8 * DAY));
+
+    sweep(&world, NOW + 8 * DAY);
+    assert_eq!(world.core.borrow().store().outbox_len(), 0);
+    // The forwarded records of both expiries are kept for the idempotency window, then pruned.
+    let forwarded_due = NOW + 7 * DAY + super::store::FORWARDED_TTL_MS;
+    assert_eq!(next_sweep(&world), Some(forwarded_due));
+    sweep(&world, NOW + 8 * DAY + super::store::FORWARDED_TTL_MS);
+    assert_eq!(
+        next_sweep(&world),
+        None,
+        "everything pruned, no more alarms"
+    );
+}
+
+#[test]
+fn the_sweep_expires_a_sent_command_of_a_machine_that_went_away_and_its_next_hello_starts_fresh() {
+    let world = new_world();
+    let mut runner = Runner::new();
+    let conn = world.connect(&mut runner, NOW);
+    world.push(&mut runner, vec![prompt(1)], false, NOW + 1);
+    assert_eq!(runner.seen_down, [1], "on the wire, never acked");
+    world.drop_socket(conn, false, NOW + 2);
+
+    sweep(&world, NOW + 1 + 7 * DAY);
+    assert_eq!(world.core.borrow().store().outbox_len(), 0);
+    assert!(world.host.types().contains(&"RunError".to_owned()));
+
+    // The runner comes back with its old token: the stream starts over and nothing is resent.
+    let mut back = runner.restarted();
+    back.token = runner.token.clone();
+    world.connect(&mut back, NOW + 2 + 7 * DAY);
+    assert_eq!(back.welcome, Some((false, 0)));
+    assert!(back.seen_down.is_empty());
+}
+
+#[test]
+fn with_a_runner_connected_the_sweep_leaves_commands_on_the_wire_and_prunes_event_ids() {
+    let world = new_world();
+    let mut runner = Runner::new();
+    let conn = world.connect(&mut runner, NOW);
+    runner.event(THREAD, "a");
+    world.pump_up(conn, &mut runner, NOW);
+    world.push(&mut runner, vec![prompt(1)], false, NOW + 1);
+    let event_due = NOW + protocol::tunnel::EVENT_ID_TTL_MS;
+    assert_eq!(
+        next_sweep(&world),
+        Some(event_due),
+        "the event_id record goes first"
+    );
+    sweep(&world, NOW + 7 * DAY + 1);
+    assert_eq!(
+        world.core.borrow().store().outbox_len(),
+        1,
+        "a command the runner holds is not expired under it"
+    );
+    assert_eq!(
+        next_sweep(&world),
+        Some(NOW + 1 + 7 * DAY),
+        "only the queued command is left"
+    );
+}
+
 #[test]
 fn the_thread_dos_unacked_commands_are_pulled_after_welcome() {
     let world = new_world();
@@ -1622,6 +1759,8 @@ impl Db for Fake {
 #[derive(Default)]
 struct FakeControl {
     provisioned: RefCell<Vec<(String, String, String)>>,
+    /// The `paired_user_id` of each provision, in order (M2B-010e).
+    paired_by: RefCell<Vec<String>>,
     revoked: RefCell<Vec<String>>,
     disconnected: RefCell<Vec<String>>,
     fail_provision: bool,
@@ -1633,7 +1772,9 @@ impl MachineControl for FakeControl {
         machine_id: &str,
         org_id: &str,
         credential_hash: &str,
+        paired_user_id: &str,
     ) -> impl Future<Output = Result<(), ApiError>> {
+        self.paired_by.borrow_mut().push(paired_user_id.to_owned());
         self.provisioned.borrow_mut().push((
             machine_id.to_owned(),
             org_id.to_owned(),
@@ -1696,6 +1837,11 @@ fn the_admin_api_issues_a_credential_once_and_stores_only_its_hash() {
             admin.org_id.clone(),
             credential::hash(&credential)
         )]
+    );
+    // The registering admin is the machine's terminal user (M2B-010e).
+    assert_eq!(
+        control.paired_by.borrow().as_slice(),
+        std::slice::from_ref(&admin.user_id)
     );
     let audit = block_on(crate::audit::list(&db, &admin.org_id, 0, 10)).expect("audit");
     assert!(

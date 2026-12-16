@@ -47,14 +47,23 @@ pub struct AnswerVerdict {
     pub message: String,
 }
 
-/// The machine's local user: the actor of an answer typed on its terminal (tunnel.md §3.6a).
-pub fn local_user(machine_id: &str) -> Actor {
+/// The machine's local user: the actor of a prompt or an answer typed on its terminal
+/// (tunnel.md §3.6a). That is the user who paired or registered the machine (M2B-010e), named
+/// "terminal" with the machine as the device; `local:<machine_id>` only for a machine
+/// provisioned before the pairing user was recorded.
+pub fn local_user(machine_id: &str, paired_user_id: Option<&str>) -> Actor {
     Actor {
         kind: ActorKind::User,
-        id: format!("local:{machine_id}"),
+        id: paired_user_id.map_or_else(|| format!("local:{machine_id}"), str::to_owned),
         name: Some("terminal".to_owned()),
         device_id: Some(machine_id.to_owned()),
     }
+}
+
+fn terminal_user<S: MachineStore>(core: &Core<S>) -> Actor {
+    let core = core.borrow();
+    let state = core.state();
+    local_user(&state.machine_id, state.paired_user_id.as_deref())
 }
 
 /// The objects a machine talks to: the thread hosts and the D1 mirror of its presence.
@@ -499,7 +508,7 @@ where
                 format!("thread {} is not hosted by this machine", answer.thread_id),
             ));
         } else {
-            let actor = local_user(core.borrow().machine_id());
+            let actor = terminal_user(core);
             let request = MachineAnswer {
                 interrupt_id: answer.interrupt_id,
                 answer_id: answer.answer_id,
@@ -574,7 +583,7 @@ where
                 format!("thread {} is not hosted by this machine", prompt.thread_id),
             ));
         } else {
-            let actor = local_user(core.borrow().machine_id());
+            let actor = terminal_user(core);
             let request = MachinePrompt {
                 task_id: prompt.task_id,
                 message_id: prompt.message_id,
@@ -1009,6 +1018,23 @@ where
         publish_presence(core, host, &change, now_ms).await?;
     }
     Ok(())
+}
+
+/// The scheduled sweep (M2B-002a, the Machine DO's alarm): fails and drops 7-day-old queued
+/// commands and prunes old dedupe records, then does the cross-object work (acks, the
+/// `RunError{expired}` of a prompt or dispatch).
+pub async fn sweep<S, H>(
+    core: &Core<S>,
+    host: &H,
+    now_ms: u64,
+    emit: &mut impl FnMut(Out),
+) -> StoreResult<()>
+where
+    S: MachineStore,
+    H: ThreadHost,
+{
+    let fx = core.borrow_mut().sweep(now_ms)?;
+    apply(core, host, fx, now_ms, emit).await
 }
 
 /// The machine was revoked: persist it and publish `offline`. The caller closes the socket.

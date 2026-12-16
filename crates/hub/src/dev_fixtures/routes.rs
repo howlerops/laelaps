@@ -5,7 +5,7 @@ use axum::{
     extract::{Path, Request, State},
     http::{HeaderMap, StatusCode, header::AUTHORIZATION},
     response::{IntoResponse, Response},
-    routing::post,
+    routing::{delete, post},
 };
 use protocol::turn_event::is_valid_id;
 use serde_json::{Value, json};
@@ -37,6 +37,10 @@ pub fn routes() -> Router<AppState> {
             post(set_presence),
         )
         .route("/v1/dev/fixtures/threads", post(upsert_thread))
+        .route(
+            "/v1/dev/fixtures/threads/{thread_id}/index",
+            delete(drop_index_row),
+        )
 }
 
 fn authorization(headers: &HeaderMap) -> Option<String> {
@@ -197,6 +201,37 @@ async fn upsert_thread(State(env): State<AppState>, req: Request) -> Response {
             }
         }
         Ok(json!({ "thread_id": thread_id, "updated_at": updated_at }))
+    }
+    .await;
+    respond(result)
+}
+
+/// Drops the caller's org's task-index row for a thread (M2-010f), as a failed upsert or a
+/// thread from before migration 0008 would leave it, so a live test can watch the cron
+/// reconcile write it again. The thread itself and its host row are untouched.
+#[worker::send]
+async fn drop_index_row(
+    State(env): State<AppState>,
+    Path(thread_id): Path<String>,
+    req: Request,
+) -> Response {
+    let result = async {
+        let (org_id, _body) = admit(&env, req).await?;
+        if !is_valid_id(&thread_id) {
+            return Err(ApiError::invalid_request("thread_id is not valid"));
+        }
+        let database = database(&env)?;
+        let dropped = D1::new(&database)
+            .execute(
+                "DELETE FROM tasks WHERE org_id = ? AND thread_id = ?",
+                &[org_id.as_str().into(), thread_id.as_str().into()],
+            )
+            .await
+            .map_err(db_failure)?;
+        if dropped == 0 {
+            return Err(ApiError::not_found("no index row for that thread"));
+        }
+        Ok(json!({ "thread_id": thread_id, "dropped": true }))
     }
     .await;
     respond(result)

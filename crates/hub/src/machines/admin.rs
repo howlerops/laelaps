@@ -21,12 +21,14 @@ const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
 /// What the admin API needs from the Machine DO.
 pub trait MachineControl {
-    /// Stores the machine's identity and credential hash in its Durable Object.
+    /// Stores the machine's identity, credential hash and the user who paired or registered it
+    /// (the actor of its terminal, M2B-010e) in its Durable Object.
     fn provision(
         &self,
         machine_id: &str,
         org_id: &str,
         credential_hash: &str,
+        paired_user_id: &str,
     ) -> impl Future<Output = Result<(), ApiError>>;
 
     /// Revokes it: the live tunnel closes with `auth_revoked`, the credential stops working.
@@ -207,7 +209,7 @@ pub async fn create_machine(
     .await
     .map_err(db_failure)?;
     if let Err(error) = control
-        .provision(&id, &caller.org_id, &credential_hash)
+        .provision(&id, &caller.org_id, &credential_hash, &caller.user_id)
         .await
     {
         // Without its object the machine could never connect: do not leave the row behind.

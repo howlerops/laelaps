@@ -410,11 +410,17 @@ impl DoControl<'_> {
         machine_id: &str,
         org_id: &str,
         credential_hash: &str,
+        paired_user_id: &str,
     ) -> Result<(), ApiError> {
         self.post(
             machine_id,
             "provision",
-            &json!({ "org_id": org_id, "credential_hash": credential_hash, "replace": true }),
+            &json!({
+                "org_id": org_id,
+                "credential_hash": credential_hash,
+                "paired_user_id": paired_user_id,
+                "replace": true,
+            }),
         )
         .await
     }
@@ -426,11 +432,16 @@ impl MachineControl for DoControl<'_> {
         machine_id: &str,
         org_id: &str,
         credential_hash: &str,
+        paired_user_id: &str,
     ) -> Result<(), ApiError> {
         self.post(
             machine_id,
             "provision",
-            &json!({ "org_id": org_id, "credential_hash": credential_hash }),
+            &json!({
+                "org_id": org_id,
+                "credential_hash": credential_hash,
+                "paired_user_id": paired_user_id,
+            }),
         )
         .await
     }

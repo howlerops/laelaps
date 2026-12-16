@@ -10,7 +10,11 @@
 //!   literal ping, tunnel.md §3.7). Frames of one socket are handled strictly one after the
 //!   other (a queue drained by one loop), because handling a frame awaits the Thread DO.
 //! - `alarm()` is the heartbeat watchdog: no traffic for 3 x `heartbeat_ms` closes the socket
-//!   with `heartbeat_timeout` and publishes presence `offline`.
+//!   with `heartbeat_timeout` and publishes presence `offline`. The same alarm runs the sweep
+//!   (M2B-002a): when a queued command turns 7 days old or a dedupe record leaves its window
+//!   (`MachineCore::next_sweep_ms`), it fails and drops the command and prunes the records, so
+//!   a machine that never reconnects is still cleaned up. Every push, socket loss and alarm
+//!   leaves the alarm at the earlier of the heartbeat check and the next sweep.
 //! - Internal routes (only reachable through a DO stub): `provision`, `revoke`, `disconnect`, `commands`
 //!   (the push of a Thread DO) and `state`.
 //! - `GET /internal/machines/{id}/connect` (the Worker's `sm connect` route, after its checks):
@@ -211,6 +215,20 @@ impl DurableObject for Machine {
     async fn alarm(&self) -> worker::Result<Response> {
         let core = self.core()?;
         let now = now_ms();
+        let due = core
+            .borrow()
+            .next_sweep_ms()
+            .map_err(storage_error)?
+            .is_some_and(|at| at <= now);
+        if due {
+            let result = driver::sweep(core, &self.host(), now, &mut |out| {
+                self.send_current(out);
+            })
+            .await;
+            if let Err(error) = result {
+                worker::console_log!("machine: sweep: {error}");
+            }
+        }
         let conn = core.borrow().state().cur_conn;
         let auto = self
             .sockets_of(conn)
@@ -254,6 +272,7 @@ impl DurableObject for Machine {
                 .await?;
             }
         }
+        self.schedule_sweep().await;
         Response::ok("ok")
     }
 }
@@ -274,6 +293,37 @@ impl Machine {
 
     fn host(&self) -> WorkerHost<'_> {
         WorkerHost { env: &self.env }
+    }
+
+    /// Moves the alarm up to the next sweep when that comes before the alarm already set (the
+    /// heartbeat check or an earlier sweep). Failures are logged: the next push, socket loss or
+    /// alarm tries again.
+    async fn schedule_sweep(&self) {
+        let next = match self.core().map(|core| core.borrow().next_sweep_ms()) {
+            Ok(Ok(Some(at))) => at,
+            Ok(Ok(None)) => return,
+            Ok(Err(error)) => {
+                worker::console_log!("machine: next sweep: {error}");
+                return;
+            }
+            Err(error) => {
+                worker::console_log!("machine: next sweep: {error}");
+                return;
+            }
+        };
+        let storage = self.state.storage();
+        let current = storage.get_alarm().await.ok().flatten();
+        let at = i64::try_from(next).unwrap_or(i64::MAX);
+        if current.is_some_and(|current| current <= at) {
+            return;
+        }
+        let delay = next.saturating_sub(now_ms()).max(1_000);
+        if let Err(error) = storage
+            .set_alarm(i64::try_from(delay).unwrap_or(i64::MAX))
+            .await
+        {
+            worker::console_log!("machine: set the sweep alarm: {error}");
+        }
     }
 
     /// The sockets tagged with connection number `conn`.
@@ -403,6 +453,7 @@ impl Machine {
                 {
                     worker::console_log!("machine: closing connection {conn}: {error}");
                 }
+                self.schedule_sweep().await;
             }
         }
         Ok(())
@@ -695,11 +746,17 @@ impl Machine {
             .get("replace")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        let outcome = self
-            .core()?
-            .borrow_mut()
+        let paired_by = body.get("paired_user_id").and_then(Value::as_str);
+        let mut core = self.core()?.borrow_mut();
+        let outcome = core
             .provision(machine_id, org_id, hash, replace)
             .map_err(storage_error)?;
+        if let Some(user_id) = paired_by
+            && outcome != Provisioned::Conflict
+        {
+            core.set_paired_user(user_id).map_err(storage_error)?;
+        }
+        drop(core);
         match outcome {
             Provisioned::Conflict => {
                 json_response(409, &error_body("the machine is already provisioned"))
@@ -797,6 +854,7 @@ impl Machine {
         })
         .await
         .map_err(storage_error)?;
+        self.schedule_sweep().await;
         match result {
             Ok(()) => json_response(200, &json!({ "queued": queued })),
             Err(error) => json_response(409, &error_body(&error.0)),

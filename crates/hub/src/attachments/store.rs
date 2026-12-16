@@ -27,6 +27,9 @@ pub trait Blobs {
 
     /// `None` when no object is stored at `key`.
     fn get(&self, key: &str) -> impl Future<Output = Result<Option<Stored>, BlobError>>;
+
+    /// Removes the object at `key`; nothing stored there is not an error.
+    fn delete(&self, key: &str) -> impl Future<Output = Result<(), BlobError>>;
 }
 
 /// The in-memory fake for native tests: the same semantics as the bucket.
@@ -66,5 +69,10 @@ impl Blobs for MemoryBlobs {
 
     async fn get(&self, key: &str) -> Result<Option<Stored>, BlobError> {
         Ok(self.lock().get(key).cloned())
+    }
+
+    async fn delete(&self, key: &str) -> Result<(), BlobError> {
+        self.lock().remove(key);
+        Ok(())
     }
 }

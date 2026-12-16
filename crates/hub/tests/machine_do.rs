@@ -68,13 +68,24 @@ fn http(
     idempotency_key: Option<&str>,
     body: Option<&Value>,
 ) -> Reply {
+    http_as(method, path, auth.then_some("dev"), idempotency_key, body)
+}
+
+/// [`http`] with `Authorization: Bearer <token>` for any token.
+fn http_as(
+    method: &str,
+    path: &str,
+    token: Option<&str>,
+    idempotency_key: Option<&str>,
+    body: Option<&Value>,
+) -> Reply {
     let mut stream = connect();
     let mut request = format!(
         "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n",
         authority()
     );
-    if auth {
-        request.push_str("Authorization: Bearer dev\r\n");
+    if let Some(token) = token {
+        request.push_str(&format!("Authorization: Bearer {token}\r\n"));
     }
     if let Some(key) = idempotency_key {
         request.push_str(&format!("Idempotency-Key: {key}\r\n"));
@@ -1510,8 +1521,12 @@ fn a_runner_answer_that_reaches_the_hub_first_wins_and_the_phone_gets_409() {
     let result = &runner.results[0];
     assert_eq!(result["answer_id"], "ans_first");
     assert_eq!(result["status"], "accepted", "{result}");
-    let local = format!("local:{machine}");
+    // The terminal's answer is by the user who paired the machine (the dev user for a dev
+    // credential), named "terminal" from this machine (M2B-010e).
+    let local = "usr_dev".to_owned();
     assert_eq!(result["resolved_by"]["id"], local.as_str());
+    assert_eq!(result["resolved_by"]["name"], "terminal");
+    assert_eq!(result["resolved_by"]["device_id"], machine.as_str());
 
     // The winning answer reaches the runner as an `approval` command, like a phone's.
     runner.read_commands(1);
@@ -1653,8 +1668,8 @@ fn a_runner_typed_prompt_is_queued_by_the_hub_with_the_phones_and_comes_back_in_
     assert_eq!(local["task_id"], "tk_loc");
     assert_eq!(local["message_id"], "msg_tk_loc");
     assert_eq!(local["parts"][0]["text"], "typed on the runner");
-    let local_user = format!("local:{machine}");
-    assert_eq!(local["author"]["id"], local_user.as_str());
+    let local_user = "usr_dev"; // the user who paired the machine (M2B-010e)
+    assert_eq!(local["author"]["id"], local_user);
     assert_eq!(
         runner.commands.len(),
         2,
@@ -1684,7 +1699,7 @@ fn a_runner_typed_prompt_is_queued_by_the_hub_with_the_phones_and_comes_back_in_
         messages,
         vec![
             ("tk_ph1".to_owned(), "usr_dev".to_owned()),
-            ("tk_loc".to_owned(), local_user),
+            ("tk_loc".to_owned(), local_user.to_owned()),
             ("tk_ph2".to_owned(), "usr_dev".to_owned()),
         ]
     );
@@ -1806,4 +1821,88 @@ fn a_task_started_before_the_thread_was_opened_makes_the_first_phone_prompt_wait
         .map(|e| e["task_id"].as_str().unwrap_or_default().to_owned())
         .collect();
     assert_eq!(messages, ["tk_off", "tk_ph1"]);
+}
+
+// ---- a thread of another org (M2-008f) -----------------------------------------------------
+
+/// The owner session of a second org, from the hub's one bootstrap (`BOOTSTRAP_OWNER_TOKEN`,
+/// which `scripts/hub-test.sh` sets).
+fn second_org_token() -> String {
+    let secret = match std::env::var("BOOTSTRAP_OWNER_TOKEN") {
+        Ok(secret) if !secret.trim().is_empty() => secret,
+        _ => panic!("BOOTSTRAP_OWNER_TOKEN is not set: run `bash scripts/hub-test.sh machine_do`."),
+    };
+    let body = json!({
+        "org_name": "Machine DO Test Org",
+        "user_name": "Root",
+        "user_email": "root@example.com",
+    });
+    let reply = http_as(
+        "POST",
+        "/v1/auth/bootstrap",
+        Some(&secret),
+        None,
+        Some(&body),
+    );
+    assert_eq!(reply.status, 201, "bootstrap: {}", reply.body);
+    reply.json()["session"]["token"]
+        .as_str()
+        .expect("token")
+        .to_owned()
+}
+
+#[test]
+fn a_thread_open_for_a_thread_another_org_hosts_is_nacked_forbidden_and_changes_nothing() {
+    // The dev org's machine opens the thread and runs a turn in it.
+    let machine_a = unique("mch", "orga");
+    let thread = unique("th", "foreign");
+    let credential_a = dev_credential(&machine_a);
+    let mut runner_a = Runner::first(&machine_a, &credential_a);
+    runner_a.open_thread(&thread);
+    runner_a.event(user_message(&thread));
+    runner_a.read_acks();
+    assert!(runner_a.nacks.is_empty(), "{:?}", runner_a.nacks);
+    let before = thread_events(&thread).len();
+
+    // A machine of another org claims the same thread id.
+    let token_b = second_org_token();
+    let created = http_as(
+        "POST",
+        "/v1/machines",
+        Some(&token_b),
+        None,
+        Some(&json!({"name": unique("laptop", "orgb"), "kind": "local"})),
+    );
+    assert_eq!(created.status, 201, "create in org B: {}", created.body);
+    let created = created.json();
+    let machine_b = created["machine"]["id"].as_str().expect("id").to_owned();
+    let credential_b = created["credential"]
+        .as_str()
+        .expect("credential")
+        .to_owned();
+    let mut runner_b = Runner::first(&machine_b, &credential_b);
+    runner_b.open_thread(&thread);
+    runner_b.event(user_message(&thread));
+    runner_b.read_acks();
+    let codes: Vec<&str> = runner_b
+        .nacks
+        .iter()
+        .map(|n| n["code"].as_str().unwrap_or_default())
+        .collect();
+    assert_eq!(codes, ["forbidden", "forbidden"], "{:?}", runner_b.nacks);
+
+    // The host is still the first machine, and no event was appended.
+    let info = http("GET", &format!("/v1/threads/{thread}"), true, None, None);
+    assert_eq!(info.status, 200, "{}", info.body);
+    assert_eq!(info.json()["machine_id"], machine_a.as_str());
+    assert_eq!(thread_events(&thread).len(), before);
+    // Org B cannot see it at all.
+    let hidden = http_as(
+        "GET",
+        &format!("/v1/threads/{thread}"),
+        Some(&token_b),
+        None,
+        None,
+    );
+    assert_eq!(hidden.status, 404, "{}", hidden.body);
 }

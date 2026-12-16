@@ -57,6 +57,11 @@ impl DedupeWindow {
         Disposition::New
     }
 
+    /// When the oldest key still held was recorded, if any.
+    pub fn oldest(&self) -> Option<u64> {
+        self.seen.values().copied().min()
+    }
+
     /// Drops keys whose window has passed at `now_ms`.
     pub fn prune(&mut self, now_ms: u64) {
         let ttl_ms = self.ttl_ms;

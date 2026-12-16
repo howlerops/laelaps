@@ -619,3 +619,123 @@ fn rows_carry_workspace_archived_and_the_pending_approvals_of_needs_you_rows() {
         .expect("row");
     assert!(stored.is_current(&waiting));
 }
+
+// ---- the reconcile walks every hosted thread (M2-010g) -------------------------------------
+
+#[test]
+fn successive_reconcile_passes_visit_every_hosted_thread() {
+    let db = Fake::new();
+    for n in 0..450 {
+        let thread = format!("th_{n:03}");
+        host(&db, "org_a", &thread);
+        block_on(upsert(
+            &db,
+            "org_a",
+            &row(&thread, "t", "2026-10-28T10:00:00.000Z"),
+        ))
+        .expect("upsert");
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for pass in 1..=3_i64 {
+        let candidates = block_on(reconcile_candidates(&db, 200)).expect("candidates");
+        assert_eq!(candidates.len(), 200);
+        for (_, thread) in &candidates {
+            block_on(super::store::mark_reconciled(&db, thread, pass * 1_000)).expect("mark");
+            seen.insert(thread.clone());
+        }
+    }
+    assert_eq!(
+        seen.len(),
+        450,
+        "every hosted thread visited within three passes"
+    );
+}
+
+#[test]
+fn threads_without_an_index_row_come_before_the_least_recently_visited() {
+    let db = Fake::new();
+    host(&db, "org_a", "th_visited");
+    host(&db, "org_a", "th_never");
+    host(&db, "org_a", "th_missing");
+    for thread in ["th_visited", "th_never"] {
+        block_on(upsert(
+            &db,
+            "org_a",
+            &row(thread, "t", "2026-10-28T10:00:00.000Z"),
+        ))
+        .expect("upsert");
+    }
+    block_on(super::store::mark_reconciled(&db, "th_visited", 5)).expect("mark");
+    block_on(super::store::mark_reconciled(&db, "th_missing", 9)).expect("mark");
+    let order: Vec<String> = block_on(reconcile_candidates(&db, 10))
+        .expect("candidates")
+        .into_iter()
+        .map(|(_, thread)| thread)
+        .collect();
+    assert_eq!(order, ["th_missing", "th_never", "th_visited"]);
+}
+
+// ---- thread_hosts go with their org and machine (M2-008f) ----------------------------------
+
+fn hosts(db: &Fake) -> Vec<String> {
+    let conn = db.conn.borrow();
+    let mut statement = conn
+        .prepare("SELECT thread_id FROM thread_hosts ORDER BY thread_id")
+        .expect("prepare");
+    statement
+        .query_map([], |row| row.get(0))
+        .expect("query")
+        .map(|row| row.expect("row"))
+        .collect()
+}
+
+#[test]
+fn deleting_a_machine_or_an_org_removes_its_thread_hosts_and_revoking_keeps_them() {
+    let db = Fake::new();
+    {
+        let conn = db.conn.borrow();
+        for (id, org) in [("mch_a1", "org_a"), ("mch_a2", "org_a"), ("mch_b", "org_b")] {
+            conn.execute(
+                "INSERT INTO machines (id, org_id, name, kind, credential_hash) \
+                 VALUES (?, ?, 'm', 'local', ?)",
+                rusqlite::params![id, org, "0".repeat(64)],
+            )
+            .expect("machine");
+        }
+        for (thread, org, machine) in [
+            ("th_a1", "org_a", "mch_a1"),
+            ("th_a2", "org_a", "mch_a2"),
+            ("th_b", "org_b", "mch_b"),
+            ("th_dev", "org_b", "mch_dev_only"),
+        ] {
+            conn.execute(
+                "INSERT INTO thread_hosts (thread_id, org_id, machine_id) VALUES (?, ?, ?)",
+                rusqlite::params![thread, org, machine],
+            )
+            .expect("host");
+        }
+        // A revoke is a soft delete: the threads stay.
+        conn.execute(
+            "UPDATE machines SET revoked_at = '2026-12-16T00:00:00.000Z' WHERE id = 'mch_a2'",
+            [],
+        )
+        .expect("revoke");
+    }
+    assert_eq!(hosts(&db), ["th_a1", "th_a2", "th_b", "th_dev"]);
+
+    db.conn
+        .borrow()
+        .execute("DELETE FROM machines WHERE id = 'mch_a1'", [])
+        .expect("delete machine");
+    assert_eq!(hosts(&db), ["th_a2", "th_b", "th_dev"]);
+
+    db.conn
+        .borrow()
+        .execute("DELETE FROM orgs WHERE id = 'org_b'", [])
+        .expect("delete org");
+    assert_eq!(
+        hosts(&db),
+        ["th_a2"],
+        "the org's rows go, dev-machine rows included"
+    );
+}

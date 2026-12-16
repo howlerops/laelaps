@@ -115,6 +115,8 @@ impl Db for Fake {
 #[derive(Default)]
 struct FakeControl {
     provisioned: RefCell<Vec<(String, String, String)>>,
+    /// The `paired_user_id` of each provision, in order (M2B-010e).
+    paired_by: RefCell<Vec<String>>,
     revoked: RefCell<Vec<String>>,
     disconnected: RefCell<Vec<String>>,
     fail_provision: bool,
@@ -126,7 +128,9 @@ impl MachineControl for FakeControl {
         machine_id: &str,
         org_id: &str,
         credential_hash: &str,
+        paired_user_id: &str,
     ) -> impl Future<Output = Result<(), ApiError>> {
+        self.paired_by.borrow_mut().push(paired_user_id.to_owned());
         self.provisioned.borrow_mut().push((
             machine_id.to_owned(),
             org_id.to_owned(),
@@ -257,6 +261,11 @@ fn full_flow_pending_then_approved_then_credential_once() {
     assert_eq!(provisioned.len(), 1);
     assert_eq!(provisioned[0].0, machine_id);
     assert_eq!(provisioned[0].2, hash(credential));
+    // The approver is the machine's terminal user (M2B-010e).
+    assert_eq!(
+        control.paired_by.borrow().as_slice(),
+        std::slice::from_ref(&owner.user_id)
+    );
     let audit = db.rows("SELECT action, detail_json FROM audit_log ORDER BY seq");
     let actions: Vec<_> = audit.iter().map(|r| r["action"].clone()).collect();
     assert_eq!(actions, [json!("device.approve"), json!("device.pair")]);

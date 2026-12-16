@@ -77,13 +77,14 @@ async fn queue(
 }
 
 /// The Cron Trigger (wrangler.toml `[triggers]`): purges expired device pairings and old
-/// attempt counters, expired GitHub sign-in requests, codes and invites (M2-003e), old NOTIFY retry records (M2-011b), and reconciles the task index (M2-010a).
+/// attempt counters, expired GitHub sign-in requests, codes and invites (M2-003e), old NOTIFY retry records (M2-011b) and attachments never uploaded (M2-009a), and reconciles the task index (M2-010a).
 #[event(scheduled)]
 async fn scheduled(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
     crate::devices::routes::purge_scheduled(&env).await;
     crate::auth::github_routes::purge_scheduled(&env).await;
     purge_subscribe_tickets(&env).await;
     purge_notify_settled(&env).await;
+    crate::attachments::routes::sweep_scheduled(&env).await;
     crate::tasks::reconcile::run(&env).await;
 }
 

@@ -19,8 +19,8 @@ use serde_json::Value;
 use worker::{SqlStorage, SqlStorageValue};
 
 use super::store::{
-    FORWARDED_TTL_MS, ForwardedRecord, HostKind, MachineState, MachineStore, NewOutbox, OutboxRow,
-    StoreError, StoreResult,
+    FORWARDED_TTL_MS, ForwardedRecord, HostKind, MachineState, MachineStore, NewOutbox,
+    OldestRecords, OutboxRow, StoreError, StoreResult,
 };
 
 const SCHEMA: [&str; 6] = [
@@ -71,6 +71,11 @@ struct HostedDb {
 #[derive(Deserialize)]
 struct CountDb {
     n: i64,
+}
+
+#[derive(Deserialize)]
+struct OldestDb {
+    ms: Option<i64>,
 }
 
 fn err(error: impl std::fmt::Display) -> StoreError {
@@ -282,5 +287,22 @@ impl MachineStore for SqlMachineStore {
             "DELETE FROM forwarded WHERE updated_ms <= ?",
             vec![int(now_ms.saturating_sub(FORWARDED_TTL_MS))],
         )
+    }
+
+    fn oldest_records(&self) -> StoreResult<OldestRecords> {
+        let events: Vec<OldestDb> =
+            self.rows("SELECT MIN(seen_ms) AS ms FROM event_ids", vec![])?;
+        let forwarded: Vec<OldestDb> =
+            self.rows("SELECT MIN(updated_ms) AS ms FROM forwarded", vec![])?;
+        let first = |rows: Vec<OldestDb>| {
+            rows.into_iter()
+                .next()
+                .and_then(|row| row.ms)
+                .and_then(|ms| u64::try_from(ms).ok())
+        };
+        Ok(OldestRecords {
+            event_ms: first(events),
+            forwarded_ms: first(forwarded),
+        })
     }
 }

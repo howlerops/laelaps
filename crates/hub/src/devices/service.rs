@@ -449,7 +449,7 @@ async fn grant(
         return Err(db_failure(error));
     }
     if let Err(error) = control
-        .provision(&machine_id, org_id, &credential_hash)
+        .provision(&machine_id, org_id, &credential_hash, user_id)
         .await
     {
         let _ = db

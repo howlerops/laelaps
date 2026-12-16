@@ -772,3 +772,33 @@ fn a_form_interrupt_is_listed_with_kind_form_and_no_options_until_answered() {
     assert_eq!(resolved["status"], "running");
     assert_eq!(resolved["pending_interrupts"], json!([]));
 }
+
+// ---- the cron reconcile of the index (M2-010f) ---------------------------------------------
+
+#[test]
+fn a_thread_whose_index_row_was_dropped_is_listed_again_after_one_scheduled_run() {
+    let dev = "dev";
+    let mch = machine(dev);
+    let thread = create_thread(dev, &mch, Some("Reconcile me"), None);
+    let query = format!("machine_id={mch}");
+    assert_eq!(listed(dev, &query), [thread.clone()]);
+
+    let path = format!("/v1/dev/fixtures/threads/{thread}/index");
+    let dropped = http("DELETE", &path, Some(dev), &[], None);
+    assert_eq!(dropped.status, 200, "drop the index row: {}", dropped.body);
+    assert!(listed(dev, &query).is_empty(), "no row, so not listed");
+
+    let ran = http("GET", "/__scheduled?cron=17+*+*+*+*", None, &[], None);
+    assert_eq!(ran.status, 200, "scheduled run: {}", ran.body);
+    assert_eq!(
+        listed(dev, &query),
+        [thread.clone()],
+        "the reconcile wrote it again"
+    );
+
+    // A second drop of a row that is back works; one of a thread with no row is 404.
+    let again = http("DELETE", &path, Some(dev), &[], None);
+    assert_eq!(again.status, 200, "{}", again.body);
+    let missing = http("DELETE", &path, Some(dev), &[], None);
+    assert_eq!(missing.status, 404, "{}", missing.body);
+}
