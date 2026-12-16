@@ -25,20 +25,33 @@
 //! them to sockets, storage and the other objects.
 
 use std::cell::{Cell, OnceCell, RefCell};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
+use std::pin::pin;
+use std::time::Duration;
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as B64;
+use futures_channel::mpsc::{UnboundedSender, unbounded};
+use futures_util::StreamExt;
+use futures_util::future::{Either, select};
 
 use protocol::connect::{self as pipe, ClientFrame, HubFrame};
-use protocol::tunnel::{CloseCode, Command, ConnectFrom, ExecErrorCode, Frame, SUBPROTOCOL};
+use protocol::tunnel::{
+    CloseCode, Command, ConnectFrom, ExecErrorCode, Frame, RelayErrorCode, SUBPROTOCOL,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 // `#[durable_object]` expands to wasm-bindgen code that expects `wasm_bindgen` in scope.
 use worker::wasm_bindgen;
 use worker::wasm_bindgen::JsValue;
 use worker::{
-    DurableObject, Env, Method, Request, Response, State, WebSocket, WebSocketIncomingMessage,
-    WebSocketPair, WebSocketRequestResponsePair, durable_object,
+    Delay, DurableObject, Env, Method, Request, Response, State, WebSocket,
+    WebSocketIncomingMessage, WebSocketPair, WebSocketRequestResponsePair, durable_object,
 };
 
+use crate::agents::relay::{
+    HEAD_GRACE_MS, HEADERS_HEADER, RELAY_HEADER, RelayCall, STATUS_HEADER, code_name, status_of,
+};
 use crate::machines::core::{HELLO_TIMEOUT_MS, Heartbeat, Provisioned, PushBody, PushCommand};
 use crate::machines::driver::{self, Core};
 use crate::machines::internal::WorkerHost;
@@ -110,6 +123,9 @@ pub struct Machine {
     core: OnceCell<Core<SqlMachineStore>>,
     queue: RefCell<VecDeque<Queued>>,
     draining: Cell<bool>,
+    /// Relayed agent requests waiting for the runner's frames (M2B-018), by request id. Kept in
+    /// memory only: the fetch that waits keeps the object alive.
+    relays: RefCell<HashMap<String, UnboundedSender<Frame>>>,
 }
 
 impl DurableObject for Machine {
@@ -120,6 +136,7 @@ impl DurableObject for Machine {
             core: OnceCell::new(),
             queue: RefCell::new(VecDeque::new()),
             draining: Cell::new(false),
+            relays: RefCell::new(HashMap::new()),
         }
     }
 
@@ -149,6 +166,7 @@ impl DurableObject for Machine {
                     "revoke" => self.revoke().await,
                     "disconnect" => self.disconnect().await,
                     "commands" => self.push(&body).await,
+                    "relay" => self.relay_call(body).await,
                     _ => json_response(404, &error_body("no such internal route")),
                 }
             }
@@ -469,6 +487,7 @@ impl Machine {
             }
             Out::Close(code, message) => close_socket(ws, code, &message),
             Out::Relay(stream_id, frame) => self.relay(&stream_id, &frame),
+            Out::Relayed(frame) => self.relayed(*frame),
         }
     }
 
@@ -651,6 +670,135 @@ impl Machine {
         }
     }
 
+    /// `POST /internal/machines/{id}/relay` (M2B-018): one request to an agent this machine
+    /// relays, sent down the tunnel; the answer is the agent's, streamed (`agents::relay`).
+    async fn relay_call(&self, body: Value) -> worker::Result<Response> {
+        let call: RelayCall = match serde_json::from_value(body) {
+            Ok(call) => call,
+            Err(error) => {
+                return relay_refused(
+                    RelayErrorCode::Protocol,
+                    &format!("bad relay call: {error}"),
+                );
+            }
+        };
+        let listed = {
+            let core = self.core()?.borrow();
+            core.state()
+                .capabilities
+                .as_ref()
+                .map(crate::agents::relay::listed_of)
+                .unwrap_or_default()
+        };
+        if let Err((code, message)) = call.check(&listed) {
+            return relay_refused(code, &message);
+        }
+        if self.relays.borrow().len() >= protocol::tunnel::relay::MAX_LIVE {
+            return relay_refused(RelayErrorCode::TooMany, "too many relayed requests");
+        }
+        let request_id = crate::auth::token::new_id("rly").map_err(|e| storage_error(e.message))?;
+        let (tx, mut rx) = unbounded::<Frame>();
+        self.relays.borrow_mut().insert(request_id.clone(), tx);
+        if !self.send_down(&call.frame(&request_id)) {
+            self.relays.borrow_mut().remove(&request_id);
+            return relay_refused(
+                RelayErrorCode::MachineOffline,
+                "the machine is not connected",
+            );
+        }
+        let wait = Delay::from(Duration::from_millis(call.timeout_ms + HEAD_GRACE_MS));
+        let first = match select(rx.next(), pin!(wait)).await {
+            Either::Left((frame, _)) => frame,
+            Either::Right(_) => None,
+        };
+        let (status, headers) = match first {
+            Some(Frame::RelayHead {
+                status, headers, ..
+            }) => (status, headers),
+            Some(Frame::RelayError { code, message, .. }) => return relay_refused(code, &message),
+            other => {
+                self.relays.borrow_mut().remove(&request_id);
+                let code = if other.is_none() {
+                    RelayErrorCode::Timeout
+                } else {
+                    RelayErrorCode::Protocol
+                };
+                self.send_down(&Frame::RelayCancel { request_id });
+                return relay_refused(code, "the machine did not answer the request");
+            }
+        };
+        // Ends at `relay_end`; a `relay_error` after the head breaks the stream.
+        let body = futures_util::stream::unfold(rx, |mut rx| async move {
+            match rx.next().await {
+                Some(Frame::RelayBody { data, .. }) => Some((
+                    B64.decode(data.as_bytes())
+                        .map_err(|_| worker::Error::RustError("bad relay chunk".to_owned())),
+                    rx,
+                )),
+                Some(Frame::RelayError { code, message, .. }) => Some((
+                    Err(worker::Error::RustError(format!(
+                        "relay {}: {message}",
+                        code_name(code)
+                    ))),
+                    rx,
+                )),
+                _ => None,
+            }
+        });
+        let mut response = Response::from_stream(body)?;
+        let set = response.headers_mut();
+        set.set(RELAY_HEADER, "ok")?;
+        set.set(STATUS_HEADER, &status.to_string())?;
+        set.set(
+            HEADERS_HEADER,
+            &serde_json::to_string(&headers).unwrap_or_else(|_| "[]".to_owned()),
+        )?;
+        Ok(response)
+    }
+
+    /// A frame from the runner for a relayed request. A caller that went away gets its
+    /// request cancelled.
+    fn relayed(&self, frame: Frame) {
+        let (Frame::RelayHead { request_id, .. }
+        | Frame::RelayBody { request_id, .. }
+        | Frame::RelayEnd { request_id }
+        | Frame::RelayError { request_id, .. }) = &frame
+        else {
+            return;
+        };
+        let request_id = request_id.clone();
+        let last = matches!(frame, Frame::RelayEnd { .. } | Frame::RelayError { .. });
+        let sent = self
+            .relays
+            .borrow()
+            .get(&request_id)
+            .map(|tx| tx.unbounded_send(frame).is_ok());
+        match sent {
+            None => {}
+            Some(true) if !last => {}
+            Some(true) => {
+                self.relays.borrow_mut().remove(&request_id);
+            }
+            Some(false) => {
+                self.relays.borrow_mut().remove(&request_id);
+                if !last {
+                    self.send_down(&Frame::RelayCancel { request_id });
+                }
+            }
+        }
+    }
+
+    /// Ends every relayed request with `tunnel_lost`.
+    fn drop_relays(&self) {
+        for (request_id, tx) in self.relays.borrow_mut().drain() {
+            let _ = tx.unbounded_send(Frame::RelayError {
+                request_id,
+                code: RelayErrorCode::TunnelLost,
+                message: "the machine's connection to the hub dropped".to_owned(),
+            });
+        }
+    }
+
     /// Ends every open pipe with `tunnel_lost` (the tunnel connection they ran on is gone).
     fn drop_pipes(&self, why: &str) {
         let frame = pipe::hub_error(ExecErrorCode::TunnelLost, why);
@@ -728,6 +876,7 @@ impl Machine {
                 .is_ok_and(|core| core.borrow().state().cur_conn == conn)
         {
             self.drop_pipes("the machine's connection to the hub dropped");
+            self.drop_relays();
         }
         self.enqueue(Queued::Gone {
             conn,
@@ -983,6 +1132,16 @@ fn short(message: &str) -> &str {
 
 fn storage_error(error: impl std::fmt::Display) -> worker::Error {
     worker::Error::RustError(format!("machine storage: {error}"))
+}
+
+/// A relayed request that failed (`agents::relay`).
+fn relay_refused(code: RelayErrorCode, message: &str) -> worker::Result<Response> {
+    let mut response = json_response(
+        status_of(code),
+        &json!({ "code": code, "message": short(message) }),
+    )?;
+    response.headers_mut().set(RELAY_HEADER, "error")?;
+    Ok(response)
 }
 
 fn json_response(status: u16, body: &Value) -> worker::Result<Response> {

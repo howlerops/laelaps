@@ -32,6 +32,7 @@ fn block_on<F: Future>(future: F) -> F::Output {
 }
 
 const STRICT: UrlPolicy = UrlPolicy {
+    relayed: None,
     allow_loopback: false,
 };
 const AGENT: &str = "https://agent.example.com";
@@ -334,6 +335,7 @@ fn an_agent_url_must_be_https_with_a_public_host() {
 fn local_runs_allow_loopback_literals_only() {
     let dev = UrlPolicy {
         allow_loopback: true,
+        relayed: None,
     };
     assert!(check_url("http://127.0.0.1:8787/agent", &dev).is_ok());
     assert!(check_url("http://[::1]:8787/agent", &dev).is_ok());

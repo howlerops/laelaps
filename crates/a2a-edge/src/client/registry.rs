@@ -50,11 +50,26 @@ impl Default for Limits {
 }
 
 /// What the guard allows besides public `https`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UrlPolicy {
     /// Local runs only (the hub's dev fixtures): `http` or `https` to a loopback IP literal, for
     /// a mock agent on `127.0.0.1`. Names never resolve to loopback, even then.
     pub allow_loopback: bool,
+    /// A relayed agent (M2B-018): the URL its runner's user listed (`sm relay add`). Then the
+    /// guard takes `http` or `https` to any host, private ones too, but only at or under that
+    /// URL (`protocol::tunnel::relay::allows`), resolves nothing, and refuses every other URL,
+    /// public ones included: every request of such an agent goes through its runner.
+    pub relayed: Option<String>,
+}
+
+impl UrlPolicy {
+    /// The guard for an agent relayed at `listed`.
+    pub fn relayed(listed: impl Into<String>) -> Self {
+        Self {
+            allow_loopback: false,
+            relayed: Some(listed.into()),
+        }
+    }
 }
 
 /// One answer from [`Net::get`].
@@ -287,6 +302,14 @@ pub fn check_url(raw: &str, policy: &UrlPolicy) -> Result<Target, RegistryError>
         return Err(RegistryError::BadUrl("a URL with user info".into()));
     }
     url.set_fragment(None);
+    if let Some(listed) = &policy.relayed {
+        if !protocol::tunnel::relay::allows(listed, url.as_str()) {
+            return Err(RegistryError::BadUrl(format!(
+                "{url} is not at or under the relayed URL {listed}"
+            )));
+        }
+        return Ok(Target { url, ip: None });
+    }
     let ip = match url.host() {
         None => return Err(RegistryError::BadUrl("a URL with no host".into())),
         Some(Host::Ipv4(v4)) => Some(IpAddr::V4(v4)),
@@ -362,7 +385,10 @@ pub async fn get_checked(
     let mut target = check_url(url, policy)?;
     let mut redirects = 0;
     loop {
-        resolve_public(net, &target).await?;
+        // A relayed URL is the runner's to reach; it was checked against its list above.
+        if policy.relayed.is_none() {
+            resolve_public(net, &target).await?;
+        }
         let response = net
             .get(target.url.as_str(), headers, limits)
             .await

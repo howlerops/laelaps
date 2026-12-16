@@ -54,6 +54,9 @@ pub enum Out {
     /// Pass this frame to the `sm connect` client of pipe `stream_id` (connect.md §4); the
     /// tunnel socket is not touched.
     Relay(String, protocol::connect::HubFrame),
+    /// Pass this `relay_*` frame (tunnel.md §3.9) to the caller waiting on its relayed request;
+    /// the tunnel socket is not touched.
+    Relayed(Box<Frame>),
 }
 
 impl Out {

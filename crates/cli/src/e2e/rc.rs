@@ -1171,6 +1171,7 @@ impl Runner {
                     max_sessions: 1,
                     spawn: vec!["same_dir".to_owned()],
                     features: Vec::new(),
+                    relays: Vec::new(),
                 },
                 timing: Timing {
                     backoff_base: Duration::from_millis(50),

@@ -431,6 +431,13 @@ where
                 emit(Out::Relay(stream_id, relayed));
             }
         }
+        Frame::RelayHead { .. }
+        | Frame::RelayBody { .. }
+        | Frame::RelayEnd { .. }
+        | Frame::RelayError { .. } => {
+            // The answer of a relayed request (M2B-018): passed to its caller as is.
+            emit(Out::Relayed(Box::new(frame)));
+        }
         Frame::Welcome { .. }
         | Frame::Command { .. }
         | Frame::Nack { .. }
@@ -438,7 +445,9 @@ where
         | Frame::ExecOpen { .. }
         | Frame::ExecIn { .. }
         | Frame::ExecEof { .. }
-        | Frame::ExecKill { .. } => {
+        | Frame::ExecKill { .. }
+        | Frame::RelayRequest { .. }
+        | Frame::RelayCancel { .. } => {
             emit(Out::close(
                 CloseCode::ProtocolError,
                 "down-stream frame sent by the runner",

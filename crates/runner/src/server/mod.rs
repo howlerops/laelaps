@@ -382,6 +382,9 @@ async fn run_with(
     capabilities
         .spawn
         .sort_by_key(|mode| mode != spawn.as_str());
+    // The agents the user listed with `sm relay add` (M2B-018): only these may be relayed.
+    let relayed = crate::relay::load(&options.state_dir);
+    capabilities.relays = relayed.clone();
     let config = TunnelConfig {
         hub_ws_base: login.hub.clone(),
         machine_id: login.machine_id.clone(),
@@ -403,6 +406,14 @@ async fn run_with(
             audit: Audit::new(&options.state_dir),
         }
     }));
+    if !relayed.is_empty() {
+        tracing::info!(count = relayed.len(), "relaying listed agents for the hub");
+    }
+    let client = client.with_relays(crate::relay::Relays::new(
+        relayed,
+        Some(Audit::new(&options.state_dir)),
+        crate::relay::client(),
+    ));
     // The hook starts before the tunnel runs, so a sleep that comes early is still hinted.
     let sleep_hook = sleep::spawn(client.sleep_hint());
     let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();

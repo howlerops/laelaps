@@ -2518,6 +2518,7 @@ dependencies = [
  "jsonschema",
  "serde",
  "serde_json",
+ "url",
 ]
 
 [[package]]

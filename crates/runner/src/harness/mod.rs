@@ -169,6 +169,7 @@ pub fn capabilities(found: &[Found], max_sessions: u32) -> Capabilities {
         max_sessions,
         spawn: vec!["same_dir".to_owned(), "worktree".to_owned()],
         features: Vec::new(),
+        relays: Vec::new(),
     }
 }
 

@@ -13,6 +13,7 @@
 mod command;
 mod dedupe;
 mod frame;
+pub mod relay;
 mod seq;
 mod types;
 
@@ -22,7 +23,8 @@ pub use command::{Command, KNOWN_COMMAND_KINDS, ParsedCommand, parse_command_fra
 pub use dedupe::{DedupeWindow, Disposition, EVENT_ID_TTL_MS, IDEMPOTENCY_KEY_TTL_MS};
 pub use frame::{
     AUDIT_ACTIONS, AnswerStatus, Capabilities, CloseCode, CommandErrorCode, ConnectFrom,
-    ExecErrorCode, Frame, MAX_AUDIT_DETAIL_BYTES, NackCode, PresenceState, parse_frame,
+    ExecErrorCode, Frame, MAX_AUDIT_DETAIL_BYTES, NackCode, PresenceState, RelayErrorCode,
+    parse_frame,
 };
 pub use seq::{ACK_BATCH, Receiver, Sender, Verdict};
 pub use types::{Actor, ActorKind, ContentPart, Outcome, Workspace};

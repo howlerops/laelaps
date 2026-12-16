@@ -4,6 +4,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::net::IpAddr;
+use std::rc::Rc;
 
 use a2a_edge::client::jws::canonical;
 use a2a_edge::client::registry::{HttpResponse, Limits, Net, NetError, UrlPolicy};
@@ -15,6 +16,7 @@ use serde_json::{Value, json};
 
 use super::a2a_policy;
 use super::registry::{handle, is_registry_path};
+use crate::agents::relay::Relay;
 use crate::auth::Principal;
 use crate::auth::github_tests::{Fake, block_on, seed_org};
 use crate::db::Role;
@@ -24,6 +26,7 @@ const T0: i64 = 1_800_000_000_000;
 const CARD: &str = "https://agent.example.com/.well-known/agent-card.json";
 const JWKS: &str = "https://agent.example.com/.well-known/jwks.json";
 const STRICT: UrlPolicy = UrlPolicy {
+    relayed: None,
     allow_loopback: false,
 };
 
@@ -87,6 +90,38 @@ impl Net for FakeNet {
     }
 }
 
+/// The network through a machine (M2B-018): the LAN pages, and which machine was asked.
+#[derive(Default)]
+struct FakeRelay {
+    lan: Rc<FakeNet>,
+    machines: RefCell<Vec<String>>,
+}
+
+struct Through(Rc<FakeNet>);
+
+impl Net for Through {
+    async fn resolve(&self, _host: &str) -> Result<Vec<IpAddr>, String> {
+        Err("a relayed agent is never resolved".to_owned())
+    }
+
+    async fn get(
+        &self,
+        url: &str,
+        headers: &[(&str, &str)],
+        limits: &Limits,
+    ) -> Result<HttpResponse, NetError> {
+        self.0.get(url, headers, limits).await
+    }
+}
+
+impl Relay for FakeRelay {
+    type Net = Through;
+    fn net(&self, machine_id: &str) -> Through {
+        self.machines.borrow_mut().push(machine_id.to_owned());
+        Through(Rc::clone(&self.lan))
+    }
+}
+
 fn b64(bytes: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(bytes)
 }
@@ -130,6 +165,7 @@ fn signed(key: &SigningKey, kid: &str, mut card: Value) -> Value {
 struct World {
     db: Fake,
     net: FakeNet,
+    relay: FakeRelay,
     owner: Principal,
 }
 
@@ -140,6 +176,7 @@ impl World {
         Self {
             db,
             net: FakeNet::default(),
+            relay: FakeRelay::default(),
             owner,
         }
     }
@@ -157,7 +194,17 @@ impl World {
             .ok_or_else(|| ApiError::not_found(format!("no route {method} {path}")))?;
         caller.require(policy.role)?;
         block_on(handle(
-            &self.db, &self.net, &STRICT, caller, &policy, method, path, &body, now, "req_1",
+            &self.db,
+            &self.net,
+            &self.relay,
+            &STRICT,
+            caller,
+            &policy,
+            method,
+            path,
+            &body,
+            now,
+            "req_1",
         ))
     }
 
@@ -483,4 +530,121 @@ fn members_list_admins_change_and_orgs_stay_apart() {
     assert_eq!(w.db.count("SELECT COUNT(*) AS n FROM agents"), 0);
     let gone = w.call("POST", &format!("/v1/agents/{id}/refresh"), json!({}), T0);
     assert_eq!(code(gone).0, 404);
+}
+
+const LAN: &str = "http://10.0.0.5:8080/a2a";
+const LAN_CARD: &str = "http://10.0.0.5:8080/a2a/.well-known/agent-card.json";
+
+impl World {
+    /// Machine `id` of org `org` that relays `relays` (its last hello, as D1 mirrors it).
+    fn machine(&self, org: &str, id: &str, relays: &[&str]) {
+        let capabilities = json!({ "harnesses": [], "relays": relays }).to_string();
+        self.db.exec(&format!(
+            "INSERT INTO machines (id, org_id, name, kind, credential_hash, capabilities) \
+             VALUES ('{id}', '{org}', '{id}', 'local', '{}', '{capabilities}');",
+            "0".repeat(64)
+        ));
+    }
+
+    fn lan_card(&self, description: &str) {
+        let mut lan = card(description);
+        lan["supportedInterfaces"][0]["url"] = json!(LAN);
+        self.relay.lan.page(LAN_CARD, &lan, &[]);
+    }
+
+    fn add_relayed(&self, url: &str, machine: &str) -> Result<(u16, Value), ApiError> {
+        self.call(
+            "POST",
+            "/v1/agents",
+            json!({ "kind": "byo", "name": "lan", "url": url, "via_machine_id": machine }),
+            T0,
+        )
+    }
+}
+
+#[test]
+fn a_relayed_agent_is_reached_through_its_machine_and_only_at_listed_urls() {
+    let w = World::new();
+    w.machine("org_a", "mch_lan", &[LAN]);
+    w.lan_card("on the LAN");
+    // Without its machine, a private address is refused as ever.
+    assert_eq!(
+        code(w.call(
+            "POST",
+            "/v1/agents",
+            json!({ "kind": "byo", "name": "lan", "url": LAN }),
+            T0
+        )),
+        (400, "bad_url".to_owned())
+    );
+    // Through it, only at or under a listed URL.
+    for url in [
+        "http://10.0.0.5:8080/other",
+        "http://10.0.0.5:8080/a2ab",
+        "http://10.0.0.6:8080/a2a",
+        "https://10.0.0.5:8080/a2a",
+    ] {
+        assert_eq!(
+            code(w.add_relayed(url, "mch_lan")),
+            (403, "not_relayed".to_owned()),
+            "{url}"
+        );
+    }
+    assert_eq!(w.relay.lan.fetches(), 0, "nothing unlisted was fetched");
+    let (status, answer) = w.add_relayed(LAN, "mch_lan").expect("added");
+    assert_eq!(status, 201);
+    assert_eq!(answer["agent"]["relay_machine_id"], "mch_lan");
+    assert_eq!(answer["agent"]["card"]["description"], "on the LAN");
+    assert_eq!(w.relay.lan.fetches(), 1);
+    assert_eq!(w.net.fetches(), 0, "the hub's own network was not used");
+    assert_eq!(*w.relay.machines.borrow(), vec!["mch_lan".to_owned()]);
+    let audited = w.db.count(
+        "SELECT COUNT(*) AS n FROM audit_log WHERE action = 'agent.create' \
+         AND json_extract(detail_json, '$.relay_machine_id') = 'mch_lan' \
+         AND json_extract(detail_json, '$.relayed') = 'http://10.0.0.5:8080/a2a'",
+    );
+    assert_eq!(audited, 1);
+
+    // A refresh goes through the machine while it lists the URL, and stops once it does not.
+    let id = answer["agent"]["id"].as_str().unwrap().to_owned();
+    w.lan_card("moved desks");
+    let path = format!("/v1/agents/{id}/refresh");
+    let (_, refreshed) = w
+        .call("POST", &path, json!({ "force": true }), T0 + 1)
+        .expect("refreshed");
+    assert_eq!(refreshed["changed"], true);
+    w.db.exec("UPDATE machines SET capabilities = '{\"harnesses\":[]}' WHERE id = 'mch_lan';");
+    assert_eq!(
+        code(w.call("POST", &path, json!({ "force": true }), T0 + 2)),
+        (403, "not_relayed".to_owned())
+    );
+}
+
+#[test]
+fn a_relaying_machine_is_the_orgs_own_and_not_revoked() {
+    let w = World::new();
+    seed_org(&w.db, "org_b", "usr_b");
+    w.machine("org_b", "mch_other", &[LAN]);
+    w.machine("org_a", "mch_gone", &[LAN]);
+    w.db.exec("UPDATE machines SET revoked_at = '2026-12-01T00:00:00Z' WHERE id = 'mch_gone';");
+    w.lan_card("x");
+    assert_eq!(code(w.add_relayed(LAN, "mch_other")).0, 404);
+    assert_eq!(code(w.add_relayed(LAN, "mch_none")).0, 404);
+    assert_eq!(
+        code(w.add_relayed(LAN, "mch_gone")),
+        (409, "machine_revoked".to_owned())
+    );
+    // Only byo agents are relayed.
+    assert_eq!(
+        code(w.call(
+            "POST",
+            "/v1/agents",
+            json!({ "kind": "managed", "name": "m", "via_machine_id": "mch_gone" }),
+            T0
+        ))
+        .0,
+        400
+    );
+    assert_eq!(w.relay.lan.fetches(), 0);
+    assert_eq!(w.db.count("SELECT COUNT(*) AS n FROM agents"), 0);
 }

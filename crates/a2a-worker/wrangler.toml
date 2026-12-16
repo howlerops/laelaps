@@ -30,6 +30,12 @@ name = "THREAD"
 class_name = "Thread"
 script_name = "sm-hub"
 
+# M2B-018: relayed agents are reached through the hub's Machine DOs (and their runners).
+[[durable_objects.bindings]]
+name = "MACHINE"
+class_name = "Machine"
+script_name = "sm-hub"
+
 # M5C-012: published flows run on the Flow DOs of the sm-hub-flows Worker (crates/flows-worker).
 [[durable_objects.bindings]]
 name = "FLOW"
@@ -88,6 +94,11 @@ build = { cwd = "../a2a-worker", command = "env ${HUB_WASM_TARGET_DIR:+CARGO_TAR
 [[env.production.durable_objects.bindings]]
 name = "THREAD"
 class_name = "Thread"
+script_name = "sm-hub-production"
+
+[[env.production.durable_objects.bindings]]
+name = "MACHINE"
+class_name = "Machine"
 script_name = "sm-hub-production"
 
 [[env.production.durable_objects.bindings]]

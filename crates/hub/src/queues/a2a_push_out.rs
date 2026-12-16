@@ -94,6 +94,7 @@ async fn deliver(env: &Env, db: &impl Db, job: &Job) -> std::result::Result<Roun
         }
         let urls = UrlPolicy {
             allow_loopback: target.allow_loopback,
+            relayed: None,
         };
         let transport = Guarded {
             urls: &urls,

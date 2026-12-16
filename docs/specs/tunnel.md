@@ -68,6 +68,8 @@ Sequenced frames (`event`, `thread_open`, `thread_close`, `command_result`, `int
 | `close`          | both      | no        | Reason for closing, sent just before the WebSocket close.   |
 | `exec_open`, `exec_in`, `exec_eof`, `exec_kill`, `exec_ack` | down | no | One `sm connect` pipe: open it, its stdin, its end, kill it, flow control (SPEC-008, [connect.md](connect.md) §4). |
 | `exec_opened`, `exec_out`, `exec_ack`, `exec_exit`, `exec_error` | up | no | The pipe's answer: started, stdout or stderr, flow control, exit code, refusal (SPEC-008). |
+| `relay_request`, `relay_cancel` | down | no | One HTTP request to an agent on the runner's network, at a URL the runner lists; or its cancel (M2B-018, §3.9). |
+| `relay_head`, `relay_body`, `relay_end`, `relay_error` | up | no | The answer: status and headers, body chunks, the end, or a refusal (M2B-018, §3.9). |
 
 ### 3.1 `hello` (up, first frame)
 
@@ -95,6 +97,9 @@ Sequenced frames (`event`, `thread_open`, `thread_close`, `command_result`, `int
 - `capabilities.features` carries `permission_mode:<mode>` (`plan`, `default`, `acceptEdits` or
   `bypassPermissions`): the machine's **local** permission mode (`sm rc --permission-mode`),
   the loosest mode a remote request can get (see `dispatch`). Absent means the runner did not say.
+- `capabilities.relays`, optional: the agent URLs on the runner's own network that it will
+  fetch for the hub (M2B-018, §3.9), as `sm relay add` saved them. At most 16. Absent or empty
+  means it relays nothing.
 - The runner sends nothing else until it receives `welcome`. If no `welcome` arrives within
   10 s it closes and reconnects with backoff.
 
@@ -474,7 +479,8 @@ only. The frame is sequenced, so an entry made while offline waits in the outbox
 reaches the hub exactly once (§4); `event_id` dedupes a retransmit on a fresh stream.
 
 - `action` is one of `trust_granted`, `trust_declined`, `trust_removed`, `dispatch_refused`,
-  `connect_open`, `connect_exit`, `connect_refused`, `spawn_failed`. Any other value is
+  `connect_open`, `connect_exit`, `connect_refused`, `spawn_failed`, `relay_approved`,
+  `relay_removed`, `relay_refused`. Any other value is
   `nack{invalid_envelope}`, so a new action is a spec change here first.
 - `at` is the runner's clock (informational; the hub stamps its own `created_at`).
 - `thread_id`, optional: the thread the entry is about (a refused dispatch). It need not be
@@ -576,6 +582,48 @@ the setting turned off), and retries with the normal backoff; it connects again 
 hub lets it.
 **Backoff**: exponential from 500 ms, factor 2, cap 30 s, full jitter; reset after a
 connection has stayed up for 60 s.
+
+### 3.9 Relay frames (M2B-018)
+
+An agent that runs on the user's own network (a LAN address the Worker can never reach) can
+still be an org agent: the runner on that network fetches it for the hub. The machine owner
+approves each agent URL on the machine itself with `sm relay add <url>` (saved in
+`<state dir>/relays.json`, audited `relay_approved`; `sm relay remove` audits `relay_removed`).
+The list goes up in `hello` (`capabilities.relays`, §3.1) and is mirrored to D1 with the other
+capabilities, so it changes when the runner restarts. An admin then registers the agent with
+`via_machine_id` (client-api.md §5.16).
+
+```json
+{ "t": "relay_request", "request_id": "rly_01JBW6Q1", "method": "GET",
+  "url": "http://10.0.0.5:8080/a2a/.well-known/agent-card.json",
+  "headers": [["accept", "application/json"]], "body": null,
+  "timeout_ms": 5000, "max_bytes": 65536 }
+{ "t": "relay_head", "request_id": "rly_01JBW6Q1", "status": 200,
+  "headers": [["content-type", "application/json"]] }
+{ "t": "relay_body", "request_id": "rly_01JBW6Q1", "data": "eyJuYW1lIjoi..." }
+{ "t": "relay_end", "request_id": "rly_01JBW6Q1" }
+{ "t": "relay_error", "request_id": "rly_01JBW6Q1", "code": "not_listed", "message": "..." }
+{ "t": "relay_cancel", "request_id": "rly_01JBW6Q1" }
+```
+
+- Not sequenced: a relay that loses its tunnel fails (`tunnel_lost`) and the caller retries.
+- `method` is `GET` or `POST`. `body` and `data` are standard base64. A request body is at most
+  256 KiB, a body chunk at most 32 KiB, `timeout_ms` at most 600000, the answer at most
+  `max_bytes` (and 8 MiB). At most 16 relays are live per machine.
+- Both sides check the URL: it must be at or under a listed URL (same scheme, host and port;
+  path prefix on a segment boundary; no user info). The hub refuses before sending; the runner
+  checks again and refuses with `not_listed` (audited `relay_refused`). An empty list is
+  `relay_off`.
+- Only a small set of headers passes each way (request: `accept`, `content-type`,
+  `a2a-version`, `a2a-extensions`, `authorization` (the agent's own credential, when the hub
+  holds one), `if-none-match`; answer: `content-type`, `content-length`, `cache-control`,
+  `etag`, `location`, `a2a-version`, `a2a-extensions`). Cookies never cross.
+- The runner never follows a redirect: a 3xx goes back as the answer, and the hub's own checks
+  refuse it.
+- `relay_error.code`: `not_listed`, `relay_off`, `too_many`, `unreachable`, `timeout`,
+  `too_large`, `protocol`, and, from the hub only, `machine_offline` and `tunnel_lost`.
+- `relay_request` and `relay_cancel` going up, or the answer frames going down, are
+  `protocol_error`.
 
 ## 4. Exactly-once delivery
 

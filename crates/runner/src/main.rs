@@ -16,7 +16,7 @@ use runner::tunnel::Timing;
 pub const CRATE: &str = env!("CARGO_PKG_NAME");
 
 const USAGE: &str = "usage: sm [--rc [name]] [--permission-mode <mode>] [--agent <harness>] | sm login --hub <url> | sm logout | sm status | sm rc [flags] | \
-sm rc close <thread id> | sm trust <dir> | sm untrust <dir> | sm mobile [--hub <url>] | sm doctor | \
+sm rc close <thread id> | sm trust <dir> | sm untrust <dir> | sm relay add|remove|list | sm mobile [--hub <url>] | sm doctor | \
 sm setup [provider] | sm ui [--hub <url>] [--target <t>] | sm connect <machine> <command> | \
 sm omp-bridge --listen <socket>";
 const CONNECT_USAGE: &str = "usage: sm connect <machine> <command...>";
@@ -29,6 +29,7 @@ const STATUS_USAGE: &str = "usage: sm status";
 const CLOSE_USAGE: &str = "usage: sm rc close <thread id>";
 const OMP_BRIDGE_USAGE: &str = "usage: sm omp-bridge --listen <socket> [--thread <id>]";
 const TRUST_USAGE: &str = "usage: sm trust <dir> | sm untrust <dir>";
+const RELAY_USAGE: &str = "usage: sm relay add <url> | sm relay remove <url> | sm relay list";
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -43,6 +44,7 @@ async fn main() -> Result<()> {
         Some("rc" | "run") => run_rc(&args[1..]).await,
         Some("trust") => run_trust(&args[1..], true),
         Some("untrust") => run_trust(&args[1..], false),
+        Some("relay") => run_relay(&args[1..]),
         Some("mobile") => run_mobile(&args[1..]),
         Some("omp-bridge") => run_omp_bridge(&args[1..]).await,
         Some("doctor") => run_doctor(&args[1..]),
@@ -321,6 +323,37 @@ fn run_trust(args: &[String], trusting: bool) -> Result<()> {
         println!("untrusted {}", dir.display());
     } else {
         println!("{} was not trusted", dir.display());
+    }
+    Ok(())
+}
+
+/// `sm relay add|remove|list`: the private agents on this machine's network that the hub may
+/// reach through it (M2B-018). A running `sm rc` reads the list when it connects.
+fn run_relay(args: &[String]) -> Result<()> {
+    let state = state_dir()?;
+    let audit = Audit::new(&state);
+    match args {
+        [verb] if verb == "list" => {
+            let urls = runner::relay::load(&state);
+            if urls.is_empty() {
+                println!("no agents are relayed; add one with `sm relay add <url>`");
+            }
+            for url in urls {
+                println!("{url}");
+            }
+        }
+        [verb, url] if verb == "add" => {
+            let url = runner::relay::add(&state, &audit, url, "sm relay add")?;
+            println!("relaying {url} (and the paths under it); restart `sm rc` to share it");
+        }
+        [verb, url] if verb == "remove" => {
+            if runner::relay::remove(&state, &audit, url, "sm relay remove")? {
+                println!("stopped relaying {url}; restart `sm rc` to share the change");
+            } else {
+                println!("{url} was not relayed");
+            }
+        }
+        _ => bail!("{RELAY_USAGE}"),
     }
     Ok(())
 }

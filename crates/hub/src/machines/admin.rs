@@ -126,6 +126,13 @@ fn client_capabilities(stored: Option<&str>) -> Value {
     if let Some(mode) = mode {
         capabilities["permission_mode"] = json!(mode);
     }
+    // The agents the machine relays (M2B-018), which an admin may register `via_machine_id`.
+    if stored["relays"]
+        .as_array()
+        .is_some_and(|relays| !relays.is_empty())
+    {
+        capabilities["relays"] = stored["relays"].clone();
+    }
     capabilities
 }
 
