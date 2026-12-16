@@ -144,6 +144,29 @@ pub fn preset_policy(method: &str, path: &str) -> Option<OrgPolicy> {
     }
 }
 
+/// The policy of a workspace image route (M4-001), or `None` if it is not one.
+pub fn image_policy(method: &str, path: &str) -> Option<OrgPolicy> {
+    let segments: Vec<&str> = path.trim_matches('/').split('/').collect();
+    let make = |role, action, target: Option<&str>| {
+        Some(OrgPolicy {
+            role,
+            action,
+            target: target.map(str::to_owned),
+        })
+    };
+    match (method, segments.as_slice()) {
+        ("GET", ["v1", "images"]) => make(Role::Viewer, None, None),
+        ("POST", ["v1", "images"]) => make(Role::Admin, Some("image.register"), None),
+        ("POST", ["v1", "images", tag, "default"]) => {
+            make(Role::Admin, Some("image.default"), Some(tag))
+        }
+        ("GET", ["v1", "workspaces", workspace_id, "image"]) => {
+            make(Role::Viewer, None, Some(workspace_id))
+        }
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
