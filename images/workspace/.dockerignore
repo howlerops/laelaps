@@ -1,0 +1,7 @@
+# Only what the Dockerfile copies.
+*
+!adapters/package.json
+!adapters/package-lock.json
+!adapters/allow-scripts.txt
+!check-scripts.sh
+!bin/sm
