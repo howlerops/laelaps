@@ -3399,7 +3399,8 @@ items:
     title: 'workers/workspace: env.production config + deploy workflow once the workspace image exists'
     milestone: M2
     phase: P4
-    status: "todo"
+    status: "done"
+    evidence: 'workers/workspace/wrangler.jsonc env.production: Worker name sm-workspace (the hub binds it by script_name), its own DO binding, R2 sm-workspace-backups and a Durable Object-managed container (scheduling_policy durable_object) whose named image `workspace` is built from images/workspace/Dockerfile with SM_SHA256 in build_vars (a placeholder the workflow replaces; the Dockerfile''s sha256sum -c fails on it). CloudflareSandbox starts a name from ctx.container.images as that image. .github/workflows/deploy-workspace.yml builds the musl sm, pins its sha, typechecks and tests, runs wrangler deploy --dry-run --env production (Docker builds the image) on every run, and deploys on main or manual dispatch only with the Cloudflare secrets, else a notice and green. docs/ops/hub.md prerequisite rewritten. vitest 60 passed, tsc clean; the dry run needs Docker, so it is checked in CI. Report: docs/ledger/reports/M2-015c.md'
     lane: ts
     size: S
     risk: medium
