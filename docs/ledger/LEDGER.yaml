@@ -998,6 +998,7 @@ items:
     title: 'A2A edge OUT: push notification configs + webhook delivery via a Queue'
     milestone: M1a
     phase: P5
+    status: "done"
     deps: [M1A-005a]
     paths:
       - 'crates/a2a-edge/src/server/push*'
@@ -1012,6 +1013,7 @@ items:
       - 'CRUD push configs in D1; deliveries enqueued on a Queue and POSTed as application/a2a+json with the config token; https-only, private/link-local targets rejected; 10–30 s timeout, retry with backoff, disabled after N failures (visible in task metadata)'
     verify:
       - 'bash scripts/hub-test.sh a2a_push_out'
+    evidence: 'A2A push notifications out: config CRUD in D1 (a2a_push_out), Thread DO queues status changes on A2A_PUSH_OUT, the A2A Worker POSTs application/a2a+json with the token through the SSRF guard, 15 s timeout, backoff, disabled after 5 failures and shown in task metadata. hub lib 417 pass; hub-test a2a_push_out 2 passed. Report: docs/ledger/reports/M1A-008.md'
 
   - id: M1A-004a
     title: 'sidecar terminal/fs hardening: SIGKILL escalation on terminal/kill, openat-style fs I/O (no TOCTOU), cleanup when the waiter thread fails to spawn'
