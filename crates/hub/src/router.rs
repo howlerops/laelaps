@@ -227,11 +227,10 @@ mod tests {
         // No ticket, no rewrite.
         assert_eq!(path_and_query_without_ticket(path, Some("after=3")), None);
         assert_eq!(path_and_query_without_ticket(path, None), None);
-        // Known gap, pinned: a percent-encoded key (`%74icket`) is not the ticket to either the
-        // Worker or the consume step, so it is forwarded unchanged. See the report's discovered work.
+        // A percent-encoded key (`%74icket`) decodes to `ticket`: stripped too (M2-008l).
         assert_eq!(
-            path_and_query_without_ticket(path, Some("%74icket=sst_a&after=3")),
-            None
+            stripped("%74icket=sst_a&after=3").as_deref(),
+            Some("/v1/threads/th_1/subscribe?after=3")
         );
     }
 

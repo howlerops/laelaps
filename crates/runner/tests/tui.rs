@@ -385,7 +385,10 @@ fn an_approval_is_answered_on_the_terminal() {
     app.incoming(event);
     app.answered("int_1", AnswerResult::Accepted);
     let shown = screen(&app);
-    assert!(shown.contains("answered: Reject (by terminal)"), "{shown}");
+    assert!(
+        shown.contains("answered: Reject (by terminal at 10:00 UTC)"),
+        "{shown}"
+    );
     assert!(!shown.contains("sending your answer"), "{shown}");
 }
 
@@ -421,7 +424,7 @@ fn an_approval_answered_on_the_phone_first_closes_the_terminal_panel() {
  sm  th_tui1  [working]                     remote: off
 terminal> run the tests
 ? Run cargo test?
-    answered: Allow once (by phone)
+    answered: Allow once (by phone at 10:00 UTC)
 
 
 
@@ -484,7 +487,10 @@ already answered by phone
     // Then the hub's own event arrives and the transcript reads as the hub says.
     app.incoming(phone_event);
     let shown = screen(&app);
-    assert!(shown.contains("answered: Allow once (by phone)"), "{shown}");
+    assert!(
+        shown.contains("answered: Allow once (by phone at 10:00 UTC)"),
+        "{shown}"
+    );
 }
 
 /// The 409 as client-core's outbox reports it, mapped to what the UI shows.
@@ -1852,7 +1858,10 @@ mod session {
         })
         .await;
         let shown = screen_sized(&rig.app, 60, 16);
-        assert!(shown.contains("answered: Allow (by terminal)"), "{shown}");
+        assert!(
+            shown.contains("answered: Allow (by terminal at ") && shown.contains(" UTC)"),
+            "{shown}"
+        );
         assert!(shown.contains("agent> All green."), "{shown}");
         assert!(shown.contains("remote: off"), "{shown}");
 
@@ -2145,7 +2154,10 @@ mod session {
         .await;
         let shown = screen_sized(&rig.app, 60, 16);
         assert!(shown.contains("phone> run the tests"), "{shown}");
-        assert!(shown.contains("answered: Allow (by phone)"), "{shown}");
+        assert!(
+            shown.contains("answered: Allow (by phone at ") && shown.contains(" UTC)"),
+            "{shown}"
+        );
         // The bridge did not add a second copy of a prompt the hub already has.
         assert_eq!(shown.matches("run the tests").count(), 1, "{shown}");
         assert!(rig.app.pending_approval().is_none());
@@ -2225,7 +2237,10 @@ mod session {
         rig.until("the turn to finish", |app| rig_done(app, &task))
             .await;
         let shown = screen_sized(&rig.app, 60, 16);
-        assert!(shown.contains("answered: Allow (by phone)"), "{shown}");
+        assert!(
+            shown.contains("answered: Allow (by phone at ") && shown.contains(" UTC)"),
+            "{shown}"
+        );
         assert!(!shown.contains("(by terminal)"), "{shown}");
     }
 
@@ -2477,7 +2492,10 @@ mod session {
             "the answer went up to the hub"
         );
         let shown = screen_sized(&rig.app, 60, 16);
-        assert!(shown.contains("answered: Allow (by terminal)"), "{shown}");
+        assert!(
+            shown.contains("answered: Allow (by terminal at ") && shown.contains(" UTC)"),
+            "{shown}"
+        );
         assert!(shown.contains("agent> All green."), "{shown}");
         assert!(
             !rig.hub.kinds().contains(&"InterruptResolved".to_owned()),
@@ -2533,7 +2551,10 @@ mod session {
         rig.until("the turn to finish", |app| rig_done(app, &task))
             .await;
         let shown = screen_sized(&rig.app, 60, 16);
-        assert!(shown.contains("answered: Allow (by phone)"), "{shown}");
+        assert!(
+            shown.contains("answered: Allow (by phone at ") && shown.contains(" UTC)"),
+            "{shown}"
+        );
         assert!(!shown.contains("(by terminal)"), "{shown}");
         assert!(
             !rig.hub.kinds().contains(&"InterruptResolved".to_owned()),

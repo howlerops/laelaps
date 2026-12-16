@@ -99,6 +99,57 @@ pub async fn delete_subscription(db: &impl Db, id: &str) -> Result<(), DbError> 
     Ok(())
 }
 
+/// The subscriptions a queue message already settled on an earlier try (migration 0016), so its
+/// retry does not send to them again. Empty for a message on its first try.
+pub async fn settled_for(db: &impl Db, message_id: &str) -> Result<BTreeSet<String>, DbError> {
+    let rows = db
+        .query(
+            "SELECT subscription_id FROM notify_settled WHERE message_id = ?",
+            &[message_id.into()],
+        )
+        .await?;
+    rows.iter()
+        .map(|row| text(row, "subscription_id"))
+        .collect()
+}
+
+/// Records that `message_id` settled these subscriptions, before the message is retried.
+pub async fn record_settled(
+    db: &impl Db,
+    message_id: &str,
+    subscription_ids: &[String],
+    now_ms: i64,
+) -> Result<(), DbError> {
+    for id in subscription_ids {
+        db.execute(
+            "INSERT OR IGNORE INTO notify_settled (message_id, subscription_id, created_at_ms) \
+             VALUES (?, ?, ?)",
+            &[message_id.into(), id.as_str().into(), now_ms.into()],
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// Forgets the record of a message that was acknowledged.
+pub async fn forget_settled(db: &impl Db, message_id: &str) -> Result<(), DbError> {
+    db.execute(
+        "DELETE FROM notify_settled WHERE message_id = ?",
+        &[message_id.into()],
+    )
+    .await?;
+    Ok(())
+}
+
+/// Deletes records older than `before_ms` (the cron trigger, for messages the queue gave up on).
+pub async fn purge_settled(db: &impl Db, before_ms: i64) -> Result<u64, DbError> {
+    db.execute(
+        "DELETE FROM notify_settled WHERE created_at_ms < ?",
+        &[before_ms.into()],
+    )
+    .await
+}
+
 /// The org that owns a thread (`thread_hosts`, 0006), or `None` for an unmapped thread.
 pub async fn org_of_thread(db: &impl Db, thread_id: &str) -> Result<Option<String>, DbError> {
     let rows = db

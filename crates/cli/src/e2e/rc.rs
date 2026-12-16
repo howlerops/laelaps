@@ -802,26 +802,16 @@ async fn wait_presence(
     machine_id: &str,
     want: impl Fn(&str) -> bool,
 ) -> Result<String> {
-    let http = reqwest::Client::new();
     let deadline = Instant::now() + WAIT;
+    let api = format!("{base}/v1");
     let mut last = String::new();
     loop {
-        let body: Value = http
-            .get(format!("{base}/v1/machines"))
-            .bearer_auth(DEV_TOKEN)
-            .send()
+        let machines = client_core::fetch_machines(&api, Some(DEV_TOKEN))
             .await
-            .context("GET /v1/machines")?
-            .json()
-            .await
-            .context("machines answer")?;
-        if let Some(state) = body["machines"]
-            .as_array()
-            .and_then(|machines| machines.iter().find(|m| m["machine_id"] == machine_id))
-            .and_then(|m| m["presence"]["state"].as_str())
-        {
-            last = state.to_owned();
-            if want(state) {
+            .context("GET /v1/machines")?;
+        if let Some(machine) = machines.iter().find(|m| m.machine_id == machine_id) {
+            last.clone_from(&machine.presence.state);
+            if want(&last) {
                 return Ok(last);
             }
         }

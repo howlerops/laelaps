@@ -2870,6 +2870,7 @@ items:
     title: 'sm rc hygiene: control socket created under a 0700 dir (no umask window); delete an sm/<name> branch with no commits when its worktree is removed; -c restores the last session''s worktree; no worktree left behind when the store fails to open'
     milestone: M2b
     phase: P4
+    status: "done"
     lane: rust
     size: S
     risk: low
@@ -2885,6 +2886,7 @@ items:
       - 'sm rc -c restores the last session''s worktree (test); a failing store open removes the just-added worktree (test)'
     verify:
       - 'cargo test -p runner --test server_mode'
+    evidence: 'Control socket at <state>/control/rc.sock in a dir made 0700 before bind (also when it existed open); worktree records carry the base commit and a branch with no commits beyond it is deleted with its worktree (restore recreates it from the base); sm rc -c adds the last session''s worktree back; the store opens before Worktree::add. 4 new tests in tests/server_mode.rs (35 pass). Report: docs/ledger/reports/M2B-007c.md'
 
   - id: M2B-002b
     title: 'hub: GET /v1/machines returns the client-api §5.1 shape (machine_id, presence{state,since}, capabilities) for members; live test that /v1/dev/fixtures/* are 404 without DEV_FIXTURES'
@@ -4688,7 +4690,7 @@ items:
     title: 'runner TUI: show the resolution time (InterruptView.resolved_at) on answered approvals'
     milestone: M3
     phase: P4
-    status: "todo"
+    status: "done"
     lane: rust
     size: S
     risk: low
@@ -4904,6 +4906,7 @@ items:
       - 'crates/client-gpui/tests/approval.rs'
     acceptance:
       - 'After a refused HTTP answer on an open request the option buttons are enabled and a click retries (view test through the card widgets, not the controller)'
+    evidence: 'An answered approval reads ''answered: <option> (by <who> at HH:MM <zone>)'' from InterruptView.resolved_at (the envelope time); tests/tui.rs updated (56 pass) and a clock() unit test. Report: docs/ledger/reports/M3-011e.md'
 
   - id: M3-012
     title: 'client: agent registry + launch managed agent form'
@@ -6713,6 +6716,7 @@ items:
     title: 'Push follow-ups 2: drop the VAPID_PUBLIC_KEY placeholder from wrangler.toml (no key = 503 on the vapid route); a failed re-queue of a follow-up job never re-sends delivered subscriptions'
     milestone: M2
     phase: P4
+    status: "done"
     lane: rust
     size: S
     risk: low
@@ -6730,11 +6734,13 @@ items:
     verify:
       - 'cargo test -p hub'
       - 'bash scripts/hub-test.sh notify'
+    evidence: 'wrangler.toml has no VAPID key; GET /v1/push/vapid-public-key without the secret is 503 push_not_configured. A failed follow-up re-queue records the settled subscription ids under the queue message id (migration 0016 notify_settled) and retries; the retry skips them, the record is deleted on ack and by the cron after a day. Native tests in notify/tests.rs; scripts/hub-test.sh notify passed. Report: docs/ledger/reports/M2-011b.md'
 
   - id: M2B-005g
     title: 'runner: sm logout revokes the machine at the hub before wiping (DELETE /v1/devices/self with the stored credential; wipe anyway if the hub is unreachable and say an admin must revoke)'
     milestone: M2b
     phase: P4
+    status: "done"
     lane: rust
     size: S
     risk: low
@@ -6751,6 +6757,7 @@ items:
     verify:
       - 'cargo test -p runner'
       - 'cargo test -p hub'
+    evidence: 'sm logout sends DELETE /v1/devices/self with the stored credential (10 s timeout; 401 counts as already revoked), then wipes; unreachable or refused hub: wiped anyway and the message says an admin must revoke. The hub route already existed (M2B-005b). Fake-hub tests for revoked, unreachable and refused in tests/login.rs. Report: docs/ledger/reports/M2B-005g.md'
 
   - id: M2B-009a
     title: 'runner: sm rc prints the session URL for each session it starts and the spacebar toggles its QR (wire runner::qr into server mode)'
@@ -7580,6 +7587,7 @@ items:
     title: 'hub: strip a ticket whose key is percent-encoded (%74icket=) before the Thread DO; decode keys before matching'
     milestone: M2
     phase: P4
+    status: "done"
     lane: rust
     size: S
     risk: low
@@ -7593,6 +7601,7 @@ items:
       - 'Any pair whose decoded key is ticket is dropped before forwarding; the pinned test flips to stripped'
     verify:
       - 'cargo test -p hub'
+    evidence: 'auth/ticket.rs decodes each query key (percent escapes, + as space) before matching, so %74icket= and other spellings are stripped before the Thread DO and found by ticket_in_query; a broken escape is compared as written. The pinned router test now expects the stripped path. cargo test -p hub: 311 + integration passed. Report: docs/ledger/reports/M2-008l.md'
 
   - id: M3-001m
     title: 'client-core: step and subagent view models (StepStarted/Finished, SubagentStarted/Finished/Error) and a Raw item, so clients can render them'
@@ -7796,9 +7805,10 @@ items:
       - 'cargo test -p client-gpui --test compose'
 
   - id: M3-004b
-    title: 'client-core: fetch_machines (GET /v1/machines) helper; the composer and the web page use it'
+    title: 'client-core: fetch_machines (GET /v1/machines) helper; its Rust callers use it (the gpui composer is retired)'
     milestone: M3
     phase: P4
+    status: "done"
     lane: rust
     size: S
     risk: low
@@ -7806,14 +7816,15 @@ items:
     paths:
       - 'crates/client-core/src/**'
       - 'crates/client-core/tests/**'
-      - 'crates/client-gpui/src/compose/**'
+      - 'crates/cli/src/e2e/rc.rs'
     context:
       - 'docs/ledger/reports/M3-004.md (Discovered work)'
     acceptance:
-      - 'Typed helper with a fake-hub test; compose/new.rs uses it'
+      - 'Typed helper with a fake-hub test; the cli rc e2e uses it (compose/new.rs went with client-gpui, rev 7 D2)'
     verify:
       - 'cargo test -p client-core'
-      - 'cargo test -p client-gpui --test compose'
+      - 'cargo test -p cli'
+    evidence: 'client_core::fetch_machines (GET /v1/machines) with typed Machine/Presence/Capabilities and a fake-hub test (tests/machines.rs); the cli rc e2e presence poll uses it. The gpui composer it named is retired (rev 7 D2); the nsh app reads the same route itself. Report: docs/ledger/reports/M3-004b.md'
 
   - id: M2B-019g
     title: 'runner: TunnelSink::thread_open takes the running task; tui/host.rs stops building the frame itself; cli e2e rc passes the session task'

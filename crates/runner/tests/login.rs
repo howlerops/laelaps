@@ -728,18 +728,26 @@ async fn sm_login_without_yes_and_without_a_terminal_does_not_store() {
 
 // ---- sm logout and sm status ----------------------------------------------------------------
 
-/// The keychain's secret for [`sample_login`], as the store writes it.
-fn sample_login_json() -> String {
+/// The keychain's secret for a login at `hub`, as the store writes it.
+fn login_json(hub: &str) -> String {
     json!({
-        "hub": "https://hub.example",
+        "hub": hub,
         "machine_id": "mch_abc",
         "credential": CREDENTIAL,
     })
     .to_string()
 }
 
-#[test]
-fn logout_wipes_the_keychain_and_the_file() {
+fn login_at(hub: &str) -> Login {
+    Login {
+        hub: hub.to_owned(),
+        ..sample_login()
+    }
+}
+
+#[tokio::test]
+async fn logout_revokes_at_the_hub_then_wipes_the_keychain_and_the_file() {
+    let hub = FakeHub::start(Vec::new()).await;
     let dir = TempDir::new().expect("dir");
     let keychain = Arc::new(MemoryKeychain::default());
     let store = CredentialStore::with_keychain(
@@ -748,26 +756,70 @@ fn logout_wipes_the_keychain_and_the_file() {
     );
     let path = store.file_path().to_path_buf();
     // A file left behind by an earlier fallback, and a secret in the keychain.
-    file_store(&dir).save(&sample_login()).expect("save");
-    *keychain.secret.lock().expect("secret") = Some(sample_login_json());
+    file_store(&dir).save(&login_at(&hub.url)).expect("save");
+    *keychain.secret.lock().expect("secret") = Some(login_json(&hub.url));
     assert!(path.exists());
 
     let mut out = Vec::new();
-    logout(&store, &mut out).expect("logout");
+    logout(&store, &mut out).await.expect("logout");
 
+    assert_eq!(hub.revoke_bearers(), [format!("Bearer {CREDENTIAL}")]);
     assert!(keychain.secret.lock().expect("secret").is_none());
     assert!(!path.exists(), "the file is removed");
     assert_eq!(store.load().expect("load"), None);
     let shown = String::from_utf8(out).expect("utf8");
-    assert!(shown.contains("mch_abc"), "{shown}");
+    assert!(shown.contains("revoked machine mch_abc"), "{shown}");
     assert!(!shown.contains(CREDENTIAL), "{shown}");
 }
 
-#[test]
-fn logout_when_not_logged_in_says_so() {
+#[tokio::test]
+async fn logout_wipes_anyway_when_the_hub_is_unreachable_and_says_an_admin_must_revoke() {
+    // A port nothing listens on.
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let url = format!("http://{}", closed.local_addr().expect("addr"));
+    drop(closed);
+    let dir = TempDir::new().expect("dir");
+    let store = file_store(&dir);
+    store.save(&login_at(&url)).expect("save");
+
+    let mut out = Vec::new();
+    logout(&store, &mut out).await.expect("logout");
+
+    assert_eq!(store.load().expect("load"), None, "wiped anyway");
+    let shown = String::from_utf8(out).expect("utf8");
+    assert!(shown.contains("could not be reached"), "{shown}");
+    assert!(
+        shown.contains("An admin of the org has to revoke"),
+        "{shown}"
+    );
+    assert!(!shown.contains(CREDENTIAL), "{shown}");
+}
+
+#[tokio::test]
+async fn logout_wipes_anyway_when_the_hub_refuses() {
+    let hub = FakeHub::start(Vec::new()).await.failing_revoke();
+    let dir = TempDir::new().expect("dir");
+    let store = file_store(&dir);
+    store.save(&login_at(&hub.url)).expect("save");
+
+    let mut out = Vec::new();
+    logout(&store, &mut out).await.expect("logout");
+
+    assert_eq!(hub.revoke_bearers().len(), 1);
+    assert_eq!(store.load().expect("load"), None);
+    let shown = String::from_utf8(out).expect("utf8");
+    assert!(shown.contains("HTTP 500"), "{shown}");
+    assert!(
+        shown.contains("An admin of the org has to revoke"),
+        "{shown}"
+    );
+}
+
+#[tokio::test]
+async fn logout_when_not_logged_in_says_so() {
     let dir = TempDir::new().expect("dir");
     let mut out = Vec::new();
-    logout(&file_store(&dir), &mut out).expect("logout");
+    logout(&file_store(&dir), &mut out).await.expect("logout");
     assert!(
         String::from_utf8(out)
             .expect("utf8")

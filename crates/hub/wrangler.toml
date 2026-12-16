@@ -17,11 +17,9 @@ APPLE_TEAM_ID = ""
 APPLE_BUNDLE_ID = ""
 ANDROID_PACKAGE_NAME = ""
 ANDROID_SHA256_CERT_FINGERPRINTS = ""
-# Web Push (M2-011). Dev placeholder only: the public half of a throwaway VAPID key, there so a client can be tried
-# against `wrangler dev`. The hub derives the real public key from the secret VAPID_PRIVATE_KEY
+# Web Push (M2-011). No key here: the hub derives the public key from the secret VAPID_PRIVATE_KEY
 # (base64url, 32-byte P-256 scalar; set with `wrangler secret put`, never in this file) and serves
-# it at GET /v1/push/vapid-public-key; this var is only the answer when no secret is set.
-VAPID_PUBLIC_KEY = "BDev-placeholder-not-a-real-key-replace-with-the-public-key-of-VAPID_PRIVATE_KEY"
+# it at GET /v1/push/vapid-public-key. Without the secret that route answers 503 (M2-011b).
 # The `sub` claim of the VAPID JWT: a contact for the push service operators.
 VAPID_SUBJECT = "mailto:push@sprite-machine.invalid"
 
@@ -139,9 +137,7 @@ APPLE_TEAM_ID = ""
 APPLE_BUNDLE_ID = ""
 ANDROID_PACKAGE_NAME = ""
 ANDROID_SHA256_CERT_FINGERPRINTS = ""
-# Replace with the public half of the production VAPID key (the hub derives it from the secret
-# VAPID_PRIVATE_KEY when that is set, so this is only the fallback answer).
-VAPID_PUBLIC_KEY = "BDev-placeholder-not-a-real-key-replace-with-the-public-key-of-VAPID_PRIVATE_KEY"
+# The VAPID public key is derived from the secret VAPID_PRIVATE_KEY (M2-011b); no var.
 VAPID_SUBJECT = "mailto:push@sprite-machine.invalid"
 # BOOTSTRAP_OWNER_GITHUB_LOGIN (optional, docs/ops/hub.md): add here to name the first owner.
 

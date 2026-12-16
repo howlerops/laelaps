@@ -44,18 +44,63 @@ pub fn looks_like_ticket(value: &str) -> bool {
         .is_some_and(|rest| rest.len() == 64 && rest.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
-/// The ticket of a query string (`after=1&ticket=sst_...`), if there is one.
+/// A query key as a server decodes it: `%XX` escapes and `+` (a space). A key with a broken
+/// escape is compared as written.
+fn decoded_key(pair: &str) -> std::borrow::Cow<'_, str> {
+    let key = pair.split_once('=').map_or(pair, |(key, _)| key);
+    if !key.contains(['%', '+']) {
+        return key.into();
+    }
+    let bytes = key.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'%' => {
+                let hex = bytes
+                    .get(i + 1..i + 3)
+                    .and_then(|h| std::str::from_utf8(h).ok())
+                    .and_then(|h| u8::from_str_radix(h, 16).ok());
+                let Some(byte) = hex else {
+                    return key.into();
+                };
+                out.push(byte);
+                i += 3;
+            }
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            byte => {
+                out.push(byte);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).map_or_else(|_| key.into(), Into::into)
+}
+
+/// Whether a query pair is a ticket pair: its decoded key is `ticket` (M2-008l), so
+/// `%74icket=` is one too.
+fn is_ticket_pair(pair: &str) -> bool {
+    pair.contains('=') && decoded_key(pair) == "ticket"
+}
+
+/// The ticket of a query string (`after=1&ticket=sst_...`), if there is one: the value of the
+/// first pair whose decoded key is `ticket`.
 pub fn ticket_in_query(query: Option<&str>) -> Option<&str> {
     query?
         .split('&')
-        .find_map(|pair| pair.strip_prefix("ticket="))
+        .find(|pair| is_ticket_pair(pair))
+        .and_then(|pair| pair.split_once('=').map(|(_, value)| value))
 }
 
-/// `query` without its `ticket=` pairs, so the ticket never travels past the Worker.
+/// `query` without its ticket pairs (any whose decoded key is `ticket`), so the ticket never
+/// travels past the Worker.
 pub fn strip_ticket(query: &str) -> String {
     query
         .split('&')
-        .filter(|pair| !pair.is_empty() && !pair.starts_with("ticket="))
+        .filter(|pair| !pair.is_empty() && !is_ticket_pair(pair))
         .collect::<Vec<_>>()
         .join("&")
 }
@@ -242,11 +287,14 @@ mod tests {
         assert_eq!(strip_ticket("after=1&ticket=sst%5Fabc"), "after=1");
         assert_eq!(strip_ticket("after=3"), "after=3");
         assert_eq!(strip_ticket(""), "");
-        // A percent-encoded key is not `ticket=`, so it is kept (see router.rs's pinned gap).
+        // A percent-encoded key decodes to `ticket`, so it goes too (M2-008l).
+        assert_eq!(strip_ticket("%74icket=sst_a&after=3"), "after=3");
         assert_eq!(
-            strip_ticket("%74icket=sst_a&after=3"),
-            "%74icket=sst_a&after=3"
+            strip_ticket("after=3&TICKET=1&%74%69%63%6b%65%74=sst_b"),
+            "after=3&TICKET=1"
         );
+        // A broken escape is compared as written, and a bare key with no `=` is no pair.
+        assert_eq!(strip_ticket("%7=1&ticket"), "%7=1&ticket");
     }
 
     #[test]
@@ -261,5 +309,11 @@ mod tests {
         );
         assert_eq!(ticket_in_query(Some("after=3")), None);
         assert_eq!(ticket_in_query(None), None);
+        // The key is decoded before matching (M2-008l); the value is returned as written.
+        assert_eq!(
+            ticket_in_query(Some("after=1&%74icket=sst_c")),
+            Some("sst_c")
+        );
+        assert_eq!(ticket_in_query(Some("ticket")), None);
     }
 }

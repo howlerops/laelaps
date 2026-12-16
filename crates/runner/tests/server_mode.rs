@@ -956,6 +956,158 @@ async fn a_prompt_after_an_idle_close_adds_the_worktree_back_on_its_branch_and_r
 }
 
 #[tokio::test]
+async fn a_control_directory_left_open_is_made_owner_only_before_the_socket_is_bound() {
+    let rig = Rig::new(&[one("a")]).await;
+    let dir = rig.state().join("control");
+    fs::create_dir_all(&dir).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o777)).unwrap();
+    let running = start(rig.options());
+    let (_conn, _) = rig.hub.accept().await;
+    let mode = fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o700);
+    running.stop().await;
+}
+
+/// The local branches of `repo`.
+fn branches(repo: &Path) -> Vec<String> {
+    git_out(repo, &["branch", "--format=%(refname:short)"])
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+#[tokio::test]
+async fn a_branch_without_commits_is_deleted_with_its_worktree_and_one_with_commits_is_kept() {
+    let rig = Rig::new(&[one("a"), one("b")]).await;
+    let repo = rig.repo();
+    let mut options = rig.options();
+    options.spawn = Some(SpawnMode::Worktree);
+    options.cwd = repo.clone();
+    let running = start(options);
+    let (mut conn, _) = rig.hub.accept().await;
+    let before = branches(&repo);
+
+    // th_1 commits nothing: its branch goes with its worktree.
+    conn.dispatch("th_1", "tk_1", "opencode", &repo).await;
+    conn.until(run_finished("tk_1")).await;
+    let first = session_worktree(&rig);
+    let first_branch = git_out(&first, &["rev-parse", "--abbrev-ref", "HEAD"]);
+    conn.command(json!({ "kind": "cancel", "thread_id": "th_1", "task_id": "tk_1" }))
+        .await;
+    conn.until(|f| f["t"] == "ack" && f["seq"] == 2).await;
+    assert!(!first.exists());
+    assert!(
+        !branches(&repo).contains(&first_branch),
+        "{:?}",
+        branches(&repo)
+    );
+    assert_eq!(branches(&repo), before);
+
+    // th_2 commits in its worktree: the branch is kept with the commit.
+    conn.dispatch("th_2", "tk_2", "opencode", &repo).await;
+    conn.until(run_finished("tk_2")).await;
+    let second = session_worktree(&rig);
+    let second_branch = git_out(&second, &["rev-parse", "--abbrev-ref", "HEAD"]);
+    git_out(
+        &second,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "work",
+        ],
+    );
+    conn.command(json!({ "kind": "cancel", "thread_id": "th_2", "task_id": "tk_2" }))
+        .await;
+    conn.until(|f| f["t"] == "ack" && f["seq"] == 4).await;
+    assert!(!second.exists());
+    assert!(
+        branches(&repo).contains(&second_branch),
+        "{:?}",
+        branches(&repo)
+    );
+    assert_eq!(
+        git_out(&repo, &["log", "-1", "--format=%s", &second_branch]),
+        "work"
+    );
+    running.stop().await;
+}
+
+#[tokio::test]
+async fn continue_adds_the_last_sessions_worktree_back() {
+    let rig = Rig::new(&[one("one"), one("two")]).await;
+    let repo = rig.repo();
+    let mut options = rig.options();
+    options.spawn = Some(SpawnMode::Worktree);
+    options.cwd = repo.clone();
+    let running = start(options);
+    let (mut conn, _) = rig.hub.accept().await;
+    conn.dispatch("th_1", "tk_1", "opencode", &repo).await;
+    let frames = conn.until(run_finished("tk_1")).await;
+    let path = session_worktree(&rig);
+    let last = frames
+        .iter()
+        .filter_map(|f| f["seq"].as_u64())
+        .max()
+        .unwrap();
+    conn.send(json!({ "t": "ack", "seq": last })).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    running.stop().await;
+    assert!(!path.exists(), "the worktree went with the session");
+
+    let mut options = rig.options();
+    options.continue_last = true;
+    options.cwd = repo.clone();
+    let running = start(options);
+    let (mut conn, _) = rig.hub.accept().await;
+    conn.until(|f| f["t"] == "thread_open").await;
+    assert!(path.join(".git").exists(), "the worktree is back");
+    let store = sidecar::store::Store::open(&rig.state().join("sessions/th_1")).unwrap();
+    assert_eq!(
+        store.thread("th_1").unwrap().unwrap().cwd,
+        path.to_string_lossy()
+    );
+    drop(store);
+
+    conn.prompt("th_1", "tk_2").await;
+    let frames = conn.until(run_finished("tk_2")).await;
+    assert!(has_text(&frames, "two"), "{frames:#?}");
+    running.stop().await;
+    assert!(
+        !path.exists(),
+        "removed again when the continued session ends"
+    );
+}
+
+#[tokio::test]
+async fn a_store_that_cannot_be_opened_leaves_no_worktree_behind() {
+    let rig = Rig::new(&[one("a")]).await;
+    let repo = rig.repo();
+    // A file where the thread's session directory would be: the store cannot be opened.
+    fs::create_dir_all(rig.state().join("sessions")).unwrap();
+    fs::write(rig.state().join("sessions").join("th_1"), "not a directory").unwrap();
+    let mut options = rig.options();
+    options.spawn = Some(SpawnMode::Worktree);
+    options.cwd = repo.clone();
+    let running = start(options);
+    let (mut conn, _) = rig.hub.accept().await;
+
+    let id = conn.dispatch("th_1", "tk_1", "opencode", &repo).await;
+    let frames = conn.until(|f| is_result(f, &id)).await;
+    let result = frames.last().unwrap();
+    assert!(result.to_string().contains("session store"), "{result}");
+    assert_eq!(worktrees(&repo), 1, "no worktree was left");
+    let root = rig.state().join("worktrees");
+    assert!(!root.exists() || fs::read_dir(&root).unwrap().next().is_none());
+    running.stop().await;
+}
+
+#[tokio::test]
 async fn a_local_close_ends_an_idle_session_and_the_next_prompt_reopens_it() {
     let rig = Rig::new(&[one("a"), one("b")]).await;
     let repo = rig.repo();
@@ -976,9 +1128,17 @@ async fn a_local_close_ends_an_idle_session_and_the_next_prompt_reopens_it() {
     assert!(!path.exists(), "the worktree is removed");
     assert_eq!(worktrees(&repo), 1);
     assert!(process_gone(pid).await, "the agent process is stopped");
-    let socket = rig.state().join("rc.sock");
+    let socket = rig.state().join("control").join("rc.sock");
     let mode = fs::metadata(&socket).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o600, "the control socket is owner-only");
+    // The directory around it is owner-only, so the socket is never reachable by others, even
+    // before its own mode is set (M2B-007c).
+    let dir_mode = fs::metadata(socket.parent().unwrap())
+        .unwrap()
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(dir_mode, 0o700, "the control directory is owner-only");
 
     conn.prompt("th_1", "tk_2").await;
     let frames = conn.until(run_finished("tk_2")).await;

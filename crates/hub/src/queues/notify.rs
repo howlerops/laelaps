@@ -7,8 +7,11 @@
 //! - [`consume`]: per message, parse the job, run `process_job` (prefs, send, delete gone
 //!   subscriptions). A push service that answered 5xx or 429 (or a network error) leaves that
 //!   subscription pending: the job is re-queued with only those subscriptions
-//!   (`NotifyJob::follow_up`), so a delivered subscription never gets the notification twice. A
-//!   database failure before any send `retry()`s the message; everything else is acknowledged.
+//!   (`NotifyJob::follow_up`), so a delivered subscription never gets the notification twice.
+//!   When that re-queue fails, the settled subscriptions are recorded under the message id
+//!   (`notify_settled`, M2-011b) and the message is retried; the retry skips them
+//!   (`settle_message`). A database failure before any send `retry()`s the message; everything
+//!   else is acknowledged.
 //!   Within a batch only the last job per task is sent (`collapse_batch`); across batches the
 //!   `Topic` header does the same at the push service. Logs carry counts only, never endpoints,
 //!   keys or payloads.
@@ -24,7 +27,7 @@ use crate::db::d1::D1;
 use crate::notify::env::load_vapid;
 use crate::notify::job::NotifyJob;
 use crate::notify::provider::{Apns, Fcm, HttpSender, Providers, PushRequest, WebPush};
-use crate::notify::service::{collapse_batch, process_job};
+use crate::notify::service::{Requeue, Settle, collapse_batch, settle_message};
 
 /// The Queue producer binding (wrangler.toml `[[queues.producers]]`).
 const NOTIFY_BINDING: &str = "NOTIFY";
@@ -49,6 +52,26 @@ pub async fn enqueue(env: &Env, jobs: &[NotifyJob]) {
         if let Err(error) = queue.send(job).await {
             worker::console_log!("notify: enqueue failed: {error}");
         }
+    }
+}
+
+/// Re-queues a follow-up job, delayed by [`FOLLOW_UP_DELAY_SECS`].
+struct QueueRequeue<'a> {
+    queue: &'a worker::Queue,
+    sent: std::cell::Cell<bool>,
+}
+
+impl Requeue for QueueRequeue<'_> {
+    async fn send(&self, job: &NotifyJob) -> std::result::Result<(), String> {
+        let message = MessageBuilder::new(job)
+            .delay_seconds(FOLLOW_UP_DELAY_SECS)
+            .build();
+        self.queue
+            .send(message)
+            .await
+            .map_err(|error| error.to_string())?;
+        self.sent.set(true);
+        Ok(())
     }
 }
 
@@ -112,34 +135,27 @@ pub async fn consume(batch: MessageBatch<serde_json::Value>, env: &Env) -> Resul
             message.ack();
             continue;
         }
-        match process_job(&db, &providers, job, now_ms).await {
-            Ok(report) => {
+        let requeue = QueueRequeue {
+            queue: &queue,
+            sent: std::cell::Cell::new(false),
+        };
+        match settle_message(&db, &providers, &requeue, job, &message.id(), now_ms).await {
+            Ok((report, settle)) => {
                 delivered += report.delivered;
                 skipped += report.skipped;
                 removed += report.removed;
                 failed += report.failed;
                 let pending = report.pending.len();
-                match job.follow_up(report.pending) {
-                    Some(follow_up) => {
-                        let sent = MessageBuilder::new(&follow_up)
-                            .delay_seconds(FOLLOW_UP_DELAY_SECS)
-                            .build();
-                        match queue.send(sent).await {
-                            Ok(()) => {
-                                requeued += 1;
-                                message.ack();
-                            }
-                            // Nothing was re-queued: retry this message (it may re-send to the
-                            // subscriptions that were delivered; only a failed enqueue does this).
-                            Err(error) => {
-                                worker::console_log!("notify: requeue failed: {error}");
-                                retried += 1;
-                                message.retry();
-                            }
-                        }
+                match settle {
+                    Settle::Retry => {
+                        worker::console_log!("notify: requeue failed, retrying the message");
+                        retried += 1;
+                        message.retry();
                     }
-                    None => {
-                        if pending > 0 {
+                    Settle::Ack => {
+                        if pending > 0 && requeue.sent.get() {
+                            requeued += 1;
+                        } else if pending > 0 {
                             worker::console_log!("notify: gave up on {pending} subscriptions");
                         }
                         message.ack();
