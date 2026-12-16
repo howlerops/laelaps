@@ -35,7 +35,8 @@ use std::collections::{BTreeMap, HashSet};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::schema::{Flow, Input, Step, StepKind};
+use crate::schema::{ActionSpec, Budget, Flow, Input, Step, StepKind};
+use crate::steps::{human, subflow};
 use eval::Scope;
 
 /// The longest wait between two attempts of a step.
@@ -229,9 +230,19 @@ pub struct StartStep {
     pub step_ref: StepRef,
     pub idempotency_key: String,
     pub kind: &'static str,
-    /// The step's `prompt` with its templates rendered.
+    /// The step's `prompt` with its templates rendered (a human step's `human.prompt`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub prompt: Option<String>,
+    /// A human step: the `Interrupt` turn event to raise and push ([`crate::steps::human`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interrupt: Option<Value>,
+    /// An action's `with`, or a subflow's `inputs`, with their templates rendered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub with: Option<Map<String, Value>>,
+    /// A subflow: the parent's budget, the most the child may have
+    /// ([`crate::steps::subflow::budget_slice`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub budget: Option<Budget>,
     /// The step as the flow file has it.
     pub step: Step,
 }
@@ -425,27 +436,87 @@ impl Pass<'_> {
         self.put(row);
     }
 
-    fn start_item(&self, step: &Step, row: &StepRow, ctx: &Ctx) -> StartStep {
-        StartStep {
+    /// What the runner gets to start `row`'s attempt: the rendered prompt (a human step's
+    /// `human.prompt`), its interrupt, an action's `with` or a subflow's inputs, and a
+    /// subflow's budget.
+    fn leaf_start(&self, step: &Step, row: &StepRow, ctx: &Ctx) -> Result<StartStep, String> {
+        let scope = self.scope(ctx);
+        let template = match &step.human {
+            Some(gate) => Some(gate.prompt.as_str()),
+            None => step.prompt.as_deref(),
+        };
+        let prompt = template
+            .map(|p| scope.render(p))
+            .transpose()
+            .map_err(|error| format!("prompt: {error}"))?;
+        let interrupt = step.human.as_ref().map(|_| {
+            let expires = row.due_ms.unwrap_or(row.started_ms);
+            let raised = human::interrupt(
+                step,
+                prompt.as_deref().unwrap_or_default(),
+                &row.idempotency_key,
+                expires,
+            );
+            human::interrupt_event(&raised)
+        });
+        let with = match (&step.action, &step.subflow) {
+            (Some(ActionSpec::Full { with, .. }), _) => {
+                let mut out = Map::new();
+                for (name, value) in with {
+                    let value = match value {
+                        Value::String(text) => scope
+                            .render(text)
+                            .map(Value::String)
+                            .map_err(|error| format!("action.with.{name}: {error}"))?,
+                        other => other.clone(),
+                    };
+                    out.insert(name.clone(), value);
+                }
+                Some(out)
+            }
+            (Some(ActionSpec::Name(_)), _) => Some(Map::new()),
+            (_, Some(spec)) => Some(
+                subflow::inputs(spec, |text| scope.render(text))
+                    .map_err(|error| format!("subflow.{error}"))?,
+            ),
+            _ => None,
+        };
+        let budget = step
+            .subflow
+            .as_ref()
+            .and_then(|_| subflow::budget_slice(self.run.flow.budget.as_ref(), None));
+        Ok(StartStep {
             run_id: self.run.run_id.clone(),
             step_ref: row.step_ref(),
             idempotency_key: row.idempotency_key.clone(),
             kind: step.kind().map_or("unknown", StepKind::key),
-            prompt: step
-                .prompt
-                .as_deref()
-                .and_then(|p| self.scope(ctx).render(p).ok()),
+            prompt,
+            interrupt,
+            with,
+            budget,
             step: step.clone(),
-        }
+        })
     }
 
-    /// Starts a leaf step's attempt: renders its prompt and records the deadline.
+    fn start_item(&self, step: &Step, row: &StepRow, ctx: &Ctx) -> StartStep {
+        // It rendered when the attempt first started, and its scope has not changed since.
+        self.leaf_start(step, row, ctx)
+            .unwrap_or_else(|_| StartStep {
+                run_id: self.run.run_id.clone(),
+                step_ref: row.step_ref(),
+                idempotency_key: row.idempotency_key.clone(),
+                kind: step.kind().map_or("unknown", StepKind::key),
+                prompt: None,
+                interrupt: None,
+                with: None,
+                budget: None,
+                step: step.clone(),
+            })
+    }
+
+    /// Starts a leaf step's attempt: renders what it needs and records the deadline (a
+    /// human gate always has one, [`human::timeout_secs`]).
     fn start_leaf(&mut self, step: &Step, ctx: &Ctx, attempt: u32) -> Option<String> {
-        let prompt = match step.prompt.as_deref().map(|p| self.scope(ctx).render(p)) {
-            Some(Err(error)) => return Some(format!("prompt: {error}")),
-            Some(Ok(prompt)) => Some(prompt),
-            None => None,
-        };
         let key = idempotency_key(&self.run.run_id, &step.id, ctx.iteration, attempt);
         let mut row = self
             .rows
@@ -454,21 +525,24 @@ impl Pass<'_> {
             .unwrap_or_else(|| self.new_row(&step.id, ctx.iteration, StepStatus::Running, None));
         row.attempt = attempt;
         row.status = StepStatus::Running;
-        row.idempotency_key = key.clone();
+        row.idempotency_key = key;
         row.started_ms = self.now;
-        row.due_ms = step
-            .timeout
-            .as_ref()
-            .map(|t| self.now + t.as_secs() * 1_000);
+        row.due_ms = if step.human.is_some() {
+            Some(self.now + human::timeout_secs(step) * 1_000)
+        } else {
+            step.timeout
+                .as_ref()
+                .map(|t| self.now + t.as_secs() * 1_000)
+        };
         row.finished_ms = None;
-        self.start.push(StartStep {
-            run_id: self.run.run_id.clone(),
-            step_ref: row.step_ref(),
-            idempotency_key: key,
-            kind: step.kind().map_or("unknown", StepKind::key),
-            prompt,
-            step: step.clone(),
-        });
+        let start = match self.leaf_start(step, &row, ctx) {
+            Ok(start) => start,
+            Err(error) => return Some(error),
+        };
+        if step.human.is_some() {
+            row.output = Some(json!({"status": "running", "prompt": start.prompt}));
+        }
+        self.start.push(start);
         self.put(row);
         None
     }
@@ -848,17 +922,7 @@ impl<S: FlowStore> Engine<S> {
         let mut changed = Vec::new();
         let retries = find_step(&run.flow.steps, &step.step_id).and_then(|s| s.retries);
         let row = match outcome {
-            StepOutcome::Succeeded(mut fields) => {
-                fields.insert("status".into(), "succeeded".into());
-                StepRow {
-                    status: StepStatus::Succeeded,
-                    output: Some(Value::Object(fields)),
-                    error: None,
-                    due_ms: None,
-                    finished_ms: Some(now),
-                    ..row
-                }
-            }
+            StepOutcome::Succeeded(fields) => succeed_attempt(row, fields, now),
             StepOutcome::Failed(failure) => fail_attempt(row, &failure, retries, now),
         };
         rows.insert(key.clone(), row);
@@ -887,10 +951,19 @@ impl<S: FlowStore> Engine<S> {
             {
                 continue;
             }
-            let timeout = step.timeout.as_ref().map_or(0, |t| t.as_secs());
             cancel.push(row.step_ref());
-            let failure = StepFailure::new(format!("timed out after {timeout}s"), true);
-            rows.insert(key.clone(), fail_attempt(row, &failure, step.retries, now));
+            let row = if step.human.is_some() {
+                // A gate nobody answered: `on_timeout`, never a retry.
+                match human::timeout_outcome(step) {
+                    StepOutcome::Succeeded(fields) => succeed_attempt(row, fields, now),
+                    StepOutcome::Failed(failure) => fail_attempt(row, &failure, None, now),
+                }
+            } else {
+                let timeout = step.timeout.as_ref().map_or(0, |t| t.as_secs());
+                let failure = StepFailure::new(format!("timed out after {timeout}s"), true);
+                fail_attempt(row, &failure, step.retries, now)
+            };
+            rows.insert(key.clone(), row);
             changed.push(key);
         }
         // The walk starts the retries that are due.
@@ -970,6 +1043,7 @@ impl<S: FlowStore> Engine<S> {
     pub fn state(&self) -> EngineResult<Value> {
         let run = self.run()?;
         let rows = self.store.load_steps().map_err(EngineError::Store)?;
+        let interrupts = open_interrupts(&run, &rows);
         Ok(json!({
             "run_id": run.run_id,
             "flow": run.flow.flow,
@@ -979,6 +1053,7 @@ impl<S: FlowStore> Engine<S> {
             "created_ms": run.created_ms,
             "updated_ms": run.updated_ms,
             "steps": rows,
+            "interrupts": interrupts,
         }))
     }
 
@@ -1080,6 +1155,18 @@ impl<S: FlowStore> Engine<S> {
 }
 
 /// A failed attempt: another one after a backoff while retries last, else the step fails.
+fn succeed_attempt(row: StepRow, mut fields: Map<String, Value>, now: u64) -> StepRow {
+    fields.insert("status".into(), "succeeded".into());
+    StepRow {
+        status: StepStatus::Succeeded,
+        output: Some(Value::Object(fields)),
+        error: None,
+        due_ms: None,
+        finished_ms: Some(now),
+        ..row
+    }
+}
+
 fn fail_attempt(row: StepRow, failure: &StepFailure, retries: Option<u32>, now: u64) -> StepRow {
     let allowed = 1 + retries.unwrap_or(0);
     if failure.retryable && row.attempt < allowed {
@@ -1099,6 +1186,34 @@ fn fail_attempt(row: StepRow, failure: &StepFailure, retries: Option<u32>, now: 
             ..row
         }
     }
+}
+
+/// The `Interrupt` of every human gate still waiting for an answer (none once the run is
+/// over).
+pub fn open_interrupts(run: &RunRow, rows: &[StepRow]) -> Vec<Value> {
+    if run.status.is_final() {
+        return Vec::new();
+    }
+    rows.iter()
+        .filter(|row| row.status == StepStatus::Running)
+        .filter_map(|row| {
+            let step = find_step(&run.flow.steps, &row.step_id)?;
+            step.human.as_ref()?;
+            let prompt = row
+                .output
+                .as_ref()?
+                .get("prompt")?
+                .as_str()
+                .unwrap_or_default();
+            let raised = human::interrupt(
+                step,
+                prompt,
+                &row.idempotency_key,
+                row.due_ms.unwrap_or(row.started_ms),
+            );
+            Some(human::interrupt_event(&raised))
+        })
+        .collect()
 }
 
 /// A step anywhere in the flow (ids are unique flow-wide), parallel branches and map and

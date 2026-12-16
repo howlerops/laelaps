@@ -6318,6 +6318,7 @@ items:
     title: 'flow steps: human gate + action + subflow'
     milestone: M5c
     phase: P6
+    status: "done"
     deps: [M5C-002, M2-011]
     paths:
       - 'crates/flow/src/steps/human*'
@@ -6331,6 +6332,7 @@ items:
       - 'Gate raises an Interrupt + push; timeout with on_timeout stop|continue|default; actions registry (notify, open_pr stub); subflow with its own budget slice'
     verify:
       - 'cargo test -p flow --test step_human'
+    evidence: 'cargo test -p flow --test step_human: 12 passed; hub-test flow_do 6 passed (live gate); report docs/ledger/reports/M5C-007.md'
 
   - id: M5C-008
     title: 'Workspace strategies: shared, worktree-per-branch, sandbox-per-branch + merge step'

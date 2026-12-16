@@ -1040,6 +1040,7 @@ version = "0.1.0"
 dependencies = [
  "cel",
  "jsonschema",
+ "protocol",
  "schemars 1.2.3",
  "serde",
  "serde_json",

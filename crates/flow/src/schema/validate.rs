@@ -411,6 +411,9 @@ impl Validator {
                     self.problem(join(path, "human.prompt"), "is empty");
                 }
                 self.template(&join(path, "human.prompt"), &h.prompt, visible, locals);
+                if let Some(Err(error)) = crate::steps::human::form_schema(h) {
+                    self.problem(join(path, "human.form"), error);
+                }
             }
             StepKind::Action => {
                 let a = step.action.as_ref().expect("action kind");
@@ -423,6 +426,32 @@ impl Validator {
                             a.name()
                         ),
                     );
+                }
+                if let Some(builtin) = crate::steps::action::lookup(a.name()) {
+                    let with = match a {
+                        ActionSpec::Full { with, .. } => with.keys().map(String::as_str).collect(),
+                        ActionSpec::Name(_) => Vec::new(),
+                    };
+                    for missing in builtin.required.iter().filter(|f| !with.contains(f)) {
+                        self.problem(
+                            join(path, "action"),
+                            format!("{} needs `with.{missing}`", builtin.name),
+                        );
+                    }
+                    for extra in with.iter().filter(|f| !builtin.fields.contains(f)) {
+                        self.problem(
+                            join(path, &format!("action.with.{extra}")),
+                            format!(
+                                "{} has no field `{extra}`; it takes {}",
+                                builtin.name,
+                                if builtin.fields.is_empty() {
+                                    "none".to_owned()
+                                } else {
+                                    builtin.fields.join(", ")
+                                }
+                            ),
+                        );
+                    }
                 }
                 if let ActionSpec::Full { with, .. } = a {
                     for (k, val) in with {

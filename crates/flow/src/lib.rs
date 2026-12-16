@@ -8,5 +8,6 @@
 pub mod cel;
 pub mod engine;
 pub mod schema;
+pub mod steps;
 
 pub use schema::{Flow, FlowError, Problem, Step, StepKind, json_schema};
