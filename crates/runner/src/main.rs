@@ -25,6 +25,7 @@ const LOGIN_USAGE: &str = "usage: sm login --hub <url> [--yes]";
 const LOGOUT_USAGE: &str = "usage: sm logout";
 const STATUS_USAGE: &str = "usage: sm status";
 const CLOSE_USAGE: &str = "usage: sm rc close <thread id>";
+const OMP_BRIDGE_USAGE: &str = "usage: sm omp-bridge --listen <socket> [--thread <id>]";
 const TRUST_USAGE: &str = "usage: sm trust <dir> | sm untrust <dir>";
 
 #[tokio::main]
@@ -41,6 +42,7 @@ async fn main() -> Result<()> {
         Some("trust") => run_trust(&args[1..], true),
         Some("untrust") => run_trust(&args[1..], false),
         Some("mobile") => run_mobile(&args[1..]),
+        Some("omp-bridge") => run_omp_bridge(&args[1..]).await,
         Some("doctor") => run_doctor(&args[1..]),
         Some("setup") => run_setup(&args[1..]),
         Some("--rc") if args.len() <= 2 => run_tui(true, args.get(1).cloned()).await,
@@ -71,6 +73,28 @@ async fn run_tui(rc: bool, name: Option<String>) -> Result<()> {
         name,
     })
     .await
+}
+
+/// `sm omp-bridge --listen <socket>`: the local half of the omp bridge (M7-006). Prints the
+/// TurnEvents of one omp session as JSON lines.
+async fn run_omp_bridge(args: &[String]) -> Result<()> {
+    let mut socket = None;
+    let mut thread = "th_omp".to_owned();
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--listen" => socket = it.next().map(PathBuf::from),
+            "--thread" => {
+                thread = it
+                    .next()
+                    .cloned()
+                    .ok_or_else(|| anyhow!(OMP_BRIDGE_USAGE))?
+            }
+            _ => bail!(OMP_BRIDGE_USAGE),
+        }
+    }
+    let socket = socket.ok_or_else(|| anyhow!(OMP_BRIDGE_USAGE))?;
+    runner::omp_bridge::listen_and_print(&socket, &thread, std::io::stdout().lock()).await
 }
 
 /// `sm login --hub <url>`: pair this machine with a hub by device code.

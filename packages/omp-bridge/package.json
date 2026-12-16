@@ -1,0 +1,12 @@
+{
+  "name": "@sprite-machine/omp-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "description": "oh-my-pi extension that tees a session's events to the local sm runner and takes approvals back",
+  "type": "module",
+  "main": "index.ts",
+  "scripts": {
+    "test": "bun test"
+  },
+  "license": "UNLICENSED"
+}

@@ -7808,14 +7808,20 @@ items:
     lane: ts
     priority: 1
     owner: worker
-    status: todo
+    status: in_progress
     blocked_on: null
     deps: [M7-002]
     context:
       - 'docs/PLAN-rev7-omp-herdr-nsh.md'
+      - 'docs/specs/omp-bridge.md'
     acceptance:
       - "same goldens as the ACP path for one scripted turn with an approval"
-    verify: []
+      - "sm forwards the bridge's TurnEvents to the hub and writes the hub's approval answers back (part 2)"
+    verify:
+      - 'cd packages/omp-bridge && bun test'
+      - 'cargo test -p runner --test omp_bridge'
+      - 'packages/omp-bridge/e2e/run.sh'
+    evidence: "Part 1: extension + `sm omp-bridge --listen`. Real omp 19.6.1 with a scripted model produced a complete run through the socket; the approval turn equals the ACP path's log. Part 2 (hub forwarding) open."
 
   - id: M7-007
     title: "sm setup / sm doctor: install or check omp (Bun) and Herdr's omp integration; walk omp provider logins; credentials stay in ~/.omp"
