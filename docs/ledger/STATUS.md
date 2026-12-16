@@ -2,7 +2,7 @@
 
 _Rewritten by `scripts/ledger-status.py` on every ledger commit._
 
-done 265/331 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
+done 266/332 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
 
 ## Per phase
 
@@ -14,7 +14,7 @@ done 265/331 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | P3 | 68 | 68 | 0 |
 | P4 | 68 | 39 | 0 |
 | P5 | 36 | 25 | 0 |
-| P6 | 24 | 8 | 0 |
+| P6 | 25 | 9 | 0 |
 | P7 | 5 | 1 | 0 |
 
 ## P2 open items
@@ -89,7 +89,7 @@ done 265/331 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | M5-011 | worker | rust | todo | netprofile: tailnet + gateway profiles (per spike outcome) |
 | M5-012 | worker | rust | todo | Cloudflare Tunnel + Access path (+ non-HTTP fallback gateway image) |
 | M5-review | leader | rust | todo | M5 exit review |
-| M5C-003 | worker | rust | todo | flow steps: agent (task on a local, managed or BYO agent) with structured output |
+| M5C-003b | worker | rust | todo | Flow DO runs agent steps: picks from the registry, starts the child task, reads the reply with one correction |
 | M5C-006 | worker | rust | todo | flow steps: run (workspace exec) + judge (verdict schema) |
 | M5C-008 | worker | rust | todo | Workspace strategies: shared, worktree-per-branch, sandbox-per-branch + merge step |
 | M5C-009 | worker | rust | todo | Budgets and guardrails across a flow run |

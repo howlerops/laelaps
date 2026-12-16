@@ -39,7 +39,7 @@ pub struct Flow {
 }
 
 /// The leaf runner for now: built-in actions finish at once, the rest wait for
-/// `complete` (agents and commands come with M5C-003 and M5C-006).
+/// `complete` (an agent step's task comes with M5C-003b, commands with M5C-006).
 struct BuiltinRunner;
 
 impl StepRunner for BuiltinRunner {
