@@ -382,6 +382,7 @@ impl Rig {
                 max_sessions: 1,
                 spawn: vec!["same_dir".to_owned()],
                 features: Vec::new(),
+                relays: Vec::new(),
             },
             timing,
         };
@@ -1820,6 +1821,7 @@ fn dead_commands() -> TunnelCommands {
             max_sessions: 1,
             spawn: Vec::new(),
             features: Vec::new(),
+            relays: Vec::new(),
         },
         timing: timing(5, 40),
     };

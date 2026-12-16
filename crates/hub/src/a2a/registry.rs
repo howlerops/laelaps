@@ -20,6 +20,7 @@ use a2a_edge::client::registry::{
 use serde_json::{Value, json};
 
 use super::{MAX_AGENTS_PER_ORG, bad, checked_name, db_error, opt_int};
+use crate::agents::relay::{Relay, covering};
 use crate::audit::{self, Event};
 use crate::auth::Principal;
 use crate::auth::policy::OrgPolicy;
@@ -37,8 +38,8 @@ fn refused(error: &RegistryError) -> ApiError {
     ApiError::new(error.status(), error.code(), error.to_string())
 }
 
-const COLUMNS: &str = "id, kind, name, url, device_id, card_json, card_url, card_etag, \
-     card_fetched_at_ms, card_expires_at_ms, card_kid, card_alg, created_at, updated_at";
+const COLUMNS: &str = "id, kind, name, url, device_id, relay_machine_id, card_json, card_url, \
+     card_etag, card_fetched_at_ms, card_expires_at_ms, card_kid, card_alg, created_at, updated_at";
 
 fn view(row: &Row) -> Result<Value, ApiError> {
     let card = opt_text(row, "card_json")
@@ -53,6 +54,7 @@ fn view(row: &Row) -> Result<Value, ApiError> {
         "name": text(row, "name").map_err(db_error)?,
         "url": opt_text(row, "url").map_err(db_error)?,
         "device_id": opt_text(row, "device_id").map_err(db_error)?,
+        "relay_machine_id": opt_text(row, "relay_machine_id").map_err(db_error)?,
         "card": card,
         "card_url": opt_text(row, "card_url").map_err(db_error)?,
         "card_fetched_at_ms": opt_int(row, "card_fetched_at_ms"),
@@ -81,6 +83,7 @@ async fn row(db: &impl Db, caller: &Principal, id: &str) -> Result<Row, ApiError
 pub async fn handle(
     db: &impl Db,
     net: &impl Net,
+    relay: &impl Relay,
     urls: &UrlPolicy,
     caller: &Principal,
     policy: &OrgPolicy,
@@ -94,10 +97,12 @@ pub async fn handle(
     let refresh = path.trim_matches('/').ends_with("/refresh");
     match (method, policy.target.is_some(), refresh) {
         ("GET", false, _) => Ok((200, list(db, caller).await?)),
-        ("POST", false, _) => create(db, net, urls, caller, body, now_ms, request_id).await,
+        ("POST", false, _) => create(db, net, relay, urls, caller, body, now_ms, request_id).await,
         ("DELETE", true, _) => Ok((200, delete(db, caller, target, request_id).await?)),
         ("POST", true, true) => {
-            let answer = refresh_card(db, net, urls, caller, target, body, now_ms, request_id);
+            let answer = refresh_card(
+                db, net, relay, urls, caller, target, body, now_ms, request_id,
+            );
             Ok((200, answer.await?))
         }
         _ => Err(ApiError::not_found(format!("no route for {method} {path}"))),
@@ -140,6 +145,7 @@ fn card_params(card: &FetchedCard, now_ms: i64) -> Vec<Param> {
 async fn create(
     db: &impl Db,
     net: &impl Net,
+    relay: &impl Relay,
     urls: &UrlPolicy,
     caller: &Principal,
     body: &Value,
@@ -149,10 +155,12 @@ async fn create(
     let Some(object) = body.as_object() else {
         return Err(bad("the body is a JSON object"));
     };
-    if let Some(field) = object
-        .keys()
-        .find(|k| !matches!(k.as_str(), "kind" | "name" | "url" | "device_id"))
-    {
+    if let Some(field) = object.keys().find(|k| {
+        !matches!(
+            k.as_str(),
+            "kind" | "name" | "url" | "device_id" | "via_machine_id"
+        )
+    }) {
         return Err(bad(format!("unknown field {field}")));
     }
     let field = |name: &str| object.get(name).and_then(Value::as_str);
@@ -174,6 +182,10 @@ async fn create(
     }
     if device_id.is_some() && kind != "local" {
         return Err(bad("only local agents have a device_id"));
+    }
+    let via = field("via_machine_id");
+    if via.is_some() && kind != "byo" {
+        return Err(bad("only byo agents are relayed through a machine"));
     }
     if let Some(device) = device_id {
         let found = db
@@ -202,34 +214,26 @@ async fn create(
         ));
     }
     // A byo agent's URL is checked, and its card fetched and verified, before anything is kept.
-    let (url, fetched) = match url {
-        Some(raw) => {
-            let checked = check_url(raw, urls).map_err(|error| refused(&error))?;
-            let request = CardRequest {
-                url: checked.url.as_str(),
-                etag: None,
-                pinned_kid: None,
-            };
-            let fetched = match fetch_card(net, &request, urls, &Limits::default()).await {
-                Ok(CardFetch::Fresh(card)) => card,
-                Ok(CardFetch::NotModified { .. }) => {
-                    return Err(ApiError::new(
-                        502,
-                        "fetch_failed",
-                        "a 304 with no ETag sent",
-                    ));
-                }
-                Err(error) => return Err(refused(&error)),
-            };
-            (Some(checked.url.to_string()), Some(fetched))
+    // A relayed one (M2B-018) only at or under a URL its machine lists, and through it.
+    let (url, fetched, relayed) = match (url, via) {
+        (Some(raw), None) => {
+            let (url, card) = first_card(net, urls, raw).await?;
+            (Some(url), Some(card), None)
         }
-        None => (None, None),
+        (Some(raw), Some(machine)) => {
+            let listed = covering(db, &caller.org_id, machine, raw).await?;
+            let policy = UrlPolicy::relayed(listed.clone());
+            let net = relay.net(machine);
+            let (url, card) = first_card(&net, &policy, raw).await?;
+            (Some(url), Some(card), Some(listed))
+        }
+        (None, _) => (None, None, None),
     };
     let id = new_id("agt")?;
     let inserted = db
         .execute(
-            "INSERT OR IGNORE INTO agents (id, org_id, kind, name, url, device_id) \
-             VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT OR IGNORE INTO agents (id, org_id, kind, name, url, device_id, \
+             relay_machine_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
             &[
                 id.as_str().into(),
                 caller.org_id.as_str().into(),
@@ -237,6 +241,7 @@ async fn create(
                 name.into(),
                 Param::opt(url.clone()),
                 Param::opt(device_id),
+                Param::opt(via),
             ],
         )
         .await
@@ -265,12 +270,37 @@ async fn create(
                 "name": name,
                 "url": url,
                 "kid": signature.map(|s| s.kid.as_str()),
+                "relay_machine_id": via,
+                "relayed": relayed,
             }),
         ),
     )
     .await?;
     let row = row(db, caller, &id).await?;
     Ok((201, json!({ "agent": view(&row)? })))
+}
+
+/// A new byo agent's URL checked, and its card fetched and verified.
+async fn first_card(
+    net: &impl Net,
+    urls: &UrlPolicy,
+    raw: &str,
+) -> Result<(String, FetchedCard), ApiError> {
+    let checked = check_url(raw, urls).map_err(|error| refused(&error))?;
+    let request = CardRequest {
+        url: checked.url.as_str(),
+        etag: None,
+        pinned_kid: None,
+    };
+    match fetch_card(net, &request, urls, &Limits::default()).await {
+        Ok(CardFetch::Fresh(card)) => Ok((checked.url.to_string(), *card)),
+        Ok(CardFetch::NotModified { .. }) => Err(ApiError::new(
+            502,
+            "fetch_failed",
+            "a 304 with no ETag sent",
+        )),
+        Err(error) => Err(refused(&error)),
+    }
 }
 
 /// Keeps a fetched card; a signed one pins its key when none is pinned yet.
@@ -335,6 +365,7 @@ async fn delete(
 async fn refresh_card(
     db: &impl Db,
     net: &impl Net,
+    relay: &impl Relay,
     urls: &UrlPolicy,
     caller: &Principal,
     id: &str,
@@ -376,9 +407,17 @@ async fn refresh_card(
             .filter(|_| row.get("card_json").is_some_and(|c| !c.is_null())),
         pinned_kid: pinned.as_deref(),
     };
-    let answer = fetch_card(net, &request, urls, &Limits::default())
-        .await
-        .map_err(|error| refused(&error))?;
+    // A relayed agent is fetched through its machine, if the machine still lists its URL.
+    let answer = match opt_text(&row, "relay_machine_id").map_err(db_error)? {
+        None => fetch_card(net, &request, urls, &Limits::default()).await,
+        Some(machine) => {
+            let listed = covering(db, &caller.org_id, &machine, &url).await?;
+            let policy = UrlPolicy::relayed(listed);
+            let net = relay.net(&machine);
+            fetch_card(&net, &request, &policy, &Limits::default()).await
+        }
+    }
+    .map_err(|error| refused(&error))?;
     let changed = match &answer {
         CardFetch::NotModified { cache } => {
             let expires = expires_at(now_ms, cache.max_age_s);

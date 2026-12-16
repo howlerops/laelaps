@@ -79,6 +79,9 @@ Until that last step a first deploy's A2A calls that need a thread fail; later d
 bootstrap. The tracer checks its bundle against the same budget. Since M5C-012 it also binds the Flow DO
 (`FLOW`, `script_name` `sm-hub-flows-production`, in every env including `bootstrap`) to run flows
 published as A2A agents; the workflow deploys the Flow DO Worker first, so the binding resolves.
+Since M2B-018 it also binds the hub's Machine DOs (`MACHINE`, `script_name` `sm-hub-production`,
+like `THREAD` left out of `bootstrap`) to reach agents on a runner's own network through its tunnel
+(`sm relay add`, tunnel.md §3.9); until the last step of a first deploy those relayed agents fail too.
 
 The agent registry (client-api.md §5.16, M2-004) also runs there. It is the only part of the hub
 that fetches URLs an admin gives: outside agents' cards and key sets, after asking

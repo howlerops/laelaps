@@ -127,6 +127,8 @@ pub struct Outside {
     pub streaming: bool,
     /// The card says the agent pushes updates (`capabilities.pushNotifications`).
     pub push: bool,
+    /// The machine that relays the agent (M2B-018), if the hub does not reach it itself.
+    pub relay_machine_id: Option<String>,
 }
 
 /// The caller's `byo` agent `agent_id` (`404` for another org's alike) and that the thread is
@@ -139,7 +141,8 @@ pub async fn prepare(
 ) -> Result<Outside, ApiError> {
     let rows = db
         .query(
-            "SELECT id, kind, name, url, card_json FROM agents WHERE id = ? AND org_id = ?",
+            "SELECT id, kind, name, url, card_json, relay_machine_id FROM agents \
+             WHERE id = ? AND org_id = ?",
             &[agent_id.into(), caller.org_id.as_str().into()],
         )
         .await
@@ -173,6 +176,7 @@ pub async fn prepare(
         rpc_url,
         streaming,
         push,
+        relay_machine_id: opt_text(row, "relay_machine_id").map_err(db_error)?,
     })
 }
 
@@ -303,6 +307,7 @@ mod tests {
             rpc_url: "https://a.example".into(),
             streaming,
             push,
+            relay_machine_id: None,
         };
         assert!(wants_push(&outside));
         assert!(!wants_push(&Outside {
@@ -339,11 +344,14 @@ mod wasm {
     use super::super::push_in;
     use super::super::registry_net::WorkerNet;
     use super::{Ask, INTERRUPT_TTL_MS, MAX_RESUBSCRIBES, Outside, answer, wants_push};
+    use crate::agents::relay::{RelayCall, covering};
     use crate::audit::{self, Event};
     use crate::auth::Principal;
     use crate::db::Db;
     use crate::machines::internal::THREAD_BINDING;
     use crate::threads::ApiError;
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD as B64;
 
     /// No chunk for this long and the stream counts as lost (ms).
     const IDLE_MS: u64 = 120_000;
@@ -414,6 +422,54 @@ mod wasm {
             let status = response.status_code();
             let content_type = response.headers().get("content-type").ok().flatten();
             // A redirect is answered as it is (a non-2xx status), never followed.
+            let body = if (200..300).contains(&status) {
+                Some(response.stream().map_err(other)?)
+            } else {
+                None
+            };
+            Ok(Answer {
+                status,
+                content_type,
+                body: FetchBody(body),
+            })
+        }
+    }
+
+    /// `POST` to a relayed agent (M2B-018), through the runner of its machine. The machine's
+    /// runner checks its list again, and never follows a redirect either.
+    pub(crate) struct Relayed<'a> {
+        pub(crate) env: &'a Env,
+        pub(crate) machine_id: &'a str,
+        pub(crate) urls: &'a UrlPolicy,
+        pub(crate) timeout_ms: u64,
+    }
+
+    impl Transport for Relayed<'_> {
+        type Body = FetchBody;
+        async fn post(
+            &self,
+            url: &str,
+            headers: &[(&str, &str)],
+            body: String,
+        ) -> Result<Answer<FetchBody>, NetError> {
+            check_url(url, self.urls).map_err(|e| NetError::Other(e.to_string()))?;
+            let call = RelayCall {
+                method: "POST".to_owned(),
+                url: url.to_owned(),
+                headers: headers
+                    .iter()
+                    .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+                    .collect(),
+                body: Some(B64.encode(body.as_bytes())),
+                timeout_ms: self.timeout_ms,
+                max_bytes: protocol::tunnel::relay::MAX_RESPONSE_BYTES,
+            };
+            let (status, headers, mut response) =
+                crate::agents::relay_net::send(self.env, self.machine_id, &call).await?;
+            let content_type = headers
+                .iter()
+                .find(|(name, _)| name == "content-type")
+                .map(|(_, value)| value.clone());
             let body = if (200..300).contains(&status) {
                 Some(response.stream().map_err(other)?)
             } else {
@@ -571,9 +627,13 @@ mod wasm {
         } else {
             None
         };
-        let transport = Guarded {
-            urls,
-            timeout_ms: 30_000,
+        // A relayed agent (M2B-018) is asked through its machine, if it still lists the URL.
+        let relayed = match &outside.relay_machine_id {
+            Some(machine) => Some((
+                machine.as_str(),
+                UrlPolicy::relayed(covering(db, &caller.org_id, machine, &outside.rpc_url).await?),
+            )),
+            None => None,
         };
         let request = Request {
             push: push
@@ -589,9 +649,28 @@ mod wasm {
             },
             streaming: outside.streaming,
         };
-        let result: std::pin::Pin<Box<dyn std::future::Future<Output = _> + '_>> =
-            Box::pin(ingest::ingest(&transport, &mut sink, &mut mapper, request));
-        let result = result.await;
+        let result = match &relayed {
+            None => {
+                let transport = Guarded {
+                    urls,
+                    timeout_ms: 30_000,
+                };
+                let result: std::pin::Pin<Box<dyn std::future::Future<Output = _> + '_>> =
+                    Box::pin(ingest::ingest(&transport, &mut sink, &mut mapper, request));
+                result.await
+            }
+            Some((machine_id, policy)) => {
+                let transport = Relayed {
+                    env,
+                    machine_id,
+                    urls: policy,
+                    timeout_ms: 30_000,
+                };
+                let result: std::pin::Pin<Box<dyn std::future::Future<Output = _> + '_>> =
+                    Box::pin(ingest::ingest(&transport, &mut sink, &mut mapper, request));
+                result.await
+            }
+        };
         let done = i64::try_from(worker::Date::now().as_millis()).unwrap_or(now_ms);
         match result {
             Ok(report) => {

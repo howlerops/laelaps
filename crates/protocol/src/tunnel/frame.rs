@@ -16,6 +16,9 @@ pub const AUDIT_ACTIONS: &[&str] = &[
     "connect_exit",
     "connect_refused",
     "spawn_failed",
+    "relay_approved",
+    "relay_removed",
+    "relay_refused",
 ];
 
 /// The largest `detail` of an `audit` frame, in bytes of serialized JSON (§3.6c).
@@ -185,9 +188,57 @@ pub enum Frame {
         code: ExecErrorCode,
         message: String,
     },
+    /// Hub → runner: one HTTP request to a relayed agent (§3.9, M2B-018). Not sequenced.
+    RelayRequest {
+        request_id: String,
+        /// `GET` or `POST`.
+        method: String,
+        /// Must be at or under one of the runner's listed URLs (`relay::allows`).
+        url: String,
+        /// Lower-case names; the runner passes on only `relay::REQUEST_HEADERS`.
+        headers: Vec<(String, String)>,
+        /// The body, base64 (at most `relay::MAX_REQUEST_BYTES` decoded).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        body: Option<String>,
+        /// How long the whole request may run, the body included.
+        timeout_ms: u64,
+        /// The most response body bytes to send back.
+        max_bytes: u64,
+    },
+    /// Hub → runner: the caller went away; stop the request.
+    RelayCancel { request_id: String },
+    /// Runner → hub: the answer's status and headers (only `relay::RESPONSE_HEADERS`).
+    RelayHead {
+        request_id: String,
+        status: u16,
+        headers: Vec<(String, String)>,
+    },
+    /// Runner → hub: the next bytes of the answer's body (base64, at most `relay::MAX_CHUNK`).
+    RelayBody { request_id: String, data: String },
+    /// Runner → hub: the answer's body is complete.
+    RelayEnd { request_id: String },
+    /// Runner → hub (or the hub to its caller): the request failed, before or after the head.
+    RelayError {
+        request_id: String,
+        code: RelayErrorCode,
+        message: String,
+    },
 }
 
 impl Frame {
+    /// The relayed request a `relay_*` frame (§3.9) belongs to; `None` for every other frame.
+    pub fn relay_request(&self) -> Option<&str> {
+        match self {
+            Self::RelayRequest { request_id, .. }
+            | Self::RelayCancel { request_id }
+            | Self::RelayHead { request_id, .. }
+            | Self::RelayBody { request_id, .. }
+            | Self::RelayEnd { request_id }
+            | Self::RelayError { request_id, .. } => Some(request_id),
+            _ => None,
+        }
+    }
+
     /// The pipe a connect frame (`exec_*`, connect.md §4) belongs to; `None` for every other
     /// frame.
     pub fn exec_stream(&self) -> Option<&str> {
@@ -246,6 +297,30 @@ pub fn parse_frame(input: &str) -> Result<Frame, serde_json::Error> {
     serde_json::from_value(value)
 }
 
+/// Why a relayed request failed (§3.9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RelayErrorCode {
+    /// The URL is not at or under one of the runner's listed URLs.
+    NotListed,
+    /// The runner relays nothing (its list is empty).
+    RelayOff,
+    /// Too many relayed requests at once.
+    TooMany,
+    /// The agent could not be reached (connect, DNS, TLS).
+    Unreachable,
+    /// The request ran past its `timeout_ms`.
+    Timeout,
+    /// The answer is larger than `max_bytes`.
+    TooLarge,
+    /// A bad frame (method, header, body).
+    Protocol,
+    /// The hub: the machine is not connected.
+    MachineOffline,
+    /// The hub: the tunnel was lost while the request ran.
+    TunnelLost,
+}
+
 /// Runner capabilities reported in `hello` (§3.1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -257,6 +332,10 @@ pub struct Capabilities {
     /// Supported spawn modes, e.g. `same_dir`, `worktree`.
     pub spawn: Vec<String>,
     pub features: Vec<String>,
+    /// The agent URLs the runner relays (§3.9, normalized by `relay::normalize`). Left out
+    /// when empty, so a hub without relays reads the `hello` as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub relays: Vec<String>,
 }
 
 /// Reason a hub rejected an up frame (§3.7). The turn-event.md §5 codes are `invalid_sequence`

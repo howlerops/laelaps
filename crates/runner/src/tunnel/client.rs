@@ -33,6 +33,7 @@ use super::io::{AnswerReply, PromptRefusal, Shared, TunnelCommands, TunnelSink, 
 use super::pipes::{ConnectPolicy, Pipes};
 use super::tls;
 use super::{SystemWallClock, TunnelConfig, WallClock};
+use crate::relay::Relays;
 
 type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 type WsSink = SplitSink<Ws, Message>;
@@ -103,6 +104,8 @@ pub struct TunnelClient<C> {
     sleep_rx: mpsc::UnboundedReceiver<oneshot::Sender<()>>,
     /// `sm connect` pipes served on this machine (off unless [`TunnelClient::with_connect`]).
     pipes: Pipes,
+    /// Relayed agent requests (tunnel.md §3.9; off unless [`TunnelClient::with_relays`]).
+    relays: Relays,
 }
 
 /// How long [`SleepHint::asleep`] waits for the connection to write the hint.
@@ -161,6 +164,7 @@ pub(crate) fn build<C: CredentialSource>(
         sleep_tx,
         sleep_rx,
         pipes: Pipes::new(None),
+        relays: Relays::new(Vec::new(), None, crate::relay::client()),
     };
     (
         client,
@@ -259,6 +263,12 @@ impl<C: CredentialSource> TunnelClient<C> {
         self
     }
 
+    /// Relays requests to the listed agents (M2B-018). An empty list refuses every request.
+    pub fn with_relays(mut self, relays: Relays) -> Self {
+        self.relays = relays;
+        self
+    }
+
     pub fn sleep_hint(&self) -> SleepHint {
         SleepHint {
             tx: self.sleep_tx.clone(),
@@ -352,6 +362,7 @@ impl<C: CredentialSource> TunnelClient<C> {
         let ended = self.connected(ws, shutdown).await;
         // Pipes live only as long as the connection they started on (connect.md §4).
         self.pipes.abort_all();
+        self.relays.abort_all();
         match ended {
             Ok(ended) => Ok(ended),
             Err(SessErr::Lost(reason)) => Ok(Ended::Failed(reason)),
@@ -555,6 +566,7 @@ impl<C: CredentialSource> TunnelClient<C> {
                 inbound = read(&mut stream) => Wakeup::Inbound(inbound),
                 _ = ticker.tick() => Wakeup::Tick,
                 frame = self.pipes.recv() => Wakeup::Pipe(Box::new(frame)),
+                frame = self.relays.recv() => Wakeup::Pipe(Box::new(frame)),
             };
             match wakeup {
                 Wakeup::Shutdown => return Ok(goodbye(&mut sink).await),
@@ -685,6 +697,9 @@ impl<C: CredentialSource> TunnelClient<C> {
                             | Frame::ExecEof { .. }
                             | Frame::ExecKill { .. }
                             | Frame::ExecAck { .. }) => self.pipes.handle(pipe),
+                            relay @ (Frame::RelayRequest { .. } | Frame::RelayCancel { .. }) => {
+                                self.relays.handle(relay)
+                            }
                             other => {
                                 return Err(protocol_error(
                                     &mut sink,

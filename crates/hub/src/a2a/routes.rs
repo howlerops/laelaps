@@ -445,6 +445,7 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
                 // Loopback webhooks only in dev runs (M1A-008).
                 urls: &UrlPolicy {
                     allow_loopback: dev,
+                    relayed: None,
                 },
             };
             // Our extension's parts only for a client that names it (M1A-005c).
@@ -492,6 +493,7 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
         // Loopback agents only in dev runs (the live tests' mock agents).
         let urls = UrlPolicy {
             allow_loopback: dev,
+            relayed: None,
         };
         if let Some(agent_id) = super::ingest::messages_target(&method, &path) {
             // Asking an outside agent into a thread (M2-005).
@@ -526,10 +528,12 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
             return answer.await.map(|(status, body)| json(status, body));
         }
         if registry::is_registry_path(&path) {
+            let relay = crate::agents::relay_net::WorkerRelay(&env);
             let answer: std::pin::Pin<Box<dyn std::future::Future<Output = _> + '_>> =
                 Box::pin(registry::handle(
                     &db,
                     &WorkerNet,
+                    &relay,
                     &urls,
                     &caller,
                     &policy,

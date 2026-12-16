@@ -153,6 +153,7 @@ mod tests {
         // Dev runs only: a loopback mock.
         let dev = UrlPolicy {
             allow_loopback: true,
+            relayed: None,
         };
         assert!(check(&config("http://127.0.0.1:9/hook"), &dev).is_ok());
     }

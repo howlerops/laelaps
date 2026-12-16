@@ -3956,6 +3956,7 @@ items:
     title: 'Runner relays private BYO A2A agents through the tunnel'
     milestone: M2b
     phase: P5
+    status: "done"
     deps: [M2B-002, M2B-004, M2-004]
     paths:
       - 'crates/runner/src/relay/**'
@@ -3970,6 +3971,7 @@ items:
     verify:
       - 'cargo test -p runner --test relay'
       - 'cargo test -p hub --test relay'
+    evidence: 'leader; runner relay tests 6/6, hub relay tests 4/4, live relay_live PASS, tracer PASS (hub 1,008,749 B)'
 
   - id: M2B-019
     title: 'E2E: start on computer, continue from the phone (mobile web + headless client), survive a dropped tunnel'

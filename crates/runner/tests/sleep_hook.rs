@@ -123,6 +123,7 @@ async fn each_pre_sleep_notification_sends_presence_asleep() {
             max_sessions: 1,
             spawn: Vec::new(),
             features: Vec::new(),
+            relays: Vec::new(),
         },
         timing: Timing::default(),
     };

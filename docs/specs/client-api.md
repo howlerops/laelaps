@@ -700,9 +700,10 @@ Worker, like §5.15.
 
 **`GET /v1/agents`** (member) → 200 `{ "agents": [...] }`, each `{ "id", "kind", "name", "url",
 "device_id", "card", "card_url", "card_fetched_at_ms", "card_expires_at_ms", "signed_by",
-"created_at", "updated_at" }`. `signed_by` is `{ "kid", "alg" }` once a signed card was seen.
+"relay_machine_id", "created_at", "updated_at" }`. `signed_by` is `{ "kid", "alg" }` once a signed
+card was seen. `relay_machine_id` is set for an agent reached through a runner (below).
 
-**`POST /v1/agents`** (admin) `{ "kind", "name", "url"?, "device_id"? }` → **201** `{ "agent" }`.
+**`POST /v1/agents`** (admin) `{ "kind", "name", "url"?, "device_id"?, "via_machine_id"? }` → **201** `{ "agent" }`.
 `byo` needs `url` and the others must not have one; only `local` takes `device_id` (one of the
 org's devices, else **404**). A name is unique in the org (**409** `conflict`); an org keeps at
 most 50 agents (**409** `limit_reached`). For `byo`, before anything is kept:
@@ -723,7 +724,18 @@ most 50 agents (**409** `limit_reached`). For `byo`, before anything is kept:
   comes from the header's `jku` or else `{origin}/.well-known/jwks.json`, which must be on the
   card's own origin, by `kid`; a `crit` header is refused. The key that verified is pinned.
 
-Audited `agent.create`.
+**Relayed agents** (M2B-018): a `byo` agent on the user's own network is added with
+`via_machine_id`, one of the org's machines (else **404**; revoked: **409** `machine_revoked`;
+any other kind: **400**). Its URL must be at or under one the machine lists in
+`capabilities.relays` (the owner approves it on the machine with `sm relay add`, tunnel.md
+§3.9), else **403** `not_relayed`. The public-address rule above does not apply, `http` is
+allowed when the listed URL is `http`, and every fetch (the card, refreshes, and the agent's
+JSON-RPC calls from §5.15) goes through that machine's tunnel and is checked against its list
+again each time. A delisted URL stops working at the next fetch. Relay failures are **503**
+`machine_offline`, **504** `timeout`, **403** `not_listed`/`relay_off`, **429** `too_many` and
+**502** otherwise. The machine list (§5.1 `GET /v1/machines`) shows `capabilities.relays`.
+
+Audited `agent.create` (with `relay_machine_id` and `relayed` in the detail).
 
 **`POST /v1/agents/{id}/refresh`** (admin) `{ "force"? }` → 200 `{ "agent", "fetched", "changed" }`.
 Only `byo` agents (else **400**). Inside the card's `max-age` (from `Cache-Control`, 1 h when

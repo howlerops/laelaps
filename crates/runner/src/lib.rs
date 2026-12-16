@@ -8,6 +8,7 @@ pub mod herdr;
 pub mod login;
 pub mod omp_bridge;
 pub mod qr;
+pub mod relay;
 pub mod server;
 pub mod settings;
 pub mod setup;

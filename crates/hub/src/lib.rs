@@ -4,6 +4,7 @@
 //! Worker glue (`worker` and the Durable Objects) is wasm32 only, so `cargo test -p hub` runs on the host.
 
 pub mod a2a;
+pub mod agents;
 pub mod agui;
 pub mod attachments;
 pub mod audit;

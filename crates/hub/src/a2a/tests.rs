@@ -237,6 +237,7 @@ impl World {
                 now_ms: now,
                 urls: &a2a_edge::client::registry::UrlPolicy {
                     allow_loopback: false,
+                    relayed: None,
                 },
             };
             Ok(rpc(&mut backend, version, body.to_string().as_bytes()).await)

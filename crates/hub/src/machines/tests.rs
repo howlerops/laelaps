@@ -274,6 +274,10 @@ struct Runner {
     next_event: u32,
     /// Frames passed to `sm connect` clients: stream id, frame.
     relays: Vec<(String, protocol::connect::HubFrame)>,
+    /// The agent URLs its `hello` lists (M2B-018).
+    listed: Vec<String>,
+    /// `relay_*` frames passed to the caller of a relayed request.
+    relayed: Vec<Frame>,
 }
 
 impl Runner {
@@ -291,6 +295,8 @@ impl Runner {
             seen_down: Vec::new(),
             next_event: 0,
             relays: Vec::new(),
+            listed: Vec::new(),
+            relayed: Vec::new(),
         }
     }
 
@@ -315,6 +321,7 @@ impl Runner {
                 max_sessions: 4,
                 spawn: vec!["same_dir".to_owned()],
                 features: Vec::new(),
+                relays: self.listed.clone(),
             },
         }
     }
@@ -366,6 +373,7 @@ impl Runner {
                 },
                 Out::Close(code, message) => self.closes.push((code, message)),
                 Out::Relay(stream, frame) => self.relays.push((stream, frame)),
+                Out::Relayed(frame) => self.relayed.push(*frame),
             }
         }
     }
@@ -2499,6 +2507,39 @@ fn connect_pipe_frames_from_the_runner_go_to_their_client() {
     assert!(runner.closes.is_empty());
     // A down-only pipe frame from the runner is a protocol error.
     let wrong = json!({"t": "exec_in", "stream_id": "cx_1", "data": ""});
+    world.deliver(conn, &mut runner, &wrong.to_string(), NOW);
+    assert_eq!(runner.closes.len(), 1);
+    assert_eq!(runner.closes[0].0, CloseCode::ProtocolError);
+}
+
+#[test]
+fn relay_frames_from_the_runner_go_to_their_caller_and_its_list_is_mirrored() {
+    let world = new_world();
+    let mut runner = Runner::new();
+    runner.listed = vec!["http://10.0.0.5:8080/a2a".to_owned()];
+    let conn = world.connect(&mut runner, NOW);
+    // The list the runner relays is kept with its capabilities (and mirrored to D1).
+    let recorded = world.host.capabilities.borrow().clone();
+    assert_eq!(recorded[0]["relays"], json!(["http://10.0.0.5:8080/a2a"]));
+    let head = json!({"t": "relay_head", "request_id": "rly_1", "status": 200,
+                      "headers": [["content-type", "application/json"]]});
+    let body = json!({"t": "relay_body", "request_id": "rly_1", "data": "e30="});
+    let end = json!({"t": "relay_end", "request_id": "rly_1"});
+    let error = json!({"t": "relay_error", "request_id": "rly_2", "code": "not_listed",
+                       "message": "no"});
+    for frame in [&head, &body, &end, &error] {
+        world.deliver(conn, &mut runner, &frame.to_string(), NOW);
+    }
+    assert_eq!(runner.relayed.len(), 4);
+    assert!(matches!(
+        &runner.relayed[0],
+        Frame::RelayHead { status: 200, .. }
+    ));
+    assert!(matches!(&runner.relayed[3], Frame::RelayError { code, .. }
+        if *code == protocol::tunnel::RelayErrorCode::NotListed));
+    assert!(runner.closes.is_empty());
+    // A down-only relay frame from the runner is a protocol error.
+    let wrong = json!({"t": "relay_cancel", "request_id": "rly_1"});
     world.deliver(conn, &mut runner, &wrong.to_string(), NOW);
     assert_eq!(runner.closes.len(), 1);
     assert_eq!(runner.closes[0].0, CloseCode::ProtocolError);
