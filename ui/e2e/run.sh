@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# M7-009: the app's hub tests. Starts a local hub as the browser tests do (web/tests/helpers-hub.sh:
+# M7-009: the app's hub tests. Starts a local hub (ui/e2e/hub.sh:
 # wrangler dev --local, DEV_FIXTURES=1, random per-run secrets), bootstraps its owner, pairs one
 # machine that mints sign-in links, writes ui/e2e/env.gen.ts and runs `nsh test` in ui/ (its own tests and these) one file
 # at a time (one hub, one org). Local only: never deploys and never reaches a real hub.
@@ -29,7 +29,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-bash "$REPO/web/tests/helpers-hub.sh" >"$LOG" 2>&1 &
+bash "$REPO/ui/e2e/hub.sh" >"$LOG" 2>&1 &
 HUB_PID=$!
 
 # A cold wasm build of the hub is the long part.

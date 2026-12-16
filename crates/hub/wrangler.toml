@@ -28,7 +28,7 @@ VAPID_SUBJECT = "mailto:push@sprite-machine.invalid"
 # `strip` breaks worker-build 0.8.7, see docs/spikes/cloudflare.md). Then `cli wasm strip-names`
 # drops the `name` and `producers` custom sections (MVP-000f, docs/spikes/hub-size.md). wrangler dev
 # reruns this command, so it never runs cargo: it calls a prebuilt cli binary by path. The scripts
-# (scripts/hub-test.sh, web/tests/helpers-hub.sh, the tracer) build cli before wrangler starts and
+# (scripts/hub-test.sh, ui/e2e/hub.sh, the tracer) build cli before wrangler starts and
 # set HUB_STRIP_BIN to a per-run copy. A manual `wrangler dev` needs `cargo build -q -p cli` first;
 # without HUB_STRIP_BIN it uses ${CARGO_TARGET_DIR:-../../target}/debug/cli. Then scripts/hub-assets.sh
 # assembles the static assets (.assets: the nsh app at /, its service worker at /sw.js; M7-009b7).

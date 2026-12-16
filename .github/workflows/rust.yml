@@ -75,6 +75,8 @@ jobs:
         run: cargo run -p cli -- e2e connect
       - name: third-party A2A agent through a real hub (e2e byo, M5-013)
         run: cargo run -p cli -- e2e byo
+      - name: start on the computer, continue from the phone (e2e rc, M2B-019)
+        run: cargo run -p cli -- e2e rc
 
   ui:
     # M7-009: the nsh app (ui/) against a local hub (wrangler dev --local, DEV_FIXTURES=1, random

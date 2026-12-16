@@ -18,7 +18,7 @@ An agent development environment: run coding agents (Claude Code, Codex, opencod
 | `crates/client-core` | shared client logic: sync, outbox, view models |
 | `crates/client-gpui` | desktop app (gpui) |
 | `crates/protocol` | wire types and specs' schemas |
-| `web/` | mobile web page served by the hub |
+| `ui/` | the nsh app: terminal (`sm ui`), the hub's web page at `/`, desktop window |
 | `workers/workspace` | Workspace Durable Object Worker (TypeScript) |
 | `docs/specs` | tunnel, client API and turn-event specs |
 

@@ -24,7 +24,6 @@ on:
       - 'crates/a2a-edge/**'
       - 'crates/flow/**'
       - 'crates/protocol/**'
-      - 'web/**'
       - 'ui/**'
       - 'scripts/hub-assets.sh'
       - 'Cargo.toml'

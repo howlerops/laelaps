@@ -1,5 +1,5 @@
 // A tiny mock GitHub for the browser tests (WEB-006): the token and user endpoints the hub calls
-// when GITHUB_API_BASE points here. Started by helpers-hub.sh; never the real github.com.
+// when GITHUB_API_BASE points here. Started by ui/e2e/hub.sh; never the real github.com.
 //
 // Stateless: the account is carried in the code and the access token, so a test picks who signs in
 // by the code `ghcode.<login>.<id>`; the authorize page reads the account from a cookie.
@@ -7,7 +7,7 @@
 //   POST /login/oauth/access_token  form: client_id, client_secret, code, code_verifier, ...
 //                                   -> {access_token: "ghtok.<login>.<id>", token_type: "bearer"}
 //   GET  /user  (Bearer ghtok.<login>.<id>) -> {id, login, name}
-// Usage: node helpers-ghmock.mjs <port> <client id> <client secret>
+// Usage: node ui/e2e/ghmock.mjs <port> <client id> <client secret>
 
 import { createServer } from 'node:http';
 
