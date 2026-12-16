@@ -6264,6 +6264,7 @@ items:
     title: 'flow steps: parallel / map with join modes and concurrency limit'
     milestone: M5c
     phase: P6
+    status: "done"
     deps: [M5C-002]
     paths:
       - 'crates/flow/src/steps/parallel*'
@@ -6275,6 +6276,7 @@ items:
       - 'join all | any | quorum(n); `any` cancels the losers; concurrency limit honoured; map over a list output'
     verify:
       - 'cargo test -p flow --test step_parallel'
+    evidence: 'Engine runs parallel and map (crates/flow/src/engine/parallel.rs): join all/any/quorum(n), losers cancelled through Effects.cancel and reported, concurrency limit in order, map items as iterations with <as> and index, results per member; due retries and recover go through the walk. cargo test -p flow --test step_parallel: 14 passed; workspace tests and tracer pass. Report: docs/ledger/reports/M5C-004.md'
 
   - id: M5C-005
     title: 'flow steps: loop with until/while, max_iterations, no-progress detection'
