@@ -1,0 +1,95 @@
+{
+  "task_id": "tk_9",
+  "items": [
+    {
+      "statusUpdate": {
+        "taskId": "rt_9",
+        "contextId": "ctx_9",
+        "status": {
+          "state": "TASK_STATE_WORKING",
+          "timestamp": "2026-12-16T11:00:00.000Z",
+          "message": {
+            "messageId": "m_1",
+            "taskId": "rt_9",
+            "role": "ROLE_AGENT",
+            "parts": [
+              {
+                "text": "Looking at the repo."
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "statusUpdate": {
+        "taskId": "rt_9",
+        "contextId": "ctx_9",
+        "status": {
+          "state": "TASK_STATE_INPUT_REQUIRED",
+          "timestamp": "2026-12-16T11:00:00.000Z",
+          "message": {
+            "messageId": "m_2",
+            "taskId": "rt_9",
+            "role": "ROLE_AGENT",
+            "parts": [
+              {
+                "text": "Which branch should I use?"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "statusUpdate": {
+        "taskId": "rt_9",
+        "contextId": "ctx_9",
+        "status": {
+          "state": "TASK_STATE_INPUT_REQUIRED",
+          "timestamp": "2026-12-16T11:00:00.000Z",
+          "message": {
+            "messageId": "m_2",
+            "taskId": "rt_9",
+            "role": "ROLE_AGENT",
+            "parts": [
+              {
+                "text": "Which branch should I use?"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "statusUpdate": {
+        "taskId": "rt_9",
+        "contextId": "ctx_9",
+        "status": {
+          "state": "TASK_STATE_WORKING",
+          "timestamp": "2026-12-16T11:00:00.000Z",
+          "message": {
+            "messageId": "m_3",
+            "taskId": "rt_9",
+            "role": "ROLE_AGENT",
+            "parts": [
+              {
+                "text": "Using main."
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "statusUpdate": {
+        "taskId": "rt_9",
+        "contextId": "ctx_9",
+        "status": {
+          "state": "TASK_STATE_COMPLETED",
+          "timestamp": "2026-12-16T11:00:00.000Z"
+        }
+      }
+    }
+  ]
+}

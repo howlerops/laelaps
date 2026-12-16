@@ -72,3 +72,23 @@ order.
 
 A message id is the TurnEvent's own where it has one, otherwise `<taskId>:<seq>` (interrupts)
 or `<taskId>:status` (the error of a failed or cancelled task).
+
+## Reading an outside agent (M2-005)
+
+The hub also reads A2A from outside (`byo`) agents into a thread
+(`protocol::mapping::a2a_turn`, `a2a_edge::client::ingest`; route in `client-api.md` §5.16).
+The mapping above is read backwards: an extension part becomes its TurnEvent again, a text
+part a `TextMessage`, an artifact a `TextMessage` (or a terminal `Activity`, or a `Checkpoint`).
+An agent that does not use this extension still maps:
+
+- **Dedup.** An item with `ext/seq` is taken once per seq; one without is taken once per its
+  content. Messages count once per `messageId`; an artifact that ended stays ended. A leading
+  `Task` (the first frame of every stream, so also after a resubscribe) adds only history and
+  artifacts not seen yet, and its status only when the state changed.
+- **Foreign items** (another task id) and anything after the final state are ignored.
+- **Input.** An `INPUT_REQUIRED` or `AUTH_REQUIRED` without an `approval`/`form`/`auth` part
+  becomes a `form` or `auth` interrupt titled by the status text, and the run pauses. When the
+  agent moves on, its open interrupts are resolved by the agent and the run resumes.
+- **The end.** `COMPLETED` finishes the run; `FAILED`, `REJECTED` and `CANCELED` end it with a
+  `RunError`, after closing every open message, tool call and step. An agent that cannot be read
+  ends the task the same way.

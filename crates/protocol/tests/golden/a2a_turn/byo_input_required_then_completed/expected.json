@@ -1,0 +1,128 @@
+{
+  "events": [
+    {
+      "key": "a2a.ca6fc31f75d1b5c7.h05de4b47116ca9d7.0",
+      "run_id": "tk_9.r1",
+      "event": {
+        "type": "RunStarted",
+        "reason": "prompt"
+      }
+    },
+    {
+      "key": "a2a.ca6fc31f75d1b5c7.h05de4b47116ca9d7.1",
+      "run_id": "tk_9.r1",
+      "event": {
+        "type": "TextMessageStart",
+        "message_id": "m_1",
+        "role": "assistant"
+      }
+    },
+    {
+      "key": "a2a.ca6fc31f75d1b5c7.h05de4b47116ca9d7.2",
+      "run_id": "tk_9.r1",
+      "event": {
+        "type": "TextMessageContent",
+        "message_id": "m_1",
+        "delta": "Looking at the repo."
+      }
+    },
+    {
+      "key": "a2a.ca6fc31f75d1b5c7.h05de4b47116ca9d7.3",
+      "run_id": "tk_9.r1",
+      "event": {
+        "type": "TextMessageEnd",
+        "message_id": "m_1"
+      }
+    },
+    {
+      "key": "a2a.ca6fc31f75d1b5c7.h4e56212949ca4051.0",
+      "run_id": "tk_9.r1",
+      "event": {
+        "type": "Interrupt",
+        "interrupt_id": "tk_9.i1",
+        "kind": "form",
+        "title": "Which branch should I use?",
+        "expires_at": "2026-12-16T12:00:00.000Z"
+      }
+    },
+    {
+      "key": "a2a.ca6fc31f75d1b5c7.h4e56212949ca4051.1",
+      "run_id": "tk_9.r1",
+      "event": {
+        "type": "RunFinished",
+        "outcome": {
+          "type": "interrupt",
+          "interrupt_ids": [
+            "tk_9.i1"
+          ]
+        }
+      }
+    },
+    {
+      "key": "a2a.ca6fc31f75d1b5c7.h6ed0e1066974e6ef.0",
+      "run_id": null,
+      "event": {
+        "type": "InterruptResolved",
+        "interrupt_id": "tk_9.i1",
+        "outcome": {
+          "type": "submitted",
+          "data": {}
+        },
+        "resolved_by": {
+          "kind": "agent",
+          "id": "agt_byo",
+          "name": "Outside agent"
+        }
+      }
+    },
+    {
+      "key": "a2a.ca6fc31f75d1b5c7.h6ed0e1066974e6ef.1",
+      "run_id": "tk_9.r2",
+      "event": {
+        "type": "RunStarted",
+        "reason": "resume",
+        "parent_run_id": "tk_9.r1"
+      }
+    },
+    {
+      "key": "a2a.ca6fc31f75d1b5c7.h6ed0e1066974e6ef.2",
+      "run_id": "tk_9.r2",
+      "event": {
+        "type": "TextMessageStart",
+        "message_id": "m_3",
+        "role": "assistant"
+      }
+    },
+    {
+      "key": "a2a.ca6fc31f75d1b5c7.h6ed0e1066974e6ef.3",
+      "run_id": "tk_9.r2",
+      "event": {
+        "type": "TextMessageContent",
+        "message_id": "m_3",
+        "delta": "Using main."
+      }
+    },
+    {
+      "key": "a2a.ca6fc31f75d1b5c7.h6ed0e1066974e6ef.4",
+      "run_id": "tk_9.r2",
+      "event": {
+        "type": "TextMessageEnd",
+        "message_id": "m_3"
+      }
+    },
+    {
+      "key": "a2a.ca6fc31f75d1b5c7.hf41bde367c6b51db.0",
+      "run_id": "tk_9.r2",
+      "event": {
+        "type": "RunFinished",
+        "outcome": {
+          "type": "success",
+          "stop_reason": "end_turn"
+        }
+      }
+    }
+  ],
+  "ended": true,
+  "paused": false,
+  "remote_task_id": "rt_9"
+}

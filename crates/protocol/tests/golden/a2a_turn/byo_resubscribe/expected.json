@@ -1,0 +1,139 @@
+{
+  "events": [
+    {
+      "key": "a2a.ca6fc31f75d1b5c7.t1.0",
+      "run_id": "tk_9.r1",
+      "event": {
+        "type": "RunStarted",
+        "reason": "prompt"
+      }
+    },
+    {
+      "key": "a2a.ca6fc31f75d1b5c7.t1.1",
+      "run_id": "tk_9.r1",
+      "event": {
+        "type": "TextMessageStart",
+        "message_id": "m_1",
+        "role": "assistant"
+      }
+    },
+    {
+      "key": "a2a.ca6fc31f75d1b5c7.t1.2",
+      "run_id": "tk_9.r1",
+      "event": {
+        "type": "TextMessageContent",
+        "message_id": "m_1",
+        "delta": "Working on it."
+      }
+    },
+    {
+      "key": "a2a.ca6fc31f75d1b5c7.t1.3",
+      "run_id": "tk_9.r1",
+      "event": {
+        "type": "TextMessageEnd",
+        "message_id": "m_1"
+      }
+    },
+    {
+      "key": "a2a.ca6fc31f75d1b5c7.ha969feb1ad1ef804.0",
+      "run_id": "tk_9.r1",
+      "event": {
+        "type": "TextMessageStart",
+        "message_id": "a_a_1",
+        "role": "assistant"
+      }
+    },
+    {
+      "key": "a2a.ca6fc31f75d1b5c7.ha969feb1ad1ef804.1",
+      "run_id": "tk_9.r1",
+      "event": {
+        "type": "TextMessageContent",
+        "message_id": "a_a_1",
+        "delta": "part one "
+      }
+    },
+    {
+      "key": "a2a.ca6fc31f75d1b5c7.t2.0",
+      "run_id": "tk_9.r1",
+      "event": {
+        "type": "TextMessageStart",
+        "message_id": "m_2",
+        "role": "assistant"
+      }
+    },
+    {
+      "key": "a2a.ca6fc31f75d1b5c7.t2.1",
+      "run_id": "tk_9.r1",
+      "event": {
+        "type": "TextMessageContent",
+        "message_id": "m_2",
+        "delta": "Halfway."
+      }
+    },
+    {
+      "key": "a2a.ca6fc31f75d1b5c7.t2.2",
+      "run_id": "tk_9.r1",
+      "event": {
+        "type": "TextMessageEnd",
+        "message_id": "m_2"
+      }
+    },
+    {
+      "key": "a2a.ca6fc31f75d1b5c7.h6bb526e0dd1ed800.0",
+      "run_id": "tk_9.r1",
+      "event": {
+        "type": "TextMessageContent",
+        "message_id": "a_a_1",
+        "delta": "part two"
+      }
+    },
+    {
+      "key": "a2a.ca6fc31f75d1b5c7.h6bb526e0dd1ed800.1",
+      "run_id": "tk_9.r1",
+      "event": {
+        "type": "TextMessageEnd",
+        "message_id": "a_a_1"
+      }
+    },
+    {
+      "key": "a2a.ca6fc31f75d1b5c7.h69ea1275558ab3a8.0",
+      "run_id": "tk_9.r1",
+      "event": {
+        "type": "TextMessageStart",
+        "message_id": "m_3",
+        "role": "assistant"
+      }
+    },
+    {
+      "key": "a2a.ca6fc31f75d1b5c7.h69ea1275558ab3a8.1",
+      "run_id": "tk_9.r1",
+      "event": {
+        "type": "TextMessageContent",
+        "message_id": "m_3",
+        "delta": "Finished."
+      }
+    },
+    {
+      "key": "a2a.ca6fc31f75d1b5c7.h69ea1275558ab3a8.2",
+      "run_id": "tk_9.r1",
+      "event": {
+        "type": "TextMessageEnd",
+        "message_id": "m_3"
+      }
+    },
+    {
+      "key": "a2a.ca6fc31f75d1b5c7.h69ea1275558ab3a8.3",
+      "run_id": "tk_9.r1",
+      "event": {
+        "type": "RunFinished",
+        "outcome": {
+          "type": "success",
+          "stop_reason": "end_turn"
+        }
+      }
+    }
+  ],
+  "ended": true,
+  "paused": false,
+  "remote_task_id": "rt_9"
+}

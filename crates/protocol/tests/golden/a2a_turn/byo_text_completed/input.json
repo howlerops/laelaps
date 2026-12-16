@@ -1,0 +1,88 @@
+{
+  "task_id": "tk_9",
+  "items": [
+    {
+      "task": {
+        "id": "rt_9",
+        "contextId": "ctx_9",
+        "status": {
+          "state": "TASK_STATE_SUBMITTED",
+          "timestamp": "2026-12-16T11:00:00.000Z"
+        }
+      }
+    },
+    {
+      "statusUpdate": {
+        "taskId": "rt_9",
+        "contextId": "ctx_9",
+        "status": {
+          "state": "TASK_STATE_WORKING",
+          "timestamp": "2026-12-16T11:00:00.000Z"
+        }
+      }
+    },
+    {
+      "statusUpdate": {
+        "taskId": "rt_9",
+        "contextId": "ctx_9",
+        "status": {
+          "state": "TASK_STATE_WORKING",
+          "timestamp": "2026-12-16T11:00:00.000Z"
+        }
+      }
+    },
+    {
+      "artifactUpdate": {
+        "taskId": "rt_9",
+        "contextId": "ctx_9",
+        "artifact": {
+          "artifactId": "a_1",
+          "parts": [
+            {
+              "text": "Hello, "
+            }
+          ],
+          "name": "answer"
+        },
+        "append": false,
+        "lastChunk": false
+      }
+    },
+    {
+      "artifactUpdate": {
+        "taskId": "rt_9",
+        "contextId": "ctx_9",
+        "artifact": {
+          "artifactId": "a_1",
+          "parts": [
+            {
+              "text": "world."
+            }
+          ]
+        },
+        "append": true,
+        "lastChunk": true
+      }
+    },
+    {
+      "statusUpdate": {
+        "taskId": "rt_9",
+        "contextId": "ctx_9",
+        "status": {
+          "state": "TASK_STATE_COMPLETED",
+          "timestamp": "2026-12-16T11:00:00.000Z",
+          "message": {
+            "messageId": "m_done",
+            "taskId": "rt_9",
+            "role": "ROLE_AGENT",
+            "parts": [
+              {
+                "text": "All done."
+              }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

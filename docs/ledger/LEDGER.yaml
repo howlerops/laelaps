@@ -1963,6 +1963,7 @@ items:
     title: 'A2A edge IN: ingest A2A → TurnEvent with exact dedup + snapshot reconciliation'
     milestone: M2
     phase: P5
+    status: "done"
     size: M
     risk: high
     deps: [M2-004, M2-008]
@@ -1981,6 +1982,7 @@ items:
     verify:
       - 'cargo test -p protocol --test golden_a2a_turn'
       - 'bash scripts/hub-test.sh a2a_ingest'
+    evidence: 'docs/ledger/reports/M2-005.md'
 
   - id: M2-006
     title: 'A2A edge IN: push-webhook ingest via a Queue'

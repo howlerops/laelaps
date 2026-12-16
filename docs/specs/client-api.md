@@ -663,6 +663,31 @@ and with a pinned key the new card must be signed by that `kid`: **422** `signin
 In dev runs only (the hub's dev fixtures on), `http` and `https` to a loopback address literal
 are allowed too, for the live test's mock agent.
 
+**`POST /v1/agents/{id}/messages`** (member) `{ "thread_id", "text", "message_id"? }` asks a `byo`
+agent into one of the org's threads (M2-005; `crates/hub/src/a2a/ingest.rs`). `text` is at most
+32 KiB; without `message_id` one is derived from the thread and the text, so a retried ask is the
+same ask. The hub opens a task in the thread with the caller's `UserMessage`, sends the agent
+`SendStreamingMessage` (or `SendMessage` when its card says `capabilities.streaming: false`) to
+the card's JSON-RPC 1.0 interface, with `A2A-Version: 1.0` and `A2A-Extensions`, and appends what
+comes back as TurnEvents (the mapping in `a2a-ext.md`, read backwards). Every call is URL-checked
+again first, redirects are not followed, a call has 30 s to answer and a stream 120 s between
+chunks. A dropped stream is resubscribed (`SubscribeToTask`, up to 3 times); each item is
+appended at most once (by `ext/seq`, else by its content), and a leading `Task` is reconciled,
+not appended again. The answer comes once the task has ended or waits on input:
+
+- **200** `{ "task_id", "remote_task_id", "state": "ended" | "waiting" | "open", "events",
+  "resubscribes" }`.
+- **200** `{ "task_id", "state": "already_asked" }`: the same ask again; nothing is appended and
+  the agent is not called.
+- **502** `{ "task_id", "state": "failed", "error" }`, where `error` is `agent_timeout`,
+  `agent_unreachable`, `agent_error` (a JSON-RPC error), `agent_bad_answer`,
+  `agent_stream_dropped` or `append_failed`. The task is ended with a `RunError`, so the thread
+  is free for the next ask.
+- **409** `not_outside` (not a `byo` agent), `thread_busy` (another task is running), **404** (no
+  such agent or thread in the org), **400** `bad_request`.
+
+Audited `agent.message`.
+
 ## 6. Who emits what
 
 | Event                                             | Emitted by | When                                                                                                                  |

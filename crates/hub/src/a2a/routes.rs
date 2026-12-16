@@ -48,6 +48,7 @@ pub fn a2a_routes() -> Router<AppState> {
         .route("/v1/agents", get(run).post(run))
         .route("/v1/agents/{id}", delete(run))
         .route("/v1/agents/{id}/refresh", post(run))
+        .route("/v1/agents/{id}/messages", post(run))
 }
 
 /// The Thread DOs, through their stubs.
@@ -278,11 +279,18 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
             .get(REQUEST_ID_HEADER)
             .and_then(|value| value.to_str().ok());
         let request_id = request_id(incoming, worker::Date::now().as_millis());
+        // Loopback agents only in dev runs (the live tests' mock agents).
+        let urls = UrlPolicy {
+            allow_loopback: dev,
+        };
+        if let Some(agent_id) = super::ingest::messages_target(&method, &path) {
+            // Asking an outside agent into a thread (M2-005).
+            let answer: std::pin::Pin<Box<dyn std::future::Future<Output = _> + '_>> = Box::pin(
+                super::ingest::run(&env, &db, &urls, &caller, agent_id, &body, now, &request_id),
+            );
+            return answer.await.map(|(status, body)| json(status, body));
+        }
         if registry::is_registry_path(&path) {
-            // Loopback agents only in dev runs (the live test's mock agent).
-            let urls = UrlPolicy {
-                allow_loopback: dev,
-            };
             let answer: std::pin::Pin<Box<dyn std::future::Future<Output = _> + '_>> =
                 Box::pin(registry::handle(
                     &db,

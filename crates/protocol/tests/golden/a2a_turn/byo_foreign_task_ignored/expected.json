@@ -1,0 +1,52 @@
+{
+  "events": [
+    {
+      "key": "a2a.ca6fc31f75d1b5c7.hc9aeec04cae0e275.0",
+      "run_id": "tk_9.r1",
+      "event": {
+        "type": "RunStarted",
+        "reason": "prompt"
+      }
+    },
+    {
+      "key": "a2a.ca6fc31f75d1b5c7.hfee71b3ed28219a1.0",
+      "run_id": "tk_9.r1",
+      "event": {
+        "type": "TextMessageStart",
+        "message_id": "m_y",
+        "role": "assistant"
+      }
+    },
+    {
+      "key": "a2a.ca6fc31f75d1b5c7.hfee71b3ed28219a1.1",
+      "run_id": "tk_9.r1",
+      "event": {
+        "type": "TextMessageContent",
+        "message_id": "m_y",
+        "delta": "Mine."
+      }
+    },
+    {
+      "key": "a2a.ca6fc31f75d1b5c7.hfee71b3ed28219a1.2",
+      "run_id": "tk_9.r1",
+      "event": {
+        "type": "TextMessageEnd",
+        "message_id": "m_y"
+      }
+    },
+    {
+      "key": "a2a.ca6fc31f75d1b5c7.hfee71b3ed28219a1.3",
+      "run_id": "tk_9.r1",
+      "event": {
+        "type": "RunFinished",
+        "outcome": {
+          "type": "success",
+          "stop_reason": "end_turn"
+        }
+      }
+    }
+  ],
+  "ended": true,
+  "paused": false,
+  "remote_task_id": "rt_9"
+}

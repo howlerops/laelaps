@@ -1,0 +1,16 @@
+{
+  "task_id": "tk_9",
+  "items": [
+    {
+      "message": {
+        "messageId": "m_only",
+        "role": "ROLE_AGENT",
+        "parts": [
+          {
+            "text": "Hi! I only answer with messages."
+          }
+        ]
+      }
+    }
+  ]
+}
