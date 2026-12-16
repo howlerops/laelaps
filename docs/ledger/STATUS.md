@@ -2,7 +2,7 @@
 
 _Rewritten by `scripts/ledger-status.py` on every ledger commit._
 
-done 242/326 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
+done 243/326 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
 
 ## Per phase
 
@@ -14,7 +14,7 @@ done 242/326 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | P3 | 68 | 68 | 0 |
 | P4 | 68 | 39 | 0 |
 | P5 | 31 | 10 | 0 |
-| P6 | 24 | 0 | 0 |
+| P6 | 24 | 1 | 0 |
 | P7 | 5 | 1 | 0 |
 
 ## P2 open items
@@ -95,7 +95,6 @@ done 242/326 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | M0-014 | human | rust | blocked | Provide VPN test credentials |
 | M0-015 | leader | rust | todo | Sandbox spike: Tailscale over DERP through the outbound handler; WireGuard via boringtun |
 | M0-review | leader | rust | todo | M0 exit review |
-| M5-009 | worker | rust | todo | netprofile: types, apply, public profile, denied-domain log |
 | M5-010 | worker | rust | todo | netprofile: wireguard (boringtun) + SOCKS |
 | M5-011 | worker | rust | todo | netprofile: tailnet + gateway profiles (per spike outcome) |
 | M5-012 | worker | rust | todo | Cloudflare Tunnel + Access path (+ non-HTTP fallback gateway image) |
