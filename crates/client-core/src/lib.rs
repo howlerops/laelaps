@@ -12,18 +12,23 @@
 //!   conflicts surfaced with the resolver.
 //! - [`connectivity`]: online / connecting / offline, and [`Connection`], the owner of the
 //!   subscription and the outbox that publishes the one banner state.
+//! - [`threads`], [`prompts`], [`attachments`]: typed hub calls: create a thread, send a
+//!   prompt, upload an attachment (declare, then `PUT` the bytes).
 //! - [`tracer`]: the MVP-000 headless client, as an adapter over the above.
 
+pub mod attachments;
 pub mod cache;
 pub mod connectivity;
 pub mod machines;
 pub mod outbox;
 pub mod patch;
+pub mod prompts;
 pub mod sync;
 pub mod threads;
 pub mod tracer;
 pub mod view;
 
+pub use attachments::{MAX_ATTACHMENT_BYTES, UploadError, Uploaded, upload_attachment};
 pub use cache::{Cache, CacheError};
 pub use connectivity::{Connection, Connectivity, banner_state};
 pub use machines::{FetchMachinesError, Machine, fetch_machines};
@@ -32,6 +37,7 @@ pub use outbox::{
     OutboxError, PostRequest, PostResponse, QueuedIntent, Random, RetryPolicy, SessionConfig,
     StartedRemoval, SystemClock, SystemRandom, Transport, TransportError,
 };
+pub use prompts::{HubRequestError, Prompt, PromptAccepted, send_prompt};
 pub use sync::{Applied, Subscription, SubscriptionError, SyncError, ThreadSync};
 pub use threads::{CreateThread, CreateThreadError, FirstPrompt, ThreadCreated, create_thread};
 pub use view::inbox::InboxStatus;

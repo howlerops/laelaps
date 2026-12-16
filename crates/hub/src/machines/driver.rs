@@ -483,8 +483,9 @@ struct UpAnswer<'a> {
 
 /// `interrupt_answer` (tunnel.md §3.6a): the thread must be hosted by this machine; the Thread
 /// DO resolves the answer like a phone's, and the verdict goes back as `interrupt_answer_result`.
-/// A frame whose `event_id` was recorded already (a retransmit on a fresh stream) is acked
-/// without a second resolution or reply.
+/// A retransmit (an `event_id` recorded already, or the same `answer_id` in a new frame after a
+/// reconnect) goes to the Thread DO again: its idempotency record for the `answer_id` replays
+/// the first verdict, so nothing is resolved twice and the runner still gets its result.
 async fn interrupt_answer<S, H>(
     core: &Core<S>,
     host: &H,
@@ -499,49 +500,40 @@ where
     let Some(epoch) = up_preface(core, answer.seq, emit) else {
         return Ok(());
     };
-    let mut reply: Option<Out> = None;
-    if !core.borrow().event_seen(answer.event_id, now_ms)? {
-        if core.borrow().hosted(answer.thread_id)?.is_none() {
-            reply = Some(nack(
-                answer.seq,
-                NackCode::Forbidden,
-                format!("thread {} is not hosted by this machine", answer.thread_id),
-            ));
-        } else {
-            let actor = terminal_user(core);
-            let request = MachineAnswer {
-                interrupt_id: answer.interrupt_id,
-                answer_id: answer.answer_id,
-                outcome: answer.outcome,
-                actor: &actor,
-            };
-            match host.answer_interrupt(answer.thread_id, &request).await {
-                Ok(verdict) => {
-                    reply = Some(Out::send(Frame::InterruptAnswerResult {
-                        answer_id: answer.answer_id.to_owned(),
-                        status: verdict.status,
-                        resolved_by: verdict.resolved_by,
-                        message: verdict.message,
-                    }));
-                }
-                Err(HostError::Rejected { code, message }) => {
-                    reply = Some(nack(answer.seq, code, message));
-                }
-                Err(HostError::Unavailable(message)) => {
-                    emit(Out::close(
-                        CloseCode::ServerRestart,
-                        format!("thread host unavailable: {message}"),
-                    ));
-                    return Ok(());
-                }
+    let reply = if core.borrow().hosted(answer.thread_id)?.is_none() {
+        nack(
+            answer.seq,
+            NackCode::Forbidden,
+            format!("thread {} is not hosted by this machine", answer.thread_id),
+        )
+    } else {
+        let actor = terminal_user(core);
+        let request = MachineAnswer {
+            interrupt_id: answer.interrupt_id,
+            answer_id: answer.answer_id,
+            outcome: answer.outcome,
+            actor: &actor,
+        };
+        match host.answer_interrupt(answer.thread_id, &request).await {
+            Ok(verdict) => Out::send(Frame::InterruptAnswerResult {
+                answer_id: answer.answer_id.to_owned(),
+                status: verdict.status,
+                resolved_by: verdict.resolved_by,
+                message: verdict.message,
+            }),
+            Err(HostError::Rejected { code, message }) => nack(answer.seq, code, message),
+            Err(HostError::Unavailable(message)) => {
+                emit(Out::close(
+                    CloseCode::ServerRestart,
+                    format!("thread host unavailable: {message}"),
+                ));
+                return Ok(());
             }
         }
-    }
+    };
     core.borrow_mut()
         .complete_up(epoch, answer.seq, Some(answer.event_id), now_ms)?;
-    if let Some(reply) = reply {
-        emit(reply);
-    }
+    emit(reply);
     Ok(())
 }
 

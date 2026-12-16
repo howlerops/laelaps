@@ -349,11 +349,16 @@ impl ThreadStore for SqlStore {
         let mut changed = 0;
         for id in ids {
             let rows: Vec<Value> = self.rows(
-                "UPDATE commands SET acked = 1 WHERE id = ? AND acked = 0 RETURNING 1 AS n",
+                "DELETE FROM commands WHERE id = ? AND acked = 0 RETURNING 1 AS n",
                 vec![int(*id)],
             )?;
             changed += rows.len();
         }
+        // Rows acked before M2-008g kept the raw prompt: drop them too.
+        let _: Vec<Value> = self.rows(
+            "DELETE FROM commands WHERE acked = 1 RETURNING 1 AS n",
+            vec![],
+        )?;
         Ok(changed)
     }
 

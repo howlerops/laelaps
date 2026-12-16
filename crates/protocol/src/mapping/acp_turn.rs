@@ -123,6 +123,20 @@ pub struct AcpTurnMapper<I = SequentialIds> {
     task: Option<Task>,
     terminals: BTreeMap<String, Terminal>,
     state: StateTracker,
+    /// `session/new` was seen and no `usage_update` with a cost since: the session's cumulative
+    /// cost is known to be zero.
+    fresh_session: bool,
+}
+
+/// The session's cumulative cost when a task started, for its `turn_cost` (§4.6).
+#[derive(Debug, Clone, PartialEq)]
+enum CostBase {
+    /// Nothing known (a session joined mid-way): no `turn_cost` for this task.
+    Unknown,
+    /// A fresh session: the first cost seen is all this task's.
+    Zero,
+    /// The last cost seen before the task: amount and currency.
+    Known(f64, String),
 }
 
 #[derive(Debug)]
@@ -133,6 +147,8 @@ struct Task {
     tool_calls: BTreeMap<String, ToolCallState>,
     /// Inputs that arrived while the run was paused on an interrupt (§5 rule 6).
     queue: VecDeque<Queued>,
+    /// What the session had cost when this task started.
+    cost_base: CostBase,
 }
 
 #[derive(Debug)]
@@ -238,6 +254,7 @@ impl<I: IdSource> AcpTurnMapper<I> {
             task: None,
             terminals: BTreeMap::new(),
             state: StateTracker::default(),
+            fresh_session: false,
         }
     }
 
@@ -313,6 +330,11 @@ impl<I: IdSource> AcpTurnMapper<I> {
             open_message: None,
             tool_calls: BTreeMap::new(),
             queue: VecDeque::new(),
+            cost_base: match self.state.usage_cost() {
+                Some((amount, currency)) => CostBase::Known(amount, currency),
+                None if self.fresh_session => CostBase::Zero,
+                None => CostBase::Unknown,
+            },
         });
         self.terminals.clear();
         out
@@ -494,6 +516,7 @@ impl<I: IdSource> AcpTurnMapper<I> {
             changes.push(("config_options", convert::config_options(options)));
         }
         let snapshot = self.state.reset_session(changes);
+        self.fresh_session = self.state.usage_cost().is_none();
         let mut em = Emit::new(&self.thread_id, None, None, ts);
         em.thread(
             te::StateSnapshot {
@@ -758,6 +781,7 @@ impl<I: IdSource> AcpTurnMapper<I> {
             task,
             terminals,
             state,
+            fresh_session,
             ..
         } = self;
         let mut task = task.as_mut();
@@ -777,6 +801,7 @@ impl<I: IdSource> AcpTurnMapper<I> {
             }
         }
 
+        let had_turn_cost = state.usage_has("turn_cost");
         let mut change = |scope: StateScope, changes: Vec<(&str, Value)>| {
             emit_state(&mut em, state, scope, changes, &payload);
         };
@@ -804,14 +829,36 @@ impl<I: IdSource> AcpTurnMapper<I> {
                     Value::Null,
                     |cost| json!({"amount": cost.amount, "currency": cost.currency}),
                 );
-                change(
-                    StateScope::Usage,
-                    vec![
-                        ("context_used", json!(update.used)),
-                        ("context_size", json!(update.size)),
-                        ("cost", cost),
-                    ],
-                );
+                let mut changes = vec![
+                    ("context_used", json!(update.used)),
+                    ("context_size", json!(update.size)),
+                    ("cost", cost),
+                ];
+                // The open task's share of the cumulative cost, when its start is known and the
+                // currency did not change (§4.6).
+                if let (Some(task), Some(cost)) = (task.as_deref(), update.cost.as_ref()) {
+                    let base = match &task.cost_base {
+                        CostBase::Unknown => None,
+                        CostBase::Zero => Some(0.0),
+                        CostBase::Known(amount, currency) => {
+                            (*currency == cost.currency).then_some(*amount)
+                        }
+                    };
+                    if let Some(base) = base {
+                        let amount = ((cost.amount - base).max(0.0) * 1e9).round() / 1e9;
+                        changes.push((
+                            "turn_cost",
+                            json!({"amount": amount, "currency": cost.currency}),
+                        ));
+                    } else if had_turn_cost {
+                        // An earlier task's figure would read as this one's.
+                        changes.push(("turn_cost", Value::Null));
+                    }
+                }
+                change(StateScope::Usage, changes);
+                if update.cost.is_some() {
+                    *fresh_session = false;
+                }
             }
             acp::SessionUpdate::SessionInfoUpdate(update) => {
                 // `title` absent: unchanged; `null`: cleared (ACP `MaybeUndefined`).

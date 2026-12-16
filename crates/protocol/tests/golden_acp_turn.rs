@@ -1625,3 +1625,101 @@ mod validate {
         validate_complete(&log).expect("valid");
     }
 }
+
+// ---- turn_cost (M3-009b, turn-event.md §4.6) --------------------------------------------------
+
+fn usage(amount: f64, currency: &str) -> Value {
+    json!({
+        "sessionId": "sess_1",
+        "update": {
+            "sessionUpdate": "usage_update", "used": 1000, "size": 200000,
+            "cost": { "amount": amount, "currency": currency },
+        },
+    })
+}
+
+/// The `turn_cost` the usage state of `log` ends with, if any (snapshot or delta).
+fn last_turn_cost(log: &[Envelope]) -> Option<Value> {
+    let mut found = None;
+    for envelope in log {
+        let event = serde_json::to_value(&envelope.event).expect("event");
+        if event["type"] == "StateSnapshot" && event["scope"] == "usage" {
+            found = event["snapshot"].get("turn_cost").cloned();
+        }
+        if event["type"] == "StateDelta" && event["scope"] == "usage" {
+            for op in event["patch"].as_array().into_iter().flatten() {
+                if op["path"] == "/turn_cost" {
+                    found = Some(op["value"].clone());
+                }
+            }
+        }
+    }
+    found
+}
+
+fn new_session(mapper: &mut AcpTurnMapper) {
+    let response: acp::NewSessionResponse =
+        serde_json::from_value(json!({"sessionId": "sess_1"})).expect("response");
+    mapper.on_session_new(&response, TS);
+}
+
+#[test]
+fn turn_cost_is_each_tasks_share_of_the_session_cost() {
+    let mut mapper = AcpTurnMapper::with_sequential_ids("th_1");
+    new_session(&mut mapper);
+    started(&mut mapper, "tk_1");
+    let log = mapper
+        .on_session_update_json(&usage(0.25, "USD"), TS)
+        .expect("usage");
+    assert_eq!(
+        last_turn_cost(&log),
+        Some(json!({"amount": 0.25, "currency": "USD"})),
+        "a fresh session: all of it is the first task's"
+    );
+    mapper.on_prompt_response(acp::StopReason::EndTurn, TS);
+
+    started(&mut mapper, "tk_2");
+    let mut log = mapper
+        .on_session_update_json(&usage(0.3, "USD"), TS)
+        .expect("usage");
+    log.extend(
+        mapper
+            .on_session_update_json(&usage(0.4, "USD"), TS)
+            .expect("usage"),
+    );
+    assert_eq!(
+        last_turn_cost(&log),
+        Some(json!({"amount": 0.15, "currency": "USD"})),
+        "the second task's share, cumulative within the task"
+    );
+}
+
+#[test]
+fn turn_cost_is_left_out_when_the_start_is_unknown_or_the_currency_changes() {
+    // Joined mid-way: no session/new and no earlier cost.
+    let mut mapper = AcpTurnMapper::with_sequential_ids("th_1");
+    started(&mut mapper, "tk_1");
+    let log = mapper
+        .on_session_update_json(&usage(1.0, "USD"), TS)
+        .expect("usage");
+    assert_eq!(last_turn_cost(&log), None);
+    mapper.on_prompt_response(acp::StopReason::EndTurn, TS);
+
+    // The next task knows its start (1.0 USD) and gets a figure.
+    started(&mut mapper, "tk_2");
+    let log = mapper
+        .on_session_update_json(&usage(1.5, "USD"), TS)
+        .expect("usage");
+    assert_eq!(
+        last_turn_cost(&log),
+        Some(json!({"amount": 0.5, "currency": "USD"}))
+    );
+    mapper.on_prompt_response(acp::StopReason::EndTurn, TS);
+
+    // The currency changed: the earlier task's figure is cleared, not left to read as this one's.
+    started(&mut mapper, "tk_3");
+    let log = mapper
+        .on_session_update_json(&usage(1.2, "EUR"), TS)
+        .expect("usage");
+    assert_eq!(last_turn_cost(&log), Some(Value::Null));
+}

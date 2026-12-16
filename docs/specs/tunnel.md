@@ -361,10 +361,17 @@ waits for the hub, so a phone and the terminal race under one rule.
   (another answer won first; `resolved_by` names it; this is the typed refusal, the equivalent
   of the phone route's `409`), or `rejected` (`404` unknown interrupt, `410` expired, `400`
   not allowed; `message` says which). `resolved_by` is absent for `rejected`.
-- The result is not sequenced: it is a prompt for the person at the keyboard, not state. If
-  the connection drops before it arrives the runner treats the answer as **not accepted** and
-  shows the interrupt as still open; the log catches up through the `approval` command (§3.5),
-  which is the only way an answer reaches the agent while the session is shared. A runner
+- The result is not sequenced: it is a prompt for the person at the keyboard, not state. It is
+  made reliable by sending the answer again: on every new connection, before the outbox is
+  resent, the runner queues again each answer still waiting for a verdict whose frame the hub
+  already processed (a new frame, so a new `seq` and `event_id`, with the **same
+  `answer_id`**). An answer still in the outbox is simply resent with it. The Machine DO passes
+  every `interrupt_answer` it processes to the Thread DO, a retransmit of a seen `event_id`
+  included, and the Thread DO's idempotency record for the `answer_id` (24 h) replays the first
+  verdict: nothing is resolved twice and the runner gets its result. A runner that gives up
+  waiting (its own timeout) treats the answer as **not accepted** and shows the interrupt as
+  still open; the log catches up through the `approval` command (§3.5), which is the only way
+  an answer reaches the agent while the session is shared. A runner
   that gets `already_resolved` shows "already answered", applies nothing, and runs the
   phone's choice when its `approval` command arrives.
 - **Offline TUI.** A session that is not registered with a hub (no tunnel; `/rc` never ran or

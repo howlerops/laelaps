@@ -180,7 +180,8 @@ pub trait ThreadStore {
     ) -> StoreResult<u64>;
     /// Commands not yet acknowledged, oldest first.
     fn unacked_commands(&self, limit: usize) -> StoreResult<Vec<CommandRecord>>;
-    /// Marks commands delivered; returns how many were still unacknowledged.
+    /// Marks commands delivered and drops them, raw prompts included (M2-008g); returns how many
+    /// were still unacknowledged.
     fn ack_commands(&mut self, ids: &[u64]) -> StoreResult<usize>;
     /// Deletes the unacknowledged `prompt` command of a task; `true` when there was one.
     fn retract_prompt_command(&mut self, task_id: &str) -> StoreResult<bool>;
@@ -378,14 +379,10 @@ impl ThreadStore for MemoryStore {
     }
 
     fn ack_commands(&mut self, ids: &[u64]) -> StoreResult<usize> {
-        let mut changed = 0;
-        for (record, acked) in &mut self.commands {
-            if !*acked && ids.contains(&record.id) {
-                *acked = true;
-                changed += 1;
-            }
-        }
-        Ok(changed)
+        let before = self.commands.len();
+        self.commands
+            .retain(|(record, acked)| *acked || !ids.contains(&record.id));
+        Ok(before - self.commands.len())
     }
 
     fn retract_prompt_command(&mut self, task_id: &str) -> StoreResult<bool> {
