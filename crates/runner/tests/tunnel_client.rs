@@ -559,6 +559,38 @@ async fn events_are_in_the_store_before_they_are_sent_and_pruned_on_ack() {
 }
 
 #[tokio::test]
+async fn a_thread_opened_with_a_running_task_names_it_and_only_then() {
+    let mut rig = Rig::new().await;
+    rig.sink
+        .thread_open_running(
+            "th_1",
+            "fix flaky test",
+            "claude",
+            &workspace(),
+            Some("task_7"),
+        )
+        .unwrap();
+    rig.sink
+        .thread_open("th_2", "second", "claude", &workspace())
+        .unwrap();
+    assert!(
+        rig.sink
+            .thread_open_running("th_1", "again", "claude", &workspace(), None)
+            .is_err(),
+        "a thread opens once, whichever call opens it"
+    );
+    let mut conn = rig.connect(20_000).await;
+
+    let first = conn.recv().await;
+    assert_eq!(first["t"], "thread_open");
+    assert_eq!(first["thread_id"], "th_1");
+    assert_eq!(first["running_task"], "task_7");
+    let second = conn.recv().await;
+    assert_eq!(second["thread_id"], "th_2");
+    assert!(second.get("running_task").is_none());
+}
+
+#[tokio::test]
 async fn offline_queue_drains_in_order_after_welcome() {
     let mut rig = Rig::new().await;
     for i in 0..5 {

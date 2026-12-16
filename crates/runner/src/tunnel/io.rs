@@ -199,19 +199,37 @@ impl TunnelSink {
         agent: &str,
         workspace: &Workspace,
     ) -> Result<u64, SinkError> {
+        self.thread_open_running(thread_id, title, agent, workspace, None)
+    }
+
+    /// [`TunnelSink::thread_open`] for a thread that already has a task running when it is
+    /// opened (a session the hub has not seen yet): the frame carries `running_task`. This is
+    /// the one place a `thread_open` frame is built.
+    pub fn thread_open_running(
+        &self,
+        thread_id: &str,
+        title: &str,
+        agent: &str,
+        workspace: &Workspace,
+        running_task: Option<&str>,
+    ) -> Result<u64, SinkError> {
         let workspace = serde_json::to_value(workspace)
             .map_err(|e| SinkError(format!("unserialisable workspace: {e}")))?;
         let mut local = self.shared.lock_local_threads();
         if local.get(thread_id) == Some(&true) {
             return Err(SinkError(format!("thread {thread_id} is already open")));
         }
-        let seq = self.shared.enqueue(json!({
+        let mut frame = json!({
             "t": "thread_open",
             "thread_id": thread_id,
             "title": title,
             "agent": agent,
             "workspace": workspace,
-        }))?;
+        });
+        if let Some(task) = running_task {
+            frame["running_task"] = json!(task);
+        }
+        let seq = self.shared.enqueue(frame)?;
         local.insert(thread_id.to_owned(), true);
         Ok(seq)
     }
