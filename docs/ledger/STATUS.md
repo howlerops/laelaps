@@ -2,7 +2,7 @@
 
 _Rewritten by `scripts/ledger-status.py` on every ledger commit._
 
-done 275/335 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
+done 276/335 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
 
 ## Per phase
 
@@ -13,7 +13,7 @@ done 275/335 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | P2 | 81 | 75 | 0 |
 | P3 | 68 | 68 | 0 |
 | P4 | 68 | 41 | 0 |
-| P5 | 36 | 27 | 0 |
+| P5 | 36 | 28 | 0 |
 | P6 | 28 | 14 | 0 |
 | P7 | 5 | 1 | 0 |
 
@@ -66,7 +66,6 @@ done 275/335 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | ---- | ----- | ---- | ------ | ----- |
 | M1A-015 | worker | rust | todo | A2A TCK against the hub A2A edge under wrangler dev (pinned commit) |
 | M1A-review | leader | rust | todo | M1a exit review |
-| M2B-review | leader | rust | todo | M2b exit review |
 | M5-007 | worker | rust | todo | MCP injection via session/new + outbound-handler auth + native fallback |
 | M5-008a | worker | rust | todo | Conformance runner framework + claude |
 | M5-008b | worker | rust | todo | Conformance: codex, opencode, pi, gemini, goose |
