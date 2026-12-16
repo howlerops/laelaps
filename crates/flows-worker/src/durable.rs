@@ -82,7 +82,11 @@ async fn hub(env: &Env, dev: bool, action: &str, body: &Value) -> Result<Value, 
             &format!("https://a2a.internal/internal/flow-agents/{action}"),
             &init,
         )?;
-        let mut response = fetcher.fetch_request(request).await?;
+        // Built alone, `worker` answers a `worker::Response`; built beside the hub, whose `http`
+        // feature unifies in, it answers an `http::Response`. Converting covers both.
+        #[allow(clippy::useless_conversion)]
+        let mut response = worker::Response::try_from(fetcher.fetch_request(request).await?)
+            .map_err(|error| worker::Error::RustError(format!("{error:?}")))?;
         let status = response.status_code();
         let text = response.text().await?;
         Ok::<_, worker::Error>((status, text))
