@@ -1,0 +1,118 @@
+// The hub from the tests (ui/e2e), as web/tests/helpers.js has it for the browser tests: each call
+// goes through Bridge.tsx. ui/e2e/run.sh starts the hub and writes env.gen.ts (its address, the
+// owner's session, a paired machine that mints sign-in links, and the turn-event examples).
+import { open } from "nsh/test";
+import { env } from "./env.gen";
+
+export const base = env.base;
+export const ownerToken = env.ownerToken;
+
+let counter = 0;
+export const unique = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${(counter++).toString(36)}`;
+
+export type Reply = { status: number; body: any };
+
+/** `{status, body}` of one API call. */
+export async function api(
+  method: string,
+  path: string,
+  options: { token?: string; body?: unknown; key?: string } = {},
+): Promise<Reply> {
+  const headers: Record<string, string> = {};
+  if (options.token) headers.authorization = `Bearer ${options.token}`;
+  if (options.key) headers["idempotency-key"] = options.key;
+  if (options.body !== undefined) headers["content-type"] = "application/json";
+  const bridge = await open("./Bridge.tsx", {
+    storage: { req: JSON.stringify({ method, url: `${base}${path}`, headers, body: options.body }) },
+    network: "live",
+  });
+  await bridge.waitFor("text:/^res:/", { timeout: 20000 });
+  const line = (await bridge.texts()).find((t: string) => t.startsWith("res:"))!;
+  return JSON.parse(line.slice(4));
+}
+
+async function ok(call: Promise<Reply>, status: number): Promise<any> {
+  const reply = await call;
+  if (reply.status !== status) throw new Error(`${status} expected, got ${reply.status}: ${JSON.stringify(reply.body)}`);
+  return reply.body;
+}
+
+export const owner = (method: string, path: string, body?: unknown) =>
+  api(method, path, { token: ownerToken, body, key: unique("idk") });
+
+/** A machine paired through the device flow and approved by the owner. */
+export async function pairMachine(name = unique("laptop")): Promise<{ machine_id: string; credential: string; name: string }> {
+  let start: Reply = { status: 0, body: null };
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    start = await api("POST", "/v1/devices/code", { body: {} });
+    if (start.status !== 429) break;
+    await new Promise((resolve) => setTimeout(resolve, 5000));
+  }
+  const code = await ok(Promise.resolve(start), 200);
+  await ok(api("POST", "/v1/devices/approve", { token: ownerToken, body: { user_code: code.user_code, name } }), 200);
+  const granted = await ok(api("POST", "/v1/devices/token", { body: { device_code: code.device_code } }), 200);
+  return { machine_id: granted.machine_id, credential: granted.credential, name };
+}
+
+/** One online machine shared by a test file's tests (pairing is rate limited per address). */
+let shared: Promise<{ machine_id: string; credential: string; name: string }> | null = null;
+export function machine() {
+  shared ??= pairMachine(unique("desk")).then(async (m) => {
+    await setPresence(m.machine_id, "online");
+    return m;
+  });
+  return shared;
+}
+
+/** A one-time sign-in link's code, minted by the run's paired machine. */
+export async function linkCode(): Promise<string> {
+  const minted = await ok(api("POST", "/v1/devices/signin-links", { token: env.minter, body: {} }), 201);
+  const match = String(minted.url).match(/[?&]code=([^&#]+)/);
+  return decodeURIComponent(match![1]);
+}
+
+/** A session for the owner's user, as the app stores it after the person confirms. */
+export async function session(): Promise<any> {
+  return ok(api("POST", "/v1/auth/links/redeem", { body: { code: await linkCode() } }), 201);
+}
+
+export const setPresence = (machineId: string, state: string) =>
+  ok(owner("POST", `/v1/dev/fixtures/machines/${machineId}/presence`, { state }), 200);
+
+export const addThread = (machineId: string, title: string, status = "idle", threadId = unique("th"), init = false) =>
+  ok(owner("POST", "/v1/dev/fixtures/threads", { machine_id: machineId, title, status, thread_id: threadId, init }), 200);
+
+/** A thread hosted in the owner's org (a real Thread DO), ready for events. */
+export const addHostedThread = (machineId: string, title = "Transcript fixture") =>
+  addThread(machineId, title, "idle", unique("th"), true);
+
+/** Appends one envelope; the hub stamps `seq`. */
+export const appendEvent = (threadId: string, envelope: any) =>
+  ok(owner("POST", `/v1/dev/threads/${threadId}/events`, { ...envelope, thread_id: threadId, seq: 0 }), 200);
+
+export const sendPrompt = (threadId: string, text: string) =>
+  ok(
+    api("POST", `/v1/threads/${threadId}/prompts`, {
+      token: ownerToken,
+      body: { task_id: unique("tk"), parts: [{ type: "text", text }] },
+      key: unique("idk"),
+    }),
+    202,
+  );
+
+/** A turn-event example (crates/protocol/schemas/turn-event/examples) with fields replaced. */
+export function example(name: string, patch: Record<string, unknown> = {}): any {
+  return { ...JSON.parse(JSON.stringify(env.examples[name])), ...patch };
+}
+
+export function interruptEvent(task: string, id: string, title = "Allow edit to src/main.rs?") {
+  const base = example("Interrupt", { task_id: task, run_id: "run_a" });
+  return { ...base, event: { ...base.event, interrupt_id: id, title, expires_at: new Date(Date.now() + 600_000).toISOString() } };
+}
+
+/** Storage for the app: this hub, and (when given) a confirmed session. */
+export function storage(signedIn?: any): Record<string, string> {
+  const values: Record<string, string> = { "sm.hub": base };
+  if (signedIn) values["sm.session"] = JSON.stringify(signedIn);
+  return values;
+}

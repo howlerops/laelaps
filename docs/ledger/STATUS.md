@@ -2,7 +2,7 @@
 
 _Rewritten by `scripts/ledger-status.py` on every ledger commit._
 
-done 197/322 (57 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
+done 198/323 (57 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
 
 ## Per phase
 
@@ -12,7 +12,7 @@ done 197/322 (57 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | P1 | 37 | 37 | 0 |
 | P2 | 81 | 75 | 0 |
 | P3 | 68 | 68 | 0 |
-| P4 | 65 | 4 | 0 |
+| P4 | 66 | 5 | 0 |
 | P5 | 30 | 0 | 0 |
 | P6 | 24 | 0 | 0 |
 | P7 | 5 | 1 | 0 |
@@ -90,7 +90,7 @@ done 197/322 (57 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | M2-008l | worker | rust | todo | hub: strip a ticket whose key is percent-encoded (%74icket=) before the Thread DO; decode keys before matching |
 | M3-004b | worker | rust | todo | client-core: fetch_machines (GET /v1/machines) helper; the composer and the web page use it |
 | M2B-019g | worker | rust | todo | runner: TunnelSink::thread_open takes the running task; tui/host.rs stops building the frame itself; cli e2e rc passes the session task |
-| M7-009 | worker | client | todo | nsh app MVP: inbox, approvals, machines; `sm ui` in a Herdr pane and the hub web page; retire web/ |
+| M7-009a | worker | client | todo | nsh web build served by the hub in place of web/: port the PWA/push, attachments, outbox, GitHub sign-in and members specs; retire web/ |
 | M7-011 | worker | rust | todo | Workspace image ships omp (Bun) and hc; a sandbox shows up as a Herdr machine via sm connect |
 | M7-012 | worker | client | todo | nsh app: sandbox screens (checkpoint timeline, terminal, files, preview and lifecycle, credentials and egress allowlist); was M4-011a-e |
 

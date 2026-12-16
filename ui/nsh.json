@@ -1,0 +1,12 @@
+{
+  "name": "Sprite Machine",
+  "id": "dev.howlerops.spritemachine.ui",
+  "capabilities": {
+    "network": {
+      "hosts": ["*"]
+    },
+    "process": {
+      "env": ["SM_HUB", "SM_UI_FIXTURES"]
+    }
+  }
+}

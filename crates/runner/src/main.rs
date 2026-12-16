@@ -17,7 +17,8 @@ pub const CRATE: &str = env!("CARGO_PKG_NAME");
 
 const USAGE: &str = "usage: sm | sm --rc [name] | sm login --hub <url> | sm logout | sm status | sm rc [flags] | \
 sm rc close <thread id> | sm trust <dir> | sm untrust <dir> | sm mobile [--hub <url>] | sm doctor | \
-sm setup [provider] | sm connect <machine> <command> | sm omp-bridge --listen <socket>";
+sm setup [provider] | sm ui [--hub <url>] [--target <t>] | sm connect <machine> <command> | \
+sm omp-bridge --listen <socket>";
 const CONNECT_USAGE: &str = "usage: sm connect <machine> <command...>";
 const DOCTOR_USAGE: &str = "usage: sm doctor";
 const SETUP_USAGE: &str = "usage: sm setup [provider]";
@@ -47,6 +48,7 @@ async fn main() -> Result<()> {
         Some("doctor") => run_doctor(&args[1..]),
         Some("setup") => run_setup(&args[1..]),
         Some("connect") => run_connect_cmd(&args[1..]).await,
+        Some("ui") => run_ui(&args[1..]),
         Some("--rc") if args.len() <= 2 => run_tui(true, args.get(1).cloned()).await,
         Some("--version" | "-V") => {
             println!("{CRATE} {}", env!("CARGO_PKG_VERSION"));
@@ -247,6 +249,38 @@ async fn run_rc(args: &[String]) -> Result<()> {
 
 /// `sm mobile [--hub <url>]`: a QR code for the phone, which opens the hub's mobile web page (and
 /// installs the app once it ships). The hub is the stored login's, unless `--hub` names one.
+/// `sm ui`: the nsh app (ui/) in this terminal, or with `--target` another nsh host.
+fn run_ui(args: &[String]) -> Result<()> {
+    use runner::ui_app;
+    let parsed = ui_app::parse(args).map_err(|e| anyhow!(e))?;
+    let hub = match parsed.hub {
+        Some(url) => Some(normalize_hub(&url).map_err(|e| anyhow!("--hub: {e}"))?),
+        None => CredentialStore::from_env()?.load()?.map(|login| login.hub),
+    };
+    let exe = std::env::current_exe().ok();
+    let dir = ui_app::ui_dir(
+        std::env::var_os("SM_UI_DIR").map(PathBuf::from),
+        exe.as_deref(),
+        &ui_app::built_from(),
+    )
+    .ok_or_else(|| {
+        anyhow!("sm ui: the app is not installed (set SM_UI_DIR to a checkout's ui/)")
+    })?;
+    let nsh = std::env::var_os("SM_NSH").unwrap_or_else(|| "nsh".into());
+    let mut command = std::process::Command::new(&nsh);
+    command.args(ui_app::nsh_args(&dir, &parsed.target));
+    if let Some(hub) = hub {
+        command.env("SM_HUB", hub);
+    }
+    let status = command.status().map_err(|e| {
+        anyhow!(
+            "sm ui: could not run {} ({e}); install nsh from https://nsh.dev",
+            PathBuf::from(&nsh).display()
+        )
+    })?;
+    std::process::exit(status.code().unwrap_or(1));
+}
+
 fn run_mobile(args: &[String]) -> Result<()> {
     let hub = match args {
         [] => CredentialStore::from_env()?

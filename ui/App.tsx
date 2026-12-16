@@ -1,0 +1,562 @@
+// Sprite Machine's own screens (plan rev 7, D3; ledger M7-009), one TSX app for the terminal
+// (`sm ui`, in a Herdr pane), the hub's web page and a desktop window.
+//
+//   signed out:  hub address, sign in with a device code or a sign-in link, confirm
+//   signed in:   Inbox (open approvals on every machine), Machines, Sessions, one session's
+//                transcript with its approvals and a composer
+//
+// The session is stored only after the person confirms the user and org it names.
+
+import { cleanup, mount, Scroll, signal, Text, View } from "nsh";
+import { Button, Input } from "nsh/base";
+import { Window } from "nsh/desktop";
+import {
+  ApiError,
+  answer,
+  clearSession,
+  hub,
+  load,
+  type Machine,
+  newId,
+  normalizeHub,
+  notice,
+  request,
+  revoke,
+  saveSession,
+  type Session,
+  session,
+  setHub,
+  signOut,
+  socketUrl,
+  type ThreadRow,
+} from "./hub";
+import { apply, empty, type Envelope, type Item, lineOf, type Transcript } from "./transcript";
+
+type Route =
+  | { name: "home"; tab: "inbox" | "machines" | "sessions" }
+  | { name: "device" }
+  | { name: "link" }
+  | { name: "confirm"; pending: Session }
+  | { name: "thread"; id: string };
+
+const route = signal<Route>({ name: "home", tab: "inbox" });
+const ready = signal(false);
+const POLL_MS = 5000;
+
+/** What became of the last answer to an approval; kept after the approval leaves the list. */
+const answered = signal("");
+const go = (next: Route) => {
+  answered.set("");
+  route.set(next);
+};
+
+function Action(props: { label: string; onPress: () => void; disabled?: boolean; id?: string }) {
+  return (
+    <Button
+      testID={props.id}
+      disabled={props.disabled}
+      onPress={props.onPress}
+      style={{ paddingHorizontal: 12, paddingVertical: 6, borderWidth: 1, borderRadius: 6, borderColor: "#8c959f" }}
+    >
+      <Text>{props.label}</Text>
+    </Button>
+  );
+}
+
+function Heading(props: { text: string }) {
+  return <Text style={{ fontWeight: "bold", fontSize: 18 }}>{props.text}</Text>;
+}
+
+// ---- signed out -------------------------------------------------------------------------------
+
+function HubAddress() {
+  const typed = signal("");
+  const error = signal("");
+  const save = async () => {
+    const base = normalizeHub(typed());
+    if (!base) {
+      error.set("Enter the hub's address, like https://hub.example.com");
+      return;
+    }
+    error.set("");
+    await setHub(base);
+  };
+  return (
+    <View style={{ gap: 8 }}>
+      <Heading text="Connect to your hub" />
+      <Text>The hub's address, the one `sm login --hub` uses.</Text>
+      <Input testID="hub" value={typed()} onChange={(e) => typed.set(e.value)} onSubmit={save} placeholder="https://hub.example.com" />
+      <If when={error()}>
+        <Text>{error()}</Text>
+      </If>
+      <Action id="hub-save" label="Continue" onPress={save} />
+    </View>
+  );
+}
+
+function SignIn() {
+  return (
+    <View style={{ gap: 8 }}>
+      <Heading text="Sign in" />
+      <If when={notice()}>
+        <Text>{notice()}</Text>
+      </If>
+      <Text>{`Hub: ${hub()}`}</Text>
+      <Text>Pair with a device code, or paste the sign-in link that `sm rc` prints.</Text>
+      <View style={{ flexDirection: "row", gap: 8 }}>
+        <Action id="device" label="Sign in with a device code" onPress={() => go({ name: "device" })} />
+        <Action id="link" label="Use a sign-in link" onPress={() => go({ name: "link" })} />
+      </View>
+    </View>
+  );
+}
+
+type DeviceStart = { device_code: string; user_code: string; interval?: number; expires_in?: number };
+
+function Device() {
+  const status = signal("Getting a code…");
+  const code = signal("");
+  const failed = signal(false);
+  let stopped = false;
+  cleanup(() => {
+    stopped = true;
+  });
+  const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+  const run = async () => {
+    failed.set(false);
+    status.set("Getting a code…");
+    try {
+      const device = await request<DeviceStart>("POST", "/v1/auth/device/code", { body: {}, auth: false });
+      if (stopped) return;
+      code.set(device.user_code);
+      status.set(
+        `Waiting for approval. Approve this code where you are signed in. It expires in ${Math.round((device.expires_in ?? 600) / 60)} minutes.`,
+      );
+      let interval = device.interval ?? 5;
+      for (;;) {
+        await wait(interval * 1000);
+        if (stopped) return;
+        try {
+          const granted = await request<Session>("POST", "/v1/auth/device/token", {
+            body: { device_code: device.device_code },
+            auth: false,
+          });
+          if (!stopped) go({ name: "confirm", pending: granted });
+          return;
+        } catch (error) {
+          if (!(error instanceof ApiError)) continue;
+          if (error.code === "slow_down") interval = Number(error.body.interval) || interval + 5;
+          else if (error.code !== "authorization_pending") throw error;
+        }
+      }
+    } catch (error) {
+      if (stopped) return;
+      failed.set(true);
+      const e = error instanceof ApiError ? error : null;
+      status.set(
+        e?.code === "access_denied"
+          ? "The request was denied."
+          : e?.code === "expired_token"
+            ? "The code expired."
+            : e?.status === 429
+              ? "Too many tries. Wait a minute, then try again."
+              : "Could not pair. Try again.",
+      );
+    }
+  };
+  void run();
+  return (
+    <View style={{ gap: 8 }}>
+      <Heading text="Pair with a device code" />
+      <If when={code()}>
+        <Text testID="user-code" style={{ fontWeight: "bold", fontSize: 24 }}>{code()}</Text>
+      </If>
+      <Text>{status()}</Text>
+      <View style={{ flexDirection: "row", gap: 8 }}>
+        <If when={failed()}>
+          <Action label="Try again" onPress={() => void run()} />
+        </If>
+        <Action label="Cancel" onPress={() => go({ name: "home", tab: "inbox" })} />
+      </View>
+    </View>
+  );
+}
+
+/** The code of a sign-in link (`…/pair?code=X`), or the code itself. */
+export function linkCode(text: string): string | null {
+  const trimmed = text.trim();
+  const match = trimmed.match(/[?&]code=([^&#\s]+)/);
+  if (match) return decodeURIComponent(match[1]);
+  return /^[A-Za-z0-9_-]{8,}$/.test(trimmed) ? trimmed : null;
+}
+
+function Link() {
+  const typed = signal("");
+  const status = signal("");
+  const redeem = async () => {
+    const code = linkCode(typed());
+    if (!code) {
+      status.set("That is not a sign-in link.");
+      return;
+    }
+    status.set("Checking your sign-in link…");
+    try {
+      go({ name: "confirm", pending: await request<Session>("POST", "/v1/auth/links/redeem", { body: { code }, auth: false }) });
+    } catch (error) {
+      status.set(
+        error instanceof ApiError && error.status === 410
+          ? "This sign-in link is used or expired. Ask your computer for a new one (sm rc)."
+          : "Could not use this sign-in link. Check your connection and try again.",
+      );
+    }
+  };
+  return (
+    <View style={{ gap: 8 }}>
+      <Heading text="Use a sign-in link" />
+      <Input testID="link-code" value={typed()} onChange={(e) => typed.set(e.value)} onSubmit={redeem} placeholder="https://…/pair?code=…" />
+      <If when={status()}>
+        <Text>{status()}</Text>
+      </If>
+      <View style={{ flexDirection: "row", gap: 8 }}>
+        <Action id="redeem" label="Sign in" onPress={redeem} />
+        <Action label="Cancel" onPress={() => go({ name: "home", tab: "inbox" })} />
+      </View>
+    </View>
+  );
+}
+
+function Confirm(props: { pending: Session }) {
+  const p = props.pending;
+  const user = p.user?.display_name ?? p.user?.id ?? "Unknown user";
+  const org = p.org?.name ?? p.org?.id ?? "Unknown organization";
+  return (
+    <View style={{ gap: 8 }}>
+      <Heading text="Confirm sign-in" />
+      <Text>This app will be signed in as:</Text>
+      <Text>{`User: ${user}`}</Text>
+      <Text>{`Organization: ${org}`}</Text>
+      <If when={p.role}>
+        <Text>{`Role: ${p.role}`}</Text>
+      </If>
+      <View style={{ flexDirection: "row", gap: 8 }}>
+        <Action
+          id="confirm"
+          label="Confirm and sign in"
+          onPress={async () => {
+            await saveSession(p);
+            notice.set("");
+            go({ name: "home", tab: "inbox" });
+          }}
+        />
+        <Action
+          label="Cancel"
+          onPress={() => {
+            // Nobody confirmed: the unstored session is revoked, not left alive on the hub.
+            void revoke(p.token);
+            go({ name: "home", tab: "inbox" });
+          }}
+        />
+      </View>
+    </View>
+  );
+}
+
+// ---- signed in --------------------------------------------------------------------------------
+
+const machines = signal<Machine[]>([]);
+const threads = signal<ThreadRow[]>([]);
+const listError = signal("");
+
+async function refresh(): Promise<void> {
+  try {
+    const [m, t] = await Promise.all([
+      request<{ machines: Machine[] }>("GET", "/v1/machines"),
+      request<{ threads: ThreadRow[] }>("GET", "/v1/threads"),
+    ]);
+    machines.set(m?.machines ?? []);
+    threads.set(t?.threads ?? []);
+    listError.set("");
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) return;
+    listError.set("Could not reach the hub. Retrying…");
+  }
+}
+
+const machineName = (id: string) => machines().find((m) => m.machine_id === id)?.name ?? id;
+const presenceOf = (id: string) => machines().find((m) => m.machine_id === id)?.presence?.state ?? "unknown";
+
+/** One open approval with its options; the note says what happened to the answer. */
+function Approval(props: { threadId: string; interruptId: string; title: string; options: { option_id: string; name: string }[] }) {
+  const note = signal("");
+  const busy = signal(false);
+  const done = signal(false);
+  return (
+    <View style={{ gap: 4 }}>
+      <Text>{props.title}</Text>
+      <View style={{ flexDirection: "row", gap: 8 }}>
+        <Each of={props.options}>
+          {(option) => (
+            <Action
+              id={`answer-${props.interruptId}-${option().option_id}`}
+              label={option().name}
+              disabled={busy() || done()}
+              onPress={async () => {
+                if (busy() || done()) return;
+                busy.set(true);
+                note.set("Sending…");
+                const said = await answer(props.threadId, props.interruptId, option());
+                note.set(said);
+                answered.set(said);
+                done.set(!said.startsWith("Could not") && !said.startsWith("No connection"));
+                busy.set(false);
+                void refresh();
+              }}
+            />
+          )}
+        </Each>
+      </View>
+      <If when={note()}>
+        <Text>{note()}</Text>
+      </If>
+    </View>
+  );
+}
+
+function Inbox() {
+  const waiting = () => threads().filter((t) => (t.pending_interrupts ?? []).length > 0);
+  return (
+    <View style={{ gap: 12 }}>
+      <If when={waiting().length === 0}>
+        <Text>Nothing needs you.</Text>
+      </If>
+      <Each of={waiting()} key={(t) => t.thread_id}>
+        {(thread) => (
+          <View style={{ gap: 4 }}>
+            <Button testID={`open-${thread().thread_id}`} onPress={() => go({ name: "thread", id: thread().thread_id })}>
+              <Text style={{ fontWeight: "bold" }}>{`${thread().title ?? thread().thread_id} on ${machineName(thread().machine_id)}`}</Text>
+            </Button>
+            <Each of={thread().pending_interrupts ?? []} key={(i) => i.interrupt_id}>
+              {(interrupt) => (
+                <Approval
+                  threadId={thread().thread_id}
+                  interruptId={interrupt().interrupt_id}
+                  title={interrupt().title ?? "Approval"}
+                  options={interrupt().options}
+                />
+              )}
+            </Each>
+          </View>
+        )}
+      </Each>
+    </View>
+  );
+}
+
+function Machines() {
+  return (
+    <View style={{ gap: 6 }}>
+      <If when={machines().length === 0}>
+        <Text>No machines yet. Run `sm login` and `sm rc` on a computer.</Text>
+      </If>
+      <Each of={machines()} key={(m) => m.machine_id}>
+        {(m) => (
+          <Text>
+            {`${m().name}: ${m().presence?.state ?? "unknown"}${
+              m().capabilities?.harnesses?.length ? ` (${m().capabilities?.harnesses?.join(", ")})` : ""
+            }`}
+          </Text>
+        )}
+      </Each>
+    </View>
+  );
+}
+
+const STATUS: Record<string, string> = {
+  idle: "idle",
+  running: "running",
+  needs_you: "needs you",
+  done: "done",
+  failed: "failed",
+  cancelled: "cancelled",
+};
+
+function Sessions() {
+  return (
+    <View style={{ gap: 6 }}>
+      <If when={threads().length === 0}>
+        <Text>No sessions yet.</Text>
+      </If>
+      <Each of={threads()} key={(t) => t.thread_id}>
+        {(t) => (
+          <Button testID={`session-${t().thread_id}`} onPress={() => go({ name: "thread", id: t().thread_id })}>
+            <Text>{`${t().title ?? t().thread_id} · ${machineName(t().machine_id)} (${presenceOf(t().machine_id)}) · ${STATUS[t().status] ?? t().status}`}</Text>
+          </Button>
+        )}
+      </Each>
+    </View>
+  );
+}
+
+function Home(props: { tab: "inbox" | "machines" | "sessions" }) {
+  void refresh();
+  const timer = setInterval(() => void refresh(), POLL_MS);
+  cleanup(() => clearInterval(timer));
+  const who = () => session()?.user?.display_name ?? "You";
+  const org = () => session()?.org?.name ?? "";
+  const tab = (name: "inbox" | "machines" | "sessions", label: string) => (
+    <Action id={`tab-${name}`} label={props.tab === name ? `[${label}]` : label} onPress={() => go({ name: "home", tab: name })} />
+  );
+  const count = () => threads().reduce((n, t) => n + (t.pending_interrupts ?? []).length, 0);
+  return (
+    <View style={{ gap: 12, flex: 1 }}>
+      <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+        <Heading text="Sprite Machine" />
+        <Text>{org() ? `${who()} · ${org()}` : who()}</Text>
+        <Action id="signout" label="Sign out" onPress={() => void signOut()} />
+      </View>
+      <View style={{ flexDirection: "row", gap: 8 }}>
+        {tab("inbox", count() ? `Inbox (${count()})` : "Inbox")}
+        {tab("machines", "Machines")}
+        {tab("sessions", "Sessions")}
+      </View>
+      <If when={listError()}>
+        <Text>{listError()}</Text>
+      </If>
+      <If when={answered()}>
+        <Text testID="answered">{answered()}</Text>
+      </If>
+      <Scroll style={{ flex: 1 }}>
+        {props.tab === "inbox" ? <Inbox /> : props.tab === "machines" ? <Machines /> : <Sessions />}
+      </Scroll>
+    </View>
+  );
+}
+
+function Thread(props: { id: string }) {
+  const model = signal<Transcript>(empty());
+  const connection = signal("Connecting…");
+  const title = signal(props.id);
+  const draft = signal("");
+  const sendNote = signal("");
+  let socket: WebSocket | null = null;
+  let stopped = false;
+  let retry: ReturnType<typeof setTimeout> | null = null;
+  cleanup(() => {
+    stopped = true;
+    if (retry) clearTimeout(retry);
+    socket?.close();
+  });
+  const path = (rest: string) => `/v1/threads/${encodeURIComponent(props.id)}${rest}`;
+  const open = async () => {
+    if (stopped) return;
+    try {
+      const info = await request<{ title?: string }>("GET", path(""));
+      if (info?.title) title.set(info.title);
+      const { ticket } = await request<{ ticket: string }>("POST", path("/subscribe-ticket"), { body: {} });
+      if (stopped) return;
+      const ws = new WebSocket(socketUrl(path(`/subscribe?after=${model().lastSeq}&ticket=${encodeURIComponent(ticket)}`)));
+      socket = ws;
+      ws.onmessage = (event: { data: unknown }) => {
+        if (typeof event.data !== "string") return;
+        let message: { type?: string; envelope?: Envelope };
+        try {
+          message = JSON.parse(event.data);
+        } catch {
+          return;
+        }
+        if (message.type === "event" && message.envelope) {
+          const next = { ...model(), items: model().items };
+          if (apply(next, message.envelope)) model.set(next);
+        } else if (message.type === "live") connection.set("Live");
+      };
+      ws.onclose = () => {
+        if (stopped) return;
+        connection.set("Reconnecting…");
+        retry = setTimeout(() => void open(), 2000);
+      };
+    } catch (error) {
+      if (stopped) return;
+      if (error instanceof ApiError && error.status === 404) {
+        connection.set("This session was not found.");
+        return;
+      }
+      if (error instanceof ApiError && error.status === 401) return;
+      connection.set("Reconnecting…");
+      retry = setTimeout(() => void open(), 2000);
+    }
+  };
+  void open();
+  const send = async () => {
+    const text = draft().trim();
+    if (!text) return;
+    sendNote.set("Sending…");
+    try {
+      const reply = await request<{ status: string; position?: number }>("POST", path("/prompts"), {
+        body: { task_id: newId("tk"), message_id: newId("msg"), parts: [{ type: "text", text }] },
+        key: true,
+      });
+      draft.set("");
+      sendNote.set(reply?.status === "pending" ? `Queued (${reply.position ?? 1} ahead).` : "Sent.");
+    } catch (error) {
+      sendNote.set(error instanceof ApiError ? `Could not send (${error.status}). Try again.` : "No connection. Try again.");
+    }
+  };
+  const lines = () => model().items.filter((item: Item) => lineOf(item) !== null);
+  return (
+    <View style={{ gap: 8, flex: 1 }}>
+      <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+        <Action id="back" label="Back" onPress={() => go({ name: "home", tab: "sessions" })} />
+        <Heading text={title()} />
+        <Text>{connection()}</Text>
+      </View>
+      <If when={answered()}>
+        <Text testID="answered">{answered()}</Text>
+      </If>
+      <Scroll style={{ flex: 1 }}>
+        <View style={{ gap: 4 }}>
+          <Each of={lines()} key={(item) => item.id}>
+            {(item) => (
+              <View style={{ gap: 2 }}>
+                <Text>{lineOf(item()) ?? ""}</Text>
+                <If when={item().kind === "interrupt" && !item().outcome && (item().options ?? []).length > 0}>
+                  <Approval threadId={props.id} interruptId={item().key} title="" options={item().options ?? []} />
+                </If>
+              </View>
+            )}
+          </Each>
+        </View>
+      </Scroll>
+      <View style={{ flexDirection: "row", gap: 8 }}>
+        <Input testID="composer" value={draft()} onChange={(e) => draft.set(e.value)} onSubmit={send} placeholder="Message" style={{ flex: 1 }} />
+        <Action id="send" label="Send" onPress={send} />
+      </View>
+      <If when={sendNote()}>
+        <Text>{sendNote()}</Text>
+      </If>
+    </View>
+  );
+}
+
+function App() {
+  void load().then(() => ready.set(true));
+  return (
+    <View style={{ flex: 1, padding: 16 }}>
+      {() => {
+        if (!ready()) return <Text>Loading…</Text>;
+        if (!hub()) return <HubAddress />;
+        const r = route();
+        if (r.name === "device") return <Device />;
+        if (r.name === "link") return <Link />;
+        if (r.name === "confirm") return <Confirm pending={r.pending} />;
+        if (!session()) return <SignIn />;
+        if (r.name === "thread") return <Thread id={r.id} />;
+        return <Home tab={r.tab} />;
+      }}
+    </View>
+  );
+}
+
+mount(() => <Window id="main">{App}</Window>);
+
+// Used by the tests' sign-out path.
+export { clearSession };

@@ -347,3 +347,4 @@
 - 2026-12-16 leader: merged PRs 1-8 (rev 7 plan, sm setup/doctor, gpui parked, Herdr status, nsh spike, omp bridge + hub). M7-004/005/006/007/010 done; M7-005a (human: real hc run) filed.
 - 2026-12-16 leader: user asked to merge and drive all phases to done. Applied rev 7 §5: 44 desktop/mobile/Zed/WASM-plugin/web items dropped, M4-011a-e/M5-016/M3-003b/M3-012b/M5C-015/016 moved to new nsh items M7-012/013/014, M2B-020 rewritten for Herdr. Budget 200 -> 400. STATUS.md now written by scripts/ledger-status.py.
 - 2026-12-16 leader: M7-008 done. SPEC-008 sm connect (hub relay on the Machine DO, runner pipes behind --allow-connect, cli e2e connect in CI). Real hc run stays with M7-005a.
+- 2026-12-16 leader: M7-009 done. nsh app in ui/ (sign-in, inbox, machines, sessions, transcript, composer), sm ui, 18 nsh tests against a local hub headless and in the terminal host, CI job ui. Web build and retiring web/ moved to M7-009a.

@@ -70,6 +70,45 @@ jobs:
       - name: sm connect through a real hub (e2e connect, M7-008)
         run: cargo run -p cli -- e2e connect
 
+  ui:
+    # M7-009: the nsh app (ui/) against a local hub (wrangler dev --local, DEV_FIXTURES=1, random
+    # per-run secrets), headless and in nsh's in-memory terminal host. Local only: no Cloudflare
+    # credentials are used or needed.
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      CLOUDFLARE_API_TOKEN: ''
+      WRANGLER_SEND_METRICS: 'false'
+      NSH_VERSION: v0.9.0
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install lld
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq lld libssl-dev pkg-config
+      - name: Toolchain (from rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Install worker-build 0.8.7
+        uses: taiki-e/install-action@v2
+        with:
+          tool: worker-build@0.8.7
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install wrangler 4.154.0
+        run: npm install -g wrangler@4.154.0
+      - name: Install nsh
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+      - name: Type check
+        working-directory: ui
+        run: nsh --version && nsh check
+      - name: App tests against a local hub (headless)
+        run: bash ui/e2e/run.sh
+      - name: App tests in the terminal host
+        run: bash ui/e2e/run.sh --target tui
+
   omp-bridge:
     # M7-006: the omp extension's unit tests, then real omp (pinned) end to end through `sm`
     # with a scripted model, so no provider account is needed.

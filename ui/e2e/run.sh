@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# M7-009: the app's hub tests. Starts a local hub as the browser tests do (web/tests/helpers-hub.sh:
+# wrangler dev --local, DEV_FIXTURES=1, random per-run secrets), bootstraps its owner, pairs one
+# machine that mints sign-in links, writes ui/e2e/env.gen.ts and runs `nsh test` in ui/ (its own tests and these) one file
+# at a time (one hub, one org). Local only: never deploys and never reaches a real hub.
+set -euo pipefail
+
+REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+UI=$REPO/ui
+NSH=${NSH:-nsh}
+GEN=$UI/e2e/env.gen.ts
+
+free_port() { node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})'; }
+SM_PORT=${SM_PORT:-$(free_port)}
+BOOTSTRAP_OWNER_TOKEN=$(od -An -tx1 -N24 /dev/urandom | tr -d ' \n')
+ATTACHMENT_SIGNING_KEY=$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')
+export SM_PORT BOOTSTRAP_OWNER_TOKEN ATTACHMENT_SIGNING_KEY
+BASE=http://127.0.0.1:$SM_PORT
+
+HUB_PID=""
+LOG=$(mktemp)
+cleanup() {
+  rm -f "$GEN"
+  if [[ -n $HUB_PID ]]; then
+    kill -TERM "$HUB_PID" 2>/dev/null || true
+    wait "$HUB_PID" 2>/dev/null || true
+  fi
+  rm -f "$LOG"
+}
+trap cleanup EXIT
+
+bash "$REPO/web/tests/helpers-hub.sh" >"$LOG" 2>&1 &
+HUB_PID=$!
+
+# A cold wasm build of the hub is the long part.
+for _ in $(seq 1 1200); do
+  if curl -fsS "$BASE/healthz" >/dev/null 2>&1; then break; fi
+  if ! kill -0 "$HUB_PID" 2>/dev/null; then tail -50 "$LOG" >&2; echo "FAIL: the hub did not start" >&2; exit 1; fi
+  sleep 1
+done
+curl -fsS "$BASE/healthz" >/dev/null || { tail -50 "$LOG" >&2; echo "FAIL: the hub did not answer /healthz" >&2; exit 1; }
+
+SM_BASE_URL=$BASE GEN=$GEN EXAMPLES=$REPO/crates/protocol/schemas/turn-event/examples node --input-type=module -e '
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+const base = process.env.SM_BASE_URL;
+const call = async (method, path, { token, body } = {}) => {
+  const headers = {};
+  if (token) headers.authorization = `Bearer ${token}`;
+  if (body !== undefined) headers["content-type"] = "application/json";
+  const reply = await fetch(`${base}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  const text = await reply.text();
+  return { status: reply.status, body: text ? JSON.parse(text) : null };
+};
+const boot = await call("POST", "/v1/auth/bootstrap", {
+  token: process.env.BOOTSTRAP_OWNER_TOKEN,
+  body: { org_name: "UI Test Org", user_name: "UI Owner" },
+});
+if (boot.status !== 201) throw new Error(`bootstrap answered ${boot.status}`);
+const ownerToken = boot.body.session.token;
+const start = await call("POST", "/v1/devices/code", { body: {} });
+if (start.status !== 200) throw new Error(`devices/code answered ${start.status}`);
+const approved = await call("POST", "/v1/devices/approve", { token: ownerToken, body: { user_code: start.body.user_code, name: "minter" } });
+if (approved.status !== 200) throw new Error(`devices/approve answered ${approved.status}`);
+const granted = await call("POST", "/v1/devices/token", { body: { device_code: start.body.device_code } });
+if (granted.status !== 200) throw new Error(`devices/token answered ${granted.status}`);
+const examples = {};
+for (const file of readdirSync(process.env.EXAMPLES)) {
+  if (file.endsWith(".json")) examples[file.slice(0, -5)] = JSON.parse(readFileSync(`${process.env.EXAMPLES}/${file}`, "utf8"));
+}
+const env = { base, ownerToken, minter: granted.body.credential, minterId: granted.body.machine_id, examples };
+writeFileSync(process.env.GEN, `// Written by ui/e2e/run.sh for one run; never committed.\nexport const env: any = ${JSON.stringify(env)};\n`);
+'
+
+cd "$UI"
+"$NSH" test . --jobs 1 "$@"
