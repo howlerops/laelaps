@@ -2,9 +2,10 @@
 // signed URL and sent as a file part; a photo goes with no text; a file over 20 MB is refused
 // before any upload and can be removed. The system's picker is answered by the test (`onPick`).
 // A terminal has no system picker, so there the app offers neither Attach nor Photo, and each test
-// checks that and stops (`--target tui`).
+// checks that and stops (`--target tui`). nsh answers picks only headless; in a browser
+// (`--target web`) the real file dialog opens, so there each test checks the buttons and stops.
 import { expect, open, test } from "nsh/test";
-import { addHostedThread, api, base, machine as sharedMachine, session, storage, unique } from "./hubapi";
+import { addHostedThread, api, base, machine as sharedMachine, session, storage, target, unique } from "./hubapi";
 
 const APP = "../App.tsx";
 const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x11, 0x22, 0x33]);
@@ -20,6 +21,7 @@ async function openThread(files: { name: string; type: string; data: Uint8Array 
   const shown = await app.texts();
   const picking = shown.includes("Attach");
   expect(shown.includes("Photo")).toBe(picking);
+  if (target !== "headless") return { app, thread, picking: false };
   if (picking) app.onPick(() => files);
   return { app, thread, picking };
 }

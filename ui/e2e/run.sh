@@ -65,7 +65,17 @@ console.log(`the hub serves the app at / and its ${files.length} files`);
 ' || { grep -iE 'hub-assets|nsh|error' "$LOG" | tail -40 >&2; exit 1; }
 fi
 
-SM_BASE_URL=$BASE GEN=$GEN EXAMPLES=$REPO/crates/protocol/schemas/turn-event/examples node --input-type=module -e '
+# The target the tests run on (`--target web|tui|...`; none: headless), for tests that can only
+# answer the system's own dialogs headless (app.onPick).
+TARGET=headless
+prev=
+for arg in "$@"; do
+  [[ $prev == --target ]] && TARGET=$arg
+  [[ $arg == --target=* ]] && TARGET=${arg#--target=}
+  prev=$arg
+done
+
+SM_TARGET=$TARGET SM_BASE_URL=$BASE GEN=$GEN EXAMPLES=$REPO/crates/protocol/schemas/turn-event/examples node --input-type=module -e '
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 const base = process.env.SM_BASE_URL;
 const call = async (method, path, { token, body } = {}) => {
@@ -121,7 +131,7 @@ const examples = {};
 for (const file of readdirSync(process.env.EXAMPLES)) {
   if (file.endsWith(".json")) examples[file.slice(0, -5)] = JSON.parse(readFileSync(`${process.env.EXAMPLES}/${file}`, "utf8"));
 }
-const env = { base, ownerToken, minter: granted.body.credential, minterId: granted.body.machine_id, examples, members };
+const env = { target: process.env.SM_TARGET, base, ownerToken, minter: granted.body.credential, minterId: granted.body.machine_id, examples, members };
 writeFileSync(process.env.GEN, `// Written by ui/e2e/run.sh for one run; never committed.\nexport const env: any = ${JSON.stringify(env)};\n`);
 '
 

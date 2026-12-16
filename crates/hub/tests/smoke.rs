@@ -272,3 +272,54 @@ fn the_app_is_at_the_root() {
         api.body
     );
 }
+
+/// M7-009b: with dev fixtures on, a page on a loopback origin may call the hub (a preflight gets
+/// `204` and an answer is marked readable); any other origin, or a hub without dev fixtures, gets
+/// no CORS headers.
+#[test]
+fn cors_is_for_loopback_pages_and_only_with_dev_fixtures() {
+    let dev_on = std::env::var("HUB_DEV_FIXTURES").map_or(true, |v| v.trim() != "0");
+    let page = "http://127.0.0.1:5173";
+
+    let preflight = send(
+        "OPTIONS",
+        "/v1/threads",
+        &[
+            ("Origin", page),
+            ("Access-Control-Request-Method", "POST"),
+            (
+                "Access-Control-Request-Headers",
+                "authorization, content-type",
+            ),
+        ],
+        "",
+    );
+    let answer = get("/healthz", &[("Origin", page)]);
+    let other = get("/healthz", &[("Origin", "http://evil.example")]);
+    assert_eq!(other.header("access-control-allow-origin"), None);
+
+    if dev_on {
+        assert_eq!(preflight.status, 204, "preflight: {}", preflight.body);
+        assert_eq!(preflight.header("access-control-allow-origin"), Some(page));
+        assert_eq!(
+            preflight.header("access-control-allow-headers"),
+            Some("authorization, content-type")
+        );
+        assert!(
+            preflight
+                .header("access-control-allow-methods")
+                .is_some_and(|methods| methods.contains("POST"))
+        );
+        assert_eq!(answer.status, 200);
+        assert_eq!(answer.header("access-control-allow-origin"), Some(page));
+        assert!(
+            answer
+                .header("access-control-expose-headers")
+                .is_some_and(|exposed| exposed.contains("x-request-id"))
+        );
+    } else {
+        assert_ne!(preflight.status, 204);
+        assert_eq!(preflight.header("access-control-allow-origin"), None);
+        assert_eq!(answer.header("access-control-allow-origin"), None);
+    }
+}

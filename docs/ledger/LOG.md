@@ -403,3 +403,4 @@
 2026-12-16 wave F part 40: M7-009b5 done (attachments in the app's composer: Attach and Photo, refused before upload when empty or over 20 MB, uploaded to the hub's signed address and sent as file parts; none in the terminal, which has no picker). Leader did it itself.
 2026-12-16 wave F part 42: M7-009b7 done (the hub serves the nsh app at /, its service worker at /sw.js; /app redirects to /; the app takes the page's hub by its /healthz and opens what the address names). Leader did it itself.
 2026-12-16 wave F part 36: M7-009b2 done (the app's members screen: list for everyone; admins invite by GitHub login, revoke, change roles and remove with a second press; 2 nsh tests against a local hub with GitHub members from the mock). Leader did it itself.
+2026-12-16 wave F part 37: M7-009b1 done (dev-only CORS for loopback pages so the app's hub tests run in headless Chrome in CI; a deployed hub sends none). Leader did it itself.

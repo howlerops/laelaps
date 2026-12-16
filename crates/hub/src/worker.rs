@@ -216,6 +216,21 @@ async fn observe(State(env): State<AppState>, req: Request, next: Next) -> Respo
         header("cf-connecting-ip").as_deref(),
         dev_fixtures,
     );
+    // M7-009b: with dev fixtures on, a page on a loopback origin may call the hub.
+    let cors_origin =
+        crate::cors::allowed_origin(header("origin").as_deref(), dev_fixtures).map(str::to_owned);
+    if let Some(origin) = cors_origin.as_deref()
+        && crate::cors::is_preflight(&method, header("access-control-request-method").as_deref())
+    {
+        let mut response = StatusCode::NO_CONTENT.into_response();
+        let requested = header("access-control-request-headers");
+        for (name, value) in crate::cors::preflight_headers(origin, requested.as_deref()) {
+            if let Ok(value) = HeaderValue::from_str(&value) {
+                response.headers_mut().insert(name, value);
+            }
+        }
+        return response;
+    }
     let mut refused = None;
     if let Some((limiter, key)) = limited
         && !crate::ratelimit::check(&env, limiter, key).await
@@ -231,6 +246,13 @@ async fn observe(State(env): State<AppState>, req: Request, next: Next) -> Respo
     };
     if let Ok(value) = HeaderValue::from_str(&id) {
         response.headers_mut().insert(REQUEST_ID_HEADER, value);
+    }
+    if let Some(origin) = cors_origin.as_deref() {
+        for (name, value) in crate::cors::response_headers(origin) {
+            if let Ok(value) = HeaderValue::from_str(&value) {
+                response.headers_mut().insert(name, value);
+            }
+        }
     }
     let status = response.status().as_u16();
     let elapsed = worker::Date::now().as_millis().saturating_sub(started);

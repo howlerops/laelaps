@@ -8520,6 +8520,27 @@ items:
       - "node --test ui/sw.test.mjs"
       - "bash ui/e2e/run.sh"
 
+  - id: M7-009b1
+    title: "Dev-only CORS on the hub so ui/e2e runs in a browser in CI"
+    milestone: M7
+    phase: P4
+    lane: client
+    priority: 1
+    owner: leader
+    status: "done"
+    evidence: 'crates/hub/src/cors.rs: only a loopback page origin (http://127.0.0.1, localhost or [::1], any port) and only with DEV_FIXTURES gets CORS; a preflight is a 204 before rate limiting, other answers get the headers beside x-request-id. 3 unit tests; hub-test smoke 6 passed with and without fixtures (the cors smoke test checks both). CI ui job runs ui/e2e/run.sh --target web in headless Chrome, green on the PR. Report: docs/ledger/reports/M7-009b1.md'
+    blocked_on: null
+    deps: [M7-009a]
+    context:
+      - 'crates/hub/src/worker.rs'
+      - 'ui/e2e/run.sh'
+    acceptance:
+      - "The hub answers CORS preflights from a loopback page only with DEV_FIXTURES; a deployed hub sends no CORS headers"
+      - "ui/e2e runs with --target web in CI"
+    verify:
+      - 'bash scripts/hub-test.sh smoke'
+
+
   - id: M7-010
     title: "Freeze crates/client-gpui on branch gpui-final; remove it and its CI jobs from main"
     milestone: M7
