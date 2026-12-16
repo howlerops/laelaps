@@ -1,0 +1,559 @@
+{
+  "$defs": {
+    "Command": {
+      "additionalProperties": false,
+      "properties": {
+        "argument_hint": {
+          "description": "Shown after the command name, e.g. `<issue number>`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "prompt": {
+          "description": "The prompt; `$ARGUMENTS` stands for what follows the command.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "prompt"
+      ],
+      "type": "object"
+    },
+    "Harness": {
+      "additionalProperties": false,
+      "properties": {
+        "args": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "command": {
+          "description": "A command that speaks ACP on stdio, e.g. `omp`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "env": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "registry": {
+          "description": "ACP Registry id, e.g. `claude-agent-acp`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "version": {
+          "description": "A pinned version (registry or package).",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Hook": {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "description": "A shell command run in the workspace.",
+          "type": "string"
+        },
+        "event": {
+          "$ref": "#/$defs/HookEvent"
+        },
+        "matcher": {
+          "description": "Tool name pattern for the tool events (e.g. `Bash`, `Edit|Write`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timeout_secs": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "event",
+        "command"
+      ],
+      "type": "object"
+    },
+    "HookEvent": {
+      "enum": [
+        "session_start",
+        "user_prompt_submit",
+        "pre_tool_use",
+        "post_tool_use",
+        "stop",
+        "subagent_stop"
+      ],
+      "type": "string"
+    },
+    "McpServer": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "args": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "command": {
+              "type": "string"
+            },
+            "env": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "type": {
+              "const": "stdio",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "command"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Streamable HTTP. Auth headers for managed agents are injected by the outbound\nhandler, so they are usually left out here.",
+          "properties": {
+            "headers": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "type": {
+              "const": "http",
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "url"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "headers": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "type": {
+              "const": "sse",
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "url"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "NetProfile": {
+      "enum": [
+        "public",
+        "tailnet",
+        "wireguard",
+        "cloudflare-tunnel",
+        "gateway"
+      ],
+      "type": "string"
+    },
+    "Network": {
+      "additionalProperties": false,
+      "description": "Egress. Each field overrides the one before it when set; lists replace, never append.",
+      "properties": {
+        "allow": {
+          "description": "Allowed hostnames (`*.example.com` for subdomains).",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "deny": {
+          "description": "Denied hostnames, checked before `allow`.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "locked": {
+          "description": "When true, later layers may not change `network`.",
+          "type": "boolean"
+        },
+        "profile": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NetProfile"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "settings": {
+          "description": "The profile's own settings (a tailnet tag, a gateway host), by profile."
+        }
+      },
+      "type": "object"
+    },
+    "Policy": {
+      "additionalProperties": false,
+      "description": "The approval policy. Fields override like [`Network`].",
+      "properties": {
+        "allow": {
+          "description": "Tool patterns allowed without asking, on top of the preset.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "deny": {
+          "description": "Tool patterns always refused.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "locked": {
+          "description": "When true, later layers may not change `policy`.",
+          "type": "boolean"
+        },
+        "preset": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PolicyPreset"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PolicyPreset": {
+      "oneOf": [
+        {
+          "const": "ask",
+          "description": "Ask for every tool call that writes or runs.",
+          "type": "string"
+        },
+        {
+          "const": "auto-read",
+          "description": "Reads are allowed without asking.",
+          "type": "string"
+        },
+        {
+          "const": "auto-edit",
+          "description": "Reads and file edits in the workspace are allowed.",
+          "type": "string"
+        },
+        {
+          "const": "auto-all",
+          "description": "Everything is allowed (sandboxes only).",
+          "type": "string"
+        }
+      ]
+    },
+    "Prompt": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "template": {
+          "description": "The template; `{{name}}` placeholders are filled when it is used.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "template"
+      ],
+      "type": "object"
+    },
+    "Skill": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "git": {
+          "description": "A git repository holding the skill.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "A folder in the workspace (relative to the repo root).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rev": {
+          "description": "A pinned commit, tag or branch for `git`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "subdir": {
+          "description": "The folder inside `git`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Subagent": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "model_hint": {
+          "description": "e.g. `opus`, `haiku`; harnesses map it to a model they have.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "prompt": {
+          "description": "The subagent's system prompt.",
+          "type": "string"
+        },
+        "tools": {
+          "description": "Tools it may use; empty means the harness default.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "description",
+        "prompt"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "One Loadout layer, or the merged result.",
+  "properties": {
+    "commands": {
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Command"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "description": "Slash commands.",
+      "type": "object"
+    },
+    "env": {
+      "additionalProperties": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "description": "Environment for the harness. Values are plain text; secrets come from the outbound\nhandler, never from here.",
+      "type": "object"
+    },
+    "harness": {
+      "description": "The harness a session starts with, by its key in `harnesses` (omp by default).",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "harness_plugins": {
+      "additionalProperties": true,
+      "description": "Harness-native plugins, per harness key (Claude marketplaces, pi packages, omp\nextensions), passed to that harness's renderer untouched.",
+      "type": "object"
+    },
+    "harnesses": {
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Harness"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "description": "ACP harnesses: an ACP Registry id, or a command.",
+      "type": "object"
+    },
+    "hooks": {
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Hook"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "description": "Lifecycle hooks.",
+      "type": "object"
+    },
+    "mcp_servers": {
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/McpServer"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "description": "MCP servers, passed per session in ACP `session/new.mcpServers`.",
+      "type": "object"
+    },
+    "network": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Network"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Egress for the session's workspace."
+    },
+    "policy": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Policy"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The approval policy."
+    },
+    "prompts": {
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Prompt"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "description": "Saved prompt templates.",
+      "type": "object"
+    },
+    "skills": {
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Skill"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "description": "Agent Skills (`SKILL.md` folders).",
+      "type": "object"
+    },
+    "subagents": {
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Subagent"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "description": "Subagents the harness may delegate to.",
+      "type": "object"
+    },
+    "version": {
+      "description": "Schema version; 1.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    }
+  },
+  "title": "Loadout",
+  "type": "object"
+}

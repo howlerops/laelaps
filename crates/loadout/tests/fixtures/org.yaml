@@ -1,0 +1,35 @@
+# The org layer: every key of plan §4.6.
+version: 1
+harness: omp
+harnesses:
+  omp: { command: omp, args: [acp] }
+  claude: { registry: claude-agent-acp, version: "0.9.2" }
+  opencode: { command: opencode, args: [acp] }
+skills:
+  planning: { description: Plan before coding, git: "https://github.com/example/skills.git", rev: v1.2.0, subdir: planning }
+  house-style: { path: .agents/skills/house-style }
+mcp_servers:
+  fleet: { type: http, url: "https://hub.example.com/mcp/fleet" }
+  docs: { type: stdio, command: docs-mcp, args: [--readonly], env: { DOCS_ROOT: /docs } }
+commands:
+  review: { description: Review the diff, argument_hint: "<base>", prompt: "Review the changes since $ARGUMENTS." }
+prompts:
+  bug: { description: Bug report, template: "Fix {{issue}} and add a test." }
+subagents:
+  reviewer: { description: Reviews diffs, prompt: You review code., model_hint: opus, tools: [Read, Grep] }
+hooks:
+  fmt: { event: post_tool_use, matcher: "Edit|Write", command: cargo fmt --all, timeout_secs: 60 }
+harness_plugins:
+  claude: { marketplaces: [{ name: omc, git: "https://github.com/Yeachan-Heo/oh-my-claudecode.git" }], plugins: ["oh-my-claudecode@omc"] }
+  pi: { packages: ["npm:context-mode"] }
+network:
+  profile: public
+  allow: [github.com, "*.githubusercontent.com", crates.io, static.crates.io]
+  deny: [gist.github.com]
+policy:
+  preset: auto-read
+  deny: ["Bash(rm -rf*)"]
+  locked: true
+env:
+  RUST_BACKTRACE: "1"
+  CI: "true"

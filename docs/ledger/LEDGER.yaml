@@ -5844,6 +5844,7 @@ items:
     title: 'loadout: schema, merge, JSON Schema export'
     milestone: M5
     phase: P5
+    status: "done"
     deps: [M0-002]
     paths:
       - 'crates/loadout/src/schema*'
@@ -5856,6 +5857,7 @@ items:
       - 'Parses all §4.6 keys incl. harness_plugins, network, policy; org→workspace→task precedence tests; schema exported'
     verify:
       - 'cargo test -p loadout --test merge'
+    evidence: 'loadout::schema (all plan 4.6 keys: harness(es), skills, mcp_servers, commands, prompts, subagents, hooks, harness_plugins, network, policy, env; unknown keys rejected; validate) and loadout::merge (org, workspace, task: scalars override, named entries replaced by key or removed with null, network/policy fields override with lists replacing, locked sections refuse later changes). JSON Schema checked in at crates/loadout/schema/loadout.schema.json and kept current by the test. merge 6 passed; wasm32 build ok. Report: docs/ledger/reports/M5-001.md'
 
   - id: M5-002
     title: 'loadout render: claude'
