@@ -114,7 +114,7 @@ name = "links"
 required-features = ["live"]
 
 [[test]]
-name = "signin"
+name = "email_signin"
 required-features = ["live"]
 
 # Native (no `live` feature): redaction, bounded catch-up and state compaction over ThreadCore.
@@ -140,10 +140,6 @@ required-features = ["live"]
 
 [[test]]
 name = "subscribe_ticket"
-required-features = ["live"]
-
-[[test]]
-name = "oauth"
 required-features = ["live"]
 
 [[test]]

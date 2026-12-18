@@ -53,7 +53,6 @@ flows_scratch_created=0
 A2A_DIR=$(cd "$HUB_DIR/../a2a-worker" && pwd)
 a2a_scratch_created=0
 [[ -e $A2A_DIR/.wrangler ]] || a2a_scratch_created=1
-a2a_dev_vars_created=0
 
 stop_wrangler() {
   local pid=$1
@@ -81,7 +80,6 @@ cleanup() {
   if (( scratch_created )); then rm -rf "$HUB_DIR/.wrangler"; fi
   if (( flows_scratch_created )); then rm -rf "$FLOWS_DIR/.wrangler"; fi
   if (( a2a_scratch_created )); then rm -rf "$A2A_DIR/.wrangler"; fi
-  if (( a2a_dev_vars_created )); then rm -f "$A2A_DIR/.dev.vars"; fi
   rm -rf "$STATE"
   exit "$status"
 }
@@ -142,34 +140,11 @@ export ANDROID_PACKAGE_NAME=dev.sprite.machine.test
 ANDROID_SHA256_CERT_FINGERPRINTS=$(printf 'AB:%.0s' $(seq 1 31))AB
 export ANDROID_SHA256_CERT_FINGERPRINTS
 
-# M2-003b: for the oauth suite only, a mock GitHub (served by the test process on a free local port),
-# a fake client id and a random per-run client secret (never a real one). The hub gets them as --var
-# (GITHUB_API_BASE points at the mock), the test process as env vars.
-github_args=()
-if [[ $name == oauth ]]; then
-  GITHUB_CLIENT_ID=test-client-id
-  GITHUB_CLIENT_SECRET=$(od -An -tx1 -N24 /dev/urandom | tr -d ' \n')
-  MOCK_GITHUB_PORT=$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
-  export GITHUB_CLIENT_ID GITHUB_CLIENT_SECRET MOCK_GITHUB_PORT
-  github_args=(--var "GITHUB_CLIENT_ID:$GITHUB_CLIENT_ID" --var "GITHUB_CLIENT_SECRET:$GITHUB_CLIENT_SECRET" \
-    --var "GITHUB_API_BASE:http://127.0.0.1:$MOCK_GITHUB_PORT")
-  # M2-003f: a random per-run login for the bootstrap owner (never a real one): its first GitHub
-  # sign-in links the owner (tests/oauth.rs). Lowercase, as the hub reads it.
-  BOOTSTRAP_OWNER_GITHUB_LOGIN=boss-$(od -An -tx1 -N4 /dev/urandom | tr -d ' \n')
-  export BOOTSTRAP_OWNER_GITHUB_LOGIN
-  github_args+=(--var "BOOTSTRAP_OWNER_GITHUB_LOGIN:$BOOTSTRAP_OWNER_GITHUB_LOGIN")
-  # M2-004b: the GitHub sign-in routes run in the A2A Worker, which --var never reaches (only the
-  # first Worker of a session gets them). It reads the same values from a per-run .dev.vars beside
-  # its wrangler.toml (gitignored, removed on exit). A .dev.vars this script did not write is
-  # never overwritten.
-  [[ ! -e $A2A_DIR/.dev.vars ]] || fail "$A2A_DIR/.dev.vars exists; move it aside for the oauth suite"
-  a2a_dev_vars_created=1
-  (umask 077 && printf '%s="%s"\n' \
-    GITHUB_CLIENT_ID "$GITHUB_CLIENT_ID" GITHUB_CLIENT_SECRET "$GITHUB_CLIENT_SECRET" \
-    GITHUB_API_BASE "http://127.0.0.1:$MOCK_GITHUB_PORT" \
-    BOOTSTRAP_OWNER_GITHUB_LOGIN "$BOOTSTRAP_OWNER_GITHUB_LOGIN" >"$A2A_DIR/.dev.vars") \
-    || fail "write $A2A_DIR/.dev.vars"
-fi
+# The email sign-in: a made-up allowed address (never a real one). The hub gets it as a --var and
+# the test process as an env var (tests/email_signin.rs). wrangler dev keeps the sign-in mail in a
+# local file; with DEV_FIXTURES=1 the start answer also carries the link.
+SIGNIN_EMAIL=signin-test@example.com
+export SIGNIN_EMAIL
 
 PORT=$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
 BASE="http://127.0.0.1:$PORT"
@@ -187,7 +162,8 @@ start_wrangler() {
     --var "VAPID_PRIVATE_KEY:$VAPID_PRIVATE_KEY" --var "VAPID_PUBLIC_KEY:$VAPID_PUBLIC_KEY" \
     --var "APPLE_TEAM_ID:$APPLE_TEAM_ID" --var "APPLE_BUNDLE_ID:$APPLE_BUNDLE_ID" \
     --var "ANDROID_PACKAGE_NAME:$ANDROID_PACKAGE_NAME" \
-    --var "ANDROID_SHA256_CERT_FINGERPRINTS:$ANDROID_SHA256_CERT_FINGERPRINTS" "${github_args[@]}" \
+    --var "ANDROID_SHA256_CERT_FINGERPRINTS:$ANDROID_SHA256_CERT_FINGERPRINTS" \
+    --var "SIGNIN_EMAIL:$SIGNIN_EMAIL" \
     --show-interactive-dev-session=false) >>"$LOG" 2>&1 </dev/null &
   echo $! >"$STATE/wrangler.pid"
 }

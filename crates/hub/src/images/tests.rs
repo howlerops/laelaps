@@ -5,8 +5,8 @@ use serde_json::{Value, json};
 
 use super::{assign_default, gate, handle, set_workspace_image, valid_sbom_key, valid_tag};
 use crate::auth::Principal;
-use crate::auth::github_tests::{Fake, block_on, seed_org};
 use crate::auth::service::issue_session;
+use crate::auth::test_db::{Fake, block_on, seed_org};
 use crate::db::Db;
 use crate::threads::ApiError;
 

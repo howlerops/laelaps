@@ -2,8 +2,8 @@
 //!
 //! - `GET /v1/members` (viewer): the caller's org members.
 //! - `POST /v1/invites {github_login, role?}` (admin): invite a GitHub login. The role may not
-//!   exceed the inviter's own. The invite is accepted by the first GitHub sign-in of that account
-//!   (`auth::github`), which makes them a member.
+//!   exceed the inviter's own. GitHub sign-in, which accepted invites, is gone (the email sign-in
+//!   lets one address in), so an invite is recorded but nobody can accept it for now.
 //! - `GET /v1/invites` (admin), `DELETE /v1/invites/{id}` (admin): open invites, revoke one.
 //! - `PATCH /v1/members/{user_id} {role}`, `DELETE /v1/members/{user_id}` (admin): change a role
 //!   or remove a member. Never above your own role, never yourself (so an org keeps an owner),
@@ -17,7 +17,6 @@
 use serde_json::{Value, json};
 
 use crate::audit::{self, Event};
-use crate::auth::github::{INVITE_TTL_MS, is_valid_login};
 use crate::auth::policy::{OrgPolicy, member_policy};
 use crate::auth::token::new_id;
 use crate::auth::{Principal, authenticate};
@@ -29,6 +28,28 @@ pub mod routes;
 
 #[cfg(test)]
 mod tests;
+
+/// An invite lives this long.
+pub const INVITE_TTL_MS: i64 = 14 * 24 * 60 * 60 * 1000;
+
+/// A GitHub login: 1-39 characters of `[A-Za-z0-9-]`, no leading or trailing hyphen.
+pub fn is_valid_login(login: &str) -> bool {
+    (1..=39).contains(&login.len())
+        && login
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        && !login.starts_with('-')
+        && !login.ends_with('-')
+}
+
+/// The hourly cron's work: drops expired invites. Returns how many.
+pub async fn purge_expired_invites(db: &impl Db, now_ms: i64) -> Result<u64, DbError> {
+    db.execute(
+        "DELETE FROM org_invites WHERE expires_at_ms < ?",
+        &[now_ms.into()],
+    )
+    .await
+}
 
 fn db_failure(error: DbError) -> ApiError {
     ApiError::internal(format!("members: {error}"))

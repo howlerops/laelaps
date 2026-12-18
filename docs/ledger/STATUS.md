@@ -2,7 +2,7 @@
 
 _Rewritten by `scripts/ledger-status.py` on every ledger commit._
 
-done 291/345 (59 dropped) · in-flight — · blocked 7 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
+done 291/346 (60 dropped) · in-flight M2-003g · blocked 7 (human: M0-014, M0-020, M2B-020, M6-002, M2-003h, M7-005a) · attempts 179/400
 
 ## Per phase
 
@@ -11,7 +11,7 @@ done 291/345 (59 dropped) · in-flight — · blocked 7 (human: M0-014, M0-020, 
 | P0 | 12 | 12 | 0 |
 | P1 | 37 | 37 | 0 |
 | P2 | 81 | 78 | 0 |
-| P3 | 68 | 68 | 0 |
+| P3 | 69 | 68 | 1 |
 | P4 | 78 | 53 | 0 |
 | P5 | 36 | 28 | 0 |
 | P6 | 28 | 14 | 0 |
@@ -24,6 +24,12 @@ done 291/345 (59 dropped) · in-flight — · blocked 7 (human: M0-014, M0-020, 
 | M2B-006b | worker | rust | blocked | Confirm goose ACP invocation (goose acp) against a real goose binary; a real session/new per harness with logins |
 | M2B-020 | human | rust | blocked | Real-device check: Herdr phone app on your laptop omp session, plus a push approval from the hub |
 | M7-005a | human | rust | blocked | Run sm under a real Herdr (hc) on your Mac or Linux box: the sm template opens a pane, its status dot follows the agent |
+
+## P3 open items
+
+| Item | Owner | Lane | Status | Title |
+| ---- | ----- | ---- | ------ | ----- |
+| M2-003g | leader | rust | review | Email magic-link sign-in for one allowed address (SIGNIN_EMAIL) replaces GitHub sign-in, the browser device code and the sm rc sign-in links |
 
 ## P4 open items
 
@@ -51,7 +57,7 @@ done 291/345 (59 dropped) · in-flight — · blocked 7 (human: M0-014, M0-020, 
 | M2B-016 | worker | rust | todo | Handoff: Continue in cloud (local → sandbox workspace) |
 | M2B-017 | worker | rust | todo | Handoff: Pull to my computer (cloud → local) |
 | M4-review | leader | rust | todo | M4 exit review |
-| M2-003d | human | rust | blocked | Create the GitHub OAuth App for the hub and set its secrets |
+| M2-003h | human | rust | blocked | Set the hub's SIGNIN_EMAIL secret and bring up hub.howlerops.com (email sign-in, M2-003g) |
 | M7-011 | worker | rust | todo | Workspace image ships omp (Bun) and hc; a sandbox shows up as a Herdr machine via sm connect |
 | M7-012 | worker | client | todo | nsh app: sandbox screens (checkpoint timeline, terminal, files, preview and lifecycle, credentials and egress allowlist); was M4-011a-e |
 
@@ -105,5 +111,5 @@ done 291/345 (59 dropped) · in-flight — · blocked 7 (human: M0-014, M0-020, 
 | M2B-006b | P2 | On a machine with goose installed (github.com/block/goose releases), run `goose --version` and start `goose acp`, send one ACP initialize line ({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}) and paste the first reply line. The leader could not run a downloaded goose binary here (permission check). The other five harnesses answered initialize in M2B-006a; session/new with a real login is covered by the real-device check M2B-020. |
 | M2B-020 | P2 | After the hub is deployed (M2-015d): install sm and omp on your laptop (`sm setup`), run `sm login` and approve it on your phone, run `sm rc` in a real repo and start omp in a Herdr pane. On your phone, open the session in the Herdr app and in the hub page, answer one approval from the push notification, close the laptop lid and reopen. Note any gaps. |
 | M6-002 | P7 | Create a Cloudflare API token scoped to the promotion target account (it may be a different account from the hub's): Account → Workers Scripts Edit, Containers Edit (or "Cloudchamber"), Workers R2 Storage Edit and D1 Edit if the promoted service uses them; Zone → Workers Routes Edit only for a custom domain. Enter it in the app's org settings (stored encrypted, M2-002). Record its scopes (no secret) in docs/ops/deploy-tokens.md. Never paste it into chat. |
-| M2-003d | P4 | github.com → Settings → Developer settings → OAuth Apps → New. Homepage = the hub URL, callback = <hub>/auth/github/callback. Then in crates/a2a-worker (it serves GitHub sign-in since M2-004b): `wrangler secret put GITHUB_CLIENT_SECRET --env production`, add GITHUB_CLIENT_ID and HUB_PUBLIC_URL to its `[env.production.vars]`; in crates/hub: `wrangler d1 migrations apply DB`. Leave GITHUB_API_BASE unset. Needs M2-014 (Cloudflare resources) first. |
+| M2-003h | P4 | After M2-003g is merged and deployed: from crates/hub run `wrangler secret put SIGNIN_EMAIL --env production` and type the address (never commit it). The deploy creates the Custom Domain hub.howlerops.com (howlerops.com must be a zone on the same Cloudflare account). Optionally set the repo variable HUB_URL to https://hub.howlerops.com. Open https://hub.howlerops.com, enter the address, follow the mailed link. The A2A Worker's old GitHub secrets/vars (GITHUB_CLIENT_SECRET, GITHUB_CLIENT_ID, BOOTSTRAP_OWNER_GITHUB_LOGIN) can be deleted. |
 | M7-005a | P2 | Install Herdr (hc) on your Mac or Linux box, then follow spikes/herdr/README.md: add the sm template, open a pane, run a prompt and an approval in it, and watch the status dot. Note anything that looks wrong. |

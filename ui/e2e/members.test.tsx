@@ -1,6 +1,6 @@
 // Ported from web/tests/members.spec.js: an admin sees everyone, invites by GitHub login, changes
-// roles and removes members; a viewer sees the list and nothing to change. The members are real
-// GitHub sign-ins through the hub's mock GitHub, made by ui/e2e/run.sh (env.members).
+// roles and removes members; a viewer sees the list and nothing to change. The members' sessions
+// are issued by the owner (POST /v1/auth/sessions) in ui/e2e/run.sh (env.members).
 import { expect, open, test } from "nsh/test";
 import { api, storage, unique } from "./hubapi";
 import { env } from "./env.gen";
@@ -9,9 +9,9 @@ const APP = "../App.tsx";
 const { admin, member, removable, viewer } = env.members;
 const idOf = (m: any): string => m.session.user.id;
 
-const roleOf = async (token: string, login: string) => {
+const roleOf = async (token: string, userId: string) => {
   const listed = await api("GET", "/v1/members", { token });
-  return (listed.body.members.find((m: any) => m.github_login === login) || {}).role;
+  return (listed.body.members.find((m: any) => m.user_id === userId) || {}).role;
 };
 
 async function membersScreen(who: any) {
@@ -34,7 +34,7 @@ async function poll<T>(read: () => Promise<T>, want: T, timeout = 15000): Promis
 test("an admin sees everyone, invites by GitHub login, changes roles and removes members", async () => {
   expect(admin.session.role).toBe("admin");
   const app = await membersScreen(admin);
-  await app.waitFor(`text:/@${member.login} · member$/`, { timeout: 15000 });
+  await app.waitFor(`text:/${member.name} · member$/`, { timeout: 15000 });
   await app.waitFor(`id:member-${idOf(removable)}`, { timeout: 15000 });
   await app.waitFor("id:invite-login", { timeout: 15000 });
 
@@ -67,10 +67,10 @@ test("an admin sees everyone, invites by GitHub login, changes roles and removes
   expect(after.body.invites.map((i: any) => i.github_login)).not.toContain(invited);
 
   // Change a role: the hub has it, and the row shows it.
-  expect(await roleOf(admin.session.token, member.login)).toBe("member");
+  expect(await roleOf(admin.session.token, idOf(member))).toBe("member");
   await app.press(`id:role-${idOf(member)}-viewer`);
-  expect(await poll(() => roleOf(admin.session.token, member.login), "viewer")).toBe("viewer");
-  await app.waitFor(`text:/@${member.login} · viewer$/`, { timeout: 15000 });
+  expect(await poll(() => roleOf(admin.session.token, idOf(member)), "viewer")).toBe("viewer");
+  await app.waitFor(`text:/${member.name} · viewer$/`, { timeout: 15000 });
 
   // Remove asks first (Cancel takes it back), and the removed member's session stops working.
   expect((await api("GET", "/v1/members", { token: removable.session.token })).status).toBe(200);
@@ -87,7 +87,7 @@ test("an admin sees everyone, invites by GitHub login, changes roles and removes
 
 test("a viewer sees the list and nothing to change", async () => {
   const app = await membersScreen(viewer);
-  await app.waitFor(`text:/@${viewer.login} · viewer$/`, { timeout: 15000 });
+  await app.waitFor(`text:/${viewer.name} · viewer$/`, { timeout: 15000 });
   await app.waitFor(`id:member-${idOf(admin)}`, { timeout: 15000 });
   await app.waitFor("text:Only admins can invite or change members.", { timeout: 15000 });
   await app.waitFor("id:invite-login", { state: "gone", timeout: 1000 });

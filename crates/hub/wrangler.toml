@@ -22,6 +22,18 @@ ANDROID_SHA256_CERT_FINGERPRINTS = ""
 # it at GET /v1/push/vapid-public-key. Without the secret that route answers 503 (M2-011b).
 # The `sub` claim of the VAPID JWT: a contact for the push service operators.
 VAPID_SUBJECT = "mailto:push@sprite-machine.invalid"
+# The hub's public origin, used in the email sign-in link (auth::email). Empty = the request's own
+# Host (http for loopback), which is right for wrangler dev on any port.
+HUB_PUBLIC_URL = ""
+# SIGNIN_EMAIL, the one address the email sign-in lets in, is never in this file (the repo is
+# public): production sets it as a Worker secret, scripts/hub-test.sh passes a made-up one with
+# --var. Without it POST /v1/auth/email/start answers 503 not_configured.
+
+# The email sign-in mails its link through Cloudflare Email Sending (auth::email). No
+# allowed_destination_addresses: the allowed address is a secret, and the hub only ever mails
+# SIGNIN_EMAIL. wrangler dev keeps the mail in a local file instead of sending it.
+[[send_email]]
+name = "EMAIL"
 
 [build]
 # The `wasm-release` profile (root Cargo.toml: opt-level "z", lto, codegen-units 1, strip off;
@@ -150,15 +162,16 @@ simple = { limit = 30, period = 60 }
 [assets]
 directory = ".assets"
 binding = "ASSETS"
-# /, /pair, /pair/device and /#/... are the app's one page (index.html): a navigation to /pair falls
-# back to index.html, and the app reads the address. Everything else goes to the Worker first,
-# except the app's own files, so the API (/v1), the /t/<id> deep-link redirect, the GitHub callback,
+# /, /signin (the email sign-in link lands there), /device (where `sm login` sends you to approve a
+# machine) and /#/... are the app's one page (index.html): a navigation to /signin falls back to
+# index.html, and the app reads the address. Everything else goes to the Worker first, except the
+# app's own files, so the API (/v1), the /t/<id> deep-link redirect,
 # the association documents, /healthz, /app (308 to /) and any unknown path keep the Worker's
 # answers (JSON 404), never the page. The app's files have digests in their names, so they are
 # matched by kind: a `*` here matches across `/` too, and no Worker route ends in .js, .wasm, .css
 # or .png (ids never do).
 not_found_handling = "single-page-application"
-run_worker_first = ["/*", "!/", "!/index.html", "!/pair", "!/pair/*", "!/sw.js", "!/manifest.webmanifest", "!/*.js", "!/*.wasm", "!/*.css", "!/*.png", "!/assets/*", "!/icons/*", "!/snippets.*", "!/browser.*"]
+run_worker_first = ["/*", "!/", "!/index.html", "!/signin", "!/device", "!/sw.js", "!/manifest.webmanifest", "!/*.js", "!/*.wasm", "!/*.css", "!/*.png", "!/assets/*", "!/icons/*", "!/snippets.*", "!/browser.*"]
 
 # ---- Dev only -----------------------------------------------------------------------------
 
@@ -172,11 +185,17 @@ DEV_FIXTURES = "1"
 # Deployed by .github/workflows/deploy-hub.yml: `wrangler d1 migrations apply DB --remote --env
 # production`, then `wrangler deploy --env production`. The Worker is named sm-hub-production.
 # The resources are the ones in docs/ops/hub.md. Secrets (MASTER_KEY, BOOTSTRAP_OWNER_TOKEN,
-# VAPID_PRIVATE_KEY, ATTACHMENT_SIGNING_KEY) are set with `wrangler secret put --env production`,
+# VAPID_PRIVATE_KEY, ATTACHMENT_SIGNING_KEY, SIGNIN_EMAIL, ...) are set with
+# `wrangler secret put --env production`,
 # never here. Needs the Workspace DO Worker `sm-workspace` (workers/workspace) and the Flow DO
 # Worker `sm-hub-flows-production` (crates/flows-worker) deployed first.
 
 [env.production]
+# The hub's own hostname (a Custom Domain: Cloudflare makes the DNS record and the certificate).
+# workers_dev stays on, so the workers.dev URL (the HUB_URL deploy health check) keeps answering;
+# with routes set, wrangler would otherwise turn it off.
+routes = [{ pattern = "hub.howlerops.com", custom_domain = true }]
+workers_dev = true
 # Same as the top-level [build] (a build command is not inherited into an environment).
 build = { command = "env ${HUB_WASM_TARGET_DIR:+CARGO_TARGET_DIR=$HUB_WASM_TARGET_DIR} worker-build --profile wasm-release && ${HUB_STRIP_BIN:-${CARGO_TARGET_DIR:-../../target}/debug/cli} wasm strip-names build/index_bg.wasm && bash ../../scripts/hub-assets.sh" }
 triggers = { crons = ["17 * * * *", "*/5 * * * *"] }
@@ -191,8 +210,12 @@ ANDROID_SHA256_CERT_FINGERPRINTS = ""
 # address stays out of this public repo: `wrangler secret put VAPID_SUBJECT --env production`.
 # The hub reads it with env.var(), which returns secrets too. Do not add it here: a var and a
 # secret with the same name clash on deploy.
-# GitHub sign-in vars (GITHUB_CLIENT_ID, BOOTSTRAP_OWNER_GITHUB_LOGIN) and its secret belong to the
-# A2A Worker, which serves those routes (crates/a2a-worker/wrangler.toml, M2-004b).
+# The email sign-in link's origin. SIGNIN_EMAIL is a Worker secret (`wrangler secret put
+# SIGNIN_EMAIL --env production`), never here.
+HUB_PUBLIC_URL = "https://hub.howlerops.com"
+
+[[env.production.send_email]]
+name = "EMAIL"
 
 [[env.production.durable_objects.bindings]]
 name = "WORKSPACE"
@@ -261,7 +284,7 @@ queue = "sm-hub-a2a-push-out"
 directory = ".assets"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
-run_worker_first = ["/*", "!/", "!/index.html", "!/pair", "!/pair/*", "!/sw.js", "!/manifest.webmanifest", "!/*.js", "!/*.wasm", "!/*.css", "!/*.png", "!/assets/*", "!/icons/*", "!/snippets.*", "!/browser.*"]
+run_worker_first = ["/*", "!/", "!/index.html", "!/signin", "!/device", "!/sw.js", "!/manifest.webmanifest", "!/*.js", "!/*.wasm", "!/*.css", "!/*.png", "!/assets/*", "!/icons/*", "!/snippets.*", "!/browser.*"]
 
 [[env.production.analytics_engine_datasets]]
 binding = "METRICS"

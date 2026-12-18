@@ -239,7 +239,7 @@ async fn run_rc(args: &[String]) -> Result<()> {
         continue_last: rc.continue_last,
         idle_timeout: rc.idle_timeout,
         timing: Timing::default(),
-        // The terminal gets the QR code and the URL; nothing else ever sees the link code.
+        // The terminal gets the hub's web address for the phone, as a QR code and a URL.
         signin: Some(std::sync::Arc::new(|block: &str| {
             use std::io::Write;
             let mut out = std::io::stdout().lock();

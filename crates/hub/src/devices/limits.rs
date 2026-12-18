@@ -9,8 +9,10 @@
 //! - `POST /v1/devices/token` (the runner's poll, M2B-005c): per `CF-Connecting-IP` (when
 //!   present) 60 per minute. Every call counts, since each one costs a D1 read.
 //!
-//! - `GET /v1/auth/github/authorize` (M2-003e): per `CF-Connecting-IP` (when present) 10 per
-//!   minute, since it is unauthenticated and writes a row.
+//! - `POST /v1/auth/email/start` (the email sign-in, `auth::email`): per `CF-Connecting-IP` (when
+//!   present; an IPv6 address counts by its /64) 5 per minute and 20 per hour; every call counts,
+//!   and the check and the count are one statement. The mails themselves are limited per address
+//!   in `auth::email::issue`.
 //!
 //! The clock is passed in. Expired pairings (after a grace period, so a late poll still sees
 //! `expired_token`) and old attempts are purged by [`purge`], from the cron trigger and
@@ -23,7 +25,8 @@ pub const APPROVE_FAILS_PER_MINUTE: i64 = 5;
 pub const APPROVE_FAILS_PER_HOUR: i64 = 20;
 pub const CODE_PER_IP_PER_MINUTE: i64 = 10;
 pub const TOKEN_PER_IP_PER_MINUTE: i64 = 60;
-pub const AUTHORIZE_PER_IP_PER_MINUTE: i64 = 10;
+pub const EMAIL_PER_IP_PER_MINUTE: i64 = 5;
+pub const EMAIL_PER_IP_PER_HOUR: i64 = 20;
 /// Live (pending, unexpired) pairings the hub holds at once.
 pub const MAX_PENDING: i64 = 1000;
 
@@ -183,10 +186,28 @@ pub async fn check_token(
     Ok(None)
 }
 
-/// Gate for `GET /v1/auth/github/authorize`: `Some` when `client_ip` already started
-/// [`AUTHORIZE_PER_IP_PER_MINUTE`] sign-ins in the last minute; an allowed call is counted. No IP
-/// (local dev, no Cloudflare in front) means no limit.
-pub async fn check_authorize(
+/// The key an address is limited by: an IPv4 address as it is, an IPv6 address by its /64 (one
+/// host usually holds a whole /64, so per-address keys would be free to rotate).
+pub fn ip_key(ip: &str) -> String {
+    let ip = ip.trim();
+    match ip.parse::<std::net::Ipv6Addr>() {
+        Ok(v6) if v6.to_ipv4_mapped().is_none() => {
+            let s = v6.segments();
+            format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
+        }
+        Ok(v6) => v6
+            .to_ipv4_mapped()
+            .map(|v4| v4.to_string())
+            .unwrap_or_default(),
+        Err(_) => ip.chars().take(64).collect(),
+    }
+}
+
+/// Gate for `POST /v1/auth/email/start`: `Some` when `client_ip` (its /64 for IPv6) is over its
+/// minute or hour window. An allowed call is counted by the same statement that checks it, so
+/// racing calls cannot both slip under the limit. No IP (local dev, no Cloudflare in front) means
+/// no limit.
+pub async fn check_email_start(
     db: &impl Db,
     client_ip: Option<&str>,
     now_ms: i64,
@@ -194,15 +215,37 @@ pub async fn check_authorize(
     let Some(ip) = client_ip.map(str::trim).filter(|ip| !ip.is_empty()) else {
         return Ok(None);
     };
-    let scope = format!("authorize:ip:{}", ip.chars().take(64).collect::<String>());
-    if let Some(hit) = over(db, &scope, now_ms, AUTHORIZE_PER_IP_PER_MINUTE, MINUTE_MS)
+    let scope = format!("email:ip:{}", ip_key(ip));
+    let counted = db
+        .execute(
+            "INSERT INTO device_attempts (scope, at_ms) SELECT ?, ? \
+             WHERE (SELECT COUNT(*) FROM device_attempts WHERE scope = ? AND at_ms > ?) < ? \
+             AND (SELECT COUNT(*) FROM device_attempts WHERE scope = ? AND at_ms > ?) < ?",
+            &[
+                scope.as_str().into(),
+                now_ms.into(),
+                scope.as_str().into(),
+                (now_ms - MINUTE_MS).into(),
+                EMAIL_PER_IP_PER_MINUTE.into(),
+                scope.as_str().into(),
+                (now_ms - HOUR_MS).into(),
+                EMAIL_PER_IP_PER_HOUR.into(),
+            ],
+        )
         .await
-        .map_err(db_failure)?
-    {
-        return Ok(Some(hit));
+        .map_err(db_failure)?;
+    if counted > 0 {
+        return Ok(None);
     }
-    record(db, &scope, now_ms).await?;
-    Ok(None)
+    let minute = over(db, &scope, now_ms, EMAIL_PER_IP_PER_MINUTE, MINUTE_MS)
+        .await
+        .map_err(db_failure)?;
+    let hour = over(db, &scope, now_ms, EMAIL_PER_IP_PER_HOUR, HOUR_MS)
+        .await
+        .map_err(db_failure)?;
+    Ok(Some(longer(minute, hour).unwrap_or(Limited {
+        retry_after_seconds: 1,
+    })))
 }
 
 /// Gate for `POST /v1/devices/code`: the per-IP window (when the proxy gave an IP) and the cap
@@ -212,18 +255,6 @@ pub async fn check_start(
     client_ip: Option<&str>,
     now_ms: i64,
 ) -> Result<Option<Limited>, ApiError> {
-    check_start_in(db, "device_pairings", client_ip, now_ms).await
-}
-
-/// [`check_start`] for a pairing table: `device_pairings` (machines) or `browser_pairings`
-/// (browser sign-in, M2-003c). The per-IP window is shared by both; the cap is per table.
-pub async fn check_start_in(
-    db: &impl Db,
-    table: &'static str,
-    client_ip: Option<&str>,
-    now_ms: i64,
-) -> Result<Option<Limited>, ApiError> {
-    debug_assert!(matches!(table, "device_pairings" | "browser_pairings"));
     let scope = client_ip
         .map(str::trim)
         .filter(|ip| !ip.is_empty())
@@ -237,10 +268,8 @@ pub async fn check_start_in(
     }
     let live = db
         .query(
-            &format!(
-                "SELECT COUNT(*) AS n, MIN(expires_at_ms) AS first_free FROM {table} \
-                 WHERE status = 'pending' AND expires_at_ms > ?"
-            ),
+            "SELECT COUNT(*) AS n, MIN(expires_at_ms) AS first_free FROM device_pairings \
+             WHERE status = 'pending' AND expires_at_ms > ?",
             &[now_ms.into()],
         )
         .await
@@ -272,20 +301,10 @@ pub async fn purge(db: &impl Db, now_ms: i64) -> Result<(u64, u64), ApiError> {
         )
         .await
         .map_err(db_failure)?;
-    // Browser sign-in (M2-003c): its pairings and the spent or expired link codes.
-    let browser = db
-        .execute(
-            "DELETE FROM browser_pairings WHERE expires_at_ms <= ?",
-            &[(now_ms - PAIRING_GRACE_MS).into()],
-        )
+    // The email sign-in's spent or expired tokens.
+    crate::auth::email::purge(db, now_ms, PAIRING_GRACE_MS)
         .await
         .map_err(db_failure)?;
-    db.execute(
-        "DELETE FROM signin_links WHERE expires_at_ms <= ?",
-        &[(now_ms - PAIRING_GRACE_MS).into()],
-    )
-    .await
-    .map_err(db_failure)?;
     let attempts = db
         .execute(
             "DELETE FROM device_attempts WHERE at_ms <= ?",
@@ -293,5 +312,5 @@ pub async fn purge(db: &impl Db, now_ms: i64) -> Result<(u64, u64), ApiError> {
         )
         .await
         .map_err(db_failure)?;
-    Ok((pairings + browser, attempts))
+    Ok((pairings, attempts))
 }

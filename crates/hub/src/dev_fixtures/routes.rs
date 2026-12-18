@@ -11,6 +11,7 @@ use protocol::turn_event::is_valid_id;
 use serde_json::{Value, json};
 use worker::Method;
 
+use super::iso;
 use crate::auth::routes::error_response;
 use crate::auth::service::parse_body;
 use crate::auth::token::new_id;
@@ -18,7 +19,6 @@ use crate::auth::{authenticate, dev_fixtures_enabled};
 use crate::db::d1::D1;
 use crate::db::queries::claim_thread_host;
 use crate::db::{Db, Role};
-use crate::devices::signin::iso;
 use crate::machines::internal::{THREAD_BINDING, call};
 use crate::tasks::index::IndexRow;
 use crate::tasks::store;

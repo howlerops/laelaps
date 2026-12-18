@@ -6,6 +6,8 @@
 //! | `POST /v1/auth/sessions`               | admin (an owner or admin issues a session)       |
 //! | `DELETE /v1/auth/sessions/current`     | any valid session (revokes itself)               |
 //! | `DELETE /v1/auth/sessions/{id}`        | admin                                            |
+//! | `POST /v1/auth/email/start`            | none; per-IP limited; always `202` (`email`)     |
+//! | `POST /v1/auth/email/redeem`           | none; the mailed token is the secret             |
 //! | `GET /v1/dev/audit?after=&limit=`      | admin, and 404 unless `DEV_FIXTURES=1`           |
 
 use axum::{
@@ -19,8 +21,8 @@ use serde_json::Value;
 use worker::Env;
 
 use super::policy::Policy;
-use super::service;
 use super::{Principal, authenticate, dev_fixtures_enabled};
+use super::{email, service};
 use crate::db::Role;
 use crate::db::d1::D1;
 use crate::router::{REQUEST_ID_HEADER, request_id};
@@ -36,6 +38,8 @@ pub fn auth_routes() -> Router<AppState> {
         .route("/v1/auth/sessions", post(issue))
         .route("/v1/auth/sessions/current", delete(revoke_current))
         .route("/v1/auth/sessions/{session_id}", delete(revoke_other))
+        .route("/v1/auth/email/start", post(email_start))
+        .route("/v1/auth/email/redeem", post(email_redeem))
         .route("/v1/dev/audit", get(dev_audit))
 }
 
@@ -211,4 +215,157 @@ async fn dev_audit(State(env): State<AppState>, req: Request) -> Response {
     }
     .await;
     respond(result, StatusCode::OK)
+}
+
+fn now_ms() -> i64 {
+    i64::try_from(worker::Date::now().as_millis()).unwrap_or(i64::MAX)
+}
+
+/// A var or secret (`env.var` reads both), trimmed; empty is none.
+fn var(env: &Env, name: &str) -> Option<String> {
+    env.var(name)
+        .ok()
+        .map(|value| value.to_string().trim().to_owned())
+        .filter(|value| !value.is_empty())
+}
+
+/// The hub's public origin: `HUB_PUBLIC_URL` when set, else the request's own `Host` (plain
+/// `http` only for loopback, local dev).
+pub(crate) fn hub_origin(env: &Env, headers: &HeaderMap) -> String {
+    if let Some(url) = var(env, "HUB_PUBLIC_URL") {
+        return url.trim_end_matches('/').to_owned();
+    }
+    let host = headers
+        .get("host")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("localhost");
+    let local =
+        host.starts_with("127.0.0.1") || host.starts_with("localhost") || host.starts_with("[::1]");
+    format!("{}://{host}", if local { "http" } else { "https" })
+}
+
+/// Mails the sign-in link. A failure is logged (without the address or the link) and not
+/// reported: the answer must not differ from the one for an address that is not allowed.
+async fn send_signin_mail(env: &Env, to: &str, link: &str) {
+    let sender = match env.send_email("EMAIL") {
+        Ok(sender) => sender,
+        Err(error) => {
+            worker::console_log!("email sign-in: no EMAIL binding: {error}");
+            return;
+        }
+    };
+    let (subject, text, html) = email::message(link);
+    let from = worker::email::EmailAddress::new(email::FROM_NAME, email::FROM_ADDRESS);
+    let message =
+        worker::email::SendEmailBuilder::builder_with_email_address_and_str(&from, to, &subject)
+            .text(&text)
+            .html(&html)
+            .build();
+    if let Err(error) = sender.send_with_builder(&message).await {
+        worker::console_log!(
+            "email sign-in: send failed: {}",
+            String::from(error.message())
+        );
+    }
+}
+
+/// Makes the token and mails the link (after the answer, in production): errors are only logged,
+/// never with the address or the link.
+async fn issue_and_mail(env: AppState, email: String, to: String, origin: String, limited: bool) {
+    let result = async {
+        let database = database(&env)?;
+        email::issue(&D1::new(&database), &email, now_ms(), limited).await
+    }
+    .await;
+    match result {
+        Ok(Some(token)) => send_signin_mail(&env, &to, &email::link(&origin, &token)).await,
+        Ok(None) => {}
+        Err(error) => worker::console_log!("email sign-in: no token: {}", error.message),
+    }
+}
+
+/// `POST /v1/auth/email/start {email}`: always `202` (or `400`, `429`, `503`). Before the answer
+/// only the body and the per-IP limit are checked, the same work for every address; the token and
+/// the mail come after it, through `waitUntil` (the `Context` the fetch entry puts in the request's
+/// extensions). With dev fixtures (a local hub) they are done before the answer instead, and the
+/// answer carries the link so the local tests can follow it; never in production.
+#[worker::send]
+async fn email_start(State(env): State<AppState>, req: Request) -> Response {
+    let ctx = req
+        .extensions()
+        .get::<std::sync::Arc<worker::Context>>()
+        .cloned();
+    let result = async {
+        let (headers, body) = read_body(req).await?;
+        let database = database(&env)?;
+        let client_ip = headers
+            .get("cf-connecting-ip")
+            .and_then(|value| value.to_str().ok());
+        let configured = var(&env, "SIGNIN_EMAIL");
+        let dev = dev_fixtures(&env);
+        let started = email::start(
+            &D1::new(&database),
+            configured.as_deref(),
+            &body,
+            client_ip,
+            now_ms(),
+            !dev,
+        )
+        .await?;
+        let mut answer = email::started_body();
+        if let (Some(address), Some(to)) = (started.allowed, configured.as_deref()) {
+            let origin = hub_origin(&env, &headers);
+            if dev {
+                if let Some(token) =
+                    email::issue(&D1::new(&database), &address, now_ms(), false).await?
+                {
+                    let link = email::link(&origin, &token);
+                    send_signin_mail(&env, to.trim(), &link).await;
+                    answer["link"] = Value::String(link);
+                }
+            } else {
+                let work = issue_and_mail(env.clone(), address, to.trim().to_owned(), origin, true);
+                match &ctx {
+                    Some(ctx) => ctx.wait_until(work),
+                    // No fetch context (never in the deployed Worker): do it before answering.
+                    None => work.await,
+                }
+            }
+        }
+        Ok(answer)
+    }
+    .await;
+    match result {
+        Err(error) => {
+            let mut response = error_response(&error);
+            if let Some(seconds) = crate::devices::limits::retry_after(&error)
+                && let Ok(value) = axum::http::HeaderValue::from_str(&seconds.to_string())
+            {
+                response
+                    .headers_mut()
+                    .insert(axum::http::header::RETRY_AFTER, value);
+            }
+            response
+        }
+        ok => respond(ok, StatusCode::ACCEPTED),
+    }
+}
+
+/// `POST /v1/auth/email/redeem {token}`: `201` with the session.
+#[worker::send]
+async fn email_redeem(State(env): State<AppState>, req: Request) -> Response {
+    let result = async {
+        let (headers, body) = read_body(req).await?;
+        let database = database(&env)?;
+        email::redeem(
+            &D1::new(&database),
+            var(&env, "SIGNIN_EMAIL").as_deref(),
+            &body,
+            now_ms(),
+            &request_id_of(&headers),
+        )
+        .await
+    }
+    .await;
+    respond(result, StatusCode::CREATED)
 }

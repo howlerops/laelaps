@@ -4,22 +4,13 @@
 //! | ---------------------------------- | ------------------------------------------------- |
 //! | `POST /v1/devices/code`            | none; rate limited (`limits`): `429` + Retry-After |
 //! | `POST /v1/devices/token`           | none; the device code is the secret (RFC 8628)    |
+//! | `POST /v1/devices/lookup`          | session token, member; `429` on guessing (what the hub knows about a pending code) |
 //! | `POST /v1/devices/approve`         | session token, member; audited; `429` on guessing |
 //! | `POST /v1/devices/deny`            | session token, member; audited                    |
 //! | `GET /v1/devices`                  | session token, viewer                             |
 //! | `DELETE /v1/devices/self`          | `Bearer <the new machine's credential>`; audited  |
 //! | `DELETE /v1/devices/{machine_id}`  | session token, admin; audited                     |
 //! | `PUT /v1/devices/policy`           | session token, admin; audited                     |
-//!
-//! Browser sign-in (M2-003c, client-api.md §5.7), registered by [`signin_routes`]:
-//!
-//! | Route                              | Auth                                              |
-//! | ---------------------------------- | ------------------------------------------------- |
-//! | `POST /v1/devices/signin-links`    | `Bearer smm_...` of a device-origin machine       |
-//! | `POST /v1/auth/links/redeem`       | none; the link code is the secret                 |
-//! | `POST /v1/auth/device/code`        | none; rate limited like `/v1/devices/code`        |
-//! | `POST /v1/auth/device/approve`     | session token, member; audited; `429` on guessing |
-//! | `POST /v1/auth/device/token`       | none; the device code is the secret               |
 //!
 //! The device code and the credential travel only in JSON bodies, never in a URL.
 
@@ -39,7 +30,6 @@ use worker::Env;
 
 use super::limits;
 use super::service::{self, PollError};
-use super::{browser, signin};
 use crate::auth::routes::error_response;
 use crate::auth::service::parse_body;
 use crate::auth::{authenticate, dev_fixtures_enabled};
@@ -57,6 +47,7 @@ pub fn device_routes() -> Router<AppState> {
         .route("/v1/devices", get(list))
         .route("/v1/devices/code", post(code))
         .route("/v1/devices/token", post(token))
+        .route("/v1/devices/lookup", post(lookup))
         .route("/v1/devices/approve", post(approve))
         .route("/v1/devices/deny", post(deny))
         .route("/v1/devices/policy", axum::routing::put(policy))
@@ -155,10 +146,15 @@ async fn code(State(env): State<AppState>, req: Request) -> Response {
         let client_ip = headers
             .get("cf-connecting-ip")
             .and_then(|value| value.to_str().ok());
+        // Shown to the person asked to approve it (`POST /v1/devices/lookup`).
+        let country = headers
+            .get("cf-ipcountry")
+            .and_then(|value| value.to_str().ok());
         service::start(
             &D1::new(&database),
             &base_url(&headers),
             client_ip,
+            country,
             now_ms(),
         )
         .await
@@ -212,6 +208,20 @@ async fn approve(State(env): State<AppState>, req: Request) -> Response {
         let caller =
             authenticate(&db, authorization(&headers).as_deref(), dev_fixtures(&env)).await?;
         service::approve(&db, &caller, &body, now_ms(), &request_id_of(&headers)).await
+    }
+    .await;
+    respond(result, StatusCode::OK)
+}
+
+#[worker::send]
+async fn lookup(State(env): State<AppState>, req: Request) -> Response {
+    let result = async {
+        let (headers, body) = read_body(req).await?;
+        let database = database(&env)?;
+        let db = D1::new(&database);
+        let caller =
+            authenticate(&db, authorization(&headers).as_deref(), dev_fixtures(&env)).await?;
+        service::lookup(&db, &caller, &body, now_ms()).await
     }
     .await;
     respond(result, StatusCode::OK)
@@ -312,114 +322,4 @@ async fn revoke_self(State(env): State<AppState>, req: Request) -> Response {
     }
     .await;
     respond(result, StatusCode::OK)
-}
-
-/// The browser sign-in routes; merged into the Worker router by `worker.rs`.
-pub fn signin_routes() -> Router<AppState> {
-    Router::new()
-        .route("/v1/devices/signin-links", post(mint_link))
-        .route("/v1/auth/links/redeem", post(redeem_link))
-        .route("/v1/auth/device/code", post(browser_code))
-        .route("/v1/auth/device/approve", post(browser_approve))
-        .route("/v1/auth/device/token", post(browser_token))
-}
-
-#[worker::send]
-async fn mint_link(State(env): State<AppState>, req: Request) -> Response {
-    let result = async {
-        let headers = req.headers().clone();
-        let database = database(&env)?;
-        signin::mint(
-            &D1::new(&database),
-            authorization(&headers).as_deref(),
-            &base_url(&headers),
-            now_ms(),
-            &request_id_of(&headers),
-        )
-        .await
-    }
-    .await;
-    respond(result, StatusCode::CREATED)
-}
-
-#[worker::send]
-async fn redeem_link(State(env): State<AppState>, req: Request) -> Response {
-    let result = async {
-        let (headers, body) = read_body(req).await?;
-        let database = database(&env)?;
-        signin::redeem(
-            &D1::new(&database),
-            &body,
-            now_ms(),
-            &request_id_of(&headers),
-        )
-        .await
-    }
-    .await;
-    respond(result, StatusCode::CREATED)
-}
-
-#[worker::send]
-async fn browser_code(State(env): State<AppState>, req: Request) -> Response {
-    let result = async {
-        let headers = req.headers().clone();
-        let database = database(&env)?;
-        let client_ip = headers
-            .get("cf-connecting-ip")
-            .and_then(|value| value.to_str().ok());
-        browser::start(
-            &D1::new(&database),
-            &base_url(&headers),
-            client_ip,
-            now_ms(),
-        )
-        .await
-    }
-    .await;
-    respond(result, StatusCode::OK)
-}
-
-#[worker::send]
-async fn browser_approve(State(env): State<AppState>, req: Request) -> Response {
-    let result = async {
-        let (headers, body) = read_body(req).await?;
-        let database = database(&env)?;
-        let db = D1::new(&database);
-        let caller =
-            authenticate(&db, authorization(&headers).as_deref(), dev_fixtures(&env)).await?;
-        browser::approve(&db, &caller, &body, now_ms(), &request_id_of(&headers)).await
-    }
-    .await;
-    respond(result, StatusCode::OK)
-}
-
-#[worker::send]
-async fn browser_token(State(env): State<AppState>, req: Request) -> Response {
-    let result: Result<Value, PollError> = async {
-        let (headers, body) = read_body(req).await?;
-        let device_code = body
-            .get("device_code")
-            .and_then(Value::as_str)
-            .ok_or_else(|| ApiError::invalid_request("device_code is required"))?;
-        let database = database(&env)?;
-        browser::poll(
-            &D1::new(&database),
-            device_code,
-            now_ms(),
-            &request_id_of(&headers),
-        )
-        .await
-    }
-    .await;
-    match result {
-        Ok(body) => (StatusCode::OK, Json(body)).into_response(),
-        Err(error) => {
-            let (status, body) = error.response();
-            (
-                StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST),
-                Json(body),
-            )
-                .into_response()
-        }
-    }
 }

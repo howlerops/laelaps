@@ -19,8 +19,9 @@
 
 ## 2. Auth
 
-- Every route requires `Authorization: Bearer <access token>` (issued by device-code pairing or
-  GitHub OAuth, M2-003a / M2B-005). The token identifies the **user and device**; the hub derives
+- Every route requires `Authorization: Bearer <access token>` (a session from the email sign-in,
+  §5.7, or the one-time bootstrap; machines get their own credential by device-code pairing,
+  M2-003a / M2B-005). The token identifies the **user and device**; the hub derives
   `author` / `resolved_by` (`Actor`) from it. Clients never send an `Actor`.
 - Until M2-003a lands: the hub accepts only the literal token `dev` and only when the dev var
   `DEV_FIXTURES=1` is set; the actor is then `{kind:"user", id:"usr_dev", device_id:"dev_dev"}`.
@@ -301,34 +302,48 @@ given (M1A-014b):
 
 Anything else as `sha256` is 400. `client_core::upload_attachment` always sends it.
 
-### 5.7 Browser sign-in (mobile web page)
+### 5.7 Email sign-in (the app and the web page)
 
-> SPEC-005. The phone page (WEB-001) needs a user session before GitHub OAuth (M2-003b, P3)
-> exists. Two ways, both ending in an ordinary session token (§2) stored by the page.
+> The only sign-in for people. One address may sign in: the hub's secret `SIGNIN_EMAIL`. It
+> replaced GitHub sign-in, the browser device code and the sign-in links `sm rc` printed (all
+> removed, with their routes). Machines still pair with device codes (`sm login`, M2B-005).
 
-**A. QR from the runner (the usual path).** `sm rc` prints a QR code for a one-time link.
+1. **`POST /v1/auth/email/start`** `{ "email" }` (no auth) → **202** `{ "status": "sent",
+   "expires_in": 900 }` for **every** address, so the answer never says which one is allowed. Only
+   for the allowed address (compared trimmed and case-insensitive) the hub makes a sign-in token
+   (`sml_` + 256 random bits, single use, **15 minutes**; only its SHA-256 is stored) and mails
+   `https://<hub>/signin#token=<token>` (the origin is `HUB_PUBLIC_URL`, else the request's). The
+   token rides in the fragment, which a browser never sends to a server, so it reaches no access
+   log or `Referer`. A body that is not an address → 400 `invalid_request`. More than 5 starts a
+   minute or 20 an hour from one `CF-Connecting-IP` (an IPv6 address by its /64) → **429
+   `rate_limited`** with `Retry-After`. At most one mail per 90 seconds and 40 an hour go to the
+   allowed address; a start inside that answers 202 and sends nothing. A new token ends the earlier
+   unused ones. The token is made and mailed after the answer (`waitUntil`), so every address gets
+   the same work before it. Without `SIGNIN_EMAIL` → **503 `not_configured`**. With
+   `DEV_FIXTURES=1` (a local hub only) the token is made before the answer, the 202 body also
+   carries `"link"`, and the limits are off.
+2. The app opens at `/signin#token=…` (or the person pastes the link), takes the token out of the
+   address at once and calls **`POST /v1/auth/email/redeem`** `{ "token" }` (no auth) → **201**
+   `{ "token", "expires_at", "user", "org", "role" }`: a session (device `web`, 7 days) for
+   - the user whose `email` is that address (in the org where their role is highest); else
+   - on a hub nobody has bootstrapped: a new org `Howlerops` and its owner with that address
+     (the one-time bootstrap claim, so `POST /v1/auth/bootstrap` then answers 409); else
+   - the sole owner, when that owner has no email yet (a bootstrap without `user_email`): the
+     address becomes theirs.
+   Anyone else → 403 `forbidden`. A used, expired or unknown token, or one for an address that is
+   no longer `SIGNIN_EMAIL` → **410 `expired`** (one answer for all). The token is marked used
+   before the session is made, so two redeems never both win. Audited (`auth.email.signin`, with
+   `account`: `existing`, `linked` or `created`); the token and the address never reach an audit
+   row, an error or a log.
 
-1. The runner calls **`POST /v1/devices/signin-links`** with its machine credential
-   (`Authorization: Bearer smm_…`, tunnel.md §2) → 201
-   `{ "url": "https://<hub>/pair?code=<link code>", "expires_at" }`. The link code is 256 random
-   bits, single use, valid **5 minutes**; the hub stores only its SHA-256. It is bound to the org
-   of the machine and to the user who **approved** the machine (M2B-005); a machine created by
-   the admin API (no approving user) gets 403 `forbidden`.
-2. The page at `/pair?code=…` calls **`POST /v1/auth/links/redeem`** `{ "code" }` (no auth) →
-   201 `{ "token", "expires_at", "user", "org" }`: a session for that user in that org, with the
-   user's role capped at `member`, `device_name` "web". A used, expired or unknown code → 410
-   `expired` (same answer for all three). Audited (`session.link_redeem`).
-3. The runner never sees the session; the link code never appears in logs, the audit detail or
-   the tunnel.
+Machines pair with device codes (M2B-005). Before a signed-in member approves one, the app shows
+what the hub knows about it: **`POST /v1/devices/lookup`** `{ "user_code" }` (member) → 200
+`{ "user_code", "requested_at", "expires_at", "ip", "country" }` (the requester's
+`CF-Connecting-IP` and `CF-IPCountry`, null when absent) for a pending, unexpired code; anything
+else → 404, counted as a failed attempt like a wrong code on approve (`429` past the limit).
 
-**B. Device code shown by the page.** For a phone with no runner in sight, the page runs the
-same RFC 8628 flow as `sm login` (§ M2B-005), for a user session instead of a machine:
-**`POST /v1/auth/device/code`** → `{ device_code, user_code, verification_uri, interval,
-expires_in }`; a signed-in member approves the user code (desktop app, another browser, or
-`POST /v1/auth/device/approve` `{ user_code }`); the page polls **`POST /v1/auth/device/token`**
-`{ device_code }` → the session token once. The same rate limits as device pairing apply
-(M2B-005a), and the token response names the approving user and org, which the page shows
-before it stores the token.
+The app stores the session at once: the link went to the person's own inbox, and only one address
+can sign in, so there is no confirm step.
 
 ### 5.8 Push notifications
 
@@ -351,40 +366,12 @@ before it stores the token.
 - One pending notification per task (`Topic` = task id). A user cancel (`RunError{cancelled}`)
   sends nothing.
 
-### 5.9 GitHub sign-in, members and invites
+### 5.9 Members and invites
 
-> M2-003b. OAuth authorization code + PKCE (RFC 7636, S256 only) for the desktop app (RFC 8252) and
-> the web page. M2-003f: the var `BOOTSTRAP_OWNER_GITHUB_LOGIN` (optional) names the GitHub login of the
-> bootstrap owner; its first sign-in links that owner (whatever the account's age, only while it has no GitHub id). The hub is the authorization server for the client and the confidential client of
-> GitHub (it holds `GITHUB_CLIENT_SECRET`; the client never sees it). The result is an ordinary
-> session token (§2) with the user's role in the org.
-
-**Sign-in** (the client opens the first URL in the system browser):
-
-1. **`GET /v1/auth/github/authorize`** `?redirect_uri&code_challenge&code_challenge_method=S256&state[&org_id]`
-   → 302 to GitHub. `redirect_uri` must be exactly one of: `http://127.0.0.1:<port>/callback` or
-   `http://[::1]:<port>/callback` (any port; the desktop app listens there, RFC 8252 §7.3), or the
-   hub's own `<origin>/auth/github/callback` (the web page), or `<origin>/app/auth/github/callback`
-   (the nsh app on the web, served at `/app/`), or `dev.howlerops.spritemachine:/auth/github` (the
-   nsh app on a device, its private-use scheme, RFC 8252 §7.1). Anything else (`localhost`, `https`,
-   another path, a query, another host) is **400 `invalid_request`** with no redirect. `code_challenge`
-   is the 43-character S256 challenge; `plain` is refused. `state` (8-128 of `[A-Za-z0-9-._~]`) is
-   required and returned unchanged. `org_id` picks the org of the session; default is the
-   user's oldest membership.
-2. GitHub redirects to **`GET /auth/github/callback?code&state`** (register this URL in the GitHub OAuth
-   app). The hub's `state` is single use, 10 minutes, bound to the hub's own PKCE verifier for the
-   GitHub leg. A missing, used or expired state is **400**, never a redirect. The hub exchanges the
-   GitHub code with the client secret and that verifier, reads the GitHub user, and maps it to a hub
-   user **by GitHub user id** (not login). An account with no hub user and no open invite, or with no
-   membership in the requested org, gets `…?error=access_denied&state=<state>` and nothing is created.
-3. The hub redirects to `redirect_uri?code=<hub code>&state=<state>` (the web page gets
-   `<origin>/#/auth/github?code=…&state=…`, in the fragment; the nsh app on the web
-   `<origin>/app/#/auth/github?…`). The code is single use, 2 minutes. Sessions for the loopback and
-   the app's scheme last as the desktop's; the web pages' as a browser session.
-4. **`POST /v1/auth/github/token`** `{ "code", "code_verifier", "redirect_uri" }` (no auth) → 201
-   `{ "token", "expires_at", "user", "org", "role" }` (like §5.7). Any mismatch (unknown, used or expired
-   code, wrong verifier, other `redirect_uri`) is **400 `invalid_grant`** and burns the code.
-   Audited (`auth.github.signin`; `member.invite.accept` for each invite taken).
+> M2-003b. GitHub sign-in (OAuth + PKCE, `/v1/auth/github/authorize`, `/auth/github/callback`,
+> `/v1/auth/github/token`) was removed when the email sign-in (§5.7) replaced it; those routes are
+> 404. Invites are still recorded, but nothing accepts one any more. The members routes are
+> unchanged.
 
 **Members and invites** (all scoped to the org of the session; no session is 401):
 
@@ -397,26 +384,8 @@ before it stores the token.
 | `PATCH /v1/members/{user_id}` `{ role }` | admin | never above your own role, never yourself, 404 for another org's user |
 | `DELETE /v1/members/{user_id}` | admin | same limits; the member's sessions in the org end at once |
 
-**Hardening** (M2-003e):
-
-- `authorize` is unauthenticated and writes a row, so it is limited per `CF-Connecting-IP`: 10 starts
-  per minute, then **429 `rate_limited`** with `Retry-After`. No such header (local dev) means no limit.
-- The hourly cron deletes expired `oauth_requests`, `oauth_codes` and `org_invites` rows.
-- A GitHub login can be renamed and re-registered, so a login alone proves little. A user an admin
-  created with a login and no GitHub id is **linked by login only if the user is younger than 7 days**;
-  the link is audited (`auth.github.link`). An older one is never linked by login: that sign-in is
-  refused like an unknown account (`access_denied`) unless it has an open invite, in which case a new
-  user is created and the stale user loses the login. Once linked, the account is known by its GitHub id.
-
-An invite is accepted by the first GitHub sign-in of that account, which makes it a member with the
-invite's role. Every mutation is audited (`member.invite`, `member.invite.revoke`, `member.role`,
-`member.remove`).
-
-Hub configuration (set on the A2A Worker `sm-hub-a2a`, which serves these routes for the hub since
-M2-004b): var `GITHUB_CLIENT_ID`, Worker secret `GITHUB_CLIENT_SECRET`, optional var
-`HUB_PUBLIC_URL` (default: the request's origin). `GITHUB_API_BASE` (dev and tests only) points
-authorize, token and user at a mock GitHub; unset means github.com and api.github.com. Unset client
-id: **503 `not_configured`**.
+Every mutation is audited (`member.invite`, `member.invite.revoke`, `member.role`,
+`member.remove`). The hourly cron deletes expired invites.
 
 ### 5.10 Approval presets
 

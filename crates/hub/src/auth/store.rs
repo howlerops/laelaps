@@ -85,7 +85,7 @@ async fn find_live(
     let Some(row) = rows.first() else {
         return Ok(None);
     };
-    // A session may be capped below the member's role (a browser sign-in); a demotion still
+    // A session may be capped below the member's role (`role_cap`); a demotion still
     // applies at once because the member's role is read on every request.
     let mut role = role_of(row)?;
     if let Some(cap) = opt_text(row, "role_cap")? {
@@ -261,7 +261,7 @@ pub async fn revoke_session(db: &impl Db, id: &str) -> Result<(), DbError> {
     db.execute(&sql, &[id.into()]).await.map(|_| ())
 }
 
-/// Hard delete of one device (undo of a failed browser sign-in).
+/// Hard delete of one device (undo of a failed email sign-in).
 pub async fn delete_device(db: &impl Db, id: &str) -> Result<(), DbError> {
     db.execute("DELETE FROM devices WHERE id = ?", &[id.into()])
         .await

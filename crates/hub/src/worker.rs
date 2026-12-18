@@ -58,7 +58,6 @@ pub fn router(env: Env) -> Router {
         .merge(crate::threads::routes::thread_routes())
         .merge(crate::machines::routes::machine_routes())
         .merge(crate::devices::routes::device_routes())
-        .merge(crate::devices::routes::signin_routes())
         .merge(crate::attachments::routes::attachment_routes())
         .merge(crate::notify::routes::push_routes())
         .merge(crate::links::routes::link_routes())
@@ -76,13 +75,12 @@ pub fn router(env: Env) -> Router {
         .with_state(SendWrapper::new(env))
 }
 
-/// The A2A Worker's router (crates/a2a-worker, M2-004a): the A2A and agent registry routes and
-/// the GitHub sign-in routes (M2-004b) the hub forwards, and the JSON 404. No `observe` layer: the hub's already rate-limited, logged and counted the
+/// The A2A Worker's router (crates/a2a-worker, M2-004a): the A2A and agent registry routes the
+/// hub forwards, and the JSON 404. No `observe` layer: the hub's already rate-limited, logged and counted the
 /// request, and sets `x-request-id` on the answer.
 pub fn a2a_router(env: Env) -> Router {
     Router::new()
         .merge(crate::a2a::routes::a2a_routes())
-        .merge(crate::auth::github_routes::github_routes())
         .fallback(not_found)
         .with_state(SendWrapper::new(env))
 }
@@ -90,7 +88,9 @@ pub fn a2a_router(env: Env) -> Router {
 /// The HTTP entry point: every request goes through [`router`].
 #[cfg(feature = "worker")]
 #[event(fetch)]
-async fn fetch(req: HttpRequest, env: Env, _ctx: Context) -> worker::Result<Response<Body>> {
+async fn fetch(mut req: HttpRequest, env: Env, ctx: Context) -> worker::Result<Response<Body>> {
+    // A handler that has work to finish after its answer (`waitUntil`) takes the context from here.
+    req.extensions_mut().insert(std::sync::Arc::new(ctx));
     Ok(router(env).call(req).await?)
 }
 
@@ -105,8 +105,8 @@ async fn queue(
     crate::queues_notify::consume(batch, &env).await
 }
 
-/// The Cron Trigger (wrangler.toml `[triggers]`): purges expired device pairings and old
-/// attempt counters, expired GitHub sign-in requests, codes and invites (M2-003e), old NOTIFY retry records (M2-011b) and attachments never uploaded (M2-009a), re-wraps org credentials during a master key rotation
+/// The Cron Trigger (wrangler.toml `[triggers]`): purges expired device pairings, email sign-in
+/// tokens, invites and old attempt counters, old NOTIFY retry records (M2-011b) and attachments never uploaded (M2-009a), re-wraps org credentials during a master key rotation
 /// (M2-002), prunes old thread events and terminal output (M2-012c), and reconciles the task index (M2-010a).
 /// Every run also sweeps due flow schedules (M5C-013); the five-minute cron does only that.
 #[cfg(feature = "worker")]
@@ -117,13 +117,28 @@ async fn scheduled(event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
         return;
     }
     crate::devices::routes::purge_scheduled(&env).await;
-    crate::auth::github_routes::purge_scheduled(&env).await;
+    purge_invites(&env).await;
     purge_subscribe_tickets(&env).await;
     purge_notify_settled(&env).await;
     crate::attachments::routes::sweep_scheduled(&env).await;
     crate::secrets::routes::rewrap_scheduled(&env).await;
     crate::retention::routes::sweep_scheduled(&env).await;
     crate::tasks::reconcile::run(&env).await;
+}
+
+#[cfg(feature = "worker")]
+/// The cron trigger's purge of expired org invites (`members`).
+async fn purge_invites(env: &Env) {
+    let Ok(database) = env.d1("DB") else {
+        worker::console_log!("invite purge failed: no D1 binding DB");
+        return;
+    };
+    let now_ms = i64::try_from(worker::Date::now().as_millis()).unwrap_or(i64::MAX);
+    let db = crate::db::d1::D1::new(&database);
+    match crate::members::purge_expired_invites(&db, now_ms).await {
+        Ok(deleted) => worker::console_log!("invite purge: {deleted} invites"),
+        Err(error) => worker::console_log!("invite purge failed: {error}"),
+    }
 }
 
 #[cfg(feature = "worker")]

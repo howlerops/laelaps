@@ -1,8 +1,7 @@
-//! The hub's side of the A2A Worker (M2-004a, wasm32 only): the A2A routes, the agent registry
-//! (M2-004) and the GitHub sign-in routes (M2-004b) are served by `sm-hub-a2a`
-//! (crates/a2a-worker), and the hub hands every such request on through the service binding
-//! `A2A`, untouched but for one header. Redirects are handed back as they are, never followed:
-//! the GitHub sign-in answers `302` to GitHub and to the app.
+//! The hub's side of the A2A Worker (M2-004a, wasm32 only): the A2A routes and the agent registry
+//! (M2-004) are served by `sm-hub-a2a` (crates/a2a-worker), and the hub hands every such request
+//! on through the service binding `A2A`, untouched but for one header. Redirects are handed back
+//! as they are, never followed.
 //!
 //! The A2A Worker has no public URL (no workers.dev, no routes), so the hub is its only caller.
 //! It cannot read the hub's vars, so the hub says in [`DEV_FIXTURES_HEADER`] whether dev fixtures
@@ -26,7 +25,7 @@ pub const A2A_BINDING: &str = "A2A";
 /// Set by the hub (to `1`) when its dev fixtures are on; read by the A2A Worker only.
 pub const DEV_FIXTURES_HEADER: &str = "x-sm-dev-fixtures";
 
-/// The A2A, agent registry and GitHub sign-in paths, handed to the A2A Worker.
+/// The A2A and agent registry paths, handed to the A2A Worker.
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/v1/a2a/{*rest}", any(forward))
@@ -34,10 +33,6 @@ pub fn routes() -> Router<AppState> {
         // The registry of agents (M2-004).
         .route("/v1/agents", any(forward))
         .route("/v1/agents/{*rest}", any(forward))
-        // The GitHub sign-in (M2-003b, moved here by M2-004b; `auth/github_routes.rs`).
-        .route("/v1/auth/github/authorize", any(forward))
-        .route(crate::auth::github::CALLBACK_PATH, any(forward))
-        .route("/v1/auth/github/token", any(forward))
 }
 
 #[worker::send]

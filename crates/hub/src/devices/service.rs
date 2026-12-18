@@ -80,6 +80,7 @@ pub async fn start(
     db: &impl Db,
     base_url: &str,
     client_ip: Option<&str>,
+    country: Option<&str>,
     now_ms: i64,
 ) -> Result<Value, ApiError> {
     // Best effort: a failed purge must not stop a pairing (the cron trigger purges too).
@@ -97,7 +98,8 @@ pub async fn start(
         let result = db
             .execute(
                 "INSERT INTO device_pairings (id, device_code_hash, user_code, created_at_ms, \
-                 expires_at_ms, interval_seconds) VALUES (?, ?, ?, ?, ?, ?)",
+                 expires_at_ms, interval_seconds, requested_ip, requested_country) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 &[
                     id.as_str().into(),
                     hash_device_code(&device_code).into(),
@@ -105,6 +107,8 @@ pub async fn start(
                     now_ms.into(),
                     (now_ms + EXPIRES_IN_SECONDS * 1000).into(),
                     INTERVAL_SECONDS.into(),
+                    Param::opt(header_value(client_ip, 64).as_deref()),
+                    Param::opt(header_value(country, 8).as_deref()),
                 ],
             )
             .await;
@@ -213,6 +217,56 @@ async fn resolve_limited(
         limits::record_approve_failure(db, &caller.user_id, &caller.org_id, now_ms).await?;
     }
     result
+}
+
+/// A header value worth storing: trimmed, non-empty, at most `max` characters.
+fn header_value(value: Option<&str>, max: usize) -> Option<String> {
+    value
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(|value| value.chars().take(max).collect())
+}
+
+/// `POST /v1/devices/lookup {user_code}`: member. What the hub knows about a pending pairing, for
+/// the person to check before approving it: when it was requested, until when it is open, and the
+/// requester's IP and country (when Cloudflare gave them). A code that names no pending pairing is
+/// `404` and counts as a failed attempt, like a wrong code on approve, so this cannot be used to
+/// guess codes faster. Nothing changes, so nothing is audited.
+pub async fn lookup(
+    db: &impl Db,
+    caller: &Principal,
+    body: &Value,
+    now_ms: i64,
+) -> Result<Value, ApiError> {
+    caller.require(Role::Member)?;
+    let user_code = user_code_of(body)?;
+    if let Some(limited) =
+        limits::check_approve(db, &caller.user_id, &caller.org_id, now_ms).await?
+    {
+        return Err(limited.into_api());
+    }
+    let rows = db
+        .query(
+            "SELECT created_at_ms, expires_at_ms, requested_ip, requested_country \
+             FROM device_pairings WHERE user_code = ? AND status = 'pending' AND expires_at_ms > ?",
+            &[user_code.as_str().into(), now_ms.into()],
+        )
+        .await
+        .map_err(db_failure)?;
+    let Some(row) = rows.first() else {
+        limits::record_approve_failure(db, &caller.user_id, &caller.org_id, now_ms).await?;
+        return Err(ApiError::not_found(
+            "no computer is waiting with that code (unknown, expired or already answered)",
+        ));
+    };
+    let iso = crate::dev_fixtures::iso;
+    Ok(json!({
+        "user_code": display_user_code(&user_code),
+        "requested_at": iso(int(row, "created_at_ms").map_err(db_failure)?),
+        "expires_at": iso(int(row, "expires_at_ms").map_err(db_failure)?),
+        "ip": opt_text(row, "requested_ip").map_err(db_failure)?,
+        "country": opt_text(row, "requested_country").map_err(db_failure)?,
+    }))
 }
 
 /// `POST /v1/devices/approve {user_code, name}`: member. Approves the pairing for the caller's

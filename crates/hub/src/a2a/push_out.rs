@@ -326,7 +326,7 @@ pub fn annotate(task: &mut Task, states: Vec<Value>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::auth::github_tests::{Fake, T0, block_on, seed_org};
+    use crate::auth::test_db::{Fake, T0, block_on, seed_org};
 
     fn owner() -> Owner<'static> {
         Owner {

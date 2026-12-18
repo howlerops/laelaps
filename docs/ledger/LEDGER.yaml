@@ -7559,6 +7559,7 @@ items:
     phase: P4
     owner: human
     status: "blocked"
+    evidence: 'dropped: GitHub sign-in removed; the email sign-in (M2-003g) replaced it'
     blocked_on: 'human: a GitHub OAuth App and Cloudflare secrets'
     deps: [M2-003b]
     acceptance:
@@ -7616,6 +7617,44 @@ items:
     verify:
       - 'bash scripts/hub-test.sh oauth'
 
+
+  - id: M2-003g
+    title: 'Email magic-link sign-in for one allowed address (SIGNIN_EMAIL) replaces GitHub sign-in, the browser device code and the sm rc sign-in links'
+    milestone: M2
+    phase: P3
+    lane: rust
+    owner: leader
+    status: "review"
+    evidence: 'PR auth/magic-link. Hub: POST /v1/auth/email/start (same 202 for every address; per-IP and hub-wide mail limits; 503 without SIGNIN_EMAIL) and /v1/auth/email/redeem (single-use 15-minute token, hash only, migration 0034; first sign-in makes the org and owner via the bootstrap claim, or gives the sole email-less owner the address); mail through the send_email binding EMAIL. Removed: /v1/auth/github/*, /auth/github/callback, /v1/auth/device/*, /v1/devices/signin-links, /v1/auth/links/redeem (tables kept). sm rc prints the hub address. App: one email screen, check-your-email with paste, /signin#token landing, Approve a computer screen. Local (macOS arm64): cargo fmt, clippy --workspace --all-targets -D warnings, wasm32 check of hub/flows-worker/a2a-worker, cargo test --workspace. CI on PR #73: linux, tracer (e2e tracer/omp/connect/byo/rc), ui (nsh check, ui/e2e/run.sh headless, tui and web: e2e/signin 6/6, members, rc, push all pass), image, omp-bridge green; the macos job was not picked up by a GitHub runner (capacity). Report: docs/ledger/reports/M2-003g.md'
+    deps: [M2-003c, M2-003b]
+    paths:
+      - 'crates/hub/src/auth/**'
+      - 'crates/hub/src/devices/**'
+      - 'crates/hub/migrations/0034_email_signin.sql'
+      - 'crates/hub/tests/email_signin.rs'
+      - 'crates/runner/src/server/signin.rs'
+      - 'ui/**'
+    acceptance:
+      - 'Only SIGNIN_EMAIL gets a link; every address gets the same 202; the token is single use, 15 minutes, hash only; rate limited per IP and hub-wide'
+      - 'The removed sign-in routes are 404; machine pairing still works and is approved from the signed-in app'
+      - 'The app signs in from the /signin link or a pasted link; ui tests and e2e updated'
+    verify:
+      - 'cargo test -p hub'
+      - 'bash scripts/hub-test.sh email_signin'
+      - 'bash ui/e2e/run.sh'
+
+  - id: M2-003h
+    title: 'Set the hub''s SIGNIN_EMAIL secret and bring up hub.howlerops.com (email sign-in, M2-003g)'
+    milestone: M2
+    phase: P4
+    owner: human
+    status: "blocked"
+    blocked_on: 'human: Worker secret SIGNIN_EMAIL and the first deploy with the custom domain'
+    deps: [M2-003g]
+    acceptance:
+      - 'POST /v1/auth/email/start answers 202 (not 503) on https://hub.howlerops.com; the allowed address receives the link and signs in'
+    verify: []
+    howto: 'After M2-003g is merged and deployed: from crates/hub run `wrangler secret put SIGNIN_EMAIL --env production` and type the address (never commit it). The deploy creates the Custom Domain hub.howlerops.com (howlerops.com must be a zone on the same Cloudflare account). Optionally set the repo variable HUB_URL to https://hub.howlerops.com. Open https://hub.howlerops.com, enter the address, follow the mailed link. The A2A Worker''s old GitHub secrets/vars (GITHUB_CLIENT_SECRET, GITHUB_CLIENT_ID, BOOTSTRAP_OWNER_GITHUB_LOGIN) can be deleted.'
   - id: WEB-006
     title: 'web: GitHub sign-in (PKCE verifier in sessionStorage, /#/auth/github?code= handling) and a members/invites settings screen'
     milestone: M2b
