@@ -44,7 +44,17 @@ describe("selection", () => {
 describe("lifecycle: stopped -> running -> stopped", () => {
   it("status starts stopped with nothing recorded", async () => {
     const st = ok(await ws().status());
-    expect(st).toEqual({ state: "stopped", image: null, instance: null, startedAt: null, lastSnapshotId: null });
+    expect(st).toEqual({
+      state: "stopped",
+      image: null,
+      instance: null,
+      startedAt: null,
+      lastSnapshotId: null,
+      asleep: false,
+      sleptAt: null,
+      idleAt: null,
+      sleepLog: [],
+    });
   });
 
   it("start moves to running and status reflects image/instance", async () => {

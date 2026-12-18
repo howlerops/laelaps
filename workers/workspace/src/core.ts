@@ -4,8 +4,18 @@
 
 import { SandboxPortError, type SandboxPort } from "./port";
 import {
+  DEFAULT_SLEEP_AFTER_MS,
   INSTANCE_TYPES,
+  MAX_SLEEP_AFTER_MS,
+  MIN_SLEEP_AFTER_MS,
+  SLEEP_DIRS,
+  SLEEP_RETRY_MS,
   START_MODES,
+  WAKE_MARKER,
+  WAKE_MARKER_ENV,
+  type SleepEvent,
+  type TouchResponse,
+  type WakeResponse,
   type StartMode,
   type BackupHandle,
   type BackupResponse,
@@ -28,16 +38,41 @@ export interface KvStore {
   put<T>(key: string, value: T): Promise<void>;
 }
 
+/** The DO's alarm: one pending time, replaced by each call. */
+export interface Scheduler {
+  setAlarm(at: number): Promise<void>;
+}
+
 interface Persisted {
   image: string | null;
   instance: InstanceType | null;
   startedAt: number | null;
   lastSnapshotId: string | null;
+  sleepAfterMs?: number;
+  lastActivityAt?: number | null;
+  /** The backups of the last sleep. While `sleptAt` is set the workspace is asleep. */
+  sleepBackups?: BackupHandle[];
+  sleptAt?: number | null;
+  sleepLog?: SleepEvent[];
 }
 
 const KEY = "workspace";
 const DEFAULT_INSTANCE: InstanceType = "standard-2";
 const EMPTY: Persisted = { image: null, instance: null, startedAt: null, lastSnapshotId: null };
+const LOG_LIMIT = 20;
+
+function sleepAfter(v: unknown): number {
+  if (v === undefined) return DEFAULT_SLEEP_AFTER_MS;
+  if (v === 0) return 0;
+  if (typeof v !== "number" || !Number.isInteger(v) || v < MIN_SLEEP_AFTER_MS || v > MAX_SLEEP_AFTER_MS) {
+    return bad(`sleepAfterMs must be 0 or an integer from ${MIN_SLEEP_AFTER_MS} to ${MAX_SLEEP_AFTER_MS}`);
+  }
+  return v;
+}
+
+function message(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
 
 class ArgError extends Error {
   constructor(
@@ -124,7 +159,27 @@ export class WorkspaceCore {
     private readonly port: SandboxPort,
     private readonly store: KvStore,
     private readonly now: () => number = Date.now,
+    private readonly scheduler?: Scheduler,
   ) {}
+
+  private idleAt(p: Persisted): number | null {
+    if (!this.port.running || !p.sleepAfterMs || p.lastActivityAt == null) return null;
+    return p.lastActivityAt + p.sleepAfterMs;
+  }
+
+  /** Records activity now and moves the sleep alarm. */
+  private async active(p?: Persisted): Promise<Persisted> {
+    const cur = p ?? (await this.load());
+    const next = { ...cur, lastActivityAt: this.now() };
+    await this.save(next);
+    const at = this.idleAt(next);
+    if (at !== null) await this.scheduler?.setAlarm(at);
+    return next;
+  }
+
+  private log(p: Persisted, e: SleepEvent): Persisted {
+    return { ...p, sleepLog: [...(p.sleepLog ?? []), e].slice(-LOG_LIMIT) };
+  }
 
   private async load(): Promise<Persisted> {
     return (await this.store.get<Persisted>(KEY)) ?? { ...EMPTY };
@@ -158,11 +213,14 @@ export class WorkspaceCore {
       const inst = instance(o["instance"]);
       const m = mode(o["mode"]);
       const e = env(o["env"]);
+      const after = sleepAfter(o["sleepAfterMs"]);
       if (this.port.running) state("workspace is already running");
+      const before = await this.load();
+      if (before.sleptAt != null) state("workspace is asleep; call wake, or stop to forget the sleep");
       // The env (with the machine credential) goes to the container and nowhere else.
       await this.port.start({ image, instance: inst, mode: m, ...(e ? { env: e } : {}) });
       const p = await this.load();
-      await this.save({ ...p, image, instance: inst, startedAt: this.now() });
+      await this.active({ ...p, image, instance: inst, startedAt: this.now(), sleepAfterMs: after });
       return { state: "running", image, instance: inst } as const;
     });
   }
@@ -172,7 +230,9 @@ export class WorkspaceCore {
       const wasRunning = this.port.running;
       if (wasRunning) await this.port.stop();
       const p = await this.load();
-      await this.save({ ...p, startedAt: null });
+      // An explicit stop ends a sleep too: the next start is fresh. The backups stay in R2 until
+      // the next sleep or deleteBackup (they are cheap, and a stop should never lose data).
+      await this.save({ ...p, startedAt: null, sleptAt: null, lastActivityAt: null });
       return { state: "stopped", wasRunning } as const;
     });
   }
@@ -187,6 +247,10 @@ export class WorkspaceCore {
         instance: p.instance,
         startedAt: running ? p.startedAt : null,
         lastSnapshotId: p.lastSnapshotId,
+        asleep: !running && p.sleptAt != null,
+        sleptAt: p.sleptAt ?? null,
+        idleAt: this.idleAt(p),
+        sleepLog: p.sleepLog ?? [],
       } as const;
     });
   }
@@ -198,7 +262,7 @@ export class WorkspaceCore {
       this.requireRunning();
       const s = await this.port.snapshot(name);
       const p = await this.load();
-      await this.save({ ...p, lastSnapshotId: s.id });
+      await this.active({ ...p, lastSnapshotId: s.id });
       return s;
     });
   }
@@ -211,7 +275,7 @@ export class WorkspaceCore {
       const e = env(o["env"]);
       const p = await this.load();
       await this.port.startFromSnapshot({ id, instance: p.instance ?? DEFAULT_INSTANCE, mode: m, ...(e ? { env: e } : {}) });
-      await this.save({ ...p, instance: p.instance ?? DEFAULT_INSTANCE, startedAt: this.now() });
+      await this.active({ ...p, instance: p.instance ?? DEFAULT_INSTANCE, startedAt: this.now(), sleptAt: null });
       return { state: "running", restoredFrom: id } as const;
     });
   }
@@ -222,6 +286,7 @@ export class WorkspaceCore {
       const dir = absDir(o["dir"], "dir");
       const name = optStr(o["name"], "name", 256);
       this.requireRunning();
+      await this.active();
       return { handle: await this.port.backup(dir, name) };
     });
   }
@@ -232,6 +297,7 @@ export class WorkspaceCore {
       const h = handle(o["handle"]);
       const dir = o["dir"] === undefined ? undefined : absDir(o["dir"], "dir");
       this.requireRunning();
+      await this.active();
       await this.port.restoreBackup(h, dir);
       return { restored: true, dir: dir ?? h.dir } as const;
     });
@@ -255,6 +321,7 @@ export class WorkspaceCore {
       const e = env(o["env"]);
       const cwd = o["cwd"] === undefined ? undefined : absDir(o["cwd"], "cwd");
       this.requireRunning();
+      await this.active();
       return this.port.exec(argv, { ...(e ? { env: e } : {}), ...(cwd ? { cwd } : {}) });
     });
   }
@@ -266,13 +333,112 @@ export class WorkspaceCore {
         return bad("port must be an integer in 1..65535");
       }
       this.requireRunning();
+      await this.active();
       return { port, path: `/preview/${port}/` };
+    });
+  }
+
+  /** Keeps a running workspace awake (the hub calls it while a turn runs). */
+  touch(_req?: unknown): Promise<Result<TouchResponse>> {
+    return this.guard(async () => {
+      if (!this.port.running) return { state: "stopped", idleAt: null } as const;
+      const p = await this.active();
+      return { state: "running", idleAt: this.idleAt(p) } as const;
+    });
+  }
+
+  /**
+   * The DO's alarm. Sleeps a running workspace idle past its `sleepAfterMs`: backs up each of
+   * SLEEP_DIRS, then stops it. A failed backup leaves it running (never stop without the data)
+   * and tries again after SLEEP_RETRY_MS. Otherwise moves the alarm to the next idle time.
+   */
+  async onAlarm(): Promise<void> {
+    let p = await this.load();
+    if (!this.port.running || !p.sleepAfterMs || p.sleptAt != null) return;
+    const at = this.idleAt(p);
+    const now = this.now();
+    if (at === null) return;
+    if (now < at) {
+      await this.scheduler?.setAlarm(at);
+      return;
+    }
+    const backups: BackupHandle[] = [];
+    for (const dir of SLEEP_DIRS) {
+      const t0 = this.now();
+      try {
+        backups.push(await this.port.backup(dir, "sleep"));
+        p = this.log(p, { event: "backup", at: this.now(), dir, ms: this.now() - t0 });
+      } catch (e) {
+        p = this.log(p, { event: "sleep_failed", at: this.now(), dir, error: message(e) });
+        await this.save(p);
+        // Drop the backups this attempt made, then try the whole sleep again later.
+        for (const h of backups) await this.port.deleteBackup(h).catch(() => undefined);
+        await this.scheduler?.setAlarm(this.now() + SLEEP_RETRY_MS);
+        return;
+      }
+    }
+    const t0 = this.now();
+    try {
+      await this.port.stop();
+    } catch (e) {
+      p = this.log(p, { event: "sleep_failed", at: this.now(), error: `stop: ${message(e)}` });
+      await this.save(p);
+      await this.scheduler?.setAlarm(this.now() + SLEEP_RETRY_MS);
+      return;
+    }
+    p = this.log(p, { event: "stop", at: this.now(), ms: this.now() - t0 });
+    // The previous sleep's backups are superseded now that these exist.
+    for (const h of p.sleepBackups ?? []) await this.port.deleteBackup(h).catch(() => undefined);
+    await this.save({ ...p, sleepBackups: backups, sleptAt: this.now(), startedAt: null, lastActivityAt: null });
+  }
+
+  /**
+   * Wakes a sleeping workspace: starts the same image with `env` (in `runner` mode plus
+   * SM_WAKE_MARKER, so the runner waits), restores every sleep backup, then creates the marker.
+   * If a restore fails the container is stopped again and the workspace stays asleep.
+   */
+  wake(req: unknown): Promise<Result<WakeResponse>> {
+    return this.guard(async () => {
+      const o = obj(req ?? {}, "request");
+      const m = mode(o["mode"]);
+      const e = env(o["env"]);
+      let p = await this.load();
+      if (this.port.running) state("workspace is already running");
+      if (p.sleptAt == null || p.image === null) state("workspace is not asleep");
+      const image = p.image as string;
+      const inst = p.instance ?? DEFAULT_INSTANCE;
+      const t0 = this.now();
+      const mainEnv = m === "runner" ? { ...(e ?? {}), [WAKE_MARKER_ENV]: WAKE_MARKER } : e;
+      await this.port.start({ image, instance: inst, mode: m, ...(mainEnv ? { env: mainEnv } : {}) });
+      p = this.log(p, { event: "wake_start", at: this.now(), ms: this.now() - t0 });
+      const backups = p.sleepBackups ?? [];
+      try {
+        for (const h of backups) {
+          const t1 = this.now();
+          await this.port.restoreBackup(h);
+          p = this.log(p, { event: "wake_restore", at: this.now(), dir: h.dir, ms: this.now() - t1 });
+        }
+        if (m === "runner") {
+          const r = await this.port.exec(["touch", WAKE_MARKER], {});
+          if (r.exitCode !== 0) throw new SandboxPortError("sandbox_error", `touch ${WAKE_MARKER} exited ${r.exitCode}: ${r.stderr.trim()}`);
+        }
+      } catch (err) {
+        p = this.log(p, { event: "sleep_failed", at: this.now(), error: `wake: ${message(err)}` });
+        await this.port.stop().catch(() => undefined);
+        await this.save(p);
+        throw err;
+      }
+      const wakeMs = this.now() - t0;
+      p = this.log(p, { event: "wake_ready", at: this.now(), ms: wakeMs });
+      await this.active({ ...p, sleptAt: null, startedAt: this.now() });
+      return { state: "running", restored: backups.length, wakeMs } as const;
     });
   }
 
   /** Proxy for `/preview/<port>/...` requests (the DO's fetch handler). */
   async proxyPreview(port: number, request: Request): Promise<Response> {
     if (!this.port.running) return new Response("workspace is stopped", { status: 409 });
+    await this.active();
     try {
       return await this.port.fetchPort(port, request);
     } catch (e) {

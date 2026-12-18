@@ -288,6 +288,14 @@ async fn run_rc(args: &[String]) -> Result<()> {
 /// and no phone sign-in link. Harnesses run as the `harness` user.
 async fn run_sandbox(login: runner::login::Login) -> Result<()> {
     runner::host::set_mode(runner::host::HostMode::Sandbox);
+    if let Some(marker) = runner::host::wake_marker(|name| std::env::var(name).ok()) {
+        // A wake: the Workspace DO is restoring our state; resume only once it is back.
+        if runner::host::wait_for_wake(&marker, runner::host::WAKE_WAIT).await {
+            tracing::info!("sandbox runner waking with its restored state");
+        } else {
+            tracing::warn!("no restore after a wake; starting fresh");
+        }
+    }
     let state_dir = state_dir()?;
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
