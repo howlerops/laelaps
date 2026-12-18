@@ -1,0 +1,143 @@
+name: sandbox-spike
+
+# M0-009: the sandbox spike on a real Cloudflare container. Manual only, because it starts
+# billed containers. One run:
+#
+# 1. builds the musl `sm` and pins its sha256 in the image's build_vars (as deploy-workspace);
+# 2. deploys workers/workspace with `--env preview` (script `sm-workspace-preview`, its own
+#    workers.dev URL) and sets a fresh random HTTP_TOKEN secret, masked in the log;
+# 3. runs `cli spike sandbox-smoke --env preview`: start, exec, write/read a file, stop, wake,
+#    stop, for each of N workspaces `sm-spike-<rand>`, printing JSON timings;
+# 4. always deletes `sm-workspace-preview` afterwards, so no container or URL is left behind.
+#
+# The timings go to the job summary and the `sandbox-smoke` artifact; docs/spikes/sandbox-smoke.md
+# records them.
+
+on:
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: 'Workspaces to start (1-20)'
+        default: '5'
+      instance:
+        description: 'Instance type'
+        default: 'standard-2'
+
+# Never two spikes at once (they share the preview script name).
+concurrency:
+  group: sandbox-spike
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+  WRANGLER_SEND_METRICS: 'false'
+
+jobs:
+  spike:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check inputs and credentials
+        env:
+          RUNS: ${{ inputs.runs }}
+          INSTANCE: ${{ inputs.instance }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          [[ "$RUNS" =~ ^[0-9]+$ ]] && (( RUNS >= 1 && RUNS <= 20 )) || { echo "runs must be 1-20"; exit 1; }
+          case "$INSTANCE" in lite|basic|standard-1|standard-2|standard-3|standard-4) ;; *) echo "bad instance"; exit 1;; esac
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID are not set (docs/ops/hub.md)"; exit 1
+          fi
+      - name: Install musl tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools
+      - name: Toolchain (from rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: musl
+      - name: Build the musl sm and pin its sha256 in the image's build_vars
+        run: |
+          cargo build --release -p runner --bin sm --target x86_64-unknown-linux-musl
+          install -D -m 0755 target/x86_64-unknown-linux-musl/release/sm images/workspace/bin/sm
+          sum=$(sha256sum images/workspace/bin/sm | cut -d' ' -f1)
+          sed -i "s/__SM_SHA256__/$sum/" workers/workspace/wrangler.jsonc
+          ! grep -q '__SM_SHA256__' workers/workspace/wrangler.jsonc
+      - name: Build the spike CLI
+        run: cargo build -p cli
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install the Worker's packages (no install scripts)
+        working-directory: workers/workspace
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Deploy sm-workspace-preview and set a fresh HTTP_TOKEN
+        working-directory: workers/workspace
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          rc=0
+          npx --no-install wrangler deploy --env preview >"$RUNNER_TEMP/deploy.log" 2>&1 || rc=$?
+          grep -v 'workers.dev' "$RUNNER_TEMP/deploy.log" || true
+          [ "$rc" = 0 ] || { echo "wrangler deploy failed ($rc)"; exit "$rc"; }
+          url=$(grep -oE 'https://sm-workspace-preview\.[a-z0-9-]+\.workers\.dev' "$RUNNER_TEMP/deploy.log" | head -1)
+          rm -f "$RUNNER_TEMP/deploy.log"
+          [ -n "$url" ] || { echo "no workers.dev URL in the deploy output"; exit 1; }
+          echo "::add-mask::$url"
+          token=$(openssl rand -hex 32)
+          echo "::add-mask::$token"
+          printf '%s' "$token" | npx --no-install wrangler secret put HTTP_TOKEN --env preview >/dev/null
+          # Kept in files for the next steps, not in step outputs.
+          umask 077
+          printf '%s' "$url" > "$RUNNER_TEMP/spike-url"
+          printf '%s' "$token" > "$RUNNER_TEMP/spike-token"
+      - name: Wait for the preview Worker
+        run: |
+          SM_SPIKE_URL=$(cat "$RUNNER_TEMP/spike-url"); SM_SPIKE_TOKEN=$(cat "$RUNNER_TEMP/spike-token")
+          for i in $(seq 1 60); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "authorization: Bearer $SM_SPIKE_TOKEN" "$SM_SPIKE_URL/w/sm-spike-probe/rpc/status" || true)
+            echo "attempt $i: status -> $code"
+            [ "$code" = 200 ] && exit 0
+            sleep 5
+          done
+          exit 1
+      - name: cli spike sandbox-smoke --env preview
+        env:
+          RUNS: ${{ inputs.runs }}
+          INSTANCE: ${{ inputs.instance }}
+        run: |
+          set -o pipefail
+          export SM_SPIKE_URL=$(cat "$RUNNER_TEMP/spike-url") SM_SPIKE_TOKEN=$(cat "$RUNNER_TEMP/spike-token")
+          ./target/debug/cli spike sandbox-smoke --env preview --runs "$RUNS" --instance "$INSTANCE" | tee "$RUNNER_TEMP/sandbox-smoke.json"
+      - name: Job summary
+        if: always()
+        run: |
+          f="$RUNNER_TEMP/sandbox-smoke.json"
+          [ -s "$f" ] || exit 0
+          { echo '### sandbox-smoke'; echo '```json'; cat "$f"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sandbox-smoke
+          path: ${{ runner.temp }}/sandbox-smoke.json
+          if-no-files-found: ignore
+      - name: Delete sm-workspace-preview (always)
+        if: always()
+        working-directory: workers/workspace
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          rm -f "$RUNNER_TEMP/spike-url" "$RUNNER_TEMP/spike-token"
+          npx --no-install wrangler delete --env preview --force 2>&1 | grep -v 'workers.dev' || true
+          if npx --no-install wrangler deployments list --env preview >/dev/null 2>&1; then
+            echo "::error::sm-workspace-preview still exists; delete it in the Cloudflare dashboard"; exit 1
+          fi
+          echo "sm-workspace-preview deleted"
