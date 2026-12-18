@@ -78,6 +78,25 @@ describe("lifecycle: stopped -> running -> stopped", () => {
     });
   });
 
+  it("start passes env to the container and never stores or returns it", async () => {
+    const s = ws();
+    const env = { SM_HUB_URL: "http://hub.internal", SM_MACHINE_ID: "mch_1", SM_MACHINE_CREDENTIAL: "smm_secret" };
+    const started = ok(await s.start({ image: IMG, env }));
+    expect(JSON.stringify(started)).not.toContain("smm_secret");
+    expect(JSON.stringify(ok(await s.status()))).not.toContain("smm_secret");
+    await runInDurableObject(s, async (inst: WorkspaceDO, state: DurableObjectState) => {
+      expect((inst.port as FakeSandbox).env).toEqual(env);
+      const stored = [...(await state.storage.list()).values()];
+      expect(JSON.stringify(stored)).not.toContain("smm_secret");
+    });
+    // Without env, the container gets none.
+    const b = ws();
+    ok(await b.start({ image: IMG }));
+    await runInDurableObject(b, (inst: WorkspaceDO) => {
+      expect((inst.port as FakeSandbox).env).toBeUndefined();
+    });
+  });
+
   it("start while running is invalid_state", async () => {
     const s = await started();
     expect(err(await s.start({ image: IMG })).code).toBe("invalid_state");
@@ -113,6 +132,9 @@ describe("start validation", () => {
     ["unknown instance", { image: IMG, instance: "gigantic" }],
     ["unknown mode", { image: IMG, mode: "shell" }],
     ["non-string mode", { image: IMG, mode: 1 }],
+    ["non-object env", { image: IMG, env: "SM_HUB_URL=x" }],
+    ["bad env key", { image: IMG, env: { "BAD-KEY": "x" } }],
+    ["non-string env value", { image: IMG, env: { SM_MACHINE_ID: 1 } }],
     ["non-object request", "nope"],
     ["array request", []],
   ];
@@ -164,6 +186,17 @@ describe("snapshot / restore", () => {
     ok(await s.stop());
     expect(ok(await s.restore({ id: snap.id }))).toEqual({ state: "running", restoredFrom: snap.id });
     expect(ok(await s.status()).state).toBe("running");
+  });
+
+  it("restore passes env to the restarted container", async () => {
+    const s = await started();
+    const snap = ok(await s.snapshot());
+    ok(await s.stop());
+    ok(await s.restore({ id: snap.id, env: { SM_MACHINE_CREDENTIAL: "smm_next" } }));
+    await runInDurableObject(s, (inst: WorkspaceDO) => {
+      expect((inst.port as FakeSandbox).env).toEqual({ SM_MACHINE_CREDENTIAL: "smm_next" });
+    });
+    expect(err(await s.restore({ id: snap.id, env: { "": "x" } })).code).toBe("invalid_argument");
   });
 
   it("restore validates id", async () => {

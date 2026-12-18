@@ -61,11 +61,26 @@ export const START_MODES = ["runner", "idle"] as const;
 export type StartMode = (typeof START_MODES)[number];
 export const IDLE_ENTRYPOINT: readonly string[] = ["sleep", "infinity"];
 
+/**
+ * The hostname the runner in the sandbox dials for the hub (`SM_HUB_URL=http://hub.internal`,
+ * M1A-016). Egress is off, so only names the Workspace DO intercepts resolve; this one goes to the
+ * `HUB` service binding. The hop is plain HTTP from the container to the Workers runtime on the
+ * same machine; the service binding carries it on to the hub.
+ */
+export const HUB_INTERNAL_HOST = "hub.internal";
+export const HUB_INTERNAL_URL = `http://${HUB_INTERNAL_HOST}`;
+
 export interface StartRequest {
   /** Pinned workspace image reference. */
   image: string;
   instance?: InstanceType;
   mode?: StartMode;
+  /**
+   * Environment for the container's main process, e.g. SM_HUB_URL, SM_MACHINE_ID and the
+   * short-lived SM_MACHINE_CREDENTIAL the hub mints per start. Passed to the container only:
+   * never stored, logged or returned.
+   */
+  env?: Record<string, string>;
 }
 export interface StartResponse {
   state: "running";
@@ -103,6 +118,8 @@ export interface RestoreRequest {
   id: string;
   /** Main process after the restart, as for start (default `runner`). */
   mode?: StartMode;
+  /** As for start: the main process's environment, never stored. */
+  env?: Record<string, string>;
 }
 export interface RestoreResponse {
   state: "running";

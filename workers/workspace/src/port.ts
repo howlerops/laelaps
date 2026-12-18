@@ -30,9 +30,15 @@ export interface PortSnapshot {
 export interface SandboxPort {
   /** True while the container is up (the container can also exit on its own). */
   readonly running: boolean;
-  start(opts: { image: string; instance: InstanceType; mode: StartMode }): Promise<void>;
+  /** `env` goes to the main process only; the port never keeps it. */
+  start(opts: { image: string; instance: InstanceType; mode: StartMode; env?: Record<string, string> }): Promise<void>;
   /** Replace whatever is running with a container restored from a snapshot. */
-  startFromSnapshot(opts: { id: string; instance: InstanceType; mode: StartMode }): Promise<void>;
+  startFromSnapshot(opts: {
+    id: string;
+    instance: InstanceType;
+    mode: StartMode;
+    env?: Record<string, string>;
+  }): Promise<void>;
   stop(): Promise<void>;
   snapshot(name?: string): Promise<PortSnapshot>;
   backup(dir: string, name?: string): Promise<BackupHandle>;

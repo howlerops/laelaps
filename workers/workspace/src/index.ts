@@ -51,6 +51,8 @@ export interface Env {
    * the Durable Object namespace directly.
    */
   HTTP_TOKEN?: string;
+  /** The hub Worker (service binding). Sandboxes reach it as http://hub.internal (M1A-016). */
+  HUB?: Fetcher;
 }
 
 /**
@@ -113,6 +115,7 @@ export class WorkspaceDO extends DurableObject<Env> {
       gateway,
       backupBinding: "BACKUPS",
       backupPrefix: this.env.BACKUP_PREFIX ?? "backups/",
+      ...(this.env.HUB ? { hub: this.env.HUB } : {}),
     });
   }
 
