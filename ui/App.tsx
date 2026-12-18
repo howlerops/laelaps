@@ -1,13 +1,15 @@
 // Sprite Machine's own screens (plan rev 7, D3; ledger M7-009), one TSX app for the terminal
 // (`sm ui`, in a Herdr pane), the hub's web page and a desktop window.
 //
-//   signed out:  hub address, sign in with GitHub, a device code or a sign-in link, confirm
-//   signed in:   Inbox (open approvals on every machine), Machines, Sessions, one session's
-//                transcript with its approvals and a composer (an outbox that survives going
-//                offline, the queued messages with Remove, and Stop while a run is on),
-//                Members (invites for admins)
+//   signed out:  hub address, then the email sign-in: an email address, "check your email", and
+//                the link landing (`/signin#token=…`) or a pasted link
+//   signed in:   Inbox (open approvals on every machine), Machines (and approving a computer's
+//                `sm login` code), Sessions, one session's transcript with its approvals and a
+//                composer (an outbox that survives going offline, the queued messages with Remove,
+//                and Stop while a run is on), Members (invites for admins)
 //
-// The session is stored only after the person confirms the user and org it names.
+// The hub mails a sign-in link only to the one address it allows, so a redeemed link is that
+// person's own sign-in: the session is stored at once, with no confirm step.
 
 import { cleanup, mount, platform, Scroll, signal, Text, UrlScheme, View } from "nsh";
 import { Button, Input } from "nsh/base";
@@ -24,7 +26,6 @@ import {
   notice,
   pageOrigin,
   request,
-  revoke,
   saveSession,
   type Session,
   session,
@@ -34,18 +35,15 @@ import {
   type ThreadRow,
 } from "./hub";
 import { attachments } from "./attachments";
-import { addressTarget } from "./address";
-import { completeGithubSignIn, githubFailure, githubReturn, startGithubSignIn } from "./github";
+import { addressTarget, signinToken } from "./address";
 import { clearOutbox, enqueue, flushOutbox, outbox, removeEntry, startOutbox } from "./outbox";
 import { disablePush, enablePush, push, pushNote, refreshPush } from "./push";
 import { apply, empty, type Envelope, type Item, lineOf, pendingTasks, type Transcript } from "./transcript";
 
 type Route =
   | { name: "home"; tab: "inbox" | "machines" | "sessions" }
-  | { name: "device" }
-  | { name: "link"; code?: string }
-  | { name: "github"; params: string }
-  | { name: "confirm"; pending: Session }
+  | { name: "signin"; token: string }
+  | { name: "device"; code: string }
   | { name: "thread"; id: string }
   | { name: "members" };
 
@@ -104,19 +102,60 @@ function HubAddress() {
   );
 }
 
-function SignIn() {
-  const github = signal("");
-  const startGithub = async () => {
-    const base = hub();
-    if (!base) return;
+/** What a failed sign-in call means to the person. */
+export function signInFailure(error: unknown): string {
+  if (!(error instanceof ApiError)) return "Could not reach the hub. Check your connection and try again.";
+  if (error.status === 400) return "Enter your email address.";
+  if (error.status === 403) return "This email address has no account on this hub.";
+  if (error.status === 410) return "This sign-in link is used or expired. Ask for a new one.";
+  if (error.status === 429) return "Too many tries. Wait a minute, then try again.";
+  if (error.status === 503) return "Email sign-in is not set up on this hub.";
+  return "The hub refused that. Try again.";
+}
+
+/** Trades a sign-in token for a session and stores it. Resolves to an error to show, or "". */
+async function redeem(token: string): Promise<string> {
+  try {
+    const granted = await request<Session>("POST", "/v1/auth/email/redeem", { body: { token }, auth: false });
+    await saveSession(granted);
     notice.set("");
-    github.set("Opening GitHub in your browser…");
-    try {
-      await startGithubSignIn(base, UrlScheme.url());
-      github.set("Finish signing in with GitHub in your browser; this app continues when it returns.");
-    } catch (error) {
-      github.set(githubFailure(error));
+    return "";
+  } catch (error) {
+    return signInFailure(error);
+  }
+}
+
+function SignIn() {
+  const email = signal("");
+  const sentTo = signal("");
+  const status = signal("");
+  const busy = signal(false);
+  const pasted = signal("");
+  const send = async () => {
+    const address = email().trim();
+    if (!address.includes("@")) {
+      status.set("Enter your email address.");
+      return;
     }
+    busy.set(true);
+    status.set("");
+    notice.set("");
+    try {
+      await request("POST", "/v1/auth/email/start", { body: { email: address }, auth: false });
+      sentTo.set(address);
+    } catch (error) {
+      status.set(signInFailure(error));
+    }
+    busy.set(false);
+  };
+  const usePasted = async () => {
+    const token = signinToken(pasted());
+    if (!token) {
+      status.set("That is not a sign-in link.");
+      return;
+    }
+    status.set("Signing in…");
+    status.set(await redeem(token));
   };
   return (
     <View style={{ gap: 8 }}>
@@ -125,200 +164,115 @@ function SignIn() {
         <Text>{notice()}</Text>
       </If>
       <Text>{`Hub: ${hub()}`}</Text>
-      <Action id="github" label="Sign in with GitHub" onPress={() => void startGithub()} />
-      <If when={github()}>
-        <Text testID="github-status">{github()}</Text>
+      <If when={!sentTo()}>
+        <View testID="signin-email" style={{ gap: 8 }}>
+          <Input testID="email" value={email()} onChange={(e) => email.set(e.value)} onSubmit={send} placeholder="you@example.com" />
+          <Action id="email-send" label="Email me a sign-in link" disabled={busy()} onPress={() => void send()} />
+        </View>
       </If>
-      <Text>Or pair with a device code, or paste the sign-in link that `sm rc` prints.</Text>
-      <View style={{ flexDirection: "row", gap: 8 }}>
-        <Action id="device" label="Sign in with a device code" onPress={() => go({ name: "device" })} />
-        <Action id="link" label="Use a sign-in link" onPress={() => go({ name: "link" })} />
-      </View>
+      <If when={sentTo()}>
+        <View testID="signin-sent" style={{ gap: 8 }}>
+          <Heading text="Check your email" />
+          <Text>{`If ${sentTo()} may sign in to this hub, a sign-in link is on its way. It works once, for 15 minutes.`}</Text>
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            <Action id="email-resend" label="Send again" disabled={busy()} onPress={() => void send()} />
+            <Action
+              id="email-change"
+              label="Use a different email"
+              onPress={() => {
+                sentTo.set("");
+                status.set("");
+              }}
+            />
+          </View>
+          <Text>Opened the email somewhere else? Paste the link here:</Text>
+          <Input testID="signin-link" value={pasted()} onChange={(e) => pasted.set(e.value)} onSubmit={usePasted} placeholder="https://…/signin#token=…" />
+          <Action id="signin-link-use" label="Sign in" onPress={() => void usePasted()} />
+        </View>
+      </If>
+      <If when={status()}>
+        <Text testID="signin-status">{status()}</Text>
+      </If>
     </View>
   );
 }
 
-type DeviceStart = { device_code: string; user_code: string; interval?: number; expires_in?: number };
-
-function Device() {
-  const status = signal("Getting a code…");
-  const code = signal("");
+/** The sign-in link's landing (`/signin#token=…`): redeems the token, then the inbox. */
+function SigningIn(props: { token: string }) {
+  const status = signal("Signing you in…");
   const failed = signal(false);
-  let stopped = false;
-  cleanup(() => {
-    stopped = true;
-  });
-  const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-  const run = async () => {
-    failed.set(false);
-    status.set("Getting a code…");
-    try {
-      const device = await request<DeviceStart>("POST", "/v1/auth/device/code", { body: {}, auth: false });
-      if (stopped) return;
-      code.set(device.user_code);
-      status.set(
-        `Waiting for approval. Approve this code where you are signed in. It expires in ${Math.round((device.expires_in ?? 600) / 60)} minutes.`,
-      );
-      let interval = device.interval ?? 5;
-      for (;;) {
-        await wait(interval * 1000);
-        if (stopped) return;
-        try {
-          const granted = await request<Session>("POST", "/v1/auth/device/token", {
-            body: { device_code: device.device_code },
-            auth: false,
-          });
-          if (!stopped) go({ name: "confirm", pending: granted });
-          return;
-        } catch (error) {
-          if (!(error instanceof ApiError)) continue;
-          if (error.code === "slow_down") interval = Number(error.body.interval) || interval + 5;
-          else if (error.code !== "authorization_pending") throw error;
-        }
-      }
-    } catch (error) {
-      if (stopped) return;
-      failed.set(true);
-      const e = error instanceof ApiError ? error : null;
-      status.set(
-        e?.code === "access_denied"
-          ? "The request was denied."
-          : e?.code === "expired_token"
-            ? "The code expired."
-            : e?.status === 429
-              ? "Too many tries. Wait a minute, then try again."
-              : "Could not pair. Try again.",
-      );
-    }
-  };
-  void run();
-  return (
-    <View style={{ gap: 8 }}>
-      <Heading text="Pair with a device code" />
-      <If when={code()}>
-        <Text testID="user-code" style={{ fontWeight: "bold", fontSize: 24 }}>{code()}</Text>
-      </If>
-      <Text>{status()}</Text>
-      <View style={{ flexDirection: "row", gap: 8 }}>
-        <If when={failed()}>
-          <Action label="Try again" onPress={() => void run()} />
-        </If>
-        <Action label="Cancel" onPress={() => go({ name: "home", tab: "inbox" })} />
-      </View>
-    </View>
-  );
-}
-
-/** The code of a sign-in link (`…/pair?code=X`), or the code itself. */
-export function linkCode(text: string): string | null {
-  const trimmed = text.trim();
-  const match = trimmed.match(/[?&]code=([^&#\s]+)/);
-  if (match) return decodeURIComponent(match[1]);
-  return /^[A-Za-z0-9_-]{8,}$/.test(trimmed) ? trimmed : null;
-}
-
-function Link(props: { code?: string }) {
-  const typed = signal(props.code ?? "");
-  const status = signal("");
-  const redeem = async () => {
-    const code = linkCode(typed());
-    if (!code) {
-      status.set("That is not a sign-in link.");
+  void redeem(props.token).then((problem) => {
+    if (!problem) {
+      go({ name: "home", tab: "inbox" });
       return;
     }
-    status.set("Checking your sign-in link…");
+    failed.set(true);
+    status.set(problem);
+  });
+  return (
+    <View style={{ gap: 8 }}>
+      <Heading text="Sign in" />
+      <Text testID="signing-in">{status()}</Text>
+      <If when={failed()}>
+        <Action id="signin-again" label="Back to sign in" onPress={() => go({ name: "home", tab: "inbox" })} />
+      </If>
+    </View>
+  );
+}
+
+/** Approve or deny a computer's `sm login` code (POST /v1/devices/approve and /deny). */
+function ApproveDevice(props: { code: string }) {
+  const code = signal(props.code);
+  const name = signal("");
+  const status = signal("");
+  const busy = signal(false);
+  const answer = async (approve: boolean) => {
+    const userCode = code().trim().toUpperCase();
+    const machineName = name().trim() || "My computer";
+    if (!userCode) {
+      status.set("Enter the code your computer shows.");
+      return;
+    }
+    busy.set(true);
+    status.set("");
     try {
-      go({ name: "confirm", pending: await request<Session>("POST", "/v1/auth/links/redeem", { body: { code }, auth: false }) });
+      await request("POST", approve ? "/v1/devices/approve" : "/v1/devices/deny", {
+        body: approve ? { user_code: userCode, name: machineName } : { user_code: userCode },
+      });
+      status.set(approve ? `Approved. ${machineName} connects in a few seconds.` : "Denied.");
     } catch (error) {
+      const e = error instanceof ApiError ? error : null;
       status.set(
-        error instanceof ApiError && error.status === 410
-          ? "This sign-in link is used or expired. Ask your computer for a new one (sm rc)."
-          : "Could not use this sign-in link. Check your connection and try again.",
+        e?.status === 404
+          ? "No computer is waiting with that code (unknown, expired or already answered)."
+          : e?.status === 400
+            ? "That code does not look right. It looks like ABCD-EFGH."
+            : e?.status === 429
+              ? "Too many tries. Wait a minute, then try again."
+              : e?.status === 403
+                ? "Your role does not allow that."
+                : "Could not reach the hub. Try again.",
       );
     }
+    busy.set(false);
   };
-  // Opened from a sign-in link's address (/pair?code=): check it at once; confirming stays theirs.
-  if (props.code) void redeem();
   return (
     <View style={{ gap: 8 }}>
-      <Heading text="Use a sign-in link" />
-      <Input testID="link-code" value={typed()} onChange={(e) => typed.set(e.value)} onSubmit={redeem} placeholder="https://…/pair?code=…" />
+      <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+        <Action id="back" label="Back" onPress={() => go({ name: "home", tab: "machines" })} />
+        <Heading text="Approve a computer" />
+      </View>
+      <Text>The code `sm login` shows on the computer:</Text>
+      <Input testID="device-code" value={code()} onChange={(e) => code.set(e.value)} placeholder="ABCD-EFGH" />
+      <Text>A name for it:</Text>
+      <Input testID="device-name" value={name()} onChange={(e) => name.set(e.value)} onSubmit={() => void answer(true)} placeholder="My computer" />
+      <View style={{ flexDirection: "row", gap: 8 }}>
+        <Action id="device-approve" label="Approve" disabled={busy()} onPress={() => void answer(true)} />
+        <Action id="device-deny" label="Deny" disabled={busy()} onPress={() => void answer(false)} />
+      </View>
       <If when={status()}>
-        <Text>{status()}</Text>
+        <Text testID="device-status">{status()}</Text>
       </If>
-      <View style={{ flexDirection: "row", gap: 8 }}>
-        <Action id="redeem" label="Sign in" onPress={redeem} />
-        <Action label="Cancel" onPress={() => go({ name: "home", tab: "inbox" })} />
-      </View>
-    </View>
-  );
-}
-
-/** The hub's return from GitHub: trades the code, then the person confirms as for any sign-in. */
-function GithubReturn(props: { params: string }) {
-  const base = hub();
-  void (async () => {
-    try {
-      const granted = await completeGithubSignIn(new URLSearchParams(props.params), base ?? "");
-      go({ name: "confirm", pending: granted });
-    } catch (error) {
-      notice.set(githubFailure(error));
-      go({ name: "home", tab: "inbox" });
-    }
-  })();
-  return (
-    <View style={{ gap: 8 }}>
-      <Heading text="Signing in" />
-      <Text>Finishing your GitHub sign-in…</Text>
-    </View>
-  );
-}
-
-/** Takes a return from GitHub at most once: the page's address on the web is cleaned at once. */
-let handled = "";
-function takeGithubReturn(url: string | null, clean: boolean): void {
-  const params = githubReturn(url);
-  if (!params || url === handled) return;
-  handled = url ?? "";
-  if (clean) {
-    const base = hub();
-    if (base) UrlScheme.setUrl(`${base}/`);
-  }
-  go({ name: "github", params: params.toString() });
-}
-
-function Confirm(props: { pending: Session }) {
-  const p = props.pending;
-  const user = p.user?.display_name ?? p.user?.id ?? "Unknown user";
-  const org = p.org?.name ?? p.org?.id ?? "Unknown organization";
-  return (
-    <View style={{ gap: 8 }}>
-      <Heading text="Confirm sign-in" />
-      <Text>This app will be signed in as:</Text>
-      <Text>{`User: ${user}`}</Text>
-      <Text>{`Organization: ${org}`}</Text>
-      <If when={p.role}>
-        <Text>{`Role: ${p.role}`}</Text>
-      </If>
-      <View style={{ flexDirection: "row", gap: 8 }}>
-        <Action
-          id="confirm"
-          label="Confirm and sign in"
-          onPress={async () => {
-            await saveSession(p);
-            notice.set("");
-            go({ name: "home", tab: "inbox" });
-          }}
-        />
-        <Action
-          label="Cancel"
-          onPress={() => {
-            // Nobody confirmed: the unstored session is revoked, not left alive on the hub.
-            void revoke(p.token);
-            go({ name: "home", tab: "inbox" });
-          }}
-        />
-      </View>
     </View>
   );
 }
@@ -417,6 +371,7 @@ function Inbox() {
 function Machines() {
   return (
     <View style={{ gap: 6 }}>
+      <Action id="device" label="Approve a computer" onPress={() => go({ name: "device", code: "" })} />
       <If when={machines().length === 0}>
         <Text>No machines yet. Run `sm login` and `sm rc` on a computer.</Text>
       </If>
@@ -700,19 +655,21 @@ function Thread(props: { id: string }) {
   );
 }
 
-/** On the web, the screen the page's address names (address.ts): a sign-in link's code is used once,
- * so its address is set back to the page's own. */
+/** On the web, the screen the page's address names (address.ts). A sign-in token is used once, so
+ * the address is set back to the page's own at once (the token leaves the address bar and history). */
 function openAddress(): void {
   if (platform.os !== "web") return;
   const address = UrlScheme.url();
   const target = addressTarget(address);
   if (!target) return;
-  if (target.kind === "link") {
-    go({ name: "link", code: target.code });
+  if (target.kind === "signin" || target.kind === "device") {
     const origin = pageOrigin(address);
     if (origin) UrlScheme.setUrl(`${origin}/`);
+  }
+  if (target.kind === "signin") {
+    go({ name: "signin", token: target.token });
   } else if (target.kind === "device") {
-    if (!session()) go({ name: "device" });
+    go({ name: "device", code: target.code });
   } else if (target.kind === "thread") {
     go({ name: "thread", id: target.id });
   } else if (target.kind === "members") {
@@ -891,12 +848,9 @@ function Members() {
 
 function App() {
   void load().then(() => {
-    takeGithubReturn(UrlScheme.url(), true);
-    if (route().name !== "github") openAddress();
+    openAddress();
     ready.set(true);
   });
-  const stop = UrlScheme.on("open", ({ url }) => takeGithubReturn(url, false));
-  cleanup(stop);
   // Queued messages go out every few seconds while any wait; a 401 leaves them for the next sign-in.
   const stopOutbox = startOutbox();
   cleanup(stopOutbox);
@@ -906,11 +860,9 @@ function App() {
         if (!ready()) return <Text>Loading…</Text>;
         if (!hub()) return <HubAddress />;
         const r = route();
-        if (r.name === "device") return <Device />;
-        if (r.name === "link") return <Link code={r.code} />;
-        if (r.name === "github") return <GithubReturn params={r.params} />;
-        if (r.name === "confirm") return <Confirm pending={r.pending} />;
+        if (r.name === "signin") return <SigningIn token={r.token} />;
         if (!session()) return <SignIn />;
+        if (r.name === "device") return <ApproveDevice code={r.code} />;
         if (r.name === "thread") return <Thread id={r.id} />;
         if (r.name === "members") return <Members />;
         return <Home tab={r.tab} />;

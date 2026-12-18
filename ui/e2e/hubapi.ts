@@ -1,6 +1,6 @@
 // The hub from the tests (ui/e2e), as the retired web/ tests had it (web/tests/helpers.js): each call
 // goes through Bridge.tsx. ui/e2e/run.sh starts the hub and writes env.gen.ts (its address, the
-// owner's session, a paired machine that mints sign-in links, and the turn-event examples).
+// owner's session, the address the email sign-in lets in, and the turn-event examples).
 import { open } from "nsh/test";
 import { env } from "./env.gen";
 
@@ -66,16 +66,23 @@ export function machine() {
   return shared;
 }
 
-/** A one-time sign-in link's code, minted by the run's paired machine. */
-export async function linkCode(): Promise<string> {
-  const minted = await ok(api("POST", "/v1/devices/signin-links", { token: env.minter, body: {} }), 201);
-  const match = String(minted.url).match(/[?&]code=([^&#]+)/);
-  return decodeURIComponent(match![1]);
+/** The email sign-in's link for `email`, or null when the hub mailed none (an address it does not
+ * allow). The local hub has dev fixtures on, so its answer carries the link it mailed. */
+export async function signinLink(email: string = env.signinEmail): Promise<string | null> {
+  const started = await ok(api("POST", "/v1/auth/email/start", { body: { email } }), 202);
+  return typeof started.link === "string" ? started.link : null;
 }
 
-/** A session for the owner's user, as the app stores it after the person confirms. */
+/** A fresh sign-in token for the owner (the allowed address). */
+export async function signinToken(): Promise<string> {
+  const link = await signinLink();
+  if (!link) throw new Error("the hub made no sign-in link for the allowed address");
+  return new URL(link).hash.replace(/^#token=/, "");
+}
+
+/** A session for the owner's user, as the app stores it after the email sign-in. */
 export async function session(): Promise<any> {
-  return ok(api("POST", "/v1/auth/links/redeem", { body: { code: await linkCode() } }), 201);
+  return ok(api("POST", "/v1/auth/email/redeem", { body: { token: await signinToken() } }), 201);
 }
 
 export const setPresence = (machineId: string, state: string) =>
@@ -112,7 +119,7 @@ export function interruptEvent(task: string, id: string, title = "Allow edit to 
   return { ...base, event: { ...base.event, interrupt_id: id, title, expires_at: new Date(Date.now() + 600_000).toISOString() } };
 }
 
-/** Storage for the app: this hub, and (when given) a confirmed session. */
+/** Storage for the app: this hub, and (when given) a session. */
 export function storage(signedIn?: any): Record<string, string> {
   const values: Record<string, string> = { "sm.hub": base };
   if (signedIn) values["sm.session"] = JSON.stringify(signedIn);

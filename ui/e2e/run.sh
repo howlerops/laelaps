@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # M7-009: the app's hub tests. Starts a local hub (ui/e2e/hub.sh:
-# wrangler dev --local, DEV_FIXTURES=1, random per-run secrets), bootstraps its owner, pairs one
-# machine that mints sign-in links, starts the computer for rc.test.tsx (ui/e2e/rcctl.mjs over
+# wrangler dev --local, DEV_FIXTURES=1, random per-run secrets, a made-up SIGNIN_EMAIL), bootstraps
+# its owner and gives it that address by one email sign-in, issues the members' sessions, starts
+# the computer for rc.test.tsx (ui/e2e/rcctl.mjs over
 # `cli e2e rc-runner`), writes ui/e2e/env.gen.ts and runs `nsh test` in ui/ (its own tests and
 # these) one file at a time (one hub, one org). Local only: never deploys and never reaches a real hub.
 set -euo pipefail
@@ -15,7 +16,9 @@ free_port() { node -e 'const s=require("net").createServer().listen(0,"127.0.0.1
 SM_PORT=${SM_PORT:-$(free_port)}
 BOOTSTRAP_OWNER_TOKEN=$(od -An -tx1 -N24 /dev/urandom | tr -d ' \n')
 ATTACHMENT_SIGNING_KEY=$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')
-export SM_PORT BOOTSTRAP_OWNER_TOKEN ATTACHMENT_SIGNING_KEY
+# The one address the email sign-in lets in (made up, never a real one).
+SIGNIN_EMAIL=ui-owner@example.com
+export SM_PORT BOOTSTRAP_OWNER_TOKEN ATTACHMENT_SIGNING_KEY SIGNIN_EMAIL
 BASE=http://127.0.0.1:$SM_PORT
 
 HUB_PID=""
@@ -60,7 +63,8 @@ done
 curl -fsS "$BASE/healthz" >/dev/null || { tail -50 "$LOG" >&2; echo "FAIL: the hub did not answer /healthz" >&2; exit 1; }
 
 # M7-009b7: with nsh installed the hub serves the packaged app at / (scripts/hub-assets.sh), every
-# file its page names loads from the hub, /pair is the same page, and /sw.js is the service worker.
+# file its page names loads from the hub, /signin and /device are the same page, and /sw.js is the
+# service worker.
 # SM_EXPECT_APP=0 skips this (nsh built from a checkout without its web runtime packages nothing).
 if [[ ${SM_EXPECT_APP:-1} == 1 ]]; then
   SM_BASE_URL=$BASE node --input-type=module -e '
@@ -74,8 +78,9 @@ for (const url of files) {
   const body = await reply.text();
   if (reply.status !== 200 || body.includes("id=\"nsh-app\"") || body.startsWith("{\"error\"")) throw new Error(`${url} answered ${reply.status}`);
 }
-const pair = await (await fetch(`${base}/pair?code=x`)).text();
-if (pair !== page) throw new Error("/pair is not the app page");
+for (const path of ["/signin", "/device?user_code=ABCD-EFGH"]) {
+  if ((await (await fetch(`${base}${path}`)).text()) !== page) throw new Error(`${path} is not the app page`);
+}
 const worker = await fetch(`${base}/sw.js`);
 if (worker.status !== 200 || !(await worker.text()).includes("addEventListener(\x27push\x27")) throw new Error("/sw.js is not the service worker");
 const old = await fetch(`${base}/app/`, { redirect: "manual" });
@@ -117,46 +122,34 @@ const boot = await call("POST", "/v1/auth/bootstrap", {
 });
 if (boot.status !== 201) throw new Error(`bootstrap answered ${boot.status}`);
 const ownerToken = boot.body.session.token;
-const start = await call("POST", "/v1/devices/code", { body: {} });
-if (start.status !== 200) throw new Error(`devices/code answered ${start.status}`);
-const approved = await call("POST", "/v1/devices/approve", { token: ownerToken, body: { user_code: start.body.user_code, name: "minter" } });
-if (approved.status !== 200) throw new Error(`devices/approve answered ${approved.status}`);
-const granted = await call("POST", "/v1/devices/token", { body: { device_code: start.body.device_code } });
-if (granted.status !== 200) throw new Error(`devices/token answered ${granted.status}`);
-// Members signed in through GitHub (the mock, ui/e2e/ghmock.mjs) for members.test.tsx:
-// the owner invites each login, then the PKCE flow runs without a browser.
-const { createHash, randomBytes } = await import("node:crypto");
-const githubSession = async (prefix, role) => {
-  const account = { login: `${prefix}-${randomBytes(4).toString("hex")}`, id: 1_000_000 + Math.floor(Math.random() * 900_000_000) };
-  const invited = await call("POST", "/v1/invites", { token: ownerToken, body: { github_login: account.login, role } });
-  if (invited.status !== 201) throw new Error(`invite answered ${invited.status}`);
-  const verifier = randomBytes(32).toString("base64url");
-  const challenge = createHash("sha256").update(verifier).digest("base64url");
-  const state = randomBytes(16).toString("base64url");
-  const redirectUri = `${base}/auth/github/callback`;
-  const query = new URLSearchParams({ redirect_uri: redirectUri, code_challenge: challenge, code_challenge_method: "S256", state });
-  const authorize = await fetch(`${base}/v1/auth/github/authorize?${query}`, { redirect: "manual" });
-  if (authorize.status !== 302) throw new Error(`authorize answered ${authorize.status}`);
-  const hubState = new URL(authorize.headers.get("location")).searchParams.get("state");
-  const callback = await fetch(`${base}/auth/github/callback?${new URLSearchParams({ code: `ghcode.${account.login}.${account.id}`, state: hubState })}`, { redirect: "manual" });
-  if (callback.status !== 302) throw new Error(`callback answered ${callback.status}`);
-  const returned = new URLSearchParams(new URL(callback.headers.get("location")).hash.split("?")[1] || "");
-  if (returned.get("state") !== state) throw new Error("the hub did not echo the state");
-  const token = await call("POST", "/v1/auth/github/token", { body: { code: returned.get("code"), code_verifier: verifier, redirect_uri: redirectUri } });
-  if (token.status !== 201) throw new Error(`github token answered ${token.status}`);
-  return { login: account.login, session: token.body };
+// The first email sign-in gives the bootstrap owner (who has no email) the allowed address.
+const started = await call("POST", "/v1/auth/email/start", { body: { email: process.env.SIGNIN_EMAIL } });
+if (started.status !== 202 || !started.body.link) throw new Error(`email/start answered ${started.status}`);
+const token = new URL(started.body.link).hash.replace(/^#token=/, "");
+const linked = await call("POST", "/v1/auth/email/redeem", { body: { token } });
+if (linked.status !== 201 || linked.body.user.id !== boot.body.user.id) throw new Error(`email/redeem answered ${linked.status}`);
+// The members of members.test.tsx: sessions the owner issues (POST /v1/auth/sessions), in the shape
+// the app stores.
+const { randomBytes } = await import("node:crypto");
+const memberSession = async (prefix, role) => {
+  const name = `${prefix}-${randomBytes(4).toString("hex")}`;
+  const issued = await call("POST", "/v1/auth/sessions", { token: ownerToken, body: { role, display_name: name } });
+  if (issued.status !== 201) throw new Error(`auth/sessions answered ${issued.status}`);
+  const b = issued.body;
+  const session = { token: b.session.token, expires_at: b.session.expires_at, user: b.user, org: { id: b.org_id, name: boot.body.org.name }, role: b.role };
+  return { name, session };
 };
 const members = {
-  admin: await githubSession("ui-adm", "admin"),
-  member: await githubSession("ui-mem", "member"),
-  removable: await githubSession("ui-rem", "member"),
-  viewer: await githubSession("ui-view", "viewer"),
+  admin: await memberSession("ui-adm", "admin"),
+  member: await memberSession("ui-mem", "member"),
+  removable: await memberSession("ui-rem", "member"),
+  viewer: await memberSession("ui-view", "viewer"),
 };
 const examples = {};
 for (const file of readdirSync(process.env.EXAMPLES)) {
   if (file.endsWith(".json")) examples[file.slice(0, -5)] = JSON.parse(readFileSync(`${process.env.EXAMPLES}/${file}`, "utf8"));
 }
-const env = { target: process.env.SM_TARGET, rc: process.env.SM_RC_URL, base, ownerToken, minter: granted.body.credential, minterId: granted.body.machine_id, examples, members };
+const env = { target: process.env.SM_TARGET, rc: process.env.SM_RC_URL, base, ownerToken, signinEmail: process.env.SIGNIN_EMAIL, examples, members };
 writeFileSync(process.env.GEN, `// Written by ui/e2e/run.sh for one run; never committed.\nexport const env: any = ${JSON.stringify(env)};\n`);
 '
 

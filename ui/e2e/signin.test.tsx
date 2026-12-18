@@ -1,55 +1,51 @@
-// Ported from web/tests/pairing.spec.js ("sign in"): the app against a real local hub.
+// The email sign-in against a real local hub (dev fixtures on, so the start answer carries the link
+// the hub mailed; the mail itself stays in wrangler's local file).
 import { expect, open, test } from "nsh/test";
-import { api, linkCode, ownerToken, session, storage } from "./hubapi";
+import { api, base, ownerToken, session, signinLink, signinToken, storage, unique } from "./hubapi";
+import { env } from "./env.gen";
 
 const APP = "../App.tsx";
 
-test("a sign-in link redeems, shows user and org, and signs in only on confirm", async () => {
-  const code = await linkCode();
+test("asking for a link shows check your email, for any address alike", async () => {
   const app = await open(APP, { storage: storage(), network: "live" });
-  await app.press("id:link");
-  await app.type("id:link-code", `http://hub.test/pair?code=${encodeURIComponent(code)}`);
-  await app.press("id:redeem");
-  await app.waitFor("text:Confirm sign-in", { timeout: 15000 });
-  await app.waitFor("text:User: UI Owner");
-  await app.waitFor("text:Organization: UI Test Org");
-  await app.press("id:confirm");
-  await app.waitFor("text:UI Owner · UI Test Org");
+  await app.type("id:email", `${unique("someone")}@example.com`);
+  await app.press("id:email-send");
+  await app.waitFor("text:Check your email", { timeout: 15000 });
+  await app.press("id:email-change");
+  await app.waitFor("id:email", { timeout: 15000 });
+  // The hub answers the same for an address it does not allow, but mails nothing.
+  expect(await signinLink(`${unique("nobody")}@example.com`)).toBe(null);
+});
+
+test("a pasted sign-in link signs in as the owner", async () => {
+  const app = await open(APP, { storage: storage(), network: "live" });
+  await app.type("id:email", env.signinEmail);
+  await app.press("id:email-send");
+  await app.waitFor("id:signin-sent", { timeout: 15000 });
+  const link = await signinLink();
+  await app.type("id:signin-link", String(link));
+  await app.press("id:signin-link-use");
+  await app.waitFor("text:UI Owner · UI Test Org", { timeout: 15000 });
   await app.waitFor("text:/Inbox/");
 });
 
 test("a used sign-in link says so", async () => {
-  const code = await linkCode();
-  expect((await api("POST", "/v1/auth/links/redeem", { body: { code } })).status).toBe(201);
+  const token = await signinToken();
+  expect((await api("POST", "/v1/auth/email/redeem", { body: { token } })).status).toBe(201);
   const app = await open(APP, { storage: storage(), network: "live" });
-  await app.press("id:link");
-  await app.type("id:link-code", code);
-  await app.press("id:redeem");
-  await app.waitFor("text:This sign-in link is used or expired. Ask your computer for a new one (sm rc).", { timeout: 15000 });
-});
-
-test("a device code shown by the app, approved through the API, signs in after confirm", async () => {
-  const app = await open(APP, { storage: storage(), network: "live" });
-  await app.press("id:device");
-  await app.waitFor("id:user-code", { timeout: 15000 });
-  const texts: string[] = await app.texts();
-  const at = texts.indexOf("Pair with a device code");
-  const userCode = texts[at + 1];
-  expect(/\S+/.test(userCode)).toBe(true);
-  const approved = await api("POST", "/v1/auth/device/approve", { token: ownerToken, body: { user_code: userCode } });
-  expect(approved.status).toBe(200);
-  // The app polls every `interval` seconds (5).
-  await app.waitFor("text:Confirm sign-in", { timeout: 20000 });
-  await app.waitFor("text:User: UI Owner");
-  await app.press("id:confirm");
-  await app.waitFor("text:UI Owner · UI Test Org");
+  await app.type("id:email", env.signinEmail);
+  await app.press("id:email-send");
+  await app.waitFor("id:signin-sent", { timeout: 15000 });
+  await app.type("id:signin-link", `${base}/signin#token=${token}`);
+  await app.press("id:signin-link-use");
+  await app.waitFor("text:This sign-in link is used or expired. Ask for a new one.", { timeout: 15000 });
 });
 
 test("a 401 from any call returns to the sign-in screen", async () => {
   const bogus = { token: "smt_not_a_session", user: { id: "u", display_name: "Nobody" }, org: { id: "o", name: "Nowhere" } };
   const app = await open(APP, { storage: storage(bogus), network: "live" });
   await app.waitFor("text:Your session ended. Sign in again.", { timeout: 15000 });
-  await app.waitFor("text:Sign in with a device code");
+  await app.waitFor("text:Email me a sign-in link");
 });
 
 test("sign out clears the session and revokes it on the hub", async () => {
@@ -58,7 +54,7 @@ test("sign out clears the session and revokes it on the hub", async () => {
   const app = await open(APP, { storage: storage(signedIn), network: "live" });
   await app.waitFor("text:UI Owner · UI Test Org", { timeout: 15000 });
   await app.press("id:signout");
-  await app.waitFor("text:Sign in with a device code");
+  await app.waitFor("text:Email me a sign-in link");
   for (let i = 0; i < 20; i += 1) {
     if ((await api("GET", "/v1/machines", { token: signedIn.token })).status === 401) return;
     await new Promise((resolve) => setTimeout(resolve, 250));
@@ -66,13 +62,20 @@ test("sign out clears the session and revokes it on the hub", async () => {
   throw new Error("the session still works after sign out");
 });
 
-test("declining the confirmation revokes the session", async () => {
-  const code = await linkCode();
-  const app = await open(APP, { storage: storage(), network: "live" });
-  await app.press("id:link");
-  await app.type("id:link-code", code);
-  await app.press("id:redeem");
-  await app.waitFor("text:Confirm sign-in", { timeout: 15000 });
-  await app.press("text:Cancel");
-  await app.waitFor("text:Sign in with a device code");
+test("a computer's sm login code is approved from the signed-in app", async () => {
+  const start = await api("POST", "/v1/devices/code", { body: {} });
+  expect(start.status).toBe(200);
+  const app = await open(APP, { storage: storage(await session()), network: "live" });
+  await app.press("id:tab-machines");
+  await app.press("id:device");
+  await app.type("id:device-code", start.body.user_code);
+  const name = unique("approved");
+  await app.type("id:device-name", name);
+  await app.press("id:device-approve");
+  await app.waitFor(`text:Approved. ${name} connects in a few seconds.`, { timeout: 15000 });
+  const granted = await api("POST", "/v1/devices/token", { body: { device_code: start.body.device_code } });
+  expect(granted.status).toBe(200);
+  expect(typeof granted.body.credential).toBe("string");
+  const listed = await api("GET", "/v1/machines", { token: ownerToken });
+  expect(listed.body.machines.some((m: any) => m.name === name)).toBe(true);
 });

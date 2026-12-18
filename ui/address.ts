@@ -1,17 +1,27 @@
 // What the page's address asks the app to show (M7-009b7). The hub serves the app at `/`, so the
-// links it and `sm` hand out land on the app: a sign-in link, the device sign-in page, a thread (the
-// hub sends `/t/<id>`, a notification's link, to `/#/t/<id>`) and the members page. The GitHub
-// return (`/#/auth/github?...`) is github.ts's. Anyone can make such a link, so this only names a
-// screen: a sign-in link still needs the person's confirm, and a thread still needs a session.
+// links it and `sm` hand out land on the app: the email sign-in link (`/signin#token=…`), the page
+// where `sm login` sends you to approve a computer (`/device?user_code=…`), a thread (the hub sends
+// `/t/<id>`, a notification's link, to `/#/t/<id>`) and the members page. Anyone can make such a
+// link, so this only names a screen: a sign-in token is checked by the hub, a computer is approved
+// only when the signed-in person presses Approve, and a thread still needs a session.
 
 export type Target =
-  | { kind: "link"; code: string }
-  | { kind: "device" }
+  | { kind: "signin"; token: string }
+  | { kind: "device"; code: string }
   | { kind: "thread"; id: string }
   | { kind: "members" };
 
 const ID = /^[A-Za-z0-9_.-]{1,128}$/;
-const CODE = /^[A-Za-z0-9_-]{8,256}$/;
+const TOKEN = /^sml_[0-9a-f]{64}$/;
+const USER_CODE = /^[A-Za-z0-9-]{1,16}$/;
+
+/** The sign-in token in a pasted link (`…/signin#token=sml_…`), or a pasted token itself. */
+export function signinToken(text: string): string | null {
+  const trimmed = text.trim();
+  const match = /[#?&]token=([^&#\s]+)/.exec(trimmed);
+  const token = match ? match[1] : trimmed;
+  return TOKEN.test(token) ? token : null;
+}
 
 /** The screen `address` (the page's, `https://hub/...`) names, or null for none. */
 export function addressTarget(address: string | null): Target | null {
@@ -23,11 +33,15 @@ export function addressTarget(address: string | null): Target | null {
     return null;
   }
   const path = url.pathname.replace(/\/+$/, "") || "/";
-  if (path === "/pair") {
-    const code = url.searchParams.get("code") ?? "";
-    return CODE.test(code) ? { kind: "link", code } : null;
+  if (path === "/signin") {
+    // The token is in the fragment, so the browser never sent it to the hub.
+    const token = signinToken(url.hash);
+    return token ? { kind: "signin", token } : null;
   }
-  if (path === "/pair/device") return { kind: "device" };
+  if (path === "/device") {
+    const code = url.searchParams.get("user_code") ?? "";
+    return { kind: "device", code: USER_CODE.test(code) ? code : "" };
+  }
   if (path !== "/") return null;
   const hash = url.hash;
   if (hash === "#/members") return { kind: "members" };

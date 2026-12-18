@@ -56,7 +56,7 @@ export class ApiError extends Error {
 
 /** The hub's base URL (`https://hub.example.com`), without a trailing slash. */
 export const hub = signal<string | null>(null);
-/** The confirmed session, or null when signed out. */
+/** The session, or null when signed out. */
 export const session = signal<Session | null>(null);
 /** Shown on the sign-in screen once, after the session ended. */
 export const notice = signal("");
