@@ -2,7 +2,7 @@
 
 _Rewritten by `scripts/ledger-status.py` on every ledger commit._
 
-done 294/352 (60 dropped) · in-flight M2-003g, UX-001, UX-002, UX-003, M7-016 · blocked 9 (human: M0-011b, M0-014, M0-020, M1A-016b, M2B-020, M6-002, M2-003h, M7-005a) · attempts 179/400
+done 294/353 (60 dropped) · in-flight M2-003g, UX-001, UX-002, UX-003, M7-016, UX-004 · blocked 9 (human: M0-011b, M0-014, M0-020, M1A-016b, M2B-020, M6-002, M2-003h, M7-005a) · attempts 179/400
 
 ## Per phase
 
@@ -12,7 +12,7 @@ done 294/352 (60 dropped) · in-flight M2-003g, UX-001, UX-002, UX-003, M7-016 �
 | P1 | 37 | 37 | 0 |
 | P2 | 81 | 78 | 0 |
 | P3 | 69 | 68 | 1 |
-| P4 | 84 | 56 | 4 |
+| P4 | 85 | 56 | 5 |
 | P5 | 36 | 28 | 0 |
 | P6 | 28 | 14 | 0 |
 | P7 | 5 | 1 | 0 |
@@ -63,6 +63,7 @@ done 294/352 (60 dropped) · in-flight M2-003g, UX-001, UX-002, UX-003, M7-016 �
 | M7-011 | worker | rust | todo | Workspace image ships omp (Bun) and hc; a sandbox shows up as a Herdr machine via sm connect |
 | M7-012 | worker | client | todo | nsh app: sandbox screens (checkpoint timeline, terminal, files, preview and lifecycle, credentials and egress allowlist); was M4-011a-e |
 | M7-016 | worker | rust | review | hub: the UI profile ("make it yours", ux/standard.md §11): ui/schema JSON Schemas and defaults, the hub check (schemas, contrast floor, Needs you, secrets, 256 KB) and /v1/ui/profile routes |
+| UX-004 | worker | rust | review | `sm ui init|check|push|pull|reset|path|login|logout`: the UI as plain files in ~/.config/sprite-machine/ui with an AGENTS.md (ux/standard.md §11, the CLI side of M7-016) |
 
 ## P5 open items
 

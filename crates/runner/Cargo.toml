@@ -21,6 +21,10 @@ sidecar = { path = "../sidecar" }
 # The interactive TUI (M2B-010) is a client of the hub like the phone: it reads the thread through
 # client-core and sends through its outbox.
 client-core = { path = "../client-core" }
+# `sm ui check` (UX-004): the hub's own UI profile check (crates/hub/src/uiprofile), so the CLI and
+# the hub give the same answers. Library only: without default features the hub's Worker entries
+# are not built, and natively the crate is plain Rust.
+hub = { path = "../hub", default-features = false }
 anyhow.workspace = true
 reqwest.workspace = true
 serde_json.workspace = true
