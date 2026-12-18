@@ -187,7 +187,10 @@ APPLE_BUNDLE_ID = ""
 ANDROID_PACKAGE_NAME = ""
 ANDROID_SHA256_CERT_FINGERPRINTS = ""
 # The VAPID public key is derived from the secret VAPID_PRIVATE_KEY (M2-011b); no var.
-VAPID_SUBJECT = "mailto:push@sprite-machine.invalid"
+# VAPID_SUBJECT (the push contact, a mailto: address) is a Worker secret in production, so the
+# address stays out of this public repo: `wrangler secret put VAPID_SUBJECT --env production`.
+# The hub reads it with env.var(), which returns secrets too. Do not add it here: a var and a
+# secret with the same name clash on deploy.
 # GitHub sign-in vars (GITHUB_CLIENT_ID, BOOTSTRAP_OWNER_GITHUB_LOGIN) and its secret belong to the
 # A2A Worker, which serves those routes (crates/a2a-worker/wrangler.toml, M2-004b).
 

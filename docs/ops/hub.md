@@ -108,8 +108,22 @@ first deploy:
 ```
 wrangler secret put MASTER_KEY --env production            # 32 random bytes, base64; envelope key for per-org credentials in D1
 wrangler secret put BOOTSTRAP_OWNER_TOKEN --env production # you choose it; used once to claim the owner account
-wrangler secret put VAPID_PRIVATE_KEY --env production     # Web Push; the public key goes in [env.production.vars]
+wrangler secret put VAPID_PRIVATE_KEY --env production     # Web Push; base64url 32-byte P-256 scalar; the hub derives the public key (M2-011b)
+wrangler secret put ATTACHMENT_SIGNING_KEY --env production # 32 random bytes, hex; HMAC key for signed attachment URLs (crates/hub/src/attachments)
+wrangler secret put FLEET_TOKEN_KEY --env production       # 32 random bytes, hex; key for fleet tokens (crates/hub/src/fleet)
 ```
+
+Generate them without printing the values, for example:
+
+```
+openssl rand -hex 32 | wrangler secret put ATTACHMENT_SIGNING_KEY --env production
+openssl rand -hex 32 | wrangler secret put FLEET_TOKEN_KEY --env production
+openssl ecparam -name prime256v1 -genkey -noout | openssl ec -outform DER 2>/dev/null | tail -c +8 | head -c 32 \
+  | base64 | tr '+/' '-_' | tr -d '=\n' | wrangler secret put VAPID_PRIVATE_KEY --env production
+```
+
+Without `ATTACHMENT_SIGNING_KEY` the attachment routes fail closed; without `VAPID_PRIVATE_KEY` no
+pushes are sent.
 
 GitHub sign-in (M2-003d) is served by the A2A Worker (M2-004b), so its config goes there, in
 `crates/a2a-worker`:
