@@ -2,7 +2,7 @@
 
 _Rewritten by `scripts/ledger-status.py` on every ledger commit._
 
-done 290/345 (59 dropped) · in-flight — · blocked 8 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
+done 291/345 (59 dropped) · in-flight — · blocked 7 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
 
 ## Per phase
 
@@ -10,7 +10,7 @@ done 290/345 (59 dropped) · in-flight — · blocked 8 (human: M0-014, M0-020, 
 | ----- | ----- | ---- | --------- |
 | P0 | 12 | 12 | 0 |
 | P1 | 37 | 37 | 0 |
-| P2 | 81 | 77 | 0 |
+| P2 | 81 | 78 | 0 |
 | P3 | 68 | 68 | 0 |
 | P4 | 78 | 53 | 0 |
 | P5 | 36 | 28 | 0 |
@@ -21,7 +21,6 @@ done 290/345 (59 dropped) · in-flight — · blocked 8 (human: M0-014, M0-020, 
 
 | Item | Owner | Lane | Status | Title |
 | ---- | ----- | ---- | ------ | ----- |
-| M0-009 | leader | rust | blocked | Sandbox spike: start/exec/stop on the deployed preview env; cold start + wake timings |
 | M2B-006b | worker | rust | blocked | Confirm goose ACP invocation (goose acp) against a real goose binary; a real session/new per harness with logins |
 | M2B-020 | human | rust | blocked | Real-device check: Herdr phone app on your laptop omp session, plus a push approval from the hub |
 | M7-005a | human | rust | blocked | Run sm under a real Herdr (hc) on your Mac or Linux box: the sm template opens a pane, its status dot follows the agent |
@@ -101,7 +100,6 @@ done 290/345 (59 dropped) · in-flight — · blocked 8 (human: M0-014, M0-020, 
 
 | Item | Phase | Needed |
 | ---- | ----- | ------ |
-| M0-009 | P2 | Needs `wrangler deploy --env preview` of workers/workspace into the shared Cloudflare account; the session permission check refuses creating resources there (seen on M2-014). Allow the leader to run `wrangler deploy --env preview` in workers/workspace (and create/delete sm-spike-* sandboxes), or deploy it yourself and give the leader the Worker URL. |
 | M0-014 | P6 | Add TS_AUTHKEY (ephemeral, pre-authorized Tailscale key) and WG_TEST_PEER (a WireGuard peer config with a public hostname endpoint) as environment secrets; restart the session. |
 | M0-020 | P4 | Cloudflare dashboard → Secrets Store (account level) → create a store if there is none → Create secret: a name such as ANTHROPIC_API_KEY, the value = your model API key (e.g. Anthropic), scope Workers. Tell the leader only the secret name and the store id. Never paste the key into chat. The Workspace DO outbound handler injects it for api.anthropic.com (plan §4.3); it never enters a sandbox. |
 | M2B-006b | P2 | On a machine with goose installed (github.com/block/goose releases), run `goose --version` and start `goose acp`, send one ACP initialize line ({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}) and paste the first reply line. The leader could not run a downloaded goose binary here (permission check). The other five harnesses answered initialize in M2B-006a; session/new with a real login is covered by the real-device check M2B-020. |
