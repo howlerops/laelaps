@@ -87,7 +87,8 @@ test("the appearance setting is kept, and dark is the default", async () => {
   await app.waitFor("id:appearance-dark");
   expect(app.accessibility("id:appearance-dark")?.selected).toBe(true);
   await app.press("id:appearance-light");
-  await app.waitUntil(() => app.storage()["sm.appearance"] === "light");
+  // Kept with the profile version it was chosen over (none here): config/profile.ts.
+  await app.waitUntil(() => JSON.parse(app.storage()["sm.appearance"] ?? "{}").appearance === "light");
   expect(app.accessibility("id:appearance-light")?.selected).toBe(true);
 });
 

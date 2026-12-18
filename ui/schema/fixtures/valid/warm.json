@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "settings": { "appearance": "dark", "theme": "warm", "layout": "main" },
+  "keys": { "palette": "mod+p", "command:run-tests": "mod+t" },
+  "themes": {
+    "warm": {
+      "cssVars": {
+        "theme": { "radius": "10px", "radius-md": "10px", "radius-lg": "14px" },
+        "dark": {
+          "background": "#14110f",
+          "foreground": "#f5ede6",
+          "card": "#1b1714",
+          "card-foreground": "#f5ede6",
+          "popover": "#231e1a",
+          "popover-foreground": "#f5ede6",
+          "sidebar": "#1b1714",
+          "sidebar-foreground": "#f5ede6",
+          "sidebar-border": "#2e2722",
+          "sidebar-accent": "#2a231e",
+          "sidebar-accent-foreground": "#f5ede6",
+          "raised": "#231e1a",
+          "input": "#2e2722",
+          "border": "#2e2722",
+          "border-strong": "#3d342d",
+          "muted": "#1b1714",
+          "muted-foreground": "#b3a596",
+          "primary": "#e8a04c",
+          "primary-foreground": "#14110f",
+          "secondary": "#231e1a",
+          "secondary-foreground": "#f5ede6",
+          "accent": "#2a231e",
+          "accent-foreground": "#f5ede6",
+          "ring": "#e8a04c",
+          "attention": "#f0a35e"
+        }
+      }
+    }
+  },
+  "layouts": {
+    "main": {
+      "sidebar": { "sections": [{ "id": "machines" }, { "id": "needs-you" }] },
+      "home": {
+        "groups": [
+          { "id": "machines" },
+          { "id": "needs_you" },
+          { "id": "working" },
+          { "id": "idle" },
+          { "id": "done" },
+          { "id": "failed" }
+        ]
+      }
+    }
+  },
+  "commands": [
+    { "id": "run-tests", "title": "Run the tests", "run": { "prompt": "Run the tests and fix what fails.", "session": "current" } },
+    { "id": "ui-reset", "title": "Reset my UI files", "run": { "sm": ["ui", "reset"] } }
+  ]
+}

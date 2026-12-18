@@ -145,6 +145,12 @@ pub const ROW_FIELDS: &[&str] = &[
     "status", "tile", "title", "subtitle", "machine", "age", "pill", "branch", "path", "agent",
 ];
 pub const HOME_GROUPS: &[&str] = &["needs_you", "working", "idle", "done", "failed", "machines"];
+/// What a session header's mono line can name (`session.meta`).
+pub const SESSION_META: &[&str] = &["path", "machine", "agent"];
+/// The keys of a layout (`layout.json`'s properties).
+pub const LAYOUT_KEYS: &[&str] = &[
+    "$schema", "sidebar", "home", "session", "machine", "wideFrom", "panes",
+];
 pub const SECOND_PANES: &[&str] = &["none", "diff", "files", "terminal", "tasks"];
 
 pub const MAX_THEMES: usize = 16;
@@ -767,12 +773,7 @@ impl Checker {
     }
 
     fn layout(&mut self, path: &str, value: &Value) {
-        let Some(object) = self.object(
-            path,
-            value,
-            "a layout",
-            &["$schema", "sidebar", "home", "wideFrom", "panes"],
-        ) else {
+        let Some(object) = self.object(path, value, "a layout", LAYOUT_KEYS) else {
             return;
         };
         self.schema_key(path, object);
@@ -823,6 +824,26 @@ impl Checker {
                         "needs_you",
                     );
                 }
+            }
+        }
+        if let Some(session) = object.get("session") {
+            let at = join(path, "session");
+            if let Some(session) = self.object(&at, session, "session", &["meta", "approvalSheet"])
+            {
+                if let Some(meta) = session.get("meta") {
+                    self.enum_list(&join(&at, "meta"), meta, "session.meta", SESSION_META, 3);
+                }
+                if let Some(sheet) = session.get("approvalSheet") {
+                    self.bool_value(&join(&at, "approvalSheet"), sheet, "session.approvalSheet");
+                }
+            }
+        }
+        if let Some(machine) = object.get("machine") {
+            let at = join(path, "machine");
+            if let Some(machine) = self.object(&at, machine, "machine", &["row"])
+                && let Some(row) = machine.get("row")
+            {
+                self.enum_list(&join(&at, "row"), row, "machine.row", ROW_FIELDS, 12);
             }
         }
         if let Some(wide) = object.get("wideFrom")

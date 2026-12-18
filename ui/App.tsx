@@ -19,10 +19,11 @@ import "./fonts/Geist-Medium.woff2";
 import "./fonts/Geist-SemiBold.woff2";
 import "./fonts/GeistMono-Regular.woff2";
 import "./fonts/GeistMono-Medium.woff2";
-import { cleanup, computed, mount, platform, signal, UrlScheme, View } from "nsh";
+import { cleanup, computed, effect, lifecycle, mount, platform, signal, UrlScheme, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { AppShell, CommandPalette, isWide, Meta, type PaletteCommand } from "./components";
-import { bindKey, keys, loadSettings, setAppearance, sidebarHidden } from "./config/ui";
+import { forgetProfile, loadUi, paletteCommands, runCommand, safeMode, setAppearance, startProfileSync } from "./config/profile";
+import { bindKey, keyOf, sidebarHidden } from "./config/ui";
 import { clearSession, hub, load, notice, pageOrigin, session, signOut } from "./hub";
 import { addressTarget } from "./address";
 import { clearOutbox, startOutbox } from "./outbox";
@@ -35,6 +36,7 @@ import { Machine } from "./screens/Machine";
 import { Members } from "./screens/Members";
 import { Session } from "./screens/Session";
 import { Settings } from "./screens/Settings";
+import { ResetDialog, SafeBanner } from "./screens/Customize";
 import { HubAddress, SignIn, SigningIn } from "./screens/SignIn";
 
 export { signInFailure } from "./screens/SignIn";
@@ -49,7 +51,7 @@ const landing = computed(() => {
 });
 const POLL_MS = 5000;
 
-const signOutNow = () => void clearOutbox().then(() => disablePush()).then(signOut);
+const signOutNow = () => void clearOutbox().then(() => disablePush()).then(forgetProfile).then(signOut);
 
 /** On the web, the screen the page's address names (address.ts). A sign-in token is used once, so
  * the address is set back to the page's own at once (the token leaves the address bar and history). */
@@ -111,10 +113,19 @@ function SignedIn() {
   const timer = setInterval(() => void refresh(), POLL_MS);
   cleanup(() => clearInterval(timer));
   const palette = signal(false);
-  cleanup(bindKey("palette", () => palette.set(!palette()), { when: "always" }));
-  cleanup(bindKey("needs-you.next", () => nextNeedingYou(1), { when: "always" }));
-  cleanup(bindKey("needs-you.prev", () => nextNeedingYou(-1), { when: "always" }));
-  cleanup(bindKey("sidebar.toggle", () => sidebarHidden.set(!sidebarHidden()), { when: "always" }));
+  cleanup(startProfileSync(lifecycle));
+  // Bound again whenever the keys change (a profile arrives, the folder is saved).
+  effect(() => {
+    const unbind = [
+      bindKey("palette", () => palette.set(!palette()), { when: "always" }),
+      bindKey("needs-you.next", () => nextNeedingYou(1), { when: "always" }),
+      bindKey("needs-you.prev", () => nextNeedingYou(-1), { when: "always" }),
+      bindKey("sidebar.toggle", () => sidebarHidden.set(!sidebarHidden()), { when: "always" }),
+      // The profile's palette commands that keys.json binds as `command:<id>`.
+      ...paletteCommands().map((c) => bindKey(`command:${c.id}`, () => void runCommand(c), { when: "always" })),
+    ];
+    return () => unbind.forEach((off) => off());
+  });
   const commands = (): PaletteCommand[] => [
     // Sessions that need you first, then the rest in the hub's order.
     ...[...threads()]
@@ -134,14 +145,23 @@ function SignedIn() {
       group: "Machines",
       run: () => go({ name: "machine", id: m.machine_id }),
     })),
-    { id: "needs-you.next", label: "Next that needs you", group: "Actions", shortcut: keys()["needs-you.next"], run: () => nextNeedingYou(1) },
-    { id: "needs-you.prev", label: "Previous that needs you", group: "Actions", shortcut: keys()["needs-you.prev"], run: () => nextNeedingYou(-1) },
+    // The profile's commands (a prompt to a session; `sm` ones only where `sm` runs).
+    ...paletteCommands().map((c) => ({
+      id: `command:${c.id}`,
+      label: c.title,
+      detail: "sm" in c.run ? `sm ${c.run.sm.join(" ")}` : undefined,
+      group: "Your commands",
+      shortcut: keyOf(`command:${c.id}`) || undefined,
+      run: () => void runCommand(c),
+    })),
+    { id: "needs-you.next", label: "Next that needs you", group: "Actions", shortcut: keyOf("needs-you.next") || undefined, run: () => nextNeedingYou(1) },
+    { id: "needs-you.prev", label: "Previous that needs you", group: "Actions", shortcut: keyOf("needs-you.prev") || undefined, run: () => nextNeedingYou(-1) },
     { id: "home", label: "Go home", group: "Actions", run: () => go({ name: "home" }) },
     { id: "device", label: "Add a computer", group: "Actions", keywords: ["approve", "sm login", "code"], run: () => go({ name: "device", code: "" }) },
     { id: "members", label: "Members", group: "Actions", run: () => go({ name: "members" }) },
     { id: "settings", label: "Settings", group: "Actions", run: () => go({ name: "settings" }) },
     { id: "notifications", label: "Notifications", group: "Actions", keywords: ["push"], run: () => go({ name: "settings" }) },
-    { id: "sidebar.toggle", label: "Show or hide the sidebar", group: "Actions", shortcut: keys()["sidebar.toggle"], run: () => sidebarHidden.set(!sidebarHidden()) },
+    { id: "sidebar.toggle", label: "Show or hide the sidebar", group: "Actions", shortcut: keyOf("sidebar.toggle") || undefined, run: () => sidebarHidden.set(!sidebarHidden()) },
     { id: "appearance-dark", label: "Appearance: dark", group: "Actions", keywords: ["theme"], run: () => void setAppearance("dark") },
     { id: "appearance-light", label: "Appearance: light", group: "Actions", keywords: ["theme"], run: () => void setAppearance("light") },
     { id: "appearance-system", label: "Appearance: system", group: "Actions", keywords: ["theme"], run: () => void setAppearance("system") },
@@ -168,16 +188,21 @@ function SignedIn() {
 }
 
 function App() {
-  void loadSettings();
-  void load().then(() => {
+  // The UI profile (cached, or the local folder) applies before the hub answers anything.
+  void Promise.all([loadUi(), load()]).then(() => {
     openAddress();
     ready.set(true);
   });
   // Queued messages go out every few seconds while any wait; a 401 leaves them for the next sign-in.
   const stopOutbox = startOutbox();
   cleanup(stopOutbox);
+  const resetting = signal(false);
   return (
     <View class="flex-1 bg-background font-sans text-foreground">
+      <If when={safeMode()}>
+        <SafeBanner onReset={() => resetting.set(true)} />
+      </If>
+      <ResetDialog open={resetting()} onClose={() => resetting.set(false)} />
       {() => {
         if (!ready()) return <Meta class="p-4">Loading…</Meta>;
         if (!hub()) return <HubAddress />;

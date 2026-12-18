@@ -20,5 +20,12 @@
     ],
     "row": ["status", "title", "subtitle", "machine", "age"]
   },
+  "session": {
+    "meta": ["path", "machine", "agent"],
+    "approvalSheet": true
+  },
+  "machine": {
+    "row": ["status", "title", "subtitle", "pill", "age"]
+  },
   "wideFrom": 900
 }

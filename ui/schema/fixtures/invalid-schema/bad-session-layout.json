@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "layouts": {
+    "main": {
+      "session": { "meta": ["path", "branch"], "approvalSheet": "yes" },
+      "machine": { "row": ["title", "colour"] }
+    }
+  }
+}

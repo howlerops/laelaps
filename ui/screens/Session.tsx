@@ -7,7 +7,7 @@
 // The transcript comes from the thread's event log over a subscription; a message goes into the
 // outbox first (ui/outbox.ts), so it survives going offline and a restart.
 
-import { cleanup, computed, platform, safeArea, Scroll, signal, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, platform, safeArea, Scroll, signal, Text, untracked, View } from "nsh";
 import { Input, Menu, MenuItem } from "nsh/base";
 import { Button, Icon, IconButton, isWide, PaneHeader, Pill, Sheet, Transcript } from "../components";
 import { bindKey, keyLabel, layout } from "../config/ui";
@@ -124,7 +124,7 @@ export function Session(props: { id: string }) {
     } else if (outcome?.state === "failed") sendNote.set(`The hub refused it (${outcome.status}).`);
     else sendNote.set("Waiting to send. It goes as soon as the hub is reachable.");
   };
-  cleanup(bindKey("session.send", () => void send(), { when: "always" }));
+  effect(() => bindKey("session.send", () => void send(), { when: "always" }));
   const pick = async (photo: boolean) => {
     sendNote.set("");
     const problem = await (photo ? files.pickPhoto() : files.pickFiles());

@@ -4,8 +4,8 @@
 
 import { Text, View } from "nsh";
 import { Button, LetterTile, ListGroup, ListRow, Note, PaneBody, PaneHeader, StatusDot } from "../components";
-import { layout } from "../config/ui";
-import { age, groupThreads, machinePresence, STATUS, statusLine, threadStatus } from "../status";
+import { layout, settings } from "../config/ui";
+import { age, groupThreads, machinePresence, rowTime, STATUS, statusLine, threadStatus } from "../status";
 import { go, loaded, machineOf, threads, titleOf } from "../store";
 
 function Fact(props: { label: string; value: string }) {
@@ -57,7 +57,7 @@ export function Machine(props: { id: string }) {
                   row={{
                     title: titleOf(t()),
                     subtitle: [statusLine(t()), t().workspace].filter(Boolean).join(" · "),
-                    age: age(t().updated_at),
+                    age: rowTime(t().updated_at, settings().times),
                     status: status(),
                     statusLabel: STATUS[status()].label,
                     pill: STATUS[status()].pill,
