@@ -4,7 +4,7 @@
 // a granted permission renews it silently, Turn off and Sign out remove it, and without push the
 // app shows no control. Host handlers are headless only: on the terminal host the tests stop at once.
 import { expect, open, test } from "nsh/test";
-import { api, owner, session, storage, unique } from "./hubapi";
+import { api, fromAccountMenu, owner, session, storage, unique } from "./hubapi";
 
 const APP = "../App.tsx";
 // The P-256 base point (a valid public key that is nobody's) and a 16-byte auth secret: the hub
@@ -53,6 +53,7 @@ test("Enable asks the browser with the hub's key and registers the subscription"
     "push.disable": { endpoint: null },
   });
   if (!app) return;
+  await fromAccountMenu(app, "notifications");
   await app.waitFor("id:notify", { timeout: 15000 });
   await app.press("id:notify");
   await app.waitFor("text:Notifications are on.", { timeout: 15000 });
@@ -76,6 +77,7 @@ test("a refused prompt leaves notifications off and registers nothing", async ()
     "push.enable": { supported: true, permission: "denied", subscription: null },
   });
   if (!app) return;
+  await fromAccountMenu(app, "notifications");
   await app.press("id:notify");
   await app.waitFor("text:Notifications are blocked for this site in the browser's settings.", { timeout: 15000 });
   expect((await app.requests()).some((r) => r.method === "POST" && r.url.endsWith("/v1/push/subscriptions"))).toBe(false);
@@ -91,6 +93,7 @@ test("a granted permission renews the subscription without a press, and Turn off
     "push.disable": { endpoint: subscription.endpoint },
   });
   if (!app) return;
+  await fromAccountMenu(app, "notifications");
   await app.waitFor("text:Notifications on", { timeout: 15000 });
   await registered(app);
   await app.press("id:notify-off");
@@ -111,9 +114,10 @@ test("Sign out removes the subscription before the session goes", async () => {
     "push.disable": { endpoint: subscription.endpoint },
   });
   if (!app) return;
+  await fromAccountMenu(app, "notifications");
   await app.waitFor("text:Notifications on", { timeout: 15000 });
   await registered(app);
-  await app.press("id:signout");
+  await app.press("id:settings-signout");
   await app.waitFor("id:notify", { state: "gone", timeout: 15000 });
   // Sign out shows the sign-in screen first and revokes the session after, so wait for the revoke.
   let requests = await app.requests();
@@ -136,11 +140,13 @@ test("without push, or with it blocked, the app shows no notifications control",
   for (const state of [{ supported: false }, { supported: true, permission: "denied", subscription: null }]) {
     const app = await openWithHost(signedIn, { "push.state": state, "push.session": true });
     if (!app) return;
-    await app.waitFor("id:signout", { timeout: 15000 });
+    await fromAccountMenu(app, "notifications");
+    await app.waitFor("id:settings-signout", { timeout: 15000 });
     expect((await app.texts()).some((t) => t.includes("Enable notifications") || t.includes("Notifications on"))).toBe(false);
   }
   // Without a host at all (the terminal and desktop hosts), the same.
   const plain = await open(APP, { storage: storage(signedIn), network: "live" });
-  await plain.waitFor("id:signout", { timeout: 15000 });
+  await fromAccountMenu(plain, "notifications");
+  await plain.waitFor("id:settings-signout", { timeout: 15000 });
   expect((await plain.texts()).some((t) => t.includes("Enable notifications"))).toBe(false);
 });

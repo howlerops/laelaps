@@ -1,6 +1,22 @@
 {
   "name": "Sprite Machine",
   "id": "dev.howlerops.spritemachine.ui",
+  "appearance": "dark",
+  "theme": "theme.json",
+  "tailwind": {
+    "fontSize": {
+      "label": 11,
+      "meta": 12,
+      "row": 13,
+      "body": 14,
+      "input": 16,
+      "title": 20,
+      "display": 28
+    },
+    "breakpoints": {
+      "wide": 900
+    }
+  },
   "capabilities": {
     "picker": true,
     "network": {
