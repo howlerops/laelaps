@@ -244,7 +244,7 @@ motion honoured.
 Like Herdr, Sprite Machine keeps its look and arrangement in plain files, with an `AGENTS.md`
 that explains them to the person's own coding agent. The person says what they want; their
 agent edits the files; the app picks the change up while it runs. Our standard (§2–§9) is
-the default the files start from, not a ceiling.
+the default the files start from, not a ceiling. How to use it: [customizing.md](customizing.md).
 
 ### 11.1 The files
 
@@ -276,6 +276,11 @@ the default the files start from, not a ceiling.
   prints what is wrong in words an agent can act on. `sm ui reset [file]` goes back to defaults.
 - **History.** `sm ui init` makes the folder a git repository and every `sm ui push`
   commits first, so "undo the last change" is `git revert`, and an agent can see what it changed.
+- **Who pushes.** The profile is the person's, so `sm ui push` and `pull` use a user session:
+  `sm ui login` (email link, client-api.md §5.7), kept in the keychain or a `0600` file outside
+  the folder. The machine credential from `sm login` is not accepted on user routes.
+- **The app's side.** `sm ui` starts the app with `SM_UI_CONFIG_DIR` (the folder) and, for
+  `sm ui --safe`, `SM_UI_SAFE=1`.
 
 ### 11.2 How a change reaches each host
 

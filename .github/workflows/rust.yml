@@ -75,6 +75,8 @@ jobs:
         run: cargo run -p cli -- e2e connect
       - name: third-party A2A agent through a real hub (e2e byo, M5-013)
         run: cargo run -p cli -- e2e byo
+      - name: sm ui push / pull / check through a real hub (e2e ui, UX-004)
+        run: cargo run -p cli -- e2e ui
       - name: start on the computer, continue from the phone (e2e rc, M2B-019)
         run: cargo run -p cli -- e2e rc
 

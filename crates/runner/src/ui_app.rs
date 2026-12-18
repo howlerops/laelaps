@@ -5,6 +5,11 @@
 //! terminal (`nsh run <ui> --target tui`), which is what a Herdr pane shows; `--target web` and
 //! the desktop targets run the same app. The hub comes from `--hub` or this machine's login, and
 //! reaches the app as `SM_HUB`; with neither, the app asks for it.
+//!
+//! The person's UI folder (docs/ux/standard.md §11, `crate::uiconfig`) reaches the app as
+//! `SM_UI_CONFIG_DIR`. `sm ui --safe` sets `SM_UI_SAFE=1`: the app then starts with the built-in
+//! theme and layout and no mods, and offers "Reset my UI profile". `sm ui init|check|push|…` are
+//! subcommands (`uiconfig::cli`), so they never reach this parser.
 
 use std::path::{Path, PathBuf};
 
@@ -14,17 +19,22 @@ pub struct UiArgs {
     pub hub: Option<String>,
     /// nsh's `--target`: tui (the default), web, gpui, or a desktop host.
     pub target: String,
+    /// `--safe`: built-in theme and layout, no mods (`SM_UI_SAFE=1` for the app).
+    pub safe: bool,
 }
 
-pub const USAGE: &str = "usage: sm ui [--hub <url>] [--target tui|web|gpui|linux|macos|windows]";
+pub const USAGE: &str = "usage: sm ui [--hub <url>] [--target tui|web|gpui|linux|macos|windows] [--safe] \
+| sm ui init|check|push|pull|reset|path|login|logout (see `sm ui help`)";
 
 pub fn parse(args: &[String]) -> Result<UiArgs, String> {
     let mut hub = None;
     let mut target = "tui".to_string();
+    let mut safe = false;
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
             "--hub" => hub = Some(rest.next().ok_or(USAGE)?.clone()),
+            "--safe" => safe = true,
             "--target" => {
                 let value = rest.next().ok_or(USAGE)?;
                 if !matches!(
@@ -38,7 +48,7 @@ pub fn parse(args: &[String]) -> Result<UiArgs, String> {
             _ => return Err(USAGE.to_string()),
         }
     }
-    Ok(UiArgs { hub, target })
+    Ok(UiArgs { hub, target, safe })
 }
 
 /// Where the app's sources are: `SM_UI_DIR`, else `share/sm/ui` beside the installed binary
@@ -84,7 +94,8 @@ mod tests {
             parse(&[]).unwrap(),
             UiArgs {
                 hub: None,
-                target: "tui".into()
+                target: "tui".into(),
+                safe: false,
             }
         );
         let parsed = parse(&s(&["--hub", "https://hub.example.com", "--target", "web"])).unwrap();
@@ -92,6 +103,7 @@ mod tests {
         assert_eq!(parsed.target, "web");
         assert!(parse(&s(&["--target", "vt100"])).is_err());
         assert!(parse(&s(&["--hub"])).is_err());
+        assert!(parse(&s(&["--safe"])).unwrap().safe);
         assert!(parse(&s(&["extra"])).is_err());
     }
 

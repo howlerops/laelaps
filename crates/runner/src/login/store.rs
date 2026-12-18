@@ -82,7 +82,12 @@ pub struct OsKeychain {
 #[cfg(target_os = "macos")]
 impl OsKeychain {
     pub fn open() -> Result<Self> {
-        let entry = keyring::Entry::new(KEYCHAIN_SERVICE, KEYCHAIN_USER)
+        Self::open_account(KEYCHAIN_USER)
+    }
+
+    /// Another secret of the `sm` service (`sm ui login`'s user session, UX-004).
+    pub fn open_account(account: &str) -> Result<Self> {
+        let entry = keyring::Entry::new(KEYCHAIN_SERVICE, account)
             .map_err(|error| anyhow!("keychain unavailable: {error}"))?;
         Ok(Self { entry })
     }
@@ -291,7 +296,7 @@ impl CredentialStore {
     }
 }
 
-fn default_file() -> Result<PathBuf> {
+pub(crate) fn default_file() -> Result<PathBuf> {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .filter(|p| !p.is_empty())
         .map(PathBuf::from)
@@ -307,7 +312,7 @@ fn default_file() -> Result<PathBuf> {
 /// Writes `text` to `path` with mode `0600` (directory `0700`): a temp file created with that
 /// mode, then renamed over the target, so the secret is never readable by others, not even for a
 /// moment.
-fn write_private_file(path: &Path, text: &str) -> Result<()> {
+pub(crate) fn write_private_file(path: &Path, text: &str) -> Result<()> {
     use std::io::Write;
 
     let dir = path

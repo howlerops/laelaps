@@ -1,0 +1,306 @@
+# Sprite Machine UI: notes for a coding agent
+
+This folder is the person's Sprite Machine UI. It is plain JSON. You may change it when they ask.
+`sm ui init` wrote it. The app reads it: `sm ui` and the desktop window on save, the web page and
+the phones after `sm ui push`.
+
+Rules, in short:
+
+- Edit only the files in the table below. Keep each file valid against its schema.
+- Run `sm ui check` after every change. Fix every line it prints. It exits non-zero on problems.
+- Run `sm ui push` to apply the change to the web page and the phones.
+- Never put a token, password, key or other secret in any file. The hub refuses them.
+- Never hide Needs you. Keep text readable (contrast rules below).
+
+## The files
+
+| File | What it is | Schema |
+| --- | --- | --- |
+| `settings.json` | appearance, theme, layout, density, font size, sounds, times | `schema/settings.json` |
+| `keys.json` | shortcuts: command id → keys | `schema/keys.json` |
+| `themes/<name>.json` | one theme: colours, radii, text sizes, fonts | `schema/theme.json` |
+| `layouts/<name>.json` | sidebar sections, home groups, row fields, panes | `schema/layout.json` |
+| `commands/<name>.json` | palette entries: `{"commands": [...]}` | `schema/commands.json` |
+| `mods/` | code mods, local only (coming; see below) | none |
+
+Written by `sm`, do not edit (`sm ui init` rewrites them):
+
+- `schema/*.json`: local copies of the schemas. The hub serves the same files at
+  `{{SCHEMA_BASE}}<file>.json` (for example `{{SCHEMA_BASE}}theme.json`).
+  `schema/profile.json` is the whole synced document.
+- `defaults/*.json`: the built-in values. `defaults/theme.json` is the built-in theme, named
+  `default`. You cannot make a file `themes/default.json`; that name is reserved.
+- `.sm-ui-state.json` (the last push or pull) and `.sm-ui-backup/` (copies of replaced files).
+  Both are ignored by git.
+
+A key you leave out keeps its default. So a theme only needs the tokens it changes, and a layout
+only the keys it changes. Each file starts with a `"$schema"` line pointing at its local schema;
+keep it, it helps editors.
+
+How the files become one profile: `settings.json` → `settings`, `keys.json` → `keys`,
+`themes/<name>.json` → `themes.<name>`, `layouts/<name>.json` → `layouts.<name>`, every
+`commands/*.json` list → `commands`. File names (without `.json`) must be lower case letters,
+digits and `-`, starting with a letter or digit, at most 40 characters.
+
+## settings.json
+
+{{SETTINGS}}
+
+`"theme"` names a file in `themes/` (without `.json`) or `"default"`. `"layout"` names a file in
+`layouts/`; `"main"` is `layouts/main.json`, or the built-in layout when that file is missing.
+
+## keys.json
+
+Keys are one chord, or two chords with one space (`"g n"`). A chord is modifiers joined by `+`,
+then a key, all lower case: `"mod+shift+p"`. `mod` is Cmd on macOS and Ctrl elsewhere. Modifiers:
+`mod`, `ctrl`, `alt`, `shift`, `meta`. Keys: `a`–`z`, `0`–`9`, `f1`–`f12`, `enter`, `escape`,
+`tab`, `space`, `backspace`, `delete`, `up`, `down`, `left`, `right`, `home`, `end`, `pageup`,
+`pagedown`, and `` [ ] \ ; ' , . / ` = - ``. `null` unbinds a command. Two commands may not share
+keys. `"command:<id>"` binds a palette entry from `commands/`.
+
+{{KEYS}}
+
+## Themes
+
+A theme is `{"cssVars": {"theme": {...}, "dark": {...}, "light": {...}}}`. `dark` and `light`
+hold colours for each appearance. `theme` holds values both share: radii, text sizes, fonts, or a
+colour for both. Colours: `#rgb`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()`, `hsl()`, `hsla()`,
+`oklch()`. Lengths: a number of px (`8`) or a string (`"8px"`), at most 64.
+
+Colour tokens (in `dark` and `light`, or in `theme` for both):
+
+{{COLOURS}}
+
+Shared tokens (in `theme` only):
+
+{{SHARED}}
+
+Fonts are a CSS font list of names only (letters, digits, spaces, commas, quotes, `-`). The web
+page offers a fixed list of fonts and falls back for the rest.
+
+## Layouts
+
+{{LAYOUT}}
+
+A section or group you leave out of the list is hidden. The list order is the screen order.
+`needs-you` (sidebar) and `needs_you` (home) must be in their lists and visible, if you give the
+list at all.
+
+## Commands
+
+`commands/<name>.json` holds `{"commands": [...]}`. Each command is
+`{"id": "run-tests", "title": "Run the tests", "run": ...}`. `id`: lower case letters, digits
+and `-`, at most 64. `title`: 1–80 characters. `run` is one of:
+
+- `{"sm": ["ui", "reset"]}`: runs `sm` with those arguments. Only where `sm` runs (the terminal
+  and the desktop window).
+- `{"prompt": "Run the tests and fix what fails.", "session": "current"}`: sends that text to
+  the session on screen (`"current"`, the default) or to one session (`"th_…"`).
+
+At most 100 commands in all.
+
+## Guard rails (`sm ui check` and the hub refuse these)
+
+- **Contrast.** In each appearance, with your theme laid over the defaults: `foreground`,
+  `muted-foreground`, `attention`, `working` and `destructive` need at least 4.5:1 against
+  `background`, `sidebar` and `raised`. Each `*-foreground` needs 4.5:1 on its surface (card,
+  popover, sidebar, sidebar-accent, secondary, accent, primary). `attention` needs 4.5:1 on
+  `attention-bg`. `foreground` needs 4.5:1 on `diff-add` and `diff-del`. `ring` needs 3:1 on the
+  surfaces. Translucent colours count as drawn over the page. The error names the token and the
+  ratio: make the text lighter or the surface darker (dark), or the other way round (light).
+- **Needs you stays.** A layout cannot hide it. A theme can recolour `attention` but not remove it.
+- **References.** `settings.theme` and `settings.layout` must name files that exist. A key in
+  `keys.json` cannot be bound twice, and `command:<id>` must name a command.
+- **No secrets.** Anything shaped like a token or key is refused: hub tokens (`smt_…`, `smm_…`),
+  `Bearer …`, private keys, vendor API keys (`sk-…`, `ghp_…`, `xox…`, `AKIA…`), JWTs, long hex
+  or base64 strings. The schemas have no field for secrets. Never add one.
+- **Size.** The whole profile is at most 256 KB, 16 themes, 8 layouts, 100 commands.
+
+## Check, apply, undo
+
+- `sm ui check`: checks every file the way the hub will. Each problem is one line:
+  `file: /json/pointer: what to do`. `(whole file)` means the file itself. Exit code 0 means clean.
+  `sm ui check --remote` asks the hub too (needs `sm ui login`).
+- `sm ui push`: checks, commits the folder to git, and uploads it. The web page and the phones
+  pick it up the next time they come into focus. If someone pushed from another computer, it
+  stops and says to run `sm ui pull` first.
+- `sm ui pull`: commits what is here, then writes the hub's copy into the files.
+- Undo: this folder is a git repository. `git log` shows each change. `git revert HEAD` undoes
+  the last one; then `sm ui push`.
+- `sm ui reset <file>`: that file back to its default (a theme, extra layout or command file is
+  removed). `sm ui reset`: every file back to the defaults. A copy goes to `.sm-ui-backup/`.
+- `sm ui reset --remote`: deletes the synced profile; the web page and phones use the defaults.
+- `sm ui path`: prints this folder.
+
+## Safe mode
+
+If the app looks broken, `sm ui --safe` starts it with the built-in theme and layout and no mods.
+On the web page, add `?safe` to the address. A file that fails its schema is skipped with a
+message naming it; the app never goes blank.
+
+## Mods (coming)
+
+Mods are small JavaScript modules in `mods/<slot>/<name>.js`. They run only in the local app
+(`sm ui` in a terminal, the desktop window), never on the web page or the phones, and
+`sm ui push` never uploads them. Slots: `sidebar.row.trailing`, `session.header.actions`,
+`session.footer`, `home.section`, `palette.commands`. They are not loaded yet. Do not write one
+unless the person asks for it.
+
+## Worked examples
+
+Each example shows whole files. Write them, run `sm ui check`, then `sm ui push`.
+
+<!-- example: hide Machines -->
+### Hide Machines
+
+Drop Machines from the sidebar and from the phone home. Keep Needs you.
+
+<!-- file: layouts/main.json -->
+```json
+{
+  "$schema": "../schema/layout.json",
+  "sidebar": {
+    "width": 260,
+    "minWidth": 220,
+    "maxWidth": 360,
+    "sections": [
+      { "id": "needs-you", "visible": true },
+      { "id": "machines", "visible": false }
+    ],
+    "row": ["status", "title", "pill", "age"]
+  },
+  "home": {
+    "groups": [
+      { "id": "needs_you", "visible": true },
+      { "id": "working", "visible": true },
+      { "id": "idle", "visible": true },
+      { "id": "done", "visible": true },
+      { "id": "failed", "visible": true },
+      { "id": "machines", "visible": false }
+    ],
+    "row": ["status", "title", "subtitle", "machine", "age"]
+  },
+  "wideFrom": 900
+}
+```
+
+<!-- example: make Needs you red -->
+### Make Needs you red
+
+Make a theme that only changes `attention` (the Needs you colour) and its pill background, then
+select it. Both appearances keep 4.5:1.
+
+<!-- file: themes/red.json -->
+```json
+{
+  "$schema": "../schema/theme.json",
+  "cssVars": {
+    "dark": { "attention": "#ff7b72", "attention-bg": "#ff7b721f" },
+    "light": { "attention": "#b42318", "attention-bg": "#fde8e7" }
+  }
+}
+```
+
+<!-- file: settings.json -->
+```json
+{
+  "$schema": "./schema/settings.json",
+  "appearance": "dark",
+  "theme": "red",
+  "layout": "main",
+  "density": "compact",
+  "fontScale": 1,
+  "sounds": false,
+  "times": "relative"
+}
+```
+
+<!-- example: warmer dark theme -->
+### A warmer dark theme
+
+Warm the dark surfaces and text. Light stays the default.
+
+<!-- file: themes/warm.json -->
+```json
+{
+  "$schema": "../schema/theme.json",
+  "cssVars": {
+    "dark": {
+      "background": "#14110f",
+      "foreground": "#f5ede4",
+      "card": "#1c1815",
+      "card-foreground": "#f5ede4",
+      "popover": "#241f1b",
+      "popover-foreground": "#f5ede4",
+      "sidebar": "#1c1815",
+      "sidebar-foreground": "#f5ede4",
+      "sidebar-accent": "#241f1b",
+      "sidebar-accent-foreground": "#f5ede4",
+      "sidebar-border": "#2e2823",
+      "raised": "#241f1b",
+      "muted": "#1c1815",
+      "muted-foreground": "#a8998a",
+      "secondary": "#241f1b",
+      "secondary-foreground": "#f5ede4",
+      "accent": "#241f1b",
+      "accent-foreground": "#f5ede4",
+      "primary": "#f5ede4",
+      "primary-foreground": "#14110f",
+      "border": "#2e2823",
+      "input": "#2e2823",
+      "border-strong": "#3d352e",
+      "ring": "#a8998a",
+      "diff-add": "#1f3326",
+      "diff-del": "#45231f"
+    }
+  }
+}
+```
+
+<!-- file: settings.json -->
+```json
+{
+  "$schema": "./schema/settings.json",
+  "appearance": "dark",
+  "theme": "warm",
+  "layout": "main",
+  "density": "compact",
+  "fontScale": 1,
+  "sounds": false,
+  "times": "relative"
+}
+```
+
+<!-- example: put the age before the title -->
+### Put the age before the title
+
+Row fields show in list order. Move `age` before `title` in the sidebar and on the phone home.
+
+<!-- file: layouts/main.json -->
+```json
+{
+  "$schema": "../schema/layout.json",
+  "sidebar": {
+    "width": 260,
+    "minWidth": 220,
+    "maxWidth": 360,
+    "sections": [
+      { "id": "needs-you", "visible": true },
+      { "id": "machines", "visible": true }
+    ],
+    "row": ["status", "age", "title", "pill"]
+  },
+  "home": {
+    "groups": [
+      { "id": "needs_you", "visible": true },
+      { "id": "working", "visible": true },
+      { "id": "idle", "visible": true },
+      { "id": "done", "visible": true },
+      { "id": "failed", "visible": true },
+      { "id": "machines", "visible": true }
+    ],
+    "row": ["status", "age", "title", "subtitle", "machine"]
+  },
+  "wideFrom": 900
+}
+```
