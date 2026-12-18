@@ -63,6 +63,8 @@
         }
       ],
       "r2_buckets": [{ "binding": "BACKUPS", "bucket_name": "sm-workspace-backups" }],
+      // The deployed hub, which sandboxes reach as http://hub.internal (M1A-016, M0-011).
+      "services": [{ "binding": "HUB", "service": "sm-hub-production" }],
       "vars": {
         "BACKUP_PREFIX": "preview/backups/"
       }
@@ -98,6 +100,8 @@
         }
       ],
       "r2_buckets": [{ "binding": "BACKUPS", "bucket_name": "sm-workspace-backups" }],
+      // The hub (script sm-hub-production), which sandboxes reach as http://hub.internal (M1A-016).
+      "services": [{ "binding": "HUB", "service": "sm-hub-production" }],
       "vars": {
         "BACKUP_PREFIX": "backups/"
       }

@@ -35,6 +35,9 @@ struct State {
     seq: u64,
     snapshots: BTreeSet<String>,
     backups: BTreeSet<String>,
+    /// The `env` of the last start: what the container's processes saw.
+    env: Option<BTreeMap<String, String>>,
+    starts: u64,
 }
 
 /// One in-memory workspace. Methods take `&self` (interior mutability), as the trait requires.
@@ -52,6 +55,16 @@ impl FakeWorkspace {
     fn tick(state: &mut State) -> u64 {
         state.seq += 1;
         FAKE_EPOCH_MS + state.seq * 1_000
+    }
+
+    /// The `env` the last start passed to the container (`None`: none was given).
+    pub fn started_env(&self) -> Option<BTreeMap<String, String>> {
+        self.state.borrow().env.clone()
+    }
+
+    /// How many times the workspace was started.
+    pub fn starts(&self) -> u64 {
+        self.state.borrow().starts
     }
 
     fn require_running(state: &State) -> Result<(), WorkspaceError> {
@@ -161,11 +174,18 @@ fn fake_exec(cmd: &[String], env: Option<&BTreeMap<String, String>>) -> ExecResp
 impl WorkspaceControl for FakeWorkspace {
     async fn start(&self, req: StartRequest) -> Result<StartResponse, WorkspaceError> {
         check_str(&req.image, "image", 512)?;
+        if let Some(env) = &req.env {
+            for key in env.0.keys() {
+                check_env_key(key)?;
+            }
+        }
         let instance = req.instance.unwrap_or(DEFAULT_INSTANCE);
         let mut state = self.state.borrow_mut();
         if state.running {
             return Err(invalid_state("workspace is already running"));
         }
+        state.env = req.env.map(|env| env.0);
+        state.starts += 1;
         state.running = true;
         state.image = Some(req.image.clone());
         state.instance = Some(instance);

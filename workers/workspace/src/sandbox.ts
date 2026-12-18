@@ -12,7 +12,7 @@ import {
   type PortSnapshot,
   type SandboxPort,
 } from "./port";
-import { IDLE_ENTRYPOINT, type BackupHandle, type InstanceType, type StartMode } from "./types";
+import { HUB_INTERNAL_HOST, IDLE_ENTRYPOINT, type BackupHandle, type InstanceType, type StartMode } from "./types";
 
 export interface CloudflareSandboxDeps {
   container: Container;
@@ -20,6 +20,11 @@ export interface CloudflareSandboxDeps {
   /** R2 binding name (wrangler.jsonc r2_buckets) and key prefix for DirectoryBackup. */
   backupBinding: string;
   backupPrefix: string;
+  /**
+   * The hub (service binding `HUB`). When set, every start routes http://hub.internal from the
+   * container to it, so the runner can dial the hub with egress off (M1A-016).
+   */
+  hub?: Fetcher;
 }
 
 function toPortError(err: unknown): SandboxPortError {
@@ -39,10 +44,12 @@ function toPortError(err: unknown): SandboxPortError {
 export class CloudflareSandbox implements SandboxPort {
   readonly #c: Container;
   readonly #backup: DirectoryBackup;
+  readonly #hub: Fetcher | undefined;
   readonly #dec = new TextDecoder();
 
   constructor(deps: CloudflareSandboxDeps) {
     this.#c = deps.container;
+    this.#hub = deps.hub;
     this.#backup = new DirectoryBackup(deps.container, deps.gateway, {
       binding: deps.backupBinding,
       prefix: deps.backupPrefix,
@@ -53,17 +60,25 @@ export class CloudflareSandbox implements SandboxPort {
     return this.#c.running;
   }
 
-  async start(opts: { image: string; instance: InstanceType; mode: StartMode }): Promise<void> {
+  /** Intercepts last only as long as the container, so each start registers them again. */
+  async #routeHub(): Promise<void> {
+    if (this.#hub) await this.#c.interceptOutboundHttp(HUB_INTERNAL_HOST, this.#hub);
+  }
+
+  async start(opts: { image: string; instance: InstanceType; mode: StartMode; env?: Record<string, string> }): Promise<void> {
     try {
+      await this.#routeHub();
       // A name from wrangler's `images` map (env.production: `workspace`) starts that
       // digest-pinned image; anything else is passed through as a reference.
       const image = Object.hasOwn(this.#c.images ?? {}, opts.image) ? this.#c.images[opts.image] : opts.image;
-      // Credentials never go in; egress is off until the outbound handler (later item) allows hosts.
+      // Egress is off: only hub.internal (above) resolves until the outbound handler allows more.
+      // The env is the hub's short-lived machine credential and where to dial, nothing longer-lived.
       // `idle` swaps the runner for `sleep infinity` (see StartMode); `runner` keeps the CMD.
       this.#c.start({
         image,
         instance: opts.instance,
         enableInternet: false,
+        ...(opts.env ? { env: opts.env } : {}),
         ...(opts.mode === "idle" ? { entrypoint: [...IDLE_ENTRYPOINT] } : {}),
       });
     } catch (e) {
@@ -71,13 +86,20 @@ export class CloudflareSandbox implements SandboxPort {
     }
   }
 
-  async startFromSnapshot(opts: { id: string; instance: InstanceType; mode: StartMode }): Promise<void> {
+  async startFromSnapshot(opts: {
+    id: string;
+    instance: InstanceType;
+    mode: StartMode;
+    env?: Record<string, string>;
+  }): Promise<void> {
     try {
       if (this.#c.running) await this.#c.destroy();
+      await this.#routeHub();
       this.#c.start({
         containerSnapshot: { id: opts.id },
         instance: opts.instance,
         enableInternet: false,
+        ...(opts.env ? { env: opts.env } : {}),
         ...(opts.mode === "idle" ? { entrypoint: [...IDLE_ENTRYPOINT] } : {}),
       });
     } catch (e) {

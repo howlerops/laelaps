@@ -7,6 +7,8 @@
 //! | `PATCH /v1/machines/{id}` `{name}`               | session token, admin; audited (M2B-013 rename) |
 //! | `DELETE /v1/machines/{id}`                       | session token, admin; audited                |
 //! | `GET /v1/machines/{id}/tunnel` (WebSocket)       | `Bearer <machine credential>`, checked by the Machine DO |
+//! | `POST /v1/workspaces/{id}/runner` `{image, instance?}` | session token, admin; audited: starts the sandbox runner with a new short-lived credential (M1A-016) |
+//! | `DELETE /v1/workspaces/{id}/runner`              | session token, admin; audited: stops it and revokes its credential |
 //! | `GET /v1/connect/{target}` (WebSocket)           | `Bearer <caller machine credential>`, same person's machines; audited (connect.md) |
 //! | `GET /v1/dev/connect/{target}?from={id}`         | `Bearer dev` + `DEV_FIXTURES=1`: the same pipe without D1 |
 //! | `POST /v1/dev/machines/{id}/credential`          | `Bearer dev` + `DEV_FIXTURES=1`, no D1       |
@@ -58,6 +60,10 @@ pub fn machine_routes() -> Router<AppState> {
         .route("/v1/machines/{machine_id}", delete(revoke).patch(rename))
         .route("/v1/machines/{machine_id}/tunnel", get(tunnel))
         .route("/v1/connect/{target}", get(connect))
+        .route(
+            "/v1/workspaces/{workspace_id}/runner",
+            post(start_runner).delete(stop_runner),
+        )
         .route("/v1/dev/connect/{target}", get(dev_connect))
         .route(
             "/v1/dev/machines/{machine_id}/credential",
@@ -205,6 +211,83 @@ async fn revoke(
             &DoControl { env: &env },
             &caller,
             machine_id,
+            &request_id_of(&headers),
+        )
+        .await
+    }
+    .await;
+    respond(result, StatusCode::OK)
+}
+
+/// `POST /v1/workspaces/{id}/runner` `{image, instance?}`: starts the workspace with `sm --host
+/// sandbox` as its main process and a new short-lived machine credential (M1A-016). The answer
+/// names the sandbox machine and when its credential expires; it never holds the credential.
+#[worker::send]
+async fn start_runner(
+    State(env): State<AppState>,
+    Path(workspace_id): Path<String>,
+    req: Request,
+) -> Response {
+    let result = async {
+        let (headers, body) = read_body(req).await?;
+        let image = body
+            .get("image")
+            .and_then(Value::as_str)
+            .filter(|image| !image.is_empty())
+            .ok_or_else(|| ApiError::invalid_request("image is required"))?
+            .to_owned();
+        let instance = match body.get("instance") {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(
+                serde_json::from_value(value.clone())
+                    .map_err(|_| ApiError::invalid_request("instance is not a sandbox size"))?,
+            ),
+        };
+        let database = database(&env)?;
+        let db = D1::new(&database);
+        let caller =
+            authenticate(&db, authorization(&headers).as_deref(), dev_fixtures(&env)).await?;
+        let workspace = crate::workspace_do::binding::WorkspaceDoBinding::new(&env, &workspace_id);
+        let now_ms = worker::Date::now().as_millis();
+        crate::workspace_do::credential::start_runner(
+            &db,
+            &DoControl { env: &env },
+            &workspace,
+            &caller,
+            &workspace_id,
+            &image,
+            instance,
+            now_ms,
+            &request_id_of(&headers),
+        )
+        .await
+        .map(|started| started.to_json())
+    }
+    .await;
+    respond(result, StatusCode::OK)
+}
+
+/// `DELETE /v1/workspaces/{id}/runner`: stops the workspace and revokes its sandbox machine's
+/// credential.
+#[worker::send]
+async fn stop_runner(
+    State(env): State<AppState>,
+    Path(workspace_id): Path<String>,
+    req: Request,
+) -> Response {
+    let result = async {
+        let headers = req.headers().clone();
+        let database = database(&env)?;
+        let db = D1::new(&database);
+        let caller =
+            authenticate(&db, authorization(&headers).as_deref(), dev_fixtures(&env)).await?;
+        let workspace = crate::workspace_do::binding::WorkspaceDoBinding::new(&env, &workspace_id);
+        crate::workspace_do::credential::stop_runner(
+            &db,
+            &DoControl { env: &env },
+            &workspace,
+            &caller,
+            &workspace_id,
             &request_id_of(&headers),
         )
         .await

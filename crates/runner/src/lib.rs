@@ -5,6 +5,7 @@ pub mod checkpoint;
 pub mod embed;
 pub mod harness;
 pub mod herdr;
+pub mod host;
 pub mod login;
 pub mod omp_bridge;
 pub mod qr;

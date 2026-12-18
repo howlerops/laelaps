@@ -15,8 +15,15 @@ pub(crate) struct HubUrl {
 }
 
 /// Normalises `base` (`wss://`, `https://`, `ws://` or `http://`) and refuses plain `ws://` to
-/// any host that is not loopback. Runs before any socket is opened.
+/// any host that is not loopback, except `hub.internal` in sandbox mode (the workspace Worker
+/// routes that host to the hub inside Cloudflare; see [`crate::host`]). Runs before any socket
+/// is opened.
 pub(crate) fn hub_url(base: &str) -> Result<HubUrl, String> {
+    hub_url_in(crate::host::mode(), base)
+}
+
+/// [`hub_url`] for an explicit host mode.
+pub(crate) fn hub_url_in(mode: crate::host::HostMode, base: &str) -> Result<HubUrl, String> {
     let base = base.trim_end_matches('/');
     let (tls, rest) = if let Some(rest) = base
         .strip_prefix("wss://")
@@ -44,7 +51,7 @@ pub(crate) fn hub_url(base: &str) -> Result<HubUrl, String> {
     if host.is_empty() {
         return Err(format!("hub URL {base} has no host"));
     }
-    if !tls && !is_loopback(host) {
+    if !tls && !is_loopback(host) && !crate::host::plain_ws_allowed(mode, host) {
         return Err(format!(
             "refusing plain ws:// to {host}: ws:// is allowed only for loopback hosts, use wss://"
         ));
@@ -129,5 +136,16 @@ mod tests {
         assert!(hub_url("ftp://127.0.0.1").is_err());
         assert!(hub_url("wss://").is_err());
         assert!(hub_url("wss:///path").is_err());
+    }
+
+    #[test]
+    fn hub_internal_is_plain_only_in_sandbox_mode() {
+        use crate::host::HostMode;
+        let hub = hub_url_in(HostMode::Sandbox, "http://hub.internal").unwrap();
+        assert_eq!(hub.url, "ws://hub.internal");
+        assert!(!hub.tls);
+        assert!(hub_url_in(HostMode::Local, "http://hub.internal").is_err());
+        assert!(hub_url_in(HostMode::Sandbox, "http://hub.internal.example.com").is_err());
+        assert!(hub_url_in(HostMode::Sandbox, "ws://example.com").is_err());
     }
 }

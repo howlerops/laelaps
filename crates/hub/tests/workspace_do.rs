@@ -65,6 +65,9 @@ fn backup_handle_json(name: Option<&str>) -> Value {
 fn request_and_response_types_round_trip_the_ts_json() {
     round_trip::<StartRequest>(&format!(r#"{{"image":"{IMG}","instance":"standard-2"}}"#));
     round_trip::<StartRequest>(&format!(r#"{{"image":"{IMG}"}}"#));
+    round_trip::<StartRequest>(&format!(
+        r#"{{"image":"{IMG}","mode":"idle","env":{{"SM_HUB_URL":"http://hub.internal"}}}}"#
+    ));
     round_trip::<hub::workspace_do::StartResponse>(&format!(
         r#"{{"state":"running","image":"{IMG}","instance":"standard-4"}}"#
     ));
@@ -193,6 +196,8 @@ fn start_req(instance: Option<InstanceType>) -> StartRequest {
     StartRequest {
         image: IMG.to_owned(),
         instance,
+        mode: None,
+        env: None,
     }
 }
 
@@ -248,6 +253,8 @@ fn start_defaults_the_instance_and_rejects_a_second_start() {
     let err = expect_err(block_on(ws.start(StartRequest {
         image: String::new(),
         instance: None,
+        mode: None,
+        env: None,
     })));
     assert_eq!(err.code, ErrorCode::InvalidArgument);
     assert_eq!(err.message, "image must be a non-empty string");

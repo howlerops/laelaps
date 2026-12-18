@@ -25,6 +25,8 @@ export class FakeSandbox implements SandboxPort {
   image: string | null = null;
   instance: InstanceType | null = null;
   mode: StartMode | null = null;
+  /** The env of the last start (tests check what the hub passed). */
+  env: Record<string, string> | undefined = undefined;
   readonly snapshots = new Map<string, PortSnapshot>();
   readonly backups = new Map<string, BackupHandle>();
   readonly calls: string[] = [];
@@ -45,15 +47,21 @@ export class FakeSandbox implements SandboxPort {
     }
   }
 
-  async start(opts: { image: string; instance: InstanceType; mode: StartMode }): Promise<void> {
+  async start(opts: { image: string; instance: InstanceType; mode: StartMode; env?: Record<string, string> }): Promise<void> {
     this.enter("start");
     this.running = true;
     this.image = opts.image;
     this.instance = opts.instance;
     this.mode = opts.mode;
+    this.env = opts.env;
   }
 
-  async startFromSnapshot(opts: { id: string; instance: InstanceType; mode: StartMode }): Promise<void> {
+  async startFromSnapshot(opts: {
+    id: string;
+    instance: InstanceType;
+    mode: StartMode;
+    env?: Record<string, string>;
+  }): Promise<void> {
     this.enter("startFromSnapshot");
     if (!this.snapshots.has(opts.id)) {
       throw new SandboxPortError("not_found", `unknown snapshot ${opts.id}`);
@@ -61,6 +69,7 @@ export class FakeSandbox implements SandboxPort {
     this.running = true;
     this.instance = opts.instance;
     this.mode = opts.mode;
+    this.env = opts.env;
   }
 
   async stop(): Promise<void> {

@@ -157,8 +157,10 @@ export class WorkspaceCore {
       const image = str(o["image"], "image", 512);
       const inst = instance(o["instance"]);
       const m = mode(o["mode"]);
+      const e = env(o["env"]);
       if (this.port.running) state("workspace is already running");
-      await this.port.start({ image, instance: inst, mode: m });
+      // The env (with the machine credential) goes to the container and nowhere else.
+      await this.port.start({ image, instance: inst, mode: m, ...(e ? { env: e } : {}) });
       const p = await this.load();
       await this.save({ ...p, image, instance: inst, startedAt: this.now() });
       return { state: "running", image, instance: inst } as const;
@@ -206,8 +208,9 @@ export class WorkspaceCore {
       const o = obj(req, "request");
       const id = str(o["id"], "id", 128);
       const m = mode(o["mode"]);
+      const e = env(o["env"]);
       const p = await this.load();
-      await this.port.startFromSnapshot({ id, instance: p.instance ?? DEFAULT_INSTANCE, mode: m });
+      await this.port.startFromSnapshot({ id, instance: p.instance ?? DEFAULT_INSTANCE, mode: m, ...(e ? { env: e } : {}) });
       await this.save({ ...p, instance: p.instance ?? DEFAULT_INSTANCE, startedAt: this.now() });
       return { state: "running", restoredFrom: id } as const;
     });

@@ -564,35 +564,40 @@ fn credential_identifies_the_machine_and_revocation_ends_it() {
     let world = new_world();
     let core = &world.core;
     let bearer = |c: &str| format!("Bearer {c}");
-    assert_eq!(core.borrow().authenticate(None), Auth::Missing);
-    assert_eq!(core.borrow().authenticate(Some("Basic x")), Auth::Missing);
+    assert_eq!(core.borrow().authenticate(None, 0), Auth::Missing);
+    assert_eq!(
+        core.borrow().authenticate(Some("Basic x"), 0),
+        Auth::Missing
+    );
     let other = credential::new_credential().expect("credential");
     assert_eq!(
-        core.borrow().authenticate(Some(&bearer(&other))),
+        core.borrow().authenticate(Some(&bearer(&other)), 0),
         Auth::Invalid,
         "another machine's credential is not this machine's"
     );
     assert_eq!(
-        core.borrow().authenticate(Some("Bearer smt_session")),
+        core.borrow().authenticate(Some("Bearer smt_session"), 0),
         Auth::Invalid
     );
     assert_eq!(
-        core.borrow().authenticate(Some(&bearer(&world.credential))),
+        core.borrow()
+            .authenticate(Some(&bearer(&world.credential)), 0),
         Auth::Ok
     );
     block_on(driver::revoke(core, &world.host, NOW)).expect("revoke");
     assert_eq!(
-        core.borrow().authenticate(Some(&bearer(&world.credential))),
+        core.borrow()
+            .authenticate(Some(&bearer(&world.credential)), 0),
         Auth::Revoked
     );
     assert_eq!(
-        core.borrow().authenticate(Some(&bearer(&other))),
+        core.borrow().authenticate(Some(&bearer(&other)), 0),
         Auth::Invalid
     );
     // An unprovisioned object authenticates nobody.
     let empty = MachineCore::open(MemoryStore::new()).expect("open");
     assert_eq!(
-        empty.authenticate(Some(&bearer(&world.credential))),
+        empty.authenticate(Some(&bearer(&world.credential)), 0),
         Auth::Invalid
     );
 }

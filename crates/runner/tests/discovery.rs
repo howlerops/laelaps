@@ -763,3 +763,43 @@ fn var_defaults_and_missing_vars_never_read_the_real_environment() {
         ])
     );
 }
+
+#[test]
+fn in_a_sandbox_the_harness_runs_as_the_harness_user_without_the_machine_credential() {
+    use runner::host::{HARNESS_USER, HostMode, MACHINE_CREDENTIAL_ENV};
+    let found = Found {
+        harness: "omp",
+        program: PathBuf::from("/usr/local/bin/omp"),
+        args: strings(&["--mode", "acp"]),
+    };
+    let cwd = Path::new("/workspace");
+    let cmd = harness::spawn_command_in(HostMode::Sandbox, &found, cwd);
+    assert_eq!(cmd.get_program(), "sudo");
+    let args: Vec<_> = cmd
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        args,
+        strings(&[
+            "-n",
+            "-E",
+            "-H",
+            "-u",
+            HARNESS_USER,
+            "--",
+            "/usr/local/bin/omp",
+            "--mode",
+            "acp"
+        ])
+    );
+    assert_eq!(cmd.get_current_dir(), Some(cwd));
+    // Removed, not just left out: an inherited copy would otherwise pass through.
+    assert!(
+        cmd.get_envs()
+            .any(|(k, v)| k.to_str() == Some(MACHINE_CREDENTIAL_ENV) && v.is_none())
+    );
+
+    let local = harness::spawn_command_in(HostMode::Local, &found, cwd);
+    assert_eq!(local.get_program(), "/usr/local/bin/omp");
+}

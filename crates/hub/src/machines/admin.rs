@@ -139,7 +139,11 @@ fn client_capabilities(stored: Option<&str>) -> Value {
 const COLUMNS: &str = "id, org_id, name, kind, created_at, revoked_at, last_seen_at, presence, \
                        presence_since, capabilities";
 
-async fn find(db: &impl Db, org_id: &str, id: &str) -> Result<Option<MachineRow>, ApiError> {
+pub(crate) async fn find(
+    db: &impl Db,
+    org_id: &str,
+    id: &str,
+) -> Result<Option<MachineRow>, ApiError> {
     let rows = db
         .query(
             &format!("SELECT {COLUMNS} FROM machines WHERE id = ? AND org_id = ?"),
