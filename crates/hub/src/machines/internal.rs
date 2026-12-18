@@ -473,21 +473,19 @@ impl MachineControl for DoControl<'_> {
 impl crate::workspace_do::credential::SandboxMachines for DoControl<'_> {
     async fn rotate(
         &self,
-        machine_id: &str,
-        org_id: &str,
-        credential_hash: &str,
-        paired_user_id: &str,
-        expires_ms: u64,
+        rotation: &crate::workspace_do::credential::Rotation<'_>,
     ) -> Result<(), ApiError> {
         self.post(
-            machine_id,
+            rotation.machine_id,
             "provision",
             &json!({
-                "org_id": org_id,
-                "credential_hash": credential_hash,
-                "paired_user_id": paired_user_id,
+                "org_id": rotation.org_id,
+                "credential_hash": rotation.credential_hash,
+                "paired_user_id": rotation.paired_user_id,
                 "replace": true,
-                "expires_ms": expires_ms,
+                "expires_ms": rotation.expires_ms,
+                "workspace_id": rotation.workspace_id,
+                "keep_resume": rotation.keep_resume,
             }),
         )
         .await

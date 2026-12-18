@@ -26,6 +26,12 @@ pub const MACHINE_ID_ENV: &str = "SM_MACHINE_ID";
 pub const MACHINE_CREDENTIAL_ENV: &str = "SM_MACHINE_CREDENTIAL";
 /// The only host plain `ws://` may reach in sandbox mode, besides loopback.
 pub const SANDBOX_HUB_HOST: &str = "hub.internal";
+/// Set by the Workspace DO when it wakes a sleeping sandbox: the absolute path of a file it creates
+/// once it has restored the runner's state and `/workspace`. The runner waits for it before it
+/// reads its state, so it resumes its tunnel with the resume token it went to sleep with.
+pub const WAKE_MARKER_ENV: &str = "SM_WAKE_MARKER";
+/// How long a waking runner waits for the restore before it starts without it.
+pub const WAKE_WAIT: std::time::Duration = std::time::Duration::from_secs(180);
 /// The user harnesses run as in sandbox mode.
 pub const HARNESS_USER: &str = "harness";
 
@@ -119,6 +125,31 @@ pub unsafe fn take_sandbox_env() -> Result<Login, String> {
     login
 }
 
+/// The wake marker from `SM_WAKE_MARKER`: an absolute path with no `..`, or `None`.
+pub fn wake_marker(lookup: impl Fn(&str) -> Option<String>) -> Option<std::path::PathBuf> {
+    let value = lookup(WAKE_MARKER_ENV)?;
+    let path = std::path::PathBuf::from(value.trim());
+    let ok = path.is_absolute()
+        && !path
+            .components()
+            .any(|part| matches!(part, std::path::Component::ParentDir));
+    ok.then_some(path)
+}
+
+/// Waits until `marker` exists, polling every 200 ms, for at most `limit`. True when it appeared.
+pub async fn wait_for_wake(marker: &std::path::Path, limit: std::time::Duration) -> bool {
+    let deadline = tokio::time::Instant::now() + limit;
+    loop {
+        if tokio::fs::try_exists(marker).await.unwrap_or(false) {
+            return true;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -176,6 +207,33 @@ mod tests {
             "hub.internal.example.com"
         ));
         assert!(!plain_ws_allowed(HostMode::Sandbox, "example.com"));
+    }
+
+    #[test]
+    fn the_wake_marker_is_an_absolute_path() {
+        let with = |value: &'static str| {
+            move |name: &str| (name == WAKE_MARKER_ENV).then(|| value.to_owned())
+        };
+        assert_eq!(
+            wake_marker(with("/tmp/sm-wake-ready")),
+            Some("/tmp/sm-wake-ready".into())
+        );
+        assert_eq!(wake_marker(with("tmp/ready")), None);
+        assert_eq!(wake_marker(with("/tmp/../etc/x")), None);
+        assert_eq!(wake_marker(|_: &str| None), None);
+    }
+
+    #[tokio::test]
+    async fn waking_waits_for_the_marker() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("ready");
+        assert!(!wait_for_wake(&marker, std::time::Duration::from_millis(300)).await);
+        let later = marker.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            std::fs::write(later, b"").unwrap();
+        });
+        assert!(wait_for_wake(&marker, std::time::Duration::from_secs(5)).await);
     }
 
     #[test]

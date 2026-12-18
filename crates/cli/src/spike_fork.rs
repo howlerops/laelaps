@@ -82,7 +82,7 @@ pub async fn run(args: &[&str]) -> Result<()> {
 }
 
 /// Runs `sh -c script` and returns stdout, failing on a non-zero exit.
-async fn sh(c: &Client, id: &str, script: &str) -> Result<String> {
+pub(crate) async fn sh(c: &Client, id: &str, script: &str) -> Result<String> {
     let v = c
         .exec(id, &["sh", "-c", script])
         .await?
@@ -97,14 +97,14 @@ async fn sh(c: &Client, id: &str, script: &str) -> Result<String> {
 }
 
 /// A content hash of every regular file and symlink under `dir`, plus the script's mode.
-fn hash_script(dir: &str) -> String {
+pub(crate) fn hash_script(dir: &str) -> String {
     format!(
         "cd '{dir}' && {{ find . \\( -type f -o -type l \\) -print0 | LC_ALL=C sort -z \
          | xargs -0 sha256sum; readlink link; stat -c %a run.sh; }} | sha256sum | cut -d' ' -f1"
     )
 }
 
-fn write_script(dir: &str, size_mb: u32) -> String {
+pub(crate) fn write_script(dir: &str, size_mb: u32) -> String {
     format!(
         "set -e; mkdir -p '{dir}/src'; head -c {size_mb}M /dev/urandom > '{dir}/big.bin'; \
          printf 'fn main() {{}}\\n' > '{dir}/src/main.rs'; \
@@ -113,7 +113,7 @@ fn write_script(dir: &str, size_mb: u32) -> String {
     )
 }
 
-fn ms(t: Instant) -> u128 {
+pub(crate) fn ms(t: Instant) -> u128 {
     t.elapsed().as_millis()
 }
 

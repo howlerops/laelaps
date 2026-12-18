@@ -27,7 +27,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 
-const USAGE: &str = "usage: cli spike sandbox-smoke --env preview [--runs N] [--instance <type>] | cli spike sandbox-fork --env preview [--size-mb N] [--instance <type>]";
+const USAGE: &str = "usage: cli spike sandbox-smoke --env preview [--runs N] [--instance <type>] | cli spike sandbox-fork --env preview [--size-mb N] [--instance <type>] | cli spike sandbox-lifecycle --env preview [--sleep-after-s N] [--instance <type>]";
 pub(crate) const INSTANCES: [&str; 6] = [
     "lite",
     "basic",
@@ -55,6 +55,7 @@ pub async fn run(args: &[&str]) -> Result<()> {
             Ok(())
         }
         ["sandbox-fork", rest @ ..] => crate::spike_fork::run(rest).await,
+        ["sandbox-lifecycle", rest @ ..] => crate::spike_lifecycle::run(rest).await,
         _ => bail!("{USAGE}"),
     }
 }

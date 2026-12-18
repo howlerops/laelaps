@@ -1,7 +1,7 @@
 // The email sign-in against a real local hub (dev fixtures on, so the start answer carries the link
 // the hub mailed; the mail itself stays in wrangler's local file).
 import { expect, open, test } from "nsh/test";
-import { api, base, ownerToken, session, signinLink, signinToken, storage, unique } from "./hubapi";
+import { api, base, fromAccountMenu, ownerToken, session, signinLink, signinToken, storage, unique } from "./hubapi";
 import { env } from "./env.gen";
 
 const APP = "../App.tsx";
@@ -25,8 +25,8 @@ test("a pasted sign-in link signs in as the owner", async () => {
   const link = await signinLink();
   await app.type("id:signin-link", String(link));
   await app.press("id:signin-link-use");
-  await app.waitFor("text:UI Owner · UI Test Org", { timeout: 15000 });
-  await app.waitFor("text:/Inbox/");
+  await app.waitFor("text:/^UI Owner( · UI Test Org)?$/", { timeout: 15000 });
+  await app.waitFor("id:account");
 });
 
 test("a used sign-in link says so", async () => {
@@ -45,16 +45,16 @@ test("a 401 from any call returns to the sign-in screen", async () => {
   const bogus = { token: "smt_not_a_session", user: { id: "u", display_name: "Nobody" }, org: { id: "o", name: "Nowhere" } };
   const app = await open(APP, { storage: storage(bogus), network: "live" });
   await app.waitFor("text:Your session ended. Sign in again.", { timeout: 15000 });
-  await app.waitFor("text:Email me a sign-in link");
+  await app.waitFor("text:Email me a link");
 });
 
 test("sign out clears the session and revokes it on the hub", async () => {
   const signedIn = await session();
   expect((await api("GET", "/v1/machines", { token: signedIn.token })).status).toBe(200);
   const app = await open(APP, { storage: storage(signedIn), network: "live" });
-  await app.waitFor("text:UI Owner · UI Test Org", { timeout: 15000 });
-  await app.press("id:signout");
-  await app.waitFor("text:Email me a sign-in link");
+  await app.waitFor("text:/^UI Owner( · UI Test Org)?$/", { timeout: 15000 });
+  await fromAccountMenu(app, "signout");
+  await app.waitFor("text:Email me a link");
   for (let i = 0; i < 20; i += 1) {
     if ((await api("GET", "/v1/machines", { token: signedIn.token })).status === 401) return;
     await new Promise((resolve) => setTimeout(resolve, 250));
@@ -66,7 +66,6 @@ test("a link's code is not taken without typing it, and a wrong one is refused",
   const start = await api("POST", "/v1/devices/code", { body: {} });
   expect(start.status).toBe(200);
   const app = await open(APP, { storage: storage(await session()), network: "live" });
-  await app.press("id:tab-machines");
   await app.press("id:device");
   await app.waitFor("id:device-approve", { state: "gone", timeout: 1000 });
   await app.type("id:device-code", "ZZZZ-ZZZZ");
@@ -79,7 +78,6 @@ test("a computer's sm login code is approved from the signed-in app", async () =
   const start = await api("POST", "/v1/devices/code", { body: {} });
   expect(start.status).toBe(200);
   const app = await open(APP, { storage: storage(await session()), network: "live" });
-  await app.press("id:tab-machines");
   await app.press("id:device");
   await app.type("id:device-code", start.body.user_code);
   await app.press("id:device-check");

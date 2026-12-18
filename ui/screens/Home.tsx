@@ -1,0 +1,379 @@
+// The signed-in home (standard §5, §7 Home / Needs you): on wide screens the sidebar (Needs you,
+// then one section per machine with its sessions, then Settings and the account) beside the main
+// pane; on phones the grouped lists (Needs you, Working, Idle, …, then Machines). What shows, and in
+// what order, comes from the layout (config/defaults.ts).
+
+import { Scroll, Text, View } from "nsh";
+import { Button as BaseButton, Menu, MenuItem, MenuSeparator } from "nsh/base";
+import {
+  Count,
+  Display,
+  EmptyState,
+  IconButton,
+  LetterTile,
+  ListGroup,
+  ListRow,
+  Meta,
+  Note,
+  paletteKey,
+  type RowData,
+  Sidebar,
+  SidebarAction,
+  SidebarRow,
+  SidebarSection,
+  Title,
+} from "../components";
+import { Icon } from "../components/Button";
+import { layout } from "../config/ui";
+import { type Machine, session, type ThreadRow } from "../hub";
+import { age, groupThreads, machinePresence, STATUS, statusLine, threadStatus } from "../status";
+import { answered, go, listError, loaded, machineName, machines, route, threads, titleOf } from "../store";
+import { Approval } from "./Approval";
+
+const who = () => session()?.user?.display_name ?? "You";
+const org = () => session()?.org?.name ?? "";
+const waiting = () => threads().filter((t) => threadStatus(t) === "needs_you");
+const selectedThread = () => {
+  const r = route();
+  return r.name === "thread" ? r.id : "";
+};
+
+function rowOf(t: ThreadRow): RowData {
+  const status = threadStatus(t);
+  return {
+    title: titleOf(t),
+    subtitle: statusLine(t),
+    machine: machineName(t.machine_id),
+    age: age(t.updated_at),
+    status,
+    statusLabel: STATUS[status].label,
+    pill: STATUS[status].pill,
+    statusTestID: `status-${t.thread_id}`,
+  };
+}
+
+/** The account's menu: Members, Notifications, (Settings on phones) and Sign out. */
+export function AccountMenu(props: { compact?: boolean; onSignOut: () => void }) {
+  const item = "h-9 flex-row items-center rounded-md px-3 text-body text-popover-foreground hover:bg-accent focus:bg-accent";
+  return (
+    <Menu
+      placement={props.compact ? "bottom" : "top"}
+      align={props.compact ? "end" : "start"}
+      offset={6}
+      popupClass="min-w-52 rounded-lg border border-border bg-popover p-1 shadow-[0_8px_24px_rgb(0_0_0/0.35)]"
+      backdropClass="bg-scrim"
+      trigger={
+        props.compact ? (
+          <View testID="account" accessibilityLabel={`Account: ${who()}`} class="size-11 items-center justify-center rounded-full">
+            <LetterTile name={who()} size="lg" />
+          </View>
+        ) : (
+          <View testID="account" class="min-h-11 flex-1 flex-row items-center gap-2 rounded-md px-2 hover:bg-accent/60 aria-expanded:bg-accent">
+            <LetterTile name={who()} />
+            <View class="flex-1">
+              <Text class="text-row font-medium text-foreground truncate">
+                {who()}
+              </Text>
+              <If when={org()}>
+                <Text class="text-meta text-muted-foreground truncate">
+                  {org()}
+                </Text>
+              </If>
+            </View>
+          </View>
+        )
+      }
+    >
+      <MenuItem testID="members" class={item} onSelect={() => go({ name: "members" })}>
+        <Text>Members</Text>
+      </MenuItem>
+      <MenuItem testID="notifications" class={item} onSelect={() => go({ name: "settings" })}>
+        <Text>Notifications</Text>
+      </MenuItem>
+      <If when={props.compact}>
+        <MenuItem testID="settings-item" class={item} onSelect={() => go({ name: "settings" })}>
+          <Text>Settings</Text>
+        </MenuItem>
+      </If>
+      <MenuSeparator class="-mx-1 my-1 h-px bg-border" />
+      <MenuItem testID="signout" destructive class={`${item} data-destructive:text-destructive`} onSelect={props.onSignOut}>
+        <Text>Sign out</Text>
+      </MenuItem>
+    </Menu>
+  );
+}
+
+// ---- wide: the sidebar ------------------------------------------------------------------------
+
+function MachineSection(props: { machine: Machine }) {
+  const presence = () => machinePresence(props.machine);
+  const sessions = () => threads().filter((t) => t.machine_id === props.machine.machine_id);
+  return (
+    <SidebarSection
+      testID={`machine-${props.machine.machine_id}`}
+      label={props.machine.name}
+      tile={props.machine.name}
+      status={presence().status}
+      statusLabel={presence().label}
+      statusTestID={`presence-${props.machine.machine_id}`}
+      dim={!presence().online}
+    >
+      <Each of={sessions()} key={(t) => t.thread_id}>
+        {(t) => (
+          <SidebarRow
+            testID={`session-${t().thread_id}`}
+            row={rowOf(t())}
+            fields={layout().sidebar.row}
+            selected={selectedThread() === t().thread_id}
+            onPress={() => go({ name: "thread", id: t().thread_id })}
+          />
+        )}
+      </Each>
+      <If when={sessions().length === 0}>
+        <Text class="px-5 py-1 text-meta text-muted-foreground">No sessions</Text>
+      </If>
+    </SidebarSection>
+  );
+}
+
+export function HomeSidebar(props: { onPalette: () => void; onSignOut: () => void }) {
+  const visible = (id: string) => layout().sidebar.sections.filter((s) => s.visible).some((s) => s.id === id);
+  const sections = () => layout().sidebar.sections.filter((s) => s.visible).map((s) => s.id);
+  return (
+    <Sidebar
+      testID="sidebar"
+      header={
+        <View class="h-12 flex-row items-center gap-2 px-4">
+          <Icon name="mark" tone="foreground" />
+          <Text class="flex-1 truncate text-row font-semibold text-foreground">Sprite Machine</Text>
+          <BaseButton
+            testID="palette-open"
+            accessibilityLabel={`Search and commands, ${paletteKey()}`}
+            onPress={props.onPalette}
+            class="h-6 flex-row items-center gap-1 rounded-sm border border-border px-1.5 hover:border-border-strong hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            <Icon name="search" tone="muted-foreground" class="size-3" />
+            <Text class="text-label font-medium text-muted-foreground">{paletteKey()}</Text>
+          </BaseButton>
+        </View>
+      }
+      footer={
+        <View class="flex-row items-center gap-1 border-t border-sidebar-border px-2 py-2">
+          <AccountMenu onSignOut={props.onSignOut} />
+          <IconButton testID="settings" icon="settings" label="Settings" onPress={() => go({ name: "settings" })} />
+        </View>
+      }
+    >
+      <View class="gap-1 pt-1">
+        <Each of={sections()}>
+          {(id) =>
+            id() === "needs-you" ? (
+              <If when={visible("needs-you") && waiting().length > 0}>
+                <SidebarSection label="Needs you" trailing={<Count value={waiting().length} attention />}>
+                  <Each of={waiting()} key={(t) => t.thread_id}>
+                    {(t) => (
+                      <SidebarRow
+                        testID={`needs-${t().thread_id}`}
+                        row={{ ...rowOf(t()), statusTestID: undefined }}
+                        fields={["status", "title", "subtitle", "age"]}
+                        selected={selectedThread() === t().thread_id}
+                        onPress={() => go({ name: "thread", id: t().thread_id })}
+                      />
+                    )}
+                  </Each>
+                </SidebarSection>
+              </If>
+            ) : (
+              <View>
+                <Each of={machines()} key={(m) => m.machine_id}>
+                  {(m) => <MachineSection machine={m()} />}
+                </Each>
+                <SidebarAction testID="device" icon="plus" label="Add a computer" onPress={() => go({ name: "device", code: "" })} />
+              </View>
+            )
+          }
+        </Each>
+      </View>
+    </Sidebar>
+  );
+}
+
+/** The approvals waiting on a person, as cards: the wide main pane's home, and the phone's top group. */
+function WaitingCard(props: { thread: ThreadRow }) {
+  return (
+    <View class="gap-3 rounded-lg border border-border bg-card p-4">
+      <View class="flex-row items-center gap-2">
+        <View class="flex-1">
+          <IconlessLink testID={`open-${props.thread.thread_id}`} label={titleOf(props.thread)} onPress={() => go({ name: "thread", id: props.thread.thread_id })} />
+          <Meta>{`${machineName(props.thread.machine_id)}${age(props.thread.updated_at) ? ` · ${age(props.thread.updated_at)}` : ""}`}</Meta>
+        </View>
+      </View>
+      <Each of={props.thread.pending_interrupts ?? []} key={(i) => i.interrupt_id}>
+        {(interrupt) => (
+          <Approval
+            threadId={props.thread.thread_id}
+            interruptId={interrupt().interrupt_id}
+            title={interrupt().title ?? "Approval"}
+            options={interrupt().options}
+          />
+        )}
+      </Each>
+    </View>
+  );
+}
+
+function IconlessLink(props: { label: string; testID?: string; onPress: () => void }) {
+  return (
+    <BaseButton testID={props.testID} onPress={props.onPress} class="self-start rounded-sm focus-visible:outline-2 focus-visible:outline-ring">
+      <Text class="text-body font-medium text-foreground">
+        {props.label}
+      </Text>
+    </BaseButton>
+  );
+}
+
+/** The wide main pane with nothing selected: what needs you, or one muted line. */
+export function MainHome() {
+  return (
+    <View class="flex-1">
+      {() =>
+        waiting().length === 0 ? (
+          <EmptyState testID="nothing-needs-you" text={`Nothing needs you. Pick a session, or press ${paletteKey()}.`} />
+        ) : (
+          <View class="flex-1 gap-4 p-6">
+            <View class="flex-row items-baseline gap-2">
+              <Title>Needs you</Title>
+              <Count value={waiting().length} attention />
+            </View>
+            <Notes />
+            <View class="w-full max-w-[760px] gap-3">
+              <Each of={waiting()} key={(t) => t.thread_id}>
+                {(t) => <WaitingCard thread={t()} />}
+              </Each>
+            </View>
+          </View>
+        )
+      }
+    </View>
+  );
+}
+
+function Notes() {
+  return (
+    <>
+      <If when={listError()}>
+        <Text class="text-meta text-destructive">{listError()}</Text>
+      </If>
+      <If when={answered()}>
+        <Text testID="answered" class="text-meta text-muted-foreground truncate">
+          {answered()}
+        </Text>
+      </If>
+    </>
+  );
+}
+
+// ---- narrow: the phone home -------------------------------------------------------------------
+
+export function PhoneHome(props: { onSignOut: () => void }) {
+  const groups = () => groupThreads(threads());
+  const shown = (id: string) => layout().home.groups.some((g) => g.id === id && g.visible);
+  const order = () => layout().home.groups.filter((g) => g.visible).map((g) => g.id);
+  return (
+    <Scroll class="flex-1">
+      <View class="gap-6 px-4 pb-10 pt-4">
+        <View class="flex-row items-center gap-3">
+          <View class="flex-1 gap-0.5">
+            <Display>Sprite Machine</Display>
+            <Meta>{org() ? `${who()} · ${org()}` : who()}</Meta>
+          </View>
+          <AccountMenu compact onSignOut={props.onSignOut} />
+        </View>
+        <Notes />
+        <Each of={order()}>
+          {(id) =>
+            id() === "machines" ? (
+              <ListGroup
+                label="Machines"
+                footer={
+                  <View class="flex-row px-4">
+                    <SidebarAction testID="device" icon="plus" label="Add a computer" onPress={() => go({ name: "device", code: "" })} />
+                  </View>
+                }
+              >
+                <If when={machines().length === 0 && loaded()}>
+                  <View class="px-4 py-3">
+                    <Note>No machines yet. Run `sm login` and `sm rc` on a computer.</Note>
+                  </View>
+                </If>
+                <Each of={machines()} key={(m) => m.machine_id}>
+                  {(m) => {
+                    const presence = () => machinePresence(m());
+                    const harnesses = () => m().capabilities?.harnesses?.join(", ") ?? "";
+                    return (
+                      <ListRow
+                        testID={`machine-${m().machine_id}`}
+                        row={{
+                          title: m().name,
+                          subtitle: harnesses() ? `${presence().label} · ${harnesses()}` : presence().label,
+                          tile: m().name,
+                          status: presence().status,
+                          statusLabel: presence().label,
+                          statusTestID: `presence-${m().machine_id}`,
+                        }}
+                        fields={["tile", "title", "subtitle", "status"]}
+                        dim={!presence().online}
+                        chevron={false}
+                      />
+                    );
+                  }}
+                </Each>
+              </ListGroup>
+            ) : (
+              <Each of={groups().filter((g) => g.status === id() && shown(id()))}>
+                {(group) => (
+                  <ListGroup
+                    label={STATUS[group().status].label}
+                    count={group().threads.length}
+                    attention={group().status === "needs_you"}
+                  >
+                    <Each of={group().threads} key={(t) => t.thread_id}>
+                      {(t) => (
+                        <ListRow
+                          testID={group().status === "needs_you" ? `open-${t().thread_id}` : `session-${t().thread_id}`}
+                          row={rowOf(t())}
+                          fields={
+                            // An open approval shows its own words under the row, so the row keeps to its machine.
+                            (t().pending_interrupts ?? []).length > 0 ? layout().home.row.filter((f) => f !== "subtitle") : layout().home.row
+                          }
+                          onPress={() => go({ name: "thread", id: t().thread_id })}
+                        >
+                          <If when={group().status === "needs_you"}>
+                            <Each of={t().pending_interrupts ?? []} key={(i) => i.interrupt_id}>
+                              {(interrupt) => (
+                                <Approval
+                                  class="pb-3 pl-7 pr-4"
+                                  threadId={t().thread_id}
+                                  interruptId={interrupt().interrupt_id}
+                                  title={interrupt().title ?? "Approval"}
+                                  options={interrupt().options}
+                                />
+                              )}
+                            </Each>
+                          </If>
+                        </ListRow>
+                      )}
+                    </Each>
+                  </ListGroup>
+                )}
+              </Each>
+            )
+          }
+        </Each>
+        <If when={threads().length === 0 && loaded()}>
+          <EmptyState text="Nothing needs you. No sessions yet." />
+        </If>
+      </View>
+    </Scroll>
+  );
+}

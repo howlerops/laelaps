@@ -46,6 +46,8 @@ pub struct MachineState {
     /// When the credential stops working (ms since the epoch); `None`: it does not expire. Set
     /// for the short-lived credential of a sandbox runner, minted on every start (M1A-016).
     pub credential_expires_ms: Option<u64>,
+    /// The workspace a sandbox machine runs in (M0-011): the DO keeps it awake during turns.
+    pub workspace_id: Option<String>,
     pub revoked: bool,
 
     // ---- up stream (runner -> hub), tunnel.md §4.1 -----------------------------------------

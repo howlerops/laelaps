@@ -126,6 +126,17 @@ export function storage(signedIn?: any): Record<string, string> {
   return values;
 }
 
+type App = { press(selector: string): Promise<void>; waitFor(selector: string, options?: { timeout?: number; state?: "gone" }): Promise<void> };
+
+/** Opens the account menu (the sidebar's footer on wide screens, the avatar on phones) and picks an
+ * item: `members`, `notifications` (Settings) or `signout`. */
+export async function fromAccountMenu(app: App, item: "members" | "notifications" | "signout"): Promise<void> {
+  await app.waitFor("id:account", { timeout: 15000 });
+  await app.press("id:account");
+  await app.waitFor(`id:${item}`, { timeout: 15000 });
+  await app.press(`id:${item}`);
+}
+
 /** One request to the computer of rc.test.tsx (ui/e2e/rcctl.mjs, which run.sh starts). */
 export async function computer(path: string, body: unknown = {}, timeout = 30000): Promise<any> {
   const bridge = await open("./Bridge.tsx", {

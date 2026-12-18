@@ -22,6 +22,8 @@ export const RPC_METHODS = [
   "deleteBackup",
   "exec",
   "preview",
+  "touch",
+  "wake",
 ] as const;
 export type RpcMethod = (typeof RPC_METHODS)[number];
 
@@ -70,11 +72,45 @@ export const IDLE_ENTRYPOINT: readonly string[] = ["sleep", "infinity"];
 export const HUB_INTERNAL_HOST = "hub.internal";
 export const HUB_INTERNAL_URL = `http://${HUB_INTERNAL_HOST}`;
 
+/**
+ * Sleep / wake (plan §4.3, M0-011). After `sleepAfterMs` with no activity the DO backs up these
+ * directories, then stops the container. `wake` starts it again, restores them, and only then
+ * lets the runner go on (it waits for WAKE_MARKER), so its tunnel resumes with the resume token
+ * it went to sleep with. Activity: every RPC but `status`, and `touch`, which the hub sends while
+ * a turn runs.
+ */
+export const SLEEP_DIRS: readonly string[] = ["/workspace", "/home/runner/.sm"];
+/** In the runner's home (not writable by the harness user), created by the DO after a wake's restores. */
+export const WAKE_MARKER = "/home/runner/.sm-woke";
+export const WAKE_MARKER_ENV = "SM_WAKE_MARKER";
+export const DEFAULT_SLEEP_AFTER_MS = 10 * 60_000;
+export const MIN_SLEEP_AFTER_MS = 5_000;
+export const MAX_SLEEP_AFTER_MS = 24 * 3_600_000;
+/** How long the DO waits before trying a failed sleep again. */
+export const SLEEP_RETRY_MS = 60_000;
+
+export type SleepEventKind =
+  | "backup"
+  | "stop"
+  | "sleep_failed"
+  | "wake_start"
+  | "wake_restore"
+  | "wake_ready";
+export interface SleepEvent {
+  event: SleepEventKind;
+  at: number;
+  dir?: string;
+  ms?: number;
+  error?: string;
+}
+
 export interface StartRequest {
   /** Pinned workspace image reference. */
   image: string;
   instance?: InstanceType;
   mode?: StartMode;
+  /** Idle time before the workspace sleeps (default 10 min, 5 s to 24 h); 0 never sleeps. */
+  sleepAfterMs?: number;
   /**
    * Environment for the container's main process, e.g. SM_HUB_URL, SM_MACHINE_ID and the
    * short-lived SM_MACHINE_CREDENTIAL the hub mints per start. Passed to the container only:
@@ -102,6 +138,32 @@ export interface StatusResponse {
   instance: InstanceType | null;
   startedAt: number | null;
   lastSnapshotId: string | null;
+  /** True while the workspace is stopped by sleep and can `wake`. */
+  asleep: boolean;
+  sleptAt: number | null;
+  /** When the workspace sleeps if nothing happens before then (null: stopped or never). */
+  idleAt: number | null;
+  /** The last sleep and wake steps, oldest first. */
+  sleepLog: SleepEvent[];
+}
+
+export type TouchRequest = Record<string, never>;
+export interface TouchResponse {
+  state: WorkspaceState;
+  idleAt: number | null;
+}
+
+export interface WakeRequest {
+  /** As for start; `runner` (the default) waits for the restores before it reads its state. */
+  mode?: StartMode;
+  /** As for start: the runner's environment with a fresh credential, never stored. */
+  env?: Record<string, string>;
+}
+export interface WakeResponse {
+  state: "running";
+  restored: number;
+  /** From the wake request to the restores being done. */
+  wakeMs: number;
 }
 
 export interface SnapshotRequest {
@@ -185,4 +247,6 @@ export interface RpcMap {
   deleteBackup: [DeleteBackupRequest, DeleteBackupResponse];
   exec: [ExecRequest, ExecResponse];
   preview: [PreviewRequest, PreviewResponse];
+  touch: [TouchRequest, TouchResponse];
+  wake: [WakeRequest, WakeResponse];
 }

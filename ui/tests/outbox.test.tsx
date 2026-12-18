@@ -22,7 +22,6 @@ function hub(prompts: (request: Req) => { status?: number; body?: unknown; error
 const storage = (extra: Record<string, string> = {}) => ({ "sm.hub": HUB, "sm.session": SESSION, ...extra });
 
 async function openThread(app: Awaited<ReturnType<typeof open>>) {
-  await app.press("id:tab-sessions");
   await app.waitFor("id:session-th_1");
   await app.press("id:session-th_1");
   await app.waitFor("text:Fix login");
@@ -93,7 +92,8 @@ test("signing out forgets the waiting messages", async () => {
   await app.press("id:send");
   await app.waitFor("text:Waiting to send: never mind");
   await app.press("id:back");
+  await app.press("id:account");
   await app.press("id:signout");
-  await app.waitFor("text:Email me a sign-in link");
+  await app.waitFor("text:Email me a link");
   expect((await app.storage())["sm.outbox"]).toBe("[]");
 });

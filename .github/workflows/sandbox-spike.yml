@@ -11,6 +11,8 @@ name: sandbox-spike
 #      workspaces `sm-spike-<rand>`;
 #    - `sandbox-fork` (M0-010): write `size_mb` MiB into /workspace, back it up to R2, restore
 #      it into a second sandbox, into a third on the `workspace-next` image, and snapshot it;
+#    - `sandbox-lifecycle` (M0-011): start with `sleep_after_s`, keep it awake with touches, let
+#      it sleep when idle (backup + stop), wake it, and check its files came back;
 # 4. always deletes `sm-workspace-preview` afterwards, so no container or URL is left behind.
 #
 # The JSON goes to the job summary and an artifact named after the spike; docs/spikes/<spike>.md
@@ -22,7 +24,7 @@ on:
       spike:
         description: 'Spike to run'
         type: choice
-        options: [sandbox-smoke, sandbox-fork]
+        options: [sandbox-smoke, sandbox-fork, sandbox-lifecycle]
         default: sandbox-smoke
       runs:
         description: 'Workspaces to start (1-20)'
@@ -33,6 +35,9 @@ on:
       size_mb:
         description: 'sandbox-fork only: MiB to write and back up (1-4096)'
         default: '1024'
+      sleep_after_s:
+        description: 'sandbox-lifecycle only: idle seconds before the workspace sleeps (10-600)'
+        default: '30'
 
 # Never two spikes at once (they share the preview script name).
 concurrency:
@@ -59,10 +64,12 @@ jobs:
           RUNS: ${{ inputs.runs }}
           INSTANCE: ${{ inputs.instance }}
           SIZE_MB: ${{ inputs.size_mb }}
+          SLEEP_AFTER_S: ${{ inputs.sleep_after_s }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          case "$SPIKE" in sandbox-smoke|sandbox-fork) ;; *) echo "bad spike"; exit 1;; esac
+          case "$SPIKE" in sandbox-smoke|sandbox-fork|sandbox-lifecycle) ;; *) echo "bad spike"; exit 1;; esac
+          [[ "$SLEEP_AFTER_S" =~ ^[0-9]+$ ]] && (( SLEEP_AFTER_S >= 10 && SLEEP_AFTER_S <= 600 )) || { echo "sleep_after_s must be 10-600"; exit 1; }
           [[ "$SIZE_MB" =~ ^[0-9]+$ ]] && (( SIZE_MB >= 1 && SIZE_MB <= 4096 )) || { echo "size_mb must be 1-4096"; exit 1; }
           [[ "$RUNS" =~ ^[0-9]+$ ]] && (( RUNS >= 1 && RUNS <= 20 )) || { echo "runs must be 1-20"; exit 1; }
           case "$INSTANCE" in lite|basic|standard-1|standard-2|standard-3|standard-4) ;; *) echo "bad instance"; exit 1;; esac
@@ -135,11 +142,14 @@ jobs:
           RUNS: ${{ inputs.runs }}
           INSTANCE: ${{ inputs.instance }}
           SIZE_MB: ${{ inputs.size_mb }}
+          SLEEP_AFTER_S: ${{ inputs.sleep_after_s }}
         run: |
           set -o pipefail
           export SM_SPIKE_URL=$(cat "$RUNNER_TEMP/spike-url") SM_SPIKE_TOKEN=$(cat "$RUNNER_TEMP/spike-token")
           if [ "$SPIKE" = sandbox-fork ]; then
             args=(--size-mb "$SIZE_MB")
+          elif [ "$SPIKE" = sandbox-lifecycle ]; then
+            args=(--sleep-after-s "$SLEEP_AFTER_S")
           else
             args=(--runs "$RUNS")
           fi

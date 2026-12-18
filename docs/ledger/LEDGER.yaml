@@ -8651,6 +8651,30 @@ items:
     verify:
       - "bash ui/e2e/run.sh"
 
+  - id: UX-001
+    title: 'UI rebuild phase 1: the standard''s tokens, fonts and components, the two-pane shell and phone home, sign-in'
+    milestone: M7
+    phase: P4
+    lane: client
+    priority: 1
+    owner: worker
+    status: "review"
+    evidence: 'PR ui/foundation. ui/theme.json (nsh.json "theme": standard §4 tokens, dark default and light, shadcn names plus attention, attention-bg, working, subtle, border-strong, raised, diff-add, diff-del; radius and text steps); Geist and Geist Mono shipped as woff2 with fonts/OFL.txt; ui/components/ (AppShell on ResizablePanels, Sidebar/SidebarSection/SidebarRow, ListGroup/ListRow, StatusDot, Pill, LetterTile, Button variants and sizes, IconButton, Field, EmptyState, Sheet, Dialog, Toast, CommandPalette, PaneHeader); ui/status.ts (one status vocabulary); ui/config/defaults.ts (the layout and settings defaults as JSON-able data) and ui/config/ui.ts (layout signal, setTheme over the built-in theme, appearance System/Dark/Light kept in storage). Screens: sign in, check your email with a pasted link, /signin landing, the native hub line; the signed-in shell (sidebar: Needs you, machines with their sessions, Add a computer, account menu with Members, Notifications, Sign out, Settings); the empty main pane; the phone home grouped by state. Session, Approve a computer and Members render in the shell with the new buttons and fields. Report: docs/ledger/reports/UX-001.md'
+    blocked_on: null
+    deps: [M7-009b9]
+    context:
+      - 'docs/ux/standard.md'
+    paths:
+      - 'ui/**'
+      - 'docs/ux/a11y.md'
+    acceptance:
+      - 'Tokens only in screens (theme.json); dark default, light follows the setting; Geist and Geist Mono ship with their licence'
+      - 'Two panes at 900 points and wider, a navigation stack below; the old row of bordered buttons and the [Inbox] tabs are gone'
+      - 'The layout and settings defaults are plain data in one module; the theme goes through setTheme'
+      - 'ui tests and ui/e2e pass headless, in the terminal host and in Chrome; screenshots at 1440x900 and 390x844, dark and light'
+    verify:
+      - 'cd ui && nsh check'
+      - 'bash ui/e2e/run.sh'
 
   - id: M7-010
     title: "Freeze crates/client-gpui on branch gpui-final; remove it and its CI jobs from main"

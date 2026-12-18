@@ -33,6 +33,10 @@ import {
   type StatusResponse,
   type StopRequest,
   type StopResponse,
+  type TouchRequest,
+  type TouchResponse,
+  type WakeRequest,
+  type WakeResponse,
 } from "./types";
 
 // The package's R2 gateway must be exported from the Worker entry so `ctx.exports` can find it.
@@ -96,10 +100,15 @@ export class WorkspaceDO extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.port = this.makePort();
-    this.core = new WorkspaceCore(this.port, {
-      get: <T>(k: string) => ctx.storage.get<T>(k),
-      put: <T>(k: string, v: T) => ctx.storage.put(k, v),
-    });
+    this.core = new WorkspaceCore(
+      this.port,
+      {
+        get: <T>(k: string) => ctx.storage.get<T>(k),
+        put: <T>(k: string, v: T) => ctx.storage.put(k, v),
+      },
+      Date.now,
+      { setAlarm: (at: number) => ctx.storage.setAlarm(at) },
+    );
   }
 
   private makePort(): SandboxPort {
@@ -151,6 +160,17 @@ export class WorkspaceDO extends DurableObject<Env> {
   }
   preview(req: PreviewRequest): Promise<Result<PreviewResponse>> {
     return this.core.preview(req);
+  }
+  touch(req?: TouchRequest): Promise<Result<TouchResponse>> {
+    return this.core.touch(req);
+  }
+  wake(req?: WakeRequest): Promise<Result<WakeResponse>> {
+    return this.core.wake(req);
+  }
+
+  /** Sleep: the core backs up and stops an idle workspace (plan §4.3). */
+  override async alarm(): Promise<void> {
+    await this.core.onAlarm();
   }
 
   // ---- HTTP surface ------------------------------------------------------------------------
@@ -212,6 +232,10 @@ export class WorkspaceDO extends DurableObject<Env> {
         return this.core.exec(body);
       case "preview":
         return this.core.preview(body);
+      case "touch":
+        return this.core.touch(body);
+      case "wake":
+        return this.core.wake(body);
     }
   }
 }
