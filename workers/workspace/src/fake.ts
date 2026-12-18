@@ -110,7 +110,7 @@ export class FakeSandbox implements SandboxPort {
     this.backups.delete(handle.id);
   }
 
-  /** `echo` prints its args, `false` exits 1, `env` prints KEY=VALUE lines; anything else exits 127. */
+  /** `echo` prints its args, `false` exits 1, `touch` succeeds, `env` prints KEY=VALUE lines; anything else exits 127. */
   async exec(
     cmd: string[],
     opts: { env?: Record<string, string>; cwd?: string },
@@ -122,6 +122,8 @@ export class FakeSandbox implements SandboxPort {
         return { exitCode: 0, stdout: `${args.join(" ")}\n`, stderr: "" };
       case "false":
         return { exitCode: 1, stdout: "", stderr: "" };
+      case "touch":
+        return { exitCode: 0, stdout: "", stderr: "" };
       case "env":
         return {
           exitCode: 0,

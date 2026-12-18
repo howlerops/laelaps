@@ -10,7 +10,8 @@ use super::{
     BackupRequest, BackupResponse, ErrorCode, ExecRequest, ExecResponse, PreviewRequest,
     PreviewResponse, RestoreBackupRequest, RestoreBackupResponse, RestoreRequest, RestoreResponse,
     SnapshotRequest, SnapshotResponse, StartRequest, StartResponse, StatusRequest, StatusResponse,
-    StopRequest, StopResponse, WorkspaceControl, WorkspaceError, decode_response,
+    StopRequest, StopResponse, TouchRequest, TouchResponse, WakeRequest, WakeResponse,
+    WorkspaceControl, WorkspaceError, decode_response,
 };
 
 /// The binding name in `crates/hub/wrangler.toml`.
@@ -120,5 +121,24 @@ impl WorkspaceControl for WorkspaceDoBinding<'_> {
 
     async fn preview(&self, req: PreviewRequest) -> Result<PreviewResponse, WorkspaceError> {
         self.call("preview", &req).await
+    }
+    async fn touch(&self, req: TouchRequest) -> Result<TouchResponse, WorkspaceError> {
+        self.call("touch", &req).await
+    }
+
+    async fn wake(&self, req: WakeRequest) -> Result<WakeResponse, WorkspaceError> {
+        self.call("wake", &req).await
+    }
+
+    async fn asleep(&self) -> Result<bool, WorkspaceError> {
+        let status: serde_json::Value = self.call("status", &StatusRequest {}).await?;
+        Ok(status
+            .get("asleep")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false))
+    }
+
+    async fn wake_json(&self, req: WakeRequest) -> Result<serde_json::Value, WorkspaceError> {
+        self.call("wake", &req).await
     }
 }

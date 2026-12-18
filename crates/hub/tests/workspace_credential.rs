@@ -12,12 +12,12 @@ use std::task::{Context, Poll, Waker};
 use hub::auth::Principal;
 use hub::db::queries::{self as q, NewOrg, NewUser};
 use hub::db::{Db, DbError, MIGRATIONS, Param, Role, Row};
-use hub::machines::core::{Auth, MachineCore};
+use hub::machines::core::{Auth, HelloInfo, MachineCore};
 use hub::machines::store::MemoryStore;
 use hub::threads::ApiError;
 use hub::workspace_do::credential::{
-    CREDENTIAL_TTL_MS, HUB_URL_ENV, MACHINE_CREDENTIAL_ENV, MACHINE_ID_ENV, SANDBOX_HUB_URL,
-    SandboxMachines, sandbox_machine_id, start_runner, stop_runner,
+    CREDENTIAL_TTL_MS, HUB_URL_ENV, MACHINE_CREDENTIAL_ENV, MACHINE_ID_ENV, Rotation,
+    SANDBOX_HUB_URL, SandboxMachines, sandbox_machine_id, start_runner, stop_runner, wake_runner,
 };
 use hub::workspace_do::fake::FakeWorkspace;
 use hub::workspace_do::{SecretEnv, StatusRequest, WorkspaceControl, WorkspaceState};
@@ -143,27 +143,59 @@ impl Machines {
     }
 }
 
+impl Machines {
+    /// The runner says `hello`, so the object mints a resume token (as a tunnel connect does).
+    fn hello(&self, machine_id: &str, now_ms: u64) {
+        let mut cores = self.cores.borrow_mut();
+        let core = cores
+            .get_mut(machine_id)
+            .expect("the machine's object exists");
+        core.on_hello(
+            HelloInfo {
+                proto: protocol::tunnel::PROTO_VERSION,
+                machine_id: machine_id.to_owned(),
+                runner_version: "test".to_owned(),
+                resume_token: None,
+                last_down_seq: 0,
+                capabilities: json!({}),
+            },
+            now_ms,
+        )
+        .expect("hello");
+    }
+
+    fn resume_hash(&self, machine_id: &str) -> Option<String> {
+        self.cores.borrow()[machine_id].state().resume_hash.clone()
+    }
+
+    fn workspace_of(&self, machine_id: &str) -> Option<String> {
+        self.cores.borrow()[machine_id].state().workspace_id.clone()
+    }
+}
+
 impl SandboxMachines for Machines {
-    fn rotate(
-        &self,
-        machine_id: &str,
-        org_id: &str,
-        credential_hash: &str,
-        paired_user_id: &str,
-        expires_ms: u64,
-    ) -> impl Future<Output = Result<(), ApiError>> {
+    fn rotate(&self, rotation: &Rotation<'_>) -> impl Future<Output = Result<(), ApiError>> {
         if self.fail_rotate.get() {
             return ready(Err(ApiError::internal("machine DO down")));
         }
         let mut cores = self.cores.borrow_mut();
         let core = cores
-            .entry(machine_id.to_owned())
+            .entry(rotation.machine_id.to_owned())
             .or_insert_with(|| MachineCore::open(MemoryStore::new()).expect("open"));
-        core.provision(machine_id, org_id, credential_hash, true)
-            .expect("provision");
-        core.set_paired_user(paired_user_id).expect("paired user");
-        core.set_credential_expiry(Some(expires_ms))
+        // The same calls, in the same order, as the Machine DO's `provision`.
+        core.rotate_credential(
+            rotation.machine_id,
+            rotation.org_id,
+            rotation.credential_hash,
+            rotation.keep_resume,
+        )
+        .expect("provision");
+        core.set_paired_user(rotation.paired_user_id)
+            .expect("paired user");
+        core.set_credential_expiry(Some(rotation.expires_ms))
             .expect("expiry");
+        core.set_workspace(Some(rotation.workspace_id))
+            .expect("workspace");
         ready(Ok(()))
     }
 
@@ -193,6 +225,24 @@ impl WorkspaceControl for Workspace {
             ));
         }
         self.inner.start(req).await
+    }
+    async fn touch(
+        &self,
+        req: hub::workspace_do::TouchRequest,
+    ) -> Result<hub::workspace_do::TouchResponse, hub::workspace_do::WorkspaceError> {
+        self.inner.touch(req).await
+    }
+    async fn wake(
+        &self,
+        req: hub::workspace_do::WakeRequest,
+    ) -> Result<hub::workspace_do::WakeResponse, hub::workspace_do::WorkspaceError> {
+        if self.fail_start {
+            return Err(hub::workspace_do::WorkspaceError::new(
+                hub::workspace_do::ErrorCode::SandboxError,
+                "no capacity",
+            ));
+        }
+        self.inner.wake(req).await
     }
     async fn stop(
         &self,
@@ -341,6 +391,7 @@ fn a_start_mints_a_credential_that_only_the_container_sees() {
         "ws_1",
         IMAGE,
         None,
+        None,
         NOW,
         "req_1",
     ))
@@ -397,6 +448,7 @@ fn the_credential_expires() {
         "ws_1",
         IMAGE,
         None,
+        None,
         NOW,
         "r",
     ))
@@ -427,6 +479,7 @@ fn every_start_rotates_the_credential() {
         "ws_1",
         IMAGE,
         None,
+        None,
         NOW,
         "r1",
     ))
@@ -441,6 +494,7 @@ fn every_start_rotates_the_credential() {
         &owner(),
         "ws_1",
         IMAGE,
+        None,
         None,
         later,
         "r3",
@@ -471,6 +525,7 @@ fn a_stop_revokes_the_credential() {
         "ws_1",
         IMAGE,
         None,
+        None,
         NOW,
         "r",
     ))
@@ -500,6 +555,7 @@ fn a_failed_start_revokes_the_new_credential() {
         "ws_1",
         IMAGE,
         None,
+        None,
         NOW,
         "r",
     ))
@@ -526,6 +582,7 @@ fn a_failed_rotate_starts_nothing() {
             "ws_1",
             IMAGE,
             None,
+            None,
             NOW,
             "r"
         ))
@@ -541,7 +598,7 @@ fn only_admins_start_or_stop_and_ids_are_checked() {
     let ws = workspace();
     let bob = principal("u_bob", Role::Member);
     let error = block_on(start_runner(
-        &db, &machines, &ws, &bob, "ws_1", IMAGE, None, NOW, "r",
+        &db, &machines, &ws, &bob, "ws_1", IMAGE, None, None, NOW, "r",
     ))
     .unwrap_err();
     assert_eq!(error.status, 403);
@@ -558,6 +615,7 @@ fn only_admins_start_or_stop_and_ids_are_checked() {
         &owner(),
         "../x",
         IMAGE,
+        None,
         None,
         NOW,
         "r",
@@ -578,4 +636,159 @@ fn machine_ids_are_stable_valid_and_per_org() {
         a.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
         "{a}"
     );
+}
+
+// ---- sleep and wake (M0-011) -------------------------------------------------------------------
+
+fn start(db: &Fake, machines: &Machines, ws: &Workspace, sleep_after_ms: Option<u64>) {
+    block_on(start_runner(
+        db,
+        machines,
+        ws,
+        &owner(),
+        "ws_1",
+        IMAGE,
+        None,
+        sleep_after_ms,
+        NOW,
+        "req_1",
+    ))
+    .expect("start");
+}
+
+fn wake(
+    db: &Fake,
+    machines: &Machines,
+    ws: &Workspace,
+    now_ms: u64,
+) -> Result<hub::workspace_do::credential::RunnerWake, ApiError> {
+    block_on(wake_runner(
+        db,
+        machines,
+        ws,
+        &owner(),
+        "ws_1",
+        now_ms,
+        "req_wake",
+    ))
+}
+
+#[test]
+fn a_start_passes_the_sleep_time_and_names_the_workspace() {
+    let db = seeded();
+    let machines = Machines::default();
+    let ws = workspace();
+    start(&db, &machines, &ws, Some(60_000));
+    assert_eq!(ws.inner.sleep_after_ms(), Some(60_000));
+    let machine_id = sandbox_machine_id("org_acme", "ws_1");
+    assert_eq!(machines.workspace_of(&machine_id).as_deref(), Some("ws_1"));
+}
+
+#[test]
+fn a_wake_gives_a_new_credential_and_keeps_the_resume_token() {
+    let db = seeded();
+    let machines = Machines::default();
+    let ws = workspace();
+    start(&db, &machines, &ws, None);
+    let machine_id = sandbox_machine_id("org_acme", "ws_1");
+    let first = credential_of(&ws);
+    machines.hello(&machine_id, NOW);
+    let resume = machines.resume_hash(&machine_id);
+    assert!(resume.is_some());
+
+    ws.inner.sleep();
+    let later = NOW + 3_600_000;
+    let woken = wake(&db, &machines, &ws, later).expect("wake");
+    assert_eq!(woken.machine_id, machine_id);
+    assert_eq!(woken.expires_ms, later + CREDENTIAL_TTL_MS);
+    assert_eq!(woken.wake["state"], json!("running"));
+    assert_eq!(woken.wake["restored"], json!(2));
+
+    let second = credential_of(&ws);
+    assert_ne!(first, second);
+    assert!(!woken.to_json().to_string().contains(&second));
+    assert_eq!(machines.auth(&machine_id, &second, later), Auth::Ok);
+    assert_ne!(machines.auth(&machine_id, &first, later), Auth::Ok);
+    // The restored runner resumes its tunnel.
+    assert_eq!(machines.resume_hash(&machine_id), resume);
+    assert_eq!(
+        machine_row(&db, &machine_id)["credential_hash"],
+        json!(hub::machines::credential::hash(&second))
+    );
+    let audit = block_on(db.query("SELECT action FROM audit_log", &[])).unwrap();
+    assert!(audit.iter().any(|r| r["action"] == "workspace.runner_wake"));
+    assert!(!json!(audit).to_string().contains(&second));
+}
+
+#[test]
+fn a_fresh_start_forgets_the_resume_token() {
+    let db = seeded();
+    let machines = Machines::default();
+    let ws = workspace();
+    start(&db, &machines, &ws, None);
+    let machine_id = sandbox_machine_id("org_acme", "ws_1");
+    machines.hello(&machine_id, NOW);
+    assert!(machines.resume_hash(&machine_id).is_some());
+    block_on(stop_runner(
+        &db,
+        &machines,
+        &ws,
+        &owner(),
+        "ws_1",
+        "req_stop",
+    ))
+    .expect("stop");
+    start(&db, &machines, &ws, None);
+    assert_eq!(machines.resume_hash(&machine_id), None);
+}
+
+#[test]
+fn a_failed_wake_revokes_the_new_credential() {
+    let db = seeded();
+    let machines = Machines::default();
+    let mut ws = workspace();
+    start(&db, &machines, &ws, None);
+    ws.inner.sleep();
+    ws.fail_start = true;
+    let error = wake(&db, &machines, &ws, NOW + 1_000).expect_err("the wake fails");
+    assert_eq!(error.status, 502);
+    let machine_id = sandbox_machine_id("org_acme", "ws_1");
+    assert!(!machine_row(&db, &machine_id)["revoked_at"].is_null());
+    assert!(ws.inner.asleep());
+}
+
+#[test]
+fn only_a_sleeping_workspace_wakes_and_only_for_an_admin() {
+    let db = seeded();
+    let machines = Machines::default();
+    let ws = workspace();
+    start(&db, &machines, &ws, None);
+    let credential = credential_of(&ws);
+    let error = wake(&db, &machines, &ws, NOW + 1_000).expect_err("it is running");
+    assert_eq!(error.status, 409);
+    // The running runner keeps its credential.
+    let machine_id = sandbox_machine_id("org_acme", "ws_1");
+    assert_eq!(
+        machines.auth(&machine_id, &credential, NOW + 1_000),
+        Auth::Ok
+    );
+
+    ws.inner.sleep();
+    let member = principal("u_bob", Role::Member);
+    let error = block_on(wake_runner(
+        &db, &machines, &ws, &member, "ws_1", NOW, "req_x",
+    ))
+    .expect_err("a member cannot wake it");
+    assert_eq!(error.status, 403);
+    assert!(ws.inner.asleep());
+}
+
+#[test]
+fn each_org_has_its_own_workspace_object() {
+    use hub::workspace_do::credential::workspace_object;
+    assert_ne!(
+        workspace_object("org_a", "ws_1"),
+        workspace_object("org_b", "ws_1")
+    );
+    assert_eq!(workspace_object("org_a", "ws_1"), "org_a:ws_1");
 }

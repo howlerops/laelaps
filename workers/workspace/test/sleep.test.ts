@@ -1,0 +1,214 @@
+// Sleep / wake in the core (plan §4.3, M0-011), with a fake clock and alarm.
+import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import { WorkspaceCore, type KvStore } from "../src/core";
+import { FakeSandbox } from "../src/fake";
+import type { WorkspaceDO } from "../src/index";
+import { SLEEP_DIRS, SLEEP_RETRY_MS, WAKE_MARKER, WAKE_MARKER_ENV, type Result } from "../src/types";
+
+function ok<T>(r: Result<T>): T {
+  if (!r.ok) throw new Error(`expected ok, got ${r.error.code}: ${r.error.message}`);
+  return r.value;
+}
+
+const IMG = "registry.cloudflare.com/acct/workspace:1";
+
+function setup() {
+  const port = new FakeSandbox();
+  const data = new Map<string, unknown>();
+  const store: KvStore = {
+    get: async <T>(k: string) => data.get(k) as T | undefined,
+    put: async <T>(k: string, v: T) => {
+      data.set(k, structuredClone(v));
+    },
+  };
+  const clock = { now: 1_000_000 };
+  const alarms: number[] = [];
+  const core = new WorkspaceCore(port, store, () => clock.now, {
+    setAlarm: async (at) => {
+      alarms.push(at);
+    },
+  });
+  return { port, core, clock, alarms };
+}
+
+const SECRET = { SM_HUB_URL: "http://hub.internal", SM_MACHINE_ID: "mch_ws_x", SM_MACHINE_CREDENTIAL: "smm_secret" };
+
+describe("sleep", () => {
+  it("start sets the alarm to the idle time and status shows it", async () => {
+    const { core, alarms } = setup();
+    ok(await core.start({ image: IMG, sleepAfterMs: 30_000 }));
+    expect(alarms.at(-1)).toBe(1_030_000);
+    const st = ok(await core.status());
+    expect(st).toMatchObject({ state: "running", asleep: false, idleAt: 1_030_000, sleepLog: [] });
+  });
+
+  it("defaults to ten minutes, takes 0 for never, and rejects other values", async () => {
+    const { core, alarms } = setup();
+    ok(await core.start({ image: IMG }));
+    expect(alarms.at(-1)).toBe(1_000_000 + 600_000);
+    const never = setup();
+    ok(await never.core.start({ image: IMG, sleepAfterMs: 0 }));
+    expect(never.alarms).toEqual([]);
+    for (const bad of [1, 4_999, 1.5, "60000", 24 * 3_600_000 + 1]) {
+      const r = await setup().core.start({ image: IMG, sleepAfterMs: bad });
+      expect(r.ok).toBe(false);
+    }
+  });
+
+  it("activity and touch push the idle time out", async () => {
+    const { core, clock, alarms } = setup();
+    ok(await core.start({ image: IMG, sleepAfterMs: 30_000 }));
+    clock.now += 20_000;
+    expect(ok(await core.touch()).idleAt).toBe(1_050_000);
+    clock.now += 5_000;
+    ok(await core.exec({ cmd: ["echo", "hi"] }));
+    expect(alarms.at(-1)).toBe(1_055_000);
+    // status is not activity
+    clock.now += 5_000;
+    ok(await core.status());
+    expect(alarms.at(-1)).toBe(1_055_000);
+  });
+
+  it("an early alarm only moves itself", async () => {
+    const { core, port, clock, alarms } = setup();
+    ok(await core.start({ image: IMG, sleepAfterMs: 30_000 }));
+    clock.now += 10_000;
+    await core.onAlarm();
+    expect(port.running).toBe(true);
+    expect(alarms.at(-1)).toBe(1_030_000);
+  });
+
+  it("idle past the timeout backs up every sleep dir, then stops", async () => {
+    const { core, port, clock } = setup();
+    ok(await core.start({ image: IMG, sleepAfterMs: 30_000, env: SECRET }));
+    port.calls.length = 0;
+    clock.now += 30_000;
+    await core.onAlarm();
+    expect(port.calls).toEqual([...SLEEP_DIRS.map(() => "backup"), "stop"]);
+    expect(port.running).toBe(false);
+    const st = ok(await core.status());
+    expect(st).toMatchObject({ state: "stopped", asleep: true, sleptAt: 1_030_000, idleAt: null });
+    expect(st.sleepLog.map((e) => e.event)).toEqual([...SLEEP_DIRS.map(() => "backup"), "stop"]);
+    expect(st.sleepLog.filter((e) => e.event === "backup").map((e) => e.dir)).toEqual([...SLEEP_DIRS]);
+    expect(JSON.stringify(st)).not.toContain("smm_secret");
+  });
+
+  it("a failed backup never stops: it keeps the container and retries later", async () => {
+    const { core, port, clock, alarms } = setup();
+    ok(await core.start({ image: IMG, sleepAfterMs: 30_000 }));
+    clock.now += 30_000;
+    port.failNext("backup", "r2 down");
+    await core.onAlarm();
+    expect(port.running).toBe(true);
+    expect(port.calls).not.toContain("stop");
+    expect(alarms.at(-1)).toBe(clock.now + SLEEP_RETRY_MS);
+    const st = ok(await core.status());
+    expect(st.asleep).toBe(false);
+    expect(st.sleepLog.at(-1)).toMatchObject({ event: "sleep_failed", error: "r2 down" });
+  });
+
+  it("start while asleep is refused; stop forgets the sleep", async () => {
+    const { core, clock } = setup();
+    ok(await core.start({ image: IMG, sleepAfterMs: 30_000 }));
+    clock.now += 30_000;
+    await core.onAlarm();
+    const r = await core.start({ image: IMG });
+    expect(r.ok ? null : r.error.code).toBe("invalid_state");
+    ok(await core.stop());
+    expect(ok(await core.status()).asleep).toBe(false);
+    ok(await core.start({ image: IMG }));
+  });
+});
+
+describe("wake", () => {
+  async function asleep() {
+    const s = setup();
+    ok(await s.core.start({ image: IMG, instance: "standard-1", sleepAfterMs: 30_000, env: SECRET }));
+    s.clock.now += 30_000;
+    await s.core.onAlarm();
+    s.port.calls.length = 0;
+    return s;
+  }
+
+  it("starts the same image, restores every backup, then creates the marker", async () => {
+    const { core, port, clock } = await asleep();
+    clock.now += 60_000;
+    const fresh = { ...SECRET, SM_MACHINE_CREDENTIAL: "smm_fresh" };
+    const w = ok(await core.wake({ env: fresh }));
+    expect(w).toMatchObject({ state: "running", restored: SLEEP_DIRS.length });
+    expect(port.calls).toEqual(["start", ...SLEEP_DIRS.map(() => "restoreBackup"), "exec"]);
+    expect(port.image).toBe(IMG);
+    expect(port.instance).toBe("standard-1");
+    expect(port.mode).toBe("runner");
+    expect(port.env).toEqual({ ...fresh, [WAKE_MARKER_ENV]: WAKE_MARKER });
+    const st = ok(await core.status());
+    expect(st).toMatchObject({ state: "running", asleep: false, idleAt: clock.now + 30_000 });
+    expect(st.sleepLog.map((e) => e.event).slice(-4)).toEqual([
+      "wake_start",
+      ...SLEEP_DIRS.map(() => "wake_restore"),
+      "wake_ready",
+    ]);
+    expect(JSON.stringify(st)).not.toContain("smm_fresh");
+  });
+
+  it("idle mode gets no marker", async () => {
+    const { core, port } = await asleep();
+    ok(await core.wake({ mode: "idle" }));
+    expect(port.calls).toEqual(["start", ...SLEEP_DIRS.map(() => "restoreBackup")]);
+    expect(port.env).toBeUndefined();
+  });
+
+  it("a failed restore stops the container again and stays asleep", async () => {
+    const { core, port } = await asleep();
+    port.failNext("restoreBackup", "corrupt");
+    const r = await core.wake({ env: SECRET });
+    expect(r.ok ? null : r.error.code).toBe("sandbox_error");
+    expect(port.running).toBe(false);
+    expect(ok(await core.status()).asleep).toBe(true);
+    ok(await core.wake({ env: SECRET }));
+  });
+
+  it("is refused when not asleep", async () => {
+    const { core } = setup();
+    expect((await core.wake({})).ok).toBe(false);
+    ok(await core.start({ image: IMG }));
+    expect((await core.wake({})).ok).toBe(false);
+  });
+
+  it("a stop after a wake deletes the sleep backups; a stop while asleep keeps them", async () => {
+    const woke = await asleep();
+    ok(await woke.core.wake({ env: SECRET }));
+    expect(woke.port.backups.size).toBe(SLEEP_DIRS.length);
+    ok(await woke.core.stop());
+    expect(woke.port.backups.size).toBe(0);
+
+    const still = await asleep();
+    ok(await still.core.stop());
+    expect(still.port.backups.size).toBe(SLEEP_DIRS.length);
+  });
+
+  it("the next sleep deletes the previous sleep's backups", async () => {
+    const { core, port, clock } = await asleep();
+    const first = [...port.backups.keys()];
+    ok(await core.wake({ env: SECRET }));
+    clock.now += 30_000;
+    await core.onAlarm();
+    for (const id of first) expect(port.backups.has(id)).toBe(false);
+    expect(port.backups.size).toBe(SLEEP_DIRS.length);
+  });
+});
+
+describe("the Durable Object's alarm", () => {
+  it("is set by start and runs the sleep check", async () => {
+    const s = env.WORKSPACE.getByName("sleep-alarm");
+    ok(await s.start({ image: IMG, sleepAfterMs: 5_000 }));
+    await runInDurableObject(s, async (_inst: WorkspaceDO, state) => {
+      expect(await state.storage.getAlarm()).not.toBeNull();
+    });
+    // Not idle yet: the alarm runs, finds activity, and leaves the workspace running.
+    expect(await runDurableObjectAlarm(s)).toBe(true);
+    expect(ok(await s.status()).state).toBe("running");
+    ok(await s.touch({}));
+  });
+});

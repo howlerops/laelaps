@@ -21,8 +21,8 @@ use std::future::Future;
 use serde_json::{Value, json};
 
 use super::{
-    InstanceType, SecretEnv, StartMode, StartRequest, StartResponse, StopRequest, WorkspaceControl,
-    WorkspaceError, valid_workspace_id,
+    InstanceType, SecretEnv, StartMode, StartRequest, StartResponse, StopRequest, WakeRequest,
+    WorkspaceControl, WorkspaceError, valid_workspace_id,
 };
 use crate::audit::{self, Event};
 use crate::auth::Principal;
@@ -47,18 +47,26 @@ pub const MACHINE_CREDENTIAL_ENV: &str = "SM_MACHINE_CREDENTIAL";
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 const MAX_NAME_CHARS: usize = 128;
 
+/// A sandbox machine's new credential, as the Machine DO is told it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rotation<'a> {
+    pub machine_id: &'a str,
+    pub org_id: &'a str,
+    pub credential_hash: &'a str,
+    pub paired_user_id: &'a str,
+    /// When the credential stops working (ms since the epoch).
+    pub expires_ms: u64,
+    /// The workspace the machine runs in: the DO keeps it awake while the runner works.
+    pub workspace_id: &'a str,
+    /// Keep the runner's resume token (a wake from sleep) rather than clear it (a fresh start).
+    pub keep_resume: bool,
+}
+
 /// What the sandbox flow needs from the Machine DO.
 pub trait SandboxMachines {
     /// Gives the machine a new credential hash that stops working at `expires_ms`, replacing an
     /// earlier one (and lifting an earlier revoke). Creates the object's state on first use.
-    fn rotate(
-        &self,
-        machine_id: &str,
-        org_id: &str,
-        credential_hash: &str,
-        paired_user_id: &str,
-        expires_ms: u64,
-    ) -> impl Future<Output = Result<(), ApiError>>;
+    fn rotate(&self, rotation: &Rotation<'_>) -> impl Future<Output = Result<(), ApiError>>;
 
     /// Revokes the machine: its credential stops working and a live tunnel closes.
     fn revoke(&self, machine_id: &str) -> impl Future<Output = Result<(), ApiError>>;
@@ -70,6 +78,12 @@ pub trait SandboxMachines {
 pub fn sandbox_machine_id(org_id: &str, workspace_id: &str) -> String {
     let digest = hash(&format!("{org_id}\n{workspace_id}"));
     format!("mch_ws_{}", &digest[..24])
+}
+
+/// The name of `workspace_id`'s Workspace DO in `org_id`. The namespace is the whole hub's, so
+/// the org is part of the name, as it is of the sandbox machine id.
+pub fn workspace_object(org_id: &str, workspace_id: &str) -> String {
+    format!("{org_id}:{workspace_id}")
 }
 
 /// The container env of a runner start. The credential appears here and nowhere else.
@@ -111,45 +125,28 @@ fn workspace_failure(error: WorkspaceError) -> ApiError {
     ApiError::new(status, error.code.as_str(), error.message)
 }
 
-/// Starts `workspace_id` with the runner as its main process: mints a new credential for the
-/// workspace's sandbox machine (creating its `machines` row, kind `sandbox`, on first use),
-/// gives the Machine DO its hash with an expiry, and starts the container with the credential
-/// in `env`. If the start fails, the new credential is revoked at once. Admin only.
-#[allow(clippy::too_many_arguments)]
-pub async fn start_runner(
+/// A new credential for `workspace_id`'s sandbox machine, already given to D1 and the Machine DO.
+struct Issued {
+    machine_id: String,
+    credential: String,
+    expires_ms: u64,
+}
+
+/// Mints a credential for the workspace's sandbox machine (creating its `machines` row, kind
+/// `sandbox`, on first use) and gives the Machine DO its hash with an expiry. `keep_resume`
+/// keeps the runner's resume token (a wake from sleep, M0-011).
+async fn issue(
     db: &impl Db,
     machines: &impl SandboxMachines,
-    workspace: &impl WorkspaceControl,
     caller: &Principal,
     workspace_id: &str,
-    image: &str,
-    instance: Option<InstanceType>,
     now_ms: u64,
-    request_id: &str,
-) -> Result<RunnerStart, ApiError> {
-    caller.require(Role::Admin)?;
-    if !valid_workspace_id(workspace_id) {
-        return Err(ApiError::invalid_request(
-            "workspace id must be 1 to 128 of [A-Za-z0-9_.-]",
-        ));
-    }
+    keep_resume: bool,
+) -> Result<Issued, ApiError> {
     let machine_id = sandbox_machine_id(&caller.org_id, workspace_id);
     let credential = new_credential()?;
     let credential_hash = hash(&credential);
     let expires_ms = now_ms.saturating_add(CREDENTIAL_TTL_MS);
-
-    audit::record(
-        db,
-        &Event::by(
-            caller,
-            "workspace.runner_start",
-            "machine",
-            &machine_id,
-            request_id,
-            json!({ "workspace_id": workspace_id, "image": image }),
-        ),
-    )
-    .await?;
     let existing = crate::machines::admin::find(db, &caller.org_id, &machine_id).await?;
     match existing {
         Some(row) if row.kind != SANDBOX_KIND => {
@@ -191,21 +188,90 @@ pub async fn start_runner(
         }
     }
     machines
-        .rotate(
-            &machine_id,
-            &caller.org_id,
-            &credential_hash,
-            &caller.user_id,
+        .rotate(&Rotation {
+            machine_id: &machine_id,
+            org_id: &caller.org_id,
+            credential_hash: &credential_hash,
+            paired_user_id: &caller.user_id,
             expires_ms,
-        )
+            workspace_id,
+            keep_resume,
+        })
         .await?;
+    Ok(Issued {
+        machine_id,
+        credential,
+        expires_ms,
+    })
+}
 
+/// After a failed start or wake the new credential went nowhere useful: make sure it never works.
+async fn revoke_quietly(
+    db: &impl Db,
+    machines: &impl SandboxMachines,
+    org_id: &str,
+    machine_id: &str,
+) {
+    let _ = machines.revoke(machine_id).await;
+    let _ = mark_revoked(db, org_id, machine_id).await;
+}
+
+fn check_admin(caller: &Principal, workspace_id: &str) -> Result<(), ApiError> {
+    caller.require(Role::Admin)?;
+    if !valid_workspace_id(workspace_id) {
+        return Err(ApiError::invalid_request(
+            "workspace id must be 1 to 128 of [A-Za-z0-9_.-]",
+        ));
+    }
+    Ok(())
+}
+
+/// Starts `workspace_id` with the runner as its main process: mints a new credential for the
+/// workspace's sandbox machine (creating its `machines` row, kind `sandbox`, on first use),
+/// gives the Machine DO its hash with an expiry, and starts the container with the credential
+/// in `env`. `sleep_after_ms` is how long the workspace may sit idle before it sleeps (M0-011;
+/// `None` is the DO's default, 0 never sleeps). If the start fails, the new credential is
+/// revoked at once. Admin only.
+#[allow(clippy::too_many_arguments)]
+pub async fn start_runner(
+    db: &impl Db,
+    machines: &impl SandboxMachines,
+    workspace: &impl WorkspaceControl,
+    caller: &Principal,
+    workspace_id: &str,
+    image: &str,
+    instance: Option<InstanceType>,
+    sleep_after_ms: Option<u64>,
+    now_ms: u64,
+    request_id: &str,
+) -> Result<RunnerStart, ApiError> {
+    check_admin(caller, workspace_id)?;
+    let machine_id = sandbox_machine_id(&caller.org_id, workspace_id);
+    audit::record(
+        db,
+        &Event::by(
+            caller,
+            "workspace.runner_start",
+            "machine",
+            &machine_id,
+            request_id,
+            json!({ "workspace_id": workspace_id, "image": image }),
+        ),
+    )
+    .await?;
+    let issued = issue(db, machines, caller, workspace_id, now_ms, false).await?;
     let request = StartRequest {
         image: image.to_owned(),
         instance,
         mode: Some(StartMode::Runner),
-        env: Some(runner_env(&machine_id, &credential)),
+        env: Some(runner_env(&issued.machine_id, &issued.credential)),
+        sleep_after_ms,
     };
+    let Issued {
+        machine_id,
+        credential,
+        expires_ms,
+    } = issued;
     drop(credential);
     match workspace.start(request).await {
         Ok(start) => Ok(RunnerStart {
@@ -214,9 +280,89 @@ pub async fn start_runner(
             start,
         }),
         Err(error) => {
-            // The credential went nowhere useful: make sure it never works.
-            let _ = machines.revoke(&machine_id).await;
-            let _ = mark_revoked(db, &caller.org_id, &machine_id).await;
+            revoke_quietly(db, machines, &caller.org_id, &machine_id).await;
+            Err(workspace_failure(error))
+        }
+    }
+}
+
+/// A woken sandbox runner: its machine, when its new credential expires and the DO's answer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunnerWake {
+    pub machine_id: String,
+    pub expires_ms: u64,
+    /// The DO's `WakeResponse`, as JSON: `{state, restored, wakeMs}`.
+    pub wake: Value,
+}
+
+impl RunnerWake {
+    /// The API answer. It holds no credential.
+    pub fn to_json(&self) -> Value {
+        json!({
+            "machine_id": self.machine_id,
+            "credential_expires_ms": self.expires_ms,
+            "state": self.wake.get("state"),
+            "restored": self.wake.get("restored"),
+            "wake_ms": self.wake.get("wakeMs"),
+        })
+    }
+}
+
+/// Wakes a sleeping `workspace_id` (M0-011): mints a new credential as a start does, but the
+/// Machine DO keeps the runner's resume token, so the runner restored from the sleep backup
+/// resumes its tunnel where it stopped. If the wake fails, the new credential is revoked and the
+/// workspace stays asleep. Admin only.
+pub async fn wake_runner(
+    db: &impl Db,
+    machines: &impl SandboxMachines,
+    workspace: &impl WorkspaceControl,
+    caller: &Principal,
+    workspace_id: &str,
+    now_ms: u64,
+    request_id: &str,
+) -> Result<RunnerWake, ApiError> {
+    check_admin(caller, workspace_id)?;
+    let machine_id = sandbox_machine_id(&caller.org_id, workspace_id);
+    audit::record(
+        db,
+        &Event::by(
+            caller,
+            "workspace.runner_wake",
+            "machine",
+            &machine_id,
+            request_id,
+            json!({ "workspace_id": workspace_id }),
+        ),
+    )
+    .await?;
+    // Ask first: a wake of a running workspace would replace (and then revoke) the credential
+    // its runner is using.
+    if !workspace.asleep().await.map_err(workspace_failure)? {
+        return Err(ApiError::new(
+            409,
+            "invalid_state",
+            "workspace is not asleep; start it instead",
+        ));
+    }
+    let issued = issue(db, machines, caller, workspace_id, now_ms, true).await?;
+    let request = WakeRequest {
+        mode: Some(StartMode::Runner),
+        env: Some(runner_env(&issued.machine_id, &issued.credential)),
+    };
+    let Issued {
+        machine_id,
+        credential,
+        expires_ms,
+    } = issued;
+    drop(credential);
+    match workspace.wake_json(request).await {
+        Ok(wake) => Ok(RunnerWake {
+            machine_id,
+            expires_ms,
+            wake,
+        }),
+        Err(error) => {
+            revoke_quietly(db, machines, &caller.org_id, &machine_id).await;
             Err(workspace_failure(error))
         }
     }
@@ -232,12 +378,7 @@ pub async fn stop_runner(
     workspace_id: &str,
     request_id: &str,
 ) -> Result<Value, ApiError> {
-    caller.require(Role::Admin)?;
-    if !valid_workspace_id(workspace_id) {
-        return Err(ApiError::invalid_request(
-            "workspace id must be 1 to 128 of [A-Za-z0-9_.-]",
-        ));
-    }
+    check_admin(caller, workspace_id)?;
     let machine_id = sandbox_machine_id(&caller.org_id, workspace_id);
     audit::record(
         db,

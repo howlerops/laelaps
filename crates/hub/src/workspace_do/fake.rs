@@ -12,8 +12,8 @@ use super::{
     BackupHandle, BackupRequest, BackupResponse, ErrorCode, ExecRequest, ExecResponse,
     InstanceType, PreviewRequest, PreviewResponse, RestoreBackupRequest, RestoreBackupResponse,
     RestoreRequest, RestoreResponse, SnapshotRequest, SnapshotResponse, StartRequest,
-    StartResponse, StatusRequest, StatusResponse, StopRequest, StopResponse, WorkspaceControl,
-    WorkspaceError, WorkspaceState,
+    StartResponse, StatusRequest, StatusResponse, StopRequest, StopResponse, TouchRequest,
+    TouchResponse, WakeRequest, WakeResponse, WorkspaceControl, WorkspaceError, WorkspaceState,
 };
 
 /// The instance size used when a request does not name one (`DEFAULT_INSTANCE` in `core.ts`).
@@ -38,6 +38,10 @@ struct State {
     /// The `env` of the last start: what the container's processes saw.
     env: Option<BTreeMap<String, String>>,
     starts: u64,
+    asleep: bool,
+    touches: u64,
+    /// The `sleep_after_ms` of the last start.
+    sleep_after_ms: Option<u64>,
 }
 
 /// One in-memory workspace. Methods take `&self` (interior mutability), as the trait requires.
@@ -65,6 +69,31 @@ impl FakeWorkspace {
     /// How many times the workspace was started.
     pub fn starts(&self) -> u64 {
         self.state.borrow().starts
+    }
+
+    /// Puts a running workspace to sleep, as the DO's idle alarm does (tests).
+    pub fn sleep(&self) {
+        let mut state = self.state.borrow_mut();
+        if state.running {
+            state.running = false;
+            state.started_at = None;
+            state.asleep = true;
+        }
+    }
+
+    /// The `sleep_after_ms` the last start asked for.
+    pub fn sleep_after_ms(&self) -> Option<u64> {
+        self.state.borrow().sleep_after_ms
+    }
+
+    /// Whether the workspace is asleep.
+    pub fn asleep(&self) -> bool {
+        self.state.borrow().asleep
+    }
+
+    /// How many `touch` calls reached a running workspace.
+    pub fn touches(&self) -> u64 {
+        self.state.borrow().touches
     }
 
     fn require_running(state: &State) -> Result<(), WorkspaceError> {
@@ -184,7 +213,13 @@ impl WorkspaceControl for FakeWorkspace {
         if state.running {
             return Err(invalid_state("workspace is already running"));
         }
+        if state.asleep {
+            return Err(invalid_state(
+                "workspace is asleep; call wake, or stop to forget the sleep",
+            ));
+        }
         state.env = req.env.map(|env| env.0);
+        state.sleep_after_ms = req.sleep_after_ms;
         state.starts += 1;
         state.running = true;
         state.image = Some(req.image.clone());
@@ -203,6 +238,7 @@ impl WorkspaceControl for FakeWorkspace {
         let was_running = state.running;
         state.running = false;
         state.started_at = None;
+        state.asleep = false;
         Ok(StopResponse {
             state: WorkspaceState::Stopped,
             was_running,
@@ -226,6 +262,10 @@ impl WorkspaceControl for FakeWorkspace {
                 None
             },
             last_snapshot_id: state.last_snapshot_id.clone(),
+            asleep: state.asleep,
+            slept_at: None,
+            idle_at: None,
+            sleep_log: Vec::new(),
         })
     }
 
@@ -348,6 +388,47 @@ impl WorkspaceControl for FakeWorkspace {
         Ok(PreviewResponse {
             port: req.port,
             path: format!("/preview/{}/", req.port),
+        })
+    }
+
+    async fn touch(&self, _req: TouchRequest) -> Result<TouchResponse, WorkspaceError> {
+        let mut state = self.state.borrow_mut();
+        if !state.running {
+            return Ok(TouchResponse {
+                state: WorkspaceState::Stopped,
+                idle_at: None,
+            });
+        }
+        state.touches += 1;
+        Ok(TouchResponse {
+            state: WorkspaceState::Running,
+            idle_at: None,
+        })
+    }
+
+    async fn wake(&self, req: WakeRequest) -> Result<WakeResponse, WorkspaceError> {
+        if let Some(env) = &req.env {
+            for key in env.0.keys() {
+                check_env_key(key)?;
+            }
+        }
+        let mut state = self.state.borrow_mut();
+        if state.running {
+            return Err(invalid_state("workspace is already running"));
+        }
+        if !state.asleep {
+            return Err(invalid_state("workspace is not asleep"));
+        }
+        state.env = req.env.map(|env| env.0);
+        state.starts += 1;
+        state.running = true;
+        state.asleep = false;
+        let now = Self::tick(&mut state);
+        state.started_at = Some(now);
+        Ok(WakeResponse {
+            state: WorkspaceState::Running,
+            restored: 2,
+            wake_ms: 0,
         })
     }
 }
