@@ -169,9 +169,11 @@ address). Their D1 tables (`signin_links`, `browser_pairings` from 0011, `oauth_
 `POST /v1/invites` remain, but nothing accepts an invite any more.
 
 UI profiles (`sm ui push`, client-api.md §5.17, migration 0036 `ui_profiles`): one row per user,
-at most 256 KB, checked by the hub before it is stored; they need no secret. Pushes and checks
-have their own rate limit binding, `RATE_LIMIT_UI_PROFILE` (namespace 1004, 30 per 60 s, in
-`wrangler.toml` for both environments). The schemas are static files at
+at most 256 KB, checked before it is stored; they need no secret. The routes run in the A2A
+Worker (`sm-hub-a2a`), which the hub forwards them to, so a hub deploy without the A2A Worker
+answers them `502 a2a_unavailable`. Pushes and checks have their own rate limit binding on the
+hub, `RATE_LIMIT_UI_PROFILE` (namespace 1004, 30 per 60 s, in `crates/hub/wrangler.toml` for both
+environments). The schemas are static files at
 `/v1/ui/schema/<file>.json` (`scripts/hub-assets.sh` copies `ui/schema/*.json`; `run_worker_first`
 excludes that path). Someone whose profile makes the app unusable opens the
 web app with `?safe` and resets it, or runs `sm ui reset`; from `crates/hub` an operator can do the

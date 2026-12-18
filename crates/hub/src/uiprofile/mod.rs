@@ -19,11 +19,11 @@
 //! event channel (subscriptions are per thread), so other open clients re-fetch on focus and
 //! on an interval, with `If-None-Match`, and get a cheap `304` while nothing changed.
 //!
-//! The check ([`validate`]) is hand-written from the schemas rather than a JSON Schema crate:
-//! the ones that build for wasm32 pull in a regex engine and more, too much for the hub's
-//! 1 MiB gzip budget (the hub was at about 1000 KiB before this); `tests.rs` holds the two to
-//! the same answers. For the same reason the colour code reads numbers and does its trigonometry
-//! by hand, and collections are plain arrays.
+//! The routes run in the A2A Worker (the hub forwards them, `a2a::forward`): the hub has no room
+//! left in its 1 MiB gzip budget (docs/spikes/hub-size.md). The check ([`validate`]) is
+//! hand-written from the schemas rather than a JSON Schema crate, whose wasm32 builds pull in a
+//! regex engine and more; `tests.rs` holds the two to the same answers. To stay small the colour
+//! code reads numbers and does its trigonometry by hand, and collections are plain arrays.
 
 use std::sync::OnceLock;
 

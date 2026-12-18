@@ -8895,6 +8895,8 @@ items:
       - 'crates/hub/migrations/0036_ui_profiles.sql'
       - 'crates/hub/tests/ui_profile.rs'
       - 'crates/hub/src/ratelimit/**'
+      - 'crates/hub/src/a2a/forward.rs'
+      - 'docs/spikes/hub-size.md'
       - 'crates/hub/wrangler.toml'
       - 'scripts/hub-assets.sh'
       - 'docs/specs/client-api.md'
@@ -8906,5 +8908,5 @@ items:
     verify:
       - 'cargo test -p hub --lib -- uiprofile ratelimit'
       - 'bash scripts/hub-test.sh ui_profile'
-    evidence: 'Hand-written check (no JSON Schema crate, for the 1 MiB budget) held to the schema files by tests (enums, limits, key grammar, $ids, shared fixtures; fixtures also checked with Python jsonschema). Contrast per appearance over the defaults, secrets by shape, cross-file references. Migration 0036, one-statement PUT with RETURNING, ETag/If-None-Match/If-Match; RATE_LIMIT_UI_PROFILE binding (30/60 s); schemas as static assets. No per-user event channel: clients re-fetch on focus with If-None-Match. hub lib uiprofile+ratelimit 22 passed, live hub-test ui_profile 2 passed. Hub bundle 1,045,616 bytes gzip (main 1,023,740): under 3 KB left. Report: docs/ledger/reports/M7-016.md'
+    evidence: 'Hand-written check (no JSON Schema crate, for the 1 MiB budget) held to the schema files by tests (enums, limits, key grammar, $ids, shared fixtures; fixtures also checked with Python jsonschema). Contrast per appearance over the defaults, secrets by shape, cross-file references. Migration 0036, one-statement PUT with RETURNING, ETag/If-None-Match/If-Match; routes served by the A2A Worker (the hub forwards them; its bundle had no room); RATE_LIMIT_UI_PROFILE binding on the hub (30/60 s); schemas as static assets. No per-user event channel: clients re-fetch on focus with If-None-Match. hub lib uiprofile+ratelimit 22 passed, live hub-test ui_profile 2 passed. Bundles: hub 1,038,881 bytes gzip (9,695 under 1 MiB), A2A 678,169. Report: docs/ledger/reports/M7-016.md'
 

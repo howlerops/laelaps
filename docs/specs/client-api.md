@@ -799,7 +799,8 @@ The person's synced UI (docs/ux/standard.md §11): the declarative files of
 user, which `sm ui push` uploads and the web and phone apps load after sign-in. Its format is
 `ui/schema/profile.json` (JSON Schema 2020-12, with one schema per file beside it); the built-in
 values are `ui/schema/defaults/`. Any signed-in role, its own profile only: the user comes from the
-session, so there is no user id in the path. Mods (§11.4) are code and never part of it.
+session, so there is no user id in the path. Mods (§11.4) are code and never part of it. Like the
+A2A routes, these are served by the A2A Worker; the hub hands them on unchanged.
 
 **`GET /v1/ui/profile`** → 200 `{ "profile", "version", "updated_at_ms", "etag" }` with `ETag:
 "<etag>"` and `Cache-Control: private, no-cache`; **304** (no body) when `If-None-Match` names the

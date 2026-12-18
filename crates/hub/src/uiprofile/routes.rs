@@ -13,6 +13,7 @@ use axum::{
 };
 
 use super::{MAX_PROFILE_BYTES, Reply};
+use crate::a2a::forward::DEV_FIXTURES_HEADER;
 use crate::auth::routes::error_response;
 use crate::auth::{authenticate, dev_fixtures_enabled};
 use crate::db::d1::D1;
@@ -23,7 +24,8 @@ use crate::worker::AppState;
 /// size; beyond that the body is refused unread.
 const READ_LIMIT: usize = 2 * MAX_PROFILE_BYTES;
 
-/// The UI profile routes; merged into the Worker router by `worker.rs`. (The schemas at
+/// The UI profile routes, served by the A2A Worker (`worker::a2a_router`; the hub forwards them,
+/// `a2a::forward`, to keep its own bundle under budget). (The schemas at
 /// `/v1/ui/schema/` are static assets and never reach the Worker.)
 pub fn ui_routes() -> Router<AppState> {
     Router::new()
@@ -31,7 +33,7 @@ pub fn ui_routes() -> Router<AppState> {
         .route("/v1/ui/profile/check", post(run))
 }
 
-fn header(headers: &HeaderMap, name: axum::http::HeaderName) -> Option<String> {
+fn header(headers: &HeaderMap, name: impl axum::http::header::AsHeaderName) -> Option<String> {
     headers
         .get(name)
         .and_then(|value| value.to_str().ok())
@@ -48,12 +50,9 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
             .d1("DB")
             .map_err(|error| ApiError::internal(format!("D1 binding DB: {error}")))?;
         let db = D1::new(&database);
-        let dev = dev_fixtures_enabled(
-            env.var("DEV_FIXTURES")
-                .ok()
-                .map(|v| v.to_string())
-                .as_deref(),
-        );
+        // Served by the A2A Worker: the hub forwards these requests and says whether its dev
+        // fixtures are on (`a2a::forward`).
+        let dev = dev_fixtures_enabled(header(&parts.headers, DEV_FIXTURES_HEADER).as_deref());
         let caller =
             authenticate(&db, header(&parts.headers, AUTHORIZATION).as_deref(), dev).await?;
         let now = i64::try_from(worker::Date::now().as_millis()).unwrap_or(i64::MAX);
