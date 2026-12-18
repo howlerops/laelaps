@@ -3331,6 +3331,8 @@ items:
     milestone: M2
     phase: P2
     owner: human
+    status: "done"
+    evidence: "Jacob set MASTER_KEY, ATTACHMENT_SIGNING_KEY, FLEET_TOKEN_KEY and VAPID_PRIVATE_KEY from his own machine with wrangler secret put --env production (2026-12-18 14:49Z), then BOOTSTRAP_OWNER_TOKEN himself (15:57Z). Values never left his machine. The hub then answered /healthz 200 (deploy-hub run 50331832975)."
     deps: [M2-015]
     acceptance:
       - '`wrangler secret list --env production` (crates/hub) lists MASTER_KEY, BOOTSTRAP_OWNER_TOKEN, VAPID_PRIVATE_KEY'
@@ -3415,8 +3417,8 @@ items:
     title: 'First real hub deploy: set Cloudflare secrets, HUB_URL, Worker secrets and production VAPID public key; run deploy-hub'
     milestone: M2
     phase: P2
-    status: "blocked"
-    blocked_on: "human"
+    status: "done"
+    evidence: "deploy-workspace run 49885043126 green (sm-workspace and its image), deploy-hub run 49886792314 green (D1 migrations, sm-hub-production, sm-hub-a2a-production, sm-hub-flows-production). After the Worker secrets and the HUB_URL repo variable were set, deploy-hub run 50331832975 green with 'attempt 1: GET /healthz -> 200'. R2 sm-hub-backups was missing and made with the Cloudflare connector first. See docs/ledger/reports/M2-015d.md."
     howto: "In GitHub repo Settings > Secrets and variables > Actions add secrets CLOUDFLARE_API_TOKEN (token with Workers Scripts:Edit, D1:Edit, Workers R2 Storage:Edit, Queues:Edit) and CLOUDFLARE_ACCOUNT_ID, and variable HUB_URL (the hub origin, e.g. https://sm-hub-production.<subdomain>.workers.dev). Set Worker secrets with `wrangler secret put <NAME> --env production` from crates/hub (MASTER_KEY, BOOTSTRAP_OWNER_TOKEN, VAPID_PRIVATE_KEY, ATTACHMENT_SIGNING_KEY; see docs/ops/hub.md). Deploy sm-workspace first (M2-015c) or the WORKSPACE binding fails. Then run the deploy-hub workflow (Actions tab > deploy-hub > Run workflow)."
     lane: rust
     size: S

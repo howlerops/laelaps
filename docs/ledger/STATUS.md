@@ -2,7 +2,7 @@
 
 _Rewritten by `scripts/ledger-status.py` on every ledger commit._
 
-done 288/345 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
+done 290/345 (59 dropped) · in-flight — · blocked 8 (human: M0-014, M0-020, M2B-020, M6-002, M2-003d, M7-005a) · attempts 179/400
 
 ## Per phase
 
@@ -10,7 +10,7 @@ done 288/345 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | ----- | ----- | ---- | --------- |
 | P0 | 12 | 12 | 0 |
 | P1 | 37 | 37 | 0 |
-| P2 | 81 | 75 | 0 |
+| P2 | 81 | 77 | 0 |
 | P3 | 68 | 68 | 0 |
 | P4 | 78 | 53 | 0 |
 | P5 | 36 | 28 | 0 |
@@ -23,8 +23,6 @@ done 288/345 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | ---- | ----- | ---- | ------ | ----- |
 | M0-009 | leader | rust | blocked | Sandbox spike: start/exec/stop on the deployed preview env; cold start + wake timings |
 | M2B-006b | worker | rust | blocked | Confirm goose ACP invocation (goose acp) against a real goose binary; a real session/new per harness with logins |
-| M2-014a | human | rust | todo | Set hub Worker secrets after the first deploy (MASTER_KEY, BOOTSTRAP_OWNER_TOKEN, VAPID_PRIVATE_KEY) + VAPID public key var |
-| M2-015d | worker | rust | blocked | First real hub deploy: set Cloudflare secrets, HUB_URL, Worker secrets and production VAPID public key; run deploy-hub |
 | M2B-020 | human | rust | blocked | Real-device check: Herdr phone app on your laptop omp session, plus a push approval from the hub |
 | M7-005a | human | rust | blocked | Run sm under a real Herdr (hc) on your Mac or Linux box: the sm template opens a pane, its status dot follows the agent |
 
@@ -107,7 +105,6 @@ done 288/345 (59 dropped) · in-flight — · blocked 9 (human: M0-014, M0-020, 
 | M0-014 | P6 | Add TS_AUTHKEY (ephemeral, pre-authorized Tailscale key) and WG_TEST_PEER (a WireGuard peer config with a public hostname endpoint) as environment secrets; restart the session. |
 | M0-020 | P4 | Cloudflare dashboard → Secrets Store (account level) → create a store if there is none → Create secret: a name such as ANTHROPIC_API_KEY, the value = your model API key (e.g. Anthropic), scope Workers. Tell the leader only the secret name and the store id. Never paste the key into chat. The Workspace DO outbound handler injects it for api.anthropic.com (plan §4.3); it never enters a sandbox. |
 | M2B-006b | P2 | On a machine with goose installed (github.com/block/goose releases), run `goose --version` and start `goose acp`, send one ACP initialize line ({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}) and paste the first reply line. The leader could not run a downloaded goose binary here (permission check). The other five harnesses answered initialize in M2B-006a; session/new with a real login is covered by the real-device check M2B-020. |
-| M2-015d | P2 | In GitHub repo Settings > Secrets and variables > Actions add secrets CLOUDFLARE_API_TOKEN (token with Workers Scripts:Edit, D1:Edit, Workers R2 Storage:Edit, Queues:Edit) and CLOUDFLARE_ACCOUNT_ID, and variable HUB_URL (the hub origin, e.g. https://sm-hub-production.<subdomain>.workers.dev). Set Worker secrets with `wrangler secret put <NAME> --env production` from crates/hub (MASTER_KEY, BOOTSTRAP_OWNER_TOKEN, VAPID_PRIVATE_KEY, ATTACHMENT_SIGNING_KEY; see docs/ops/hub.md). Deploy sm-workspace first (M2-015c) or the WORKSPACE binding fails. Then run the deploy-hub workflow (Actions tab > deploy-hub > Run workflow). |
 | M2B-020 | P2 | After the hub is deployed (M2-015d): install sm and omp on your laptop (`sm setup`), run `sm login` and approve it on your phone, run `sm rc` in a real repo and start omp in a Herdr pane. On your phone, open the session in the Herdr app and in the hub page, answer one approval from the push notification, close the laptop lid and reopen. Note any gaps. |
 | M6-002 | P7 | Create a Cloudflare API token scoped to the promotion target account (it may be a different account from the hub's): Account → Workers Scripts Edit, Containers Edit (or "Cloudchamber"), Workers R2 Storage Edit and D1 Edit if the promoted service uses them; Zone → Workers Routes Edit only for a custom domain. Enter it in the app's org settings (stored encrypted, M2-002). Record its scopes (no secret) in docs/ops/deploy-tokens.md. Never paste it into chat. |
 | M2-003d | P4 | github.com → Settings → Developer settings → OAuth Apps → New. Homepage = the hub URL, callback = <hub>/auth/github/callback. Then in crates/a2a-worker (it serves GitHub sign-in since M2-004b): `wrangler secret put GITHUB_CLIENT_SECRET --env production`, add GITHUB_CLIENT_ID and HUB_PUBLIC_URL to its `[env.production.vars]`; in crates/hub: `wrangler d1 migrations apply DB`. Leave GITHUB_API_BASE unset. Needs M2-014 (Cloudflare resources) first. |
