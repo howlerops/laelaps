@@ -13,10 +13,15 @@
 //!   has no email yet (a bootstrap without `user_email`), who gets it. The body is the session,
 //!   `{token, expires_at, user, org, role}`.
 //!
-//! Rate limits (`devices::limits`, over `device_attempts`): every start counts against the
-//! caller's IP (`429` with `Retry-After` when over); mails sent hub-wide are capped per hour, and
-//! a start over that cap is answered `202` like any other but sends nothing (a `429` there
-//! would tell which address is allowed). With dev fixtures (a local hub) the limits are off.
+//! Rate limits: every start counts against the caller's IP, or its /64 for IPv6
+//! (`devices::limits`, `429` with `Retry-After` when over). For the allowed address, at most one
+//! mail per [`SEND_COOLDOWN_MS`] and [`SENDS_PER_HOUR`] an hour ([`issue`]); a start inside the
+//! cooldown is answered `202` like any other but sends nothing (a `429` there would tell which
+//! address is allowed). A new link ends the earlier unused ones. With dev fixtures (a local hub)
+//! the limits are off.
+//!
+//! The answer does the same work for every address: the token write and the mail run after it
+//! (`waitUntil`), so its timing does not tell which address is allowed.
 //!
 //! The token travels in the link's fragment (`#token=`), which a browser never sends to a server:
 //! it is not in an access log, a `Referer` or a proxy's log. It never reaches an audit row, an
@@ -38,6 +43,12 @@ use crate::threads::ApiError;
 
 /// A sign-in link works for 15 minutes.
 pub const TOKEN_TTL_MS: i64 = 15 * 60 * 1000;
+/// At most one sign-in mail per address in this window.
+pub const SEND_COOLDOWN_MS: i64 = 90 * 1000;
+/// A ceiling on sign-in mails per address per hour. The cooldown alone allows 40 an hour, so a
+/// requester who waits out the cooldown never meets it; it bounds a misbehaving clock or a bug.
+pub const SENDS_PER_HOUR: i64 = 40;
+const HOUR_MS: i64 = 60 * 60 * 1000;
 /// The prefix of a sign-in token.
 pub const TOKEN_PREFIX: &str = "sml";
 /// The org a first sign-in on an empty hub creates.
@@ -82,11 +93,12 @@ fn allowed(configured: Option<&str>) -> Option<String> {
     configured.map(normalize).filter(|email| !email.is_empty())
 }
 
-/// What [`start`] decided. `token` is set only for the allowed address, and only when a mail
-/// may go out; the route mails the link and never shows it (but with dev fixtures).
-#[derive(Debug)]
+/// What [`start`] decided: whether the address is the allowed one. The route answers the same
+/// `202` either way, and only then (off the response path) calls [`issue`] for the allowed one.
+#[derive(Debug, PartialEq, Eq)]
 pub struct Started {
-    pub token: Option<String>,
+    /// The normalized allowed address, when the request named it; `None` for any other address.
+    pub allowed: Option<String>,
 }
 
 /// The `202` body of `POST /v1/auth/email/start`, the same for every address.
@@ -94,9 +106,10 @@ pub fn started_body() -> Value {
     json!({ "status": "sent", "expires_in": TOKEN_TTL_MS / 1000 })
 }
 
-/// `POST /v1/auth/email/start {email}`. `configured` is `SIGNIN_EMAIL`. `limited` applies the rate
-/// limits (per IP and the hub-wide cap on mails); the route turns them off only with dev fixtures
-/// (a local hub, whose mail goes to a file), so the app's tests can sign in as often as they need.
+/// `POST /v1/auth/email/start {email}`, the part done before the answer: the body is checked and
+/// the per-IP limit is taken, the same work for every address. `configured` is `SIGNIN_EMAIL`.
+/// `limited` applies the per-IP limit; the route turns it off only with dev fixtures (a local hub,
+/// whose mail goes to a file), so the app's tests can sign in as often as they need.
 pub async fn start(
     db: &impl Db,
     configured: Option<&str>,
@@ -119,24 +132,67 @@ pub async fn start(
     if limited && let Some(over) = limits::check_email_start(db, client_ip, now_ms).await? {
         return Err(over.into_api());
     }
-    if email != allowed || (limited && !limits::take_email_send(db, now_ms).await?) {
-        return Ok(Started { token: None });
-    }
+    Ok(Started {
+        allowed: (email == allowed).then_some(email),
+    })
+}
+
+/// Makes a sign-in token for `email` (the allowed address), unless one was made less than
+/// [`SEND_COOLDOWN_MS`] ago or [`SENDS_PER_HOUR`] were made in the last hour (`limited` only).
+/// The check and the insert are one statement, so two racing starts cannot both pass. A new token
+/// ends every earlier unused one for the address, so only the newest mail works. `None`: nothing
+/// to send. Someone who knows the address can at most make the owner's newest link replace the
+/// last one every [`SEND_COOLDOWN_MS`]; the owner can always get a working link within that time.
+pub async fn issue(
+    db: &impl Db,
+    email: &str,
+    now_ms: i64,
+    limited: bool,
+) -> Result<Option<String>, ApiError> {
     let token = new_secret(TOKEN_PREFIX)?;
+    let id = new_id("est")?;
+    let (cooldown_since, hour_since, per_hour) = if limited {
+        (now_ms - SEND_COOLDOWN_MS, now_ms - HOUR_MS, SENDS_PER_HOUR)
+    } else {
+        (i64::MAX, i64::MAX, i64::MAX)
+    };
+    let inserted = db
+        .execute(
+            "INSERT INTO email_signin_tokens (id, token_hash, email, created_at_ms, expires_at_ms) \
+             SELECT ?, ?, ?, ?, ? \
+             WHERE NOT EXISTS (SELECT 1 FROM email_signin_tokens WHERE email = ? AND created_at_ms > ?) \
+             AND (SELECT COUNT(*) FROM email_signin_tokens WHERE email = ? AND created_at_ms > ?) < ?",
+            &[
+                id.as_str().into(),
+                hash_token(&token).into(),
+                email.into(),
+                now_ms.into(),
+                (now_ms + TOKEN_TTL_MS).into(),
+                email.into(),
+                cooldown_since.into(),
+                email.into(),
+                hour_since.into(),
+                per_hour.into(),
+            ],
+        )
+        .await
+        .map_err(db_failure)?;
+    if inserted == 0 {
+        return Ok(None);
+    }
     db.execute(
-        "INSERT INTO email_signin_tokens (id, token_hash, email, created_at_ms, expires_at_ms) \
-         VALUES (?, ?, ?, ?, ?)",
+        "UPDATE email_signin_tokens SET expires_at_ms = ? \
+         WHERE email = ? AND id != ? AND used_at_ms IS NULL AND expires_at_ms > ?",
         &[
-            new_id("est")?.into(),
-            hash_token(&token).into(),
-            email.into(),
             now_ms.into(),
-            (now_ms + TOKEN_TTL_MS).into(),
+            email.into(),
+            id.as_str().into(),
+            now_ms.into(),
         ],
     )
     .await
     .map_err(db_failure)?;
-    Ok(Started { token: Some(token) })
+    Ok(Some(token))
 }
 
 /// The link a mail carries: `<hub>/signin#token=<token>`.

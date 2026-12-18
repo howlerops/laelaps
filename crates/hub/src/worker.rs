@@ -88,7 +88,9 @@ pub fn a2a_router(env: Env) -> Router {
 /// The HTTP entry point: every request goes through [`router`].
 #[cfg(feature = "worker")]
 #[event(fetch)]
-async fn fetch(req: HttpRequest, env: Env, _ctx: Context) -> worker::Result<Response<Body>> {
+async fn fetch(mut req: HttpRequest, env: Env, ctx: Context) -> worker::Result<Response<Body>> {
+    // A handler that has work to finish after its answer (`waitUntil`) takes the context from here.
+    req.extensions_mut().insert(std::sync::Arc::new(ctx));
     Ok(router(env).call(req).await?)
 }
 

@@ -10,8 +10,9 @@
 //!   present) 60 per minute. Every call counts, since each one costs a D1 read.
 //!
 //! - `POST /v1/auth/email/start` (the email sign-in, `auth::email`): per `CF-Connecting-IP` (when
-//!   present) 5 per minute and 20 per hour; every call counts. Mails sent hub-wide: at most
-//!   [`EMAIL_SENDS_PER_HOUR`]; a start over that cap sends nothing (and still answers `202`).
+//!   present; an IPv6 address counts by its /64) 5 per minute and 20 per hour; every call counts,
+//!   and the check and the count are one statement. The mails themselves are limited per address
+//!   in `auth::email::issue`.
 //!
 //! The clock is passed in. Expired pairings (after a grace period, so a late poll still sees
 //! `expired_token`) and old attempts are purged by [`purge`], from the cron trigger and
@@ -26,7 +27,6 @@ pub const CODE_PER_IP_PER_MINUTE: i64 = 10;
 pub const TOKEN_PER_IP_PER_MINUTE: i64 = 60;
 pub const EMAIL_PER_IP_PER_MINUTE: i64 = 5;
 pub const EMAIL_PER_IP_PER_HOUR: i64 = 20;
-pub const EMAIL_SENDS_PER_HOUR: i64 = 10;
 /// Live (pending, unexpired) pairings the hub holds at once.
 pub const MAX_PENDING: i64 = 1000;
 
@@ -186,8 +186,27 @@ pub async fn check_token(
     Ok(None)
 }
 
-/// Gate for `POST /v1/auth/email/start`: `Some` when `client_ip` is over its minute or hour
-/// window; an allowed call is counted. No IP (local dev, no Cloudflare in front) means no limit.
+/// The key an address is limited by: an IPv4 address as it is, an IPv6 address by its /64 (one
+/// host usually holds a whole /64, so per-address keys would be free to rotate).
+pub fn ip_key(ip: &str) -> String {
+    let ip = ip.trim();
+    match ip.parse::<std::net::Ipv6Addr>() {
+        Ok(v6) if v6.to_ipv4_mapped().is_none() => {
+            let s = v6.segments();
+            format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
+        }
+        Ok(v6) => v6
+            .to_ipv4_mapped()
+            .map(|v4| v4.to_string())
+            .unwrap_or_default(),
+        Err(_) => ip.chars().take(64).collect(),
+    }
+}
+
+/// Gate for `POST /v1/auth/email/start`: `Some` when `client_ip` (its /64 for IPv6) is over its
+/// minute or hour window. An allowed call is counted by the same statement that checks it, so
+/// racing calls cannot both slip under the limit. No IP (local dev, no Cloudflare in front) means
+/// no limit.
 pub async fn check_email_start(
     db: &impl Db,
     client_ip: Option<&str>,
@@ -196,33 +215,37 @@ pub async fn check_email_start(
     let Some(ip) = client_ip.map(str::trim).filter(|ip| !ip.is_empty()) else {
         return Ok(None);
     };
-    let scope = format!("email:ip:{}", ip.chars().take(64).collect::<String>());
+    let scope = format!("email:ip:{}", ip_key(ip));
+    let counted = db
+        .execute(
+            "INSERT INTO device_attempts (scope, at_ms) SELECT ?, ? \
+             WHERE (SELECT COUNT(*) FROM device_attempts WHERE scope = ? AND at_ms > ?) < ? \
+             AND (SELECT COUNT(*) FROM device_attempts WHERE scope = ? AND at_ms > ?) < ?",
+            &[
+                scope.as_str().into(),
+                now_ms.into(),
+                scope.as_str().into(),
+                (now_ms - MINUTE_MS).into(),
+                EMAIL_PER_IP_PER_MINUTE.into(),
+                scope.as_str().into(),
+                (now_ms - HOUR_MS).into(),
+                EMAIL_PER_IP_PER_HOUR.into(),
+            ],
+        )
+        .await
+        .map_err(db_failure)?;
+    if counted > 0 {
+        return Ok(None);
+    }
     let minute = over(db, &scope, now_ms, EMAIL_PER_IP_PER_MINUTE, MINUTE_MS)
         .await
         .map_err(db_failure)?;
     let hour = over(db, &scope, now_ms, EMAIL_PER_IP_PER_HOUR, HOUR_MS)
         .await
         .map_err(db_failure)?;
-    if let Some(hit) = longer(minute, hour) {
-        return Ok(Some(hit));
-    }
-    record(db, &scope, now_ms).await?;
-    Ok(None)
-}
-
-/// Takes one of the hub-wide sign-in mails of the hour: `false` (and nothing counted) when
-/// [`EMAIL_SENDS_PER_HOUR`] already went out.
-pub async fn take_email_send(db: &impl Db, now_ms: i64) -> Result<bool, ApiError> {
-    const SCOPE: &str = "email:sent";
-    if over(db, SCOPE, now_ms, EMAIL_SENDS_PER_HOUR, HOUR_MS)
-        .await
-        .map_err(db_failure)?
-        .is_some()
-    {
-        return Ok(false);
-    }
-    record(db, SCOPE, now_ms).await?;
-    Ok(true)
+    Ok(Some(longer(minute, hour).unwrap_or(Limited {
+        retry_after_seconds: 1,
+    })))
 }
 
 /// Gate for `POST /v1/devices/code`: the per-IP window (when the proxy gave an IP) and the cap

@@ -5,12 +5,15 @@
 use serde_json::{Value, json};
 
 use super::authenticate;
-use super::email::{TOKEN_TTL_MS, link, message, normalize, purge, redeem, start, started_body};
+use super::email::{
+    SEND_COOLDOWN_MS, SENDS_PER_HOUR, TOKEN_TTL_MS, issue, link, message, normalize, purge, redeem,
+    start, started_body,
+};
 use super::service::bootstrap;
 use super::test_db::{Fake, T0, block_on, seed_org};
 use super::token::hash_token;
 use crate::db::Role;
-use crate::devices::limits::{EMAIL_PER_IP_PER_MINUTE, EMAIL_SENDS_PER_HOUR};
+use crate::devices::limits::{EMAIL_PER_IP_PER_MINUTE, ip_key};
 use crate::threads::ApiError;
 
 const ALLOWED: &str = "you@example.com";
@@ -30,12 +33,17 @@ fn start_for(
         now,
         true,
     ))
-    .map(|s| s.token)
+    .and_then(|started| match started.allowed {
+        // What the route does after its answer.
+        Some(email) => block_on(issue(db, &email, now, true)),
+        None => Ok(None),
+    })
 }
 
+/// A fresh token for the allowed address, without the mail limits.
 fn token_for(db: &Fake, now: i64) -> String {
-    start_for(db, ALLOWED, None, now)
-        .expect("start")
+    block_on(issue(db, ALLOWED, now, false))
+        .expect("issue")
         .expect("a token for the allowed address")
 }
 
@@ -121,7 +129,7 @@ fn a_malformed_address_is_invalid() {
 }
 
 #[test]
-fn starts_are_limited_per_ip_and_mails_hub_wide() {
+fn starts_are_limited_per_ip_and_an_ipv6_host_by_its_64() {
     let db = Fake::new();
     let ip = Some("203.0.113.7");
     for i in 0..EMAIL_PER_IP_PER_MINUTE {
@@ -136,36 +144,68 @@ fn starts_are_limited_per_ip_and_mails_hub_wide() {
             .is_some()
     );
 
-    // The hub-wide cap on mails: past it the answer is the same, but no token is made.
+    // IPv6: every address of one /64 shares the count.
+    assert_eq!(ip_key("2001:db8:1:2:aaaa::1"), "2001:db8:1:2::/64");
+    assert_eq!(ip_key("2001:db8:1:2:bbbb::9"), ip_key("2001:db8:1:2::5"));
+    assert_ne!(ip_key("2001:db8:1:3::1"), ip_key("2001:db8:1:2::1"));
+    assert_eq!(ip_key("::ffff:203.0.113.9"), "203.0.113.9");
+    assert_eq!(ip_key("203.0.113.9"), "203.0.113.9");
     let db = Fake::new();
-    for i in 0..EMAIL_SENDS_PER_HOUR {
-        assert!(
-            start_for(&db, ALLOWED, None, T0 + i * MINUTE)
-                .expect("ok")
-                .is_some()
-        );
+    for i in 0..EMAIL_PER_IP_PER_MINUTE {
+        let rotated = format!("2001:db8:1:2::{:x}", i + 1);
+        start_for(&db, "other@example.com", Some(&rotated), T0 + i).expect("under the limit");
     }
+    let error = start_for(
+        &db,
+        "other@example.com",
+        Some("2001:db8:1:2:ffff::1"),
+        T0 + 10,
+    )
+    .expect_err("same /64");
+    assert_eq!(error.status, 429);
+}
+
+#[test]
+fn one_mail_per_cooldown_and_a_new_link_ends_the_older_ones() {
+    let db = Fake::new();
+    let first = start_for(&db, ALLOWED, None, T0)
+        .expect("ok")
+        .expect("a token");
+    // Inside the cooldown: the same 202 from the route, but nothing is made or sent.
     assert_eq!(
-        start_for(&db, ALLOWED, None, T0 + 30 * MINUTE).expect("202"),
+        start_for(&db, ALLOWED, None, T0 + SEND_COOLDOWN_MS - 1).expect("202"),
         None
     );
-    // An hour after the first one went out, one more may go.
+    // After it: a fresh link, and the first one no longer works.
+    let second = start_for(&db, ALLOWED, None, T0 + SEND_COOLDOWN_MS + 1)
+        .expect("ok")
+        .expect("a token");
+    let at = T0 + SEND_COOLDOWN_MS + 2;
+    assert_eq!(
+        redeem_at(&db, &first, at).expect_err("replaced").status,
+        410
+    );
+    redeem_at(&db, &second, at).expect("the newest link works");
+
+    // The cooldown alone never reaches the hourly ceiling.
+    const { assert!(60 * MINUTE / SEND_COOLDOWN_MS <= SENDS_PER_HOUR) };
+    // The ceiling holds even if the cooldown is waited out.
+    let db = Fake::new();
+    for i in 0..SENDS_PER_HOUR {
+        db.exec(&format!(
+            "INSERT INTO email_signin_tokens (id, token_hash, email, created_at_ms, expires_at_ms) \
+             VALUES ('est_{i}', '{:064x}', '{ALLOWED}', {}, {})",
+            i,
+            T0 - 10 * MINUTE - i,
+            T0
+        ));
+    }
+    assert_eq!(start_for(&db, ALLOWED, None, T0).expect("202"), None);
     assert!(
-        start_for(&db, ALLOWED, None, T0 + 61 * MINUTE)
+        start_for(&db, ALLOWED, None, T0 + 51 * MINUTE)
             .expect("ok")
             .is_some()
     );
-    // Without the limits (dev fixtures), a token every time.
-    let body = json!({ "email": ALLOWED });
-    let uncapped = block_on(start(
-        &db,
-        Some(ALLOWED),
-        &body,
-        None,
-        T0 + 62 * MINUTE,
-        false,
-    ));
-    assert!(uncapped.expect("ok").token.is_some());
 }
 
 #[test]

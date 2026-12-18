@@ -269,10 +269,32 @@ async fn send_signin_mail(env: &Env, to: &str, link: &str) {
     }
 }
 
-/// `POST /v1/auth/email/start {email}`: always `202` (or `400`, `429`, `503`). With dev fixtures
-/// the answer also carries the link, so the local tests can follow it; never in production.
+/// Makes the token and mails the link (after the answer, in production): errors are only logged,
+/// never with the address or the link.
+async fn issue_and_mail(env: AppState, email: String, to: String, origin: String, limited: bool) {
+    let result = async {
+        let database = database(&env)?;
+        email::issue(&D1::new(&database), &email, now_ms(), limited).await
+    }
+    .await;
+    match result {
+        Ok(Some(token)) => send_signin_mail(&env, &to, &email::link(&origin, &token)).await,
+        Ok(None) => {}
+        Err(error) => worker::console_log!("email sign-in: no token: {}", error.message),
+    }
+}
+
+/// `POST /v1/auth/email/start {email}`: always `202` (or `400`, `429`, `503`). Before the answer
+/// only the body and the per-IP limit are checked, the same work for every address; the token and
+/// the mail come after it, through `waitUntil` (the `Context` the fetch entry puts in the request's
+/// extensions). With dev fixtures (a local hub) they are done before the answer instead, and the
+/// answer carries the link so the local tests can follow it; never in production.
 #[worker::send]
 async fn email_start(State(env): State<AppState>, req: Request) -> Response {
+    let ctx = req
+        .extensions()
+        .get::<std::sync::Arc<worker::Context>>()
+        .cloned();
     let result = async {
         let (headers, body) = read_body(req).await?;
         let database = database(&env)?;
@@ -280,21 +302,34 @@ async fn email_start(State(env): State<AppState>, req: Request) -> Response {
             .get("cf-connecting-ip")
             .and_then(|value| value.to_str().ok());
         let configured = var(&env, "SIGNIN_EMAIL");
+        let dev = dev_fixtures(&env);
         let started = email::start(
             &D1::new(&database),
             configured.as_deref(),
             &body,
             client_ip,
             now_ms(),
-            !dev_fixtures(&env),
+            !dev,
         )
         .await?;
         let mut answer = email::started_body();
-        if let (Some(token), Some(to)) = (started.token, configured.as_deref()) {
-            let link = email::link(&hub_origin(&env, &headers), &token);
-            send_signin_mail(&env, to.trim(), &link).await;
-            if dev_fixtures(&env) {
-                answer["link"] = Value::String(link);
+        if let (Some(address), Some(to)) = (started.allowed, configured.as_deref()) {
+            let origin = hub_origin(&env, &headers);
+            if dev {
+                if let Some(token) =
+                    email::issue(&D1::new(&database), &address, now_ms(), false).await?
+                {
+                    let link = email::link(&origin, &token);
+                    send_signin_mail(&env, to.trim(), &link).await;
+                    answer["link"] = Value::String(link);
+                }
+            } else {
+                let work = issue_and_mail(env.clone(), address, to.trim().to_owned(), origin, true);
+                match &ctx {
+                    Some(ctx) => ctx.wait_until(work),
+                    // No fetch context (never in the deployed Worker): do it before answering.
+                    None => work.await,
+                }
             }
         }
         Ok(answer)
