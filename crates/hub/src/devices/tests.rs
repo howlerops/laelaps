@@ -177,7 +177,7 @@ fn with_role(owner: &Principal, role: Role) -> Principal {
 }
 
 fn started(db: &Fake, now: i64) -> (String, String) {
-    let out = block_on(service::start(db, BASE, None, now)).expect("start");
+    let out = block_on(service::start(db, BASE, None, None, now)).expect("start");
     (
         out["device_code"].as_str().expect("device_code").to_owned(),
         out["user_code"].as_str().expect("user_code").to_owned(),
@@ -206,9 +206,74 @@ fn rfc(error: &PollError) -> &'static str {
 }
 
 #[test]
+fn lookup_shows_where_a_pending_code_came_from_and_counts_a_miss() {
+    let db = Fake::new();
+    let owner = owner(&db);
+    let out = block_on(service::start(
+        &db,
+        BASE,
+        Some(" 198.51.100.4 "),
+        Some("NZ"),
+        T0,
+    ))
+    .expect("start");
+    let user_code = out["user_code"].as_str().expect("user code");
+    let found = block_on(service::lookup(
+        &db,
+        &owner,
+        &json!({ "user_code": user_code.to_lowercase() }),
+        T0 + MINUTE,
+    ))
+    .expect("lookup");
+    assert_eq!(found["user_code"], user_code);
+    assert_eq!(found["ip"], "198.51.100.4");
+    assert_eq!(found["country"], "NZ");
+    assert_eq!(found["requested_at"], crate::dev_fixtures::iso(T0));
+    assert_eq!(found["expires_at"], crate::dev_fixtures::iso(T0 + 600_000));
+    // A viewer may not; a miss is a failed attempt like a wrong code on approve.
+    let viewer = with_role(&owner, Role::Viewer);
+    let refused = block_on(service::lookup(
+        &db,
+        &viewer,
+        &json!({ "user_code": user_code }),
+        T0,
+    ))
+    .expect_err("viewer");
+    assert_eq!(refused.status, 403);
+    for i in 0..limits::APPROVE_FAILS_PER_MINUTE {
+        let miss = block_on(service::lookup(
+            &db,
+            &owner,
+            &json!({ "user_code": "ZZZZ-ZZZZ" }),
+            T0 + i,
+        ))
+        .expect_err("unknown");
+        assert_eq!(miss.status, 404);
+    }
+    let limited = block_on(service::lookup(
+        &db,
+        &owner,
+        &json!({ "user_code": user_code }),
+        T0 + 10,
+    ))
+    .expect_err("limited");
+    assert_eq!(limited.status, 429);
+    // Once answered, it is no longer pending.
+    approve(&db, &owner, user_code, T0 + 2 * MINUTE).expect("approve");
+    let gone = block_on(service::lookup(
+        &db,
+        &owner,
+        &json!({ "user_code": user_code }),
+        T0 + 2 * MINUTE + 1,
+    ))
+    .expect_err("answered");
+    assert_eq!(gone.status, 404);
+}
+
+#[test]
 fn start_answers_the_rfc_fields_and_stores_only_the_hash() {
     let db = Fake::new();
-    let out = block_on(service::start(&db, "https://hub.example/", None, T0)).expect("start");
+    let out = block_on(service::start(&db, "https://hub.example/", None, None, T0)).expect("start");
     assert_eq!(out["expires_in"], 600);
     assert_eq!(out["interval"], 5);
     assert_eq!(out["verification_uri"], "https://hub.example/device");
@@ -701,7 +766,7 @@ fn deny_shares_the_guessing_limit() {
 #[test]
 fn starting_is_limited_per_ip_and_by_the_number_of_live_pairings() {
     let db = Fake::new();
-    let start = |ip: Option<&str>, now| block_on(service::start(&db, BASE, ip, now));
+    let start = |ip: Option<&str>, now| block_on(service::start(&db, BASE, ip, None, now));
     for i in 0..10 {
         start(Some("203.0.113.7"), T0 + i).expect("within the limit");
     }
@@ -729,10 +794,11 @@ fn starting_is_limited_per_ip_and_by_the_number_of_live_pairings() {
             )
             .expect("fill");
     }
-    let full = block_on(service::start(&db, BASE, None, T0 + 1)).expect_err("full");
+    let full = block_on(service::start(&db, BASE, None, None, T0 + 1)).expect_err("full");
     assert_eq!(full.status, 429);
     assert_eq!(limits::retry_after(&full), Some(600));
-    block_on(service::start(&db, BASE, None, T0 + 10 * MINUTE)).expect("expired ones free the cap");
+    block_on(service::start(&db, BASE, None, None, T0 + 10 * MINUTE))
+        .expect("expired ones free the cap");
 }
 
 #[test]

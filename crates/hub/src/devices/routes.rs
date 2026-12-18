@@ -4,6 +4,7 @@
 //! | ---------------------------------- | ------------------------------------------------- |
 //! | `POST /v1/devices/code`            | none; rate limited (`limits`): `429` + Retry-After |
 //! | `POST /v1/devices/token`           | none; the device code is the secret (RFC 8628)    |
+//! | `POST /v1/devices/lookup`          | session token, member; `429` on guessing (what the hub knows about a pending code) |
 //! | `POST /v1/devices/approve`         | session token, member; audited; `429` on guessing |
 //! | `POST /v1/devices/deny`            | session token, member; audited                    |
 //! | `GET /v1/devices`                  | session token, viewer                             |
@@ -46,6 +47,7 @@ pub fn device_routes() -> Router<AppState> {
         .route("/v1/devices", get(list))
         .route("/v1/devices/code", post(code))
         .route("/v1/devices/token", post(token))
+        .route("/v1/devices/lookup", post(lookup))
         .route("/v1/devices/approve", post(approve))
         .route("/v1/devices/deny", post(deny))
         .route("/v1/devices/policy", axum::routing::put(policy))
@@ -144,10 +146,15 @@ async fn code(State(env): State<AppState>, req: Request) -> Response {
         let client_ip = headers
             .get("cf-connecting-ip")
             .and_then(|value| value.to_str().ok());
+        // Shown to the person asked to approve it (`POST /v1/devices/lookup`).
+        let country = headers
+            .get("cf-ipcountry")
+            .and_then(|value| value.to_str().ok());
         service::start(
             &D1::new(&database),
             &base_url(&headers),
             client_ip,
+            country,
             now_ms(),
         )
         .await
@@ -201,6 +208,20 @@ async fn approve(State(env): State<AppState>, req: Request) -> Response {
         let caller =
             authenticate(&db, authorization(&headers).as_deref(), dev_fixtures(&env)).await?;
         service::approve(&db, &caller, &body, now_ms(), &request_id_of(&headers)).await
+    }
+    .await;
+    respond(result, StatusCode::OK)
+}
+
+#[worker::send]
+async fn lookup(State(env): State<AppState>, req: Request) -> Response {
+    let result = async {
+        let (headers, body) = read_body(req).await?;
+        let database = database(&env)?;
+        let db = D1::new(&database);
+        let caller =
+            authenticate(&db, authorization(&headers).as_deref(), dev_fixtures(&env)).await?;
+        service::lookup(&db, &caller, &body, now_ms()).await
     }
     .await;
     respond(result, StatusCode::OK)
