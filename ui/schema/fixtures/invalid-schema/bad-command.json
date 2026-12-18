@@ -1,0 +1,4 @@
+{
+  "version": 1,
+  "commands": [{ "id": "Go", "title": "", "run": { "sm": [], "prompt": "both" } }]
+}

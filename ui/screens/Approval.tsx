@@ -83,15 +83,15 @@ export function Approval(props: {
   const focusIn = () => {
     unbind.forEach((u) => u());
     unbind = [
-      bindKey("allow", () => void choose(primary()), { when: "notEditing" }),
-      bindKey("deny", () => void choose(deny()), { when: "notEditing" }),
+      bindKey("session.approve", () => void choose(primary()), { when: "notEditing" }),
+      bindKey("session.deny", () => void choose(deny()), { when: "notEditing" }),
     ];
   };
   const focusOut = () => {
     unbind.forEach((u) => u());
     unbind = [];
   };
-  const hintOf = (o: InterruptOption) => (o === primary() ? keyLabel("allow").toUpperCase() : o === deny() ? keyLabel("deny").toUpperCase() : undefined);
+  const hintOf = (o: InterruptOption) => (o === primary() ? keyLabel("session.approve").toUpperCase() : o === deny() ? keyLabel("session.deny").toUpperCase() : undefined);
 
   const buttons = (): JSX.Element =>
     layout() === "sheet" ? (

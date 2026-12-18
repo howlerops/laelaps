@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hub.howlerops.com/v1/ui/schema/keys.json",
+  "title": "Sprite Machine keyboard shortcuts",
+  "description": "~/.config/sprite-machine/ui/keys.json (docs/ux/standard.md §11): command id → keys. A command left out keeps its default (defaults/keys.json); null unbinds it. Keys are one chord or two chords separated by one space (\"g n\"); a chord is modifiers joined by + and then a key, all lower case (\"mod+shift+p\"). `mod` is Cmd on macOS and Ctrl elsewhere. Two commands may not share keys. `command:<id>` names a palette entry from commands.json.",
+  "type": "object",
+  "propertyNames": {
+    "anyOf": [
+      { "$ref": "#/$defs/commandId" },
+      { "const": "$schema" }
+    ]
+  },
+  "properties": {
+    "$schema": { "type": "string", "maxLength": 512 }
+  },
+  "additionalProperties": {
+    "anyOf": [{ "$ref": "#/$defs/keys" }, { "type": "null" }]
+  },
+  "maxProperties": 200,
+  "$defs": {
+    "commandId": {
+      "anyOf": [
+        {
+          "enum": [
+            "palette",
+            "search",
+            "session.new",
+            "session.approve",
+            "session.deny",
+            "session.interrupt",
+            "session.next",
+            "session.prev",
+            "needs-you.next",
+            "needs-you.prev",
+            "sidebar.toggle",
+            "pane.toggle",
+            "theme.toggle",
+            "settings",
+            "help",
+            "sign-out"
+          ]
+        },
+        { "type": "string", "pattern": "^command:[a-z0-9][a-z0-9-]{0,63}$" }
+      ]
+    },
+    "keys": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^((mod|ctrl|alt|shift|meta)\\+){0,4}([a-z0-9]|f[1-9]|f1[0-2]|enter|escape|tab|space|backspace|delete|up|down|left|right|home|end|pageup|pagedown|[\\[\\]\\\\;',./`=-])( ((mod|ctrl|alt|shift|meta)\\+){0,4}([a-z0-9]|f[1-9]|f1[0-2]|enter|escape|tab|space|backspace|delete|up|down|left|right|home|end|pageup|pagedown|[\\[\\]\\\\;',./`=-]))?$"
+    }
+  }
+}

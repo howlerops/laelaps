@@ -1,0 +1,4 @@
+{
+  "version": 1,
+  "themes": { "odd": { "cssVars": { "dark": { "attention": "rgb(300 0 0)" } } } }
+}

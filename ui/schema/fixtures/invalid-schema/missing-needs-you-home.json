@@ -1,0 +1,4 @@
+{
+  "version": 1,
+  "layouts": { "main": { "home": { "groups": [{ "id": "working" }, { "id": "idle" }] } } }
+}

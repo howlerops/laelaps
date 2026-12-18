@@ -112,9 +112,9 @@ function SignedIn() {
   cleanup(() => clearInterval(timer));
   const palette = signal(false);
   cleanup(bindKey("palette", () => palette.set(!palette()), { when: "always" }));
-  cleanup(bindKey("next-needs-you", () => nextNeedingYou(1), { when: "always" }));
-  cleanup(bindKey("previous-needs-you", () => nextNeedingYou(-1), { when: "always" }));
-  cleanup(bindKey("toggle-sidebar", () => sidebarHidden.set(!sidebarHidden()), { when: "always" }));
+  cleanup(bindKey("needs-you.next", () => nextNeedingYou(1), { when: "always" }));
+  cleanup(bindKey("needs-you.prev", () => nextNeedingYou(-1), { when: "always" }));
+  cleanup(bindKey("sidebar.toggle", () => sidebarHidden.set(!sidebarHidden()), { when: "always" }));
   const commands = (): PaletteCommand[] => [
     // Sessions that need you first, then the rest in the hub's order.
     ...[...threads()]
@@ -134,14 +134,14 @@ function SignedIn() {
       group: "Machines",
       run: () => go({ name: "machine", id: m.machine_id }),
     })),
-    { id: "next-needs-you", label: "Next that needs you", group: "Actions", shortcut: keys()["next-needs-you"], run: () => nextNeedingYou(1) },
-    { id: "previous-needs-you", label: "Previous that needs you", group: "Actions", shortcut: keys()["previous-needs-you"], run: () => nextNeedingYou(-1) },
+    { id: "needs-you.next", label: "Next that needs you", group: "Actions", shortcut: keys()["needs-you.next"], run: () => nextNeedingYou(1) },
+    { id: "needs-you.prev", label: "Previous that needs you", group: "Actions", shortcut: keys()["needs-you.prev"], run: () => nextNeedingYou(-1) },
     { id: "home", label: "Go home", group: "Actions", run: () => go({ name: "home" }) },
     { id: "device", label: "Add a computer", group: "Actions", keywords: ["approve", "sm login", "code"], run: () => go({ name: "device", code: "" }) },
     { id: "members", label: "Members", group: "Actions", run: () => go({ name: "members" }) },
     { id: "settings", label: "Settings", group: "Actions", run: () => go({ name: "settings" }) },
     { id: "notifications", label: "Notifications", group: "Actions", keywords: ["push"], run: () => go({ name: "settings" }) },
-    { id: "toggle-sidebar", label: "Show or hide the sidebar", group: "Actions", shortcut: keys()["toggle-sidebar"], run: () => sidebarHidden.set(!sidebarHidden()) },
+    { id: "sidebar.toggle", label: "Show or hide the sidebar", group: "Actions", shortcut: keys()["sidebar.toggle"], run: () => sidebarHidden.set(!sidebarHidden()) },
     { id: "appearance-dark", label: "Appearance: dark", group: "Actions", keywords: ["theme"], run: () => void setAppearance("dark") },
     { id: "appearance-light", label: "Appearance: light", group: "Actions", keywords: ["theme"], run: () => void setAppearance("light") },
     { id: "appearance-system", label: "Appearance: system", group: "Actions", keywords: ["theme"], run: () => void setAppearance("system") },

@@ -105,18 +105,18 @@ test("the sidebar's rows take Up and Down, and Return opens one", async () => {
   expect(app.accessibility("id:needs-th_a")?.selected).toBe(false);
 });
 
-test("Alt+J goes to the next session that needs you, and wraps", async () => {
+test("Cmd or Ctrl+J goes to the next session that needs you, and wraps", async () => {
   const app = await open("../App.tsx", wide);
   await app.waitFor("id:needs-th_a");
   const open_ = (id: string) => app.waitUntil(() => app.accessibility(`id:needs-${id}`)?.selected === true);
-  await app.keyboard.press("alt+j");
+  await app.keyboard.press("mod+j");
   await open_("th_a");
   await app.waitFor("id:session-needs-you");
-  await app.keyboard.press("alt+j");
+  await app.keyboard.press("mod+j");
   await open_("th_b");
-  await app.keyboard.press("alt+j");
+  await app.keyboard.press("mod+j");
   await open_("th_a");
-  await app.keyboard.press("alt+k");
+  await app.keyboard.press("mod+shift+j");
   await open_("th_b");
 });
 

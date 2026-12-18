@@ -186,7 +186,7 @@ export function HomeSidebar(props: { onPalette: () => void; onSignOut: () => voi
             <Icon name="search" tone="muted-foreground" class="size-3" />
             <Text class="text-label font-medium text-muted-foreground">{paletteKey()}</Text>
           </BaseButton>
-          <IconButton testID="sidebar-hide" icon="sidebar" label={`Hide the sidebar  ${keyLabel("toggle-sidebar")}`} onPress={() => sidebarHidden.set(true)} />
+          <IconButton testID="sidebar-hide" icon="sidebar" label={`Hide the sidebar  ${keyLabel("sidebar.toggle")}`} onPress={() => sidebarHidden.set(true)} />
         </View>
       }
       footer={

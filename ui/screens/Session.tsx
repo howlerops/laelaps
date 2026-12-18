@@ -124,7 +124,7 @@ export function Session(props: { id: string }) {
     } else if (outcome?.state === "failed") sendNote.set(`The hub refused it (${outcome.status}).`);
     else sendNote.set("Waiting to send. It goes as soon as the hub is reachable.");
   };
-  cleanup(bindKey("send", () => void send(), { when: "always" }));
+  cleanup(bindKey("session.send", () => void send(), { when: "always" }));
   const pick = async (photo: boolean) => {
     sendNote.set("");
     const problem = await (photo ? files.pickPhoto() : files.pickFiles());
@@ -358,7 +358,7 @@ export function Session(props: { id: string }) {
               </If>
               <View class="flex-1" />
               <If when={platform.desktop}>
-                <Text class="font-mono text-label text-muted-foreground">{`${keyLabel("send")} to send`}</Text>
+                <Text class="font-mono text-label text-muted-foreground">{`${keyLabel("session.send")} to send`}</Text>
               </If>
               <Button testID="send" variant="primary" size="sm" label="Send" onPress={() => void send().then(() => scroller?.scrollTo?.({ y: 1e7, animated: true }))} />
             </View>

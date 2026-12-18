@@ -87,7 +87,7 @@ export function PaneHeader(props: {
         <IconButton testID="back" icon="back" label="Back" onPress={props.onBack} large class="-ml-3" />
       </If>
       <If when={isWide() && sidebarHidden()}>
-        <IconButton testID="sidebar-show" icon="sidebar" label={`Show the sidebar  ${keyLabel("toggle-sidebar")}`} onPress={() => sidebarHidden.set(false)} />
+        <IconButton testID="sidebar-show" icon="sidebar" label={`Show the sidebar  ${keyLabel("sidebar.toggle")}`} onPress={() => sidebarHidden.set(false)} />
       </If>
       <View class="flex-1 gap-0.5">
         <View class="flex-row items-center gap-2">

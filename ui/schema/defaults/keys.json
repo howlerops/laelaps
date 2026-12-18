@@ -1,0 +1,18 @@
+{
+  "palette": "mod+k",
+  "search": "mod+f",
+  "session.new": "mod+n",
+  "session.approve": "a",
+  "session.deny": "d",
+  "session.interrupt": "escape",
+  "session.next": "mod+]",
+  "session.prev": "mod+[",
+  "needs-you.next": "mod+j",
+  "needs-you.prev": "mod+shift+j",
+  "sidebar.toggle": "mod+b",
+  "pane.toggle": "mod+\\",
+  "theme.toggle": null,
+  "settings": "mod+,",
+  "help": "shift+/",
+  "sign-out": null
+}

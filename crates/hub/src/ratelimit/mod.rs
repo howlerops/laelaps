@@ -1,7 +1,8 @@
 //! Per-caller rate limits on the API and on subscriptions (M2-013), with the Workers Rate
 //! Limiting bindings (wrangler.toml `[[ratelimits]]`): `RATE_LIMIT_API` (600 requests per 60 s)
 //! for every `/v1/...` request, `RATE_LIMIT_SUBSCRIBE` (30 per 60 s) for the WebSocket
-//! subscribe. A refused request is `429 rate_limited` with `Retry-After: 60`. The A2A Worker
+//! subscribe, `RATE_LIMIT_UI_PROFILE` (30 per 60 s) for `PUT /v1/ui/profile` and
+//! `POST /v1/ui/profile/check` (each parses and checks up to 256 KB). A refused request is `429 rate_limited` with `Retry-After: 60`. The A2A Worker
 //! has `RATE_LIMIT_A2A_PUSH` (600 per 60 s per outside agent) for push webhooks (M2-006).
 //!
 //! The key is the caller: a hash of the bearer token when there is one (so a token never
@@ -30,6 +31,8 @@ pub enum Limiter {
     Subscribe,
     /// Push webhooks from outside agents, per agent (M2-006; in the A2A Worker).
     A2aPush,
+    /// `PUT /v1/ui/profile` and `POST /v1/ui/profile/check`: each parses and walks up to 256 KB.
+    UiProfile,
 }
 
 impl Limiter {
@@ -39,6 +42,7 @@ impl Limiter {
             Self::Api => "RATE_LIMIT_API",
             Self::Subscribe => "RATE_LIMIT_SUBSCRIBE",
             Self::A2aPush => "RATE_LIMIT_A2A_PUSH",
+            Self::UiProfile => "RATE_LIMIT_UI_PROFILE",
         }
     }
 
@@ -48,6 +52,7 @@ impl Limiter {
             Self::Api => "api",
             Self::Subscribe => "subscribe",
             Self::A2aPush => "a2a_push",
+            Self::UiProfile => "ui_profile",
         }
     }
 }
@@ -68,6 +73,13 @@ pub fn classify(
     }
     let limiter = if method == "GET" && path.trim_end_matches('/').ends_with("/subscribe") {
         Limiter::Subscribe
+    } else if matches!(method, "PUT" | "POST")
+        && matches!(
+            path.trim_end_matches('/'),
+            "/v1/ui/profile" | "/v1/ui/profile/check"
+        )
+    {
+        Limiter::UiProfile
     } else {
         Limiter::Api
     };

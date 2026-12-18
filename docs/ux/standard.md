@@ -42,7 +42,7 @@ default (it sits beside Herdr); light is a first-class theme that follows the sy
 6. **Keyboard first on desktop, thumb first on phones.** Every action is reachable from the
    command palette (Cmd/Ctrl+K); every touch target is at least 44 px. The default keys
    (`ui/config/defaults.ts` `defaultKeys`, the defaults of §11's `keys.json`): Cmd/Ctrl+K palette,
-   Alt+J / Alt+K next / previous session that needs you, Cmd/Ctrl+\ the sidebar, Cmd/Ctrl+Enter
+   Cmd/Ctrl+J / Cmd/Ctrl+Shift+J next / previous session that needs you, Cmd/Ctrl+B the sidebar, Cmd/Ctrl+Enter
    send, A / D on a focused approval card; Up / Down / Return walk the sidebar's rows. Shortcuts
    are shown as the platform writes them (`keymap.label`: "⌘K" on a Mac, browsers on a Mac too).
 7. **Same model everywhere.** Web, desktop, phone and terminal show the same sections, rows and

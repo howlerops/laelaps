@@ -322,3 +322,23 @@ sign-in rows.
 | hub (`sm-hub`) | 995,531 | 53,045 |
 | A2A (`sm-hub-a2a`) | 457,556 | 591,020 |
 | flows (`sm-hub-flows`) | 563,328 | 485,248 |
+
+## After M7-016 (2026-12-18)
+
+The UI profile (`uiprofile`: the hand-written schema check, contrast maths, secret shapes and the
+`/v1/ui/profile` routes) first went into the hub and added about 51 KB, then 22 KB after
+trimming (numbers read by hand instead of `str::parse::<f64>`, which brings core's float parser
+and its tables; a small sin/cos instead of libm's; arrays instead of BTree maps; the schemas as
+static assets; a rate limit binding instead of D1 windows). Main had grown by about 14 KB in
+the meantime (PRs 78 and 81, the sandbox runner's credential and workspace sleep), so even 22 KB did not fit. The routes moved to the
+A2A Worker; the hub forwards `/v1/ui/profile` and `/v1/ui/profile/{*rest}` and keeps their rate
+limit (`RATE_LIMIT_UI_PROFILE`, in `observe`). The schemas are static assets at
+`/v1/ui/schema/*` and reach no Worker.
+
+| Worker | gzip -9 bytes (CI tracer) | headroom under 1 MiB |
+| --- | --- | --- |
+| hub (`sm-hub`) | 1,045,135 | 3,441 |
+| A2A (`sm-hub-a2a`) | 677,357 | 371,219 |
+
+The hub has under 4 KB left: the next hub feature needs room made first (more routes to the
+A2A Worker, or another side Worker).

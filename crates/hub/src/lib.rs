@@ -32,6 +32,7 @@ pub mod tasks;
 pub mod telemetry;
 pub mod threads;
 pub mod triggers;
+pub mod uiprofile;
 pub mod workspace_do;
 
 /// The Worker entries: axum router, `fetch` and `queue`.
