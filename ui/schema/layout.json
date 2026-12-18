@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://hub.howlerops.com/v1/ui/schema/layout.json",
   "title": "Sprite Machine layout",
-  "description": "~/.config/sprite-machine/ui/layouts/<name>.json (docs/ux/standard.md §5, §11): the sidebar's sections and their order, the fields a row shows, the phone home's groups, and the panes. The same shape as the app's built-in layout (ui/config/defaults.ts; defaults/layout.json). A key left out keeps its default. Needs you cannot be hidden: if sidebar.sections or home.groups is given, it must list Needs you, visible.",
+  "description": "~/.config/sprite-machine/ui/layouts/<name>.json (docs/ux/standard.md §5, §11): the sidebar's sections and their order, the fields a row shows, the phone home's groups, a session's header line, a machine's rows, and the panes. The same shape as the app's built-in layout (ui/config/defaults.ts; defaults/layout.json). A key left out keeps its default. Needs you cannot be hidden: if sidebar.sections or home.groups is given, it must list Needs you, visible.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -67,6 +67,32 @@
         "row": { "$ref": "#/$defs/row" }
       }
     },
+    "session": {
+      "description": "A session's page.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "meta": {
+          "description": "What the mono line under a session's title names, in order (\"path · machine · agent\").",
+          "type": "array",
+          "maxItems": 3,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/sessionMeta" }
+        },
+        "approvalSheet": {
+          "description": "Phones: an open approval comes up as a bottom sheet over the transcript (false: it stays in the transcript).",
+          "type": "boolean"
+        }
+      }
+    },
+    "machine": {
+      "description": "A machine's page.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "row": { "$ref": "#/$defs/row" }
+      }
+    },
     "wideFrom": {
       "description": "At this width (points) and above the app shows two panes; below it, a navigation stack.",
       "type": "integer",
@@ -93,6 +119,9 @@
   "$defs": {
     "sectionId": {
       "enum": ["needs-you", "machines", "sessions", "pinned", "tasks", "flows"]
+    },
+    "sessionMeta": {
+      "enum": ["path", "machine", "agent"]
     },
     "homeGroup": {
       "enum": ["needs_you", "working", "idle", "done", "failed", "machines"]

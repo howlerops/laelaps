@@ -229,6 +229,26 @@ fn the_hand_written_check_and_the_schemas_list_the_same_values() {
         owned(HOME_GROUPS)
     );
     assert_eq!(
+        schema_enum("layout.json", "/$defs/sessionMeta/enum"),
+        owned(SESSION_META)
+    );
+    // The layout's keys: every one the schema has, the check takes (and no more).
+    let layout = read_json(&schema_dir().join("layout.json"));
+    let mut keys: Vec<String> = layout["properties"]
+        .as_object()
+        .expect("layout properties")
+        .keys()
+        .cloned()
+        .collect();
+    keys.sort();
+    let mut expected = owned(LAYOUT_KEYS);
+    expected.sort();
+    assert_eq!(keys, expected);
+    assert_eq!(
+        layout["properties"]["session"]["properties"]["meta"]["maxItems"],
+        SESSION_META.len()
+    );
+    assert_eq!(
         schema_enum("layout.json", "/properties/panes/properties/second/enum"),
         owned(SECOND_PANES)
     );
@@ -481,6 +501,32 @@ fn needs_you_cannot_be_hidden() {
             "/layouts/main/sidebar/sections/1/id",
             "/layouts/main/sidebar/sections/2/id",
             "/layouts/main/sidebar/width",
+        ]
+    );
+}
+
+#[test]
+fn session_and_machine_layout_keys() {
+    let layout = |layout: Value| json!({ "version": 1, "layouts": { "main": layout } });
+    assert_eq!(
+        paths(layout(json!({
+            "session": { "meta": ["agent", "path"], "approvalSheet": false },
+            "machine": { "row": ["title", "age", "branch"] }
+        }))),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        paths(layout(json!({
+            "session": { "meta": ["path", "path", "branch"], "approvalSheet": "yes", "tabs": 1 },
+            "machine": { "row": ["colour"], "pill": true }
+        }))),
+        [
+            "/layouts/main/machine/pill",
+            "/layouts/main/machine/row/0",
+            "/layouts/main/session/approvalSheet",
+            "/layouts/main/session/meta/1",
+            "/layouts/main/session/meta/2",
+            "/layouts/main/session/tabs",
         ]
     );
 }
