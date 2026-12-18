@@ -280,7 +280,7 @@ handlers and its Durable Object classes, and `a2a-worker` depends on it with
 two must never be built in one cargo command for wasm32 (feature unification would turn `worker`
 back on and link the hub's entry points twice), so CI builds `a2a-worker` on its own.
 
-| Worker | gzip -9 bytes | headroom under 1 MiB |
+| Worker | gzip -9 bytes (CI tracer) | headroom under 1 MiB |
 | --- | --- | --- |
 | hub (`sm-hub`) | 1,014,893 | 33,683 |
 | A2A (`sm-hub-a2a`) | 272,539 | 776,037 |
@@ -304,7 +304,7 @@ The agent registry (A2A edge in) runs in the A2A Worker, which grew by about 160
 P-256 and Ed25519 signature checks, the URL parser and the registry itself. The hub only gained
 the `/v1/agents` forward and the migration.
 
-| Worker | gzip -9 bytes | headroom under 1 MiB |
+| Worker | gzip -9 bytes (CI tracer) | headroom under 1 MiB |
 | --- | --- | --- |
 | hub (`sm-hub`) | 1,013,803 | 34,773 |
 | A2A (`sm-hub-a2a`) | 432,023 | 616,553 |
@@ -317,7 +317,7 @@ calls to GitHub) moved to the A2A Worker; the hub forwards their three paths lik
 hands the `302`s back unfollowed (`redirect: manual`). The hub keeps the cron purge of expired
 sign-in rows.
 
-| Worker | gzip -9 bytes | headroom under 1 MiB |
+| Worker | gzip -9 bytes (CI tracer) | headroom under 1 MiB |
 | --- | --- | --- |
 | hub (`sm-hub`) | 995,531 | 53,045 |
 | A2A (`sm-hub-a2a`) | 457,556 | 591,020 |
@@ -335,10 +335,10 @@ A2A Worker; the hub forwards `/v1/ui/profile` and `/v1/ui/profile/{*rest}` and k
 limit (`RATE_LIMIT_UI_PROFILE`, in `observe`). The schemas are static assets at
 `/v1/ui/schema/*` and reach no Worker.
 
-| Worker | gzip -9 bytes | headroom under 1 MiB |
+| Worker | gzip -9 bytes (CI tracer) | headroom under 1 MiB |
 | --- | --- | --- |
-| hub (`sm-hub`) | 1,042,711 | 5,865 |
-| A2A (`sm-hub-a2a`) | 678,755 | 369,821 |
+| hub (`sm-hub`) | 1,045,135 | 3,441 |
+| A2A (`sm-hub-a2a`) | 677,357 | 371,219 |
 
-The hub has under 6 KB left: the next hub feature needs room made first (more routes to the
+The hub has under 4 KB left: the next hub feature needs room made first (more routes to the
 A2A Worker, or another side Worker).
