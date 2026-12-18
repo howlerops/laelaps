@@ -5,6 +5,8 @@
 import { SandboxPortError, type SandboxPort } from "./port";
 import {
   INSTANCE_TYPES,
+  START_MODES,
+  type StartMode,
   type BackupHandle,
   type BackupResponse,
   type ErrorCode,
@@ -83,6 +85,12 @@ function instance(v: unknown): InstanceType {
   return bad(`instance must be one of ${INSTANCE_TYPES.join(", ")}`);
 }
 
+function mode(v: unknown): StartMode {
+  if (v === undefined) return "runner";
+  if (typeof v === "string" && (START_MODES as readonly string[]).includes(v)) return v as StartMode;
+  return bad(`mode must be one of ${START_MODES.join(", ")}`);
+}
+
 function env(v: unknown): Record<string, string> | undefined {
   if (v === undefined) return undefined;
   const o = obj(v, "env");
@@ -147,8 +155,9 @@ export class WorkspaceCore {
       const o = obj(req, "request");
       const image = str(o["image"], "image", 512);
       const inst = instance(o["instance"]);
+      const m = mode(o["mode"]);
       if (this.port.running) state("workspace is already running");
-      await this.port.start({ image, instance: inst });
+      await this.port.start({ image, instance: inst, mode: m });
       const p = await this.load();
       await this.save({ ...p, image, instance: inst, startedAt: this.now() });
       return { state: "running", image, instance: inst } as const;

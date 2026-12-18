@@ -65,6 +65,19 @@ describe("lifecycle: stopped -> running -> stopped", () => {
     expect(ok(await ws().start({ image: IMG })).instance).toBe("standard-2");
   });
 
+  it("start defaults to the runner and passes idle through", async () => {
+    const a = ws();
+    ok(await a.start({ image: IMG }));
+    await runInDurableObject(a, (inst: WorkspaceDO) => {
+      expect((inst.port as FakeSandbox).mode).toBe("runner");
+    });
+    const b = ws();
+    ok(await b.start({ image: IMG, mode: "idle" }));
+    await runInDurableObject(b, (inst: WorkspaceDO) => {
+      expect((inst.port as FakeSandbox).mode).toBe("idle");
+    });
+  });
+
   it("start while running is invalid_state", async () => {
     const s = await started();
     expect(err(await s.start({ image: IMG })).code).toBe("invalid_state");
@@ -98,6 +111,8 @@ describe("start validation", () => {
     ["non-string image", { image: 5 }],
     ["huge image", { image: "x".repeat(513) }],
     ["unknown instance", { image: IMG, instance: "gigantic" }],
+    ["unknown mode", { image: IMG, mode: "shell" }],
+    ["non-string mode", { image: IMG, mode: 1 }],
     ["non-object request", "nope"],
     ["array request", []],
   ];

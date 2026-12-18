@@ -9,6 +9,10 @@
 //!
 //! Each run uses a new workspace `sm-spike-<rand>`:
 //!
+//! Every start uses `mode: "idle"` (`sleep infinity` instead of the runner): the image's CMD,
+//! `sm --host sandbox`, exits without a hub URL and machine credential (M1A-016), and this spike
+//! measures the container, not the runner.
+//!
 //! 1. **cold start**: `start` the `workspace` image, then `exec uname -a` until it answers; the
 //!    time from the start call to the first answer.
 //! 2. **exec latency**: three `exec true` calls.
@@ -153,7 +157,7 @@ impl Client {
         self.must(
             id,
             "start",
-            json!({ "image": "workspace", "instance": instance }),
+            json!({ "image": "workspace", "instance": instance, "mode": "idle" }),
         )
         .await?;
         let mut last = String::new();
@@ -284,6 +288,7 @@ async fn sandbox_smoke(url: &str, token: &str, opts: &Opts) -> Result<Value> {
         "env": "preview",
         "instance": opts.instance,
         "image": "workspace",
+        "mode": "idle",
         "runs": runs,
         "summary": summary(&runs),
     }))

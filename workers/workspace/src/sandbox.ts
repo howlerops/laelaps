@@ -12,7 +12,7 @@ import {
   type PortSnapshot,
   type SandboxPort,
 } from "./port";
-import type { BackupHandle, InstanceType } from "./types";
+import { IDLE_ENTRYPOINT, type BackupHandle, type InstanceType, type StartMode } from "./types";
 
 export interface CloudflareSandboxDeps {
   container: Container;
@@ -53,13 +53,19 @@ export class CloudflareSandbox implements SandboxPort {
     return this.#c.running;
   }
 
-  async start(opts: { image: string; instance: InstanceType }): Promise<void> {
+  async start(opts: { image: string; instance: InstanceType; mode: StartMode }): Promise<void> {
     try {
       // A name from wrangler's `images` map (env.production: `workspace`) starts that
       // digest-pinned image; anything else is passed through as a reference.
       const image = Object.hasOwn(this.#c.images ?? {}, opts.image) ? this.#c.images[opts.image] : opts.image;
       // Credentials never go in; egress is off until the outbound handler (later item) allows hosts.
-      this.#c.start({ image, instance: opts.instance, enableInternet: false });
+      // `idle` swaps the runner for `sleep infinity` (see StartMode); `runner` keeps the CMD.
+      this.#c.start({
+        image,
+        instance: opts.instance,
+        enableInternet: false,
+        ...(opts.mode === "idle" ? { entrypoint: [...IDLE_ENTRYPOINT] } : {}),
+      });
     } catch (e) {
       throw toPortError(e);
     }

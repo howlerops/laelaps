@@ -50,10 +50,21 @@ export interface BackupHandle {
   name?: string;
 }
 
+/**
+ * What the container runs as its main process. `runner` (the default) is the image's CMD,
+ * `sm --host sandbox`, which needs the hub URL and machine credential (M1A-016) and exits
+ * without them. `idle` keeps the container up with `sleep infinity` and no runner, for the
+ * sandbox spikes (M0-009/M0-010) that measure the container itself.
+ */
+export const START_MODES = ["runner", "idle"] as const;
+export type StartMode = (typeof START_MODES)[number];
+export const IDLE_ENTRYPOINT: readonly string[] = ["sleep", "infinity"];
+
 export interface StartRequest {
   /** Pinned workspace image reference. */
   image: string;
   instance?: InstanceType;
+  mode?: StartMode;
 }
 export interface StartResponse {
   state: "running";
