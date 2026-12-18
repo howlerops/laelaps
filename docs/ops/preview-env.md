@@ -25,7 +25,10 @@ The workflow:
 1. builds the musl `sm` and pins its sha256 in the image's build_vars;
 2. `wrangler deploy --env preview`, then `wrangler secret put HTTP_TOKEN --env preview`;
 3. `cli spike sandbox-smoke --env preview --runs N --instance T` (crates/cli/src/spike.rs);
-4. always `wrangler delete --env preview --force`, and fails if the script is still there.
+4. always `wrangler delete --env preview --force`, and fails if the script is still there;
+5. always deletes the preview's container application (workers/workspace/scripts/delete-preview-apps.sh),
+   which `wrangler delete` leaves behind. A leftover one makes the next deploy fail with
+   "Container application settings were not fully applied", so the script also runs before the deploy.
 
 Results: the job summary and the `sandbox-smoke` artifact (JSON). docs/spikes/sandbox-smoke.md
 keeps the numbers.

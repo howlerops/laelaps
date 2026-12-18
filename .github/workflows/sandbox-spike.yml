@@ -77,6 +77,12 @@ jobs:
       - name: Install the Worker's packages (no install scripts)
         working-directory: workers/workspace
         run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Remove a leftover preview container application
+        working-directory: workers/workspace
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: ./scripts/delete-preview-apps.sh
       - name: Deploy sm-workspace-preview and set a fresh HTTP_TOKEN
         working-directory: workers/workspace
         env:
@@ -141,3 +147,5 @@ jobs:
             echo "::error::sm-workspace-preview still exists; delete it in the Cloudflare dashboard"; exit 1
           fi
           echo "sm-workspace-preview deleted"
+          # wrangler delete leaves the Durable Object-managed container application behind.
+          ./scripts/delete-preview-apps.sh
