@@ -1,17 +1,19 @@
 // Settings (standard §7): grouped rows on `panel` cards, as the phone's lists. Notifications (a
 // Switch), Appearance (System / Dark / Light), Organization (Members, a sub-page) and Account (Sign
-// out). Phase 3 moves the appearance into the person's settings file (§11); for now it is kept in
-// storage.
+// out), and Your UI: where the look and layout come from (the hub's UI profile, the local folder, or
+// the defaults), with Reset to defaults and How to customize (standard §11).
 
 import type { JSX } from "nsh";
-import { Text, View } from "nsh";
+import { signal, Text, View } from "nsh";
 import { Button as BaseButton, Switch } from "nsh/base";
 import { Button, Icon, LetterTile, PaneBody, PaneHeader, SectionLabel } from "../components";
 import type { Appearance } from "../config/defaults";
-import { setAppearance, settings } from "../config/ui";
+import { profileInfo, setAppearance } from "../config/profile";
+import { settings } from "../config/ui";
 import { session } from "../hub";
 import { disablePush, enablePush, push, pushNote } from "../push";
 import { go } from "../store";
+import { openCustomizing, profileLine, ResetDialog } from "./Customize";
 
 const join = (...parts: (string | undefined | false | null)[]) => parts.filter(Boolean).join(" ");
 const FOCUS = "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring";
@@ -74,6 +76,7 @@ function AppearancePicker() {
 export function Settings(props: { onSignOut: () => void }) {
   const on = () => push().permission === "granted" && !!push().subscription;
   const who = () => session()?.user?.display_name ?? "You";
+  const resetting = signal(false);
   return (
     <View class="flex-1">
       <PaneHeader title="Settings" onBack={() => go({ name: "home" })} />
@@ -114,6 +117,24 @@ export function Settings(props: { onSignOut: () => void }) {
             <AppearancePicker />
           </Row>
         </Section>
+        <Section
+          label="Your UI"
+          testID="settings-ui"
+          footer={
+            <Text class="px-4 text-meta text-muted-foreground">Appearance chosen here wins over your UI profile until its next version.</Text>
+          }
+        >
+          <Row title="Look and layout" detail={profileLine()} testID="settings-profile">
+            <If when={profileInfo()?.source === "hub"}>
+              <Button testID="settings-reset-ui" size="sm" label="Reset to defaults" onPress={() => resetting.set(true)} />
+            </If>
+          </Row>
+          <BaseButton testID="settings-customizing" accessibilityLabel="How to customize" role="link" onPress={openCustomizing} class={join("hover:bg-accent/60 active:bg-accent", FOCUS)}>
+            <Row title="How to customize" detail="Your theme, layout, keys and commands as files">
+              <Icon name="chevron" tone="muted-foreground" />
+            </Row>
+          </BaseButton>
+        </Section>
         <Section label="Organization">
           <BaseButton
             testID="settings-members"
@@ -137,6 +158,7 @@ export function Settings(props: { onSignOut: () => void }) {
           </View>
         </Section>
       </PaneBody>
+      <ResetDialog open={resetting()} onClose={() => resetting.set(false)} />
     </View>
   );
 }

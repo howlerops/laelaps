@@ -10,9 +10,12 @@ import type { Status } from "../status";
 import { Icon, type IconName } from "./Button";
 import { LetterTile, Pill, StatusDot } from "./Status";
 import { SectionLabel } from "./Type";
+import { settings } from "../config/ui";
 
 const join = (...parts: (string | undefined | false | null)[]) => parts.filter(Boolean).join(" ");
 const FOCUS = "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring";
+/** `density: comfortable` (§11 settings) gives rows more air: 40 px in the sidebar, 56 on phones. */
+const roomy = () => settings().density === "comfortable";
 
 /** What a row can show; `fields` picks and orders them. */
 export type RowData = {
@@ -208,7 +211,7 @@ export function SidebarRow(props: {
       selected={props.selected}
       accessibilityLabel={props.accessibilityLabel}
       onPress={props.onPress}
-      class={join("mx-2 min-h-8 flex-row items-center gap-2 rounded-md px-2 py-1 hover:bg-accent/60 active:bg-accent selected:bg-sidebar-accent", FOCUS)}
+      class={join("mx-2 flex-row items-center gap-2 rounded-md px-2 hover:bg-accent/60 active:bg-accent selected:bg-sidebar-accent", roomy() ? "min-h-10 py-2" : "min-h-8 py-1", FOCUS)}
     >
       <Marks row={props.row} fields={props.fields} size="sm" where="before" />
       <View class="flex-1 gap-px">
@@ -283,7 +286,7 @@ export function ListRow(props: {
         testID={props.testID}
         accessibilityLabel={props.accessibilityLabel}
         onPress={props.onPress}
-        class={join("-ml-4 min-h-11 flex-row items-center gap-3 px-4 py-2 active:bg-accent", props.dim && "opacity-60", FOCUS)}
+        class={join("-ml-4 flex-row items-center gap-3 px-4 active:bg-accent", roomy() ? "min-h-14 py-3" : "min-h-11 py-2", props.dim && "opacity-60", FOCUS)}
       >
         <Marks row={props.row} fields={props.fields} size="lg" where="before" />
         <View class="flex-1 gap-0.5">

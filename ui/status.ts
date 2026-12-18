@@ -87,6 +87,18 @@ export function age(iso: string | undefined | null, now = Date.now()): string {
   return `${Math.floor(hours / 24)}d`;
 }
 
+/** A row's time as the person's settings ask (§11 `times`): an age ("4m"), or a clock time ("14:05";
+ * the date when it is not today). */
+export function rowTime(iso: string | undefined | null, times: "relative" | "absolute", now = Date.now()): string {
+  if (times === "relative") return age(iso, now);
+  if (!iso) return "";
+  const then = new Date(iso);
+  if (Number.isNaN(then.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const today = new Date(now).toDateString() === then.toDateString();
+  return today ? `${pad(then.getHours())}:${pad(then.getMinutes())}` : `${then.getFullYear()}-${pad(then.getMonth() + 1)}-${pad(then.getDate())}`;
+}
+
 /** Groups threads by state, in STATUS_ORDER, leaving out empty groups. */
 export function groupThreads(threads: ThreadRow[]): { status: Status; threads: ThreadRow[] }[] {
   const groups = new Map<Status, ThreadRow[]>();

@@ -1,15 +1,16 @@
-// The UI profile in use: the layout and settings signals the shell reads, and the theme applied
-// with nsh's setTheme. Phase 3 feeds a person's own files (standard §11) through `applyProfile`;
-// for now the defaults (./defaults.ts) and the appearance setting kept in storage are all there is.
+// The UI in use: the layout, settings and keys signals the screens read, and the theme applied with
+// nsh's setTheme. ./profile.ts feeds a person's profile (standard §11: the hub's copy, or the
+// folder on a local host) through these, one layer at a time; ./defaults.ts is what each layer
+// starts from.
 
-import { keymap, setColorScheme, setTheme, signal, Storage, type Theme, windowSize } from "nsh";
+import { keymap, setColorScheme, setTheme, signal, type Theme, windowSize } from "nsh";
 import baseTheme from "../theme.json";
-import { type Appearance, type CommandId, defaultKeys, defaultLayout, defaultSettings, type Layout, type Settings } from "./defaults";
+import { type CommandId, defaultKeys, defaultLayout, defaultSettings, type Keys, type Layout, type Settings } from "./defaults";
 
 export const layout = signal<Layout>(defaultLayout);
 export const settings = signal<Settings>(defaultSettings);
-/** The shortcuts (command id → keystroke); phase 3 reads a person's keys.json over these. */
-export const keys = signal<Record<CommandId, string>>(defaultKeys);
+/** The shortcuts (command id → keystroke, `null`: unbound): the defaults with a person's keys over them. */
+export const keys = signal<Keys>(defaultKeys);
 /** The sidebar is folded away (wide layout only); the toggle sits in the sidebar's header and in
  * the main pane's header while it is folded. */
 export const sidebarHidden = signal(false);
@@ -17,38 +18,32 @@ export const sidebarHidden = signal(false);
 /** Two panes (sidebar + main) at the layout's `wideFrom` and above; a navigation stack below. */
 export const wide = () => windowSize().width >= layout().wideFrom;
 
+/** A command's keystroke, "" when it has none. */
+export const keyOf = (id: CommandId): string => keys()[id] ?? "";
+
 /** A command's keystroke as this platform shows it ("⌘K" on a Mac, browsers on a Mac included;
- * "Ctrl+K" elsewhere). nsh's keymap.label reads the platform, and in a browser the OS it runs on. */
+ * "Ctrl+K" elsewhere); "" when it is unbound. nsh's keymap.label reads the platform, and in a
+ * browser the OS it runs on. */
 export function keyLabel(id: CommandId): string {
+  const keystroke = keyOf(id);
+  if (!keystroke) return "";
   try {
-    return keymap.label(keys()[id]);
+    return keymap.label(keystroke);
   } catch {
     return "";
   }
 }
 
-/** Binds a command's keystroke for as long as the component that calls it; a keystroke nsh cannot
- * read (a bad keys file) is skipped rather than breaking the screen. */
+/** Binds a command's keystroke for as long as the component that calls it; an unbound command, or
+ * a keystroke nsh cannot read (a bad keys file), binds nothing rather than breaking the screen. */
 export function bindKey(id: CommandId, run: () => void, options?: { when?: "always" | "notEditing"; repeat?: boolean }): () => void {
+  const keystroke = keyOf(id);
+  if (!keystroke) return () => {};
   try {
-    return keymap.bind(keys()[id], () => run(), options);
+    return keymap.bind(keystroke, () => run(), options);
   } catch {
     return () => {};
   }
-}
-
-const APPEARANCE_KEY = "sm.appearance";
-
-/** Reads the stored appearance and applies it (default dark, standard §1). */
-export async function loadSettings(): Promise<void> {
-  let stored: string | null = null;
-  try {
-    stored = await Storage.getItem(APPEARANCE_KEY);
-  } catch {
-    stored = null;
-  }
-  const appearance = stored === "system" || stored === "light" || stored === "dark" ? stored : defaultSettings.appearance;
-  applySettings({ ...settings(), appearance });
 }
 
 export function applySettings(next: Settings): void {
@@ -56,27 +51,35 @@ export function applySettings(next: Settings): void {
   setColorScheme(next.appearance);
 }
 
-export async function setAppearance(appearance: Appearance): Promise<void> {
-  applySettings({ ...settings(), appearance });
-  await Storage.setItem(APPEARANCE_KEY, appearance);
-}
-
 type TokenSet = Record<string, string | number>;
 export type ThemeOverrides = { theme?: TokenSet; light?: TokenSet; dark?: TokenSet };
 
-/** The built-in theme with `overrides` over it, applied with setTheme. A value nsh cannot read
- * throws inside setTheme and the theme shown stays (standard §11.5); the error is returned. */
-export function applyTheme(overrides: ThemeOverrides | null): string | null {
-  if (!overrides) {
+/** The theme's type steps (`text-*`), which `fontScale` multiplies. */
+const scaled = (tokens: TokenSet, fontScale: number): TokenSet => {
+  if (fontScale === 1) return tokens;
+  const out: TokenSet = { ...tokens };
+  for (const [name, value] of Object.entries(tokens)) {
+    if (!name.startsWith("text-")) continue;
+    const px = typeof value === "number" ? value : /^(\d+(?:\.\d+)?)px$/.exec(String(value))?.[1];
+    if (px !== undefined && px !== null) out[name] = `${Math.round(Number(px) * fontScale * 100) / 100}px`;
+  }
+  return out;
+};
+
+/** The built-in theme with `overrides` over it and its type steps times `fontScale`, applied with
+ * setTheme. A value nsh cannot read throws a TypeError inside setTheme and the theme shown stays
+ * (standard §11.5); the error is returned. */
+export function applyTheme(overrides: ThemeOverrides | null, fontScale = 1): string | null {
+  if (!overrides && fontScale === 1) {
     setTheme(null);
     return null;
   }
   const base = (baseTheme as Theme).cssVars;
   const merged: Theme = {
     cssVars: {
-      theme: { ...base.theme, ...overrides.theme },
-      light: { ...base.light, ...overrides.light },
-      dark: { ...base.dark, ...overrides.dark },
+      theme: scaled({ ...base.theme, ...overrides?.theme }, fontScale),
+      light: { ...base.light, ...overrides?.light },
+      dark: { ...base.dark, ...overrides?.dark },
     },
   };
   try {
@@ -87,7 +90,7 @@ export function applyTheme(overrides: ThemeOverrides | null): string | null {
   }
 }
 
-/** Shallow-merges a layout over the defaults: a missing key keeps its default. */
+/** A layout over the defaults: a missing key keeps its default. */
 export function applyLayout(next: Partial<Layout> | null): void {
   if (!next) {
     layout.set(defaultLayout);
@@ -101,4 +104,9 @@ export function applyLayout(next: Partial<Layout> | null): void {
     session: { ...defaultLayout.session, ...next.session },
     machine: { ...defaultLayout.machine, ...next.machine },
   });
+}
+
+/** The person's keys over the defaults (`null` unbinds a command). */
+export function applyKeys(next: Keys | null): void {
+  keys.set({ ...defaultKeys, ...next });
 }

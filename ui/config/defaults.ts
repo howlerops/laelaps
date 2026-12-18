@@ -1,14 +1,21 @@
-// The built-in UI profile (docs/ux/standard.md §11): what the layout and settings files start from.
-// Everything here is plain JSON-able data, so phase 3 can write it out as the defaults of
-// `~/.config/sprite-machine/ui/` and read a person's own files over it. The theme's defaults are
-// ui/theme.json (nsh.json "theme").
+// The built-in UI profile (docs/ux/standard.md §11): what a person's layout, settings and keys
+// start from. The values are ui/schema/defaults/*.json, the same files the hub checks profiles
+// against and `sm ui init` writes, imported here so there is one source; this file only adds their
+// types. The theme's defaults are ui/theme.json (nsh.json "theme"; ui/schema/defaults/theme.json is
+// a copy the hub's tests keep equal).
 
-/** A sidebar section: the "Needs you" list, or the machines with their sessions. */
+import keysJson from "../schema/defaults/keys.json";
+import layoutJson from "../schema/defaults/layout.json";
+import settingsJson from "../schema/defaults/settings.json";
+
+/** A sidebar section the app draws: the "Needs you" list, or the machines with their sessions. (The
+ * schema reserves more ids, `sessions`, `pinned`, `tasks`, `flows`, for later; the app skips them.) */
 export type SidebarSectionId = "needs-you" | "machines";
 /** A group of the phone home: the thread states, then the machines. */
 export type HomeGroupId = "needs_you" | "working" | "idle" | "done" | "failed" | "machines";
-/** What a row can show, in the order given. */
-export type RowField = "status" | "tile" | "title" | "subtitle" | "machine" | "age" | "pill";
+/** What a row can show, in the order given (`branch`, `path` and `agent` are in the schema; rows
+ * show them where the hub sends them). */
+export type RowField = "status" | "tile" | "title" | "subtitle" | "machine" | "age" | "pill" | "branch" | "path" | "agent";
 
 export type Layout = {
   sidebar: {
@@ -43,68 +50,54 @@ export type Layout = {
 /** What a session header's mono line can name. */
 export type SessionMetaField = "path" | "machine" | "agent";
 
-/** A command of the palette that has a shortcut (the `keys.json` of §11: command id → keystroke, in
- * nsh keymap syntax; `mod` is Command on Apple keyboards, Control elsewhere). */
+/** A command that has a shortcut (§11's `keys.json`: command id → keystroke, in nsh keymap syntax;
+ * `mod` is Command on Apple keyboards, Control elsewhere). The ids are the schema's
+ * (ui/schema/keys.json) plus the app's own `session.send`; `command:<id>` names a palette command
+ * from the profile's `commands`. */
 export type CommandId =
   | "palette"
+  | "search"
+  | "session.new"
+  | "session.approve"
+  | "session.deny"
+  | "session.interrupt"
+  | "session.next"
+  | "session.prev"
   | "needs-you.next"
   | "needs-you.prev"
   | "sidebar.toggle"
+  | "pane.toggle"
+  | "theme.toggle"
+  | "settings"
+  | "help"
+  | "sign-out"
   | "session.send"
-  | "session.approve"
-  | "session.deny";
+  | `command:${string}`;
+
+/** Command id → keystroke; `null` unbinds it. */
+export type Keys = Partial<Record<CommandId, string | null>>;
 
 export type Appearance = "system" | "dark" | "light";
 
+/** settings.json (ui/schema/settings.json), every key filled in. */
 export type Settings = {
   appearance: Appearance;
+  /** "default" (the built-in theme) or a key of the profile's `themes`. */
+  theme: string;
+  /** "main" (the built-in layout unless the profile has one by that name) or a key of `layouts`. */
+  layout: string;
+  density: "compact" | "comfortable";
+  /** Multiplies every text size (the theme's `text-*` steps). */
+  fontScale: number;
+  /** Kept for when the app plays sounds; nothing plays yet. */
+  sounds: boolean;
+  times: "relative" | "absolute";
 };
 
-export const defaultLayout: Layout = {
-  sidebar: {
-    width: 260,
-    minWidth: 220,
-    maxWidth: 360,
-    sections: [
-      { id: "needs-you", visible: true },
-      { id: "machines", visible: true },
-    ],
-    row: ["status", "title", "pill", "age"],
-  },
-  home: {
-    groups: [
-      { id: "needs_you", visible: true },
-      { id: "working", visible: true },
-      { id: "idle", visible: true },
-      { id: "done", visible: true },
-      { id: "failed", visible: true },
-      { id: "machines", visible: true },
-    ],
-    row: ["status", "title", "subtitle", "machine", "age"],
-  },
-  session: {
-    meta: ["path", "machine", "agent"],
-    approvalSheet: true,
-  },
-  machine: {
-    row: ["status", "title", "subtitle", "pill", "age"],
-  },
-  wideFrom: 900,
-};
+export const defaultLayout = layoutJson as Layout;
 
-/** The ids and keystrokes match ui/schema/defaults/keys.json (the hub's UI profile), so a person's
- * keys.json applies over these as it is. `session.send` is the app's own (not in that file). */
-export const defaultKeys: Record<CommandId, string> = {
-  palette: "mod+k",
-  "needs-you.next": "mod+j",
-  "needs-you.prev": "mod+shift+j",
-  "sidebar.toggle": "mod+b",
-  "session.send": "mod+enter",
-  // Only while an approval card has the focus (standard §6 ApprovalCard).
-  "session.approve": "a",
-  "session.deny": "d",
-};
+/** The schema's defaults (ui/schema/defaults/keys.json) and the app's own `session.send`, which is
+ * not in that file. `session.approve` / `.deny` only act while an approval card has the focus. */
+export const defaultKeys: Keys = { ...(keysJson as Keys), "session.send": "mod+enter" };
 
-export const defaultSettings: Settings = {
-  appearance: "dark",
-};
+export const defaultSettings = settingsJson as Settings;

@@ -27,7 +27,18 @@
     "process": {
       "env": [
         "SM_HUB",
-        "SM_UI_FIXTURES"
+        "SM_UI_FIXTURES",
+        "SM_UI_SAFE",
+        "SM_UI_CONFIG_DIR"
+      ],
+      "execute": [
+        "sm"
+      ]
+    },
+    "homeDir": true,
+    "fs": {
+      "read": [
+        "${homeDir}/.config/sprite-machine/ui"
       ]
     },
     "openUrl": {

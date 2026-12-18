@@ -27,9 +27,9 @@ import {
   Title,
 } from "../components";
 import { Icon } from "../components/Button";
-import { keyLabel, layout, sidebarHidden } from "../config/ui";
+import { keyLabel, layout, settings, sidebarHidden } from "../config/ui";
 import { type Machine, session, type ThreadRow } from "../hub";
-import { age, groupThreads, machinePresence, STATUS, statusLine, threadStatus } from "../status";
+import { age, groupThreads, machinePresence, rowTime, STATUS, statusLine, threadStatus } from "../status";
 import { answered, go, listError, loaded, machineName, machines, route, threads, titleOf } from "../store";
 import { Approval } from "./Approval";
 
@@ -47,7 +47,7 @@ function rowOf(t: ThreadRow): RowData {
     title: titleOf(t),
     subtitle: statusLine(t),
     machine: machineName(t.machine_id),
-    age: age(t.updated_at),
+    age: rowTime(t.updated_at, settings().times),
     status,
     statusLabel: STATUS[status].label,
     pill: STATUS[status].pill,
