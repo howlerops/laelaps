@@ -7,7 +7,7 @@ import {
   type PortSnapshot,
   type SandboxPort,
 } from "./port";
-import type { BackupHandle, InstanceType } from "./types";
+import type { BackupHandle, InstanceType, StartMode } from "./types";
 
 export type FakeOp =
   | "start"
@@ -23,6 +23,7 @@ export class FakeSandbox implements SandboxPort {
   running = false;
   image: string | null = null;
   instance: InstanceType | null = null;
+  mode: StartMode | null = null;
   readonly snapshots = new Map<string, PortSnapshot>();
   readonly backups = new Map<string, BackupHandle>();
   readonly calls: string[] = [];
@@ -43,11 +44,12 @@ export class FakeSandbox implements SandboxPort {
     }
   }
 
-  async start(opts: { image: string; instance: InstanceType }): Promise<void> {
+  async start(opts: { image: string; instance: InstanceType; mode: StartMode }): Promise<void> {
     this.enter("start");
     this.running = true;
     this.image = opts.image;
     this.instance = opts.instance;
+    this.mode = opts.mode;
   }
 
   async startFromSnapshot(opts: { id: string; instance: InstanceType }): Promise<void> {

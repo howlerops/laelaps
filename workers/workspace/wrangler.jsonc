@@ -33,6 +33,34 @@
   },
 
   "env": {
+    // The sandbox spike's environment (M0-009): `sm-workspace-preview`, deployed, used and deleted
+    // by .github/workflows/sandbox-spike.yml. Same image and bindings as production, but with a
+    // workers.dev URL for `cli spike sandbox-smoke`; its HTTP entry needs the HTTP_TOKEN secret the
+    // workflow sets for that one run. Backups go under preview/ in the same bucket.
+    "preview": {
+      "name": "sm-workspace-preview",
+      "workers_dev": true,
+      "preview_urls": false,
+      "durable_objects": {
+        "bindings": [{ "name": "WORKSPACE", "class_name": "WorkspaceDO" }]
+      },
+      "containers": [
+        {
+          "class_name": "WorkspaceDO",
+          "scheduling_policy": "durable_object",
+          "images": {
+            "workspace": {
+              "dockerfile": "../../images/workspace/Dockerfile",
+              "build_vars": { "SM_SHA256": "__SM_SHA256__" }
+            }
+          }
+        }
+      ],
+      "r2_buckets": [{ "binding": "BACKUPS", "bucket_name": "sm-workspace-backups" }],
+      "vars": {
+        "BACKUP_PREFIX": "preview/backups/"
+      }
+    },
     // Deployed by .github/workflows/deploy-workspace.yml. The name stays `sm-workspace` because
     // the hub binds WORKSPACE by that script_name (crates/hub/wrangler.toml). None of these keys
     // are inherited from the top level, so each is repeated here.
