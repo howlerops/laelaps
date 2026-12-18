@@ -571,10 +571,11 @@ items:
     title: 'Sandbox spike: idle stop → backup → wake → restore; runner tunnel reconnect'
     milestone: M0
     phase: P4
+    status: "done"
     owner: leader
     deps: [M0-018, M0-008a, M0-009, M0-008c, M2B-004, M2-015]
     paths:
-      - 'crates/cli/src/spikes/sandbox_lifecycle*'
+      - 'crates/cli/src/spike_lifecycle.rs'
       - 'docs/spikes/sandbox-lifecycle.md'
     context:
       - 'docs/PLAN-v2-ade.md §4.3 (Workspace lifecycle: Sleep / wake), §4.1 (Staying awake)'
@@ -586,6 +587,19 @@ items:
     verify:
       - 'cargo run -p cli -- spike sandbox-lifecycle --env preview'
       - 'test -s docs/spikes/sandbox-lifecycle.md'
+    evidence: 'Jacob said yes to running it on his account (2026-12-18). sandbox-spike run 50373754328 (main 4ec5616, PR 81) passed in idle mode: five touches over 45 s kept it running; with none it slept 31.7 s after the last touch (sleep time 30 s), backing up /workspace (0.9 s) and /home/runner/.sm (0.5 s) before the stop; the wake restored both and was ready in 0.86 s with the same hash. Keep-alive: the Machine DO touches the Workspace DO when work passes through the tunnel (throttled to 30 s). The runner tunnel reconnect on the live hub is split out as M0-011b. docs/spikes/sandbox-lifecycle.md. Report: docs/ledger/reports/M0-011.md'
+  - id: M0-011b
+    title: 'Live check: after a wake the sandbox runner resumes its tunnel with its resume token and its machine goes online again'
+    milestone: M0
+    phase: P4
+    owner: human
+    status: "blocked"
+    blocked_on: 'human: an admin hub session saved as the repo secret SM_HUB_TOKEN'
+    deps: [M0-011, M1A-016]
+    acceptance:
+      - 'On the production hub: POST /v1/workspaces/{id}/runner starts a sandbox runner whose machine goes online; after it sleeps, POST /v1/workspaces/{id}/runner/wake brings it back and the runner resumes its tunnel (hello with the kept resume token) and its machine is online again; DELETE stops it'
+    verify: []
+    howto: 'Sign in to the hub as the owner, create a session token and save it as the repo secret SM_HUB_TOKEN (never paste it into a chat). Then a leader adds a hub mode to the sandbox-lifecycle spike and runs it.'
 
   - id: M0-012
     title: 'Provide model credentials as a Sprites connector'
@@ -1315,11 +1329,12 @@ items:
     title: 'Deploy `sm --host sandbox`: the Workspace DO starts the image with the runner as entrypoint and a short-lived machine credential (env); the runner dials the hub tunnel'
     milestone: M1a
     phase: P4
+    status: "done"
     size: M
     risk: high
     deps: [M0-008b, M0-008c, M0-009, M2B-004, M2-015]
     paths:
-      - 'crates/runner/src/host/sandbox*'
+      - 'crates/runner/src/host.rs'
       - 'crates/runner/tests/host_sandbox.rs'
       - 'crates/hub/src/workspace_do/credential*'
       - 'crates/hub/tests/workspace_credential.rs'
@@ -1336,6 +1351,19 @@ items:
       - 'cargo test -p runner --test host_sandbox'
       - 'cargo test -p hub --test workspace_credential'
       - 'cargo run -p cli -- runner deploy --env preview --ephemeral'
+    evidence: 'PR 78 (main 9a97bc9), deployed: the hub mints a short-lived credential per start (D1 machines kind sandbox, rotated per start, revoked on stop) and starts the workspace with SM_HUB_URL and SM_MACHINE_CREDENTIAL in env only; `sm --host sandbox` (crates/runner/src/host.rs) takes them out of its environment before harnesses run and dials http://hub.internal. Native tests: runner host_sandbox and host_sandbox_env, hub workspace_credential. PR 81 added the wake path and named Workspace DOs per org. The leader-run check on the live hub is split out as M1A-016b.'
+  - id: M1A-016b
+    title: 'Live check: the hub starts a sandbox runner from the workspace image and its machine goes online'
+    milestone: M1a
+    phase: P4
+    owner: human
+    status: "blocked"
+    blocked_on: 'human: an admin hub session saved as the repo secret SM_HUB_TOKEN'
+    deps: [M1A-016]
+    acceptance:
+      - 'On the production hub: POST /v1/workspaces/{id}/runner with the registered workspace image starts the sandbox, its machine shows online with kind sandbox, and DELETE stops it and revokes the credential'
+    verify: []
+    howto: 'Same SM_HUB_TOKEN as M0-011b; one run covers both.'
 
   - id: M1A-017
     title: 'E2E on the deployed preview env: claude-agent-acp in a sandbox with outbound-handler key injection, driven through the hub'

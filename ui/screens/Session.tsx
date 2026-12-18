@@ -187,7 +187,8 @@ export function Session(props: { id: string }) {
     for (const item of openApprovals()) {
       if (seen.has(item.key)) continue;
       seen.add(item.key);
-      if (useSheet() && !sheetFor()) sheetFor.set(item.key);
+      // A sheet whose approval was answered elsewhere no longer counts as open.
+      if (useSheet() && !sheetItem()) sheetFor.set(item.key);
     }
     return null;
   };
