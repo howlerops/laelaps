@@ -79,10 +79,9 @@ out of the hub's bundle, which the tracer holds under 1 MiB gzip'd; the tracer c
 Worker's bundle against the same budget.
 
 The A2A Worker (`crates/a2a-worker`, M2-004a, Worker `sm-hub-a2a-production`, no public URL)
-serves the A2A routes (client-api.md §5.15) and, since M2-004b, the GitHub sign-in routes
-(`/v1/auth/github/...` and `/auth/github/callback`); the hub forwards them through its `A2A`
-service binding and hands their redirects back unfollowed. So the GitHub sign-in config lives on
-this Worker, not the hub (below). It shares the hub's D1 database and reaches the hub's Thread DOs by
+serves the A2A routes (client-api.md §5.15); the hub forwards them through its `A2A` service
+binding and hands their redirects back unfollowed. (It served the GitHub sign-in from M2-004b until
+the email sign-in replaced it.) It shares the hub's D1 database and reaches the hub's Thread DOs by
 `script_name`, so the two Workers bind each other. The workflow checks whether
 `sm-hub-a2a-production` exists; on the first deploy it deploys `--env bootstrap` (the same Worker
 without the `THREAD` binding) before the hub, and after the hub it deploys `--env production`.
@@ -98,6 +97,47 @@ The agent registry (client-api.md §5.16, M2-004) also runs there. It is the onl
 that fetches URLs an admin gives: outside agents' cards and key sets, after asking
 `cloudflare-dns.com` (DNS-over-HTTPS) where each name points. Nothing to configure.
 
+## Hostname and email sign-in
+
+The hub's own hostname is `hub.howlerops.com`, a Workers Custom Domain declared in
+`[env.production]` (`routes = [{ pattern = "hub.howlerops.com", custom_domain = true }]`): the
+deploy makes the DNS record and the certificate on the `howlerops.com` zone, which must be on the
+same Cloudflare account. `workers_dev = true` keeps the `*.workers.dev` URL answering, so `HUB_URL`
+(the health check) can stay as it is or move to `https://hub.howlerops.com`. CORS is unchanged: the
+app is served by the hub itself (same origin), and the hub sends CORS headers only to loopback pages
+with dev fixtures on (`crates/hub/src/cors.rs`).
+
+Sign-in for the app and the web page is one thing only: an email magic link to one allowed address
+(`crates/hub/src/auth/email.rs`, client-api.md §5.7). `POST /v1/auth/email/start {email}` answers the
+same `202` for every address, and only for the address in the secret `SIGNIN_EMAIL` (trimmed,
+case-insensitive) mails `https://hub.howlerops.com/signin#token=…` (from `HUB_PUBLIC_URL`). The link
+works once, for 15 minutes; the app trades it for a session (`POST /v1/auth/email/redeem`). On a hub
+nobody has bootstrapped, the first sign-in makes the org (`Howlerops`) and its owner with that
+address; on a hub bootstrapped without `user_email`, it gives the sole owner the address. Machines
+still pair with device codes (`sm login`), approved from the signed-in app (Machines, Approve a
+computer, or the `/device?user_code=…` page `sm login` names). `POST /v1/auth/bootstrap`
+(`BOOTSTRAP_OWNER_TOKEN`) stays as the fallback.
+
+The mail goes out through Cloudflare Email Sending: the `send_email` binding `EMAIL` (no
+`allowed_destination_addresses`, so the address stays out of this public repo), from
+`Sprite Machine <hub@howlerops.com>`. Sending is enabled on `howlerops.com` with SPF, DKIM and DMARC.
+A failed send is logged (without the address or the link) and the answer is still `202`. Locally,
+`wrangler dev` writes the mail to a file instead of sending it, and with `DEV_FIXTURES=1` the start
+answer also carries the link (never in production).
+
+Rate limits (D1 windows in `device_attempts`): 5 starts a minute and 20 an hour per
+`CF-Connecting-IP` (`429` with `Retry-After`), and at most 10 sign-in mails an hour hub-wide (past
+that the answer is still `202` and nothing is sent). Expired tokens are purged by the hourly cron.
+
+Removed with it: GitHub sign-in (`/v1/auth/github/authorize`, `/v1/auth/github/token`,
+`/auth/github/callback`; the A2A Worker's `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`,
+`GITHUB_API_BASE` and `BOOTSTRAP_OWNER_GITHUB_LOGIN` are no longer read and can be deleted), the
+browser device-code sign-in (`/v1/auth/device/code`, `/approve`, `/token`) and the sign-in links
+`sm rc` printed (`/v1/devices/signin-links`, `/v1/auth/links/redeem`; `sm rc` now prints the hub's
+address). Their D1 tables (`signin_links`, `browser_pairings` from 0011, `oauth_requests` and
+`oauth_codes` from 0014) are left in place, unused; no migration drops them. `org_invites` and
+`POST /v1/invites` remain, but nothing accepts an invite any more.
+
 Then set the secrets below. Recovery: [dr.md](dr.md). Alerts: [alerts.md](alerts.md).
 
 ## Secrets (after the first deploy, M2-014a)
@@ -111,6 +151,7 @@ wrangler secret put BOOTSTRAP_OWNER_TOKEN --env production # you choose it; used
 wrangler secret put VAPID_PRIVATE_KEY --env production     # Web Push; base64url 32-byte P-256 scalar; the hub derives the public key (M2-011b)
 wrangler secret put ATTACHMENT_SIGNING_KEY --env production # 32 random bytes, hex; HMAC key for signed attachment URLs (crates/hub/src/attachments)
 wrangler secret put FLEET_TOKEN_KEY --env production       # 32 random bytes, hex; key for fleet tokens (crates/hub/src/fleet)
+wrangler secret put SIGNIN_EMAIL --env production          # the one email address that may sign in (you@example.com); never in the repo
 ```
 
 Generate them without printing the values, for example:
@@ -123,17 +164,13 @@ openssl ecparam -name prime256v1 -genkey -noout | openssl ec -outform DER 2>/dev
 ```
 
 Without `ATTACHMENT_SIGNING_KEY` the attachment routes fail closed; without `VAPID_PRIVATE_KEY` no
-pushes are sent.
+pushes are sent; without `SIGNIN_EMAIL` the email sign-in answers `503 not_configured` and only the
+bootstrap can make a session.
 
-GitHub sign-in (M2-003d) is served by the A2A Worker (M2-004b), so its config goes there, in
-`crates/a2a-worker`:
-
-```
-wrangler secret put GITHUB_CLIENT_SECRET --env production  # the OAuth App's client secret
-```
-
-and the vars `GITHUB_CLIENT_ID` and, if set, `HUB_PUBLIC_URL` in its `[env.production.vars]`.
-Var `BOOTSTRAP_OWNER_GITHUB_LOGIN` (optional, M2-003f): set it to the GitHub login of the first owner in the A2A Worker's `[env.production.vars]`; that owner's first GitHub sign-in then makes them the owner, however old their account is. Once they have signed in, the var does nothing more.
+`HUB_PUBLIC_URL` is a plain var in `[env.production.vars]` (`https://hub.howlerops.com`), in both
+`crates/hub/wrangler.toml` and `crates/a2a-worker/wrangler.toml`. `SIGNIN_EMAIL` is read with
+`env.var()`, which returns secrets too; do not also add it as a var (a var and a secret with the
+same name clash on deploy).
 
 Generate the master key with `openssl rand -base64 32`. Never paste any of these into chat,
 a commit, a log or the ledger.
