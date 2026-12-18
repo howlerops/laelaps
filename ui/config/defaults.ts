@@ -26,9 +26,33 @@ export type Layout = {
     /** The fields of a session row on the phone home. */
     row: RowField[];
   };
+  session: {
+    /** What the mono line under a session's title names, in order ("path · machine · agent"). */
+    meta: SessionMetaField[];
+    /** Phones: an open approval comes up as a bottom sheet over the transcript. */
+    approvalSheet: boolean;
+  };
+  machine: {
+    /** The fields of a session row on a machine's page. */
+    row: RowField[];
+  };
   /** Below this width (points) the app is a navigation stack; at or above it, two panes. */
   wideFrom: number;
 };
+
+/** What a session header's mono line can name. */
+export type SessionMetaField = "path" | "machine" | "agent";
+
+/** A command of the palette that has a shortcut (the `keys.json` of §11: command id → keystroke, in
+ * nsh keymap syntax; `mod` is Command on Apple keyboards, Control elsewhere). */
+export type CommandId =
+  | "palette"
+  | "needs-you.next"
+  | "needs-you.prev"
+  | "sidebar.toggle"
+  | "session.send"
+  | "session.approve"
+  | "session.deny";
 
 export type Appearance = "system" | "dark" | "light";
 
@@ -58,7 +82,27 @@ export const defaultLayout: Layout = {
     ],
     row: ["status", "title", "subtitle", "machine", "age"],
   },
+  session: {
+    meta: ["path", "machine", "agent"],
+    approvalSheet: true,
+  },
+  machine: {
+    row: ["status", "title", "subtitle", "pill", "age"],
+  },
   wideFrom: 900,
+};
+
+/** The ids and keystrokes match ui/schema/defaults/keys.json (the hub's UI profile), so a person's
+ * keys.json applies over these as it is. `session.send` is the app's own (not in that file). */
+export const defaultKeys: Record<CommandId, string> = {
+  palette: "mod+k",
+  "needs-you.next": "mod+j",
+  "needs-you.prev": "mod+shift+j",
+  "sidebar.toggle": "mod+b",
+  "session.send": "mod+enter",
+  // Only while an approval card has the focus (standard §6 ApprovalCard).
+  "session.approve": "a",
+  "session.deny": "d",
 };
 
 export const defaultSettings: Settings = {

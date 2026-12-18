@@ -594,12 +594,12 @@ items:
     phase: P4
     owner: human
     status: "blocked"
-    blocked_on: 'human: an admin hub session saved as the repo secret SM_HUB_TOKEN'
+    blocked_on: 'human: a run from Jacob''s Mac with his owner session (the steps are on M0-011b)'
     deps: [M0-011, M1A-016]
     acceptance:
       - 'On the production hub: POST /v1/workspaces/{id}/runner starts a sandbox runner whose machine goes online; after it sleeps, POST /v1/workspaces/{id}/runner/wake brings it back and the runner resumes its tunnel (hello with the kept resume token) and its machine is online again; DELETE stops it'
     verify: []
-    howto: 'Sign in to the hub as the owner, create a session token and save it as the repo secret SM_HUB_TOKEN (never paste it into a chat). Then a leader adds a hub mode to the sandbox-lifecycle spike and runs it.'
+    howto: 'Run from your Mac (one run covers M1A-016b too; about 5 minutes of standard-2 container time). HUB is the repo variable HUB_URL. Keep every token in a shell variable and never print or paste it. 1) Owner session: if the hub has never been set up, POST $HUB/v1/auth/bootstrap with header authorization: Bearer <your BOOTSTRAP_OWNER_TOKEN> and body {"org_name":"Howlerops","user_name":"Jacob"}; the answer''s token is your owner session (it works once; a 409 means it was done before, so use the owner session from then). 2) Start: POST $HUB/v1/workspaces/ws-live-1/runner with authorization: Bearer <session> and body {"image":"workspace","instance":"standard-2","sleep_after_ms":60000}; note machine_id and that the answer holds no credential. 3) Online: poll GET $HUB/v1/machines every 5 s for up to 3 minutes until that machine shows kind sandbox and presence.state online (M1A-016b). 4) Sleep: send nothing; within about 2 minutes its presence goes offline. 5) Wake: POST $HUB/v1/workspaces/ws-live-1/runner/wake (no body); poll GET /v1/machines until it is online again, which shows the runner kept its resume token across the sleep (M0-011b). 6) Stop: DELETE $HUB/v1/workspaces/ws-live-1/runner; the answer revokes the credential and the machine goes offline. Report the times for steps 3 to 5 and any error answer.'
 
   - id: M0-012
     title: 'Provide model credentials as a Sprites connector'
@@ -1358,12 +1358,12 @@ items:
     phase: P4
     owner: human
     status: "blocked"
-    blocked_on: 'human: an admin hub session saved as the repo secret SM_HUB_TOKEN'
+    blocked_on: 'human: a run from Jacob''s Mac with his owner session (the steps are on M0-011b)'
     deps: [M1A-016]
     acceptance:
       - 'On the production hub: POST /v1/workspaces/{id}/runner with the registered workspace image starts the sandbox, its machine shows online with kind sandbox, and DELETE stops it and revokes the credential'
     verify: []
-    howto: 'Same SM_HUB_TOKEN as M0-011b; one run covers both.'
+    howto: 'Covered by the M0-011b run from your Mac (step 3).'
 
   - id: M1A-017
     title: 'E2E on the deployed preview env: claude-agent-acp in a sandbox with outbound-handler key injection, driven through the hub'
@@ -8700,6 +8700,32 @@ items:
       - 'Two panes at 900 points and wider, a navigation stack below; the old row of bordered buttons and the [Inbox] tabs are gone'
       - 'The layout and settings defaults are plain data in one module; the theme goes through setTheme'
       - 'ui tests and ui/e2e pass headless, in the terminal host and in Chrome; screenshots at 1440x900 and 390x844, dark and light'
+    verify:
+      - 'cd ui && nsh check'
+      - 'bash ui/e2e/run.sh'
+
+  - id: UX-002
+    title: 'UI rebuild phase 2: session, approvals, machines, approve a computer, members, settings, keyboard'
+    milestone: M7
+    phase: P4
+    lane: client
+    priority: 1
+    owner: worker
+    status: "review"
+    evidence: 'PR ui/screens. Session (screens/Session.tsx): header with the Needs you pill, the mono path · machine · agent line and Live, Stop and an overflow menu; components/Transcript.tsx in Geist Mono 13 (prompt rows, ⏺ bullets for replies (TextView) and tool calls with their command, diff on diff-add/diff-del and output, Worked for … footers) over transcript.ts (ToolCallArgs, ToolCallResult, Activity diff and terminal, run times); ApprovalCard with command block, risk line, Deny/Allow and A/D on focus, a bottom sheet with 48 px pills on phones; the composer (mono input, attach and photo icon buttons, Cmd/Ctrl+Enter, hint, queued/outbox rows with Sending… and Failed · Retry, attachment chips). Machine page (screens/Machine.tsx). Approve a computer as a Dialog / Sheet with OtpInput and the origin panel (screens/Device.tsx; the link''s code is still only shown). Members as a Settings sub-page with role Select and Remove behind a destructive confirm dialog, no invite UI (screens/Members.tsx). Settings with a Switch, a System/Dark/Light segmented control and a Members row. Keyboard: sidebar arrows, Cmd/Ctrl+J and Shift+J, Cmd/Ctrl+B sidebar, palette of every action, session and machine with platform key labels (⌘K on a Mac in a browser too). App mark tile in sign-in and the sidebar header. Layout keys session.meta, session.approvalSheet, machine.row and defaultKeys in ui/config/defaults.ts. Report: docs/ledger/reports/UX-002.md'
+    blocked_on: null
+    deps: [UX-001]
+    context:
+      - 'docs/ux/standard.md'
+      - 'docs/ledger/reports/UX-001.md'
+    paths:
+      - 'ui/**'
+      - 'docs/ux/**'
+    acceptance:
+      - 'Session, Machines, Approve a computer, Members and Settings follow standard §5–§7 on wide, phone and terminal hosts'
+      - 'Existing behaviours and test ids kept (photo/attach, stop, pending tasks, outbox, the anti-phishing device flow); no invite UI'
+      - 'Sidebar arrows, next/previous needs-you shortcuts and a palette with every action and session; ⌘K shown on Macs on the web'
+      - 'ui tests and ui/e2e pass headless, in the terminal host and in Chrome; real-page screenshots at 2x'
     verify:
       - 'cd ui && nsh check'
       - 'bash ui/e2e/run.sh'

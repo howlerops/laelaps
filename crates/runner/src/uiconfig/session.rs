@@ -163,14 +163,65 @@ async fn post_json(hub: &str, path: &str, body: &Value) -> Result<(u16, Value)> 
     Ok((status, body))
 }
 
+/// Turns terminal echo off on stdin while it lives (the pasted sign-in link is a secret, like a
+/// password). `None` when stdin is not a terminal, or on platforms without termios: the line is
+/// then read as is.
+pub struct EchoOff {
+    #[cfg(unix)]
+    saved: libc::termios,
+}
+
+impl EchoOff {
+    #[cfg(unix)]
+    pub fn stdin() -> Option<Self> {
+        let fd = libc::STDIN_FILENO;
+        // SAFETY: `isatty` only inspects the descriptor.
+        if unsafe { libc::isatty(fd) } != 1 {
+            return None;
+        }
+        let mut term = std::mem::MaybeUninit::<libc::termios>::uninit();
+        // SAFETY: `tcgetattr` writes the whole struct when it returns 0, which is checked.
+        if unsafe { libc::tcgetattr(fd, term.as_mut_ptr()) } != 0 {
+            return None;
+        }
+        // SAFETY: initialised by the successful `tcgetattr` above.
+        let saved = unsafe { term.assume_init() };
+        let mut quiet = saved;
+        // Echo off, line editing (ICANON) kept, so a paste and Enter still read one line.
+        quiet.c_lflag &= !(libc::ECHO | libc::ECHONL);
+        // SAFETY: `quiet` is a complete termios read from this descriptor, changed in place.
+        if unsafe { libc::tcsetattr(fd, libc::TCSANOW, &quiet) } != 0 {
+            return None;
+        }
+        Some(Self { saved })
+    }
+
+    #[cfg(not(unix))]
+    pub fn stdin() -> Option<Self> {
+        None
+    }
+}
+
+impl Drop for EchoOff {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        // SAFETY: restores the settings read from this descriptor in `stdin`.
+        unsafe {
+            libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &self.saved);
+        }
+    }
+}
+
 /// `sm ui login`: email sign-in (client-api.md §5.7). `email` is asked for when `None`; the link
-/// is read from `input` unless the hub hands it back (a local hub with `DEV_FIXTURES=1`).
+/// is read from `input` unless the hub hands it back (a local hub with `DEV_FIXTURES=1`). With
+/// `hide_paste`, the link is read with the terminal's echo off ([`EchoOff`]) when stdin is one.
 pub async fn login(
     hub: &str,
     email: Option<String>,
     store: &SessionStore,
     input: &mut impl BufRead,
     out: &mut impl Write,
+    hide_paste: bool,
 ) -> Result<Session> {
     let email = match email {
         Some(email) => email,
@@ -200,10 +251,23 @@ pub async fn login(
                 out,
                 "If {email} may sign in to {hub}, a sign-in link is on its way (valid 15 minutes)."
             )?;
-            write!(out, "Paste the link (or the token after token=): ")?;
+            let echo_off = if hide_paste { EchoOff::stdin() } else { None };
+            if echo_off.is_some() {
+                write!(
+                    out,
+                    "Paste the link (or the token after token=; it is not shown): "
+                )?;
+            } else {
+                write!(out, "Paste the link (or the token after token=): ")?;
+            }
             out.flush()?;
             let mut line = String::new();
-            input.read_line(&mut line)?;
+            let read = input.read_line(&mut line);
+            if echo_off.is_some() {
+                drop(echo_off);
+                writeln!(out)?;
+            }
+            read?;
             token_from_paste(&line).ok_or_else(|| anyhow!("that is not a sign-in link"))?
         }
     };

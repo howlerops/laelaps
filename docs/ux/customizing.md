@@ -64,7 +64,7 @@ so. Run `sm ui pull` (it commits your files first, then writes the hub's copy, s
 
 The UI profile belongs to you, not to a machine. `sm login` pairs a machine and stores a machine
 credential, which the hub does not accept for your profile. So `sm ui login` signs you in the way
-the app does: it asks the hub to mail you a sign-in link, and you paste the link (or the token
+the app does: it asks the hub to mail you a sign-in link, and you paste the link (not shown on screen) (or the token
 after `token=`). The session lasts 7 days and is kept in the macOS Keychain or in
 `~/.config/sm/session.json` (mode 0600), never in the UI folder. `sm ui logout` ends it. The hub
 is `--hub <url>`, else the one you signed in to, else the one `sm login` paired with.

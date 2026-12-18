@@ -49,8 +49,8 @@ summary and its `sandbox-lifecycle` artifact.
 
 - **Runner tunnel reconnect.** The spike runs in idle mode against the preview Worker alone, so
   it shows the state the runner needs survives a sleep, not that the runner resumes its tunnel
-  on the live hub. That check needs an admin hub session in the repo (secret `SM_HUB_TOKEN`)
-  and is M0-011b.
+  on the live hub. That check is M0-011b: Jacob runs it from his Mac with his owner session, by
+  the steps on M0-011b in docs/ledger/STATUS.md.
 - **Silent long tool calls.** A tool call that sends nothing for longer than the sleep time
   can still be put to sleep under it. The default sleep time is 10 minutes; a longer
   `sleep_after_ms` on start is the answer for such work.

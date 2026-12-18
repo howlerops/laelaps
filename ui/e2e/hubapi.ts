@@ -150,3 +150,16 @@ export async function computer(path: string, body: unknown = {}, timeout = 30000
   if (reply.body?.error) throw new Error(`rc-runner: ${reply.body.error}`);
   return reply.body;
 }
+
+/** The labels a screen reader reads, in screen order (the transcript's rows say "You: …" and
+ * "Agent: …"; their text is drawn without the prefix). */
+export async function spoken(app: { accessibility: (selector?: string) => unknown }): Promise<string[]> {
+  const out: string[] = [];
+  const walk = (node: any) => {
+    if (!node) return;
+    if (typeof node.label === "string" && node.label) out.push(node.label);
+    for (const child of node.children ?? []) walk(child);
+  };
+  walk(await app.accessibility());
+  return out;
+}

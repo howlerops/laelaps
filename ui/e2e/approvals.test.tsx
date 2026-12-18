@@ -48,9 +48,11 @@ test("Deny in the transcript answers with the reject option and shows it resolve
   const app = await open(APP, { storage: storage(await session()), network: "live" });
   await app.waitFor(`text:${title}`, { timeout: 15000 });
   await app.press(`id:open-${thread}`);
-  await app.waitFor(`text:${title}: needs you`, { timeout: 15000 });
+  // On a phone the approval comes up as a bottom sheet over the transcript.
+  await app.waitFor("id:approval-int_d", { timeout: 15000 });
   await app.press("id:answer-int_d-reject");
-  await app.waitFor(`text:${title}: Deny`, { timeout: 15000 });
+  await app.waitFor("id:answered-int_d", { timeout: 15000 });
+  await app.waitFor("text:Deny", { timeout: 15000 });
   expect((await pendingOf(thread)).length).toBe(0);
 });
 

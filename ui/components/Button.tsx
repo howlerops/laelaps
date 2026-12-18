@@ -5,25 +5,43 @@
 import type { JSX } from "nsh";
 import { Image, platform, Text, View } from "nsh";
 import { Button as BaseButton, Tooltip } from "nsh/base";
+import attach from "../icons/attach.svg";
 import back from "../icons/back.svg";
 import chevron from "../icons/chevron.svg";
+import chevronDown from "../icons/chevron-down.svg";
 import close from "../icons/close.svg";
-import mark from "../icons/mark.svg";
+import image from "../icons/image.svg";
 import more from "../icons/more.svg";
 import plus from "../icons/plus.svg";
 import search from "../icons/search.svg";
 import settingsIcon from "../icons/settings.svg";
+import sidebar from "../icons/sidebar.svg";
 
-const ICONS = { back, chevron, close, mark, more, plus, search, settings: settingsIcon } as const;
+const ICONS = {
+  attach,
+  back,
+  chevron,
+  "chevron-down": chevronDown,
+  close,
+  image,
+  more,
+  plus,
+  search,
+  settings: settingsIcon,
+  sidebar,
+} as const;
 const GLYPHS: Record<IconName, string> = {
+  attach: "+",
   back: "‹",
   chevron: "›",
+  "chevron-down": "▾",
   close: "×",
-  mark: "◧",
+  image: "▣",
   more: "⋯",
   plus: "+",
   search: "⌕",
   settings: "⚙",
+  sidebar: "◧",
 };
 export type IconName = keyof typeof ICONS;
 
@@ -64,12 +82,15 @@ export type ButtonProps = {
   busy?: boolean;
   testID?: string;
   accessibilityLabel?: string;
+  /** A muted key hint after the label ("A", "⌘↵"), desktops only. */
+  hint?: string;
   class?: string;
   onPress?: () => void;
 };
 
 export function Button(props: ButtonProps) {
   const variant = () => props.variant ?? "secondary";
+  const onInk = () => variant() === "primary" || variant() === "destructive";
   return (
     <BaseButton
       testID={props.testID}
@@ -88,27 +109,43 @@ export function Button(props: ButtonProps) {
       )}
     >
       <If when={props.icon}>
-        <Icon name={props.icon!} tone={variant() === "primary" || variant() === "destructive" ? "primary-foreground" : "foreground"} />
+        <Icon name={props.icon!} tone={onInk() ? "primary-foreground" : "foreground"} />
       </If>
       <If when={props.label}>
         <Text>{props.label}</Text>
+      </If>
+      <If when={props.hint && platform.desktop}>
+        <Text class={join("font-mono text-label", onInk() ? "text-primary-foreground/60" : "text-muted-foreground")}>{props.hint}</Text>
       </If>
       {props.children}
     </BaseButton>
   );
 }
 
-/** A 28 px square ghost button with one icon; its label is the tooltip on desktops and what screen
- * readers say. */
-export function IconButton(props: { icon: IconName; label: string; testID?: string; onPress?: () => void; disabled?: boolean; class?: string }) {
+/** A 28 px square ghost button with one icon (44 px round with `large`); its label is the tooltip on
+ * desktops and what screen readers say. */
+export function IconButton(props: {
+  icon: IconName;
+  label: string;
+  testID?: string;
+  onPress?: () => void;
+  disabled?: boolean;
+  class?: string;
+  large?: boolean;
+}) {
   return (
     <BaseButton
       testID={props.testID}
       disabled={props.disabled}
       accessibilityLabel={props.label}
       onPress={props.onPress}
-      hitSlop={8}
-      class={join("size-7 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent active:bg-accent disabled:opacity-40", FOCUS, props.class)}
+      hitSlop={props.large ? 0 : 8}
+      class={join(
+        props.large ? "size-11 rounded-full" : "size-7 rounded-sm",
+        "items-center justify-center text-muted-foreground hover:bg-accent active:bg-accent disabled:opacity-40",
+        FOCUS,
+        props.class,
+      )}
       tooltip={
         platform.desktop ? (
           <Tooltip placement="bottom" class="rounded-sm border border-border bg-popover px-2 py-1 shadow-lg">
@@ -119,6 +156,18 @@ export function IconButton(props: { icon: IconName; label: string; testID?: stri
     >
       <Icon name={props.icon} tone="muted-foreground" />
     </BaseButton>
+  );
+}
+
+/** The app mark (standard §5, §7): a rounded tile with an "S" in `primary-fg` on `primary`; 32 px
+ * on the sign-in card, 20 px in the sidebar's header. */
+export function AppMark(props: { size?: "sm" | "lg" }) {
+  if (platform.idiom === "terminal") return <Text class="font-semibold text-foreground">S</Text>;
+  const lg = props.size === "lg";
+  return (
+    <View accessibilityElementsHidden class={join("items-center justify-center bg-primary", lg ? "size-8 rounded-md" : "size-5 rounded-sm")}>
+      <Text class={join("font-semibold leading-[1.2] text-primary-foreground", lg ? "text-input" : "text-label")}>S</Text>
+    </View>
   );
 }
 

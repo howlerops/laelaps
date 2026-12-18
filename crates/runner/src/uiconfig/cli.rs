@@ -258,6 +258,7 @@ pub async fn run(args: Args, stores: &Stores, out: &mut impl Write) -> Result<()
                 &stores.sessions,
                 &mut stdin.lock(),
                 out,
+                true,
             )
             .await?;
         }
