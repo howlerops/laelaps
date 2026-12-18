@@ -221,23 +221,11 @@ pub struct StatusResponse {
     /// When it sleeps if nothing happens before then.
     #[serde(default)]
     pub idle_at: Option<u64>,
-    /// The last sleep and wake steps, oldest first.
+    /// The last sleep and wake steps, oldest first: `{event, at, dir?, ms?, error?}` with
+    /// `event` one of `backup`, `stop`, `sleep_failed`, `wake_start`, `wake_restore`,
+    /// `wake_ready`. Kept as JSON: the hub only passes them on.
     #[serde(default)]
-    pub sleep_log: Vec<SleepEvent>,
-}
-
-/// One sleep or wake step (`SleepEvent`): `backup`, `stop`, `sleep_failed`, `wake_start`,
-/// `wake_restore`, `wake_ready`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SleepEvent {
-    pub event: String,
-    pub at: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dir: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ms: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
+    pub sleep_log: Vec<serde_json::Value>,
 }
 
 /// `TouchRequest`: the empty object. Keeps a running workspace awake.
@@ -492,4 +480,22 @@ pub trait WorkspaceControl {
         req: TouchRequest,
     ) -> impl Future<Output = Result<TouchResponse, WorkspaceError>>;
     fn wake(&self, req: WakeRequest) -> impl Future<Output = Result<WakeResponse, WorkspaceError>>;
+
+    /// Whether the workspace is asleep. The binding reads that one field, so the Worker carries
+    /// no `StatusResponse` decoder for it (the hub's bundle has a size limit).
+    fn asleep(&self) -> impl Future<Output = Result<bool, WorkspaceError>> {
+        async { Ok(self.status(StatusRequest {}).await?.asleep) }
+    }
+
+    /// [`WorkspaceControl::wake`] with the answer kept as JSON, which the hub only passes on.
+    fn wake_json(
+        &self,
+        req: WakeRequest,
+    ) -> impl Future<Output = Result<serde_json::Value, WorkspaceError>> {
+        async {
+            let woken = self.wake(req).await?;
+            serde_json::to_value(woken)
+                .map_err(|e| WorkspaceError::new(ErrorCode::Internal, e.to_string()))
+        }
+    }
 }

@@ -701,8 +701,8 @@ fn a_wake_gives_a_new_credential_and_keeps_the_resume_token() {
     let woken = wake(&db, &machines, &ws, later).expect("wake");
     assert_eq!(woken.machine_id, machine_id);
     assert_eq!(woken.expires_ms, later + CREDENTIAL_TTL_MS);
-    assert_eq!(woken.wake.state, WorkspaceState::Running);
-    assert_eq!(woken.wake.restored, 2);
+    assert_eq!(woken.wake["state"], json!("running"));
+    assert_eq!(woken.wake["restored"], json!(2));
 
     let second = credential_of(&ws);
     assert_ne!(first, second);
@@ -781,4 +781,14 @@ fn only_a_sleeping_workspace_wakes_and_only_for_an_admin() {
     .expect_err("a member cannot wake it");
     assert_eq!(error.status, 403);
     assert!(ws.inner.asleep());
+}
+
+#[test]
+fn each_org_has_its_own_workspace_object() {
+    use hub::workspace_do::credential::workspace_object;
+    assert_ne!(
+        workspace_object("org_a", "ws_1"),
+        workspace_object("org_b", "ws_1")
+    );
+    assert_eq!(workspace_object("org_a", "ws_1"), "org_a:ws_1");
 }

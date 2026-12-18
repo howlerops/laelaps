@@ -21,8 +21,8 @@ use std::future::Future;
 use serde_json::{Value, json};
 
 use super::{
-    InstanceType, SecretEnv, StartMode, StartRequest, StartResponse, StatusRequest, StopRequest,
-    WakeRequest, WakeResponse, WorkspaceControl, WorkspaceError, valid_workspace_id,
+    InstanceType, SecretEnv, StartMode, StartRequest, StartResponse, StopRequest, WakeRequest,
+    WorkspaceControl, WorkspaceError, valid_workspace_id,
 };
 use crate::audit::{self, Event};
 use crate::auth::Principal;
@@ -78,6 +78,12 @@ pub trait SandboxMachines {
 pub fn sandbox_machine_id(org_id: &str, workspace_id: &str) -> String {
     let digest = hash(&format!("{org_id}\n{workspace_id}"));
     format!("mch_ws_{}", &digest[..24])
+}
+
+/// The name of `workspace_id`'s Workspace DO in `org_id`. The namespace is the whole hub's, so
+/// the org is part of the name, as it is of the sandbox machine id.
+pub fn workspace_object(org_id: &str, workspace_id: &str) -> String {
+    format!("{org_id}:{workspace_id}")
 }
 
 /// The container env of a runner start. The credential appears here and nowhere else.
@@ -285,7 +291,8 @@ pub async fn start_runner(
 pub struct RunnerWake {
     pub machine_id: String,
     pub expires_ms: u64,
-    pub wake: WakeResponse,
+    /// The DO's `WakeResponse`, as JSON: `{state, restored, wakeMs}`.
+    pub wake: Value,
 }
 
 impl RunnerWake {
@@ -294,9 +301,9 @@ impl RunnerWake {
         json!({
             "machine_id": self.machine_id,
             "credential_expires_ms": self.expires_ms,
-            "state": self.wake.state,
-            "restored": self.wake.restored,
-            "wake_ms": self.wake.wake_ms,
+            "state": self.wake.get("state"),
+            "restored": self.wake.get("restored"),
+            "wake_ms": self.wake.get("wakeMs"),
         })
     }
 }
@@ -330,11 +337,7 @@ pub async fn wake_runner(
     .await?;
     // Ask first: a wake of a running workspace would replace (and then revoke) the credential
     // its runner is using.
-    let status = workspace
-        .status(StatusRequest {})
-        .await
-        .map_err(workspace_failure)?;
-    if !status.asleep {
+    if !workspace.asleep().await.map_err(workspace_failure)? {
         return Err(ApiError::new(
             409,
             "invalid_state",
@@ -352,7 +355,7 @@ pub async fn wake_runner(
         expires_ms,
     } = issued;
     drop(credential);
-    match workspace.wake(request).await {
+    match workspace.wake_json(request).await {
         Ok(wake) => Ok(RunnerWake {
             machine_id,
             expires_ms,

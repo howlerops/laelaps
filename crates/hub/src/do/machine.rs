@@ -492,20 +492,20 @@ impl Machine {
     /// workspace. A failed touch only loses this one.
     async fn keep_workspace_awake(&self) {
         let Ok(core) = self.core() else { return };
-        let Some(workspace_id) = core.borrow().state().workspace_id.clone() else {
-            return;
+        let object = {
+            let core = core.borrow();
+            let state = core.state();
+            let Some(workspace_id) = &state.workspace_id else {
+                return;
+            };
+            crate::workspace_do::credential::workspace_object(&state.org_id, workspace_id)
         };
         if !self.touches.due(now_ms()) {
             return;
         }
-        let workspace =
-            crate::workspace_do::binding::WorkspaceDoBinding::new(&self.env, &workspace_id);
-        if let Err(error) = crate::workspace_do::WorkspaceControl::touch(
-            &workspace,
-            crate::workspace_do::TouchRequest {},
-        )
-        .await
-        {
+        // Only the call matters: its answer is not read.
+        let workspace = crate::workspace_do::binding::WorkspaceDoBinding::new(&self.env, &object);
+        if let Err(error) = workspace.post_raw("touch", "{}").await {
             worker::console_log!("machine: keeping workspace awake: {}", error.message);
         }
     }

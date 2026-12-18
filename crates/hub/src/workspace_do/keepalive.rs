@@ -13,8 +13,6 @@
 
 use std::cell::Cell;
 
-use serde::Deserialize;
-
 /// At most one touch per 30 seconds per Machine DO.
 pub const TOUCH_EVERY_MS: u64 = 30_000;
 
@@ -36,12 +34,13 @@ const WORK_FRAMES: &[&str] = &[
 
 /// Whether a runner frame (tunnel JSON text) carries work. Unreadable text does not.
 pub fn keeps_awake(text: &str) -> bool {
-    #[derive(Deserialize)]
-    struct Tag<'a> {
-        #[serde(borrow)]
-        t: std::borrow::Cow<'a, str>,
-    }
-    serde_json::from_str::<Tag<'_>>(text).is_ok_and(|tag| WORK_FRAMES.contains(&tag.t.as_ref()))
+    // A `Value` parse reuses code the Worker already has; a struct of its own would add more.
+    serde_json::from_str::<serde_json::Value>(text).is_ok_and(|frame| {
+        frame
+            .get("t")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|tag| WORK_FRAMES.contains(&tag))
+    })
 }
 
 /// Throttles touches: [`Throttle::due`] says yes at most once per [`TOUCH_EVERY_MS`].

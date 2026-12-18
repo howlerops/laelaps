@@ -129,4 +129,16 @@ impl WorkspaceControl for WorkspaceDoBinding<'_> {
     async fn wake(&self, req: WakeRequest) -> Result<WakeResponse, WorkspaceError> {
         self.call("wake", &req).await
     }
+
+    async fn asleep(&self) -> Result<bool, WorkspaceError> {
+        let status: serde_json::Value = self.call("status", &StatusRequest {}).await?;
+        Ok(status
+            .get("asleep")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false))
+    }
+
+    async fn wake_json(&self, req: WakeRequest) -> Result<serde_json::Value, WorkspaceError> {
+        self.call("wake", &req).await
+    }
 }
