@@ -8730,6 +8730,37 @@ items:
       - 'cd ui && nsh check'
       - 'bash ui/e2e/run.sh'
 
+  - id: UX-003
+    title: 'UI rebuild phase 3: load and apply the UI profile (hub, cache, local folder), safe mode, reset'
+    milestone: M7
+    phase: P4
+    lane: client
+    priority: 1
+    owner: worker
+    status: "review"
+    evidence: 'PR ui/profile-apply. ui/schema/layout.json gains session (meta, approvalSheet) and machine (row), with defaults, fixtures (valid/warm.json, invalid-schema/bad-session-layout.json) and the hub check (uiprofile/validate.rs LAYOUT_KEYS, SESSION_META) held to the schema by tests. ui/config/defaults.ts imports ui/schema/defaults/*.json (one source). ui/config/profile.ts: GET /v1/ui/profile with If-None-Match after sign-in, on coming to the front and every 5 min; cache with ETag applied at launch; per-layer shape checks and apply (settings incl. fontScale, density, times; theme by name over the built-in one, refused with a toast on a TypeError or a hidden focus ring/text; layout; keys rebinding live; palette commands, prompt to a session, sm only on local hosts); in-app appearance wins until the next version; safe mode (?safe, SM_UI_SAFE=1) with a banner; Reset to defaults (DELETE after a confirm); "UI profile applied" announced once per version. ui/config/folder.ts reads ~/.config/sprite-machine/ui (SM_UI_CONFIG_DIR) by the CLI''s assembly rules and polls it; nsh.json grants homeDir, fs.read of that folder, env SM_UI_SAFE/SM_UI_CONFIG_DIR and execute sm. Report: docs/ledger/reports/UX-003.md'
+    blocked_on: null
+    deps: [UX-002, M7-016]
+    context:
+      - 'docs/ux/standard.md'
+      - 'docs/specs/client-api.md'
+      - 'docs/ledger/reports/UX-002.md'
+      - 'docs/ledger/reports/M7-016.md'
+    paths:
+      - 'ui/**'
+      - 'crates/hub/src/uiprofile/**'
+      - 'docs/ux/**'
+    acceptance:
+      - 'The app applies a hub profile (theme, layout, keys, commands) after sign-in and on focus, from cache at launch, 304 while unchanged, defaults on 404'
+      - 'A bad layer is skipped with a toast and never blanks the app; the theme shown stays on a refused theme'
+      - 'Safe mode (?safe, SM_UI_SAFE=1) with its banner; Settings shows the source, Reset and How to customize'
+      - 'Local hosts read the UI folder by the CLI''s rules and prefer it to the hub'
+      - 'ui tests and ui/e2e pass headless, in the terminal host and in Chrome; cargo fmt, clippy and the uiprofile tests pass'
+    verify:
+      - 'cd ui && nsh check'
+      - 'bash ui/e2e/run.sh'
+      - 'cargo test -p hub --lib -- uiprofile'
+
   - id: M7-010
     title: "Freeze crates/client-gpui on branch gpui-final; remove it and its CI jobs from main"
     milestone: M7

@@ -281,14 +281,34 @@ the default the files start from, not a ceiling.
 
 | Host | Reads the files from | When it applies |
 | --- | --- | --- |
-| `sm ui` (terminal), desktop window | the folder itself | on save (file watch), through nsh `setTheme()` for themes and a signal per layout file |
-| Web page (`hub.howlerops.com`) and phones | the hub: the person's synced copy | on `sm ui push`, live over the subscription the app already holds |
+| `sm ui` (terminal), desktop window | the folder itself (`SM_UI_CONFIG_DIR`, else `~/.config/sprite-machine/ui`); the hub's copy when there is no folder | on save: nsh has no file watcher, so the app polls the files' sizes and times every 1.5 s and applies the folder again when they change |
+| Web page (`hub.howlerops.com`) and phones | the hub: the person's synced copy | after sign-in, when the app comes back to the front, and every 5 minutes while it is in front (`GET /v1/ui/profile` with `If-None-Match`: a `304` while nothing changed); the hub has no per-user channel to push it |
 
 `sm ui push` (an agent can run it) runs `sm ui check`, then uploads the declarative files
 (settings, keys, themes, layouts, commands) to the hub as the signed-in user's UI profile:
 one JSON document per user, at most 256 KB, validated again by the hub against the same
 schemas. The web and phone apps load it after sign-in and apply it with the same code as
-the local hosts. A person can also pull it on another computer with `sm ui pull`.
+the local hosts (`ui/config/profile.ts`); the local hosts build the same document from the
+folder by the CLI's rules (`ui/config/folder.ts`). A person can also pull it on another
+computer with `sm ui pull`.
+
+- **The last good profile is cached** (with its ETag) in the app's storage and applied at the
+  next launch before the network answers; signing out forgets it.
+- **Layer by layer.** Settings, the theme (the one `settings.theme` names, over the built-in
+  one, its `text-*` steps times `settings.fontScale`), the layout (`settings.layout`), keys and
+  commands apply one at a time; a layer that fails its shape check (or a theme nsh cannot read,
+  or one whose focus ring or text would not show) is skipped with a toast naming it, and the
+  others still apply. `density: comfortable` gives rows more room; `times: absolute` shows
+  clock times in rows; `sounds` is kept, but nothing plays yet.
+- **Appearance chosen in the app** (Settings, the palette) wins over the profile's
+  `appearance` until a new version of the profile arrives that names one.
+- **What a local host can read.** nsh grants file access by fixed roots in `nsh.json`; the app
+  asks for read access to `~/.config/sprite-machine/ui` only. A folder elsewhere (a
+  `SM_UI_CONFIG_DIR` or `XDG_CONFIG_HOME` outside that path) cannot be read, and the app uses the
+  hub's copy instead.
+- **Settings** shows where the UI comes from ("Customized by your UI profile · version 3 ·
+  updated 2m ago", or the folder's path), with Reset to defaults (`DELETE /v1/ui/profile`, after
+  a confirm) and How to customize ([customizing.md](customizing.md)).
 
 ### 11.3 What can change, by layer
 
@@ -315,13 +335,25 @@ owner's browser. Web and phones get the declarative layers only; a mod's slot si
 empty there. (If this is wanted later, it needs its own review: signed mods, a sandboxed
 iframe origin, and an allow-list.)
 
+Not built yet (UX-003 found): what nsh 0.9 gives an app for loading code at run time. The app's
+JS can read the folder (`fs`, under its granted roots) and `new Function` works, but that runs
+in the app's own context with all its capabilities, so it is no sandbox. A dynamic `import()` of
+a file path is refused ("could not load module"). nsh exposes no API for a second QuickJS
+context from TSX. What it does have: signed TSX packages (`nsh publish` / `.nshpkg`) that an
+embedding host runs with host-controlled sandbox capabilities, a `WebView` with `evaluate`
+(the `webview` capability), and nshm modules in Rust (an app's own crate in `ext/` could host a
+QuickJS context with only the mod API). Mods need one of these; the simplest fit is an nshm
+crate that runs each mod in its own context.
+
 ### 11.5 Guard rails
 
 - **Accessibility floor.** `sm ui check` and the hub refuse a theme whose text tokens fall
   below 4.5:1 against the surfaces they sit on (3:1 for large text and the focus ring), and a
   layout that hides Needs you entirely. The error names the token and the ratio.
-- **Safe mode.** `sm ui --safe`, or `?safe` on the web address, starts with the built-in
-  theme and layout and no mods, and offers "Reset my UI profile".
+- **Safe mode.** `sm ui --safe` (which sets `SM_UI_SAFE=1` for the app), or `?safe` on the
+  web address, starts with the built-in theme, layout and keys, no profile (neither the
+  hub's, its cached copy, nor the folder) and no mods, and shows a banner "Safe mode · Your UI
+  profile is off" with "Reset my UI profile" and "Leave safe mode".
 - **A bad file never blanks the app.** A file that fails its schema is skipped with a toast
   naming it; nsh's `setTheme()` already refuses an unreadable theme and keeps the current one.
 - **Status meaning is fixed.** A theme can recolour `attention`, but cannot remove the Needs you

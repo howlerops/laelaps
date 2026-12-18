@@ -32,7 +32,8 @@ test("a profile pushed to the hub changes the app, and Reset puts the defaults b
     await app.keyboard.press("mod+p");
     await app.waitFor("id:palette");
     await app.waitFor("text:Run the tests");
-    await app.keyboard.press("escape");
+    // The same keys close it.
+    await app.keyboard.press("mod+p");
     await app.waitFor("id:palette", { state: "gone" });
     // Reset to defaults, behind a confirm.
     await app.press("id:settings-reset-ui");

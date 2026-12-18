@@ -855,7 +855,11 @@ routes, so an unknown name gets the static site's answer, not a JSON 404.
 
 **Change notification.** The hub has no per-user event channel (subscriptions are per thread), so
 a push does not reach other open clients by itself. Clients re-fetch on focus and every few
-minutes with `If-None-Match`, which costs a `304` while nothing changed.
+minutes with `If-None-Match`, which costs a `304` while nothing changed. The nsh app
+(`ui/config/profile.ts`) does so after sign-in, when it comes back to the front and every 5
+minutes while in front, and keeps the last `200` (profile and `etag`) to apply at the next launch;
+a `404` puts the defaults back and forgets that copy. A layout's keys include `session`
+(`meta`, `approvalSheet`) and `machine` (`row`), as `ui/schema/layout.json` has them.
 
 ## 6. Who emits what
 
