@@ -126,6 +126,8 @@ pub struct Machine {
     /// Relayed agent requests waiting for the runner's frames (M2B-018), by request id. Kept in
     /// memory only: the fetch that waits keeps the object alive.
     relays: RefCell<HashMap<String, UnboundedSender<Frame>>>,
+    /// Throttles keep-alive touches of a sandbox machine's workspace (M0-011).
+    touches: crate::workspace_do::keepalive::Throttle,
 }
 
 impl DurableObject for Machine {
@@ -137,6 +139,7 @@ impl DurableObject for Machine {
             queue: RefCell::new(VecDeque::new()),
             draining: Cell::new(false),
             relays: RefCell::new(HashMap::new()),
+            touches: Default::default(),
         }
     }
 
@@ -449,6 +452,7 @@ impl Machine {
         let host = self.host();
         match item {
             Queued::Frame { ws, conn, text } => {
+                let working = crate::workspace_do::keepalive::keeps_awake(&text);
                 let before = core.borrow().state().presence.clone();
                 driver::handle_text(core, &host, conn, &text, now_ms(), &mut |out| {
                     self.send_out(&ws, out);
@@ -464,6 +468,9 @@ impl Machine {
                 {
                     self.send_out(&ws, out);
                 }
+                if working {
+                    self.keep_workspace_awake().await;
+                }
             }
             Queued::Gone {
                 conn,
@@ -478,6 +485,29 @@ impl Machine {
             }
         }
         Ok(())
+    }
+
+    /// A sandbox machine's runner is working: tell its workspace, at most once per throttle
+    /// window, so the workspace does not sleep under it (M0-011). Other machines have no
+    /// workspace. A failed touch only loses this one.
+    async fn keep_workspace_awake(&self) {
+        let Ok(core) = self.core() else { return };
+        let Some(workspace_id) = core.borrow().state().workspace_id.clone() else {
+            return;
+        };
+        if !self.touches.due(now_ms()) {
+            return;
+        }
+        let workspace =
+            crate::workspace_do::binding::WorkspaceDoBinding::new(&self.env, &workspace_id);
+        if let Err(error) = crate::workspace_do::WorkspaceControl::touch(
+            &workspace,
+            crate::workspace_do::TouchRequest {},
+        )
+        .await
+        {
+            worker::console_log!("machine: keeping workspace awake: {}", error.message);
+        }
     }
 
     fn send_out(&self, ws: &WebSocket, out: Out) {
@@ -933,13 +963,25 @@ impl Machine {
         let paired_by = body.get("paired_user_id").and_then(Value::as_str);
         // `expires_ms`: a sandbox runner's short-lived credential (M1A-016); only with `replace`.
         let expires_ms = body.get("expires_ms").and_then(Value::as_u64);
+        // `keep_resume`: a sandbox waking from sleep keeps its resume token (M0-011).
+        let keep_resume = body
+            .get("keep_resume")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let workspace_id = body.get("workspace_id").and_then(Value::as_str);
         let mut core = self.core()?.borrow_mut();
-        let outcome = core
-            .provision(machine_id, org_id, hash, replace)
-            .map_err(storage_error)?;
+        let outcome = if replace {
+            core.rotate_credential(machine_id, org_id, hash, keep_resume)
+        } else {
+            core.provision(machine_id, org_id, hash, false)
+        }
+        .map_err(storage_error)?;
         if outcome == Provisioned::Replaced || outcome == Provisioned::Created {
             core.set_credential_expiry(expires_ms)
                 .map_err(storage_error)?;
+            if workspace_id.is_some() {
+                core.set_workspace(workspace_id).map_err(storage_error)?;
+            }
         }
         if let Some(user_id) = paired_by
             && outcome != Provisioned::Conflict
@@ -1046,7 +1088,10 @@ impl Machine {
         .map_err(storage_error)?;
         self.schedule_sweep().await;
         match result {
-            Ok(()) => json_response(200, &json!({ "queued": queued })),
+            Ok(()) => {
+                self.keep_workspace_awake().await;
+                json_response(200, &json!({ "queued": queued }))
+            }
             Err(error) => json_response(409, &error_body(&error.0)),
         }
     }

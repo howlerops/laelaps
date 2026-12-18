@@ -7,8 +7,9 @@
 //! | `PATCH /v1/machines/{id}` `{name}`               | session token, admin; audited (M2B-013 rename) |
 //! | `DELETE /v1/machines/{id}`                       | session token, admin; audited                |
 //! | `GET /v1/machines/{id}/tunnel` (WebSocket)       | `Bearer <machine credential>`, checked by the Machine DO |
-//! | `POST /v1/workspaces/{id}/runner` `{image, instance?}` | session token, admin; audited: starts the sandbox runner with a new short-lived credential (M1A-016) |
+//! | `POST /v1/workspaces/{id}/runner` `{image, instance?, sleep_after_ms?}` | session token, admin; audited: starts the sandbox runner with a new short-lived credential (M1A-016) |
 //! | `DELETE /v1/workspaces/{id}/runner`              | session token, admin; audited: stops it and revokes its credential |
+//! | `POST /v1/workspaces/{id}/runner/wake`           | session token, admin; audited: wakes a sleeping workspace with a new credential, keeping the runner's resume token (M0-011) |
 //! | `GET /v1/connect/{target}` (WebSocket)           | `Bearer <caller machine credential>`, same person's machines; audited (connect.md) |
 //! | `GET /v1/dev/connect/{target}?from={id}`         | `Bearer dev` + `DEV_FIXTURES=1`: the same pipe without D1 |
 //! | `POST /v1/dev/machines/{id}/credential`          | `Bearer dev` + `DEV_FIXTURES=1`, no D1       |
@@ -63,6 +64,10 @@ pub fn machine_routes() -> Router<AppState> {
         .route(
             "/v1/workspaces/{workspace_id}/runner",
             post(start_runner).delete(stop_runner),
+        )
+        .route(
+            "/v1/workspaces/{workspace_id}/runner/wake",
+            post(wake_runner),
         )
         .route("/v1/dev/connect/{target}", get(dev_connect))
         .route(
@@ -219,7 +224,7 @@ async fn revoke(
     respond(result, StatusCode::OK)
 }
 
-/// `POST /v1/workspaces/{id}/runner` `{image, instance?}`: starts the workspace with `sm --host
+/// `POST /v1/workspaces/{id}/runner` `{image, instance?, sleep_after_ms?}`: starts the workspace with `sm --host
 /// sandbox` as its main process and a new short-lived machine credential (M1A-016). The answer
 /// names the sandbox machine and when its credential expires; it never holds the credential.
 #[worker::send]
@@ -243,6 +248,12 @@ async fn start_runner(
                     .map_err(|_| ApiError::invalid_request("instance is not a sandbox size"))?,
             ),
         };
+        let sleep_after_ms = match body.get("sleep_after_ms") {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(value.as_u64().ok_or_else(|| {
+                ApiError::invalid_request("sleep_after_ms must be a whole number of milliseconds")
+            })?),
+        };
         let database = database(&env)?;
         let db = D1::new(&database);
         let caller =
@@ -257,11 +268,45 @@ async fn start_runner(
             &workspace_id,
             &image,
             instance,
+            sleep_after_ms,
             now_ms,
             &request_id_of(&headers),
         )
         .await
         .map(|started| started.to_json())
+    }
+    .await;
+    respond(result, StatusCode::OK)
+}
+
+/// `POST /v1/workspaces/{id}/runner/wake`: wakes a workspace that went to sleep when idle
+/// (M0-011). Its state comes back from the sleep backup, and the runner signs in with a new
+/// short-lived credential but keeps its resume token. The answer never holds the credential.
+#[worker::send]
+async fn wake_runner(
+    State(env): State<AppState>,
+    Path(workspace_id): Path<String>,
+    req: Request,
+) -> Response {
+    let result = async {
+        let headers = req.headers().clone();
+        let database = database(&env)?;
+        let db = D1::new(&database);
+        let caller =
+            authenticate(&db, authorization(&headers).as_deref(), dev_fixtures(&env)).await?;
+        let workspace = crate::workspace_do::binding::WorkspaceDoBinding::new(&env, &workspace_id);
+        let now_ms = worker::Date::now().as_millis();
+        crate::workspace_do::credential::wake_runner(
+            &db,
+            &DoControl { env: &env },
+            &workspace,
+            &caller,
+            &workspace_id,
+            now_ms,
+            &request_id_of(&headers),
+        )
+        .await
+        .map(|woken| woken.to_json())
     }
     .await;
     respond(result, StatusCode::OK)

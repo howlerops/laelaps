@@ -300,6 +300,35 @@ impl<S: MachineStore> MachineCore<S> {
         Ok(Provisioned::Created)
     }
 
+    /// A `replace` provision for a sandbox runner's next start (M1A-016). With `keep_resume`
+    /// (a wake from sleep, M0-011) the resume token survives the new credential, so the runner's
+    /// restored tunnel resumes where it went to sleep; otherwise this is [`Self::provision`].
+    pub fn rotate_credential(
+        &mut self,
+        machine_id: &str,
+        org_id: &str,
+        credential_hash: &str,
+        keep_resume: bool,
+    ) -> StoreResult<Provisioned> {
+        let resume = (self.state.resume_hash.clone(), self.state.resume_expires_ms);
+        let outcome = self.provision(machine_id, org_id, credential_hash, true)?;
+        if outcome == Provisioned::Replaced && keep_resume && resume.0.is_some() {
+            self.state.resume_hash = resume.0;
+            self.state.resume_expires_ms = resume.1;
+            self.save()?;
+        }
+        Ok(outcome)
+    }
+
+    /// Records the workspace a sandbox machine runs in (`None`: not a sandbox).
+    pub fn set_workspace(&mut self, workspace_id: Option<&str>) -> StoreResult<()> {
+        if self.state.workspace_id.as_deref() == workspace_id {
+            return Ok(());
+        }
+        self.state.workspace_id = workspace_id.map(str::to_owned);
+        self.save()
+    }
+
     /// Sets when the current credential stops working (`None`: never). The sandbox flow calls
     /// it right after a `replace` provision, which clears it.
     pub fn set_credential_expiry(&mut self, expires_ms: Option<u64>) -> StoreResult<()> {

@@ -74,11 +74,24 @@ fn request_and_response_types_round_trip_the_ts_json() {
     round_trip::<hub::workspace_do::StopResponse>(r#"{"state":"stopped","wasRunning":false}"#);
     round_trip::<StopRequest>("{}");
     round_trip::<StatusRequest>("{}");
+    round_trip::<hub::workspace_do::TouchRequest>("{}");
+    round_trip::<hub::workspace_do::TouchResponse>(r#"{"state":"running","idleAt":1700000600000}"#);
+    round_trip::<hub::workspace_do::TouchResponse>(r#"{"state":"stopped","idleAt":null}"#);
+    round_trip::<hub::workspace_do::WakeRequest>("{}");
+    round_trip::<hub::workspace_do::WakeRequest>(
+        r#"{"mode":"runner","env":{"SM_HUB_URL":"http://hub.internal"}}"#,
+    );
+    round_trip::<hub::workspace_do::WakeResponse>(
+        r#"{"state":"running","restored":2,"wakeMs":1450}"#,
+    );
+    round_trip::<hub::workspace_do::StartRequest>(&format!(
+        r#"{{"image":"{IMG}","sleepAfterMs":0}}"#
+    ));
     round_trip::<hub::workspace_do::StatusResponse>(
-        r#"{"state":"stopped","image":null,"instance":null,"startedAt":null,"lastSnapshotId":null}"#,
+        r#"{"state":"stopped","image":null,"instance":null,"startedAt":null,"lastSnapshotId":null,"asleep":false,"sleptAt":null,"idleAt":null,"sleepLog":[]}"#,
     );
     round_trip::<hub::workspace_do::StatusResponse>(&format!(
-        r#"{{"state":"running","image":"{IMG}","instance":"standard-2","startedAt":1700000000000,"lastSnapshotId":"snap-1"}}"#
+        r#"{{"state":"running","image":"{IMG}","instance":"standard-2","startedAt":1700000000000,"lastSnapshotId":"snap-1","asleep":false,"sleptAt":null,"idleAt":1700000600000,"sleepLog":[{{"event":"backup","at":1699999000000,"dir":"/workspace","ms":812}},{{"event":"sleep_failed","at":1699999100000,"error":"no space"}}]}}"#
     ));
     round_trip::<SnapshotRequest>("{}");
     round_trip::<SnapshotRequest>(r#"{"name":"before-build"}"#);
@@ -198,6 +211,7 @@ fn start_req(instance: Option<InstanceType>) -> StartRequest {
         instance,
         mode: None,
         env: None,
+        sleep_after_ms: None,
     }
 }
 
@@ -211,7 +225,7 @@ fn lifecycle_is_stopped_running_stopped() {
     let st = block_on(ws.status(StatusRequest {})).expect("status");
     assert_eq!(
         serde_json::to_value(&st).expect("encode"),
-        json!({"state":"stopped","image":null,"instance":null,"startedAt":null,"lastSnapshotId":null})
+        json!({"state":"stopped","image":null,"instance":null,"startedAt":null,"lastSnapshotId":null,"asleep":false,"sleptAt":null,"idleAt":null,"sleepLog":[]})
     );
 
     let started = block_on(ws.start(start_req(Some(InstanceType::Standard4)))).expect("start");
@@ -255,6 +269,7 @@ fn start_defaults_the_instance_and_rejects_a_second_start() {
         instance: None,
         mode: None,
         env: None,
+        sleep_after_ms: None,
     })));
     assert_eq!(err.code, ErrorCode::InvalidArgument);
     assert_eq!(err.message, "image must be a non-empty string");

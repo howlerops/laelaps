@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 pub mod credential;
 pub mod fake;
+pub mod keepalive;
 
 /// The Worker-side call through the `WORKSPACE` namespace binding.
 #[cfg(target_arch = "wasm32")]
@@ -33,7 +34,7 @@ pub mod binding;
 pub mod dev;
 
 /// The RPC methods, in `RPC_METHODS` order of `types.ts`. Each one is a `POST /rpc/<method>`.
-pub const RPC_METHODS: [&str; 9] = [
+pub const RPC_METHODS: [&str; 11] = [
     "start",
     "stop",
     "status",
@@ -43,6 +44,8 @@ pub const RPC_METHODS: [&str; 9] = [
     "restoreBackup",
     "exec",
     "preview",
+    "touch",
+    "wake",
 ];
 
 /// Whether `method` is one of [`RPC_METHODS`] (the path segment of `POST /rpc/<method>`).
@@ -147,6 +150,9 @@ pub struct StartRequest {
     /// DO passes it to the container and never stores, logs or returns it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub env: Option<SecretEnv>,
+    /// Idle time before the workspace sleeps (DO default 10 minutes; 0 never sleeps).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sleep_after_ms: Option<u64>,
 }
 
 /// `StartMode`: what the container runs as its main process.
@@ -207,6 +213,62 @@ pub struct StatusResponse {
     pub instance: Option<InstanceType>,
     pub started_at: Option<u64>,
     pub last_snapshot_id: Option<String>,
+    /// Stopped by sleep: `wake` brings it back with its data (plan §4.3).
+    #[serde(default)]
+    pub asleep: bool,
+    #[serde(default)]
+    pub slept_at: Option<u64>,
+    /// When it sleeps if nothing happens before then.
+    #[serde(default)]
+    pub idle_at: Option<u64>,
+    /// The last sleep and wake steps, oldest first.
+    #[serde(default)]
+    pub sleep_log: Vec<SleepEvent>,
+}
+
+/// One sleep or wake step (`SleepEvent`): `backup`, `stop`, `sleep_failed`, `wake_start`,
+/// `wake_restore`, `wake_ready`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SleepEvent {
+    pub event: String,
+    pub at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// `TouchRequest`: the empty object. Keeps a running workspace awake.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct TouchRequest {}
+
+/// `TouchResponse`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TouchResponse {
+    pub state: WorkspaceState,
+    pub idle_at: Option<u64>,
+}
+
+/// `WakeRequest`: starts a sleeping workspace's image again with `env` and restores its sleep
+/// backups before the runner reads its state.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct WakeRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<StartMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<SecretEnv>,
+}
+
+/// `WakeResponse`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WakeResponse {
+    pub state: WorkspaceState,
+    pub restored: u32,
+    pub wake_ms: u64,
 }
 
 /// `SnapshotRequest`.
@@ -425,4 +487,9 @@ pub trait WorkspaceControl {
         &self,
         req: PreviewRequest,
     ) -> impl Future<Output = Result<PreviewResponse, WorkspaceError>>;
+    fn touch(
+        &self,
+        req: TouchRequest,
+    ) -> impl Future<Output = Result<TouchResponse, WorkspaceError>>;
+    fn wake(&self, req: WakeRequest) -> impl Future<Output = Result<WakeResponse, WorkspaceError>>;
 }
