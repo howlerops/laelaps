@@ -115,8 +115,33 @@ works once, for 15 minutes; the app trades it for a session (`POST /v1/auth/emai
 nobody has bootstrapped, the first sign-in makes the org (`Howlerops`) and its owner with that
 address; on a hub bootstrapped without `user_email`, it gives the sole owner the address. Machines
 still pair with device codes (`sm login`), approved from the signed-in app (Machines, Approve a
-computer, or the `/device?user_code=…` page `sm login` names). `POST /v1/auth/bootstrap`
-(`BOOTSTRAP_OWNER_TOKEN`) stays as the fallback.
+computer, or the `/device?user_code=…` page `sm login` names). The app never approves a code from
+a link alone: the person types the code their computer shows, and before Approve sees when the
+request was made and from which IP and country (`POST /v1/devices/lookup`, member; the pairing
+keeps `CF-Connecting-IP` and `CF-IPCountry`, migration 0035).
+
+Who a redeemed link signs in, exactly:
+
+1. the user whose `users.email` equals `SIGNIN_EMAIL` (trimmed, case-insensitive), in the org where
+   their role is highest; else
+2. on a hub nobody has bootstrapped yet: a new org `Howlerops` and its owner with that address
+   (this takes the one-time bootstrap claim); else
+3. the sole owner of the hub, when that owner has no email yet: the address is attached to them;
+4. otherwise nobody: `403 forbidden`.
+
+`POST /v1/auth/bootstrap` (`BOOTSTRAP_OWNER_TOKEN`) is not a fallback once the hub is set up: it
+works only on a hub nobody has bootstrapped (or signed in to) yet, and answers `409` after. There
+is no repair endpoint. So before you change `SIGNIN_EMAIL` on a running hub, check that the new
+address will match someone, or nobody will be able to sign in. From `crates/hub`, with the new
+address in place of `new@example.com` (read-only):
+
+```
+wrangler d1 execute DB --remote --env production --command "SELECT u.id, u.email, m.org_id, m.role FROM users u JOIN members m ON m.user_id = u.id WHERE lower(trim(u.email)) = lower(trim('new@example.com')) OR (m.role = 'owner' AND (u.email IS NULL OR trim(u.email) = ''))"
+```
+
+A row with the new address means rule 1 signs that user in. Otherwise you need exactly one owner
+row with an empty email (rule 3); if every owner already has another address, update that user's
+email to the new one first (`UPDATE users SET email = … WHERE id = …`), then change the secret.
 
 The mail goes out through Cloudflare Email Sending: the `send_email` binding `EMAIL` (no
 `allowed_destination_addresses`, so the address stays out of this public repo), from
@@ -125,9 +150,14 @@ A failed send is logged (without the address or the link) and the answer is stil
 `wrangler dev` writes the mail to a file instead of sending it, and with `DEV_FIXTURES=1` the start
 answer also carries the link (never in production).
 
-Rate limits (D1 windows in `device_attempts`): 5 starts a minute and 20 an hour per
-`CF-Connecting-IP` (`429` with `Retry-After`), and at most 10 sign-in mails an hour hub-wide (past
-that the answer is still `202` and nothing is sent). Expired tokens are purged by the hourly cron.
+Rate limits: 5 starts a minute and 20 an hour per `CF-Connecting-IP` (an IPv6 address counts by
+its /64; D1 windows in `device_attempts`, checked and counted in one statement; `429` with
+`Retry-After`). For the allowed address, at most one mail per 90 seconds and 40 an hour (one
+conditional insert into `email_signin_tokens`); a start inside the cooldown still answers `202`
+and sends nothing. Each new link ends the earlier unused ones, so only the newest mail works. Someone
+who knows the address can make it receive a link every 90 seconds, but cannot keep its owner from
+getting a working one. The token write and the mail happen after the answer (`waitUntil`), so the
+answer takes the same time for every address. Expired tokens are purged by the hourly cron.
 
 Removed with it: GitHub sign-in (`/v1/auth/github/authorize`, `/v1/auth/github/token`,
 `/auth/github/callback`; the A2A Worker's `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`,

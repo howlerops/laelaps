@@ -315,10 +315,13 @@ Anything else as `sha256` is 400. `client_core::upload_attachment` always sends 
    `https://<hub>/signin#token=<token>` (the origin is `HUB_PUBLIC_URL`, else the request's). The
    token rides in the fragment, which a browser never sends to a server, so it reaches no access
    log or `Referer`. A body that is not an address → 400 `invalid_request`. More than 5 starts a
-   minute or 20 an hour from one `CF-Connecting-IP` → **429 `rate_limited`** with `Retry-After`;
-   past 10 mails an hour hub-wide the answer stays 202 and nothing is sent. Without `SIGNIN_EMAIL`
-   → **503 `not_configured`**. With `DEV_FIXTURES=1` (a local hub only) the 202 body also carries
-   `"link"`, and the limits are off.
+   minute or 20 an hour from one `CF-Connecting-IP` (an IPv6 address by its /64) → **429
+   `rate_limited`** with `Retry-After`. At most one mail per 90 seconds and 40 an hour go to the
+   allowed address; a start inside that answers 202 and sends nothing. A new token ends the earlier
+   unused ones. The token is made and mailed after the answer (`waitUntil`), so every address gets
+   the same work before it. Without `SIGNIN_EMAIL` → **503 `not_configured`**. With
+   `DEV_FIXTURES=1` (a local hub only) the token is made before the answer, the 202 body also
+   carries `"link"`, and the limits are off.
 2. The app opens at `/signin#token=…` (or the person pastes the link), takes the token out of the
    address at once and calls **`POST /v1/auth/email/redeem`** `{ "token" }` (no auth) → **201**
    `{ "token", "expires_at", "user", "org", "role" }`: a session (device `web`, 7 days) for
@@ -332,6 +335,12 @@ Anything else as `sha256` is 400. `client_core::upload_attachment` always sends 
    before the session is made, so two redeems never both win. Audited (`auth.email.signin`, with
    `account`: `existing`, `linked` or `created`); the token and the address never reach an audit
    row, an error or a log.
+
+Machines pair with device codes (M2B-005). Before a signed-in member approves one, the app shows
+what the hub knows about it: **`POST /v1/devices/lookup`** `{ "user_code" }` (member) → 200
+`{ "user_code", "requested_at", "expires_at", "ip", "country" }` (the requester's
+`CF-Connecting-IP` and `CF-IPCountry`, null when absent) for a pending, unexpired code; anything
+else → 404, counted as a failed attempt like a wrong code on approve (`429` past the limit).
 
 The app stores the session at once: the link went to the person's own inbox, and only one address
 can sign in, so there is no confirm step.
