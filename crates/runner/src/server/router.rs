@@ -780,7 +780,7 @@ impl Router {
     }
 
     /// Hands the session's link to the sink. The hub is the tunnel's `ws(s)` form, mapped to http
-    /// the way the sign-in link maps it.
+    /// the way the phone's address (`signin`) maps it.
     fn announce(&self, thread_id: &str) {
         let Some(sink) = &self.ctx.session_started else {
             return;

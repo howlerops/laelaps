@@ -18,7 +18,6 @@ use runner::trust::TrustStore;
 use runner::tunnel::Timing;
 use serde_json::{Value, json};
 use tempfile::TempDir;
-use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -1569,31 +1568,22 @@ fn rc_flags_parse_with_defaults() {
     }
 }
 
-// ---- the phone sign-in link (M2-003c) ----------------------------------------------------------
+// ---- the hub's address for the phone -----------------------------------------------------------
 
-/// What the fake hub saw on `POST /v1/devices/signin-links`.
-#[derive(Default)]
-struct LinkLog {
-    /// `Authorization` header of each request.
-    authorizations: Vec<String>,
-    paths: Vec<String>,
-}
-
-/// A hub that serves the tunnel (WebSocket) and `POST /v1/devices/signin-links` on one port, as
-/// the real one does. Link `n` is `sli_<n as 64 hex digits>`; a hub with `device_origin: false`
-/// answers `403 forbidden`, as for a machine the admin API created.
-struct LinkHub {
+/// A hub that serves the tunnel (WebSocket) and counts any plain HTTP request, which `sm rc` no
+/// longer makes for the phone: it prints the hub's address, and the phone signs in by email.
+struct TunnelHub {
     base: String,
-    log: Arc<Mutex<LinkLog>>,
+    http_requests: Arc<Mutex<usize>>,
     task: JoinHandle<()>,
 }
 
-impl LinkHub {
-    async fn start(device_origin: bool) -> Self {
+impl TunnelHub {
+    async fn start() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("ws://{}", listener.local_addr().unwrap());
-        let log = Arc::new(Mutex::new(LinkLog::default()));
-        let seen = Arc::clone(&log);
+        let http_requests = Arc::new(Mutex::new(0));
+        let seen = Arc::clone(&http_requests);
         let task = tokio::spawn(async move {
             loop {
                 let Ok((stream, _)) = listener.accept().await else {
@@ -1606,22 +1596,22 @@ impl LinkHub {
                         return;
                     }
                     if head.starts_with(b"POST ") {
-                        serve_link(stream, &seen, device_origin).await;
+                        *seen.lock().unwrap() += 1;
                     } else {
                         serve_tunnel(stream).await;
                     }
                 });
             }
         });
-        Self { base, log, task }
-    }
-
-    fn requests(&self) -> usize {
-        self.log.lock().unwrap().paths.len()
+        Self {
+            base,
+            http_requests,
+            task,
+        }
     }
 }
 
-impl Drop for LinkHub {
+impl Drop for TunnelHub {
     fn drop(&mut self) {
         self.task.abort();
     }
@@ -1643,96 +1633,6 @@ async fn serve_tunnel(stream: TcpStream) {
             let _ = ws.send(Message::text(welcome.to_string())).await;
         }
     }
-}
-
-async fn serve_link(mut stream: TcpStream, seen: &Mutex<LinkLog>, device_origin: bool) {
-    use tokio::io::AsyncReadExt;
-    let mut raw = Vec::new();
-    let mut chunk = [0u8; 1024];
-    while !raw.windows(4).any(|w| w == b"\r\n\r\n") {
-        match stream.read(&mut chunk).await {
-            Ok(0) | Err(_) => return,
-            Ok(n) => raw.extend_from_slice(&chunk[..n]),
-        }
-    }
-    let head = String::from_utf8_lossy(&raw).into_owned();
-    let path = head
-        .lines()
-        .next()
-        .and_then(|line| line.split_whitespace().nth(1))
-        .unwrap_or_default()
-        .to_owned();
-    let authorization = head
-        .lines()
-        .find_map(|line| {
-            let (name, value) = line.split_once(':')?;
-            name.eq_ignore_ascii_case("authorization")
-                .then(|| value.trim().to_owned())
-        })
-        .unwrap_or_default();
-    let n = {
-        let mut log = seen.lock().unwrap();
-        log.authorizations.push(authorization);
-        log.paths.push(path);
-        log.paths.len()
-    };
-    let (status, body) = if device_origin {
-        (
-            "201 Created",
-            json!({
-                "url": format!("https://hub.example/pair?code=sli_{n:064x}"),
-                "expires_at": "2030-01-01T00:00:00.000Z",
-            }),
-        )
-    } else {
-        (
-            "403 Forbidden",
-            json!({ "error": "forbidden", "message": "only a machine a member approved" }),
-        )
-    };
-    let body = body.to_string();
-    let response = format!(
-        "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\
-         connection: close\r\n\r\n{body}",
-        body.len()
-    );
-    let _ = stream.write_all(response.as_bytes()).await;
-    let _ = stream.shutdown().await;
-}
-
-/// Everything `tracing` was told, as text, to prove a secret never reached it.
-#[derive(Clone, Default)]
-struct Captured(Arc<Mutex<String>>);
-
-struct Fields<'a>(&'a Mutex<String>);
-
-impl tracing::field::Visit for Fields<'_> {
-    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
-        self.0
-            .lock()
-            .unwrap()
-            .push_str(&format!("{}={value:?} ", field.name()));
-    }
-}
-
-impl tracing::Subscriber for Captured {
-    fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
-        true
-    }
-    fn new_span(&self, attrs: &tracing::span::Attributes<'_>) -> tracing::span::Id {
-        attrs.record(&mut Fields(&self.0));
-        tracing::span::Id::from_u64(1)
-    }
-    fn record(&self, _: &tracing::span::Id, values: &tracing::span::Record<'_>) {
-        values.record(&mut Fields(&self.0));
-    }
-    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
-    fn event(&self, event: &tracing::Event<'_>) {
-        self.0.lock().unwrap().push_str(event.metadata().name());
-        event.record(&mut Fields(&self.0));
-    }
-    fn enter(&self, _: &tracing::span::Id) {}
-    fn exit(&self, _: &tracing::span::Id) {}
 }
 
 fn collecting_sink() -> (server::Sink, Arc<Mutex<Vec<String>>>) {
@@ -1757,19 +1657,10 @@ async fn until_len(printed: &Mutex<Vec<String>>, len: usize) -> Vec<String> {
         }
     })
     .await
-    .expect("the sign-in link was not printed")
+    .expect("nothing was printed")
 }
 
-fn code_in(block: &str) -> String {
-    let url = block
-        .lines()
-        .map(str::trim)
-        .find(|line| line.starts_with("https://hub.example/pair?code="))
-        .expect("the URL line");
-    url.split_once("code=").unwrap().1.to_owned()
-}
-
-fn login_to(rig: &Rig, hub: &LinkHub) {
+fn login_to(rig: &Rig, hub: &TunnelHub) {
     CredentialStore::file_only(rig.root.join("credential.json"))
         .save(&Login {
             hub: hub.base.clone(),
@@ -1780,99 +1671,33 @@ fn login_to(rig: &Rig, hub: &LinkHub) {
 }
 
 #[tokio::test]
-async fn rc_prints_the_sign_in_qr_and_url_at_start_and_on_sigusr1_and_never_logs_the_code() {
-    let captured = Captured::default();
-    let _tracing = tracing::subscriber::set_default(captured.clone());
+async fn rc_prints_the_hubs_address_as_a_qr_and_a_url_at_start_and_on_sigusr1() {
     let rig = Rig::new(&[]).await;
-    let hub = LinkHub::start(true).await;
+    let hub = TunnelHub::start().await;
     login_to(&rig, &hub);
     let (sink, printed) = collecting_sink();
     let mut options = rig.options();
     options.signin = Some(sink);
     let running = start(options);
 
-    // At start: the QR code and the URL, from a link the machine asked for with its credential.
+    // At start: the hub's web address (the tunnel's ws:// form as http://), as a QR code and a URL.
+    let web = hub.base.replacen("ws://", "http://", 1);
     let first = until_len(&printed, 1).await[0].clone();
-    let code = code_in(&first);
-    assert!(code.starts_with("sli_") && code.len() == 4 + 64, "{code}");
-    let qr = runner::login::flow::qr_text(&format!("https://hub.example/pair?code={code}"))
-        .expect("a QR code");
+    assert!(first.lines().any(|line| line.trim() == web), "{first}");
+    let qr = runner::login::flow::qr_text(&web).expect("a QR code");
     assert!(
         first.contains(&qr),
         "the block carries the QR code of the URL"
     );
-    assert!(
-        first.contains(['\u{2580}', '\u{2584}', '\u{2588}']),
-        "unicode blocks"
-    );
-    {
-        let log = hub.log.lock().unwrap();
-        assert_eq!(log.paths, ["/v1/devices/signin-links"]);
-        assert_eq!(log.authorizations, ["Bearer smm_test_credential"]);
-    }
 
-    // SIGUSR1: a fresh link (the first one is single use), printed again.
+    // SIGUSR1: printed again.
     let sent = Process::new("kill")
         .args(["-USR1", &std::process::id().to_string()])
         .status()
         .unwrap();
     assert!(sent.success());
     let blocks = until_len(&printed, 2).await;
-    let second = code_in(&blocks[1]);
-    assert_ne!(second, code);
-    let second_qr =
-        runner::login::flow::qr_text(&format!("https://hub.example/pair?code={second}")).unwrap();
-    assert!(blocks[1].contains(&second_qr));
+    assert_eq!(blocks[1], first);
     running.stop().await;
-
-    // The codes live in the printed blocks only: not in tracing, not in the state directory.
-    let logged = captured.0.lock().unwrap().clone();
-    for secret in [&code, &second, &"smm_test_credential".to_owned()] {
-        assert!(
-            !logged.contains(secret.as_str()),
-            "tracing carried a secret: {logged}"
-        );
-    }
-    let mut dirs = vec![rig.state()];
-    while let Some(dir) = dirs.pop() {
-        for entry in fs::read_dir(dir).unwrap().flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                dirs.push(path);
-            } else if let Ok(text) = fs::read_to_string(&path) {
-                assert!(
-                    !text.contains(&code) && !text.contains(&second),
-                    "{}",
-                    path.display()
-                );
-            }
-        }
-    }
-}
-
-#[tokio::test]
-async fn a_machine_the_hub_gives_no_link_prints_nothing() {
-    let captured = Captured::default();
-    let _tracing = tracing::subscriber::set_default(captured.clone());
-    let rig = Rig::new(&[]).await;
-    let hub = LinkHub::start(false).await;
-    login_to(&rig, &hub);
-    let (sink, printed) = collecting_sink();
-    let mut options = rig.options();
-    options.signin = Some(sink);
-    let running = start(options);
-    tokio::time::timeout(WAIT, async {
-        while hub.requests() == 0 {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .expect("the runner asked for a link");
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert!(
-        printed.lock().unwrap().is_empty(),
-        "nothing to print for an admin-created machine"
-    );
-    running.stop().await;
-    assert!(!captured.0.lock().unwrap().contains("smm_test_credential"));
+    assert_eq!(*hub.http_requests.lock().unwrap(), 0, "no call to the hub");
 }

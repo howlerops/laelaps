@@ -2,8 +2,8 @@
 //! advertises the harnesses it found, and runs the agent sessions that phones and desktops
 //! dispatch to it.
 //!
-//! - With a sign-in sink, the machine asks the hub for a phone sign-in link and prints it as a QR
-//!   code and a URL, at start and on `SIGUSR1` ([`signin`]).
+//! - With a sign-in sink, the machine prints the hub's web address for the phone as a QR code and
+//!   a URL, at start and on `SIGUSR1` ([`signin`]); the phone signs in there by email.
 //! - One tunnel ([`crate::tunnel`]) for the machine; its sleep watcher runs beside it.
 //! - One session per thread: its own [`sidecar::bridge::Bridge`] over its own harness process
 //!   (`Bridge::spawn_with`, so a crashed agent is started again and resumed on the next prompt)
@@ -189,8 +189,8 @@ pub struct Options {
     /// `--idle-timeout`: a session without a task for this long ends.
     pub idle_timeout: Duration,
     pub timing: Timing,
-    /// Where the phone sign-in link (QR and URL) is printed: at start and on `SIGUSR1`. `None`:
-    /// no link is requested from the hub (see [`signin`]).
+    /// Where the hub's web address for the phone (QR and URL) is printed: at start and on
+    /// `SIGUSR1`. `None`: nothing is printed (see [`signin`]).
     pub signin: Option<Sink>,
     /// The trust question of an untrusted directory. `None`: no terminal, so such a dispatch is
     /// refused.
@@ -396,7 +396,7 @@ async fn run_with(
     let credentials = KeychainCredentials::new(options.credentials);
     let signin_task = options
         .signin
-        .map(|sink| signin::spawn(sink, login.clone(), credentials.clone()));
+        .map(|sink| signin::spawn(sink, login.clone()));
     let (client, sink, commands) = tunnel(config, tunnel_store, credentials);
     let client = client.with_connect(options.allow_connect.then(|| {
         tracing::warn!(
