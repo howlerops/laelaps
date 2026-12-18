@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://hub.howlerops.com/v1/ui/schema/layout.json",
   "title": "Sprite Machine layout",
-  "description": "~/.config/sprite-machine/ui/layouts/<name>.json (docs/ux/standard.md §5, §11): the sidebar's sections and their order, the fields a row shows, the phone home groups and the panes. A key left out keeps its default (defaults/layout.json). Needs you cannot be hidden: it must be listed, and visible, in sidebar.sections and phone.home.",
+  "description": "~/.config/sprite-machine/ui/layouts/<name>.json (docs/ux/standard.md §5, §11): the sidebar's sections and their order, the fields a row shows, the phone home's groups, and the panes. The same shape as the app's built-in layout (ui/config/defaults.ts; defaults/layout.json). A key left out keeps its default. Needs you cannot be hidden: if sidebar.sections or home.groups is given, it must list Needs you, visible.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -11,6 +11,14 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "width": {
+          "description": "Sidebar width in points (§4: 260).",
+          "type": "integer",
+          "minimum": 160,
+          "maximum": 600
+        },
+        "minWidth": { "type": "integer", "minimum": 160, "maximum": 600 },
+        "maxWidth": { "type": "integer", "minimum": 160, "maximum": 600 },
         "sections": {
           "description": "In the order shown. A section left out is hidden.",
           "type": "array",
@@ -30,40 +38,40 @@
             }
           }
         },
-        "row": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "fields": {
-              "description": "What a session row shows, in order.",
-              "type": "array",
-              "maxItems": 12,
-              "uniqueItems": true,
-              "items": { "$ref": "#/$defs/rowField" }
-            }
-          }
-        },
-        "width": {
-          "description": "Sidebar width in px (§4: 260, resizable 220–360).",
-          "type": "integer",
-          "minimum": 220,
-          "maximum": 360
-        }
+        "row": { "$ref": "#/$defs/row" }
       }
     },
-    "phone": {
+    "home": {
+      "description": "The phone home (narrow screens).",
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "home": {
-          "description": "The home screen's groups, in order. A group left out is hidden.",
+        "groups": {
+          "description": "In the order shown. A group left out is hidden.",
           "type": "array",
-          "maxItems": 8,
-          "uniqueItems": true,
-          "contains": { "const": "needs-you" },
-          "items": { "$ref": "#/$defs/phoneGroup" }
-        }
+          "maxItems": 16,
+          "contains": {
+            "required": ["id"],
+            "properties": { "id": { "const": "needs_you" }, "visible": { "const": true } }
+          },
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id"],
+            "properties": {
+              "id": { "$ref": "#/$defs/homeGroup" },
+              "visible": { "type": "boolean", "default": true }
+            }
+          }
+        },
+        "row": { "$ref": "#/$defs/row" }
       }
+    },
+    "wideFrom": {
+      "description": "At this width (points) and above the app shows two panes; below it, a navigation stack.",
+      "type": "integer",
+      "minimum": 480,
+      "maximum": 2000
     },
     "panes": {
       "type": "object",
@@ -86,11 +94,17 @@
     "sectionId": {
       "enum": ["needs-you", "machines", "sessions", "pinned", "tasks", "flows"]
     },
-    "rowField": {
-      "enum": ["tile", "title", "status", "branch", "path", "machine", "agent", "age", "pill"]
+    "homeGroup": {
+      "enum": ["needs_you", "working", "idle", "done", "failed", "machines"]
     },
-    "phoneGroup": {
-      "enum": ["needs-you", "working", "idle", "machines"]
+    "row": {
+      "description": "What a session row shows, in order.",
+      "type": "array",
+      "maxItems": 12,
+      "uniqueItems": true,
+      "items": {
+        "enum": ["status", "tile", "title", "subtitle", "machine", "age", "pill", "branch", "path", "agent"]
+      }
     }
   }
 }

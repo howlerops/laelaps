@@ -1,7 +1,7 @@
 {
   "version": 1,
   "settings": {
-    "appearance": "system",
+    "appearance": "dark",
     "theme": "default",
     "layout": "main",
     "density": "compact",

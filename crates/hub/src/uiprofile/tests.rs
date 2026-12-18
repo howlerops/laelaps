@@ -117,13 +117,20 @@ fn unreadable_colours_are_refused_with_a_reason() {
 fn the_default_theme_passes_its_own_floor_and_matches_the_standard() {
     let defaults = read_json(&schema_dir().join("defaults/theme.json"));
     assert_eq!(&defaults, super::default_theme());
+    // The app's own theme (nsh.json "theme", ui/config/ui.ts) is the same document: the hub checks
+    // a person's theme over exactly what the app draws.
+    assert_eq!(
+        defaults,
+        read_json(&schema_dir().join("../theme.json")),
+        "ui/schema/defaults/theme.json must be a copy of ui/theme.json"
+    );
     // §4's table, by shadcn name.
     let dark = &defaults["cssVars"]["dark"];
     let light = &defaults["cssVars"]["light"];
     for (token, d, l) in [
         ("background", "#0b0c0e", "#ffffff"),
         ("sidebar", "#111215", "#f4f4f2"),
-        ("input", "#18191c", "#ffffff"),
+        ("raised", "#18191c", "#ffffff"),
         ("border", "#1f2125", "#e6e6e3"),
         ("border-strong", "#2c2f34", "#d4d4d0"),
         ("foreground", "#f3f3f4", "#181d16"),
@@ -214,12 +221,12 @@ fn the_hand_written_check_and_the_schemas_list_the_same_values() {
         owned(SECTION_IDS)
     );
     assert_eq!(
-        schema_enum("layout.json", "/$defs/rowField/enum"),
+        schema_enum("layout.json", "/$defs/row/items/enum"),
         owned(ROW_FIELDS)
     );
     assert_eq!(
-        schema_enum("layout.json", "/$defs/phoneGroup/enum"),
-        owned(PHONE_GROUPS)
+        schema_enum("layout.json", "/$defs/homeGroup/enum"),
+        owned(HOME_GROUPS)
     );
     assert_eq!(
         schema_enum("layout.json", "/properties/panes/properties/second/enum"),
@@ -458,19 +465,19 @@ fn needs_you_cannot_be_hidden() {
         Vec::<String>::new()
     );
     assert_eq!(
-        paths(layout(json!({ "phone": { "home": ["idle"] } }))),
-        ["/layouts/main/phone/home"]
+        paths(layout(json!({ "home": { "groups": [{ "id": "idle" }] } }))),
+        ["/layouts/main/home/groups"]
     );
     // Twice, unknown, and a bad width.
     assert_eq!(
         paths(layout(json!({ "sidebar": {
             "sections": [{ "id": "needs-you" }, { "id": "needs-you" }, { "id": "inbox" }],
-            "row": { "fields": ["title", "title", "colour"] },
+            "row": ["title", "title", "colour"],
             "width": 100
         } }))),
         [
-            "/layouts/main/sidebar/row/fields/1",
-            "/layouts/main/sidebar/row/fields/2",
+            "/layouts/main/sidebar/row/1",
+            "/layouts/main/sidebar/row/2",
             "/layouts/main/sidebar/sections/1/id",
             "/layouts/main/sidebar/sections/2/id",
             "/layouts/main/sidebar/width",
@@ -708,7 +715,7 @@ fn put_get_check_and_delete_keep_each_user_to_their_own_profile() {
     // A bad profile is a 422 with every problem, and the stored one stays.
     let bad = serde_json::to_vec(&json!({
         "version": 1,
-        "layouts": { "main": { "phone": { "home": [] } } },
+        "layouts": { "main": { "home": { "groups": [] } } },
         "settings": { "density": "roomy" },
     }))
     .unwrap();

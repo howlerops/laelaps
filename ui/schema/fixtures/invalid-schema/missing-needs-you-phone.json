@@ -1,4 +1,0 @@
-{
-  "version": 1,
-  "layouts": { "main": { "phone": { "home": ["working", "idle"] } } }
-}

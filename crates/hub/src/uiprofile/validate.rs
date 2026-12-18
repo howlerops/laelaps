@@ -94,13 +94,45 @@ pub const COLOUR_TOKENS: &[&str] = &[
     "sidebar-ring",
     "border-strong",
     "subtle",
+    "raised",
     "attention",
     "attention-bg",
     "working",
     "diff-add",
     "diff-del",
+    "scrim",
 ];
-pub const SHARED_TOKENS: &[&str] = &["radius", "font-sans", "font-mono"];
+/// Sizes in px (`cssVars.theme` only); `LENGTH_TOKENS` then the fonts make [`SHARED_TOKENS`].
+const LENGTH_TOKENS: &[&str] = &[
+    "radius",
+    "radius-sm",
+    "radius-md",
+    "radius-lg",
+    "radius-xl",
+    "text-label",
+    "text-meta",
+    "text-row",
+    "text-body",
+    "text-input",
+    "text-title",
+    "text-display",
+];
+pub const SHARED_TOKENS: &[&str] = &[
+    "radius",
+    "radius-sm",
+    "radius-md",
+    "radius-lg",
+    "radius-xl",
+    "text-label",
+    "text-meta",
+    "text-row",
+    "text-body",
+    "text-input",
+    "text-title",
+    "text-display",
+    "font-sans",
+    "font-mono",
+];
 pub const SECTION_IDS: &[&str] = &[
     "needs-you",
     "machines",
@@ -110,9 +142,9 @@ pub const SECTION_IDS: &[&str] = &[
     "flows",
 ];
 pub const ROW_FIELDS: &[&str] = &[
-    "tile", "title", "status", "branch", "path", "machine", "agent", "age", "pill",
+    "status", "tile", "title", "subtitle", "machine", "age", "pill", "branch", "path", "agent",
 ];
-pub const PHONE_GROUPS: &[&str] = &["needs-you", "working", "idle", "machines"];
+pub const HOME_GROUPS: &[&str] = &["needs_you", "working", "idle", "done", "failed", "machines"];
 pub const SECOND_PANES: &[&str] = &["none", "diff", "files", "terminal", "tasks"];
 
 pub const MAX_THEMES: usize = 16;
@@ -125,7 +157,7 @@ pub const TEXT_RATIO: f64 = 4.5;
 /// The focus ring against the surfaces (WCAG non-text contrast).
 pub const RING_RATIO: f64 = 3.0;
 
-/// Text tokens that must reach [`TEXT_RATIO`] on each of `background`, `sidebar` and `input`
+/// Text tokens that must reach [`TEXT_RATIO`] on each of `background`, `sidebar` and `raised`
 /// (§9: `fg`, `muted`, `attention`, `working` and `danger` on `bg`, `panel` and `raised`).
 const TEXT_ON_SURFACES: &[&str] = &[
     "foreground",
@@ -134,12 +166,15 @@ const TEXT_ON_SURFACES: &[&str] = &[
     "working",
     "destructive",
 ];
-const SURFACES: &[&str] = &["background", "sidebar", "input"];
+const SURFACES: &[&str] = &["background", "sidebar", "raised"];
 /// Further text-on-surface pairs at [`TEXT_RATIO`].
 const TEXT_PAIRS: &[(&str, &str)] = &[
     ("card-foreground", "card"),
     ("popover-foreground", "popover"),
     ("sidebar-foreground", "sidebar"),
+    ("sidebar-accent-foreground", "sidebar-accent"),
+    ("secondary-foreground", "secondary"),
+    ("accent-foreground", "accent"),
     ("primary-foreground", "primary"),
     ("attention", "attention-bg"),
     ("foreground", "diff-add"),
@@ -637,17 +672,19 @@ impl Checker {
     }
 
     fn shared_token(&mut self, path: &str, token: &str, value: &Value) {
-        let good = match token {
-            "radius" => match value {
-                Value::Number(n) => n.as_f64().is_some_and(|n| (0.0..=32.0).contains(&n)),
+        let length = LENGTH_TOKENS.contains(&token);
+        let good = if length {
+            match value {
+                Value::Number(n) => n.as_f64().is_some_and(|n| (0.0..=64.0).contains(&n)),
                 Value::String(s) => is_px(s),
                 _ => false,
-            },
-            _ => value.as_str().is_some_and(is_font_stack),
+            }
+        } else {
+            value.as_str().is_some_and(is_font_stack)
         };
         if !good {
-            let want = if token == "radius" {
-                "a number of px from 0 to 32 or a string such as \"8px\""
+            let want = if length {
+                "a number of px from 0 to 64 or a string such as \"8px\""
             } else {
                 "a font-family list of names such as \"Geist, system-ui\" (no url() or functions)"
             };
@@ -734,28 +771,67 @@ impl Checker {
             path,
             value,
             "a layout",
-            &["$schema", "sidebar", "phone", "panes"],
+            &["$schema", "sidebar", "home", "wideFrom", "panes"],
         ) else {
             return;
         };
         self.schema_key(path, object);
         if let Some(sidebar) = object.get("sidebar") {
-            self.sidebar(&join(path, "sidebar"), sidebar);
-        }
-        if let Some(phone) = object.get("phone") {
-            let at = join(path, "phone");
-            if let Some(phone) = self.object(&at, phone, "phone", &["home"])
-                && let Some(home) = phone.get("home")
-            {
-                let at = join(&at, "home");
-                let groups = self.enum_list(&at, home, "phone.home", PHONE_GROUPS, 8);
-                if groups.is_some_and(|groups| !groups.contains(&"needs-you")) {
-                    self.problem(
-                        &at,
-                        "phone.home must list \"needs-you\": Needs you cannot be hidden (move it, but keep it)",
+            let at = join(path, "sidebar");
+            if let Some(sidebar) = self.object(
+                &at,
+                sidebar,
+                "sidebar",
+                &["width", "minWidth", "maxWidth", "sections", "row"],
+            ) {
+                for key in ["width", "minWidth", "maxWidth"] {
+                    if let Some(width) = sidebar.get(key)
+                        && !width.as_u64().is_some_and(|w| (160..=600).contains(&w))
+                    {
+                        self.problem(
+                            &join(&at, key),
+                            format!("sidebar.{key} must be a whole number of points from 160 to 600, not {width}"),
+                        );
+                    }
+                }
+                if let Some(row) = sidebar.get("row") {
+                    self.enum_list(&join(&at, "row"), row, "sidebar.row", ROW_FIELDS, 12);
+                }
+                if let Some(sections) = sidebar.get("sections") {
+                    self.entries(
+                        &join(&at, "sections"),
+                        sections,
+                        "sidebar.sections",
+                        SECTION_IDS,
+                        "needs-you",
                     );
                 }
             }
+        }
+        if let Some(home) = object.get("home") {
+            let at = join(path, "home");
+            if let Some(home) = self.object(&at, home, "home", &["groups", "row"]) {
+                if let Some(row) = home.get("row") {
+                    self.enum_list(&join(&at, "row"), row, "home.row", ROW_FIELDS, 12);
+                }
+                if let Some(groups) = home.get("groups") {
+                    self.entries(
+                        &join(&at, "groups"),
+                        groups,
+                        "home.groups",
+                        HOME_GROUPS,
+                        "needs_you",
+                    );
+                }
+            }
+        }
+        if let Some(wide) = object.get("wideFrom")
+            && !wide.as_u64().is_some_and(|w| (480..=2000).contains(&w))
+        {
+            self.problem(
+                &join(path, "wideFrom"),
+                format!("wideFrom must be a whole number of points from 480 to 2000, not {wide}"),
+            );
         }
         if let Some(panes) = object.get("panes") {
             let at = join(path, "panes");
@@ -808,102 +884,68 @@ impl Checker {
         Some(seen)
     }
 
-    fn sidebar(&mut self, path: &str, value: &Value) {
-        let Some(object) = self.object(path, value, "sidebar", &["sections", "row", "width"])
-        else {
-            return;
-        };
-        if let Some(width) = object.get("width")
-            && !width.as_u64().is_some_and(|w| (220..=360).contains(&w))
-        {
+    /// `sidebar.sections` or `home.groups`: `{id, visible?, collapsed?}` entries in order, ids
+    /// from `ids`, each once, and `needs_you` listed and visible.
+    fn entries(&mut self, path: &str, value: &Value, what: &str, ids: &[&str], needs_you: &str) {
+        let Some(items) = value.as_array() else {
             self.problem(
-                &join(path, "width"),
-                format!("sidebar.width must be a whole number of px from 220 to 360, not {width}"),
-            );
-        }
-        if let Some(row) = object.get("row") {
-            let at = join(path, "row");
-            if let Some(row) = self.object(&at, row, "sidebar.row", &["fields"])
-                && let Some(fields) = row.get("fields")
-            {
-                self.enum_list(
-                    &join(&at, "fields"),
-                    fields,
-                    "sidebar.row.fields",
-                    ROW_FIELDS,
-                    12,
-                );
-            }
-        }
-        let Some(sections) = object.get("sections") else {
-            return;
-        };
-        let at = join(path, "sections");
-        let Some(items) = sections.as_array() else {
-            self.problem(
-                &at,
-                format!("sidebar.sections must be an array, not {}", kind(sections)),
+                path,
+                format!("{what} must be an array, not {}", kind(value)),
             );
             return;
         };
         if items.len() > 16 {
             self.problem(
-                &at,
-                format!("sidebar.sections has {} items; the most is 16", items.len()),
+                path,
+                format!("{what} has {} items; the most is 16", items.len()),
             );
         }
+        let flags: &[&str] = if needs_you == "needs-you" {
+            &["id", "visible", "collapsed"]
+        } else {
+            &["id", "visible"]
+        };
         let mut seen = Vec::new();
-        let mut needs_you_shown = false;
         for (index, item) in items.iter().enumerate() {
-            let item_at = join(&at, &index.to_string());
-            let Some(section) = self.object(
-                &item_at,
-                item,
-                "a sidebar section",
-                &["id", "visible", "collapsed"],
-            ) else {
+            let item_at = join(path, &index.to_string());
+            let Some(entry) = self.object(&item_at, item, what, flags) else {
                 continue;
             };
             for flag in ["visible", "collapsed"] {
-                if let Some(value) = section.get(flag) {
+                if let Some(value) = entry.get(flag) {
                     self.bool_value(&join(&item_at, flag), value, flag);
                 }
             }
-            match section.get("id").and_then(Value::as_str) {
-                Some(id) if SECTION_IDS.contains(&id) => {
+            match entry.get("id").and_then(Value::as_str) {
+                Some(id) if ids.contains(&id) => {
                     if seen.contains(&id) {
                         self.problem(
                             &join(&item_at, "id"),
-                            format!("{id:?} is listed twice in sidebar.sections"),
+                            format!("{id:?} is listed twice in {what}"),
                         );
                     }
                     seen.push(id);
-                    if id == "needs-you" {
-                        let visible =
-                            section.get("visible").and_then(Value::as_bool) != Some(false);
-                        if visible {
-                            needs_you_shown = true;
-                        } else {
-                            self.problem(
-                                &join(&item_at, "visible"),
-                                "Needs you cannot be hidden: set visible to true (it may be collapsed or moved)",
-                            );
-                        }
+                    if id == needs_you
+                        && entry.get("visible").and_then(Value::as_bool) == Some(false)
+                    {
+                        self.problem(
+                            &join(&item_at, "visible"),
+                            "Needs you cannot be hidden: set visible to true (it may be moved, or collapsed in the sidebar)",
+                        );
                     }
                 }
                 _ => self.problem(
                     &join(&item_at, "id"),
-                    format!(
-                        "a sidebar section needs an id, one of {}",
-                        one_of(SECTION_IDS)
-                    ),
+                    format!("each entry of {what} needs an id, one of {}", one_of(ids)),
                 ),
             }
         }
-        if !needs_you_shown && !seen.contains(&"needs-you") {
+        if !seen.contains(&needs_you) {
             self.problem(
-                &at,
-                "sidebar.sections must list {\"id\": \"needs-you\"}: Needs you cannot be hidden (move or collapse it, but keep it)",
+                path,
+                format!(
+                    "{what} must list {{\"id\": \"{needs_you}\"}}: Needs you cannot be hidden (move it, but keep it)"
+                ),
             );
         }
     }

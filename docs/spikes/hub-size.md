@@ -330,15 +330,15 @@ The UI profile (`uiprofile`: the hand-written schema check, contrast maths, secr
 trimming (numbers read by hand instead of `str::parse::<f64>`, which brings core's float parser
 and its tables; a small sin/cos instead of libm's; arrays instead of BTree maps; the schemas as
 static assets; a rate limit binding instead of D1 windows). Main had grown by about 14 KB in
-the meantime (PR 78, the sandbox runner's credential), so even 22 KB did not fit. The routes moved to the
+the meantime (PRs 78 and 81, the sandbox runner's credential and workspace sleep), so even 22 KB did not fit. The routes moved to the
 A2A Worker; the hub forwards `/v1/ui/profile` and `/v1/ui/profile/{*rest}` and keeps their rate
 limit (`RATE_LIMIT_UI_PROFILE`, in `observe`). The schemas are static assets at
 `/v1/ui/schema/*` and reach no Worker.
 
 | Worker | gzip -9 bytes | headroom under 1 MiB |
 | --- | --- | --- |
-| hub (`sm-hub`) | 1,038,881 | 9,695 |
-| A2A (`sm-hub-a2a`) | 678,169 | 370,407 |
+| hub (`sm-hub`) | 1,042,711 | 5,865 |
+| A2A (`sm-hub-a2a`) | 678,755 | 369,821 |
 
-The hub has under 10 KB left: the next hub feature needs room made first (more routes to the
+The hub has under 6 KB left: the next hub feature needs room made first (more routes to the
 A2A Worker, or another side Worker).

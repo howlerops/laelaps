@@ -124,7 +124,7 @@ fn a_profile_is_pushed_read_cached_checked_and_reset() {
     let bad = json!({
         "version": 1,
         "themes": { "pale": { "cssVars": { "light": { "muted-foreground": "#aaaaaa" } } } },
-        "layouts": { "main": { "phone": { "home": ["idle"] } } },
+        "layouts": { "main": { "home": { "groups": [{ "id": "idle" }] } } },
         "commands": [{ "id": "x", "title": "X", "run": { "prompt": "use Bearer abcdefgh12345678" } }],
     })
     .to_string();
@@ -142,7 +142,7 @@ fn a_profile_is_pushed_read_cached_checked_and_reset() {
         paths.contains(&"/themes/pale/cssVars/light/muted-foreground"),
         "{paths:?}"
     );
-    assert!(paths.contains(&"/layouts/main/phone/home"), "{paths:?}");
+    assert!(paths.contains(&"/layouts/main/home/groups"), "{paths:?}");
     assert!(paths.contains(&"/commands/0/run/prompt"), "{paths:?}");
     // The same answer from the check, which stores nothing.
     let (status, _, body) = request(

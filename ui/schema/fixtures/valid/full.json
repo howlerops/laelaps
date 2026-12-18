@@ -38,10 +38,11 @@
           { "id": "needs-you", "collapsed": true },
           { "id": "pinned" }
         ],
-        "row": { "fields": ["age", "title", "status"] },
+        "row": ["age", "title", "status"],
         "width": 300
       },
-      "phone": { "home": ["working", "needs-you"] },
+      "home": { "groups": [{ "id": "working" }, { "id": "needs_you" }, { "id": "done", "visible": false }] },
+      "wideFrom": 1024,
       "panes": { "second": "diff", "split": 0.4 }
     }
   },

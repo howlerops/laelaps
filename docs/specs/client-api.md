@@ -821,19 +821,19 @@ with problems is **422 `invalid_profile`** and nothing is stored:
   "errors": [
     { "path": "/themes/pale/cssVars/light/muted-foreground",
       "message": "light: muted-foreground (#aaaaaa) on background (#ffffff) is 2.32:1; text needs at least 4.5:1. Make muted-foreground darker or background lighter" },
-    { "path": "/layouts/main/phone/home",
-      "message": "phone.home must list \"needs-you\": Needs you cannot be hidden (move it, but keep it)" }
+    { "path": "/layouts/main/home/groups",
+      "message": "home.groups must list {\"id\": \"needs_you\"}: Needs you cannot be hidden (move it, but keep it)" }
   ]
 }
 ```
 
 Every problem is listed, each with a JSON Pointer (RFC 6901; `""` is the whole document). Besides
 the schemas, the hub refuses: a theme whose text tokens (`foreground`, `muted-foreground`,
-`attention`, `working`, `destructive`) fall below 4.5:1 on `background`, `sidebar` or `input`
-(and `card-foreground`/`card`, `popover-foreground`/`popover`, `sidebar-foreground`/`sidebar`,
-`primary-foreground`/`primary`, `attention`/`attention-bg`, `foreground` on `diff-add` and
+`attention`, `working`, `destructive`) fall below 4.5:1 on `background`, `sidebar` or `raised`
+(and each `*-foreground` on its surface: card, popover, sidebar, sidebar-accent, secondary, accent,
+primary; `attention` on `attention-bg`; `foreground` on `diff-add` and
 `diff-del`), or whose `ring` falls below 3:1 on those surfaces, in either appearance, with the
-theme laid over the defaults and translucent colours drawn over the page first; a colour it
+theme laid over the defaults (`ui/schema/defaults/theme.json`, a copy of the app's `ui/theme.json`) and translucent colours drawn over the page first; a colour it
 cannot read; a layout without a visible Needs you; settings naming a theme or layout the profile
 lacks; two commands on the same keys, or `command:<id>` naming no command; and any string or key
 shaped like a secret (a hub token, a bearer token, a private key, a vendor API key, a JWT, a long
