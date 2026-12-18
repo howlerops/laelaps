@@ -18,7 +18,7 @@ pub const CRATE: &str = env!("CARGO_PKG_NAME");
 const USAGE: &str = "usage: sm [--rc [name]] [--permission-mode <mode>] [--agent <harness>] | sm login --hub <url> | sm logout | sm status | sm rc [flags] | \
 sm rc close <thread id> | sm trust <dir> | sm untrust <dir> | sm relay add|remove|list | sm mobile [--hub <url>] | sm doctor | \
 sm setup [provider] | sm ui [--hub <url>] [--target <t>] | sm connect <machine> <command> | \
-sm omp-bridge --listen <socket>";
+sm omp-bridge --listen <socket> | sm --host sandbox";
 const CONNECT_USAGE: &str = "usage: sm connect <machine> <command...>";
 const DOCTOR_USAGE: &str = "usage: sm doctor";
 const SETUP_USAGE: &str = "usage: sm setup [provider]";
@@ -29,11 +29,39 @@ const STATUS_USAGE: &str = "usage: sm status";
 const CLOSE_USAGE: &str = "usage: sm rc close <thread id>";
 const OMP_BRIDGE_USAGE: &str = "usage: sm omp-bridge --listen <socket> [--thread <id>]";
 const TRUST_USAGE: &str = "usage: sm trust <dir> | sm untrust <dir>";
+const HOST_USAGE: &str = "usage: sm --host sandbox (inside a sandbox the hub started)";
 const RELAY_USAGE: &str = "usage: sm relay add <url> | sm relay remove <url> | sm relay list";
 
-#[tokio::main]
-async fn main() -> Result<()> {
+fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // `sm --host sandbox` reads its sign-in details from the environment and removes them while
+    // the process is still single-threaded, before the async runtime starts any thread.
+    let sandbox = match args.as_slice() {
+        [flag, mode] if flag == "--host" => match runner::host::HostMode::parse(mode) {
+            Some(runner::host::HostMode::Sandbox) => {
+                // SAFETY: no other thread exists yet; the runtime is built below.
+                let login = unsafe { runner::host::take_sandbox_env() };
+                Some(login.map_err(|error| anyhow!(error))?)
+            }
+            Some(runner::host::HostMode::Local) => {
+                bail!("sm --host local is the default: run `sm rc` or `sm`\n{HOST_USAGE}")
+            }
+            None => bail!("unknown host mode {mode:?}\n{HOST_USAGE}"),
+        },
+        [flag, ..] if flag == "--host" => bail!("{HOST_USAGE}"),
+        _ => None,
+    };
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .context("start the async runtime")?;
+    match sandbox {
+        Some(login) => runtime.block_on(run_sandbox(login)),
+        None => runtime.block_on(dispatch(args)),
+    }
+}
+
+async fn dispatch(args: Vec<String>) -> Result<()> {
     match args.first().map(String::as_str) {
         Some("login") => run_login(&args[1..]).await,
         Some("logout") => run_logout(&args[1..]).await,
@@ -250,6 +278,59 @@ async fn run_rc(args: &[String]) -> Result<()> {
     };
     server::run_announcing(options, session_started, async {
         let _ = tokio::signal::ctrl_c().await;
+    })
+    .await
+}
+
+/// `sm --host sandbox`: the runner inside a Cloudflare sandbox the hub started (M1A-016). It
+/// serves like `sm rc`, with the login the hub handed over in memory only, the workspace
+/// (`SM_WORKSPACE`, else the current directory) trusted, sessions in that directory, no terminal
+/// and no phone sign-in link. Harnesses run as the `harness` user.
+async fn run_sandbox(login: runner::login::Login) -> Result<()> {
+    runner::host::set_mode(runner::host::HostMode::Sandbox);
+    let state_dir = state_dir()?;
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    let workspace = match std::env::var_os("SM_WORKSPACE").filter(|dir| !dir.is_empty()) {
+        Some(dir) => PathBuf::from(dir),
+        None => std::env::current_dir().context("current directory")?,
+    };
+    let store = TrustStore::new(&state_dir, &home);
+    let audit = Audit::new(&state_dir);
+    trust::grant(&store, &audit, &workspace, "sm --host sandbox")
+        .with_context(|| format!("trust {}", workspace.display()))?;
+    tracing::info!(machine = %login.machine_id, "sandbox runner starting");
+    let options = Options {
+        credentials: CredentialStore::in_memory(&login),
+        allow_remote_terminal: false,
+        allow_connect: false,
+        state_dir,
+        cwd: workspace,
+        home,
+        path_env: std::env::var_os("PATH").unwrap_or_default(),
+        spawn: Some(server::SpawnMode::SameDir),
+        capacity: RcArgs::parse(&[])?.capacity,
+        permission_mode: RcArgs::parse(&[])?.permission_mode,
+        name_prefix: "sandbox".to_owned(),
+        continue_last: false,
+        idle_timeout: RcArgs::parse(&[])?.idle_timeout,
+        timing: Timing::default(),
+        signin: None,
+        asker: None,
+    };
+    server::run(options, async {
+        let mut term =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = async {
+                match term.as_mut() {
+                    Some(term) => { term.recv().await; }
+                    None => std::future::pending::<()>().await,
+                }
+            } => {}
+        }
     })
     .await
 }

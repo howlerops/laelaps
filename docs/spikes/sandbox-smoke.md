@@ -37,8 +37,9 @@ warm hosts before users hit it (a follow-up for M4-001's release pipeline). Idle
 ## SDK and platform notes
 
 - **The runner can't be the main process without the hub.** The image's CMD is
-  `sm --host sandbox`, which exits with code 1 without `SM_HUB_URL` and `SM_MACHINE_CREDENTIAL`.
-  The first run (50340607625) failed all 5 runs that way: the container answered once, then
+  `sm --host sandbox`. At the time `sm` had no `--host` flag and exited with code 1 ("unknown
+  flag"); since M1A-016 it exits with code 1 without `SM_HUB_URL`, `SM_MACHINE_ID` and
+  `SM_MACHINE_CREDENTIAL`. The first run (50340607625) failed all 5 runs that way: the container answered once, then
   exited. The Workspace DO's `start` now takes `mode` (`runner`, the default, or `idle`, which
   sets the Container `entrypoint` to `sleep infinity`); the spike uses `idle`. The hub passing
   the credential in the start env is M1A-016.
