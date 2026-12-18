@@ -56,10 +56,10 @@ test("a profile from the hub changes the theme, the layout, the keys and the pal
   expect(app.shows("id:palette")).toBe(false);
   await app.keyboard.press("mod+p");
   await app.waitFor("id:palette");
-  // The prompt command shows; the `sm` one only where `sm` runs: a terminal (`--target tui`, which
-  // writes the shortcut "⌃P"), not a phone (headless) or the web.
+  // The prompt command shows; the `sm` one only where `sm` runs: a terminal (`--target tui`, where
+  // icons are glyphs such as "⌕"), not a phone (headless) or the web.
   await app.waitFor("text:Run the tests");
-  const terminal = app.texts().includes("⌃P");
+  const terminal = app.texts().includes("⌕");
   expect(app.shows("text:Reset my UI files")).toBe(terminal);
   // The last good profile is cached with its ETag for the next launch.
   expect(JSON.parse(app.storage()["sm.uiProfile"]).etag).toBe("e3");
