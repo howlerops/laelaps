@@ -142,7 +142,7 @@ export function Toaster() {
 
 // ---- command palette --------------------------------------------------------------------------
 
-export type PaletteCommand = CommandItem & { run: () => void };
+export type PaletteCommand = CommandItem & { run: () => void; /** A muted note at the right ("macbook · Needs you"). */ detail?: string };
 
 /** "Filter or create…": every action and every session (§6), in a dialog on Cmd/Ctrl+K. */
 export function CommandPalette(props: { open: boolean; onClose: () => void; commands: PaletteCommand[] }) {
@@ -181,7 +181,7 @@ export function CommandPalette(props: { open: boolean; onClose: () => void; comm
             <Text class="flex-1 text-body text-foreground">
               {entry.label}
             </Text>
-            <Text class="text-meta text-muted-foreground">{entry.shortcutLabel ?? ""}</Text>
+            <Text class="text-meta text-muted-foreground">{entry.shortcutLabel ?? props.commands.find((c) => c.id === entry.id)?.detail ?? ""}</Text>
           </View>
         )}
       />

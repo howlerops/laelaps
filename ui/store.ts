@@ -9,6 +9,7 @@ export type Route =
   | { name: "signin"; token: string }
   | { name: "device"; code: string }
   | { name: "thread"; id: string }
+  | { name: "machine"; id: string }
   | { name: "members" }
   | { name: "settings" };
 

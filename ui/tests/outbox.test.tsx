@@ -42,9 +42,9 @@ test("a send that fails waits in the outbox and goes again with the same key", a
   await app.type("id:composer", "hello there");
   await app.press("id:send");
   await app.waitFor("text:Waiting to send. It goes as soon as the hub is reachable.");
-  await app.waitFor("text:Waiting to send: hello there");
+  await app.waitFor("label:Waiting to send: hello there");
   online = true;
-  await app.waitFor("text:Waiting to send: hello there", { state: "gone", timeout: 15000 });
+  await app.waitFor("label:Waiting to send: hello there", { state: "gone", timeout: 15000 });
   const sent = promptCalls((await app.requests()) as Req[]);
   expect(sent.length).toBeGreaterThanOrEqual(2);
   expect(new Set(sent.map(keyOf)).size).toBe(1);
@@ -57,7 +57,7 @@ test("a waiting message survives a restart and is sent when the app opens again"
   await openThread(first);
   await first.type("id:composer", "after restart");
   await first.press("id:send");
-  await first.waitFor("text:Waiting to send: after restart");
+  await first.waitFor("label:Waiting to send: after restart");
   const kept = (await first.storage())["sm.outbox"];
   const [entry] = JSON.parse(kept);
   expect(entry.preview).toBe("after restart");
@@ -65,7 +65,7 @@ test("a waiting message survives a restart and is sent when the app opens again"
   const second = await open(APP, { storage: storage({ "sm.outbox": kept }), network: hub(() => ({ status: 202, body: { status: "accepted" } })) });
   await second.waitFor("text:Ada · Lab");
   await openThread(second);
-  await second.waitFor("text:Waiting to send: after restart", { state: "gone", timeout: 15000 });
+  await second.waitFor("label:Waiting to send: after restart", { state: "gone", timeout: 15000 });
   const sent = promptCalls((await second.requests()) as Req[]);
   expect(sent.length).toBe(1);
   expect(keyOf(sent[0])).toBe(entry.key);
@@ -77,10 +77,10 @@ test("a message the hub refuses stays marked until it is discarded", async () =>
   await app.type("id:composer", "bad one");
   await app.press("id:send");
   await app.waitFor("text:The hub refused it (422).");
-  await app.waitFor("text:Not sent (422 invalid_parts): bad one");
+  await app.waitFor("label:Failed (422 invalid_parts): bad one");
   const [entry] = JSON.parse((await app.storage())["sm.outbox"]);
   await app.press(`id:discard-${entry.key}`);
-  await app.waitFor("text:Not sent (422 invalid_parts): bad one", { state: "gone" });
+  await app.waitFor("label:Failed (422 invalid_parts): bad one", { state: "gone" });
   expect((await app.storage())["sm.outbox"]).toBe("[]");
   expect(promptCalls((await app.requests()) as Req[]).length).toBe(1);
 });
@@ -90,7 +90,7 @@ test("signing out forgets the waiting messages", async () => {
   await openThread(app);
   await app.type("id:composer", "never mind");
   await app.press("id:send");
-  await app.waitFor("text:Waiting to send: never mind");
+  await app.waitFor("label:Waiting to send: never mind");
   await app.press("id:back");
   await app.press("id:account");
   await app.press("id:signout");

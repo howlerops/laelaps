@@ -17,9 +17,8 @@ async function openThread(files: { name: string; type: string; data: Uint8Array 
   await app.waitFor(`id:session-${thread}`, { timeout: 15000 });
   await app.press(`id:session-${thread}`);
   await app.waitFor("text:Live", { timeout: 15000 });
-  const shown = await app.texts();
-  const picking = shown.includes("Attach");
-  expect(shown.includes("Photo")).toBe(picking);
+  const picking = app.shows("id:attach");
+  expect(app.shows("id:photo")).toBe(picking);
   if (target !== "headless") return { app, thread, picking: false };
   if (picking) app.onPick(() => files);
   return { app, thread, picking };
@@ -29,7 +28,7 @@ test("a picked file is uploaded to the signed URL and sent as a file part", asyn
   const { app, picking } = await openThread([{ name: "shot.png", type: "image/png", data: png }]);
   if (!picking) return;
   await app.press("id:attach");
-  await app.waitFor("text:shot.png: Ready", { timeout: 15000 });
+  await app.waitFor("label:shot.png: Ready", { timeout: 15000 });
   const created = (await app.requests()).filter((r) => r.method === "POST" && r.url.endsWith("/v1/attachments"));
   expect(created.length).toBe(1);
   expect(JSON.parse(created[0].body ?? "{}")).toEqual({ name: "shot.png", mime_type: "image/png", size: png.length });
@@ -37,8 +36,8 @@ test("a picked file is uploaded to the signed URL and sent as a file part", asyn
   expect(put?.headers["content-type"]).toBe("image/png");
   await app.type("id:composer", "see this");
   await app.press("id:send");
-  await app.waitFor("text:You: see this [shot.png]", { timeout: 15000 });
-  await app.waitFor("text:shot.png: Ready", { state: "gone" });
+  await app.waitFor("label:You: see this [shot.png]", { timeout: 15000 });
+  await app.waitFor("label:shot.png: Ready", { state: "gone" });
   const prompt = (await app.requests()).find((r) => r.method === "POST" && r.url.endsWith("/prompts"));
   const part = JSON.parse(prompt?.body ?? "{}").parts[1];
   expect(part.type).toBe("file");
@@ -54,18 +53,18 @@ test("a photo is sent with no text", async () => {
   const { app, picking } = await openThread([{ name: "photo.jpg", type: "image/jpeg", data: new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]) }]);
   if (!picking) return;
   await app.press("id:photo");
-  await app.waitFor("text:photo.jpg: Ready", { timeout: 15000 });
+  await app.waitFor("label:photo.jpg: Ready", { timeout: 15000 });
   expect(app.picks()[0].kind).toBe("images");
   await app.press("id:send");
-  await app.waitFor("text:You: [photo.jpg]", { timeout: 15000 });
+  await app.waitFor("label:You: [photo.jpg]", { timeout: 15000 });
 });
 
 test("a file over 20 MB is refused before any upload and can be removed", async () => {
   const { app, picking } = await openThread([{ name: "big.bin", type: "application/octet-stream", data: new Uint8Array(20 * 1024 * 1024 + 1) }]);
   if (!picking) return;
   await app.press("id:attach");
-  await app.waitFor("text:big.bin: This file is over 20 MB.", { timeout: 15000 });
+  await app.waitFor("label:big.bin: This file is over 20 MB.", { timeout: 15000 });
   expect((await app.requests()).some((r) => r.url.includes("/v1/attachments"))).toBe(false);
   await app.press("id:unattach-big.bin");
-  await app.waitFor("text:big.bin: This file is over 20 MB.", { state: "gone" });
+  await app.waitFor("label:big.bin: This file is over 20 MB.", { state: "gone" });
 });

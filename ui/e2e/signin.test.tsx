@@ -83,7 +83,11 @@ test("a computer's sm login code is approved from the signed-in app", async () =
   await app.press("id:device-check");
   // Before Approve, the app shows when the request came (the local hub has no Cloudflare IP).
   await app.waitFor("id:device-origin", { timeout: 15000 });
-  expect((await app.texts()).some((t: string) => t.startsWith(`Code ${start.body.user_code}: requested `))).toBe(true);
+  // The origin panel names the code, when it was asked for, the country and the IP.
+  const texts = await app.texts();
+  expect(texts).toContain(start.body.user_code);
+  expect(texts).toContain("Country");
+  expect(texts).toContain("IP");
   const name = unique("approved");
   await app.type("id:device-name", name);
   await app.press("id:device-approve");

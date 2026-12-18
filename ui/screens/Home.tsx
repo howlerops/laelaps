@@ -6,12 +6,15 @@
 import { Scroll, Text, View } from "nsh";
 import { Button as BaseButton, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import {
+  AppMark,
   Count,
   Display,
   EmptyState,
   IconButton,
   LetterTile,
   ListGroup,
+  type ListNav,
+  listNav,
   ListRow,
   Meta,
   Note,
@@ -24,7 +27,7 @@ import {
   Title,
 } from "../components";
 import { Icon } from "../components/Button";
-import { layout } from "../config/ui";
+import { keyLabel, layout, sidebarHidden } from "../config/ui";
 import { type Machine, session, type ThreadRow } from "../hub";
 import { age, groupThreads, machinePresence, STATUS, statusLine, threadStatus } from "../status";
 import { answered, go, listError, loaded, machineName, machines, route, threads, titleOf } from "../store";
@@ -105,23 +108,49 @@ export function AccountMenu(props: { compact?: boolean; onSignOut: () => void })
 
 // ---- wide: the sidebar ------------------------------------------------------------------------
 
-function MachineSection(props: { machine: Machine }) {
+const selectedMachine = () => {
+  const r = route();
+  return r.name === "machine" ? r.id : "";
+};
+
+/** The sidebar rows in the order the arrows walk them: Needs you, then each machine and its sessions. */
+const navOrder = () => {
+  const ids: string[] = [];
+  if (layout().sidebar.sections.some((s) => s.id === "needs-you" && s.visible)) ids.push(...waiting().map((t) => `needs-${t.thread_id}`));
+  if (layout().sidebar.sections.some((s) => s.id === "machines" && s.visible)) {
+    for (const m of machines()) {
+      ids.push(`machine-open-${m.machine_id}`);
+      ids.push(...threads().filter((t) => t.machine_id === m.machine_id).map((t) => `session-${t.thread_id}`));
+    }
+  }
+  return ids;
+};
+
+function MachineSection(props: { machine: Machine; nav: ListNav }) {
   const presence = () => machinePresence(props.machine);
   const sessions = () => threads().filter((t) => t.machine_id === props.machine.machine_id);
   return (
     <SidebarSection
       testID={`machine-${props.machine.machine_id}`}
+      headerTestID={`machine-open-${props.machine.machine_id}`}
+      nav={props.nav}
+      navId={`machine-open-${props.machine.machine_id}`}
+      accessibilityLabel={`${props.machine.name}, ${presence().label}`}
       label={props.machine.name}
       tile={props.machine.name}
       status={presence().status}
       statusLabel={presence().label}
       statusTestID={`presence-${props.machine.machine_id}`}
       dim={!presence().online}
+      selected={selectedMachine() === props.machine.machine_id}
+      onPress={() => go({ name: "machine", id: props.machine.machine_id })}
     >
       <Each of={sessions()} key={(t) => t.thread_id}>
         {(t) => (
           <SidebarRow
             testID={`session-${t().thread_id}`}
+            nav={props.nav}
+            navId={`session-${t().thread_id}`}
             row={rowOf(t())}
             fields={layout().sidebar.row}
             selected={selectedThread() === t().thread_id}
@@ -139,12 +168,14 @@ function MachineSection(props: { machine: Machine }) {
 export function HomeSidebar(props: { onPalette: () => void; onSignOut: () => void }) {
   const visible = (id: string) => layout().sidebar.sections.filter((s) => s.visible).some((s) => s.id === id);
   const sections = () => layout().sidebar.sections.filter((s) => s.visible).map((s) => s.id);
+  const nav = listNav(navOrder);
   return (
     <Sidebar
       testID="sidebar"
+      nav={nav}
       header={
-        <View class="h-12 flex-row items-center gap-2 px-4">
-          <Icon name="mark" tone="foreground" />
+        <View class="h-12 flex-row items-center gap-2 pl-4 pr-2">
+          <AppMark />
           <Text class="flex-1 truncate text-row font-semibold text-foreground">Sprite Machine</Text>
           <BaseButton
             testID="palette-open"
@@ -155,6 +186,7 @@ export function HomeSidebar(props: { onPalette: () => void; onSignOut: () => voi
             <Icon name="search" tone="muted-foreground" class="size-3" />
             <Text class="text-label font-medium text-muted-foreground">{paletteKey()}</Text>
           </BaseButton>
+          <IconButton testID="sidebar-hide" icon="sidebar" label={`Hide the sidebar  ${keyLabel("sidebar.toggle")}`} onPress={() => sidebarHidden.set(true)} />
         </View>
       }
       footer={
@@ -174,6 +206,8 @@ export function HomeSidebar(props: { onPalette: () => void; onSignOut: () => voi
                     {(t) => (
                       <SidebarRow
                         testID={`needs-${t().thread_id}`}
+                        nav={nav}
+                        navId={`needs-${t().thread_id}`}
                         row={{ ...rowOf(t()), statusTestID: undefined }}
                         fields={["status", "title", "subtitle", "age"]}
                         selected={selectedThread() === t().thread_id}
@@ -186,7 +220,7 @@ export function HomeSidebar(props: { onPalette: () => void; onSignOut: () => voi
             ) : (
               <View>
                 <Each of={machines()} key={(m) => m.machine_id}>
-                  {(m) => <MachineSection machine={m()} />}
+                  {(m) => <MachineSection machine={m()} nav={nav} />}
                 </Each>
                 <SidebarAction testID="device" icon="plus" label="Add a computer" onPress={() => go({ name: "device", code: "" })} />
               </View>
@@ -211,6 +245,7 @@ function WaitingCard(props: { thread: ThreadRow }) {
       <Each of={props.thread.pending_interrupts ?? []} key={(i) => i.interrupt_id}>
         {(interrupt) => (
           <Approval
+            layout="compact"
             threadId={props.thread.thread_id}
             interruptId={interrupt().interrupt_id}
             title={interrupt().title ?? "Approval"}
@@ -323,7 +358,7 @@ export function PhoneHome(props: { onSignOut: () => void }) {
                         }}
                         fields={["tile", "title", "subtitle", "status"]}
                         dim={!presence().online}
-                        chevron={false}
+                        onPress={() => go({ name: "machine", id: m().machine_id })}
                       />
                     );
                   }}
@@ -352,6 +387,7 @@ export function PhoneHome(props: { onSignOut: () => void }) {
                             <Each of={t().pending_interrupts ?? []} key={(i) => i.interrupt_id}>
                               {(interrupt) => (
                                 <Approval
+                                  layout="compact"
                                   class="pb-3 pl-7 pr-4"
                                   threadId={t().thread_id}
                                   interruptId={interrupt().interrupt_id}

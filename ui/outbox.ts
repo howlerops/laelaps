@@ -56,6 +56,12 @@ export async function removeEntry(key: string): Promise<void> {
   await write(outbox().filter((entry) => entry.key !== key));
 }
 
+/** Tries a refused prompt once more (same Idempotency-Key): Failed · Retry. */
+export async function retryEntry(key: string): Promise<void> {
+  await write(outbox().map((entry) => (entry.key === key ? { ...entry, error: undefined } : entry)));
+  await flushOutbox();
+}
+
 /** Forgets every queued prompt (sign out: they belong to the person who left). */
 export async function clearOutbox(): Promise<void> {
   await write([]);
