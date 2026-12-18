@@ -4,7 +4,7 @@
 // Open approvals are drawn by the screen (`approval`), so the session decides inline card or sheet.
 
 import type { JSX } from "nsh";
-import { Text, View } from "nsh";
+import { computed, Text, untracked, View } from "nsh";
 import { TextView } from "nsh/base";
 import { commandOf, type Diff, diffLines, footerOf, type Item, lineOf, outcomeOf } from "../transcript";
 import { StatusDot } from "./Status";
@@ -221,10 +221,15 @@ export function Transcript(props: { items: Item[]; running: boolean; approval: (
               return <Reasoning item={item()} />;
             case "tool":
               return <ToolCall item={item()} />;
-            case "interrupt":
-              return <>{() => (item().outcome ? <Answered item={item()} /> : props.approval(item()))}</>;
-            case "run":
-              return <>{() => (item().status === "running" ? null : <Footer item={item()} />)}</>;
+            case "interrupt": {
+              // Drawn again only when it is answered, so a card's buttons stay put under a press.
+              const done = computed(() => !!item().outcome);
+              return <>{() => (done() ? untracked(() => <Answered item={item()} />) : untracked(() => props.approval(item())))}</>;
+            }
+            case "run": {
+              const going = computed(() => item().status === "running");
+              return <>{() => (going() ? null : <Footer item={item()} />)}</>;
+            }
             case "subagent":
               return <Subagent item={item()} />;
             default:

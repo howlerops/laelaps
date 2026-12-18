@@ -7,7 +7,7 @@
 // The transcript comes from the thread's event log over a subscription; a message goes into the
 // outbox first (ui/outbox.ts), so it survives going offline and a restart.
 
-import { cleanup, platform, safeArea, Scroll, signal, Text, View } from "nsh";
+import { cleanup, computed, platform, safeArea, Scroll, signal, Text, untracked, View } from "nsh";
 import { Input, Menu, MenuItem } from "nsh/base";
 import { Button, Icon, IconButton, isWide, PaneHeader, Pill, Sheet, Transcript } from "../components";
 import { bindKey, keyLabel, layout } from "../config/ui";
@@ -194,22 +194,32 @@ export function Session(props: { id: string }) {
   };
   const sheetItem = () => openApprovals().find((item) => item.key === sheetFor());
 
-  const approval = (item: Item) =>
-    useSheet() ? (
-      <View class="flex-row items-center gap-3 rounded-lg border border-border bg-card px-3 py-2">
-        <Pill label="Needs you" />
-        <Text class="flex-1 text-body text-foreground truncate">{item.title ?? "Approval"}</Text>
-        <Button testID={`review-${item.key}`} size="sm" label="Review" onPress={() => sheetFor.set(item.key)} />
-      </View>
-    ) : (
-      <Approval
-        threadId={props.id}
-        interruptId={item.key}
-        title={item.title ?? "Approval"}
-        options={item.options ?? []}
-        detail={detailOf(item, toolOf(item), machine())}
-      />
-    );
+  // The card is made once per approval: later events (a new line of output, a poll) must not make
+  // its buttons again under a press, so what it reads is read untracked.
+  const approval = (item: Item) => (
+    <>
+      {() =>
+        useSheet() ? (
+          <View class="flex-row items-center gap-3 rounded-lg border border-border bg-card px-3 py-2">
+            <Pill label="Needs you" />
+            <Text class="flex-1 text-body text-foreground truncate">{item.title ?? "Approval"}</Text>
+            <Button testID={`review-${item.key}`} size="sm" label="Review" onPress={() => sheetFor.set(item.key)} />
+          </View>
+        ) : (
+          untracked(() => (
+            <Approval
+              threadId={props.id}
+              interruptId={item.key}
+              title={item.title ?? "Approval"}
+              options={item.options ?? []}
+              detail={detailOf(item, toolOf(item), machine())}
+            />
+          ))
+        )
+      }
+    </>
+  );
+  const sheetKey = computed(() => sheetItem()?.key ?? "");
 
 
 
@@ -361,11 +371,13 @@ export function Session(props: { id: string }) {
         </View>
       </View>
 
-      <Sheet open={!!sheetItem()} onClose={() => sheetFor.set("")} testID="approval-sheet" title="">
+      <Sheet open={!!sheetKey()} onClose={() => sheetFor.set("")} testID="approval-sheet" title="">
         {() => {
-          const item = sheetItem();
+          // Made again only when another approval comes up, never for the events around it.
+          if (!sheetKey()) return null;
+          const item = untracked(() => sheetItem());
           if (!item) return null;
-          return (
+          return untracked(() => (
             <Approval
               layout="sheet"
               threadId={props.id}
@@ -375,7 +387,7 @@ export function Session(props: { id: string }) {
               detail={detailOf(item, toolOf(item), machine())}
               onAnswered={() => sheetFor.set("")}
             />
-          );
+          ));
         }}
       </Sheet>
     </View>
