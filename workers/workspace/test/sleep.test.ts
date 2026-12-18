@@ -176,6 +176,18 @@ describe("wake", () => {
     expect((await core.wake({})).ok).toBe(false);
   });
 
+  it("a stop after a wake deletes the sleep backups; a stop while asleep keeps them", async () => {
+    const woke = await asleep();
+    ok(await woke.core.wake({ env: SECRET }));
+    expect(woke.port.backups.size).toBe(SLEEP_DIRS.length);
+    ok(await woke.core.stop());
+    expect(woke.port.backups.size).toBe(0);
+
+    const still = await asleep();
+    ok(await still.core.stop());
+    expect(still.port.backups.size).toBe(SLEEP_DIRS.length);
+  });
+
   it("the next sleep deletes the previous sleep's backups", async () => {
     const { core, port, clock } = await asleep();
     const first = [...port.backups.keys()];

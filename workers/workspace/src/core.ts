@@ -230,9 +230,15 @@ export class WorkspaceCore {
       const wasRunning = this.port.running;
       if (wasRunning) await this.port.stop();
       const p = await this.load();
-      // An explicit stop ends a sleep too: the next start is fresh. The backups stay in R2 until
-      // the next sleep or deleteBackup (they are cheap, and a stop should never lose data).
-      await this.save({ ...p, startedAt: null, sleptAt: null, lastActivityAt: null });
+      // An explicit stop ends a sleep too: the next start is fresh. A stop while asleep keeps
+      // the sleep backups (they hold the only copy, until the next sleep replaces them); a stop
+      // after a wake deletes them, since the container they were restored into is gone.
+      let sleepBackups = p.sleepBackups;
+      if (p.sleptAt == null && sleepBackups?.length) {
+        for (const h of sleepBackups) await this.port.deleteBackup(h).catch(() => undefined);
+        sleepBackups = [];
+      }
+      await this.save({ ...p, sleepBackups, startedAt: null, sleptAt: null, lastActivityAt: null });
       return { state: "stopped", wasRunning } as const;
     });
   }
