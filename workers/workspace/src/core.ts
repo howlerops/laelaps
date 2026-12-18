@@ -9,6 +9,7 @@ import {
   type StartMode,
   type BackupHandle,
   type BackupResponse,
+  type DeleteBackupResponse,
   type ErrorCode,
   type ExecResponse,
   type InstanceType,
@@ -202,9 +203,11 @@ export class WorkspaceCore {
 
   restore(req: unknown): Promise<Result<RestoreResponse>> {
     return this.guard(async () => {
-      const id = str(obj(req, "request")["id"], "id", 128);
+      const o = obj(req, "request");
+      const id = str(o["id"], "id", 128);
+      const m = mode(o["mode"]);
       const p = await this.load();
-      await this.port.startFromSnapshot({ id, instance: p.instance ?? DEFAULT_INSTANCE });
+      await this.port.startFromSnapshot({ id, instance: p.instance ?? DEFAULT_INSTANCE, mode: m });
       await this.save({ ...p, instance: p.instance ?? DEFAULT_INSTANCE, startedAt: this.now() });
       return { state: "running", restoredFrom: id } as const;
     });
@@ -228,6 +231,15 @@ export class WorkspaceCore {
       this.requireRunning();
       await this.port.restoreBackup(h, dir);
       return { restored: true, dir: dir ?? h.dir } as const;
+    });
+  }
+
+  /** Deletes a backup's object in R2. The container need not run; deleting twice is fine. */
+  deleteBackup(req: unknown): Promise<Result<DeleteBackupResponse>> {
+    return this.guard(async () => {
+      const h = handle(obj(req, "request")["handle"]);
+      await this.port.deleteBackup(h);
+      return { deleted: true, id: h.id } as const;
     });
   }
 

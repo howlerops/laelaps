@@ -27,8 +27,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 
-const USAGE: &str = "usage: cli spike sandbox-smoke --env preview [--runs N] [--instance <type>]";
-const INSTANCES: [&str; 6] = [
+const USAGE: &str = "usage: cli spike sandbox-smoke --env preview [--runs N] [--instance <type>] | cli spike sandbox-fork --env preview [--size-mb N] [--instance <type>]";
+pub(crate) const INSTANCES: [&str; 6] = [
     "lite",
     "basic",
     "standard-1",
@@ -37,7 +37,7 @@ const INSTANCES: [&str; 6] = [
     "standard-4",
 ];
 /// How long a start or wake may take before the run fails.
-const READY_TIMEOUT: Duration = Duration::from_secs(300);
+pub(crate) const READY_TIMEOUT: Duration = Duration::from_secs(300);
 
 pub async fn run(args: &[&str]) -> Result<()> {
     match args {
@@ -54,8 +54,21 @@ pub async fn run(args: &[&str]) -> Result<()> {
             ensure!(!failed, "at least one run failed (see \"error\" above)");
             Ok(())
         }
+        ["sandbox-fork", rest @ ..] => crate::spike_fork::run(rest).await,
         _ => bail!("{USAGE}"),
     }
+}
+
+/// `SM_SPIKE_URL` and `SM_SPIKE_TOKEN`, as the workflow sets them.
+pub(crate) fn client_from_env(timeout: Duration) -> Result<Client> {
+    let url = std::env::var("SM_SPIKE_URL")
+        .context("SM_SPIKE_URL is not set (the preview Worker's origin)")?;
+    let token = std::env::var("SM_SPIKE_TOKEN").context("SM_SPIKE_TOKEN is not set")?;
+    Ok(Client {
+        http: reqwest::Client::builder().timeout(timeout).build()?,
+        base: url.trim_end_matches('/').to_string(),
+        token,
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,7 +110,7 @@ impl Opts {
     }
 }
 
-struct Client {
+pub(crate) struct Client {
     http: reqwest::Client,
     base: String,
     token: String,
@@ -105,7 +118,7 @@ struct Client {
 
 impl Client {
     /// `POST /w/<id>/rpc/<method>`; returns the `value` of an ok result, or the error as text.
-    async fn rpc(
+    pub(crate) async fn rpc(
         &self,
         id: &str,
         method: &str,
@@ -141,25 +154,44 @@ impl Client {
         }
     }
 
-    async fn must(&self, id: &str, method: &str, body: Value) -> Result<Value> {
+    pub(crate) async fn must(&self, id: &str, method: &str, body: Value) -> Result<Value> {
         self.rpc(id, method, body)
             .await?
             .map_err(|e| anyhow::anyhow!("{method}: {e}"))
     }
 
-    async fn exec(&self, id: &str, cmd: &[&str]) -> Result<std::result::Result<Value, String>> {
+    pub(crate) async fn exec(
+        &self,
+        id: &str,
+        cmd: &[&str],
+    ) -> Result<std::result::Result<Value, String>> {
         self.rpc(id, "exec", json!({ "cmd": cmd })).await
     }
 
     /// Starts the workspace and waits until `uname -a` answers; returns (ms, uname output).
     async fn start_ready(&self, id: &str, instance: &str) -> Result<(u128, String)> {
+        self.start_image_ready(id, "workspace", instance).await
+    }
+
+    /// Starts `image` in idle mode and waits until `uname -a` answers; returns (ms, uname).
+    pub(crate) async fn start_image_ready(
+        &self,
+        id: &str,
+        image: &str,
+        instance: &str,
+    ) -> Result<(u128, String)> {
         let t0 = Instant::now();
         self.must(
             id,
             "start",
-            json!({ "image": "workspace", "instance": instance, "mode": "idle" }),
+            json!({ "image": image, "instance": instance, "mode": "idle" }),
         )
         .await?;
+        self.wait_ready(id, t0).await
+    }
+
+    /// Polls `uname -a` until it answers; returns (ms since `t0`, uname).
+    pub(crate) async fn wait_ready(&self, id: &str, t0: Instant) -> Result<(u128, String)> {
         let mut last = String::new();
         while t0.elapsed() < READY_TIMEOUT {
             match self.exec(id, &["uname", "-a"]).await? {
@@ -181,7 +213,7 @@ impl Client {
     }
 }
 
-fn spike_id() -> String {
+pub(crate) fn spike_id() -> String {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())

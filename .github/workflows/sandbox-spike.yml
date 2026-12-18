@@ -6,22 +6,33 @@ name: sandbox-spike
 # 1. builds the musl `sm` and pins its sha256 in the image's build_vars (as deploy-workspace);
 # 2. deploys workers/workspace with `--env preview` (script `sm-workspace-preview`, its own
 #    workers.dev URL) and sets a fresh random HTTP_TOKEN secret, masked in the log;
-# 3. runs `cli spike sandbox-smoke --env preview`: start, exec, write/read a file, stop, wake,
-#    stop, for each of N workspaces `sm-spike-<rand>`, printing JSON timings;
+# 3. runs the chosen spike against it, printing JSON:
+#    - `sandbox-smoke` (M0-009): start, exec, write/read a file, stop, wake, stop, for each of N
+#      workspaces `sm-spike-<rand>`;
+#    - `sandbox-fork` (M0-010): write `size_mb` MiB into /workspace, back it up to R2, restore
+#      it into a second sandbox, into a third on the `workspace-next` image, and snapshot it;
 # 4. always deletes `sm-workspace-preview` afterwards, so no container or URL is left behind.
 #
-# The timings go to the job summary and the `sandbox-smoke` artifact; docs/spikes/sandbox-smoke.md
-# records them.
+# The JSON goes to the job summary and an artifact named after the spike; docs/spikes/<spike>.md
+# records it.
 
 on:
   workflow_dispatch:
     inputs:
+      spike:
+        description: 'Spike to run'
+        type: choice
+        options: [sandbox-smoke, sandbox-fork]
+        default: sandbox-smoke
       runs:
         description: 'Workspaces to start (1-20)'
         default: '5'
       instance:
         description: 'Instance type'
         default: 'standard-2'
+      size_mb:
+        description: 'sandbox-fork only: MiB to write and back up (1-4096)'
+        default: '1024'
 
 # Never two spikes at once (they share the preview script name).
 concurrency:
@@ -44,11 +55,15 @@ jobs:
       - uses: actions/checkout@v4
       - name: Check inputs and credentials
         env:
+          SPIKE: ${{ inputs.spike }}
           RUNS: ${{ inputs.runs }}
           INSTANCE: ${{ inputs.instance }}
+          SIZE_MB: ${{ inputs.size_mb }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
+          case "$SPIKE" in sandbox-smoke|sandbox-fork) ;; *) echo "bad spike"; exit 1;; esac
+          [[ "$SIZE_MB" =~ ^[0-9]+$ ]] && (( SIZE_MB >= 1 && SIZE_MB <= 4096 )) || { echo "size_mb must be 1-4096"; exit 1; }
           [[ "$RUNS" =~ ^[0-9]+$ ]] && (( RUNS >= 1 && RUNS <= 20 )) || { echo "runs must be 1-20"; exit 1; }
           case "$INSTANCE" in lite|basic|standard-1|standard-2|standard-3|standard-4) ;; *) echo "bad instance"; exit 1;; esac
           if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
@@ -114,25 +129,34 @@ jobs:
             sleep 5
           done
           exit 1
-      - name: cli spike sandbox-smoke --env preview
+      - name: cli spike ${{ inputs.spike }} --env preview
         env:
+          SPIKE: ${{ inputs.spike }}
           RUNS: ${{ inputs.runs }}
           INSTANCE: ${{ inputs.instance }}
+          SIZE_MB: ${{ inputs.size_mb }}
         run: |
           set -o pipefail
           export SM_SPIKE_URL=$(cat "$RUNNER_TEMP/spike-url") SM_SPIKE_TOKEN=$(cat "$RUNNER_TEMP/spike-token")
-          ./target/debug/cli spike sandbox-smoke --env preview --runs "$RUNS" --instance "$INSTANCE" | tee "$RUNNER_TEMP/sandbox-smoke.json"
+          if [ "$SPIKE" = sandbox-fork ]; then
+            args=(--size-mb "$SIZE_MB")
+          else
+            args=(--runs "$RUNS")
+          fi
+          ./target/debug/cli spike "$SPIKE" --env preview --instance "$INSTANCE" "${args[@]}" | tee "$RUNNER_TEMP/spike.json"
       - name: Job summary
         if: always()
+        env:
+          SPIKE: ${{ inputs.spike }}
         run: |
-          f="$RUNNER_TEMP/sandbox-smoke.json"
+          f="$RUNNER_TEMP/spike.json"
           [ -s "$f" ] || exit 0
-          { echo '### sandbox-smoke'; echo '```json'; cat "$f"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "### $SPIKE"; echo '```json'; cat "$f"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: sandbox-smoke
-          path: ${{ runner.temp }}/sandbox-smoke.json
+          name: ${{ inputs.spike }}
+          path: ${{ runner.temp }}/spike.json
           if-no-files-found: ignore
       - name: Delete sm-workspace-preview (always)
         if: always()

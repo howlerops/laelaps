@@ -19,6 +19,7 @@ export const RPC_METHODS = [
   "restore",
   "backup",
   "restoreBackup",
+  "deleteBackup",
   "exec",
   "preview",
 ] as const;
@@ -100,6 +101,8 @@ export interface SnapshotResponse {
 export interface RestoreRequest {
   /** Snapshot id from `snapshot()`. Restarts the container from it. */
   id: string;
+  /** Main process after the restart, as for start (default `runner`). */
+  mode?: StartMode;
 }
 export interface RestoreResponse {
   state: "running";
@@ -123,6 +126,14 @@ export interface RestoreBackupRequest {
 export interface RestoreBackupResponse {
   restored: true;
   dir: string;
+}
+
+export interface DeleteBackupRequest {
+  handle: BackupHandle;
+}
+export interface DeleteBackupResponse {
+  deleted: true;
+  id: string;
 }
 
 export interface ExecRequest {
@@ -154,6 +165,7 @@ export interface RpcMap {
   restore: [RestoreRequest, RestoreResponse];
   backup: [BackupRequest, BackupResponse];
   restoreBackup: [RestoreBackupRequest, RestoreBackupResponse];
+  deleteBackup: [DeleteBackupRequest, DeleteBackupResponse];
   exec: [ExecRequest, ExecResponse];
   preview: [PreviewRequest, PreviewResponse];
 }

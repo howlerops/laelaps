@@ -71,13 +71,14 @@ export class CloudflareSandbox implements SandboxPort {
     }
   }
 
-  async startFromSnapshot(opts: { id: string; instance: InstanceType }): Promise<void> {
+  async startFromSnapshot(opts: { id: string; instance: InstanceType; mode: StartMode }): Promise<void> {
     try {
       if (this.#c.running) await this.#c.destroy();
       this.#c.start({
         containerSnapshot: { id: opts.id },
         instance: opts.instance,
         enableInternet: false,
+        ...(opts.mode === "idle" ? { entrypoint: [...IDLE_ENTRYPOINT] } : {}),
       });
     } catch (e) {
       throw toPortError(e);
@@ -115,6 +116,14 @@ export class CloudflareSandbox implements SandboxPort {
       // The record is plain data that round-tripped through JSON; the SDK re-checks sha256 on restore.
       const record = handle as unknown as DirectoryBackupRecord;
       await this.#backup.restore(record, dir ? { dir } : undefined);
+    } catch (e) {
+      throw toPortError(e);
+    }
+  }
+
+  async deleteBackup(handle: BackupHandle): Promise<void> {
+    try {
+      await this.#backup.delete(handle as unknown as DirectoryBackupRecord);
     } catch (e) {
       throw toPortError(e);
     }

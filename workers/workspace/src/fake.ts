@@ -16,6 +16,7 @@ export type FakeOp =
   | "snapshot"
   | "backup"
   | "restoreBackup"
+  | "deleteBackup"
   | "exec"
   | "fetchPort";
 
@@ -52,13 +53,14 @@ export class FakeSandbox implements SandboxPort {
     this.mode = opts.mode;
   }
 
-  async startFromSnapshot(opts: { id: string; instance: InstanceType }): Promise<void> {
+  async startFromSnapshot(opts: { id: string; instance: InstanceType; mode: StartMode }): Promise<void> {
     this.enter("startFromSnapshot");
     if (!this.snapshots.has(opts.id)) {
       throw new SandboxPortError("not_found", `unknown snapshot ${opts.id}`);
     }
     this.running = true;
     this.instance = opts.instance;
+    this.mode = opts.mode;
   }
 
   async stop(): Promise<void> {
@@ -92,6 +94,11 @@ export class FakeSandbox implements SandboxPort {
     if (!this.backups.has(handle.id)) {
       throw new SandboxPortError("not_found", `unknown backup ${handle.id}`);
     }
+  }
+
+  async deleteBackup(handle: BackupHandle): Promise<void> {
+    this.enter("deleteBackup");
+    this.backups.delete(handle.id);
   }
 
   /** `echo` prints its args, `false` exits 1, `env` prints KEY=VALUE lines; anything else exits 127. */

@@ -95,6 +95,11 @@ ENV HOME=/home/runner SM_STATE_DIR=/home/runner/.sm SM_WORKSPACE=/workspace
 WORKDIR /workspace
 USER runner
 
+# A label only, so the same Dockerfile can build a second image with another digest (the
+# preview env's `workspace-next`, for the sandbox-fork spike's image bump, M0-010).
+ARG IMAGE_REV=
+LABEL sm.image.rev="${IMAGE_REV}"
+
 # The runner is the main process. The Workspace DO gives it a short-lived machine credential
 # in the start() env (M4-002); `sm --host sandbox` keeps it in memory and dials the hub.
 CMD ["sm", "--host", "sandbox"]
