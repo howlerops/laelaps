@@ -115,7 +115,12 @@ test("Sign out removes the subscription before the session goes", async () => {
   await registered(app);
   await app.press("id:signout");
   await app.waitFor("id:notify", { state: "gone", timeout: 15000 });
-  const requests = await app.requests();
+  // Sign out shows the sign-in screen first and revokes the session after, so wait for the revoke.
+  let requests = await app.requests();
+  for (let i = 0; i < 150 && !requests.some((r) => r.method === "DELETE" && r.url.endsWith("/v1/auth/sessions/current")); i++) {
+    await app.wait(100);
+    requests = await app.requests();
+  }
   const removal = requests.findIndex((r) => r.method === "DELETE" && r.url.endsWith("/v1/push/subscriptions"));
   const revoke = requests.findIndex((r) => r.method === "DELETE" && r.url.endsWith("/v1/auth/sessions/current"));
   expect(removal >= 0 && revoke > removal).toBe(true);

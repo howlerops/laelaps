@@ -32,21 +32,24 @@ const promptCalls = (requests: Req[]) => requests.filter((r) => r.method === "PO
 const keyOf = (r: Req) => r.headers["idempotency-key"];
 
 test("a send that fails waits in the outbox and goes again with the same key", async () => {
-  let calls = 0;
+  // Offline until the test has seen the message waiting: the outbox retries every few seconds,
+  // and a retry that lands first would take the message off the screen before the test looks.
+  let online = false;
   const app = await open(APP, {
     storage: storage(),
-    network: hub(() => (++calls === 1 ? { error: "offline" } : { status: 202, body: { status: "accepted" } })),
+    network: hub(() => (online ? { status: 202, body: { status: "accepted" } } : { error: "offline" })),
   });
   await openThread(app);
   await app.type("id:composer", "hello there");
   await app.press("id:send");
   await app.waitFor("text:Waiting to send. It goes as soon as the hub is reachable.");
   await app.waitFor("text:Waiting to send: hello there");
+  online = true;
   await app.waitFor("text:Waiting to send: hello there", { state: "gone", timeout: 15000 });
   const sent = promptCalls((await app.requests()) as Req[]);
-  expect(sent.length).toBe(2);
-  expect(keyOf(sent[0])).toBe(keyOf(sent[1]));
-  expect(JSON.parse(sent[1].body ?? "{}").parts[0].text).toBe("hello there");
+  expect(sent.length).toBeGreaterThanOrEqual(2);
+  expect(new Set(sent.map(keyOf)).size).toBe(1);
+  expect(JSON.parse(sent[sent.length - 1].body ?? "{}").parts[0].text).toBe("hello there");
   expect((await app.storage())["sm.outbox"]).toBe("[]");
 });
 

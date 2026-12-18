@@ -14,6 +14,10 @@ export const push = signal<PushState>({ supported: false });
 export const pushNote = signal("");
 
 let vapidKey: string | null = null;
+/** The last registration sent to the hub, settled or not. Turn off and Sign out wait for it before
+ * they remove the subscription, so a renewal still on its way can't land after the removal and
+ * leave the hub sending to a browser that turned notifications off. */
+let registering: Promise<unknown> = Promise.resolve();
 /** The session the last refresh was for: switching tabs re-renders the home screen, and the
  * subscription needs renewing once per sign-in, not on every tab. */
 let refreshedFor: string | null = null;
@@ -31,9 +35,11 @@ async function call<T>(name: string, args: Record<string, unknown> = {}): Promis
 }
 
 async function register(subscription: Subscription): Promise<void> {
-  await request("POST", "/v1/push/subscriptions", {
+  const sent = request("POST", "/v1/push/subscriptions", {
     body: { endpoint: subscription.endpoint, keys: subscription.keys },
   });
+  registering = sent.catch(() => {});
+  await sent;
 }
 
 async function key(): Promise<string> {
@@ -104,6 +110,7 @@ export async function enablePush(): Promise<void> {
 export async function disablePush(note = ""): Promise<void> {
   if (!hosted()) return;
   try {
+    await registering;
     const { endpoint } = await call<{ endpoint: string | null }>("push.disable");
     if (endpoint && session()) {
       await request("DELETE", "/v1/push/subscriptions", { body: { endpoint } }).catch(() => {});
