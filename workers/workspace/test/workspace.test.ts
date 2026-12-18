@@ -1,7 +1,7 @@
 import { env, runInDurableObject, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { FakeSandbox } from "../src/fake";
-import type { Env, WorkspaceDO } from "../src/index";
+import { authorized, type Env, type WorkspaceDO } from "../src/index";
 import type { Result } from "../src/types";
 
 declare module "cloudflare:test" {
@@ -339,5 +339,37 @@ describe("HTTP surface: POST /rpc/<method>", () => {
       ok: false,
       error: { code: "invalid_argument", message: "image must be a non-empty string" },
     });
+  });
+});
+
+describe("public HTTP entry is closed outside local dev", () => {
+  const TOKEN = "t".repeat(40);
+  const req = (auth?: string) =>
+    new Request("http://example.com/w/x/rpc/status", {
+      method: "POST",
+      ...(auth === undefined ? {} : { headers: { authorization: auth } }),
+    });
+
+  it("lets local dev (FakeSandbox) in without a token", () => {
+    expect(authorized(req(), { DEV_FAKE_SANDBOX: "1" })).toBe(true);
+  });
+
+  it("refuses everything when HTTP_TOKEN is unset (production)", () => {
+    expect(authorized(req(), {})).toBe(false);
+    expect(authorized(req("Bearer "), {})).toBe(false);
+    expect(authorized(req(`Bearer ${TOKEN}`), {})).toBe(false);
+  });
+
+  it("refuses a short HTTP_TOKEN even when it matches", () => {
+    expect(authorized(req("Bearer short"), { HTTP_TOKEN: "short" })).toBe(false);
+  });
+
+  it("needs the exact bearer token when HTTP_TOKEN is set", () => {
+    const env = { HTTP_TOKEN: TOKEN };
+    expect(authorized(req(), env)).toBe(false);
+    expect(authorized(req(`Bearer ${TOKEN}x`), env)).toBe(false);
+    expect(authorized(req(`Bearer ${"u".repeat(40)}`), env)).toBe(false);
+    expect(authorized(req(TOKEN), env)).toBe(false);
+    expect(authorized(req(`Bearer ${TOKEN}`), env)).toBe(true);
   });
 });

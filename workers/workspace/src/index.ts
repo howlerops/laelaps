@@ -43,6 +43,29 @@ export interface Env {
   BACKUP_PREFIX?: string;
   /** Dev var: "1" selects FakeSandbox instead of the real container. */
   DEV_FAKE_SANDBOX?: string;
+  /**
+   * Secret bearer token for the public `/w/<id>/...` HTTP entry. Unset means the entry is closed
+   * (404 to every request) unless DEV_FAKE_SANDBOX is "1". The hub never uses this entry: it binds
+   * the Durable Object namespace directly.
+   */
+  HTTP_TOKEN?: string;
+}
+
+/**
+ * Whether a request may use the Worker's public HTTP entry. Local dev and tests (FakeSandbox, no
+ * real containers) are open; anything else needs `Authorization: Bearer <HTTP_TOKEN>`, and with
+ * no HTTP_TOKEN set nothing gets in. Compared in constant time.
+ */
+export function authorized(request: Request, env: Pick<Env, "DEV_FAKE_SANDBOX" | "HTTP_TOKEN">): boolean {
+  if (env.DEV_FAKE_SANDBOX === "1") return true;
+  const want = env.HTTP_TOKEN ?? "";
+  if (want.length < 32) return false;
+  const got = /^Bearer (\S+)$/.exec(request.headers.get("authorization") ?? "")?.[1] ?? "";
+  const enc = new TextEncoder();
+  const a = enc.encode(got);
+  const b = enc.encode(want);
+  if (a.byteLength !== b.byteLength) return false;
+  return crypto.subtle.timingSafeEqual(a, b);
 }
 
 const STATUS: Record<ErrorCode, number> = {
@@ -183,10 +206,12 @@ export class WorkspaceDO extends DurableObject<Env> {
   }
 }
 
-// Worker entry, for `wrangler dev` and smoke tests: POST /w/<workspaceId>/rpc/<method> reaches
-// that workspace's DO. The Rust hub binds the DO namespace directly and does not use this.
+// Worker entry, for `wrangler dev` and the preview spike: POST /w/<workspaceId>/rpc/<method>
+// reaches that workspace's DO. The Rust hub binds the DO namespace directly and does not use this,
+// so production turns workers.dev off and leaves HTTP_TOKEN unset (closed); see authorized().
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
+    if (!authorized(request, env)) return fail("not_found", "no such route");
     const url = new URL(request.url);
     const m = /^\/w\/([A-Za-z0-9_.-]{1,128})(\/.*)$/.exec(url.pathname);
     if (!m) return fail("not_found", "use /w/<workspaceId>/rpc/<method>");
