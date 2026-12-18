@@ -516,9 +516,7 @@ items:
     title: 'Sandbox spike: start/exec/stop on the deployed preview env; cold start + wake timings'
     milestone: M0
     phase: P2
-    status: "blocked"
-    howto: "Needs `wrangler deploy --env preview` of workers/workspace into the shared Cloudflare account; the session permission check refuses creating resources there (seen on M2-014). Allow the leader to run `wrangler deploy --env preview` in workers/workspace (and create/delete sm-spike-* sandboxes), or deploy it yourself and give the leader the Worker URL."
-    blocked_on: "human"
+    status: "done"
     priority: 1
     owner: leader
     deps:
@@ -526,7 +524,9 @@ items:
       - "M0-008a"
       - "M0-008c"
     paths:
-      - 'crates/cli/src/spikes/sandbox_smoke*'
+      - 'crates/cli/src/spike.rs'
+      - '.github/workflows/sandbox-spike.yml'
+      - 'workers/workspace/scripts/delete-preview-apps.sh'
       - 'workers/workspace/wrangler.jsonc'
       - 'docs/spikes/sandbox-smoke.md'
       - 'docs/ops/preview-env.md'
@@ -542,6 +542,7 @@ items:
     verify:
       - 'cargo run -p cli -- spike sandbox-smoke --env preview'
       - 'test -s docs/spikes/sandbox-smoke.md'
+    evidence: 'Jacob said yes to running it on his account (2026-12-18). sandbox-spike run 50353350898: 5/5 runs on standard-2 passed (uname, file write/read, stop, wake, stop). Cold start p50 597 ms, p95 28 780 ms (first starts on fresh hosts pull the image); wake after stop p50 132 ms, p95 151 ms; stop p50 171 ms; exec p50 40 ms, p95 80 ms. The workflow deploys `--env preview` with a fresh HTTP_TOKEN, builds the image in CI (no local docker build), and always deletes the Worker and its container application. Fixes found on the way: Workspace start mode idle (PR 72, the runner CMD exits without the hub credential), preview container application cleanup (PR 74), and the production HTTP entry closed (PR 70). docs/spikes/sandbox-smoke.md, docs/ops/preview-env.md. Report: docs/ledger/reports/M0-009.md'
 
   - id: M0-010
     title: 'Sandbox spike: DirectoryBackup + restore into a new sandbox, snapshots (beta), 1 GB timings, restore after an image bump'
