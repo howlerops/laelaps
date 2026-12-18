@@ -1,0 +1,4 @@
+{
+  "version": 1,
+  "themes": { "mine": { "cssVars": { "dark": { "bg": "#000000" } } } }
+}

@@ -1,0 +1,4 @@
+{
+  "version": 1,
+  "themes": { "pale": { "cssVars": { "light": { "muted-foreground": "#aaaaaa", "ring": "#eeeeee" } } } }
+}

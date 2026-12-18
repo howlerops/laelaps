@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hub.howlerops.com/v1/ui/schema/settings.json",
+  "title": "Sprite Machine UI settings",
+  "description": "~/.config/sprite-machine/ui/settings.json (docs/ux/standard.md §11). Every key is optional; a missing key keeps its default (defaults/settings.json).",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string", "maxLength": 512 },
+    "appearance": {
+      "description": "Follow the system, or always dark or light.",
+      "enum": ["system", "dark", "light"]
+    },
+    "theme": {
+      "description": "The theme to use: \"default\" (the built-in §4 theme) or the name of a file in themes/ (a key of the profile's themes).",
+      "$ref": "#/$defs/name"
+    },
+    "layout": {
+      "description": "The layout to use: \"main\" (the built-in one unless layouts/main.json exists) or the name of a file in layouts/.",
+      "$ref": "#/$defs/name"
+    },
+    "density": {
+      "description": "Row height and padding: compact (32 px desktop rows) or comfortable (more air).",
+      "enum": ["compact", "comfortable"]
+    },
+    "fontScale": {
+      "description": "Multiplies every text size; 1 is the §4 scale.",
+      "type": "number",
+      "minimum": 0.75,
+      "maximum": 1.5
+    },
+    "sounds": {
+      "description": "Play a sound when a session needs you.",
+      "type": "boolean"
+    },
+    "times": {
+      "description": "Show ages (\"4m\") or clock times.",
+      "enum": ["relative", "absolute"]
+    }
+  },
+  "$defs": {
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,39}$"
+    }
+  }
+}

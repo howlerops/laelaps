@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "settings": { "theme": "nope", "layout": "nope" },
+  "keys": { "palette": "mod+k", "search": "mod+k", "command:missing": "mod+m" }
+}

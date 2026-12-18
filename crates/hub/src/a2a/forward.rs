@@ -25,7 +25,7 @@ pub const A2A_BINDING: &str = "A2A";
 /// Set by the hub (to `1`) when its dev fixtures are on; read by the A2A Worker only.
 pub const DEV_FIXTURES_HEADER: &str = "x-sm-dev-fixtures";
 
-/// The A2A and agent registry paths, handed to the A2A Worker.
+/// The A2A, agent registry and UI profile paths, handed to the A2A Worker.
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/v1/a2a/{*rest}", any(forward))
@@ -33,6 +33,9 @@ pub fn routes() -> Router<AppState> {
         // The registry of agents (M2-004).
         .route("/v1/agents", any(forward))
         .route("/v1/agents/{*rest}", any(forward))
+        // The UI profile (M7-016, `uiprofile`): its check is too big for the hub's bundle.
+        .route("/v1/ui/profile", any(forward))
+        .route("/v1/ui/profile/{*rest}", any(forward))
 }
 
 #[worker::send]

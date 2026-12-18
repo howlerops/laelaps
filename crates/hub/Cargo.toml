@@ -201,3 +201,7 @@ required-features = ["live"]
 [[test]]
 name = "relay_live"
 required-features = ["live"]
+
+[[test]]
+name = "ui_profile"
+required-features = ["live"]

@@ -58,3 +58,21 @@ fn the_dev_token_is_exempt_only_with_dev_fixtures() {
     );
     assert!(classify("GET", "/v1/presets", Some("Bearer dev"), None, false).is_some());
 }
+
+#[test]
+fn ui_profile_writes_and_checks_have_their_own_limiter() {
+    let token = Some("Bearer smt_x");
+    for (method, path) in [
+        ("PUT", "/v1/ui/profile"),
+        ("POST", "/v1/ui/profile/check"),
+        ("POST", "/v1/ui/profile/check/"),
+    ] {
+        let (limiter, _) = classify(method, path, token, None, false).expect("limited");
+        assert_eq!(limiter, Limiter::UiProfile, "{method} {path}");
+        assert_eq!(limiter.binding(), "RATE_LIMIT_UI_PROFILE");
+    }
+    for (method, path) in [("GET", "/v1/ui/profile"), ("DELETE", "/v1/ui/profile")] {
+        let (limiter, _) = classify(method, path, token, None, false).expect("limited");
+        assert_eq!(limiter, Limiter::Api, "{method} {path}");
+    }
+}

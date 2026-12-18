@@ -1,0 +1,9 @@
+{
+  "appearance": "dark",
+  "theme": "default",
+  "layout": "main",
+  "density": "compact",
+  "fontScale": 1,
+  "sounds": false,
+  "times": "relative"
+}

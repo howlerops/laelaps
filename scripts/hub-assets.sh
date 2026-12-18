@@ -48,4 +48,11 @@ fi
 [[ -e crates/hub/.assets.tmp/sw.js ]] && { echo "FAIL: the packaged app has its own sw.js" >&2; exit 1; }
 cp ui/sw.js crates/hub/.assets.tmp/sw.js
 
+# The UI profile's JSON Schemas (docs/ux/standard.md §11, client-api.md §5.17) at
+# /v1/ui/schema/<file>.json: static files (wrangler.toml run_worker_first excludes that path), so
+# the Worker does not carry them.
+[[ -e crates/hub/.assets.tmp/v1 ]] && { echo "FAIL: the packaged app has its own v1/" >&2; exit 1; }
+mkdir -p crates/hub/.assets.tmp/v1/ui/schema
+cp ui/schema/*.json crates/hub/.assets.tmp/v1/ui/schema/
+
 mv crates/hub/.assets.tmp crates/hub/.assets

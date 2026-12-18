@@ -17,6 +17,8 @@
 //!   URLs (M2-009, `attachments/routes.rs`).
 //! - `/v1/push/...`: Web Push subscriptions, prefs and the VAPID public key (M2-011,
 //!   `notify/routes.rs`).
+//! - `/v1/ui/profile...`: the person's UI profile, handed to the A2A Worker like the A2A routes
+//!   (`a2a/forward.rs`, served by `uiprofile/routes.rs` there).
 //! - anything else: `404` with the client-api.md §4 error body.
 //!
 //! Every response carries `x-request-id` and one JSON access-log line goes to the Workers console.
@@ -75,12 +77,13 @@ pub fn router(env: Env) -> Router {
         .with_state(SendWrapper::new(env))
 }
 
-/// The A2A Worker's router (crates/a2a-worker, M2-004a): the A2A and agent registry routes the
+/// The A2A Worker's router (crates/a2a-worker, M2-004a): the A2A, agent registry and UI profile routes the
 /// hub forwards, and the JSON 404. No `observe` layer: the hub's already rate-limited, logged and counted the
 /// request, and sets `x-request-id` on the answer.
 pub fn a2a_router(env: Env) -> Router {
     Router::new()
         .merge(crate::a2a::routes::a2a_routes())
+        .merge(crate::uiprofile::routes::ui_routes())
         .fallback(not_found)
         .with_state(SendWrapper::new(env))
 }

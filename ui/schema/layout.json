@@ -1,0 +1,110 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hub.howlerops.com/v1/ui/schema/layout.json",
+  "title": "Sprite Machine layout",
+  "description": "~/.config/sprite-machine/ui/layouts/<name>.json (docs/ux/standard.md §5, §11): the sidebar's sections and their order, the fields a row shows, the phone home's groups, and the panes. The same shape as the app's built-in layout (ui/config/defaults.ts; defaults/layout.json). A key left out keeps its default. Needs you cannot be hidden: if sidebar.sections or home.groups is given, it must list Needs you, visible.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string", "maxLength": 512 },
+    "sidebar": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "width": {
+          "description": "Sidebar width in points (§4: 260).",
+          "type": "integer",
+          "minimum": 160,
+          "maximum": 600
+        },
+        "minWidth": { "type": "integer", "minimum": 160, "maximum": 600 },
+        "maxWidth": { "type": "integer", "minimum": 160, "maximum": 600 },
+        "sections": {
+          "description": "In the order shown. A section left out is hidden.",
+          "type": "array",
+          "maxItems": 16,
+          "contains": {
+            "required": ["id"],
+            "properties": { "id": { "const": "needs-you" }, "visible": { "const": true } }
+          },
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id"],
+            "properties": {
+              "id": { "$ref": "#/$defs/sectionId" },
+              "visible": { "type": "boolean", "default": true },
+              "collapsed": { "type": "boolean", "default": false }
+            }
+          }
+        },
+        "row": { "$ref": "#/$defs/row" }
+      }
+    },
+    "home": {
+      "description": "The phone home (narrow screens).",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "groups": {
+          "description": "In the order shown. A group left out is hidden.",
+          "type": "array",
+          "maxItems": 16,
+          "contains": {
+            "required": ["id"],
+            "properties": { "id": { "const": "needs_you" }, "visible": { "const": true } }
+          },
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id"],
+            "properties": {
+              "id": { "$ref": "#/$defs/homeGroup" },
+              "visible": { "type": "boolean", "default": true }
+            }
+          }
+        },
+        "row": { "$ref": "#/$defs/row" }
+      }
+    },
+    "wideFrom": {
+      "description": "At this width (points) and above the app shows two panes; below it, a navigation stack.",
+      "type": "integer",
+      "minimum": 480,
+      "maximum": 2000
+    },
+    "panes": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "second": {
+          "description": "A second pane beside the session on wide screens.",
+          "enum": ["none", "diff", "files", "terminal", "tasks"]
+        },
+        "split": {
+          "description": "The second pane's share of the main area.",
+          "type": "number",
+          "minimum": 0.2,
+          "maximum": 0.8
+        }
+      }
+    }
+  },
+  "$defs": {
+    "sectionId": {
+      "enum": ["needs-you", "machines", "sessions", "pinned", "tasks", "flows"]
+    },
+    "homeGroup": {
+      "enum": ["needs_you", "working", "idle", "done", "failed", "machines"]
+    },
+    "row": {
+      "description": "What a session row shows, in order.",
+      "type": "array",
+      "maxItems": 12,
+      "uniqueItems": true,
+      "items": {
+        "enum": ["status", "tile", "title", "subtitle", "machine", "age", "pill", "branch", "path", "agent"]
+      }
+    }
+  }
+}
