@@ -29,7 +29,29 @@ export type Item = {
   name?: string;
   /** A user message's file names. */
   files?: string[];
+  /** A tool call's kind (ACP: read, edit, delete, move, search, execute, think, fetch, other). */
+  toolKind?: string;
+  /** A tool call's arguments (ToolCallArgs.raw_input): the command of an `execute`, an edit's path. */
+  args?: Record<string, unknown>;
+  /** The paths a tool call touches. */
+  paths?: string[];
+  /** A tool call's result text (ToolCallResult). */
+  result?: string;
+  /** A tool call's diffs (Activity diff), one per path. */
+  diffs?: Diff[];
+  /** A tool call's terminal output (Activity terminal). */
+  output?: string;
+  /** An interrupt's tool call, and its message. */
+  toolCallId?: string;
+  /** A run's first and last event times, for "Worked for 85s". */
+  startedAt?: string;
+  endedAt?: string;
 };
+
+export type Diff = { path: string; oldText: string | null; newText: string };
+
+/** One line of a rendered diff: kept, added or removed. */
+export type DiffLine = { op: " " | "+" | "-"; text: string };
 
 export type Transcript = {
   lastSeq: number;
@@ -137,6 +159,112 @@ function message(t: Transcript, kind: string, e: E, env: Envelope, phase: "start
   } else upsert(t, kind, key, env, { open: false });
 }
 
+/** A run that ended: its footer ("Worked for 85s") moves to the end of what the run did. */
+function settle(t: Transcript, run: string, env: Envelope, fields: Partial<Item>) {
+  const item = upsert(t, "run", run, env, { ...fields, endedAt: env.ts });
+  t.items = [...t.items.filter((i) => i.id !== item.id), item];
+}
+
+/** An Activity (turn-event.md §4.4): a diff joins its tool call (or stands alone without one), a
+ * terminal's output joins the tool call that ran it. Plans and policies are left out. */
+function activity(t: Transcript, e: E, env: Envelope) {
+  const content = (e.content ?? {}) as E;
+  const type = str(e.activity_type);
+  const mode = str(e.mode);
+  if (type === "diff") {
+    const path = str(content.path);
+    if (!path) return;
+    const owner = str(content.tool_call_id);
+    const key = owner ?? str(e.activity_id) ?? `seq${env.seq}`;
+    const at = t.items.find((item) => item.id === `tool:${key}`);
+    const diffs = [...(at?.diffs ?? [])];
+    const old = diffs.findIndex((d) => d.path === path);
+    const newText = str(content.new_text) ?? "";
+    const next: Diff = {
+      path,
+      oldText: content.old_text === null ? null : (str(content.old_text) ?? ""),
+      newText: mode === "append" && old >= 0 ? diffs[old].newText + newText : newText,
+    };
+    if (old >= 0) diffs[old] = next;
+    else diffs.push(next);
+    upsert(t, "tool", key, env, { diffs, title: at?.title ?? `Edit ${path}`, status: at?.status ?? "completed", toolKind: at?.toolKind ?? "edit" });
+  } else if (type === "terminal") {
+    const key = str(content.tool_call_id) ?? str(e.activity_id) ?? `seq${env.seq}`;
+    const owner = t.items.find((item) => item.kind === "tool" && (item.key === key || item.args?.terminal_id === key));
+    const id = owner?.key ?? key;
+    const before = owner?.output ?? "";
+    const output = str(content.output) ?? "";
+    upsert(t, "tool", id, env, {
+      output: mode === "append" ? before + output : output,
+      title: owner?.title ?? str(content.command) ?? "Terminal",
+      status: owner?.status ?? "completed",
+      toolKind: owner?.toolKind ?? "execute",
+    });
+  }
+}
+
+/** The command an `execute` tool call runs, or what an approval would run; null when it names none. */
+export function commandOf(item: Pick<Item, "args" | "toolKind" | "title">): string | null {
+  const args = item.args ?? {};
+  const command = args.command ?? args.cmd;
+  if (typeof command === "string") return command;
+  if (Array.isArray(command)) return command.map(String).join(" ");
+  return null;
+}
+
+/** "85s", "4m 10s", "1h 2m": how long a run worked; "" without both times. */
+export function workedFor(item: Pick<Item, "startedAt" | "endedAt">): string {
+  if (!item.startedAt || !item.endedAt) return "";
+  const ms = Date.parse(item.endedAt) - Date.parse(item.startedAt);
+  if (!Number.isFinite(ms) || ms < 0) return "";
+  const s = Math.max(1, Math.round(ms / 1000));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return s % 60 ? `${m}m ${s % 60}s` : `${m}m`;
+  return `${Math.floor(m / 60)}h ${m % 60}m`;
+}
+
+/** A line diff of two texts (an LCS over lines), with at most `context` unchanged lines kept around
+ * each change. A new file (`old` null) is all added lines. Big inputs fall back to old-then-new. */
+export function diffLines(old: string | null, next: string, context = 3): DiffLine[] {
+  const split = (s: string) => (s.endsWith("\n") ? s.slice(0, -1) : s).split("\n");
+  const b = split(next);
+  if (old === null) return b.map((text) => ({ op: "+", text }));
+  const a = split(old);
+  let lines: DiffLine[];
+  if (a.length * b.length > 250_000) {
+    lines = [...a.map((text) => ({ op: "-" as const, text })), ...b.map((text) => ({ op: "+" as const, text }))];
+  } else {
+    // lcs[i][j]: the longest common run of a[i..] and b[j..].
+    const lcs: number[][] = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
+    for (let i = a.length - 1; i >= 0; i -= 1) {
+      for (let j = b.length - 1; j >= 0; j -= 1) {
+        lcs[i][j] = a[i] === b[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
+      }
+    }
+    lines = [];
+    let i = 0;
+    let j = 0;
+    while (i < a.length || j < b.length) {
+      if (i < a.length && j < b.length && a[i] === b[j]) {
+        lines.push({ op: " ", text: a[i] });
+        i += 1;
+        j += 1;
+      } else if (i < a.length && (j >= b.length || lcs[i + 1][j] >= lcs[i][j + 1])) {
+        // Removed lines first, then the lines that replace them (as `git diff` reads).
+        lines.push({ op: "-", text: a[i] });
+        i += 1;
+      } else {
+        lines.push({ op: "+", text: b[j] });
+        j += 1;
+      }
+    }
+  }
+  // Keep the changed lines and `context` unchanged lines on either side of each.
+  const keep = lines.map((l, at) => l.op !== " " || lines.slice(Math.max(0, at - context), at + context + 1).some((n) => n.op !== " "));
+  return lines.filter((_, at) => keep[at]);
+}
+
 /** Applies one envelope. Returns false when it was already applied (seq at or below the last). */
 export function apply(t: Transcript, env: Envelope): boolean {
   if (typeof env.seq !== "number" || env.seq <= t.lastSeq) return false;
@@ -166,19 +294,36 @@ export function apply(t: Transcript, env: Envelope): boolean {
     case "ReasoningMessageEnd":
       message(t, "reasoning", e, env, "end");
       break;
-    case "ToolCallStart":
+    case "ToolCallStart": {
+      const locations = Array.isArray(e.locations) ? (e.locations as E[]).map((l) => str(l.path)).filter((p): p is string => !!p) : [];
       upsert(t, "tool", str(e.tool_call_id) ?? `seq${env.seq}`, env, {
         title: str(e.title) ?? str(e.tool_call_id),
         status: str(e.status) ?? "pending",
+        toolKind: str(e.kind),
+        paths: locations,
       });
+      break;
+    }
+    case "ToolCallArgs":
+      if (e.raw_input && typeof e.raw_input === "object") {
+        upsert(t, "tool", str(e.tool_call_id) ?? `seq${env.seq}`, env, { args: clone(e.raw_input) as Record<string, unknown> });
+      }
       break;
     case "ToolCallEnd":
       upsert(t, "tool", str(e.tool_call_id) ?? `seq${env.seq}`, env, { status: str(e.status) ?? "completed" });
       break;
+    case "ToolCallResult":
+      upsert(t, "tool", str(e.tool_call_id) ?? `seq${env.seq}`, env, { result: textOf(e.content) });
+      break;
+    case "Activity":
+      activity(t, e, env);
+      break;
     case "Interrupt":
       upsert(t, "interrupt", str(e.interrupt_id) ?? `seq${env.seq}`, env, {
         title: str(e.title),
+        message: str(e.message),
         interruptKind: str(e.kind),
+        toolCallId: str(e.tool_call_id),
         options: Array.isArray(e.options) ? (e.options as Item["options"]) : [],
         outcome: null,
       });
@@ -189,16 +334,18 @@ export function apply(t: Transcript, env: Envelope): boolean {
         resolvedBy: e.resolved_by ?? null,
       });
       break;
-    case "RunStarted":
-      upsert(t, "run", run, env, { status: "running" });
+    case "RunStarted": {
+      const before = t.items.find((item) => item.id === `run:${run}`);
+      upsert(t, "run", run, env, { status: "running", startedAt: before?.startedAt ?? env.ts, endedAt: undefined });
       break;
+    }
     case "RunFinished": {
       const outcome = e.outcome as E | undefined;
-      upsert(t, "run", run, env, { status: outcome?.type === "interrupt" ? "interrupted" : "finished" });
+      settle(t, run, env, { status: outcome?.type === "interrupt" ? "interrupted" : "finished" });
       break;
     }
     case "RunError":
-      upsert(t, "run", run, env, { status: "error", message: str(e.message) ?? str(e.code) });
+      settle(t, run, env, { status: "error", message: str(e.message) ?? str(e.code) });
       break;
     case "SubagentStarted":
       upsert(t, "subagent", str(e.subagent_run_id) ?? `seq${env.seq}`, env, { name: str(e.name), status: "running" });
@@ -221,7 +368,31 @@ export function apply(t: Transcript, env: Envelope): boolean {
   return true;
 }
 
-/** The line a person reads for an item, or null for items the screen leaves out. */
+/** What became of an answered approval, in a word: the option chosen ("Allow", "Deny"), or
+ * "Expired", "Cancelled", "Declined", "Answered". */
+export function outcomeOf(item: Pick<Item, "outcome" | "options">): string {
+  const outcome = item.outcome;
+  if (!outcome) return "";
+  const chosen = item.options?.find((o) => o.option_id === outcome.option_id);
+  if (chosen) return chosen.name;
+  if (outcome.type === "expired") return "Expired";
+  if (outcome.type === "cancelled") return "Cancelled";
+  if (outcome.type === "declined") return "Declined";
+  return "Answered";
+}
+
+/** A run's footer (standard §6 Transcript): "Worked for 85s", "Paused · waiting for you",
+ * "Failed: …"; a run still going is drawn as "Working…" at the transcript's end instead. */
+export function footerOf(item: Item): string {
+  if (item.status === "running") return "Working…";
+  if (item.status === "interrupted") return "Paused · waiting for you";
+  if (item.status === "error") return `Failed: ${item.message ?? "error"}`;
+  const took = workedFor(item);
+  return took ? `Worked for ${took}` : "Done";
+}
+
+/** The line a screen reader (and the plain-text copy) reads for an item, or null for items the
+ * screen leaves out. */
 export function lineOf(item: Item): string | null {
   switch (item.kind) {
     case "user":
@@ -231,18 +402,11 @@ export function lineOf(item: Item): string | null {
     case "reasoning":
       return `Thinking: ${item.text ?? ""}`;
     case "tool":
-      return `Tool ${item.title ?? item.key}: ${item.status ?? ""}`;
+      return `${item.title ?? item.key}: ${item.status ?? ""}`;
     case "interrupt":
-      if (!item.outcome) return `${item.title ?? "Approval"}: needs you`;
-      {
-        const chosen = item.options?.find((o) => o.option_id === item.outcome?.option_id);
-        return chosen ? `${item.title ?? "Approval"}: ${chosen.name}` : `${item.title ?? "Approval"}: resolved`;
-      }
+      return item.outcome ? `${item.title ?? "Approval"}: ${outcomeOf(item)}` : `${item.title ?? "Approval"}: needs you`;
     case "run":
-      if (item.status === "running") return "Run: running";
-      if (item.status === "interrupted") return "Run paused: waiting for you";
-      if (item.status === "error") return `Run failed: ${item.message ?? "error"}`;
-      return "Run: finished";
+      return footerOf(item);
     case "subagent":
       return `Subagent ${item.name ?? item.key}: ${item.status ?? ""}`;
     default:

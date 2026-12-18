@@ -8,8 +8,7 @@
 import type { JSX } from "nsh";
 import { platform, Scroll, signal, Text, UrlScheme, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
-import { Body, Button, Display, Field, Meta, Note } from "../components";
-import { Icon } from "../components/Button";
+import { AppMark, Body, Button, Display, Field, Meta, Note } from "../components";
 import { ApiError, hub, normalizeHub, notice, pageOrigin, request, saveSession, type Session, setHub } from "../hub";
 import { signinToken } from "../address";
 import { go } from "../store";
@@ -43,9 +42,7 @@ function Card(props: { children?: JSX.Element; below?: JSX.Element }) {
     <Scroll class="flex-1 bg-background">
       <View class="min-h-full flex-1 items-center justify-center px-4 py-12">
         <View class="w-full max-w-[380px] gap-6 rounded-lg border border-border bg-card p-8 max-wide:p-6">
-          <View class="size-9 items-center justify-center rounded-md bg-raised border border-border">
-            <Icon name="mark" tone="foreground" />
-          </View>
+          <AppMark size="lg" />
           {props.children}
         </View>
         {props.below}

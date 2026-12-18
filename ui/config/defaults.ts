@@ -26,9 +26,26 @@ export type Layout = {
     /** The fields of a session row on the phone home. */
     row: RowField[];
   };
+  session: {
+    /** What the mono line under a session's title names, in order ("path · machine · agent"). */
+    meta: SessionMetaField[];
+    /** Phones: an open approval comes up as a bottom sheet over the transcript. */
+    approvalSheet: boolean;
+  };
+  machine: {
+    /** The fields of a session row on a machine's page. */
+    row: RowField[];
+  };
   /** Below this width (points) the app is a navigation stack; at or above it, two panes. */
   wideFrom: number;
 };
+
+/** What a session header's mono line can name. */
+export type SessionMetaField = "path" | "machine" | "agent";
+
+/** A command of the palette that has a shortcut (the `keys.json` of §11: command id → keystroke, in
+ * nsh keymap syntax; `mod` is Command on Apple keyboards, Control elsewhere). */
+export type CommandId = "palette" | "next-needs-you" | "previous-needs-you" | "toggle-sidebar" | "send" | "allow" | "deny";
 
 export type Appearance = "system" | "dark" | "light";
 
@@ -58,7 +75,25 @@ export const defaultLayout: Layout = {
     ],
     row: ["status", "title", "subtitle", "machine", "age"],
   },
+  session: {
+    meta: ["path", "machine", "agent"],
+    approvalSheet: true,
+  },
+  machine: {
+    row: ["status", "title", "subtitle", "pill", "age"],
+  },
   wideFrom: 900,
+};
+
+export const defaultKeys: Record<CommandId, string> = {
+  palette: "mod+k",
+  "next-needs-you": "alt+j",
+  "previous-needs-you": "alt+k",
+  "toggle-sidebar": "mod+\\",
+  send: "mod+enter",
+  // Only while an approval card has the focus (standard §6 ApprovalCard).
+  allow: "a",
+  deny: "d",
 };
 
 export const defaultSettings: Settings = {

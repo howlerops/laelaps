@@ -15,7 +15,7 @@ async function runningThread() {
   await app.waitFor(`id:session-${thread}`, { timeout: 15000 });
   await app.press(`id:session-${thread}`);
   await app.waitFor("text:Live", { timeout: 15000 });
-  await app.waitFor("text:Run: running", { timeout: 15000 });
+  await app.waitFor("id:working", { timeout: 15000 });
   return { app, thread, task };
 }
 
@@ -26,11 +26,11 @@ test("a message sent while a task runs waits as a queued chip that Remove takes 
   await app.type("id:composer", text);
   await app.press("id:send");
   await app.waitFor("text:Queued (1 ahead).", { timeout: 15000 });
-  await app.waitFor(`text:Queued: ${text}`, { timeout: 15000 });
+  await app.waitFor(`label:Queued: ${text}`, { timeout: 15000 });
   const chip = (await app.requests()).find((r) => r.method === "POST" && r.url.endsWith("/prompts"));
   const queuedTask = JSON.parse(chip?.body ?? "{}").task_id;
   await app.press(`id:remove-${queuedTask}`);
-  await app.waitFor(`text:Queued: ${text}`, { state: "gone", timeout: 15000 });
+  await app.waitFor(`label:Queued: ${text}`, { state: "gone", timeout: 15000 });
   const removal = (await app.requests()).find((r) => r.method === "DELETE" && r.url.endsWith(`/pending/${queuedTask}`));
   expect(removal !== undefined).toBe(true);
 });

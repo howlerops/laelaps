@@ -40,7 +40,11 @@ default (it sits beside Herdr); light is a first-class theme that follows the sy
    dialogs, toasts). Text does the work; icons support it.
 5. **Agent output is monospace, everything we write is sans.**
 6. **Keyboard first on desktop, thumb first on phones.** Every action is reachable from the
-   command palette (Cmd/Ctrl+K); every touch target is at least 44 px.
+   command palette (Cmd/Ctrl+K); every touch target is at least 44 px. The default keys
+   (`ui/config/defaults.ts` `defaultKeys`, the defaults of §11's `keys.json`): Cmd/Ctrl+K palette,
+   Alt+J / Alt+K next / previous session that needs you, Cmd/Ctrl+\ the sidebar, Cmd/Ctrl+Enter
+   send, A / D on a focused approval card; Up / Down / Return walk the sidebar's rows. Shortcuts
+   are shown as the platform writes them (`keymap.label`: "⌘K" on a Mac, browsers on a Mac too).
 7. **Same model everywhere.** Web, desktop, phone and terminal show the same sections, rows and
    statuses. Only the layout changes (§5).
 8. **Short words.** Sentence case, a verb on every button, relative times ("4m"), one idea per
@@ -204,11 +208,11 @@ screen. Screens never set raw colours, sizes or radii.
 | --- | --- |
 | **Sign in** | Centred card (max 380 px, `panel`, radius 12, padding 32): app mark, "Sign in to Sprite Machine" (28 px), muted "We'll email you a link.", Email field, primary pill "Email me a link" full width. Sent state: "Check your email", the address in `fg`, muted "The link works once and expires in 15 minutes.", ghost "Use a different email". No hub address on web; on native a muted "Hub: host · Change" link under the card. |
 | **Home / Needs you** | Desktop: sidebar + empty main or the first item that needs you. Phone: grouped list. Empty: "Nothing needs you." in the main pane, muted. |
-| **Session** | Header, transcript, inline approval cards, composer. Pending outbox items show as muted rows above the composer with a small "Sending…" or "Failed · Retry". |
-| **Machines** | Sidebar sections on desktop; a list on phones. Header action "Add a computer" (secondary pill) opens the Approve a computer flow. |
-| **Approve a computer** | Dialog (sheet on phones): code field (OtpInput, 8 characters, `ABCD-EFGH`), "Check code" primary; then the request's origin (time, country, IP) in a muted panel and Deny / Approve. |
-| **Members** | Settings sub-page: rows with avatar letter, name, email in `muted`, role Select, an overflow menu with Remove (confirm dialog, destructive). |
-| **Settings** | Sections: Notifications (Switch), Appearance (System / Dark / Light), Account (Sign out). |
+| **Session** | Header: title, the "Needs you" pill while an approval is open, a mono "path · machine · agent" line (layout `session.meta`) with "Live", then Stop (while a run is on) and an overflow menu. Transcript (§6) with inline approval cards on wide screens; on phones an open approval comes up once as a bottom sheet and the transcript keeps a "Review" row (layout `session.approvalSheet`). Composer pinned to the bottom: `❯` mono input, attach and photo icon buttons, the "⌘↵ to send" hint on desktops, Send. Queued tasks and outbox items show as muted rows above it with "Queued", "Sending…" or "Failed · Retry"; attachments as chips. |
+| **Machines** | Sidebar sections on desktop (the machine's header row opens its page); a list on phones. The machine page: title with its presence dot, "Online · 3m ago", its sessions in state order (layout `machine.row`), an About group; header action "Add a computer" (secondary pill) opens the Approve a computer flow. |
+| **Approve a computer** | Dialog (sheet on phones): code field (OtpInput, 8 characters, `ABCD-EFGH`), "Check code" primary; then the request's origin (code, time, country, IP) in a muted panel and Deny / Approve. A code named by the opened link is only shown for comparison, never filled in. |
+| **Members** | Settings sub-page: rows with avatar letter, name, email in `muted` (when the hub sends one), role Select, an overflow menu with Remove (confirm dialog, destructive). No invites: GitHub sign-in, which accepted them, is gone. |
+| **Settings** | Sections: Notifications (Switch), Appearance (System / Dark / Light), Organization (Members), Account (Sign out). |
 
 ## 8. Copy
 

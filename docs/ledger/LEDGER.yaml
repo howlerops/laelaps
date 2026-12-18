@@ -8676,6 +8676,32 @@ items:
       - 'cd ui && nsh check'
       - 'bash ui/e2e/run.sh'
 
+  - id: UX-002
+    title: 'UI rebuild phase 2: session, approvals, machines, approve a computer, members, settings, keyboard'
+    milestone: M7
+    phase: P4
+    lane: client
+    priority: 1
+    owner: worker
+    status: "review"
+    evidence: 'PR ui/screens. Session (screens/Session.tsx): header with the Needs you pill, the mono path · machine · agent line and Live, Stop and an overflow menu; components/Transcript.tsx in Geist Mono 13 (prompt rows, ⏺ bullets for replies (TextView) and tool calls with their command, diff on diff-add/diff-del and output, Worked for … footers) over transcript.ts (ToolCallArgs, ToolCallResult, Activity diff and terminal, run times); ApprovalCard with command block, risk line, Deny/Allow and A/D on focus, a bottom sheet with 48 px pills on phones; the composer (mono input, attach and photo icon buttons, Cmd/Ctrl+Enter, hint, queued/outbox rows with Sending… and Failed · Retry, attachment chips). Machine page (screens/Machine.tsx). Approve a computer as a Dialog / Sheet with OtpInput and the origin panel (screens/Device.tsx; the link''s code is still only shown). Members as a Settings sub-page with role Select and Remove behind a destructive confirm dialog, no invite UI (screens/Members.tsx). Settings with a Switch, a System/Dark/Light segmented control and a Members row. Keyboard: sidebar arrows, Alt+J/K, Cmd/Ctrl+\ sidebar, palette of every action, session and machine with platform key labels (⌘K on a Mac in a browser too). App mark tile in sign-in and the sidebar header. Layout keys session.meta, session.approvalSheet, machine.row and defaultKeys in ui/config/defaults.ts. Report: docs/ledger/reports/UX-002.md'
+    blocked_on: null
+    deps: [UX-001]
+    context:
+      - 'docs/ux/standard.md'
+      - 'docs/ledger/reports/UX-001.md'
+    paths:
+      - 'ui/**'
+      - 'docs/ux/**'
+    acceptance:
+      - 'Session, Machines, Approve a computer, Members and Settings follow standard §5–§7 on wide, phone and terminal hosts'
+      - 'Existing behaviours and test ids kept (photo/attach, stop, pending tasks, outbox, the anti-phishing device flow); no invite UI'
+      - 'Sidebar arrows, next/previous needs-you shortcuts and a palette with every action and session; ⌘K shown on Macs on the web'
+      - 'ui tests and ui/e2e pass headless, in the terminal host and in Chrome; real-page screenshots at 2x'
+    verify:
+      - 'cd ui && nsh check'
+      - 'bash ui/e2e/run.sh'
+
   - id: M7-010
     title: "Freeze crates/client-gpui on branch gpui-final; remove it and its CI jobs from main"
     milestone: M7

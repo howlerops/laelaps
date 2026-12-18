@@ -11,7 +11,7 @@
 // targets (`--target tui|web`) rcctl uploads the same bytes and sends the same prompt as the app
 // would, and every other step still goes through the app.
 import { expect, open, test } from "nsh/test";
-import { computer, owner, pairMachine, session, storage, target, unique } from "./hubapi";
+import { computer, owner, pairMachine, session, spoken, storage, target, unique } from "./hubapi";
 
 const APP = "../App.tsx";
 
@@ -90,29 +90,29 @@ test(
       await app.waitFor(`id:session-${thread}`, { timeout: 15000 });
     await app.press(`id:session-${thread}`);
     await app.waitFor("text:Live", { timeout: 15000 });
-    await app.waitFor(`text:You: ${USER[0]}`, { timeout: 15000 });
+    await app.waitFor(`label:You: ${USER[0]}`, { timeout: 15000 });
     await app.waitFor(`text:/${escape(AGENT[0])}/`, { timeout: 15000 });
 
     // 2. A message with a photo goes from the phone; the approval is answered while the computer
     // types. The terminal's line waits behind the turn and runs after it.
-    const picking = target === "headless" && (await app.texts()).includes("Photo");
+    const picking = target === "headless" && app.shows("id:photo");
     if (picking) {
       app.onPick(() => [{ name: "photo.png", type: "image/png", data: PNG }]);
       await app.press("id:photo");
-      await app.waitFor("text:photo.png: Ready", { timeout: 15000 });
+      await app.waitFor("label:photo.png: Ready", { timeout: 15000 });
       await app.type("id:composer", USER[1]);
       await app.press("id:send");
     } else {
       const sent = await computer("/photo", { token: signedIn.token, thread, text: USER[1] });
       expect(sent.status).toBe(202);
     }
-    await app.waitFor(`text:You: ${USER[1]} [photo.png]`, { timeout: 15000 });
+    await app.waitFor(`label:You: ${USER[1]} [photo.png]`, { timeout: 15000 });
     const first = await openApproval(thread);
     await app.waitFor(`id:answer-${first}-allow`, { timeout: 15000 });
     await Promise.all([type(USER[2]), app.press(`id:answer-${first}-allow`)]);
     await app.waitFor(`text:/${escape(AGENT[2])}/`, { timeout: 30000 });
     await app.waitFor(`text:/${escape(AGENT[3])}/`, { timeout: 30000 });
-    await app.waitFor(`text:You: ${USER[2]}`, { timeout: 15000 });
+    await app.waitFor(`label:You: ${USER[2]}`, { timeout: 15000 });
 
     // The agent got the image bytes with the phone's text.
     const prompts = (await computer("/ask", { line: "prompts" })).value;
@@ -140,10 +140,11 @@ test(
     await until("the machine's presence after the restore", () => presence(machine.machine_id), (s) => s === "online");
     await app.waitFor(`text:/${escape(AGENT[5])}/`, { timeout: 30000 });
     await app.waitFor(`text:/${escape(AGENT[6])}/`, { timeout: 30000 });
-    await app.waitFor(`text:You: ${USER[4]}`, { timeout: 15000 });
+    await app.waitFor(`label:You: ${USER[4]}`, { timeout: 15000 });
 
     // 4. No gap and no repeat: in the app, in the hub's log and in the terminal's own log.
-    const shown = await app.texts();
+    // What a screen reader reads, in order: each message row says "You: …" or "Agent: …".
+    const shown = await spoken(app);
     expect(lines(shown, "You: ")).toEqual([USER[0], `${USER[1]} [photo.png]`, ...USER.slice(2)]);
     const agentShown = lines(shown, "Agent: ").join(" ");
     let at = -1;

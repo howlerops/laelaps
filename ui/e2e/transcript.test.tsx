@@ -21,18 +21,18 @@ test("text, tool calls and runs update in place as events stream in", async () =
   const { app, thread } = await openThread();
   const at = { task_id: (await sendPrompt(thread, "first prompt")).task_id, run_id: "run_t" };
   await appendEvent(thread, example("RunStarted", at));
-  await app.waitFor("text:Run: running", { timeout: 15000 });
+  await app.waitFor("id:working", { timeout: 15000 });
   await appendEvent(thread, example("TextMessageStart", at));
   await appendEvent(thread, example("TextMessageContent", at));
-  await app.waitFor("text:Agent: Adding the route now.", { timeout: 15000 });
+  await app.waitFor("label:Agent: Adding the route now.", { timeout: 15000 });
   await appendEvent(thread, example("TextMessageContent", { ...at, event: { ...example("TextMessageContent").event, delta: " Done." } }));
-  await app.waitFor("text:Agent: Adding the route now. Done.", { timeout: 15000 });
+  await app.waitFor("label:Agent: Adding the route now. Done.", { timeout: 15000 });
   await appendEvent(thread, example("TextMessageEnd", at));
   await appendEvent(thread, example("ToolCallStart", at));
-  await app.waitFor("text:/^Tool /", { timeout: 15000 });
+  await app.waitFor("id:tool-tc_1", { timeout: 15000 });
   await appendEvent(thread, example("ToolCallEnd", at));
   await appendEvent(thread, example("RunFinished", at));
-  await app.waitFor("text:Run: finished", { timeout: 15000 });
+  await app.waitFor("text:/^(Worked for .+|Done)$/", { timeout: 15000 });
 });
 
 test("an interrupt shows as needing you, then resolved; the run shows it is paused", async () => {
@@ -41,11 +41,11 @@ test("an interrupt shows as needing you, then resolved; the run shows it is paus
   await appendEvent(thread, example("RunStarted", at));
   const interrupt = example("Interrupt", at);
   await appendEvent(thread, interrupt);
-  await app.waitFor(`text:${interrupt.event.title}: needs you`, { timeout: 15000 });
+  await app.waitFor(`id:approval-${interrupt.event.interrupt_id}`, { timeout: 15000 });
   await appendEvent(thread, example("RunFinished.interrupt", at));
-  await app.waitFor("text:Run paused: waiting for you", { timeout: 15000 });
+  await app.waitFor("text:Paused · waiting for you", { timeout: 15000 });
   await appendEvent(thread, example("InterruptResolved", { ...at, run_id: null }));
-  await app.waitFor(`text:/^${interrupt.event.title.replace(/[?.]/g, "\\$&")}: (Allow|Deny|resolved)$/`, { timeout: 15000 });
+  await app.waitFor(`id:answered-${interrupt.event.interrupt_id}`, { timeout: 15000 });
 });
 
 test("a prompt from the composer reaches the thread and shows in the transcript", async () => {
@@ -54,7 +54,7 @@ test("a prompt from the composer reaches the thread and shows in the transcript"
   await app.type("id:composer", text);
   await app.press("id:send");
   await app.waitFor("text:/^(Sent\\.|Queued)/", { timeout: 15000 });
-  await app.waitFor(`text:You: ${text}`, { timeout: 15000 });
+  await app.waitFor(`label:You: ${text}`, { timeout: 15000 });
 });
 
 test("an empty message is not sent", async () => {

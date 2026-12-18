@@ -3,7 +3,7 @@
 // layout file can reorder or drop them (§11).
 
 import type { JSX } from "nsh";
-import { Text, View } from "nsh";
+import { keymap, Scroll, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import type { RowField } from "../config/defaults";
 import type { Status } from "../status";
@@ -58,18 +58,78 @@ function Marks(props: { row: RowData; fields: RowField[]; size: "sm" | "lg"; whe
 
 // ---- sidebar ----------------------------------------------------------------------------------
 
-/** The sidebar: the `panel` surface, a hairline on its right, scrolling content and a fixed footer. */
-export function Sidebar(props: { header?: JSX.Element; children?: JSX.Element; footer?: JSX.Element; testID?: string }) {
+// ---- keyboard: Up / Down between rows ------------------------------------------------------------
+// The rows are Buttons (each needs its own test id, which nsh/base Tree's rows do not take), so the
+// arrows are the sidebar's own: while the focus is inside it, Up and Down move the focus to the row
+// before or after (Home / End to the first and last), and Return opens the focused row as any
+// focused button's press does.
+
+type Focusable = { focus?: () => void };
+
+export type ListNav = {
+  ref: (id: string) => (r: unknown) => void;
+  focused: (id: string) => () => void;
+  focusIn: () => void;
+  focusOut: () => void;
+};
+
+/** Arrow-key navigation over rows in `order` (row ids, top to bottom). */
+export function listNav(order: () => string[]): ListNav {
+  const refs = new Map<string, Focusable>();
+  let current: string | null = null;
+  let unbind: (() => void) | null = null;
+  const go = (pick: (ids: string[], at: number) => string | undefined) => {
+    const ids = order().filter((id) => refs.has(id));
+    const next = pick(ids, current ? ids.indexOf(current) : -1);
+    if (!next) return;
+    try {
+      refs.get(next)?.focus?.();
+      current = next;
+    } catch {
+      refs.delete(next);
+    }
+  };
+  return {
+    ref: (id) => (r) => {
+      if (r) refs.set(id, r as Focusable);
+      else refs.delete(id);
+    },
+    focused: (id) => () => {
+      current = id;
+    },
+    focusIn: () => {
+      unbind?.();
+      unbind = keymap.bind(
+        {
+          down: () => go((ids, at) => ids[Math.min(ids.length - 1, at + 1)]),
+          up: () => go((ids, at) => ids[Math.max(0, at - 1)]),
+          home: () => go((ids) => ids[0]),
+          end: () => go((ids) => ids.at(-1)),
+        },
+        { repeat: true, when: "notEditing" },
+      );
+    },
+    focusOut: () => {
+      unbind?.();
+      unbind = null;
+    },
+  };
+}
+
+/** The sidebar: the `panel` surface, a hairline on its right, scrolling content and a fixed footer.
+ * With `nav`, Up and Down move between its rows while the focus is inside it. */
+export function Sidebar(props: { header?: JSX.Element; children?: JSX.Element; footer?: JSX.Element; testID?: string; nav?: ListNav }) {
   return (
-    <View testID={props.testID} class="flex-1 bg-sidebar text-sidebar-foreground">
+    <View testID={props.testID} class="flex-1 bg-sidebar text-sidebar-foreground" onFocusIn={props.nav?.focusIn} onFocusOut={props.nav?.focusOut}>
       {props.header}
-      <View class="flex-1">{props.children}</View>
+      <Scroll class="flex-1">{props.children}</Scroll>
       {props.footer}
     </View>
   );
 }
 
-/** A labelled group of rows; `tile` makes the header a machine's (letter tile, name, dot, `+`). */
+/** A labelled group of rows; `tile` makes the header a machine's (letter tile, name, dot), and
+ * `onPress` makes that header a row of its own that opens the machine. */
 export function SidebarSection(props: {
   label: string;
   testID?: string;
@@ -82,23 +142,46 @@ export function SidebarSection(props: {
   dim?: boolean;
   trailing?: JSX.Element;
   children?: JSX.Element;
+  onPress?: () => void;
+  headerTestID?: string;
+  selected?: boolean;
+  nav?: ListNav;
+  navId?: string;
 }) {
+  const inner = () => (
+    <>
+      <If when={props.tile}>
+        <LetterTile name={props.tile!} dim={props.dim} />
+      </If>
+      {props.tile ? (
+        <Text class={join("flex-1 text-row font-medium truncate", props.dim ? "text-muted-foreground" : "text-foreground")}>{props.label}</Text>
+      ) : (
+        <SectionLabel class="flex-1">{props.label}</SectionLabel>
+      )}
+      <If when={props.status}>
+        <StatusDot testID={props.statusTestID} status={props.status!} label={props.statusLabel} />
+      </If>
+    </>
+  );
   return (
     <View testID={props.testID} class="gap-px pb-3">
-      <View accessibilityLabel={props.accessibilityLabel} class="h-8 flex-row items-center gap-2 px-3">
-        <If when={props.tile}>
-          <LetterTile name={props.tile!} dim={props.dim} />
-        </If>
-        {props.tile ? (
-          <Text class={join("flex-1 text-row font-medium", props.dim ? "text-muted-foreground" : "text-foreground")}>
-            {props.label}
-          </Text>
+      <View class="h-8 flex-row items-center gap-1 pr-3" onFocusIn={props.nav && props.navId ? props.nav.focused(props.navId) : undefined}>
+        {props.onPress ? (
+          <BaseButton
+            testID={props.headerTestID}
+            ref={props.nav && props.navId ? props.nav.ref(props.navId) : undefined}
+            selected={props.selected}
+            accessibilityLabel={props.accessibilityLabel ?? props.label}
+            onPress={props.onPress}
+            class={join("ml-2 h-8 flex-1 flex-row items-center gap-2 rounded-md px-1 hover:bg-accent/60 active:bg-accent selected:bg-sidebar-accent", FOCUS)}
+          >
+            {inner()}
+          </BaseButton>
         ) : (
-          <SectionLabel class="flex-1">{props.label}</SectionLabel>
+          <View accessibilityLabel={props.accessibilityLabel} class="h-8 flex-1 flex-row items-center gap-2 pl-3">
+            {inner()}
+          </View>
         )}
-        <If when={props.status}>
-          <StatusDot testID={props.statusTestID} status={props.status!} label={props.statusLabel} />
-        </If>
         {props.trailing}
       </View>
       {props.children}
@@ -114,10 +197,14 @@ export function SidebarRow(props: {
   testID?: string;
   accessibilityLabel?: string;
   onPress?: () => void;
+  nav?: ListNav;
+  navId?: string;
 }) {
   return (
+    <View onFocusIn={props.nav && props.navId ? props.nav.focused(props.navId) : undefined}>
     <BaseButton
       testID={props.testID}
+      ref={props.nav && props.navId ? props.nav.ref(props.navId) : undefined}
       selected={props.selected}
       accessibilityLabel={props.accessibilityLabel}
       onPress={props.onPress}
@@ -136,6 +223,7 @@ export function SidebarRow(props: {
       </View>
       <Marks row={props.row} fields={props.fields} size="sm" where="after" />
     </BaseButton>
+    </View>
   );
 }
 
