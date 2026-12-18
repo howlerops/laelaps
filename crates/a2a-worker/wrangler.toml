@@ -1,14 +1,8 @@
-# The sm-hub-a2a Worker (M2-004a): the A2A routes (client-api.md §5.15), the agent registry (§5.16)
-# and the GitHub sign-in routes (M2-004b), served for the hub. The hub forwards them through its
-# service binding A2A
+# The sm-hub-a2a Worker (M2-004a): the A2A routes (client-api.md §5.15) and the agent registry
+# (§5.16), served for the hub. The hub forwards them through its service binding A2A
 # (crates/hub/wrangler.toml); this Worker has no public URL (workers_dev and preview URLs off, no
 # routes). It shares the hub's D1 database and reaches the hub's Thread DOs by script_name.
-# Local runs: scripts/hub-test.sh starts it in the same `wrangler dev` session as the hub; for the
-# oauth suite it writes a per-run .dev.vars here (gitignored), since --var reaches only the hub.
-#
-# GitHub sign-in config (docs/ops/hub.md): secret GITHUB_CLIENT_SECRET (`wrangler secret put
-# GITHUB_CLIENT_SECRET --env production` in this directory); vars GITHUB_CLIENT_ID and, optionally,
-# HUB_PUBLIC_URL and BOOTSTRAP_OWNER_GITHUB_LOGIN in an [env.production.vars] table here.
+# Local runs: scripts/hub-test.sh starts it in the same `wrangler dev` session as the hub.
 #
 # First deploy (crates/hub and this Worker bind each other): deploy-hub.yml deploys
 # [env.bootstrap] (this Worker without the THREAD binding) when sm-hub-a2a-production does not
@@ -90,6 +84,10 @@ simple = { limit = 600, period = 60 }
 workers_dev = false
 preview_urls = false
 build = { cwd = "../a2a-worker", command = "env ${HUB_WASM_TARGET_DIR:+CARGO_TARGET_DIR=$HUB_WASM_TARGET_DIR} worker-build --profile wasm-release && ${HUB_STRIP_BIN:-${CARGO_TARGET_DIR:-../../target}/debug/cli} wasm strip-names build/index_bg.wasm" }
+
+# The hub's public origin, for the URLs in agent cards (default: the forwarded request's Host).
+[env.production.vars]
+HUB_PUBLIC_URL = "https://hub.howlerops.com"
 
 [[env.production.durable_objects.bindings]]
 name = "THREAD"

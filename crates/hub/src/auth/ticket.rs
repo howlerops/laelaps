@@ -231,7 +231,7 @@ pub async fn consume(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::auth::github_tests::{Fake, block_on, seed_org};
+    use crate::auth::test_db::{Fake, block_on, seed_org};
 
     const T0: i64 = 1_700_000_000_000;
 

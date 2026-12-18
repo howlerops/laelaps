@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::auth::github_tests::{Fake, T0, block_on, seed_org};
 use crate::auth::service::issue_session;
+use crate::auth::test_db::{Fake, T0, block_on, seed_org};
 use crate::secrets::envelope::MasterKey;
 
 const FLOW: &str = "name: triage\ninputs:\n  number: { type: number }\nsteps: []\n";

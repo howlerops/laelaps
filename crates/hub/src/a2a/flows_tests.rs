@@ -11,8 +11,8 @@ use serde_json::{Map, Value, json};
 
 use super::flows::{FlowBackend, FlowHost, FlowStream, flow_by_id, flow_for, is_flows_path};
 use super::*;
-use crate::auth::github_tests::{Fake, T0, block_on, seed_org};
 use crate::auth::service::issue_session;
+use crate::auth::test_db::{Fake, T0, block_on, seed_org};
 use protocol::mapping::flow_turn::FlowState;
 
 const ORIGIN: &str = "https://hub.example";

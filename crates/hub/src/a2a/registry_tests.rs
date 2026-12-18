@@ -18,7 +18,7 @@ use super::a2a_policy;
 use super::registry::{handle, is_registry_path};
 use crate::agents::relay::Relay;
 use crate::auth::Principal;
-use crate::auth::github_tests::{Fake, block_on, seed_org};
+use crate::auth::test_db::{Fake, block_on, seed_org};
 use crate::db::Role;
 use crate::threads::ApiError;
 

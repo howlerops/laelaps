@@ -5,7 +5,7 @@ use protocol::tunnel::{Actor, ActorKind};
 use serde_json::{Value, json};
 
 use super::*;
-use crate::auth::github_tests::{Fake, T0, block_on, seed_org};
+use crate::auth::test_db::{Fake, T0, block_on, seed_org};
 
 #[derive(Default)]
 struct Collect {

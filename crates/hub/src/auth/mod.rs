@@ -7,6 +7,8 @@
 //!   and which action it audits; [`service::authorize_thread`] does all three for one request.
 //! - [`service`] holds the auth endpoints' logic (bootstrap, issue and revoke sessions) over the
 //!   `Db` trait, so it runs natively in the unit tests. `routes` (wasm32 only) is the axum glue.
+//! - [`email`] is the email sign-in (a magic link to the one allowed address), the only browser
+//!   and app sign-in.
 //!
 //! The actor is derived only from the session, never from a request body. Tokens and the
 //! bootstrap secret are never stored in clear, logged or put in an audit row.
@@ -25,12 +27,9 @@ use protocol::tunnel::{Actor, ActorKind};
 use crate::db::{Db, Role};
 use crate::threads::ApiError;
 
-pub mod github;
-#[cfg(target_arch = "wasm32")]
-pub mod github_routes;
-mod github_store;
+pub mod email;
 #[cfg(test)]
-pub(crate) mod github_tests;
+mod email_tests;
 pub mod policy;
 #[cfg(target_arch = "wasm32")]
 pub mod routes;
@@ -39,6 +38,8 @@ mod store;
 pub mod ticket;
 pub mod token;
 
+#[cfg(test)]
+pub(crate) mod test_db;
 #[cfg(test)]
 mod tests;
 

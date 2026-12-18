@@ -19,7 +19,7 @@ pub const DEFAULT_TTL_SECONDS: i64 = 24 * 60 * 60;
 pub const MAX_TTL_SECONDS: i64 = 90 * 24 * 60 * 60;
 /// Lifetime of the session the bootstrap returns.
 const BOOTSTRAP_TTL_SECONDS: i64 = 30 * 24 * 60 * 60;
-/// Lifetime of a browser sign-in session (link redeem or browser device code).
+/// Lifetime of a session the email sign-in issues (`auth::email`).
 pub const BROWSER_SESSION_TTL_SECONDS: i64 = 7 * 24 * 60 * 60;
 const MAX_NAME_CHARS: usize = 128;
 
@@ -152,6 +152,63 @@ async fn create_identity(
     }
 }
 
+/// The org and owner the one-time bootstrap created.
+pub(crate) struct FirstOrg {
+    pub org_id: String,
+    pub slug: String,
+    pub user_id: String,
+}
+
+/// The one-time bootstrap's writes: claims it (exactly one caller wins, a second is `409
+/// conflict`), then creates the org, its owner user and the owner membership. Any failure after
+/// the claim undoes them and releases the claim. Shared by `POST /v1/auth/bootstrap` and the first
+/// email sign-in (`auth::email`); each adds its own device, session and audit row, and calls
+/// [`store::release_bootstrap`] if those fail.
+pub(crate) async fn found_first_org(
+    db: &impl Db,
+    org_name: &str,
+    user_name: &str,
+    email: Option<&str>,
+) -> Result<FirstOrg, ApiError> {
+    if store::bootstrap_claimed(db).await.map_err(db_failure)? {
+        return Err(conflict("this hub is already bootstrapped"));
+    }
+    if let Err(error) = store::claim_bootstrap(db).await {
+        // The primary key refused: someone else claimed it between the check and now.
+        return match store::bootstrap_claimed(db).await {
+            Ok(true) => Err(conflict("this hub is already bootstrapped")),
+            _ => Err(db_failure(error)),
+        };
+    }
+    let org_id = new_id("org")?;
+    let slug = format!("{}-{}", slugify(org_name), &new_id("s")?[2..6]);
+    let user_id = new_id("usr")?;
+    let written = async {
+        store::insert_org(
+            db,
+            &store::NewOrgRow {
+                id: &org_id,
+                slug: &slug,
+                name: org_name,
+            },
+        )
+        .await?;
+        store::insert_user(db, &user_id, user_name, email).await?;
+        store::insert_member(db, &org_id, &user_id, Role::Owner).await?;
+        store::finish_bootstrap(db, &org_id, &user_id).await
+    }
+    .await;
+    if let Err(error) = written {
+        let _ = store::release_bootstrap(db, &org_id, &user_id).await;
+        return Err(db_failure(error));
+    }
+    Ok(FirstOrg {
+        org_id,
+        slug,
+        user_id,
+    })
+}
+
 /// `POST /v1/auth/bootstrap`: creates the first org, its owner and a session, exactly once.
 /// `configured` is the `BOOTSTRAP_OWNER_TOKEN` secret; `authorization` is the request header.
 pub async fn bootstrap(
@@ -175,38 +232,18 @@ pub async fn bootstrap(
     let user_name = required_str(body, "user_name")?;
     let email = optional_str(body, "user_email")?;
 
-    if store::bootstrap_claimed(db).await.map_err(db_failure)? {
-        return Err(conflict("this hub is already bootstrapped"));
-    }
-    if let Err(error) = store::claim_bootstrap(db).await {
-        // The primary key refused: someone else claimed it between the check and now.
-        return match store::bootstrap_claimed(db).await {
-            Ok(true) => Err(conflict("this hub is already bootstrapped")),
-            _ => Err(db_failure(error)),
-        };
-    }
-
-    let org_id = new_id("org")?;
-    let slug = format!("{}-{}", slugify(&org_name), &new_id("s")?[2..6]);
-    let user_id = new_id("usr")?;
+    let FirstOrg {
+        org_id,
+        slug,
+        user_id,
+    } = found_first_org(db, &org_name, &user_name, email.as_deref()).await?;
     let device_id = new_id("dev")?;
     let session_id = new_id("ses")?;
     let session_token = new_token()?;
 
     let written = async {
-        store::insert_org(
-            db,
-            &store::NewOrgRow {
-                id: &org_id,
-                slug: &slug,
-                name: &org_name,
-            },
-        )
-        .await?;
-        store::insert_user(db, &user_id, &user_name, email.as_deref()).await?;
-        store::insert_member(db, &org_id, &user_id, Role::Owner).await?;
         store::insert_device(db, &device_id, &org_id, &user_id, "bootstrap").await?;
-        let expires_at = store::insert_session(
+        store::insert_session(
             db,
             &session_id,
             &token::hash_token(&session_token),
@@ -215,9 +252,7 @@ pub async fn bootstrap(
             &org_id,
             BOOTSTRAP_TTL_SECONDS,
         )
-        .await?;
-        store::finish_bootstrap(db, &org_id, &user_id).await?;
-        Ok::<_, DbError>(expires_at)
+        .await
     }
     .await;
     let expires_at = match written {
@@ -328,7 +363,7 @@ pub async fn issue_session(
     Ok(issued.to_json(&caller.org_id, role, &display_name, None))
 }
 
-/// A session issued to an existing member of an org (browser sign-in, M2-003c).
+/// A session issued to an existing member of an org (the email sign-in).
 pub struct MemberSession {
     pub user_id: String,
     pub device_id: String,

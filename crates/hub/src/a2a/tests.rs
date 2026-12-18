@@ -9,8 +9,8 @@ use protocol::turn_event::Envelope;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::auth::github_tests::{Fake, T0, block_on, seed_org};
 use crate::auth::service::issue_session;
+use crate::auth::test_db::{Fake, T0, block_on, seed_org};
 
 const ORIGIN: &str = "https://hub.example";
 

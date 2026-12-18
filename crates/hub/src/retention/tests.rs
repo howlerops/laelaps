@@ -7,8 +7,8 @@ use serde_json::{Value, json};
 
 use super::{Pruner, SWEEP_PAGE, gate, handle, sweep_page};
 use crate::auth::Principal;
-use crate::auth::github_tests::{Fake, T0, block_on, seed_org};
 use crate::auth::service::issue_session;
+use crate::auth::test_db::{Fake, T0, block_on, seed_org};
 use crate::db::{Db, Param};
 use crate::threads::{ApiError, DAY_MS};
 

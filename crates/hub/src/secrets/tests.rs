@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 use super::envelope::{Keyring, MasterKey};
 use super::{Revealed, gate, handle, reveal, rewrap_batch};
 use crate::auth::Principal;
-use crate::auth::github_tests::{Fake, T0, block_on, seed_org};
 use crate::auth::service::issue_session;
+use crate::auth::test_db::{Fake, T0, block_on, seed_org};
 use crate::db::Db;
 use crate::threads::ApiError;
 

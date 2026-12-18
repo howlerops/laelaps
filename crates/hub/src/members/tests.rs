@@ -5,8 +5,8 @@ use serde_json::{Value, json};
 
 use super::{gate, handle};
 use crate::auth::Principal;
-use crate::auth::github_tests::{Fake, T0, block_on, seed_org};
 use crate::auth::service::issue_session;
+use crate::auth::test_db::{Fake, T0, block_on, seed_org};
 use crate::threads::ApiError;
 
 /// A session of `role` in the owner's org; returns its principal and `Authorization` value.
@@ -217,7 +217,7 @@ fn an_admin_invites_a_github_login_with_a_role_no_higher_than_their_own() {
         "GET",
         "/v1/invites",
         json!({}),
-        T0 + crate::auth::github::INVITE_TTL_MS + 10,
+        T0 + super::INVITE_TTL_MS + 10,
     )
     .unwrap();
     assert!(later["invites"].as_array().unwrap().is_empty());
