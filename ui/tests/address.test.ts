@@ -6,8 +6,9 @@ const TOKEN = `sml_${"0123456789abcdef".repeat(4)}`;
 test("a sign-in link names its token, from the fragment", () => {
   expect(addressTarget(`https://hub.example.com/signin#token=${TOKEN}`)).toEqual({ kind: "signin", token: TOKEN });
   expect(addressTarget(`https://hub.example.com/signin/#token=${TOKEN}`)).toEqual({ kind: "signin", token: TOKEN });
-  expect(addressTarget("https://hub.example.com/signin#token=sml_short")).toBe(null);
-  expect(addressTarget("https://hub.example.com/signin")).toBe(null);
+  // A malformed or missing token still names the sign-in address, so the app clears it.
+  expect(addressTarget("https://hub.example.com/signin#token=sml_short")).toEqual({ kind: "signin", token: null });
+  expect(addressTarget("https://hub.example.com/signin")).toEqual({ kind: "signin", token: null });
   expect(addressTarget(`https://hub.example.com/elsewhere#token=${TOKEN}`)).toBe(null);
 });
 

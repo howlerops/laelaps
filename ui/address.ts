@@ -3,10 +3,11 @@
 // where `sm login` sends you to approve a computer (`/device?user_code=…`), a thread (the hub sends
 // `/t/<id>`, a notification's link, to `/#/t/<id>`) and the members page. Anyone can make such a
 // link, so this only names a screen: a sign-in token is checked by the hub, a computer is approved
-// only when the signed-in person presses Approve, and a thread still needs a session.
+// only when the signed-in person types its code, checks where it came from and presses Approve, and
+// a thread still needs a session.
 
 export type Target =
-  | { kind: "signin"; token: string }
+  | { kind: "signin"; token: string | null }
   | { kind: "device"; code: string }
   | { kind: "thread"; id: string }
   | { kind: "members" };
@@ -34,9 +35,9 @@ export function addressTarget(address: string | null): Target | null {
   }
   const path = url.pathname.replace(/\/+$/, "") || "/";
   if (path === "/signin") {
-    // The token is in the fragment, so the browser never sent it to the hub.
-    const token = signinToken(url.hash);
-    return token ? { kind: "signin", token } : null;
+    // The token is in the fragment, so the browser never sent it to the hub. A malformed one is
+    // still a sign-in address (null token), so the app clears it from the address bar too.
+    return { kind: "signin", token: signinToken(url.hash) };
   }
   if (path === "/device") {
     const code = url.searchParams.get("user_code") ?? "";

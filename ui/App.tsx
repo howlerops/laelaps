@@ -220,41 +220,72 @@ function SigningIn(props: { token: string }) {
   );
 }
 
-/** Approve or deny a computer's `sm login` code (POST /v1/devices/approve and /deny). */
+type Pending = { user_code: string; requested_at: string; expires_at: string; ip?: string | null; country?: string | null };
+
+/** The comparable form of a user code: upper case, letters and digits only. */
+const plainCode = (code: string) => code.toUpperCase().replace(/[^A-Z0-9]/g, "");
+
+/** Approve or deny a computer's `sm login` code (POST /v1/devices/lookup, /approve and /deny).
+ * The code is never taken from a link alone: the person types the code their computer shows, sees
+ * when and where the request came from, and only then can approve it. `linked` is the code the
+ * opened address named, shown for comparison only. */
 function ApproveDevice(props: { code: string }) {
-  const code = signal(props.code);
+  const code = signal("");
   const name = signal("");
   const status = signal("");
   const busy = signal(false);
-  const answer = async (approve: boolean) => {
+  const pending = signal<Pending | null>(null);
+  const failure = (error: unknown) => {
+    const e = error instanceof ApiError ? error : null;
+    return e?.status === 404
+      ? "No computer is waiting with that code (unknown, expired or already answered)."
+      : e?.status === 400
+        ? "That code does not look right. It looks like ABCD-EFGH."
+        : e?.status === 429
+          ? "Too many tries. Wait a minute, then try again."
+          : e?.status === 403
+            ? "Your role does not allow that."
+            : "Could not reach the hub. Try again.";
+  };
+  const check = async () => {
     const userCode = code().trim().toUpperCase();
-    const machineName = name().trim() || "My computer";
     if (!userCode) {
-      status.set("Enter the code your computer shows.");
+      status.set("Type the code your computer shows.");
       return;
     }
     busy.set(true);
     status.set("");
+    pending.set(null);
     try {
-      await request("POST", approve ? "/v1/devices/approve" : "/v1/devices/deny", {
-        body: approve ? { user_code: userCode, name: machineName } : { user_code: userCode },
-      });
-      status.set(approve ? `Approved. ${machineName} connects in a few seconds.` : "Denied.");
+      pending.set(await request<Pending>("POST", "/v1/devices/lookup", { body: { user_code: userCode } }));
     } catch (error) {
-      const e = error instanceof ApiError ? error : null;
-      status.set(
-        e?.status === 404
-          ? "No computer is waiting with that code (unknown, expired or already answered)."
-          : e?.status === 400
-            ? "That code does not look right. It looks like ABCD-EFGH."
-            : e?.status === 429
-              ? "Too many tries. Wait a minute, then try again."
-              : e?.status === 403
-                ? "Your role does not allow that."
-                : "Could not reach the hub. Try again.",
-      );
+      status.set(failure(error));
     }
     busy.set(false);
+  };
+  const answer = async (approve: boolean) => {
+    const found = pending();
+    if (!found) return;
+    const machineName = name().trim() || "My computer";
+    busy.set(true);
+    status.set("");
+    try {
+      await request("POST", approve ? "/v1/devices/approve" : "/v1/devices/deny", {
+        body: approve ? { user_code: found.user_code, name: machineName } : { user_code: found.user_code },
+      });
+      pending.set(null);
+      code.set("");
+      status.set(approve ? `Approved. ${machineName} connects in a few seconds.` : "Denied.");
+    } catch (error) {
+      status.set(failure(error));
+    }
+    busy.set(false);
+  };
+  const origin = (p: Pending) =>
+    p.ip ? `from ${p.ip}${p.country ? ` (${p.country})` : ""}` : p.country ? `from ${p.country}` : "from an unknown address";
+  const mismatch = () => {
+    const found = pending();
+    return !!found && !!props.code && plainCode(found.user_code) !== plainCode(props.code);
   };
   return (
     <View style={{ gap: 8 }}>
@@ -262,14 +293,39 @@ function ApproveDevice(props: { code: string }) {
         <Action id="back" label="Back" onPress={() => go({ name: "home", tab: "machines" })} />
         <Heading text="Approve a computer" />
       </View>
-      <Text>The code `sm login` shows on the computer:</Text>
-      <Input testID="device-code" value={code()} onChange={(e) => code.set(e.value)} placeholder="ABCD-EFGH" />
-      <Text>A name for it:</Text>
-      <Input testID="device-name" value={name()} onChange={(e) => name.set(e.value)} onSubmit={() => void answer(true)} placeholder="My computer" />
-      <View style={{ flexDirection: "row", gap: 8 }}>
-        <Action id="device-approve" label="Approve" disabled={busy()} onPress={() => void answer(true)} />
-        <Action id="device-deny" label="Deny" disabled={busy()} onPress={() => void answer(false)} />
-      </View>
+      <If when={props.code}>
+        <Text testID="device-linked">{`The link you opened names the code ${props.code}. Only approve it if your own computer shows that code.`}</Text>
+      </If>
+      <Text>Type the code `sm login` shows on your computer:</Text>
+      <Input
+        testID="device-code"
+        value={code()}
+        onChange={(e) => {
+          code.set(e.value);
+          pending.set(null);
+        }}
+        onSubmit={() => void check()}
+        placeholder="ABCD-EFGH"
+      />
+      <If when={!pending()}>
+        <Action id="device-check" label="Check code" disabled={busy()} onPress={() => void check()} />
+      </If>
+      <If when={!!pending()}>
+        <View testID="device-pending" style={{ gap: 8 }}>
+          <Text testID="device-origin">
+            {`Code ${pending()?.user_code ?? ""}: requested ${pending()?.requested_at ?? ""} ${pending() ? origin(pending()!) : ""}. Open until ${pending()?.expires_at ?? ""}.`}
+          </Text>
+          <If when={mismatch()}>
+            <Text testID="device-mismatch">This is not the code the link named. Make sure it is the one your computer shows.</Text>
+          </If>
+          <Text>A name for it:</Text>
+          <Input testID="device-name" value={name()} onChange={(e) => name.set(e.value)} onSubmit={() => void answer(true)} placeholder="My computer" />
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            <Action id="device-approve" label="Approve" disabled={busy()} onPress={() => void answer(true)} />
+            <Action id="device-deny" label="Deny" disabled={busy()} onPress={() => void answer(false)} />
+          </View>
+        </View>
+      </If>
       <If when={status()}>
         <Text testID="device-status">{status()}</Text>
       </If>
@@ -667,7 +723,8 @@ function openAddress(): void {
     if (origin) UrlScheme.setUrl(`${origin}/`);
   }
   if (target.kind === "signin") {
-    go({ name: "signin", token: target.token });
+    if (target.token) go({ name: "signin", token: target.token });
+    else notice.set("That sign-in link is not complete. Ask for a new one.");
   } else if (target.kind === "device") {
     go({ name: "device", code: target.code });
   } else if (target.kind === "thread") {
