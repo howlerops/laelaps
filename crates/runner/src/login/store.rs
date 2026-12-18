@@ -117,6 +117,8 @@ impl Keychain for OsKeychain {
 pub enum Backend {
     Keychain,
     File(PathBuf),
+    /// [`CredentialStore::in_memory`].
+    Memory,
 }
 
 impl std::fmt::Display for Backend {
@@ -124,6 +126,7 @@ impl std::fmt::Display for Backend {
         match self {
             Self::Keychain => f.write_str("the OS keychain"),
             Self::File(path) => write!(f, "{}", path.display()),
+            Self::Memory => f.write_str("memory only"),
         }
     }
 }
@@ -132,6 +135,39 @@ impl std::fmt::Display for Backend {
 pub struct CredentialStore {
     keychain: Option<Box<dyn Keychain>>,
     file: PathBuf,
+    /// [`CredentialStore::in_memory`]: the file is never read, written or removed.
+    memory_only: bool,
+}
+
+/// A keychain that is a value in memory: the sandbox's store (`sm --host sandbox`), where the
+/// credential must never touch disk.
+#[derive(Default)]
+struct MemoryKeychain(std::sync::Mutex<Option<String>>);
+
+impl Keychain for MemoryKeychain {
+    fn get(&self) -> Result<Option<String>> {
+        Ok(self
+            .0
+            .lock()
+            .map_err(|_| anyhow!("credential lock poisoned"))?
+            .clone())
+    }
+
+    fn set(&self, secret: &str) -> Result<()> {
+        *self
+            .0
+            .lock()
+            .map_err(|_| anyhow!("credential lock poisoned"))? = Some(secret.to_owned());
+        Ok(())
+    }
+
+    fn delete(&self) -> Result<()> {
+        *self
+            .0
+            .lock()
+            .map_err(|_| anyhow!("credential lock poisoned"))? = None;
+        Ok(())
+    }
 }
 
 impl CredentialStore {
@@ -150,7 +186,11 @@ impl CredentialStore {
             .map(|keychain| Box::new(keychain) as Box<dyn Keychain>);
         #[cfg(not(target_os = "macos"))]
         let keychain = None;
-        Ok(Self { keychain, file })
+        Ok(Self {
+            keychain,
+            file,
+            memory_only: false,
+        })
     }
 
     /// Only the file, at `path`.
@@ -158,6 +198,20 @@ impl CredentialStore {
         Self {
             keychain: None,
             file: path,
+            memory_only: false,
+        }
+    }
+
+    /// A store that holds `login` in memory only: nothing is read from or written to disk, and
+    /// [`CredentialStore::wipe`] forgets it (the sandbox, M1A-016).
+    pub fn in_memory(login: &Login) -> Self {
+        let keychain = MemoryKeychain::default();
+        // Cannot fail: the lock is new.
+        let _ = keychain.set(&login.to_json());
+        Self {
+            keychain: Some(Box::new(keychain)),
+            file: PathBuf::new(),
+            memory_only: true,
         }
     }
 
@@ -166,6 +220,7 @@ impl CredentialStore {
         Self {
             keychain: Some(keychain),
             file: path,
+            memory_only: false,
         }
     }
 
@@ -178,6 +233,12 @@ impl CredentialStore {
     /// a stale copy cannot outlive a wipe.
     pub fn save(&self, login: &Login) -> Result<Backend> {
         let text = login.to_json();
+        if self.memory_only {
+            if let Some(keychain) = &self.keychain {
+                keychain.set(&text)?;
+            }
+            return Ok(Backend::Memory);
+        }
         if let Some(keychain) = &self.keychain {
             match keychain.set(&text) {
                 Ok(()) => {
@@ -202,6 +263,9 @@ impl CredentialStore {
                 Err(error) => tracing::warn!("{error}; trying {}", self.file.display()),
             }
         }
+        if self.memory_only {
+            return Ok(None);
+        }
         match std::fs::read_to_string(&self.file) {
             Ok(text) => Login::from_json(&text).map(Some),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -215,6 +279,9 @@ impl CredentialStore {
             Some(keychain) => keychain.delete(),
             None => Ok(()),
         };
+        if self.memory_only {
+            return keychain;
+        }
         let file = match std::fs::remove_file(&self.file) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),

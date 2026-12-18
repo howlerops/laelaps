@@ -12,7 +12,7 @@ sandbox spikes (M0-009, later M0-010/M0-011). It exists only while
 | URL | its own workers.dev URL, masked in the job log |
 | Auth | `HTTP_TOKEN` secret: 32 random bytes made by the workflow for that run, masked, never stored. Without it the HTTP entry answers 404. |
 | Egress | off (`enableInternet: false` on every start) |
-| Main process | the spike starts with `mode: "idle"` (`sleep infinity`). The image's CMD, `sm --host sandbox`, exits with code 1 without `SM_HUB_URL` and `SM_MACHINE_CREDENTIAL`, which only the hub passes (M1A-016); the first run, 50340607625, failed that way. |
+| Main process | the spike starts with `mode: "idle"` (`sleep infinity`). The image's CMD, `sm --host sandbox`, exits with code 1 without `SM_HUB_URL`, `SM_MACHINE_ID` and `SM_MACHINE_CREDENTIAL`, which only the hub passes (M1A-016). The first run, 50340607625, exited with code 1 because `sm` had no `--host` flag yet. |
 
 ## Run it
 

@@ -18,6 +18,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::host::HostMode;
 use protocol::tunnel::Capabilities;
 
 pub use self::mcp::local_mcp_servers;
@@ -164,7 +165,7 @@ pub fn capabilities(found: &[Found], max_sessions: u32) -> Capabilities {
         .map(|harness| harness.name.to_owned())
         .collect();
     Capabilities {
-        host_mode: "local".to_owned(),
+        host_mode: crate::host::mode().as_str().to_owned(),
         harnesses,
         max_sessions,
         spawn: vec!["same_dir".to_owned(), "worktree".to_owned()],
@@ -176,9 +177,35 @@ pub fn capabilities(found: &[Found], max_sessions: u32) -> Capabilities {
 /// The command that starts `found` in ACP mode in `cwd`. The environment is inherited as it is:
 /// nothing is cleared and nothing is copied in, so credentials such as `ANTHROPIC_API_KEY` reach
 /// the harness and never appear in a config file or a log line.
+///
+/// In sandbox mode (`sm --host sandbox`) the harness runs as the `harness` user through
+/// `sudo -n`, with that user's home; see [`spawn_command_in`].
 pub fn spawn_command(found: &Found, cwd: &Path) -> Command {
-    let mut cmd = Command::new(&found.program);
-    cmd.args(&found.args).current_dir(cwd);
+    spawn_command_in(crate::host::mode(), found, cwd)
+}
+
+/// [`spawn_command`] for an explicit host mode. In [`HostMode::Sandbox`] the command is
+/// `sudo -n -E -H -u harness -- <program> <args>`: `-n` never prompts, `-E` keeps the
+/// environment (the sandbox's machine credential was removed from it at start, see
+/// [`crate::host::take_sandbox_env`]) and `-H` gives the harness its own home. The machine
+/// credential's variable is removed from the child's environment as well, in case it came back.
+pub fn spawn_command_in(mode: HostMode, found: &Found, cwd: &Path) -> Command {
+    let mut cmd = match mode {
+        HostMode::Local => {
+            let mut cmd = Command::new(&found.program);
+            cmd.args(&found.args);
+            cmd
+        }
+        HostMode::Sandbox => {
+            let mut cmd = Command::new("sudo");
+            cmd.args(["-n", "-E", "-H", "-u", crate::host::HARNESS_USER, "--"])
+                .arg(&found.program)
+                .args(&found.args)
+                .env_remove(crate::host::MACHINE_CREDENTIAL_ENV);
+            cmd
+        }
+    };
+    cmd.current_dir(cwd);
     cmd
 }
 

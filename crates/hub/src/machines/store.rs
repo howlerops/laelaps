@@ -43,6 +43,9 @@ pub struct MachineState {
     pub paired_user_id: Option<String>,
     /// SHA-256 (hex) of the credential; `None` once revoked.
     pub credential_hash: Option<String>,
+    /// When the credential stops working (ms since the epoch); `None`: it does not expire. Set
+    /// for the short-lived credential of a sandbox runner, minted on every start (M1A-016).
+    pub credential_expires_ms: Option<u64>,
     pub revoked: bool,
 
     // ---- up stream (runner -> hub), tunnel.md §4.1 -----------------------------------------

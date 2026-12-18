@@ -548,11 +548,12 @@ items:
     title: 'Sandbox spike: DirectoryBackup + restore into a new sandbox, snapshots (beta), 1 GB timings, restore after an image bump'
     milestone: M0
     phase: P4
+    status: "done"
     risk: high
     owner: leader
     deps: [M0-018, M0-008a, M0-009]
     paths:
-      - 'crates/cli/src/spikes/sandbox_fork*'
+      - 'crates/cli/src/spike_fork.rs'
       - 'docs/spikes/sandbox-fork.md'
     context:
       - 'docs/PLAN-v2-ade.md §4.3 (Workspace lifecycle: Persistence, Fork, Checkpoints)'
@@ -564,6 +565,7 @@ items:
     verify:
       - 'cargo run -p cli -- spike sandbox-fork --env preview'
       - 'test -s docs/spikes/sandbox-fork.md'
+    evidence: 'Jacob said yes to running it on his account (2026-12-18). sandbox-spike run 50362794542 (main 3488292) passed: 1 GiB written into /workspace as harness, backup 8.6 s (1.07 GB, tar+zstd), restore into a new sandbox 6.6 s with the same hash, restore into a sandbox on the workspace-next image 5.3 s with the same hash, snapshot (beta) 9.2 s and resume 21.9 s with the same hash. Everything it made was stopped or deleted. The spike lives in crates/cli/src/spike_fork.rs (PR 76). docs/spikes/sandbox-fork.md. Report: docs/ledger/reports/M0-010.md'
 
   - id: M0-011
     title: 'Sandbox spike: idle stop → backup → wake → restore; runner tunnel reconnect'

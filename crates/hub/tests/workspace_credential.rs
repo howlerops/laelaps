@@ -1,0 +1,581 @@
+//! M1A-016: the sandbox runner's short-lived machine credential, over the real D1 schema (an
+//! in-memory SQLite with every migration, as in d1_schema.rs), a Machine DO core in memory and
+//! the fake Workspace DO. Mint, rotate per start, expire, revoke on stop and on a failed start;
+//! the credential reaches only the container's env.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::future::{Future, ready};
+use std::pin::pin;
+use std::task::{Context, Poll, Waker};
+
+use hub::auth::Principal;
+use hub::db::queries::{self as q, NewOrg, NewUser};
+use hub::db::{Db, DbError, MIGRATIONS, Param, Role, Row};
+use hub::machines::core::{Auth, MachineCore};
+use hub::machines::store::MemoryStore;
+use hub::threads::ApiError;
+use hub::workspace_do::credential::{
+    CREDENTIAL_TTL_MS, HUB_URL_ENV, MACHINE_CREDENTIAL_ENV, MACHINE_ID_ENV, SANDBOX_HUB_URL,
+    SandboxMachines, sandbox_machine_id, start_runner, stop_runner,
+};
+use hub::workspace_do::fake::FakeWorkspace;
+use hub::workspace_do::{SecretEnv, StatusRequest, WorkspaceControl, WorkspaceState};
+use rusqlite::types::Value as SqlValue;
+use rusqlite::{Connection, params_from_iter};
+use serde_json::{Value, json};
+
+const IMAGE: &str = "workspace";
+const NOW: u64 = 1_800_000_000_000;
+
+/// A [`Db`] over an in-memory SQLite with every migration applied in order.
+struct Fake {
+    conn: RefCell<Connection>,
+}
+
+impl Fake {
+    fn new() -> Self {
+        let conn = Connection::open_in_memory().expect("open in-memory sqlite");
+        conn.pragma_update(None, "foreign_keys", true)
+            .expect("enable foreign keys, as D1 does");
+        for (name, sql) in MIGRATIONS {
+            conn.execute_batch(sql)
+                .unwrap_or_else(|error| panic!("migration {name} failed: {error}"));
+        }
+        Self {
+            conn: RefCell::new(conn),
+        }
+    }
+
+    fn run_execute(&self, sql: &str, params: &[Param]) -> Result<u64, DbError> {
+        let conn = self.conn.borrow();
+        let mut statement = conn.prepare(sql).map_err(backend)?;
+        let changed = statement
+            .execute(params_from_iter(bind(params)))
+            .map_err(backend)?;
+        Ok(changed as u64)
+    }
+
+    fn run_query(&self, sql: &str, params: &[Param]) -> Result<Vec<Row>, DbError> {
+        let conn = self.conn.borrow();
+        let mut statement = conn.prepare(sql).map_err(backend)?;
+        let names: Vec<String> = statement
+            .column_names()
+            .map(|name| name.to_string())
+            .collect();
+        let mut rows = statement
+            .query(params_from_iter(bind(params)))
+            .map_err(backend)?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next().map_err(backend)? {
+            let mut object = Row::new();
+            for (index, name) in names.iter().enumerate() {
+                let value: SqlValue = row.get(index).map_err(backend)?;
+                object.insert(name.clone(), to_json(value));
+            }
+            out.push(object);
+        }
+        Ok(out)
+    }
+}
+
+fn backend(error: rusqlite::Error) -> DbError {
+    DbError::Backend(error.to_string())
+}
+
+fn bind(params: &[Param]) -> Vec<SqlValue> {
+    params
+        .iter()
+        .map(|param| match param {
+            Param::Null => SqlValue::Null,
+            Param::Int(value) => SqlValue::Integer(*value),
+            Param::Real(value) => SqlValue::Real(*value),
+            Param::Text(text) => SqlValue::Text(text.clone()),
+        })
+        .collect()
+}
+
+fn to_json(value: SqlValue) -> Value {
+    match value {
+        SqlValue::Null | SqlValue::Blob(_) => Value::Null,
+        SqlValue::Integer(value) => json!(value),
+        SqlValue::Real(value) => json!(value),
+        SqlValue::Text(text) => Value::String(text),
+    }
+}
+
+impl Db for Fake {
+    fn execute(&self, sql: &str, params: &[Param]) -> impl Future<Output = Result<u64, DbError>> {
+        ready(self.run_execute(sql, params))
+    }
+
+    fn query(
+        &self,
+        sql: &str,
+        params: &[Param],
+    ) -> impl Future<Output = Result<Vec<Row>, DbError>> {
+        ready(self.run_query(sql, params))
+    }
+}
+
+/// Drive a future that only ever returns `Ready` (the fake's). No runtime needed.
+fn block_on<F: Future>(future: F) -> F::Output {
+    let mut future = pin!(future);
+    let mut context = Context::from_waker(Waker::noop());
+    match future.as_mut().poll(&mut context) {
+        Poll::Ready(output) => output,
+        Poll::Pending => panic!("the in-memory fake never returns Pending"),
+    }
+}
+
+/// The Machine DOs, in memory: the same core the Worker's Machine DO runs.
+#[derive(Default)]
+struct Machines {
+    cores: RefCell<HashMap<String, MachineCore<MemoryStore>>>,
+    fail_rotate: std::cell::Cell<bool>,
+}
+
+impl Machines {
+    fn auth(&self, machine_id: &str, credential: &str, now_ms: u64) -> Auth {
+        let cores = self.cores.borrow();
+        let core = cores.get(machine_id).expect("the machine's object exists");
+        core.authenticate(Some(&format!("Bearer {credential}")), now_ms)
+    }
+}
+
+impl SandboxMachines for Machines {
+    fn rotate(
+        &self,
+        machine_id: &str,
+        org_id: &str,
+        credential_hash: &str,
+        paired_user_id: &str,
+        expires_ms: u64,
+    ) -> impl Future<Output = Result<(), ApiError>> {
+        if self.fail_rotate.get() {
+            return ready(Err(ApiError::internal("machine DO down")));
+        }
+        let mut cores = self.cores.borrow_mut();
+        let core = cores
+            .entry(machine_id.to_owned())
+            .or_insert_with(|| MachineCore::open(MemoryStore::new()).expect("open"));
+        core.provision(machine_id, org_id, credential_hash, true)
+            .expect("provision");
+        core.set_paired_user(paired_user_id).expect("paired user");
+        core.set_credential_expiry(Some(expires_ms))
+            .expect("expiry");
+        ready(Ok(()))
+    }
+
+    fn revoke(&self, machine_id: &str) -> impl Future<Output = Result<(), ApiError>> {
+        if let Some(core) = self.cores.borrow_mut().get_mut(machine_id) {
+            core.revoke(NOW).expect("revoke");
+        }
+        ready(Ok(()))
+    }
+}
+
+/// A workspace whose start can be made to fail.
+struct Workspace {
+    inner: FakeWorkspace,
+    fail_start: bool,
+}
+
+impl WorkspaceControl for Workspace {
+    async fn start(
+        &self,
+        req: hub::workspace_do::StartRequest,
+    ) -> Result<hub::workspace_do::StartResponse, hub::workspace_do::WorkspaceError> {
+        if self.fail_start {
+            return Err(hub::workspace_do::WorkspaceError::new(
+                hub::workspace_do::ErrorCode::SandboxError,
+                "no capacity",
+            ));
+        }
+        self.inner.start(req).await
+    }
+    async fn stop(
+        &self,
+        req: hub::workspace_do::StopRequest,
+    ) -> Result<hub::workspace_do::StopResponse, hub::workspace_do::WorkspaceError> {
+        self.inner.stop(req).await
+    }
+    async fn status(
+        &self,
+        req: StatusRequest,
+    ) -> Result<hub::workspace_do::StatusResponse, hub::workspace_do::WorkspaceError> {
+        self.inner.status(req).await
+    }
+    async fn snapshot(
+        &self,
+        req: hub::workspace_do::SnapshotRequest,
+    ) -> Result<hub::workspace_do::SnapshotResponse, hub::workspace_do::WorkspaceError> {
+        self.inner.snapshot(req).await
+    }
+    async fn restore(
+        &self,
+        req: hub::workspace_do::RestoreRequest,
+    ) -> Result<hub::workspace_do::RestoreResponse, hub::workspace_do::WorkspaceError> {
+        self.inner.restore(req).await
+    }
+    async fn backup(
+        &self,
+        req: hub::workspace_do::BackupRequest,
+    ) -> Result<hub::workspace_do::BackupResponse, hub::workspace_do::WorkspaceError> {
+        self.inner.backup(req).await
+    }
+    async fn restore_backup(
+        &self,
+        req: hub::workspace_do::RestoreBackupRequest,
+    ) -> Result<hub::workspace_do::RestoreBackupResponse, hub::workspace_do::WorkspaceError> {
+        self.inner.restore_backup(req).await
+    }
+    async fn exec(
+        &self,
+        req: hub::workspace_do::ExecRequest,
+    ) -> Result<hub::workspace_do::ExecResponse, hub::workspace_do::WorkspaceError> {
+        self.inner.exec(req).await
+    }
+    async fn preview(
+        &self,
+        req: hub::workspace_do::PreviewRequest,
+    ) -> Result<hub::workspace_do::PreviewResponse, hub::workspace_do::WorkspaceError> {
+        self.inner.preview(req).await
+    }
+}
+
+fn workspace() -> Workspace {
+    Workspace {
+        inner: FakeWorkspace::new(),
+        fail_start: false,
+    }
+}
+
+fn seeded() -> Fake {
+    let db = Fake::new();
+    block_on(async {
+        q::insert_org(
+            &db,
+            NewOrg {
+                id: "org_acme",
+                slug: "acme",
+                name: "Acme",
+            },
+        )
+        .await
+        .unwrap();
+        for (id, name) in [("u_ann", "Ann"), ("u_bob", "Bob")] {
+            q::insert_user(
+                &db,
+                NewUser {
+                    id,
+                    github_login: None,
+                    display_name: name,
+                },
+            )
+            .await
+            .unwrap();
+        }
+        q::set_member_role(&db, "org_acme", "u_ann", Role::Owner)
+            .await
+            .unwrap();
+        q::set_member_role(&db, "org_acme", "u_bob", Role::Member)
+            .await
+            .unwrap();
+        for (id, user) in [("dev_u_ann", "u_ann"), ("dev_u_bob", "u_bob")] {
+            db.execute(
+                "INSERT INTO devices (id, org_id, user_id, name) VALUES (?, 'org_acme', ?, 'laptop')",
+                &[id.into(), user.into()],
+            )
+            .await
+            .unwrap();
+        }
+    });
+    db
+}
+
+fn principal(user: &str, role: Role) -> Principal {
+    Principal {
+        user_id: user.to_owned(),
+        device_id: format!("dev_{user}"),
+        org_id: "org_acme".to_owned(),
+        role,
+        display_name: user.to_owned(),
+        session_id: None,
+    }
+}
+
+fn owner() -> Principal {
+    principal("u_ann", Role::Owner)
+}
+
+fn credential_of(ws: &Workspace) -> String {
+    ws.inner
+        .started_env()
+        .expect("the start had an env")
+        .get(MACHINE_CREDENTIAL_ENV)
+        .expect("the credential is in the env")
+        .clone()
+}
+
+fn machine_row(db: &Fake, id: &str) -> Row {
+    block_on(db.query("SELECT * FROM machines WHERE id = ?", &[id.into()]))
+        .unwrap()
+        .into_iter()
+        .next()
+        .expect("the machine row")
+}
+
+// ---- tests -------------------------------------------------------------------------------------
+
+#[test]
+fn a_start_mints_a_credential_that_only_the_container_sees() {
+    let db = seeded();
+    let machines = Machines::default();
+    let ws = workspace();
+    let started = block_on(start_runner(
+        &db,
+        &machines,
+        &ws,
+        &owner(),
+        "ws_1",
+        IMAGE,
+        None,
+        NOW,
+        "req_1",
+    ))
+    .expect("start");
+    let machine_id = sandbox_machine_id("org_acme", "ws_1");
+    assert_eq!(started.machine_id, machine_id);
+    assert_eq!(started.expires_ms, NOW + CREDENTIAL_TTL_MS);
+    assert_eq!(started.start.state, WorkspaceState::Running);
+
+    let env = ws.inner.started_env().unwrap();
+    assert_eq!(
+        env.get(HUB_URL_ENV).map(String::as_str),
+        Some(SANDBOX_HUB_URL)
+    );
+    assert_eq!(env.get(MACHINE_ID_ENV), Some(&machine_id));
+    let credential = credential_of(&ws);
+    assert!(credential.starts_with("smm_"));
+
+    // Not in the API answer, the D1 row or the audit log: only its hash is stored.
+    let answer = started.to_json().to_string();
+    assert!(!answer.contains(&credential), "{answer}");
+    let row = machine_row(&db, &machine_id);
+    assert_eq!(row["kind"], "sandbox");
+    assert_eq!(row["org_id"], "org_acme");
+    assert!(row["revoked_at"].is_null());
+    assert_eq!(
+        row["credential_hash"],
+        json!(hub::machines::credential::hash(&credential))
+    );
+    let audit = block_on(db.query("SELECT * FROM audit_log", &[])).unwrap();
+    assert!(
+        audit
+            .iter()
+            .any(|r| r["action"] == "workspace.runner_start")
+    );
+    assert!(!json!(audit).to_string().contains(&credential));
+    // Nor in Debug output of the request type.
+    let debug = format!("{:?}", SecretEnv(env.clone().into_iter().collect()));
+    assert!(!debug.contains(&credential), "{debug}");
+
+    assert_eq!(machines.auth(&machine_id, &credential, NOW), Auth::Ok);
+}
+
+#[test]
+fn the_credential_expires() {
+    let db = seeded();
+    let machines = Machines::default();
+    let ws = workspace();
+    block_on(start_runner(
+        &db,
+        &machines,
+        &ws,
+        &owner(),
+        "ws_1",
+        IMAGE,
+        None,
+        NOW,
+        "r",
+    ))
+    .unwrap();
+    let machine_id = sandbox_machine_id("org_acme", "ws_1");
+    let credential = credential_of(&ws);
+    let expiry = NOW + CREDENTIAL_TTL_MS;
+    assert_eq!(
+        machines.auth(&machine_id, &credential, expiry - 1),
+        Auth::Ok
+    );
+    assert_eq!(
+        machines.auth(&machine_id, &credential, expiry),
+        Auth::Expired
+    );
+}
+
+#[test]
+fn every_start_rotates_the_credential() {
+    let db = seeded();
+    let machines = Machines::default();
+    let ws = workspace();
+    block_on(start_runner(
+        &db,
+        &machines,
+        &ws,
+        &owner(),
+        "ws_1",
+        IMAGE,
+        None,
+        NOW,
+        "r1",
+    ))
+    .unwrap();
+    let first = credential_of(&ws);
+    block_on(stop_runner(&db, &machines, &ws, &owner(), "ws_1", "r2")).unwrap();
+    let later = NOW + 60_000;
+    block_on(start_runner(
+        &db,
+        &machines,
+        &ws,
+        &owner(),
+        "ws_1",
+        IMAGE,
+        None,
+        later,
+        "r3",
+    ))
+    .unwrap();
+    let second = credential_of(&ws);
+    assert_ne!(first, second);
+    let machine_id = sandbox_machine_id("org_acme", "ws_1");
+    assert_eq!(machines.auth(&machine_id, &first, later), Auth::Invalid);
+    assert_eq!(machines.auth(&machine_id, &second, later), Auth::Ok);
+    // The same workspace keeps its machine: one row, lifted from the stop's revoke.
+    let rows = block_on(db.query("SELECT id FROM machines", &[])).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert!(machine_row(&db, &machine_id)["revoked_at"].is_null());
+    assert_eq!(ws.inner.starts(), 2);
+}
+
+#[test]
+fn a_stop_revokes_the_credential() {
+    let db = seeded();
+    let machines = Machines::default();
+    let ws = workspace();
+    block_on(start_runner(
+        &db,
+        &machines,
+        &ws,
+        &owner(),
+        "ws_1",
+        IMAGE,
+        None,
+        NOW,
+        "r",
+    ))
+    .unwrap();
+    let credential = credential_of(&ws);
+    let machine_id = sandbox_machine_id("org_acme", "ws_1");
+    let stopped = block_on(stop_runner(&db, &machines, &ws, &owner(), "ws_1", "r2")).unwrap();
+    assert_eq!(stopped["was_running"], true);
+    assert_eq!(machines.auth(&machine_id, &credential, NOW), Auth::Revoked);
+    assert!(!machine_row(&db, &machine_id)["revoked_at"].is_null());
+    // Again: idempotent.
+    let again = block_on(stop_runner(&db, &machines, &ws, &owner(), "ws_1", "r3")).unwrap();
+    assert_eq!(again["was_running"], false);
+}
+
+#[test]
+fn a_failed_start_revokes_the_new_credential() {
+    let db = seeded();
+    let machines = Machines::default();
+    let mut ws = workspace();
+    ws.fail_start = true;
+    let error = block_on(start_runner(
+        &db,
+        &machines,
+        &ws,
+        &owner(),
+        "ws_1",
+        IMAGE,
+        None,
+        NOW,
+        "r",
+    ))
+    .unwrap_err();
+    assert_eq!(error.status, 502);
+    let machine_id = sandbox_machine_id("org_acme", "ws_1");
+    assert!(!machine_row(&db, &machine_id)["revoked_at"].is_null());
+    let cores = machines.cores.borrow();
+    assert!(cores.get(&machine_id).expect("object").state().revoked);
+}
+
+#[test]
+fn a_failed_rotate_starts_nothing() {
+    let db = seeded();
+    let machines = Machines::default();
+    machines.fail_rotate.set(true);
+    let ws = workspace();
+    assert!(
+        block_on(start_runner(
+            &db,
+            &machines,
+            &ws,
+            &owner(),
+            "ws_1",
+            IMAGE,
+            None,
+            NOW,
+            "r"
+        ))
+        .is_err()
+    );
+    assert_eq!(ws.inner.starts(), 0);
+}
+
+#[test]
+fn only_admins_start_or_stop_and_ids_are_checked() {
+    let db = seeded();
+    let machines = Machines::default();
+    let ws = workspace();
+    let bob = principal("u_bob", Role::Member);
+    let error = block_on(start_runner(
+        &db, &machines, &ws, &bob, "ws_1", IMAGE, None, NOW, "r",
+    ))
+    .unwrap_err();
+    assert_eq!(error.status, 403);
+    assert_eq!(
+        block_on(stop_runner(&db, &machines, &ws, &bob, "ws_1", "r"))
+            .unwrap_err()
+            .status,
+        403
+    );
+    let error = block_on(start_runner(
+        &db,
+        &machines,
+        &ws,
+        &owner(),
+        "../x",
+        IMAGE,
+        None,
+        NOW,
+        "r",
+    ))
+    .unwrap_err();
+    assert_eq!(error.status, 400);
+    assert_eq!(ws.inner.starts(), 0);
+}
+
+#[test]
+fn machine_ids_are_stable_valid_and_per_org() {
+    let a = sandbox_machine_id("org_acme", "ws_1");
+    assert_eq!(a, sandbox_machine_id("org_acme", "ws_1"));
+    assert_ne!(a, sandbox_machine_id("org_beta", "ws_1"));
+    assert_ne!(a, sandbox_machine_id("org_acme", "ws_2"));
+    assert!(a.starts_with("mch_ws_") && a.len() == 31, "{a}");
+    assert!(
+        a.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
+        "{a}"
+    );
+}

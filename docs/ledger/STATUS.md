@@ -2,7 +2,7 @@
 
 _Rewritten by `scripts/ledger-status.py` on every ledger commit._
 
-done 291/347 (60 dropped) · in-flight M2-003g, M7-016 · blocked 7 (human: M0-014, M0-020, M2B-020, M6-002, M2-003h, M7-005a) · attempts 179/400
+done 292/347 (60 dropped) · in-flight M2-003g, M7-016 · blocked 7 (human: M0-014, M0-020, M2B-020, M6-002, M2-003h, M7-005a) · attempts 179/400
 
 ## Per phase
 
@@ -12,7 +12,7 @@ done 291/347 (60 dropped) · in-flight M2-003g, M7-016 · blocked 7 (human: M0-0
 | P1 | 37 | 37 | 0 |
 | P2 | 81 | 78 | 0 |
 | P3 | 69 | 68 | 1 |
-| P4 | 79 | 53 | 1 |
+| P4 | 79 | 54 | 1 |
 | P5 | 36 | 28 | 0 |
 | P6 | 28 | 14 | 0 |
 | P7 | 5 | 1 | 0 |
@@ -35,7 +35,6 @@ done 291/347 (60 dropped) · in-flight M2-003g, M7-016 · blocked 7 (human: M0-0
 
 | Item | Owner | Lane | Status | Title |
 | ---- | ----- | ---- | ------ | ----- |
-| M0-010 | leader | rust | todo | Sandbox spike: DirectoryBackup + restore into a new sandbox, snapshots (beta), 1 GB timings, restore after an image bump |
 | M0-011 | leader | rust | todo | Sandbox spike: idle stop → backup → wake → restore; runner tunnel reconnect |
 | M0-013 | leader | rust | todo | Sandbox spike: outbound-handler credential injection (api.anthropic.com, api.github.com), enableInternet false allowlist, denied-host log |
 | M0-020 | human | rust | blocked | Add a model API key to Cloudflare Secrets Store |

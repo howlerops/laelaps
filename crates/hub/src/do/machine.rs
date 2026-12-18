@@ -366,7 +366,9 @@ impl Machine {
         }
         let core = self.core()?;
         let authorization = req.headers().get("Authorization")?;
-        let mut auth = core.borrow().authenticate(authorization.as_deref());
+        let mut auth = core
+            .borrow()
+            .authenticate(authorization.as_deref(), now_ms());
         if core.borrow().machine_id() != machine_id {
             auth = Auth::Invalid;
         }
@@ -374,6 +376,7 @@ impl Machine {
             Auth::Missing => json_response(401, &error_body("missing machine credential")),
             Auth::Invalid => self.refuse(CloseCode::AuthInvalid, "invalid machine credential"),
             Auth::Revoked => self.refuse(CloseCode::AuthRevoked, "the machine was revoked"),
+            Auth::Expired => self.refuse(CloseCode::AuthInvalid, "the machine credential expired"),
             Auth::Ok => {
                 // One tunnel per machine: the new connection supersedes the old one (§2).
                 for old in self.state.get_websockets_with_tag(TUNNEL_TAG) {
@@ -928,10 +931,16 @@ impl Machine {
             .and_then(Value::as_bool)
             .unwrap_or(false);
         let paired_by = body.get("paired_user_id").and_then(Value::as_str);
+        // `expires_ms`: a sandbox runner's short-lived credential (M1A-016); only with `replace`.
+        let expires_ms = body.get("expires_ms").and_then(Value::as_u64);
         let mut core = self.core()?.borrow_mut();
         let outcome = core
             .provision(machine_id, org_id, hash, replace)
             .map_err(storage_error)?;
+        if outcome == Provisioned::Replaced || outcome == Provisioned::Created {
+            core.set_credential_expiry(expires_ms)
+                .map_err(storage_error)?;
+        }
         if let Some(user_id) = paired_by
             && outcome != Provisioned::Conflict
         {
