@@ -1,0 +1,322 @@
+# Sprite Machine UX/UI standard
+
+Status: **draft for review** (2026-12-18). Every screen in `ui/` (the hub's web page, `sm ui` in a
+terminal, the desktop window) follows this document. A change that adds or alters a screen
+updates this document in the same PR, the way [a11y.md](a11y.md) is kept.
+
+## 1. Where the look comes from
+
+The app sits next to Herdr: per [PLAN-rev7](../PLAN-rev7-omp-herdr-nsh.md), Herdr is the
+main app and our nsh screens cover what Herdr does not have (the inbox across machines,
+approvals, machines and sandboxes, members, settings). So our screens should feel like they
+belong beside it. Two references, checked 2026-12-18:
+
+- **Herdr** (herdr.dev). A dark, dense, quiet workspace:
+  - a left sidebar of spaces and agents, grouped by machine;
+  - each row has a coloured letter tile, a name, a muted branch or age, a status dot, and a
+    small amber "Needs you" pill;
+  - agent output is monospace;
+  - sentences are short, with one idea each.
+- **Rex** (superlogical.com/rex). A calm, bright, Swiss feel:
+  - generous whitespace and soft grey panels with 14 px corners;
+  - pill-shaped primary buttons (near-black, white text) with a quiet grey pill beside them;
+  - large light-weight headings with tight letter spacing;
+  - lists grouped by state ("Blocked", "Working") whose rows carry a title, a project, a
+    status line ("Waiting for permission: Allow kubectl apply…") and an age;
+  - a "Filter or create…" command field.
+
+We take Herdr's **structure and density** and Rex's **calm, typography and buttons**. Dark is the
+default (it sits beside Herdr); light is a first-class theme that follows the system.
+
+## 2. Principles
+
+1. **Who needs you comes first.** The first thing on every home view is the set of items
+   waiting on a person. Everything else is quieter.
+2. **One accent, kept for attention.** Amber means "needs you". It is never used for decoration,
+   links or primary buttons. Primary actions are neutral (ink on light, paper on dark).
+3. **Lists, not dashboards.** Rows in sidebars and grouped lists, a detail pane beside them. No
+   grids of cards, no walls of buttons, no bracketed labels like `[Inbox]`.
+4. **Quiet chrome.** Hairline borders, soft surfaces, no shadows except on overlays (menus,
+   dialogs, toasts). Text does the work; icons support it.
+5. **Agent output is monospace, everything we write is sans.**
+6. **Keyboard first on desktop, thumb first on phones.** Every action is reachable from the
+   command palette (Cmd/Ctrl+K); every touch target is at least 44 px.
+7. **Same model everywhere.** Web, desktop, phone and terminal show the same sections, rows and
+   statuses. Only the layout changes (§5).
+8. **Short words.** Sentence case, a verb on every button, relative times ("4m"), one idea per
+   sentence.
+
+## 3. Status vocabulary
+
+One set of states for sessions, tasks and machines. Lists group by state in this order.
+
+| State | Meaning | Dot | Label / pill | Colour token |
+| --- | --- | --- | --- | --- |
+| Needs you | An approval, a question or a failed step waiting on a person | filled | "Needs you" pill | `attention` |
+| Working | An agent is running | pulsing ring (static in reduced motion and TUI: `◐`) | none | `working` |
+| Idle | Waiting for input, nothing running | hollow | none | `muted` |
+| Done | Finished since you last looked | filled check | none | `muted` |
+| Failed | Errored or cancelled | filled | "Failed" (text, no pill) | `danger` |
+| Offline | Machine not connected | hollow, dimmed row | "Offline" | `muted` (dot in `subtle`) |
+
+The status line under a row says what is happening in plain words: "Waiting for permission:
+Allow pnpm db:migrate", "Editing src/pricing.svelte", "Worked for 85s".
+
+## 4. Tokens
+
+Defined once in the `theme` of `ui/nsh.json` (nsh resolves Tailwind natively; see nsh.dev
+`docs/tailwind.md`) and used only by name. No hex literals in screens. nsh's theme sits over
+shadcn/ui's token names, so ours use those names where one exists (`bg` is `background`, `fg`
+is `foreground`, `panel` is `sidebar`/`card`, `raised` is `input`/`popover`, `muted` is
+`muted-foreground`, `danger` is `destructive`) and add `attention`, `attention-bg`,
+`working`, `diff-add` and `diff-del`. These defaults are also the built-in theme that §11 lets
+people override, so every token here is a key a user's theme file can set.
+
+### Colour
+
+| Token | Dark (default) | Light | Use |
+| --- | --- | --- | --- |
+| `bg` | `#0b0c0e` | `#ffffff` | window background |
+| `panel` | `#111215` | `#f4f4f2` | sidebar, grouped panels |
+| `raised` | `#18191c` | `#ffffff` | inputs, cards, selected row |
+| `border` | `#1f2125` | `#e6e6e3` | hairlines, input borders |
+| `border-strong` | `#2c2f34` | `#d4d4d0` | hover/focus borders |
+| `fg` | `#f3f3f4` | `#181d16` | primary text |
+| `muted` | `#8a8e96` | `#5f635c` | secondary text, meta, section labels |
+| `subtle` | `#5c6068` | `#a3a6a0` | disabled and decorative only (below AA: never for text people must read) |
+| `primary` | `#f3f3f4` | `#181d16` | primary button background |
+| `primary-fg` | `#0b0c0e` | `#ffffff` | primary button text |
+| `attention` | `#e8b46a` | `#8f5200` | Needs you dot/pill text |
+| `attention-bg` | `#e8b46a1f` | `#fff3df` | Needs you pill background |
+| `working` | `#5ec2a0` | `#0d6b54` | working dot |
+| `danger` | `#ef5f5f` | `#c0211c` | failed, destructive |
+| `diff-add` | `#1f3a2a` | `#e7f6ec` | added lines |
+| `diff-del` | `#4a2226` | `#fdecec` | removed lines |
+| `ring` | `#8a8e96` | `#181d16` | focus ring (2 px, offset 2 px) |
+
+Letter tiles (spaces, machines) take a stable hue from the name: one of eight muted hues
+(teal, orange, blue, violet, green, rose, amber, slate) at 70% saturation, white letter.
+
+### Type
+
+- Sans: **Geist** (shipped as a font asset), falling back to `system-ui`. Mono: **Geist Mono**,
+  falling back to `ui-monospace`.
+- Scale (px): `11` section labels, `12` meta and pills, `13` mono and dense rows, `14` body
+  (desktop), `16` body (phone) and inputs, `20` page titles, `28` sign-in title.
+- Weights: 400 body, 500 rows and buttons, 600 titles. Titles at 20 px and above use
+  -0.02em tracking (Rex/Herdr both tighten large text).
+- Line height: 1.45 body, 1.5 mono, 1.2 titles.
+
+### Shape, space, motion
+
+- Radius: `6` small controls and pills inside rows, `8` inputs and rows, `12` cards and panels,
+  `999` buttons (pills, as Rex).
+- Spacing: 4 px base; use 4, 8, 12, 16, 24, 32, 48.
+- Row height: 32 px desktop, 44 px phone. Sidebar width: 260 px (resizable 220–360).
+- Content measure: detail text at most 760 px wide; forms at most 400 px.
+- Motion: 150 ms ease-out for hover/press/expand; 200 ms for sheets and dialogs; the working
+  pulse is 1.2 s. All of it is off when the system asks for reduced motion.
+- Shadows: only overlays (menu, popover, dialog, toast): `0 8px 24px rgb(0 0 0 / 0.35)` dark,
+  `0 8px 24px rgb(0 0 0 / 0.08)` light.
+
+## 5. Layout
+
+### Desktop and wide web (≥ 900 px)
+
+```
+┌──────────────────────┬──────────────────────────────────────────────┐
+│ ◧ Sprite Machine  ⌘K │  Session title                     ⋯   ✕   │
+│                      │  ~/code/website · macbook                    │
+│ Needs you        2   │ ─────────────────────────────────────────────│
+│  ● pricing page  4m  │  transcript (mono)                           │
+│    Allow pnpm …      │                                              │
+│                      │  ┌ approval card ──────────────────────────┐ │
+│ This computer      + │  │ Allow pnpm db:migrate?    [Deny] (Allow)│ │
+│  W website  main  ●  │  └─────────────────────────────────────────┘ │
+│  C core   master  ◐  │                                              │
+│ macbook            + │ ─────────────────────────────────────────────│
+│  E extensions     ○  │  ❯ Message                        ⌘↵  Send   │
+│                      │                                              │
+│ ⚙ Settings   J jacob │                                              │
+└──────────────────────┴──────────────────────────────────────────────┘
+```
+
+- **Sidebar** (`panel`):
+  - the top shows the app mark and name and the palette shortcut;
+  - then **Needs you**, with a count, listed only when it has items;
+  - then one section per machine (letter tile, name, online dot, `+` to start a session) with
+    its sessions under it;
+  - the bottom holds Settings and the account (avatar letter, name; its menu has Members,
+    Notifications and Sign out).
+- **Main pane**: the selected item. Its header is the title, then a muted line with path ·
+  machine, with actions on the right as icon buttons. The body scrolls; the composer is
+  pinned to the bottom.
+- Nothing selected: one muted line, centred ("Pick a session, or press ⌘K"), not a page of help.
+
+### Phone and narrow web (< 900 px)
+
+A stack, as Rex's and Herdr's phone apps:
+
+1. **Home**:
+   - a large title ("Sprite Machine"), with the account avatar on the right;
+   - grouped lists in status order: Needs you, Working, Idle; then Machines;
+   - row: title, a muted status line, age right-aligned, and a status dot.
+2. **Detail**:
+   - the header has a back chevron and the title, with the machine and path under it;
+   - then the transcript;
+   - the composer sits above the keyboard (safe area aware).
+3. **Approvals** open as a bottom sheet over the detail (title, command in mono, Deny / Allow
+   as full-width pills).
+
+### Terminal (`sm ui`)
+
+The same two panes, drawn by nsh's terminal host. Colours map to the 16 ANSI colours (attention
+= yellow, working = green, danger = red, muted = bright black). Dots become `●` `◐` `○` `✓`.
+Pills become `[Needs you]` only here. Borders are single-line box characters.
+
+## 6. Components
+
+Built once in `ui/components/` on top of `nsh/base` (unstyled behaviour) and used by every
+screen. Screens never set raw colours, sizes or radii.
+
+| Component | Built on | Notes |
+| --- | --- | --- |
+| `AppShell` | ResizablePanels | sidebar + main on wide; navigation stack on narrow |
+| `Sidebar`, `SidebarSection`, `SidebarRow` | Tree | letter tile, name, meta, trailing dot/age/pill; selected row = `raised` |
+| `ListGroup`, `ListRow` | View, Button | phone lists; 44 px rows, hairline separators inset 16 px |
+| `StatusDot`, `Pill` | View, Text | §3 vocabulary only |
+| `LetterTile` | View | 20 px desktop, 28 px phone, radius 6 |
+| `Button` | Button | variants `primary` (pill, `primary` bg), `secondary` (pill, `raised` bg + border), `ghost`, `destructive`; sizes `sm` 28 px, `md` 36 px, `lg` 44 px; never full-width except inside phone sheets and the sign-in card |
+| `IconButton` | Button + Tooltip | 28 px square, ghost; tooltip on desktop |
+| `Field` | Input | label above (12 px, `muted`), input `raised` + `border`, radius 8, 36 px (44 px phone); help/error text below |
+| `CommandPalette` | Combobox / command palette in nsh/base | "Filter or create…"; every action and every session |
+| `ApprovalCard` | View | what the agent wants, command/file in a mono block, risk line, Deny (secondary) + Allow (primary); keyboard: A / D |
+| `Transcript` | TextView | mono 13 px; tool calls with `⏺` bullets; diffs with `diff-add`/`diff-del` backgrounds; "Worked for 85s" footers in `muted` |
+| `Composer` | Input (multiline) | mono, placeholder "Message", attach icon button, Send primary `sm`; Cmd/Ctrl+Enter |
+| `Sheet`, `Dialog` | Sheet, Dialog | confirmations and approvals on phones |
+| `Toast` | ToastStack | short results ("Approved", "Copied"); never for errors that need action |
+| `EmptyState` | Text | one muted sentence, optional single ghost action |
+| `Switch`, `Select` | Switch, Select | settings |
+
+## 7. Screens
+
+| Screen | Spec |
+| --- | --- |
+| **Sign in** | Centred card (max 380 px, `panel`, radius 12, padding 32): app mark, "Sign in to Sprite Machine" (28 px), muted "We'll email you a link.", Email field, primary pill "Email me a link" full width. Sent state: "Check your email", the address in `fg`, muted "The link works once and expires in 15 minutes.", ghost "Use a different email". No hub address on web; on native a muted "Hub: host · Change" link under the card. |
+| **Home / Needs you** | Desktop: sidebar + empty main or the first item that needs you. Phone: grouped list. Empty: "Nothing needs you." in the main pane, muted. |
+| **Session** | Header, transcript, inline approval cards, composer. Pending outbox items show as muted rows above the composer with a small "Sending…" or "Failed · Retry". |
+| **Machines** | Sidebar sections on desktop; a list on phones. Header action "Add a computer" (secondary pill) opens the Approve a computer flow. |
+| **Approve a computer** | Dialog (sheet on phones): code field (OtpInput, 8 characters, `ABCD-EFGH`), "Check code" primary; then the request's origin (time, country, IP) in a muted panel and Deny / Approve. |
+| **Members** | Settings sub-page: rows with avatar letter, name, email in `muted`, role Select, an overflow menu with Remove (confirm dialog, destructive). |
+| **Settings** | Sections: Notifications (Switch), Appearance (System / Dark / Light), Account (Sign out). |
+
+## 8. Copy
+
+- Sentence case everywhere ("Sign out", not "Sign Out").
+- Buttons say what happens: "Allow", "Deny", "Email me a link", "Add a computer".
+- Errors say what to do next: "That link has expired. Send a new one."
+- Times: "now", "4m", "2h", "3d"; absolute dates only in tooltips.
+- No exclamation marks, no "Oops", no brackets around labels.
+
+## 9. Accessibility
+
+[a11y.md](a11y.md) is the checklist. In short: AA contrast in both themes (body text ≥ 4.5:1,
+including `muted`, `attention`, `working` and `danger` on `bg`, `panel` and `raised`; checked: the lowest is 5.35:1), a visible 2 px focus ring, labels on every control,
+status changes announced, 44 px touch targets, Dynamic Type / font scale honoured, reduced
+motion honoured.
+
+## 10. How a screen is checked
+
+1. It uses only §4 tokens and §6 components.
+2. Screenshots at 1440×900 and 390×844, dark and light, plus the terminal host, attached to
+   the PR.
+3. The a11y.md row for the screen is updated.
+4. Every string fits §8.
+5. Whatever it shows that a person might want to rearrange, hide or restyle is reachable from
+   §11's files (a layout key, a theme token or a mod slot), and `AGENTS.md` says how.
+
+## 11. Make it yours: the app your agent can change
+
+Like Herdr, Sprite Machine keeps its look and arrangement in plain files, with an `AGENTS.md`
+that explains them to the person's own coding agent. The person says what they want; their
+agent edits the files; the app picks the change up while it runs. Our standard (§2–§9) is
+the default the files start from, not a ceiling.
+
+### 11.1 The files
+
+```
+~/.config/sprite-machine/ui/
+├── AGENTS.md         what an agent can change, the schemas, examples, how to check and undo
+├── settings.json     appearance (system | dark | light), theme name, density, font size, sounds
+├── keys.json         shortcuts: command id → keys
+├── themes/
+│   └── <name>.json   nsh theme format: any §4 token, per appearance
+├── layouts/
+│   └── main.json     sidebar sections and order, which groups show, row fields, panes
+├── commands/
+│   └── <name>.json   palette entries that run an `sm` command or send a prompt to a session
+└── mods/             code, on local hosts only (§11.4)
+    └── <slot>/<name>.js
+```
+
+- **Schemas are the contract.** Each JSON file has a JSON Schema in `ui/schema/` (shipped with
+  `sm` and served by the hub at `/v1/ui/schema/<file>.json`). `AGENTS.md` names each one, lists
+  every layout key and token with its default, and gives three or four worked examples ("hide
+  Machines", "make Needs you red", "put the age before the title").
+- **`sm ui init`** writes the defaults and `AGENTS.md` (never overwriting a file that exists).
+  `sm ui check` validates every file against its schema and the accessibility floor (§11.5) and
+  prints what is wrong in words an agent can act on. `sm ui reset [file]` goes back to defaults.
+- **History.** `sm ui init` makes the folder a git repository and every `sm ui push`
+  commits first, so "undo the last change" is `git revert`, and an agent can see what it changed.
+
+### 11.2 How a change reaches each host
+
+| Host | Reads the files from | When it applies |
+| --- | --- | --- |
+| `sm ui` (terminal), desktop window | the folder itself | on save (file watch), through nsh `setTheme()` for themes and a signal per layout file |
+| Web page (`hub.howlerops.com`) and phones | the hub: the person's synced copy | on `sm ui push`, live over the subscription the app already holds |
+
+`sm ui push` (an agent can run it) runs `sm ui check`, then uploads the declarative files
+(settings, keys, themes, layouts, commands) to the hub as the signed-in user's UI profile:
+one JSON document per user, at most 256 KB, validated again by the hub against the same
+schemas. The web and phone apps load it after sign-in and apply it with the same code as
+the local hosts. A person can also pull it on another computer with `sm ui pull`.
+
+### 11.3 What can change, by layer
+
+| Layer | Examples | Where it works |
+| --- | --- | --- |
+| Theme | any colour, the radius, fonts (from a fixed list on web), density | everywhere |
+| Settings | appearance, font size, density, sounds, relative or absolute times | everywhere |
+| Layout | sidebar sections and order, hiding a group, which fields a row shows, the phone home groups, a second pane | everywhere |
+| Keys and commands | rebinding, palette entries that run `sm` commands or send a fixed prompt | everywhere (commands that run `sm` only where `sm` runs) |
+| Mods | new row badges, a header action, a custom panel, a timer on each session | local hosts only |
+
+### 11.4 Mods: code, local only
+
+A mod is a small JavaScript module, loaded by the local hosts (terminal, desktop) from
+`mods/<slot>/`. It runs in its own QuickJS context with a narrow API: read-only session,
+machine and task signals; `render` into named slots (`sidebar.row.trailing`,
+`session.header.actions`, `session.footer`, `home.section`, `palette.commands`); send a message
+to a session; show a toast. No network, files or process access unless the mod declares it
+in `mods/<slot>/<name>.json` and the person approves that once in the app.
+
+Mods never run on the web page or the phones. The hub serves one origin to every session in
+an org, so stored code there would let anyone who can write a profile run script in the
+owner's browser. Web and phones get the declarative layers only; a mod's slot simply stays
+empty there. (If this is wanted later, it needs its own review: signed mods, a sandboxed
+iframe origin, and an allow-list.)
+
+### 11.5 Guard rails
+
+- **Accessibility floor.** `sm ui check` and the hub refuse a theme whose text tokens fall
+  below 4.5:1 against the surfaces they sit on (3:1 for large text and the focus ring), and a
+  layout that hides Needs you entirely. The error names the token and the ratio.
+- **Safe mode.** `sm ui --safe`, or `?safe` on the web address, starts with the built-in
+  theme and layout and no mods, and offers "Reset my UI profile".
+- **A bad file never blanks the app.** A file that fails its schema is skipped with a toast
+  naming it; nsh's `setTheme()` already refuses an unreadable theme and keeps the current one.
+- **Status meaning is fixed.** A theme can recolour `attention`, but cannot remove the Needs you
+  state, its label or its announcement to screen readers.
+- **No secrets in the profile.** The hub rejects a profile with values shaped like tokens or
+  keys, and the schemas have no field for them.
