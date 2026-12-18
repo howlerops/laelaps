@@ -217,6 +217,20 @@ describe("backup / restoreBackup", () => {
     expect(err(await s.restoreBackup({ handle: { id: "x" } } as never)).code).toBe("invalid_argument");
   });
 
+  it("deleteBackup removes it without a running container, and twice is fine", async () => {
+    const s = await started();
+    const { handle } = ok(await s.backup({ dir: "/workspace" }));
+    ok(await s.stop());
+    expect(ok(await s.deleteBackup({ handle }))).toEqual({ deleted: true, id: handle.id });
+    expect(ok(await s.deleteBackup({ handle }))).toEqual({ deleted: true, id: handle.id });
+    ok(await s.start({ image: IMG }));
+    expect(err(await s.restoreBackup({ handle })).code).toBe("not_found");
+  });
+
+  it("deleteBackup validates the handle", async () => {
+    expect(err(await ws().deleteBackup({ handle: { id: "x" } } as never)).code).toBe("invalid_argument");
+  });
+
   it("restoreBackup requires running", async () => {
     const s = await started();
     const { handle } = ok(await s.backup({ dir: "/workspace" }));

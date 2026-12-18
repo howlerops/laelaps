@@ -7,6 +7,7 @@
 mod e2e;
 mod image;
 mod spike;
+mod spike_fork;
 mod wasm;
 
 use anyhow::{Result, bail};
@@ -14,7 +15,7 @@ use anyhow::{Result, bail};
 /// Crate name, used by the skeleton smoke test.
 pub const CRATE: &str = env!("CARGO_PKG_NAME");
 
-const USAGE: &str = "usage: cli e2e tracer | cli e2e attachments | cli e2e app | cli e2e rc | cli image release [--check] <manifest.json> | cli wasm strip-names <file.wasm> | cli spike sandbox-smoke --env preview";
+const USAGE: &str = "usage: cli e2e tracer | cli e2e attachments | cli e2e app | cli e2e rc | cli image release [--check] <manifest.json> | cli wasm strip-names <file.wasm> | cli spike sandbox-smoke|sandbox-fork --env preview";
 
 #[tokio::main]
 async fn main() -> Result<()> {

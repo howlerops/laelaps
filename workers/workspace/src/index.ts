@@ -19,6 +19,8 @@ import {
   type PreviewResponse,
   type Result,
   type RestoreBackupRequest,
+  type DeleteBackupRequest,
+  type DeleteBackupResponse,
   type RestoreBackupResponse,
   type RestoreRequest,
   type RestoreResponse,
@@ -138,6 +140,9 @@ export class WorkspaceDO extends DurableObject<Env> {
   restoreBackup(req: RestoreBackupRequest): Promise<Result<RestoreBackupResponse>> {
     return this.core.restoreBackup(req);
   }
+  deleteBackup(req: DeleteBackupRequest): Promise<Result<DeleteBackupResponse>> {
+    return this.core.deleteBackup(req);
+  }
   exec(req: ExecRequest): Promise<Result<ExecResponse>> {
     return this.core.exec(req);
   }
@@ -198,6 +203,8 @@ export class WorkspaceDO extends DurableObject<Env> {
         return this.core.backup(body);
       case "restoreBackup":
         return this.core.restoreBackup(body);
+      case "deleteBackup":
+        return this.core.deleteBackup(body);
       case "exec":
         return this.core.exec(body);
       case "preview":

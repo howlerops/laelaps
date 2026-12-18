@@ -7,7 +7,7 @@ sandbox spikes (M0-009, later M0-010/M0-011). It exists only while
 | | |
 |---|---|
 | Worker | `sm-workspace-preview` (workers/workspace, `wrangler deploy --env preview`) |
-| Image | `workspace`: images/workspace/Dockerfile, built by wrangler in CI with the musl `sm` pinned by sha256 (`build_vars.SM_SHA256`), digest-pinned at deploy. No local docker build. |
+| Images | `workspace`: images/workspace/Dockerfile, built by wrangler in CI with the musl `sm` pinned by sha256 (`build_vars.SM_SHA256`), digest-pinned at deploy. No local docker build. `workspace-next`: the same build with `IMAGE_REV=next` (a label only), so a second digest for the fork spike's image bump. |
 | Bindings | `WORKSPACE` (Durable Object `WorkspaceDO`, SQLite, owns the container, `scheduling_policy = durable_object`), `BACKUPS` (R2 `sm-workspace-backups`, prefix `preview/backups/`) |
 | URL | its own workers.dev URL, masked in the job log |
 | Auth | `HTTP_TOKEN` secret: 32 random bytes made by the workflow for that run, masked, never stored. Without it the HTTP entry answers 404. |
@@ -16,7 +16,8 @@ sandbox spikes (M0-009, later M0-010/M0-011). It exists only while
 
 ## Run it
 
-Actions > sandbox-spike > Run workflow (inputs: `runs`, default 5; `instance`, default
+Actions > sandbox-spike > Run workflow (inputs: `spike`, `sandbox-smoke` or `sandbox-fork`;
+`runs`, default 5, smoke only; `size_mb`, default 1024, fork only; `instance`, default
 `standard-2`). It costs container time on the account: Workers Paid includes 25 GiB-hours of
 memory and 375 vCPU-minutes a month ([pricing](https://developers.cloudflare.com/containers/platform/pricing/)).
 
@@ -24,14 +25,17 @@ The workflow:
 
 1. builds the musl `sm` and pins its sha256 in the image's build_vars;
 2. `wrangler deploy --env preview`, then `wrangler secret put HTTP_TOKEN --env preview`;
-3. `cli spike sandbox-smoke --env preview --runs N --instance T` (crates/cli/src/spike.rs);
+3. `cli spike sandbox-smoke --env preview --runs N --instance T` (crates/cli/src/spike.rs), or
+   `cli spike sandbox-fork --env preview --size-mb N --instance T` (crates/cli/src/spike_fork.rs),
+   which deletes its R2 backup at the end. Container snapshots have no delete API; they stay
+   in the account's snapshot storage;
 4. always `wrangler delete --env preview --force`, and fails if the script is still there;
 5. always deletes the preview's container application (workers/workspace/scripts/delete-preview-apps.sh),
    which `wrangler delete` leaves behind. A leftover one makes the next deploy fail with
    "Container application settings were not fully applied", so the script also runs before the deploy.
 
-Results: the job summary and the `sandbox-smoke` artifact (JSON). docs/spikes/sandbox-smoke.md
-keeps the numbers.
+Results: the job summary and an artifact named after the spike (JSON). docs/spikes/sandbox-smoke.md
+and docs/spikes/sandbox-fork.md keep the numbers.
 
 ## Production is different
 

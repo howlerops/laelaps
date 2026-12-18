@@ -32,11 +32,13 @@ export interface SandboxPort {
   readonly running: boolean;
   start(opts: { image: string; instance: InstanceType; mode: StartMode }): Promise<void>;
   /** Replace whatever is running with a container restored from a snapshot. */
-  startFromSnapshot(opts: { id: string; instance: InstanceType }): Promise<void>;
+  startFromSnapshot(opts: { id: string; instance: InstanceType; mode: StartMode }): Promise<void>;
   stop(): Promise<void>;
   snapshot(name?: string): Promise<PortSnapshot>;
   backup(dir: string, name?: string): Promise<BackupHandle>;
   restoreBackup(handle: BackupHandle, dir?: string): Promise<void>;
+  /** Deletes the backup's object. Needs no running container; an object already gone is fine. */
+  deleteBackup(handle: BackupHandle): Promise<void>;
   exec(
     cmd: string[],
     opts: { env?: Record<string, string>; cwd?: string },

@@ -52,6 +52,12 @@
             "workspace": {
               "dockerfile": "../../images/workspace/Dockerfile",
               "build_vars": { "SM_SHA256": "__SM_SHA256__" }
+            },
+            // The same image with another label, so another digest: the "image bump" that
+            // `cli spike sandbox-fork` restores a backup into (M0-010).
+            "workspace-next": {
+              "dockerfile": "../../images/workspace/Dockerfile",
+              "build_vars": { "SM_SHA256": "__SM_SHA256__", "IMAGE_REV": "next" }
             }
           }
         }
