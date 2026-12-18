@@ -148,9 +148,15 @@ async function stampOf(dir: string, io: FolderIo): Promise<string | null> {
   return stamps.join("|");
 }
 
-/** Polls the folder every `ms` (nsh has no watcher) and calls `changed` with the new bundle (null:
- * the folder went away). Returns a function that stops it. */
-export function watchFolder(dir: string, last: string | null, changed: (bundle: Bundle | null) => void, ms = 1500, io: FolderIo = nshFs): () => void {
+/** Polls every `ms` (nsh has no watcher): `stamp` says what is there now (null: nothing), and only
+ * when that changes is the whole of it read again and handed to `changed`. */
+function poll<T extends { stamp: string }>(
+  last: string | null,
+  stamp: () => Promise<string | null>,
+  read: () => Promise<T | null>,
+  changed: (bundle: T | null) => void,
+  ms: number,
+): () => void {
   let seen = last;
   let busy = false;
   const timer = setInterval(() => {
@@ -158,9 +164,9 @@ export function watchFolder(dir: string, last: string | null, changed: (bundle: 
     busy = true;
     void (async () => {
       try {
-        const now = await stampOf(dir, io);
+        const now = await stamp();
         if (now === seen) return;
-        const bundle = now === null ? null : await assemble(dir, io);
+        const bundle = now === null ? null : await read();
         seen = bundle ? bundle.stamp : null;
         changed(bundle);
       } finally {
@@ -169,4 +175,116 @@ export function watchFolder(dir: string, last: string | null, changed: (bundle: 
     })();
   }, ms);
   return () => clearInterval(timer);
+}
+
+/** Polls the folder every `ms` (nsh has no watcher) and calls `changed` with the new bundle (null:
+ * the folder went away). Returns a function that stops it. */
+export function watchFolder(dir: string, last: string | null, changed: (bundle: Bundle | null) => void, ms = 1500, io: FolderIo = nshFs): () => void {
+  return poll(last, () => stampOf(dir, io), () => assemble(dir, io), changed, ms);
+}
+
+// ---- mods (UX-005, standard §11.4) --------------------------------------------------------------
+// `mods/<slot>/<name>.js`, with an optional `mods/<slot>/<name>.json` manifest. Read on the local
+// hosts only, never part of the profile (`sm ui push` leaves `mods/` out, the hub refuses a `mods`
+// key). Anything else under `mods/` (README.md, `*.js.example`, dot files) is not a mod.
+
+export const MOD_SLOTS = ["sidebar.row.trailing", "session.header.actions", "session.footer", "home.section", "palette.commands"] as const;
+export type ModSlot = (typeof MOD_SLOTS)[number];
+
+/** One mod as the folder has it. */
+export type ModFile = { slot: ModSlot; name: string; source: string; manifest: unknown };
+export type ModsBundle = { mods: ModFile[]; problems: string[]; stamp: string };
+
+const MOD_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
+/** A mod's source is a small module, not a bundle. */
+export const MOD_MAX_BYTES = 64 * 1024;
+
+/** The mod files of one slot folder: `<name>.js` and `<name>.json`, each a [file, name] pair. */
+const modFiles = async (io: FolderIo, dir: string, slot: string) => {
+  let names: string[];
+  try {
+    names = await io.readdir(`${dir}/mods/${slot}`);
+  } catch {
+    return [];
+  }
+  return names.filter((n) => !n.startsWith(".") && (n.endsWith(".js") || n.endsWith(".json"))).sort();
+};
+
+/** Reads `mods/` into the mods it holds; null when there is no `mods/` folder. */
+export async function assembleMods(dir: string, io: FolderIo = nshFs): Promise<ModsBundle | null> {
+  const stamp = await modsStampOf(dir, io);
+  if (stamp === null) return null;
+  let slots: string[];
+  try {
+    slots = await io.readdir(`${dir}/mods`);
+  } catch {
+    return null;
+  }
+  const problems: string[] = [];
+  const mods: ModFile[] = [];
+  for (const slot of slots.filter((s) => !s.startsWith(".")).sort()) {
+    const files = await modFiles(io, dir, slot);
+    if (!(MOD_SLOTS as readonly string[]).includes(slot)) {
+      if (files.length > 0) problems.push(`mods/${slot}/ is not a slot; mods go in ${MOD_SLOTS.map((s) => `mods/${s}/`).join(", ")}`);
+      continue;
+    }
+    for (const file of files.filter((f) => f.endsWith(".js"))) {
+      const name = file.slice(0, -3);
+      const rel = `mods/${slot}/${file}`;
+      if (!MOD_NAME.test(name)) {
+        problems.push(`${rel}: a mod's name is lower case letters, digits and -, at most 40`);
+        continue;
+      }
+      try {
+        const info = await io.stat(`${dir}/${rel}`);
+        if (info.size > MOD_MAX_BYTES) {
+          problems.push(`${rel} is ${info.size} bytes; a mod may be at most ${MOD_MAX_BYTES}`);
+          continue;
+        }
+        const source = await io.readFile(`${dir}/${rel}`, "utf8");
+        let manifest: unknown = undefined;
+        if (files.includes(`${name}.json`)) {
+          const mrel = `mods/${slot}/${name}.json`;
+          try {
+            manifest = JSON.parse(await io.readFile(`${dir}/${mrel}`, "utf8"));
+          } catch (error) {
+            problems.push(`${mrel} is not JSON: ${error instanceof Error ? error.message : String(error)}`);
+            continue;
+          }
+        }
+        mods.push({ slot: slot as ModSlot, name, source, manifest });
+      } catch (error) {
+        problems.push(`${rel} cannot be read: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+  }
+  return { mods, problems, stamp };
+}
+
+/** The mods' fingerprint alone (names, sizes, times). */
+async function modsStampOf(dir: string, io: FolderIo): Promise<string | null> {
+  let slots: string[];
+  try {
+    slots = await io.readdir(`${dir}/mods`);
+  } catch {
+    return null;
+  }
+  const stamps: string[] = [];
+  for (const slot of slots.filter((s) => (MOD_SLOTS as readonly string[]).includes(s)).sort()) {
+    for (const file of await modFiles(io, dir, slot)) {
+      try {
+        const info = await io.stat(`${dir}/mods/${slot}/${file}`);
+        stamps.push(`mods/${slot}/${file}:${info.size}:${info.mtimeMs}`);
+      } catch {
+        // gone between the listing and the stat: the next poll sees it
+      }
+    }
+  }
+  return stamps.join("|");
+}
+
+/** Polls `mods/` as watchFolder polls the profile's files: `changed` gets the mods again when a
+ * mod or a manifest is added, saved or removed (null: `mods/` went away). */
+export function watchMods(dir: string, last: string | null, changed: (bundle: ModsBundle | null) => void, ms = 1500, io: FolderIo = nshFs): () => void {
+  return poll(last, () => modsStampOf(dir, io), () => assembleMods(dir, io), changed, ms);
 }

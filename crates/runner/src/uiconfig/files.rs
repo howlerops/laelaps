@@ -451,9 +451,15 @@ Use it with `\"theme\": \"<name>\"` in `settings.json`. `default` is the built-i
 values are in `../defaults/theme.json`. See `../AGENTS.md`.\n";
 const COMMANDS_README: &str = "# commands/\n\nPalette entries: `commands/<name>.json` holds `{\"commands\": [...]}`\n\
 (schema: `../schema/commands.json`). Bind one in `keys.json` as `\"command:<id>\"`. See `../AGENTS.md`.\n";
-const MODS_README: &str = "# mods/ (coming)\n\nCode mods for the local hosts only (`sm ui` in a terminal, the desktop window):\n\
-`mods/<slot>/<name>.js`. They are never uploaded by `sm ui push` and never run on the web page or\n\
-the phones. Not loaded yet. See `../AGENTS.md`.\n";
+const MODS_README: &str = "# mods/\n\nCode mods for the local hosts only (`sm ui` in a terminal, the desktop window):\n\
+`mods/<slot>/<name>.js`, with an optional `mods/<slot>/<name>.json` manifest. Each runs in a sandbox\n\
+of its own. They are never uploaded by `sm ui push` and never run on the web page or the phones.\n\
+`sidebar.row.trailing/timer.js.example` is an example: rename it to `timer.js` to turn it on.\n\
+See `../AGENTS.md`.\n";
+/// UX-005: the example mod `sm ui init` writes, turned off (`.example`): a timer on each working row.
+pub const TIMER_MOD: &str = include_str!("../../assets/mods/timer.js");
+/// Where `init` writes it.
+pub const TIMER_MOD_FILE: &str = "mods/sidebar.row.trailing/timer.js.example";
 
 /// `sm ui init`: writes the defaults, `AGENTS.md`, the reference copies and `.gitignore`, never
 /// replacing a file of the person's unless `force` (then it is copied to `.sm-ui-backup/` first),
@@ -478,6 +484,7 @@ pub fn init(dir: &Path, force: bool, schema_base: &str) -> Result<InitReport> {
         ("themes/README.md".into(), THEMES_README.into()),
         ("commands/README.md".into(), COMMANDS_README.into()),
         ("mods/README.md".into(), MODS_README.into()),
+        (TIMER_MOD_FILE.into(), TIMER_MOD.into()),
         (".gitignore".into(), GITIGNORE.into()),
     ];
     let replace: Vec<String> = theirs
@@ -697,6 +704,7 @@ mod tests {
             "keys.json",
             "layouts/main.json",
             "mods/README.md",
+            TIMER_MOD_FILE,
             "schema/profile.json",
             "defaults/theme.json",
             ".gitignore",
@@ -736,6 +744,49 @@ mod tests {
                 "state and backups are ignored"
             );
         }
+    }
+
+    #[test]
+    fn mods_are_never_part_of_the_profile() {
+        // UX-005: what `sm ui push` uploads is `assemble`'s profile; mods stay on this computer.
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        init(d, false, super::super::PUBLIC_SCHEMA_BASE).unwrap();
+        let before = assemble(d).unwrap().profile;
+        for (file, text) in [
+            ("mods/sidebar.row.trailing/timer.js", TIMER_MOD),
+            (
+                "mods/sidebar.row.trailing/timer.json",
+                "{\"permissions\": []}\n",
+            ),
+            (
+                "mods/session.footer/where.js",
+                "export default () => 'here';\n",
+            ),
+            ("mods/home.section/settings.json", "{\"theme\": \"x\"}\n"),
+        ] {
+            write(&d.join(file), text).unwrap();
+        }
+        let bundle = assemble(d).unwrap();
+        assert!(bundle.problems.is_empty(), "{:?}", bundle.problems);
+        assert_eq!(bundle.profile, before);
+        assert!(bundle.profile.get("mods").is_none());
+        let text = bundle.profile.to_string();
+        assert!(!text.contains("export default"), "{text}");
+        assert!(!text.contains("permissions"), "{text}");
+    }
+
+    #[test]
+    fn the_example_mod_is_the_one_the_docs_show() {
+        let docs = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/ux/customizing.md"),
+        )
+        .unwrap();
+        assert!(
+            docs.contains(TIMER_MOD.trim()),
+            "docs/ux/customizing.md must show crates/runner/assets/mods/timer.js as it is"
+        );
+        assert!(agents::TEMPLATE.contains(TIMER_MOD_FILE.trim_start_matches("mods/")));
     }
 
     #[test]

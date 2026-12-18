@@ -352,6 +352,13 @@ fn structure_problems_name_the_path() {
     assert_eq!(paths(json!({})), ["/version"]);
     assert_eq!(paths(json!({ "version": 2 })), ["/version"]);
     assert_eq!(paths(json!({ "version": 1, "colours": {} })), ["/colours"]);
+    // UX-005: mods are code for the local hosts only; a profile never carries them.
+    assert_eq!(
+        paths(
+            json!({ "version": 1, "mods": { "sidebar.row.trailing": { "timer": "export default () => 1;" } } })
+        ),
+        ["/mods"]
+    );
     let found = paths(json!({
         "version": 1,
         "settings": { "appearance": "dim", "fontScale": 2, "sounds": "yes", "colour": 1 },

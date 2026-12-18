@@ -74,7 +74,56 @@ For scripts and CI, `SM_SESSION_TOKEN` (with `--hub`) is used instead of the sto
 
 ## Mods
 
-`mods/` is for code mods that only the local app runs (coming). `sm ui push` never uploads them.
+A mod is a small JavaScript file that adds to one place in the app: a badge at the end of each
+session row, buttons in a session's header, a line above the composer, a section on the home, or
+palette entries. Mods run only in the local app (`sm ui` in a terminal, the desktop window). They
+never run on the web page or your phones, and `sm ui push` never uploads them.
+
+```
+mods/
+├── sidebar.row.trailing/   a short text at the end of each session's row
+├── session.header.actions/ up to 3 buttons in the open session's header
+├── session.footer/         a line of text above the open session's composer
+├── home.section/           a titled list of rows on the home
+└── palette.commands/       entries in the palette (Cmd/Ctrl+K)
+```
+
+Each `mods/<slot>/<name>.js` exports one function. The app calls it with plain data (the session,
+its machine, the time) about once a second and whenever something changes, and draws what it
+returns (a text and a tone, or buttons that send a prompt or run a palette command) with its own
+components. `sm ui init` writes this one, turned off, as
+`mods/sidebar.row.trailing/timer.js.example`; rename it to `timer.js` and every working session
+shows how long it has been working:
+
+```js
+// A timer on each working session's row: how long it has been working, as m:ss (or h:mm:ss).
+// Slot: sidebar.row.trailing. To use it, rename this file to timer.js.
+//
+// The app calls it with { session, machine, now } about once a second and whenever the data
+// changes, and shows what it returns at the end of the row. It returns null for rows it leaves alone.
+export default function timer({ session, now }) {
+  if (session.status !== "working" || !session.startedAt) return null;
+  const seconds = Math.max(0, Math.floor((now - session.startedAt) / 1000));
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  const s = String(seconds % 60).padStart(2, "0");
+  const text = h > 0 ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
+  return { text, tone: "working" };
+}
+```
+
+Each mod runs in a sandbox of its own: the language's built-ins only, no network, files, processes,
+timers or access to the app, 16 MB of memory and 50 ms per call. A mod that does not load, throws,
+runs too long or returns the wrong shape is turned off with a message naming it; saving the file
+loads it again. Settings › Your UI lists your mods, each with an on/off switch (kept on this
+computer). `sm ui --safe` starts the app with no mods. `AGENTS.md` has every slot's data and
+what it may return.
+
+A mod may have a manifest, `mods/<slot>/<name>.json`: `{"permissions": []}`. For now no
+permission can be granted, so a mod whose manifest asks for one (network, files, processes) is
+not loaded. Later, a mod that asks would be shown to you once in the app, with what it asks for,
+and run only after you allow it; allowing would be kept on this computer, per mod and per version
+of its file.
 
 ## For the app (UI side)
 

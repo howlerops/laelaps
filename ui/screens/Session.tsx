@@ -17,6 +17,7 @@ import { enqueue, flushOutbox, outbox, removeEntry, retryEntry } from "../outbox
 import { apply, empty, type Envelope, type Item, pendingTasks, type Transcript as Model } from "../transcript";
 import { answered, go, machineName, threads } from "../store";
 import { Approval, detailOf } from "./Approval";
+import { ModFooter, ModHeaderActions } from "./Mods";
 
 const join = (...parts: (string | undefined | false | null)[]) => parts.filter(Boolean).join(" ");
 
@@ -235,6 +236,7 @@ export function Session(props: { id: string }) {
         status={<><Text class="text-meta text-muted-foreground">·</Text><Text testID="connection" class={connection() === "Live" ? "text-meta text-working" : "text-meta text-muted-foreground"}>{connection()}</Text></>}
         actions={
           <>
+            <ModHeaderActions threadId={props.id} />
             <If when={model().task !== null}>
               <Button testID="stop" size="sm" label="Stop" disabled={stopping()} onPress={() => void stop()} />
             </If>
@@ -291,6 +293,7 @@ export function Session(props: { id: string }) {
         style={{ paddingBottom: 12 + (isWide() ? 0 : safeArea().bottom) }}
       >
         <View class="w-full max-w-[760px] gap-1 self-center">
+          <ModFooter threadId={props.id} />
           <Each of={pendingTasks(model())} key={(task) => task.task_id}>
             {(task) => (
               <QueueRow testID={`pending-${task().task_id}`} label={`Queued: ${task().preview || task().task_id}`} text={task().preview || task().task_id} state="Queued">

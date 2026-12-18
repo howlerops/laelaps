@@ -85,7 +85,7 @@ jobs:
     # per-run secrets), headless and in nsh's in-memory terminal host. Local only: no Cloudflare
     # credentials are used or needed.
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       CLOUDFLARE_API_TOKEN: ''
       WRANGLER_SEND_METRICS: 'false'
@@ -111,6 +111,14 @@ jobs:
         run: |
           curl -fsSL https://nsh.dev/install.sh | sh
           echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+      # UX-005: the app's own nshm (ui/ext/sm-mods, the mod sandbox) makes nsh build the headless
+      # runner and the terminal host with it; nsh keeps those builds in ~/.nsh/builds.
+      - name: Cache nsh's builds of the app's Rust
+        uses: actions/cache@v4
+        with:
+          path: ~/.nsh/builds
+          key: nsh-builds-${{ runner.os }}-${{ env.NSH_VERSION }}-${{ hashFiles('ui/nsh.lock', 'ui/ext/**', 'crates/mod-sandbox/**') }}
+          restore-keys: nsh-builds-${{ runner.os }}-${{ env.NSH_VERSION }}-
       - name: Type check
         working-directory: ui
         run: nsh --version && nsh check

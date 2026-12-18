@@ -21,7 +21,7 @@ Rules, in short:
 | `themes/<name>.json` | one theme: colours, radii, text sizes, fonts | `schema/theme.json` |
 | `layouts/<name>.json` | sidebar sections, home groups, row fields, panes | `schema/layout.json` |
 | `commands/<name>.json` | palette entries: `{"commands": [...]}` | `schema/commands.json` |
-| `mods/` | code mods, local only (coming; see below) | none |
+| `mods/<slot>/<name>.js` | code mods, local only (see Mods below) | none |
 
 Written by `sm`, do not edit (`sm ui init` rewrites them):
 
@@ -138,13 +138,72 @@ If the app looks broken, `sm ui --safe` starts it with the built-in theme and la
 On the web page, add `?safe` to the address. A file that fails its schema is skipped with a
 message naming it; the app never goes blank.
 
-## Mods (coming)
+## Mods
 
-Mods are small JavaScript modules in `mods/<slot>/<name>.js`. They run only in the local app
-(`sm ui` in a terminal, the desktop window), never on the web page or the phones, and
-`sm ui push` never uploads them. Slots: `sidebar.row.trailing`, `session.header.actions`,
-`session.footer`, `home.section`, `palette.commands`. They are not loaded yet. Do not write one
-unless the person asks for it.
+A mod is a small JavaScript module, `mods/<slot>/<name>.js`, that adds to one place (a slot) in
+the app. Write one only when the person asks for something the JSON files cannot do (a timer, a
+count, a button). Rules:
+
+- **Local only.** Mods run in `sm ui` (terminal) and the desktop window. They never run on the web
+  page or the phones, and `sm ui push` never uploads them (the hub refuses a profile with mods).
+- **Data in, data out.** The module's `export default` is a function. The app calls it with a
+  snapshot (plain data) and draws what it returns with its own components. A mod cannot draw
+  markup, read the screen or change the app's data.
+- **A sandbox.** Each mod runs in its own JavaScript runtime with the language's built-ins only
+  (`Math`, `JSON`, `Date`, `Array`, …). There is no `fetch`, `require`, `import`, `process`,
+  `console`, timers, files or network. 16 MB of memory; each call must return within 50 ms.
+- **Failure turns it off.** A mod that does not load, throws, runs too long, or returns the wrong
+  shape is turned off with a message naming it ("Mod sidebar.row.trailing/timer is off: …").
+  Saving the file loads it again. Settings › Your UI lists every mod with an on/off switch.
+- **Called often.** About once a second and whenever the data changes. Keep it fast and pure.
+- **Safe mode** (`sm ui --safe`) loads no mods.
+- Names: lower case letters, digits and `-`, at most 40, like the other files. 64 KB at most.
+- `mods/<slot>/<name>.json` (optional) is the mod's manifest: `{"permissions": []}`. No
+  permission can be granted yet; a mod whose manifest asks for one (`"network"`, `"files"`,
+  `"process"`) is not loaded. Leave the list empty or leave the file out.
+
+What each slot gets and returns (`session`, `machine` and `now` as below):
+
+| Slot | Called with | Returns |
+| --- | --- | --- |
+| `sidebar.row.trailing` | `{session, machine, now}`, once per session row | a short text (16 characters at most), `{text, tone}`, or `null` |
+| `session.header.actions` | `{session, machine, now}` for the open session | up to 3 buttons: `[{label, action}]` |
+| `session.footer` | `{session, machine, now}` for the open session | a line of text (120 at most), `{text, tone}`, or `null` |
+| `home.section` | `{sessions, machines, now}` | `{title, rows}`: a title (40 at most) and up to 10 rows, each a text (80 at most) or `{text, tone}`; or `null` |
+| `palette.commands` | `{sessions, machines, now, session}` (`session`: the open one, or `null`) | up to 10 entries: `[{label, action}]` |
+
+- `session`: `{id, title, status, machine, startedAt, lastEventAt}`. `status` is one of
+  `needs_you`, `working`, `idle`, `done`, `failed`. `machine` is the machine's id. `startedAt` is
+  when the session entered its current status; `lastEventAt` its last event. Times are
+  milliseconds since 1970 (or `null`).
+- `machine`: `{id, name, presence}`; `presence` is `online`, `asleep` or `offline`.
+- `now`: milliseconds since 1970.
+- `tone`: `muted` (the default), `attention`, `working` or `danger`. Colours come from the theme.
+- `action`: `{prompt: "…"}` sends that message to the session (the open one), or
+  `{command: "<id>"}` runs a palette command: `settings`, `home`, `members`, `device`,
+  `sidebar.toggle`, `needs-you.next`, `command:<your command id>`, `thread:<session id>`,
+  `machine:<machine id>`. Not `signout`.
+
+`sm ui init` writes an example, turned off: `mods/sidebar.row.trailing/timer.js.example`. To turn it
+on, rename it to `timer.js`. It shows how long each working session has been working:
+
+<!-- mod: sidebar.row.trailing/timer.js -->
+```js
+// A timer on each working session's row: how long it has been working, as m:ss (or h:mm:ss).
+// Slot: sidebar.row.trailing. To use it, rename this file to timer.js.
+//
+// The app calls it with { session, machine, now } about once a second and whenever the data
+// changes, and shows what it returns at the end of the row. It returns null for rows it leaves alone.
+export default function timer({ session, now }) {
+  if (session.status !== "working" || !session.startedAt) return null;
+  const seconds = Math.max(0, Math.floor((now - session.startedAt) / 1000));
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  const s = String(seconds % 60).padStart(2, "0");
+  const text = h > 0 ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
+  return { text, tone: "working" };
+}
+```
 
 ## Worked examples
 

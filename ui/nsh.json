@@ -51,6 +51,21 @@
       "push.*"
     ]
   },
+  "dependencies": {
+    "sm-mods": {
+      "path": "ext/sm-mods",
+      "targets": [
+        "macos",
+        "linux",
+        "windows"
+      ]
+    }
+  },
+  "resolve": {
+    "alias": {
+      "sm-mods": "./config/mods-off.ts"
+    }
+  },
   "web": {
     "base": "/",
     "host": "./web-host.js"
