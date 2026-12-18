@@ -594,12 +594,12 @@ items:
     phase: P4
     owner: human
     status: "blocked"
-    blocked_on: 'human: an admin hub session saved as the repo secret SM_HUB_TOKEN'
+    blocked_on: 'human: a run from Jacob''s Mac with his owner session (the steps are on M0-011b)'
     deps: [M0-011, M1A-016]
     acceptance:
       - 'On the production hub: POST /v1/workspaces/{id}/runner starts a sandbox runner whose machine goes online; after it sleeps, POST /v1/workspaces/{id}/runner/wake brings it back and the runner resumes its tunnel (hello with the kept resume token) and its machine is online again; DELETE stops it'
     verify: []
-    howto: 'Sign in to the hub as the owner, create a session token and save it as the repo secret SM_HUB_TOKEN (never paste it into a chat). Then a leader adds a hub mode to the sandbox-lifecycle spike and runs it.'
+    howto: 'Run from your Mac (one run covers M1A-016b too; about 5 minutes of standard-2 container time). HUB is the repo variable HUB_URL. Keep every token in a shell variable and never print or paste it. 1) Owner session: if the hub has never been set up, POST $HUB/v1/auth/bootstrap with header authorization: Bearer <your BOOTSTRAP_OWNER_TOKEN> and body {"org_name":"Howlerops","user_name":"Jacob"}; the answer''s token is your owner session (it works once; a 409 means it was done before, so use the owner session from then). 2) Start: POST $HUB/v1/workspaces/ws-live-1/runner with authorization: Bearer <session> and body {"image":"workspace","instance":"standard-2","sleep_after_ms":60000}; note machine_id and that the answer holds no credential. 3) Online: poll GET $HUB/v1/machines every 5 s for up to 3 minutes until that machine shows kind sandbox and presence.state online (M1A-016b). 4) Sleep: send nothing; within about 2 minutes its presence goes offline. 5) Wake: POST $HUB/v1/workspaces/ws-live-1/runner/wake (no body); poll GET /v1/machines until it is online again, which shows the runner kept its resume token across the sleep (M0-011b). 6) Stop: DELETE $HUB/v1/workspaces/ws-live-1/runner; the answer revokes the credential and the machine goes offline. Report the times for steps 3 to 5 and any error answer.'
 
   - id: M0-012
     title: 'Provide model credentials as a Sprites connector'
@@ -1358,12 +1358,12 @@ items:
     phase: P4
     owner: human
     status: "blocked"
-    blocked_on: 'human: an admin hub session saved as the repo secret SM_HUB_TOKEN'
+    blocked_on: 'human: a run from Jacob''s Mac with his owner session (the steps are on M0-011b)'
     deps: [M1A-016]
     acceptance:
       - 'On the production hub: POST /v1/workspaces/{id}/runner with the registered workspace image starts the sandbox, its machine shows online with kind sandbox, and DELETE stops it and revokes the credential'
     verify: []
-    howto: 'Same SM_HUB_TOKEN as M0-011b; one run covers both.'
+    howto: 'Covered by the M0-011b run from your Mac (step 3).'
 
   - id: M1A-017
     title: 'E2E on the deployed preview env: claude-agent-acp in a sandbox with outbound-handler key injection, driven through the hub'
