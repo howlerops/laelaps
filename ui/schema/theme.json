@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hub.howlerops.com/v1/ui/schema/theme.json",
+  "title": "Sprite Machine theme",
+  "description": "~/.config/sprite-machine/ui/themes/<name>.json (docs/ux/standard.md §4, §11): nsh's theme format (the argument of nsh's setTheme()) over shadcn/ui's token names plus Sprite Machine's own. `cssVars.light` and `cssVars.dark` hold the colours of each appearance; `cssVars.theme` holds values both share (radius, fonts, or a colour for both). A token left out keeps its default (defaults/theme.json). Colours: #rgb, #rrggbb, #rrggbbaa, rgb()/rgba(), hsl()/hsla(), oklch(). The hub and `sm ui check` refuse a theme whose text falls below 4.5:1 against the surfaces it sits on, or whose focus ring falls below 3:1.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["cssVars"],
+  "properties": {
+    "$schema": { "type": "string", "maxLength": 512 },
+    "cssVars": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "theme": { "$ref": "#/$defs/shared" },
+        "light": { "$ref": "#/$defs/colours" },
+        "dark": { "$ref": "#/$defs/colours" }
+      }
+    }
+  },
+  "$defs": {
+    "colourToken": {
+      "description": "shadcn/ui's names (bg is background, fg is foreground, panel is sidebar/card, raised is input/popover, muted is muted-foreground, danger is destructive) and Sprite Machine's own.",
+      "enum": [
+        "background",
+        "foreground",
+        "card",
+        "card-foreground",
+        "popover",
+        "popover-foreground",
+        "primary",
+        "primary-foreground",
+        "secondary",
+        "secondary-foreground",
+        "muted",
+        "muted-foreground",
+        "accent",
+        "accent-foreground",
+        "destructive",
+        "destructive-foreground",
+        "border",
+        "input",
+        "ring",
+        "chart-1",
+        "chart-2",
+        "chart-3",
+        "chart-4",
+        "chart-5",
+        "sidebar",
+        "sidebar-foreground",
+        "sidebar-primary",
+        "sidebar-primary-foreground",
+        "sidebar-accent",
+        "sidebar-accent-foreground",
+        "sidebar-border",
+        "sidebar-ring",
+        "border-strong",
+        "subtle",
+        "attention",
+        "attention-bg",
+        "working",
+        "diff-add",
+        "diff-del"
+      ]
+    },
+    "colour": {
+      "type": "string",
+      "maxLength": 64,
+      "anyOf": [
+        { "pattern": "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$" },
+        { "pattern": "^(rgba?|hsla?|oklch)\\([-0-9.%, /a-z]+\\)$" }
+      ]
+    },
+    "colours": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/colourToken" },
+      "additionalProperties": { "$ref": "#/$defs/colour" }
+    },
+    "shared": {
+      "type": "object",
+      "propertyNames": {
+        "anyOf": [
+          { "$ref": "#/$defs/colourToken" },
+          { "enum": ["radius", "font-sans", "font-mono"] }
+        ]
+      },
+      "properties": {
+        "radius": {
+          "description": "The base radius in px (§4: 8).",
+          "anyOf": [
+            { "type": "number", "minimum": 0, "maximum": 32 },
+            { "type": "string", "pattern": "^[0-9]{1,2}(\\.[0-9]+)?px$" }
+          ]
+        },
+        "font-sans": { "$ref": "#/$defs/fontStack" },
+        "font-mono": { "$ref": "#/$defs/fontStack" }
+      },
+      "additionalProperties": { "$ref": "#/$defs/colour" }
+    },
+    "fontStack": {
+      "description": "A CSS font-family list of names (no url(), no functions). The web page offers a fixed list of fonts and falls back for the rest.",
+      "type": "string",
+      "maxLength": 200,
+      "pattern": "^[A-Za-z0-9 ,'\"-]+$"
+    }
+  }
+}

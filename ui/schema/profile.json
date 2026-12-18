@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hub.howlerops.com/v1/ui/schema/profile.json",
+  "title": "Sprite Machine UI profile",
+  "description": "The person's synced UI (docs/ux/standard.md §11.2): the declarative files of ~/.config/sprite-machine/ui in one document, as `sm ui push` uploads it (PUT /v1/ui/profile) and the web and phone apps load it. At most 256 KB. Themes and layouts are keyed by file name (themes/<name>.json, layouts/<name>.json); commands are every commands/*.json entry. The hub also refuses: a theme below the accessibility floor, a layout that hides Needs you, settings naming a theme or layout the profile lacks, keys bound twice or naming a missing command, and values shaped like secrets.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version"],
+  "properties": {
+    "$schema": { "type": "string", "maxLength": 512 },
+    "version": {
+      "description": "The format of this document.",
+      "const": 1
+    },
+    "settings": { "$ref": "settings.json" },
+    "keys": { "$ref": "keys.json" },
+    "themes": {
+      "type": "object",
+      "maxProperties": 16,
+      "propertyNames": { "pattern": "^[a-z0-9][a-z0-9-]{0,39}$", "not": { "const": "default" } },
+      "additionalProperties": { "$ref": "theme.json" }
+    },
+    "layouts": {
+      "type": "object",
+      "maxProperties": 8,
+      "propertyNames": { "pattern": "^[a-z0-9][a-z0-9-]{0,39}$" },
+      "additionalProperties": { "$ref": "layout.json" }
+    },
+    "commands": {
+      "type": "array",
+      "maxItems": 100,
+      "items": { "$ref": "commands.json#/$defs/command" }
+    }
+  }
+}

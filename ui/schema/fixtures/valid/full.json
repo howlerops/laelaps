@@ -1,0 +1,52 @@
+{
+  "$schema": "https://hub.howlerops.com/v1/ui/schema/profile.json",
+  "version": 1,
+  "settings": {
+    "appearance": "dark",
+    "theme": "ember",
+    "layout": "focus",
+    "density": "comfortable",
+    "fontScale": 1.25,
+    "sounds": true,
+    "times": "absolute"
+  },
+  "keys": {
+    "palette": "mod+shift+p",
+    "needs-you.next": "g n",
+    "sign-out": null,
+    "command:run-tests": "mod+t"
+  },
+  "themes": {
+    "ember": {
+      "cssVars": {
+        "theme": { "radius": 10, "font-mono": "\"JetBrains Mono\", ui-monospace" },
+        "dark": {
+          "attention": "oklch(0.8 0.15 60)",
+          "attention-bg": "rgb(232 180 106 / 0.12)",
+          "destructive": "hsl(0 80% 66%)",
+          "chart-1": "#f80"
+        },
+        "light": { "attention": "#8f5200ff" }
+      }
+    }
+  },
+  "layouts": {
+    "focus": {
+      "sidebar": {
+        "sections": [
+          { "id": "machines", "visible": false },
+          { "id": "needs-you", "collapsed": true },
+          { "id": "pinned" }
+        ],
+        "row": { "fields": ["age", "title", "status"] },
+        "width": 300
+      },
+      "phone": { "home": ["working", "needs-you"] },
+      "panes": { "second": "diff", "split": 0.4 }
+    }
+  },
+  "commands": [
+    { "id": "run-tests", "title": "Run the tests", "run": { "prompt": "Run the tests and fix what fails.", "session": "current" } },
+    { "id": "ui-reset", "title": "Reset my UI", "run": { "sm": ["ui", "reset"] } }
+  ]
+}

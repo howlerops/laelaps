@@ -1,0 +1,19 @@
+{
+  "sidebar": {
+    "sections": [
+      { "id": "needs-you", "visible": true, "collapsed": false },
+      { "id": "machines", "visible": true, "collapsed": false }
+    ],
+    "row": {
+      "fields": ["tile", "title", "branch", "status", "age"]
+    },
+    "width": 260
+  },
+  "phone": {
+    "home": ["needs-you", "working", "idle", "machines"]
+  },
+  "panes": {
+    "second": "none",
+    "split": 0.5
+  }
+}

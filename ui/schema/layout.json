@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hub.howlerops.com/v1/ui/schema/layout.json",
+  "title": "Sprite Machine layout",
+  "description": "~/.config/sprite-machine/ui/layouts/<name>.json (docs/ux/standard.md §5, §11): the sidebar's sections and their order, the fields a row shows, the phone home groups and the panes. A key left out keeps its default (defaults/layout.json). Needs you cannot be hidden: it must be listed, and visible, in sidebar.sections and phone.home.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string", "maxLength": 512 },
+    "sidebar": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "sections": {
+          "description": "In the order shown. A section left out is hidden.",
+          "type": "array",
+          "maxItems": 16,
+          "contains": {
+            "required": ["id"],
+            "properties": { "id": { "const": "needs-you" }, "visible": { "const": true } }
+          },
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id"],
+            "properties": {
+              "id": { "$ref": "#/$defs/sectionId" },
+              "visible": { "type": "boolean", "default": true },
+              "collapsed": { "type": "boolean", "default": false }
+            }
+          }
+        },
+        "row": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "fields": {
+              "description": "What a session row shows, in order.",
+              "type": "array",
+              "maxItems": 12,
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/rowField" }
+            }
+          }
+        },
+        "width": {
+          "description": "Sidebar width in px (§4: 260, resizable 220–360).",
+          "type": "integer",
+          "minimum": 220,
+          "maximum": 360
+        }
+      }
+    },
+    "phone": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "home": {
+          "description": "The home screen's groups, in order. A group left out is hidden.",
+          "type": "array",
+          "maxItems": 8,
+          "uniqueItems": true,
+          "contains": { "const": "needs-you" },
+          "items": { "$ref": "#/$defs/phoneGroup" }
+        }
+      }
+    },
+    "panes": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "second": {
+          "description": "A second pane beside the session on wide screens.",
+          "enum": ["none", "diff", "files", "terminal", "tasks"]
+        },
+        "split": {
+          "description": "The second pane's share of the main area.",
+          "type": "number",
+          "minimum": 0.2,
+          "maximum": 0.8
+        }
+      }
+    }
+  },
+  "$defs": {
+    "sectionId": {
+      "enum": ["needs-you", "machines", "sessions", "pinned", "tasks", "flows"]
+    },
+    "rowField": {
+      "enum": ["tile", "title", "status", "branch", "path", "machine", "agent", "age", "pill"]
+    },
+    "phoneGroup": {
+      "enum": ["needs-you", "working", "idle", "machines"]
+    }
+  }
+}

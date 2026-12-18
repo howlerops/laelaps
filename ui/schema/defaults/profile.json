@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "settings": {
+    "appearance": "system",
+    "theme": "default",
+    "layout": "main",
+    "density": "compact",
+    "fontScale": 1,
+    "sounds": false,
+    "times": "relative"
+  },
+  "keys": {},
+  "themes": {},
+  "layouts": {},
+  "commands": []
+}

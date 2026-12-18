@@ -168,6 +168,16 @@ address). Their D1 tables (`signin_links`, `browser_pairings` from 0011, `oauth_
 `oauth_codes` from 0014) are left in place, unused; no migration drops them. `org_invites` and
 `POST /v1/invites` remain, but nothing accepts an invite any more.
 
+UI profiles (`sm ui push`, client-api.md §5.17, migration 0036 `ui_profiles`): one row per user,
+at most 256 KB, checked by the hub before it is stored; they need no secret. Pushes and checks
+have their own rate limit binding, `RATE_LIMIT_UI_PROFILE` (namespace 1004, 30 per 60 s, in
+`wrangler.toml` for both environments). The schemas are static files at
+`/v1/ui/schema/<file>.json` (`scripts/hub-assets.sh` copies `ui/schema/*.json`; `run_worker_first`
+excludes that path). Someone whose profile makes the app unusable opens the
+web app with `?safe` and resets it, or runs `sm ui reset`; from `crates/hub` an operator can do the
+same for a user id (`wrangler d1 execute DB --remote --env production --command "DELETE FROM
+ui_profiles WHERE user_id = '…'"`), which sends that person's apps back to the defaults.
+
 Then set the secrets below. Recovery: [dr.md](dr.md). Alerts: [alerts.md](alerts.md).
 
 ## Secrets (after the first deploy, M2-014a)

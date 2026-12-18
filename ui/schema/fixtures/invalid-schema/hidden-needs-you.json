@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "layouts": {
+    "main": {
+      "sidebar": { "sections": [{ "id": "needs-you", "visible": false }, { "id": "machines" }] }
+    }
+  }
+}

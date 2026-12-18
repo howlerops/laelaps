@@ -2,7 +2,7 @@
 
 _Rewritten by `scripts/ledger-status.py` on every ledger commit._
 
-done 291/346 (60 dropped) · in-flight M2-003g · blocked 7 (human: M0-014, M0-020, M2B-020, M6-002, M2-003h, M7-005a) · attempts 179/400
+done 291/347 (60 dropped) · in-flight M2-003g, M7-016 · blocked 7 (human: M0-014, M0-020, M2B-020, M6-002, M2-003h, M7-005a) · attempts 179/400
 
 ## Per phase
 
@@ -12,7 +12,7 @@ done 291/346 (60 dropped) · in-flight M2-003g · blocked 7 (human: M0-014, M0-0
 | P1 | 37 | 37 | 0 |
 | P2 | 81 | 78 | 0 |
 | P3 | 69 | 68 | 1 |
-| P4 | 78 | 53 | 0 |
+| P4 | 79 | 53 | 1 |
 | P5 | 36 | 28 | 0 |
 | P6 | 28 | 14 | 0 |
 | P7 | 5 | 1 | 0 |
@@ -60,6 +60,7 @@ done 291/346 (60 dropped) · in-flight M2-003g · blocked 7 (human: M0-014, M0-0
 | M2-003h | human | rust | blocked | Set the hub's SIGNIN_EMAIL secret and bring up hub.howlerops.com (email sign-in, M2-003g) |
 | M7-011 | worker | rust | todo | Workspace image ships omp (Bun) and hc; a sandbox shows up as a Herdr machine via sm connect |
 | M7-012 | worker | client | todo | nsh app: sandbox screens (checkpoint timeline, terminal, files, preview and lifecycle, credentials and egress allowlist); was M4-011a-e |
+| M7-016 | worker | rust | review | hub: the UI profile ("make it yours", ux/standard.md §11): ui/schema JSON Schemas and defaults, the hub check (schemas, contrast floor, Needs you, secrets, 256 KB) and /v1/ui/profile routes |
 
 ## P5 open items
 

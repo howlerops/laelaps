@@ -64,7 +64,7 @@ Every non-2xx response has this body:
 | 429    | `rate_limited`                                                                | with `Retry-After`                                     |
 
 Every `/v1/...` request counts against a per-caller limit (M2-013): 600 requests per 60 seconds,
-and 30 subscribe attempts per 60 seconds, keyed by the bearer token (or the client IP without
+30 subscribe attempts per 60 seconds, and 30 UI profile pushes and checks per 60 seconds (§5.17), keyed by the bearer token (or the client IP without
 one). Past it the hub answers `429 rate_limited` with `Retry-After: 60`. The limit is per
 Cloudflare location and approximate; clients back off and retry after the header's seconds.
 
@@ -791,6 +791,70 @@ Task), at most 96 KiB (one Queue message).
   `push_closed` (the task ended or the ask failed: the config is closed and its token no longer
   works), **413** `too_large`, **400** `invalid_request` (not a stream item), **429**
   `rate_limited` with `Retry-After` (600 pushes per 60 s per agent, `RATE_LIMIT_A2A_PUSH`).
+
+### 5.17 UI profile
+
+The person's synced UI (docs/ux/standard.md §11): the declarative files of
+`~/.config/sprite-machine/ui` (settings, keys, themes, layouts, commands) as one JSON document per
+user, which `sm ui push` uploads and the web and phone apps load after sign-in. Its format is
+`ui/schema/profile.json` (JSON Schema 2020-12, with one schema per file beside it); the built-in
+values are `ui/schema/defaults/`. Any signed-in role, its own profile only: the user comes from the
+session, so there is no user id in the path. Mods (§11.4) are code and never part of it.
+
+**`GET /v1/ui/profile`** → 200 `{ "profile", "version", "updated_at_ms", "etag" }` with `ETag:
+"<etag>"` and `Cache-Control: private, no-cache`; **304** (no body) when `If-None-Match` names the
+current `etag`; **404** when none is stored (the client uses the defaults). `version` counts the
+pushes since the last reset; `etag` is the first 16 bytes of the SHA-256 of the stored document,
+hex.
+
+**`PUT /v1/ui/profile`** (body: the profile, at most 256 KB) → 200 `{ "version", "updated_at_ms",
+"etag" }`. Optional `If-Match: "<etag>"` (one entity tag, or `*` for "whatever is stored"): the
+push applies only over that version, else **412
+`precondition_failed`** (so two computers pushing do not silently overwrite each other). A profile
+with problems is **422 `invalid_profile`** and nothing is stored:
+
+```json
+{
+  "error": "invalid_profile",
+  "message": "the UI profile has 2 problems; fix each one (path is a JSON Pointer into the profile) and try again",
+  "errors": [
+    { "path": "/themes/pale/cssVars/light/muted-foreground",
+      "message": "light: muted-foreground (#aaaaaa) on background (#ffffff) is 2.32:1; text needs at least 4.5:1. Make muted-foreground darker or background lighter" },
+    { "path": "/layouts/main/phone/home",
+      "message": "phone.home must list \"needs-you\": Needs you cannot be hidden (move it, but keep it)" }
+  ]
+}
+```
+
+Every problem is listed, each with a JSON Pointer (RFC 6901; `""` is the whole document). Besides
+the schemas, the hub refuses: a theme whose text tokens (`foreground`, `muted-foreground`,
+`attention`, `working`, `destructive`) fall below 4.5:1 on `background`, `sidebar` or `input`
+(and `card-foreground`/`card`, `popover-foreground`/`popover`, `sidebar-foreground`/`sidebar`,
+`primary-foreground`/`primary`, `attention`/`attention-bg`, `foreground` on `diff-add` and
+`diff-del`), or whose `ring` falls below 3:1 on those surfaces, in either appearance, with the
+theme laid over the defaults and translucent colours drawn over the page first; a colour it
+cannot read; a layout without a visible Needs you; settings naming a theme or layout the profile
+lacks; two commands on the same keys, or `command:<id>` naming no command; and any string or key
+shaped like a secret (a hub token, a bearer token, a private key, a vendor API key, a JWT, a long
+hex or base64 blob). A body over 256 KB is **413 `too_large`** with the same `errors` list.
+
+**`POST /v1/ui/profile/check`** (body: the profile) → 200 `{ "ok": true, "errors": [] }` or the
+same 422/413 as the PUT. Stores nothing: `sm ui check` and an agent use it to ask the hub.
+
+**`DELETE /v1/ui/profile`** → 200 `{ "deleted": true }` (`false` when there was none): back to the
+defaults ("Reset my UI profile").
+
+PUT and check have their own per-caller limit, 30 per 60 seconds (`RATE_LIMIT_UI_PROFILE`, keyed
+like §4's): past it **429 `rate_limited`** with `Retry-After: 60`.
+
+**`GET /v1/ui/schema/{file}`** (no session) → 200 the JSON Schema (`application/json`, with an
+`ETag`). Files: `settings.json`, `keys.json`, `theme.json`, `layout.json`, `commands.json`,
+`profile.json`. These are static files (copied from `ui/schema/` with the app), not Worker
+routes, so an unknown name gets the static site's answer, not a JSON 404.
+
+**Change notification.** The hub has no per-user event channel (subscriptions are per thread), so
+a push does not reach other open clients by itself. Clients re-fetch on focus and every few
+minutes with `If-None-Match`, which costs a `304` while nothing changed.
 
 ## 6. Who emits what
 

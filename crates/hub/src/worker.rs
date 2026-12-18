@@ -17,6 +17,7 @@
 //!   URLs (M2-009, `attachments/routes.rs`).
 //! - `/v1/push/...`: Web Push subscriptions, prefs and the VAPID public key (M2-011,
 //!   `notify/routes.rs`).
+//! - `/v1/ui/...`: the person's UI profile and its JSON Schemas (`uiprofile/routes.rs`).
 //! - anything else: `404` with the client-api.md §4 error body.
 //!
 //! Every response carries `x-request-id` and one JSON access-log line goes to the Workers console.
@@ -61,6 +62,7 @@ pub fn router(env: Env) -> Router {
         .merge(crate::attachments::routes::attachment_routes())
         .merge(crate::notify::routes::push_routes())
         .merge(crate::links::routes::link_routes())
+        .merge(crate::uiprofile::routes::ui_routes())
         .merge(crate::workspace_do::dev::routes())
         .merge(crate::dev_fixtures::routes::routes())
         .merge(crate::fleet::routes::routes())

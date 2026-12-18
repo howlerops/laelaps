@@ -9,9 +9,10 @@
 /// Methods a preflight may ask for.
 const METHODS: &str = "GET, POST, PUT, PATCH, DELETE, OPTIONS";
 /// Headers allowed when the preflight names none, or names one that is not a plain header name.
-const DEFAULT_HEADERS: &str = "authorization, content-type, idempotency-key, x-request-id";
-/// Answer headers a page may read.
-const EXPOSE: &str = "x-request-id, retry-after, location";
+const DEFAULT_HEADERS: &str =
+    "authorization, content-type, idempotency-key, x-request-id, if-match, if-none-match";
+/// Answer headers a page may read (`etag`: the UI profile, `uiprofile`).
+const EXPOSE: &str = "x-request-id, retry-after, location, etag";
 /// How long a browser may keep a preflight answer, in seconds.
 const MAX_AGE: &str = "600";
 
