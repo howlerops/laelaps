@@ -2,7 +2,7 @@
 // SandboxPort: `CloudflareSandbox` (src/sandbox.ts) drives the real Container + @cloudflare/sandbox,
 // `FakeSandbox` (src/fake.ts) is an in-memory stand-in for tests and `wrangler dev`.
 
-import type { BackupHandle, InstanceType } from "./types";
+import type { BackupHandle, InstanceType, StartMode } from "./types";
 
 export type PortErrorCode = "not_found" | "sandbox_error" | "invalid_state";
 
@@ -30,7 +30,7 @@ export interface PortSnapshot {
 export interface SandboxPort {
   /** True while the container is up (the container can also exit on its own). */
   readonly running: boolean;
-  start(opts: { image: string; instance: InstanceType }): Promise<void>;
+  start(opts: { image: string; instance: InstanceType; mode: StartMode }): Promise<void>;
   /** Replace whatever is running with a container restored from a snapshot. */
   startFromSnapshot(opts: { id: string; instance: InstanceType }): Promise<void>;
   stop(): Promise<void>;
