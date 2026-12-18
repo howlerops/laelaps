@@ -469,3 +469,31 @@ impl MachineControl for DoControl<'_> {
         self.post(machine_id, "disconnect", &json!({})).await
     }
 }
+
+impl crate::workspace_do::credential::SandboxMachines for DoControl<'_> {
+    async fn rotate(
+        &self,
+        machine_id: &str,
+        org_id: &str,
+        credential_hash: &str,
+        paired_user_id: &str,
+        expires_ms: u64,
+    ) -> Result<(), ApiError> {
+        self.post(
+            machine_id,
+            "provision",
+            &json!({
+                "org_id": org_id,
+                "credential_hash": credential_hash,
+                "paired_user_id": paired_user_id,
+                "replace": true,
+                "expires_ms": expires_ms,
+            }),
+        )
+        .await
+    }
+
+    async fn revoke(&self, machine_id: &str) -> Result<(), ApiError> {
+        self.post(machine_id, "revoke", &json!({})).await
+    }
+}

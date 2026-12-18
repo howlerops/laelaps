@@ -21,6 +21,7 @@ use std::future::Future;
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
+pub mod credential;
 pub mod fake;
 
 /// The Worker-side call through the `WORKSPACE` namespace binding.
@@ -132,7 +133,7 @@ impl ErrorCode {
     }
 }
 
-/// `StartRequest`. `instance` defaults to `standard-2` on the DO side.
+/// `StartRequest`. `instance` defaults to `standard-2` on the DO side, `mode` to `runner`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StartRequest {
@@ -140,6 +141,36 @@ pub struct StartRequest {
     pub image: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instance: Option<InstanceType>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<StartMode>,
+    /// Environment for the container's processes (the runner's sign-in details, M1A-016). The
+    /// DO passes it to the container and never stores, logs or returns it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<SecretEnv>,
+}
+
+/// `StartMode`: what the container runs as its main process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StartMode {
+    /// The image's CMD, `sm --host sandbox`.
+    Runner,
+    /// `sleep infinity`: no runner (the sandbox spikes).
+    Idle,
+}
+
+/// An environment that holds secrets: serialised as a plain JSON object, but its values never
+/// appear in `Debug` output (logs, panics, test failures).
+#[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct SecretEnv(pub BTreeMap<String, String>);
+
+impl fmt::Debug for SecretEnv {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_map()
+            .entries(self.0.keys().map(|key| (key, "<redacted>")))
+            .finish()
+    }
 }
 
 /// `StartResponse`.

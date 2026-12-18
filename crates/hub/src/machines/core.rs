@@ -142,6 +142,8 @@ pub enum Auth {
     Invalid,
     /// The machine's own credential, but the machine was revoked.
     Revoked,
+    /// The machine's own credential, past its expiry (a sandbox runner's, M1A-016).
+    Expired,
 }
 
 /// The up-stream verdict for a sequenced frame (tunnel.md §4.2 receiver rules).
@@ -270,6 +272,7 @@ impl<S: MachineStore> MachineCore<S> {
         if self.is_provisioned() {
             if replace && self.state.machine_id == machine_id && self.state.org_id == org_id {
                 self.state.credential_hash = Some(credential_hash.to_owned());
+                self.state.credential_expires_ms = None;
                 self.state.revoked = false;
                 self.state.resume_hash = None;
                 self.save()?;
@@ -297,10 +300,20 @@ impl<S: MachineStore> MachineCore<S> {
         Ok(Provisioned::Created)
     }
 
-    /// Checks the `Authorization` header of a tunnel upgrade. The machine identity is the one
-    /// the credential was issued for (tunnel.md §6): a credential of another machine never
-    /// matches this object's hash.
-    pub fn authenticate(&self, authorization: Option<&str>) -> Auth {
+    /// Sets when the current credential stops working (`None`: never). The sandbox flow calls
+    /// it right after a `replace` provision, which clears it.
+    pub fn set_credential_expiry(&mut self, expires_ms: Option<u64>) -> StoreResult<()> {
+        if self.state.credential_expires_ms == expires_ms {
+            return Ok(());
+        }
+        self.state.credential_expires_ms = expires_ms;
+        self.save()
+    }
+
+    /// Checks the `Authorization` header of a tunnel upgrade at `now_ms`. The machine identity
+    /// is the one the credential was issued for (tunnel.md §6): a credential of another machine
+    /// never matches this object's hash. A credential past its expiry is [`Auth::Expired`].
+    pub fn authenticate(&self, authorization: Option<&str>, now_ms: u64) -> Auth {
         let Some(presented) = crate::auth::bearer_token(authorization) else {
             return Auth::Missing;
         };
@@ -311,6 +324,12 @@ impl<S: MachineStore> MachineCore<S> {
             Some(stored) if credential::matches(stored, presented) => {
                 if self.state.revoked {
                     Auth::Revoked
+                } else if self
+                    .state
+                    .credential_expires_ms
+                    .is_some_and(|expires| now_ms >= expires)
+                {
+                    Auth::Expired
                 } else {
                     Auth::Ok
                 }
