@@ -8,6 +8,7 @@ pub mod omp;
 pub mod rc;
 mod stack;
 pub mod tracer;
+pub mod ui;
 
 use anyhow::{Result, bail};
 
@@ -21,6 +22,7 @@ pub async fn run(args: &[&str]) -> Result<()> {
         ["omp"] => omp::run().await,
         ["byo"] => byo::run().await,
         ["connect"] => connect::run().await,
+        ["ui"] => ui::run().await,
         // Not a check: `sm connect` through the dev route, for herdr's `--via` in that check.
         ["connect-via", base, target, line] => connect::via(base, target, line).await,
         // Not a check: the computer alone, for a check that drives a phone screen against it
@@ -29,7 +31,7 @@ pub async fn run(args: &[&str]) -> Result<()> {
         // Not a check: the agent process the attachments check's stub harness starts.
         ["attachments-agent"] => attachments::agent().await,
         _ => bail!(
-            "usage: cli e2e tracer | cli e2e attachments | cli e2e app | cli e2e rc | cli e2e omp | cli e2e connect | cli e2e byo"
+            "usage: cli e2e tracer | cli e2e attachments | cli e2e app | cli e2e rc | cli e2e omp | cli e2e connect | cli e2e byo | cli e2e ui"
         ),
     }
 }

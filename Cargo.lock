@@ -2944,6 +2944,7 @@ dependencies = [
  "base64 0.22.1",
  "client-core",
  "futures-util",
+ "hub",
  "jsonschema",
  "keyring",
  "libc",

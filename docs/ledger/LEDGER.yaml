@@ -8962,3 +8962,35 @@ items:
       - 'bash scripts/hub-test.sh ui_profile'
     evidence: 'Hand-written check (no JSON Schema crate, for the 1 MiB budget) held to the schema files by tests (enums, limits, key grammar, $ids, shared fixtures; fixtures also checked with Python jsonschema). Contrast per appearance over the defaults, secrets by shape, cross-file references. Migration 0036, one-statement PUT with RETURNING, ETag/If-None-Match/If-Match; routes served by the A2A Worker (the hub forwards them; its bundle had no room); RATE_LIMIT_UI_PROFILE binding on the hub (30/60 s); schemas as static assets. No per-user event channel: clients re-fetch on focus with If-None-Match. hub lib uiprofile+ratelimit 22 passed, live hub-test ui_profile 2 passed. Bundles: hub 1,045,135 bytes gzip (3,441 under 1 MiB), A2A 677,357. Report: docs/ledger/reports/M7-016.md'
 
+  - id: UX-004
+    title: '`sm ui init|check|push|pull|reset|path|login|logout`: the UI as plain files in ~/.config/sprite-machine/ui with an AGENTS.md (ux/standard.md §11, the CLI side of M7-016)'
+    milestone: M7
+    phase: P4
+    lane: rust
+    priority: 2
+    owner: worker
+    status: "review"
+    blocked_on: null
+    deps: [M7-016]
+    context:
+      - 'docs/ux/standard.md §11'
+      - 'docs/specs/client-api.md §5.7 (email sign-in), §5.17 (UI profile)'
+      - 'docs/ledger/reports/M7-016.md'
+    paths:
+      - 'crates/runner/src/uiconfig/**'
+      - 'crates/runner/assets/ui-AGENTS.md'
+      - 'crates/runner/src/ui_app.rs'
+      - 'crates/runner/src/main.rs'
+      - 'crates/runner/src/login/store.rs'
+      - 'crates/cli/src/e2e/ui.rs'
+      - 'docs/ux/customizing.md'
+    acceptance:
+      - '`sm ui init` writes settings, keys, layouts/main.json, AGENTS.md, schema/ and defaults/ copies, never replacing a file without --force (then backed up), and makes the folder a git repository'
+      - '`sm ui check` assembles the folder exactly as push does, runs the hub''s own check (shared crate, not copied) and prints `file: /json/pointer: message`, exiting non-zero on problems'
+      - '`sm ui push` checks, commits, PUTs with If-Match of the last pull/push and tells the person to pull on 412; `pull` writes the profile back to the files (round trip); `reset [file]` and `reset --remote`'
+      - 'Push and pull use a user session (`sm ui login`, email link), never the machine credential; no secret is printed or stored in the folder'
+      - '`sm ui` alone still starts the app; `--safe` reaches it as SM_UI_SAFE=1'
+    verify:
+      - 'cargo test -p runner --lib -- uiconfig ui_app'
+      - 'cargo run -p cli -- e2e ui'
+    evidence: 'crates/runner/src/uiconfig (files: assemble/disassemble, init, reset, backups, state; check: hub::uiprofile::validate through a runner -> hub (default-features = false) dependency, problems pointed back at files; remote: ProfileApi trait, HttpApi, push with If-Match/412/422/--force, pull committing local changes first; session: email sign-in, keychain or 0600 file, SM_SESSION_TOKEN; agents: AGENTS.md from assets/ui-AGENTS.md with every setting, layout key, command and token with its default generated from ui/schema; git). 31 unit tests incl. a fake hub with the real check, the shared fixtures, and the four AGENTS.md examples checked. cli e2e ui against wrangler dev --local with the A2A Worker. No change to crates/hub. Report: docs/ledger/reports/UX-004.md'

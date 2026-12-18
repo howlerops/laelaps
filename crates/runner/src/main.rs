@@ -17,7 +17,7 @@ pub const CRATE: &str = env!("CARGO_PKG_NAME");
 
 const USAGE: &str = "usage: sm [--rc [name]] [--permission-mode <mode>] [--agent <harness>] | sm login --hub <url> | sm logout | sm status | sm rc [flags] | \
 sm rc close <thread id> | sm trust <dir> | sm untrust <dir> | sm relay add|remove|list | sm mobile [--hub <url>] | sm doctor | \
-sm setup [provider] | sm ui [--hub <url>] [--target <t>] | sm connect <machine> <command> | \
+sm setup [provider] | sm ui [--hub <url>] [--target <t>] [--safe] | sm ui init|check|push|pull|reset|path|login|logout | sm connect <machine> <command> | \
 sm omp-bridge --listen <socket> | sm --host sandbox";
 const CONNECT_USAGE: &str = "usage: sm connect <machine> <command...>";
 const DOCTOR_USAGE: &str = "usage: sm doctor";
@@ -78,7 +78,7 @@ async fn dispatch(args: Vec<String>) -> Result<()> {
         Some("doctor") => run_doctor(&args[1..]),
         Some("setup") => run_setup(&args[1..]),
         Some("connect") => run_connect_cmd(&args[1..]).await,
-        Some("ui") => run_ui(&args[1..]),
+        Some("ui") => run_ui(&args[1..]).await,
         Some("--version" | "-V") => {
             println!("{CRATE} {}", env!("CARGO_PKG_VERSION"));
             Ok(())
@@ -346,8 +346,21 @@ async fn run_sandbox(login: runner::login::Login) -> Result<()> {
 /// `sm mobile [--hub <url>]`: a QR code for the phone, which opens the hub's mobile web page (and
 /// installs the app once it ships). The hub is the stored login's, unless `--hub` names one.
 /// `sm ui`: the nsh app (ui/) in this terminal, or with `--target` another nsh host.
-fn run_ui(args: &[String]) -> Result<()> {
-    use runner::ui_app;
+async fn run_ui(args: &[String]) -> Result<()> {
+    use runner::{ui_app, uiconfig};
+    match args.first().map(String::as_str) {
+        Some("help" | "--help" | "-h") => {
+            println!("{}", uiconfig::cli::USAGE);
+            return Ok(());
+        }
+        Some(word) if uiconfig::cli::is_subcommand(word) => {
+            let parsed = uiconfig::cli::parse(args).map_err(|e| anyhow!(e))?;
+            let stores = uiconfig::cli::Stores::from_env()?;
+            let mut out = std::io::stdout();
+            return uiconfig::cli::run(parsed, &stores, &mut out).await;
+        }
+        _ => {}
+    }
     let parsed = ui_app::parse(args).map_err(|e| anyhow!(e))?;
     let hub = match parsed.hub {
         Some(url) => Some(normalize_hub(&url).map_err(|e| anyhow!("--hub: {e}"))?),
@@ -367,6 +380,12 @@ fn run_ui(args: &[String]) -> Result<()> {
     command.args(ui_app::nsh_args(&dir, &parsed.target));
     if let Some(hub) = hub {
         command.env("SM_HUB", hub);
+    }
+    if let Ok(folder) = uiconfig::folder() {
+        command.env(uiconfig::CONFIG_DIR_ENV, folder);
+    }
+    if parsed.safe {
+        command.env(uiconfig::SAFE_ENV, "1");
     }
     let status = command.status().map_err(|e| {
         anyhow!(
