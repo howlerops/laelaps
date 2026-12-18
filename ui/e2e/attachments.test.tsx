@@ -14,7 +14,6 @@ async function openThread(files: { name: string; type: string; data: Uint8Array 
   const machine = await sharedMachine();
   const thread = (await addHostedThread(machine.machine_id, unique("Attach"))).thread_id;
   const app = await open(APP, { storage: storage(await session()), network: "live" });
-  await app.press("id:tab-sessions");
   await app.waitFor(`id:session-${thread}`, { timeout: 15000 });
   await app.press(`id:session-${thread}`);
   await app.waitFor("text:Live", { timeout: 15000 });

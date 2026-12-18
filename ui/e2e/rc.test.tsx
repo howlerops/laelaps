@@ -87,8 +87,7 @@ test(
     // 1. The terminal types; the phone finds the session the computer started and sees it.
     await type(USER[0]);
     const app = await open(APP, { storage: storage(signedIn), network: "live" });
-    await app.press("id:tab-sessions");
-    await app.waitFor(`id:session-${thread}`, { timeout: 15000 });
+      await app.waitFor(`id:session-${thread}`, { timeout: 15000 });
     await app.press(`id:session-${thread}`);
     await app.waitFor("text:Live", { timeout: 15000 });
     await app.waitFor(`text:You: ${USER[0]}`, { timeout: 15000 });

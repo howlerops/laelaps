@@ -1,224 +1,68 @@
 // Sprite Machine's own screens (plan rev 7, D3; ledger M7-009), one TSX app for the terminal
-// (`sm ui`, in a Herdr pane), the hub's web page and a desktop window.
+// (`sm ui`, in a Herdr pane), the hub's web page and a desktop window. The look and arrangement
+// follow docs/ux/standard.md: tokens in theme.json, components in components/, the layout's
+// defaults in config/defaults.ts.
 //
-//   signed out:  hub address, then the email sign-in: an email address, "check your email", and
-//                the link landing (`/signin#token=…`) or a pasted link
-//   signed in:   Inbox (open approvals on every machine), Machines (and approving a computer's
-//                `sm login` code), Sessions, one session's transcript with its approvals and a
-//                composer (an outbox that survives going offline, the queued messages with Remove,
-//                and Stop while a run is on), Members (invites for admins)
-//
-// The hub mails a sign-in link only to the one address it allows, so a redeemed link is that
-// person's own sign-in: the session is stored at once, with no confirm step.
+//   signed out:  hub address (native), then the email sign-in: an email address, "check your
+//                email", and the link landing (`/signin#token=…`) or a pasted link (screens/SignIn)
+//   signed in:   the shell (components/Shell): on wide screens a sidebar (Needs you, each machine
+//                with its sessions, Settings and the account) beside the main pane; on phones the
+//                grouped home lists and one page at a time. Pages: a session's transcript with its
+//                approvals and a composer (an outbox that survives going offline, the queued
+//                messages with Remove, and Stop while a run is on), approving a computer's
+//                `sm login` code, Members (invites for admins) and Settings.
 
-import { cleanup, mount, platform, Scroll, signal, Text, UrlScheme, View } from "nsh";
-import { Button, Input } from "nsh/base";
+// Geist and Geist Mono (SIL OFL 1.1, fonts/OFL.txt), the theme's font-sans and font-mono: imported
+// for their side effect, so each face ships with the app and registers before the first frame.
+import "./fonts/Geist-Regular.woff2";
+import "./fonts/Geist-Medium.woff2";
+import "./fonts/Geist-SemiBold.woff2";
+import "./fonts/GeistMono-Regular.woff2";
+import "./fonts/GeistMono-Medium.woff2";
+import { cleanup, computed, keymap, mount, platform, Scroll, signal, Text, UrlScheme, View } from "nsh";
+import { Input } from "nsh/base";
 import { Window } from "nsh/desktop";
 import {
-  ApiError,
-  answer,
-  clearSession,
-  hub,
-  load,
-  type Machine,
-  newId,
-  normalizeHub,
-  notice,
-  pageOrigin,
-  request,
-  saveSession,
-  type Session,
-  session,
-  setHub,
-  signOut,
-  socketUrl,
-  type ThreadRow,
-} from "./hub";
+  AppShell,
+  Button,
+  ButtonRow,
+  CommandPalette,
+  Field,
+  isWide,
+  Meta,
+  Mono,
+  PaneBody,
+  PaneHeader,
+  type PaletteCommand,
+  SectionLabel,
+} from "./components";
+import { loadSettings, setAppearance } from "./config/ui";
+import { ApiError, clearSession, hub, load, newId, notice, pageOrigin, request, session, signOut, socketUrl } from "./hub";
 import { attachments } from "./attachments";
-import { addressTarget, signinToken } from "./address";
+import { addressTarget } from "./address";
 import { clearOutbox, enqueue, flushOutbox, outbox, removeEntry, startOutbox } from "./outbox";
-import { disablePush, enablePush, push, pushNote, refreshPush } from "./push";
+import { disablePush, refreshPush } from "./push";
 import { apply, empty, type Envelope, type Item, lineOf, pendingTasks, type Transcript } from "./transcript";
+import { answered, go, machineName, refresh, route, threads, titleOf } from "./store";
+import { Approval } from "./screens/Approval";
+import { HomeSidebar, MainHome, PhoneHome } from "./screens/Home";
+import { Settings } from "./screens/Settings";
+import { HubAddress, SignIn, SigningIn } from "./screens/SignIn";
 
-type Route =
-  | { name: "home"; tab: "inbox" | "machines" | "sessions" }
-  | { name: "signin"; token: string }
-  | { name: "device"; code: string }
-  | { name: "thread"; id: string }
-  | { name: "members" };
+export { signInFailure } from "./screens/SignIn";
 
-const route = signal<Route>({ name: "home", tab: "inbox" });
 const ready = signal(false);
+/** The sign-in link being redeemed, if any: only this part of the route decides signed-out screens, so
+ * moving between signed-in pages keeps the shell. */
+const landing = computed(() => {
+  const r = route();
+  return r.name === "signin" ? r.token : "";
+});
 const POLL_MS = 5000;
 
-/** What became of the last answer to an approval; kept after the approval leaves the list. */
-const answered = signal("");
-const go = (next: Route) => {
-  answered.set("");
-  route.set(next);
-};
+const signOutNow = () => void clearOutbox().then(() => disablePush()).then(signOut);
 
-function Action(props: { label: string; onPress: () => void; disabled?: boolean; id?: string }) {
-  return (
-    <Button
-      testID={props.id}
-      disabled={props.disabled}
-      onPress={props.onPress}
-      style={{ paddingHorizontal: 12, paddingVertical: 6, borderWidth: 1, borderRadius: 6, borderColor: "#8c959f" }}
-    >
-      <Text>{props.label}</Text>
-    </Button>
-  );
-}
-
-function Heading(props: { text: string }) {
-  return <Text style={{ fontWeight: "bold", fontSize: 18 }}>{props.text}</Text>;
-}
-
-// ---- signed out -------------------------------------------------------------------------------
-
-function HubAddress() {
-  const typed = signal("");
-  const error = signal("");
-  const save = async () => {
-    const base = normalizeHub(typed());
-    if (!base) {
-      error.set("Enter the hub's address, like https://hub.example.com");
-      return;
-    }
-    error.set("");
-    await setHub(base);
-  };
-  return (
-    <View style={{ gap: 8 }}>
-      <Heading text="Connect to your hub" />
-      <Text>The hub's address, the one `sm login --hub` uses.</Text>
-      <Input testID="hub" value={typed()} onChange={(e) => typed.set(e.value)} onSubmit={save} placeholder="https://hub.example.com" />
-      <If when={error()}>
-        <Text>{error()}</Text>
-      </If>
-      <Action id="hub-save" label="Continue" onPress={save} />
-    </View>
-  );
-}
-
-/** What a failed sign-in call means to the person. */
-export function signInFailure(error: unknown): string {
-  if (!(error instanceof ApiError)) return "Could not reach the hub. Check your connection and try again.";
-  if (error.status === 400) return "Enter your email address.";
-  if (error.status === 403) return "This email address has no account on this hub.";
-  if (error.status === 410) return "This sign-in link is used or expired. Ask for a new one.";
-  if (error.status === 429) return "Too many tries. Wait a minute, then try again.";
-  if (error.status === 503) return "Email sign-in is not set up on this hub.";
-  return "The hub refused that. Try again.";
-}
-
-/** Trades a sign-in token for a session and stores it. Resolves to an error to show, or "". */
-async function redeem(token: string): Promise<string> {
-  try {
-    const granted = await request<Session>("POST", "/v1/auth/email/redeem", { body: { token }, auth: false });
-    await saveSession(granted);
-    notice.set("");
-    return "";
-  } catch (error) {
-    return signInFailure(error);
-  }
-}
-
-function SignIn() {
-  const email = signal("");
-  const sentTo = signal("");
-  const status = signal("");
-  const busy = signal(false);
-  const pasted = signal("");
-  const send = async () => {
-    const address = email().trim();
-    if (!address.includes("@")) {
-      status.set("Enter your email address.");
-      return;
-    }
-    busy.set(true);
-    status.set("");
-    notice.set("");
-    try {
-      await request("POST", "/v1/auth/email/start", { body: { email: address }, auth: false });
-      sentTo.set(address);
-    } catch (error) {
-      status.set(signInFailure(error));
-    }
-    busy.set(false);
-  };
-  const usePasted = async () => {
-    const token = signinToken(pasted());
-    if (!token) {
-      status.set("That is not a sign-in link.");
-      return;
-    }
-    status.set("Signing in…");
-    status.set(await redeem(token));
-  };
-  return (
-    <View style={{ gap: 8 }}>
-      <Heading text="Sign in" />
-      <If when={notice()}>
-        <Text>{notice()}</Text>
-      </If>
-      <Text>{`Hub: ${hub()}`}</Text>
-      <If when={!sentTo()}>
-        <View testID="signin-email" style={{ gap: 8 }}>
-          <Input testID="email" value={email()} onChange={(e) => email.set(e.value)} onSubmit={send} placeholder="you@example.com" />
-          <Action id="email-send" label="Email me a sign-in link" disabled={busy()} onPress={() => void send()} />
-        </View>
-      </If>
-      <If when={sentTo()}>
-        <View testID="signin-sent" style={{ gap: 8 }}>
-          <Heading text="Check your email" />
-          <Text>{`If ${sentTo()} may sign in to this hub, a sign-in link is on its way. It works once, for 15 minutes.`}</Text>
-          <View style={{ flexDirection: "row", gap: 8 }}>
-            <Action id="email-resend" label="Send again" disabled={busy()} onPress={() => void send()} />
-            <Action
-              id="email-change"
-              label="Use a different email"
-              onPress={() => {
-                sentTo.set("");
-                status.set("");
-              }}
-            />
-          </View>
-          <Text>Opened the email somewhere else? Paste the link here:</Text>
-          <Input testID="signin-link" value={pasted()} onChange={(e) => pasted.set(e.value)} onSubmit={usePasted} placeholder="https://…/signin#token=…" />
-          <Action id="signin-link-use" label="Sign in" onPress={() => void usePasted()} />
-        </View>
-      </If>
-      <If when={status()}>
-        <Text testID="signin-status">{status()}</Text>
-      </If>
-    </View>
-  );
-}
-
-/** The sign-in link's landing (`/signin#token=…`): redeems the token, then the inbox. */
-function SigningIn(props: { token: string }) {
-  const status = signal("Signing you in…");
-  const failed = signal(false);
-  void redeem(props.token).then((problem) => {
-    if (!problem) {
-      go({ name: "home", tab: "inbox" });
-      return;
-    }
-    failed.set(true);
-    status.set(problem);
-  });
-  return (
-    <View style={{ gap: 8 }}>
-      <Heading text="Sign in" />
-      <Text testID="signing-in">{status()}</Text>
-      <If when={failed()}>
-        <Action id="signin-again" label="Back to sign in" onPress={() => go({ name: "home", tab: "inbox" })} />
-      </If>
-    </View>
-  );
-}
+// ---- approve a computer -----------------------------------------------------------------------
 
 type Pending = { user_code: string; requested_at: string; expires_at: string; ip?: string | null; country?: string | null };
 
@@ -288,241 +132,68 @@ function ApproveDevice(props: { code: string }) {
     return !!found && !!props.code && plainCode(found.user_code) !== plainCode(props.code);
   };
   return (
-    <View style={{ gap: 8 }}>
-      <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
-        <Action id="back" label="Back" onPress={() => go({ name: "home", tab: "machines" })} />
-        <Heading text="Approve a computer" />
-      </View>
-      <If when={props.code}>
-        <Text testID="device-linked">{`The link you opened names the code ${props.code}. Only approve it if your own computer shows that code.`}</Text>
-      </If>
-      <Text>Type the code `sm login` shows on your computer:</Text>
-      <Input
-        testID="device-code"
-        value={code()}
-        onChange={(e) => {
-          code.set(e.value);
-          pending.set(null);
-        }}
-        onSubmit={() => void check()}
-        placeholder="ABCD-EFGH"
-      />
-      <If when={!pending()}>
-        <Action id="device-check" label="Check code" disabled={busy()} onPress={() => void check()} />
-      </If>
-      <If when={!!pending()}>
-        <View testID="device-pending" style={{ gap: 8 }}>
-          <Text testID="device-origin">
-            {`Code ${pending()?.user_code ?? ""}: requested ${pending()?.requested_at ?? ""} ${pending() ? origin(pending()!) : ""}. Open until ${pending()?.expires_at ?? ""}.`}
+    <View class="flex-1">
+      <PaneHeader title="Approve a computer" onBack={() => go({ name: "home" })} />
+      <PaneBody measure="form">
+        <If when={props.code}>
+          <Text testID="device-linked" class="text-body text-attention">
+            {`The link you opened names the code ${props.code}. Only approve it if your own computer shows that code.`}
           </Text>
-          <If when={mismatch()}>
-            <Text testID="device-mismatch">This is not the code the link named. Make sure it is the one your computer shows.</Text>
-          </If>
-          <Text>A name for it:</Text>
-          <Input testID="device-name" value={name()} onChange={(e) => name.set(e.value)} onSubmit={() => void answer(true)} placeholder="My computer" />
-          <View style={{ flexDirection: "row", gap: 8 }}>
-            <Action id="device-approve" label="Approve" disabled={busy()} onPress={() => void answer(true)} />
-            <Action id="device-deny" label="Deny" disabled={busy()} onPress={() => void answer(false)} />
-          </View>
-        </View>
-      </If>
-      <If when={status()}>
-        <Text testID="device-status">{status()}</Text>
-      </If>
-    </View>
-  );
-}
-
-// ---- signed in --------------------------------------------------------------------------------
-
-const machines = signal<Machine[]>([]);
-const threads = signal<ThreadRow[]>([]);
-const listError = signal("");
-
-async function refresh(): Promise<void> {
-  try {
-    const [m, t] = await Promise.all([
-      request<{ machines: Machine[] }>("GET", "/v1/machines"),
-      request<{ threads: ThreadRow[] }>("GET", "/v1/threads"),
-    ]);
-    machines.set(m?.machines ?? []);
-    threads.set(t?.threads ?? []);
-    listError.set("");
-  } catch (error) {
-    if (error instanceof ApiError && error.status === 401) return;
-    listError.set("Could not reach the hub. Retrying…");
-  }
-}
-
-const machineName = (id: string) => machines().find((m) => m.machine_id === id)?.name ?? id;
-const presenceOf = (id: string) => machines().find((m) => m.machine_id === id)?.presence?.state ?? "unknown";
-
-/** One open approval with its options; the note says what happened to the answer. */
-function Approval(props: { threadId: string; interruptId: string; title: string; options: { option_id: string; name: string }[] }) {
-  const note = signal("");
-  const busy = signal(false);
-  const done = signal(false);
-  return (
-    <View style={{ gap: 4 }}>
-      <Text>{props.title}</Text>
-      <View style={{ flexDirection: "row", gap: 8 }}>
-        <Each of={props.options}>
-          {(option) => (
-            <Action
-              id={`answer-${props.interruptId}-${option().option_id}`}
-              label={option().name}
-              disabled={busy() || done()}
-              onPress={async () => {
-                if (busy() || done()) return;
-                busy.set(true);
-                note.set("Sending…");
-                const said = await answer(props.threadId, props.interruptId, option());
-                note.set(said);
-                answered.set(said);
-                done.set(!said.startsWith("Could not") && !said.startsWith("No connection"));
-                busy.set(false);
-                void refresh();
-              }}
+        </If>
+        <Field
+          testID="device-code"
+          label="The code `sm login` shows on your computer"
+          value={code()}
+          onChange={(v) => {
+            code.set(v);
+            pending.set(null);
+          }}
+          onSubmit={() => void check()}
+          placeholder="ABCD-EFGH"
+          mono
+        />
+        <If when={!pending()}>
+          <ButtonRow>
+            <Button testID="device-check" variant="primary" label="Check code" disabled={busy()} onPress={() => void check()} />
+          </ButtonRow>
+        </If>
+        <If when={!!pending()}>
+          <View testID="device-pending" class="gap-4">
+            <View class="gap-1 rounded-lg bg-card p-4">
+              <Text testID="device-origin" class="text-body text-muted-foreground">
+                {`Code ${pending()?.user_code ?? ""}: requested ${pending()?.requested_at ?? ""} ${pending() ? origin(pending()!) : ""}. Open until ${pending()?.expires_at ?? ""}.`}
+              </Text>
+            </View>
+            <If when={mismatch()}>
+              <Text testID="device-mismatch" class="text-body text-attention">
+                This is not the code the link named. Make sure it is the one your computer shows.
+              </Text>
+            </If>
+            <Field
+              testID="device-name"
+              label="A name for it"
+              value={name()}
+              onChange={(v) => name.set(v)}
+              onSubmit={() => void answer(true)}
+              placeholder="My computer"
             />
-          )}
-        </Each>
-      </View>
-      <If when={note()}>
-        <Text>{note()}</Text>
-      </If>
-    </View>
-  );
-}
-
-function Inbox() {
-  const waiting = () => threads().filter((t) => (t.pending_interrupts ?? []).length > 0);
-  return (
-    <View style={{ gap: 12 }}>
-      <If when={waiting().length === 0}>
-        <Text>Nothing needs you.</Text>
-      </If>
-      <Each of={waiting()} key={(t) => t.thread_id}>
-        {(thread) => (
-          <View style={{ gap: 4 }}>
-            <Button testID={`open-${thread().thread_id}`} onPress={() => go({ name: "thread", id: thread().thread_id })}>
-              <Text style={{ fontWeight: "bold" }}>{`${thread().title ?? thread().thread_id} on ${machineName(thread().machine_id)}`}</Text>
-            </Button>
-            <Each of={thread().pending_interrupts ?? []} key={(i) => i.interrupt_id}>
-              {(interrupt) => (
-                <Approval
-                  threadId={thread().thread_id}
-                  interruptId={interrupt().interrupt_id}
-                  title={interrupt().title ?? "Approval"}
-                  options={interrupt().options}
-                />
-              )}
-            </Each>
+            <ButtonRow>
+              <Button testID="device-deny" label="Deny" disabled={busy()} onPress={() => void answer(false)} />
+              <Button testID="device-approve" variant="primary" label="Approve" disabled={busy()} onPress={() => void answer(true)} />
+            </ButtonRow>
           </View>
-        )}
-      </Each>
-    </View>
-  );
-}
-
-function Machines() {
-  return (
-    <View style={{ gap: 6 }}>
-      <Action id="device" label="Approve a computer" onPress={() => go({ name: "device", code: "" })} />
-      <If when={machines().length === 0}>
-        <Text>No machines yet. Run `sm login` and `sm rc` on a computer.</Text>
-      </If>
-      <Each of={machines()} key={(m) => m.machine_id}>
-        {(m) => (
-          <Text>
-            {`${m().name}: ${m().presence?.state ?? "unknown"}${
-              m().capabilities?.harnesses?.length ? ` (${m().capabilities?.harnesses?.join(", ")})` : ""
-            }`}
+        </If>
+        <If when={status()}>
+          <Text testID="device-status" class="text-body text-muted-foreground">
+            {status()}
           </Text>
-        )}
-      </Each>
+        </If>
+      </PaneBody>
     </View>
   );
 }
 
-const STATUS: Record<string, string> = {
-  idle: "idle",
-  running: "running",
-  needs_you: "needs you",
-  done: "done",
-  failed: "failed",
-  cancelled: "cancelled",
-};
-
-function Sessions() {
-  return (
-    <View style={{ gap: 6 }}>
-      <If when={threads().length === 0}>
-        <Text>No sessions yet.</Text>
-      </If>
-      <Each of={threads()} key={(t) => t.thread_id}>
-        {(t) => (
-          <Button testID={`session-${t().thread_id}`} onPress={() => go({ name: "thread", id: t().thread_id })}>
-            <Text>{`${t().title ?? t().thread_id} · ${machineName(t().machine_id)} (${presenceOf(t().machine_id)}) · ${STATUS[t().status] ?? t().status}`}</Text>
-          </Button>
-        )}
-      </Each>
-    </View>
-  );
-}
-
-function Home(props: { tab: "inbox" | "machines" | "sessions" }) {
-  void refresh();
-  void refreshPush();
-  const timer = setInterval(() => void refresh(), POLL_MS);
-  cleanup(() => clearInterval(timer));
-  const who = () => session()?.user?.display_name ?? "You";
-  const org = () => session()?.org?.name ?? "";
-  const tab = (name: "inbox" | "machines" | "sessions", label: string) => (
-    <Action id={`tab-${name}`} label={props.tab === name ? `[${label}]` : label} onPress={() => go({ name: "home", tab: name })} />
-  );
-  const count = () => threads().reduce((n, t) => n + (t.pending_interrupts ?? []).length, 0);
-  return (
-    <View style={{ gap: 12, flex: 1 }}>
-      <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
-        <Heading text="Sprite Machine" />
-        <Text>{org() ? `${who()} · ${org()}` : who()}</Text>
-      </View>
-      {/* Their own row: a long name or org would push them off a narrow screen. */}
-      <View style={{ flexDirection: "row", gap: 8 }}>
-        <Action id="members" label="Members" onPress={() => go({ name: "members" })} />
-        <Action id="signout" label="Sign out" onPress={() => void clearOutbox().then(() => disablePush()).then(signOut)} />
-      </View>
-      <If when={push().supported && push().permission !== "denied"}>
-        <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
-          <If when={push().permission === "granted" && push().subscription}>
-            <Text>Notifications on</Text>
-            <Action id="notify-off" label="Turn off" onPress={() => void disablePush("Notifications are off.")} />
-          </If>
-          <If when={!(push().permission === "granted" && push().subscription)}>
-            <Action id="notify" label="Enable notifications" onPress={() => void enablePush()} />
-          </If>
-        </View>
-      </If>
-      <If when={pushNote()}>
-        <Text testID="push-note">{pushNote()}</Text>
-      </If>
-      <View style={{ flexDirection: "row", gap: 8 }}>
-        {tab("inbox", count() ? `Inbox (${count()})` : "Inbox")}
-        {tab("machines", "Machines")}
-        {tab("sessions", "Sessions")}
-      </View>
-      <If when={listError()}>
-        <Text>{listError()}</Text>
-      </If>
-      <If when={answered()}>
-        <Text testID="answered">{answered()}</Text>
-      </If>
-      <Scroll style={{ flex: 1 }}>
-        {props.tab === "inbox" ? <Inbox /> : props.tab === "machines" ? <Machines /> : <Sessions />}
-      </Scroll>
-    </View>
-  );
-}
+// ---- one session ------------------------------------------------------------------------------
 
 function Thread(props: { id: string }) {
   const model = signal<Transcript>(empty());
@@ -642,71 +313,94 @@ function Thread(props: { id: string }) {
   };
   const waiting = () => outbox().filter((entry) => entry.thread_id === props.id);
   const lines = () => model().items.filter((item: Item) => lineOf(item) !== null);
+  const where = () => {
+    const row = threads().find((t) => t.thread_id === props.id);
+    return row ? [row.workspace, machineName(row.machine_id)].filter(Boolean).join(" · ") : "";
+  };
   return (
-    <View style={{ gap: 8, flex: 1 }}>
-      <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
-        <Action id="back" label="Back" onPress={() => go({ name: "home", tab: "sessions" })} />
-        <Heading text={title()} />
-        <Text>{connection()}</Text>
-      </View>
+    <View class="flex-1">
+      <PaneHeader
+        title={title()}
+        subtitle={where()}
+        onBack={() => go({ name: "home" })}
+        trailing={<Text class="text-meta text-muted-foreground">{connection()}</Text>}
+      />
       <If when={answered()}>
-        <Text testID="answered">{answered()}</Text>
+        <Text testID="answered" class="px-4 pt-2 text-meta text-muted-foreground wide:px-6">
+          {answered()}
+        </Text>
       </If>
-      <Scroll style={{ flex: 1 }}>
-        <View style={{ gap: 4 }}>
+      <Scroll class="flex-1">
+        <View class="w-full max-w-[760px] gap-1 p-4 wide:px-6">
           <Each of={lines()} key={(item) => item.id}>
             {(item) => (
-              <View style={{ gap: 2 }}>
-                <Text>{lineOf(item()) ?? ""}</Text>
+              <View class="gap-2 py-0.5">
+                <Mono>{lineOf(item()) ?? ""}</Mono>
                 <If when={item().kind === "interrupt" && !item().outcome && (item().options ?? []).length > 0}>
-                  <Approval threadId={props.id} interruptId={item().key} title="" options={item().options ?? []} />
+                  <View class="rounded-lg border border-border bg-card p-3">
+                    <Approval threadId={props.id} interruptId={item().key} title="" options={item().options ?? []} />
+                  </View>
                 </If>
               </View>
             )}
           </Each>
         </View>
       </Scroll>
-      <Each of={pendingTasks(model())} key={(task) => task.task_id}>
-        {(task) => (
-          <View testID={`pending-${task().task_id}`} style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
-            <Text>{`Queued: ${task().preview || task().task_id}`}</Text>
-            <Action id={`remove-${task().task_id}`} label="Remove" onPress={() => void removePending(task().task_id)} />
-          </View>
-        )}
-      </Each>
-      <Each of={waiting()} key={(entry) => entry.key}>
-        {(entry) => (
-          <View testID={`outbox-${entry().key}`} style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
-            <Text>{entry().error ? `Not sent (${entry().error}): ${entry().preview}` : `Waiting to send: ${entry().preview}`}</Text>
-            <Action id={`discard-${entry().key}`} label="Discard" onPress={() => void removeEntry(entry().key)} />
-          </View>
-        )}
-      </Each>
-      <Each of={files.list()} key={(file) => file.id}>
-        {(file) => (
-          <View testID={`attachment-${file().name}`} style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
-            <Text>{`${file().name}: ${file().status === "uploading" ? "Uploading…" : file().status === "error" ? file().error ?? "failed" : "Ready"}`}</Text>
-            <Action id={`unattach-${file().name}`} label="Remove" onPress={() => files.remove(file().id)} />
-          </View>
-        )}
-      </Each>
-      {/* A terminal has no system picker, so the terminal app offers no Attach or Photo. */}
-      <If when={platform.idiom !== "terminal"}>
-        <View style={{ flexDirection: "row", gap: 8 }}>
-          <Action id="attach" label="Attach" onPress={() => void pick(false)} />
-          <Action id="photo" label="Photo" onPress={() => void pick(true)} />
+      <View class="gap-2 border-t border-border px-4 py-3 wide:px-6">
+        <Each of={pendingTasks(model())} key={(task) => task.task_id}>
+          {(task) => (
+            <View testID={`pending-${task().task_id}`} class="flex-row items-center gap-2">
+              <Text class="flex-1 text-meta text-muted-foreground">{`Queued: ${task().preview || task().task_id}`}</Text>
+              <Button testID={`remove-${task().task_id}`} variant="ghost" size="sm" label="Remove" onPress={() => void removePending(task().task_id)} />
+            </View>
+          )}
+        </Each>
+        <Each of={waiting()} key={(entry) => entry.key}>
+          {(entry) => (
+            <View testID={`outbox-${entry().key}`} class="flex-row items-center gap-2">
+              <Text class="flex-1 text-meta text-muted-foreground">
+                {entry().error ? `Not sent (${entry().error}): ${entry().preview}` : `Waiting to send: ${entry().preview}`}
+              </Text>
+              <Button testID={`discard-${entry().key}`} variant="ghost" size="sm" label="Discard" onPress={() => void removeEntry(entry().key)} />
+            </View>
+          )}
+        </Each>
+        <Each of={files.list()} key={(file) => file.id}>
+          {(file) => (
+            <View testID={`attachment-${file().name}`} class="flex-row items-center gap-2">
+              <Text class="flex-1 text-meta text-muted-foreground">
+                {`${file().name}: ${file().status === "uploading" ? "Uploading…" : file().status === "error" ? file().error ?? "failed" : "Ready"}`}
+              </Text>
+              <Button testID={`unattach-${file().name}`} variant="ghost" size="sm" label="Remove" onPress={() => files.remove(file().id)} />
+            </View>
+          )}
+        </Each>
+        <View class="flex-row items-center gap-2">
+          <Input
+            testID="composer"
+            value={draft()}
+            onChange={(e) => draft.set(e.value)}
+            onSubmit={send}
+            placeholder="Message"
+            accessibilityLabel="Message"
+            class="h-9 flex-1 rounded-md border border-border bg-raised px-3 font-mono text-row text-foreground placeholder:text-muted-foreground focus:border-border-strong max-wide:h-11 max-wide:text-input"
+          />
+          <If when={model().task !== null}>
+            <Button testID="stop" size="sm" label="Stop" disabled={stopping()} onPress={() => void stop()} />
+          </If>
+          <Button testID="send" variant="primary" size="sm" label="Send" onPress={send} />
         </View>
-      </If>
-      <View style={{ flexDirection: "row", gap: 8 }}>
-        <Input testID="composer" value={draft()} onChange={(e) => draft.set(e.value)} onSubmit={send} placeholder="Message" style={{ flex: 1 }} />
-        <If when={model().task !== null}>
-          <Action id="stop" label="Stop" disabled={stopping()} onPress={() => void stop()} />
+        {/* A terminal has no system picker, so the terminal app offers no Attach or Photo. */}
+        <If when={platform.idiom !== "terminal"}>
+          <ButtonRow>
+            <Button testID="attach" variant="ghost" size="sm" label="Attach" onPress={() => void pick(false)} />
+            <Button testID="photo" variant="ghost" size="sm" label="Photo" onPress={() => void pick(true)} />
+          </ButtonRow>
         </If>
-        <Action id="send" label="Send" onPress={send} />
+        <If when={sendNote()}>
+          <Text class="text-meta text-muted-foreground">{sendNote()}</Text>
+        </If>
       </View>
-      <If when={sendNote()}>
-        <Text>{sendNote()}</Text>
-      </If>
     </View>
   );
 }
@@ -804,106 +498,163 @@ function Members() {
   const offered = ROLES.filter((r) => rank(r) <= myRank);
   void load();
   return (
-    <View style={{ gap: 8, flex: 1 }}>
-      <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
-        <Action id="back" label="Back" onPress={() => go({ name: "home", tab: "inbox" })} />
-        <Heading text="Members" />
-        <Text>{me?.org?.name ?? ""}</Text>
-      </View>
-      <If when={message()}>
-        <Text testID="members-message">{message()}</Text>
-      </If>
-      <Scroll style={{ flex: 1 }}>
-        <View style={{ gap: 8 }}>
+    <View class="flex-1">
+      <PaneHeader title="Members" subtitle={me?.org?.name ?? ""} onBack={() => go({ name: "home" })} />
+      <PaneBody>
+        <If when={message()}>
+          <Text testID="members-message" class="text-body text-attention">
+            {message()}
+          </Text>
+        </If>
+        <View class="overflow-hidden rounded-lg bg-card">
           <Each of={list()} key={(m) => m.user_id}>
             {(m) => {
               const name = () => m().display_name || m().user_id;
               const manageable = () => admin && m().user_id !== myId && rank(m().role) <= myRank;
               return (
-                <View style={{ gap: 4 }}>
-                  <Text testID={`member-${m().user_id}`}>
+                <View class="gap-2 border-t border-border px-4 py-3 first:border-t-0">
+                  <Text testID={`member-${m().user_id}`} class="text-body text-foreground">
                     {`${name()}${m().github_login ? ` @${m().github_login}` : ""} · ${m().role}`}
                   </Text>
                   <If when={manageable()}>
-                    <View style={{ flexDirection: "row", gap: 8 }}>
+                    <ButtonRow>
                       <Each of={offered}>
                         {(role) => (
-                          <Action
-                            id={`role-${m().user_id}-${role()}`}
-                            label={role() === m().role ? `[${role()}]` : role()}
+                          <Button
+                            testID={`role-${m().user_id}-${role()}`}
+                            size="sm"
+                            variant={role() === m().role ? "primary" : "secondary"}
+                            selected={role() === m().role}
+                            label={role()}
                             disabled={role() === m().role}
                             onPress={() =>
-                              void run(() =>
-                                request("PATCH", `/v1/members/${encodeURIComponent(m().user_id)}`, { body: { role: role() } }),
-                              )
+                              void run(() => request("PATCH", `/v1/members/${encodeURIComponent(m().user_id)}`, { body: { role: role() } }))
                             }
                           />
                         )}
                       </Each>
                       <If when={armed() !== m().user_id}>
-                        <Action id={`remove-${m().user_id}`} label="Remove" onPress={() => armed.set(m().user_id)} />
+                        <Button testID={`remove-${m().user_id}`} variant="ghost" size="sm" label="Remove" onPress={() => armed.set(m().user_id)} />
                       </If>
-                    </View>
+                    </ButtonRow>
                   </If>
                   {/* Removing takes a second, separate press: its own button on its own row, so a
-                      quick second click on Remove cannot confirm it. */}
+                      quick second click on Remove cannot confirm it. Phase 2 makes it a dialog. */}
                   <If when={manageable() && armed() === m().user_id}>
-                    <View style={{ flexDirection: "row", gap: 8 }}>
-                      <Action
-                        id={`confirm-remove-${m().user_id}`}
+                    <ButtonRow>
+                      <Button
+                        testID={`confirm-remove-${m().user_id}`}
+                        variant="destructive"
+                        size="sm"
                         label={`Confirm remove ${name()}`}
                         onPress={() => void run(() => request("DELETE", `/v1/members/${encodeURIComponent(m().user_id)}`))}
                       />
-                      <Action id={`cancel-remove-${m().user_id}`} label="Cancel" onPress={() => armed.set("")} />
-                    </View>
+                      <Button testID={`cancel-remove-${m().user_id}`} size="sm" label="Cancel" onPress={() => armed.set("")} />
+                    </ButtonRow>
                   </If>
                 </View>
               );
             }}
           </Each>
-          <If when={admin}>
-            <View style={{ gap: 6 }}>
-              <Heading text="Invite by GitHub login" />
-              <Input testID="invite-login" value={login()} onChange={(e) => login.set(e.value)} onSubmit={sendInvite} placeholder="GitHub login" />
-              <View style={{ flexDirection: "row", gap: 8 }}>
-                <Each of={offered.filter((r) => r !== "owner")}>
-                  {(role) => (
-                    <Action
-                      id={`invite-role-${role()}`}
-                      label={inviteRole() === role() ? `[${role()}]` : role()}
-                      onPress={() => inviteRole.set(role())}
-                    />
-                  )}
-                </Each>
-              </View>
-              <Action id="invite-send" label="Send invite" onPress={sendInvite} />
-              <If when={invites().length > 0}>
-                <Heading text="Open invites" />
-              </If>
-              <Each of={invites()} key={(i) => i.id}>
-                {(invite) => (
-                  <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
-                    <Text testID={`invite-${invite().github_login}`}>{`@${invite().github_login} invited as ${invite().role}`}</Text>
-                    <Action
-                      id={`revoke-${invite().github_login}`}
-                      label="Revoke"
-                      onPress={() => void run(() => request("DELETE", `/v1/invites/${encodeURIComponent(invite().id)}`))}
-                    />
-                  </View>
+        </View>
+        <If when={admin}>
+          <View class="gap-3">
+            <SectionLabel>Invite by GitHub login</SectionLabel>
+            <Field testID="invite-login" value={login()} onChange={(v) => login.set(v)} onSubmit={sendInvite} placeholder="GitHub login" />
+            <ButtonRow>
+              <Each of={offered.filter((r) => r !== "owner")}>
+                {(role) => (
+                  <Button
+                    testID={`invite-role-${role()}`}
+                    size="sm"
+                    variant={inviteRole() === role() ? "primary" : "secondary"}
+                    selected={inviteRole() === role()}
+                    label={role()}
+                    onPress={() => inviteRole.set(role())}
+                  />
                 )}
               </Each>
-            </View>
-          </If>
-          <If when={!admin}>
-            <Text>Only admins can invite or change members.</Text>
-          </If>
-        </View>
-      </Scroll>
+            </ButtonRow>
+            <ButtonRow>
+              <Button testID="invite-send" variant="primary" label="Send invite" onPress={sendInvite} />
+            </ButtonRow>
+            <If when={invites().length > 0}>
+              <SectionLabel>Open invites</SectionLabel>
+            </If>
+            <Each of={invites()} key={(i) => i.id}>
+              {(invite) => (
+                <View class="flex-row items-center gap-2">
+                  <Text testID={`invite-${invite().github_login}`} class="flex-1 text-body text-foreground">
+                    {`@${invite().github_login} invited as ${invite().role}`}
+                  </Text>
+                  <Button
+                    testID={`revoke-${invite().github_login}`}
+                    variant="ghost"
+                    size="sm"
+                    label="Revoke"
+                    onPress={() => void run(() => request("DELETE", `/v1/invites/${encodeURIComponent(invite().id)}`))}
+                  />
+                </View>
+              )}
+            </Each>
+          </View>
+        </If>
+        <If when={!admin}>
+          <Meta>Only admins can invite or change members.</Meta>
+        </If>
+      </PaneBody>
     </View>
   );
 }
 
+// ---- the signed-in shell ----------------------------------------------------------------------
+
+/** The page for the route: the main pane on wide screens, the whole screen on phones. */
+function Page() {
+  const r = route();
+  if (r.name === "device") return <ApproveDevice code={r.code} />;
+  if (r.name === "thread") return <Thread id={r.id} />;
+  if (r.name === "members") return <Members />;
+  if (r.name === "settings") return <Settings onSignOut={signOutNow} />;
+  return isWide() ? <MainHome /> : <PhoneHome onSignOut={signOutNow} />;
+}
+
+function SignedIn() {
+  void refresh();
+  void refreshPush();
+  const timer = setInterval(() => void refresh(), POLL_MS);
+  cleanup(() => clearInterval(timer));
+  const palette = signal(false);
+  cleanup(keymap.bind("mod+k", () => palette.set(!palette())));
+  const commands = (): PaletteCommand[] => [
+    ...threads().map((t) => ({
+      id: `thread:${t.thread_id}`,
+      label: titleOf(t),
+      keywords: [machineName(t.machine_id)],
+      group: "Sessions",
+      run: () => go({ name: "thread", id: t.thread_id }),
+    })),
+    { id: "home", label: "Go home", group: "Actions", run: () => go({ name: "home" }) },
+    { id: "device", label: "Add a computer", group: "Actions", run: () => go({ name: "device", code: "" }) },
+    { id: "members", label: "Members", group: "Actions", run: () => go({ name: "members" }) },
+    { id: "settings", label: "Settings", group: "Actions", run: () => go({ name: "settings" }) },
+    { id: "appearance-dark", label: "Appearance: dark", group: "Actions", keywords: ["theme"], run: () => void setAppearance("dark") },
+    { id: "appearance-light", label: "Appearance: light", group: "Actions", keywords: ["theme"], run: () => void setAppearance("light") },
+    { id: "appearance-system", label: "Appearance: system", group: "Actions", keywords: ["theme"], run: () => void setAppearance("system") },
+    { id: "signout", label: "Sign out", group: "Actions", run: signOutNow },
+  ];
+  return (
+    <AppShell
+      sidebar={() => <HomeSidebar onPalette={() => palette.set(true)} onSignOut={signOutNow} />}
+      main={() => <>{() => Page()}</>}
+      narrow={() => <>{() => Page()}</>}
+      overlays={<CommandPalette open={palette()} onClose={() => palette.set(false)} commands={commands()} />}
+    />
+  );
+}
+
 function App() {
+  void loadSettings();
   void load().then(() => {
     openAddress();
     ready.set(true);
@@ -912,17 +663,13 @@ function App() {
   const stopOutbox = startOutbox();
   cleanup(stopOutbox);
   return (
-    <View style={{ flex: 1, padding: 16 }}>
+    <View class="flex-1 bg-background font-sans text-foreground">
       {() => {
-        if (!ready()) return <Text>Loading…</Text>;
+        if (!ready()) return <Meta class="p-4">Loading…</Meta>;
         if (!hub()) return <HubAddress />;
-        const r = route();
-        if (r.name === "signin") return <SigningIn token={r.token} />;
+        if (landing()) return <SigningIn token={landing()} />;
         if (!session()) return <SignIn />;
-        if (r.name === "device") return <ApproveDevice code={r.code} />;
-        if (r.name === "thread") return <Thread id={r.id} />;
-        if (r.name === "members") return <Members />;
-        return <Home tab={r.tab} />;
+        return <SignedIn />;
       }}
     </View>
   );

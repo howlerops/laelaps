@@ -1,4 +1,4 @@
-import { expect, open, test } from "nsh/test";
+import { open, test } from "nsh/test";
 
 test("asks for the hub address first and keeps it", async () => {
   const app = await open("../App.tsx", { storage: {} });
@@ -9,8 +9,8 @@ test("asks for the hub address first and keeps it", async () => {
   await app.clear("id:hub");
   await app.type("id:hub", "https://hub.example.com/");
   await app.press("id:hub-save");
-  await app.waitFor("text:Hub: https://hub.example.com");
-  await app.waitFor("text:Email me a sign-in link");
+  await app.waitFor("text:Hub: hub.example.com");
+  await app.waitFor("text:Email me a link");
 });
 
 test("an entry that is no email address is refused without a request", async () => {
@@ -29,10 +29,11 @@ test("an unreachable hub says so and stays on the email screen", async () => {
   await app.waitFor("id:email");
 });
 
-test("a stored session opens the inbox", async () => {
+test("a stored session opens the home, with sign out in the account menu", async () => {
   const stored = JSON.stringify({ token: "t", user: { id: "u", display_name: "Ada" }, org: { id: "o", name: "Lab" }, role: "owner" });
   const app = await open("../App.tsx", { storage: { "sm.hub": "http://127.0.0.1:9", "sm.session": stored } });
   await app.waitFor("text:Ada · Lab");
   await app.waitFor("text:Could not reach the hub. Retrying…");
-  expect((await app.texts()).includes("Sign out")).toBe(true);
+  await app.press("id:account");
+  await app.waitFor("id:signout");
 });

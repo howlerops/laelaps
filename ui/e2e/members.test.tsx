@@ -2,7 +2,7 @@
 // roles and removes members; a viewer sees the list and nothing to change. The members' sessions
 // are issued by the owner (POST /v1/auth/sessions) in ui/e2e/run.sh (env.members).
 import { expect, open, test } from "nsh/test";
-import { api, storage, unique } from "./hubapi";
+import { api, fromAccountMenu, storage, unique } from "./hubapi";
 import { env } from "./env.gen";
 
 const APP = "../App.tsx";
@@ -16,7 +16,7 @@ const roleOf = async (token: string, userId: string) => {
 
 async function membersScreen(who: any) {
   const app = await open(APP, { storage: storage(who.session), network: "live" });
-  await app.press("id:members");
+  await fromAccountMenu(app, "members");
   await app.waitFor(`id:member-${idOf(who)}`, { timeout: 15000 });
   return app;
 }

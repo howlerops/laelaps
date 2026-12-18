@@ -259,6 +259,10 @@ the default the files start from, not a ceiling.
     └── <slot>/<name>.js
 ```
 
+- **The defaults live in the app.** The built-in theme is `ui/theme.json` (nsh.json `"theme"`),
+  the built-in layout and settings are `ui/config/defaults.ts` (plain data), and
+  `ui/config/ui.ts` applies them: `setTheme` over the built-in theme, a layout signal the shell
+  reads, the appearance setting. The files below are read over these defaults.
 - **Schemas are the contract.** Each JSON file has a JSON Schema in `ui/schema/` (shipped with
   `sm` and served by the hub at `/v1/ui/schema/<file>.json`). `AGENTS.md` names each one, lists
   every layout key and token with its default, and gives three or four worked examples ("hide

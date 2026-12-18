@@ -1,0 +1,101 @@
+// The signed-in shell (docs/ux/standard.md §5) against a stub hub: two panes from 900 points wide,
+// the phone's grouped home below; the status vocabulary on every row; the account menu; the
+// appearance setting; the palette.
+import { expect, open, test } from "nsh/test";
+
+const HUB = "https://hub.test";
+const SESSION = JSON.stringify({ token: "t", user: { id: "u", display_name: "Ada" }, org: { id: "o", name: "Lab" }, role: "owner" });
+const machines = [
+  { machine_id: "m_1", name: "laptop", presence: { state: "online" } },
+  { machine_id: "m_2", name: "build-box", presence: { state: "offline" } },
+];
+const threads = [
+  {
+    thread_id: "th_wait",
+    title: "pricing page",
+    machine_id: "m_1",
+    status: "waiting",
+    pending_interrupts: [{ interrupt_id: "int_1", kind: "permission", title: "Allow pnpm db:migrate", options: [{ option_id: "allow", name: "Allow" }, { option_id: "reject", name: "Deny" }] }],
+  },
+  { thread_id: "th_run", title: "website", machine_id: "m_1", status: "running" },
+  { thread_id: "th_idle", title: "core", machine_id: "m_2", status: "idle" },
+];
+const network = {
+  [`GET ${HUB}/v1/machines`]: { body: { machines } },
+  [`GET ${HUB}/v1/threads`]: { body: { threads } },
+};
+const storage = (extra: Record<string, string> = {}) => ({ "sm.hub": HUB, "sm.session": SESSION, ...extra });
+type App = Awaited<ReturnType<typeof open>>;
+const label = (app: App, selector: string) => app.accessibility(selector)?.label ?? null;
+
+test("wide: the sidebar has Needs you, each machine with its sessions, and the account", async () => {
+  const app = await open("../App.tsx", { storage: storage(), network, width: 1440, height: 900 });
+  await app.waitFor("id:sidebar");
+  await app.waitFor("id:needs-th_wait");
+  await app.waitFor("id:session-th_run");
+  await app.waitFor("id:session-th_idle");
+  expect(label(app, "id:presence-m_1")).toBe("Online");
+  expect(label(app, "id:presence-m_2")).toBe("Offline");
+  expect(label(app, "id:status-th_run")).toBe("Working");
+  expect(label(app, "id:status-th_wait")).toBe("Needs you");
+  expect(app.count("text:Needs you")).toBeGreaterThan(0);
+  // Nothing selected: the main pane lists what needs you, with its approval.
+  await app.waitFor("id:open-th_wait");
+  await app.waitFor("id:answer-int_1-allow");
+  // No old tab row ("[Inbox]"); the terminal's "[Needs you]" pill is the one bracket (standard §5).
+  expect(app.texts().some((t) => /^\[(Inbox|Machines|Sessions)/.test(t))).toBe(false);
+  expect(app.shows("id:tab-sessions")).toBe(false);
+  // A session opens in the main pane beside the sidebar; Close goes home.
+  await app.press("id:session-th_run");
+  await app.waitFor("id:composer");
+  expect(app.shows("id:sidebar")).toBe(true);
+  await app.press("id:back");
+  await app.waitFor("id:open-th_wait");
+});
+
+test("narrow: the phone home groups sessions by state, then the machines", async () => {
+  const app = await open("../App.tsx", { storage: storage(), network });
+  await app.waitFor("text:Ada · Lab");
+  expect(app.shows("id:sidebar")).toBe(false);
+  await app.waitFor("id:open-th_wait");
+  await app.waitFor("id:session-th_run");
+  await app.waitFor("id:machine-m_2");
+  const texts = app.texts();
+  const at = (t: string) => texts.indexOf(t);
+  expect(at("Needs you") >= 0 && at("Needs you") < at("Working")).toBe(true);
+  expect(at("Working") < at("Idle")).toBe(true);
+  expect(at("Idle") < at("Machines")).toBe(true);
+  // A session is a page of its own with a back chevron.
+  await app.press("id:session-th_run");
+  await app.waitFor("id:composer");
+  await app.press("id:back");
+  await app.waitFor("id:open-th_wait");
+});
+
+test("the account menu has Members, Notifications and Sign out", async () => {
+  const app = await open("../App.tsx", { storage: storage(), network, width: 1440, height: 900 });
+  await app.press("id:account");
+  await app.waitFor("id:members");
+  await app.waitFor("id:notifications");
+  await app.press("id:signout");
+  await app.waitFor("text:Email me a link");
+});
+
+test("the appearance setting is kept, and dark is the default", async () => {
+  const app = await open("../App.tsx", { storage: storage(), network, width: 1440, height: 900 });
+  await app.press("id:settings");
+  await app.waitFor("id:appearance-dark");
+  expect(app.accessibility("id:appearance-dark")?.selected).toBe(true);
+  await app.press("id:appearance-light");
+  await app.waitUntil(() => app.storage()["sm.appearance"] === "light");
+  expect(app.accessibility("id:appearance-light")?.selected).toBe(true);
+});
+
+test("the palette lists the sessions and the actions", async () => {
+  const app = await open("../App.tsx", { storage: storage(), network, width: 1440, height: 900 });
+  await app.waitFor("id:session-th_run");
+  await app.press("id:palette-open");
+  await app.waitFor("id:palette");
+  await app.waitFor("text:Add a computer");
+  await app.waitFor("text:website");
+});
