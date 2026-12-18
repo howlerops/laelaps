@@ -2,7 +2,7 @@
 
 _Rewritten by `scripts/ledger-status.py` on every ledger commit._
 
-done 292/347 (60 dropped) · in-flight M2-003g, UX-001 · blocked 7 (human: M0-014, M0-020, M2B-020, M6-002, M2-003h, M7-005a) · attempts 179/400
+done 292/348 (60 dropped) · in-flight M2-003g, UX-001, UX-002 · blocked 7 (human: M0-014, M0-020, M2B-020, M6-002, M2-003h, M7-005a) · attempts 179/400
 
 ## Per phase
 
@@ -12,7 +12,7 @@ done 292/347 (60 dropped) · in-flight M2-003g, UX-001 · blocked 7 (human: M0-0
 | P1 | 37 | 37 | 0 |
 | P2 | 81 | 78 | 0 |
 | P3 | 69 | 68 | 1 |
-| P4 | 79 | 54 | 1 |
+| P4 | 80 | 54 | 2 |
 | P5 | 36 | 28 | 0 |
 | P6 | 28 | 14 | 0 |
 | P7 | 5 | 1 | 0 |
@@ -58,6 +58,7 @@ done 292/347 (60 dropped) · in-flight M2-003g, UX-001 · blocked 7 (human: M0-0
 | M4-review | leader | rust | todo | M4 exit review |
 | M2-003h | human | rust | blocked | Set the hub's SIGNIN_EMAIL secret and bring up hub.howlerops.com (email sign-in, M2-003g) |
 | UX-001 | worker | client | review | UI rebuild phase 1: the standard's tokens, fonts and components, the two-pane shell and phone home, sign-in |
+| UX-002 | worker | client | review | UI rebuild phase 2: session, approvals, machines, approve a computer, members, settings, keyboard |
 | M7-011 | worker | rust | todo | Workspace image ships omp (Bun) and hc; a sandbox shows up as a Herdr machine via sm connect |
 | M7-012 | worker | client | todo | nsh app: sandbox screens (checkpoint timeline, terminal, files, preview and lifecycle, credentials and egress allowlist); was M4-011a-e |
 
