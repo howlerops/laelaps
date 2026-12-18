@@ -91,6 +91,6 @@ test("signing out forgets the waiting messages", async () => {
   await app.waitFor("text:Waiting to send: never mind");
   await app.press("id:back");
   await app.press("id:signout");
-  await app.waitFor("text:Sign in with a device code");
+  await app.waitFor("text:Email me a sign-in link");
   expect((await app.storage())["sm.outbox"]).toBe("[]");
 });
