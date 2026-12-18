@@ -27,6 +27,7 @@ import { enqueue, flushOutbox } from "../outbox";
 import { route, threads, titleOf } from "../store";
 import { type Appearance, type CommandId, defaultSettings, type HomeGroupId, type Keys, type Layout, type RowField, type SessionMetaField, type Settings, type SidebarSectionId } from "./defaults";
 import { assemble, type Bundle, folderPath, localHost, watchFolder } from "./folder";
+import { startMods, stopMods } from "./mods";
 import { applyKeys, applyLayout, applySettings, applyTheme, type ThemeOverrides, settings } from "./ui";
 
 // ---- state the screens read --------------------------------------------------------------------
@@ -427,7 +428,9 @@ function applyBundle(bundle: Bundle, path: string, quiet: boolean): void {
 export async function loadUi(checkSafe = true): Promise<void> {
   await readChosen();
   if (checkSafe && safeRequested()) {
+    // Safe mode: no profile and no mods.
     safeMode.set(true);
+    stopMods();
     applyFrom(null, null, true);
     return;
   }
@@ -436,12 +439,15 @@ export async function loadUi(checkSafe = true): Promise<void> {
     const bundle = path ? await assemble(path) : null;
     if (path && bundle) {
       applyBundle(bundle, path, true);
+      // Mods (UX-005): from the same folder, polled on their own; never from the hub.
+      await startMods(path);
       stopWatch = watchFolder(path, bundle.stamp, (next) => {
         if (next) applyBundle(next, path, false);
         else {
-          // The folder went away: back to the hub's copy.
+          // The folder went away: back to the hub's copy, and no mods.
           stopWatch?.();
           stopWatch = null;
+          stopMods();
           applyFrom(null, null, true);
           void refreshProfile();
         }

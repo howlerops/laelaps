@@ -1,0 +1,14 @@
+[package]
+name = "sm-mods"
+version = "0.1.0"
+edition = "2024"
+license = "UNLICENSED"
+publish = false
+description = "UX-005: the app's nshm that runs UI mods (ui/mods) in sandboxes of their own (crates/mod-sandbox). Linked on the desktop and terminal hosts only (nsh.json \"targets\")."
+
+# Its own workspace: the repository's Cargo workspace is crates/* only.
+[workspace]
+
+[dependencies]
+nsh-core = "0.9.0"
+mod-sandbox = { path = "../../../crates/mod-sandbox" }

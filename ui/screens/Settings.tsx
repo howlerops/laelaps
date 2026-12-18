@@ -14,6 +14,7 @@ import { session } from "../hub";
 import { disablePush, enablePush, push, pushNote } from "../push";
 import { go } from "../store";
 import { openCustomizing, profileLine, ResetDialog } from "./Customize";
+import { ModSettingsRows } from "./Mods";
 
 const join = (...parts: (string | undefined | false | null)[]) => parts.filter(Boolean).join(" ");
 const FOCUS = "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring";
@@ -129,6 +130,7 @@ export function Settings(props: { onSignOut: () => void }) {
               <Button testID="settings-reset-ui" size="sm" label="Reset to defaults" onPress={() => resetting.set(true)} />
             </If>
           </Row>
+          <ModSettingsRows />
           <BaseButton testID="settings-customizing" accessibilityLabel="How to customize" role="link" onPress={openCustomizing} class={join("hover:bg-accent/60 active:bg-accent", FOCUS)}>
             <Row title="How to customize" detail="Your theme, layout, keys and commands as files">
               <Icon name="chevron" tone="muted-foreground" />

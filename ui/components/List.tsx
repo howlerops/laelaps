@@ -202,6 +202,8 @@ export function SidebarRow(props: {
   onPress?: () => void;
   nav?: ListNav;
   navId?: string;
+  /** After the row's own marks: what mods add (`sidebar.row.trailing`, UX-005). */
+  trailing?: JSX.Element;
 }) {
   return (
     <View onFocusIn={props.nav && props.navId ? props.nav.focused(props.navId) : undefined}>
@@ -225,6 +227,7 @@ export function SidebarRow(props: {
         </If>
       </View>
       <Marks row={props.row} fields={props.fields} size="sm" where="after" />
+      {props.trailing}
     </BaseButton>
     </View>
   );

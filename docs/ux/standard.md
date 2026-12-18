@@ -328,27 +328,57 @@ computer with `sm ui pull`.
 ### 11.4 Mods: code, local only
 
 A mod is a small JavaScript module, loaded by the local hosts (terminal, desktop) from
-`mods/<slot>/`. It runs in its own QuickJS context with a narrow API: read-only session,
-machine and task signals; `render` into named slots (`sidebar.row.trailing`,
-`session.header.actions`, `session.footer`, `home.section`, `palette.commands`); send a message
-to a session; show a toast. No network, files or process access unless the mod declares it
-in `mods/<slot>/<name>.json` and the person approves that once in the app.
+`mods/<slot>/<name>.js`. Its default export is a function: the app calls it with a read-only
+snapshot (plain data) and draws what it returns (plain data) in a named slot, with its own
+components. A mod never produces markup or touches the app's objects.
 
-Mods never run on the web page or the phones. The hub serves one origin to every session in
-an org, so stored code there would let anyone who can write a profile run script in the
-owner's browser. Web and phones get the declarative layers only; a mod's slot simply stays
-empty there. (If this is wanted later, it needs its own review: signed mods, a sandboxed
-iframe origin, and an allow-list.)
+| Slot | Called with | Returns | Drawn as |
+| --- | --- | --- | --- |
+| `sidebar.row.trailing` | `{session, machine, now}` per session row | a text (≤ 16) or `{text, tone}`, or `null` | a short mono text at the end of the row |
+| `session.header.actions` | `{session, machine, now}` | up to 3 `{label, action}` | ghost buttons in the session's header |
+| `session.footer` | `{session, machine, now}` | a text (≤ 120) or `{text, tone}` | a line above the composer |
+| `home.section` | `{sessions, machines, now}` | `{title, rows}` (≤ 10 rows of ≤ 80) | a titled card on the home |
+| `palette.commands` | `{sessions, machines, now, session}` | up to 10 `{label, action}` | palette entries under "Mods" |
 
-Not built yet (UX-003 found): what nsh 0.9 gives an app for loading code at run time. The app's
-JS can read the folder (`fs`, under its granted roots) and `new Function` works, but that runs
-in the app's own context with all its capabilities, so it is no sandbox. A dynamic `import()` of
-a file path is refused ("could not load module"). nsh exposes no API for a second QuickJS
-context from TSX. What it does have: signed TSX packages (`nsh publish` / `.nshpkg`) that an
-embedding host runs with host-controlled sandbox capabilities, a `WebView` with `evaluate`
-(the `webview` capability), and nshm modules in Rust (an app's own crate in `ext/` could host a
-QuickJS context with only the mod API). Mods need one of these; the simplest fit is an nshm
-crate that runs each mod in its own context.
+`session` is `{id, title, status, machine, startedAt, lastEventAt}` (status in the §3 words,
+times in ms; `startedAt` is when it entered its status as far as the app has seen), `machine` is
+`{id, name, presence}`, `tone` one of `muted`, `attention`, `working`, `danger` (theme tokens), and
+`action` either `{prompt}` (sent to the session through the outbox) or `{command: <palette id>}`
+(not sign out, not another mod's). The app calls a mod when its data changes and once a second
+while any mod is on (for timers).
+
+**The sandbox.** Each mod runs in a QuickJS runtime of its own, not the app's: an nshm crate in
+the app (`ui/ext/sm-mods`, over `crates/mod-sandbox`) built on the same QuickJS library as nsh's
+engine (`quickjs-jit`, pinned to nsh-js's version). The runtime has the language's built-ins only:
+no `fetch`, `require`, `process`, `console`, timers, module loader (an `import` fails), files,
+network or nsh, and no reference to the app's globals; the two runtimes share nothing but the JSON
+strings passed between them, and the input is parsed afresh for every call. Limits: 16 MiB of
+memory per mod, a 256 KiB stack, 50 ms per call (and for loading), enforced by QuickJS's interrupt
+handler (an error the mod cannot catch), and 16 KiB of returned JSON. A mod that does not load,
+throws, runs too long, runs out of memory or returns the wrong shape for its slot is turned off,
+with a toast naming it ("Mod sidebar.row.trailing/timer is off: took too long"), until its file
+changes or the person turns it on again.
+
+**Where they run.** nsh.json links `sm-mods` for macOS, Linux and Windows only (the desktop windows
+and the terminal host); on the web and phones `sm-mods` resolves to `ui/config/mods-off.ts`, so
+those bundles carry no mod runtime and every slot stays empty. Safe mode loads no mods. The hub
+serves one origin to every session in an org, so stored code there would let anyone who can write
+a profile run script in the owner's browser: `sm ui push` never uploads `mods/`, and the hub
+refuses a profile with a `mods` key. (If mods on the web are wanted later, they need their own
+review: signed mods, a sandboxed iframe origin, and an allow-list.)
+
+**Loading.** The app reads `mods/` from the UI folder with the rest and polls it on its own every
+1.5 s, loading again only the mods whose file changed. Settings › Your UI lists each mod with its
+state and an on/off switch (kept in the app's storage on that computer).
+
+**Permissions.** `mods/<slot>/<name>.json` is the manifest, `{"permissions": []}`. No permission
+can be granted yet (network, files and process stay denied), and a mod whose manifest asks for one
+is not loaded ("it asks for network; mods cannot be given permissions yet"). The flow planned for
+later: the app shows such a mod once, with what it asks for in words (a host for network, a folder
+for files), and loads it only after the person allows it; the grant is kept on that computer for
+that mod and that version of its file (a changed file asks again), Settings lists and revokes it,
+and the Rust side hands the mod only the calls the grant names (a `fetch` limited to the host,
+reads under the folder), never the app's own capabilities.
 
 ### 11.5 Guard rails
 

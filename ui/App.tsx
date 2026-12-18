@@ -37,6 +37,8 @@ import { Members } from "./screens/Members";
 import { Session } from "./screens/Session";
 import { Settings } from "./screens/Settings";
 import { ResetDialog, SafeBanner } from "./screens/Customize";
+import { modPaletteCommands } from "./screens/Mods";
+import { setPaletteRunner } from "./config/mods";
 import { HubAddress, SignIn, SigningIn } from "./screens/SignIn";
 
 export { signInFailure } from "./screens/SignIn";
@@ -154,6 +156,8 @@ function SignedIn() {
       shortcut: keyOf(`command:${c.id}`) || undefined,
       run: () => void runCommand(c),
     })),
+    // Mods' entries (`palette.commands`, local hosts only).
+    ...modPaletteCommands(route().name === "thread" ? (route() as { id: string }).id : null),
     { id: "needs-you.next", label: "Next that needs you", group: "Actions", shortcut: keyOf("needs-you.next") || undefined, run: () => nextNeedingYou(1) },
     { id: "needs-you.prev", label: "Previous that needs you", group: "Actions", shortcut: keyOf("needs-you.prev") || undefined, run: () => nextNeedingYou(-1) },
     { id: "home", label: "Go home", group: "Actions", run: () => go({ name: "home" }) },
@@ -167,6 +171,13 @@ function SignedIn() {
     { id: "appearance-system", label: "Appearance: system", group: "Actions", keywords: ["theme"], run: () => void setAppearance("system") },
     { id: "signout", label: "Sign out", group: "Actions", run: signOutNow },
   ];
+  // A mod's button may run a palette command by its id (not sign out, not another mod's).
+  setPaletteRunner((id) => {
+    const command = commands().find((c) => c.id === id);
+    command?.run();
+    return !!command;
+  });
+  cleanup(() => setPaletteRunner(null));
   const device = () => {
     const r = route();
     return r.name === "device" ? r : null;

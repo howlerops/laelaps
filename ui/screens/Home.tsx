@@ -27,11 +27,13 @@ import {
   Title,
 } from "../components";
 import { Icon } from "../components/Button";
+import { modsIn } from "../config/mods";
 import { keyLabel, layout, settings, sidebarHidden } from "../config/ui";
 import { type Machine, session, type ThreadRow } from "../hub";
 import { age, groupThreads, machinePresence, rowTime, STATUS, statusLine, threadStatus } from "../status";
 import { answered, go, listError, loaded, machineName, machines, route, threads, titleOf } from "../store";
 import { Approval } from "./Approval";
+import { ModHomeSections, ModTrailing } from "./Mods";
 
 const who = () => session()?.user?.display_name ?? "You";
 const org = () => session()?.org?.name ?? "";
@@ -155,6 +157,7 @@ function MachineSection(props: { machine: Machine; nav: ListNav }) {
             fields={layout().sidebar.row}
             selected={selectedThread() === t().thread_id}
             onPress={() => go({ name: "thread", id: t().thread_id })}
+            trailing={<ModTrailing thread={t()} />}
           />
         )}
       </Each>
@@ -212,6 +215,7 @@ export function HomeSidebar(props: { onPalette: () => void; onSignOut: () => voi
                         fields={["status", "title", "subtitle", "age"]}
                         selected={selectedThread() === t().thread_id}
                         onPress={() => go({ name: "thread", id: t().thread_id })}
+                        trailing={<ModTrailing thread={t()} />}
                       />
                     )}
                   </Each>
@@ -273,7 +277,14 @@ export function MainHome() {
     <View class="flex-1">
       {() =>
         waiting().length === 0 ? (
-          <EmptyState testID="nothing-needs-you" text={`Nothing needs you. Pick a session, or press ${paletteKey()}.`} />
+          <View class="flex-1">
+            <If when={modsIn("home.section").length > 0}>
+              <View class="gap-4 px-6 pt-6">
+                <ModHomeSections />
+              </View>
+            </If>
+            <EmptyState testID="nothing-needs-you" text={`Nothing needs you. Pick a session, or press ${paletteKey()}.`} />
+          </View>
         ) : (
           <View class="flex-1 gap-4 p-6">
             <View class="flex-row items-baseline gap-2">
@@ -286,6 +297,7 @@ export function MainHome() {
                 {(t) => <WaitingCard thread={t()} />}
               </Each>
             </View>
+            <ModHomeSections />
           </View>
         )
       }
@@ -409,6 +421,7 @@ export function PhoneHome(props: { onSignOut: () => void }) {
         <If when={threads().length === 0 && loaded()}>
           <EmptyState text="Nothing needs you. No sessions yet." />
         </If>
+        <ModHomeSections />
       </View>
     </Scroll>
   );

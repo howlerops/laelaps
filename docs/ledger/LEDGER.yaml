@@ -8761,6 +8761,38 @@ items:
       - 'bash ui/e2e/run.sh'
       - 'cargo test -p hub --lib -- uiprofile'
 
+  - id: UX-005
+    title: 'UI mods on the local hosts: mods/<slot>/<name>.js in a QuickJS sandbox of their own (an nshm in ui/ext), five slots, local only'
+    milestone: M7
+    phase: P4
+    lane: client
+    priority: 2
+    owner: worker
+    status: "review"
+    evidence: 'PR ui/mods. crates/mod-sandbox: a QuickJS runtime per mod (quickjs-jit =0.14.2, the version nsh-js 0.9 links) with built-ins only, 16 MiB, 256 KiB stack, 50 ms per call by the interrupt handler, 16 KiB output; unit tests for leaked globals, imports, memory, time, throwing. ui/ext/sm-mods: the nshm (Mods.load/call/unload) linked on macos/linux/windows only; ui/config/mods-off.ts is sm-mods on web and phones (the web runtime wasm is byte-identical; app.js +3.5 KB gzip). ui/config/mods.ts + folder.ts: mods/ read and polled (1.5 s), manifests (no permission grantable), shape checks per slot, failure turns a mod off with a toast; screens/Mods.tsx draws the five slots with the app''s components; Settings lists mods with switches (sm.mods.off); safe mode loads none. sm ui init writes mods/sidebar.row.trailing/timer.js.example; AGENTS.md documents the API; tests that push and the hub keep mods out. Report: docs/ledger/reports/UX-005.md'
+    blocked_on: null
+    deps: [UX-003, UX-004]
+    context:
+      - 'docs/ux/standard.md'
+      - 'docs/ledger/reports/UX-003.md'
+    paths:
+      - 'ui/**'
+      - 'crates/mod-sandbox/**'
+      - 'crates/runner/src/uiconfig/**'
+      - 'crates/runner/assets/**'
+      - 'crates/hub/src/uiprofile/tests.rs'
+      - 'docs/ux/**'
+    acceptance:
+      - 'A mod runs in a sandbox with no host bindings, a memory and a time limit; a mod that throws or times out is turned off with a toast naming it'
+      - 'The five slots render mod data with the app''s components on terminal and desktop; nothing on web, phones or in safe mode'
+      - 'Settings lists mods with an on/off switch; hot reload with the folder poll'
+      - 'sm ui push never uploads mods; the hub refuses a mods key; sm ui init writes the timer example'
+      - 'cargo fmt, clippy -D warnings, cargo test --workspace; nsh check; ui tests and ui/e2e headless, tui and web'
+    verify:
+      - 'cargo test -p mod-sandbox'
+      - 'cd ui && nsh check'
+      - 'bash ui/e2e/run.sh --target tui'
+
   - id: M7-010
     title: "Freeze crates/client-gpui on branch gpui-final; remove it and its CI jobs from main"
     milestone: M7
