@@ -39,7 +39,8 @@ inherited by Wrangler environments) is in place (M2-015).
 
 `[env.production]` in `crates/hub/wrangler.toml` binds the resources above (Worker name
 `sm-hub-production`). [`.github/workflows/deploy-hub.yml`](../../.github/workflows/deploy-hub.yml) runs on a
-push to `v2` that touches `crates/hub/`, `crates/protocol/`, `ui/` or the workflow, and on manual
+push to `main` (or `v2`) that touches the hub, the A2A, flows or edge Workers, `crates/flow/`,
+`crates/protocol/`, `ui/`, `scripts/hub-assets.sh`, `Cargo.*` or the workflow, and on manual
 dispatch: build cli and the hub (`wasm-release`), `wrangler d1 migrations apply DB --remote --env production`,
 `wrangler deploy --env production`, then `GET /healthz` must be 200.
 
