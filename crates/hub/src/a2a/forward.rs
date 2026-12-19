@@ -40,6 +40,10 @@ pub fn routes() -> Router<AppState> {
         // one by one, not `/v1/workspaces/{*rest}`: the hub serves `/v1/workspaces/{id}/image`.
         .route("/v1/workspaces/{workspace_id}/runner", any(forward))
         .route("/v1/workspaces/{workspace_id}/runner/wake", any(forward))
+        // Cloud workspaces (M4-002, `workspaces`).
+        .route("/v1/workspaces", any(forward))
+        .route("/v1/workspaces/{workspace_id}", any(forward))
+        .route("/v1/workspaces/{workspace_id}/start", any(forward))
 }
 
 #[worker::send]

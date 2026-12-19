@@ -7,13 +7,18 @@
 //! | `POST /v1/workspaces/{id}/runner` `{image?, instance?, sleep_after_ms?}` | session token, admin; audited: starts the sandbox runner with a new short-lived credential (M1A-016) |
 //! | `DELETE /v1/workspaces/{id}/runner`              | session token, admin; audited: stops it and revokes its credential |
 //! | `POST /v1/workspaces/{id}/runner/wake`           | session token, admin; audited: wakes a sleeping workspace with a new credential, keeping the runner's resume token (M0-011) |
+//! | `POST /v1/workspaces` `{name, image?, instance?, egress?, sleep_after_ms?}` | session token, admin; audited: stores a cloud workspace and starts it, or `429` with its queue place (M4-002) |
+//! | `GET /v1/workspaces`                             | session token, viewer: the org's cloud workspaces |
+//! | `GET /v1/workspaces/{id}`                        | session token, viewer                        |
+//! | `POST /v1/workspaces/{id}/start`                 | session token, admin: starts a queued or stopped workspace (admission first) |
+//! | `DELETE /v1/workspaces/{id}`                     | session token, admin; audited: stops it, revokes its credential, archives it |
 
 use axum::{
     Router,
     extract::{Path, Request, State},
     http::{HeaderMap, StatusCode, header::AUTHORIZATION},
     response::Response,
-    routing::post,
+    routing::{get, post},
 };
 use serde_json::Value;
 
@@ -33,6 +38,129 @@ pub fn workspace_routes() -> Router<AppState> {
             post(runner).delete(runner),
         )
         .route("/v1/workspaces/{workspace_id}/runner/wake", post(runner))
+        .route("/v1/workspaces", post(workspaces).get(workspaces))
+        .route(
+            "/v1/workspaces/{workspace_id}",
+            get(workspace).delete(workspace),
+        )
+        .route("/v1/workspaces/{workspace_id}/start", post(workspace))
+}
+
+/// The account limits for admission, from this Worker's vars (`workspaces::admission`).
+fn limits(env: &AppState) -> crate::workspaces::Limits {
+    let var = |name: &str| env.var(name).ok().map(|v| v.to_string());
+    crate::workspaces::Limits::from_vars(
+        var("ACCOUNT_VCPU_LIMIT").as_deref(),
+        var("ACCOUNT_MEMORY_MIB_LIMIT").as_deref(),
+    )
+}
+
+/// `POST` and `GET /v1/workspaces`.
+#[worker::send]
+async fn workspaces(State(env): State<AppState>, req: Request) -> Response {
+    let create = req.method() == axum::http::Method::POST;
+    let result = async {
+        let (headers, body) = if create {
+            read_body(req).await?
+        } else {
+            (req.headers().clone(), Value::Null)
+        };
+        let database = database(&env)?;
+        let db = D1::new(&database);
+        let caller = caller(&db, &headers).await?;
+        if !create {
+            return crate::workspaces::list(&db, &caller)
+                .await
+                .map(|v| (200, v));
+        }
+        let workspace_id = crate::auth::token::new_id("ws")?;
+        let object =
+            crate::workspace_do::credential::workspace_object(&caller.org_id, &workspace_id);
+        let created = crate::workspaces::create(
+            &db,
+            &DoControl { env: &env },
+            &crate::workspace_do::binding::WorkspaceDoBinding::new(&env, &object),
+            &caller,
+            &body,
+            limits(&env),
+            &workspace_id,
+            worker::Date::now().as_millis(),
+            &request_id_of(&headers),
+        )
+        .await?;
+        Ok((created.status(), created.to_json()))
+    }
+    .await;
+    respond_with(result)
+}
+
+/// `GET`/`DELETE /v1/workspaces/{id}` and `POST /v1/workspaces/{id}/start`.
+#[worker::send]
+async fn workspace(
+    State(env): State<AppState>,
+    Path(workspace_id): Path<String>,
+    req: Request,
+) -> Response {
+    let method = req.method().clone();
+    let start = req.uri().path().ends_with("/start");
+    let headers = req.headers().clone();
+    let result = async {
+        let database = database(&env)?;
+        let db = D1::new(&database);
+        let caller = caller(&db, &headers).await?;
+        let machines = DoControl { env: &env };
+        let object =
+            crate::workspace_do::credential::workspace_object(&caller.org_id, &workspace_id);
+        let open = &crate::workspace_do::binding::WorkspaceDoBinding::new(&env, &object);
+        let request_id = request_id_of(&headers);
+        if start {
+            let created = crate::workspaces::start(
+                &db,
+                &machines,
+                open,
+                &caller,
+                &workspace_id,
+                limits(&env),
+                worker::Date::now().as_millis(),
+                &request_id,
+            )
+            .await?;
+            return Ok((created.status(), created.to_json()));
+        }
+        if method == axum::http::Method::DELETE {
+            return crate::workspaces::stop(
+                &db,
+                &machines,
+                open,
+                &caller,
+                &workspace_id,
+                true,
+                &request_id,
+            )
+            .await
+            .map(|v| (200, v));
+        }
+        crate::workspaces::get(&db, &caller, &workspace_id)
+            .await
+            .map(|v| (200, v))
+    }
+    .await;
+    respond_with(result)
+}
+
+async fn caller(db: &D1<'_>, headers: &HeaderMap) -> Result<crate::auth::Principal, ApiError> {
+    let dev = dev_fixtures_enabled(header(headers, DEV_FIXTURES_HEADER).as_deref());
+    authenticate(db, header(headers, AUTHORIZATION.as_str()).as_deref(), dev).await
+}
+
+fn respond_with(result: Result<(u16, Value), ApiError>) -> Response {
+    match result {
+        Ok((status, body)) => respond(
+            Ok(body),
+            StatusCode::from_u16(status).unwrap_or(StatusCode::OK),
+        ),
+        Err(error) => respond(Err(error), StatusCode::OK),
+    }
 }
 
 fn header(headers: &HeaderMap, name: &str) -> Option<String> {
@@ -126,7 +254,7 @@ async fn runner_action(
         .await
         .map(|woken| woken.to_json()),
         RunnerAction::Stop => {
-            crate::workspace_do::credential::stop_runner(
+            let stopped = crate::workspace_do::credential::stop_runner(
                 &db,
                 &machines,
                 &workspace,
@@ -134,7 +262,10 @@ async fn runner_action(
                 workspace_id,
                 &request_id,
             )
-            .await
+            .await?;
+            // A cloud workspace stopped here no longer counts against admission (M4-002).
+            crate::workspaces::create::mark_stopped(&db, &caller.org_id, workspace_id).await?;
+            Ok(stopped)
         }
     }
 }

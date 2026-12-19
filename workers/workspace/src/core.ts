@@ -54,6 +54,11 @@ interface Persisted {
   sleepBackups?: BackupHandle[];
   sleptAt?: number | null;
   sleepLog?: SleepEvent[];
+  /**
+   * The hostnames this workspace may reach (M4-002), as the hub stored them. The container
+   * starts with `enableInternet: false` either way; the outbound handler (M4-004) allows these.
+   */
+  egress?: string[];
 }
 
 const KEY = "workspace";
@@ -139,6 +144,23 @@ function env(v: unknown): Record<string, string> | undefined {
   return out;
 }
 
+/** Most hostnames one workspace may allow out (M4-002). */
+export const EGRESS_LIMIT = 64;
+const HOSTNAME = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/;
+
+/** The egress allowlist: lowercase hostnames, no duplicates, none added. Undefined keeps it. */
+function egress(v: unknown): string[] | undefined {
+  if (v === undefined) return undefined;
+  if (!Array.isArray(v)) return bad("egress must be an array of hostnames");
+  if (v.length > EGRESS_LIMIT) return bad(`egress has more than ${EGRESS_LIMIT} hostnames`);
+  const out: string[] = [];
+  for (const h of v) {
+    if (typeof h !== "string" || !HOSTNAME.test(h)) return bad(`egress entry ${JSON.stringify(h)} is not a lowercase hostname`);
+    if (!out.includes(h)) out.push(h);
+  }
+  return out;
+}
+
 function handle(v: unknown): BackupHandle {
   const o = obj(v, "handle");
   const size = o["size"];
@@ -214,13 +236,21 @@ export class WorkspaceCore {
       const m = mode(o["mode"]);
       const e = env(o["env"]);
       const after = sleepAfter(o["sleepAfterMs"]);
+      const allow = egress(o["egress"]);
       if (this.port.running) state("workspace is already running");
       const before = await this.load();
       if (before.sleptAt != null) state("workspace is asleep; call wake, or stop to forget the sleep");
       // The env (with the machine credential) goes to the container and nowhere else.
       await this.port.start({ image, instance: inst, mode: m, ...(e ? { env: e } : {}) });
       const p = await this.load();
-      await this.active({ ...p, image, instance: inst, startedAt: this.now(), sleepAfterMs: after });
+      await this.active({
+        ...p,
+        image,
+        instance: inst,
+        startedAt: this.now(),
+        sleepAfterMs: after,
+        ...(allow ? { egress: allow } : {}),
+      });
       return { state: "running", image, instance: inst } as const;
     });
   }

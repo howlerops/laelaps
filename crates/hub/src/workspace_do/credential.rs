@@ -268,6 +268,53 @@ pub async fn start_runner(
     now_ms: u64,
     request_id: &str,
 ) -> Result<RunnerStart, ApiError> {
+    let options = RunnerOptions {
+        image,
+        instance,
+        sleep_after_ms,
+        egress: None,
+    };
+    start_runner_with(
+        db,
+        machines,
+        workspace,
+        caller,
+        workspace_id,
+        options,
+        now_ms,
+        request_id,
+    )
+    .await
+}
+
+/// How a runner start sets up the sandbox ([`start_runner_with`]).
+#[derive(Debug, Clone, Default)]
+pub struct RunnerOptions<'a> {
+    pub image: Option<&'a str>,
+    pub instance: Option<InstanceType>,
+    pub sleep_after_ms: Option<u64>,
+    /// The workspace's egress allowlist (M4-002); `None` keeps what the DO has.
+    pub egress: Option<Vec<String>>,
+}
+
+/// [`start_runner`] with the egress allowlist too (M4-002, `workspaces::create`).
+#[allow(clippy::too_many_arguments)]
+pub async fn start_runner_with(
+    db: &impl Db,
+    machines: &impl SandboxMachines,
+    workspace: &impl WorkspaceControl,
+    caller: &Principal,
+    workspace_id: &str,
+    options: RunnerOptions<'_>,
+    now_ms: u64,
+    request_id: &str,
+) -> Result<RunnerStart, ApiError> {
+    let RunnerOptions {
+        image,
+        instance,
+        sleep_after_ms,
+        egress,
+    } = options;
     check_admin(caller, workspace_id)?;
     let image = runner_image(db, &caller.org_id, image).await?;
     let machine_id = sandbox_machine_id(&caller.org_id, workspace_id);
@@ -290,6 +337,7 @@ pub async fn start_runner(
         mode: Some(StartMode::Runner),
         env: Some(runner_env(&issued.machine_id, &issued.credential)),
         sleep_after_ms,
+        egress,
     };
     let Issued {
         machine_id,

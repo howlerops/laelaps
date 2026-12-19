@@ -107,6 +107,27 @@ describe("lifecycle: stopped -> running -> stopped", () => {
     });
   });
 
+  it("start stores the egress allowlist as given and never adds to it", async () => {
+    const s = ws();
+    ok(await s.start({ image: IMG, egress: ["api.github.com", "registry.npmjs.org", "api.github.com"] }));
+    await runInDurableObject(s, async (_inst: WorkspaceDO, state: DurableObjectState) => {
+      const stored = (await state.storage.get("workspace")) as { egress?: string[] };
+      expect(stored.egress).toEqual(["api.github.com", "registry.npmjs.org"]);
+    });
+    // An empty list is allowed and stays empty.
+    const e = ws();
+    ok(await e.start({ image: IMG, egress: [] }));
+    await runInDurableObject(e, async (_inst: WorkspaceDO, state: DurableObjectState) => {
+      expect(((await state.storage.get("workspace")) as { egress?: string[] }).egress).toEqual([]);
+    });
+  });
+
+  it("start refuses an egress entry that is not a lowercase hostname", async () => {
+    for (const bad of [["https://x.com"], ["X.com"], ["a b"], "x.com", [1]]) {
+      expect(err(await ws().start({ image: IMG, egress: bad as never })).code).toBe("invalid_argument");
+    }
+  });
+
   it("start while running is invalid_state", async () => {
     const s = await started();
     expect(err(await s.start({ image: IMG })).code).toBe("invalid_state");
