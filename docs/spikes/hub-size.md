@@ -342,3 +342,17 @@ limit (`RATE_LIMIT_UI_PROFILE`, in `observe`). The schemas are static assets at
 
 The hub has under 4 KB left: the next hub feature needs room made first (more routes to the
 A2A Worker, or another side Worker).
+
+## Workspace runner routes to the A2A Worker (2026-12-19)
+
+The next hub features (workspace create M4-002, auto-wake M1A-010, previews M1A-011) had no room:
+main was 1,046,305 bytes gzip'd in the CI tracer, 2,271 under the budget. The workspace runner
+routes (`POST`/`DELETE /v1/workspaces/{id}/runner`, `POST .../runner/wake`) moved to the A2A
+Worker (`crates/hub/src/workspace_do/routes.rs`, merged into `a2a_router`); the hub forwards
+`/v1/workspaces/{*rest}` like `/v1/ui/profile`. The A2A Worker gained the `WORKSPACE` binding
+(`sm-workspace`) and already had `MACHINE` and `DB`. The Machine DO's keep-alive touch stays in
+the hub.
+
+Local measurement (`cargo build -p hub --lib --profile wasm-release`, custom sections stripped,
+gzip -9; CI's wasm-opt build runs about 6 KB higher): 1,040,074 before, 1,024,404 after, so about
+15.7 KB freed. New workspace routes go to the A2A Worker too.

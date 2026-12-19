@@ -36,6 +36,13 @@ name = "FLOW"
 class_name = "Flow"
 script_name = "sm-hub-flows"
 
+# WORKSPACE: the Workspace DO of workers/workspace, for the workspace runner routes
+# (crates/hub/src/workspace_do/routes.rs), which the hub hands on to this Worker.
+[[durable_objects.bindings]]
+name = "WORKSPACE"
+class_name = "WorkspaceDO"
+script_name = "sm-workspace"
+
 [[d1_databases]]
 binding = "DB"
 database_name = "sm-hub"
@@ -103,6 +110,11 @@ script_name = "sm-hub-production"
 name = "FLOW"
 class_name = "Flow"
 script_name = "sm-hub-flows-production"
+
+[[env.production.durable_objects.bindings]]
+name = "WORKSPACE"
+class_name = "WorkspaceDO"
+script_name = "sm-workspace"
 
 [[env.production.d1_databases]]
 binding = "DB"
