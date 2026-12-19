@@ -104,6 +104,59 @@ export interface SleepEvent {
   error?: string;
 }
 
+/**
+ * One credential the outbound handler injects (M4-004): for HTTPS requests from the sandbox to
+ * `host` whose path matches one of `paths`, the handler sets `header` to `format` with the value
+ * in it. The hub resolves the binding at each start and wake and sends it here; the DO passes it
+ * to the outbound handler's props (runtime memory, never visible to the container) and never
+ * stores, logs or returns it. After an eviction the rules are gone with the container's
+ * intercepts: the next start or wake brings them again.
+ */
+export interface CredentialRule {
+  /** The binding's id in the hub, for logs. */
+  id: string;
+  /** Lowercase hostname, e.g. `api.github.com`. */
+  host: string;
+  /**
+   * Path prefixes: `/a/b/*` matches `/a/b` and everything under `/a/b/`; `/*` matches every
+   * path; anything else matches that exact path.
+   */
+  paths: string[];
+  /** Lowercase header name, e.g. `authorization` or `x-api-key`. */
+  header: string;
+  /**
+   * The header value with one placeholder: `{}` (the value as is, e.g. `Bearer {}`) or
+   * `{basic:USER}` (base64 of `USER:value`, e.g. `Basic {basic:x-access-token}` for git).
+   */
+  format: string;
+  /** An org credential the hub decrypted. Exactly one of `value` and `secret`. */
+  value?: string;
+  /**
+   * The name of a Secrets Store secret, read by the outbound handler through the Workspace
+   * Worker's binding `SS_<name with - as _>` (see `storeBinding` in outbound.ts).
+   */
+  secret?: string;
+}
+
+/** Most credential rules one start takes. */
+export const CREDENTIAL_LIMIT = 32;
+/** Most path prefixes one rule takes. */
+export const CREDENTIAL_PATH_LIMIT = 16;
+
+/**
+ * The CA the runtime signs intercepted HTTPS with. With the outbound handler on, every HTTPS
+ * request goes through it, so the start env points the usual tools at this file (the runner
+ * passes its env on to the harness with `sudo -E`).
+ */
+export const CA_CERT_PATH = "/etc/cloudflare/certs/cloudflare-containers-ca.crt";
+export const CA_ENV: Readonly<Record<string, string>> = {
+  SSL_CERT_FILE: CA_CERT_PATH,
+  NODE_EXTRA_CA_CERTS: CA_CERT_PATH,
+  GIT_SSL_CAINFO: CA_CERT_PATH,
+  CURL_CA_BUNDLE: CA_CERT_PATH,
+  REQUESTS_CA_BUNDLE: CA_CERT_PATH,
+};
+
 export interface StartRequest {
   /** Pinned workspace image reference. */
   image: string;
@@ -122,6 +175,11 @@ export interface StartRequest {
    * never stored, logged or returned.
    */
   env?: Record<string, string>;
+  /**
+   * Credentials the outbound handler injects (M4-004). Their hosts are allowed out too. Never
+   * stored, logged or returned; a start without them injects none.
+   */
+  credentials?: CredentialRule[];
 }
 export interface StartResponse {
   state: "running";
@@ -163,6 +221,8 @@ export interface WakeRequest {
   mode?: StartMode;
   /** As for start: the runner's environment with a fresh credential, never stored. */
   env?: Record<string, string>;
+  /** As for start: the credentials to inject, never stored. */
+  credentials?: CredentialRule[];
 }
 export interface WakeResponse {
   state: "running";
@@ -187,6 +247,8 @@ export interface RestoreRequest {
   mode?: StartMode;
   /** As for start: the main process's environment, never stored. */
   env?: Record<string, string>;
+  /** As for start: the credentials to inject, never stored. */
+  credentials?: CredentialRule[];
 }
 export interface RestoreResponse {
   state: "running";

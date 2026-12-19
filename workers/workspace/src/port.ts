@@ -2,6 +2,7 @@
 // SandboxPort: `CloudflareSandbox` (src/sandbox.ts) drives the real Container + @cloudflare/sandbox,
 // `FakeSandbox` (src/fake.ts) is an in-memory stand-in for tests and `wrangler dev`.
 
+import type { Outbound } from "./outbound";
 import type { BackupHandle, InstanceType, StartMode } from "./types";
 
 export type PortErrorCode = "not_found" | "sandbox_error" | "invalid_state" | "invalid_argument";
@@ -27,18 +28,25 @@ export interface PortSnapshot {
   name?: string;
 }
 
+export interface StartOpts {
+  image: string;
+  instance: InstanceType;
+  mode: StartMode;
+  env?: Record<string, string>;
+  outbound?: Outbound;
+}
+
 export interface SandboxPort {
   /** True while the container is up (the container can also exit on its own). */
   readonly running: boolean;
-  /** `env` goes to the main process only; the port never keeps it. */
-  start(opts: { image: string; instance: InstanceType; mode: StartMode; env?: Record<string, string> }): Promise<void>;
+  /**
+   * `env` goes to the main process only; the port never keeps it. With `outbound` the
+   * container's HTTP and HTTPS go through the outbound handler (allowlist and credentials,
+   * M4-004); without it only hub.internal resolves. Neither is kept past the container.
+   */
+  start(opts: StartOpts): Promise<void>;
   /** Replace whatever is running with a container restored from a snapshot. */
-  startFromSnapshot(opts: {
-    id: string;
-    instance: InstanceType;
-    mode: StartMode;
-    env?: Record<string, string>;
-  }): Promise<void>;
+  startFromSnapshot(opts: Omit<StartOpts, "image"> & { id: string }): Promise<void>;
   stop(): Promise<void>;
   snapshot(name?: string): Promise<PortSnapshot>;
   backup(dir: string, name?: string): Promise<BackupHandle>;

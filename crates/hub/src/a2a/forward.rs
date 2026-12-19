@@ -44,6 +44,12 @@ pub fn routes() -> Router<AppState> {
         .route("/v1/workspaces", any(forward))
         .route("/v1/workspaces/{workspace_id}", any(forward))
         .route("/v1/workspaces/{workspace_id}/start", any(forward))
+        // Credential bindings (M4-004, `credentials`).
+        .route("/v1/workspaces/{workspace_id}/credentials", any(forward))
+        .route(
+            "/v1/workspaces/{workspace_id}/credentials/{binding_id}",
+            any(forward),
+        )
 }
 
 #[worker::send]

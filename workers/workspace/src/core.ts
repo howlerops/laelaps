@@ -2,8 +2,12 @@
 // failures to typed results. Pure over a SandboxPort and a tiny key-value store, so it runs the
 // same against FakeSandbox and the real sandbox.
 
+import { keyShaped, type Outbound } from "./outbound";
 import { SandboxPortError, type SandboxPort } from "./port";
 import {
+  CREDENTIAL_LIMIT,
+  CREDENTIAL_PATH_LIMIT,
+  type CredentialRule,
   DEFAULT_SLEEP_AFTER_MS,
   INSTANCE_TYPES,
   MAX_SLEEP_AFTER_MS,
@@ -22,6 +26,7 @@ import {
   type DeleteBackupResponse,
   type ErrorCode,
   type ExecResponse,
+  HUB_INTERNAL_HOST,
   type InstanceType,
   type PreviewResponse,
   type Result,
@@ -139,6 +144,8 @@ function env(v: unknown): Record<string, string> | undefined {
   for (const [k, val] of Object.entries(o)) {
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)) return bad(`env key ${JSON.stringify(k)} is invalid`);
     if (typeof val !== "string" || val.includes("\0")) return bad(`env value for ${k} must be a string`);
+    // Keys reach the sandbox only through the outbound handler (M4-004), never its env.
+    if (keyShaped(k, val)) return bad(`env value for ${k} looks like an API key or token; bind it as a credential instead`);
     out[k] = val;
   }
   return out;
@@ -159,6 +166,109 @@ function egress(v: unknown): string[] | undefined {
     if (!out.includes(h)) out.push(h);
   }
   return out;
+}
+
+const RULE_ID = /^[a-z0-9][a-z0-9_.-]{0,63}$/;
+const HEADER = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const FORBIDDEN_HEADERS = new Set([
+  "host",
+  "content-length",
+  "transfer-encoding",
+  "connection",
+  "upgrade",
+  "te",
+  "trailer",
+  "keep-alive",
+  "proxy-connection",
+]);
+const STORE_NAME = /^[A-Za-z0-9_-]{1,255}$/;
+
+/** A path prefix: absolute, no query, fragment, escapes, dot segments or empty segments; `*` only as a last `/*`. */
+function pathPrefix(v: unknown, what: string): string {
+  const p = str(v, what, 512);
+  if (p === "/*") return p;
+  if (!p.startsWith("/")) return bad(`${what} must start with /`);
+  const body = p.endsWith("/*") ? p.slice(0, -2) : p;
+  if (/[\s?#%\\*]/.test(body) || /[\u0000-\u001f\u007f]/.test(body)) {
+    return bad(`${what} must not contain whitespace, ?, #, %, \\ or * (except a last /*)`);
+  }
+  const segs = body.split("/").slice(1);
+  if (segs.some((s, i) => s === "." || s === ".." || (s === "" && i < segs.length - 1))) {
+    return bad(`${what} must not contain empty, . or .. segments`);
+  }
+  return p;
+}
+
+/** A header format with exactly one placeholder, `{}` or `{basic:USER}`. */
+function headerFormat(v: unknown, what: string): string {
+  const f = str(v, what, 256);
+  if (/[\r\n\u0000]/.test(f)) return bad(`${what} must be one line`);
+  const holes = (f.match(/\{\}/g) ?? []).length + (f.match(/\{basic:[^{}:]*\}/g) ?? []).length;
+  const braces = (f.match(/[{}]/g) ?? []).length;
+  if (holes !== 1 || braces !== 2) return bad(`${what} must hold exactly one {} or {basic:USER}`);
+  return f;
+}
+
+/**
+ * The credential rules of a start or wake (M4-004). Error messages name fields, never values:
+ * the request may hold credentials.
+ */
+function credentials(v: unknown): CredentialRule[] | undefined {
+  if (v === undefined) return undefined;
+  if (!Array.isArray(v)) return bad("credentials must be an array");
+  if (v.length > CREDENTIAL_LIMIT) return bad(`credentials has more than ${CREDENTIAL_LIMIT} rules`);
+  const ids = new Set<string>();
+  return v.map((raw, i) => {
+    const what = `credentials[${i}]`;
+    const o = obj(raw, what);
+    const id = o["id"];
+    if (typeof id !== "string" || !RULE_ID.test(id)) return bad(`${what}.id must be 1 to 64 of [a-z0-9_.-]`);
+    if (ids.has(id)) return bad(`${what}.id is given twice`);
+    ids.add(id);
+    const host = o["host"];
+    if (typeof host !== "string" || !HOSTNAME.test(host)) return bad(`${what}.host is not a lowercase hostname`);
+    if (host === HUB_INTERNAL_HOST) return bad(`${what}.host must not be ${HUB_INTERNAL_HOST}`);
+    const paths = o["paths"];
+    if (!Array.isArray(paths) || paths.length === 0 || paths.length > CREDENTIAL_PATH_LIMIT) {
+      return bad(`${what}.paths must hold 1 to ${CREDENTIAL_PATH_LIMIT} path prefixes`);
+    }
+    const header = o["header"];
+    if (typeof header !== "string" || !HEADER.test(header) || FORBIDDEN_HEADERS.has(header)) {
+      return bad(`${what}.header must be a lowercase header name other than host and hop-by-hop headers`);
+    }
+    const rule: CredentialRule = {
+      id,
+      host,
+      paths: paths.map((p, j) => pathPrefix(p, `${what}.paths[${j}]`)),
+      header,
+      format: headerFormat(o["format"], `${what}.format`),
+    };
+    const value = o["value"];
+    const secret = o["secret"];
+    if ((value === undefined) === (secret === undefined)) return bad(`${what} needs exactly one of value and secret`);
+    if (value !== undefined) {
+      if (typeof value !== "string" || value.length === 0 || value.length > 8192 || /[\r\n\u0000]/.test(value)) {
+        return bad(`${what}.value must be a one-line string of 1 to 8192 characters`);
+      }
+      rule.value = value;
+    } else {
+      if (typeof secret !== "string" || !STORE_NAME.test(secret)) return bad(`${what}.secret must be 1 to 255 of [A-Za-z0-9_-]`);
+      rule.secret = secret;
+    }
+    return rule;
+  });
+}
+
+/**
+ * What the outbound handler gets: the allowlist plus every credential host, and the rules.
+ * Undefined (egress fully off, only hub.internal) when the workspace has no allowlist and the
+ * start brings no rules.
+ */
+function outboundOf(allow: string[] | undefined, rules: CredentialRule[] | undefined): Outbound | undefined {
+  if (allow === undefined && !rules?.length) return undefined;
+  const hosts = [...(allow ?? [])];
+  for (const r of rules ?? []) if (!hosts.includes(r.host)) hosts.push(r.host);
+  return { allow: hosts, rules: rules ?? [] };
 }
 
 function handle(v: unknown): BackupHandle {
@@ -237,11 +347,14 @@ export class WorkspaceCore {
       const e = env(o["env"]);
       const after = sleepAfter(o["sleepAfterMs"]);
       const allow = egress(o["egress"]);
+      const rules = credentials(o["credentials"]);
       if (this.port.running) state("workspace is already running");
       const before = await this.load();
       if (before.sleptAt != null) state("workspace is asleep; call wake, or stop to forget the sleep");
-      // The env (with the machine credential) goes to the container and nowhere else.
-      await this.port.start({ image, instance: inst, mode: m, ...(e ? { env: e } : {}) });
+      // The env (with the machine credential) goes to the container and nowhere else; the
+      // credentials go to the outbound handler's props and nowhere else (never stored).
+      const outbound = outboundOf(allow ?? before.egress, rules);
+      await this.port.start({ image, instance: inst, mode: m, ...(e ? { env: e } : {}), ...(outbound ? { outbound } : {}) });
       const p = await this.load();
       await this.active({
         ...p,
@@ -309,8 +422,16 @@ export class WorkspaceCore {
       const id = str(o["id"], "id", 128);
       const m = mode(o["mode"]);
       const e = env(o["env"]);
+      const rules = credentials(o["credentials"]);
       const p = await this.load();
-      await this.port.startFromSnapshot({ id, instance: p.instance ?? DEFAULT_INSTANCE, mode: m, ...(e ? { env: e } : {}) });
+      const outbound = outboundOf(p.egress, rules);
+      await this.port.startFromSnapshot({
+        id,
+        instance: p.instance ?? DEFAULT_INSTANCE,
+        mode: m,
+        ...(e ? { env: e } : {}),
+        ...(outbound ? { outbound } : {}),
+      });
       await this.active({ ...p, instance: p.instance ?? DEFAULT_INSTANCE, startedAt: this.now(), sleptAt: null });
       return { state: "running", restoredFrom: id } as const;
     });
@@ -438,6 +559,7 @@ export class WorkspaceCore {
       const o = obj(req ?? {}, "request");
       const m = mode(o["mode"]);
       const e = env(o["env"]);
+      const rules = credentials(o["credentials"]);
       let p = await this.load();
       if (this.port.running) state("workspace is already running");
       if (p.sleptAt == null || p.image === null) state("workspace is not asleep");
@@ -445,7 +567,14 @@ export class WorkspaceCore {
       const inst = p.instance ?? DEFAULT_INSTANCE;
       const t0 = this.now();
       const mainEnv = m === "runner" ? { ...(e ?? {}), [WAKE_MARKER_ENV]: WAKE_MARKER } : e;
-      await this.port.start({ image, instance: inst, mode: m, ...(mainEnv ? { env: mainEnv } : {}) });
+      const outbound = outboundOf(p.egress, rules);
+      await this.port.start({
+        image,
+        instance: inst,
+        mode: m,
+        ...(mainEnv ? { env: mainEnv } : {}),
+        ...(outbound ? { outbound } : {}),
+      });
       p = this.log(p, { event: "wake_start", at: this.now(), ms: this.now() - t0 });
       const backups = p.sleepBackups ?? [];
       try {

@@ -1,0 +1,515 @@
+// M4-004: the outbound handler (allowlist, credential injection by host and path, admin paths),
+// the intercepts a start registers, and that no key reaches the sandbox's env, files or the
+// DO's storage. Every key here is an obviously fake value, built by concatenation so no
+// key-shaped literal sits in the source.
+
+import { env, runInDurableObject } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import type { DirectoryBackupGatewayBinding } from "@cloudflare/sandbox";
+import { FakeSandbox } from "../src/fake";
+import type { Env, WorkspaceDO } from "../src/index";
+import {
+  handleEgress,
+  isAdminPath,
+  keyShaped,
+  matchRule,
+  pathMatches,
+  readStoreSecret,
+  renderHeader,
+  storeBinding,
+  type EgressLog,
+  type EgressProps,
+} from "../src/outbound";
+import { SandboxPortError } from "../src/port";
+import { CloudflareSandbox } from "../src/sandbox";
+import { CA_CERT_PATH, type CredentialRule, type Result } from "../src/types";
+
+declare module "cloudflare:test" {
+  // eslint-disable-next-line @typescript-eslint/no-empty-object-type
+  interface ProvidedEnv extends Env {}
+}
+
+const FAKE_GH = "gh" + "p_" + "FAKE".repeat(9);
+const FAKE_ANT = "sk-" + "ant-" + "api03-" + "FAKE".repeat(6);
+
+const GH_RULE: CredentialRule = {
+  id: "github",
+  host: "api.github.com",
+  paths: ["/repos/acme/app/*"],
+  header: "authorization",
+  format: "Bearer {}",
+  value: FAKE_GH,
+};
+const GIT_RULE: CredentialRule = {
+  id: "git",
+  host: "github.com",
+  paths: ["/acme/app.git/*", "/acme/app/*"],
+  header: "authorization",
+  format: "Basic {basic:x-access-token}",
+  value: FAKE_GH,
+};
+const MODEL_RULE: CredentialRule = {
+  id: "anthropic",
+  host: "api.anthropic.com",
+  paths: ["/v1/*"],
+  header: "x-api-key",
+  format: "{}",
+  secret: "ANTHROPIC_API_KEY",
+};
+
+function props(rules: CredentialRule[] = [GH_RULE, GIT_RULE, MODEL_RULE]): EgressProps {
+  return {
+    workspace: "org_acme:ws_1",
+    allow: ["registry.npmjs.org", "api.github.com", "github.com", "api.anthropic.com"],
+    rules,
+  };
+}
+
+/** Runs the handler with a recording upstream; `secrets` is the Secrets Store. */
+async function run(
+  request: Request,
+  p: EgressProps = props(),
+  secrets: Record<string, string> = { ANTHROPIC_API_KEY: FAKE_ANT },
+) {
+  const sent: Request[] = [];
+  const logs: EgressLog[] = [];
+  const response = await handleEgress(request, p, {
+    fetch: async (r) => {
+      sent.push(r);
+      return new Response("upstream", { status: 200 });
+    },
+    secret: async (name) => secrets[name] ?? null,
+    log: (e) => logs.push(e),
+  });
+  return { response, sent, logs, forwarded: sent[0] };
+}
+
+describe("handleEgress: hosts", () => {
+  it("refuses and logs a host that is not allowed", async () => {
+    const { response, sent, logs } = await run(new Request("https://evil.example/upload?token=x", { method: "POST" }));
+    expect(response.status).toBe(403);
+    expect(sent).toHaveLength(0);
+    expect(logs).toEqual([
+      { event: "egress_denied", workspace: "org_acme:ws_1", method: "POST", host: "evil.example", path: "/upload", reason: "host" },
+    ]);
+  });
+
+  it("refuses plain HTTP to a host that is not allowed too", async () => {
+    const { response, logs } = await run(new Request("http://169.254.169.254/latest/meta-data"));
+    expect(response.status).toBe(403);
+    expect(logs[0]?.reason).toBe("host");
+  });
+
+  it("goes by the request's host, whatever the intercept matched", async () => {
+    // A container that opens TLS to an allowed name but sends another Host is checked by Host.
+    const { response, logs } = await run(new Request("https://api.github.com.evil.example/repos/acme/app/git/refs"));
+    expect(response.status).toBe(403);
+    expect(logs[0]?.host).toBe("api.github.com.evil.example");
+  });
+
+  it("forwards an allowed host without rules as it is, redirects not followed", async () => {
+    const { response, forwarded, logs } = await run(
+      new Request("https://registry.npmjs.org/left-pad", { headers: { authorization: "Bearer npm-own" } }),
+    );
+    expect(response.status).toBe(200);
+    expect(forwarded?.url).toBe("https://registry.npmjs.org/left-pad");
+    expect(forwarded?.headers.get("authorization")).toBe("Bearer npm-own");
+    expect(forwarded?.redirect).toBe("manual");
+    expect(logs).toEqual([]);
+  });
+});
+
+describe("handleEgress: credentials", () => {
+  it("injects the header for a matching host and path and drops the client's own", async () => {
+    const { forwarded, logs } = await run(
+      new Request("https://api.github.com/repos/acme/app/pulls", {
+        method: "POST",
+        headers: { authorization: "Bearer sandbox-made-up", "proxy-authorization": "x", "content-type": "application/json" },
+        body: "{}",
+      }),
+    );
+    expect(forwarded?.headers.get("authorization")).toBe(`Bearer ${FAKE_GH}`);
+    expect(forwarded?.headers.get("proxy-authorization")).toBeNull();
+    expect(forwarded?.headers.get("content-type")).toBe("application/json");
+    expect(forwarded?.method).toBe("POST");
+    expect(await forwarded?.text()).toBe("{}");
+    expect(forwarded?.redirect).toBe("manual");
+    expect(logs).toEqual([
+      {
+        event: "egress_credential",
+        workspace: "org_acme:ws_1",
+        method: "POST",
+        host: "api.github.com",
+        path: "/repos/acme/app/pulls",
+        binding: "github",
+      },
+    ]);
+    expect(JSON.stringify(logs)).not.toContain(FAKE_GH);
+  });
+
+  it("matches the prefix's own path too (/a/b/* covers /a/b)", async () => {
+    const { forwarded } = await run(new Request("https://api.github.com/repos/acme/app"));
+    expect(forwarded?.headers.get("authorization")).toBe(`Bearer ${FAKE_GH}`);
+  });
+
+  it("injects nothing for a path outside the prefixes, and still drops the client's auth", async () => {
+    for (const path of ["/repos/acme/other/pulls", "/repos/acme/app-fork/pulls", "/user", "/repos/acme"]) {
+      const { forwarded, logs } = await run(
+        new Request(`https://api.github.com${path}`, { headers: { authorization: "token sandbox-made-up" } }),
+      );
+      expect(forwarded?.headers.get("authorization"), path).toBeNull();
+      expect(logs, path).toEqual([]);
+    }
+  });
+
+  it("injects nothing into plain HTTP, even on a matching path", async () => {
+    const { forwarded } = await run(new Request("http://api.github.com/repos/acme/app/pulls"));
+    expect(forwarded?.headers.get("authorization")).toBeNull();
+  });
+
+  it("injects nothing on another host's matching path", async () => {
+    const { forwarded } = await run(new Request("https://registry.npmjs.org/repos/acme/app/pulls"));
+    expect(forwarded?.headers.get("authorization")).toBeNull();
+  });
+
+  it("formats git's Basic auth for github.com", async () => {
+    const { forwarded } = await run(new Request("https://github.com/acme/app.git/info/refs?service=git-upload-pack"));
+    expect(forwarded?.headers.get("authorization")).toBe(`Basic ${btoa(`x-access-token:${FAKE_GH}`)}`);
+    expect(forwarded?.url).toBe("https://github.com/acme/app.git/info/refs?service=git-upload-pack");
+  });
+
+  it("reads a Secrets Store secret for its rule, and drops the client's copy of that header", async () => {
+    const { forwarded } = await run(
+      new Request("https://api.anthropic.com/v1/messages", { method: "POST", headers: { "x-api-key": "sandbox-made-up" }, body: "{}" }),
+    );
+    expect(forwarded?.headers.get("x-api-key")).toBe(FAKE_ANT);
+  });
+
+  it("answers 503 and logs when the Secrets Store secret is missing", async () => {
+    const { response, sent, logs } = await run(new Request("https://api.anthropic.com/v1/messages", { method: "POST" }), props(), {});
+    expect(response.status).toBe(503);
+    expect(sent).toHaveLength(0);
+    expect(logs[0]).toMatchObject({ event: "egress_denied", reason: "credential_unavailable", binding: "anthropic" });
+  });
+
+  it("refuses an escaped slash in a path that would get the credential", async () => {
+    const { response, sent } = await run(new Request("https://api.github.com/repos/acme/app/..%2F..%2Fother%2Frepo"));
+    expect(response.status).toBe(403);
+    expect(sent).toHaveLength(0);
+  });
+
+  it("resolves dot segments before matching", async () => {
+    const { forwarded } = await run(new Request("https://api.github.com/repos/acme/app/../other/pulls"));
+    expect(forwarded?.url).toBe("https://api.github.com/repos/acme/other/pulls");
+    expect(forwarded?.headers.get("authorization")).toBeNull();
+  });
+});
+
+describe("handleEgress: admin paths", () => {
+  it.each([
+    ["GET", "/repos/acme/app/hooks"],
+    ["POST", "/repos/acme/app/keys"],
+    ["PUT", "/repos/acme/app/collaborators/mallory"],
+    ["PUT", "/repos/acme/app/actions/secrets/X"],
+    ["PUT", "/repos/acme/app/branches/main/protection"],
+    ["DELETE", "/repos/acme/app"],
+    ["PATCH", "/repos/acme/app"],
+    ["POST", "/repos/acme/app/transfer"],
+  ])("refuses %s %s on a credential host and logs it", async (method, path) => {
+    const { response, sent, logs } = await run(new Request(`https://api.github.com${path}`, { method }));
+    expect(response.status).toBe(403);
+    expect(sent).toHaveLength(0);
+    expect(logs[0]).toMatchObject({ event: "egress_denied", reason: "admin_path", path });
+  });
+
+  it("refuses github.com settings pages", async () => {
+    const { response } = await run(new Request("https://github.com/acme/app/settings"));
+    expect(response.status).toBe(403);
+  });
+
+  it("lets ordinary repo calls through", () => {
+    for (const [m, p] of [
+      ["GET", "/repos/acme/app"],
+      ["POST", "/repos/acme/app/pulls"],
+      ["GET", "/repos/acme/app/branches/main"],
+      ["POST", "/repos/acme/app/git/refs"],
+      ["GET", "/repos/acme/app/actions/runs"],
+    ] as const) {
+      expect(isAdminPath("api.github.com", m, p), `${m} ${p}`).toBe(false);
+    }
+    expect(isAdminPath("api.anthropic.com", "DELETE", "/repos/acme/app")).toBe(false);
+  });
+});
+
+describe("matching helpers", () => {
+  it("pathMatches", () => {
+    expect(pathMatches("/repos/a/b/*", "/repos/a/b")).toBe(true);
+    expect(pathMatches("/repos/a/b/*", "/repos/a/b/x/y")).toBe(true);
+    expect(pathMatches("/repos/a/b/*", "/repos/a/bc")).toBe(false);
+    expect(pathMatches("/repos/a/b", "/repos/a/b/x")).toBe(false);
+    expect(pathMatches("/repos/a/b", "/repos/a/b")).toBe(true);
+    expect(pathMatches("/*", "/anything/at/all")).toBe(true);
+  });
+
+  it("matchRule takes the longest prefix", () => {
+    const narrow: CredentialRule = { ...GH_RULE, id: "narrow", paths: ["/repos/acme/app/pulls/*"] };
+    const wide: CredentialRule = { ...GH_RULE, id: "wide", paths: ["/repos/acme/*"] };
+    expect(matchRule([wide, narrow], "api.github.com", "/repos/acme/app/pulls/1")?.id).toBe("narrow");
+    expect(matchRule([wide, narrow], "api.github.com", "/repos/acme/other")?.id).toBe("wide");
+    expect(matchRule([wide, narrow], "github.com", "/repos/acme/other")).toBeNull();
+  });
+
+  it("renderHeader", () => {
+    expect(renderHeader("Bearer {}", "v")).toBe("Bearer v");
+    expect(renderHeader("{}", "v")).toBe("v");
+    expect(renderHeader("Basic {basic:u}", "p")).toBe(`Basic ${btoa("u:p")}`);
+  });
+
+  it("readStoreSecret goes through the SS_ binding", async () => {
+    expect(storeBinding("anthropic-key")).toBe("SS_anthropic_key");
+    const store = { SS_ANTHROPIC_API_KEY: { get: async () => FAKE_ANT }, SS_EMPTY: { get: async () => "" } };
+    expect(await readStoreSecret(store, "ANTHROPIC_API_KEY")).toBe(FAKE_ANT);
+    expect(await readStoreSecret(store, "EMPTY")).toBeNull();
+    expect(await readStoreSecret(store, "MISSING")).toBeNull();
+    expect(await readStoreSecret({ SS_BAD: { get: async () => Promise.reject(new Error("x")) } }, "BAD")).toBeNull();
+  });
+
+  it("keyShaped", () => {
+    expect(keyShaped("X", FAKE_ANT)).toBe(true);
+    expect(keyShaped("X", `token=${FAKE_GH}`)).toBe(true);
+    expect(keyShaped("X", "github" + "_pat_" + "FAKE".repeat(6))).toBe(true);
+    expect(keyShaped("OPENAI_API_KEY", "made-up-value-123")).toBe(true);
+    for (const placeholder of ["", "${ANTHROPIC_API_KEY}", "$ANTHROPIC_API_KEY", "<your key>", "__ANTHROPIC__", "placeholder", "xxxx"]) {
+      expect(keyShaped("ANTHROPIC_API_KEY", placeholder), placeholder).toBe(false);
+    }
+    expect(keyShaped("SM_MACHINE_CREDENTIAL", "smc_0123456789abcdef")).toBe(false);
+  });
+});
+
+// ---- the Workspace DO: what reaches the sandbox ------------------------------------------------
+
+let n = 0;
+function ws() {
+  return env.WORKSPACE.getByName(`outbound-${++n}`);
+}
+function ok<T>(r: Result<T>): T {
+  if (!r.ok) throw new Error(`expected ok, got ${r.error.code}: ${r.error.message}`);
+  return r.value;
+}
+function err<T>(r: Result<T>): { code: string; message: string } {
+  if (r.ok) throw new Error("expected error, got ok");
+  return r.error;
+}
+const IMG = "registry.cloudflare.com/acct/workspace:1";
+const RUNNER_ENV = { SM_HUB_URL: "http://hub.internal", SM_MACHINE_ID: "mch_ws_1", SM_MACHINE_CREDENTIAL: "smc_0123456789abcdef" };
+
+const KEY_SHAPES = [/sk-ant-/, /\bgh[pousr]_[A-Za-z0-9]{16,}/, /github_pat_/];
+function assertNoKeys(where: string, text: string) {
+  for (const p of KEY_SHAPES) expect(text, `${where} matches ${p}`).not.toMatch(p);
+  expect(text, where).not.toContain(FAKE_GH);
+  expect(text, where).not.toContain(FAKE_ANT);
+  for (const line of text.split("\n")) {
+    const m = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(line);
+    if (m) expect(keyShaped(m[1] as string, m[2] as string), `${where}: ${m[1]}`).toBe(false);
+  }
+}
+
+describe("Workspace DO: credentials go to the outbound handler only", () => {
+  it("renders the start env, files and storage with no key in them", async () => {
+    const s = ws();
+    ok(
+      await s.start({
+        image: IMG,
+        env: RUNNER_ENV,
+        egress: ["registry.npmjs.org"],
+        credentials: [GH_RULE, GIT_RULE, MODEL_RULE],
+      }),
+    );
+    // What the sandbox sees: its env (exec `env` prints it as KEY=VALUE lines), its status, and
+    // everything the DO keeps (its storage is what survives into later starts and wakes).
+    const status = ok(await s.status());
+    const printed = ok(await s.exec({ cmd: ["env"], env: RUNNER_ENV }));
+    await runInDurableObject(s, async (inst: WorkspaceDO, state) => {
+      const port = inst.port as FakeSandbox;
+      const startEnv = Object.entries(port.env ?? {})
+        .map(([k, v]) => `${k}=${v}`)
+        .join("\n");
+      assertNoKeys("start env", startEnv);
+      assertNoKeys("exec env", printed.stdout);
+      assertNoKeys("status", JSON.stringify(status));
+      const stored = [...(await state.storage.list()).entries()].map(([k, v]) => `${k}=${JSON.stringify(v)}`).join("\n");
+      assertNoKeys("DO storage", stored);
+      // The rules went to the outbound handler, with the credential hosts allowed out.
+      expect(port.outbound?.allow).toEqual(["registry.npmjs.org", "api.github.com", "github.com", "api.anthropic.com"]);
+      expect(port.outbound?.rules.map((r) => r.id)).toEqual(["github", "git", "anthropic"]);
+      expect(port.outbound?.rules[0]?.value).toBe(FAKE_GH);
+      // Only the allowlist is stored, as given.
+      expect(((await state.storage.get("workspace")) as { egress?: string[] }).egress).toEqual(["registry.npmjs.org"]);
+    });
+  });
+
+  it("refuses a key-shaped env value with a message that does not echo it", async () => {
+    for (const [k, v] of [
+      ["ANTHROPIC_API_KEY", FAKE_ANT],
+      ["GH_TOKEN", FAKE_GH],
+      ["OPENAI_API_KEY", "made-up-value-123"],
+    ] as const) {
+      const e = err(await ws().start({ image: IMG, env: { ...RUNNER_ENV, [k]: v } }));
+      expect(e.code).toBe("invalid_argument");
+      expect(e.message).toContain(k);
+      expect(e.message).not.toContain(v);
+    }
+    // exec runs in the sandbox too.
+    const s = ws();
+    ok(await s.start({ image: IMG }));
+    expect(err(await s.exec({ cmd: ["env"], env: { ANTHROPIC_API_KEY: FAKE_ANT } })).code).toBe("invalid_argument");
+  });
+
+  it("keeps egress fully off without an allowlist or rules, as before", async () => {
+    const s = ws();
+    ok(await s.start({ image: IMG }));
+    await runInDurableObject(s, (inst: WorkspaceDO) => {
+      expect((inst.port as FakeSandbox).outbound).toBeUndefined();
+    });
+  });
+
+  it("a wake brings its rules again with the stored allowlist", async () => {
+    const s = ws();
+    ok(await s.start({ image: IMG, mode: "idle", egress: ["registry.npmjs.org"], credentials: [GH_RULE], sleepAfterMs: 5_000 }));
+    await runInDurableObject(s, async (inst: WorkspaceDO, state) => {
+      const p = (await state.storage.get("workspace")) as Record<string, unknown>;
+      await state.storage.put("workspace", { ...p, lastActivityAt: 0 });
+      await inst.alarm();
+      expect(inst.port.running).toBe(false);
+    });
+    ok(await s.wake({ mode: "idle", credentials: [MODEL_RULE] }));
+    await runInDurableObject(s, (inst: WorkspaceDO) => {
+      const port = inst.port as FakeSandbox;
+      expect(port.outbound?.allow).toEqual(["registry.npmjs.org", "api.anthropic.com"]);
+      expect(port.outbound?.rules.map((r) => r.id)).toEqual(["anthropic"]);
+    });
+  });
+
+  it("refuses malformed rules without echoing a value", async () => {
+    const bad: [string, unknown][] = [
+      ["not an array", { ...GH_RULE }],
+      ["no source", [{ ...GH_RULE, value: undefined }]],
+      ["two sources", [{ ...GH_RULE, secret: "X" }]],
+      ["hub.internal", [{ ...GH_RULE, host: "hub.internal" }]],
+      ["upper host", [{ ...GH_RULE, host: "API.github.com" }]],
+      ["no paths", [{ ...GH_RULE, paths: [] }]],
+      ["relative path", [{ ...GH_RULE, paths: ["repos/acme/*"] }]],
+      ["dot segment", [{ ...GH_RULE, paths: ["/repos/acme/../*"] }]],
+      ["inner star", [{ ...GH_RULE, paths: ["/repos/*/app"] }]],
+      ["escape", [{ ...GH_RULE, paths: ["/repos/acme%2Fapp/*"] }]],
+      ["query", [{ ...GH_RULE, paths: ["/repos/acme/app?x=1"] }]],
+      ["host header", [{ ...GH_RULE, header: "host" }]],
+      ["no placeholder", [{ ...GH_RULE, format: "Bearer" }]],
+      ["two placeholders", [{ ...GH_RULE, format: "{} {}" }]],
+      ["newline", [{ ...GH_RULE, format: "Bearer {}\r\nx-evil: 1" }]],
+      ["same id twice", [GH_RULE, GH_RULE]],
+      ["value with newline", [{ ...GH_RULE, value: `${FAKE_GH}\nx` }]],
+    ];
+    for (const [what, credentials] of bad) {
+      const e = err(await ws().start({ image: IMG, credentials: credentials as never }));
+      expect(e.code, what).toBe("invalid_argument");
+      expect(e.message, what).not.toContain(FAKE_GH);
+    }
+  });
+});
+
+// ---- the real port: which intercepts a start registers -----------------------------------------
+
+type Call = [string, string, unknown];
+
+class InterceptContainer {
+  running = false;
+  started: ContainerStartupOptions | null = null;
+  readonly calls: Call[] = [];
+  images = { workspace: `registry.cloudflare.com/acct/ws@sha256:${"ab".repeat(32)}` };
+  start(opts: ContainerStartupOptions): void {
+    this.calls.push(["start", "", null]);
+    this.started = opts;
+    this.running = true;
+  }
+  monitor(): Promise<void> {
+    return new Promise(() => undefined);
+  }
+  exec() {
+    return Promise.resolve({
+      output: () => Promise.resolve({ exitCode: 0, stdout: new Uint8Array(), stderr: new Uint8Array() }),
+    });
+  }
+  async destroy(): Promise<void> {
+    this.running = false;
+  }
+  async interceptOutboundHttp(host: string, binding: unknown): Promise<void> {
+    this.calls.push(["http", host, binding]);
+  }
+  async interceptOutboundHttps(host: string, binding: unknown): Promise<void> {
+    this.calls.push(["https", host, binding]);
+  }
+  async interceptAllOutboundHttp(binding: unknown): Promise<void> {
+    this.calls.push(["http-all", "*", binding]);
+  }
+}
+
+function realPort(c: InterceptContainer, egress?: (p: EgressProps) => Fetcher) {
+  const hub = { tag: "hub" } as unknown as Fetcher;
+  const gateway = ((o: unknown) => ({ tag: "gateway", o })) as unknown as DirectoryBackupGatewayBinding;
+  return new CloudflareSandbox({
+    container: c as unknown as Container,
+    gateway,
+    backupBinding: "BACKUPS",
+    backupPrefix: "backups/",
+    hub,
+    ...(egress ? { egress } : {}),
+    workspace: "org_acme:ws_1",
+  });
+}
+
+describe("CloudflareSandbox: intercepts", () => {
+  it("routes hub.internal and the backup gateway first, then every other request to the handler", async () => {
+    const c = new InterceptContainer();
+    const seen: EgressProps[] = [];
+    const port = realPort(c, (p) => {
+      seen.push(p);
+      return { tag: "egress" } as unknown as Fetcher;
+    });
+    await port.start({
+      image: "workspace",
+      instance: "standard-2",
+      mode: "runner",
+      env: RUNNER_ENV,
+      outbound: { allow: ["api.github.com"], rules: [GH_RULE] },
+    });
+    expect(c.calls.map(([kind, host]) => `${kind} ${host}`)).toEqual([
+      "http hub.internal",
+      "http backups.sandbox.internal",
+      "https *",
+      "http-all *",
+      "start ",
+    ]);
+    expect(seen).toEqual([{ workspace: "org_acme:ws_1", allow: ["api.github.com"], rules: [GH_RULE] }]);
+    expect(c.started?.enableInternet).toBe(false);
+    // The tools trust the runtime's CA; no credential is in the env.
+    expect(c.started?.env).toMatchObject({ ...RUNNER_ENV, SSL_CERT_FILE: CA_CERT_PATH, GIT_SSL_CAINFO: CA_CERT_PATH });
+    assertNoKeys("container env", JSON.stringify(c.started?.env));
+  });
+
+  it("registers only hub.internal without an allowlist, as before", async () => {
+    const c = new InterceptContainer();
+    await realPort(c, () => ({}) as Fetcher).start({ image: "workspace", instance: "standard-2", mode: "runner", env: RUNNER_ENV });
+    expect(c.calls.map(([kind, host]) => `${kind} ${host}`)).toEqual(["http hub.internal", "start "]);
+    expect(c.started?.env).toEqual(RUNNER_ENV);
+  });
+
+  it("refuses to start with rules when no outbound handler is configured", async () => {
+    const c = new InterceptContainer();
+    const e = await realPort(c)
+      .start({ image: "workspace", instance: "standard-2", mode: "runner", outbound: { allow: [], rules: [] } })
+      .catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(SandboxPortError);
+    expect(c.started).toBeNull();
+  });
+});

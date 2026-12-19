@@ -1,11 +1,13 @@
 // In-memory SandboxPort. Selected by DEV_FAKE_SANDBOX=1; the only sandbox usable under
 // `wrangler dev --enable-containers=false` and in vitest.
 
+import type { Outbound } from "./outbound";
 import {
   SandboxPortError,
   type PortExecResult,
   type PortSnapshot,
   type SandboxPort,
+  type StartOpts,
 } from "./port";
 import type { BackupHandle, InstanceType, StartMode } from "./types";
 
@@ -27,6 +29,8 @@ export class FakeSandbox implements SandboxPort {
   mode: StartMode | null = null;
   /** The env of the last start (tests check what the hub passed). */
   env: Record<string, string> | undefined = undefined;
+  /** The outbound handler's allowlist and rules of the last start (the real port's intercept props). */
+  outbound: Outbound | undefined = undefined;
   readonly snapshots = new Map<string, PortSnapshot>();
   readonly backups = new Map<string, BackupHandle>();
   readonly calls: string[] = [];
@@ -47,21 +51,17 @@ export class FakeSandbox implements SandboxPort {
     }
   }
 
-  async start(opts: { image: string; instance: InstanceType; mode: StartMode; env?: Record<string, string> }): Promise<void> {
+  async start(opts: StartOpts): Promise<void> {
     this.enter("start");
     this.running = true;
     this.image = opts.image;
     this.instance = opts.instance;
     this.mode = opts.mode;
     this.env = opts.env;
+    this.outbound = opts.outbound;
   }
 
-  async startFromSnapshot(opts: {
-    id: string;
-    instance: InstanceType;
-    mode: StartMode;
-    env?: Record<string, string>;
-  }): Promise<void> {
+  async startFromSnapshot(opts: Omit<StartOpts, "image"> & { id: string }): Promise<void> {
     this.enter("startFromSnapshot");
     if (!this.snapshots.has(opts.id)) {
       throw new SandboxPortError("not_found", `unknown snapshot ${opts.id}`);
@@ -70,11 +70,13 @@ export class FakeSandbox implements SandboxPort {
     this.instance = opts.instance;
     this.mode = opts.mode;
     this.env = opts.env;
+    this.outbound = opts.outbound;
   }
 
   async stop(): Promise<void> {
     this.enter("stop");
     this.running = false;
+    this.outbound = undefined;
   }
 
   async snapshot(name?: string): Promise<PortSnapshot> {

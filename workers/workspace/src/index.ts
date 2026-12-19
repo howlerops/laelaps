@@ -2,10 +2,11 @@
 // Exposed two ways: JS RPC methods (Rust hub binds the namespace) and `POST /rpc/<method>` with a
 // JSON body (same request/response types, see types.ts).
 
-import { DurableObject } from "cloudflare:workers";
+import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import type { DirectoryBackupGatewayBinding } from "@cloudflare/sandbox";
 import { WorkspaceCore } from "./core";
 import { FakeSandbox } from "./fake";
+import { handleEgress, readStoreSecret, type EgressProps } from "./outbound";
 import type { SandboxPort } from "./port";
 import { CloudflareSandbox } from "./sandbox";
 import {
@@ -42,6 +43,22 @@ import {
 // The package's R2 gateway must be exported from the Worker entry so `ctx.exports` can find it.
 export { DirectoryBackupGateway } from "@cloudflare/sandbox";
 export * from "./types";
+
+/**
+ * The outbound handler (M4-004): every HTTP and HTTPS request a sandbox makes, but those to
+ * hub.internal and the backup gateway, comes here with its workspace's allowlist and credential
+ * rules in `props` (see outbound.ts). Secrets Store secrets are read through this Worker's
+ * bindings named `SS_<secret name, - as _>` (wrangler `secrets_store_secrets`), one per secret.
+ */
+export class Egress extends WorkerEntrypoint<Env, EgressProps> {
+  override fetch(request: Request): Promise<Response> {
+    return handleEgress(request, this.ctx.props, {
+      fetch: (req) => fetch(req, { redirect: "manual" }),
+      secret: (name) => readStoreSecret(this.env, name),
+      log: (entry) => console.warn(JSON.stringify(entry)),
+    });
+  }
+}
 
 export interface Env {
   WORKSPACE: DurableObjectNamespace<WorkspaceDO>;
@@ -125,6 +142,10 @@ export class WorkspaceDO extends DurableObject<Env> {
       backupBinding: "BACKUPS",
       backupPrefix: this.env.BACKUP_PREFIX ?? "backups/",
       ...(this.env.HUB ? { hub: this.env.HUB } : {}),
+      // The `Egress` entrypoint above, through its loopback binding (not in the generated types).
+      egress: (props: EgressProps) =>
+        (this.ctx.exports as unknown as { Egress: (o: { props: EgressProps }) => Fetcher }).Egress({ props }),
+      workspace: this.ctx.id.name ?? this.ctx.id.toString(),
     });
   }
 

@@ -6,13 +6,15 @@
 
 import { DirectoryBackup, SandboxBackupError, SandboxFileError } from "@cloudflare/sandbox";
 import type { DirectoryBackupGatewayBinding, DirectoryBackupRecord } from "@cloudflare/sandbox";
+import type { EgressProps, Outbound } from "./outbound";
 import {
   SandboxPortError,
   type PortExecResult,
   type PortSnapshot,
   type SandboxPort,
+  type StartOpts,
 } from "./port";
-import { HUB_INTERNAL_HOST, IDLE_ENTRYPOINT, type BackupHandle, type InstanceType, type StartMode } from "./types";
+import { CA_ENV, HUB_INTERNAL_HOST, IDLE_ENTRYPOINT, type BackupHandle } from "./types";
 
 export interface CloudflareSandboxDeps {
   container: Container;
@@ -27,6 +29,13 @@ export interface CloudflareSandboxDeps {
   hub?: Fetcher;
   /** How long a start waits for the container to come up or fail (default `START_WAIT_MS`). */
   startWaitMs?: number;
+  /**
+   * The outbound handler (M4-004): the `Egress` entrypoint with these props
+   * (`ctx.exports.Egress({ props })`). A start with `outbound` needs it.
+   */
+  egress?: (props: EgressProps) => Fetcher;
+  /** The workspace's name, for the outbound handler's logs. */
+  workspace?: string;
 }
 
 /** How long a start waits for the container to report started or failed before it answers. */
@@ -86,12 +95,16 @@ export class CloudflareSandbox implements SandboxPort {
   readonly #c: Container;
   readonly #backup: DirectoryBackup;
   readonly #hub: Fetcher | undefined;
+  readonly #egress: ((props: EgressProps) => Fetcher) | undefined;
+  readonly #workspace: string;
   readonly #startWaitMs: number;
   readonly #dec = new TextDecoder();
 
   constructor(deps: CloudflareSandboxDeps) {
     this.#c = deps.container;
     this.#hub = deps.hub;
+    this.#egress = deps.egress;
+    this.#workspace = deps.workspace ?? "";
     this.#startWaitMs = deps.startWaitMs ?? START_WAIT_MS;
     this.#backup = new DirectoryBackup(deps.container, deps.gateway, {
       binding: deps.backupBinding,
@@ -141,23 +154,46 @@ export class CloudflareSandbox implements SandboxPort {
     throw failure ?? new SandboxPortError("sandbox_error", "the container stopped while starting");
   }
 
-  /** Intercepts last only as long as the container, so each start registers them again. */
-  async #routeHub(): Promise<void> {
+  /**
+   * Registers the container's intercepts. They last only as long as the container, so each
+   * start registers them again, before `start()` (the HTTPS CA file must exist when the
+   * entrypoint runs). Order matters: a hostname registered after the catch-alls gets nothing,
+   * so hub.internal and the backup gateway come first, then, with `outbound`, every other
+   * HTTPS (`*`) and HTTP request goes to the outbound handler, which allows, injects or refuses
+   * and logs. Two catch-alls use 4 of the container's 128 intercept entries whatever the
+   * allowlist's size. Without `outbound` nothing else resolves (egress fully off).
+   */
+  async #intercept(outbound: Outbound | undefined): Promise<void> {
     if (this.#hub) await this.#c.interceptOutboundHttp(HUB_INTERNAL_HOST, this.#hub);
+    if (!outbound) return;
+    if (!this.#egress) {
+      throw new SandboxPortError("sandbox_error", "the outbound handler is not configured: refusing to start with egress rules");
+    }
+    await this.#backup.intercept();
+    const handler = this.#egress({ workspace: this.#workspace, allow: outbound.allow, rules: outbound.rules });
+    await this.#c.interceptOutboundHttps("*", handler);
+    await this.#c.interceptAllOutboundHttp(handler);
   }
 
-  async start(opts: { image: string; instance: InstanceType; mode: StartMode; env?: Record<string, string> }): Promise<void> {
+  /** The main process's env: with the outbound handler on, the tools trust its CA. */
+  #env(opts: Pick<StartOpts, "env" | "outbound">): Record<string, string> | undefined {
+    if (!opts.outbound) return opts.env;
+    return { ...CA_ENV, ...(opts.env ?? {}) };
+  }
+
+  async start(opts: StartOpts): Promise<void> {
     try {
       const image = resolveImage(this.#c.images ?? {}, opts.image);
-      await this.#routeHub();
-      // Egress is off: only hub.internal (above) resolves until the outbound handler allows more.
-      // The env is the hub's short-lived machine credential and where to dial, nothing longer-lived.
-      // `idle` swaps the runner for `sleep infinity` (see StartMode); `runner` keeps the CMD.
+      await this.#intercept(opts.outbound);
+      // Egress is off: only the intercepts above resolve. The env is the hub's short-lived
+      // machine credential and where to dial, nothing longer-lived; credentials stay in the
+      // outbound handler's props. `idle` swaps the runner for `sleep infinity` (see StartMode).
+      const env = this.#env(opts);
       this.#c.start({
         image,
         instance: opts.instance,
         enableInternet: false,
-        ...(opts.env ? { env: opts.env } : {}),
+        ...(env ? { env } : {}),
         ...(opts.mode === "idle" ? { entrypoint: [...IDLE_ENTRYPOINT] } : {}),
       });
       await this.#started();
@@ -166,20 +202,16 @@ export class CloudflareSandbox implements SandboxPort {
     }
   }
 
-  async startFromSnapshot(opts: {
-    id: string;
-    instance: InstanceType;
-    mode: StartMode;
-    env?: Record<string, string>;
-  }): Promise<void> {
+  async startFromSnapshot(opts: Omit<StartOpts, "image"> & { id: string }): Promise<void> {
     try {
       if (this.#c.running) await this.#c.destroy();
-      await this.#routeHub();
+      await this.#intercept(opts.outbound);
+      const env = this.#env(opts);
       this.#c.start({
         containerSnapshot: { id: opts.id },
         instance: opts.instance,
         enableInternet: false,
-        ...(opts.env ? { env: opts.env } : {}),
+        ...(env ? { env } : {}),
         ...(opts.mode === "idle" ? { entrypoint: [...IDLE_ENTRYPOINT] } : {}),
       });
       await this.#started();
