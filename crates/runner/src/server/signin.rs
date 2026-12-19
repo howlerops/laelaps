@@ -16,8 +16,7 @@ pub type Sink = Arc<dyn Fn(&str) + Send + Sync>;
 
 /// The block printed for the hub's web address: the QR code, then the URL.
 fn render(url: &str) -> String {
-    let mut block =
-        String::from("\nOn your phone, open Sprite Machine and sign in with your email:\n\n");
+    let mut block = String::from("\nOn your phone, open Laelaps and sign in with your email:\n\n");
     if let Some(qr) = qr_text(url) {
         block.push_str(&qr);
         block.push_str("\n\n");

@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://hub.howlerops.com/v1/ui/schema/theme.json",
-  "title": "Sprite Machine theme",
-  "description": "~/.config/sprite-machine/ui/themes/<name>.json (docs/ux/standard.md §4, §11): nsh's theme format (the argument of nsh's setTheme()) over shadcn/ui's token names plus Sprite Machine's own. `cssVars.light` and `cssVars.dark` hold the colours of each appearance; `cssVars.theme` holds values both share (radii, text sizes, fonts, or a colour for both). A token left out keeps its default (defaults/theme.json). Colours: #rgb, #rrggbb, #rrggbbaa, rgb()/rgba(), hsl()/hsla(), oklch(). The hub and `sm ui check` refuse a theme whose text falls below 4.5:1 against the surfaces it sits on, or whose focus ring falls below 3:1.",
+  "title": "Laelaps theme",
+  "description": "~/.config/sprite-machine/ui/themes/<name>.json (docs/ux/standard.md §4, §11): nsh's theme format (the argument of nsh's setTheme()) over shadcn/ui's token names plus Laelaps's own. `cssVars.light` and `cssVars.dark` hold the colours of each appearance; `cssVars.theme` holds values both share (radii, text sizes, fonts, or a colour for both). A token left out keeps its default (defaults/theme.json). Colours: #rgb, #rrggbb, #rrggbbaa, rgb()/rgba(), hsl()/hsla(), oklch(). The hub and `sm ui check` refuse a theme whose text falls below 4.5:1 against the surfaces it sits on, or whose focus ring falls below 3:1.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -31,7 +31,7 @@
   },
   "$defs": {
     "colourToken": {
-      "description": "shadcn/ui's names (bg is background, fg is foreground, panel is sidebar/card, muted is muted-foreground, danger is destructive) and Sprite Machine's own (raised, border-strong, subtle, attention, attention-bg, working, diff-add, diff-del, scrim). The same names as the app's theme, ui/theme.json.",
+      "description": "shadcn/ui's names (bg is background, fg is foreground, panel is sidebar/card, muted is muted-foreground, danger is destructive) and Laelaps's own (raised, border-strong, subtle, attention, attention-bg, working, diff-add, diff-del, scrim). The same names as the app's theme, ui/theme.json.",
       "enum": [
         "background",
         "foreground",

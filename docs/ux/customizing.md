@@ -1,6 +1,6 @@
-# Make Sprite Machine yours
+# Make Laelaps yours
 
-Sprite Machine keeps its look and arrangement in plain files. You, or your coding agent, edit
+Laelaps keeps its look and arrangement in plain files. You, or your coding agent, edit
 them. `sm ui` and the desktop window read them directly; the web page and your phones get them
 when you push. The design is in [standard.md §11](standard.md#11-make-it-yours-the-app-your-agent-can-change).
 
@@ -14,7 +14,9 @@ sm ui path        # prints the folder
 The folder is `$XDG_CONFIG_HOME/sprite-machine/ui` (usually `~/.config/sprite-machine/ui`, on
 macOS too), or `%APPDATA%\sprite-machine\ui` on Windows. `sm ui init` never replaces a file you
 have; `sm ui init --force` does, and copies the old one to `.sm-ui-backup/` first. When `git` is
-installed the folder becomes a git repository with a first commit.
+installed the folder becomes a git repository with a first commit. The folder keeps the
+app's old name, `sprite-machine`, so existing setups keep working. `laelaps ui …` is the same
+as `sm ui …`.
 
 ## Change something
 

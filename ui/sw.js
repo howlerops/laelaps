@@ -160,7 +160,7 @@ async function showPush(event) {
     },
     actions: actions.map((a) => ({ action: a.action, title: a.title })),
   };
-  await self.registration.showNotification(typeof data.title === 'string' && data.title ? data.title : 'Sprite Machine', options);
+  await self.registration.showNotification(typeof data.title === 'string' && data.title ? data.title : 'Laelaps', options);
 }
 
 self.addEventListener('push', (event) => {

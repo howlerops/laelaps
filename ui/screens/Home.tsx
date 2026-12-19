@@ -179,7 +179,7 @@ export function HomeSidebar(props: { onPalette: () => void; onSignOut: () => voi
       header={
         <View class="h-12 flex-row items-center gap-2 pl-4 pr-2">
           <AppMark />
-          <Text class="flex-1 truncate text-row font-semibold text-foreground">Sprite Machine</Text>
+          <Text class="flex-1 truncate text-row font-semibold text-foreground">Laelaps</Text>
           <BaseButton
             testID="palette-open"
             accessibilityLabel={`Search and commands, ${paletteKey()}`}
@@ -331,7 +331,7 @@ export function PhoneHome(props: { onSignOut: () => void }) {
       <View class="gap-6 px-4 pb-10 pt-4">
         <View class="flex-row items-center gap-3">
           <View class="flex-1 gap-0.5">
-            <Display>Sprite Machine</Display>
+            <Display>Laelaps</Display>
             <Meta>{org() ? `${who()} · ${org()}` : who()}</Meta>
           </View>
           <AccountMenu compact onSignOut={props.onSignOut} />

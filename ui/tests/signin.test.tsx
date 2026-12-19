@@ -11,6 +11,7 @@ test("asks for the hub address first and keeps it", async () => {
   await app.press("id:hub-save");
   await app.waitFor("text:Hub: hub.example.com");
   await app.waitFor("text:Email me a link");
+  await app.waitFor("text:Sign in to Laelaps");
 });
 
 test("an entry that is no email address is refused without a request", async () => {

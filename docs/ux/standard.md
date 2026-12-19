@@ -1,4 +1,4 @@
-# Sprite Machine UX/UI standard
+# Laelaps UX/UI standard
 
 Status: **draft for review** (2026-12-18). Every screen in `ui/` (the hub's web page, `sm ui` in a
 terminal, the desktop window) follows this document. A change that adds or alters a screen
@@ -129,7 +129,7 @@ Letter tiles (spaces, machines) take a stable hue from the name: one of eight mu
 
 ```
 ┌──────────────────────┬──────────────────────────────────────────────┐
-│ ◧ Sprite Machine  ⌘K │  Session title                     ⋯   ✕   │
+│ ◧ Laelaps         ⌘K │  Session title                     ⋯   ✕   │
 │                      │  ~/code/website · macbook                    │
 │ Needs you        2   │ ─────────────────────────────────────────────│
 │  ● pricing page  4m  │  transcript (mono)                           │
@@ -162,7 +162,7 @@ Letter tiles (spaces, machines) take a stable hue from the name: one of eight mu
 A stack, as Rex's and Herdr's phone apps:
 
 1. **Home**:
-   - a large title ("Sprite Machine"), with the account avatar on the right;
+   - a large title ("Laelaps"), with the account avatar on the right;
    - grouped lists in status order: Needs you, Working, Idle; then Machines;
    - row: title, a muted status line, age right-aligned, and a status dot.
 2. **Detail**:
@@ -206,13 +206,33 @@ screen. Screens never set raw colours, sizes or radii.
 
 | Screen | Spec |
 | --- | --- |
-| **Sign in** | Centred card (max 380 px, `panel`, radius 12, padding 32): app mark, "Sign in to Sprite Machine" (28 px), muted "We'll email you a link.", Email field, primary pill "Email me a link" full width. Sent state: "Check your email", the address in `fg`, muted "The link works once and expires in 15 minutes.", ghost "Use a different email". No hub address on web; on native a muted "Hub: host · Change" link under the card. |
+| **Sign in** | Centred card (max 380 px, `panel`, radius 12, padding 32): app mark, "Sign in to Laelaps" (28 px), muted "We'll email you a link.", Email field, primary pill "Email me a link" full width. Sent state: "Check your email", the address in `fg`, muted "The link works once and expires in 15 minutes.", ghost "Use a different email". No hub address on web; on native a muted "Hub: host · Change" link under the card. |
 | **Home / Needs you** | Desktop: sidebar + empty main or the first item that needs you. Phone: grouped list. Empty: "Nothing needs you." in the main pane, muted. |
 | **Session** | Header: title, the "Needs you" pill while an approval is open, a mono "path · machine · agent" line (layout `session.meta`) with "Live", then Stop (while a run is on) and an overflow menu. Transcript (§6) with inline approval cards on wide screens; on phones an open approval comes up once as a bottom sheet and the transcript keeps a "Review" row (layout `session.approvalSheet`). Composer pinned to the bottom: `❯` mono input, attach and photo icon buttons, the "⌘↵ to send" hint on desktops, Send. Queued tasks and outbox items show as muted rows above it with "Queued", "Sending…" or "Failed · Retry"; attachments as chips. |
 | **Machines** | Sidebar sections on desktop (the machine's header row opens its page); a list on phones. The machine page: title with its presence dot, "Online · 3m ago", its sessions in state order (layout `machine.row`), an About group; header action "Add a computer" (secondary pill) opens the Approve a computer flow. |
 | **Approve a computer** | Dialog (sheet on phones): code field (OtpInput, 8 characters, `ABCD-EFGH`), "Check code" primary; then the request's origin (code, time, country, IP) in a muted panel and Deny / Approve. A code named by the opened link is only shown for comparison, never filled in. |
 | **Members** | Settings sub-page: rows with avatar letter, name, email in `muted` (when the hub sends one), role Select, an overflow menu with Remove (confirm dialog, destructive). No invites: GitHub sign-in, which accepted them, is gone. |
 | **Settings** | Sections: Notifications (Switch), Appearance (System / Dark / Light), Organization (Members), Account (Sign out). |
+
+### The app's name and mark
+
+The app is **Laelaps**: in the myth, the hound that never fails to catch what it hunts, and the
+destined counterpart of the Teumessian fox (Teumi, the mascot of modron, the coding-agent harness
+it sits beside). Laelaps is the watcher that catches everything that needs you, on every machine.
+
+- **Mark today:** the `AppMark` tile (`ui/components/Button.tsx`): an "L" in `primary-fg` on
+  `primary`, 20 px in the sidebar header and 32 px on the sign-in card; a plain "L" in the
+  terminal.
+- **Mark to come:** a hound drawn the way Teumi is: a 16 × 16 pixel sprite, flat colours, a dark
+  outline, one gold accent (Teumi wears a gold diadem; Laelaps would wear a gold collar), and a
+  6 × 2 badge for the terminal's status row. `ui/icons/hound.svg` is a first one-colour cut (a
+  running hound, tinted like the icons) behind `AppMark`'s `glyph="hound"`; it is not the default
+  until it holds up at 20 px next to Teumi. The TODO is in `AppMark`.
+- **Names that stay** (changing them would break installs, sign-ins or scripts): the command `sm`
+  (`laelaps` is the same program), the nsh app id `dev.howlerops.spritemachine.ui` and its URL
+  scheme `dev.howlerops.spritemachine`, the UI folder `~/.config/sprite-machine/ui`, the `SM_*`
+  environment variables, the Keychain service `sm`, token prefixes, and the repository, crate and
+  Worker names.
 
 ## 8. Copy
 
@@ -241,7 +261,7 @@ motion honoured.
 
 ## 11. Make it yours: the app your agent can change
 
-Like Herdr, Sprite Machine keeps its look and arrangement in plain files, with an `AGENTS.md`
+Like Herdr, Laelaps keeps its look and arrangement in plain files, with an `AGENTS.md`
 that explains them to the person's own coding agent. The person says what they want; their
 agent edits the files; the app picks the change up while it runs. Our standard (§2–§9) is
 the default the files start from, not a ceiling. How to use it: [customizing.md](customizing.md).
