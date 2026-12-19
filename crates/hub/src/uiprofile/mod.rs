@@ -1,6 +1,6 @@
 //! The person's UI profile (docs/ux/standard.md §11, client-api.md §5.17): the declarative files
-//! of `~/.config/sprite-machine/ui` (settings, keys, themes, layouts, commands) as one JSON
-//! document per user, which `sm ui push` uploads and the web and phone apps load after sign-in.
+//! of `~/.config/laelaps/ui` (settings, keys, themes, layouts, commands) as one JSON
+//! document per user, which `laelaps ui push` uploads and the web and phone apps load after sign-in.
 //!
 //! - `GET /v1/ui/profile`: `200 {profile, version, updated_at_ms, etag}` with an `ETag`, `304`
 //!   for a matching `If-None-Match`, or `404` (the client uses the defaults).

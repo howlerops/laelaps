@@ -577,7 +577,11 @@ fn command_problems() {
             { "id": "b", "title": "B", "run": { "prompt": "", "session": "elsewhere" } },
             { "id": "c", "title": "C", "run": { "shell": "rm -rf /" } },
             { "id": "d", "title": "D", "run": { "sm": ["x"], "prompt": "y" } },
-            { "title": "E", "run": { "sm": [1] } }
+            { "title": "E", "run": { "sm": [1] } },
+            // `laelaps` is the same program as `sm` (UX-006c): either key, not both.
+            { "id": "f", "title": "F", "run": { "laelaps": ["ui", "check"] } },
+            { "id": "g", "title": "G", "run": { "laelaps": [] } },
+            { "id": "h", "title": "H", "run": { "laelaps": ["x"], "sm": ["y"] } }
         ],
     }));
     assert_eq!(
@@ -590,6 +594,8 @@ fn command_problems() {
             "/commands/3/run/prompt",
             "/commands/4/id",
             "/commands/4/run/sm/0",
+            "/commands/6/run/laelaps",
+            "/commands/7/run/sm",
         ]
     );
 }

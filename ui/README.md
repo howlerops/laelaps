@@ -3,7 +3,7 @@
 These are our own screens: one TSX app built with [nsh](https://nsh.dev) 0.9.0. It runs as:
 
 - the hub's web page at `/`;
-- a terminal app through `sm ui`, for example in a Herdr pane;
+- a terminal app through `laelaps ui`, for example in a Herdr pane;
 - a desktop window.
 
 It shows sign-in, the inbox of sessions across machines, a session's transcript and composer,
@@ -14,10 +14,10 @@ that document in the same PR.
 ## Run
 
 ```sh
-sm ui                        # in this terminal (nsh run ui --target tui)
-sm ui --target web           # in a browser; desktop: --target macos|linux|windows|gpui
-sm ui --safe                 # built-in theme and layout, no mods
-sm ui --hub <hub URL>        # pick the hub; default: this machine's `sm login`
+laelaps ui                        # in this terminal (nsh run ui --target tui)
+laelaps ui --target web           # in a browser; desktop: --target macos|linux|windows|gpui
+laelaps ui --safe                 # built-in theme and layout, no mods
+laelaps ui --hub <hub URL>        # pick the hub; default: this machine's `laelaps login`
 ```
 
 `sm` finds the sources in this order:
@@ -76,7 +76,7 @@ and rules are in [docs/ux/standard.md](../docs/ux/standard.md) §4.
 
 ## Profile and mods
 
-A person can change the look and arrangement with files in `~/.config/sprite-machine/ui`:
+A person can change the look and arrangement with files in `~/.config/laelaps/ui`:
 
 - settings
 - keys
@@ -87,7 +87,7 @@ A person can change the look and arrangement with files in `~/.config/sprite-mac
 `config/profile.ts` applies them over the defaults one layer at a time. A layer that fails its
 checks is skipped with a toast. Where the files come from depends on the host:
 
-- The terminal and desktop hosts read the folder (`SM_UI_CONFIG_DIR`) and poll it.
+- The terminal and desktop hosts read the folder (`LAELAPS_UI_CONFIG_DIR`, or the old `SM_UI_CONFIG_DIR`) and poll it.
 - The web page and phones fetch the synced copy from `GET /v1/ui/profile`.
 
 Mods (`mods/<slot>/<name>.js`) run only on the local hosts, each in its own sandbox. The web

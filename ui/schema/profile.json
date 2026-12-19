@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://hub.howlerops.com/v1/ui/schema/profile.json",
   "title": "Laelaps UI profile",
-  "description": "The person's synced UI (docs/ux/standard.md §11.2): the declarative files of ~/.config/sprite-machine/ui in one document, as `sm ui push` uploads it (PUT /v1/ui/profile) and the web and phone apps load it. At most 256 KB. Themes and layouts are keyed by file name (themes/<name>.json, layouts/<name>.json); commands are every commands/*.json entry. The hub also refuses: a theme below the accessibility floor, a layout that hides Needs you, settings naming a theme or layout the profile lacks, keys bound twice or naming a missing command, and values shaped like secrets.",
+  "description": "The person's synced UI (docs/ux/standard.md §11.2): the declarative files of ~/.config/laelaps/ui in one document, as `sm ui push` uploads it (PUT /v1/ui/profile) and the web and phone apps load it. At most 256 KB. Themes and layouts are keyed by file name (themes/<name>.json, layouts/<name>.json); commands are every commands/*.json entry. The hub also refuses: a theme below the accessibility floor, a layout that hides Needs you, settings naming a theme or layout the profile lacks, keys bound twice or naming a missing command, and values shaped like secrets.",
   "type": "object",
   "additionalProperties": false,
   "required": ["version"],

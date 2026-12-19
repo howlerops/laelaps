@@ -1,6 +1,7 @@
 // The person's UI folder on a local host (standard §11.1: `sm ui` in a terminal, the desktop
-// window): `~/.config/sprite-machine/ui`, or `SM_UI_CONFIG_DIR`, which `sm ui` always sets. The app
-// reads it with nsh's fs (nsh.json grants read access to that folder only) and builds the same
+// window): `~/.config/laelaps/ui` (the pre-Laelaps `~/.config/sprite-machine/ui` while only that
+// one exists), or `LAELAPS_UI_CONFIG_DIR` / `SM_UI_CONFIG_DIR`, which `sm ui` always sets. The app
+// reads it with nsh's fs (nsh.json grants read access to those two folders only) and builds the same
 // profile document `sm ui push` uploads, by the same rules as the CLI (crates/runner/src/uiconfig/
 // files.rs `assemble`):
 //
@@ -46,15 +47,40 @@ function env(name: string): string {
   }
 }
 
-/** The folder: `SM_UI_CONFIG_DIR`, else `~/.config/sprite-machine/ui`; null where there is no home. */
-export function folderPath(): string | null {
-  const given = env("SM_UI_CONFIG_DIR").replace(/\/+$/, "");
-  if (given) return given;
+/** The folder before the app was Laelaps (UX-006c): still used while it is the only one. */
+const LEGACY_DIR = /\/\.config\/sprite-machine\/ui$/;
+
+export type FolderPlace = {
+  path: string;
+  /** The pre-Laelaps `~/.config/sprite-machine/ui`: the app says once that `laelaps ui migrate`
+   * moves it. */
+  legacy: boolean;
+};
+
+/** The folder: `LAELAPS_UI_CONFIG_DIR` (or the old name, `SM_UI_CONFIG_DIR`), which `sm ui` always
+ * sets; else `~/.config/laelaps/ui`, or `~/.config/sprite-machine/ui` while only that one exists;
+ * null where there is no home. */
+export async function findFolder(io: Pick<FolderIo, "readdir"> = nshFs, given = env("LAELAPS_UI_CONFIG_DIR") || env("SM_UI_CONFIG_DIR"), home?: string): Promise<FolderPlace | null> {
+  const chosen = given.replace(/\/+$/, "");
+  if (chosen) return { path: chosen, legacy: LEGACY_DIR.test(chosen) };
+  let base: string;
   try {
-    return `${homedir().replace(/\/+$/, "")}/.config/sprite-machine/ui`;
+    base = `${(home ?? homedir()).replace(/\/+$/, "")}/.config`;
   } catch {
     return null;
   }
+  const fresh = `${base}/laelaps/ui`;
+  const old = `${base}/sprite-machine/ui`;
+  const there = async (dir: string) => {
+    try {
+      await io.readdir(dir);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  if (!(await there(fresh)) && (await there(old))) return { path: old, legacy: true };
+  return { path: fresh, legacy: false };
 }
 
 const jsonFiles = async (io: FolderIo, dir: string): Promise<string[]> => {

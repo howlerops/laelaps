@@ -350,7 +350,7 @@ export function PhoneHome(props: { onSignOut: () => void }) {
               >
                 <If when={machines().length === 0 && loaded()}>
                   <View class="px-4 py-3">
-                    <Note>No machines yet. Run `sm login` and `sm rc` on a computer.</Note>
+                    <Note>No machines yet. Run `laelaps login` and `laelaps rc` on a computer.</Note>
                   </View>
                 </If>
                 <Each of={machines()} key={(m) => m.machine_id}>
