@@ -17,6 +17,8 @@
 //! | `PUT /v1/workspaces/{id}/credentials/{binding}` `{host, paths, header, format?, source}` | session token, admin; audited: binds a credential for the outbound handler to inject |
 //! | `DELETE /v1/workspaces/{id}/credentials/{binding}` | session token, admin; audited              |
 //!
+//! | `POST /internal/workspaces/{id}/wake` `{org_id, machine_id}` | none: only the hub's Machine DO reaches it (this Worker has no public URL and the hub forwards no `/internal` path); wakes the sleeping workspace of a sandbox machine a command was queued for, as its owner (M1A-010b) |
+//!
 //! Starts and wakes resolve the workspace's credential bindings (`credentials::resolve`); an org
 //! credential needs this Worker's master key (`MASTER_KEY`, as the hub's).
 
@@ -45,6 +47,10 @@ pub fn workspace_routes() -> Router<AppState> {
             post(runner).delete(runner),
         )
         .route("/v1/workspaces/{workspace_id}/runner/wake", post(runner))
+        .route(
+            "/internal/workspaces/{workspace_id}/wake",
+            post(wake_for_message),
+        )
         .route("/v1/workspaces", post(workspaces).get(workspaces))
         .route(
             "/v1/workspaces/{workspace_id}",
@@ -253,6 +259,46 @@ fn header(headers: &HeaderMap, name: &str) -> Option<String> {
         .get(name)
         .and_then(|value| value.to_str().ok())
         .map(str::to_owned)
+}
+
+/// `POST /internal/workspaces/{id}/wake` (M1A-010b): the Machine DO of a sandbox machine whose
+/// runner is away had a command pushed to it. Wakes the workspace if it sleeps
+/// (`credential::wake_for_message`); answers `{woke, wake?|reason?}`.
+#[worker::send]
+async fn wake_for_message(
+    State(env): State<AppState>,
+    Path(workspace_id): Path<String>,
+    req: Request,
+) -> Response {
+    let result = async {
+        let (headers, body) = read_body(req).await?;
+        let field = |name: &str| {
+            body.get(name)
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .ok_or_else(|| ApiError::invalid_request(format!("{name} is missing")))
+        };
+        let (org_id, machine_id) = (field("org_id")?, field("machine_id")?);
+        let database = database(&env)?;
+        let db = D1::new(&database);
+        let object = crate::workspace_do::credential::workspace_object(&org_id, &workspace_id);
+        let workspace = crate::workspace_do::binding::WorkspaceDoBinding::new(&env, &object);
+        crate::workspace_do::credential::wake_for_message(
+            &db,
+            &DoControl { env: &env },
+            &workspace,
+            &org_id,
+            &workspace_id,
+            &machine_id,
+            keys(&env).await.as_ref(),
+            worker::Date::now().as_millis(),
+            &request_id_of(&headers),
+        )
+        .await
+        .map(|woken| woken.to_json())
+    }
+    .await;
+    respond(result, StatusCode::OK)
 }
 
 #[derive(Clone, Copy)]

@@ -1197,6 +1197,8 @@ items:
     size: M
     risk: medium
     deps: [M1A-010, M4-002]
+    status: done
+    evidence: 'A command pushed to a sandbox machine whose runner is away asks, once per sleep (keepalive::WakeGate, again after 2 min), the A2A Worker''s internal route POST /internal/workspaces/{id}/wake (hub forwards no /internal path; the A2A Worker has no public URL). credential::wake_for_message wakes a running cloud workspace that sleeps as its owner while they are admin (new credential, resume token kept, credentials re-resolved), audited workspace.runner_wake trigger message with no device; a stopped, queued or missing workspace, an owner who lost admin, or an awake one is left alone; a failed wake revokes the new credential. The command waits in the outbox and goes down at hello. Tests: cargo test -p hub --test workspace_credential (6 new: wake as owner then the queued prompt goes down, asking twice wakes once, stopped/queued/no row left, owner not admin, foreign machine 400, failed wake revokes), keepalive WakeGate unit tests (3). Paths differ: crates/hub/src/workspace_do/{credential,keepalive,routes}.rs and crates/hub/src/do/machine.rs. Hub gzip +886 (local wasm-release).'
     paths:
       - 'crates/hub/src/workspaces/**'
       - 'crates/hub/src/do/machine.rs'
