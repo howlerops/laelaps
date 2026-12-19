@@ -22,8 +22,9 @@ ANDROID_SHA256_CERT_FINGERPRINTS = ""
 # it at GET /v1/push/vapid-public-key. Without the secret that route answers 503 (M2-011b).
 # The `sub` claim of the VAPID JWT: a contact for the push service operators.
 VAPID_SUBJECT = "mailto:push@sprite-machine.invalid"
-# The hub's public origin, used in the email sign-in link (auth::email). Empty = the request's own
-# Host (http for loopback), which is right for wrangler dev on any port.
+# The hub's public origin, used in the email sign-in link (auth::email) and the `sm login`
+# approval page (devices). Empty = the request's own Host (http for loopback), which is right for
+# wrangler dev on any port.
 HUB_PUBLIC_URL = ""
 # SIGNIN_EMAIL, the one address the email sign-in lets in, is never in this file (the repo is
 # public): production sets it as a Worker secret, scripts/hub-test.sh passes a made-up one with
@@ -198,10 +199,15 @@ DEV_FIXTURES = "1"
 # Worker `sm-hub-flows-production` (crates/flows-worker) deployed first.
 
 [env.production]
-# The hub's own hostname (a Custom Domain: Cloudflare makes the DNS record and the certificate).
+# The hub's hostnames (Custom Domains: Cloudflare makes the DNS records and the certificates).
+# laelaps.howlerops.com is the canonical address (HUB_PUBLIC_URL, UX-006b); hub.howlerops.com
+# keeps answering every route, so machines, CLIs and bookmarks set up with it keep working.
 # workers_dev stays on, so the workers.dev URL (the HUB_URL deploy health check) keeps answering;
 # with routes set, wrangler would otherwise turn it off.
-routes = [{ pattern = "hub.howlerops.com", custom_domain = true }]
+routes = [
+  { pattern = "laelaps.howlerops.com", custom_domain = true },
+  { pattern = "hub.howlerops.com", custom_domain = true },
+]
 workers_dev = true
 # Same as the top-level [build] (a build command is not inherited into an environment).
 build = { command = "env ${HUB_WASM_TARGET_DIR:+CARGO_TARGET_DIR=$HUB_WASM_TARGET_DIR} worker-build --profile wasm-release && ${HUB_STRIP_BIN:-${CARGO_TARGET_DIR:-../../target}/debug/cli} wasm strip-names build/index_bg.wasm && bash ../../scripts/hub-assets.sh" }
@@ -217,9 +223,10 @@ ANDROID_SHA256_CERT_FINGERPRINTS = ""
 # address stays out of this public repo: `wrangler secret put VAPID_SUBJECT --env production`.
 # The hub reads it with env.var(), which returns secrets too. Do not add it here: a var and a
 # secret with the same name clash on deploy.
-# The email sign-in link's origin. SIGNIN_EMAIL is a Worker secret (`wrangler secret put
-# SIGNIN_EMAIL --env production`), never here.
-HUB_PUBLIC_URL = "https://hub.howlerops.com"
+# The canonical origin: the email sign-in link and the `sm login` approval page
+# (verification_uri) use it whichever hostname the request came in on. SIGNIN_EMAIL is a Worker
+# secret (`wrangler secret put SIGNIN_EMAIL --env production`), never here.
+HUB_PUBLIC_URL = "https://laelaps.howlerops.com"
 
 [[env.production.send_email]]
 name = "EMAIL"

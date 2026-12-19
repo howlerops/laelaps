@@ -125,18 +125,6 @@ fn respond(result: Result<Value, ApiError>, ok: StatusCode) -> Response {
     }
 }
 
-/// The hub's public origin, from the request's own `Host`: where the person opens the
-/// verification page. Plain `http` only for loopback (local dev).
-fn base_url(headers: &HeaderMap) -> String {
-    let host = headers
-        .get("host")
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or("localhost");
-    let local =
-        host.starts_with("127.0.0.1") || host.starts_with("localhost") || host.starts_with("[::1]");
-    format!("{}://{host}", if local { "http" } else { "https" })
-}
-
 #[worker::send]
 async fn code(State(env): State<AppState>, req: Request) -> Response {
     let result = async {
@@ -152,7 +140,9 @@ async fn code(State(env): State<AppState>, req: Request) -> Response {
             .and_then(|value| value.to_str().ok());
         service::start(
             &D1::new(&database),
-            &base_url(&headers),
+            // The canonical origin (`HUB_PUBLIC_URL`, else the request's `Host`), so a machine
+            // paired through an older hostname is approved where the person is signed in.
+            &crate::auth::routes::hub_origin(&env, &headers),
             client_ip,
             country,
             now_ms(),
