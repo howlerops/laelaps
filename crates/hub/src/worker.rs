@@ -19,7 +19,7 @@
 //!   `notify/routes.rs`).
 //! - `/v1/ui/profile...`: the person's UI profile, handed to the A2A Worker like the A2A routes
 //!   (`a2a/forward.rs`, served by `uiprofile/routes.rs` there).
-//! - `/v1/workspaces/...`: the workspace runner routes, handed on the same way (served by
+//! - `/v1/workspaces/{id}/runner...`: the workspace runner routes, handed on the same way (served by
 //!   `workspace_do/routes.rs` there).
 //! - anything else: `404` with the client-api.md §4 error body.
 //!

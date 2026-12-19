@@ -36,8 +36,10 @@ pub fn routes() -> Router<AppState> {
         // The UI profile (M7-016, `uiprofile`): its check is too big for the hub's bundle.
         .route("/v1/ui/profile", any(forward))
         .route("/v1/ui/profile/{*rest}", any(forward))
-        // The workspace runner routes (M1A-016, M0-011, `workspace_do::routes`), for room.
-        .route("/v1/workspaces/{*rest}", any(forward))
+        // The workspace runner routes (M1A-016, M0-011, `workspace_do::routes`), for room. Named
+        // one by one, not `/v1/workspaces/{*rest}`: the hub serves `/v1/workspaces/{id}/image`.
+        .route("/v1/workspaces/{workspace_id}/runner", any(forward))
+        .route("/v1/workspaces/{workspace_id}/runner/wake", any(forward))
 }
 
 #[worker::send]

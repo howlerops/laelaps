@@ -348,8 +348,8 @@ A2A Worker, or another side Worker).
 The next hub features (workspace create M4-002, auto-wake M1A-010, previews M1A-011) had no room:
 main was 1,046,305 bytes gzip'd in the CI tracer, 2,271 under the budget. The workspace runner
 routes (`POST`/`DELETE /v1/workspaces/{id}/runner`, `POST .../runner/wake`) moved to the A2A
-Worker (`crates/hub/src/workspace_do/routes.rs`, merged into `a2a_router`); the hub forwards
-`/v1/workspaces/{*rest}` like `/v1/ui/profile`. The A2A Worker gained the `WORKSPACE` binding
+Worker (`crates/hub/src/workspace_do/routes.rs`, merged into `a2a_router`); the hub forwards those
+three paths like `/v1/ui/profile` (named one by one: it keeps `/v1/workspaces/{id}/image`). The A2A Worker gained the `WORKSPACE` binding
 (`sm-workspace`) and already had `MACHINE` and `DB`. The Machine DO's keep-alive touch stays in
 the hub.
 
