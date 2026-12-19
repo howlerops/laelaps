@@ -1,4 +1,4 @@
-//! The `sm` runner (also installed as `laelaps`, src/bin/laelaps.rs): host modes (local, sandbox), tunnel client, TUI, pairing, server mode.
+//! The `laelaps` runner (also installed as its short name `sm`; src/bin/laelaps.rs runs this file): host modes (local, sandbox), tunnel client, TUI, pairing, server mode.
 
 use std::path::PathBuf;
 
@@ -15,23 +15,24 @@ use runner::tunnel::Timing;
 /// Crate name, used by the skeleton smoke test.
 pub const CRATE: &str = env!("CARGO_PKG_NAME");
 
-const USAGE: &str = "usage: sm [--rc [name]] [--permission-mode <mode>] [--agent <harness>] | sm login --hub <url> | sm logout | sm status | sm rc [flags] | \
-sm rc close <thread id> | sm trust <dir> | sm untrust <dir> | sm relay add|remove|list | sm mobile [--hub <url>] | sm doctor | \
-sm setup [provider] | sm ui [--hub <url>] [--target <t>] [--safe] | sm ui init|check|push|pull|reset|path|login|logout | sm connect <machine> <command> | \
-sm omp-bridge --listen <socket> | sm --host sandbox\n\
-`laelaps` is the same command: Laelaps is the app, `sm` its short name.";
-const CONNECT_USAGE: &str = "usage: sm connect <machine> <command...>";
-const DOCTOR_USAGE: &str = "usage: sm doctor";
-const SETUP_USAGE: &str = "usage: sm setup [provider]";
-const MOBILE_USAGE: &str = "usage: sm mobile [--hub <url>]";
-const LOGIN_USAGE: &str = "usage: sm login --hub <url> [--yes]";
-const LOGOUT_USAGE: &str = "usage: sm logout";
-const STATUS_USAGE: &str = "usage: sm status";
-const CLOSE_USAGE: &str = "usage: sm rc close <thread id>";
-const OMP_BRIDGE_USAGE: &str = "usage: sm omp-bridge --listen <socket> [--thread <id>]";
-const TRUST_USAGE: &str = "usage: sm trust <dir> | sm untrust <dir>";
+const USAGE: &str = "usage: laelaps [--rc [name]] [--permission-mode <mode>] [--agent <harness>] | laelaps login --hub <url> | laelaps logout | laelaps status | laelaps rc [flags] | \
+laelaps rc close <thread id> | laelaps trust <dir> | laelaps untrust <dir> | laelaps relay add|remove|list | laelaps mobile [--hub <url>] | laelaps doctor | \
+laelaps setup [provider] | laelaps ui [--hub <url>] [--target <t>] [--safe] | laelaps ui init|check|push|pull|reset|path|migrate|login|logout | laelaps connect <machine> <command> | \
+laelaps omp-bridge --listen <socket> | laelaps --host sandbox\n\
+`sm` is the same command, its short name: scripts and sandboxes keep calling `sm`.";
+const CONNECT_USAGE: &str = "usage: laelaps connect <machine> <command...>";
+const DOCTOR_USAGE: &str = "usage: laelaps doctor";
+const SETUP_USAGE: &str = "usage: laelaps setup [provider]";
+const MOBILE_USAGE: &str = "usage: laelaps mobile [--hub <url>]";
+const LOGIN_USAGE: &str = "usage: laelaps login --hub <url> [--yes]";
+const LOGOUT_USAGE: &str = "usage: laelaps logout";
+const STATUS_USAGE: &str = "usage: laelaps status";
+const CLOSE_USAGE: &str = "usage: laelaps rc close <thread id>";
+const OMP_BRIDGE_USAGE: &str = "usage: laelaps omp-bridge --listen <socket> [--thread <id>]";
+const TRUST_USAGE: &str = "usage: laelaps trust <dir> | laelaps untrust <dir>";
 const HOST_USAGE: &str = "usage: sm --host sandbox (inside a sandbox the hub started)";
-const RELAY_USAGE: &str = "usage: sm relay add <url> | sm relay remove <url> | sm relay list";
+const RELAY_USAGE: &str =
+    "usage: laelaps relay add <url> | laelaps relay remove <url> | laelaps relay list";
 
 pub(crate) fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -382,8 +383,11 @@ async fn run_ui(args: &[String]) -> Result<()> {
     if let Some(hub) = hub {
         command.env("SM_HUB", hub);
     }
-    if let Ok(folder) = uiconfig::folder() {
-        command.env(uiconfig::CONFIG_DIR_ENV, folder);
+    if let Ok(folder) = uiconfig::resolve() {
+        if let Some(hint) = folder.hint() {
+            eprintln!("{hint}");
+        }
+        command.env(uiconfig::CONFIG_DIR_ENV, folder.path);
     }
     if parsed.safe {
         command.env(uiconfig::SAFE_ENV, "1");

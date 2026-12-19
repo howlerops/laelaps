@@ -13,22 +13,23 @@ use crate::login::CredentialStore;
 use crate::login::flow::normalize_hub;
 
 pub const USAGE: &str = concat!(
-    "usage: sm ui [--hub <url>] [--target <t>] [--safe]   start the Laelaps app (--safe: built-in look, no mods)\n",
-    "       sm ui init [--force]              write the UI folder and its AGENTS.md\n",
-    "       sm ui check [--remote]            check every file (--remote: ask the hub too)\n",
-    "       sm ui push [--force]              check, commit, upload to the hub\n",
-    "       sm ui pull                        write the hub's copy into the folder\n",
-    "       sm ui reset [<file>] [--remote]   back to the defaults (--remote: delete the synced copy)\n",
-    "       sm ui path                        print the folder\n",
-    "       sm ui login [--email <address>]   sign in for push and pull (email link)\n",
-    "       sm ui logout\n",
-    "  --dir <folder> uses another folder; --hub <url> picks the hub (default: your sm ui login)\n",
-    "  `laelaps ui …` is the same command.",
+    "usage: laelaps ui [--hub <url>] [--target <t>] [--safe]   start the Laelaps app (--safe: built-in look, no mods)\n",
+    "       laelaps ui init [--force]              write the UI folder and its AGENTS.md\n",
+    "       laelaps ui check [--remote]            check every file (--remote: ask the hub too)\n",
+    "       laelaps ui push [--force]              check, commit, upload to the hub\n",
+    "       laelaps ui pull                        write the hub's copy into the folder\n",
+    "       laelaps ui reset [<file>] [--remote]   back to the defaults (--remote: delete the synced copy)\n",
+    "       laelaps ui path                        print the folder\n",
+    "       laelaps ui migrate                     move the folder from ~/.config/sprite-machine/ui to ~/.config/laelaps/ui\n",
+    "       laelaps ui login [--email <address>]   sign in for push and pull (email link)\n",
+    "       laelaps ui logout\n",
+    "  --dir <folder> uses another folder; --hub <url> picks the hub (default: your laelaps ui login)\n",
+    "  `sm ui …` is the same command (`sm` is the short name).",
 );
 
 /// The subcommands (anything else after `sm ui` is the app's flags).
 pub const SUBCOMMANDS: &[&str] = &[
-    "init", "check", "push", "pull", "reset", "path", "login", "logout",
+    "init", "check", "push", "pull", "reset", "path", "migrate", "login", "logout",
 ];
 
 pub fn is_subcommand(word: &str) -> bool {
@@ -61,6 +62,7 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
         "pull" => &["--dir", "--hub"],
         "reset" => &["--remote", "--dir", "--hub"],
         "path" => &["--dir"],
+        "migrate" => &[],
         "login" => &["--hub", "--email"],
         _ => &[],
     };
@@ -158,9 +160,33 @@ fn api(flag: Option<&str>, stores: &Stores) -> Result<HttpApi> {
 
 /// Runs a parsed subcommand, writing to `out`.
 pub async fn run(args: Args, stores: &Stores, out: &mut impl Write) -> Result<()> {
+    if args.command == "migrate" {
+        let folder = super::resolve()?;
+        match super::migrate(&folder)? {
+            super::Migrated::Moved => writeln!(
+                out,
+                "moved {} to {} (its git history too); a README in the old place points here",
+                folder.old.display(),
+                folder.new.display()
+            )?,
+            super::Migrated::NothingToMove => writeln!(
+                out,
+                "nothing to move: your UI folder is {}",
+                folder.path.display()
+            )?,
+        }
+        return Ok(());
+    }
     let dir = match &args.dir {
         Some(dir) => dir.clone(),
-        None => super::folder()?,
+        None => {
+            let folder = super::resolve()?;
+            if let Some(hint) = folder.hint() {
+                // stderr: `laelaps ui path` prints only the folder on stdout.
+                eprintln!("{hint}");
+            }
+            folder.path
+        }
     };
     let needs_folder = || -> Result<()> {
         if !dir.join("settings.json").is_file() && !dir.join("AGENTS.md").is_file() {

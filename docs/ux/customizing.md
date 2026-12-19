@@ -1,22 +1,31 @@
 # Make Laelaps yours
 
 Laelaps keeps its look and arrangement in plain files. You, or your coding agent, edit
-them. `sm ui` and the desktop window read them directly; the web page and your phones get them
+them. `laelaps ui` and the desktop window read them directly; the web page and your phones get them
 when you push. The design is in [standard.md §11](standard.md#11-make-it-yours-the-app-your-agent-can-change).
 
 ## Start
 
 ```sh
-sm ui init        # writes ~/.config/sprite-machine/ui and its AGENTS.md
-sm ui path        # prints the folder
+laelaps ui init        # writes ~/.config/laelaps/ui and its AGENTS.md
+laelaps ui path        # prints the folder
 ```
 
-The folder is `$XDG_CONFIG_HOME/sprite-machine/ui` (usually `~/.config/sprite-machine/ui`, on
-macOS too), or `%APPDATA%\sprite-machine\ui` on Windows. `sm ui init` never replaces a file you
-have; `sm ui init --force` does, and copies the old one to `.sm-ui-backup/` first. When `git` is
-installed the folder becomes a git repository with a first commit. The folder keeps the
-app's old name, `sprite-machine`, so existing setups keep working. `laelaps ui …` is the same
-as `sm ui …`.
+The folder is `$XDG_CONFIG_HOME/laelaps/ui` (usually `~/.config/laelaps/ui`, on
+macOS too), or `%APPDATA%\laelaps\ui` on Windows. `laelaps ui init` never replaces a file you
+have; `laelaps ui init --force` does, and copies the old one to `.sm-ui-backup/` first. When `git` is
+installed the folder becomes a git repository with a first commit. `sm ui …` is the same as
+`laelaps ui …` (`sm` is the short name).
+
+### A folder from before the rename
+
+Before the app was Laelaps the folder was `~/.config/sprite-machine/ui`. While that folder exists
+and `~/.config/laelaps/ui` does not, `laelaps ui` and the app keep using the old one and say so
+in one line. `laelaps ui migrate` moves it (git history included: it is a plain folder move) and
+leaves a `README.md` in `~/.config/sprite-machine/` saying where it went. Nothing moves on its
+own: an editor or a coding agent may have the folder open. When both folders exist the new one is
+used and `migrate` refuses to merge them. `LAELAPS_UI_CONFIG_DIR` (or its old name,
+`SM_UI_CONFIG_DIR`) points the app at any other folder.
 
 ## Change something
 
@@ -32,44 +41,46 @@ Or edit by hand:
 | `keys.json` | shortcuts: command id → keys (`"mod+k"`, `"g n"`, `null` to unbind) |
 | `themes/<name>.json` | a theme: only the tokens you change, per appearance |
 | `layouts/<name>.json` | sidebar sections and order, home groups, row fields, panes |
-| `commands/<name>.json` | palette entries that run an `sm` command or send a fixed prompt |
+| `commands/<name>.json` | palette entries that run a `laelaps` command (`{"laelaps": [...]}`, or `{"sm": [...]}`) or send a fixed prompt |
 
 `schema/` holds the JSON Schemas and `defaults/` the built-in values (`defaults/theme.json` is
-the built-in theme, called `default`). `sm` rewrites both; do not edit them.
+the built-in theme, called `default`). `laelaps` rewrites both; do not edit them.
 
 ## Check and apply
 
 ```sh
-sm ui check            # every problem as  file: /json/pointer: what to do
-sm ui login            # once: sign in by email (see below)
-sm ui push             # check, commit, upload; the web page and phones pick it up on next focus
+laelaps ui check            # every problem as  file: /json/pointer: what to do
+laelaps ui login            # once: sign in by email (see below)
+laelaps ui push             # check, commit, upload; the web page and phones pick it up on next focus
 ```
 
-`sm ui check` runs the hub's own check (the same Rust code), so what passes here passes there:
+`laelaps ui check` runs the hub's own check (the same Rust code), so what passes here passes there:
 the schemas, readable contrast (4.5:1 text, 3:1 focus ring, in both appearances), Needs you
-always visible, names that exist, and no secrets. `sm ui check --remote` also asks the hub.
+always visible, names that exist, and no secrets. `laelaps ui check --remote` also asks the hub.
 
-If you pushed from another computer since this folder last synced, `sm ui push` stops and says
-so. Run `sm ui pull` (it commits your files first, then writes the hub's copy, so
-`git diff HEAD~1` shows what changed), or `sm ui push --force` to replace the hub's copy.
+If you pushed from another computer since this folder last synced, `laelaps ui push` stops and says
+so. Run `laelaps ui pull` (it commits your files first, then writes the hub's copy, so
+`git diff HEAD~1` shows what changed), or `laelaps ui push --force` to replace the hub's copy.
 
 ## Undo
 
-- The last change: `git revert HEAD`, then `sm ui push`.
-- One file back to its default: `sm ui reset keys.json` (a theme or command file is removed).
-- Everything: `sm ui reset`. The old files go to `.sm-ui-backup/`.
-- The synced copy: `sm ui reset --remote`. The web page and phones go back to the defaults.
-- A broken look: `sm ui --safe` starts the app with the built-in theme and layout and no mods;
+- The last change: `git revert HEAD`, then `laelaps ui push`.
+- One file back to its default: `laelaps ui reset keys.json` (a theme or command file is removed).
+- Everything: `laelaps ui reset`. The old files go to `.sm-ui-backup/`.
+- The synced copy: `laelaps ui reset --remote`. The web page and phones go back to the defaults.
+- A broken look: `laelaps ui --safe` starts the app with the built-in theme and layout and no mods;
   on the web page add `?safe` to the address.
 
 ## Signing in for push and pull
 
-The UI profile belongs to you, not to a machine. `sm login` pairs a machine and stores a machine
-credential, which the hub does not accept for your profile. So `sm ui login` signs you in the way
+The UI profile belongs to you, not to a machine. `laelaps login` pairs a machine and stores a machine
+credential, which the hub does not accept for your profile. So `laelaps ui login` signs you in the way
 the app does: it asks the hub to mail you a sign-in link, and you paste the link (not shown on screen) (or the token
-after `token=`). The session lasts 7 days and is kept in the macOS Keychain or in
-`~/.config/sm/session.json` (mode 0600), never in the UI folder. `sm ui logout` ends it. The hub
-is `--hub <url>`, else the one you signed in to, else the one `sm login` paired with. For the
+after `token=`). The session lasts 7 days and is kept in the macOS Keychain (service `laelaps`)
+or in `~/.config/laelaps/session.json` (mode 0600), never in the UI folder. A session an older
+`sm` kept (Keychain service `sm`, `~/.config/sm/session.json`) is still found, and copied to the
+new place the first time; the old copy stays until `laelaps ui logout`, which ends both. The hub
+is `--hub <url>`, else the one you signed in to, else the one `laelaps login` paired with. For the
 Howlerops hub that is `https://laelaps.howlerops.com`; a session or pairing made with
 `https://hub.howlerops.com` keeps working (it is the same hub), and the mailed link opens on the
 new address either way: paste it as it is.
@@ -81,8 +92,8 @@ For scripts and CI, `SM_SESSION_TOKEN` (with `--hub`) is used instead of the sto
 
 A mod is a small JavaScript file that adds to one place in the app: a badge at the end of each
 session row, buttons in a session's header, a line above the composer, a section on the home, or
-palette entries. Mods run only in the local app (`sm ui` in a terminal, the desktop window). They
-never run on the web page or your phones, and `sm ui push` never uploads them.
+palette entries. Mods run only in the local app (`laelaps ui` in a terminal, the desktop window). They
+never run on the web page or your phones, and `laelaps ui push` never uploads them.
 
 ```
 mods/
@@ -96,7 +107,7 @@ mods/
 Each `mods/<slot>/<name>.js` exports one function. The app calls it with plain data (the session,
 its machine, the time) about once a second and whenever something changes, and draws what it
 returns (a text and a tone, or buttons that send a prompt or run a palette command) with its own
-components. `sm ui init` writes this one, turned off, as
+components. `laelaps ui init` writes this one, turned off, as
 `mods/sidebar.row.trailing/timer.js.example`; rename it to `timer.js` and every working session
 shows how long it has been working:
 
@@ -121,7 +132,7 @@ Each mod runs in a sandbox of its own: the language's built-ins only, no network
 timers or access to the app, 16 MB of memory and 50 ms per call. A mod that does not load, throws,
 runs too long or returns the wrong shape is turned off with a message naming it; saving the file
 loads it again. Settings › Your UI lists your mods, each with an on/off switch (kept on this
-computer). `sm ui --safe` starts the app with no mods. `AGENTS.md` has every slot's data and
+computer). `laelaps ui --safe` starts the app with no mods. `AGENTS.md` has every slot's data and
 what it may return.
 
 A mod may have a manifest, `mods/<slot>/<name>.json`: `{"permissions": []}`. For now no
@@ -132,6 +143,7 @@ of its file.
 
 ## For the app (UI side)
 
-`sm ui` (no subcommand) starts the nsh app with `SM_UI_CONFIG_DIR` set to the folder, and with
-`SM_UI_SAFE=1` when started as `sm ui --safe`. The app reads the declarative files from that
+`laelaps ui` (no subcommand) starts the nsh app with `LAELAPS_UI_CONFIG_DIR` set to the folder, and
+with `LAELAPS_UI_SAFE=1` when started as `laelaps ui --safe` (the app still reads the old names,
+`SM_UI_CONFIG_DIR` and `SM_UI_SAFE`). The app reads the declarative files from that
 folder over its built-in defaults, and in safe mode ignores them and loads no mods.

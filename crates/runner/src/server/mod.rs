@@ -234,7 +234,7 @@ fn parse_duration(text: &str) -> Option<Duration> {
     n.checked_mul(factor).map(Duration::from_secs)
 }
 
-pub const RC_USAGE: &str = "usage: sm rc [--hub <url>] [--spawn same-dir|worktree] [--capacity <n>] \
+pub const RC_USAGE: &str = "usage: laelaps rc [--hub <url>] [--spawn same-dir|worktree] [--capacity <n>] \
 [--permission-mode default|acceptEdits|plan|bypassPermissions] [--name-prefix <prefix>] \
 [--idle-timeout <n>[s|m|h]] [-c|--continue] [--allow-remote-terminal] [--allow-connect]";
 

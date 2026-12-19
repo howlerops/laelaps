@@ -1,14 +1,14 @@
 # Laelaps UI: notes for a coding agent
 
 This folder is the person's Laelaps UI. It is plain JSON. You may change it when they ask.
-`sm ui init` wrote it. The app reads it: `sm ui` and the desktop window on save, the web page and
-the phones after `sm ui push`.
+`laelaps ui init` wrote it. The app reads it: `laelaps ui` and the desktop window on save, the web page and
+the phones after `laelaps ui push`.
 
 Rules, in short:
 
 - Edit only the files in the table below. Keep each file valid against its schema.
-- Run `sm ui check` after every change. Fix every line it prints. It exits non-zero on problems.
-- Run `sm ui push` to apply the change to the web page and the phones.
+- Run `laelaps ui check` after every change. Fix every line it prints. It exits non-zero on problems.
+- Run `laelaps ui push` to apply the change to the web page and the phones.
 - Never put a token, password, key or other secret in any file. The hub refuses them.
 - Never hide Needs you. Keep text readable (contrast rules below).
 
@@ -23,7 +23,7 @@ Rules, in short:
 | `commands/<name>.json` | palette entries: `{"commands": [...]}` | `schema/commands.json` |
 | `mods/<slot>/<name>.js` | code mods, local only (see Mods below) | none |
 
-Written by `sm`, do not edit (`sm ui init` rewrites them):
+Written by `sm`, do not edit (`laelaps ui init` rewrites them):
 
 - `schema/*.json`: local copies of the schemas. The hub serves the same files at
   `{{SCHEMA_BASE}}<file>.json` (for example `{{SCHEMA_BASE}}theme.json`).
@@ -99,7 +99,7 @@ and `-`, at most 64. `title`: 1–80 characters. `run` is one of:
 
 At most 100 commands in all.
 
-## Guard rails (`sm ui check` and the hub refuse these)
+## Guard rails (`laelaps ui check` and the hub refuse these)
 
 - **Contrast.** In each appearance, with your theme laid over the defaults: `foreground`,
   `muted-foreground`, `attention`, `working` and `destructive` need at least 4.5:1 against
@@ -118,23 +118,23 @@ At most 100 commands in all.
 
 ## Check, apply, undo
 
-- `sm ui check`: checks every file the way the hub will. Each problem is one line:
+- `laelaps ui check`: checks every file the way the hub will. Each problem is one line:
   `file: /json/pointer: what to do`. `(whole file)` means the file itself. Exit code 0 means clean.
-  `sm ui check --remote` asks the hub too (needs `sm ui login`).
-- `sm ui push`: checks, commits the folder to git, and uploads it. The web page and the phones
+  `laelaps ui check --remote` asks the hub too (needs `laelaps ui login`).
+- `laelaps ui push`: checks, commits the folder to git, and uploads it. The web page and the phones
   pick it up the next time they come into focus. If someone pushed from another computer, it
-  stops and says to run `sm ui pull` first.
-- `sm ui pull`: commits what is here, then writes the hub's copy into the files.
+  stops and says to run `laelaps ui pull` first.
+- `laelaps ui pull`: commits what is here, then writes the hub's copy into the files.
 - Undo: this folder is a git repository. `git log` shows each change. `git revert HEAD` undoes
-  the last one; then `sm ui push`.
-- `sm ui reset <file>`: that file back to its default (a theme, extra layout or command file is
-  removed). `sm ui reset`: every file back to the defaults. A copy goes to `.sm-ui-backup/`.
-- `sm ui reset --remote`: deletes the synced profile; the web page and phones use the defaults.
-- `sm ui path`: prints this folder.
+  the last one; then `laelaps ui push`.
+- `laelaps ui reset <file>`: that file back to its default (a theme, extra layout or command file is
+  removed). `laelaps ui reset`: every file back to the defaults. A copy goes to `.sm-ui-backup/`.
+- `laelaps ui reset --remote`: deletes the synced profile; the web page and phones use the defaults.
+- `laelaps ui path`: prints this folder.
 
 ## Safe mode
 
-If the app looks broken, `sm ui --safe` starts it with the built-in theme and layout and no mods.
+If the app looks broken, `laelaps ui --safe` starts it with the built-in theme and layout and no mods.
 On the web page, add `?safe` to the address. A file that fails its schema is skipped with a
 message naming it; the app never goes blank.
 
@@ -144,8 +144,8 @@ A mod is a small JavaScript module, `mods/<slot>/<name>.js`, that adds to one pl
 the app. Write one only when the person asks for something the JSON files cannot do (a timer, a
 count, a button). Rules:
 
-- **Local only.** Mods run in `sm ui` (terminal) and the desktop window. They never run on the web
-  page or the phones, and `sm ui push` never uploads them (the hub refuses a profile with mods).
+- **Local only.** Mods run in `laelaps ui` (terminal) and the desktop window. They never run on the web
+  page or the phones, and `laelaps ui push` never uploads them (the hub refuses a profile with mods).
 - **Data in, data out.** The module's `export default` is a function. The app calls it with a
   snapshot (plain data) and draws what it returns with its own components. A mod cannot draw
   markup, read the screen or change the app's data.
@@ -156,7 +156,7 @@ count, a button). Rules:
   shape is turned off with a message naming it ("Mod sidebar.row.trailing/timer is off: …").
   Saving the file loads it again. Settings › Your UI lists every mod with an on/off switch.
 - **Called often.** About once a second and whenever the data changes. Keep it fast and pure.
-- **Safe mode** (`sm ui --safe`) loads no mods.
+- **Safe mode** (`laelaps ui --safe`) loads no mods.
 - Names: lower case letters, digits and `-`, at most 40, like the other files. 64 KB at most.
 - `mods/<slot>/<name>.json` (optional) is the mod's manifest: `{"permissions": []}`. No
   permission can be granted yet; a mod whose manifest asks for one (`"network"`, `"files"`,
@@ -184,7 +184,7 @@ What each slot gets and returns (`session`, `machine` and `now` as below):
   `sidebar.toggle`, `needs-you.next`, `command:<your command id>`, `thread:<session id>`,
   `machine:<machine id>`. Not `signout`.
 
-`sm ui init` writes an example, turned off: `mods/sidebar.row.trailing/timer.js.example`. To turn it
+`laelaps ui init` writes an example, turned off: `mods/sidebar.row.trailing/timer.js.example`. To turn it
 on, rename it to `timer.js`. It shows how long each working session has been working:
 
 <!-- mod: sidebar.row.trailing/timer.js -->
@@ -207,7 +207,7 @@ export default function timer({ session, now }) {
 
 ## Worked examples
 
-Each example shows whole files. Write them, run `sm ui check`, then `sm ui push`.
+Each example shows whole files. Write them, run `laelaps ui check`, then `laelaps ui push`.
 
 <!-- example: hide Machines -->
 ### Hide Machines

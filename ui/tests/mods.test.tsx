@@ -44,7 +44,7 @@ const TIMER = `export default function timer({ session, now }) {
 }`;
 
 const HOME = "/home/ada";
-const DIR = `${HOME}/.config/sprite-machine/ui`;
+const DIR = `${HOME}/.config/laelaps/ui`;
 
 /** Stand-ins for the folder: `files` relative to the UI folder. */
 function folder(files: Record<string, string>) {
