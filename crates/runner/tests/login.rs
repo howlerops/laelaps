@@ -12,6 +12,7 @@ use std::time::Duration;
 use anyhow::{Result, anyhow};
 use futures_util::StreamExt;
 use runner::login::flow::normalize_hub;
+use runner::login::store::WithFallback;
 use runner::login::{
     Backend, Confirm, CredentialStore, Keychain, KeychainCredentials, Login, LoginError, Sleeper,
     login, logout, status,
@@ -465,6 +466,86 @@ fn the_file_fallback_is_0600_and_used_when_the_keychain_fails() {
 }
 
 #[test]
+fn the_old_keychain_service_is_read_copied_to_the_new_one_and_kept() {
+    // UX-006c: service `laelaps` in front, the old `sm` behind it.
+    let dir = TempDir::new().expect("dir");
+    let old = Arc::new(MemoryKeychain::default());
+    let new = Arc::new(MemoryKeychain::default());
+    Shared(Arc::clone(&old))
+        .set(&sample_login_json())
+        .expect("seed the old service");
+    let store = CredentialStore::with_keychain(
+        Box::new(WithFallback::new(
+            Box::new(Shared(Arc::clone(&new))),
+            Box::new(Shared(Arc::clone(&old))),
+            "Keychain service sm to laelaps (test)".to_owned(),
+        )),
+        dir.path().join("credential.json"),
+    );
+
+    assert_eq!(store.load().expect("load"), Some(sample_login()));
+    assert_eq!(
+        new.secret.lock().expect("secret").as_deref(),
+        Some(sample_login_json().as_str()),
+        "copied to the new service"
+    );
+    assert!(
+        old.secret.lock().expect("secret").is_some(),
+        "the old one is kept"
+    );
+
+    // Saves go to the new service only.
+    let mut other = sample_login();
+    other.machine_id = "mch_other".to_owned();
+    store.save(&other).expect("save");
+    assert_eq!(store.load().expect("load"), Some(other));
+    assert_eq!(
+        old.secret.lock().expect("secret").as_deref(),
+        Some(sample_login_json().as_str())
+    );
+
+    // A wipe (logout, revoke) forgets both.
+    store.wipe().expect("wipe");
+    assert!(new.secret.lock().expect("secret").is_none());
+    assert!(old.secret.lock().expect("secret").is_none());
+    assert_eq!(store.load().expect("load"), None);
+}
+
+#[test]
+fn the_old_credential_file_is_read_copied_and_kept_until_a_wipe() {
+    let dir = TempDir::new().expect("dir");
+    let old = dir.path().join("sm").join("credential.json");
+    let new = dir.path().join("laelaps").join("credential.json");
+    CredentialStore::file_only(old.clone())
+        .save(&sample_login())
+        .expect("an older sm saved here");
+    let store = CredentialStore::file_only(new.clone()).with_legacy_file(old.clone());
+
+    assert_eq!(store.load().expect("load"), Some(sample_login()));
+    assert_eq!(mode(&new), 0o600, "the copy is private too");
+    assert!(old.exists(), "the old file is kept");
+
+    // The new file wins from now on.
+    let mut other = sample_login();
+    other.machine_id = "mch_other".to_owned();
+    store.save(&other).expect("save");
+    assert_eq!(store.load().expect("load"), Some(other));
+
+    store.wipe().expect("wipe");
+    assert!(!new.exists() && !old.exists());
+    assert_eq!(store.load().expect("load"), None);
+}
+
+fn sample_login_json() -> String {
+    json!({
+        "hub": "https://hub.example",
+        "machine_id": "mch_abc",
+        "credential": CREDENTIAL,
+    })
+    .to_string()
+}
+
+#[test]
 fn a_working_keychain_holds_the_secret_and_no_file_is_written() {
     let dir = TempDir::new().expect("dir");
     let path = dir.path().join("credential.json");
@@ -576,7 +657,7 @@ async fn sm_login_without_a_hub_prints_usage() {
         .await
         .expect("run sm");
     assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("usage: sm login --hub"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("usage: laelaps login --hub"));
 }
 
 // ---- confirming the approving org (RFC 8628 §5.4) -------------------------------------------
@@ -888,7 +969,7 @@ async fn sm_status_and_sm_logout_use_the_forced_credential_file() {
 
     let output = sm(&["status", "extra"]).await.expect("run sm status");
     assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("usage: sm status"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("usage: laelaps status"));
 }
 
 #[cfg(target_os = "linux")]
@@ -900,7 +981,7 @@ async fn on_linux_the_login_persists_in_the_0600_file_across_processes() {
     let hub = FakeHub::start(vec![granted()]).await.with_interval(1);
     let dir = TempDir::new().expect("dir");
     let config = dir.path().join("config");
-    let file = config.join("sm").join("credential.json");
+    let file = config.join("laelaps").join("credential.json");
 
     let login_output = tokio::process::Command::new(env!("CARGO_BIN_EXE_sm"))
         .args(["login", "--hub", &hub.url, "--yes"])

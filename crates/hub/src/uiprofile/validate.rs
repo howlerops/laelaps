@@ -1028,7 +1028,7 @@ impl Checker {
             match command.get("run") {
                 None => self.problem(
                     &run_at,
-                    "a command needs run: {\"sm\": [args]} or {\"prompt\": \"…\"}",
+                    "a command needs run: {\"laelaps\": [args]}, {\"sm\": [args]} or {\"prompt\": \"…\"}",
                 ),
                 Some(run) => self.run(&run_at, run),
             }
@@ -1041,30 +1041,36 @@ impl Checker {
             self.problem(
                 path,
                 format!(
-                    "run must be {{\"sm\": [args]}} or {{\"prompt\": \"…\"}}, not {}",
+                    "run must be {{\"laelaps\": [args]}}, {{\"sm\": [args]}} or {{\"prompt\": \"…\"}}, not {}",
                     kind(value)
                 ),
             );
             return;
         };
-        if run.contains_key("sm") {
-            self.object(path, value, "run", &["sm"]);
-            let at = join(path, "sm");
-            let args = run.get("sm").and_then(Value::as_array);
+        // `laelaps` and `sm` are the same program (UX-006c): either key, not both.
+        let program = ["laelaps", "sm"]
+            .into_iter()
+            .find(|name| run.contains_key(*name));
+        if let Some(name) = program {
+            self.object(path, value, "run", &[name]);
+            let at = join(path, name);
+            let args = run.get(name).and_then(Value::as_array);
             match args {
                 Some(args) if (1..=32).contains(&args.len()) => {
                     for (index, arg) in args.iter().enumerate() {
                         if !arg.as_str().is_some_and(|a| a.chars().count() <= 256) {
                             self.problem(
                                 &join(&at, &index.to_string()),
-                                "each sm argument must be a string of at most 256 characters",
+                                format!(
+                                    "each {name} argument must be a string of at most 256 characters"
+                                ),
                             );
                         }
                     }
                 }
                 _ => self.problem(
                     &at,
-                    "sm must be 1–32 arguments for `sm`, e.g. [\"ui\", \"reset\"]",
+                    format!("{name} must be 1–32 arguments for `{name}`, e.g. [\"ui\", \"reset\"]"),
                 ),
             }
         } else if run.contains_key("prompt") {
@@ -1090,7 +1096,7 @@ impl Checker {
         } else {
             self.problem(
                 path,
-                "run must have sm (run an `sm` command) or prompt (send a prompt to a session)",
+                "run must have laelaps or sm (run a `laelaps` command) or prompt (send a prompt to a session)",
             );
         }
     }

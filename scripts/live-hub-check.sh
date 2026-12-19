@@ -12,7 +12,7 @@
 #                   Worker's own image) or empty for the org's default version (the default)
 #   SLEEP_AFTER_MS  idle time before the workspace sleeps (default 30000)
 #   SM_SESSION_TOKEN  an owner/admin session token (`smt_...`). Without it: the session that
-#                   `sm ui login` keeps in the macOS Keychain (service `sm`, account
+#                   `laelaps ui login` keeps in the macOS Keychain (service `laelaps`, else an older `sm`'s `sm`; account
 #                   `user-session`), else the macOS clipboard (cleared after reading).
 #
 # The token stays in this process's memory and goes to curl only on stdin, as a header: it is
@@ -27,7 +27,7 @@ T="${SM_SESSION_TOKEN:-}"
 unset SM_SESSION_TOKEN
 KC_HUB=""
 if [ -z "$T" ] && command -v security >/dev/null 2>&1; then
-  if KC="$(security find-generic-password -s sm -a user-session -w 2>/dev/null)"; then
+  if KC="$(security find-generic-password -s laelaps -a user-session -w 2>/dev/null || security find-generic-password -s sm -a user-session -w 2>/dev/null)"; then
     T="$(printf '%s' "$KC" | jq -r '.token // empty' 2>/dev/null || true)"
     KC_HUB="$(printf '%s' "$KC" | jq -r '.hub // empty' 2>/dev/null || true)"
     unset KC
@@ -40,7 +40,7 @@ fi
 case "$T" in
   smt_*) ;;
   *)
-    echo "FAIL: no hub session found (set SM_SESSION_TOKEN, run sm ui login, or copy a smt_ session token). Nothing was called."
+    echo "FAIL: no hub session found (set SM_SESSION_TOKEN, run laelaps ui login, or copy a smt_ session token). Nothing was called."
     exit 2
     ;;
 esac

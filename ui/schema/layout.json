@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://hub.howlerops.com/v1/ui/schema/layout.json",
   "title": "Laelaps layout",
-  "description": "~/.config/sprite-machine/ui/layouts/<name>.json (docs/ux/standard.md §5, §11): the sidebar's sections and their order, the fields a row shows, the phone home's groups, a session's header line, a machine's rows, and the panes. The same shape as the app's built-in layout (ui/config/defaults.ts; defaults/layout.json). A key left out keeps its default. Needs you cannot be hidden: if sidebar.sections or home.groups is given, it must list Needs you, visible.",
+  "description": "~/.config/laelaps/ui/layouts/<name>.json (docs/ux/standard.md §5, §11): the sidebar's sections and their order, the fields a row shows, the phone home's groups, a session's header line, a machine's rows, and the panes. The same shape as the app's built-in layout (ui/config/defaults.ts; defaults/layout.json). A key left out keeps its default. Needs you cannot be hidden: if sidebar.sections or home.groups is given, it must list Needs you, visible.",
   "type": "object",
   "additionalProperties": false,
   "properties": {

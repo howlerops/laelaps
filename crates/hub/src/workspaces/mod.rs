@@ -1,0 +1,10 @@
+//! Cloud workspaces (M4-002): `POST /v1/workspaces` stores a workspace in D1 with its image
+//! version, sandbox size and egress allowlist, admits it against the account's container limits
+//! ([`admission`]) and starts its sandbox with the runner ([`crate::workspace_do::credential`]).
+//! The routes are served by the A2A Worker (`workspace_do::routes`), for the hub's bundle size.
+
+pub mod admission;
+pub mod create;
+
+pub use admission::Limits;
+pub use create::{Created, create, get, list, start, stop};

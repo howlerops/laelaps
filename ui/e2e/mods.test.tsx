@@ -1,9 +1,9 @@
 // UX-005: a mod from a real UI folder, through the real hub. run.sh runs the whole suite first with
 // no UI folder (`env.mods` null: nothing from mods anywhere), then this file again with `HOME` in a
-// temporary folder whose `~/.config/sprite-machine/ui/mods/sidebar.row.trailing/timer.js` is the
-// example `sm ui init` writes (`env.mods.safe` false), and once more in safe mode (`SM_UI_SAFE=1`,
-// `env.mods.safe` true). The timer shows on the working row in the terminal host only: the web page
-// never runs mods, headless runs as a phone, and safe mode loads none.
+// temporary folder whose `~/.config/laelaps/ui/mods/sidebar.row.trailing/timer.js` is the example
+// `laelaps ui init` writes (`env.mods.safe` false), and once more in safe mode
+// (`LAELAPS_UI_SAFE=1`, `env.mods.safe` true). The timer shows on the working row in the terminal
+// host only: the web page never runs mods, headless runs as a phone, and safe mode loads none.
 import { expect, open, test } from "nsh/test";
 import { env } from "./env.gen";
 import { addThread, machine as sharedMachine, session, storage, target, unique } from "./hubapi";
@@ -35,7 +35,7 @@ test("a timer mod in the UI folder shows on each working row in the terminal app
     await app.wait(2500);
     expect(app.shows(`id:mod-timer-${working.thread_id}`)).toBe(false);
     expect(app.texts().some((t) => /^\d+:\d\d$/.test(t))).toBe(false);
-    // SM_UI_SAFE reaches the local hosts; the web page's safe mode is `?safe` (tests/profile.test.tsx).
+    // LAELAPS_UI_SAFE reaches the local hosts; the web page's safe mode is `?safe` (tests/profile.test.tsx).
     if (mods?.safe && target !== "web") await app.waitFor("id:safe-banner");
   }
 });

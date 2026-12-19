@@ -4,22 +4,22 @@
 // imports the app's modules changes how a terminal host (`--target tui`) routes keys to the app it opens.
 import { expect, test } from "nsh/test";
 import warm from "../schema/fixtures/valid/warm.json";
-import { assemble, type FolderIo, watchFolder } from "../config/folder";
+import { assemble, findFolder, type FolderIo, watchFolder } from "../config/folder";
 import { commandsOf, contrast, keysOf, layoutOf, settingsOf, unreadable } from "../config/profile";
 
 test("the UI folder is read into the profile `sm ui push` would upload, and watched", async () => {
   const files: Record<string, string> = {
-    "/home/ada/.config/sprite-machine/ui/settings.json": JSON.stringify({ $schema: "./schema/settings.json", theme: "warm" }),
-    "/home/ada/.config/sprite-machine/ui/themes/warm.json": JSON.stringify(warm.themes.warm),
-    "/home/ada/.config/sprite-machine/ui/layouts/main.json": JSON.stringify(warm.layouts.main),
-    "/home/ada/.config/sprite-machine/ui/commands/mine.json": JSON.stringify({ commands: warm.commands }),
-    "/home/ada/.config/sprite-machine/ui/keys.json": "{ not json",
+    "/home/ada/.config/laelaps/ui/settings.json": JSON.stringify({ $schema: "./schema/settings.json", theme: "warm" }),
+    "/home/ada/.config/laelaps/ui/themes/warm.json": JSON.stringify(warm.themes.warm),
+    "/home/ada/.config/laelaps/ui/layouts/main.json": JSON.stringify(warm.layouts.main),
+    "/home/ada/.config/laelaps/ui/commands/mine.json": JSON.stringify({ commands: warm.commands }),
+    "/home/ada/.config/laelaps/ui/keys.json": "{ not json",
   };
   const dirs: Record<string, string[]> = {
-    "/home/ada/.config/sprite-machine/ui": ["AGENTS.md", "commands", "keys.json", "layouts", "settings.json", "themes"],
-    "/home/ada/.config/sprite-machine/ui/themes": ["warm.json"],
-    "/home/ada/.config/sprite-machine/ui/layouts": ["main.json"],
-    "/home/ada/.config/sprite-machine/ui/commands": ["mine.json", ".hidden.json"],
+    "/home/ada/.config/laelaps/ui": ["AGENTS.md", "commands", "keys.json", "layouts", "settings.json", "themes"],
+    "/home/ada/.config/laelaps/ui/themes": ["warm.json"],
+    "/home/ada/.config/laelaps/ui/layouts": ["main.json"],
+    "/home/ada/.config/laelaps/ui/commands": ["mine.json", ".hidden.json"],
   };
   let mtime = 1;
   const missing = (path: string) => Object.assign(new Error(`ENOENT: ${path}`), { code: "ENOENT" });
@@ -28,7 +28,7 @@ test("the UI folder is read into the profile `sm ui push` would upload, and watc
     readFile: async (path) => files[path] ?? Promise.reject(missing(path)),
     stat: async (path) => (path in files ? { size: files[path].length, mtimeMs: mtime } : Promise.reject(missing(path))),
   };
-  const dir = "/home/ada/.config/sprite-machine/ui";
+  const dir = "/home/ada/.config/laelaps/ui";
   const bundle = await assemble(dir, io);
   expect(bundle?.profile).toEqual({
     version: 1,
@@ -40,7 +40,7 @@ test("the UI folder is read into the profile `sm ui push` would upload, and watc
   expect(bundle?.problems.length).toBe(1);
   expect(bundle?.problems[0]).toMatch(/^keys.json is not JSON/);
   // No folder: null (the hub's copy is used).
-  expect(await assemble("/home/bob/.config/sprite-machine/ui", io)).toBe(null);
+  expect(await assemble("/home/bob/.config/laelaps/ui", io)).toBe(null);
   // A save is seen by the poll.
   const seen: unknown[] = [];
   const stop = watchFolder(dir, bundle!.stamp, (next) => seen.push(next?.profile.keys), 20, io);
@@ -73,8 +73,25 @@ test("each layer's shape is checked before it applies", () => {
   expect(() => keysOf({ palette: "Cmd+K" })).toThrow();
   expect(() => keysOf({ palette: "mod+p", search: "mod+p" })).toThrow();
   expect(() => keysOf({ "launch-rockets": "mod+r" })).toThrow();
-  expect(commandsOf([{ id: "a", title: "A", run: { sm: ["ui", "check"] } }])).toEqual([{ id: "a", title: "A", run: { sm: ["ui", "check"] } }]);
+  expect(commandsOf([{ id: "a", title: "A", run: { sm: ["ui", "check"] } }])).toEqual([{ id: "a", title: "A", run: { sm: ["ui", "check"], as: "sm" } }]);
+  // `laelaps` is the same program: the same arguments, run by `sm` (UX-006c).
+  expect(commandsOf([{ id: "b", title: "B", run: { laelaps: ["ui", "check"] } }])).toEqual([{ id: "b", title: "B", run: { sm: ["ui", "check"], as: "laelaps" } }]);
   expect(() => commandsOf([{ id: "Go", title: "", run: {} }])).toThrow();
+  expect(() => commandsOf([{ id: "c", title: "C", run: { laelaps: [] } }])).toThrow();
+});
+
+test("the folder is ~/.config/laelaps/ui, the old one only while it is the only one (UX-006c)", async () => {
+  const at = (dirs: string[]) => ({
+    readdir: async (path: string) => (dirs.includes(path) ? [] : Promise.reject(new Error(`ENOENT: ${path}`))),
+  });
+  const fresh = "/home/ada/.config/laelaps/ui";
+  const old = "/home/ada/.config/sprite-machine/ui";
+  expect(await findFolder(at([]), "", "/home/ada")).toEqual({ path: fresh, legacy: false });
+  expect(await findFolder(at([old]), "", "/home/ada")).toEqual({ path: old, legacy: true });
+  expect(await findFolder(at([fresh, old]), "", "/home/ada")).toEqual({ path: fresh, legacy: false });
+  // `sm ui` passes the folder it chose (LAELAPS_UI_CONFIG_DIR, or the old SM_UI_CONFIG_DIR).
+  expect(await findFolder(at([]), "/x/ui/", "/home/ada")).toEqual({ path: "/x/ui", legacy: false });
+  expect(await findFolder(at([]), old, "/home/ada")).toEqual({ path: old, legacy: true });
 });
 
 test("a theme whose focus ring or text would not show is refused", () => {

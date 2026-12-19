@@ -1,5 +1,6 @@
-//! `laelaps`: the same program as `sm`, under the product's name. `sm` stays the short name and
-//! the one scripts, sandboxes and the workspace image call; both run `src/main.rs`.
+//! `laelaps`: the product's command. `sm` is its short name, the same program, and the binary
+//! scripts, sandboxes and the workspace image call (and whose sha256 CI pins); both run
+//! `src/main.rs`.
 
 #[path = "../main.rs"]
 mod sm;

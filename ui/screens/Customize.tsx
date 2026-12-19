@@ -8,7 +8,7 @@ import { session } from "../hub";
 import { age } from "../status";
 
 /** The guide to the files (written with `sm ui`, UX-004). */
-export const CUSTOMIZING_URL = "https://github.com/howlerops/sprite-machine/blob/main/docs/ux/customizing.md";
+export const CUSTOMIZING_URL = "https://github.com/howlerops/laelaps/blob/main/docs/ux/customizing.md";
 
 const updated = (ms: number) => {
   const a = age(new Date(ms).toISOString());
@@ -31,7 +31,7 @@ export function ResetDialog(props: { open: boolean; onClose: () => void }) {
   return (
     <Dialog open={props.open} onClose={props.onClose} title="Reset your UI to the defaults?" testID="reset-ui-dialog">
       <Text class="text-body text-muted-foreground">
-        Your theme, layout, keys and commands on the hub are deleted, here and on your other devices. The files on your computers stay; `sm ui push` puts them back.
+        Your theme, layout, keys and commands on the hub are deleted, here and on your other devices. The files on your computers stay; `laelaps ui push` puts them back.
       </Text>
       <ButtonRow class="justify-end">
         <Button testID="reset-ui-cancel" label="Cancel" onPress={props.onClose} />

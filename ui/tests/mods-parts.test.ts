@@ -5,7 +5,7 @@ import { expect, test } from "nsh/test";
 import { assembleMods, type FolderIo, watchMods } from "../config/folder";
 import { actionsOf, machineSnapshot, manifestProblem, sectionOf, sessionSnapshot, textOf } from "../config/mods";
 
-const DIR = "/home/ada/.config/sprite-machine/ui";
+const DIR = "/home/ada/.config/laelaps/ui";
 
 function folder(files: Record<string, string>) {
   let mtime = 1;
@@ -45,7 +45,7 @@ test("mods/ is read slot by slot, with manifests; the rest is not a mod", async 
   expect(bundle?.problems.some((p) => p.startsWith("mods/session.footer/Bad_Name.js: a mod's name"))).toBe(true);
   expect(bundle?.problems.some((p) => p.startsWith("mods/home.section/broken.json is not JSON"))).toBe(true);
   // No mods/ folder: null.
-  expect(await assembleMods("/home/bob/.config/sprite-machine/ui", io)).toBe(null);
+  expect(await assembleMods("/home/bob/.config/laelaps/ui", io)).toBe(null);
 });
 
 test("a saved mod is seen by the poll", async () => {

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://hub.howlerops.com/v1/ui/schema/settings.json",
   "title": "Laelaps UI settings",
-  "description": "~/.config/sprite-machine/ui/settings.json (docs/ux/standard.md §11). Every key is optional; a missing key keeps its default (defaults/settings.json).",
+  "description": "~/.config/laelaps/ui/settings.json (docs/ux/standard.md §11). Every key is optional; a missing key keeps its default (defaults/settings.json).",
   "type": "object",
   "additionalProperties": false,
   "properties": {

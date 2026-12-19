@@ -7,7 +7,7 @@
 //! reaches the app as `SM_HUB`; with neither, the app asks for it.
 //!
 //! The person's UI folder (docs/ux/standard.md §11, `crate::uiconfig`) reaches the app as
-//! `SM_UI_CONFIG_DIR`. `sm ui --safe` sets `SM_UI_SAFE=1`: the app then starts with the built-in
+//! `LAELAPS_UI_CONFIG_DIR`. `laelaps ui --safe` sets `LAELAPS_UI_SAFE=1`: the app then starts with the built-in
 //! theme and layout and no mods, and offers "Reset my UI profile". `sm ui init|check|push|…` are
 //! subcommands (`uiconfig::cli`), so they never reach this parser.
 
@@ -19,12 +19,12 @@ pub struct UiArgs {
     pub hub: Option<String>,
     /// nsh's `--target`: tui (the default), web, gpui, or a desktop host.
     pub target: String,
-    /// `--safe`: built-in theme and layout, no mods (`SM_UI_SAFE=1` for the app).
+    /// `--safe`: built-in theme and layout, no mods (`LAELAPS_UI_SAFE=1` for the app).
     pub safe: bool,
 }
 
-pub const USAGE: &str = "usage: sm ui [--hub <url>] [--target tui|web|gpui|linux|macos|windows] [--safe] \
-| sm ui init|check|push|pull|reset|path|login|logout (see `sm ui help`)";
+pub const USAGE: &str = "usage: laelaps ui [--hub <url>] [--target tui|web|gpui|linux|macos|windows] [--safe] \
+| laelaps ui init|check|push|pull|reset|path|migrate|login|logout (see `laelaps ui help`; `sm` is the short name)";
 
 pub fn parse(args: &[String]) -> Result<UiArgs, String> {
     let mut hub = None;

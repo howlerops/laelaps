@@ -34,6 +34,7 @@ pub mod threads;
 pub mod triggers;
 pub mod uiprofile;
 pub mod workspace_do;
+pub mod workspaces;
 
 /// The Worker entries: axum router, `fetch` and `queue`.
 #[cfg(target_arch = "wasm32")]

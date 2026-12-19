@@ -795,8 +795,8 @@ Task), at most 96 KiB (one Queue message).
 ### 5.17 UI profile
 
 The person's synced UI (docs/ux/standard.md §11): the declarative files of
-`~/.config/sprite-machine/ui` (settings, keys, themes, layouts, commands) as one JSON document per
-user, which `sm ui push` uploads and the web and phone apps load after sign-in. Its format is
+`~/.config/laelaps/ui` (settings, keys, themes, layouts, commands) as one JSON document per
+user, which `laelaps ui push` uploads and the web and phone apps load after sign-in. Its format is
 `ui/schema/profile.json` (JSON Schema 2020-12, with one schema per file beside it); the built-in
 values are `ui/schema/defaults/`. Any signed-in role, its own profile only: the user comes from the
 session, so there is no user id in the path. Mods (§11.4) are code and never part of it. Like the
@@ -860,6 +860,34 @@ minutes with `If-None-Match`, which costs a `304` while nothing changed. The nsh
 minutes while in front, and keeps the last `200` (profile and `etag`) to apply at the next launch;
 a `404` puts the defaults back and forgets that copy. A layout's keys include `session`
 (`meta`, `approvalSheet`) and `machine` (`row`), as `ui/schema/layout.json` has them.
+
+### 5.18 Cloud workspaces
+
+M4-002. Served by the A2A Worker; the hub forwards these paths (docs/spikes/hub-size.md).
+
+| Route | Auth | Answer |
+| --- | --- | --- |
+| `POST /v1/workspaces` `{name, image?, instance?, egress?, sleep_after_ms?}` | admin; audited `workspace.create` | `201 {workspace, runner}` started, or `429 {error: "queued", position, workspace}` |
+| `GET /v1/workspaces` | viewer | `{workspaces: [...]}`, newest first, archived left out |
+| `GET /v1/workspaces/{id}` | viewer | one workspace |
+| `POST /v1/workspaces/{id}/start` | admin | as create: `201` or `429` |
+| `DELETE /v1/workspaces/{id}` | admin; audited | stops the sandbox, revokes its credential, archives the workspace |
+
+A workspace is `{workspace_id, name, status, instance, egress, run_state, image_tag, created_at}`.
+
+- `instance`: `lite`, `basic`, `standard-1`, `standard-2` (default), `standard-3` or
+  `standard-4`; anything else is `400`.
+- `egress`: up to 64 lowercase hostnames the workspace may reach. Stored as given (duplicates
+  dropped); none are added and an empty list is allowed. The sandbox starts with
+  `enableInternet: false`; the outbound handler (M4-004) lets these hosts through.
+- `image`: a registered image tag (M4-001); without one the org's default version.
+- `run_state`: `queued`, `running` or `stopped`. Admission sums the vCPU and memory of every
+  running cloud workspace of the account against `ACCOUNT_VCPU_LIMIT` and
+  `ACCOUNT_MEMORY_MIB_LIMIT` (the A2A Worker's vars; defaults 1,500 vCPU and 6 TiB, Cloudflare's
+  account limits). A start that does not fit, or that has others queued ahead of it, waits:
+  `429` with `position` (1 is next). `POST .../start` asks again. A workspace asleep (M0-011)
+  still counts until it is stopped.
+- The runner machine is the workspace's sandbox machine (`machines.kind` `sandbox`, M1A-016).
 
 ## 6. Who emits what
 

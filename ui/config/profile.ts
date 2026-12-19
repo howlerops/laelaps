@@ -1,10 +1,10 @@
 // The person's UI profile (docs/ux/standard.md §11, client-api.md §5.17), loaded and applied.
 //
 // Where it comes from:
-//   - safe mode (`?safe` on the web address, `SM_UI_SAFE=1` from `sm ui --safe`): nowhere. The
+//   - safe mode (`?safe` on the web address, `LAELAPS_UI_SAFE=1` from `laelaps ui --safe`): nowhere. The
 //     built-in theme, layout and keys, and a banner that offers a reset.
 //   - local hosts (terminal, desktop) with a UI folder (./folder.ts): the folder, polled for changes.
-//     It wins over the hub's copy, which `sm ui push` makes from the same folder.
+//     It wins over the hub's copy, which `laelaps ui push` makes from the same folder.
 //   - everywhere else (and local hosts without a folder): the hub's copy, `GET /v1/ui/profile` with
 //     `If-None-Match`, after sign-in, when the app comes back to the front, and every 5 minutes
 //     while it is in front. The last good one (and its ETag) is kept in storage and applied at the
@@ -26,7 +26,7 @@ import { ApiError, hub, newId, request, session } from "../hub";
 import { enqueue, flushOutbox } from "../outbox";
 import { route, threads, titleOf } from "../store";
 import { type Appearance, type CommandId, defaultSettings, type HomeGroupId, type Keys, type Layout, type RowField, type SessionMetaField, type Settings, type SidebarSectionId } from "./defaults";
-import { assemble, type Bundle, folderPath, localHost, watchFolder } from "./folder";
+import { assemble, type Bundle, findFolder, localHost, watchFolder } from "./folder";
 import { startMods, stopMods } from "./mods";
 import { applyKeys, applyLayout, applySettings, applyTheme, type ThemeOverrides, settings } from "./ui";
 
@@ -37,10 +37,12 @@ export type ProfileInfo = { source: "hub"; version: number; updatedAt: number; e
 export const profileInfo = signal<ProfileInfo | null>(null);
 
 /** A palette entry from the profile's `commands`. */
-export type UserCommand = { id: string; title: string; run: { sm: string[] } | { prompt: string; session?: string } };
+/** `run.sm` holds the arguments of `{"sm": [...]}` and of `{"laelaps": [...]}` alike (`as` says which
+ * name the file used); both run the `sm` binary. */
+export type UserCommand = { id: string; title: string; run: { sm: string[]; as?: "sm" | "laelaps" } | { prompt: string; session?: string } };
 export const userCommands = signal<UserCommand[]>([]);
 
-/** Started with the profile off (`?safe`, `SM_UI_SAFE=1`). */
+/** Started with the profile off (`?safe`, `LAELAPS_UI_SAFE=1`). */
 export const safeMode = signal(false);
 
 // ---- shapes ------------------------------------------------------------------------------------
@@ -201,15 +203,19 @@ export function commandsOf(raw: unknown): UserCommand[] {
     if (typeof entry.id !== "string" || !COMMAND.test(entry.id)) fail("a command's id must be lower case letters, digits and -");
     if (typeof entry.title !== "string" || !entry.title || entry.title.length > 80) fail(`command "${entry.id}" needs a title of 1 to 80 characters`);
     const run = objectOf(entry.run, `command "${entry.id}": run`);
-    if (Array.isArray(run.sm) && run.sm.length > 0 && run.sm.every((a) => typeof a === "string")) {
-      return { id: entry.id as string, title: entry.title as string, run: { sm: run.sm as string[] } };
+    // `{"laelaps": [...]}` and `{"sm": [...]}` are the same program (UX-006c); `sm` runs either.
+    for (const as of ["laelaps", "sm"] as const) {
+      const args = run[as];
+      if (Array.isArray(args) && args.length > 0 && args.every((a) => typeof a === "string")) {
+        return { id: entry.id as string, title: entry.title as string, run: { sm: args as string[], as } };
+      }
     }
     if (typeof run.prompt === "string" && run.prompt) {
       const target = run.session;
       if (target !== undefined && !(typeof target === "string" && /^(current|th_[A-Za-z0-9_-]{1,64})$/.test(target))) fail(`command "${entry.id}": session must be "current" or a session id`);
       return { id: entry.id as string, title: entry.title as string, run: { prompt: run.prompt, session: target as string | undefined } };
     }
-    return fail(`command "${entry.id}": run must be {"sm": [...]} or {"prompt": "..."}`);
+    return fail(`command "${entry.id}": run must be {"laelaps": [...]}, {"sm": [...]} or {"prompt": "..."}`);
   });
 }
 
@@ -401,11 +407,11 @@ function applyFrom(raw: unknown, info: ProfileInfo | null, quiet: boolean): void
 }
 
 /** Whether the app was started in safe mode: `?safe` (or `&safe`) on the web address, or
- * `SM_UI_SAFE=1` on a local host (`sm ui --safe`). */
+ * `LAELAPS_UI_SAFE=1` (the old name `SM_UI_SAFE` too) on a local host (`laelaps ui --safe`). */
 export function safeRequested(): boolean {
   if (platform.os === "web") return /[?&]safe(=[^&#]*)?(&|#|$)/.test(UrlScheme.url() ?? "");
   try {
-    const value = process.env.SM_UI_SAFE ?? "";
+    const value = process.env.LAELAPS_UI_SAFE || process.env.SM_UI_SAFE || "";
     return value !== "" && value !== "0";
   } catch {
     return false;
@@ -435,8 +441,10 @@ export async function loadUi(checkSafe = true): Promise<void> {
     return;
   }
   if (localHost()) {
-    const path = folderPath();
+    const place = await findFolder();
+    const path = place?.path ?? null;
     const bundle = path ? await assemble(path) : null;
+    if (bundle && place?.legacy) toast("Your UI folder is still at ~/.config/sprite-machine/ui. Run laelaps ui migrate to move it.");
     if (path && bundle) {
       applyBundle(bundle, path, true);
       // Mods (UX-005): from the same folder, polled on their own; never from the hub.
