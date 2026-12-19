@@ -32,6 +32,8 @@ pub mod binding;
 /// The `DEV_FIXTURES=1` route that drives the Workspace DO from `curl` and the dev test.
 #[cfg(target_arch = "wasm32")]
 pub mod dev;
+#[cfg(target_arch = "wasm32")]
+pub mod routes;
 
 /// The RPC methods, in `RPC_METHODS` order of `types.ts`. Each one is a `POST /rpc/<method>`.
 pub const RPC_METHODS: [&str; 11] = [
