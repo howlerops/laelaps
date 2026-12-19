@@ -334,8 +334,13 @@ fn the_link_and_the_mail() {
         "https://hub.example.com/signin#token=sml_ab"
     );
     let (subject, text, html) = message("https://hub.example.com/signin#token=sml_ab");
-    assert!(subject.contains("sign-in link"));
+    assert_eq!(subject, "Your Laelaps sign-in link");
+    assert_eq!(
+        (super::email::FROM_NAME, super::email::FROM_ADDRESS),
+        ("Laelaps", "hub@howlerops.com")
+    );
     for body in [&text, &html] {
+        assert!(body.contains("Sign in to Laelaps:"));
         assert!(body.contains("https://hub.example.com/signin#token=sml_ab"));
         assert!(body.contains("expires in 15 minutes"));
         assert!(body.contains("If you didn't ask"));

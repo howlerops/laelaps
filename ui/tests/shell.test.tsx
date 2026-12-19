@@ -39,6 +39,7 @@ test("wide: the sidebar has Needs you, each machine with its sessions, and the a
   expect(label(app, "id:status-th_run")).toBe("Working");
   expect(label(app, "id:status-th_wait")).toBe("Needs you");
   expect(app.count("text:Needs you")).toBeGreaterThan(0);
+  expect(app.count("text:Laelaps")).toBe(1);
   // Nothing selected: the main pane lists what needs you, with its approval.
   await app.waitFor("id:open-th_wait");
   await app.waitFor("id:answer-int_1-allow");

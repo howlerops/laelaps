@@ -601,14 +601,11 @@ fn secret_shapes_are_refused() {
     for (secret, what) in [
         (
             "smt_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-            "Sprite Machine",
+            "Laelaps",
         ),
-        ("use sst_a1b2c3d4e5f6a7b8c9d0 here", "Sprite Machine"),
-        (
-            "smt1.eyJhbGciOiJIUzI1NiJ9abc.c2lnbmF0dXJl0123",
-            "Sprite Machine",
-        ),
-        ("rt_9f8e7d6c5b4a39281706", "Sprite Machine"),
+        ("use sst_a1b2c3d4e5f6a7b8c9d0 here", "Laelaps"),
+        ("smt1.eyJhbGciOiJIUzI1NiJ9abc.c2lnbmF0dXJl0123", "Laelaps"),
+        ("rt_9f8e7d6c5b4a39281706", "Laelaps"),
         ("Authorization: Bearer abcdefgh12345678", "bearer"),
         ("-----BEGIN OPENSSH PRIVATE KEY-----", "private key"),
         ("ghp_aBcDeFgHiJkLmNoPqRsTuVwXyZ012345", "API key"),

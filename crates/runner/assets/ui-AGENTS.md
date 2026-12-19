@@ -1,6 +1,6 @@
-# Sprite Machine UI: notes for a coding agent
+# Laelaps UI: notes for a coding agent
 
-This folder is the person's Sprite Machine UI. It is plain JSON. You may change it when they ask.
+This folder is the person's Laelaps UI. It is plain JSON. You may change it when they ask.
 `sm ui init` wrote it. The app reads it: `sm ui` and the desktop window on save, the web page and
 the phones after `sm ui push`.
 

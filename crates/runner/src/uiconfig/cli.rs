@@ -13,7 +13,7 @@ use crate::login::CredentialStore;
 use crate::login::flow::normalize_hub;
 
 pub const USAGE: &str = concat!(
-    "usage: sm ui [--hub <url>] [--target <t>] [--safe]   start the app (--safe: built-in look, no mods)\n",
+    "usage: sm ui [--hub <url>] [--target <t>] [--safe]   start the Laelaps app (--safe: built-in look, no mods)\n",
     "       sm ui init [--force]              write the UI folder and its AGENTS.md\n",
     "       sm ui check [--remote]            check every file (--remote: ask the hub too)\n",
     "       sm ui push [--force]              check, commit, upload to the hub\n",
@@ -22,7 +22,8 @@ pub const USAGE: &str = concat!(
     "       sm ui path                        print the folder\n",
     "       sm ui login [--email <address>]   sign in for push and pull (email link)\n",
     "       sm ui logout\n",
-    "  --dir <folder> uses another folder; --hub <url> picks the hub (default: your sm ui login)",
+    "  --dir <folder> uses another folder; --hub <url> picks the hub (default: your sm ui login)\n",
+    "  `laelaps ui …` is the same command.",
 );
 
 /// The subcommands (anything else after `sm ui` is the app's flags).

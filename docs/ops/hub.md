@@ -196,7 +196,7 @@ email to the new one first (`UPDATE users SET email = … WHERE id = …`), then
 
 The mail goes out through Cloudflare Email Sending: the `send_email` binding `EMAIL` (no
 `allowed_destination_addresses`, so the address stays out of this public repo), from
-`Sprite Machine <hub@howlerops.com>`. Sending is enabled on `howlerops.com` with SPF, DKIM and DMARC.
+`Laelaps <hub@howlerops.com>`. Sending is enabled on `howlerops.com` with SPF, DKIM and DMARC.
 A failed send is logged (without the address or the link) and the answer is still `202`. Locally,
 `wrangler dev` writes the mail to a file instead of sending it, and with `DEV_FIXTURES=1` the start
 answer also carries the link (never in production).

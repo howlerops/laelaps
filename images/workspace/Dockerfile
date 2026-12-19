@@ -84,12 +84,15 @@ RUN cd /opt/adapters \
  && chmod -R a+rX /opt/adapters \
  && HOME=/tmp/omp-check omp --version && rm -rf /tmp/omp-check
 
-# The runner itself: the musl `sm` CI built, checked against SM_SHA256.
+# The runner itself: the musl `sm` CI built, checked against SM_SHA256. `laelaps` (the product's
+# name) is a symlink to it; everything in the sandbox keeps calling `sm`.
 COPY bin/sm /usr/local/bin/sm
 RUN test -n "${SM_SHA256}" \
  && echo "${SM_SHA256}  /usr/local/bin/sm" | sha256sum -c - \
  && chmod 0755 /usr/local/bin/sm \
- && /usr/local/bin/sm --version
+ && ln -s sm /usr/local/bin/laelaps \
+ && /usr/local/bin/sm --version \
+ && /usr/local/bin/laelaps --version
 
 ENV HOME=/home/runner SM_STATE_DIR=/home/runner/.sm SM_WORKSPACE=/workspace
 WORKDIR /workspace

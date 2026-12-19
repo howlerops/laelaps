@@ -1,4 +1,4 @@
-// Sprite Machine's own screens (plan rev 7, D3; ledger M7-009), one TSX app for the terminal
+// Laelaps's own screens (plan rev 7, D3; ledger M7-009), one TSX app for the terminal
 // (`sm ui`, in a Herdr pane), the hub's web page and a desktop window. The look and arrangement
 // follow docs/ux/standard.md: tokens in theme.json, components in components/, the layout's
 // defaults and shortcuts in config/defaults.ts.

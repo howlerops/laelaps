@@ -1,4 +1,4 @@
-//! `sm ui`: Sprite Machine's own screens (plan rev 7, D3; ledger M7-009).
+//! `sm ui`: Laelaps's own screens (plan rev 7, D3; ledger M7-009).
 //!
 //! The screens are one nsh app (`ui/`, TSX): sign in, the inbox of approvals across machines,
 //! machines, sessions and a session's transcript with its composer. `sm ui` runs it in this

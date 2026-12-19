@@ -19,14 +19,14 @@ mkdir -p crates/hub/.assets.tmp
 placeholder() {
   cat > crates/hub/.assets.tmp/index.html <<'HTML'
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>Sprite Machine</title></head>
+<html lang="en"><head><meta charset="utf-8"><title>Laelaps</title></head>
 <body><p>This hub was built without the app (nsh was not installed). The API is at /v1.</p></body></html>
 HTML
 }
 
 if command -v "$NSH" >/dev/null 2>&1; then
   out=$(mktemp -d)
-  # nsh writes the site into a folder named after the app under -o ("site/Sprite Machine/").
+  # nsh writes the site into a folder named after the app under -o ("site/Laelaps/").
   if "$NSH" package --target web ui -o "$out/site" >"$out/log" 2>&1 \
     && index=$(find "$out/site" -maxdepth 2 -name index.html -print -quit) && [[ -n $index ]]; then
     cp -R "$(dirname "$index")/." crates/hub/.assets.tmp/

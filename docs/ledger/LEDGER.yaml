@@ -9114,3 +9114,72 @@ items:
       - 'cargo test -p runner --lib -- uiconfig ui_app'
       - 'cargo run -p cli -- e2e ui'
     evidence: 'crates/runner/src/uiconfig (files: assemble/disassemble, init, reset, backups, state; check: hub::uiprofile::validate through a runner -> hub (default-features = false) dependency, problems pointed back at files; remote: ProfileApi trait, HttpApi, push with If-Match/412/422/--force, pull committing local changes first; session: email sign-in, keychain or 0600 file, SM_SESSION_TOKEN; agents: AGENTS.md from assets/ui-AGENTS.md with every setting, layout key, command and token with its default generated from ui/schema; git). 31 unit tests incl. a fake hub with the real check, the shared fixtures, and the four AGENTS.md examples checked. cli e2e ui against wrangler dev --local with the A2A Worker. No change to crates/hub. Report: docs/ledger/reports/UX-004.md'
+
+  - id: UX-006
+    title: 'Rename the product to Laelaps, stage 1: every user-facing name (app, sign-in mail, docs/ux, AGENTS.md, CLI text) plus a `laelaps` command beside `sm`'
+    milestone: M7
+    phase: P4
+    lane: client
+    priority: 2
+    owner: worker
+    status: "review"
+    blocked_on: null
+    deps: []
+    context:
+      - 'docs/ux/standard.md §7 (The app''s name and mark)'
+      - 'https://github.com/jbeck018/modron/pull/55 (Teumi, the mascot the mark should match)'
+    paths:
+      - 'ui/**'
+      - 'crates/hub/src/auth/email.rs'
+      - 'crates/hub/src/auth/email_tests.rs'
+      - 'crates/hub/src/uiprofile/**'
+      - 'crates/runner/**'
+      - 'images/workspace/Dockerfile'
+      - 'scripts/hub-assets.sh'
+      - 'docs/ux/**'
+      - 'docs/ops/hub.md'
+    acceptance:
+      - 'The app (web page, terminal, desktop) is called Laelaps: nsh.json name, page title, sidebar header, phone home title, "Sign in to Laelaps", notification fallback title; the app mark shows an "L"'
+      - 'The sign-in mail comes from "Laelaps <hub@howlerops.com>" and says Laelaps; the hub bundle stays under 1 MiB gzip'
+      - '`laelaps` runs the same program as `sm` (a second [[bin]], and a symlink in the workspace image); `sm` keeps working everywhere'
+      - 'Kept as they are: the repo, crates, Worker/D1/R2/queue names, ~/.config/sprite-machine/ui, SM_* variables, the Keychain service, token prefixes, the nsh app id and URL scheme'
+      - 'cargo fmt, clippy -D warnings, cargo test --workspace; nsh check; ui tests and ui/e2e headless, tui and web'
+    verify:
+      - 'cargo test -p hub --lib -- auth::email uiprofile'
+      - 'cargo run -p runner --bin laelaps -- ui help'
+      - 'cd ui && nsh test tests/signin.test.tsx'
+    evidence: 'PR rename/laelaps. Report: docs/ledger/reports/UX-006.md'
+
+  - id: UX-006b
+    title: 'Rename to Laelaps, stage 2: laelaps.howlerops.com as an extra custom domain on the hub, and a Laelaps sending address'
+    milestone: M7
+    phase: P4
+    lane: rust
+    priority: 3
+    owner: human
+    status: "blocked"
+    blocked_on: 'The owner''s decision: whether and when to add the domain and the address'
+    deps: [UX-006]
+    context:
+      - 'docs/ledger/reports/UX-006.md (Follow-ups)'
+      - 'docs/ops/hub.md (email sign-in, custom domain)'
+    acceptance:
+      - 'The hub answers on laelaps.howlerops.com as well as its current domain (an extra route, nothing removed), sign-in links use whichever origin the owner picks, and the mail can come from a Laelaps address with SPF, DKIM and DMARC'
+    howto: 'Decide whether to add laelaps.howlerops.com and which From address to use; then tell the leader. The current domain and hub@howlerops.com keep working either way.'
+
+  - id: UX-006c
+    title: 'Rename to Laelaps, stage 3: internal names (nsh app id and URL scheme, the UI folder, SM_* variables, Keychain service, crates, Workers), each with a migration'
+    milestone: M7
+    phase: P4
+    lane: rust
+    priority: 3
+    owner: human
+    status: "blocked"
+    blocked_on: 'The owner''s decision: which internal names to change, if any (each one breaks installs, sign-ins or scripts without a migration)'
+    deps: [UX-006b]
+    context:
+      - 'docs/ledger/reports/UX-006.md (Follow-ups)'
+      - 'docs/ux/standard.md §7 (Names that stay)'
+    acceptance:
+      - 'For each name the owner picks: the new name, a migration that keeps existing installs, sign-ins and scripts working, and a test of that migration'
+    howto: 'Pick the internal names to change (or none). The list and what each one breaks is in docs/ledger/reports/UX-006.md.'

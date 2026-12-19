@@ -29,7 +29,7 @@ fn token_kind(token: &str) -> Option<&'static str> {
         return None;
     }
     if sprite_machine_token(token) {
-        return Some("a Sprite Machine token");
+        return Some("a Laelaps token");
     }
     const VENDOR: &[&str] = &[
         "ghp_",

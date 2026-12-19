@@ -10,6 +10,7 @@ import back from "../icons/back.svg";
 import chevron from "../icons/chevron.svg";
 import chevronDown from "../icons/chevron-down.svg";
 import close from "../icons/close.svg";
+import hound from "../icons/hound.svg";
 import image from "../icons/image.svg";
 import more from "../icons/more.svg";
 import plus from "../icons/plus.svg";
@@ -159,14 +160,25 @@ export function IconButton(props: {
   );
 }
 
-/** The app mark (standard §5, §7): a rounded tile with an "S" in `primary-fg` on `primary`; 32 px
- * on the sign-in card, 20 px in the sidebar's header. */
-export function AppMark(props: { size?: "sm" | "lg" }) {
-  if (platform.idiom === "terminal") return <Text class="font-semibold text-foreground">S</Text>;
+/** Which glyph the app mark shows. "letter" (an "L") is the default. "hound" (icons/hound.svg, a
+ * 16 × 16 running hound) is a first cut of Laelaps's own mark.
+ * TODO(laelaps mark): a pixel hound drawn to match Teumi, modron's fox kit (16 × 16, flat colours,
+ * a gold accent); then make it the default here and in the terminal glyph (standard §7). */
+export type MarkGlyph = "letter" | "hound";
+export const DEFAULT_MARK: MarkGlyph = "letter";
+
+/** The app mark (standard §5, §7): a rounded tile with an "L" (or the hound) in `primary-fg` on
+ * `primary`; 32 px on the sign-in card, 20 px in the sidebar's header. */
+export function AppMark(props: { size?: "sm" | "lg"; glyph?: MarkGlyph }) {
+  if (platform.idiom === "terminal") return <Text class="font-semibold text-foreground">L</Text>;
   const lg = props.size === "lg";
   return (
     <View accessibilityElementsHidden class={join("items-center justify-center bg-primary", lg ? "size-8 rounded-md" : "size-5 rounded-sm")}>
-      <Text class={join("font-semibold leading-[1.2] text-primary-foreground", lg ? "text-input" : "text-label")}>S</Text>
+      {(props.glyph ?? DEFAULT_MARK) === "hound" ? (
+        <Image src={hound} class={join("tint-primary-foreground", lg ? "size-6" : "size-4")} />
+      ) : (
+        <Text class={join("font-semibold leading-[1.2] text-primary-foreground", lg ? "text-input" : "text-label")}>L</Text>
+      )}
     </View>
   );
 }

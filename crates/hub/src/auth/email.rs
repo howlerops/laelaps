@@ -58,7 +58,7 @@ pub const WEB_DEVICE_NAME: &str = "web";
 /// The path the link opens (the app reads the token from the fragment).
 pub const SIGNIN_PATH: &str = "/signin";
 /// The sender of the sign-in mail.
-pub const FROM_NAME: &str = "Sprite Machine";
+pub const FROM_NAME: &str = "Laelaps";
 pub const FROM_ADDRESS: &str = "hub@howlerops.com";
 const MAX_EMAIL_CHARS: usize = 320;
 
@@ -212,14 +212,14 @@ fn escape_html(text: &str) -> String {
 
 /// The sign-in mail: `(subject, text, html)`.
 pub fn message(link: &str) -> (String, String, String) {
-    let subject = "Your Sprite Machine sign-in link".to_owned();
+    let subject = "Your Laelaps sign-in link".to_owned();
     let text = format!(
-        "Sign in to Sprite Machine:\n\n{link}\n\nThe link works once and expires in 15 minutes.\n\n\
+        "Sign in to Laelaps:\n\n{link}\n\nThe link works once and expires in 15 minutes.\n\n\
          If you didn't ask to sign in, ignore this email.\n"
     );
     let href = escape_html(link);
     let html = format!(
-        "<p>Sign in to Sprite Machine:</p>\
+        "<p>Sign in to Laelaps:</p>\
          <p><a href=\"{href}\">Sign in</a></p>\
          <p>The link works once and expires in 15 minutes.</p>\
          <p>If you didn't ask to sign in, ignore this email.</p>"

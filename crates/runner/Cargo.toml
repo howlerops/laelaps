@@ -10,6 +10,12 @@ description = "The `sm` runner: host modes (local, sandbox), tunnel client, TUI,
 name = "sm"
 path = "src/main.rs"
 
+# `laelaps`: the same program under the product's name (src/bin/laelaps.rs runs src/main.rs).
+# `sm` stays the name scripts, sandboxes and the workspace image call.
+[[bin]]
+name = "laelaps"
+path = "src/bin/laelaps.rs"
+
 [features]
 # TEST ONLY: `server::run_with_file_policy`, which takes the loopback attachment policy. Only the
 # e2e check (`cli e2e attachments`) enables it; `sm` never does.

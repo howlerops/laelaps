@@ -140,7 +140,7 @@ export function SignIn() {
       <If when={!sentTo()}>
         <View testID="signin-email" class="gap-6">
           <View class="gap-2">
-            <Display>Sign in to Sprite Machine</Display>
+            <Display>Sign in to Laelaps</Display>
             <Note>We'll email you a link.</Note>
           </View>
           <View class="gap-3">
