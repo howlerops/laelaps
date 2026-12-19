@@ -23,7 +23,7 @@ use crate::workspace_do::{InstanceType, WorkspaceControl};
 pub const EGRESS_LIMIT: usize = 64;
 const NAME_MAX: usize = 64;
 const COLUMNS: &str =
-    "id, name, status, instance, egress, run_state, queued_at, image_tag, created_at";
+    "id, name, status, instance, egress, run_state, queued_at, image_tag, created_at, repos";
 
 fn db_failure(error: DbError) -> ApiError {
     if error.to_string().contains("UNIQUE") {
@@ -147,6 +147,7 @@ fn to_json(row: &crate::db::Row) -> Value {
         "run_state": row.get("run_state"),
         "image_tag": row.get("image_tag"),
         "created_at": row.get("created_at"),
+        "repos": super::repos::stored_json(row.get("repos").and_then(Value::as_str)),
     })
 }
 
@@ -184,10 +185,12 @@ pub async fn get(db: &impl Db, caller: &Principal, workspace_id: &str) -> Result
     Ok(to_json(&row(db, &caller.org_id, workspace_id).await?))
 }
 
-/// `POST /v1/workspaces` `{name, image?, instance?, egress?, sleep_after_ms?, credentials?}`.
-/// `credentials` binds credentials for the outbound handler to inject (M4-004), an object of
-/// binding id to `{host, paths, header, format?, source}` as `PUT .../credentials/{binding}`
-/// takes. Admin; audited.
+/// `POST /v1/workspaces` `{name, image?, instance?, egress?, sleep_after_ms?, credentials?,
+/// repos?, github?}`. `credentials` binds credentials for the outbound handler to inject
+/// (M4-004), an object of binding id to `{host, paths, header, format?, source}` as
+/// `PUT .../credentials/{binding}` takes. `repos` lists the GitHub repos to clone (M4-003,
+/// [`super::repos`]); they add github.com and api.github.com to the egress allowlist, and
+/// `github` (a binding source) binds that credential to exactly those repos. Admin; audited.
 #[allow(clippy::too_many_arguments)]
 pub async fn create<M, W>(
     db: &impl Db,
@@ -214,9 +217,63 @@ where
             ApiError::invalid_request("name must be 1 to 64 letters, digits, spaces, _ . or -")
         })?;
     let instance = parse_instance(body.get("instance"))?;
-    let egress = parse_egress(body.get("egress"))?;
+    let mut egress = parse_egress(body.get("egress"))?;
     // Credentials to inject (M4-004), checked before anything is written.
-    let credentials = crate::credentials::checked_many(db, caller, body.get("credentials")).await?;
+    let mut credentials =
+        crate::credentials::checked_many(db, caller, body.get("credentials")).await?;
+    // The repos to clone (M4-003) and the GitHub credential for exactly those.
+    let repos = super::repos::plan(
+        &super::repos::parse_repos(body.get("repos"))?,
+        name,
+        workspace_id,
+    )?;
+    if !repos.is_empty() {
+        for host in super::repos::GITHUB_HOSTS {
+            if !egress.iter().any(|h| h == host) {
+                egress.push(host.to_owned());
+            }
+        }
+        if egress.len() > EGRESS_LIMIT {
+            return Err(ApiError::invalid_request(format!(
+                "egress has more than {EGRESS_LIMIT} hostnames with github.com and api.github.com added for the repos"
+            )));
+        }
+    }
+    match body.get("github").filter(|v| !v.is_null()) {
+        None => {}
+        Some(_) if repos.is_empty() => {
+            return Err(ApiError::invalid_request(
+                "github names the credential for repos; give repos too",
+            ));
+        }
+        Some(source) => {
+            let source = source.as_str().ok_or_else(|| {
+                ApiError::invalid_request(
+                    "github must be org_credential:<name> or secrets_store:<name>",
+                )
+            })?;
+            let bindings = super::repos::bindings(&repos, source);
+            if credentials.len() + bindings.len() > crate::credentials::MAX_BINDINGS {
+                return Err(ApiError::invalid_request(format!(
+                    "credentials and the repos' GitHub bindings come to more than {}",
+                    crate::credentials::MAX_BINDINGS
+                )));
+            }
+            for (id, binding) in &bindings {
+                if credentials.iter().any(|(taken, _)| taken == id) {
+                    return Err(ApiError::invalid_request(format!(
+                        "credential binding {id} is the repos' GitHub binding; name yours otherwise"
+                    )));
+                }
+                credentials.push((
+                    id.clone(),
+                    crate::credentials::checked(db, caller, id, binding).await?,
+                ));
+            }
+        }
+    }
+    let repos_text = (!repos.is_empty())
+        .then(|| serde_json::to_string(&repos).unwrap_or_else(|_| "[]".to_owned()));
     let image = body
         .get("image")
         .and_then(Value::as_str)
@@ -234,8 +291,8 @@ where
     let egress_text = serde_json::to_string(&egress).unwrap_or_else(|_| "[]".to_owned());
     db.execute(
         "INSERT INTO workspaces (id, org_id, name, kind, owner_user_id, instance, egress, \
-         run_state, queued_at) VALUES (?, ?, ?, 'cloud', ?, ?, ?, 'queued', \
-         strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+         run_state, queued_at, repos) VALUES (?, ?, ?, 'cloud', ?, ?, ?, 'queued', \
+         strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?)",
         &[
             workspace_id.into(),
             caller.org_id.as_str().into(),
@@ -243,6 +300,7 @@ where
             caller.user_id.as_str().into(),
             instance_name.as_str().into(),
             egress_text.as_str().into(),
+            repos_text.map_or(Param::Null, Param::Text),
         ],
     )
     .await
@@ -274,7 +332,12 @@ where
             "workspace",
             workspace_id,
             request_id,
-            json!({ "name": name, "instance": instance_name, "egress": egress }),
+            json!({
+                "name": name,
+                "instance": instance_name,
+                "egress": egress,
+                "repos": repos.iter().map(|r| r.repo.as_str()).collect::<Vec<_>>(),
+            }),
         ),
     )
     .await?;

@@ -96,6 +96,15 @@ pub fn runner_env(machine_id: &str, credential: &str) -> SecretEnv {
     ]))
 }
 
+/// Adds the workspace's repo plan (M4-003, `SM_REPOS`), which holds no credential, to an env.
+fn with_repos(mut env: SecretEnv, repos: Option<String>) -> SecretEnv {
+    if let Some(repos) = repos {
+        env.0
+            .insert(crate::workspaces::repos::REPOS_ENV.to_owned(), repos);
+    }
+    env
+}
+
 /// A started sandbox runner: its machine, when its credential expires and the DO's answer.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RunnerStart {
@@ -325,6 +334,7 @@ pub async fn start_runner_with(
     let image = runner_image(db, &caller.org_id, image).await?;
     // The credentials the outbound handler injects (M4-004), resolved before anything is minted.
     let credentials = crate::credentials::resolve(db, keys, &caller.org_id, workspace_id).await?;
+    let repos = crate::workspaces::repos::env_value(db, &caller.org_id, workspace_id).await?;
     let machine_id = sandbox_machine_id(&caller.org_id, workspace_id);
     audit::record(
         db,
@@ -343,7 +353,10 @@ pub async fn start_runner_with(
         image,
         instance,
         mode: Some(StartMode::Runner),
-        env: Some(runner_env(&issued.machine_id, &issued.credential)),
+        env: Some(with_repos(
+            runner_env(&issued.machine_id, &issued.credential),
+            repos,
+        )),
         sleep_after_ms,
         egress,
         credentials: (!credentials.is_empty()).then_some(credentials),
@@ -468,10 +481,14 @@ async fn wake_asleep(
     now_ms: u64,
 ) -> Result<RunnerWake, ApiError> {
     let credentials = crate::credentials::resolve(db, keys, &caller.org_id, workspace_id).await?;
+    let repos = crate::workspaces::repos::env_value(db, &caller.org_id, workspace_id).await?;
     let issued = issue(db, machines, caller, workspace_id, now_ms, true).await?;
     let request = WakeRequest {
         mode: Some(StartMode::Runner),
-        env: Some(runner_env(&issued.machine_id, &issued.credential)),
+        env: Some(with_repos(
+            runner_env(&issued.machine_id, &issued.credential),
+            repos,
+        )),
         credentials: (!credentials.is_empty()).then_some(credentials),
     };
     let Issued {

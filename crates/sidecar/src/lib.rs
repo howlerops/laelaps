@@ -7,6 +7,7 @@ pub mod config;
 pub mod host;
 pub mod keepalive;
 pub mod preview;
+pub mod repo;
 pub mod server;
 pub mod store;
 pub mod tracer;

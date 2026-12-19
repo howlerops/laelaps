@@ -863,17 +863,18 @@ a `404` puts the defaults back and forgets that copy. A layout's keys include `s
 
 ### 5.18 Cloud workspaces
 
-M4-002. Served by the A2A Worker; the hub forwards these paths (docs/spikes/hub-size.md).
+M4-002 (repos: M4-003). Served by the A2A Worker; the hub forwards these paths (docs/spikes/hub-size.md).
 
 | Route | Auth | Answer |
 | --- | --- | --- |
-| `POST /v1/workspaces` `{name, image?, instance?, egress?, sleep_after_ms?, credentials?}` | admin; audited `workspace.create` | `201 {workspace, runner}` started, or `429 {error: "queued", position, workspace}` |
+| `POST /v1/workspaces` `{name, image?, instance?, egress?, sleep_after_ms?, credentials?, repos?, github?}` | admin; audited `workspace.create` | `201 {workspace, runner}` started, or `429 {error: "queued", position, workspace}` |
 | `GET /v1/workspaces` | viewer | `{workspaces: [...]}`, newest first, archived left out |
 | `GET /v1/workspaces/{id}` | viewer | one workspace |
 | `POST /v1/workspaces/{id}/start` | admin | as create: `201` or `429` |
 | `DELETE /v1/workspaces/{id}` | admin; audited | stops the sandbox, revokes its credential, archives the workspace |
 
-A workspace is `{workspace_id, name, status, instance, egress, run_state, image_tag, created_at}`.
+A workspace is `{workspace_id, name, status, instance, egress, run_state, image_tag, created_at,
+repos}`.
 
 - `instance`: `lite`, `basic`, `standard-1`, `standard-2` (default), `standard-3` or
   `standard-4`; anything else is `400`.
@@ -890,6 +891,29 @@ A workspace is `{workspace_id, name, status, instance, egress, run_state, image_
 - The runner machine is the workspace's sandbox machine (`machines.kind` `sandbox`, M1A-016).
 - `credentials`: bindings to store before the first start, an object of binding id to a binding
   body as below. A bad one refuses the whole create (nothing is written).
+- `repos` (M4-003): the GitHub repos the workspace is made from, 1 to 10 of
+  `{repo: "owner/name", branch?, issue?}`; missing or `null` is none (`[]` when read back). No
+  repo twice (compared case-insensitively; a trailing `.git` on the name is dropped). `owner` is a
+  GitHub login (letters, digits, single hyphens, 1-39), `name` 1-100 of `[A-Za-z0-9._-]` and not
+  `.` or `..`; `branch` a branch name git takes (no `..`, `@{`, whitespace, control characters or
+  `~^:?*[\`, not starting with `-`, `/` or `.`, not ending with `/`, `.` or `.lock`, at most 200);
+  `issue` a positive issue number. `400` otherwise, and nothing is written. Read back, each entry
+  also has `dir`, the directory under `/workspace` it is cloned into (the repo's name, or
+  `owner-name` when two chosen repos share a name), and `work_branch`, `sm/<slug>` with the slug
+  from the workspace's name (lowercase `[a-z0-9-]`, at most 40; the workspace id when the name
+  gives none). Repos add `github.com` and `api.github.com` to `egress` (still at most 64). The
+  runner gets the list as `SM_REPOS` at every start and wake, clones each repo not yet there
+  (`git clone [--branch <branch>]`, then `git checkout -B <work_branch>`), leaves an existing
+  clone as it is, and reads the issues into the first prompt. A clone that fails is reported
+  (the runner's `repos/repos.json`) and the others go on.
+- `github` (M4-003): a binding `source` (below) for the repos' GitHub token; needs `repos`. It
+  writes, per repo n (in the order given), `github-git-<n>` for `github.com` paths
+  `/<owner>/<repo>.git/*` and `/<owner>/<repo>/*` (git's smart HTTP: `info/refs`,
+  `git-upload-pack`, `git-receive-pack`) as `authorization: Basic {basic:x-access-token}`, and
+  `github-api-<n>` for `api.github.com` `/repos/<owner>/<repo>/*` as `Bearer {}`: the token goes
+  to those repos and no others. A `credentials` id that clashes with these, or more than 32
+  bindings in all, is `400`. Without `github` no binding is written: public repos still clone and
+  a private one fails and is reported.
 
 #### Credential bindings (M4-004)
 

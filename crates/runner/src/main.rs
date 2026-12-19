@@ -311,6 +311,15 @@ async fn run_sandbox(login: runner::login::Login) -> Result<()> {
     trust::grant(&store, &audit, &workspace, "sm --host sandbox")
         .with_context(|| format!("trust {}", workspace.display()))?;
     tracing::info!(machine = %login.machine_id, "sandbox runner starting");
+    // The workspace's repos (M4-003, `SM_REPOS`): cloned as the harness user on a thread of
+    // their own, so the tunnel below does not wait. A wake finds them restored and skips them.
+    // The report and the first prompt go to the runner's state (`repos/`), which the harness
+    // cannot write and the sleep backup keeps.
+    let _ = sidecar::repo::spawn_from_env(
+        workspace.clone(),
+        state_dir.join("repos"),
+        Some(runner::host::HARNESS_USER.to_owned()),
+    );
     let options = Options {
         credentials: CredentialStore::in_memory(&login),
         allow_remote_terminal: false,
