@@ -20,6 +20,9 @@ env:
   CARGO_PROFILE_TEST_DEBUG: line-tables-only
 phase_order: [P0, P1, P2, P3, P4, P5, P6, P7]
 milestone_order: [M0, M1a, M1b, M2, M2b, M3, M4, M5, M5c, M5b, M6, M7] # M7 = rev 7 proposal (docs/PLAN-rev7-omp-herdr-nsh.md)
+# The current goal (docs/goals/cloud-only.md, Jacob 2026-12-19): start a task from the phone with no computer, end at one PR per
+# changed repo. These items go first, in this order, ahead of phase order.
+goal: { name: cloud-only, doc: docs/goals/cloud-only.md, order: [M4-002, M1A-010, M4-004, M1A-010b, M4-003, M6-001, M1A-012, M1A-011, M4-007, M7-012] }
 items:
   # ════════════════════════ M0 — foundations, specs, tracer bullet; Workspace DO + sandbox spikes ════════════════════════
   - id: M0-001
@@ -5679,7 +5682,7 @@ items:
     evidence: 'POST /v1/workspaces (the hub''s /v1 prefix, not /api) stores the workspace (kind cloud, migration 0037: instance, egress, run_state, queued_at) with its image version (the tag asked for if registered, else the org default) and size (standard-2 default, lite to standard-4, else 400), then starts it through WorkspaceControl with the runner (start_runner_with); the runner machine is the sandbox machine, kind sandbox as M1A-016 built it. Egress: lowercase hostnames, at most 64, stored as given and passed to the Workspace DO, which stores it; the container still starts with enableInternet false and the outbound handler (M4-004) enforces the list. Admission: the running cloud workspaces of the account summed in vCPU sixteenths and MiB against ACCOUNT_VCPU_LIMIT / ACCOUNT_MEMORY_MIB_LIMIT (defaults 1,500 vCPU / 6 TiB); over the limit or behind others the workspace waits, 429 with its position, FIFO; POST .../start asks again. cargo test -p hub --test workspaces 11/11 with the fake WorkspaceControl; vitest 107/107 (egress stored). Served by the A2A Worker for the hub''s size (PR 98). client-api.md §5.18.'
 
   - id: M4-003
-    title: 'hub: workspace from GitHub repo/branch/issue'
+    title: 'hub: workspace from one or more GitHub repos (each with a branch or issue), one clone per repo'
     milestone: M4
     phase: P4
     deps: [M4-002, M4-004]
@@ -5691,7 +5694,8 @@ items:
       - 'docs/PLAN-v2-ade.md §3 (surface 1), §4.3 (Workspace lifecycle: Credentials)'
       - 'docs/spikes/sandbox-egress.md (GitHub token injection)'
     acceptance:
-      - 'Clone through api.github.com / github.com with the token injected by the outbound handler (M4-004); branch sm/<slug>; first prompt seeded from the issue; no PAT on disk or in the sandbox env (test)'
+      - 'POST /v1/workspaces takes repos: a list of {repo: owner/name, branch?, issue?} (at least one, at most 10, no repo twice); each is cloned into /workspace/<name> (owner-name when two share a name) on branch sm/<slug>'
+      - 'Clone through api.github.com / github.com with the token injected by the outbound handler (M4-004), scoped to the chosen repos only; first prompt seeded from the issues; no PAT on disk or in the sandbox env (test)'
     verify:
       - 'cargo test -p hub --test workspace_repo'
 
@@ -6868,7 +6872,7 @@ items:
       - 'docs/PLAN-v2-ade.md §3 (surface 9)'
       - 'crates/hub/src/credentials (GitHub credential, M4-004)'
     acceptance:
-      - 'Branch, push, open PR from a workspace; PR artifact; pr_opened notification'
+      - 'Branch, push, open PR from a workspace: one PR per repo whose tree changed, each linking the others and the task; PR artifacts; pr_opened notification per PR'
     verify:
       - 'cargo test -p hub --test github'
 
@@ -8931,6 +8935,7 @@ items:
     context:
       - docs/PLAN-rev7-omp-herdr-nsh.md §5
     acceptance:
+      - 'A new-workspace screen: name, a multi-repo picker (one or more repos, each with an optional branch or issue), size and extra egress hosts; it calls POST /v1/workspaces and shows the queue place on 429 (docs/goals/cloud-only.md)'
       - each screen works over client-core against wrangler dev
     verify:
       - cd apps/nsh && nsh test
