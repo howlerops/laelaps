@@ -69,7 +69,7 @@ export function HubAddress() {
     <Card>
       <View class="gap-2">
         <Display>Connect to your hub</Display>
-        <Note>The hub's address, the one `sm login --hub` uses.</Note>
+        <Note>The hub's address, the one `laelaps login --hub` uses.</Note>
       </View>
       <View class="gap-3">
         <Field

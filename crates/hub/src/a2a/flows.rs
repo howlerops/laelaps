@@ -138,7 +138,7 @@ impl FlowAgent {
 
     fn summary(&self) -> String {
         if self.description.is_empty() {
-            format!("Runs the flow {} on a sprite-machine hub.", self.flow_name)
+            format!("Runs the flow {} on a Laelaps hub.", self.flow_name)
         } else {
             self.description.clone()
         }

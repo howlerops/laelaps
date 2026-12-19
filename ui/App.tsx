@@ -151,7 +151,7 @@ function SignedIn() {
     ...paletteCommands().map((c) => ({
       id: `command:${c.id}`,
       label: c.title,
-      detail: "sm" in c.run ? `sm ${c.run.sm.join(" ")}` : undefined,
+      detail: "sm" in c.run ? `${c.run.as ?? "sm"} ${c.run.sm.join(" ")}` : undefined,
       group: "Your commands",
       shortcut: keyOf(`command:${c.id}`) || undefined,
       run: () => void runCommand(c),
@@ -161,7 +161,7 @@ function SignedIn() {
     { id: "needs-you.next", label: "Next that needs you", group: "Actions", shortcut: keyOf("needs-you.next") || undefined, run: () => nextNeedingYou(1) },
     { id: "needs-you.prev", label: "Previous that needs you", group: "Actions", shortcut: keyOf("needs-you.prev") || undefined, run: () => nextNeedingYou(-1) },
     { id: "home", label: "Go home", group: "Actions", run: () => go({ name: "home" }) },
-    { id: "device", label: "Add a computer", group: "Actions", keywords: ["approve", "sm login", "code"], run: () => go({ name: "device", code: "" }) },
+    { id: "device", label: "Add a computer", group: "Actions", keywords: ["approve", "laelaps login", "sm login", "code"], run: () => go({ name: "device", code: "" }) },
     { id: "members", label: "Members", group: "Actions", run: () => go({ name: "members" }) },
     { id: "settings", label: "Settings", group: "Actions", run: () => go({ name: "settings" }) },
     { id: "notifications", label: "Notifications", group: "Actions", keywords: ["push"], run: () => go({ name: "settings" }) },

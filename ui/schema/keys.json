@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://hub.howlerops.com/v1/ui/schema/keys.json",
   "title": "Laelaps keyboard shortcuts",
-  "description": "~/.config/sprite-machine/ui/keys.json (docs/ux/standard.md §11): command id → keys. A command left out keeps its default (defaults/keys.json); null unbinds it. Keys are one chord or two chords separated by one space (\"g n\"); a chord is modifiers joined by + and then a key, all lower case (\"mod+shift+p\"). `mod` is Cmd on macOS and Ctrl elsewhere. Two commands may not share keys. `command:<id>` names a palette entry from commands.json.",
+  "description": "~/.config/laelaps/ui/keys.json (docs/ux/standard.md §11): command id → keys. A command left out keeps its default (defaults/keys.json); null unbinds it. Keys are one chord or two chords separated by one space (\"g n\"); a chord is modifiers joined by + and then a key, all lower case (\"mod+shift+p\"). `mod` is Cmd on macOS and Ctrl elsewhere. Two commands may not share keys. `command:<id>` names a palette entry from commands.json.",
   "type": "object",
   "propertyNames": {
     "anyOf": [

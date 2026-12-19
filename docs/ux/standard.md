@@ -1,6 +1,6 @@
 # Laelaps UX/UI standard
 
-Status: **draft for review** (2026-12-18). Every screen in `ui/` (the hub's web page, `sm ui` in a
+Status: **draft for review** (2026-12-18). Every screen in `ui/` (the hub's web page, `laelaps ui` in a
 terminal, the desktop window) follows this document. A change that adds or alters a screen
 updates this document in the same PR, the way [a11y.md](a11y.md) is kept.
 
@@ -172,7 +172,7 @@ A stack, as Rex's and Herdr's phone apps:
 3. **Approvals** open as a bottom sheet over the detail (title, command in mono, Deny / Allow
    as full-width pills).
 
-### Terminal (`sm ui`)
+### Terminal (`laelaps ui`)
 
 The same two panes, drawn by nsh's terminal host. Colours map to the 16 ANSI colours (attention
 = yellow, working = green, danger = red, muted = bright black). Dots become `●` `◐` `○` `✓`.
@@ -245,11 +245,42 @@ it sits beside). Laelaps is the watcher that catches everything that needs you, 
     ui/icons/gen-mark.py` writes `laelaps-16.svg`, `laelaps-8.svg` and `ui/icons/web/*.png`, and
     `--check` (CI) fails when they drift; `scripts/hub-assets.sh` puts the PNGs over the ones
     nsh resamples from nsh.json `icon` (which would blur them). The badge reads the JSON itself.
-- **Names that stay** (changing them would break installs, sign-ins or scripts): the command `sm`
-  (`laelaps` is the same program), the nsh app id `dev.howlerops.spritemachine.ui` and its URL
-  scheme `dev.howlerops.spritemachine`, the UI folder `~/.config/sprite-machine/ui`, the `SM_*`
-  environment variables, the Keychain service `sm`, token prefixes, and the repository, crate and
-  Worker names.
+- **Names that moved** (UX-006c, each with the old name still working):
+  - the repository: `howlerops/laelaps` (GitHub redirects `howlerops/sprite-machine`);
+  - the command: `laelaps` in usage, help and docs; `sm` is the same binary and stays as its
+    short name for good (sandboxes, scripts, the workspace image, nsh's `"execute": ["sm"]`);
+    a palette command may say `{"laelaps": [...]}` or `{"sm": [...]}`, and both run `sm`;
+  - the UI folder: `~/.config/laelaps/ui` (`$XDG_CONFIG_HOME`, `%APPDATA%\laelaps\ui`). While
+    only `~/.config/sprite-machine/ui` exists it is used, with a one-line hint, until
+    `laelaps ui migrate` moves it; the app may read both;
+  - `LAELAPS_UI_CONFIG_DIR` and `LAELAPS_UI_SAFE`, with `SM_UI_CONFIG_DIR` and `SM_UI_SAFE`
+    still read;
+  - the Keychain service `laelaps` and `~/.config/laelaps/{credential,session}.json`. The old
+    service `sm` and `~/.config/sm/` are read when the new place is empty and copied over
+    (logged, the old copy kept until a logout or a revoke);
+  - a second URL scheme, `dev.howlerops.laelaps`, beside `dev.howlerops.spritemachine`.
+- **Names that stay** (no rename is worth what it breaks):
+  - the nsh app id `dev.howlerops.spritemachine.ui`: nsh keeps the app's storage (the sign-in,
+    the hub, choices, the cached profile) under it on the local hosts
+    (`~/Library/Application Support/<id>/storage.json` on macOS), and the web manifest's `id`,
+    which identifies an installed web app, is the same string. A new id signs everyone out of
+    `laelaps ui` and orphans installed web apps; nothing a person sees shows it;
+  - the Cloudflare names: the Workers `sm-hub-production`, `sm-hub-a2a-production`,
+    `sm-hub-flows-production` and `sm-workspace`, their Durable Object classes and namespaces,
+    the D1 database, the R2 buckets, the queues, the analytics datasets and the rate-limit
+    namespaces. A Durable Object's state (threads, machines, workspaces) is bound to the Worker
+    script and class that own it: a renamed Worker starts empty. Secrets cannot be read back to
+    copy, so a new Worker would need new ones: a new `MASTER_KEY` cannot decrypt the orgs'
+    stored credentials, a new `ATTACHMENT_SIGNING_KEY` breaks every attachment link, a new VAPID
+    key breaks every push subscription;
+  - the token prefixes (`smt_`, `smm_`, `sml_`), the `SM_*` variables inside sandboxes and CI,
+    and the secret names: tokens already issued carry them and the hub checks them;
+  - the A2A extension URI `https://github.com/howlerops/sprite-machine/a2a/ext/turn-event/v1`
+    and the schema ids under `https://sprite-machine.dev/`: identifiers clients match byte for
+    byte, not links;
+  - the crate and package names (`runner`, `hub`, `cli`, `@sprite-machine/omp-bridge`, …):
+    internal, and no one types them.
+  None of these is shown to a person.
 
 ## 8. Copy
 
@@ -286,7 +317,7 @@ the default the files start from, not a ceiling. How to use it: [customizing.md]
 ### 11.1 The files
 
 ```
-~/.config/sprite-machine/ui/
+~/.config/laelaps/ui/
 ├── AGENTS.md         what an agent can change, the schemas, examples, how to check and undo
 ├── settings.json     appearance (system | dark | light), theme name, density, font size, sounds
 ├── keys.json         shortcuts: command id → keys
@@ -295,7 +326,7 @@ the default the files start from, not a ceiling. How to use it: [customizing.md]
 ├── layouts/
 │   └── main.json     sidebar sections and order, which groups show, row fields, panes
 ├── commands/
-│   └── <name>.json   palette entries that run an `sm` command or send a prompt to a session
+│   └── <name>.json   palette entries that run a `laelaps` command or send a prompt to a session
 └── mods/             code, on local hosts only (§11.4)
     └── <slot>/<name>.js
 ```
@@ -305,34 +336,36 @@ the default the files start from, not a ceiling. How to use it: [customizing.md]
   `ui/config/ui.ts` applies them: `setTheme` over the built-in theme, a layout signal the shell
   reads, the appearance setting. The files below are read over these defaults.
 - **Schemas are the contract.** Each JSON file has a JSON Schema in `ui/schema/` (shipped with
-  `sm` and served by the hub at `/v1/ui/schema/<file>.json`). `AGENTS.md` names each one, lists
+  `laelaps` and served by the hub at `/v1/ui/schema/<file>.json`). `AGENTS.md` names each one, lists
   every layout key and token with its default, and gives three or four worked examples ("hide
   Machines", "make Needs you red", "put the age before the title").
-- **`sm ui init`** writes the defaults and `AGENTS.md` (never overwriting a file that exists).
-  `sm ui check` validates every file against its schema and the accessibility floor (§11.5) and
-  prints what is wrong in words an agent can act on. `sm ui reset [file]` goes back to defaults.
-- **History.** `sm ui init` makes the folder a git repository and every `sm ui push`
+- **`laelaps ui init`** writes the defaults and `AGENTS.md` (never overwriting a file that exists).
+  `laelaps ui check` validates every file against its schema and the accessibility floor (§11.5) and
+  prints what is wrong in words an agent can act on. `laelaps ui reset [file]` goes back to defaults.
+- **History.** `laelaps ui init` makes the folder a git repository and every `laelaps ui push`
   commits first, so "undo the last change" is `git revert`, and an agent can see what it changed.
-- **Who pushes.** The profile is the person's, so `sm ui push` and `pull` use a user session:
-  `sm ui login` (email link, client-api.md §5.7), kept in the keychain or a `0600` file outside
-  the folder. The machine credential from `sm login` is not accepted on user routes.
-- **The app's side.** `sm ui` starts the app with `SM_UI_CONFIG_DIR` (the folder) and, for
-  `sm ui --safe`, `SM_UI_SAFE=1`.
+- **Who pushes.** The profile is the person's, so `laelaps ui push` and `pull` use a user session:
+  `laelaps ui login` (email link, client-api.md §5.7), kept in the keychain or a `0600` file outside
+  the folder. The machine credential from `laelaps login` is not accepted on user routes.
+- **The app's side.** `laelaps ui` starts the app with `LAELAPS_UI_CONFIG_DIR` (the folder) and,
+  for `laelaps ui --safe`, `LAELAPS_UI_SAFE=1`. The app also reads the old names
+  (`SM_UI_CONFIG_DIR`, `SM_UI_SAFE`), and uses `~/.config/sprite-machine/ui` while that folder
+  exists and `~/.config/laelaps/ui` does not (`laelaps ui migrate` moves it).
 
 ### 11.2 How a change reaches each host
 
 | Host | Reads the files from | When it applies |
 | --- | --- | --- |
-| `sm ui` (terminal), desktop window | the folder itself (`SM_UI_CONFIG_DIR`, else `~/.config/sprite-machine/ui`); the hub's copy when there is no folder | on save: nsh has no file watcher, so the app polls the files' sizes and times every 1.5 s and applies the folder again when they change |
+| `laelaps ui` (terminal), desktop window | the folder itself (`LAELAPS_UI_CONFIG_DIR` or `SM_UI_CONFIG_DIR`, else `~/.config/laelaps/ui`, else the old `~/.config/sprite-machine/ui`); the hub's copy when there is no folder | on save: nsh has no file watcher, so the app polls the files' sizes and times every 1.5 s and applies the folder again when they change |
 | Web page (`hub.howlerops.com`) and phones | the hub: the person's synced copy | after sign-in, when the app comes back to the front, and every 5 minutes while it is in front (`GET /v1/ui/profile` with `If-None-Match`: a `304` while nothing changed); the hub has no per-user channel to push it |
 
-`sm ui push` (an agent can run it) runs `sm ui check`, then uploads the declarative files
+`laelaps ui push` (an agent can run it) runs `laelaps ui check`, then uploads the declarative files
 (settings, keys, themes, layouts, commands) to the hub as the signed-in user's UI profile:
 one JSON document per user, at most 256 KB, validated again by the hub against the same
 schemas. The web and phone apps load it after sign-in and apply it with the same code as
 the local hosts (`ui/config/profile.ts`); the local hosts build the same document from the
 folder by the CLI's rules (`ui/config/folder.ts`). A person can also pull it on another
-computer with `sm ui pull`.
+computer with `laelaps ui pull`.
 
 - **The last good profile is cached** (with its ETag) in the app's storage and applied at the
   next launch before the network answers; signing out forgets it.
@@ -345,8 +378,8 @@ computer with `sm ui pull`.
 - **Appearance chosen in the app** (Settings, the palette) wins over the profile's
   `appearance` until a new version of the profile arrives that names one.
 - **What a local host can read.** nsh grants file access by fixed roots in `nsh.json`; the app
-  asks for read access to `~/.config/sprite-machine/ui` only. A folder elsewhere (a
-  `SM_UI_CONFIG_DIR` or `XDG_CONFIG_HOME` outside that path) cannot be read, and the app uses the
+  asks for read access to `~/.config/laelaps/ui` and the old `~/.config/sprite-machine/ui` only.
+  A folder elsewhere (a `LAELAPS_UI_CONFIG_DIR` or `XDG_CONFIG_HOME` outside those paths) cannot be read, and the app uses the
   hub's copy instead.
 - **Settings** shows where the UI comes from ("Customized by your UI profile · version 3 ·
   updated 2m ago", or the folder's path), with Reset to defaults (`DELETE /v1/ui/profile`, after
@@ -400,7 +433,7 @@ changes or the person turns it on again.
 and the terminal host); on the web and phones `sm-mods` resolves to `ui/config/mods-off.ts`, so
 those bundles carry no mod runtime and every slot stays empty. Safe mode loads no mods. The hub
 serves one origin to every session in an org, so stored code there would let anyone who can write
-a profile run script in the owner's browser: `sm ui push` never uploads `mods/`, and the hub
+a profile run script in the owner's browser: `laelaps ui push` never uploads `mods/`, and the hub
 refuses a profile with a `mods` key. (If mods on the web are wanted later, they need their own
 review: signed mods, a sandboxed iframe origin, and an allow-list.)
 
@@ -419,10 +452,10 @@ reads under the folder), never the app's own capabilities.
 
 ### 11.5 Guard rails
 
-- **Accessibility floor.** `sm ui check` and the hub refuse a theme whose text tokens fall
+- **Accessibility floor.** `laelaps ui check` and the hub refuse a theme whose text tokens fall
   below 4.5:1 against the surfaces they sit on (3:1 for large text and the focus ring), and a
   layout that hides Needs you entirely. The error names the token and the ratio.
-- **Safe mode.** `sm ui --safe` (which sets `SM_UI_SAFE=1` for the app), or `?safe` on the
+- **Safe mode.** `laelaps ui --safe` (which sets `LAELAPS_UI_SAFE=1` for the app), or `?safe` on the
   web address, starts with the built-in theme, layout and keys, no profile (neither the
   hub's, its cached copy, nor the folder) and no mods, and shows a banner "Safe mode · Your UI
   profile is off" with "Reset my UI profile" and "Leave safe mode".

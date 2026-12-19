@@ -337,7 +337,7 @@ fn the_link_and_the_mail() {
     assert_eq!(subject, "Your Laelaps sign-in link");
     assert_eq!(
         (super::email::FROM_NAME, super::email::FROM_ADDRESS),
-        ("Laelaps", "hub@howlerops.com")
+        ("Laelaps", "laelaps@howlerops.com")
     );
     for body in [&text, &html] {
         assert!(body.contains("Sign in to Laelaps:"));

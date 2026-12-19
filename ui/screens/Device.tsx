@@ -103,7 +103,7 @@ function ApproveForm(props: { code: string; onClose: () => void }) {
   const block = () => !isWide();
   return (
     <View testID="device-form" class="gap-4">
-      <Text class="text-body text-muted-foreground">Run `sm login` on the computer, then type the code it shows.</Text>
+      <Text class="text-body text-muted-foreground">Run `laelaps login` on the computer, then type the code it shows.</Text>
       <If when={props.code}>
         <Text testID="device-linked" class="text-body text-attention">
           {`The link you opened names the code ${props.code}. Only approve it if your own computer shows that code.`}
@@ -122,7 +122,7 @@ function ApproveForm(props: { code: string; onClose: () => void }) {
             pending.set(null);
             done.set(false);
           }}
-          accessibilityLabel="The code sm login shows, 8 letters and digits"
+          accessibilityLabel="The code laelaps login shows, 8 letters and digits"
           class="flex-row items-center gap-3 self-start"
           groupClass="flex-row gap-1.5"
           cellClass="h-11 w-9 items-center justify-center rounded-md border border-border bg-raised font-mono text-input text-foreground focus:border-ring data-filled:border-border-strong max-wide:h-12 max-wide:w-[34px]"
@@ -156,7 +156,7 @@ function ApproveForm(props: { code: string; onClose: () => void }) {
             </Text>
           </If>
           <Text class="text-meta text-muted-foreground">
-            Approve only if you just ran `sm login` and this is where you are. The request is open until{" "}
+            Approve only if you just ran `laelaps login` and this is where you are. The request is open until{" "}
             {new Date(pending()?.expires_at ?? "").toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}.
           </Text>
           <Field

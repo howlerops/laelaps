@@ -29,6 +29,8 @@
       "env": [
         "SM_HUB",
         "SM_UI_FIXTURES",
+        "LAELAPS_UI_SAFE",
+        "LAELAPS_UI_CONFIG_DIR",
         "SM_UI_SAFE",
         "SM_UI_CONFIG_DIR",
         "NO_COLOR",
@@ -41,6 +43,7 @@
     "homeDir": true,
     "fs": {
       "read": [
+        "${homeDir}/.config/laelaps/ui",
         "${homeDir}/.config/sprite-machine/ui"
       ]
     },
@@ -74,6 +77,7 @@
     "host": "./web-host.js"
   },
   "schemes": [
+    "dev.howlerops.laelaps",
     "dev.howlerops.spritemachine"
   ]
 }

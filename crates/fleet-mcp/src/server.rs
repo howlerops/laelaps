@@ -246,7 +246,7 @@ fn initialize(params: &Value) -> Value {
     json!({
         "protocolVersion": version,
         "capabilities": {"tools": {"listChanged": false}},
-        "serverInfo": {"name": "sm-fleet", "title": "sprite-machine fleet", "version": env!("CARGO_PKG_VERSION")},
+        "serverInfo": {"name": "sm-fleet", "title": "Laelaps fleet", "version": env!("CARGO_PKG_VERSION")},
         "instructions": "Hand work to other fleet agents: list_agents, then delegate. Children count against this task's depth and budget; await_task and cancel_task work on the tasks this task started.",
     })
 }

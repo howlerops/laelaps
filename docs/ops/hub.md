@@ -94,7 +94,7 @@ bootstrap. The tracer checks its bundle against the same budget. Since M5C-012 i
 published as A2A agents; the workflow deploys the Flow DO Worker first, so the binding resolves.
 Since M2B-018 it also binds the hub's Machine DOs (`MACHINE`, `script_name` `sm-hub-production`,
 like `THREAD` left out of `bootstrap`) to reach agents on a runner's own network through its tunnel
-(`sm relay add`, tunnel.md §3.9); until the last step of a first deploy those relayed agents fail too.
+(`laelaps relay add`, tunnel.md §3.9); until the last step of a first deploy those relayed agents fail too.
 
 The agent registry (client-api.md §5.16, M2-004) also runs there. It is the only part of the hub
 that fetches URLs an admin gives: outside agents' cards and key sets, after asking
@@ -139,7 +139,7 @@ How a new version of the workspace image becomes startable:
    above), writes `release.json` with the tag `YYYY.MM.DD-<sha12>` (the run's date), checks it, and
    runs `cli image release`, which uploads the SBOM to R2 and calls `POST /v1/images`; with
    `--default` it then calls `POST /v1/images/{tag}/default`. The hub session is the one
-   `sm ui login` keeps in the macOS Keychain (or `SM_SESSION_TOKEN` and `HUB_URL`), an org owner or
+   `laelaps ui login` keeps in the macOS Keychain (or `SM_SESSION_TOKEN` and `HUB_URL`), an org owner or
    admin; it is only in the environment of the `cli image release` process and in curl's stdin.
    Needs `gh`, `jq`, `crane`, `cargo` and wrangler signed in to the account (`npm ci` in
    `workers/workspace` if it is missing). Registering again is harmless (200, already registered).
@@ -150,23 +150,58 @@ registering or using it; do that for the org default and for any version workspa
 
 ## Hostname and email sign-in
 
-The hub's own hostname is `hub.howlerops.com`, a Workers Custom Domain declared in
-`[env.production]` (`routes = [{ pattern = "hub.howlerops.com", custom_domain = true }]`): the
-deploy makes the DNS record and the certificate on the `howlerops.com` zone, which must be on the
-same Cloudflare account. `workers_dev = true` keeps the `*.workers.dev` URL answering, so `HUB_URL`
-(the health check) can stay as it is or move to `https://hub.howlerops.com`. CORS is unchanged: the
-app is served by the hub itself (same origin), and the hub sends CORS headers only to loopback pages
-with dev fixtures on (`crates/hub/src/cors.rs`).
+The hub's address is **`https://laelaps.howlerops.com`** (UX-006b). `hub.howlerops.com` still
+works: both are Workers Custom Domains declared in `[env.production]` (`routes`, one
+`{ pattern = …, custom_domain = true }` each), and the deploy makes their DNS records and
+certificates on the `howlerops.com` zone, which must be on the same Cloudflare account.
+`workers_dev = true` keeps the `*.workers.dev` URL answering, so `HUB_URL` (the health check) can
+stay as it is or move to `https://laelaps.howlerops.com`. Every hostname answers every route (the
+app, `/v1/...`, the WebSocket subscribe and the machine tunnel), so machines paired and CLIs signed
+in with `https://hub.howlerops.com` keep working with nothing to change.
+
+`HUB_PUBLIC_URL` (`https://laelaps.howlerops.com`) is the canonical origin: the sign-in mail's link
+and the `/device?user_code=…` page `laelaps login` names use it whichever hostname the request came
+in on, so a sign-in started on the old address finishes on the new one, and a machine paired with
+`--hub https://hub.howlerops.com` is approved where you are signed in. The A2A agent cards use it
+too.
+
+CORS is unchanged: the app is served by the hub itself (same origin, whichever hostname), and the
+hub sends CORS headers only to loopback pages with dev fixtures on (`crates/hub/src/cors.rs`).
+Nothing in the hub compares the request's host with `HUB_PUBLIC_URL`. The UI profile's JSON
+Schemas keep their `$id`s under `https://hub.howlerops.com/v1/ui/schema/`: an `$id` is a name, not
+a fetch, and changing it would invalidate every saved `$schema` line.
+
+What changes for people when the new address goes live (once, after the deploy):
+
+- **Sign in again on `https://laelaps.howlerops.com`.** The web page keeps its session in the
+  browser's storage for its origin, so a session on `hub.howlerops.com` is not seen on the new
+  address. The old address keeps its session until it expires (7 days).
+- **Turn notifications on again on the new address** (Settings). The service worker and Web Push
+  subscriptions belong to an origin; the old address's subscription keeps delivering until its
+  session ends or you turn it off there. An installed web app (PWA) is tied to its origin too:
+  install it again from the new address.
+- **Nothing to do for machines or the CLI.** `laelaps login` and `laelaps ui login` store the hub
+  URL they were given and keep using it. `laelaps rc --hub <url>` compares URLs as written, so pass
+  the one the machine was paired with (or pair it again with the new one).
+
+The old address does not redirect. Its `/` and `/signin` are served from the static assets without
+running the Worker (`run_worker_first` excludes them), so a Worker redirect would put the Worker in
+front of every page load on every hostname. If you want browsers on the old address moved, add a
+zone Redirect Rule (Rules, Redirect Rules, on `howlerops.com`): when `http.host eq
+"hub.howlerops.com" and http.request.uri.path in {"/" "/signin"}`, a 308 to
+`concat("https://laelaps.howlerops.com", http.request.uri.path)` with the query string kept. A
+browser keeps the `#token=…` fragment across the redirect. Leave `/v1/...`, `/device` and the
+tunnel alone.
 
 Sign-in for the app and the web page is one thing only: an email magic link to one allowed address
 (`crates/hub/src/auth/email.rs`, client-api.md §5.7). `POST /v1/auth/email/start {email}` answers the
 same `202` for every address, and only for the address in the secret `SIGNIN_EMAIL` (trimmed,
-case-insensitive) mails `https://hub.howlerops.com/signin#token=…` (from `HUB_PUBLIC_URL`). The link
+case-insensitive) mails `https://laelaps.howlerops.com/signin#token=…` (from `HUB_PUBLIC_URL`). The link
 works once, for 15 minutes; the app trades it for a session (`POST /v1/auth/email/redeem`). On a hub
 nobody has bootstrapped, the first sign-in makes the org (`Howlerops`) and its owner with that
 address; on a hub bootstrapped without `user_email`, it gives the sole owner the address. Machines
-still pair with device codes (`sm login`), approved from the signed-in app (Machines, Approve a
-computer, or the `/device?user_code=…` page `sm login` names). The app never approves a code from
+still pair with device codes (`laelaps login`), approved from the signed-in app (Machines, Approve a
+computer, or the `/device?user_code=…` page `laelaps login` names). The app never approves a code from
 a link alone: the person types the code their computer shows, and before Approve sees when the
 request was made and from which IP and country (`POST /v1/devices/lookup`, member; the pairing
 keeps `CF-Connecting-IP` and `CF-IPCountry`, migration 0035).
@@ -196,7 +231,8 @@ email to the new one first (`UPDATE users SET email = … WHERE id = …`), then
 
 The mail goes out through Cloudflare Email Sending: the `send_email` binding `EMAIL` (no
 `allowed_destination_addresses`, so the address stays out of this public repo), from
-`Laelaps <hub@howlerops.com>`. Sending is enabled on `howlerops.com` with SPF, DKIM and DMARC.
+`Laelaps <laelaps@howlerops.com>` (`FROM_NAME` and `FROM_ADDRESS` in `auth/email.rs`). Sending is
+enabled on `howlerops.com` with SPF, DKIM and DMARC, so any address there can send.
 A failed send is logged (without the address or the link) and the answer is still `202`. Locally,
 `wrangler dev` writes the mail to a file instead of sending it, and with `DEV_FIXTURES=1` the start
 answer also carries the link (never in production).
@@ -214,12 +250,12 @@ Removed with it: GitHub sign-in (`/v1/auth/github/authorize`, `/v1/auth/github/t
 `/auth/github/callback`; the A2A Worker's `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`,
 `GITHUB_API_BASE` and `BOOTSTRAP_OWNER_GITHUB_LOGIN` are no longer read and can be deleted), the
 browser device-code sign-in (`/v1/auth/device/code`, `/approve`, `/token`) and the sign-in links
-`sm rc` printed (`/v1/devices/signin-links`, `/v1/auth/links/redeem`; `sm rc` now prints the hub's
+`laelaps rc` printed (`/v1/devices/signin-links`, `/v1/auth/links/redeem`; `laelaps rc` now prints the hub's
 address). Their D1 tables (`signin_links`, `browser_pairings` from 0011, `oauth_requests` and
 `oauth_codes` from 0014) are left in place, unused; no migration drops them. `org_invites` and
 `POST /v1/invites` remain, but nothing accepts an invite any more.
 
-UI profiles (`sm ui push`, client-api.md §5.17, migration 0036 `ui_profiles`): one row per user,
+UI profiles (`laelaps ui push`, client-api.md §5.17, migration 0036 `ui_profiles`): one row per user,
 at most 256 KB, checked before it is stored; they need no secret. The routes run in the A2A
 Worker (`sm-hub-a2a`), which the hub forwards them to, so a hub deploy without the A2A Worker
 answers them `502 a2a_unavailable`. Pushes and checks have their own rate limit binding on the
@@ -227,7 +263,7 @@ hub, `RATE_LIMIT_UI_PROFILE` (namespace 1004, 30 per 60 s, in `crates/hub/wrangl
 environments). The schemas are static files at
 `/v1/ui/schema/<file>.json` (`scripts/hub-assets.sh` copies `ui/schema/*.json`; `run_worker_first`
 excludes that path). Someone whose profile makes the app unusable opens the
-web app with `?safe` and resets it, or runs `sm ui reset`; from `crates/hub` an operator can do the
+web app with `?safe` and resets it, or runs `laelaps ui reset`; from `crates/hub` an operator can do the
 same for a user id (`wrangler d1 execute DB --remote --env production --command "DELETE FROM
 ui_profiles WHERE user_id = '…'"`), which sends that person's apps back to the defaults.
 
@@ -260,7 +296,7 @@ Without `ATTACHMENT_SIGNING_KEY` the attachment routes fail closed; without `VAP
 pushes are sent; without `SIGNIN_EMAIL` the email sign-in answers `503 not_configured` and only the
 bootstrap can make a session.
 
-`HUB_PUBLIC_URL` is a plain var in `[env.production.vars]` (`https://hub.howlerops.com`), in both
+`HUB_PUBLIC_URL` is a plain var in `[env.production.vars]` (`https://laelaps.howlerops.com`), in both
 `crates/hub/wrangler.toml` and `crates/a2a-worker/wrangler.toml`. `SIGNIN_EMAIL` is read with
 `env.var()`, which returns secrets too; do not also add it as a var (a var and a secret with the
 same name clash on deploy).

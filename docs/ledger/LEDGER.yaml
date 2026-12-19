@@ -9156,35 +9156,80 @@ items:
     phase: P4
     lane: rust
     priority: 3
-    owner: human
-    status: "blocked"
-    blocked_on: 'The owner''s decision: whether and when to add the domain and the address'
+    owner: worker
+    status: "review"
+    blocked_on: null
     deps: [UX-006]
     context:
       - 'docs/ledger/reports/UX-006.md (Follow-ups)'
+      - 'docs/ledger/reports/UX-006b.md'
       - 'docs/ops/hub.md (email sign-in, custom domain)'
+    paths:
+      - 'crates/hub/wrangler.toml'
+      - 'crates/a2a-worker/wrangler.toml'
+      - 'crates/hub/src/auth/email.rs'
+      - 'crates/hub/src/auth/email_tests.rs'
+      - 'crates/hub/src/devices/routes.rs'
+      - 'README.md'
+      - 'docs/how-it-works.md'
+      - 'docs/ops/hub.md'
+      - 'docs/ux/customizing.md'
     acceptance:
       - 'The hub answers on laelaps.howlerops.com as well as its current domain (an extra route, nothing removed), sign-in links use whichever origin the owner picks, and the mail can come from a Laelaps address with SPF, DKIM and DMARC'
     howto: 'Decide whether to add laelaps.howlerops.com and which From address to use; then tell the leader. The current domain and hub@howlerops.com keep working either way.'
 
   - id: UX-006c
-    title: 'Rename to Laelaps, stage 3: internal names (nsh app id and URL scheme, the UI folder, SM_* variables, Keychain service, crates, Workers), each with a migration'
+    title: 'Rename to Laelaps, stage 3: the internal names a person meets (Keychain service, credential and session files, the UI folder, LAELAPS_UI_* variables, palette key, usage text), each with a migration'
     milestone: M7
     phase: P4
     lane: rust
     priority: 3
-    owner: human
-    status: "blocked"
-    blocked_on: 'The owner''s decision: which internal names to change, if any (each one breaks installs, sign-ins or scripts without a migration)'
-    deps: [UX-006b]
+    owner: worker
+    status: "review"
+    blocked_on: null
+    deps: [UX-006]
     context:
       - 'docs/ledger/reports/UX-006.md (Follow-ups)'
-      - 'docs/ux/standard.md §7 (Names that stay)'
+      - 'docs/ux/standard.md §7 (Names that moved, Names that stay)'
+    paths:
+      - 'crates/runner/**'
+      - 'crates/hub/src/uiprofile/**'
+      - 'crates/hub/src/a2a/**'
+      - 'crates/hub/migrations/0036_ui_profiles.sql'
+      - 'crates/fleet-mcp/src/server.rs'
+      - 'ui/**'
+      - 'scripts/live-hub-check.sh'
+      - 'scripts/register-image.sh'
+      - 'docs/**'
+      - 'README.md'
     acceptance:
-      - 'For each name the owner picks: the new name, a migration that keeps existing installs, sign-ins and scripts working, and a test of that migration'
-    howto: 'Pick the internal names to change (or none). The list and what each one breaks is in docs/ledger/reports/UX-006.md.'
+      - 'Keychain service `laelaps`, with `sm` read and copied across when the new entry is empty (the old one kept); credential.json and session.json under `<config>/laelaps/`, the `sm/` files read and copied the same way; wipe and sign-out remove both'
+      - 'The UI folder is `~/.config/laelaps/ui`; the old `~/.config/sprite-machine/ui` is used (with a one-line hint) while it alone exists; `laelaps ui migrate` moves it and leaves a README; no automatic move'
+      - '`LAELAPS_UI_CONFIG_DIR` and `LAELAPS_UI_SAFE`, the `SM_UI_*` names still read; palette commands take `{"laelaps": [...]}` as well as `{"sm": [...]}` (both on the hub)'
+      - 'Usage text and docs say `laelaps`; `sm` keeps working and its binary, sha256 pin and sandbox invocation are unchanged'
+      - 'Kept, with reasons in standard.md §7: the nsh app id (its local storage), the A2A extension URI and schema $ids (matched byte for byte), crates, Workers, D1/R2/queue names, token prefixes (UX-006d)'
+      - 'cargo fmt, clippy -D warnings, cargo test --workspace, wasm32 builds; nsh check; ui tests and ui/e2e headless, tui and web'
+    verify:
+      - 'cargo test -p runner uiconfig'
+      - 'cargo test -p runner --test login'
+      - 'cargo test -p hub --lib uiprofile'
+    evidence: 'PR rename/laelaps-internals. Report: docs/ledger/reports/UX-006c.md'
 
   - id: UX-006d
+    title: 'Rename to Laelaps, stage 4: infrastructure names (crates, Workers, D1/R2/queues, token prefixes, nsh app id, A2A URI, schema $ids)'
+    milestone: M7
+    phase: P4
+    lane: rust
+    priority: 4
+    owner: human
+    status: done
+    blocked_on: null
+    deps: [UX-006c]
+    evidence: 'dropped: kept on purpose (docs/ledger/reports/UX-006c.md, standard.md §7 Names that stay): each is matched by deployed code, stored data or other clients, and no person reads it'
+    acceptance:
+      - 'None: reopen only if one of these names starts showing to people'
+
+  - id: UX-006e
     title: 'The final Laelaps mark: the owner''s sitting wolfhound sprite (16 × 16, 8 × 8, 6 × 2 badge) in the sidebar, on the sign-in card, as the web icons and as the terminal badge'
     milestone: M7
     phase: P4

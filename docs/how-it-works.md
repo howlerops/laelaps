@@ -8,6 +8,12 @@ spec or runbook that has the details. For a short overview and the repository la
 
 There are three kinds of credentials: a sign-in link, a user session and a machine credential.
 
+Our hub is at `https://laelaps.howlerops.com`; `https://hub.howlerops.com` is the same hub and
+still answers every route. The hub's canonical origin (`HUB_PUBLIC_URL`) is the new address, so
+the sign-in link and the `laelaps login` approval page always point there. The web page's session
+and its notifications belong to the address it was opened on: on the new address, sign in and turn
+notifications on again ([ops/hub.md](ops/hub.md), "Hostname and email sign-in").
+
 **Signing in by email link** ([client-api.md §5.7](specs/client-api.md)). This is the only way
 a person signs in.
 
@@ -23,16 +29,17 @@ a person signs in.
   no user matches the address, the answer is `403`. Before you change `SIGNIN_EMAIL`, read
   [ops/hub.md](ops/hub.md), "Hostname and email sign-in".
 
-**User sessions.** The web page stores its session in the browser. `sm ui login` gets a
+**User sessions.** The web page stores its session in the browser. `laelaps ui login` gets a
 session the same way (you paste the mailed link). It keeps the session in the macOS Keychain or
-in `~/.config/sm/session.json` (mode 0600). `sm ui push`/`pull` and the scripts in
+in `~/.config/laelaps/session.json` (mode 0600). `laelaps ui push`/`pull` and the scripts in
 [Image versions](#image-versions) use this session. Scripts and CI can pass
 `SM_SESSION_TOKEN` instead.
 
-**Machine credentials and pairing.** `sm login --hub <hub URL>` pairs a machine with a device
+**Machine credentials and pairing.** `laelaps login --hub <hub URL>` pairs a machine with a device
 code:
 
-1. `sm` shows a user code, a URL (`/device?user_code=…`) and a QR code.
+1. `sm` shows a user code, a URL (`/device?user_code=…` on the hub's canonical address) and a
+   QR code.
 2. A signed-in member opens Machines, chooses Approve a computer and types the code. A link
    alone never approves a code.
 3. Before Approve, the app shows when the request was made and from which IP and country
@@ -41,15 +48,15 @@ code:
    skips the question) and stores the credential in the Keychain or a 0600 file.
 
 The machine credential is only sent in the tunnel's `Authorization` header. The hub does not
-accept it on user routes such as the UI profile. `sm logout` revokes the machine.
+accept it on user routes such as the UI profile. `laelaps logout` revokes the machine.
 
 ## The app
 
 One nsh app (`ui/`, TSX) runs on three hosts:
 
 - the hub's web page at `/`, with a service worker for offline use and Web Push;
-- the terminal, through `sm ui`, for example in a Herdr pane;
-- a desktop window, through `sm ui --target macos|linux|windows|gpui`.
+- the terminal, through `laelaps ui`, for example in a Herdr pane;
+- a desktop window, through `laelaps ui --target macos|linux|windows|gpui`.
 
 It shows what Herdr does not: the inbox across machines, sessions and their transcripts,
 approvals, machines (including Approve a computer), members and settings.
@@ -60,7 +67,7 @@ built-in layout, settings and keys are in `ui/config/defaults.ts`.
 
 **Customization layers** ([ux/standard.md §11](ux/standard.md),
 [ux/customizing.md](ux/customizing.md)). Your changes are plain files in
-`~/.config/sprite-machine/ui`. `sm ui init` writes them, together with an `AGENTS.md` for your
+`~/.config/laelaps/ui`. `laelaps ui init` writes them, together with an `AGENTS.md` for your
 coding agent. They are read over the defaults, one layer at a time:
 
 1. settings
@@ -69,10 +76,10 @@ coding agent. They are read over the defaults, one layer at a time:
 4. keys and commands
 
 A layer that fails its checks is skipped with a toast, and the other layers still apply.
-`sm ui check` runs the hub's own check, which covers the schemas, a contrast floor, a visible
+`laelaps ui check` runs the hub's own check, which covers the schemas, a contrast floor, a visible
 Needs you and secret-looking strings.
 
-**Profile sync** ([client-api.md §5.17](specs/client-api.md)). `sm ui push` uploads the
+**Profile sync** ([client-api.md §5.17](specs/client-api.md)). `laelaps ui push` uploads the
 declarative files as one JSON document per user, at most 256 KB. The A2A Worker serves
 `/v1/ui/profile`, and the hub forwards those routes to it. The web page and phones fetch the
 profile:
@@ -87,11 +94,11 @@ copy is cached and applied at the next launch.
 **Local folder.** The terminal and desktop hosts read the folder directly. They poll it every
 1.5 s and apply changes on save. They use the hub's copy only when there is no folder.
 
-**Safe mode.** `sm ui --safe`, or `?safe` on the web page, starts the app with the built-in
+**Safe mode.** `laelaps ui --safe`, or `?safe` on the web page, starts the app with the built-in
 theme and layout and no mods. To undo a change, use one of these:
 
-- `sm ui reset [<file>]` puts files back to their defaults;
-- `sm ui reset --remote` deletes the synced copy;
+- `laelaps ui reset [<file>]` puts files back to their defaults;
+- `laelaps ui reset --remote` deletes the synced copy;
 - Settings has Reset to defaults.
 
 **Mods are local only.** A mod is a JavaScript file at `mods/<slot>/<name>.js`. There are five
@@ -100,7 +107,7 @@ slots: row badge, header actions, footer line, home section and palette entries.
 - Each mod runs in its own QuickJS sandbox (`ui/ext/sm-mods` over `crates/mod-sandbox`).
 - It has no network, files or timers, 16 MB of memory and 50 ms per call.
 - Mods run only in the terminal and desktop hosts. They never run on the web page or phones,
-  and `sm ui push` never uploads them.
+  and `laelaps ui push` never uploads them.
 
 ## Sandboxes and workspaces
 
@@ -172,7 +179,7 @@ sha256. A new version becomes startable in four steps:
    `WORKSPACE_IMAGE_DIGESTS` first, removes duplicates and keeps at most 90.
    `add-image-digests.sh` then adds each digest to the Worker's image map as `v-<hex>`. The
    container runtime starts only images that were deployed this way.
-3. **Register.** From your Mac, signed in with `sm ui login` as an owner or admin, run:
+3. **Register.** From your Mac, signed in with `laelaps ui login` as an owner or admin, run:
 
    ```sh
    scripts/register-image.sh                  # the latest main commit with a successful image run
@@ -205,7 +212,7 @@ hub:
 
 It prints each step's time and `PASS`. Set `IMAGE=<tag>` or `IMAGE=workspace` to pick the image
 (the default is the org default). The session comes from `SM_SESSION_TOKEN` or the Keychain
-entry that `sm ui login` writes. The check uses about 2 minutes of container time. The latest
+entry that `laelaps ui login` writes. The check uses about 2 minutes of container time. The latest
 recorded run is in [spikes/sandbox-lifecycle.md](spikes/sandbox-lifecycle.md).
 
 **Secrets (names only).** How to set and rotate them: [ops/hub.md](ops/hub.md) and

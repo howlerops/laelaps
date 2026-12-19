@@ -16,7 +16,7 @@ parts work together is in [docs/how-it-works.md](docs/how-it-works.md).
  you                                  Cloudflare (one account)
  ───                                  ────────────────────────
  nsh app ── web page at <hub URL> ─┐
-         ── terminal: `sm ui`      ├─ HTTPS ─▶ hub Worker (sm-hub-production)
+         ── terminal: `laelaps ui`      ├─ HTTPS ─▶ hub Worker (sm-hub-production)
          ── desktop window ────────┘            routes, Thread DO, Machine DO, static app
                                                  │   │            │            │
  your machines                                   │   │ service    │ script     │ DO binding
@@ -24,7 +24,7 @@ parts work together is in [docs/how-it-works.md](docs/how-it-works.md).
  `sm` runner ── tunnel (WebSocket) ─────────────▶│  A2A Worker   Flow DO      Workspace Worker
    └─ omp / other ACP agents                     │  (A2A routes, Worker       (sm-workspace):
                                                  │   UI profile)  (flows)     one Workspace DO per
- Herdr app ── `sm connect <machine>` ───────────▶│                            sandbox, a Cloudflare
+ Herdr app ── `laelaps connect <machine>` ───────────▶│                            sandbox, a Cloudflare
                                                  │                            Container that sleeps
                                                  ▼                            and wakes; `sm` runs
                                     D1 (sm-hub) · R2 (blobs, backups)          inside and tunnels
@@ -39,12 +39,13 @@ parts work together is in [docs/how-it-works.md](docs/how-it-works.md).
 - **Workspace Worker** (`workers/workspace`, TypeScript): starts, stops, backs up and wakes
   sandbox containers.
 - **`sm`** (`crates/runner`): pairs a machine with the hub and drives agents over ACP. It
-  keeps a tunnel to the hub and runs `sm ui`.
+  keeps a tunnel to the hub and runs `laelaps ui`.
 
 ## Getting started
 
-You need a deployed hub (see [Deploying](#deploying)) and `sm` on your machine. Build `sm`
-from this repository:
+You need a deployed hub (see [Deploying](#deploying)) and `sm` on your machine. Ours is at
+<https://laelaps.howlerops.com> (`https://hub.howlerops.com` still works for machines and
+scripts set up with it). Build `sm` from this repository:
 
 ```sh
 cargo build --release -p runner --bin sm   # the binary is target/release/sm
@@ -53,17 +54,17 @@ cargo build --release -p runner --bin sm   # the binary is target/release/sm
 1. **Sign in.** Open the hub's URL and enter your email address. The hub mails a sign-in link
    only to the one address the operator set (`SIGNIN_EMAIL`). The link works once, for 15
    minutes.
-2. **Connect a machine.** Run `sm login --hub <hub URL>`. It shows a code. In the app, go to
+2. **Connect a machine.** Run `laelaps login --hub <hub URL>`. It shows a code. In the app, go to
    Machines, choose Approve a computer and type that code.
-3. **Install the harness.** `sm setup` checks for omp, says how to install it (it needs Bun)
-   and runs omp's provider login. `sm doctor` reports what is missing.
-4. **Work.** Run `sm` for a local session, or `sm rc` to share the machine with the hub.
-5. **Open the app in a terminal.** `sm ui` runs the nsh app in this terminal, for example in a
-   Herdr pane. It needs [nsh](https://nsh.dev). `sm ui --target web` and the desktop targets
+3. **Install the harness.** `laelaps setup` checks for omp, says how to install it (it needs Bun)
+   and runs omp's provider login. `laelaps doctor` reports what is missing.
+4. **Work.** Run `sm` for a local session, or `laelaps rc` to share the machine with the hub.
+5. **Open the app in a terminal.** `laelaps ui` runs the nsh app in this terminal, for example in a
+   Herdr pane. It needs [nsh](https://nsh.dev). `laelaps ui --target web` and the desktop targets
    run the same app.
-6. **Make it yours.** `sm ui init` writes `~/.config/sprite-machine/ui` with an `AGENTS.md`.
-   Edit the files, or ask an agent to. Then `sm ui login` (an email link, once) and
-   `sm ui push` to sync them to the web page and phones. `sm ui help` lists every subcommand.
+6. **Make it yours.** `laelaps ui init` writes `~/.config/laelaps/ui` with an `AGENTS.md`.
+   Edit the files, or ask an agent to. Then `laelaps ui login` (an email link, once) and
+   `laelaps ui push` to sync them to the web page and phones. `laelaps ui help` lists every subcommand.
    Details: [docs/ux/customizing.md](docs/ux/customizing.md).
 
 ## Repository layout
@@ -72,7 +73,7 @@ cargo build --release -p runner --bin sm   # the binary is target/release/sm
 | --- | --- |
 | `crates/` | Rust: the hub, A2A and flows Workers, the `sm` runner, `cli` (e2e checks, image release), protocol, client core, edges |
 | `workers/` | the Workspace Worker (TypeScript): one Durable Object per sandbox container |
-| `ui/` | the nsh app (TSX): web page, `sm ui`, desktop window |
+| `ui/` | the nsh app (TSX): web page, `laelaps ui`, desktop window |
 | `images/` | the workspace container image (`images/workspace`) |
 | `packages/` | `omp-bridge`, the omp extension that sends omp sessions to `sm` |
 | `scripts/` | dev setup, local hub tests, hub assets, image registration, the live hub check |
@@ -148,7 +149,7 @@ After an image push, register the new version from your Mac:
 - [How it works](docs/how-it-works.md): auth, the app, sandboxes, image versions, operating it
 - [Plan rev 7](docs/PLAN-rev7-omp-herdr-nsh.md) and [ADRs](docs/adr/)
 - Specs: [client API](docs/specs/client-api.md), [tunnel](docs/specs/tunnel.md),
-  [turn events](docs/specs/turn-event.md), [sm connect](docs/specs/connect.md)
+  [turn events](docs/specs/turn-event.md), [laelaps connect](docs/specs/connect.md)
 - UX: [standard](docs/ux/standard.md), [customizing](docs/ux/customizing.md)
 - Ops: [hub](docs/ops/hub.md), [secrets](docs/ops/secrets.md), [recovery](docs/ops/dr.md),
   [alerts](docs/ops/alerts.md)
