@@ -8,7 +8,11 @@ name: workspace-image
 # set, it pushes the image to the Cloudflare registry with the Wrangler that workers/workspace
 # pins. Without them the push step ends green after a notice. After a push, with HUB_URL and
 # SM_HUB_TOKEN (an admin session), `cli image release` uploads the SBOM to R2 and registers the
-# version in the hub (M4-001).
+# version in the hub (M4-001); SM_HUB_TOKEN is deliberately not stored in GitHub, so the owner
+# registers from his Mac with scripts/register-image.sh. After a push it dispatches
+# deploy-workspace.yml on main (M4-001c), which makes the images of the recent main commits
+# startable; deploy-workspace's own push trigger leaves these paths to this workflow, so the
+# deploy never runs before the new image is in the registry.
 
 on:
   push:
@@ -47,6 +51,8 @@ jobs:
   image:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    outputs:
+      pushed: ${{ steps.push.outputs.pushed }}
     env:
       IMAGE: sm-workspace:${{ github.sha }}
     steps:
@@ -99,7 +105,7 @@ jobs:
           SM_HUB_TOKEN: ${{ secrets.SM_HUB_TOKEN }}
         run: |
           if [ -z "$HUB_URL" ] || [ -z "$SM_HUB_TOKEN" ]; then
-            echo "::notice::HUB_URL or SM_HUB_TOKEN is not set; the image was pushed but not registered in the hub."
+            echo "::notice title=Register ${GITHUB_SHA::12} from your Mac::The image was pushed but not registered in the hub (SM_HUB_TOKEN is not stored in GitHub). Once deploy-workspace has run, register it with: scripts/register-image.sh $GITHUB_SHA (add --default to make it the org default)."
             exit 0
           fi
           ref="registry.cloudflare.com/$CLOUDFLARE_ACCOUNT_ID/$IMAGE"
@@ -109,3 +115,23 @@ jobs:
           printf '{"tag":"%s","digest":"%s","sbom":"sbom.spdx.json"}\n' "$tag" "$digest" > images/workspace/release.json
           cargo run -q -p cli -- image release --check images/workspace/release.json
           cargo run -q -p cli -- image release images/workspace/release.json
+
+  # M4-001c: after a push on main, deploy the Workspace Worker so the new image (and the other
+  # recent ones) can start. Runs deploy-workspace.yml on the branch head of main: if main moved on
+  # since this commit, its later image run dispatches again, and deploying the head never rolls
+  # the Worker back. A job of its own so only this short job's token can start workflows.
+  deploy:
+    needs: image
+    if: needs.image.outputs.pushed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch deploy-workspace on ${{ github.ref_name }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh workflow run deploy-workspace.yml --ref "$GITHUB_REF_NAME"
+          echo "::notice::Dispatched deploy-workspace on $GITHUB_REF_NAME for sm-workspace:$GITHUB_SHA"

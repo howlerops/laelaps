@@ -5606,6 +5606,35 @@ items:
       - 'bash scripts/hub-test.sh images'
       - 'cargo run -p cli -- image release --check crates/cli/tests/fixtures/image-release.json'
 
+  - id: M4-001c
+    title: 'Image versions become startable without hand edits: deploy-workspace adds the recent images by digest, workspace-image dispatches it, scripts/register-image.sh registers from the Mac'
+    milestone: M4
+    phase: P4
+    owner: worker
+    status: "review"
+    evidence: 'PR ci/auto-image-digests. workers/workspace/scripts/collect-image-digests.sh: the last RECENT_IMAGE_COMMITS (10) first-parent commits of the deployed head whose sm-workspace:<sha> is in the registry (wrangler containers images list --json), digests by crane digest with 5-minute pull credentials (masked, temp DOCKER_CONFIG), after the pinned WORKSPACE_IMAGE_DIGESTS, deduped, at most 90; registry failure warns and keeps the pinned list. deploy-workspace installs crane v0.22.1 (sha256-checked), runs it before add-image-digests.sh, and tests it on every run (scripts/test-collect-image-digests.sh: fake wrangler and crane, a repo with a merge: 10 checks). workspace-image dispatches deploy-workspace on main after a push (job deploy, actions: write only there); deploy-workspace''s push trigger keeps only workers/workspace and its own file. scripts/register-image.sh [<sha>] [--default] [--dry-run]: run, SBOM, digest, release.json (tag from the run date), --check, register with the Keychain session; dry run against the real run of 2842901c91ad gave 2026.12.18-2842901c91ad (fake credentials). Report: docs/ledger/reports/M4-001c.md'
+    blocked_on: null
+    deps: [M4-001, M1A-016b]
+    paths:
+      - '.github/workflows/deploy-workspace.yml'
+      - '.github/workflows/workspace-image.yml'
+      - 'workers/workspace/scripts/collect-image-digests.sh'
+      - 'workers/workspace/scripts/test-collect-image-digests.sh'
+      - 'scripts/register-image.sh'
+      - 'docs/ops/hub.md'
+      - 'docs/spikes/sandbox-lifecycle.md'
+    context:
+      - 'docs/spikes/sandbox-lifecycle.md (Image references)'
+      - 'docs/ledger/reports/M4-001.md'
+    acceptance:
+      - 'deploy-workspace adds the digests of the recent main commits'' images in the registry, after the pinned WORKSPACE_IMAGE_DIGESTS, deduped, at most 90, prints what it added, never prints credentials, and still deploys (pinned only, with a warning) when the registry cannot be read'
+      - 'After a push on main, workspace-image dispatches deploy-workspace, and no deploy for that push runs before the image is in the registry'
+      - 'scripts/register-image.sh registers a version from the Mac in one command (latest successful image run by default, --default, --dry-run) with the token only in the release process''s environment'
+    verify:
+      - 'bash workers/workspace/scripts/test-collect-image-digests.sh'
+      - 'actionlint .github/workflows/deploy-workspace.yml .github/workflows/workspace-image.yml'
+      - 'shellcheck workers/workspace/scripts/*.sh scripts/register-image.sh'
+
   - id: M4-002
     title: 'hub: workspace create = Workspace DO start + egress allowlist + instance size + admission against account limits'
     milestone: M4
