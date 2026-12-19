@@ -92,4 +92,5 @@ jobs:
             echo "::notice title=deploy-workspace skipped::CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID are not set; the image was built and checked but nothing was deployed. See docs/ops/hub.md."
             exit 0
           fi
-          npx --no-install wrangler deploy --env production
+          # IMAGE_REGISTRY: where a registered image digest resolves (src/sandbox.ts resolveImage).
+          npx --no-install wrangler deploy --env production --var "IMAGE_REGISTRY:registry.cloudflare.com/$CLOUDFLARE_ACCOUNT_ID"

@@ -45,12 +45,68 @@ summary and its `sandbox-lifecycle` artifact.
   A failed wake revokes the new credential and the workspace stays asleep.
 - **Stop.** A stop after a wake deletes the sleep backups; a stop while asleep keeps them.
 
+## Live hub check (M0-011b, M1A-016b)
+
+The spike above runs in idle mode against the preview Worker alone. The runner's side (start
+from the hub, its machine online, sleep, wake with its resume token, online again) is checked
+on a deployed hub with `scripts/live-hub-check.sh`, run by an org owner or admin:
+
+```
+HUB=https://<hub> scripts/live-hub-check.sh                 # the org's default image version
+HUB=https://<hub> IMAGE=workspace scripts/live-hub-check.sh # the Workspace Worker's own image
+```
+
+The session token comes from `SM_SESSION_TOKEN` (any OS), else on macOS from the Keychain entry
+`sm`/`user-session` that `sm ui login` writes (which also names the hub, so `HUB` may be left
+out), else from the macOS clipboard (cleared after). It is sent to curl only on stdin and never
+printed. `IMAGE` is a registered tag (`GET /v1/images`), `workspace`, or unset for the default;
+`SLEEP_AFTER_MS` (default 30000) is the idle time. It prints each step's time and `PASS`, and
+stops the workspace (revoking its credential) on the way out, also after a failure.
+
+**Run 2026-12-19, production hub, from Jacob's Mac** (image `workspace` = main 2842901,
+`sleep_after_ms` 30000): PASS.
+
+| Step | Time |
+| --- | ---: |
+| `POST /v1/workspaces/{id}/runner` answers 200 | 1.07 s |
+| Machine online (kind `sandbox`), from the start call | 23.2 s |
+| Asleep, from the start call | ~30 s |
+| `POST .../runner/wake` answers 200 (2 directories restored, DO wake 740 ms) | 1.52 s |
+| Machine online again (same machine id), from the wake call | 1.87 s |
+| `DELETE .../runner` answers 200, machine revoked | 1.11 s |
+
+The same run with the registered tag (`IMAGE=2026.12.18-2842901c91ad`) answered 200 but the
+machine never came online: the hub passed the tag through, the container runtime refused it
+(`Image reference must be digest-pinned`) after `start()` had returned, and nothing waited for
+that. Both are fixed (below); the start now answers the error and revokes the credential.
+
+## Image references
+
+What a runner start's `image` may be, and what the container is started from:
+
+| The hub is asked for | The hub sends the Workspace DO | The Workspace Worker starts |
+| --- | --- | --- |
+| a tag registered in `GET /v1/images` (M4-001) | its digest, `sha256:<64 hex>` | `registry.cloudflare.com/<account>/sm-workspace@sha256:…`, the image `workspace-image.yml` pushed |
+| nothing (`image` left out) | the org's default version's digest | as above; no default is `400` |
+| a name in wrangler's `images` map (`workspace`) | the name | `ctx.container.images[name]` (digest-pinned by wrangler at deploy) |
+| a full `registry.cloudflare.com/…@sha256:…` | unchanged | unchanged |
+| anything else | unchanged | refused before anything starts: `400 invalid_argument`, credential revoked |
+
+`<account>` is the Worker var `IMAGE_REGISTRY` (`registry.cloudflare.com/<account_id>`), which
+`deploy-workspace.yml` and `sandbox-spike.yml` set at deploy from the `CLOUDFLARE_ACCOUNT_ID`
+secret; without it the Worker reads the registry off the references in `ctx.container.images`.
+The account id is not in the repo. The DO persists what the hub sent (a digest or a name) and a
+wake starts it again, so a workspace started from a registered version wakes on the same image.
+
+A start then waits for the container: `start()` returns once its options are checked, and a
+container that fails afterwards shows only in `monitor()`. The Worker races `monitor()` against
+an `exec` (which waits for startup), at most 60 s: a failure or exit fails the RPC
+(`502 sandbox_error`) and the hub revokes the new credential; a start still going after 60 s
+counts as started. `sandbox-spike.yml` spike `image-probe` (`workers/workspace/scripts/image-probe.sh`)
+checks all of this on the preview Worker.
+
 ## Not covered here
 
-- **Runner tunnel reconnect.** The spike runs in idle mode against the preview Worker alone, so
-  it shows the state the runner needs survives a sleep, not that the runner resumes its tunnel
-  on the live hub. That check is M0-011b: Jacob runs it from his Mac with his owner session, by
-  the steps on M0-011b in docs/ledger/STATUS.md.
 - **Silent long tool calls.** A tool call that sends nothing for longer than the sleep time
   can still be put to sleep under it. The default sleep time is 10 minutes; a longer
   `sleep_after_ms` on start is the answer for such work.
