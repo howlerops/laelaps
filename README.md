@@ -43,8 +43,9 @@ parts work together is in [docs/how-it-works.md](docs/how-it-works.md).
 
 ## Getting started
 
-You need a deployed hub (see [Deploying](#deploying)) and `sm` on your machine. Build `sm`
-from this repository:
+You need a deployed hub (see [Deploying](#deploying)) and `sm` on your machine. Ours is at
+<https://laelaps.howlerops.com> (`https://hub.howlerops.com` still works for machines and
+scripts set up with it). Build `sm` from this repository:
 
 ```sh
 cargo build --release -p runner --bin sm   # the binary is target/release/sm

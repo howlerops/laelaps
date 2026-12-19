@@ -69,7 +69,10 @@ credential, which the hub does not accept for your profile. So `sm ui login` sig
 the app does: it asks the hub to mail you a sign-in link, and you paste the link (not shown on screen) (or the token
 after `token=`). The session lasts 7 days and is kept in the macOS Keychain or in
 `~/.config/sm/session.json` (mode 0600), never in the UI folder. `sm ui logout` ends it. The hub
-is `--hub <url>`, else the one you signed in to, else the one `sm login` paired with.
+is `--hub <url>`, else the one you signed in to, else the one `sm login` paired with. For the
+Howlerops hub that is `https://laelaps.howlerops.com`; a session or pairing made with
+`https://hub.howlerops.com` keeps working (it is the same hub), and the mailed link opens on the
+new address either way: paste it as it is.
 
 For scripts and CI, `SM_SESSION_TOKEN` (with `--hub`) is used instead of the stored session.
 `SM_SESSION_FILE` moves the session file.
