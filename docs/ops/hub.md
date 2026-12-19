@@ -59,8 +59,10 @@ at the script `sm-workspace` (`workers/workspace`), and a deploy that references
 fails. [`.github/workflows/deploy-workspace.yml`](../../.github/workflows/deploy-workspace.yml)
 (M2-015c) deploys it. On every run it builds the musl `sm`, writes its sha256 into the image's
 `build_vars`, and runs `wrangler deploy --dry-run --env production`, which builds the workspace image
-(`images/workspace`, M0-008c) with Docker. On a push to `main` that touches `workers/workspace/`,
-`images/workspace/`, `crates/runner/` or `crates/protocol/`, or on manual dispatch, it then runs
+(`images/workspace`, M0-008c) with Docker. On a push to `main` that touches `workers/workspace/`, when
+`workspace-image.yml` dispatches it after pushing an image (a change to `images/workspace/`,
+`crates/runner/`, `crates/protocol/` or `Cargo.*`; see "Workspace image versions" below), or on
+manual dispatch, it then runs
 `wrangler deploy --env production` (Worker `sm-workspace`, its container as a Durable Object-managed
 image `workspace`) with the same `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`; without them it
 prints a notice and ends green. The token also needs Containers edit, and the account needs the R2
@@ -96,6 +98,54 @@ like `THREAD` left out of `bootstrap`) to reach agents on a runner's own network
 The agent registry (client-api.md §5.16, M2-004) also runs there. It is the only part of the hub
 that fetches URLs an admin gives: outside agents' cards and key sets, after asking
 `cloudflare-dns.com` (DNS-over-HTTPS) where each name points. Nothing to configure.
+
+## Workspace image versions (M4-001, M4-001c)
+
+How a new version of the workspace image becomes startable:
+
+1. **Push to `main`.** A change to `images/workspace/`, `crates/runner/`, `crates/protocol/` or
+   `Cargo.*` runs [`workspace-image.yml`](../../.github/workflows/workspace-image.yml): it builds
+   the image, keeps its SPDX SBOM as the artifact `workspace-image-sbom`, and pushes
+   `sm-workspace:<commit sha>` to the Cloudflare registry.
+2. **Automatic deploy.** After the push it dispatches `deploy-workspace.yml` on `main` (its job
+   `deploy`, the only one with `actions: write`). Before `wrangler deploy` that workflow runs
+   `workers/workspace/scripts/collect-image-digests.sh`: for the last `RECENT_IMAGE_COMMITS`
+   (10, a workflow env) first-parent commits of the deployed head it keeps those whose
+   `sm-workspace:<sha>` is in the registry (`wrangler containers images list`), reads each digest
+   with `crane digest` (crane pinned by version and sha256, logged in with 5-minute pull
+   credentials that are masked and never printed), adds the pinned digests in the repo variable
+   `WORKSPACE_IMAGE_DIGESTS` first, dedupes, keeps at most 90, and hands the list to
+   `add-image-digests.sh` (the log shows each tag and digest). If the registry cannot be read it
+   warns and deploys with the pinned digests and the Worker's own image `workspace` only. The
+   container runtime starts only images deployed this way (docs/spikes/sandbox-lifecycle.md,
+   "Image references"), so this is what makes the recent images startable.
+   `deploy-workspace.yml`'s own push trigger covers only `workers/workspace/` and the workflow
+   file: if it also fired on the image's paths it would deploy before the new image was in the
+   registry. Both kinds of run share the concurrency group `deploy-workspace-refs/heads/main`, are
+   never cancelled half way, and deploy the head of `main` (so a later run never rolls the Worker
+   back); a dispatched run that waits replaces a waiting push run.
+3. **Register it in the hub, from your Mac.** `SM_HUB_TOKEN` is deliberately not stored in GitHub,
+   so the "Register the version in the hub" step only leaves a notice. Run
+
+   ```sh
+   scripts/register-image.sh            # the latest main commit with a successful image run
+   scripts/register-image.sh <sha>      # a given commit
+   scripts/register-image.sh <sha> --default   # and make it the org default (new workspaces)
+   scripts/register-image.sh --dry-run  # stop after `cli image release --check`
+   ```
+
+   It finds the run, downloads the SBOM, reads the digest (wrangler pull credentials and crane, as
+   above), writes `release.json` with the tag `YYYY.MM.DD-<sha12>` (the run's date), checks it, and
+   runs `cli image release`, which uploads the SBOM to R2 and calls `POST /v1/images`; with
+   `--default` it then calls `POST /v1/images/{tag}/default`. The hub session is the one
+   `sm ui login` keeps in the macOS Keychain (or `SM_SESSION_TOKEN` and `HUB_URL`), an org owner or
+   admin; it is only in the environment of the `cli image release` process and in curl's stdin.
+   Needs `gh`, `jq`, `crane`, `cargo` and wrangler signed in to the account (`npm ci` in
+   `workers/workspace` if it is missing). Registering again is harmless (200, already registered).
+
+A version older than the last 10 main commits stays startable only while its digest is in
+`WORKSPACE_IMAGE_DIGESTS` (space-separated); add it there and run `deploy-workspace` before
+registering or using it; do that for the org default and for any version workspaces still run. `register-image.sh` prints the `gh variable set` command. Check a version with `IMAGE=<tag> scripts/live-hub-check.sh`.
 
 ## Hostname and email sign-in
 

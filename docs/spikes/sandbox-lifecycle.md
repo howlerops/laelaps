@@ -102,12 +102,23 @@ it`, and starts once it is in the map (`sandbox-spike` runs 50515386325 and 5051
 $WORKSPACE_IMAGE_DIGESTS` before `wrangler deploy`: each digest in the repo variable
 `WORKSPACE_IMAGE_DIGESTS` (space-separated) becomes the named image `v-<hex>` =
 `registry.cloudflare.com/<account>/sm-workspace@<digest>`, with the account id from the
-`CLOUDFLARE_ACCOUNT_ID` secret (it is not in the repo). After `cli image release` registers a
-version, add its digest to the variable and run `deploy-workspace`.
+`CLOUDFLARE_ACCOUNT_ID` secret (it is not in the repo).
+
+Since M4-001c the deploy also adds the recent images by itself:
+`workers/workspace/scripts/collect-image-digests.sh` takes the last `RECENT_IMAGE_COMMITS` (10)
+first-parent commits of the deployed head, keeps those whose `sm-workspace:<sha>` is in the
+registry, reads their digests with `crane digest` (short-lived pull credentials), and puts them
+after the pinned digests of `WORKSPACE_IMAGE_DIGESTS` (deduped, at most 90); if the registry
+cannot be read it deploys the pinned ones only. `workspace-image.yml` dispatches
+`deploy-workspace` after each push, so a new image is in the map without anyone editing the
+variable, and the owner registers it with `scripts/register-image.sh` (docs/ops/hub.md,
+"Workspace image versions"). The variable is now only for pinning versions older than the last 10
+commits.
 
 The DO persists what the hub sent (a digest or a name) and a wake starts it again, so a
-workspace started from a registered version wakes on the same image (as long as that version
-stays in the variable).
+workspace started from a registered version wakes on the same image as long as that version is
+deployed with the Worker: among the last 10 main commits' images, or pinned in the variable. A
+workspace on an older version whose digest drops out of both no longer starts or wakes; pin it.
 
 A start then waits for the container: `start()` returns once its options are checked, and a
 container that fails afterwards shows only in `monitor()`. The Worker races `monitor()` against

@@ -9,17 +9,25 @@ name: deploy-workspace
 # a manual run) and only when CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID are set, it then
 # deploys. Without them the deploy step ends green after a notice and deploys nothing.
 # Needs the R2 bucket `sm-workspace-backups` in the account (docs/ops/hub.md).
+#
+# Image versions (M4-001c): before deploying it adds to the Worker's image map the digests of
+# `sm-workspace:<sha>` for the last RECENT_IMAGE_COMMITS first-parent commits that have one in
+# the registry, plus the pinned digests in the repo variable WORKSPACE_IMAGE_DIGESTS, so those
+# versions can start once registered in the hub (scripts/register-image.sh).
+#
+# Ordering: workspace-image.yml pushes `sm-workspace:<sha>` and then dispatches this workflow on
+# main, so the image of a commit that changes it exists before the deploy looks for it. The push
+# trigger therefore leaves out the paths workspace-image.yml builds from (images/workspace,
+# crates/runner, crates/protocol, Cargo.*): a push run for those would deploy before the new
+# image was in the registry, and the dispatched run follows anyway. Runs share one concurrency
+# group per ref and are never cancelled half way; a dispatched run that waits replaces a waiting
+# push run, and every run deploys the branch head.
 
 on:
   push:
     branches: [main, v2]
     paths:
       - 'workers/workspace/**'
-      - 'images/workspace/**'
-      - 'crates/runner/**'
-      - 'crates/protocol/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
       - '.github/workflows/deploy-workspace.yml'
   pull_request:
     branches: [main, v2]
@@ -41,6 +49,10 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: '0'
   WRANGLER_SEND_METRICS: 'false'
+  # How many recent first-parent commits' images the deploy makes startable.
+  RECENT_IMAGE_COMMITS: '10'
+  CRANE_VERSION: v0.22.1
+  CRANE_SHA256: 0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0
 
 jobs:
   deploy:
@@ -48,6 +60,9 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The recent first-parent commits, whose images the deploy looks up.
+          fetch-depth: ${{ env.RECENT_IMAGE_COMMITS }}
       - name: Check the image pins
         run: bash images/workspace/build.sh --dry-run
       - name: Install musl tools
@@ -78,6 +93,7 @@ jobs:
         run: |
           npm run typecheck
           npm test
+          bash scripts/test-collect-image-digests.sh
       - name: wrangler deploy --dry-run --env production (builds the image)
         working-directory: workers/workspace
         run: npx --no-install wrangler deploy --dry-run --env production --outdir "$RUNNER_TEMP/workspace-dry"
@@ -94,8 +110,21 @@ jobs:
             exit 0
           fi
           # The image versions registered in the hub (M4-001) start only when deployed with the
-          # Worker: the repo variable WORKSPACE_IMAGE_DIGESTS lists their digests, space-separated
-          # (docs/spikes/sandbox-lifecycle.md, "Image references").
+          # Worker (docs/spikes/sandbox-lifecycle.md, "Image references"): the recent images in
+          # the registry, plus the pinned digests in WORKSPACE_IMAGE_DIGESTS (space-separated).
+          crane_dir="$RUNNER_TEMP/crane"
+          mkdir -p "$crane_dir"
+          if curl -fsSL -o "$crane_dir/crane.tar.gz" "https://github.com/google/go-containerregistry/releases/download/$CRANE_VERSION/go-containerregistry_Linux_x86_64.tar.gz" &&
+            echo "$CRANE_SHA256  $crane_dir/crane.tar.gz" | sha256sum -c - &&
+            tar -xzf "$crane_dir/crane.tar.gz" -C "$crane_dir" crane; then
+            export CRANE="$crane_dir/crane"
+          else
+            # Fail safe: without crane the lookup below warns and deploys the pinned digests only.
+            echo "::warning title=crane::could not install crane $CRANE_VERSION (download or checksum failed)"
+            export CRANE=false
+          fi
           # shellcheck disable=SC2086
-          ./scripts/add-image-digests.sh production $WORKSPACE_IMAGE_DIGESTS
+          digests="$(./scripts/collect-image-digests.sh "$GITHUB_SHA" $WORKSPACE_IMAGE_DIGESTS)"
+          # shellcheck disable=SC2086
+          ./scripts/add-image-digests.sh production $digests
           npx --no-install wrangler deploy --env production
