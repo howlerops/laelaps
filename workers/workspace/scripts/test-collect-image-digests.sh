@@ -57,13 +57,14 @@ esac
 EOF
 chmod +x "$tmp/wrangler" "$tmp/crane"
 
-run() { (cd "$tmp/repo" && CLOUDFLARE_ACCOUNT_ID=acct WRANGLER="$tmp/wrangler" CRANE="$tmp/crane" "$collect" "$@" 2> "$tmp/stderr"); }
+run() { (cd "$tmp/repo" && GITHUB_ACTIONS=true CLOUDFLARE_ACCOUNT_ID=acct WRANGLER="$tmp/wrangler" CRANE="$tmp/crane" "$collect" "$@" 2> "$tmp/stderr"); }
 
 pinned="sha256:$(hex 9)"
 check "recent images, newest first, pinned first, deduped, c3 skipped" \
   "$(printf '%s\n' "$pinned" "sha256:$(hex 5)" "sha256:$(hex 1)")" \
   "$(run main "$pinned" "sha256:$(hex 5)")"
-check "no secret on stderr" "" "$(grep -o s3cret "$tmp/stderr" || true)"
+check "the password is masked" "1" "$(grep -cxF '::add-mask::s3cret' "$tmp/stderr")"
+check "and appears nowhere else" "" "$(grep -F s3cret "$tmp/stderr" | grep -vxF '::add-mask::s3cret' || true)"
 check "c3 warned" "1" "$(grep -c "no digest for sm-workspace:${main_shas[2]}" "$tmp/stderr")"
 check "first parent only: c5, c3, c1 (not the merged side commit)" "1" "$(grep -c "recent: 3 of the last 10" "$tmp/stderr")"
 
