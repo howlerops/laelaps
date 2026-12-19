@@ -25,21 +25,15 @@ export interface CloudflareSandboxDeps {
    * container to it, so the runner can dial the hub with egress off (M1A-016).
    */
   hub?: Fetcher;
-  /** `registry.cloudflare.com/<account_id>` for `resolveImage`; unset, read off `container.images`. */
-  registry?: string;
   /** How long a start waits for the container to come up or fail (default `START_WAIT_MS`). */
   startWaitMs?: number;
 }
-
-/** The registry repository CI pushes the workspace image to (.github/workflows/workspace-image.yml). */
-export const WORKSPACE_REPOSITORY = "sm-workspace";
 
 /** How long a start waits for the container to report started or failed before it answers. */
 export const START_WAIT_MS = 60_000;
 
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
 const PINNED = /^registry\.cloudflare\.com\/[a-z0-9][a-z0-9._/-]*@sha256:[0-9a-f]{64}$/;
-const REGISTRY = /^registry\.cloudflare\.com\/[^/@]+/;
 
 /**
  * The reference `ctx.container.start({image})` gets for the image a start asks for. The contract
@@ -47,20 +41,25 @@ const REGISTRY = /^registry\.cloudflare\.com\/[^/@]+/;
  *
  * - a name from wrangler's `images` map (`workspace`): that digest-pinned image;
  * - `sha256:<64 hex>`, the digest of an image version registered in the hub (M4-001; the hub
- *   resolves the tag): `<registry>/sm-workspace@sha256:…`, the image CI pushed to this
- *   account's registry (`registry`, else the registry of the references in `images`);
+ *   resolves the tag): the image-map reference pinned at that digest. The runtime only starts
+ *   registry images that were prepared for this Worker's container application, which wrangler
+ *   does for the images in the map at deploy, so a registered version must be deployed with the
+ *   Worker (scripts/add-image-digests.sh, the WORKSPACE_IMAGE_DIGESTS repo variable);
  * - a full `registry.cloudflare.com/<account>/<repo>@sha256:<64 hex>`: unchanged.
  *
- * Anything else is refused up front (`invalid_argument`): the container runtime only starts
- * digest-pinned references, and it reports a bad one only after `start()` has returned.
+ * Anything else is refused up front (`invalid_argument`): the runtime reports a bad reference
+ * only after `start()` has returned.
  */
-export function resolveImage(images: Record<string, string>, image: string, registry?: string): string {
+export function resolveImage(images: Record<string, string>, image: string): string {
   if (Object.hasOwn(images, image)) return images[image] as string;
   if (PINNED.test(image)) return image;
   if (DIGEST.test(image)) {
-    const base = registry ?? Object.values(images).map((ref) => REGISTRY.exec(ref)?.[0]).find(Boolean);
-    if (!base) throw new SandboxPortError("invalid_argument", `no image registry is configured to start ${image}`);
-    return `${base.replace(/\/+$/, "")}/${WORKSPACE_REPOSITORY}@${image}`;
+    const ref = Object.values(images).find((r) => r.endsWith(`@${image}`));
+    if (ref) return ref;
+    throw new SandboxPortError(
+      "invalid_argument",
+      `image version ${image} is not deployed with the Workspace Worker (add it to WORKSPACE_IMAGE_DIGESTS and redeploy)`,
+    );
   }
   const names = Object.keys(images).join(", ") || "none";
   throw new SandboxPortError(
@@ -87,14 +86,12 @@ export class CloudflareSandbox implements SandboxPort {
   readonly #c: Container;
   readonly #backup: DirectoryBackup;
   readonly #hub: Fetcher | undefined;
-  readonly #registry: string | undefined;
   readonly #startWaitMs: number;
   readonly #dec = new TextDecoder();
 
   constructor(deps: CloudflareSandboxDeps) {
     this.#c = deps.container;
     this.#hub = deps.hub;
-    this.#registry = deps.registry;
     this.#startWaitMs = deps.startWaitMs ?? START_WAIT_MS;
     this.#backup = new DirectoryBackup(deps.container, deps.gateway, {
       binding: deps.backupBinding,
@@ -113,7 +110,7 @@ export class CloudflareSandbox implements SandboxPort {
    * a start still going after that counts as started, a container that stopped does not.
    */
   async #started(): Promise<void> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let timer: ReturnType<typeof setTimeout> | null = null;
     const exited = this.#c.monitor().then(
       () => Promise.reject(new SandboxPortError("sandbox_error", "the container exited while starting")),
       (e: unknown) =>
@@ -136,7 +133,7 @@ export class CloudflareSandbox implements SandboxPort {
         (err: unknown) => err,
       );
     } finally {
-      clearTimeout(timer);
+      if (timer !== null) clearTimeout(timer);
     }
     if (failure === undefined && this.#c.running) return;
     // Never leave a half-started container behind a failed start.
@@ -151,7 +148,7 @@ export class CloudflareSandbox implements SandboxPort {
 
   async start(opts: { image: string; instance: InstanceType; mode: StartMode; env?: Record<string, string> }): Promise<void> {
     try {
-      const image = resolveImage(this.#c.images ?? {}, opts.image, this.#registry);
+      const image = resolveImage(this.#c.images ?? {}, opts.image);
       await this.#routeHub();
       // Egress is off: only hub.internal (above) resolves until the outbound handler allows more.
       // The env is the hub's short-lived machine credential and where to dial, nothing longer-lived.

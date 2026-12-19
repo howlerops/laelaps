@@ -3,13 +3,14 @@
 # preview Worker which images a start accepts (src/sandbox.ts `resolveImage`) and that a container
 # that fails to start fails the start. Short idle (`sleep infinity`) starts on INSTANCE:
 #
-# - a hub tag (`2026.12.18-probe`)        -> 400 invalid_argument, nothing started;
-# - `DIGEST` (an image pushed to the account's sm-workspace repository, as the hub sends a
-#   registered version), and the same as a full registry.cloudflare.com reference: recorded;
-# - `workspace-registered`, the same image as a named image in the preview's image map (the
-#   workflow adds it): recorded;
-# - a digest that is not in the registry  -> an error (it used to answer 200), stopped after;
-# - `workspace` (wrangler's image map)    -> 200, exec answers, stop.
+# - a hub tag (`2026.12.18-probe`)                 -> 400 invalid_argument, nothing started;
+# - `DIGEST`, as the hub sends a registered version (the workflow deployed it with
+#   scripts/add-image-digests.sh)                  -> 200, exec answers, stop;
+# - the same as a full registry reference          -> 200, exec answers, stop;
+# - a digest not deployed with the Worker          -> 400 invalid_argument;
+# - a full reference to an image not in the registry -> an error from the container runtime
+#   (it used to answer 200), and the workspace is stopped after;
+# - `workspace` (wrangler's image map)             -> 200, exec answers, stop.
 #
 # Prints one JSON object. Needs SM_SPIKE_URL, SM_SPIKE_TOKEN, DIGEST (sha256:<64 hex>) and
 # CLOUDFLARE_ACCOUNT_ID; INSTANCE defaults to standard-2 (the image needs a 4 GB disk).
@@ -57,11 +58,21 @@ probe() {
   record "$1_stop" "$(rpc stop '{}')" 200 || true
 }
 
+# Right after `wrangler secret put` some requests still reach the version without HTTP_TOKEN
+# (404): wait for five 200s in a row first.
+ok=0
+for _ in $(seq 1 60); do
+  if [[ "$(rpc status '{}')" == 200\ * ]]; then ok=$((ok + 1)); else ok=0; fi
+  [[ $ok -ge 5 ]] && break
+  sleep 1
+done
+
+zero="sha256:$(printf '0%.0s' {1..64})"
 record tag "$(start 2026.12.18-probe)" 400 || true
-probe digest "$DIGEST" any
-probe full_ref "registry.cloudflare.com/$CLOUDFLARE_ACCOUNT_ID/sm-workspace@$DIGEST" any
-probe registered_name workspace-registered any
-record missing_digest "$(start "sha256:$(printf '0%.0s' {1..64})")" '!200' || true
+probe digest "$DIGEST" 200
+probe full_ref "registry.cloudflare.com/$CLOUDFLARE_ACCOUNT_ID/sm-workspace@$DIGEST" 200
+record undeployed_digest "$(start "$zero")" 400 || true
+record missing_image "$(start "registry.cloudflare.com/$CLOUDFLARE_ACCOUNT_ID/sm-workspace@$zero")" '!200' || true
 record missing_status "$(rpc status '{}')" 200 || true
 [[ "$(jq -r '.value.state // empty' "$body")" == stopped ]] || fail=1
 rpc stop '{}' >/dev/null

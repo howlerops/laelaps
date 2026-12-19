@@ -4,12 +4,14 @@
 import { describe, expect, it } from "vitest";
 import type { DirectoryBackupGatewayBinding } from "@cloudflare/sandbox";
 import { SandboxPortError } from "../src/port";
-import { CloudflareSandbox, resolveImage, WORKSPACE_REPOSITORY } from "../src/sandbox";
+import { CloudflareSandbox, resolveImage } from "../src/sandbox";
 
 const D = `sha256:${"ab".repeat(32)}`;
 const OTHER = `sha256:${"cd".repeat(32)}`;
 const IMAGES = {
   workspace: `registry.cloudflare.com/acct123/sm-workspace-workspacedo@${OTHER}`,
+  // As scripts/add-image-digests.sh adds a registered version.
+  [`v-${"ab".repeat(32)}`]: `registry.cloudflare.com/acct123/sm-workspace@${D}`,
 };
 
 describe("resolveImage", () => {
@@ -17,12 +19,13 @@ describe("resolveImage", () => {
     expect(resolveImage(IMAGES, "workspace")).toBe(IMAGES.workspace);
   });
 
-  it("resolves a registered digest in the registry of the image map", () => {
-    expect(resolveImage(IMAGES, D)).toBe(`registry.cloudflare.com/acct123/${WORKSPACE_REPOSITORY}@${D}`);
+  it("maps a registered digest to the image-map reference pinned at it", () => {
+    expect(resolveImage(IMAGES, D)).toBe(`registry.cloudflare.com/acct123/sm-workspace@${D}`);
+    expect(resolveImage(IMAGES, OTHER)).toBe(IMAGES.workspace);
   });
 
-  it("prefers the configured registry", () => {
-    expect(resolveImage(IMAGES, D, "registry.cloudflare.com/acct9/")).toBe(`registry.cloudflare.com/acct9/sm-workspace@${D}`);
+  it("refuses a digest that is not deployed with the Worker", () => {
+    expect(() => resolveImage(IMAGES, `sha256:${"ef".repeat(32)}`)).toThrow(/not deployed with the Workspace Worker/);
   });
 
   it("passes a full digest-pinned reference through", () => {
@@ -45,10 +48,6 @@ describe("resolveImage", () => {
       expect(e).toBeInstanceOf(SandboxPortError);
       expect((e as SandboxPortError).code).toBe("invalid_argument");
     }
-  });
-
-  it("refuses a digest with no registry to resolve it in", () => {
-    expect(() => resolveImage({}, D)).toThrow(/no image registry/);
   });
 });
 

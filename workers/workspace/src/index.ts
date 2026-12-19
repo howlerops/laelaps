@@ -57,12 +57,6 @@ export interface Env {
   HTTP_TOKEN?: string;
   /** The hub Worker (service binding). Sandboxes reach it as http://hub.internal (M1A-016). */
   HUB?: Fetcher;
-  /**
-   * `registry.cloudflare.com/<account_id>`, set at deploy (`--var`) by the workflows: where a
-   * registered image digest resolves (src/sandbox.ts `resolveImage`). Unset, it is read off the
-   * references in `ctx.container.images`.
-   */
-  IMAGE_REGISTRY?: string;
 }
 
 /**
@@ -131,7 +125,6 @@ export class WorkspaceDO extends DurableObject<Env> {
       backupBinding: "BACKUPS",
       backupPrefix: this.env.BACKUP_PREFIX ?? "backups/",
       ...(this.env.HUB ? { hub: this.env.HUB } : {}),
-      ...(this.env.IMAGE_REGISTRY ? { registry: this.env.IMAGE_REGISTRY } : {}),
     });
   }
 

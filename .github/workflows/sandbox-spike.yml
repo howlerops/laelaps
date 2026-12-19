@@ -121,15 +121,10 @@ jobs:
           SPIKE: ${{ inputs.spike }}
           DIGEST: ${{ inputs.digest }}
         run: |
-          if [ "$SPIKE" = image-probe ]; then
-            # The digest's image as a named image too (`workspace-registered`), for the probe.
-            ref="registry.cloudflare.com/$CLOUDFLARE_ACCOUNT_ID/sm-workspace@$DIGEST"
-            sed -i "s|^\( *\)\"workspace-next\": {|\1\"workspace-registered\": { \"image\": \"$ref\" },\n&|" wrangler.jsonc
-            grep -c '"workspace-registered"' wrangler.jsonc
-          fi
+          # image-probe: deploy the digest's image version as the hub's registered versions are.
+          if [ "$SPIKE" = image-probe ]; then ./scripts/add-image-digests.sh preview "$DIGEST"; fi
           rc=0
-          # IMAGE_REGISTRY: where a registered image digest resolves (src/sandbox.ts resolveImage).
-          npx --no-install wrangler deploy --env preview --var "IMAGE_REGISTRY:registry.cloudflare.com/$CLOUDFLARE_ACCOUNT_ID" >"$RUNNER_TEMP/deploy.log" 2>&1 || rc=$?
+          npx --no-install wrangler deploy --env preview >"$RUNNER_TEMP/deploy.log" 2>&1 || rc=$?
           grep -v 'workers.dev' "$RUNNER_TEMP/deploy.log" || true
           [ "$rc" = 0 ] || { echo "wrangler deploy failed ($rc)"; exit "$rc"; }
           url=$(grep -oE 'https://sm-workspace-preview\.[a-z0-9-]+\.workers\.dev' "$RUNNER_TEMP/deploy.log" | head -1)
