@@ -546,6 +546,9 @@ impl<C: CredentialSource> TunnelClient<C> {
         let mut acked_sent = down.last();
 
         let period = Duration::from_millis(heartbeat_ms.max(10));
+        // Only a sandbox runner's workspace sleeps (M0-011); its hello says `host_mode: sandbox`.
+        let keep_alive =
+            self.config.capabilities.host_mode == crate::host::HostMode::Sandbox.as_str();
         let mut ticker = tokio::time::interval_at(Instant::now() + period, period);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut last_rx = Instant::now();
@@ -619,6 +622,17 @@ impl<C: CredentialSource> TunnelClient<C> {
                         return Ok(Ended::Failed("heartbeat timeout".to_owned()));
                     }
                     send(&mut sink, serde_json::to_string(&Frame::Ping)?).await?;
+                    // A sandbox workspace sleeps when it sees no work (M0-011); `ping` never
+                    // reaches the Machine DO's code, so say so while a run or approval is open.
+                    if keep_alive
+                        && self
+                            .shared
+                            .work
+                            .lock()
+                            .is_ok_and(|mut work| work.busy(unix_ms()))
+                    {
+                        send(&mut sink, serde_json::to_string(&Frame::KeepAlive)?).await?;
+                    }
                 }
                 Wakeup::Inbound(inbound) => {
                     last_rx = Instant::now();
@@ -690,7 +704,7 @@ impl<C: CredentialSource> TunnelClient<C> {
                             Frame::Ping => {
                                 send(&mut sink, serde_json::to_string(&Frame::Pong)?).await?
                             }
-                            Frame::Pong => {}
+                            Frame::Pong | Frame::KeepAlive => {}
                             Frame::Close { code, .. } => return Ok(Ended::Close(code)),
                             pipe @ (Frame::ExecOpen { .. }
                             | Frame::ExecIn { .. }
@@ -776,6 +790,13 @@ struct UpBody {
     body: Value,
 }
 
+/// Milliseconds since the Unix epoch, for approval deadlines (`WorkTracker`).
+fn unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
 /// Moves new outbox rows into the sender and puts every frame the window allows on the wire.
 async fn pump(
     shared: &Shared,
@@ -800,6 +821,9 @@ async fn pump(
         }
     }
     while let Some((seq, body)) = sender.next_to_send() {
+        if let Ok(mut work) = shared.work.lock() {
+            work.observe(&body.body, unix_ms());
+        }
         send(sink, frame_text(seq, &body.event_id, &body.body)).await?;
     }
     Ok(())

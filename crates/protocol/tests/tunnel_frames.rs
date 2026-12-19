@@ -578,6 +578,20 @@ fn presence_example_roundtrips() {
 }
 
 #[test]
+fn keep_alive_is_a_bare_tag_and_takes_no_fields() {
+    // M1A-010: a sandbox runner's sign of work in progress; it must reach the Machine DO.
+    assert_eq!(
+        serde_json::to_string(&Frame::KeepAlive).unwrap(),
+        r#"{"t":"keep_alive"}"#
+    );
+    assert_eq!(
+        protocol::tunnel::parse_frame(r#"{"t":"keep_alive"}"#).unwrap(),
+        Frame::KeepAlive
+    );
+    assert!(protocol::tunnel::parse_frame(r#"{"t":"keep_alive","x":1}"#).is_err());
+}
+
+#[test]
 fn ping_and_pong_serialize_to_the_literal_strings() {
     // §3.7: exact literal strings, so the hub can auto-respond while hibernated.
     assert_eq!(

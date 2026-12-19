@@ -369,6 +369,25 @@ impl Rig {
     }
 
     fn build(hub: FakeHub, state_dir: &Path, timing: Timing, jitter: f64) -> Self {
+        Self::build_as(hub, state_dir, timing, jitter, "local")
+    }
+
+    /// A client whose hello says `host_mode` (`local`, or `sandbox` for `sm --host sandbox`).
+    async fn in_mode(host_mode: &str) -> Self {
+        let dir = TempDir::new().unwrap();
+        let hub = FakeHub::start().await;
+        let mut rig = Self::build_as(hub, dir.path(), timing(5, 40), 0.0, host_mode);
+        rig._dir = Some(dir);
+        rig
+    }
+
+    fn build_as(
+        hub: FakeHub,
+        state_dir: &Path,
+        timing: Timing,
+        jitter: f64,
+        host_mode: &str,
+    ) -> Self {
         let store = Arc::new(Store::open(state_dir).unwrap());
         let wall = ManualWall::new();
         let wipes = Arc::new(AtomicUsize::new(0));
@@ -377,7 +396,7 @@ impl Rig {
             machine_id: "mch_test".to_owned(),
             runner_version: "0.0.0-test".to_owned(),
             capabilities: Capabilities {
-                host_mode: "local".to_owned(),
+                host_mode: host_mode.to_owned(),
                 harnesses: vec!["acp-mock".to_owned()],
                 max_sessions: 1,
                 spawn: vec!["same_dir".to_owned()],
@@ -1564,6 +1583,75 @@ async fn pings_go_out_every_heartbeat_as_the_literal_string() {
             "pings too far apart: {gap:?}"
         );
     }
+}
+
+fn run_event(kind: &str) -> Envelope {
+    let event = match kind {
+        "RunStarted" => json!({ "type": "RunStarted", "reason": "prompt" }),
+        _ => {
+            json!({ "type": "RunFinished", "outcome": { "type": "success", "stop_reason": "end_turn" } })
+        }
+    };
+    serde_json::from_value(json!({
+        "v": 1, "seq": 0, "thread_id": "th_1", "task_id": "tk_1", "run_id": "run_1",
+        "ts": "2026-10-27T22:00:03.000Z", "event": event
+    }))
+    .unwrap()
+}
+
+/// The frames of the next `n` heartbeats (answering each ping), minus pings and event frames.
+async fn after_pings(conn: &mut HubConn, n: usize) -> Vec<String> {
+    let mut seen = Vec::new();
+    let mut pings = 0;
+    while pings < n {
+        let raw = conn.raw_within(WAIT).await.expect("no frame");
+        if raw == r#"{"t":"ping"}"# {
+            pings += 1;
+            conn.send(json!({ "t": "pong" })).await;
+        } else {
+            let frame: Value = serde_json::from_str(&raw).unwrap();
+            if frame["t"] == "event" {
+                conn.ack(frame["seq"].as_u64().unwrap()).await;
+            } else {
+                seen.push(raw);
+            }
+        }
+    }
+    seen
+}
+
+#[tokio::test]
+async fn a_sandbox_runner_sends_keep_alive_while_a_run_is_open() {
+    let mut rig = Rig::in_mode("sandbox").await;
+    let mut conn = rig.connect(60).await;
+    assert!(
+        after_pings(&mut conn, 2).await.is_empty(),
+        "idle: pings only"
+    );
+    rig.sink.send(vec![run_event("RunStarted")]).await.unwrap();
+    let seen = after_pings(&mut conn, 3).await;
+    assert!(
+        seen.iter()
+            .filter(|raw| *raw == r#"{"t":"keep_alive"}"#)
+            .count()
+            >= 2,
+        "keep_alive on the heartbeats of an open run: {seen:?}"
+    );
+    rig.sink.send(vec![run_event("RunFinished")]).await.unwrap();
+    // The heartbeat that raced the finish may still carry one; after that, none.
+    after_pings(&mut conn, 1).await;
+    assert!(
+        after_pings(&mut conn, 3).await.is_empty(),
+        "finished: pings only"
+    );
+}
+
+#[tokio::test]
+async fn a_local_runner_never_sends_keep_alive() {
+    let mut rig = Rig::in_mode("local").await;
+    let mut conn = rig.connect(60).await;
+    rig.sink.send(vec![run_event("RunStarted")]).await.unwrap();
+    assert!(after_pings(&mut conn, 3).await.is_empty());
 }
 
 #[tokio::test]

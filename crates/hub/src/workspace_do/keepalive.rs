@@ -30,6 +30,8 @@ const WORK_FRAMES: &[&str] = &[
     "relay_head",
     "relay_body",
     "relay_end",
+    // Sent by a sandbox runner while a run is open or an approval waits (M1A-010).
+    "keep_alive",
 ];
 
 /// Whether a runner frame (tunnel JSON text) carries work. Unreadable text does not.
@@ -73,6 +75,10 @@ mod tests {
             r#"{"t":"exec_out","stream_id":"s","data":"aGk="}"#
         ));
         assert!(keeps_awake(r#"{"t":"command_result","seq":9}"#));
+        assert!(
+            keeps_awake(r#"{"t":"keep_alive"}"#),
+            "a runner's open run (M1A-010)"
+        );
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 _Rewritten by `scripts/ledger-status.py` on every ledger commit._
 
-done 296/358 (60 dropped) · in-flight M4-001c, M2-003g, UX-001, UX-002, UX-003, UX-005, M7-016, UX-004, UX-006, UX-006b · blocked 8 (human: M0-014, M0-020, M2B-020, M6-002, M2-003h, M7-005a, UX-006c) · attempts 179/400
+done 297/359 (60 dropped) · in-flight M4-001c, M2-003g, UX-001, UX-002, UX-003, UX-005, M7-016, UX-004, UX-006, UX-006b · blocked 8 (human: M0-014, M0-020, M2B-020, M6-002, M2-003h, M7-005a, UX-006c) · attempts 179/400
 
 ## Per phase
 
@@ -12,7 +12,7 @@ done 296/358 (60 dropped) · in-flight M4-001c, M2-003g, UX-001, UX-002, UX-003,
 | P1 | 37 | 37 | 0 |
 | P2 | 81 | 78 | 0 |
 | P3 | 69 | 68 | 1 |
-| P4 | 90 | 58 | 9 |
+| P4 | 91 | 59 | 9 |
 | P5 | 36 | 28 | 0 |
 | P6 | 28 | 14 | 0 |
 | P7 | 5 | 1 | 0 |
@@ -37,7 +37,7 @@ done 296/358 (60 dropped) · in-flight M4-001c, M2-003g, UX-001, UX-002, UX-003,
 | ---- | ----- | ---- | ------ | ----- |
 | M0-013 | leader | rust | todo | Sandbox spike: outbound-handler credential injection (api.anthropic.com, api.github.com), enableInternet false allowlist, denied-host log |
 | M0-020 | human | rust | blocked | Add a model API key to Cloudflare Secrets Store |
-| M1A-010 | worker | rust | todo | Workspace DO lifecycle: keep running during turns and pending approvals, idle → backup → stop, wake → restore → runner reattach |
+| M1A-010b | worker | rust | todo | Wake a sleeping sandbox workspace on the next message (prompt or command for its machine), with a new short-lived credential |
 | M1A-011 | worker | rust | todo | Previews on our hostnames via the Workspace DO + hub-signed URLs |
 | M1A-012 | worker | rust | todo | Sandbox checkpoints: DirectoryBackup per turn + shadow-git commit; keep last K = 20; restore into the running sandbox |
 | M1A-017 | leader | rust | todo | E2E on the deployed preview env: claude-agent-acp in a sandbox with outbound-handler key injection, driven through the hub |
