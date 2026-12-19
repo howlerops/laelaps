@@ -86,17 +86,28 @@ What a runner start's `image` may be, and what the container is started from:
 
 | The hub is asked for | The hub sends the Workspace DO | The Workspace Worker starts |
 | --- | --- | --- |
-| a tag registered in `GET /v1/images` (M4-001) | its digest, `sha256:<64 hex>` | `registry.cloudflare.com/<account>/sm-workspace@sha256:…`, the image `workspace-image.yml` pushed |
+| a tag registered in `GET /v1/images` (M4-001) | its digest, `sha256:<64 hex>` | the reference in `ctx.container.images` pinned at that digest; one not deployed with the Worker is `400 invalid_argument` |
 | nothing (`image` left out) | the org's default version's digest | as above; no default is `400` |
 | a name in wrangler's `images` map (`workspace`) | the name | `ctx.container.images[name]` (digest-pinned by wrangler at deploy) |
 | a full `registry.cloudflare.com/…@sha256:…` | unchanged | unchanged |
 | anything else | unchanged | refused before anything starts: `400 invalid_argument`, credential revoked |
 
-`<account>` is the Worker var `IMAGE_REGISTRY` (`registry.cloudflare.com/<account_id>`), which
-`deploy-workspace.yml` and `sandbox-spike.yml` set at deploy from the `CLOUDFLARE_ACCOUNT_ID`
-secret; without it the Worker reads the registry off the references in `ctx.container.images`.
-The account id is not in the repo. The DO persists what the hub sent (a digest or a name) and a
-wake starts it again, so a workspace started from a registered version wakes on the same image.
+**A registered version must be deployed with the Workspace Worker.** The container runtime
+starts only registry images that wrangler prepared for the Worker's container application, which
+it does at deploy for the images in its `images` map; the preview probe showed a reference to an
+image pushed to `sm-workspace` but not in the map fails with `Image not found. Please, make sure
+you have pushed the image, you have set a digest on it, and have created an application with
+it`, and starts once it is in the map (`sandbox-spike` runs 50515386325 and 50516584584). So
+`deploy-workspace.yml` runs `workers/workspace/scripts/add-image-digests.sh production
+$WORKSPACE_IMAGE_DIGESTS` before `wrangler deploy`: each digest in the repo variable
+`WORKSPACE_IMAGE_DIGESTS` (space-separated) becomes the named image `v-<hex>` =
+`registry.cloudflare.com/<account>/sm-workspace@<digest>`, with the account id from the
+`CLOUDFLARE_ACCOUNT_ID` secret (it is not in the repo). After `cli image release` registers a
+version, add its digest to the variable and run `deploy-workspace`.
+
+The DO persists what the hub sent (a digest or a name) and a wake starts it again, so a
+workspace started from a registered version wakes on the same image (as long as that version
+stays in the variable).
 
 A start then waits for the container: `start()` returns once its options are checked, and a
 container that fails afterwards shows only in `monitor()`. The Worker races `monitor()` against
@@ -104,6 +115,18 @@ an `exec` (which waits for startup), at most 60 s: a failure or exit fails the R
 (`502 sandbox_error`) and the hub revokes the new credential; a start still going after 60 s
 counts as started. `sandbox-spike.yml` spike `image-probe` (`workers/workspace/scripts/image-probe.sh`)
 checks all of this on the preview Worker.
+
+**Probe run 50518426013** (2026-12-19, this branch, `standard-1`, digest of the registered
+`2026.12.18-2842901c91ad` deployed with `add-image-digests.sh preview`): PASS.
+
+| Case | Answer | Time |
+| --- | --- | ---: |
+| hub tag `2026.12.18-probe` | 400 `invalid_argument` | 0.08 s |
+| registered digest (as the hub sends it): start, exec, stop | 200, 200, 200 | 1.34 s start |
+| the same as a full registry reference | 200, 200, 200 | 0.55 s start |
+| a digest not deployed with the Worker | 400 `invalid_argument` | 0.08 s |
+| a full reference to an image not in the registry | 502 `sandbox_error` (`Image not found…`), stopped after | 0.46 s |
+| `workspace` (built by wrangler): start, exec, stop | 200, 200, 200 | 18.8 s start |
 
 ## Not covered here
 
