@@ -2,6 +2,7 @@
   "name": "Laelaps",
   "id": "dev.howlerops.spritemachine.ui",
   "appearance": "dark",
+  "icon": "icons/web/laelaps-1024.png",
   "theme": "theme.json",
   "tailwind": {
     "fontSize": {
@@ -29,7 +30,9 @@
         "SM_HUB",
         "SM_UI_FIXTURES",
         "SM_UI_SAFE",
-        "SM_UI_CONFIG_DIR"
+        "SM_UI_CONFIG_DIR",
+        "NO_COLOR",
+        "NSH_TUI_COLORS"
       ],
       "execute": [
         "sm"

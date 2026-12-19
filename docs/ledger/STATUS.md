@@ -2,7 +2,7 @@
 
 _Rewritten by `scripts/ledger-status.py` on every ledger commit._
 
-done 296/358 (60 dropped) · in-flight M4-001c, M2-003g, UX-001, UX-002, UX-003, UX-005, M7-016, UX-004, UX-006 · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003h, M7-005a, UX-006b, UX-006c) · attempts 179/400
+done 296/359 (60 dropped) · in-flight M4-001c, M2-003g, UX-001, UX-002, UX-003, UX-005, M7-016, UX-004, UX-006, UX-006d · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003h, M7-005a, UX-006b, UX-006c) · attempts 179/400
 
 ## Per phase
 
@@ -12,7 +12,7 @@ done 296/358 (60 dropped) · in-flight M4-001c, M2-003g, UX-001, UX-002, UX-003,
 | P1 | 37 | 37 | 0 |
 | P2 | 81 | 78 | 0 |
 | P3 | 69 | 68 | 1 |
-| P4 | 90 | 58 | 8 |
+| P4 | 91 | 58 | 9 |
 | P5 | 36 | 28 | 0 |
 | P6 | 28 | 14 | 0 |
 | P7 | 5 | 1 | 0 |
@@ -67,6 +67,7 @@ done 296/358 (60 dropped) · in-flight M4-001c, M2-003g, UX-001, UX-002, UX-003,
 | UX-006 | worker | client | review | Rename the product to Laelaps, stage 1: every user-facing name (app, sign-in mail, docs/ux, AGENTS.md, CLI text) plus a `laelaps` command beside `sm` |
 | UX-006b | human | rust | blocked | Rename to Laelaps, stage 2: laelaps.howlerops.com as an extra custom domain on the hub, and a Laelaps sending address |
 | UX-006c | human | rust | blocked | Rename to Laelaps, stage 3: internal names (nsh app id and URL scheme, the UI folder, SM_* variables, Keychain service, crates, Workers), each with a migration |
+| UX-006d | worker | client | review | The final Laelaps mark: the owner's sitting wolfhound sprite (16 × 16, 8 × 8, 6 × 2 badge) in the sidebar, on the sign-in card, as the web icons and as the terminal badge |
 
 ## P5 open items
 
