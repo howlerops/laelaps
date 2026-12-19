@@ -4,8 +4,10 @@
 //! from it. `sm login` pairs the *machine* and stores its `smm_` credential, which the hub does not
 //! accept on user routes, so it cannot be used here. `sm ui login` signs the person in the way the
 //! app does, by email (§5.7): the hub mails a link, the person pastes it (or its token), and the
-//! redeemed session (7 days) is kept like the machine credential: in the macOS Keychain (account
-//! `user-session`), else in `$XDG_CONFIG_HOME/sm/session.json` (`0600`). Never in the UI folder,
+//! redeemed session (7 days) is kept like the machine credential: in the macOS Keychain (service
+//! `laelaps`, account `user-session`), else in `$XDG_CONFIG_HOME/laelaps/session.json` (`0600`);
+//! an older `sm`'s copy (service `sm`, `…/sm/session.json`) is read and copied over when the new
+//! place is empty (UX-006c, `crate::login::store`). Never in the UI folder,
 //! never printed. `SM_SESSION_FILE` forces the file. `SM_SESSION_TOKEN` (with `--hub`, or the
 //! machine login's hub) is used instead of the stored session, for CI and scripts.
 
@@ -15,7 +17,9 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 
-use crate::login::store::{Keychain, write_private_file};
+use crate::login::store::{
+    Keychain, legacy_file_for, read_with_fallback, remove_if_there, write_private_file,
+};
 
 /// Forces the file store at this path.
 pub const SESSION_FILE_ENV: &str = "SM_SESSION_FILE";
@@ -68,29 +72,52 @@ impl Session {
 pub struct SessionStore {
     keychain: Option<Box<dyn Keychain>>,
     file: PathBuf,
+    /// An older `sm`'s `<config>/sm/session.json`: read when `file` is missing (UX-006c).
+    legacy_file: Option<PathBuf>,
 }
 
 impl SessionStore {
-    /// `SM_SESSION_FILE`, else the macOS Keychain in front of `<config>/sm/session.json`.
+    /// `SM_SESSION_FILE`, else the macOS Keychain (service `laelaps`, the old `sm` behind it) in
+    /// front of `<config>/laelaps/session.json` (the old `<config>/sm/session.json` behind it).
     pub fn from_env() -> Result<Self> {
         if let Some(path) = std::env::var_os(SESSION_FILE_ENV).filter(|p| !p.is_empty()) {
             return Ok(Self::file_only(PathBuf::from(path)));
         }
         let file = crate::login::store::default_file()?.with_file_name("session.json");
         #[cfg(target_os = "macos")]
-        let keychain = crate::login::store::OsKeychain::open_account(KEYCHAIN_ACCOUNT)
+        let keychain = crate::login::store::OsKeychain::open_with_fallback(KEYCHAIN_ACCOUNT)
             .ok()
             .map(|k| Box::new(k) as Box<dyn Keychain>);
         #[cfg(not(target_os = "macos"))]
         let keychain = None;
-        Ok(Self { keychain, file })
+        Ok(Self {
+            keychain,
+            legacy_file: legacy_file_for(&file),
+            file,
+        })
     }
 
     pub fn file_only(file: PathBuf) -> Self {
         Self {
             keychain: None,
             file,
+            legacy_file: None,
         }
+    }
+
+    /// A keychain in front of the file at `file` (tests inject fakes here).
+    pub fn with_keychain(keychain: Box<dyn Keychain>, file: PathBuf) -> Self {
+        Self {
+            keychain: Some(keychain),
+            file,
+            legacy_file: None,
+        }
+    }
+
+    /// The same store with an older `sm`'s file behind its file.
+    pub fn with_legacy_file(mut self, legacy: PathBuf) -> Self {
+        self.legacy_file = Some(legacy);
+        self
     }
 
     /// Keeps the session: the keychain when it works, else the file (never both).
@@ -115,22 +142,19 @@ impl SessionStore {
         {
             return Session::from_json(&text).map(Some);
         }
-        match std::fs::read_to_string(&self.file) {
-            Ok(text) => Session::from_json(&text).map(Some),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error).with_context(|| format!("reading {}", self.file.display())),
+        match read_with_fallback(&self.file, self.legacy_file.as_deref())? {
+            Some(text) => Session::from_json(&text).map(Some),
+            None => Ok(None),
         }
     }
 
+    /// Forgets the session everywhere, an older `sm`'s copies included.
     pub fn wipe(&self) -> Result<()> {
         if let Some(keychain) = &self.keychain {
             keychain.delete()?;
         }
-        match std::fs::remove_file(&self.file) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(anyhow!("removing {}: {error}", self.file.display())),
-        }
+        remove_if_there(&self.file)?;
+        self.legacy_file.as_deref().map_or(Ok(()), remove_if_there)
     }
 }
 
@@ -376,5 +400,67 @@ mod tests {
         }
         store.wipe().unwrap();
         assert_eq!(store.load().unwrap(), None);
+    }
+
+    #[test]
+    fn an_older_sm_session_file_is_read_copied_and_kept_until_logout() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("sm/session.json");
+        let new = dir.path().join("laelaps/session.json");
+        let session = Session {
+            hub: "https://hub.example.com".into(),
+            token: "smt_old".into(),
+            expires_at: None,
+        };
+        SessionStore::file_only(old.clone()).save(&session).unwrap();
+        let store = SessionStore::file_only(new.clone()).with_legacy_file(old.clone());
+        assert_eq!(store.load().unwrap(), Some(session));
+        assert!(new.is_file(), "copied to the new place");
+        assert!(old.is_file(), "the old file is kept");
+        store.wipe().unwrap();
+        assert!(!new.exists() && !old.exists(), "logout forgets both");
+    }
+
+    #[test]
+    fn the_legacy_keychain_session_is_copied_to_the_new_service() {
+        use crate::login::store::WithFallback;
+        use std::sync::{Arc, Mutex};
+
+        #[derive(Clone, Default)]
+        struct Mem(Arc<Mutex<Option<String>>>);
+        impl Keychain for Mem {
+            fn get(&self) -> Result<Option<String>> {
+                Ok(self.0.lock().unwrap().clone())
+            }
+            fn set(&self, secret: &str) -> Result<()> {
+                *self.0.lock().unwrap() = Some(secret.to_owned());
+                Ok(())
+            }
+            fn delete(&self) -> Result<()> {
+                *self.0.lock().unwrap() = None;
+                Ok(())
+            }
+        }
+        let (new, old) = (Mem::default(), Mem::default());
+        let session = Session {
+            hub: "https://hub.example.com".into(),
+            token: "smt_kc".into(),
+            expires_at: None,
+        };
+        old.set(&session.to_json()).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let store = SessionStore::with_keychain(
+            Box::new(WithFallback::new(
+                Box::new(new.clone()),
+                Box::new(old.clone()),
+                "test".into(),
+            )),
+            dir.path().join("session.json"),
+        );
+        assert_eq!(store.load().unwrap(), Some(session.clone()));
+        assert_eq!(new.get().unwrap(), Some(session.to_json()));
+        assert!(old.get().unwrap().is_some(), "kept");
+        store.wipe().unwrap();
+        assert_eq!((new.get().unwrap(), old.get().unwrap()), (None, None));
     }
 }

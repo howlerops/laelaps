@@ -94,7 +94,7 @@ bootstrap. The tracer checks its bundle against the same budget. Since M5C-012 i
 published as A2A agents; the workflow deploys the Flow DO Worker first, so the binding resolves.
 Since M2B-018 it also binds the hub's Machine DOs (`MACHINE`, `script_name` `sm-hub-production`,
 like `THREAD` left out of `bootstrap`) to reach agents on a runner's own network through its tunnel
-(`sm relay add`, tunnel.md §3.9); until the last step of a first deploy those relayed agents fail too.
+(`laelaps relay add`, tunnel.md §3.9); until the last step of a first deploy those relayed agents fail too.
 
 The agent registry (client-api.md §5.16, M2-004) also runs there. It is the only part of the hub
 that fetches URLs an admin gives: outside agents' cards and key sets, after asking
@@ -139,7 +139,7 @@ How a new version of the workspace image becomes startable:
    above), writes `release.json` with the tag `YYYY.MM.DD-<sha12>` (the run's date), checks it, and
    runs `cli image release`, which uploads the SBOM to R2 and calls `POST /v1/images`; with
    `--default` it then calls `POST /v1/images/{tag}/default`. The hub session is the one
-   `sm ui login` keeps in the macOS Keychain (or `SM_SESSION_TOKEN` and `HUB_URL`), an org owner or
+   `laelaps ui login` keeps in the macOS Keychain (or `SM_SESSION_TOKEN` and `HUB_URL`), an org owner or
    admin; it is only in the environment of the `cli image release` process and in curl's stdin.
    Needs `gh`, `jq`, `crane`, `cargo` and wrangler signed in to the account (`npm ci` in
    `workers/workspace` if it is missing). Registering again is harmless (200, already registered).
@@ -165,8 +165,8 @@ case-insensitive) mails `https://hub.howlerops.com/signin#token=…` (from `HUB_
 works once, for 15 minutes; the app trades it for a session (`POST /v1/auth/email/redeem`). On a hub
 nobody has bootstrapped, the first sign-in makes the org (`Howlerops`) and its owner with that
 address; on a hub bootstrapped without `user_email`, it gives the sole owner the address. Machines
-still pair with device codes (`sm login`), approved from the signed-in app (Machines, Approve a
-computer, or the `/device?user_code=…` page `sm login` names). The app never approves a code from
+still pair with device codes (`laelaps login`), approved from the signed-in app (Machines, Approve a
+computer, or the `/device?user_code=…` page `laelaps login` names). The app never approves a code from
 a link alone: the person types the code their computer shows, and before Approve sees when the
 request was made and from which IP and country (`POST /v1/devices/lookup`, member; the pairing
 keeps `CF-Connecting-IP` and `CF-IPCountry`, migration 0035).
@@ -214,12 +214,12 @@ Removed with it: GitHub sign-in (`/v1/auth/github/authorize`, `/v1/auth/github/t
 `/auth/github/callback`; the A2A Worker's `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`,
 `GITHUB_API_BASE` and `BOOTSTRAP_OWNER_GITHUB_LOGIN` are no longer read and can be deleted), the
 browser device-code sign-in (`/v1/auth/device/code`, `/approve`, `/token`) and the sign-in links
-`sm rc` printed (`/v1/devices/signin-links`, `/v1/auth/links/redeem`; `sm rc` now prints the hub's
+`laelaps rc` printed (`/v1/devices/signin-links`, `/v1/auth/links/redeem`; `laelaps rc` now prints the hub's
 address). Their D1 tables (`signin_links`, `browser_pairings` from 0011, `oauth_requests` and
 `oauth_codes` from 0014) are left in place, unused; no migration drops them. `org_invites` and
 `POST /v1/invites` remain, but nothing accepts an invite any more.
 
-UI profiles (`sm ui push`, client-api.md §5.17, migration 0036 `ui_profiles`): one row per user,
+UI profiles (`laelaps ui push`, client-api.md §5.17, migration 0036 `ui_profiles`): one row per user,
 at most 256 KB, checked before it is stored; they need no secret. The routes run in the A2A
 Worker (`sm-hub-a2a`), which the hub forwards them to, so a hub deploy without the A2A Worker
 answers them `502 a2a_unavailable`. Pushes and checks have their own rate limit binding on the
@@ -227,7 +227,7 @@ hub, `RATE_LIMIT_UI_PROFILE` (namespace 1004, 30 per 60 s, in `crates/hub/wrangl
 environments). The schemas are static files at
 `/v1/ui/schema/<file>.json` (`scripts/hub-assets.sh` copies `ui/schema/*.json`; `run_worker_first`
 excludes that path). Someone whose profile makes the app unusable opens the
-web app with `?safe` and resets it, or runs `sm ui reset`; from `crates/hub` an operator can do the
+web app with `?safe` and resets it, or runs `laelaps ui reset`; from `crates/hub` an operator can do the
 same for a user id (`wrangler d1 execute DB --remote --env production --command "DELETE FROM
 ui_profiles WHERE user_id = '…'"`), which sends that person's apps back to the defaults.
 

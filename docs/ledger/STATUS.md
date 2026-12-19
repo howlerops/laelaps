@@ -2,7 +2,7 @@
 
 _Rewritten by `scripts/ledger-status.py` on every ledger commit._
 
-done 296/358 (60 dropped) · in-flight M4-001c, M2-003g, UX-001, UX-002, UX-003, UX-005, M7-016, UX-004, UX-006 · blocked 9 (human: M0-014, M0-020, M2B-020, M6-002, M2-003h, M7-005a, UX-006b, UX-006c) · attempts 179/400
+done 296/358 (61 dropped) · in-flight M4-001c, M2-003g, UX-001, UX-002, UX-003, UX-005, M7-016, UX-004, UX-006, UX-006c · blocked 8 (human: M0-014, M0-020, M2B-020, M6-002, M2-003h, M7-005a, UX-006b) · attempts 179/400
 
 ## Per phase
 
@@ -12,7 +12,7 @@ done 296/358 (60 dropped) · in-flight M4-001c, M2-003g, UX-001, UX-002, UX-003,
 | P1 | 37 | 37 | 0 |
 | P2 | 81 | 78 | 0 |
 | P3 | 69 | 68 | 1 |
-| P4 | 90 | 58 | 8 |
+| P4 | 90 | 58 | 9 |
 | P5 | 36 | 28 | 0 |
 | P6 | 28 | 14 | 0 |
 | P7 | 5 | 1 | 0 |
@@ -66,7 +66,7 @@ done 296/358 (60 dropped) · in-flight M4-001c, M2-003g, UX-001, UX-002, UX-003,
 | UX-004 | worker | rust | review | `sm ui init|check|push|pull|reset|path|login|logout`: the UI as plain files in ~/.config/sprite-machine/ui with an AGENTS.md (ux/standard.md §11, the CLI side of M7-016) |
 | UX-006 | worker | client | review | Rename the product to Laelaps, stage 1: every user-facing name (app, sign-in mail, docs/ux, AGENTS.md, CLI text) plus a `laelaps` command beside `sm` |
 | UX-006b | human | rust | blocked | Rename to Laelaps, stage 2: laelaps.howlerops.com as an extra custom domain on the hub, and a Laelaps sending address |
-| UX-006c | human | rust | blocked | Rename to Laelaps, stage 3: internal names (nsh app id and URL scheme, the UI folder, SM_* variables, Keychain service, crates, Workers), each with a migration |
+| UX-006c | worker | rust | review | Rename to Laelaps, stage 3: the internal names a person meets (Keychain service, credential and session files, the UI folder, LAELAPS_UI_* variables, palette key, usage text), each with a migration |
 
 ## P5 open items
 
@@ -121,4 +121,3 @@ done 296/358 (60 dropped) · in-flight M4-001c, M2-003g, UX-001, UX-002, UX-003,
 | M2-003h | P4 | After M2-003g is merged and deployed: from crates/hub run `wrangler secret put SIGNIN_EMAIL --env production` and type the address (never commit it). The deploy creates the Custom Domain hub.howlerops.com (howlerops.com must be a zone on the same Cloudflare account). Optionally set the repo variable HUB_URL to https://hub.howlerops.com. Open https://hub.howlerops.com, enter the address, follow the mailed link. The A2A Worker's old GitHub secrets/vars (GITHUB_CLIENT_SECRET, GITHUB_CLIENT_ID, BOOTSTRAP_OWNER_GITHUB_LOGIN) can be deleted. |
 | M7-005a | P2 | Install Herdr (hc) on your Mac or Linux box, then follow spikes/herdr/README.md: add the sm template, open a pane, run a prompt and an approval in it, and watch the status dot. Note anything that looks wrong. |
 | UX-006b | P4 | Decide whether to add laelaps.howlerops.com and which From address to use; then tell the leader. The current domain and hub@howlerops.com keep working either way. |
-| UX-006c | P4 | Pick the internal names to change (or none). The list and what each one breaks is in docs/ledger/reports/UX-006.md. |

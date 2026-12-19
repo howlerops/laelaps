@@ -485,7 +485,7 @@ impl Agent {
     /// The agent's card.
     pub fn card(&self, origin: &str) -> Value {
         let description = if self.description.is_empty() {
-            format!("{} on a sprite-machine fleet machine.", self.harness)
+            format!("{} on a Laelaps fleet machine.", self.harness)
         } else {
             self.description.clone()
         };

@@ -7,7 +7,7 @@ use anyhow::{Result, anyhow, bail};
 use crate::harness::HARNESSES;
 use crate::server::PermissionMode;
 
-pub const TUI_USAGE: &str = "usage: sm [--rc [name]] \
+pub const TUI_USAGE: &str = "usage: laelaps [--rc [name]] \
 [--permission-mode default|acceptEdits|plan|bypassPermissions] [--agent <harness>]";
 
 /// What the interactive session was asked for.

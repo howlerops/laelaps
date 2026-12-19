@@ -1,5 +1,5 @@
--- The person's UI profile (docs/ux/standard.md §11, `sm ui push`): one JSON document per user
--- with the declarative files of ~/.config/sprite-machine/ui (settings, keys, themes, layouts,
+-- The person's UI profile (docs/ux/standard.md §11, `laelaps ui push`): one JSON document per
+-- user with the declarative files of ~/.config/laelaps/ui (settings, keys, themes, layouts,
 -- commands), validated by the hub (crates/hub/src/uiprofile) before it is stored, at most
 -- 256 KB. `version` counts the writes since the profile was last reset; `etag` is the first 16
 -- bytes of the SHA-256 of `profile`, hex, for `If-None-Match` and `If-Match`. Times are epoch

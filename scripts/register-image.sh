@@ -17,8 +17,8 @@
 # `cli image release --check`, and registers it with `cli image release` (which also uploads the
 # SBOM to R2 with wrangler).
 #
-# The hub session: SM_SESSION_TOKEN and HUB_URL, else the one `sm ui login` keeps in the macOS
-# Keychain (service `sm`, account `user-session`: JSON with .token and .hub); it must be an org
+# The hub session: SM_SESSION_TOKEN and HUB_URL, else the one `laelaps ui login` keeps in the macOS
+# Keychain (service `laelaps`, else an older `sm`'s `sm`; account `user-session`: JSON with .token and .hub); it must be an org
 # owner or admin. The token goes only into the environment of the one `cli image release`
 # process and, for --default, to curl on stdin as a header. Nothing secret is printed.
 #
@@ -103,7 +103,7 @@ T="${SM_SESSION_TOKEN:-}"
 HUB="${HUB_URL:-}"
 unset SM_SESSION_TOKEN
 if [ -z "$T" ] && command -v security >/dev/null 2>&1; then
-  if KC="$(security find-generic-password -s sm -a user-session -w 2>/dev/null)"; then
+  if KC="$(security find-generic-password -s laelaps -a user-session -w 2>/dev/null || security find-generic-password -s sm -a user-session -w 2>/dev/null)"; then
     T="$(printf '%s' "$KC" | jq -r '.token // empty' 2>/dev/null || true)"
     [ -n "$HUB" ] || HUB="$(printf '%s' "$KC" | jq -r '.hub // empty' 2>/dev/null || true)"
     unset KC
@@ -111,7 +111,7 @@ if [ -z "$T" ] && command -v security >/dev/null 2>&1; then
 fi
 case "$T" in
   smt_*) ;;
-  *) echo "no hub session: run sm ui login, or set SM_SESSION_TOKEN and HUB_URL. Nothing was registered." >&2; exit 2 ;;
+  *) echo "no hub session: run laelaps ui login, or set SM_SESSION_TOKEN and HUB_URL. Nothing was registered." >&2; exit 2 ;;
 esac
 HUB="${HUB%/}"
 [ -n "$HUB" ] || { echo "set HUB_URL. Nothing was registered." >&2; exit 2; }

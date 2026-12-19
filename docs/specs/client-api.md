@@ -795,8 +795,8 @@ Task), at most 96 KiB (one Queue message).
 ### 5.17 UI profile
 
 The person's synced UI (docs/ux/standard.md §11): the declarative files of
-`~/.config/sprite-machine/ui` (settings, keys, themes, layouts, commands) as one JSON document per
-user, which `sm ui push` uploads and the web and phone apps load after sign-in. Its format is
+`~/.config/laelaps/ui` (settings, keys, themes, layouts, commands) as one JSON document per
+user, which `laelaps ui push` uploads and the web and phone apps load after sign-in. Its format is
 `ui/schema/profile.json` (JSON Schema 2020-12, with one schema per file beside it); the built-in
 values are `ui/schema/defaults/`. Any signed-in role, its own profile only: the user comes from the
 session, so there is no user id in the path. Mods (§11.4) are code and never part of it. Like the

@@ -156,7 +156,7 @@ writeFileSync(process.env.GEN, `// Written by ui/e2e/run.sh for one run; never c
 cd "$UI"
 "$NSH" test . --jobs 1 "$@"
 
-# UX-005: mods from a real UI folder. The app reads only `~/.config/sprite-machine/ui` (nsh.json's
+# UX-005: mods from a real UI folder. The app reads only `~/.config/laelaps/ui` (nsh.json's
 # fs grant), and a folder there would replace the hub's profile for the tests above, so the folder
 # lives under a temporary HOME for e2e/mods.test.tsx alone: the example timer mod, then the same in
 # safe mode. nsh, cargo and rustup keep the real home's installs.
@@ -164,13 +164,13 @@ REAL_HOME=$HOME
 # Its real path: nsh compares the folder it reads, resolved, with `${homeDir}` as HOME says it, so a
 # HOME through a symlink (macOS's /var → /private/var) would read as outside the grant.
 MODS_HOME=$(cd "$RC_DIR" && pwd -P)/home
-mkdir -p "$MODS_HOME/.config/sprite-machine/ui/mods/sidebar.row.trailing"
-cp "$REPO/crates/runner/assets/mods/timer.js" "$MODS_HOME/.config/sprite-machine/ui/mods/sidebar.row.trailing/timer.js"
+mkdir -p "$MODS_HOME/.config/laelaps/ui/mods/sidebar.row.trailing"
+cp "$REPO/crates/runner/assets/mods/timer.js" "$MODS_HOME/.config/laelaps/ui/mods/sidebar.row.trailing/timer.js"
 cp "$GEN" "$RC_DIR/env.gen.ts"
 for safe in false true; do
   # SM_MODS_SHOT: where the terminal test saves its screen (nsh-tui-cells JSON), if anywhere.
   { cat "$RC_DIR/env.gen.ts"; echo "env.mods = { safe: $safe, shot: \"${SM_MODS_SHOT:-}\" };"; } >"$GEN"
-  SM_UI_SAFE=$([[ $safe == true ]] && echo 1 || echo 0) \
+  LAELAPS_UI_SAFE=$([[ $safe == true ]] && echo 1 || echo 0) \
     HOME=$MODS_HOME NSH_HOME=${NSH_HOME:-$REAL_HOME/.nsh} CARGO_HOME=${CARGO_HOME:-$REAL_HOME/.cargo} RUSTUP_HOME=${RUSTUP_HOME:-$REAL_HOME/.rustup} \
     "$NSH" test e2e/mods.test.tsx --jobs 1 "$@"
 done

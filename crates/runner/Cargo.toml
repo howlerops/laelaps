@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
-description = "The `sm` runner: host modes (local, sandbox), tunnel client, TUI, pairing, server mode."
+description = "The `laelaps` runner (`sm` for short): host modes (local, sandbox), tunnel client, TUI, pairing, server mode."
 
 [[bin]]
 name = "sm"
