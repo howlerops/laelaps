@@ -265,7 +265,8 @@ function credentials(v: unknown): CredentialRule[] | undefined {
  * start brings no rules.
  */
 function outboundOf(allow: string[] | undefined, rules: CredentialRule[] | undefined): Outbound | undefined {
-  if (allow === undefined && !rules?.length) return undefined;
+  // An empty allowlist with no rules allows nothing, as egress-off already does: no intercepts.
+  if (!allow?.length && !rules?.length) return undefined;
   const hosts = [...(allow ?? [])];
   for (const r of rules ?? []) if (!hosts.includes(r.host)) hosts.push(r.host);
   return { allow: hosts, rules: rules ?? [] };
