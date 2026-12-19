@@ -8,6 +8,12 @@ spec or runbook that has the details. For a short overview and the repository la
 
 There are three kinds of credentials: a sign-in link, a user session and a machine credential.
 
+Our hub is at `https://laelaps.howlerops.com`; `https://hub.howlerops.com` is the same hub and
+still answers every route. The hub's canonical origin (`HUB_PUBLIC_URL`) is the new address, so
+the sign-in link and the `laelaps login` approval page always point there. The web page's session
+and its notifications belong to the address it was opened on: on the new address, sign in and turn
+notifications on again ([ops/hub.md](ops/hub.md), "Hostname and email sign-in").
+
 **Signing in by email link** ([client-api.md §5.7](specs/client-api.md)). This is the only way
 a person signs in.
 
@@ -32,7 +38,8 @@ in `~/.config/laelaps/session.json` (mode 0600). `laelaps ui push`/`pull` and th
 **Machine credentials and pairing.** `laelaps login --hub <hub URL>` pairs a machine with a device
 code:
 
-1. `sm` shows a user code, a URL (`/device?user_code=…`) and a QR code.
+1. `sm` shows a user code, a URL (`/device?user_code=…` on the hub's canonical address) and a
+   QR code.
 2. A signed-in member opens Machines, chooses Approve a computer and types the code. A link
    alone never approves a code.
 3. Before Approve, the app shows when the request was made and from which IP and country

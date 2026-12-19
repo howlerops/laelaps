@@ -80,7 +80,10 @@ after `token=`). The session lasts 7 days and is kept in the macOS Keychain (ser
 or in `~/.config/laelaps/session.json` (mode 0600), never in the UI folder. A session an older
 `sm` kept (Keychain service `sm`, `~/.config/sm/session.json`) is still found, and copied to the
 new place the first time; the old copy stays until `laelaps ui logout`, which ends both. The hub
-is `--hub <url>`, else the one you signed in to, else the one `laelaps login` paired with.
+is `--hub <url>`, else the one you signed in to, else the one `laelaps login` paired with. For the
+Howlerops hub that is `https://laelaps.howlerops.com`; a session or pairing made with
+`https://hub.howlerops.com` keeps working (it is the same hub), and the mailed link opens on the
+new address either way: paste it as it is.
 
 For scripts and CI, `SM_SESSION_TOKEN` (with `--hub`) is used instead of the stored session.
 `SM_SESSION_FILE` moves the session file.

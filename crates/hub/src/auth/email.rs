@@ -59,7 +59,7 @@ pub const WEB_DEVICE_NAME: &str = "web";
 pub const SIGNIN_PATH: &str = "/signin";
 /// The sender of the sign-in mail.
 pub const FROM_NAME: &str = "Laelaps";
-pub const FROM_ADDRESS: &str = "hub@howlerops.com";
+pub const FROM_ADDRESS: &str = "laelaps@howlerops.com";
 const MAX_EMAIL_CHARS: usize = 320;
 
 fn db_failure(error: DbError) -> ApiError {
