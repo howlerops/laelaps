@@ -184,6 +184,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../../migrations/0040_task_links.sql"),
     ),
     (
+        "0041_workspace_launch.sql",
+        include_str!("../../migrations/0041_workspace_launch.sql"),
+    ),
+    (
         "0042_checkpoints.sql",
         include_str!("../../migrations/0042_checkpoints.sql"),
     ),

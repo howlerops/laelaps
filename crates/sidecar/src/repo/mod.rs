@@ -11,8 +11,10 @@
 //! recorded and the others go on.
 //!
 //! Repos given with an issue have it read from `api.github.com` (title, body, link) and turned
-//! into the workspace's first prompt ([`seed_prompt`]), written once to `<meta>/seed.md`; the
-//! task launcher (M4-007) sends it. `<meta>/repos.json` records what became of each repo.
+//! into the workspace's first prompt ([`seed_prompt`]), written once to `<meta>/seed.md`. The
+//! runner puts it before the first prompt of the thread a workspace is launched with (M4-007b,
+//! [`take_seed`]), and holds that prompt until [`prepare`] is done ([`Readiness`]).
+//! `<meta>/repos.json` records what became of each repo.
 //!
 //! When a task settles, [`pr::publish`] pushes each repo whose tree changed and opens one draft
 //! pull request per repo (M6-001).
@@ -30,6 +32,11 @@ pub const REPOS_ENV: &str = "SM_REPOS";
 pub const SEED_FILE: &str = "seed.md";
 /// The file each repo's result is written to, under the meta directory.
 pub const REPORT_FILE: &str = "repos.json";
+/// The record of the task the seed went to, under the meta directory (M4-007b).
+pub const SEED_USED_FILE: &str = "seed.used";
+/// The variable the hub names the workspace's launch thread in (M4-007b), at every start and wake
+/// of a workspace made with a task.
+pub const LAUNCH_THREAD_ENV: &str = "SM_LAUNCH_THREAD";
 const BODY_MAX_CHARS: usize = 20_000;
 const REASON_MAX_CHARS: usize = 300;
 
@@ -465,25 +472,97 @@ impl Issues for GithubIssues {
     }
 }
 
+/// Whether the repos are prepared (M4-007b): the runner holds a workspace's first prompts until
+/// they are, so the agent never starts in a half-cloned `/workspace`. Cloned freely; every copy
+/// sees the same gate.
+#[derive(Debug, Clone)]
+pub struct Readiness(tokio::sync::watch::Receiver<bool>);
+
+/// Opens its [`Readiness`] when it is dropped: when [`prepare`] returns, and also if it panics.
+#[derive(Debug)]
+pub struct ReadySignal(tokio::sync::watch::Sender<bool>);
+
+impl Drop for ReadySignal {
+    fn drop(&mut self) {
+        self.0.send_replace(true);
+    }
+}
+
+impl Readiness {
+    /// Open already: there is nothing to prepare.
+    pub fn ready() -> Self {
+        Self(tokio::sync::watch::channel(true).1)
+    }
+
+    /// Closed until the signal is dropped.
+    pub fn pending() -> (ReadySignal, Self) {
+        let (tx, rx) = tokio::sync::watch::channel(false);
+        (ReadySignal(tx), Self(rx))
+    }
+
+    pub fn is_ready(&self) -> bool {
+        *self.0.borrow()
+    }
+
+    /// Returns once the repos are prepared.
+    pub async fn wait(&mut self) {
+        // An error is a dropped signal, which opened the gate first.
+        let _ = self.0.wait_for(|ready| *ready).await;
+    }
+}
+
+/// The launch thread the hub named in [`LAUNCH_THREAD_ENV`], read through `var`: a thread id
+/// (`protocol::turn_event::is_valid_id`), else none.
+pub fn launch_thread_from_env(var: impl Fn(&str) -> Option<String>) -> Option<String> {
+    var(LAUNCH_THREAD_ENV).filter(|id| protocol::turn_event::is_valid_id(id))
+}
+
+/// The issue seed for the first prompt of `thread_id`'s task `task_id` (M4-007b), from
+/// `<meta>/seed.md`: given to the first task that asks, recorded in `<meta>/seed.used` (which the
+/// sleep backup keeps), and never to another. The same task asking again (its `dispatch`
+/// delivered again after a restart) gets it again, so its prompt is the same text as the first
+/// time and the seed is never put in twice. `None`: no seed, or it went to another task.
+pub fn take_seed(meta: &Path, thread_id: &str, task_id: &str) -> Option<String> {
+    let seed = std::fs::read_to_string(meta.join(SEED_FILE))
+        .ok()
+        .filter(|seed| !seed.trim().is_empty())?;
+    let used_path = meta.join(SEED_USED_FILE);
+    let this = json!({ "thread_id": thread_id, "task_id": task_id });
+    match std::fs::read(&used_path) {
+        Ok(bytes) => {
+            let used: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+            (used == this).then_some(seed)
+        }
+        Err(_) => match std::fs::write(&used_path, this.to_string()) {
+            Ok(()) => Some(seed),
+            Err(error) => {
+                // Without the record a later prompt could get it again: give it to none.
+                tracing::warn!(%error, "could not record the seed's use; leaving it out");
+                None
+            }
+        },
+    }
+}
+
 /// Reads the plan from the environment and prepares it on a thread of its own, so the runner's
 /// tunnel does not wait for the clones. `root` is the workspace, `meta` where the report and
-/// seed go, `run_as` the user git runs as. Does nothing when there is no plan.
-pub fn spawn_from_env(
-    root: PathBuf,
-    meta: PathBuf,
-    run_as: Option<String>,
-) -> Option<std::thread::JoinHandle<Prepared>> {
-    let plan = match plan_from_env(|name| std::env::var(name).ok())? {
-        Ok(plan) => plan,
-        Err(error) => {
+/// seed go, `run_as` the user git runs as. The answer opens when the clones are done; it is open
+/// already when there is no plan (or it could not be read or started).
+pub fn spawn_from_env(root: PathBuf, meta: PathBuf, run_as: Option<String>) -> Readiness {
+    let plan = match plan_from_env(|name| std::env::var(name).ok()) {
+        None => return Readiness::ready(),
+        Some(Ok(plan)) => plan,
+        Some(Err(error)) => {
             tracing::warn!(%error, "ignoring the repo plan");
-            return None;
+            return Readiness::ready();
         }
     };
     let ca = std::env::var_os("SSL_CERT_FILE").map(PathBuf::from);
-    std::thread::Builder::new()
+    let (signal, readiness) = Readiness::pending();
+    let started = std::thread::Builder::new()
         .name("repo-prepare".to_owned())
         .spawn(move || {
+            let _open_when_done = signal;
             let issues = GithubIssues::new(ca.as_deref());
             let git = CommandGit { run_as };
             let prepared = match &issues {
@@ -498,10 +577,14 @@ pub fn spawn_from_env(
                     outcome => tracing::info!(repo = %repo.plan.repo, ?outcome, "repo ready"),
                 }
             }
-            prepared
-        })
-        .map_err(|error| tracing::warn!(%error, "could not start the repo clone"))
-        .ok()
+        });
+    match started {
+        Ok(_) => readiness,
+        Err(error) => {
+            tracing::warn!(%error, "could not start the repo clone");
+            Readiness::ready()
+        }
+    }
 }
 
 /// Issues when no HTTP client could be built: every read fails with the reason.

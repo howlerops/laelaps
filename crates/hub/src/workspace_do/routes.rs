@@ -7,10 +7,10 @@
 //! | `POST /v1/workspaces/{id}/runner` `{image?, instance?, sleep_after_ms?}` | session token, admin; audited: starts the sandbox runner with a new short-lived credential (M1A-016) |
 //! | `DELETE /v1/workspaces/{id}/runner`              | session token, admin; audited: stops it and revokes its credential |
 //! | `POST /v1/workspaces/{id}/runner/wake`           | session token, admin; audited: wakes a sleeping workspace with a new credential, keeping the runner's resume token (M0-011) |
-//! | `POST /v1/workspaces` `{name, image?, instance?, egress?, sleep_after_ms?, credentials?, repos?, github?}` | session token, admin; audited: stores a cloud workspace (from GitHub repos, M4-003) and starts it, or `429` with its queue place (M4-002) |
+//! | `POST /v1/workspaces` `{name, image?, instance?, egress?, sleep_after_ms?, credentials?, repos?, github?, task?}` | session token, admin; audited: stores a cloud workspace (from GitHub repos, M4-003) and starts it, or `429` with its queue place (M4-002); with a `task`, its first task once it runs (M4-007b) |
 //! | `GET /v1/workspaces`                             | session token, viewer: the org's cloud workspaces |
 //! | `GET /v1/workspaces/{id}`                        | session token, viewer                        |
-//! | `POST /v1/workspaces/{id}/start`                 | session token, admin: starts a queued or stopped workspace (admission first) |
+//! | `POST /v1/workspaces/{id}/start`                 | session token, admin: starts a queued or stopped workspace (admission first), and its pending task (M4-007b) |
 //! | `DELETE /v1/workspaces/{id}`                     | session token, admin; audited: stops it, revokes its credential, archives it |
 //! | `GET /v1/workspaces/{id}/credentials`            | session token, admin: the workspace's credential bindings, never a value (M4-004) |
 //! | `GET /v1/workspaces/{id}/credentials/{binding}`  | session token, admin                         |
@@ -165,6 +165,7 @@ async fn workspaces(State(env): State<AppState>, req: Request) -> Response {
         let workspace_id = crate::auth::token::new_id("ws")?;
         let object =
             crate::workspace_do::credential::workspace_object(&caller.org_id, &workspace_id);
+        let request_id = request_id_of(&headers);
         let created = crate::workspaces::create(
             &db,
             &DoControl { env: &env },
@@ -175,9 +176,10 @@ async fn workspaces(State(env): State<AppState>, req: Request) -> Response {
             keys(&env).await.as_ref(),
             &workspace_id,
             worker::Date::now().as_millis(),
-            &request_id_of(&headers),
+            &request_id,
         )
         .await?;
+        let created = launch_started(&db, &env, &caller, &workspace_id, created, &request_id).await;
         Ok((created.status(), created.to_json()))
     }
     .await;
@@ -216,6 +218,8 @@ async fn workspace(
                 &request_id,
             )
             .await?;
+            let created =
+                launch_started(&db, &env, &caller, &workspace_id, created, &request_id).await;
             return Ok((created.status(), created.to_json()));
         }
         if method == axum::http::Method::DELETE {
@@ -237,6 +241,28 @@ async fn workspace(
     }
     .await;
     respond_with(result)
+}
+
+/// The task a started workspace was launched with (M4-007b): its thread on the hub's Thread DOs
+/// (`THREAD`, by `script_name`), as the A2A routes make theirs.
+async fn launch_started(
+    db: &D1<'_>,
+    env: &AppState,
+    caller: &crate::auth::Principal,
+    workspace_id: &str,
+    created: crate::workspaces::Created,
+    request_id: &str,
+) -> crate::workspaces::Created {
+    let threads = crate::a2a::routes::ThreadDo(env);
+    crate::workspaces::launch::launch_started(
+        db,
+        &threads,
+        caller,
+        workspace_id,
+        created,
+        request_id,
+    )
+    .await
 }
 
 async fn caller(db: &D1<'_>, headers: &HeaderMap) -> Result<crate::auth::Principal, ApiError> {

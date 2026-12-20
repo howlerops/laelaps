@@ -281,25 +281,44 @@ pub fn stored_json(text: Option<&str>) -> Value {
         .unwrap_or_else(|| json!([]))
 }
 
-/// The [`REPOS_ENV`] value a start or wake of `workspace_id` gives the runner: the stored plan,
-/// or `None` for a workspace with no repos (or none in the table: a workspace started by id
-/// only).
+/// What a start or wake of `workspace_id` gives the runner beside its credential: the
+/// [`REPOS_ENV`] value (the stored plan, or `None` for a workspace with no repos, or none in the
+/// table: a workspace started by id only) and the thread the workspace was launched with
+/// (M4-007b, `SM_LAUNCH_THREAD`: made, or still pending), whose first task gets the issue seed.
 pub async fn env_value(
     db: &impl Db,
     org_id: &str,
     workspace_id: &str,
-) -> Result<Option<String>, ApiError> {
+) -> Result<RunnerPlan, ApiError> {
     let rows = db
         .query(
-            "SELECT repos FROM workspaces WHERE id = ? AND org_id = ? AND kind = 'cloud'",
+            "SELECT repos, pending_task, launch_thread_id FROM workspaces \
+             WHERE id = ? AND org_id = ? AND kind = 'cloud'",
             &[workspace_id.into(), org_id.into()],
         )
         .await
         .map_err(|e: DbError| ApiError::internal(format!("workspace repos: {e}")))?;
-    Ok(rows
-        .first()
-        .and_then(|row| row.get("repos"))
-        .and_then(Value::as_str)
-        .filter(|text| !text.is_empty() && *text != "[]")
-        .map(str::to_owned))
+    let Some(row) = rows.first() else {
+        return Ok(RunnerPlan::default());
+    };
+    let text = |column: &str| {
+        row.get(column)
+            .and_then(Value::as_str)
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
+    };
+    let launch_thread = text("launch_thread_id").or_else(|| {
+        text("pending_task").map(|_| super::launch::launch_ids(org_id, workspace_id).thread_id)
+    });
+    Ok(RunnerPlan {
+        repos: text("repos").filter(|text| text != "[]"),
+        launch_thread,
+    })
+}
+
+/// See [`env_value`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RunnerPlan {
+    pub repos: Option<String>,
+    pub launch_thread: Option<String>,
 }

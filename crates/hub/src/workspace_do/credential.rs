@@ -99,11 +99,18 @@ pub fn runner_env(machine_id: &str, credential: &str, workspace_id: &str) -> Sec
     ]))
 }
 
-/// Adds the workspace's repo plan (M4-003, `SM_REPOS`), which holds no credential, to an env.
-fn with_repos(mut env: SecretEnv, repos: Option<String>) -> SecretEnv {
-    if let Some(repos) = repos {
+/// Adds the workspace's repo plan (M4-003, `SM_REPOS`) and its launch thread (M4-007b,
+/// `SM_LAUNCH_THREAD`), which hold no credential, to an env.
+fn with_repos(mut env: SecretEnv, plan: crate::workspaces::repos::RunnerPlan) -> SecretEnv {
+    if let Some(repos) = plan.repos {
         env.0
             .insert(crate::workspaces::repos::REPOS_ENV.to_owned(), repos);
+    }
+    if let Some(thread) = plan.launch_thread {
+        env.0.insert(
+            crate::workspaces::launch::LAUNCH_THREAD_ENV.to_owned(),
+            thread,
+        );
     }
     env
 }

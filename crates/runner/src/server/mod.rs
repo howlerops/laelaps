@@ -33,6 +33,7 @@
 //! `<state dir>/worktrees` that no session owns are removed when clean and listed in one
 //! warning when they have changes.
 
+mod launch;
 mod local;
 mod names;
 mod project;
@@ -200,6 +201,21 @@ pub struct Options {
     /// `--allow-connect` or the state dir setting (see [`trust::connect_allowed`]): serve
     /// `sm connect` pipes from the owner's other machines (docs/specs/connect.md).
     pub allow_connect: bool,
+    /// A sandbox runner (M4-007b): its first prompts wait for the workspace's repos, and the
+    /// first prompt of its launch thread gets the issue seed of `<state dir>/repos` ([`launch`]).
+    /// `None` (`sm rc`): nothing is held or seeded.
+    pub launch: Option<SandboxLaunch>,
+}
+
+/// What a sandbox runner knows of its workspace's launch (M4-007b).
+#[derive(Debug, Clone)]
+pub struct SandboxLaunch {
+    /// Whether the repos are cloned yet (`sidecar::repo::spawn_from_env`).
+    pub repos_ready: sidecar::repo::Readiness,
+    /// The thread the workspace was launched with (`SM_LAUNCH_THREAD`): only its first task gets
+    /// the issue seed. `None`: the workspace was made without a task, and the seed goes to the
+    /// first task the sandbox is given.
+    pub launch_thread: Option<String>,
 }
 
 /// The flags of `sm rc`.
@@ -454,6 +470,14 @@ async fn run_with(
     let trust = TrustStore::new(&options.state_dir, &options.home);
     let audit = Audit::new(&options.state_dir);
 
+    let launch = options.launch.map(|plan| {
+        launch::Launch::new(
+            plan.repos_ready,
+            options.state_dir.join("repos"),
+            launch::HOLD_BOUND,
+            plan.launch_thread,
+        )
+    });
     let mut router = router::Router::new(
         router::Context {
             hub: login.hub.clone(),
@@ -472,6 +496,7 @@ async fn run_with(
             asker: options.asker,
             file_policy,
             session_started,
+            launch,
         },
         sink,
         commands,
