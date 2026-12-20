@@ -25,6 +25,13 @@ def main() -> None:
         f"done {len(done)}/{len(live)} ({len(dropped)} dropped) · in-flight {', '.join(flight) or '—'} · "
         f"blocked {len(blocked)} (human: {', '.join(human) or '—'}) · attempts {attempts}/{d['budget']['max_total_attempts']}",
         "",
+    ]
+    goal = d.get("goal")
+    if goal:
+        by_id = {i["id"]: i for i in items}
+        steps = [f"{x} {'✓' if st(by_id[x]) == 'done' else st(by_id[x])}" for x in goal["order"] if x in by_id]
+        out += [f"Goal **{goal['name']}** ({goal['doc']}): " + " → ".join(steps), ""]
+    out += [
         "## Per phase",
         "",
         "| Phase | Items | Done | In flight |",
