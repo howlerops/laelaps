@@ -113,3 +113,14 @@ test("a notification uses the manifest's 192 icon", async () => {
   assert.equal(sw.shown[0].title, "Approval needed");
   assert.equal(sw.shown[0].options.icon, "/icons/192.cd.png");
 });
+
+test("a notification skips the maskable icons (art shrunk for launchers to crop)", async () => {
+  const icons = [
+    { src: "/icons/maskable-192.ef.png", sizes: "192x192", purpose: "maskable" },
+    { src: "/icons/192.cd.png", sizes: "192x192", purpose: "any" },
+  ];
+  const sw = load({ manifest: { icons } });
+  await sw.handlers.push({ data: { json: () => ({ title: "Approval needed" }) }, waitUntil: (p) => p });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(sw.shown[0].options.icon, "/icons/192.cd.png");
+});

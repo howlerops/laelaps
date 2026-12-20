@@ -2,7 +2,7 @@
 
 _Rewritten by `scripts/ledger-status.py` on every ledger commit._
 
-done 298/359 (61 dropped) · in-flight M4-001c, M2-003g, UX-001, UX-002, UX-003, UX-005, M7-016, UX-004, UX-006, UX-006b, UX-006c · blocked 7 (human: M0-014, M0-020, M2B-020, M6-002, M2-003h, M7-005a) · attempts 179/400
+done 298/360 (61 dropped) · in-flight M4-001c, M2-003g, UX-001, UX-002, UX-003, UX-005, M7-016, UX-004, UX-006, UX-006b, UX-006c, UX-006e · blocked 7 (human: M0-014, M0-020, M2B-020, M6-002, M2-003h, M7-005a) · attempts 179/400
 
 Goal **cloud-only** (docs/goals/cloud-only.md): M4-002 ✓ → M1A-010 ✓ → M4-004 todo → M1A-010b todo → M4-003 todo → M6-001 todo → M1A-012 todo → M1A-011 todo → M4-007 todo → M7-012 todo
 
@@ -14,7 +14,7 @@ Goal **cloud-only** (docs/goals/cloud-only.md): M4-002 ✓ → M1A-010 ✓ → M
 | P1 | 37 | 37 | 0 |
 | P2 | 81 | 78 | 0 |
 | P3 | 69 | 68 | 1 |
-| P4 | 91 | 60 | 10 |
+| P4 | 92 | 60 | 11 |
 | P5 | 36 | 28 | 0 |
 | P6 | 28 | 14 | 0 |
 | P7 | 5 | 1 | 0 |
@@ -68,6 +68,7 @@ Goal **cloud-only** (docs/goals/cloud-only.md): M4-002 ✓ → M1A-010 ✓ → M
 | UX-006 | worker | client | review | Rename the product to Laelaps, stage 1: every user-facing name (app, sign-in mail, docs/ux, AGENTS.md, CLI text) plus a `laelaps` command beside `sm` |
 | UX-006b | worker | rust | review | Rename to Laelaps, stage 2: laelaps.howlerops.com as an extra custom domain on the hub, and a Laelaps sending address |
 | UX-006c | worker | rust | review | Rename to Laelaps, stage 3: the internal names a person meets (Keychain service, credential and session files, the UI folder, LAELAPS_UI_* variables, palette key, usage text), each with a migration |
+| UX-006e | worker | client | review | The final Laelaps mark: the owner's sitting wolfhound sprite (16 × 16, 8 × 8, 6 × 2 badge) in the sidebar, on the sign-in card, as the web icons and as the terminal badge |
 
 ## P5 open items
 
