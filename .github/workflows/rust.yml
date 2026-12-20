@@ -122,6 +122,8 @@ jobs:
       - name: Type check
         working-directory: ui
         run: nsh --version && nsh check
+      - name: The app mark's files match its grids (ui/icons/laelaps-mark.json)
+        run: python3 ui/icons/gen-mark.py --check
       - name: The service worker (node tests on fake browser objects)
         run: node --test ui/sw.test.mjs
       - name: The page's host module (node tests on fake browser objects)

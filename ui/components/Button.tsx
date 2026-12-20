@@ -3,15 +3,17 @@
 // a terminal.
 
 import type { JSX } from "nsh";
-import { Image, platform, Text, View } from "nsh";
+import { Canvas, Image, platform, Text, View } from "nsh";
 import { Button as BaseButton, Tooltip } from "nsh/base";
 import attach from "../icons/attach.svg";
 import back from "../icons/back.svg";
 import chevron from "../icons/chevron.svg";
 import chevronDown from "../icons/chevron-down.svg";
 import close from "../icons/close.svg";
-import hound from "../icons/hound.svg";
 import image from "../icons/image.svg";
+import mark8 from "../icons/laelaps-8.svg";
+import mark16 from "../icons/laelaps-16.svg";
+import MARK from "../icons/laelaps-mark.json";
 import more from "../icons/more.svg";
 import plus from "../icons/plus.svg";
 import search from "../icons/search.svg";
@@ -160,25 +162,65 @@ export function IconButton(props: {
   );
 }
 
-/** Which glyph the app mark shows. "letter" (an "L") is the default. "hound" (icons/hound.svg, a
- * 16 × 16 running hound) is a first cut of Laelaps's own mark.
- * TODO(laelaps mark): a pixel hound drawn to match Teumi, modron's fox kit (16 × 16, flat colours,
- * a gold accent); then make it the default here and in the terminal glyph (standard §7). */
-export type MarkGlyph = "letter" | "hound";
-export const DEFAULT_MARK: MarkGlyph = "letter";
-
-/** The app mark (standard §5, §7): a rounded tile with an "L" (or the hound) in `primary-fg` on
- * `primary`; 32 px on the sign-in card, 20 px in the sidebar's header. */
-export function AppMark(props: { size?: "sm" | "lg"; glyph?: MarkGlyph }) {
-  if (platform.idiom === "terminal") return <Text class="font-semibold text-foreground">L</Text>;
-  const lg = props.size === "lg";
+/** The app mark (standard §5, §7): Laelaps, a sitting wolfhound, drawn from
+ * icons/laelaps-mark.json (`gen-mark.py` writes the SVGs). Untinted and on no tile: its own dark
+ * outline carries it. An art pixel is always a whole number of screen pixels, so it stays crisp:
+ * the 16 × 16 at 1x in a 20 px box in the sidebar's header ("sm"), at 2x (32 px) on the sign-in
+ * card ("lg"), and the 8 × 8 at 1x in a 12 px box wherever the mark is 12 px or less ("xs").
+ * Decorative: "Laelaps" is written beside or under it, so screen readers skip it (a11y.md). In a
+ * terminal, the 6 × 2 badge. */
+export function AppMark(props: { size?: "xs" | "sm" | "lg" }) {
+  if (platform.idiom === "terminal") return <TerminalBadge />;
+  const size = props.size ?? "sm";
+  const box = size === "lg" ? "size-8" : size === "xs" ? "size-3" : "size-5";
+  const art = size === "lg" ? "size-8" : size === "xs" ? "size-2" : "size-4";
   return (
-    <View accessibilityElementsHidden class={join("items-center justify-center bg-primary", lg ? "size-8 rounded-md" : "size-5 rounded-sm")}>
-      {(props.glyph ?? DEFAULT_MARK) === "hound" ? (
-        <Image src={hound} class={join("tint-primary-foreground", lg ? "size-6" : "size-4")} />
-      ) : (
-        <Text class={join("font-semibold leading-[1.2] text-primary-foreground", lg ? "text-input" : "text-label")}>L</Text>
-      )}
+    <View testID="app-mark" accessibilityElementsHidden class={join("items-center justify-center", box)}>
+      <Image src={size === "xs" ? mark8 : mark16} class={art} />
+    </View>
+  );
+}
+
+/** Whether the terminal shows colours: not under `NO_COLOR` (no-color.org) or nsh's
+ * `NSH_TUI_COLORS=mono`, where the badge would lose its picture. */
+function terminalColours(): boolean {
+  try {
+    if ((process.env.NO_COLOR ?? "") !== "") return false;
+    return !["mono", "none"].includes((process.env.NSH_TUI_COLORS ?? "").toLowerCase());
+  } catch {
+    return true;
+  }
+}
+
+/** The terminal's mark: the 6 × 2 badge as one row of 6 Cells, each `▀` with the top pixel as its
+ * foreground and the bottom one as its background. A canvas, because nsh's terminal painter maps
+ * app colours onto the terminal's 16 theme colours but keeps a drawing's own (true colour where
+ * `COLORTERM` says so, else the nearest xterm-256 entry), and paints an opaque fill over half a
+ * Cell as a half block. A Cell is 8 × 16 points, so each pixel is an 8 × 8 fill. The box (6 × 1
+ * Cells) is the View's and the canvas only fills it (`h-full w-full`): the terminal leaves out a
+ * canvas whose own size is 48 points or less both ways, taking it for an icon. Under `NO_COLOR`
+ * the plain "L". */
+function TerminalBadge() {
+  if (!terminalColours()) return <Text class="font-semibold text-foreground">L</Text>;
+  const rows = MARK.badge;
+  const palette: Record<string, string> = MARK.palette;
+  return (
+    <View testID="app-mark" accessibilityElementsHidden class="h-4 w-12">
+      <Canvas
+        class="h-full w-full"
+        draw={(cx, size) => {
+          const w = size.width / rows[0].length;
+          const h = size.height / rows.length;
+          rows.forEach((row, y) =>
+            [...row].forEach((letter, x) => {
+              const colour = palette[letter];
+              if (!colour) return;
+              cx.fillStyle = colour;
+              cx.fillRect(x * w, y * h, w, h);
+            }),
+          );
+        }}
+      />
     </View>
   );
 }
