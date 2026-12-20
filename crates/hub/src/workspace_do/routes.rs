@@ -18,9 +18,11 @@
 //! | `DELETE /v1/workspaces/{id}/credentials/{binding}` | session token, admin; audited              |
 //!
 //! | `POST /internal/workspaces/{id}/wake` `{org_id, machine_id}` | none: only the hub's Machine DO reaches it (this Worker has no public URL and the hub forwards no `/internal` path); wakes the sleeping workspace of a sandbox machine a command was queued for, as its owner (M1A-010b) |
+//! | `POST /internal/workspaces/{id}/credentials/refresh` `{orgId, workspaceId, expiresMs, grant}` | the refresh grant of the workspace's last start or wake; only the Workspace Worker's outbound handler reaches it (its `A2A` service binding): fresh GitHub App tokens (M6-001b, `credentials::refresh`) |
 //!
 //! Starts and wakes resolve the workspace's credential bindings (`credentials::resolve`); an org
-//! credential needs this Worker's master key (`MASTER_KEY`, as the hub's).
+//! credential needs this Worker's master key (`MASTER_KEY`, as the hub's), a `github_app` binding
+//! its GitHub App (`GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`; `github::app_worker`).
 
 use axum::{
     Router,
@@ -51,6 +53,10 @@ pub fn workspace_routes() -> Router<AppState> {
             "/internal/workspaces/{workspace_id}/wake",
             post(wake_for_message),
         )
+        .route(
+            "/internal/workspaces/{workspace_id}/credentials/refresh",
+            post(refresh_credentials),
+        )
         .route("/v1/workspaces", post(workspaces).get(workspaces))
         .route(
             "/v1/workspaces/{workspace_id}",
@@ -71,6 +77,39 @@ pub fn workspace_routes() -> Router<AppState> {
 /// counts as none here: only a start that needs it fails (`503`), not every start.
 async fn keys(env: &AppState) -> Option<crate::secrets::envelope::Keyring> {
     crate::secrets::routes::keyring(env).await.ok().flatten()
+}
+
+/// The GitHub App as this Worker has it (M6-001b): configured, or why not.
+fn github(env: &AppState) -> Box<dyn crate::github::app::AppTokens> {
+    crate::github::app_worker::from_env(env)
+}
+
+/// `POST /internal/workspaces/{id}/credentials/refresh` (M6-001b): the outbound handler's ask for
+/// fresh GitHub App tokens (`credentials::refresh`).
+#[worker::send]
+async fn refresh_credentials(
+    State(env): State<AppState>,
+    Path(workspace_id): Path<String>,
+    req: Request,
+) -> Response {
+    let result = async {
+        let (_, body) = read_body(req).await?;
+        let grant: crate::github::app::RefreshGrant = serde_json::from_value(body)
+            .map_err(|_| ApiError::invalid_request("body must be a refresh grant"))?;
+        let database = database(&env)?;
+        let db = D1::new(&database);
+        let github = github(&env);
+        crate::credentials::refresh(
+            &db,
+            Some(github.as_ref()),
+            &workspace_id,
+            &grant,
+            worker::Date::now().as_millis(),
+        )
+        .await
+    }
+    .await;
+    respond(result, StatusCode::OK)
 }
 
 /// The credential binding routes (M4-004), one handler for all four.
@@ -166,6 +205,8 @@ async fn workspaces(State(env): State<AppState>, req: Request) -> Response {
         let object =
             crate::workspace_do::credential::workspace_object(&caller.org_id, &workspace_id);
         let request_id = request_id_of(&headers);
+        let keys = keys(&env).await;
+        let github = github(&env);
         let created = crate::workspaces::create(
             &db,
             &DoControl { env: &env },
@@ -173,7 +214,10 @@ async fn workspaces(State(env): State<AppState>, req: Request) -> Response {
             &caller,
             &body,
             limits(&env),
-            keys(&env).await.as_ref(),
+            crate::credentials::Sources {
+                keys: keys.as_ref(),
+                github: Some(github.as_ref()),
+            },
             &workspace_id,
             worker::Date::now().as_millis(),
             &request_id,
@@ -206,6 +250,8 @@ async fn workspace(
         let open = &crate::workspace_do::binding::WorkspaceDoBinding::new(&env, &object);
         let request_id = request_id_of(&headers);
         if start {
+            let keys = keys(&env).await;
+            let github = github(&env);
             let created = crate::workspaces::start(
                 &db,
                 &machines,
@@ -213,7 +259,10 @@ async fn workspace(
                 &caller,
                 &workspace_id,
                 limits(&env),
-                keys(&env).await.as_ref(),
+                crate::credentials::Sources {
+                    keys: keys.as_ref(),
+                    github: Some(github.as_ref()),
+                },
                 worker::Date::now().as_millis(),
                 &request_id,
             )
@@ -309,6 +358,8 @@ async fn wake_for_message(
         let db = D1::new(&database);
         let object = crate::workspace_do::credential::workspace_object(&org_id, &workspace_id);
         let workspace = crate::workspace_do::binding::WorkspaceDoBinding::new(&env, &object);
+        let keys = keys(&env).await;
+        let github = github(&env);
         crate::workspace_do::credential::wake_for_message(
             &db,
             &DoControl { env: &env },
@@ -316,7 +367,10 @@ async fn wake_for_message(
             &org_id,
             &workspace_id,
             &machine_id,
-            keys(&env).await.as_ref(),
+            crate::credentials::Sources {
+                keys: keys.as_ref(),
+                github: Some(github.as_ref()),
+            },
             worker::Date::now().as_millis(),
             &request_id_of(&headers),
         )
@@ -362,6 +416,7 @@ async fn runner_action(
     let machines = DoControl { env };
     let request_id = request_id_of(&headers);
     let now_ms = worker::Date::now().as_millis();
+    let github = github(env);
     match action {
         RunnerAction::Start => {
             // No image: the org's default version.
@@ -391,6 +446,7 @@ async fn runner_action(
                 sleep_after_ms,
                 egress: None,
                 keys: keys.as_ref(),
+                github: Some(github.as_ref()),
             };
             crate::workspace_do::credential::start_runner_with(
                 &db,
@@ -405,18 +461,24 @@ async fn runner_action(
             .await
             .map(|started| started.to_json())
         }
-        RunnerAction::Wake => crate::workspace_do::credential::wake_runner_with(
-            &db,
-            &machines,
-            &workspace,
-            &caller,
-            workspace_id,
-            keys(env).await.as_ref(),
-            now_ms,
-            &request_id,
-        )
-        .await
-        .map(|woken| woken.to_json()),
+        RunnerAction::Wake => {
+            let keys = keys(env).await;
+            crate::workspace_do::credential::wake_runner_with(
+                &db,
+                &machines,
+                &workspace,
+                &caller,
+                workspace_id,
+                crate::credentials::Sources {
+                    keys: keys.as_ref(),
+                    github: Some(github.as_ref()),
+                },
+                now_ms,
+                &request_id,
+            )
+            .await
+            .map(|woken| woken.to_json())
+        }
         RunnerAction::Stop => {
             let stopped = crate::workspace_do::credential::stop_runner(
                 &db,

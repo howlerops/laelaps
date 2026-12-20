@@ -12,13 +12,21 @@
 //
 // The hostname is read from the request URL (the Host header, which the container controls),
 // never trusted from the intercept: the allowlist and the rules are checked against it.
+//
+// GitHub App tokens (M6-001b) last an hour; a rule with `expiresMs` is one. Within
+// REFRESH_BEFORE_MS of its expiry the handler asks the hub for fresh tokens (`askForFresh`, over
+// this Worker's `A2A` service binding, with the start's refresh grant), keeps them in memory
+// (`FreshTokens`, per grant, never stored or logged) and injects the fresh one. A token past its
+// expiry is never injected: the request gets 503 until a refresh, a wake or a new start.
 
-import type { CredentialRule } from "./types";
+import type { CredentialRule, RefreshGrant } from "./types";
 
 /** What the DO gives the port at a start: the allowlist (credential hosts included) and rules. */
 export interface Outbound {
   allow: string[];
   rules: CredentialRule[];
+  /** How to get fresh GitHub App tokens for the rules with `expiresMs` (M6-001b). */
+  refresh?: RefreshGrant;
 }
 
 /** The props of the `Egress` entrypoint: runtime memory only, never visible to the container. */
@@ -27,7 +35,7 @@ export interface EgressProps extends Outbound {
   workspace: string;
 }
 
-export type EgressEvent = "egress_denied" | "egress_credential";
+export type EgressEvent = "egress_denied" | "egress_credential" | "egress_refresh";
 
 /** One log line. It never holds a credential, a header value or a query string. */
 export interface EgressLog {
@@ -36,7 +44,7 @@ export interface EgressLog {
   method: string;
   host: string;
   path: string;
-  reason?: "host" | "scheme" | "admin_path" | "path" | "credential_unavailable";
+  reason?: "host" | "scheme" | "admin_path" | "path" | "credential_unavailable" | "credential_expired" | "refresh_failed";
   binding?: string;
 }
 
@@ -46,6 +54,137 @@ export interface EgressDeps {
   /** Reads a Secrets Store secret by name; `null` when its binding is missing or empty. */
   secret(name: string): Promise<string | null>;
   log(entry: EgressLog): void;
+  /**
+   * Asks the hub for fresh GitHub App tokens with a refresh grant (`askForFresh`); null when it
+   * cannot. Without it (or `fresh`) tokens are used until they expire.
+   */
+  refresh?(grant: RefreshGrant): Promise<FreshRule[] | null>;
+  /** The fresh tokens this isolate holds (one `FreshTokens` per Worker isolate). */
+  fresh?: FreshTokens;
+  now?(): number;
+}
+
+/** Ask for fresh tokens this long before a token expires. */
+export const REFRESH_BEFORE_MS = 5 * 60 * 1000;
+/** After a failed refresh, wait this long before asking again. */
+export const REFRESH_RETRY_MS = 30 * 1000;
+
+/** A fresh token for one rule (by its id) and when it expires. */
+export interface FreshRule {
+  id: string;
+  value: string;
+  expiresMs: number;
+}
+
+interface FreshEntry {
+  rules: Map<string, FreshRule>;
+  pending?: Promise<void>;
+  failedAt?: number;
+}
+
+/**
+ * Fresh GitHub App tokens, per refresh grant, in this isolate's memory only. A refresh in flight
+ * is shared by every request that needs it, and a failed one is not asked again for
+ * REFRESH_RETRY_MS. At most `limit` grants are kept (the oldest goes first).
+ */
+export class FreshTokens {
+  readonly #entries = new Map<string, FreshEntry>();
+  constructor(readonly limit = 256) {}
+
+  get(grant: RefreshGrant, id: string): FreshRule | undefined {
+    return this.#entries.get(grant.grant)?.rules.get(id);
+  }
+
+  /** Refreshes `grant`'s tokens with `ask`, unless a refresh is under way or just failed. */
+  async refresh(grant: RefreshGrant, ask: (g: RefreshGrant) => Promise<FreshRule[] | null>, now: number): Promise<boolean> {
+    let entry = this.#entries.get(grant.grant);
+    if (!entry) {
+      entry = { rules: new Map() };
+      this.#entries.set(grant.grant, entry);
+      while (this.#entries.size > this.limit) {
+        const oldest = this.#entries.keys().next().value;
+        if (oldest === undefined) break;
+        this.#entries.delete(oldest);
+      }
+    }
+    if (entry.failedAt !== undefined && now - entry.failedAt < REFRESH_RETRY_MS) return false;
+    const held = entry;
+    if (!held.pending) {
+      held.pending = (async () => {
+        const fresh = await ask(grant).catch(() => null);
+        if (fresh === null) {
+          held.failedAt = now;
+        } else {
+          held.failedAt = undefined;
+          for (const r of fresh) held.rules.set(r.id, r);
+        }
+      })().finally(() => {
+        held.pending = undefined;
+      });
+    }
+    await held.pending;
+    return held.failedAt === undefined;
+  }
+}
+
+const FRESH_VALUE = /^[^\r\n\u0000]{1,8192}$/;
+
+/**
+ * Asks the hub (the A2A Worker, through this Worker's `A2A` service binding) for fresh GitHub App
+ * tokens: `POST /internal/workspaces/{id}/credentials/refresh` with the grant. Null on any
+ * failure; nothing about the answer is logged.
+ */
+export async function askForFresh(a2a: Pick<Fetcher, "fetch"> | undefined, grant: RefreshGrant): Promise<FreshRule[] | null> {
+  if (!a2a) return null;
+  try {
+    const url = `https://a2a.internal/internal/workspaces/${encodeURIComponent(grant.workspaceId)}/credentials/refresh`;
+    const response = await a2a.fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(grant),
+    });
+    if (!response.ok) return null;
+    const body: unknown = await response.json();
+    const list = (body as { credentials?: unknown } | null)?.credentials;
+    if (!Array.isArray(list)) return null;
+    const out: FreshRule[] = [];
+    for (const raw of list) {
+      const r = raw as Record<string, unknown> | null;
+      const id = r?.["id"];
+      const value = r?.["value"];
+      const expiresMs = r?.["expiresMs"];
+      if (typeof id !== "string" || typeof value !== "string" || !FRESH_VALUE.test(value) || !Number.isSafeInteger(expiresMs)) {
+        return null;
+      }
+      out.push({ id, value, expiresMs: expiresMs as number });
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The value to inject for a rule with `expiresMs` (a GitHub App token): the newest one this
+ * isolate has, refreshed first when it is within REFRESH_BEFORE_MS of expiring; null when the
+ * newest one has expired.
+ */
+async function expiringValue(rule: CredentialRule, props: EgressProps, deps: EgressDeps, base: Omit<EgressLog, "event">): Promise<string | null> {
+  const now = deps.now?.() ?? Date.now();
+  const grant = props.refresh;
+  let current = { value: rule.value ?? "", expiresMs: rule.expiresMs ?? 0 };
+  const newest = () => {
+    const fresh = grant ? deps.fresh?.get(grant, rule.id) : undefined;
+    if (fresh && fresh.expiresMs > current.expiresMs) current = fresh;
+  };
+  newest();
+  if (now >= current.expiresMs - REFRESH_BEFORE_MS && grant && deps.refresh && deps.fresh) {
+    const ask = deps.refresh.bind(deps);
+    const ok = await deps.fresh.refresh(grant, ask, now);
+    deps.log({ event: "egress_refresh", ...base, binding: rule.id, ...(ok ? {} : { reason: "refresh_failed" as const }) });
+    newest();
+  }
+  return now >= current.expiresMs ? null : current.value;
 }
 
 /** The Workspace Worker binding a Secrets Store secret is read through: `SS_` and its name, `-` as `_`. */
@@ -212,9 +351,13 @@ export async function handleEgress(request: Request, props: EgressProps, deps: E
         deps.log({ event: "egress_denied", ...base, reason: "path", binding: rule.id });
         return deny();
       }
-      const value = rule.value ?? (rule.secret !== undefined ? await deps.secret(rule.secret) : null);
+      const value =
+        rule.expiresMs !== undefined
+          ? await expiringValue(rule, props, deps, base)
+          : (rule.value ?? (rule.secret !== undefined ? await deps.secret(rule.secret) : null));
       if (value === null || value === "") {
-        deps.log({ event: "egress_denied", ...base, reason: "credential_unavailable", binding: rule.id });
+        const reason = rule.expiresMs !== undefined ? "credential_expired" : "credential_unavailable";
+        deps.log({ event: "egress_denied", ...base, reason, binding: rule.id });
         return new Response("The workspace's credential for this host is not available\n", { status: 503 });
       }
       headers.set(rule.header, renderHeader(rule.format, value));

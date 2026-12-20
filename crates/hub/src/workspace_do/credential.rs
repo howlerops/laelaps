@@ -26,6 +26,7 @@ use super::{
 };
 use crate::audit::{self, Event};
 use crate::auth::Principal;
+use crate::credentials::Sources;
 use crate::db::{Db, DbError, Role};
 use crate::machines::credential::{hash, new_credential};
 use crate::secrets::envelope::Keyring;
@@ -225,6 +226,25 @@ async fn issue(
     })
 }
 
+/// The GitHub App refresh grant for `credentials`, tied to the machine credential just issued.
+fn refresh_grant(
+    sources: Sources<'_>,
+    credentials: &[crate::workspace_do::CredentialRule],
+    caller: &Principal,
+    workspace_id: &str,
+    issued: &Issued,
+) -> Option<crate::github::app::RefreshGrant> {
+    crate::credentials::refresh_grant_for(
+        sources,
+        credentials,
+        &caller.org_id,
+        workspace_id,
+        &issued.machine_id,
+        &hash(&issued.credential),
+        issued.expires_ms,
+    )
+}
+
 /// After a failed start or wake the new credential went nowhere useful: make sure it never works.
 async fn revoke_quietly(
     db: &impl Db,
@@ -294,6 +314,7 @@ pub async fn start_runner(
         sleep_after_ms,
         egress: None,
         keys: None,
+        github: None,
     };
     start_runner_with(
         db,
@@ -319,6 +340,9 @@ pub struct RunnerOptions<'a> {
     /// The master keys, to decrypt the org credentials bound to the workspace (M4-004). `None`
     /// fails a start whose workspace has such a binding.
     pub keys: Option<&'a Keyring>,
+    /// The GitHub App, for the workspace's `github_app` bindings (M6-001b). `None` fails a start
+    /// whose workspace has such a binding (`503`).
+    pub github: Option<&'a dyn crate::github::app::AppTokens>,
 }
 
 /// [`start_runner`] with the egress allowlist too (M4-002, `workspaces::create`).
@@ -339,11 +363,14 @@ pub async fn start_runner_with(
         sleep_after_ms,
         egress,
         keys,
+        github,
     } = options;
+    let sources = Sources { keys, github };
     check_admin(caller, workspace_id)?;
     let image = runner_image(db, &caller.org_id, image).await?;
     // The credentials the outbound handler injects (M4-004), resolved before anything is minted.
-    let credentials = crate::credentials::resolve(db, keys, &caller.org_id, workspace_id).await?;
+    let credentials =
+        crate::credentials::resolve(db, sources, &caller.org_id, workspace_id, now_ms).await?;
     let repos = crate::workspaces::repos::env_value(db, &caller.org_id, workspace_id).await?;
     let machine_id = sandbox_machine_id(&caller.org_id, workspace_id);
     audit::record(
@@ -359,6 +386,7 @@ pub async fn start_runner_with(
     )
     .await?;
     let issued = issue(db, machines, caller, workspace_id, now_ms, false).await?;
+    let credential_refresh = refresh_grant(sources, &credentials, caller, workspace_id, &issued);
     let request = StartRequest {
         image,
         instance,
@@ -370,6 +398,7 @@ pub async fn start_runner_with(
         sleep_after_ms,
         egress,
         credentials: (!credentials.is_empty()).then_some(credentials),
+        credential_refresh,
     };
     let Issued {
         machine_id,
@@ -438,17 +467,17 @@ pub async fn wake_runner(
     .await
 }
 
-/// [`wake_runner`] with the master keys, for the org credentials bound to the workspace: the
-/// wake gives the outbound handler the workspace's credentials again (M4-004), since the DO
-/// never keeps them.
+/// [`wake_runner`] with the master keys and the GitHub App ([`Sources`]), for the credentials
+/// bound to the workspace: the wake gives the outbound handler the workspace's credentials again
+/// (M4-004, M6-001b), since the DO never keeps them.
 #[allow(clippy::too_many_arguments)]
-pub async fn wake_runner_with(
+pub async fn wake_runner_with<'s>(
     db: &impl Db,
     machines: &impl SandboxMachines,
     workspace: &impl WorkspaceControl,
     caller: &Principal,
     workspace_id: &str,
-    keys: Option<&Keyring>,
+    keys: impl Into<Sources<'s>>,
     now_ms: u64,
     request_id: &str,
 ) -> Result<RunnerWake, ApiError> {
@@ -475,7 +504,16 @@ pub async fn wake_runner_with(
             "workspace is not asleep; start it instead",
         ));
     }
-    wake_asleep(db, machines, workspace, caller, workspace_id, keys, now_ms).await
+    wake_asleep(
+        db,
+        machines,
+        workspace,
+        caller,
+        workspace_id,
+        keys.into(),
+        now_ms,
+    )
+    .await
 }
 
 /// The wake itself, once the workspace is known to be asleep: the workspace's credentials, a new
@@ -487,12 +525,14 @@ async fn wake_asleep(
     workspace: &impl WorkspaceControl,
     caller: &Principal,
     workspace_id: &str,
-    keys: Option<&Keyring>,
+    sources: Sources<'_>,
     now_ms: u64,
 ) -> Result<RunnerWake, ApiError> {
-    let credentials = crate::credentials::resolve(db, keys, &caller.org_id, workspace_id).await?;
+    let credentials =
+        crate::credentials::resolve(db, sources, &caller.org_id, workspace_id, now_ms).await?;
     let repos = crate::workspaces::repos::env_value(db, &caller.org_id, workspace_id).await?;
     let issued = issue(db, machines, caller, workspace_id, now_ms, true).await?;
+    let credential_refresh = refresh_grant(sources, &credentials, caller, workspace_id, &issued);
     let request = WakeRequest {
         mode: Some(StartMode::Runner),
         env: Some(with_repos(
@@ -500,6 +540,7 @@ async fn wake_asleep(
             repos,
         )),
         credentials: (!credentials.is_empty()).then_some(credentials),
+        credential_refresh,
     };
     let Issued {
         machine_id,
@@ -551,14 +592,14 @@ impl MessageWake {
 /// with no device. A workspace that is awake, or already waking, is left as it is, so asking
 /// twice wakes it once.
 #[allow(clippy::too_many_arguments)]
-pub async fn wake_for_message(
+pub async fn wake_for_message<'s>(
     db: &impl Db,
     machines: &impl SandboxMachines,
     workspace: &impl WorkspaceControl,
     org_id: &str,
     workspace_id: &str,
     machine_id: &str,
-    keys: Option<&Keyring>,
+    keys: impl Into<Sources<'s>>,
     now_ms: u64,
     request_id: &str,
 ) -> Result<MessageWake, ApiError> {
@@ -614,9 +655,17 @@ pub async fn wake_for_message(
         display_name: String::new(),
         session_id: None,
     };
-    wake_asleep(db, machines, workspace, &actor, workspace_id, keys, now_ms)
-        .await
-        .map(MessageWake::Woke)
+    wake_asleep(
+        db,
+        machines,
+        workspace,
+        &actor,
+        workspace_id,
+        keys.into(),
+        now_ms,
+    )
+    .await
+    .map(MessageWake::Woke)
 }
 
 /// Stops `workspace_id` and revokes its sandbox machine's credential, so a copy of it is useless

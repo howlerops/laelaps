@@ -100,8 +100,13 @@
         }
       ],
       "r2_buckets": [{ "binding": "BACKUPS", "bucket_name": "sm-workspace-backups" }],
-      // The hub (script sm-hub-production), which sandboxes reach as http://hub.internal (M1A-016).
-      "services": [{ "binding": "HUB", "service": "sm-hub-production" }],
+      // The hub (script sm-hub-production), which sandboxes reach as http://hub.internal (M1A-016),
+      // and its A2A Worker, which only the outbound handler calls, for fresh GitHub App tokens
+      // (M6-001b, docs/ops/github-app.md). Both Workers must exist before this one is deployed.
+      "services": [
+        { "binding": "HUB", "service": "sm-hub-production" },
+        { "binding": "A2A", "service": "sm-hub-a2a-production" }
+      ],
       "vars": {
         "BACKUP_PREFIX": "backups/"
       }

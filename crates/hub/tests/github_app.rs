@@ -1,0 +1,991 @@
+//! M6-001b: GitHub App access for cloud workspaces. Over the real D1 schema (an in-memory SQLite
+//! with every migration), a Machine DO core in memory, the fake Workspace DO and a fake GitHub:
+//! the app JWT's header, claims and signature; PKCS#1 and PKCS#8 keys; the installation found per
+//! repo owner; one installation token per owner naming only the workspace's repos of that owner
+//! with the agreed permissions; bindings for only those repos; a refresh grant that holds only for
+//! the workspace's current sandbox credential; `503 not_configured` before anything starts when
+//! the app is not configured; and no token in the start answer, the audit log or D1.
+//!
+//! The RSA key is made in the test (a throwaway, never a real key) and the tokens are obviously
+//! fake values.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::future::{Future, ready};
+use std::pin::pin;
+use std::sync::OnceLock;
+use std::task::{Context, Poll, Waker};
+
+use base64::Engine;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use hub::auth::Principal;
+use hub::credentials::Sources;
+use hub::db::queries::{self as q, NewOrg, NewUser};
+use hub::db::{Db, DbError, MIGRATIONS, Param, Role, Row};
+use hub::github::app::{
+    AppKey, AppTokens, GithubApp, GithubHttp, GithubRequest, GithubResponse, RefreshGrant, Rs256,
+    TOKEN_PERMISSIONS, Unconfigured, jwt_signing_input, parse_utc, pem_to_pkcs8, pkcs1_to_pkcs8,
+};
+use hub::machines::core::MachineCore;
+use hub::machines::store::MemoryStore;
+use hub::secrets::envelope::{Keyring, MasterKey};
+use hub::threads::ApiError;
+use hub::workspace_do::credential::{Rotation, SandboxMachines, wake_runner_with};
+use hub::workspace_do::fake::FakeWorkspace;
+use hub::workspace_do::{
+    BackupRequest, BackupResponse, ExecRequest, ExecResponse, PreviewRequest, PreviewResponse,
+    RestoreBackupRequest, RestoreBackupResponse, RestoreRequest, RestoreResponse, SnapshotRequest,
+    SnapshotResponse, StartRequest, StartResponse, StatusRequest, StatusResponse, StopRequest,
+    StopResponse, TouchRequest, TouchResponse, WakeRequest, WakeResponse, WorkspaceControl,
+    WorkspaceError,
+};
+use hub::workspaces::{Created, Limits};
+use rsa::pkcs1::EncodeRsaPrivateKey;
+use rsa::pkcs8::{DecodePrivateKey, EncodePrivateKey};
+use rsa::signature::{SignatureEncoding, Signer, Verifier};
+use rsa::{RsaPrivateKey, RsaPublicKey};
+use rusqlite::types::Value as SqlValue;
+use rusqlite::{Connection, params_from_iter};
+use serde_json::{Value, json};
+use sha2::Sha256;
+
+const NOW: u64 = 1_800_000_000_000;
+const APP_ID: &str = "424242";
+
+// ---- a throwaway RSA key ----------------------------------------------------------------------
+
+/// A deterministic test-only RNG (splitmix64), for the key below. Never for anything real.
+struct TestRng(u64);
+
+impl rand_core::RngCore for TestRng {
+    fn next_u32(&mut self) -> u32 {
+        self.next_u64() as u32
+    }
+    fn next_u64(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+    fn fill_bytes(&mut self, dest: &mut [u8]) {
+        for chunk in dest.chunks_mut(8) {
+            let bytes = self.next_u64().to_le_bytes();
+            chunk.copy_from_slice(&bytes[..chunk.len()]);
+        }
+    }
+    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), rand_core::Error> {
+        self.fill_bytes(dest);
+        Ok(())
+    }
+}
+
+impl rand_core::CryptoRng for TestRng {}
+
+/// The test's throwaway 2048-bit key, made once.
+fn test_key() -> &'static RsaPrivateKey {
+    static KEY: OnceLock<RsaPrivateKey> = OnceLock::new();
+    KEY.get_or_init(|| {
+        RsaPrivateKey::new(&mut TestRng(0x7e57_0001), 2048).expect("make a test-only RSA key")
+    })
+}
+
+fn pem(label: &str, der: &[u8]) -> String {
+    let body = STANDARD.encode(der);
+    let lines: Vec<&str> = body
+        .as_bytes()
+        .chunks(64)
+        .map(|c| std::str::from_utf8(c).unwrap())
+        .collect();
+    format!(
+        "-----BEGIN {label}-----\n{}\n-----END {label}-----\n",
+        lines.join("\n")
+    )
+}
+
+/// The key as GitHub's download has it: PKCS#1.
+fn pkcs1_pem() -> String {
+    pem(
+        "RSA PRIVATE KEY",
+        test_key().to_pkcs1_der().expect("pkcs1").as_bytes(),
+    )
+}
+
+fn pkcs8_pem() -> String {
+    pem(
+        "PRIVATE KEY",
+        test_key().to_pkcs8_der().expect("pkcs8").as_bytes(),
+    )
+}
+
+/// RS256 with the `rsa` crate, from the PKCS#8 DER the hub hands WebCrypto.
+struct RsaSigner;
+
+impl Rs256 for RsaSigner {
+    async fn sign(&self, pkcs8_der: &[u8], message: &[u8]) -> Result<Vec<u8>, String> {
+        let key = RsaPrivateKey::from_pkcs8_der(pkcs8_der).map_err(|e| e.to_string())?;
+        let signing = rsa::pkcs1v15::SigningKey::<Sha256>::new(key);
+        Ok(signing.sign(message).to_vec())
+    }
+}
+
+// ---- a fake GitHub ----------------------------------------------------------------------------
+
+/// GitHub's API as the token flow uses it: installations by owner, tokens numbered per call.
+#[derive(Default)]
+struct FakeGithub {
+    /// owner (lowercase) -> installation id; an owner not here has no installation (404).
+    installations: HashMap<String, u64>,
+    /// Answer 422 to token requests (the app cannot reach a repo).
+    refuse_tokens: bool,
+    log: RefCell<Vec<GithubRequest>>,
+    minted: Cell<u32>,
+}
+
+impl FakeGithub {
+    fn with(owners: &[(&str, u64)]) -> Self {
+        Self {
+            installations: owners
+                .iter()
+                .map(|(o, id)| (o.to_ascii_lowercase(), *id))
+                .collect(),
+            ..Self::default()
+        }
+    }
+}
+
+/// The fake token GitHub gives for installation `id`, call `n`.
+fn fake_token(id: u64, n: u32) -> String {
+    format!("ghs_{}{id}x{n}", "TESTONLYFAKE")
+}
+
+const EXPIRES_AT: &str = "2027-01-15T08:30:00Z";
+
+impl GithubHttp for FakeGithub {
+    fn send(&self, request: GithubRequest) -> impl Future<Output = Result<GithubResponse, String>> {
+        self.log.borrow_mut().push(request.clone());
+        let answer = |status: u16, body: Value| Ok(GithubResponse { status, body });
+        let segments: Vec<&str> = request.path.split('/').skip(1).collect();
+        let out = match (request.method, segments.as_slice()) {
+            ("GET", ["repos", owner, _repo, "installation"]) => {
+                match self.installations.get(&owner.to_ascii_lowercase()) {
+                    Some(id) => answer(200, json!({ "id": id, "account": { "login": owner } })),
+                    None => answer(404, json!({ "message": "Not Found" })),
+                }
+            }
+            ("POST", ["app", "installations", id, "access_tokens"]) => {
+                if self.refuse_tokens {
+                    answer(
+                        422,
+                        json!({ "message": "There is at least one repository that does not exist or is not accessible to the parent installation." }),
+                    )
+                } else {
+                    let n = self.minted.get() + 1;
+                    self.minted.set(n);
+                    let id: u64 = id.parse().unwrap();
+                    answer(
+                        201,
+                        json!({
+                            "token": fake_token(id, n),
+                            "expires_at": EXPIRES_AT,
+                            "permissions": request.body.as_ref().unwrap()["permissions"],
+                        }),
+                    )
+                }
+            }
+            _ => answer(404, json!({ "message": "Not Found" })),
+        };
+        ready(out)
+    }
+}
+
+fn app(github: FakeGithub) -> GithubApp<RsaSigner, FakeGithub> {
+    let key = AppKey::parse(Some(APP_ID), Some(&pkcs1_pem())).expect("the test key parses");
+    GithubApp::new(key, RsaSigner, github)
+}
+
+fn keys() -> Keyring {
+    Keyring {
+        current: MasterKey::from_bytes([7; 32]),
+        previous: None,
+    }
+}
+
+// ---- the harness: SQLite with every migration, as tests/workspaces.rs -------------------------
+
+struct Fake {
+    conn: RefCell<Connection>,
+}
+
+impl Fake {
+    fn new() -> Self {
+        let conn = Connection::open_in_memory().expect("open in-memory sqlite");
+        conn.pragma_update(None, "foreign_keys", true)
+            .expect("enable foreign keys, as D1 does");
+        for (name, sql) in MIGRATIONS {
+            conn.execute_batch(sql)
+                .unwrap_or_else(|error| panic!("migration {name} failed: {error}"));
+        }
+        Self {
+            conn: RefCell::new(conn),
+        }
+    }
+
+    fn run_execute(&self, sql: &str, params: &[Param]) -> Result<u64, DbError> {
+        let conn = self.conn.borrow();
+        let mut statement = conn.prepare(sql).map_err(backend)?;
+        let changed = statement
+            .execute(params_from_iter(bind(params)))
+            .map_err(backend)?;
+        Ok(changed as u64)
+    }
+
+    fn run_query(&self, sql: &str, params: &[Param]) -> Result<Vec<Row>, DbError> {
+        let conn = self.conn.borrow();
+        let mut statement = conn.prepare(sql).map_err(backend)?;
+        let names: Vec<String> = statement
+            .column_names()
+            .map(|name| name.to_string())
+            .collect();
+        let mut rows = statement
+            .query(params_from_iter(bind(params)))
+            .map_err(backend)?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next().map_err(backend)? {
+            let mut object = Row::new();
+            for (index, name) in names.iter().enumerate() {
+                let value: SqlValue = row.get(index).map_err(backend)?;
+                object.insert(name.clone(), to_json(value));
+            }
+            out.push(object);
+        }
+        Ok(out)
+    }
+}
+
+fn backend(error: rusqlite::Error) -> DbError {
+    DbError::Backend(error.to_string())
+}
+
+fn bind(params: &[Param]) -> Vec<SqlValue> {
+    params
+        .iter()
+        .map(|param| match param {
+            Param::Null => SqlValue::Null,
+            Param::Int(value) => SqlValue::Integer(*value),
+            Param::Real(value) => SqlValue::Real(*value),
+            Param::Text(text) => SqlValue::Text(text.clone()),
+        })
+        .collect()
+}
+
+fn to_json(value: SqlValue) -> Value {
+    match value {
+        SqlValue::Null | SqlValue::Blob(_) => Value::Null,
+        SqlValue::Integer(value) => json!(value),
+        SqlValue::Real(value) => json!(value),
+        SqlValue::Text(text) => Value::String(text),
+    }
+}
+
+impl Db for Fake {
+    fn execute(&self, sql: &str, params: &[Param]) -> impl Future<Output = Result<u64, DbError>> {
+        ready(self.run_execute(sql, params))
+    }
+
+    fn query(
+        &self,
+        sql: &str,
+        params: &[Param],
+    ) -> impl Future<Output = Result<Vec<Row>, DbError>> {
+        ready(self.run_query(sql, params))
+    }
+}
+
+fn block_on<F: Future>(future: F) -> F::Output {
+    let mut future = pin!(future);
+    let mut context = Context::from_waker(Waker::noop());
+    match future.as_mut().poll(&mut context) {
+        Poll::Ready(output) => output,
+        Poll::Pending => panic!("the in-memory fake never returns Pending"),
+    }
+}
+
+#[derive(Default)]
+struct Machines {
+    cores: RefCell<HashMap<String, MachineCore<MemoryStore>>>,
+}
+
+impl SandboxMachines for Machines {
+    fn rotate(&self, rotation: &Rotation<'_>) -> impl Future<Output = Result<(), ApiError>> {
+        let mut cores = self.cores.borrow_mut();
+        let core = cores
+            .entry(rotation.machine_id.to_owned())
+            .or_insert_with(|| MachineCore::open(MemoryStore::new()).expect("open"));
+        core.rotate_credential(
+            rotation.machine_id,
+            rotation.org_id,
+            rotation.credential_hash,
+            rotation.keep_resume,
+        )
+        .expect("provision");
+        ready(Ok(()))
+    }
+
+    fn revoke(&self, machine_id: &str) -> impl Future<Output = Result<(), ApiError>> {
+        if let Some(core) = self.cores.borrow_mut().get_mut(machine_id) {
+            core.revoke(NOW).expect("revoke");
+        }
+        ready(Ok(()))
+    }
+}
+
+/// The fake Workspace DO, keeping the last start and wake requests as sent (JSON and `Debug`).
+#[derive(Default)]
+struct Recorder {
+    inner: FakeWorkspace,
+    starts: RefCell<Vec<StartRequest>>,
+    wakes: RefCell<Vec<WakeRequest>>,
+}
+
+impl WorkspaceControl for Recorder {
+    async fn start(&self, req: StartRequest) -> Result<StartResponse, WorkspaceError> {
+        self.starts.borrow_mut().push(req.clone());
+        self.inner.start(req).await
+    }
+    async fn wake(&self, req: WakeRequest) -> Result<WakeResponse, WorkspaceError> {
+        self.wakes.borrow_mut().push(req.clone());
+        self.inner.wake(req).await
+    }
+    async fn stop(&self, req: StopRequest) -> Result<StopResponse, WorkspaceError> {
+        self.inner.stop(req).await
+    }
+    async fn status(&self, req: StatusRequest) -> Result<StatusResponse, WorkspaceError> {
+        self.inner.status(req).await
+    }
+    async fn snapshot(&self, req: SnapshotRequest) -> Result<SnapshotResponse, WorkspaceError> {
+        self.inner.snapshot(req).await
+    }
+    async fn restore(&self, req: RestoreRequest) -> Result<RestoreResponse, WorkspaceError> {
+        self.inner.restore(req).await
+    }
+    async fn backup(&self, req: BackupRequest) -> Result<BackupResponse, WorkspaceError> {
+        self.inner.backup(req).await
+    }
+    async fn restore_backup(
+        &self,
+        req: RestoreBackupRequest,
+    ) -> Result<RestoreBackupResponse, WorkspaceError> {
+        self.inner.restore_backup(req).await
+    }
+    async fn exec(&self, req: ExecRequest) -> Result<ExecResponse, WorkspaceError> {
+        self.inner.exec(req).await
+    }
+    async fn preview(&self, req: PreviewRequest) -> Result<PreviewResponse, WorkspaceError> {
+        self.inner.preview(req).await
+    }
+    async fn touch(&self, req: TouchRequest) -> Result<TouchResponse, WorkspaceError> {
+        self.inner.touch(req).await
+    }
+}
+
+fn principal(user: &str, role: Role) -> Principal {
+    Principal {
+        user_id: user.to_owned(),
+        device_id: format!("dev_{user}"),
+        org_id: "org_acme".to_owned(),
+        role,
+        display_name: user.to_owned(),
+        session_id: None,
+    }
+}
+
+fn owner() -> Principal {
+    principal("u_ann", Role::Owner)
+}
+
+/// The org, its owner and a default image.
+fn seeded() -> Fake {
+    let db = Fake::new();
+    block_on(async {
+        q::insert_org(
+            &db,
+            NewOrg {
+                id: "org_acme",
+                slug: "acme",
+                name: "Acme",
+            },
+        )
+        .await
+        .unwrap();
+        q::insert_user(
+            &db,
+            NewUser {
+                id: "u_ann",
+                github_login: None,
+                display_name: "Ann",
+            },
+        )
+        .await
+        .unwrap();
+        q::set_member_role(&db, "org_acme", "u_ann", Role::Owner)
+            .await
+            .unwrap();
+        db.execute(
+            "INSERT INTO devices (id, org_id, user_id, name) VALUES ('dev_u_ann', 'org_acme', 'u_ann', 'laptop')",
+            &[],
+        )
+        .await
+        .unwrap();
+        db.execute(
+            "INSERT INTO image_versions (org_id, tag, digest, sbom_r2_key, is_default) \
+             VALUES ('org_acme', 'v1', 'sha256:aaaa', 'sbom/x.json', 1)",
+            &[],
+        )
+        .await
+        .unwrap();
+    });
+    db
+}
+
+fn create_with(
+    db: &Fake,
+    ws: &Recorder,
+    github: Option<&dyn AppTokens>,
+    body: Value,
+) -> Result<Created, ApiError> {
+    let k = keys();
+    block_on(hub::workspaces::create(
+        db,
+        &Machines::default(),
+        ws,
+        &owner(),
+        &body,
+        Limits::from_vars(None, None),
+        Sources {
+            keys: Some(&k),
+            github,
+        },
+        "ws_1",
+        NOW,
+        "r",
+    ))
+}
+
+/// Three repos of two owners, with GitHub App access.
+fn three_repos() -> Value {
+    json!({
+        "name": "fix login",
+        "repos": [{ "repo": "acme/app" }, { "repo": "Acme/lib" }, { "repo": "other/tool" }],
+        "github": "github_app",
+    })
+}
+
+fn last_start(ws: &Recorder) -> StartRequest {
+    ws.starts.borrow().last().cloned().expect("a start")
+}
+
+/// Every text value in every table of the database, one per line.
+fn all_of_d1(db: &Fake) -> String {
+    let tables =
+        block_on(db.query("SELECT name FROM sqlite_master WHERE type = 'table'", &[])).unwrap();
+    let mut out = String::new();
+    for table in tables {
+        let name = table["name"].as_str().unwrap().to_owned();
+        for row in block_on(db.query(&format!("SELECT * FROM \"{name}\""), &[])).unwrap() {
+            out.push_str(&serde_json::to_string(&row).unwrap());
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// The outbound handler's prefix match (workers/workspace/src/outbound.ts `pathMatches`).
+fn covers(prefix: &str, path: &str) -> bool {
+    match prefix.strip_suffix("/*") {
+        Some(base) => path == base || path.starts_with(&format!("{base}/")),
+        None => path == prefix,
+    }
+}
+
+// ---- the key and the JWT ----------------------------------------------------------------------
+
+#[test]
+fn the_app_jwt_has_the_right_header_claims_and_signature() {
+    let app = app(FakeGithub::default());
+    let jwt = block_on(app.jwt(NOW)).expect("jwt");
+    let parts: Vec<&str> = jwt.split('.').collect();
+    assert_eq!(parts.len(), 3);
+    let decode = |part: &str| -> Value {
+        serde_json::from_slice(&URL_SAFE_NO_PAD.decode(part).expect("base64url")).unwrap()
+    };
+    assert_eq!(decode(parts[0]), json!({ "alg": "RS256", "typ": "JWT" }));
+    let now = NOW / 1000;
+    assert_eq!(
+        decode(parts[1]),
+        json!({ "iat": now - 60, "exp": now + 540, "iss": 424242 })
+    );
+    assert_eq!(
+        format!("{}.{}", parts[0], parts[1]),
+        jwt_signing_input(424242, NOW)
+    );
+    // The signature is RS256 by the app's key over the first two parts.
+    let signature = URL_SAFE_NO_PAD.decode(parts[2]).unwrap();
+    let verifying =
+        rsa::pkcs1v15::VerifyingKey::<Sha256>::new(RsaPublicKey::from(test_key().clone()));
+    let signature = rsa::pkcs1v15::Signature::try_from(signature.as_slice()).unwrap();
+    verifying
+        .verify(format!("{}.{}", parts[0], parts[1]).as_bytes(), &signature)
+        .expect("the JWT verifies with the app's public key");
+    // The key never shows in Debug.
+    let shown = format!("{app:?} {:?}", app.key);
+    assert!(shown.contains("424242") && shown.contains("<redacted>"));
+    assert!(!shown.contains(&pkcs1_pem()[40..80]));
+}
+
+#[test]
+fn pkcs1_and_pkcs8_keys_are_both_read() {
+    let pkcs8 = test_key().to_pkcs8_der().unwrap();
+    let want = pkcs8.as_bytes().to_vec();
+    // GitHub's PKCS#1 download, wrapped into PKCS#8 in code.
+    assert_eq!(pem_to_pkcs8(&pkcs1_pem()).unwrap(), want);
+    assert_eq!(
+        pkcs1_to_pkcs8(test_key().to_pkcs1_der().unwrap().as_bytes()),
+        want
+    );
+    // A PKCS#8 key as is; one pasted with literal \n; one with text around it.
+    assert_eq!(pem_to_pkcs8(&pkcs8_pem()).unwrap(), want);
+    assert_eq!(
+        pem_to_pkcs8(&pkcs1_pem().replace('\n', "\\n")).unwrap(),
+        want
+    );
+    assert_eq!(
+        pem_to_pkcs8(&format!("key for the app\n{}\n", pkcs1_pem())).unwrap(),
+        want
+    );
+    // The wrapped key is one RSA key: the rsa crate reads it.
+    RsaPrivateKey::from_pkcs8_der(&pem_to_pkcs8(&pkcs1_pem()).unwrap()).unwrap();
+    // Not keys.
+    for bad in [
+        "",
+        "ghp_notakey",
+        "-----BEGIN RSA PRIVATE KEY-----\nnot base64!\n-----END RSA PRIVATE KEY-----",
+        "-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,00\n\nAAAA\n-----END RSA PRIVATE KEY-----",
+        "-----BEGIN RSA PRIVATE KEY-----\nAAAA\n-----END RSA PRIVATE KEY-----",
+    ] {
+        assert!(pem_to_pkcs8(bad).is_err(), "{bad:?} is refused");
+    }
+}
+
+#[test]
+fn a_missing_or_bad_configuration_is_503_not_configured() {
+    let pem = pkcs1_pem();
+    let cases = [
+        (None, Some(pem.as_str()), "GITHUB_APP_ID"),
+        (Some(""), Some(pem.as_str()), "GITHUB_APP_ID"),
+        (Some("my-app"), Some(pem.as_str()), "GITHUB_APP_ID"),
+        (Some(APP_ID), None, "GITHUB_APP_PRIVATE_KEY"),
+        (Some(APP_ID), Some("  "), "GITHUB_APP_PRIVATE_KEY"),
+        (Some(APP_ID), Some("not a pem"), "GITHUB_APP_PRIVATE_KEY"),
+    ];
+    for (app_id, key, names) in cases {
+        let error = AppKey::parse(app_id, key).expect_err("refused");
+        assert_eq!((error.status, error.code), (503, "not_configured"));
+        assert!(error.message.contains(names), "{}", error.message);
+        assert!(error.message.contains("docs/ops/github-app.md"));
+    }
+}
+
+#[test]
+fn github_times_are_read() {
+    assert_eq!(parse_utc("1970-01-01T00:00:00Z"), Some(0));
+    assert_eq!(parse_utc("2027-01-15T08:30:00Z"), Some(1_800_001_800_000));
+    assert_eq!(parse_utc("2024-02-29T23:59:59Z"), Some(1_709_251_199_000));
+    assert_eq!(parse_utc("2024-02-29 23:59:59"), None);
+    assert_eq!(parse_utc("soon"), None);
+}
+
+// ---- tokens at start --------------------------------------------------------------------------
+
+#[test]
+fn a_start_mints_one_token_per_owner_for_only_its_repos() {
+    let db = seeded();
+    let ws = Recorder::default();
+    let app = app(FakeGithub::with(&[("acme", 11), ("other", 22)]));
+    let created = create_with(&db, &ws, Some(&app), three_repos()).expect("create");
+    assert_eq!(created.status(), 201, "{}", created.to_json());
+
+    // Per owner: its installation, then a token for its repos only, with the agreed permissions.
+    let log = app.http.log.borrow().clone();
+    let calls: Vec<(String, String)> = log
+        .iter()
+        .map(|r| (r.method.to_owned(), r.path.clone()))
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            ("GET".into(), "/repos/acme/app/installation".into()),
+            ("POST".into(), "/app/installations/11/access_tokens".into()),
+            ("GET".into(), "/repos/other/tool/installation".into()),
+            ("POST".into(), "/app/installations/22/access_tokens".into()),
+        ]
+    );
+    let permissions: serde_json::Map<String, Value> = TOKEN_PERMISSIONS
+        .iter()
+        .map(|(k, v)| ((*k).to_owned(), json!(v)))
+        .collect();
+    assert_eq!(
+        permissions,
+        json!({"contents": "write", "pull_requests": "write", "issues": "read", "metadata": "read"})
+            .as_object()
+            .unwrap()
+            .clone()
+    );
+    assert_eq!(
+        log[1].body,
+        Some(json!({ "repositories": ["app", "lib"], "permissions": permissions }))
+    );
+    assert_eq!(
+        log[3].body,
+        Some(json!({ "repositories": ["tool"], "permissions": permissions }))
+    );
+    // Every call is made with an app JWT, which Debug never shows.
+    for request in &log {
+        assert_eq!(request.bearer.split('.').count(), 3);
+        assert!(!format!("{request:?}").contains(&request.bearer));
+    }
+
+    // Each binding gets its owner's token, with its expiry, for its repo's paths only.
+    let start = last_start(&ws);
+    let rules = start.credentials.clone().expect("rules");
+    assert_eq!(rules.len(), 6);
+    let acme = fake_token(11, 1);
+    let other = fake_token(22, 2);
+    let expires = parse_utc(EXPIRES_AT).unwrap();
+    for rule in &rules {
+        let repo_of = |p: &str| {
+            let p = p.strip_prefix("/repos").unwrap_or(p);
+            let mut s = p.split('/').skip(1);
+            let o = s.next().unwrap().to_ascii_lowercase();
+            let r = s.next().unwrap().trim_end_matches(".git").to_owned();
+            format!("{o}/{r}")
+        };
+        let repos: Vec<String> = rule.paths.iter().map(|p| repo_of(p)).collect();
+        assert!(repos.iter().all(|r| *r == repos[0]), "{rule:?}");
+        let want = if repos[0].starts_with("acme/") {
+            &acme
+        } else {
+            &other
+        };
+        assert_eq!(rule.value.as_ref(), Some(want), "{}", rule.id);
+        assert_eq!(rule.secret, None);
+        assert_eq!(rule.expires_ms, Some(expires));
+        assert!(!format!("{rule:?}").contains(want));
+    }
+    // Covered: the chosen repos' git and API paths. Not covered: anything else of either owner.
+    let covered = |host: &str, path: &str| {
+        rules
+            .iter()
+            .any(|r| r.host == host && r.paths.iter().any(|p| covers(p, path)))
+    };
+    for path in [
+        "/acme/app.git/info/refs",
+        "/Acme/lib.git/git-receive-pack",
+        "/other/tool.git/git-upload-pack",
+    ] {
+        assert!(covered("github.com", path), "{path}");
+    }
+    for path in ["/repos/acme/app/pulls", "/repos/other/tool/issues/3"] {
+        assert!(covered("api.github.com", path), "{path}");
+    }
+    for (host, path) in [
+        ("github.com", "/acme/secret.git/info/refs"),
+        ("github.com", "/other/app.git/info/refs"),
+        ("api.github.com", "/repos/acme/secret/pulls"),
+        ("api.github.com", "/orgs/acme/repos"),
+        ("api.github.com", "/user"),
+    ] {
+        assert!(!covered(host, path), "{host}{path}");
+    }
+
+    // A refresh grant for the outbound handler, tied to the runner credential's expiry.
+    let grant = start.credential_refresh.clone().expect("a refresh grant");
+    assert_eq!(grant.org_id, "org_acme");
+    assert_eq!(grant.workspace_id, "ws_1");
+    let answer = created.to_json();
+    assert_eq!(
+        Some(grant.expires_ms),
+        answer["runner"]["credential_expires_ms"].as_u64()
+    );
+    assert!(!format!("{grant:?}").contains(&grant.grant));
+    let wire = serde_json::to_value(&start).unwrap();
+    assert_eq!(wire["credentialRefresh"]["workspaceId"], "ws_1");
+    assert_eq!(wire["credentials"][0]["expiresMs"], json!(expires));
+
+    // No token (or grant) in the start answer, the audit log, D1 or the start's Debug.
+    let answer = answer.to_string();
+    let d1 = all_of_d1(&db);
+    let shown = format!("{start:?}");
+    for secret in [&acme, &other, &grant.grant] {
+        assert!(!answer.contains(secret.as_str()), "start answer");
+        assert!(!d1.contains(secret.as_str()), "D1 (audit log included)");
+        assert!(!shown.contains(secret.as_str()), "Debug");
+    }
+    assert!(!d1.contains("ghs_"));
+    // The bindings say where the token comes from, never a value.
+    let listed = block_on(hub::credentials::list(&db, &owner(), "ws_1")).unwrap();
+    let sources: Vec<&str> = listed["credentials"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["source"].as_str().unwrap())
+        .collect();
+    assert_eq!(sources, ["github_app"; 6]);
+}
+
+#[test]
+fn a_wake_mints_fresh_tokens_and_a_new_grant() {
+    let db = seeded();
+    let ws = Recorder::default();
+    let app = app(FakeGithub::with(&[("acme", 11), ("other", 22)]));
+    create_with(&db, &ws, Some(&app), three_repos()).expect("create");
+    let first = last_start(&ws).credential_refresh.unwrap();
+    ws.inner.sleep();
+    let k = keys();
+    block_on(wake_runner_with(
+        &db,
+        &Machines::default(),
+        &ws,
+        &owner(),
+        "ws_1",
+        Sources {
+            keys: Some(&k),
+            github: Some(&app),
+        },
+        NOW + 60_000,
+        "r",
+    ))
+    .expect("wake");
+    let wake = ws.wakes.borrow().last().cloned().expect("a wake");
+    let rules = wake.credentials.expect("rules");
+    assert!(
+        rules
+            .iter()
+            .all(|r| r.value == Some(fake_token(11, 3)) || r.value == Some(fake_token(22, 4)))
+    );
+    let second = wake.credential_refresh.expect("a grant");
+    assert_ne!(first.grant, second.grant);
+}
+
+#[test]
+fn no_app_is_503_before_anything_starts() {
+    let unconfigured = Unconfigured(AppKey::parse(None, Some(&pkcs1_pem())).unwrap_err());
+    for github in [None, Some(&unconfigured as &dyn AppTokens)] {
+        let db = seeded();
+        let ws = Recorder::default();
+        let error = create_with(&db, &ws, github, three_repos()).expect_err("refused");
+        assert_eq!((error.status, error.code), (503, "not_configured"));
+        assert!(error.message.contains("GITHUB_APP_ID"), "{}", error.message);
+        assert!(ws.starts.borrow().is_empty(), "nothing started");
+        let machines = block_on(db.query("SELECT id FROM machines", &[])).unwrap();
+        assert!(machines.is_empty(), "no machine credential minted");
+        let started = block_on(db.query(
+            "SELECT 1 FROM audit_log WHERE action = 'workspace.runner_start'",
+            &[],
+        ))
+        .unwrap();
+        assert!(started.is_empty(), "no runner start recorded");
+    }
+}
+
+#[test]
+fn an_owner_without_the_app_installed_is_a_clear_conflict() {
+    let db = seeded();
+    let ws = Recorder::default();
+    let app = app(FakeGithub::with(&[("acme", 11)]));
+    let error = create_with(&db, &ws, Some(&app), three_repos()).expect_err("refused");
+    assert_eq!((error.status, error.code), (409, "conflict"));
+    assert!(error.message.contains("not installed on other/tool"));
+    assert!(ws.starts.borrow().is_empty());
+
+    let mut refusing = FakeGithub::with(&[("acme", 11), ("other", 22)]);
+    refusing.refuse_tokens = true;
+    let app = app_with(refusing);
+    let db = seeded();
+    let ws = Recorder::default();
+    let error = create_with(&db, &ws, Some(&app), three_repos()).expect_err("refused");
+    assert_eq!((error.status, error.code), (409, "conflict"));
+    assert!(error.message.contains("app, lib"), "{}", error.message);
+    assert!(ws.starts.borrow().is_empty());
+}
+
+fn app_with(github: FakeGithub) -> GithubApp<RsaSigner, FakeGithub> {
+    app(github)
+}
+
+// ---- validation -------------------------------------------------------------------------------
+
+#[test]
+fn github_app_bindings_are_for_one_owners_github_repos() {
+    let db = seeded();
+    let ws = Recorder::default();
+    let app = app(FakeGithub::with(&[("acme", 11), ("other", 22)]));
+    create_with(&db, &ws, Some(&app), three_repos()).expect("create");
+    let put = |body: Value| {
+        block_on(hub::credentials::put(
+            &db,
+            &owner(),
+            "ws_1",
+            "extra",
+            &body,
+            NOW as i64,
+            "r",
+        ))
+    };
+    let bad = [
+        json!({"host": "api.anthropic.com", "paths": ["/v1/*"], "header": "x-api-key", "source": "github_app"}),
+        json!({"host": "api.github.com", "paths": ["/repos/acme/app/*", "/repos/other/tool/*"], "header": "authorization", "source": "github_app"}),
+        json!({"host": "api.github.com", "paths": ["/repos/acme/app/*"], "header": "authorization", "source": "github_app:x"}),
+    ];
+    for body in bad {
+        let error = put(body.clone()).expect_err(&body.to_string());
+        assert_eq!(error.status, 400, "{body}");
+    }
+    let (status, _) = put(json!({
+        "host": "api.github.com",
+        "paths": ["/repos/acme/app/*", "/repos/ACME/lib/*"],
+        "header": "authorization",
+        "source": "github_app",
+    }))
+    .expect("one owner's repos");
+    assert_eq!(status, 201);
+    // `github` names the GitHub App only with repos.
+    let error = create_with(
+        &seeded(),
+        &Recorder::default(),
+        Some(&app),
+        json!({ "name": "x", "github": "github_app" }),
+    )
+    .expect_err("no repos");
+    assert_eq!(error.status, 400);
+}
+
+// ---- refresh ----------------------------------------------------------------------------------
+
+fn refresh(
+    db: &Fake,
+    app: &dyn AppTokens,
+    grant: &RefreshGrant,
+    now_ms: u64,
+) -> Result<Value, ApiError> {
+    block_on(hub::credentials::refresh(
+        db,
+        Some(app),
+        &grant.workspace_id,
+        grant,
+        now_ms,
+    ))
+}
+
+#[test]
+fn a_refresh_grant_gives_fresh_tokens_only_while_it_holds() {
+    let db = seeded();
+    let ws = Recorder::default();
+    let app = app(FakeGithub::with(&[("acme", 11), ("other", 22)]));
+    create_with(&db, &ws, Some(&app), three_repos()).expect("create");
+    let start = last_start(&ws);
+    let grant = start.credential_refresh.clone().unwrap();
+
+    // Fresh tokens for exactly the github_app bindings, with their expiry.
+    let later = NOW + 55 * 60_000;
+    let fresh = refresh(&db, &app, &grant, later).expect("refresh");
+    let rules = fresh["credentials"].as_array().unwrap();
+    assert_eq!(rules.len(), 6);
+    let ids: Vec<&str> = rules.iter().map(|r| r["id"].as_str().unwrap()).collect();
+    let started: Vec<String> = start
+        .credentials
+        .unwrap()
+        .iter()
+        .map(|r| r.id.clone())
+        .collect();
+    assert_eq!(ids, started);
+    for rule in rules {
+        let value = rule["value"].as_str().unwrap();
+        assert!(
+            value == fake_token(11, 3) || value == fake_token(22, 4),
+            "{value}"
+        );
+        assert!(rule["expiresMs"].as_u64().is_some());
+    }
+    let log = app.http.log.borrow();
+    assert_eq!(
+        log[5].body.as_ref().unwrap()["repositories"],
+        json!(["app", "lib"])
+    );
+    drop(log);
+    // Nothing about it lands in D1.
+    assert!(!all_of_d1(&db).contains("ghs_"));
+
+    // A changed grant, another workspace, another org or a late ask is refused.
+    let forbidden = |g: &RefreshGrant, at: u64| {
+        let error = refresh(&db, &app, g, at).expect_err("refused");
+        assert_eq!((error.status, error.code), (403, "forbidden"));
+    };
+    let mut tampered = grant.clone();
+    tampered.grant = URL_SAFE_NO_PAD.encode([0u8; 32]);
+    forbidden(&tampered, later);
+    let mut longer = grant.clone();
+    longer.expires_ms += 1;
+    forbidden(&longer, later);
+    let mut elsewhere = grant.clone();
+    elsewhere.org_id = "org_other".into();
+    forbidden(&elsewhere, later);
+    forbidden(&grant, grant.expires_ms);
+    let error = block_on(hub::credentials::refresh(
+        &db,
+        Some(&app),
+        "ws_2",
+        &grant,
+        later,
+    ))
+    .expect_err("another workspace");
+    assert_eq!(error.status, 403);
+    // A grant keyed by another app key does not hold.
+    let other_key = Unconfigured(ApiError::internal("x"));
+    let error = refresh(&db, &other_key, &grant, later).expect_err("no app");
+    assert_eq!(error.status, 503);
+
+    // A stop revokes the sandbox credential: the grant stops holding.
+    block_on(hub::workspaces::stop(
+        &db,
+        &Machines::default(),
+        &ws,
+        &owner(),
+        "ws_1",
+        false,
+        "r",
+    ))
+    .expect("stop");
+    forbidden(&grant, later);
+    // A new start makes a new grant; the old one stays refused.
+    let k = keys();
+    block_on(hub::workspaces::start(
+        &db,
+        &Machines::default(),
+        &ws,
+        &owner(),
+        "ws_1",
+        Limits::from_vars(None, None),
+        Sources {
+            keys: Some(&k),
+            github: Some(&app),
+        },
+        NOW + 60 * 60_000,
+        "r",
+    ))
+    .expect("start again");
+    forbidden(&grant, later + 10 * 60_000);
+    let renewed = last_start(&ws).credential_refresh.unwrap();
+    assert_ne!(renewed.grant, grant.grant);
+    refresh(&db, &app, &renewed, later + 10 * 60_000).expect("the new grant holds");
+}

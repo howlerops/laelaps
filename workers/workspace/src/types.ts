@@ -136,6 +136,25 @@ export interface CredentialRule {
    * Worker's binding `SS_<name with - as _>` (see `storeBinding` in outbound.ts).
    */
   secret?: string;
+  /**
+   * When `value` stops working (ms since the epoch): set on a GitHub App installation token
+   * (M6-001b). The outbound handler asks the hub for a fresh one before then, with the start's
+   * `credentialRefresh`, and never injects it after.
+   */
+  expiresMs?: number;
+}
+
+/**
+ * What lets the outbound handler ask the hub for fresh GitHub App tokens (M6-001b,
+ * `POST /internal/workspaces/{workspaceId}/credentials/refresh` on the A2A Worker): an HMAC the
+ * hub checks against the workspace's sandbox credential of this start or wake. Like the rules,
+ * it goes to the outbound handler's props only and is never stored, logged or returned.
+ */
+export interface RefreshGrant {
+  orgId: string;
+  workspaceId: string;
+  expiresMs: number;
+  grant: string;
 }
 
 /** Most credential rules one start takes. */
@@ -180,6 +199,8 @@ export interface StartRequest {
    * stored, logged or returned; a start without them injects none.
    */
   credentials?: CredentialRule[];
+  /** For GitHub App tokens in `credentials` (M6-001b): how to get fresh ones. Never stored. */
+  credentialRefresh?: RefreshGrant;
 }
 export interface StartResponse {
   state: "running";
@@ -223,6 +244,8 @@ export interface WakeRequest {
   env?: Record<string, string>;
   /** As for start: the credentials to inject, never stored. */
   credentials?: CredentialRule[];
+  /** As for start. */
+  credentialRefresh?: RefreshGrant;
 }
 export interface WakeResponse {
   state: "running";
@@ -249,6 +272,8 @@ export interface RestoreRequest {
   env?: Record<string, string>;
   /** As for start: the credentials to inject, never stored. */
   credentials?: CredentialRule[];
+  /** As for start. */
+  credentialRefresh?: RefreshGrant;
 }
 export interface RestoreResponse {
   state: "running";

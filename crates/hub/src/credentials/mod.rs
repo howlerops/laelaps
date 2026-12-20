@@ -19,6 +19,13 @@
 //! /v1/workspaces/{id}/credentials/{binding}` (PUT and DELETE audited as
 //! `workspace_credential.set` / `.delete`).
 //!
+//! A third source, `github_app` (M6-001b, `github::app`), names no stored value: at each start
+//! and wake the A2A Worker mints a GitHub App installation token per repo owner for exactly the
+//! repos the workspace's `github_app` bindings name, and gives each binding its owner's token
+//! with its expiry. The Workspace Worker's outbound handler asks for fresh tokens before they run
+//! out ([`refresh`], `POST /internal/workspaces/{id}/credentials/refresh`) with the refresh grant
+//! a start or wake gives it ([`refresh_grant_for`]).
+//!
 //! GitHub is scoped by repo: a binding for `api.github.com` must name `/repos/<owner>/<repo>`
 //! prefixes and one for `github.com` `/<owner>/<repo>` prefixes, and none may name an admin path
 //! (hooks, deploy keys, collaborators, secrets, branch protection, settings). The outbound
@@ -29,6 +36,7 @@ use serde_json::{Value, json};
 use crate::audit::{self, Event};
 use crate::auth::Principal;
 use crate::db::{Db, DbError, Param, Role, Row, int, text};
+use crate::github::app::{AppTokens, RefreshGrant};
 use crate::secrets::envelope::Keyring;
 use crate::secrets::{MASTER_KEY_VAR, Revealed, reveal};
 use crate::threads::ApiError;
@@ -46,6 +54,32 @@ const MAX_FORMAT_CHARS: usize = 256;
 pub const ORG_CREDENTIAL: &str = "org_credential:";
 /// The source prefix of a Secrets Store secret.
 pub const SECRETS_STORE: &str = "secrets_store:";
+/// The source of a GitHub App installation token (M6-001b), minted at each start and wake.
+pub const GITHUB_APP: &str = crate::github::app::SOURCE;
+
+/// Where a start or wake gets the values its bindings name: the master keys for org credentials
+/// (M4-004) and the GitHub App for `github_app` bindings (M6-001b). `None` fails a start whose
+/// workspace has such a binding (`503`). An `Option<&Keyring>` converts into one with no app.
+#[derive(Clone, Copy, Default)]
+pub struct Sources<'a> {
+    pub keys: Option<&'a Keyring>,
+    pub github: Option<&'a dyn AppTokens>,
+}
+
+impl std::fmt::Debug for Sources<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Sources")
+            .field("keys", &self.keys.map(|_| "<redacted>"))
+            .field("github", &self.github)
+            .finish()
+    }
+}
+
+impl<'a> From<Option<&'a Keyring>> for Sources<'a> {
+    fn from(keys: Option<&'a Keyring>) -> Self {
+        Self { keys, github: None }
+    }
+}
 
 /// Headers a binding may not set: the host and hop-by-hop headers.
 const FORBIDDEN_HEADERS: &[&str] = &[
@@ -184,6 +218,25 @@ pub fn github_scope_problem(host: &str, prefix: &str) -> Option<String> {
     }
 }
 
+/// The `(owner, repo)` a GitHub path prefix is scoped to (`/repos/<o>/<r>/…` on api.github.com,
+/// `/<o>/<r>[.git]/…` on github.com), or `None` for another host or an unscoped prefix.
+pub fn github_repo<'p>(host: &str, prefix: &'p str) -> Option<(&'p str, &'p str)> {
+    let body = prefix.strip_suffix("/*").unwrap_or(prefix);
+    let mut segments = body.split('/').skip(1);
+    let (owner, repo) = match host {
+        "api.github.com" => {
+            if segments.next() != Some("repos") {
+                return None;
+            }
+            (segments.next()?, segments.next()?)
+        }
+        "github.com" => (segments.next()?, segments.next()?),
+        _ => return None,
+    };
+    let repo = repo.strip_suffix(".git").unwrap_or(repo);
+    (!owner.is_empty() && !repo.is_empty() && owner != "*" && repo != "*").then_some((owner, repo))
+}
+
 /// A header format holds exactly one placeholder, `{}` or `{basic:USER}`, and is one line.
 pub fn format_problem(format: &str) -> Option<&'static str> {
     if format.is_empty() || format.chars().count() > MAX_FORMAT_CHARS {
@@ -299,12 +352,25 @@ fn parse_body(body: &Value) -> Result<Binding, ApiError> {
             s.strip_prefix(ORG_CREDENTIAL)
                 .is_some_and(crate::secrets::valid_name)
                 || s.strip_prefix(SECRETS_STORE).is_some_and(valid_store_name)
+                || *s == GITHUB_APP
         })
         .ok_or_else(|| {
             ApiError::invalid_request(
-                "source must be org_credential:<name> (an org credential) or secrets_store:<name> (a Secrets Store secret)",
+                "source must be org_credential:<name> (an org credential), secrets_store:<name> (a Secrets Store secret) or github_app (a GitHub App installation token)",
             )
         })?;
+    if source == GITHUB_APP {
+        // One installation token per owner: a binding's paths all name repos of one owner.
+        let mut owners = paths
+            .iter()
+            .filter_map(|p| github_repo(host, p).map(|(o, _)| o));
+        let first = owners.next();
+        if first.is_none() || owners.any(|o| !o.eq_ignore_ascii_case(first.unwrap_or_default())) {
+            return Err(ApiError::invalid_request(
+                "a github_app binding is for github.com or api.github.com, with paths of one owner's repos",
+            ));
+        }
+    }
     Ok(Binding {
         host: host.to_owned(),
         paths,
@@ -606,31 +672,33 @@ pub async fn delete(
 }
 
 /// The rules a start or wake of `workspace_id` gives its outbound handler: each binding with its
-/// org credential decrypted, or its Secrets Store secret's name. A binding whose org credential
-/// is gone fails the start (`409`), as does one that needs the master key when none is set
-/// (`503`): a workspace never starts without a credential it was given.
-pub async fn resolve(
+/// org credential decrypted, its Secrets Store secret's name, or (`github_app`) a GitHub App
+/// installation token for its owner with the token's expiry. A binding whose org credential is
+/// gone fails the start (`409`), as does one that needs the master key or the GitHub App when
+/// the Worker has none (`503`): a workspace never starts without a credential it was given.
+pub async fn resolve<'s>(
     db: &impl Db,
-    keys: Option<&Keyring>,
+    sources: impl Into<Sources<'s>>,
     org_id: &str,
     workspace_id: &str,
+    now_ms: u64,
 ) -> Result<Vec<CredentialRule>, ApiError> {
-    let rows = db
-        .query(
-            &format!(
-                "SELECT {COLUMNS} FROM workspace_credentials WHERE org_id = ? AND workspace_id = ? \
-                 ORDER BY id"
-            ),
-            &[org_id.into(), workspace_id.into()],
-        )
-        .await
-        .map_err(db_error)?;
+    let Sources { keys, github } = sources.into();
+    let rows = bindings_of(db, org_id, workspace_id).await?;
+    let tokens = github_tokens(&rows, github, now_ms).await?;
     let mut rules = Vec::with_capacity(rows.len());
     for row in &rows {
         let id = text(row, "id").map_err(db_error)?;
         let source = text(row, "source").map_err(db_error)?;
+        let host = text(row, "host").map_err(db_error)?;
+        let paths = paths_of(row, &id)?;
+        let mut expires_ms = None;
         let (value, secret) = if let Some(name) = source.strip_prefix(SECRETS_STORE) {
             (None, Some(name.to_owned()))
+        } else if source == GITHUB_APP {
+            let token = token_for(&tokens, &host, &paths, &id)?;
+            expires_ms = Some(token.expires_ms);
+            (Some(token.token.clone()), None)
         } else {
             let name = source.strip_prefix(ORG_CREDENTIAL).unwrap_or_default();
             let keys = keys.ok_or_else(|| {
@@ -657,17 +725,240 @@ pub async fn resolve(
                 }
             }
         };
-        let paths =
-            serde_json::from_str::<Vec<String>>(&text(row, "path_prefixes").map_err(db_error)?)
-                .map_err(|e| ApiError::internal(format!("credential binding {id}: {e}")))?;
         rules.push(CredentialRule {
             id,
-            host: text(row, "host").map_err(db_error)?,
+            host,
             paths,
             header: text(row, "header").map_err(db_error)?,
             format: text(row, "format").map_err(db_error)?,
             value,
             secret,
+            expires_ms,
+        });
+    }
+    Ok(rules)
+}
+
+async fn bindings_of(db: &impl Db, org_id: &str, workspace_id: &str) -> Result<Vec<Row>, ApiError> {
+    db.query(
+        &format!(
+            "SELECT {COLUMNS} FROM workspace_credentials WHERE org_id = ? AND workspace_id = ? \
+             ORDER BY id"
+        ),
+        &[org_id.into(), workspace_id.into()],
+    )
+    .await
+    .map_err(db_error)
+}
+
+fn paths_of(row: &Row, id: &str) -> Result<Vec<String>, ApiError> {
+    serde_json::from_str::<Vec<String>>(&text(row, "path_prefixes").map_err(db_error)?)
+        .map_err(|e| ApiError::internal(format!("credential binding {id}: {e}")))
+}
+
+/// One installation token per repo owner (lowercased), for the repos the `github_app` bindings
+/// in `rows` name, in the order they first appear. No `github_app` binding asks for nothing.
+async fn github_tokens(
+    rows: &[Row],
+    github: Option<&dyn AppTokens>,
+    now_ms: u64,
+) -> Result<Vec<(String, crate::github::app::AppToken)>, ApiError> {
+    // owner as first written, lowercased key, repo names
+    let mut wanted: Vec<(String, String, Vec<String>)> = Vec::new();
+    for row in rows {
+        if text(row, "source").map_err(db_error)? != GITHUB_APP {
+            continue;
+        }
+        let id = text(row, "id").map_err(db_error)?;
+        let host = text(row, "host").map_err(db_error)?;
+        for prefix in paths_of(row, &id)? {
+            let Some((owner, repo)) = github_repo(&host, &prefix) else {
+                return Err(ApiError::internal(format!(
+                    "github_app binding {id} has a path that names no repo"
+                )));
+            };
+            let key = owner.to_ascii_lowercase();
+            let at = match wanted.iter().position(|(_, k, _)| *k == key) {
+                Some(at) => at,
+                None => {
+                    wanted.push((owner.to_owned(), key, Vec::new()));
+                    wanted.len() - 1
+                }
+            };
+            let repos = &mut wanted[at].2;
+            if !repos.iter().any(|r| r.eq_ignore_ascii_case(repo)) {
+                repos.push(repo.to_owned());
+            }
+        }
+    }
+    if wanted.is_empty() {
+        return Ok(Vec::new());
+    }
+    let github = github.ok_or_else(|| {
+        ApiError::new(
+            503,
+            "not_configured",
+            format!(
+                "the workspace's GitHub access is the GitHub App, which this Worker does not \
+                 have ({} and {}); see docs/ops/github-app.md",
+                crate::github::app::APP_ID_VAR,
+                crate::github::app::PRIVATE_KEY_SECRET
+            ),
+        )
+    })?;
+    let mut tokens = Vec::with_capacity(wanted.len());
+    for (owner, key, repos) in &wanted {
+        let token = github.token(owner, repos, now_ms).await?;
+        tokens.push((key.clone(), token));
+    }
+    Ok(tokens)
+}
+
+fn token_for<'t>(
+    tokens: &'t [(String, crate::github::app::AppToken)],
+    host: &str,
+    paths: &[String],
+    id: &str,
+) -> Result<&'t crate::github::app::AppToken, ApiError> {
+    let owner = paths
+        .first()
+        .and_then(|p| github_repo(host, p))
+        .map(|(owner, _)| owner.to_ascii_lowercase())
+        .unwrap_or_default();
+    tokens
+        .iter()
+        .find(|(key, _)| *key == owner)
+        .map(|(_, token)| token)
+        .ok_or_else(|| ApiError::internal(format!("no GitHub App token for binding {id}")))
+}
+
+/// The refresh grant a start or wake gives the outbound handler with `rules` (M6-001b), for the
+/// sandbox machine credential just issued: `None` when no rule is a GitHub App token, or no app
+/// is configured to key it.
+pub fn refresh_grant_for<'s>(
+    sources: impl Into<Sources<'s>>,
+    rules: &[CredentialRule],
+    org_id: &str,
+    workspace_id: &str,
+    machine_id: &str,
+    credential_hash: &str,
+    expires_ms: u64,
+) -> Option<RefreshGrant> {
+    if !rules.iter().any(|r| r.expires_ms.is_some()) {
+        return None;
+    }
+    let key = sources.into().github?.grant_key()?;
+    Some(RefreshGrant {
+        org_id: org_id.to_owned(),
+        workspace_id: workspace_id.to_owned(),
+        expires_ms,
+        grant: crate::github::app::refresh_grant(
+            &key,
+            org_id,
+            workspace_id,
+            machine_id,
+            credential_hash,
+            expires_ms,
+        ),
+    })
+}
+
+/// `POST /internal/workspaces/{id}/credentials/refresh` `{orgId, workspaceId, expiresMs, grant}`
+/// (M6-001b): fresh GitHub App tokens for the workspace's `github_app` bindings, as
+/// `{credentials: [CredentialRule…]}` with `value` and `expiresMs`. Only the Workspace Worker's
+/// outbound handler reaches it (its `A2A` service binding; this Worker has no public URL and the
+/// hub forwards no `/internal` path), and it holds only for a grant that matches the workspace's
+/// sandbox machine credential now (a start or wake since makes a new one), while that credential
+/// is not revoked (a stop) or expired: `403` otherwise. The answer goes to the outbound handler's
+/// memory only; nothing is stored or logged.
+pub async fn refresh(
+    db: &impl Db,
+    github: Option<&dyn AppTokens>,
+    workspace_id: &str,
+    grant: &RefreshGrant,
+    now_ms: u64,
+) -> Result<Value, ApiError> {
+    let refused = || ApiError::new(403, "forbidden", "the refresh grant does not hold");
+    if grant.workspace_id != workspace_id || now_ms >= grant.expires_ms {
+        return Err(refused());
+    }
+    let org_id = grant.org_id.as_str();
+    let live = db
+        .query(
+            "SELECT 1 AS found FROM workspaces WHERE id = ? AND org_id = ? AND kind = 'cloud' \
+             AND status != 'archived'",
+            &[workspace_id.into(), org_id.into()],
+        )
+        .await
+        .map_err(db_error)?;
+    if live.is_empty() {
+        return Err(refused());
+    }
+    let machine_id = crate::workspace_do::credential::sandbox_machine_id(org_id, workspace_id);
+    let machine = db
+        .query(
+            "SELECT credential_hash, revoked_at FROM machines WHERE id = ? AND org_id = ? \
+             AND kind = 'sandbox'",
+            &[machine_id.as_str().into(), org_id.into()],
+        )
+        .await
+        .map_err(db_error)?;
+    let Some(machine) = machine.first() else {
+        return Err(refused());
+    };
+    if machine.get("revoked_at").is_some_and(|v| !v.is_null()) {
+        return Err(refused());
+    }
+    let credential_hash = text(machine, "credential_hash").map_err(db_error)?;
+    let key = github.and_then(|g| g.grant_key()).ok_or_else(|| {
+        ApiError::new(
+            503,
+            "not_configured",
+            "the GitHub App is not configured on this Worker; see docs/ops/github-app.md",
+        )
+    })?;
+    if !crate::github::app::grant_ok(
+        &key,
+        org_id,
+        workspace_id,
+        &machine_id,
+        &credential_hash,
+        grant.expires_ms,
+        &grant.grant,
+    ) {
+        return Err(refused());
+    }
+    let rows: Vec<Row> = bindings_of(db, org_id, workspace_id)
+        .await?
+        .into_iter()
+        .filter(|row| text(row, "source").is_ok_and(|s| s == GITHUB_APP))
+        .collect();
+    let rules = resolve_rows(&rows, github, now_ms).await?;
+    Ok(json!({ "credentials": rules }))
+}
+
+/// The `github_app` rules of `rows`, freshly minted.
+async fn resolve_rows(
+    rows: &[Row],
+    github: Option<&dyn AppTokens>,
+    now_ms: u64,
+) -> Result<Vec<CredentialRule>, ApiError> {
+    let tokens = github_tokens(rows, github, now_ms).await?;
+    let mut rules = Vec::with_capacity(rows.len());
+    for row in rows {
+        let id = text(row, "id").map_err(db_error)?;
+        let host = text(row, "host").map_err(db_error)?;
+        let paths = paths_of(row, &id)?;
+        let token = token_for(&tokens, &host, &paths, &id)?;
+        rules.push(CredentialRule {
+            value: Some(token.token.clone()),
+            expires_ms: Some(token.expires_ms),
+            header: text(row, "header").map_err(db_error)?,
+            format: text(row, "format").map_err(db_error)?,
+            secret: None,
+            id,
+            host,
+            paths,
         });
     }
     Ok(rules)

@@ -12,7 +12,6 @@ use super::admission::{self, Limits};
 use crate::audit::{self, Event};
 use crate::auth::Principal;
 use crate::db::{Db, DbError, Param, Role};
-use crate::secrets::envelope::Keyring;
 use crate::threads::ApiError;
 use crate::workspace_do::credential::{
     RunnerOptions, SandboxMachines, start_runner_with, stop_runner,
@@ -203,14 +202,14 @@ pub async fn get(db: &impl Db, caller: &Principal, workspace_id: &str) -> Result
 /// [`super::launch`]) is stored on the row for [`super::launch::launch`] to start once the
 /// workspace runs. Admin; audited.
 #[allow(clippy::too_many_arguments)]
-pub async fn create<M, W>(
+pub async fn create<'s, M, W>(
     db: &impl Db,
     machines: &M,
     workspace: &W,
     caller: &Principal,
     body: &Value,
     limits: Limits,
-    keys: Option<&Keyring>,
+    keys: impl Into<crate::credentials::Sources<'s>>,
     workspace_id: &str,
     now_ms: u64,
     request_id: &str,
@@ -260,7 +259,7 @@ where
         Some(source) => {
             let source = source.as_str().ok_or_else(|| {
                 ApiError::invalid_request(
-                    "github must be org_credential:<name> or secrets_store:<name>",
+                    "github must be org_credential:<name>, secrets_store:<name> or github_app",
                 )
             })?;
             let bindings = super::repos::bindings(&repos, source);
@@ -379,7 +378,15 @@ where
         sleep_after_ms,
     };
     admit_and_start(
-        db, machines, workspace, caller, run, limits, keys, now_ms, request_id,
+        db,
+        machines,
+        workspace,
+        caller,
+        run,
+        limits,
+        keys.into(),
+        now_ms,
+        request_id,
     )
     .await
 }
@@ -387,14 +394,14 @@ where
 /// `POST /v1/workspaces/{id}/start`: starts a queued or stopped workspace again (admission
 /// first). Admin.
 #[allow(clippy::too_many_arguments)]
-pub async fn start<M, W>(
+pub async fn start<'s, M, W>(
     db: &impl Db,
     machines: &M,
     workspace: &W,
     caller: &Principal,
     workspace_id: &str,
     limits: Limits,
-    keys: Option<&Keyring>,
+    keys: impl Into<crate::credentials::Sources<'s>>,
     now_ms: u64,
     request_id: &str,
 ) -> Result<Created, ApiError>
@@ -438,7 +445,15 @@ where
         sleep_after_ms: None,
     };
     admit_and_start(
-        db, machines, workspace, caller, run, limits, keys, now_ms, request_id,
+        db,
+        machines,
+        workspace,
+        caller,
+        run,
+        limits,
+        keys.into(),
+        now_ms,
+        request_id,
     )
     .await
 }
@@ -459,7 +474,7 @@ async fn admit_and_start<M, W>(
     caller: &Principal,
     run: Run<'_>,
     limits: Limits,
-    keys: Option<&Keyring>,
+    sources: crate::credentials::Sources<'_>,
     now_ms: u64,
     request_id: &str,
 ) -> Result<Created, ApiError>
@@ -480,7 +495,8 @@ where
         instance: Some(run.instance),
         sleep_after_ms: run.sleep_after_ms,
         egress: Some(run.egress),
-        keys,
+        keys: sources.keys,
+        github: sources.github,
     };
     let started = start_runner_with(
         db, machines, workspace, caller, id, options, now_ms, request_id,

@@ -40,21 +40,32 @@ changed.
 | 4 | M1A-010b | Wake on the next message | none |
 | 5 | M4-003 | Workspace from repos: a list of `{repo, branch?, issue?}`, one clone each | GitHub access to the chosen repos (below) |
 | 6 | M6-001 | Push and open one PR per changed repo (done) | same |
+| 6b | M6-001b | GitHub App access: short-lived installation tokens per workspace's repos, refreshed before they expire (done) | create the app and set its two secrets (docs/ops/github-app.md) |
 | 7 | M1A-012, M1A-011 | Checkpoints per turn; previews | none |
 | 8 | M4-007b | Launch a task with the workspace: `POST /v1/workspaces` with a prompt starts the first task on its sandbox machine (done) | none |
 | 9 | M7-012 | App screens: new workspace (multi-repo picker), lifecycle, checkpoints, files, preview, egress | none |
 
 ## GitHub access
 
-Clone and push need a token for every chosen repo. It is held by the hub as an encrypted org
-credential (M2-002) and injected by the outbound handler only for those repos' paths. The
-sandbox never holds it. Two ways to get one:
+Clone, push and pull requests need a token for every chosen repo, injected by the outbound
+handler only for those repos' paths. The sandbox never holds it. Jacob chose the **GitHub App**
+(2026-12-20), built in M6-001b:
 
-- **GitHub App** (recommended): it is installed on the repos or the org. The hub mints a
-  short-lived installation token per workspace, scoped to that workspace's repos, and the PRs
-  show as the app's. Jacob creates the app once and saves its private key with the hub.
-- **Fine-grained personal access token:** quicker to set up, but long-lived, and every PR shows
-  as Jacob's. It is scoped to the repos in GitHub's settings.
+- A workspace made with `"github": "github_app"` gets bindings of source `github_app` for its
+  repos. At every start and wake the A2A Worker signs an app JWT (RS256, WebCrypto), finds the
+  app's installation for each repo owner and mints one installation token per owner, for
+  exactly that owner's chosen repos, with `contents: write`, `pull_requests: write`,
+  `issues: read`, `metadata: read`. PRs show as the app's.
+- Tokens last an hour. The Workspace Worker's outbound handler asks the A2A Worker for fresh ones
+  5 minutes before they run out (`POST /internal/workspaces/{id}/credentials/refresh`, over a new
+  `A2A` service binding the sandbox cannot reach), with a refresh grant that holds only for the
+  workspace's current sandbox credential (until its next start, wake or stop, at most 12 hours).
+- Nothing is stored: no token in D1, logs, the audit log or any answer.
+- The app is configured on the A2A Worker: secret `GITHUB_APP_PRIVATE_KEY` (the `.pem` as
+  GitHub gives it) and `GITHUB_APP_ID`. Owner steps: docs/ops/github-app.md.
 
-The build goes up to the point where only the credential is missing, then waits for Jacob's
-choice.
+A fine-grained personal access token still works as an org credential
+(`"github": "org_credential:<name>"`), but it is long-lived and every PR shows as its owner's.
+
+Live check still to do: create the app, set the two values, and start a workspace on a real
+repo.

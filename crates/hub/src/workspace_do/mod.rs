@@ -164,12 +164,18 @@ pub struct StartRequest {
     /// logs or returns them; every start and wake sends them again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub credentials: Option<Vec<CredentialRule>>,
+    /// What lets the outbound handler ask for fresh GitHub App tokens before those in
+    /// `credentials` expire (M6-001b). Like them, never stored, logged or returned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential_refresh: Option<crate::github::app::RefreshGrant>,
 }
 
 /// `CredentialRule` (types.ts): one credential the outbound handler injects for HTTPS requests to
 /// `host` whose path matches one of `paths`, as `header: format` with the value in `format`'s
 /// placeholder. Exactly one of `value` (an org credential the hub decrypted) and `secret` (a
-/// Secrets Store secret's name, read by the Workspace Worker). Its `Debug` never shows `value`.
+/// Secrets Store secret's name, read by the Workspace Worker). `expires_ms` (`expiresMs`) is set
+/// on a GitHub App token (M6-001b): when it stops working, so the outbound handler refreshes it
+/// first. Its `Debug` never shows `value`.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CredentialRule {
     pub id: String,
@@ -181,6 +187,8 @@ pub struct CredentialRule {
     pub value: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secret: Option<String>,
+    #[serde(rename = "expiresMs", default, skip_serializing_if = "Option::is_none")]
+    pub expires_ms: Option<u64>,
 }
 
 impl fmt::Debug for CredentialRule {
@@ -193,6 +201,7 @@ impl fmt::Debug for CredentialRule {
             .field("format", &self.format)
             .field("value", &self.value.as_ref().map(|_| "<redacted>"))
             .field("secret", &self.secret)
+            .field("expires_ms", &self.expires_ms)
             .finish()
     }
 }
@@ -293,6 +302,13 @@ pub struct WakeRequest {
     /// As for start: the credentials to inject, never stored by the DO.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub credentials: Option<Vec<CredentialRule>>,
+    /// As for start (M6-001b).
+    #[serde(
+        rename = "credentialRefresh",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub credential_refresh: Option<crate::github::app::RefreshGrant>,
 }
 
 /// `WakeResponse`.

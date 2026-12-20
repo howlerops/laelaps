@@ -170,7 +170,12 @@ export class CloudflareSandbox implements SandboxPort {
       throw new SandboxPortError("sandbox_error", "the outbound handler is not configured: refusing to start with egress rules");
     }
     await this.#backup.intercept();
-    const handler = this.#egress({ workspace: this.#workspace, allow: outbound.allow, rules: outbound.rules });
+    const handler = this.#egress({
+      workspace: this.#workspace,
+      allow: outbound.allow,
+      rules: outbound.rules,
+      ...(outbound.refresh ? { refresh: outbound.refresh } : {}),
+    });
     await this.#c.interceptOutboundHttps("*", handler);
     await this.#c.interceptAllOutboundHttp(handler);
   }
