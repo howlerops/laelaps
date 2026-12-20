@@ -49,7 +49,7 @@ mod subagents;
 pub use subagents::{CreateChildBody, DelegateBody};
 
 /// The longest title a client may set (`POST /v1/threads`, `PATCH /v1/threads/{id}`).
-const MAX_TITLE_CHARS: usize = 200;
+pub const MAX_TITLE_CHARS: usize = 200;
 
 /// `PATCH /v1/threads/{id}` body (client-api.md §5.2): a new title and/or the archive flag.
 #[derive(Debug, Clone, PartialEq, Deserialize)]

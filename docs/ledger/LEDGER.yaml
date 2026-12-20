@@ -22,7 +22,7 @@ phase_order: [P0, P1, P2, P3, P4, P5, P6, P7]
 milestone_order: [M0, M1a, M1b, M2, M2b, M3, M4, M5, M5c, M5b, M6, M7] # M7 = rev 7 proposal (docs/PLAN-rev7-omp-herdr-nsh.md)
 # The current goal (docs/goals/cloud-only.md, Jacob 2026-12-19): start a task from the phone with no computer, end at one PR per
 # changed repo. These items go first, in this order, ahead of phase order.
-goal: { name: cloud-only, doc: docs/goals/cloud-only.md, order: [M4-002, M1A-010, M4-004, M1A-010b, M4-003, M6-001, M1A-012, M1A-011, M4-007, M7-012] }
+goal: { name: cloud-only, doc: docs/goals/cloud-only.md, order: [M4-002, M1A-010, M4-004, M1A-010b, M4-003, M6-001, M1A-012, M1A-011, M4-007b, M7-012] }
 items:
   # ════════════════════════ M0 — foundations, specs, tracer bullet; Workspace DO + sandbox spikes ════════════════════════
   - id: M0-001
@@ -5785,6 +5785,48 @@ items:
       - 'Depends on M2-004 (P5, agent registry): an intentional later-phase dependency, so this item lands once M2-004 is done'
     verify:
       - 'cargo test -p hub --test managed'
+
+  - id: M4-007b
+    title: 'Launch a task with a cloud workspace: POST /v1/workspaces with a prompt starts the first task on its sandbox machine'
+    milestone: M4
+    phase: P4
+    deps: [M4-003, M1A-010b]
+    status: done
+    evidence: 'POST /v1/workspaces takes an optional task {prompt (1 to 32 KiB, not blank), title? (1-200 chars), agent? (harness id, default omp: POST /v1/threads has no default), permission_mode? (plan, default, acceptEdits, bypassPermissions)}, checked by workspaces::launch::parse_task before anything is written (400, nothing created) and stored on the row (migration 0041: pending_task JSON, launch_thread_id). After create or POST .../start answers Started, the A2A Worker runs launch_started: the thread is made on the sandbox machine (credential::sandbox_machine_id) exactly as POST /v1/threads makes one, through the checks, host mapping and thread.create audit now shared as dispatch::claim_thread (threads::routes::create_inner calls it too, same order and answers), then the Thread DO create (a2a::Threads, the A2A routes'' ThreadDo by script_name) with workspace {path: /workspace, spawn: same_dir} and the prompt as its first task, so its dispatch waits in the machine''s outbox until the runner''s hello. Thread id, task id and idempotency key are derived from org and workspace, so a retry reaches the same thread; pending_task is cleared once the thread exists. The answer adds thread_id and task_id; a queued workspace (429) keeps the task and the start that admits it launches it, later starts launch nothing; a launch that fails after the start answers 201 with launch_error and keeps the task for a stop and start. GET and list show machine_id and launch_thread_id; workspace.create audit says task true or false. Every start and wake of a workspace with a task (pending or launched) also gives the runner SM_LAUNCH_THREAD, the launch thread id (workspaces::repos::env_value now returns RunnerPlan {repos, launch_thread}; credential::with_repos adds both). Runner: sidecar::repo::spawn_from_env now returns a Readiness (a tokio watch gate opened when prepare ends, also on panic; open at once with no plan); take_seed gives seed.md to one task, recorded in repos/seed.used (kept by the sleep backup), the same task again on redelivery and no other; launch_thread_from_env reads SM_LAUNCH_THREAD. server::launch::Launch (sandbox only, Options.launch = SandboxLaunch {repos_ready, launch_thread}) seeds only a dispatch of the launch thread (with no launch thread, a workspace made without a task, the first task the sandbox gets), and holds every dispatch and prompt, and later commands of a held thread, until the repos are ready or 10 minutes pass, then hands them on in order (at the bound with a warning and a note before the first prompt); Router::dispatch prepends the seed. Wrangler: none added; the A2A Worker already binds THREAD and MACHINE (default and production) and the Thread DO queues NOTIFY and pushes to the Machine DO from the hub''s own env. Tests: cargo test -p hub --test workspace_launch (8, with SM_LAUNCH_THREAD at start, start from the queue and wake), hub workspaces::launch unit (4), sidecar repo (5 new), runner server::launch (8); cargo test -p hub 589 pass, sidecar 180 (2 ignored), runner 376 (1 ignored), protocol 217; clippy clean (hub, sidecar, runner all targets; hub wasm32). Paths differ: also crates/hub/src/dispatch/mod.rs, crates/hub/src/threads/routes.rs, crates/hub/src/threads/core.rs (MAX_TITLE_CHARS pub), crates/hub/src/workspace_do/routes.rs, crates/hub/src/db/mod.rs, crates/runner/src/main.rs, crates/runner/src/server/{mod,router}.rs, crates/hub/src/workspaces/repos.rs, crates/hub/src/workspace_do/credential.rs, crates/runner/tests/{server_mode,trust}.rs (launch: None). Not tested here: a live launch on the preview deploy (Thread DO reached from the A2A Worker by script_name, dispatch delivered to a real sandbox runner after its clones). Hub gzip +181 (local wasm-release: 1,027,807 to 1,027,988).'
+    paths:
+      - 'crates/hub/src/workspaces/launch.rs'
+      - 'crates/hub/src/workspaces/create.rs'
+      - 'crates/hub/src/workspaces/mod.rs'
+      - 'crates/hub/src/dispatch/mod.rs'
+      - 'crates/hub/src/threads/routes.rs'
+      - 'crates/hub/src/workspace_do/routes.rs'
+      - 'crates/hub/src/workspace_do/credential.rs'
+      - 'crates/hub/src/workspaces/repos.rs'
+      - 'crates/hub/migrations/0041_workspace_launch.sql'
+      - 'crates/hub/tests/workspace_launch.rs'
+      - 'crates/sidecar/src/repo/mod.rs'
+      - 'crates/sidecar/src/repo/tests.rs'
+      - 'crates/runner/src/server/launch.rs'
+      - 'crates/runner/src/server/router.rs'
+      - 'crates/runner/src/server/mod.rs'
+      - 'crates/runner/src/main.rs'
+      - 'docs/specs/client-api.md'
+      - 'docs/goals/cloud-only.md'
+    context:
+      - 'docs/goals/cloud-only.md'
+      - 'docs/specs/client-api.md §5.2 (POST /v1/threads), §5.18 (cloud workspaces)'
+      - 'crates/hub/src/workspaces (M4-002, M4-003), crates/sidecar/src/repo (M4-003)'
+    acceptance:
+      - 'POST /v1/workspaces with task {prompt, title?, agent?, permission_mode?} makes, once the workspace is started, a thread hosted on its sandbox machine with workspace /workspace (same_dir) and one queued dispatch carrying the prompt, through the same checks, host mapping and audit as POST /v1/threads; the answer adds thread_id and task_id'
+      - 'A queued workspace (429) stores the task; the start that admits it makes the thread once, and no later start makes another'
+      - 'A bad task (empty or blank prompt, over 32 KiB, bad agent, mode or title) is 400 and nothing is written; no task leaves create as before'
+      - 'GET /v1/workspaces/{id} returns machine_id and launch_thread_id'
+      - 'In the sandbox the runner holds a dispatch or prompt until the repos are cloned (at most 10 minutes, then goes on and says so), and the issue seed goes before the launch thread''s first prompt once (the hub names the launch thread in SM_LAUNCH_THREAD at every start and wake)'
+    verify:
+      - 'cargo test -p hub --test workspace_launch'
+      - 'cargo test -p hub --lib workspaces::launch'
+      - 'cargo test -p sidecar repo::'
+      - 'cargo test -p runner --lib server::launch'
 
   - id: M4-008
     title: 'Auto-allow presets evaluated in the sidecar'

@@ -351,3 +351,81 @@ fn the_clone_url_and_args_never_hold_a_credential() {
     assert_eq!(args[dash + 1], "https://github.com/acme/app.git");
     assert!(!key_shaped(&args.join(" ")));
 }
+
+// ---- M4-007b: readiness and the seed of the launch thread -------------------------------------
+
+#[tokio::test]
+async fn readiness_opens_when_the_signal_is_dropped() {
+    assert!(Readiness::ready().is_ready());
+    let (signal, mut readiness) = Readiness::pending();
+    let mut other = readiness.clone();
+    assert!(!readiness.is_ready());
+    let waiting = tokio::spawn(async move {
+        other.wait().await;
+        other.is_ready()
+    });
+    tokio::task::yield_now().await;
+    assert!(!waiting.is_finished());
+    drop(signal);
+    assert!(waiting.await.unwrap());
+    readiness.wait().await;
+    assert!(readiness.is_ready());
+}
+
+#[tokio::test]
+async fn a_prepare_that_panics_still_opens_the_gate() {
+    let (signal, mut readiness) = Readiness::pending();
+    let joined = std::thread::spawn(move || {
+        let _open_when_done = signal;
+        panic!("prepare failed");
+    })
+    .join();
+    assert!(joined.is_err());
+    readiness.wait().await;
+    assert!(readiness.is_ready());
+}
+
+#[test]
+fn the_seed_goes_to_the_first_task_only_and_again_to_that_task() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let meta = dir.path();
+    // No seed: nothing, and nothing recorded.
+    assert_eq!(take_seed(meta, "th_1", "tk_1"), None);
+    assert!(!meta.join(SEED_USED_FILE).exists());
+
+    std::fs::write(meta.join(SEED_FILE), "Work on this GitHub issue.\n").unwrap();
+    assert_eq!(
+        take_seed(meta, "th_1", "tk_1").as_deref(),
+        Some("Work on this GitHub issue.\n")
+    );
+    // The same dispatch delivered again: the same text.
+    assert_eq!(
+        take_seed(meta, "th_1", "tk_1").as_deref(),
+        Some("Work on this GitHub issue.\n")
+    );
+    // Any other task, in this thread or another: none.
+    assert_eq!(take_seed(meta, "th_1", "tk_2"), None);
+    assert_eq!(take_seed(meta, "th_2", "tk_9"), None);
+}
+
+#[test]
+fn a_blank_seed_is_no_seed() {
+    let dir = tempfile::TempDir::new().unwrap();
+    std::fs::write(dir.path().join(SEED_FILE), " \n").unwrap();
+    assert_eq!(take_seed(dir.path(), "th_1", "tk_1"), None);
+    assert!(!dir.path().join(SEED_USED_FILE).exists());
+}
+
+#[test]
+fn the_launch_thread_is_read_from_the_env_when_it_is_an_id() {
+    let env = |value: &'static str| {
+        move |name: &str| (name == LAUNCH_THREAD_ENV).then(|| value.to_owned())
+    };
+    assert_eq!(
+        launch_thread_from_env(env("th_0123abcd")).as_deref(),
+        Some("th_0123abcd")
+    );
+    assert_eq!(launch_thread_from_env(env("")), None);
+    assert_eq!(launch_thread_from_env(env("not an id")), None);
+    assert_eq!(launch_thread_from_env(|_: &str| None), None);
+}

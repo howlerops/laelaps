@@ -885,18 +885,20 @@ a `404` puts the defaults back and forgets that copy. A layout's keys include `s
 
 ### 5.18 Cloud workspaces
 
-M4-002 (repos: M4-003). Served by the A2A Worker; the hub forwards these paths (docs/spikes/hub-size.md).
+M4-002 (repos: M4-003; launch with a task: M4-007b). Served by the A2A Worker; the hub forwards these paths (docs/spikes/hub-size.md).
 
 | Route | Auth | Answer |
 | --- | --- | --- |
-| `POST /v1/workspaces` `{name, image?, instance?, egress?, sleep_after_ms?, credentials?, repos?, github?}` | admin; audited `workspace.create` | `201 {workspace, runner}` started, or `429 {error: "queued", position, workspace}` |
+| `POST /v1/workspaces` `{name, image?, instance?, egress?, sleep_after_ms?, credentials?, repos?, github?, task?}` | admin; audited `workspace.create` (and `thread.create` for a task's thread) | `201 {workspace, runner, thread_id?, task_id?, launch_error?}` started, or `429 {error: "queued", position, workspace}` |
 | `GET /v1/workspaces` | viewer | `{workspaces: [...]}`, newest first, archived left out |
 | `GET /v1/workspaces/{id}` | viewer | one workspace |
-| `POST /v1/workspaces/{id}/start` | admin | as create: `201` or `429` |
+| `POST /v1/workspaces/{id}/start` | admin | as create: `201` (with `thread_id` and `task_id` when it launches the workspace's task) or `429` |
 | `DELETE /v1/workspaces/{id}` | admin; audited | stops the sandbox, revokes its credential, archives the workspace |
 
 A workspace is `{workspace_id, name, status, instance, egress, run_state, image_tag, created_at,
-repos}`.
+repos, machine_id, launch_thread_id}`. `machine_id` is its sandbox machine (the runner's, and
+the host of its threads); `launch_thread_id` is the thread of the task it was launched with, or
+`null`.
 
 - `instance`: `lite`, `basic`, `standard-1`, `standard-2` (default), `standard-3` or
   `standard-4`; anything else is `400`.
@@ -937,6 +939,26 @@ repos}`.
   to those repos and no others. A `credentials` id that clashes with these, or more than 32
   bindings in all, is `400`. Without `github` no binding is written: public repos still clone and
   a private one fails and is reported.
+- `task` (M4-007b): the workspace's first task, `{prompt, title?, agent?, permission_mode?}`;
+  missing or `null` is none. `prompt` is text of 1 to 32 KiB (32,768 bytes), not blank; `title`
+  1-200 characters (trimmed); `agent` a harness id of 1-128 `[A-Za-z0-9_:.-]`, default `omp` (the
+  sandbox image's harness; `POST /v1/threads` has no default); `permission_mode` one of `plan`,
+  `default`, `acceptEdits`, `bypassPermissions` (default `default`, capped by the runner's own
+  mode as for any thread). Anything else is `400` and nothing is written. Once the workspace is
+  started, the hub makes a thread on its sandbox machine (`machine_id`) exactly as
+  `POST /v1/threads` (§5.2) would, the caller as author: workspace `{path: "/workspace", spawn:
+  "same_dir"}` and the prompt as its first task. The `dispatch` waits in the machine's queue
+  until the runner's `hello`, as for any offline machine. The answer adds `thread_id` and
+  `task_id`. A queued workspace (`429`) keeps the task, and the `POST .../start` that admits it
+  makes the thread (and answers with its ids); later starts make none. The thread and task ids
+  are derived from the workspace, so a retried launch reaches the same thread. A launch that
+  fails after the start leaves the workspace running with its task kept and answers `201` with
+  `launch_error: {error, message}`; stopping and starting the workspace tries again. In the
+  sandbox, the runner holds the thread's first prompt until the repos are cloned (at most 10
+  minutes; past that it goes on and the prompt says so), and puts the issue seed (from the
+  repos' `issue`s) before the launch thread's first prompt, once. Every start and wake of a
+  workspace with a task gives the runner the launch thread's id as `SM_LAUNCH_THREAD`, beside
+  `SM_REPOS`; a workspace made without one has none, and its seed goes to its first task.
 
 #### Credential bindings (M4-004)
 

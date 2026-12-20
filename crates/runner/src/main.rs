@@ -277,6 +277,7 @@ async fn run_rc(args: &[String]) -> Result<()> {
             let _ = out.flush();
         })),
         asker,
+        launch: None,
     };
     server::run_announcing(options, session_started, async {
         let _ = tokio::signal::ctrl_c().await;
@@ -315,7 +316,8 @@ async fn run_sandbox(login: runner::login::Login) -> Result<()> {
     // their own, so the tunnel below does not wait. A wake finds them restored and skips them.
     // The report and the first prompt go to the runner's state (`repos/`), which the harness
     // cannot write and the sleep backup keeps.
-    let _ = sidecar::repo::spawn_from_env(
+    // M4-007b: the first prompts wait until the clones are done (`server::launch`).
+    let repos_ready = sidecar::repo::spawn_from_env(
         workspace.clone(),
         state_dir.join("repos"),
         Some(runner::host::HARNESS_USER.to_owned()),
@@ -337,6 +339,10 @@ async fn run_sandbox(login: runner::login::Login) -> Result<()> {
         timing: Timing::default(),
         signin: None,
         asker: None,
+        launch: Some(server::SandboxLaunch {
+            repos_ready,
+            launch_thread: sidecar::repo::launch_thread_from_env(|name| std::env::var(name).ok()),
+        }),
     };
     server::run(options, async {
         let mut term =

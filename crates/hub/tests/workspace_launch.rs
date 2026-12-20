@@ -1,0 +1,868 @@
+//! M4-007b: `POST /v1/workspaces` with a `task` launches it as the first task of a thread on the
+//! workspace's sandbox machine, over the real D1 schema (an in-memory SQLite with every
+//! migration), a Machine DO core in memory, the fake Workspace DO and the Thread DOs' own core in
+//! memory (the same `api::handle` the Thread DO runs). The fixtures are those of
+//! `tests/workspaces.rs`.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::future::{Future, ready};
+use std::pin::pin;
+use std::task::{Context, Poll, Waker};
+
+use hub::auth::Principal;
+use hub::db::queries::{self as q, NewOrg, NewUser};
+use hub::db::{Db, DbError, MIGRATIONS, Param, Role, Row};
+use hub::machines::core::MachineCore;
+use hub::machines::store::MemoryStore;
+use hub::threads::api::{self, ApiRequest};
+use hub::threads::{ApiError, ThreadCore};
+use hub::workspace_do::credential::{Rotation, SandboxMachines, sandbox_machine_id};
+use hub::workspace_do::fake::FakeWorkspace;
+use hub::workspace_do::{StatusRequest, WorkspaceControl};
+use hub::workspaces::launch::{
+    DEFAULT_AGENT, LAUNCH_THREAD_ENV, PROMPT_MAX_BYTES, launch_ids, launch_started,
+};
+use hub::workspaces::{Created, Limits};
+use protocol::tunnel::Actor;
+use rusqlite::types::Value as SqlValue;
+use rusqlite::{Connection, params_from_iter};
+use serde_json::{Value, json};
+
+const NOW: u64 = 1_800_000_000_000;
+
+/// A [`Db`] over an in-memory SQLite with every migration applied in order.
+struct Fake {
+    conn: RefCell<Connection>,
+}
+
+impl Fake {
+    fn new() -> Self {
+        let conn = Connection::open_in_memory().expect("open in-memory sqlite");
+        conn.pragma_update(None, "foreign_keys", true)
+            .expect("enable foreign keys, as D1 does");
+        for (name, sql) in MIGRATIONS {
+            conn.execute_batch(sql)
+                .unwrap_or_else(|error| panic!("migration {name} failed: {error}"));
+        }
+        Self {
+            conn: RefCell::new(conn),
+        }
+    }
+
+    fn run_execute(&self, sql: &str, params: &[Param]) -> Result<u64, DbError> {
+        let conn = self.conn.borrow();
+        let mut statement = conn.prepare(sql).map_err(backend)?;
+        let changed = statement
+            .execute(params_from_iter(bind(params)))
+            .map_err(backend)?;
+        Ok(changed as u64)
+    }
+
+    fn run_query(&self, sql: &str, params: &[Param]) -> Result<Vec<Row>, DbError> {
+        let conn = self.conn.borrow();
+        let mut statement = conn.prepare(sql).map_err(backend)?;
+        let names: Vec<String> = statement
+            .column_names()
+            .map(|name| name.to_string())
+            .collect();
+        let mut rows = statement
+            .query(params_from_iter(bind(params)))
+            .map_err(backend)?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next().map_err(backend)? {
+            let mut object = Row::new();
+            for (index, name) in names.iter().enumerate() {
+                let value: SqlValue = row.get(index).map_err(backend)?;
+                object.insert(name.clone(), to_json(value));
+            }
+            out.push(object);
+        }
+        Ok(out)
+    }
+}
+
+fn backend(error: rusqlite::Error) -> DbError {
+    DbError::Backend(error.to_string())
+}
+
+fn bind(params: &[Param]) -> Vec<SqlValue> {
+    params
+        .iter()
+        .map(|param| match param {
+            Param::Null => SqlValue::Null,
+            Param::Int(value) => SqlValue::Integer(*value),
+            Param::Real(value) => SqlValue::Real(*value),
+            Param::Text(text) => SqlValue::Text(text.clone()),
+        })
+        .collect()
+}
+
+fn to_json(value: SqlValue) -> Value {
+    match value {
+        SqlValue::Null | SqlValue::Blob(_) => Value::Null,
+        SqlValue::Integer(value) => json!(value),
+        SqlValue::Real(value) => json!(value),
+        SqlValue::Text(text) => Value::String(text),
+    }
+}
+
+impl Db for Fake {
+    fn execute(&self, sql: &str, params: &[Param]) -> impl Future<Output = Result<u64, DbError>> {
+        ready(self.run_execute(sql, params))
+    }
+
+    fn query(
+        &self,
+        sql: &str,
+        params: &[Param],
+    ) -> impl Future<Output = Result<Vec<Row>, DbError>> {
+        ready(self.run_query(sql, params))
+    }
+}
+
+/// Drive a future that only ever returns `Ready` (the fake's). No runtime needed.
+fn block_on<F: Future>(future: F) -> F::Output {
+    let mut future = pin!(future);
+    let mut context = Context::from_waker(Waker::noop());
+    match future.as_mut().poll(&mut context) {
+        Poll::Ready(output) => output,
+        Poll::Pending => panic!("the in-memory fake never returns Pending"),
+    }
+}
+
+/// The Machine DOs, in memory: the same core the Worker's Machine DO runs.
+#[derive(Default)]
+struct Machines {
+    cores: RefCell<HashMap<String, MachineCore<MemoryStore>>>,
+}
+
+impl SandboxMachines for Machines {
+    fn rotate(&self, rotation: &Rotation<'_>) -> impl Future<Output = Result<(), ApiError>> {
+        let mut cores = self.cores.borrow_mut();
+        let core = cores
+            .entry(rotation.machine_id.to_owned())
+            .or_insert_with(|| MachineCore::open(MemoryStore::new()).expect("open"));
+        // The same calls, in the same order, as the Machine DO's `provision`.
+        core.rotate_credential(
+            rotation.machine_id,
+            rotation.org_id,
+            rotation.credential_hash,
+            rotation.keep_resume,
+        )
+        .expect("provision");
+        core.set_paired_user(rotation.paired_user_id)
+            .expect("paired user");
+        core.set_credential_expiry(Some(rotation.expires_ms))
+            .expect("expiry");
+        core.set_workspace(Some(rotation.workspace_id))
+            .expect("workspace");
+        ready(Ok(()))
+    }
+
+    fn revoke(&self, machine_id: &str) -> impl Future<Output = Result<(), ApiError>> {
+        if let Some(core) = self.cores.borrow_mut().get_mut(machine_id) {
+            core.revoke(NOW).expect("revoke");
+        }
+        ready(Ok(()))
+    }
+}
+
+/// A workspace whose start can be made to fail, or to refuse its image as the Workspace Worker
+/// refuses one it cannot resolve.
+struct Workspace {
+    inner: FakeWorkspace,
+    fail_start: bool,
+    refuse_image: bool,
+}
+
+impl WorkspaceControl for Workspace {
+    async fn start(
+        &self,
+        req: hub::workspace_do::StartRequest,
+    ) -> Result<hub::workspace_do::StartResponse, hub::workspace_do::WorkspaceError> {
+        if self.refuse_image {
+            return Err(hub::workspace_do::WorkspaceError::new(
+                hub::workspace_do::ErrorCode::InvalidArgument,
+                format!("image {:?} is not a configured image", req.image),
+            ));
+        }
+        if self.fail_start {
+            return Err(hub::workspace_do::WorkspaceError::new(
+                hub::workspace_do::ErrorCode::SandboxError,
+                "no capacity",
+            ));
+        }
+        self.inner.start(req).await
+    }
+    async fn touch(
+        &self,
+        req: hub::workspace_do::TouchRequest,
+    ) -> Result<hub::workspace_do::TouchResponse, hub::workspace_do::WorkspaceError> {
+        self.inner.touch(req).await
+    }
+    async fn wake(
+        &self,
+        req: hub::workspace_do::WakeRequest,
+    ) -> Result<hub::workspace_do::WakeResponse, hub::workspace_do::WorkspaceError> {
+        if self.fail_start {
+            return Err(hub::workspace_do::WorkspaceError::new(
+                hub::workspace_do::ErrorCode::SandboxError,
+                "no capacity",
+            ));
+        }
+        self.inner.wake(req).await
+    }
+    async fn stop(
+        &self,
+        req: hub::workspace_do::StopRequest,
+    ) -> Result<hub::workspace_do::StopResponse, hub::workspace_do::WorkspaceError> {
+        self.inner.stop(req).await
+    }
+    async fn status(
+        &self,
+        req: StatusRequest,
+    ) -> Result<hub::workspace_do::StatusResponse, hub::workspace_do::WorkspaceError> {
+        self.inner.status(req).await
+    }
+    async fn snapshot(
+        &self,
+        req: hub::workspace_do::SnapshotRequest,
+    ) -> Result<hub::workspace_do::SnapshotResponse, hub::workspace_do::WorkspaceError> {
+        self.inner.snapshot(req).await
+    }
+    async fn restore(
+        &self,
+        req: hub::workspace_do::RestoreRequest,
+    ) -> Result<hub::workspace_do::RestoreResponse, hub::workspace_do::WorkspaceError> {
+        self.inner.restore(req).await
+    }
+    async fn backup(
+        &self,
+        req: hub::workspace_do::BackupRequest,
+    ) -> Result<hub::workspace_do::BackupResponse, hub::workspace_do::WorkspaceError> {
+        self.inner.backup(req).await
+    }
+    async fn restore_backup(
+        &self,
+        req: hub::workspace_do::RestoreBackupRequest,
+    ) -> Result<hub::workspace_do::RestoreBackupResponse, hub::workspace_do::WorkspaceError> {
+        self.inner.restore_backup(req).await
+    }
+    async fn exec(
+        &self,
+        req: hub::workspace_do::ExecRequest,
+    ) -> Result<hub::workspace_do::ExecResponse, hub::workspace_do::WorkspaceError> {
+        self.inner.exec(req).await
+    }
+    async fn preview(
+        &self,
+        req: hub::workspace_do::PreviewRequest,
+    ) -> Result<hub::workspace_do::PreviewResponse, hub::workspace_do::WorkspaceError> {
+        self.inner.preview(req).await
+    }
+}
+
+fn workspace() -> Workspace {
+    Workspace {
+        inner: FakeWorkspace::new(),
+        fail_start: false,
+        refuse_image: false,
+    }
+}
+fn seeded() -> Fake {
+    let db = Fake::new();
+    block_on(async {
+        q::insert_org(
+            &db,
+            NewOrg {
+                id: "org_acme",
+                slug: "acme",
+                name: "Acme",
+            },
+        )
+        .await
+        .unwrap();
+        for (id, name) in [("u_ann", "Ann"), ("u_bob", "Bob")] {
+            q::insert_user(
+                &db,
+                NewUser {
+                    id,
+                    github_login: None,
+                    display_name: name,
+                },
+            )
+            .await
+            .unwrap();
+        }
+        q::set_member_role(&db, "org_acme", "u_ann", Role::Owner)
+            .await
+            .unwrap();
+        q::set_member_role(&db, "org_acme", "u_bob", Role::Member)
+            .await
+            .unwrap();
+        for (id, user) in [("dev_u_ann", "u_ann"), ("dev_u_bob", "u_bob")] {
+            db.execute(
+                "INSERT INTO devices (id, org_id, user_id, name) VALUES (?, 'org_acme', ?, 'laptop')",
+                &[id.into(), user.into()],
+            )
+            .await
+            .unwrap();
+        }
+    });
+    db
+}
+
+fn principal(user: &str, role: Role) -> Principal {
+    Principal {
+        user_id: user.to_owned(),
+        device_id: format!("dev_{user}"),
+        org_id: "org_acme".to_owned(),
+        role,
+        display_name: user.to_owned(),
+        session_id: None,
+    }
+}
+
+fn owner() -> Principal {
+    principal("u_ann", Role::Owner)
+}
+
+fn register_default(db: &Fake) {
+    block_on(db.execute(
+        "INSERT INTO image_versions (org_id, tag, digest, sbom_r2_key, is_default) \
+         VALUES ('org_acme', 'v1', 'sha256:aaaa', 'sbom/x.json', 1)",
+        &[],
+    ))
+    .unwrap();
+}
+
+// ---- the Thread DOs ----------------------------------------------------------------------------
+
+/// The Thread DOs in memory: each thread's core behind the same HTTP surface the Thread DO serves
+/// (`api::handle`), reached at `POST /internal/threads/{id}/create` as the A2A Worker reaches it.
+#[derive(Default)]
+struct Threads {
+    cores: RefCell<HashMap<String, ThreadCore<hub::threads::MemoryStore>>>,
+    creates: std::cell::Cell<usize>,
+    down: std::cell::Cell<bool>,
+}
+
+impl Threads {
+    fn count(&self) -> usize {
+        self.cores.borrow().len()
+    }
+
+    /// The thread's unacked commands, as the Machine DO would be told of them.
+    fn commands(&self, thread_id: &str) -> Vec<Value> {
+        self.cores.borrow()[thread_id]
+            .pending_commands(100)
+            .expect("commands")
+    }
+
+    fn machine_of(&self, thread_id: &str) -> Option<String> {
+        self.cores.borrow()[thread_id].machine_id().expect("info")
+    }
+}
+
+impl hub::a2a::Threads for Threads {
+    fn create(
+        &self,
+        thread_id: &str,
+        body: &Value,
+        actor: &Actor,
+        idempotency_key: &str,
+    ) -> impl Future<Output = Result<(), ApiError>> {
+        self.creates.set(self.creates.get() + 1);
+        if self.down.get() {
+            return ready(Err(ApiError::internal("thread DO down")));
+        }
+        let mut cores = self.cores.borrow_mut();
+        let core = cores
+            .entry(thread_id.to_owned())
+            .or_insert_with(|| ThreadCore::new_in_memory(thread_id));
+        let request = ApiRequest {
+            method: "POST".to_owned(),
+            path: format!("/internal/threads/{thread_id}/create"),
+            query: Vec::new(),
+            actor: Some(actor.clone()),
+            idempotency_key: Some(idempotency_key.to_owned()),
+            body: body.clone(),
+            dev_fixtures: false,
+        };
+        let answer = api::handle(core, &request, NOW);
+        ready(if (200..300).contains(&answer.status) {
+            Ok(())
+        } else {
+            Err(ApiError::new(
+                answer.status,
+                "invalid_request",
+                answer.body.to_string(),
+            ))
+        })
+    }
+
+    fn prompt(
+        &self,
+        _thread_id: &str,
+        _body: &Value,
+        _actor: &Actor,
+        _idempotency_key: &str,
+    ) -> impl Future<Output = Result<(), ApiError>> {
+        ready(Err(ApiError::internal("a launch only creates")))
+    }
+
+    fn task_events(
+        &self,
+        _thread_id: &str,
+        _task_id: &str,
+    ) -> impl Future<Output = Result<hub::a2a::TaskLog, ApiError>> {
+        ready(Err(ApiError::internal("a launch only creates")))
+    }
+
+    fn spend(&self, _thread_id: &str) -> impl Future<Output = Result<f64, ApiError>> {
+        ready(Err(ApiError::internal("a launch only creates")))
+    }
+
+    fn cancel(
+        &self,
+        _thread_id: &str,
+        _task_id: &str,
+        _actor: &Actor,
+        _idempotency_key: &str,
+    ) -> impl Future<Output = Result<(), ApiError>> {
+        ready(Err(ApiError::internal("a launch only creates")))
+    }
+}
+
+// ---- the world ---------------------------------------------------------------------------------
+
+/// A world: the database with a default image, the machines and the threads.
+struct World {
+    db: Fake,
+    machines: Machines,
+    threads: Threads,
+    limits: Limits,
+}
+
+fn world(limits: Limits) -> World {
+    let db = seeded();
+    register_default(&db);
+    World {
+        db,
+        machines: Machines::default(),
+        threads: Threads::default(),
+        limits,
+    }
+}
+
+impl World {
+    /// `POST /v1/workspaces` as the A2A Worker serves it: create, then launch what started.
+    fn create(&self, ws: &Workspace, id: &str, body: Value) -> Result<Created, ApiError> {
+        let created = block_on(hub::workspaces::create(
+            &self.db,
+            &self.machines,
+            ws,
+            &owner(),
+            &body,
+            self.limits,
+            None,
+            id,
+            NOW,
+            "r",
+        ))?;
+        Ok(self.launch(id, created))
+    }
+
+    /// `POST /v1/workspaces/{id}/start`, the same way.
+    fn start(&self, ws: &Workspace, id: &str) -> Result<Created, ApiError> {
+        let created = block_on(hub::workspaces::start(
+            &self.db,
+            &self.machines,
+            ws,
+            &owner(),
+            id,
+            self.limits,
+            None,
+            NOW,
+            "r",
+        ))?;
+        Ok(self.launch(id, created))
+    }
+
+    fn launch(&self, id: &str, created: Created) -> Created {
+        block_on(launch_started(
+            &self.db,
+            &self.threads,
+            &owner(),
+            id,
+            created,
+            "r",
+        ))
+    }
+
+    fn stop(&self, ws: &Workspace, id: &str) {
+        block_on(hub::workspaces::stop(
+            &self.db,
+            &self.machines,
+            ws,
+            &owner(),
+            id,
+            false,
+            "r",
+        ))
+        .expect("stop");
+    }
+
+    fn get(&self, id: &str) -> Value {
+        block_on(hub::workspaces::get(&self.db, &owner(), id)).expect("get")
+    }
+
+    fn count(&self, sql: &str) -> i64 {
+        block_on(self.db.query(sql, &[]))
+            .unwrap()
+            .first()
+            .and_then(|row| row.values().next().cloned())
+            .and_then(|v| v.as_i64())
+            .unwrap_or_default()
+    }
+
+    fn row(&self, id: &str) -> Row {
+        block_on(
+            self.db
+                .query("SELECT * FROM workspaces WHERE id = ?", &[id.into()]),
+        )
+        .unwrap()
+        .into_iter()
+        .next()
+        .expect("the workspace row")
+    }
+}
+
+/// Room for exactly one `standard-2` (1 vCPU, 6 GiB).
+fn one_standard_2() -> Limits {
+    Limits {
+        vcpu_16ths: 16,
+        memory_mib: 6 * 1024,
+    }
+}
+
+fn with_task(name: &str, task: Value) -> Value {
+    json!({ "name": name, "task": task })
+}
+
+// ---- tests -------------------------------------------------------------------------------------
+
+#[test]
+fn a_create_with_a_task_starts_it_on_the_sandbox_machine_in_workspace() {
+    let w = world(Limits::default());
+    let ws = workspace();
+    let created = w
+        .create(
+            &ws,
+            "ws_a",
+            with_task(
+                "api",
+                json!({ "prompt": "Fix the flaky test", "title": "Flaky test" }),
+            ),
+        )
+        .expect("create");
+    assert_eq!(created.status(), 201);
+    let out = created.to_json();
+    let machine = sandbox_machine_id("org_acme", "ws_a");
+    let ids = launch_ids("org_acme", "ws_a");
+    assert_eq!(out["thread_id"], json!(ids.thread_id));
+    assert_eq!(out["task_id"], json!(ids.task_id));
+    assert_eq!(out["runner"]["machine_id"], json!(machine));
+    assert_eq!(out["workspace"]["machine_id"], json!(machine));
+    assert_eq!(out["workspace"]["launch_thread_id"], json!(ids.thread_id));
+    assert!(out.get("launch_error").is_none(), "{out}");
+
+    // One thread, hosted on the sandbox machine, with one queued dispatch carrying the prompt.
+    assert_eq!(w.threads.count(), 1);
+    assert_eq!(w.threads.machine_of(&ids.thread_id), Some(machine.clone()));
+    let commands = w.threads.commands(&ids.thread_id);
+    assert_eq!(commands.len(), 1, "{commands:?}");
+    let command = &commands[0]["command"];
+    assert_eq!(command["kind"], "dispatch", "{command}");
+    assert_eq!(commands[0]["machine_id"], json!(machine));
+    assert_eq!(command["thread_id"], json!(ids.thread_id));
+    assert_eq!(command["task_id"], json!(ids.task_id));
+    assert_eq!(command["agent"], DEFAULT_AGENT);
+    assert_eq!(
+        command["workspace"],
+        json!({ "path": "/workspace", "spawn": "same_dir" })
+    );
+    assert_eq!(command["permission_mode"], "default");
+    assert_eq!(
+        command["parts"],
+        json!([{ "type": "text", "text": "Fix the flaky test" }])
+    );
+    assert_eq!(command["author"]["id"], "u_ann");
+
+    // The thread belongs to the org and its machine, and its create is audited as a thread's.
+    let host = block_on(w.db.query(
+        "SELECT org_id, machine_id FROM thread_hosts WHERE thread_id = ?",
+        &[ids.thread_id.as_str().into()],
+    ))
+    .unwrap();
+    assert_eq!(host[0]["org_id"], "org_acme");
+    assert_eq!(host[0]["machine_id"], json!(machine));
+    assert_eq!(
+        w.count(&format!(
+            "SELECT COUNT(*) FROM audit_log WHERE action = 'thread.create' AND target_id = '{}'",
+            ids.thread_id
+        )),
+        1
+    );
+    assert_eq!(
+        w.count(
+            "SELECT COUNT(*) FROM audit_log WHERE action = 'workspace.create' \
+             AND json_extract(detail_json, '$.task') = 1"
+        ),
+        1
+    );
+
+    // The task left the row; GET shows the machine and the thread.
+    assert_eq!(w.row("ws_a")["pending_task"], Value::Null);
+    let got = w.get("ws_a");
+    assert_eq!(got["machine_id"], json!(machine));
+    assert_eq!(got["launch_thread_id"], json!(ids.thread_id));
+}
+
+#[test]
+fn the_agent_title_and_mode_given_reach_the_thread() {
+    let w = world(Limits::default());
+    let ws = workspace();
+    w.create(
+        &ws,
+        "ws_a",
+        with_task(
+            "api",
+            json!({ "prompt": "p", "agent": "claude", "permission_mode": "plan", "title": "T" }),
+        ),
+    )
+    .expect("create");
+    let ids = launch_ids("org_acme", "ws_a");
+    let command = &w.threads.commands(&ids.thread_id)[0]["command"];
+    assert_eq!(command["agent"], "claude");
+    assert_eq!(command["permission_mode"], "plan");
+}
+
+#[test]
+fn a_queued_workspace_keeps_its_task_and_its_start_makes_the_thread_once() {
+    let w = world(one_standard_2());
+    let (ws_a, ws_b) = (workspace(), workspace());
+    w.create(&ws_a, "ws_a", json!({ "name": "first" }))
+        .expect("first");
+    let queued = w
+        .create(
+            &ws_b,
+            "ws_b",
+            with_task("second", json!({ "prompt": "Ship it" })),
+        )
+        .expect("second");
+    assert_eq!(queued.status(), 429);
+    let out = queued.to_json();
+    assert!(out.get("thread_id").is_none(), "{out}");
+    assert_eq!(out["workspace"]["launch_thread_id"], Value::Null);
+    assert_eq!(w.threads.count(), 0);
+    assert_eq!(w.threads.creates.get(), 0);
+    let stored: Value =
+        serde_json::from_str(w.row("ws_b")["pending_task"].as_str().expect("stored task")).unwrap();
+    assert_eq!(
+        stored,
+        json!({ "prompt": "Ship it", "agent": DEFAULT_AGENT })
+    );
+    assert_eq!(w.get("ws_b")["launch_thread_id"], Value::Null);
+
+    // Still no room: the start queues again and makes nothing.
+    assert_eq!(w.start(&ws_b, "ws_b").expect("again").status(), 429);
+    assert_eq!(w.threads.creates.get(), 0);
+
+    // Room: the start that admits it makes the thread.
+    w.stop(&ws_a, "ws_a");
+    let started = w.start(&ws_b, "ws_b").expect("start");
+    assert_eq!(started.status(), 201);
+    let ids = launch_ids("org_acme", "ws_b");
+    assert_eq!(started.to_json()["thread_id"], json!(ids.thread_id));
+    assert_eq!(started.to_json()["task_id"], json!(ids.task_id));
+    assert_eq!(w.threads.count(), 1);
+    assert_eq!(w.threads.commands(&ids.thread_id).len(), 1);
+    assert_eq!(w.row("ws_b")["pending_task"], Value::Null);
+
+    // A second start (running: refused; stopped and started: no task left) makes no other.
+    assert_eq!(w.start(&ws_b, "ws_b").expect_err("running").status, 409);
+    w.stop(&ws_b, "ws_b");
+    let again = w.start(&ws_b, "ws_b").expect("start again");
+    assert_eq!(again.status(), 201);
+    assert!(again.to_json().get("thread_id").is_none());
+    assert_eq!(w.threads.creates.get(), 1);
+    assert_eq!(w.threads.commands(&ids.thread_id).len(), 1);
+    assert_eq!(w.get("ws_b")["launch_thread_id"], json!(ids.thread_id));
+}
+
+#[test]
+fn a_bad_task_is_refused_and_nothing_is_written() {
+    let w = world(Limits::default());
+    let ws = workspace();
+    let long = "x".repeat(PROMPT_MAX_BYTES + 1);
+    for task in [
+        json!("just text"),
+        json!({}),
+        json!({ "prompt": "" }),
+        json!({ "prompt": " \n " }),
+        json!({ "prompt": long }),
+        json!({ "prompt": "p", "agent": "" }),
+        json!({ "prompt": "p", "agent": "two words" }),
+        json!({ "prompt": "p", "agent": 7 }),
+        json!({ "prompt": "p", "permission_mode": "yolo" }),
+        json!({ "prompt": "p", "title": "" }),
+    ] {
+        let error = w
+            .create(&ws, "ws_a", with_task("api", task.clone()))
+            .expect_err(&task.to_string());
+        assert_eq!(
+            (error.status, error.code),
+            (400, "invalid_request"),
+            "{task}"
+        );
+    }
+    assert_eq!(w.count("SELECT COUNT(*) FROM workspaces"), 0);
+    assert_eq!(w.count("SELECT COUNT(*) FROM audit_log"), 0);
+    assert_eq!(w.count("SELECT COUNT(*) FROM thread_hosts"), 0);
+    assert_eq!(w.count("SELECT COUNT(*) FROM machines"), 0);
+    assert_eq!(w.threads.creates.get(), 0);
+    assert!(ws.inner.started_env().is_none());
+
+    // A prompt of exactly the limit is taken.
+    let most = "x".repeat(PROMPT_MAX_BYTES);
+    let ok = w
+        .create(&ws, "ws_a", with_task("api", json!({ "prompt": most })))
+        .expect("the limit");
+    assert_eq!(ok.status(), 201);
+}
+
+#[test]
+fn without_a_task_a_create_is_as_before() {
+    let w = world(Limits::default());
+    for body in [
+        json!({ "name": "api" }),
+        json!({ "name": "web", "task": null }),
+    ] {
+        let id = format!("ws_{}", body["name"].as_str().unwrap());
+        let out = w.create(&workspace(), &id, body).expect("create").to_json();
+        assert!(out.get("thread_id").is_none(), "{out}");
+        assert!(out.get("task_id").is_none(), "{out}");
+        assert_eq!(out["workspace"]["launch_thread_id"], Value::Null);
+        assert_eq!(
+            out["workspace"]["machine_id"],
+            json!(sandbox_machine_id("org_acme", &id))
+        );
+        assert_eq!(w.row(&id)["pending_task"], Value::Null);
+    }
+    assert_eq!(w.threads.creates.get(), 0);
+    assert_eq!(w.count("SELECT COUNT(*) FROM thread_hosts"), 0);
+    assert_eq!(
+        w.count("SELECT COUNT(*) FROM audit_log WHERE action = 'thread.create'"),
+        0
+    );
+}
+
+#[test]
+fn a_launch_that_fails_keeps_the_task_and_the_next_start_makes_the_one_thread() {
+    let w = world(Limits::default());
+    let ws = workspace();
+    w.threads.down.set(true);
+    let out = w
+        .create(&ws, "ws_a", with_task("api", json!({ "prompt": "go" })))
+        .expect("create")
+        .to_json();
+    assert_eq!(out["workspace"]["run_state"], "running");
+    assert_eq!(out["launch_error"]["error"], "internal", "{out}");
+    assert!(out.get("thread_id").is_none());
+    assert!(w.row("ws_a")["pending_task"].is_string());
+    assert_eq!(w.get("ws_a")["launch_thread_id"], Value::Null);
+
+    w.threads.down.set(false);
+    w.stop(&ws, "ws_a");
+    let ids = launch_ids("org_acme", "ws_a");
+    let out = w.start(&ws, "ws_a").expect("start").to_json();
+    assert_eq!(out["thread_id"], json!(ids.thread_id));
+    assert_eq!(w.threads.count(), 1);
+    assert_eq!(w.threads.commands(&ids.thread_id).len(), 1);
+    // The retry reached the same thread: still one host row.
+    assert_eq!(w.count("SELECT COUNT(*) FROM thread_hosts"), 1);
+}
+
+#[test]
+fn a_viewer_sees_the_machine_and_the_thread_in_the_list() {
+    let w = world(Limits::default());
+    let ws = workspace();
+    w.create(&ws, "ws_a", with_task("api", json!({ "prompt": "go" })))
+        .expect("create");
+    let listed = block_on(hub::workspaces::list(
+        &w.db,
+        &principal("u_bob", Role::Member),
+    ))
+    .expect("list");
+    let one = &listed["workspaces"][0];
+    assert_eq!(
+        one["machine_id"],
+        json!(sandbox_machine_id("org_acme", "ws_a"))
+    );
+    assert_eq!(
+        one["launch_thread_id"],
+        json!(launch_ids("org_acme", "ws_a").thread_id)
+    );
+}
+
+#[test]
+fn the_runner_is_told_its_launch_thread_at_every_start_and_wake() {
+    let w = world(one_standard_2());
+    let (ws_a, ws_b) = (workspace(), workspace());
+    // Made without a task: no launch thread in the env.
+    w.create(&ws_a, "ws_a", json!({ "name": "plain" }))
+        .expect("plain");
+    let env = ws_a.inner.started_env().expect("an env");
+    assert!(!env.contains_key(LAUNCH_THREAD_ENV), "{env:?}");
+
+    // Queued with a task, then started: the thread to come is named at that start.
+    let queued = w
+        .create(
+            &ws_b,
+            "ws_b",
+            with_task("tasked", json!({ "prompt": "go" })),
+        )
+        .expect("queued");
+    assert_eq!(queued.status(), 429);
+    w.stop(&ws_a, "ws_a");
+    w.start(&ws_b, "ws_b").expect("start");
+    let ids = launch_ids("org_acme", "ws_b");
+    let env = ws_b.inner.started_env().expect("an env");
+    assert_eq!(env.get(LAUNCH_THREAD_ENV), Some(&ids.thread_id));
+
+    // A wake from sleep, and a later start, name it again (from the stored thread).
+    ws_b.inner.sleep();
+    block_on(hub::workspace_do::credential::wake_runner(
+        &w.db,
+        &w.machines,
+        &ws_b,
+        &owner(),
+        "ws_b",
+        NOW,
+        "r",
+    ))
+    .expect("wake");
+    assert_eq!(
+        ws_b.inner.started_env().unwrap().get(LAUNCH_THREAD_ENV),
+        Some(&ids.thread_id)
+    );
+    w.stop(&ws_b, "ws_b");
+    w.start(&ws_b, "ws_b").expect("start again");
+    assert_eq!(
+        ws_b.inner.started_env().unwrap().get(LAUNCH_THREAD_ENV),
+        Some(&ids.thread_id)
+    );
+    assert_eq!(w.threads.creates.get(), 1);
+}

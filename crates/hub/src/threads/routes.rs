@@ -42,18 +42,17 @@ use axum::{
     routing::{delete, get, post},
 };
 use protocol::turn_event::is_valid_id;
-use serde_json::{Value, json};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use worker::Env;
 
 use super::auth::dev_fixtures_enabled;
 use super::error::ApiError;
 use super::valid_idempotency_key;
-use crate::audit::{self, Event};
 use crate::auth::{
     Principal, authenticate, policy::thread_policy, routes::authorize_thread_request, ticket,
 };
-use crate::db::{Db, d1::D1, queries};
+use crate::db::d1::D1;
 use crate::dispatch;
 use crate::router::{REQUEST_ID_HEADER, path_and_query_without_ticket, request_id};
 use crate::worker::AppState;
@@ -310,28 +309,17 @@ async fn create_inner(env: &Env, req: Request) -> Result<Response, ApiError> {
     let machine_id = machine_id
         .filter(|id| is_valid_id(id))
         .ok_or_else(|| ApiError::invalid_request("machine_id is required"))?;
-    require_machine_of_org(&db, machine_id, &principal.org_id).await?;
     // M2B-013: an unknown spawn mode, or one the machine did not advertise, is refused before
-    // anything is mapped, audited or created.
-    let capabilities = dispatch::machine_capabilities(&db, machine_id, &principal.org_id).await?;
-    dispatch::check_spawn(&value, capabilities.as_deref())?;
-    // Map the thread to the caller's org before anything is audited or created (M2-008e).
-    let mapped = queries::claim_thread_host(&db, &thread_id, &principal.org_id, machine_id)
-        .await
-        .map_err(|error| ApiError::internal(format!("threads: {error}")))?;
-    if !mapped {
-        return Err(ApiError::not_found(format!("no thread {thread_id}")));
-    }
-    audit::record(
+    // anything is mapped, audited or created; then the thread is mapped to the caller's org
+    // (M2-008e) and audited.
+    dispatch::claim_thread(
         &db,
-        &Event::by(
-            &principal,
-            policy.action.unwrap_or("thread.create"),
-            "thread",
-            &thread_id,
-            &request_id,
-            json!({ "machine_id": machine_id }),
-        ),
+        &principal,
+        &thread_id,
+        machine_id,
+        &value,
+        policy.action.unwrap_or("thread.create"),
+        &request_id,
     )
     .await?;
 
@@ -349,26 +337,6 @@ async fn create_inner(env: &Env, req: Request) -> Result<Response, ApiError> {
         .body(Body::from(bytes))
         .map_err(|error| ApiError::internal(error.to_string()))?;
     to_thread(env, &thread_id, forwarded).await
-}
-
-/// `404 not_found` unless `machine_id` is a machine of `org_id` that is not revoked. The same
-/// answer for an unknown machine, a revoked one and another org's, so nothing leaks across orgs.
-async fn require_machine_of_org(
-    db: &impl Db,
-    machine_id: &str,
-    org_id: &str,
-) -> Result<(), ApiError> {
-    let rows = db
-        .query(
-            "SELECT id FROM machines WHERE id = ? AND org_id = ? AND revoked_at IS NULL",
-            &[machine_id.into(), org_id.into()],
-        )
-        .await
-        .map_err(|error| ApiError::internal(format!("threads: {error}")))?;
-    if rows.is_empty() {
-        return Err(ApiError::not_found(format!("no machine {machine_id}")));
-    }
-    Ok(())
 }
 
 /// `th_` plus 32 hex digits of `SHA-256(user, key)`: stable for one user and key, distinct
