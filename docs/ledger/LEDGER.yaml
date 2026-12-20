@@ -5639,11 +5639,13 @@ items:
     title: 'hub: workspace create = Workspace DO start + egress allowlist + instance size + admission against account limits'
     milestone: M4
     phase: P4
+    status: "done"
     size: M
     deps: [M4-001, M2-002, M0-008b, M1A-016]
     paths:
-      - 'crates/hub/src/workspaces/create*'
-      - 'crates/hub/src/workspaces/admission*'
+      - 'crates/hub/src/workspaces/**'
+      - 'crates/hub/migrations/0037_workspace_sandboxes.sql'
+      - 'crates/hub/src/workspace_do/routes.rs'
       - 'crates/hub/tests/workspaces.rs'
     context:
       - 'docs/PLAN-v2-ade.md §4.3 (Workspace lifecycle: Instance size, Egress, Limits & cost), §4.8'
@@ -5654,6 +5656,7 @@ items:
       - 'Admission: the summed vCPU/memory of running sandboxes is checked against configured account limits (defaults 1,500 vCPU / 6 TiB); over the limit the request is queued and returns 429 with the queue position; tests use the WorkspaceControl fake'
     verify:
       - 'cargo test -p hub --test workspaces'
+    evidence: 'POST /v1/workspaces (the hub''s /v1 prefix, not /api) stores the workspace (kind cloud, migration 0037: instance, egress, run_state, queued_at) with its image version (the tag asked for if registered, else the org default) and size (standard-2 default, lite to standard-4, else 400), then starts it through WorkspaceControl with the runner (start_runner_with); the runner machine is the sandbox machine, kind sandbox as M1A-016 built it. Egress: lowercase hostnames, at most 64, stored as given and passed to the Workspace DO, which stores it; the container still starts with enableInternet false and the outbound handler (M4-004) enforces the list. Admission: the running cloud workspaces of the account summed in vCPU sixteenths and MiB against ACCOUNT_VCPU_LIMIT / ACCOUNT_MEMORY_MIB_LIMIT (defaults 1,500 vCPU / 6 TiB); over the limit or behind others the workspace waits, 429 with its position, FIFO; POST .../start asks again. cargo test -p hub --test workspaces 11/11 with the fake WorkspaceControl; vitest 107/107 (egress stored). Served by the A2A Worker for the hub''s size (PR 98). client-api.md §5.18.'
 
   - id: M4-003
     title: 'hub: workspace from GitHub repo/branch/issue'

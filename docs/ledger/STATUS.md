@@ -2,7 +2,7 @@
 
 _Rewritten by `scripts/ledger-status.py` on every ledger commit._
 
-done 296/359 (61 dropped) · in-flight M4-001c, M2-003g, UX-001, UX-002, UX-003, UX-005, M7-016, UX-004, UX-006, UX-006b, UX-006c, UX-006e · blocked 7 (human: M0-014, M0-020, M2B-020, M6-002, M2-003h, M7-005a) · attempts 179/400
+done 297/359 (61 dropped) · in-flight M4-001c, M2-003g, UX-001, UX-002, UX-003, UX-005, M7-016, UX-004, UX-006, UX-006b, UX-006c, UX-006e · blocked 7 (human: M0-014, M0-020, M2B-020, M6-002, M2-003h, M7-005a) · attempts 179/400
 
 ## Per phase
 
@@ -12,7 +12,7 @@ done 296/359 (61 dropped) · in-flight M4-001c, M2-003g, UX-001, UX-002, UX-003,
 | P1 | 37 | 37 | 0 |
 | P2 | 81 | 78 | 0 |
 | P3 | 69 | 68 | 1 |
-| P4 | 91 | 58 | 11 |
+| P4 | 91 | 59 | 11 |
 | P5 | 36 | 28 | 0 |
 | P6 | 28 | 14 | 0 |
 | P7 | 5 | 1 | 0 |
@@ -43,7 +43,6 @@ done 296/359 (61 dropped) · in-flight M4-001c, M2-003g, UX-001, UX-002, UX-003,
 | M1A-017 | leader | rust | todo | E2E on the deployed preview env: claude-agent-acp in a sandbox with outbound-handler key injection, driven through the hub |
 | M2-review | leader | rust | todo | M2 exit review |
 | M4-001c | worker | rust | review | Image versions become startable without hand edits: deploy-workspace adds the recent images by digest, workspace-image dispatches it, scripts/register-image.sh registers from the Mac |
-| M4-002 | worker | rust | todo | hub: workspace create = Workspace DO start + egress allowlist + instance size + admission against account limits |
 | M4-003 | worker | rust | todo | hub: workspace from GitHub repo/branch/issue |
 | M4-004 | worker | rust | todo | Credential injection: per-workspace hostname + path scoped keys from Secrets Store via the outbound handler |
 | M4-005 | worker | rust | todo | Checkpoint timeline: list backups, restore, fork into a new sandbox, compare |

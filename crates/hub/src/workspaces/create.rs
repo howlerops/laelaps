@@ -1,0 +1,454 @@
+//! Create, start, stop, list and read cloud workspaces (M4-002). `workspace` is the Workspace DO
+//! of the workspace, named [`crate::workspace_do::credential::workspace_object`] by the caller.
+//!
+//! A workspace row (`workspaces`, kind `cloud`) is written first, as `queued`. Admission then
+//! either moves it to `running` and starts the sandbox, or leaves it queued and the caller gets
+//! `429` with its place; `POST /v1/workspaces/{id}/start` asks again. A start that fails marks
+//! the workspace `stopped` and revokes the credential it was given.
+
+use serde_json::{Value, json};
+
+use super::admission::{self, Limits};
+use crate::audit::{self, Event};
+use crate::auth::Principal;
+use crate::db::{Db, DbError, Param, Role};
+use crate::threads::ApiError;
+use crate::workspace_do::credential::{
+    RunnerOptions, SandboxMachines, start_runner_with, stop_runner,
+};
+use crate::workspace_do::{InstanceType, WorkspaceControl};
+
+/// Most hostnames in one egress allowlist (the Workspace DO's own limit).
+pub const EGRESS_LIMIT: usize = 64;
+const NAME_MAX: usize = 64;
+const COLUMNS: &str =
+    "id, name, status, instance, egress, run_state, queued_at, image_tag, created_at";
+
+fn db_failure(error: DbError) -> ApiError {
+    if error.to_string().contains("UNIQUE") {
+        return ApiError::new(409, "conflict", "a workspace with this name already exists");
+    }
+    ApiError::internal(format!("workspaces: {error}"))
+}
+
+/// The result of a create or start.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Created {
+    /// The sandbox started: the workspace and the runner start answer.
+    Started(Value),
+    /// No room under the account limits: the workspace waits at `position` (1 is next).
+    Queued { workspace: Value, position: u64 },
+}
+
+impl Created {
+    /// The API answer (`201` started, `429` queued).
+    pub fn to_json(&self) -> Value {
+        match self {
+            Created::Started(value) => value.clone(),
+            Created::Queued {
+                workspace,
+                position,
+            } => json!({
+                "error": "queued",
+                "message": "the account's container limits are reached; start it again later",
+                "position": position,
+                "workspace": workspace,
+            }),
+        }
+    }
+
+    pub fn status(&self) -> u16 {
+        match self {
+            Created::Started(_) => 201,
+            Created::Queued { .. } => 429,
+        }
+    }
+}
+
+fn valid_name(name: &str) -> bool {
+    !name.trim().is_empty()
+        && name.chars().count() <= NAME_MAX
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '_' | '.' | '-'))
+}
+
+/// A lowercase hostname (RFC 1123 labels), as the Workspace DO checks it.
+pub fn valid_hostname(host: &str) -> bool {
+    !host.is_empty()
+        && host.len() <= 253
+        && host.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        })
+}
+
+/// Reads `egress`: a list of lowercase hostnames, deduplicated, none added. Missing is empty.
+pub fn parse_egress(value: Option<&Value>) -> Result<Vec<String>, ApiError> {
+    let Some(value) = value.filter(|v| !v.is_null()) else {
+        return Ok(Vec::new());
+    };
+    let list = value
+        .as_array()
+        .ok_or_else(|| ApiError::invalid_request("egress must be an array of hostnames"))?;
+    if list.len() > EGRESS_LIMIT {
+        return Err(ApiError::invalid_request(format!(
+            "egress has more than {EGRESS_LIMIT} hostnames"
+        )));
+    }
+    let mut out: Vec<String> = Vec::with_capacity(list.len());
+    for entry in list {
+        let host = entry
+            .as_str()
+            .filter(|h| valid_hostname(h))
+            .ok_or_else(|| {
+                ApiError::invalid_request(format!(
+                    "egress entry {entry} is not a lowercase hostname"
+                ))
+            })?;
+        if !out.iter().any(|h| h == host) {
+            out.push(host.to_owned());
+        }
+    }
+    Ok(out)
+}
+
+/// Reads `instance`: `standard-2` when missing; `lite` to `standard-4` allowed.
+pub fn parse_instance(value: Option<&Value>) -> Result<InstanceType, ApiError> {
+    match value.filter(|v| !v.is_null()) {
+        None => Ok(InstanceType::Standard2),
+        Some(value) => serde_json::from_value(value.clone()).map_err(|_| {
+            ApiError::invalid_request(
+                "instance must be one of lite, basic, standard-1, standard-2, standard-3, standard-4",
+            )
+        }),
+    }
+}
+
+/// The API shape of a workspace row.
+fn to_json(row: &crate::db::Row) -> Value {
+    let egress = row
+        .get("egress")
+        .and_then(Value::as_str)
+        .and_then(|text| serde_json::from_str::<Value>(text).ok())
+        .unwrap_or_else(|| json!([]));
+    json!({
+        "workspace_id": row.get("id"),
+        "name": row.get("name"),
+        "status": row.get("status"),
+        "instance": row.get("instance"),
+        "egress": egress,
+        "run_state": row.get("run_state"),
+        "image_tag": row.get("image_tag"),
+        "created_at": row.get("created_at"),
+    })
+}
+
+async fn row(db: &impl Db, org_id: &str, workspace_id: &str) -> Result<crate::db::Row, ApiError> {
+    db.query(
+        &format!("SELECT {COLUMNS} FROM workspaces WHERE id = ? AND org_id = ? AND kind = 'cloud'"),
+        &[workspace_id.into(), org_id.into()],
+    )
+    .await
+    .map_err(db_failure)?
+    .into_iter()
+    .next()
+    .ok_or_else(|| ApiError::new(404, "not_found", "no such workspace"))
+}
+
+/// `GET /v1/workspaces`: the org's cloud workspaces, newest first. Viewer.
+pub async fn list(db: &impl Db, caller: &Principal) -> Result<Value, ApiError> {
+    caller.require(Role::Viewer)?;
+    let rows = db
+        .query(
+            &format!(
+                "SELECT {COLUMNS} FROM workspaces WHERE org_id = ? AND kind = 'cloud' \
+                 AND status != 'archived' ORDER BY created_at DESC, id DESC"
+            ),
+            &[caller.org_id.as_str().into()],
+        )
+        .await
+        .map_err(db_failure)?;
+    Ok(json!({ "workspaces": rows.iter().map(to_json).collect::<Vec<_>>() }))
+}
+
+/// `GET /v1/workspaces/{id}`. Viewer.
+pub async fn get(db: &impl Db, caller: &Principal, workspace_id: &str) -> Result<Value, ApiError> {
+    caller.require(Role::Viewer)?;
+    Ok(to_json(&row(db, &caller.org_id, workspace_id).await?))
+}
+
+/// `POST /v1/workspaces` `{name, image?, instance?, egress?, sleep_after_ms?}`. Admin; audited.
+#[allow(clippy::too_many_arguments)]
+pub async fn create<M, W>(
+    db: &impl Db,
+    machines: &M,
+    workspace: &W,
+    caller: &Principal,
+    body: &Value,
+    limits: Limits,
+    workspace_id: &str,
+    now_ms: u64,
+    request_id: &str,
+) -> Result<Created, ApiError>
+where
+    M: SandboxMachines,
+    W: WorkspaceControl,
+{
+    caller.require(Role::Admin)?;
+    let name = body
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|name| valid_name(name))
+        .ok_or_else(|| {
+            ApiError::invalid_request("name must be 1 to 64 letters, digits, spaces, _ . or -")
+        })?;
+    let instance = parse_instance(body.get("instance"))?;
+    let egress = parse_egress(body.get("egress"))?;
+    let image = body
+        .get("image")
+        .and_then(Value::as_str)
+        .filter(|i| !i.is_empty());
+    let sleep_after_ms = match body.get("sleep_after_ms") {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(value.as_u64().ok_or_else(|| {
+            ApiError::invalid_request("sleep_after_ms must be a whole number of milliseconds")
+        })?),
+    };
+    let instance_name = serde_json::to_value(instance)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_default();
+    let egress_text = serde_json::to_string(&egress).unwrap_or_else(|_| "[]".to_owned());
+    db.execute(
+        "INSERT INTO workspaces (id, org_id, name, kind, owner_user_id, instance, egress, \
+         run_state, queued_at) VALUES (?, ?, ?, 'cloud', ?, ?, ?, 'queued', \
+         strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+        &[
+            workspace_id.into(),
+            caller.org_id.as_str().into(),
+            name.into(),
+            caller.user_id.as_str().into(),
+            instance_name.as_str().into(),
+            egress_text.as_str().into(),
+        ],
+    )
+    .await
+    .map_err(db_failure)?;
+    // The image version it runs (M4-001): the one asked for if registered, else the default.
+    match image {
+        Some(tag)
+            if crate::images::find(db, &caller.org_id, tag)
+                .await?
+                .is_some() =>
+        {
+            db.execute(
+                "UPDATE workspaces SET image_tag = ? WHERE id = ?",
+                &[tag.into(), workspace_id.into()],
+            )
+            .await
+            .map_err(db_failure)?;
+        }
+        Some(_) => {}
+        None => {
+            crate::images::assign_default(db, &caller.org_id, workspace_id).await?;
+        }
+    }
+    audit::record(
+        db,
+        &Event::by(
+            caller,
+            "workspace.create",
+            "workspace",
+            workspace_id,
+            request_id,
+            json!({ "name": name, "instance": instance_name, "egress": egress }),
+        ),
+    )
+    .await?;
+    let run = Run {
+        workspace_id,
+        instance,
+        egress,
+        image: image.map(str::to_owned),
+        sleep_after_ms,
+    };
+    admit_and_start(
+        db, machines, workspace, caller, run, limits, now_ms, request_id,
+    )
+    .await
+}
+
+/// `POST /v1/workspaces/{id}/start`: starts a queued or stopped workspace again (admission
+/// first). Admin.
+#[allow(clippy::too_many_arguments)]
+pub async fn start<M, W>(
+    db: &impl Db,
+    machines: &M,
+    workspace: &W,
+    caller: &Principal,
+    workspace_id: &str,
+    limits: Limits,
+    now_ms: u64,
+    request_id: &str,
+) -> Result<Created, ApiError>
+where
+    M: SandboxMachines,
+    W: WorkspaceControl,
+{
+    caller.require(Role::Admin)?;
+    let row = row(db, &caller.org_id, workspace_id).await?;
+    let text = |key: &str| row.get(key).and_then(Value::as_str).map(str::to_owned);
+    if text("status").as_deref() == Some("archived") {
+        return Err(ApiError::new(404, "not_found", "no such workspace"));
+    }
+    match text("run_state").as_deref() {
+        Some("running") => {
+            return Err(ApiError::new(
+                409,
+                "invalid_state",
+                "workspace is already running",
+            ));
+        }
+        Some("queued") => {}
+        _ => {
+            db.execute(
+                "UPDATE workspaces SET run_state = 'queued', \
+                 queued_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?",
+                &[workspace_id.into()],
+            )
+            .await
+            .map_err(db_failure)?;
+        }
+    }
+    let egress = text("egress")
+        .and_then(|e| serde_json::from_str::<Vec<String>>(&e).ok())
+        .unwrap_or_default();
+    let run = Run {
+        workspace_id,
+        instance: admission::parse_instance(&text("instance").unwrap_or_default()),
+        egress,
+        image: text("image_tag"),
+        sleep_after_ms: None,
+    };
+    admit_and_start(
+        db, machines, workspace, caller, run, limits, now_ms, request_id,
+    )
+    .await
+}
+
+struct Run<'a> {
+    workspace_id: &'a str,
+    instance: InstanceType,
+    egress: Vec<String>,
+    image: Option<String>,
+    sleep_after_ms: Option<u64>,
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn admit_and_start<M, W>(
+    db: &impl Db,
+    machines: &M,
+    workspace: &W,
+    caller: &Principal,
+    run: Run<'_>,
+    limits: Limits,
+    now_ms: u64,
+    request_id: &str,
+) -> Result<Created, ApiError>
+where
+    M: SandboxMachines,
+    W: WorkspaceControl,
+{
+    let id = run.workspace_id;
+    if let Some(position) = admission::admit(db, id, run.instance, limits).await? {
+        let workspace = to_json(&row(db, &caller.org_id, id).await?);
+        return Ok(Created::Queued {
+            workspace,
+            position,
+        });
+    }
+    let options = RunnerOptions {
+        image: run.image.as_deref(),
+        instance: Some(run.instance),
+        sleep_after_ms: run.sleep_after_ms,
+        egress: Some(run.egress),
+    };
+    let started = start_runner_with(
+        db, machines, workspace, caller, id, options, now_ms, request_id,
+    )
+    .await;
+    match started {
+        Ok(started) => {
+            let row = row(db, &caller.org_id, id).await?;
+            let mut out = json!({ "workspace": to_json(&row) });
+            out["runner"] = started.to_json();
+            Ok(Created::Started(out))
+        }
+        Err(error) => {
+            set_run_state(db, id, "stopped").await?;
+            Err(error)
+        }
+    }
+}
+
+/// Marks a cloud workspace of `org_id` stopped after its runner was stopped by the runner route
+/// (no row: a workspace started there by id only, which admission does not count).
+pub async fn mark_stopped(db: &impl Db, org_id: &str, workspace_id: &str) -> Result<(), ApiError> {
+    db.execute(
+        "UPDATE workspaces SET run_state = 'stopped', queued_at = NULL WHERE id = ? AND org_id = ? \
+         AND kind = 'cloud' AND run_state IS NOT NULL",
+        &[workspace_id.into(), org_id.into()],
+    )
+    .await
+    .map_err(db_failure)?;
+    Ok(())
+}
+
+async fn set_run_state(db: &impl Db, workspace_id: &str, state: &str) -> Result<(), ApiError> {
+    db.execute(
+        "UPDATE workspaces SET run_state = ?, queued_at = NULL, \
+         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND kind = 'cloud'",
+        &[Param::Text(state.to_owned()), workspace_id.into()],
+    )
+    .await
+    .map_err(db_failure)?;
+    Ok(())
+}
+
+/// `DELETE /v1/workspaces/{id}`: stops the sandbox, revokes its credential and archives the
+/// workspace. Admin. With `archive` false (the runner route's stop) it only marks it stopped.
+#[allow(clippy::too_many_arguments)]
+pub async fn stop<M, W>(
+    db: &impl Db,
+    machines: &M,
+    workspace: &W,
+    caller: &Principal,
+    workspace_id: &str,
+    archive: bool,
+    request_id: &str,
+) -> Result<Value, ApiError>
+where
+    M: SandboxMachines,
+    W: WorkspaceControl,
+{
+    caller.require(Role::Admin)?;
+    row(db, &caller.org_id, workspace_id).await?;
+    let stopped = stop_runner(db, machines, workspace, caller, workspace_id, request_id).await?;
+    set_run_state(db, workspace_id, "stopped").await?;
+    if archive {
+        db.execute(
+            "UPDATE workspaces SET status = 'archived', \
+             archived_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?",
+            &[workspace_id.into()],
+        )
+        .await
+        .map_err(db_failure)?;
+    }
+    Ok(stopped)
+}

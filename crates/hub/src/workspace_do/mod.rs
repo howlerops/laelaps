@@ -155,6 +155,10 @@ pub struct StartRequest {
     /// Idle time before the workspace sleeps (DO default 10 minutes; 0 never sleeps).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sleep_after_ms: Option<u64>,
+    /// The hostnames the workspace may reach (M4-002), stored by the DO with the workspace. The
+    /// container starts with egress off either way; `None` keeps what the DO has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub egress: Option<Vec<String>>,
 }
 
 /// `StartMode`: what the container runs as its main process.

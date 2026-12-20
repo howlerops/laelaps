@@ -112,6 +112,11 @@ export interface StartRequest {
   /** Idle time before the workspace sleeps (default 10 min, 5 s to 24 h); 0 never sleeps. */
   sleepAfterMs?: number;
   /**
+   * The hostnames the workspace may reach (M4-002): lowercase, at most 64, none added. Stored
+   * with the workspace; the container still starts with `enableInternet: false`.
+   */
+  egress?: string[];
+  /**
    * Environment for the container's main process, e.g. SM_HUB_URL, SM_MACHINE_ID and the
    * short-lived SM_MACHINE_CREDENTIAL the hub mints per start. Passed to the container only:
    * never stored, logged or returned.

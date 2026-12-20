@@ -42,6 +42,8 @@ struct State {
     touches: u64,
     /// The `sleep_after_ms` of the last start.
     sleep_after_ms: Option<u64>,
+    /// The egress allowlist the DO keeps (M4-002); a start without one keeps it.
+    egress: Option<Vec<String>>,
 }
 
 /// One in-memory workspace. Methods take `&self` (interior mutability), as the trait requires.
@@ -84,6 +86,16 @@ impl FakeWorkspace {
     /// The `sleep_after_ms` the last start asked for.
     pub fn sleep_after_ms(&self) -> Option<u64> {
         self.state.borrow().sleep_after_ms
+    }
+
+    /// The egress allowlist the workspace keeps (`None`: never given).
+    pub fn egress(&self) -> Option<Vec<String>> {
+        self.state.borrow().egress.clone()
+    }
+
+    /// The instance of the running workspace (`None`: stopped).
+    pub fn instance(&self) -> Option<InstanceType> {
+        self.state.borrow().instance
     }
 
     /// Whether the workspace is asleep.
@@ -220,6 +232,9 @@ impl WorkspaceControl for FakeWorkspace {
         }
         state.env = req.env.map(|env| env.0);
         state.sleep_after_ms = req.sleep_after_ms;
+        if req.egress.is_some() {
+            state.egress = req.egress.clone();
+        }
         state.starts += 1;
         state.running = true;
         state.image = Some(req.image.clone());
