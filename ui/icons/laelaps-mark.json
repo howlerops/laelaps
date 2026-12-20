@@ -1,0 +1,46 @@
+{
+  "$comment": "The Laelaps app mark (docs/ux/standard.md §7): a sitting wolfhound in black sable. One letter per pixel, '.' transparent. The source of ui/icons/gen-mark.py, which writes the SVGs and PNGs beside it (python3 ui/icons/gen-mark.py; --check in CI). The terminal badge (AppMark in ui/components/Button.tsx) reads it as it is; ui/tests/mark.test.tsx checks the Cells it draws.",
+  "palette": {
+    "D": "#2B2632",
+    "T": "#B98454",
+    "Y": "#F6D774",
+    "d": "#453E4E",
+    "k": "#1B1626",
+    "r": "#E5484D",
+    "t": "#8C5F38",
+    "w": "#FFF8E7",
+    "y": "#D9A520"
+  },
+  "g16": [
+    "..kk......kk....",
+    ".kddk....kddk...",
+    ".kdTdkkkkdTdk...",
+    ".kdDDDDDDDDdk...",
+    ".kdTwwDDwwTdk...",
+    ".kTwkwwwwkwTk...",
+    ".ktwwwkkwwwtkkk.",
+    "..ktwwwwwwtkkddk",
+    "..kyYyYrYyYkkDdk",
+    ".kdwwwwwddddkDtk",
+    ".kTTwwwTdDDDkDk.",
+    ".kTTTwwTTdDDDDk.",
+    ".kTTTkTTtdDDdk..",
+    ".kwwTkwwtddddk..",
+    "..kkkkkkkkkkk...",
+    "................"
+  ],
+  "g8": [
+    ".d...d..",
+    "dTdDdTd.",
+    "dwwDwwdD",
+    "Tkwwwktd",
+    "twwkwwtD",
+    ".yYrYy.D",
+    "TwwwTDDd",
+    "wwTwwDd."
+  ],
+  "badge": [
+    "dkwwkd",
+    "yYrrYy"
+  ]
+}
