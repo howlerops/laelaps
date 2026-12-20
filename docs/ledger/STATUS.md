@@ -2,9 +2,9 @@
 
 _Rewritten by `scripts/ledger-status.py` on every ledger commit._
 
-done 300/359 (61 dropped) · in-flight M4-001c, M2-003g, UX-001, UX-002, UX-003, UX-005, M7-016, UX-004, UX-006, UX-006b, UX-006c · blocked 7 (human: M0-014, M0-020, M2B-020, M6-002, M2-003h, M7-005a) · attempts 179/400
+done 301/359 (61 dropped) · in-flight M4-001c, M2-003g, UX-001, UX-002, UX-003, UX-005, M7-016, UX-004, UX-006, UX-006b, UX-006c · blocked 7 (human: M0-014, M0-020, M2B-020, M6-002, M2-003h, M7-005a) · attempts 179/400
 
-Goal **cloud-only** (docs/goals/cloud-only.md): M4-002 ✓ → M1A-010 ✓ → M4-004 todo → M1A-010b ✓ → M4-003 ✓ → M6-001 todo → M1A-012 todo → M1A-011 todo → M4-007 todo → M7-012 todo
+Goal **cloud-only** (docs/goals/cloud-only.md): M4-002 ✓ → M1A-010 ✓ → M4-004 todo → M1A-010b ✓ → M4-003 ✓ → M6-001 ✓ → M1A-012 todo → M1A-011 todo → M4-007 todo → M7-012 todo
 
 ## Per phase
 
@@ -17,7 +17,7 @@ Goal **cloud-only** (docs/goals/cloud-only.md): M4-002 ✓ → M1A-010 ✓ → M
 | P4 | 91 | 62 | 10 |
 | P5 | 36 | 28 | 0 |
 | P6 | 28 | 14 | 0 |
-| P7 | 5 | 1 | 0 |
+| P7 | 5 | 2 | 0 |
 
 ## P2 open items
 
@@ -103,7 +103,6 @@ Goal **cloud-only** (docs/goals/cloud-only.md): M4-002 ✓ → M1A-010 ✓ → M
 
 | Item | Owner | Lane | Status | Title |
 | ---- | ----- | ---- | ------ | ----- |
-| M6-001 | worker | rust | todo | GitHub PR flow via the outbound-handler GitHub credential |
 | M6-002 | human | rust | blocked | Provide a Cloudflare account-scoped deploy token for promotion |
 | M6-003 | worker | rust | todo | Promote a workspace service to Cloudflare Workers/Containers via wrangler |
 | M6-review | leader | rust | todo | M6 exit review |

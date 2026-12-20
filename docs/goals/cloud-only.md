@@ -22,9 +22,10 @@ changed.
    in the same way, so it never sits in the sandbox env or files. The workspace stays awake while
    a run or an approval is open (M1A-010). It is backed up after each turn (M1A-012) and sleeps
    when idle (M0-011). The next message wakes it (M1A-010b).
-5. **Review:** when the task settles, the runner pushes each repo whose tree changed and opens
-   one PR per repo (M6-001). The PRs are linked to one another and to the task. Approvals and the
-   PR links reach the phone.
+5. **Review:** when a run finishes successfully, the runner commits and pushes each repo whose
+   tree changed and opens one draft PR per repo (M6-001, done); a repo that already has one is
+   only pushed. The PRs' bodies name the task and link one another. Each new PR is a link of the
+   task (`GET /v1/threads/{id}/links`) and sends one `pr_opened` push to the phone.
 
 ## Order of work
 
@@ -35,7 +36,7 @@ changed.
 | 3 | M4-004 | Outbound handler: allowlist, credential injection by host and path | none to build. Live check: the model key (M0-020) and a yes for the container time of the key test (M0-013) |
 | 4 | M1A-010b | Wake on the next message | none |
 | 5 | M4-003 | Workspace from repos: a list of `{repo, branch?, issue?}`, one clone each | GitHub access to the chosen repos (below) |
-| 6 | M6-001 | Push and open one PR per changed repo | same |
+| 6 | M6-001 | Push and open one PR per changed repo (done) | same |
 | 7 | M1A-012, M1A-011 | Checkpoints per turn; previews | none |
 | 8 | M4-007 / app | Start a task in a workspace from the app | none |
 | 9 | M7-012 | App screens: new workspace (multi-repo picker), lifecycle, checkpoints, files, preview, egress | none |

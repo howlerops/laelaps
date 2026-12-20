@@ -130,6 +130,9 @@
         },
         {
           "$ref": "events/Raw.schema.json"
+        },
+        {
+          "$ref": "events/Custom.schema.json"
         }
       ]
     },

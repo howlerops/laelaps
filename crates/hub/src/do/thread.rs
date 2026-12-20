@@ -186,8 +186,27 @@ impl DurableObject for Thread {
         // carries ids only (`notify::job`).
         // A restore replays old events: they notified when they first happened.
         if !request.path.ends_with("/import") {
-            crate::queues_notify::enqueue(&self.env, &crate::notify::job::jobs_for(&appended))
-                .await;
+            let mut jobs = crate::notify::job::jobs_for(&appended);
+            // M6-001: a pull request the sandbox runner opened is recorded as a link of its task
+            // and notifies once (`github::record`).
+            if appended
+                .iter()
+                .any(|e| crate::github::pr_opened(e).is_some())
+            {
+                let recorded = match self.env.d1("DB") {
+                    Ok(db) => {
+                        crate::github::record(&crate::db::d1::D1::new(&db), &thread_id, &appended)
+                            .await
+                            .map_err(|e| e.to_string())
+                    }
+                    Err(e) => Err(e.to_string()),
+                };
+                match recorded {
+                    Ok(more) => jobs.extend(more),
+                    Err(e) => worker::console_error!("thread {thread_id}: pull request links: {e}"),
+                }
+            }
+            crate::queues_notify::enqueue(&self.env, &jobs).await;
             // M1A-008: a task whose status changed, for its A2A clients' webhooks.
             crate::queues_a2a_push_out::enqueue(
                 &self.env,

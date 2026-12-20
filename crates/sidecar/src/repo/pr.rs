@@ -1,0 +1,466 @@
+//! M6-001: one draft pull request per repo whose tree changed, when a task settles.
+//!
+//! [`publish`] runs in the sandbox after a run finishes successfully, for each planned repo whose
+//! directory is a clone (`SM_REPOS`, [`super::RepoPlan`]):
+//!
+//! 1. The clone must be on its work branch (an agent that switched branches is reported, not
+//!    pushed).
+//! 2. A dirty tree (`git status --porcelain`) is committed as the agent: `git add -A`, then
+//!    `git commit` with [`AUTHOR_NAME`] and [`AUTHOR_EMAIL`] given by `-c`, and the task's title
+//!    (else `Laelaps: <work_branch>`) as the message.
+//! 3. A branch with no commits ahead of its base (the chosen branch, else the clone's default
+//!    branch `origin/HEAD`) has nothing to review: no push, no pull request.
+//! 4. Commits not on any `origin` ref are pushed: `git push -u origin <work_branch>`, with no
+//!    credential helper, prompt or credential in the URL, arguments or environment. The
+//!    Workspace DO's outbound handler adds the GitHub token at the edge for the chosen repos only.
+//! 5. An open pull request for `<owner>:<work_branch>` means push only. Otherwise a draft one is
+//!    opened (`POST /repos/<repo>/pulls`, `draft: true`) against the base.
+//!
+//! When this run opened a pull request and the task has more than one, every body is set again
+//! so each names the task and links the others. A repo that fails is recorded and the rest go
+//! on. `<meta>/prs.json` records each repo's result. Nothing is merged, approved, deleted or
+//! force-pushed.
+
+use std::fmt::Write as _;
+use std::path::Path;
+
+use serde_json::{Value, json};
+
+use super::{Git, GithubIssues, RepoPlan, clip, entry_problem};
+
+/// The file the results are written to, under the meta directory.
+pub const PRS_FILE: &str = "prs.json";
+/// The commit author of the agent's work.
+pub const AUTHOR_NAME: &str = "Laelaps agent";
+/// The commit email of the agent's work (`.invalid`: it reaches nobody).
+pub const AUTHOR_EMAIL: &str = "agent@laelaps.invalid";
+const TITLE_MAX_CHARS: usize = 200;
+
+/// A pull request on GitHub.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullRequest {
+    pub number: u64,
+    /// `https://github.com/<repo>/pull/<number>`.
+    pub url: String,
+    pub draft: bool,
+}
+
+/// A pull request to open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewPull<'a> {
+    pub title: &'a str,
+    /// The work branch (same repo).
+    pub head: &'a str,
+    pub base: &'a str,
+    pub body: &'a str,
+}
+
+/// The GitHub REST calls the flow makes, all under `/repos/<repo>/`. The real one is
+/// [`GithubIssues`]; tests use a fake.
+pub trait GithubApi {
+    /// `GET /repos/<repo>`: its default branch (used when the clone has no `origin/HEAD`).
+    fn default_branch(&self, repo: &str) -> Result<String, String>;
+    /// `GET /repos/<repo>/pulls?head=<owner>:<branch>&state=open`: the first open one.
+    fn open_pull(&self, repo: &str, head: &str) -> Result<Option<PullRequest>, String>;
+    /// `POST /repos/<repo>/pulls` with `draft: true`.
+    fn create_pull(&self, repo: &str, pull: &NewPull<'_>) -> Result<PullRequest, String>;
+    /// `PATCH /repos/<repo>/pulls/<number>` with a new body.
+    fn set_body(&self, repo: &str, number: u64, body: &str) -> Result<(), String>;
+}
+
+/// The task the work belongs to.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TaskRef {
+    pub thread_id: String,
+    pub task_id: Option<String>,
+    /// The task's title, when the runner knows it.
+    pub title: Option<String>,
+}
+
+/// What became of one repo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PrOutcome {
+    /// No clone there (it failed, or the plan changed): nothing done.
+    Absent,
+    /// Nothing ahead of the base: no push, no pull request.
+    Unchanged,
+    /// A draft pull request was opened now.
+    Opened(PullRequest),
+    /// One was already open; `pushed` when new commits went up.
+    Existing { pull: PullRequest, pushed: bool },
+    /// Something failed, and why.
+    Failed(String),
+}
+
+/// One repo's result.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrResult {
+    pub plan: RepoPlan,
+    pub outcome: PrOutcome,
+    /// Why the body that links the others could not be set, if it could not.
+    pub link_error: Option<String>,
+}
+
+impl PrResult {
+    /// The pull request of this repo, opened now or before.
+    pub fn pull(&self) -> Option<&PullRequest> {
+        match &self.outcome {
+            PrOutcome::Opened(pull) | PrOutcome::Existing { pull, .. } => Some(pull),
+            _ => None,
+        }
+    }
+}
+
+/// What [`publish`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Published {
+    pub task: TaskRef,
+    pub repos: Vec<PrResult>,
+}
+
+impl Published {
+    /// The pull requests opened by this call, with their repos (what the hub is told of).
+    pub fn opened(&self) -> impl Iterator<Item = (&RepoPlan, &PullRequest)> {
+        self.repos.iter().filter_map(|r| match &r.outcome {
+            PrOutcome::Opened(pull) => Some((&r.plan, pull)),
+            _ => None,
+        })
+    }
+
+    /// `prs.json`: the task and each repo with `status` (`opened`, `existing`, `unchanged`,
+    /// `absent` or `failed`) and, for a pull request, `number`, `url` and `state`.
+    pub fn report(&self) -> Value {
+        let repos: Vec<Value> = self
+            .repos
+            .iter()
+            .map(|r| {
+                let mut out = json!({ "repo": r.plan.repo, "dir": r.plan.dir });
+                let status = match &r.outcome {
+                    PrOutcome::Absent => "absent",
+                    PrOutcome::Unchanged => "unchanged",
+                    PrOutcome::Opened(_) => "opened",
+                    PrOutcome::Existing { pushed, .. } => {
+                        out["pushed"] = json!(pushed);
+                        "existing"
+                    }
+                    PrOutcome::Failed(reason) => {
+                        out["reason"] = json!(reason);
+                        "failed"
+                    }
+                };
+                out["status"] = json!(status);
+                if let Some(pull) = r.pull() {
+                    out["number"] = json!(pull.number);
+                    out["url"] = json!(pull.url);
+                    out["state"] = json!(if pull.draft { "draft" } else { "open" });
+                }
+                if let Some(error) = &r.link_error {
+                    out["link_error"] = json!(error);
+                }
+                out
+            })
+            .collect();
+        json!({
+            "thread_id": self.task.thread_id,
+            "task_id": self.task.task_id,
+            "repos": repos,
+        })
+    }
+}
+
+fn dir_args(dest: &Path, rest: &[&str]) -> Vec<String> {
+    let mut args = vec!["-C".to_owned(), dest.display().to_string()];
+    args.extend(rest.iter().map(|a| (*a).to_owned()));
+    args
+}
+
+/// The git arguments of the agent's commit: its identity given by `-c`, no signing.
+pub fn commit_args(dest: &Path, message: &str) -> Vec<String> {
+    dir_args(
+        dest,
+        &[
+            "-c",
+            &format!("user.name={AUTHOR_NAME}"),
+            "-c",
+            &format!("user.email={AUTHOR_EMAIL}"),
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "-m",
+            message,
+        ],
+    )
+}
+
+/// The git arguments of the push: no credential helper, `origin` and the work branch, never
+/// `--force`.
+pub fn push_args(dest: &Path, work_branch: &str) -> Vec<String> {
+    dir_args(
+        dest,
+        &[
+            "-c",
+            "credential.helper=",
+            "push",
+            "-u",
+            "origin",
+            work_branch,
+        ],
+    )
+}
+
+/// The title of the commit and of the pull request.
+pub fn title(task: &TaskRef, plan: &RepoPlan) -> String {
+    let given = task
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .and_then(|t| t.lines().next());
+    match given {
+        Some(t) => clip(t, TITLE_MAX_CHARS),
+        None => format!("Laelaps: {}", plan.work_branch),
+    }
+}
+
+/// A pull request's body: the task, then the other pull requests of the task, if any.
+pub fn body(task: &TaskRef, others: &[(&str, &PullRequest)]) -> String {
+    let mut out = String::from("Opened by Laelaps");
+    match &task.task_id {
+        Some(task_id) => {
+            let _ = write!(out, " for task {task_id} (thread {})", task.thread_id);
+        }
+        None => {
+            let _ = write!(out, " for thread {}", task.thread_id);
+        }
+    }
+    out.push_str(". It is a draft: review it before marking it ready.\n");
+    if !others.is_empty() {
+        out.push_str("\nThe same task changed these repos too:\n");
+        for (repo, pull) in others {
+            let _ = writeln!(out, "- {repo}#{}: {}", pull.number, pull.url);
+        }
+    }
+    out
+}
+
+fn count(git: &impl Git, args: &[String]) -> Result<u64, String> {
+    let text = git.read(args)?;
+    text.trim()
+        .parse()
+        .map_err(|_| format!("git printed {:?}, not a count", clip(text.trim(), 40)))
+}
+
+/// The branch a pull request goes into: the chosen one, else the clone's default branch
+/// (`origin/HEAD`), else GitHub's.
+fn base_branch(
+    plan: &RepoPlan,
+    dest: &Path,
+    git: &impl Git,
+    api: &impl GithubApi,
+) -> Result<String, String> {
+    if let Some(branch) = &plan.branch {
+        return Ok(branch.clone());
+    }
+    let local = git
+        .read(&dir_args(
+            dest,
+            &["rev-parse", "--abbrev-ref", "origin/HEAD"],
+        ))
+        .ok()
+        .and_then(|text| text.trim().strip_prefix("origin/").map(str::to_owned))
+        .filter(|b| !b.is_empty());
+    match local {
+        Some(branch) => Ok(branch),
+        None => api.default_branch(&plan.repo),
+    }
+}
+
+fn one_repo(
+    root: &Path,
+    plan: &RepoPlan,
+    task: &TaskRef,
+    git: &impl Git,
+    api: &impl GithubApi,
+) -> Result<PrOutcome, String> {
+    if let Some(problem) = entry_problem(plan) {
+        return Err(problem.to_owned());
+    }
+    let dest = root.join(&plan.dir);
+    if !dest.join(".git").exists() {
+        return Ok(PrOutcome::Absent);
+    }
+    let head = git.read(&dir_args(&dest, &["rev-parse", "--abbrev-ref", "HEAD"]))?;
+    if head.trim() != plan.work_branch {
+        return Err(format!(
+            "the clone is on {}, not its work branch {}",
+            clip(head.trim(), 100),
+            plan.work_branch
+        ));
+    }
+    let title = title(task, plan);
+    let status = git.read(&dir_args(&dest, &["status", "--porcelain"]))?;
+    if !status.trim().is_empty() {
+        git.run(&dir_args(&dest, &["add", "-A"]))?;
+        git.run(&commit_args(&dest, &title))?;
+    }
+    let base = base_branch(plan, &dest, git, api)?;
+    let base_ref = format!("origin/{base}");
+    let ahead = count(
+        git,
+        &dir_args(&dest, &["rev-list", "--count", "HEAD", "--not", &base_ref]),
+    )?;
+    if ahead == 0 {
+        return Ok(PrOutcome::Unchanged);
+    }
+    let unpushed = count(
+        git,
+        &dir_args(
+            &dest,
+            &["rev-list", "--count", "HEAD", "--not", "--remotes=origin"],
+        ),
+    )?;
+    if unpushed > 0 {
+        git.run(&push_args(&dest, &plan.work_branch))?;
+    }
+    let owner = plan.repo.split('/').next().unwrap_or_default();
+    let head_ref = format!("{owner}:{}", plan.work_branch);
+    if let Some(pull) = api.open_pull(&plan.repo, &head_ref)? {
+        return Ok(PrOutcome::Existing {
+            pull,
+            pushed: unpushed > 0,
+        });
+    }
+    let body = body(task, &[]);
+    let pull = api.create_pull(
+        &plan.repo,
+        &NewPull {
+            title: &title,
+            head: &plan.work_branch,
+            base: &base,
+            body: &body,
+        },
+    )?;
+    Ok(PrOutcome::Opened(pull))
+}
+
+/// Pushes and opens the pull requests of `plan` (cloned under `root`) for `task`, links them to
+/// one another, and writes `prs.json` under `meta`. Never fails: a repo that fails is recorded
+/// and the rest go on.
+pub fn publish(
+    root: &Path,
+    meta: &Path,
+    plan: &[RepoPlan],
+    task: &TaskRef,
+    git: &impl Git,
+    api: &impl GithubApi,
+) -> Published {
+    let mut repos: Vec<PrResult> = plan
+        .iter()
+        .map(|entry| PrResult {
+            plan: entry.clone(),
+            outcome: one_repo(root, entry, task, git, api)
+                .unwrap_or_else(|reason| PrOutcome::Failed(clip(&reason, 300))),
+            link_error: None,
+        })
+        .collect();
+    let opened_now = repos
+        .iter()
+        .any(|r| matches!(r.outcome, PrOutcome::Opened(_)));
+    let pulls: Vec<(String, PullRequest)> = repos
+        .iter()
+        .filter_map(|r| r.pull().map(|p| (r.plan.repo.clone(), p.clone())))
+        .collect();
+    if opened_now && pulls.len() > 1 {
+        for result in &mut repos {
+            let Some(own) = result.pull().cloned() else {
+                continue;
+            };
+            let others: Vec<(&str, &PullRequest)> = pulls
+                .iter()
+                .filter(|(repo, _)| *repo != result.plan.repo)
+                .map(|(repo, pull)| (repo.as_str(), pull))
+                .collect();
+            if let Err(error) = api.set_body(&result.plan.repo, own.number, &body(task, &others)) {
+                result.link_error = Some(clip(&error, 300));
+            }
+        }
+    }
+    let published = Published {
+        task: task.clone(),
+        repos,
+    };
+    let written = std::fs::create_dir_all(meta).and_then(|()| {
+        let report = serde_json::to_vec_pretty(&published.report()).unwrap_or_default();
+        std::fs::write(meta.join(PRS_FILE), report)
+    });
+    if let Err(error) = written {
+        tracing::warn!(%error, "could not write the pull request report");
+    }
+    published
+}
+
+fn pull_of(value: &Value) -> Result<PullRequest, String> {
+    let number = value["number"]
+        .as_u64()
+        .ok_or("GitHub's answer has no pull request number")?;
+    let url = value["html_url"]
+        .as_str()
+        .ok_or("GitHub's answer has no pull request link")?;
+    Ok(PullRequest {
+        number,
+        url: url.to_owned(),
+        draft: value["draft"].as_bool().unwrap_or(false),
+    })
+}
+
+impl GithubApi for GithubIssues {
+    fn default_branch(&self, repo: &str) -> Result<String, String> {
+        let value = self.call(reqwest::Method::GET, repo, "", &[], None)?;
+        value["default_branch"]
+            .as_str()
+            .filter(|b| !b.is_empty())
+            .map(str::to_owned)
+            .ok_or_else(|| "GitHub's answer has no default branch".to_owned())
+    }
+
+    fn open_pull(&self, repo: &str, head: &str) -> Result<Option<PullRequest>, String> {
+        let value = self.call(
+            reqwest::Method::GET,
+            repo,
+            "/pulls",
+            &[("head", head), ("state", "open")],
+            None,
+        )?;
+        value
+            .as_array()
+            .and_then(|list| list.first())
+            .map(pull_of)
+            .transpose()
+    }
+
+    fn create_pull(&self, repo: &str, pull: &NewPull<'_>) -> Result<PullRequest, String> {
+        let body = json!({
+            "title": pull.title,
+            "head": pull.head,
+            "base": pull.base,
+            "body": pull.body,
+            "draft": true,
+        });
+        pull_of(&self.call(reqwest::Method::POST, repo, "/pulls", &[], Some(&body))?)
+    }
+
+    fn set_body(&self, repo: &str, number: u64, body: &str) -> Result<(), String> {
+        self.call(
+            reqwest::Method::PATCH,
+            repo,
+            &format!("/pulls/{number}"),
+            &[],
+            Some(&json!({ "body": body })),
+        )
+        .map(drop)
+    }
+}
+
+#[cfg(test)]
+mod tests;

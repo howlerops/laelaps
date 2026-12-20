@@ -230,6 +230,26 @@ one turn-event envelope per line in `seq` order, each line ending in `\n`. Secre
 before events are stored (M2-012), so the export is redacted too. 404 for an unknown or deleted
 thread. After retention has pruned the log (§5.13) the export starts at `event_floor + 1`.
 
+### 5.2d Thread links (pull requests)
+
+**`GET /v1/threads/{thread_id}/links`** (viewer) → 200 `{ "links": [ { "kind":
+"pull_request", "url", "repo", "number", "task_id", "created_at" } ] }`, oldest first. M6-001;
+served by the A2A Worker (the hub forwards the path). 404 for a thread of another org or none.
+
+A link is recorded when the Thread DO appends a `Custom{name: "pr_opened"}` event
+(turn-event.md §4.8) from the runner of a cloud workspace made from repos (§5.18): when a run
+finishes successfully, that runner commits each repo whose tree changed as the agent
+(`Laelaps agent <agent@laelaps.invalid>`), pushes its work branch (`git push -u origin
+<work_branch>`, never forced; the outbound handler adds the GitHub token) and opens one **draft**
+pull request per repo against the chosen branch, else the repo's default branch. A repo already
+with an open pull request for its work branch is only pushed; a repo with nothing ahead of its
+base gets none. When a run opens one and the task has more than one, every body names the task
+and links the others. The runner's `repos/prs.json` records each repo's result. The hub stores a
+link only when its repo is one of the workspace's repos (the workspace whose sandbox machine
+hosts the thread) and its url is exactly `https://github.com/<repo>/pull/<number>`; anything else
+is dropped. Each link is stored once (`task_links`, keyed by org, thread and url) and sends one
+`pr_opened` push (§5.8); a repeated event sends nothing. Nothing is merged, approved or deleted.
+
 ### 5.3 Prompts and pending tasks
 
 **`POST /v1/threads/{thread_id}/prompts`**
@@ -355,16 +375,18 @@ can sign in, so there is no confirm step.
   or 200 with the same id when this user and device already registered the endpoint.
   **`DELETE /v1/push/subscriptions`** `{ "endpoint" }` → 204. Both are idempotent by the endpoint
   itself, so they are the one exception to §3: `Idempotency-Key` is accepted but not required.
-- **`GET` / `PUT /v1/push/prefs`** `{ "classes": { "approval_needed", "task_done", "task_failed", "machine_back" },
+- **`GET` / `PUT /v1/push/prefs`** `{ "classes": { "approval_needed", "task_done", "task_failed", "machine_back", "pr_opened" },
   "muted_threads": [..], "quiet_hours": { "start": "22:00", "end": "07:00", "tz": "Europe/Berlin" } }`.
 - **Payload** (encrypted to the subscription): `{ "kind", "thread_id", "task_id", "interrupt_id"?,
   "title", "actions"? }`. `title` is generic ("Approval needed", "Task finished", "Task failed");
   no prompt text, tool input, file names or agent output ever appears in a push. A `machine_back`
-  also carries `"machine_id"` (its title stays generic: "Machine back online"). `actions` (for an
+  also carries `"machine_id"` (its title stays generic: "Machine back online"). A `pr_opened`
+  (M6-001, one per pull request a cloud workspace's runner opened, §5.2d) has the title "Pull
+  request opened" and no link: the app reads `GET /v1/threads/{id}/links`. `actions` (for an
   approval) carries `{ "action", "option_id" }` pairs; the service worker answers through
   §5.4 with the page's session — there is no unauthenticated action route.
-- One pending notification per task (`Topic` = task id). A user cancel (`RunError{cancelled}`)
-  sends nothing.
+- One pending notification per task (`Topic` = task id), and one per pull request link for
+  `pr_opened`. A user cancel (`RunError{cancelled}`) sends nothing.
 
 ### 5.9 Members and invites
 
@@ -905,7 +927,8 @@ repos}`.
   runner gets the list as `SM_REPOS` at every start and wake, clones each repo not yet there
   (`git clone [--branch <branch>]`, then `git checkout -B <work_branch>`), leaves an existing
   clone as it is, and reads the issues into the first prompt. A clone that fails is reported
-  (the runner's `repos/repos.json`) and the others go on.
+  (the runner's `repos/repos.json`) and the others go on. When a run finishes successfully the
+  runner pushes each changed repo and opens one draft pull request per repo (M6-001, §5.2d).
 - `github` (M4-003): a binding `source` (below) for the repos' GitHub token; needs `repos`. It
   writes, per repo n (in the order given), `github-git-<n>` for `github.com` paths
   `/<owner>/<repo>.git/*` and `/<owner>/<repo>/*` (git's smart HTTP: `info/refs`,
@@ -973,6 +996,7 @@ not_configured`. In the sandbox:
 | `InterruptResolved` (selected/submitted/declined) | hub        | when it accepts the first answer                                                                                      |
 | `InterruptResolved` (cancelled/expired)           | runner     | on cancel, or on TTL expiry (turn-event.md §5 rule 6)                                                                 |
 | `Presence`                                        | hub        | Machine DO presence change                                                                                            |
+| `Custom{pr_opened}`                               | runner     | a cloud workspace's runner opened a pull request (M6-001, §5.2d)                                                      |
 | everything else                                   | runner     | mapped from ACP (turn-event.md §4)                                                                                    |
 
 The runner therefore does **not** emit `UserMessage` for a `prompt` or `dispatch` command; it

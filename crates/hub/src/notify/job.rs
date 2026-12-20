@@ -26,14 +26,17 @@ pub enum Kind {
     TaskFailed,
     /// A machine came back online while commands were queued for one of its threads (M2B-014).
     MachineBack,
+    /// A sandbox runner opened a pull request for a task (M6-001, `github::record`).
+    PrOpened,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 4] = [
+    pub const ALL: [Kind; 5] = [
         Kind::ApprovalNeeded,
         Kind::TaskDone,
         Kind::TaskFailed,
         Kind::MachineBack,
+        Kind::PrOpened,
     ];
 
     /// The stored and wire name (`notification_prefs.event_class`).
@@ -43,6 +46,7 @@ impl Kind {
             Kind::TaskDone => "task_done",
             Kind::TaskFailed => "task_failed",
             Kind::MachineBack => "machine_back",
+            Kind::PrOpened => "pr_opened",
         }
     }
 
@@ -57,6 +61,7 @@ impl Kind {
             Kind::TaskDone => "Task finished",
             Kind::TaskFailed => "Task failed",
             Kind::MachineBack => "Machine back online",
+            Kind::PrOpened => "Pull request opened",
         }
     }
 }
@@ -80,6 +85,10 @@ pub struct NotifyJob {
     /// generic and the phone looks up the name itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine_id: Option<String>,
+    /// The pull request's link (`pr_opened` only): one notification per link, so it is part of
+    /// the batch collapse key and of the `Topic`. Not in the payload.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
     /// The subscriptions still to send, when this job re-queues the failed part of an earlier
     /// send. `None` sends to every subscription of the thread's org.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -131,6 +140,7 @@ pub fn jobs_for(appended: &[Envelope]) -> Vec<NotifyJob> {
             allow_option_id: None,
             deny_option_id: None,
             machine_id: None,
+            link: None,
             subscriptions: None,
             attempt: 0,
         };
@@ -216,10 +226,13 @@ impl Notification {
 
     /// The `Topic` header (RFC 8030 §5.4): a push service replaces an undelivered message that
     /// has the same topic, so there is at most one pending notification per task. The task id is
-    /// the topic; it is 32 characters of base64url at most, so a longer or otherwise shaped id is
-    /// hashed (a thread without a task id uses the thread id).
+    /// the topic (a pull request's link for `pr_opened`, so a task's pull requests do not replace
+    /// one another); it is 32 characters of base64url at most, so a longer or otherwise shaped id
+    /// is hashed (a thread without a task id uses the thread id).
     pub fn topic(&self) -> String {
-        let id = self.job.task_id.as_deref().unwrap_or(&self.job.thread_id);
+        let id = (self.job.link.as_deref())
+            .or(self.job.task_id.as_deref())
+            .unwrap_or(&self.job.thread_id);
         let fits = id.len() <= 32
             && id
                 .bytes()

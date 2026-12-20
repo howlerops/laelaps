@@ -13,6 +13,9 @@
 //! Repos given with an issue have it read from `api.github.com` (title, body, link) and turned
 //! into the workspace's first prompt ([`seed_prompt`]), written once to `<meta>/seed.md`; the
 //! task launcher (M4-007) sends it. `<meta>/repos.json` records what became of each repo.
+//!
+//! When a task settles, [`pr::publish`] pushes each repo whose tree changed and opens one draft
+//! pull request per repo (M6-001).
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -99,6 +102,12 @@ fn entry_problem(entry: &RepoPlan) -> Option<&'static str> {
 pub trait Git {
     /// Runs `git <args>`; the error is a short reason (git's last line of stderr).
     fn run(&self, args: &[String]) -> Result<(), String>;
+
+    /// Runs `git <args>` and returns what it printed (M6-001 reads status and counts this way).
+    /// The default runs it and returns nothing.
+    fn read(&self, args: &[String]) -> Result<String, String> {
+        self.run(args).map(|()| String::new())
+    }
 }
 
 /// A GitHub issue, as the seed prompt uses it.
@@ -329,6 +338,16 @@ pub struct CommandGit {
 
 impl Git for CommandGit {
     fn run(&self, args: &[String]) -> Result<(), String> {
+        self.exec(args, false).map(drop)
+    }
+
+    fn read(&self, args: &[String]) -> Result<String, String> {
+        self.exec(args, true)
+    }
+}
+
+impl CommandGit {
+    fn exec(&self, args: &[String], capture: bool) -> Result<String, String> {
         let mut command = match &self.run_as {
             Some(user) => {
                 let mut c = Command::new("sudo");
@@ -344,12 +363,16 @@ impl Git for CommandGit {
             .env_remove("SSH_ASKPASS")
             .env_remove("SM_MACHINE_CREDENTIAL")
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
+            .stdout(if capture {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .stderr(Stdio::piped())
             .output()
             .map_err(|e| format!("git did not run: {e}"))?;
         if output.status.success() {
-            return Ok(());
+            return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
         }
         let stderr = String::from_utf8_lossy(&output.stderr);
         let line = stderr
@@ -390,14 +413,28 @@ impl GithubIssues {
     }
 }
 
-impl Issues for GithubIssues {
-    fn issue(&self, repo: &str, number: u32) -> Result<Issue, String> {
-        let url = format!("https://api.github.com/repos/{repo}/issues/{number}");
+impl GithubIssues {
+    /// One call to `https://api.github.com/repos/<repo><path>`, with a JSON body when given;
+    /// the answer's JSON. No credential of its own: the outbound handler adds it.
+    pub(crate) fn call(
+        &self,
+        method: reqwest::Method,
+        repo: &str,
+        path: &str,
+        query: &[(&str, &str)],
+        body: Option<&Value>,
+    ) -> Result<Value, String> {
+        let url = format!("https://api.github.com/repos/{repo}{path}");
         self.runtime.block_on(async {
-            let response = self
+            let mut request = self
                 .client
-                .get(&url)
+                .request(method, &url)
                 .header("accept", "application/vnd.github+json")
+                .query(query);
+            if let Some(body) = body {
+                request = request.json(body);
+            }
+            let response = request
                 .send()
                 .await
                 .map_err(|e| format!("GitHub could not be reached: {e}"))?;
@@ -405,13 +442,25 @@ impl Issues for GithubIssues {
             if !status.is_success() {
                 return Err(format!("GitHub answered {status}"));
             }
-            let value: Value = response.json().await.map_err(|e| e.to_string())?;
-            let text = |key: &str| value[key].as_str().unwrap_or_default().to_owned();
-            Ok(Issue {
-                title: text("title"),
-                body: text("body"),
-                html_url: text("html_url"),
-            })
+            response.json().await.map_err(|e| e.to_string())
+        })
+    }
+}
+
+impl Issues for GithubIssues {
+    fn issue(&self, repo: &str, number: u32) -> Result<Issue, String> {
+        let value = self.call(
+            reqwest::Method::GET,
+            repo,
+            &format!("/issues/{number}"),
+            &[],
+            None,
+        )?;
+        let text = |key: &str| value[key].as_str().unwrap_or_default().to_owned();
+        Ok(Issue {
+            title: text("title"),
+            body: text("body"),
+            html_url: text("html_url"),
         })
     }
 }
@@ -463,6 +512,8 @@ impl Issues for Unreadable {
         Err(self.0.clone())
     }
 }
+
+pub mod pr;
 
 #[cfg(test)]
 mod tests;

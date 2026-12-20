@@ -25,7 +25,8 @@ pub const A2A_BINDING: &str = "A2A";
 /// Set by the hub (to `1`) when its dev fixtures are on; read by the A2A Worker only.
 pub const DEV_FIXTURES_HEADER: &str = "x-sm-dev-fixtures";
 
-/// The A2A, agent registry, UI profile and workspace paths, handed to the A2A Worker.
+/// The A2A, agent registry, UI profile, workspace and thread link paths, handed to the A2A
+/// Worker.
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/v1/a2a/{*rest}", any(forward))
@@ -44,6 +45,8 @@ pub fn routes() -> Router<AppState> {
         .route("/v1/workspaces", any(forward))
         .route("/v1/workspaces/{workspace_id}", any(forward))
         .route("/v1/workspaces/{workspace_id}/start", any(forward))
+        // A thread's links, its pull requests (M6-001, `github`).
+        .route("/v1/threads/{thread_id}/links", any(forward))
         // Credential bindings (M4-004, `credentials`).
         .route("/v1/workspaces/{workspace_id}/credentials", any(forward))
         .route(

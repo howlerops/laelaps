@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sprite-machine.dev/schemas/turn-event/v1/events/Custom.schema.json",
+  "title": "Custom",
+  "description": "A named event a producer adds about its thread (like AG-UI CUSTOM). The hub acts on the names it knows (pr_opened, M6-001) and stores the rest.",
+  "x-scope": "thread",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "type",
+    "name"
+  ],
+  "properties": {
+    "type": {
+      "const": "Custom"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "value": {
+      "type": "object"
+    }
+  }
+}

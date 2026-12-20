@@ -1,0 +1,606 @@
+//! M6-001: the runner's pull request flow, with a fake git (one state per clone) and a fake
+//! GitHub.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use super::*;
+
+/// One clone as the fake git sees it.
+#[derive(Debug, Clone)]
+struct Clone {
+    branch: String,
+    dirty: bool,
+    /// Commits ahead of the base.
+    ahead: u64,
+    /// Commits on no `origin` ref.
+    unpushed: u64,
+    origin_head: Option<String>,
+}
+
+impl Default for Clone {
+    fn default() -> Self {
+        Self {
+            branch: "sm/fix-login".to_owned(),
+            dirty: false,
+            ahead: 0,
+            unpushed: 0,
+            origin_head: Some("origin/main".to_owned()),
+        }
+    }
+}
+
+#[derive(Default)]
+struct FakeGit {
+    clones: RefCell<HashMap<PathBuf, Clone>>,
+    calls: RefCell<Vec<Vec<String>>>,
+    /// Pushes of a directory whose path contains one of these fail.
+    fail_push: Vec<String>,
+}
+
+impl FakeGit {
+    fn with(self, dest: &Path, clone: Clone) -> Self {
+        std::fs::create_dir_all(dest.join(".git")).unwrap();
+        self.clones.borrow_mut().insert(dest.to_owned(), clone);
+        self
+    }
+
+    fn calls(&self) -> Vec<Vec<String>> {
+        self.calls.borrow().clone()
+    }
+
+    fn calls_for(&self, verb: &str) -> Vec<Vec<String>> {
+        self.calls()
+            .into_iter()
+            .filter(|args| args.iter().any(|a| a == verb))
+            .collect()
+    }
+
+    fn dispatch(&self, args: &[String]) -> Result<String, String> {
+        self.calls.borrow_mut().push(args.to_vec());
+        assert_eq!(args[0], "-C", "every call names its clone: {args:?}");
+        let dest = PathBuf::from(&args[1]);
+        let mut clones = self.clones.borrow_mut();
+        let clone = clones
+            .get_mut(&dest)
+            .ok_or_else(|| "fatal: not a git repository".to_owned())?;
+        let rest: Vec<&str> = args[2..].iter().map(String::as_str).collect();
+        let verb = rest
+            .iter()
+            .position(|a| !a.starts_with('-') && !a.contains('='))
+            .map(|i| rest[i])
+            .unwrap_or_default();
+        match verb {
+            "rev-parse" if rest.last() == Some(&"HEAD") => Ok(format!("{}\n", clone.branch)),
+            "rev-parse" => clone
+                .origin_head
+                .clone()
+                .map(|h| format!("{h}\n"))
+                .ok_or_else(|| "fatal: ambiguous argument 'origin/HEAD'".to_owned()),
+            "status" => Ok(if clone.dirty {
+                " M src/lib.rs\n?? notes.md\n".to_owned()
+            } else {
+                String::new()
+            }),
+            "add" => Ok(String::new()),
+            "commit" => {
+                clone.dirty = false;
+                clone.ahead += 1;
+                clone.unpushed += 1;
+                Ok(String::new())
+            }
+            "rev-list" if rest.contains(&"--remotes=origin") => Ok(format!("{}\n", clone.unpushed)),
+            "rev-list" => Ok(format!("{}\n", clone.ahead)),
+            "push" => {
+                if self
+                    .fail_push
+                    .iter()
+                    .any(|f| dest.display().to_string().contains(f.as_str()))
+                {
+                    return Err("fatal: unable to access the remote".to_owned());
+                }
+                clone.unpushed = 0;
+                Ok(String::new())
+            }
+            other => panic!("unexpected git call {other}: {args:?}"),
+        }
+    }
+}
+
+impl Git for FakeGit {
+    fn run(&self, args: &[String]) -> Result<(), String> {
+        self.dispatch(args).map(drop)
+    }
+
+    fn read(&self, args: &[String]) -> Result<String, String> {
+        self.dispatch(args)
+    }
+}
+
+/// A created pull request: repo, title, head, base, body.
+type Created = (String, String, String, String, String);
+
+#[derive(Default)]
+struct FakeGithub {
+    /// Open pull requests by repo.
+    open: RefCell<HashMap<String, PullRequest>>,
+    created: RefCell<Vec<Created>>,
+    bodies: RefCell<Vec<(String, u64, String)>>,
+    asked_open: RefCell<Vec<(String, String)>>,
+    fail_create: Vec<String>,
+    next: RefCell<u64>,
+}
+
+impl FakeGithub {
+    fn with_open(self, repo: &str, number: u64) -> Self {
+        self.open
+            .borrow_mut()
+            .insert(repo.to_owned(), pull(repo, number));
+        self
+    }
+}
+
+fn pull(repo: &str, number: u64) -> PullRequest {
+    PullRequest {
+        number,
+        url: format!("https://github.com/{repo}/pull/{number}"),
+        draft: true,
+    }
+}
+
+impl GithubApi for FakeGithub {
+    fn default_branch(&self, _repo: &str) -> Result<String, String> {
+        Ok("trunk".to_owned())
+    }
+
+    fn open_pull(&self, repo: &str, head: &str) -> Result<Option<PullRequest>, String> {
+        self.asked_open
+            .borrow_mut()
+            .push((repo.to_owned(), head.to_owned()));
+        Ok(self.open.borrow().get(repo).cloned())
+    }
+
+    fn create_pull(&self, repo: &str, new: &NewPull<'_>) -> Result<PullRequest, String> {
+        if self.fail_create.iter().any(|r| r == repo) {
+            return Err("GitHub answered 422 Unprocessable Entity".to_owned());
+        }
+        self.created.borrow_mut().push((
+            repo.to_owned(),
+            new.title.to_owned(),
+            new.head.to_owned(),
+            new.base.to_owned(),
+            new.body.to_owned(),
+        ));
+        let mut next = self.next.borrow_mut();
+        *next += 1;
+        let created = pull(repo, 100 + *next);
+        self.open
+            .borrow_mut()
+            .insert(repo.to_owned(), created.clone());
+        Ok(created)
+    }
+
+    fn set_body(&self, repo: &str, number: u64, body: &str) -> Result<(), String> {
+        self.bodies
+            .borrow_mut()
+            .push((repo.to_owned(), number, body.to_owned()));
+        Ok(())
+    }
+}
+
+fn entry(repo: &str, dir: &str) -> RepoPlan {
+    RepoPlan {
+        repo: repo.to_owned(),
+        branch: None,
+        issue: None,
+        dir: dir.to_owned(),
+        work_branch: "sm/fix-login".to_owned(),
+    }
+}
+
+fn task() -> TaskRef {
+    TaskRef {
+        thread_id: "th_1".to_owned(),
+        task_id: Some("tk_1".to_owned()),
+        title: None,
+    }
+}
+
+fn fake_token() -> String {
+    format!("gh{}{}", "p_", "FAKE".repeat(9))
+}
+
+struct Setup {
+    _dir: tempfile::TempDir,
+    root: PathBuf,
+    meta: PathBuf,
+}
+
+fn setup() -> Setup {
+    let dir = tempfile::TempDir::new().unwrap();
+    let root = dir.path().join("workspace");
+    let meta = dir.path().join("state/repos");
+    std::fs::create_dir_all(&root).unwrap();
+    Setup {
+        root,
+        meta,
+        _dir: dir,
+    }
+}
+
+fn dirty() -> Clone {
+    Clone {
+        dirty: true,
+        ..Clone::default()
+    }
+}
+
+#[test]
+fn only_changed_repos_get_a_draft_pull_request() {
+    let s = setup();
+    let plan = vec![entry("acme/api", "api"), entry("acme/web", "web")];
+    let git = FakeGit::default()
+        .with(&s.root.join("api"), dirty())
+        .with(&s.root.join("web"), Clone::default());
+    let github = FakeGithub::default();
+    let published = publish(&s.root, &s.meta, &plan, &task(), &git, &github);
+
+    assert_eq!(
+        published.repos[0].outcome,
+        PrOutcome::Opened(pull("acme/api", 101))
+    );
+    assert_eq!(published.repos[1].outcome, PrOutcome::Unchanged);
+    let created = github.created.borrow();
+    assert_eq!(created.len(), 1, "one pull request, for the changed repo");
+    let (repo, title, head, base, body) = &created[0];
+    assert_eq!(repo, "acme/api");
+    assert_eq!(title, "Laelaps: sm/fix-login");
+    assert_eq!(head, "sm/fix-login");
+    assert_eq!(base, "main", "the clone's default branch");
+    assert!(
+        body.contains("task tk_1") && body.contains("thread th_1"),
+        "{body}"
+    );
+    // The changed repo was committed as the agent and pushed; the other was not touched.
+    let commits = git.calls_for("commit");
+    assert_eq!(commits.len(), 1);
+    assert!(commits[0].contains(&format!("user.name={AUTHOR_NAME}")));
+    assert!(commits[0].contains(&format!("user.email={AUTHOR_EMAIL}")));
+    let pushes = git.calls_for("push");
+    assert_eq!(pushes.len(), 1);
+    assert_eq!(pushes[0], push_args(&s.root.join("api"), "sm/fix-login"));
+    assert_eq!(
+        published
+            .opened()
+            .map(|(p, _)| p.repo.as_str())
+            .collect::<Vec<_>>(),
+        ["acme/api"]
+    );
+    // Only one pull request: no cross-link bodies.
+    assert!(github.bodies.borrow().is_empty());
+}
+
+#[test]
+fn nothing_changed_means_no_push_and_no_pull_request() {
+    let s = setup();
+    let plan = vec![entry("acme/api", "api")];
+    let git = FakeGit::default().with(&s.root.join("api"), Clone::default());
+    let github = FakeGithub::default();
+    let published = publish(&s.root, &s.meta, &plan, &task(), &git, &github);
+
+    assert_eq!(published.repos[0].outcome, PrOutcome::Unchanged);
+    assert!(git.calls_for("push").is_empty());
+    assert!(git.calls_for("commit").is_empty());
+    assert!(github.created.borrow().is_empty());
+    assert!(github.asked_open.borrow().is_empty());
+    assert_eq!(published.opened().count(), 0);
+}
+
+#[test]
+fn a_missing_clone_is_skipped() {
+    let s = setup();
+    let plan = vec![entry("acme/api", "api")];
+    let git = FakeGit::default();
+    let github = FakeGithub::default();
+    let published = publish(&s.root, &s.meta, &plan, &task(), &git, &github);
+    assert_eq!(published.repos[0].outcome, PrOutcome::Absent);
+    assert!(git.calls().is_empty());
+}
+
+#[test]
+fn an_open_pull_request_means_push_only() {
+    let s = setup();
+    let plan = vec![entry("acme/api", "api")];
+    let git = FakeGit::default().with(&s.root.join("api"), dirty());
+    let github = FakeGithub::default().with_open("acme/api", 7);
+    let published = publish(&s.root, &s.meta, &plan, &task(), &git, &github);
+
+    assert_eq!(
+        published.repos[0].outcome,
+        PrOutcome::Existing {
+            pull: pull("acme/api", 7),
+            pushed: true
+        }
+    );
+    assert_eq!(git.calls_for("push").len(), 1);
+    assert!(github.created.borrow().is_empty(), "no second pull request");
+    assert_eq!(
+        github.asked_open.borrow()[0],
+        ("acme/api".to_owned(), "acme:sm/fix-login".to_owned())
+    );
+    assert_eq!(
+        published.opened().count(),
+        0,
+        "the hub hears only of new ones"
+    );
+}
+
+#[test]
+fn already_pushed_commits_are_not_pushed_again() {
+    let s = setup();
+    let plan = vec![entry("acme/api", "api")];
+    let pushed = Clone {
+        ahead: 2,
+        unpushed: 0,
+        ..Clone::default()
+    };
+    let git = FakeGit::default().with(&s.root.join("api"), pushed);
+    let github = FakeGithub::default().with_open("acme/api", 7);
+    let published = publish(&s.root, &s.meta, &plan, &task(), &git, &github);
+    assert_eq!(
+        published.repos[0].outcome,
+        PrOutcome::Existing {
+            pull: pull("acme/api", 7),
+            pushed: false
+        }
+    );
+    assert!(git.calls_for("push").is_empty());
+}
+
+#[test]
+fn pull_requests_of_one_task_link_each_other_and_the_task() {
+    let s = setup();
+    let plan = vec![
+        entry("acme/api", "api"),
+        entry("acme/web", "web"),
+        entry("acme/docs", "docs"),
+    ];
+    let git = FakeGit::default()
+        .with(&s.root.join("api"), dirty())
+        .with(&s.root.join("web"), dirty())
+        .with(&s.root.join("docs"), Clone::default());
+    let github = FakeGithub::default();
+    let published = publish(&s.root, &s.meta, &plan, &task(), &git, &github);
+    assert_eq!(published.opened().count(), 2);
+
+    let bodies = github.bodies.borrow();
+    assert_eq!(bodies.len(), 2, "each pull request's body set once");
+    let (repo, number, body) = &bodies[0];
+    assert_eq!((repo.as_str(), *number), ("acme/api", 101));
+    assert!(body.contains("task tk_1"), "{body}");
+    assert!(
+        body.contains("acme/web#102: https://github.com/acme/web/pull/102"),
+        "{body}"
+    );
+    assert!(
+        !body.contains("acme/api#"),
+        "a body does not link itself: {body}"
+    );
+    let (repo, number, body) = &bodies[1];
+    assert_eq!((repo.as_str(), *number), ("acme/web", 102));
+    assert!(
+        body.contains("acme/api#101: https://github.com/acme/api/pull/101"),
+        "{body}"
+    );
+    assert!(
+        !body.contains("acme/docs"),
+        "the unchanged repo has none: {body}"
+    );
+}
+
+#[test]
+fn a_new_pull_request_links_one_opened_by_an_earlier_run() {
+    let s = setup();
+    let plan = vec![entry("acme/api", "api"), entry("acme/web", "web")];
+    let earlier = Clone {
+        ahead: 1,
+        ..Clone::default()
+    };
+    let git = FakeGit::default()
+        .with(&s.root.join("api"), earlier)
+        .with(&s.root.join("web"), dirty());
+    let github = FakeGithub::default().with_open("acme/api", 7);
+    let published = publish(&s.root, &s.meta, &plan, &task(), &git, &github);
+    assert_eq!(published.opened().count(), 1);
+    let bodies = github.bodies.borrow();
+    assert_eq!(bodies.len(), 2);
+    assert!(bodies[0].2.contains("acme/web#101"));
+    assert!(bodies[1].2.contains("acme/api#7"));
+}
+
+#[test]
+fn later_runs_that_open_nothing_do_not_rewrite_bodies() {
+    let s = setup();
+    let plan = vec![entry("acme/api", "api"), entry("acme/web", "web")];
+    let git = FakeGit::default()
+        .with(&s.root.join("api"), dirty())
+        .with(&s.root.join("web"), dirty());
+    let github = FakeGithub::default()
+        .with_open("acme/api", 7)
+        .with_open("acme/web", 8);
+    publish(&s.root, &s.meta, &plan, &task(), &git, &github);
+    assert!(github.bodies.borrow().is_empty());
+}
+
+#[test]
+fn no_token_in_any_git_argument_or_api_call() {
+    let s = setup();
+    let plan = vec![entry("acme/api", "api")];
+    let git = FakeGit::default().with(&s.root.join("api"), dirty());
+    let github = FakeGithub::default();
+    publish(&s.root, &s.meta, &plan, &task(), &git, &github);
+    let push = &git.calls_for("push")[0];
+    assert!(push.contains(&"credential.helper=".to_owned()));
+    assert!(
+        push.contains(&"origin".to_owned()),
+        "the remote by name: {push:?}"
+    );
+    for args in git.calls() {
+        for arg in &args {
+            assert!(!arg.contains(&fake_token()), "{args:?}");
+            assert!(
+                !arg.contains('@') || arg.starts_with("user.email="),
+                "{args:?}"
+            );
+            assert!(!arg.contains("://"), "no URL in git arguments: {args:?}");
+            assert_ne!(arg, "--force");
+            assert_ne!(arg, "-f");
+        }
+    }
+    for (_, title, head, base, body) in github.created.borrow().iter() {
+        for text in [title, head, base, body] {
+            assert!(!text.contains(&fake_token()));
+        }
+    }
+}
+
+#[test]
+fn one_repo_failing_does_not_stop_the_others() {
+    let s = setup();
+    let plan = vec![
+        entry("acme/api", "api"),
+        entry("acme/web", "web"),
+        entry("acme/cli", "cli"),
+    ];
+    let git = FakeGit {
+        fail_push: vec!["/api".to_owned()],
+        ..FakeGit::default()
+    }
+    .with(&s.root.join("api"), dirty())
+    .with(&s.root.join("web"), dirty())
+    .with(&s.root.join("cli"), dirty());
+    let github = FakeGithub {
+        fail_create: vec!["acme/cli".to_owned()],
+        ..FakeGithub::default()
+    };
+    let published = publish(&s.root, &s.meta, &plan, &task(), &git, &github);
+    assert!(
+        matches!(&published.repos[0].outcome, PrOutcome::Failed(r) if r.contains("unable to access"))
+    );
+    assert_eq!(
+        published.repos[1].outcome,
+        PrOutcome::Opened(pull("acme/web", 101))
+    );
+    assert!(matches!(&published.repos[2].outcome, PrOutcome::Failed(r) if r.contains("422")));
+}
+
+#[test]
+fn a_clone_off_its_work_branch_is_not_pushed() {
+    let s = setup();
+    let plan = vec![entry("acme/api", "api")];
+    let elsewhere = Clone {
+        branch: "main".to_owned(),
+        dirty: true,
+        ..Clone::default()
+    };
+    let git = FakeGit::default().with(&s.root.join("api"), elsewhere);
+    let github = FakeGithub::default();
+    let published = publish(&s.root, &s.meta, &plan, &task(), &git, &github);
+    assert!(
+        matches!(&published.repos[0].outcome, PrOutcome::Failed(r) if r.contains("not its work branch"))
+    );
+    assert!(git.calls_for("commit").is_empty());
+    assert!(git.calls_for("push").is_empty());
+}
+
+#[test]
+fn the_base_is_the_chosen_branch_else_the_default() {
+    let s = setup();
+    let mut chosen = entry("acme/api", "api");
+    chosen.branch = Some("release/2".to_owned());
+    let plan = vec![chosen, entry("acme/web", "web")];
+    let no_origin_head = Clone {
+        dirty: true,
+        origin_head: None,
+        ..Clone::default()
+    };
+    let git = FakeGit::default()
+        .with(&s.root.join("api"), dirty())
+        .with(&s.root.join("web"), no_origin_head);
+    let github = FakeGithub::default();
+    publish(&s.root, &s.meta, &plan, &task(), &git, &github);
+    let created = github.created.borrow();
+    assert_eq!(created[0].3, "release/2");
+    assert_eq!(
+        created[1].3, "trunk",
+        "GitHub's default when the clone has none"
+    );
+    let ahead: Vec<Vec<String>> = git
+        .calls_for("rev-list")
+        .into_iter()
+        .filter(|a| !a.contains(&"--remotes=origin".to_owned()))
+        .collect();
+    assert!(ahead[0].contains(&"origin/release/2".to_owned()));
+}
+
+#[test]
+fn the_task_title_names_the_commit_and_pull_request() {
+    let s = setup();
+    let plan = vec![entry("acme/api", "api")];
+    let git = FakeGit::default().with(&s.root.join("api"), dirty());
+    let github = FakeGithub::default();
+    let titled = TaskRef {
+        title: Some("Fix the login redirect\nmore".to_owned()),
+        ..task()
+    };
+    publish(&s.root, &s.meta, &plan, &titled, &git, &github);
+    assert_eq!(github.created.borrow()[0].1, "Fix the login redirect");
+    let commit = &git.calls_for("commit")[0];
+    assert_eq!(commit.last().unwrap(), "Fix the login redirect");
+}
+
+#[test]
+fn prs_json_records_each_repo() {
+    let s = setup();
+    let plan = vec![
+        entry("acme/api", "api"),
+        entry("acme/web", "web"),
+        entry("acme/gone", "gone"),
+    ];
+    let git = FakeGit {
+        fail_push: vec!["/web".to_owned()],
+        ..FakeGit::default()
+    }
+    .with(&s.root.join("api"), dirty())
+    .with(&s.root.join("web"), dirty());
+    let github = FakeGithub::default();
+    publish(&s.root, &s.meta, &plan, &task(), &git, &github);
+
+    let text = std::fs::read_to_string(s.meta.join(PRS_FILE)).unwrap();
+    let report: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(report["task_id"], "tk_1");
+    assert_eq!(report["thread_id"], "th_1");
+    let repos = report["repos"].as_array().unwrap();
+    assert_eq!(repos[0]["repo"], "acme/api");
+    assert_eq!(repos[0]["status"], "opened");
+    assert_eq!(repos[0]["number"], 101);
+    assert_eq!(repos[0]["url"], "https://github.com/acme/api/pull/101");
+    assert_eq!(repos[0]["state"], "draft");
+    assert_eq!(repos[1]["status"], "failed");
+    assert!(repos[1]["reason"].as_str().unwrap().contains("remote"));
+    assert_eq!(repos[2]["status"], "absent");
+    assert!(!text.contains(&fake_token()));
+}
+
+#[test]
+fn a_bad_plan_entry_is_refused_before_git_runs() {
+    let s = setup();
+    let mut bad = entry("acme/api", "api");
+    bad.work_branch = "--upload-pack=x".to_owned();
+    let git = FakeGit::default().with(&s.root.join("api"), dirty());
+    let github = FakeGithub::default();
+    let published = publish(&s.root, &s.meta, &[bad], &task(), &git, &github);
+    assert!(matches!(&published.repos[0].outcome, PrOutcome::Failed(_)));
+    assert!(git.calls().is_empty());
+}
