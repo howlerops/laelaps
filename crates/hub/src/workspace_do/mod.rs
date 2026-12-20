@@ -36,7 +36,7 @@ pub mod dev;
 pub mod routes;
 
 /// The RPC methods, in `RPC_METHODS` order of `types.ts`. Each one is a `POST /rpc/<method>`.
-pub const RPC_METHODS: [&str; 11] = [
+pub const RPC_METHODS: [&str; 12] = [
     "start",
     "stop",
     "status",
@@ -44,6 +44,7 @@ pub const RPC_METHODS: [&str; 11] = [
     "restore",
     "backup",
     "restoreBackup",
+    "deleteBackup",
     "exec",
     "preview",
     "touch",
@@ -374,6 +375,19 @@ pub struct RestoreBackupResponse {
     pub dir: String,
 }
 
+/// `DeleteBackupRequest`: deletes the backup's object in R2 (M1A-012 prunes old checkpoints).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeleteBackupRequest {
+    pub handle: BackupHandle,
+}
+
+/// `DeleteBackupResponse`: `{deleted: true, id}`. Deleting twice is fine.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeleteBackupResponse {
+    pub deleted: bool,
+    pub id: String,
+}
+
 /// `ExecRequest`: `cmd` is argv, not a shell line.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ExecRequest {
@@ -515,6 +529,22 @@ pub trait WorkspaceControl {
         req: RestoreBackupRequest,
     ) -> impl Future<Output = Result<RestoreBackupResponse, WorkspaceError>>;
     fn exec(&self, req: ExecRequest) -> impl Future<Output = Result<ExecResponse, WorkspaceError>>;
+
+    /// `deleteBackup`: removes a backup's object (M1A-012). The container need not run. A
+    /// control that does not implement it refuses with `internal`.
+    fn delete_backup(
+        &self,
+        req: DeleteBackupRequest,
+    ) -> impl Future<Output = Result<DeleteBackupResponse, WorkspaceError>> {
+        let _ = req;
+        async {
+            Err(WorkspaceError::new(
+                ErrorCode::Internal,
+                "this workspace control cannot delete backups",
+            ))
+        }
+    }
+
     fn preview(
         &self,
         req: PreviewRequest,

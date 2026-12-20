@@ -9,11 +9,12 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
-    BackupHandle, BackupRequest, BackupResponse, ErrorCode, ExecRequest, ExecResponse,
-    InstanceType, PreviewRequest, PreviewResponse, RestoreBackupRequest, RestoreBackupResponse,
-    RestoreRequest, RestoreResponse, SnapshotRequest, SnapshotResponse, StartRequest,
-    StartResponse, StatusRequest, StatusResponse, StopRequest, StopResponse, TouchRequest,
-    TouchResponse, WakeRequest, WakeResponse, WorkspaceControl, WorkspaceError, WorkspaceState,
+    BackupHandle, BackupRequest, BackupResponse, DeleteBackupRequest, DeleteBackupResponse,
+    ErrorCode, ExecRequest, ExecResponse, InstanceType, PreviewRequest, PreviewResponse,
+    RestoreBackupRequest, RestoreBackupResponse, RestoreRequest, RestoreResponse, SnapshotRequest,
+    SnapshotResponse, StartRequest, StartResponse, StatusRequest, StatusResponse, StopRequest,
+    StopResponse, TouchRequest, TouchResponse, WakeRequest, WakeResponse, WorkspaceControl,
+    WorkspaceError, WorkspaceState,
 };
 
 /// The instance size used when a request does not name one (`DEFAULT_INSTANCE` in `core.ts`).
@@ -35,6 +36,12 @@ struct State {
     seq: u64,
     snapshots: BTreeSet<String>,
     backups: BTreeSet<String>,
+    /// The backups deleted (`deleteBackup`), in order.
+    deleted: Vec<String>,
+    /// The backups restored (`restoreBackup`), in order.
+    restored: Vec<String>,
+    /// Every `exec` argv, in order.
+    execs: Vec<Vec<String>>,
     /// The `env` of the last start: what the container's processes saw.
     env: Option<BTreeMap<String, String>>,
     starts: u64,
@@ -108,6 +115,26 @@ impl FakeWorkspace {
     /// Whether the workspace is asleep.
     pub fn asleep(&self) -> bool {
         self.state.borrow().asleep
+    }
+
+    /// The backup ids that exist (made and not deleted).
+    pub fn backups(&self) -> Vec<String> {
+        self.state.borrow().backups.iter().cloned().collect()
+    }
+
+    /// The backup ids `deleteBackup` removed, in order.
+    pub fn deleted_backups(&self) -> Vec<String> {
+        self.state.borrow().deleted.clone()
+    }
+
+    /// The backup ids `restoreBackup` restored, in order.
+    pub fn restored_backups(&self) -> Vec<String> {
+        self.state.borrow().restored.clone()
+    }
+
+    /// Every `exec` argv the workspace ran, in order.
+    pub fn execs(&self) -> Vec<Vec<String>> {
+        self.state.borrow().execs.clone()
     }
 
     /// How many `touch` calls reached a running workspace.
@@ -364,11 +391,12 @@ impl WorkspaceControl for FakeWorkspace {
         if let Some(dir) = &req.dir {
             check_abs_dir(dir, "dir")?;
         }
-        let state = self.state.borrow();
+        let mut state = self.state.borrow_mut();
         Self::require_running(&state)?;
         if !state.backups.contains(&handle.id) {
             return Err(not_found(format!("unknown backup {}", handle.id)));
         }
+        state.restored.push(handle.id.clone());
         Ok(RestoreBackupResponse {
             restored: true,
             dir: req.dir.unwrap_or_else(|| handle.dir.clone()),
@@ -397,9 +425,27 @@ impl WorkspaceControl for FakeWorkspace {
         if let Some(cwd) = &req.cwd {
             check_abs_dir(cwd, "cwd")?;
         }
-        let state = self.state.borrow();
+        let mut state = self.state.borrow_mut();
         Self::require_running(&state)?;
+        state.execs.push(req.cmd.clone());
         Ok(fake_exec(&req.cmd, req.env.as_ref()))
+    }
+
+    async fn delete_backup(
+        &self,
+        req: DeleteBackupRequest,
+    ) -> Result<DeleteBackupResponse, WorkspaceError> {
+        let handle = &req.handle;
+        check_str(&handle.id, "handle.id", 128)?;
+        check_abs_dir(&handle.dir, "handle.dir")?;
+        // Like the DO: no running container needed, and deleting twice is fine.
+        let mut state = self.state.borrow_mut();
+        state.backups.remove(&handle.id);
+        state.deleted.push(handle.id.clone());
+        Ok(DeleteBackupResponse {
+            deleted: true,
+            id: handle.id.clone(),
+        })
     }
 
     async fn preview(&self, req: PreviewRequest) -> Result<PreviewResponse, WorkspaceError> {

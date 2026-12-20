@@ -408,6 +408,17 @@ async fn run_with(
             Some(crate::host::HARNESS_USER.to_owned()),
         );
     }
+    // M1A-012: a sandbox runner checkpoints `/workspace` (shadow commit + the hub's backup) each
+    // time a run settles, before its `RunFinished` goes up.
+    if crate::host::mode() == crate::host::HostMode::Sandbox {
+        crate::checkpoint::sandbox::install(
+            &sink,
+            sidecar::host::HostKind::Sandbox,
+            options.cwd.clone(),
+            options.state_dir.clone(),
+            &login,
+        );
+    }
     let client = client.with_connect(options.allow_connect.then(|| {
         tracing::warn!(
             "sm connect is allowed on this machine: your other machines can run commands here"

@@ -987,6 +987,50 @@ not_configured`. In the sandbox:
 - an env value shaped like a key (`sk-ant-…`, `ghp_…`, `github_pat_…`, or a `*_API_KEY` that is
   not a placeholder) is refused by the Workspace DO (`400`).
 
+#### Checkpoints (M1A-012)
+
+Each time a run settles (`RunFinished` with outcome `success`, or `interrupt`: the task waits on
+an answer), the workspace's sandbox runner takes a shadow-git commit of each work tree under
+`/workspace` (the workspace itself if it is a git repo, else each repo directory directly under
+it; all under one ref `refs/sm/checkpoints/<thread>/<n>`, never touching the user's branches or
+index) and asks the hub to back up `/workspace`. The hub calls the Workspace DO's `backup`
+(`DirectoryBackup` to R2), records the checkpoint (D1 `checkpoints`, migration 0042) and answers
+with the backup handle; the runner then sends a `Checkpoint` TurnEvent (turn-event.md §4.8,
+kind `backup`) just before the `RunFinished`. Local mode takes no such checkpoint.
+
+| Route | Auth | Answer |
+| --- | --- | --- |
+| `POST /v1/workspaces/{id}/checkpoints` `{thread_id, task_id, turn, label, git_ref?, commits?}` | the workspace's own sandbox machine credential (`Bearer smm_…`, live, not revoked; another workspace's machine is `403`) | `201 {checkpoint_id, backup_handle, checkpoint}` |
+| `POST /v1/workspaces/{id}/checkpoints` `{name}` | admin; audited `workspace.checkpoint_create` | `201 {checkpoint}`: a named checkpoint |
+| `GET /v1/workspaces/{id}/checkpoints` | viewer | `{checkpoints: [...]}`, newest first |
+| `POST /v1/workspaces/{id}/checkpoints/{checkpoint_id}/restore` | admin; audited `workspace.checkpoint_restore` | `{restored: true, resync, checkpoint}` |
+
+A checkpoint is `{id, workspace_id, thread_id, task_id, turn, label, name, git_ref, commits,
+backup: {id, size}, created_at, restored_at}`; a named one has `thread_id`, `task_id`, `turn`,
+`git_ref` and `commits` `null`.
+
+- `label`: `task:<task_id> turn:<n>`, `n` counting the task's settles from 1 (kept across a
+  runner restart or wake); a named checkpoint's is `name:<name>`. It is also the backup's name.
+- `commits`: the shadow commit of each work tree, by its directory under `/workspace` (`.` for
+  the workspace itself), at most 64. `git_ref` is absent when the workspace has no git work tree.
+- Keep: the newest 20 unnamed checkpoints of each workspace. A turn checkpoint past that deletes
+  the oldest unnamed ones' backups from R2 (the Workspace DO's `deleteBackup`) and their rows; a
+  backup that cannot be deleted keeps its row and is tried again at the next prune. Named
+  checkpoints are never pruned.
+- A failed backup (the workspace stopped, the DO's error, no answer within 120 s) records
+  nothing and never fails the turn: the runner sends the `Checkpoint` with the shadow commit alone
+  (kind `shadow_git`, an id starting `cpl_`) when there is one, and a thread-scoped
+  `Custom{name: "checkpoint_failed"}` with the reason (turn-event.md §4.8).
+- Restore: `restoreBackup` of that checkpoint's handle into the running sandbox at `/workspace`
+  (the sandbox must be running: `409 invalid_state` otherwise), then `restored_at` is set. A
+  checkpoint of another workspace or another org is `404`. The re-sync: the hub writes
+  `<checkpoint_id> <label>` to `/home/runner/.sm-restored` in the sandbox through the Workspace
+  DO's `exec` (`resync` is `false`, logged, if that failed; the restore still stands). The runner
+  reads that file before it hands a prompt to a harness, and the first prompt of each thread
+  after a new restore starts with a note that the workspace was restored to that checkpoint, so
+  the agent reads its files again. The shadow refs stay as they are; a restore does not reset
+  the turn count.
+
 ## 6. Who emits what
 
 | Event                                             | Emitted by | When                                                                                                                  |

@@ -1,9 +1,23 @@
 //! Checkpoints: per-turn snapshots and undo (PLAN-v2 §4.1, §4.3).
 //!
-//! - `local`: [`ShadowGitCheckpointer`], shadow-git commits under `refs/sm/checkpoints/*`.
-//!   A stub until M2B-011.
-//! - `sandbox`: [`DirectoryBackupCheckpointer`], a `DirectoryBackup` of `/workspace` through the
-//!   hub, plus a shadow-git commit. A stub until M1A-012.
+//! - [`shadow`]: shadow-git commits under `refs/sm/checkpoints/*` (M2B-011), the local mode's
+//!   checkpoints and the sandbox's diffable record of each turn.
+//! - [`settle`]: the sandbox runner's per-turn checkpoint (M1A-012): when a run settles, a shadow
+//!   commit of each work tree, a `DirectoryBackup` of `/workspace` asked of the hub, and a
+//!   `Checkpoint` TurnEvent ([`Settler`], [`with_checkpoints`]); restores reach the runner through
+//!   [`Resync`].
+//!
+//! The [`Checkpointer`] trait of the host modes ([`ShadowGitCheckpointer`],
+//! [`DirectoryBackupCheckpointer`]) predates both: its `snapshot(label)` / `restore` shape has no
+//! thread, task or run, so the runner does not use it. Its stubs stay as the host-mode surface.
+
+pub mod settle;
+pub mod shadow;
+
+pub use self::settle::{
+    BackupAsk, BackupClient, BackupDone, Resync, Settler, ShadowCommits, restore_note, settles,
+    shadow_commit_all, with_checkpoints, work_trees,
+};
 
 use crate::host::BoxFuture;
 

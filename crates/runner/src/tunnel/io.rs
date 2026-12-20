@@ -41,6 +41,9 @@ pub(crate) struct Shared {
     /// Called with `(thread_id, task_id)` after a `RunFinished{success}` is queued (M6-001: a
     /// sandbox runner opens its pull requests then). Set once by [`TunnelSink::on_run_finished`].
     pub run_finished: Mutex<Option<RunFinishedHook>>,
+    /// Takes each settling run's checkpoint before its `RunFinished` is queued (M1A-012, sandbox
+    /// only). Set once by [`TunnelSink::set_settler`].
+    pub settler: Mutex<Option<Arc<sidecar::checkpoint::Settler>>>,
     /// The receiving end of `refusals_tx`; taken once by [`TunnelSink::prompt_refusals`].
     pub refusals_rx: Mutex<Option<mpsc::UnboundedReceiver<PromptRefusal>>>,
     /// Where the connection stands: `Connecting` while it dials and waits for `welcome`,
@@ -93,6 +96,7 @@ impl Shared {
             work: Mutex::new(sidecar::keepalive::WorkTracker::new()),
             answers: Mutex::new(HashMap::new()),
             run_finished: Mutex::new(None),
+            settler: Mutex::new(None),
             refusals_tx,
             refusals_rx: Mutex::new(Some(refusals_rx)),
             link: watch::channel(Connectivity::Connecting).0,
@@ -400,6 +404,17 @@ impl TunnelSink {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(hook);
     }
 
+    /// Checkpoints each run that settles (`RunFinished` with outcome `success` or `interrupt`)
+    /// before its `RunFinished` is queued: the bridge's send waits for the shadow commit and the
+    /// hub's backup, so the run-scoped `Checkpoint` lands inside the run (M1A-012).
+    pub fn set_settler(&self, settler: Arc<sidecar::checkpoint::Settler>) {
+        *self
+            .shared
+            .settler
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(settler);
+    }
+
     /// Queues event bodies, refusing the whole batch if an envelope belongs to a local thread
     /// that was never opened.
     pub(crate) fn send_events(&self, envelopes: &[Envelope]) -> Result<(), SinkError> {
@@ -444,6 +459,16 @@ impl TunnelSink {
 
 impl EventSink for TunnelSink {
     async fn send(&self, envelopes: Vec<Envelope>) -> Result<(), SinkError> {
+        let settler = self
+            .shared
+            .settler
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let envelopes = match settler {
+            Some(settler) => sidecar::checkpoint::with_checkpoints(&settler, envelopes).await,
+            None => envelopes,
+        };
         self.send_events(&envelopes)
     }
 
