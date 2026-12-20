@@ -2,7 +2,7 @@
 
 _Rewritten by `scripts/ledger-status.py` on every ledger commit._
 
-done 304/361 (61 dropped) · in-flight M4-001c, M2-003g, UX-001, UX-002, UX-003, UX-005, M7-016, UX-004, UX-006, UX-006b, UX-006c · blocked 7 (human: M0-014, M0-020, M2B-020, M6-002, M2-003h, M7-005a) · attempts 179/400
+done 305/362 (61 dropped) · in-flight M4-001c, M2-003g, UX-001, UX-002, UX-003, UX-005, M7-016, UX-004, UX-006, UX-006b, UX-006c · blocked 7 (human: M0-014, M0-020, M2B-020, M6-002, M2-003h, M7-005a) · attempts 179/400
 
 Goal **cloud-only** (docs/goals/cloud-only.md): M4-002 ✓ → M1A-010 ✓ → M4-004 todo → M1A-010b ✓ → M4-003 ✓ → M6-001 ✓ → M6-001b ✓ → M1A-012 ✓ → M1A-011 todo → M4-007b ✓ → M7-012 todo
 
@@ -17,7 +17,7 @@ Goal **cloud-only** (docs/goals/cloud-only.md): M4-002 ✓ → M1A-010 ✓ → M
 | P4 | 92 | 64 | 10 |
 | P5 | 36 | 28 | 0 |
 | P6 | 28 | 14 | 0 |
-| P7 | 6 | 3 | 0 |
+| P7 | 7 | 4 | 0 |
 
 ## P2 open items
 

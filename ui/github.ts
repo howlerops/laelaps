@@ -1,0 +1,144 @@
+// Sign in with GitHub (M2-003i; client-api.md §5.9, the hub's flow in crates/hub/src/auth/github.rs),
+// with PKCE S256, on the hub's own web page only (GitHub returns to that one address):
+//
+//   start:   a fresh verifier and state are kept in the app's storage (one pending sign-in or
+//            link, single use, 10 minutes), then the page goes, in this tab, to the hub's authorize
+//            route; for a link from Settings, to the GitHub address `POST /v1/auth/github/link`
+//            answers. The page's host module does the going (`nav.go`, ui/web-host.js).
+//   return:  the hub sends the page back to `/#/auth/github?code=&state=` (`&intent=link` for a
+//            link) or `?error=&state=`.
+//   finish:  the code and the verifier are traded (`POST /v1/auth/github/token`): a session for a
+//            sign-in, the link for a link (with the session that started it).
+//
+// The verifier is never in a URL: only in storage and in that one POST body.
+
+import { host, platform, signal, Storage, UrlScheme } from "nsh";
+import { ApiError, pageOrigin, request, type Session } from "./hub";
+
+const PENDING_KEY = "laelaps.github.pending";
+const PENDING_TTL_MS = 10 * 60 * 1000;
+const CALLBACK_PATH = "/auth/github/callback";
+
+type Pending = { verifier: string; state: string; redirect_uri: string; hub: string; link: boolean; at: number };
+export type Options = { email: boolean; github: boolean };
+
+/** What the last link from Settings came to, shown there. */
+export const githubNote = signal("");
+
+export class GithubError extends Error {
+  code: string;
+  constructor(code: string) {
+    super(code);
+    this.code = code;
+  }
+}
+
+/** What a failed GitHub sign-in or link means to the person. */
+export function githubFailure(error: unknown): string {
+  const code = error instanceof GithubError ? error.code : error instanceof ApiError ? (error.status === 409 ? "already_linked" : error.status === 429 ? "busy" : "grant") : "network";
+  if (code === "access_denied") return "This GitHub account has no access to this hub. Sign in by email, then link GitHub in Settings.";
+  if (code === "already_linked") return "That GitHub account is already linked to another member.";
+  if (code === "state") return "That GitHub sign-in was not started here, or it expired. Try again.";
+  if (code === "open") return "GitHub sign-in works only on the hub's own web page.";
+  if (code === "busy") return "Too many tries. Wait a minute, then try again.";
+  if (code === "network") return "Could not reach the hub. Try again.";
+  return "The GitHub sign-in did not complete. Try again.";
+}
+
+function base64url(bytes: Uint8Array): string {
+  let text = "";
+  for (const byte of bytes) text += String.fromCharCode(byte);
+  return btoa(text).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function randomToken(size: number): string {
+  const bytes = new Uint8Array(size);
+  crypto.getRandomValues(bytes);
+  return base64url(bytes);
+}
+
+export async function challengeOf(verifier: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+  return base64url(new Uint8Array(digest));
+}
+
+/** Whether GitHub can be offered here: the web page the hub itself serves. */
+export function githubHere(base: string | null): boolean {
+  if (platform.os !== "web" || !base) return false;
+  try {
+    return host.available() && pageOrigin(UrlScheme.url()) === base;
+  } catch {
+    return false;
+  }
+}
+
+/** The sign-ins the hub offers (`GET /v1/auth/options`); an older hub without it: email only. */
+export async function signInOptions(): Promise<Options> {
+  try {
+    const options = await request<Partial<Options>>("GET", "/v1/auth/options", { auth: false });
+    return { email: options.email !== false, github: options.github === true };
+  } catch {
+    return { email: true, github: false };
+  }
+}
+
+/** Keeps a fresh verifier and state, then sends the page to GitHub (through the hub). */
+export async function startGithub(base: string, link = false): Promise<void> {
+  if (!githubHere(base)) throw new GithubError("open");
+  const verifier = randomToken(32);
+  const state = randomToken(16);
+  const redirect_uri = `${base}${CALLBACK_PATH}`;
+  const params = { redirect_uri, code_challenge: await challengeOf(verifier), code_challenge_method: "S256", state };
+  let url: string;
+  if (link) {
+    const answer = await request<{ url: string }>("POST", "/v1/auth/github/link", { body: params });
+    url = answer.url;
+  } else {
+    url = `${base}/v1/auth/github/authorize?${new URLSearchParams(params)}`;
+  }
+  const pending: Pending = { verifier, state, redirect_uri, hub: base, link, at: Date.now() };
+  await Storage.setItem(PENDING_KEY, JSON.stringify(pending));
+  const went = (await host.call("nav.go", { url })) === true;
+  if (!went) {
+    await Storage.removeItem(PENDING_KEY);
+    throw new GithubError("open");
+  }
+}
+
+/** The result's parameters when `url` is the hub's return to this app, else null. */
+export function githubReturn(url: string | null): URLSearchParams | null {
+  const web = /^https?:\/\/[^/?#]+\/#\/auth\/github\?(.*)$/.exec(url ?? "");
+  return web ? new URLSearchParams(web[1]) : null;
+}
+
+/** Reads and removes the pending start (single use, whatever happens next). */
+async function takePending(): Promise<Pending | null> {
+  const raw = await Storage.getItem(PENDING_KEY);
+  await Storage.removeItem(PENDING_KEY);
+  try {
+    const pending = JSON.parse(raw ?? "null") as Pending | null;
+    if (!pending || typeof pending.verifier !== "string" || typeof pending.state !== "string") return null;
+    return Date.now() - pending.at <= PENDING_TTL_MS ? pending : null;
+  } catch {
+    return null;
+  }
+}
+
+export type Finished = { session: Session } | { linked: string };
+
+/** Trades the returned code and the kept verifier: a session for a sign-in, the link for a link. */
+export async function finishGithub(params: URLSearchParams, base: string): Promise<Finished> {
+  const pending = await takePending();
+  const state = params.get("state");
+  if (!pending || !state || state !== pending.state || pending.hub !== base) throw new GithubError("state");
+  const error = params.get("error");
+  if (error) throw new GithubError(error);
+  const code = params.get("code");
+  if (!code || (params.get("intent") === "link") !== pending.link) throw new GithubError("error");
+  const body = { code, code_verifier: pending.verifier, redirect_uri: pending.redirect_uri };
+  if (pending.link) {
+    const answer = await request<{ github_login: string }>("POST", "/v1/auth/github/token", { body });
+    return { linked: answer.github_login };
+  }
+  return { session: await request<Session>("POST", "/v1/auth/github/token", { body, auth: false }) };
+}

@@ -51,7 +51,8 @@
       ]
     },
     "host": [
-      "push.*"
+      "push.*",
+      "nav.*"
     ]
   },
   "dependencies": {

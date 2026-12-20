@@ -1,5 +1,6 @@
 // The email sign-in against a real local hub (dev fixtures on, so the start answer carries the link
-// the hub mailed; the mail itself stays in wrangler's local file).
+// the hub mailed; the mail itself stays in wrangler's local file), and, since that hub has no GitHub
+// App configured, no GitHub sign-in offered (M2-003i).
 import { expect, open, test } from "nsh/test";
 import { api, base, fromAccountMenu, ownerToken, session, signinLink, signinToken, storage, unique } from "./hubapi";
 import { env } from "./env.gen";
@@ -15,6 +16,17 @@ test("asking for a link shows check your email, for any address alike", async ()
   await app.waitFor("id:email", { timeout: 15000 });
   // The hub answers the same for an address it does not allow, but mails nothing.
   expect(await signinLink(`${unique("nobody")}@example.com`)).toBe(null);
+});
+
+test("without the GitHub App's client id and secret the hub offers email only, and no GitHub button shows", async () => {
+  const options = await api("GET", "/v1/auth/options");
+  expect(options.status).toBe(200);
+  expect(options.body).toEqual({ email: true, github: false });
+  expect((await api("GET", "/v1/auth/github/authorize?state=x", { redirect: "manual" })).status).toBe(503);
+  expect((await api("POST", "/v1/auth/github/token", { body: {} })).status).toBe(503);
+  const app = await open(APP, { storage: storage(), network: "live" });
+  await app.waitFor("text:Email me a link", { timeout: 15000 });
+  await app.waitFor("id:github-signin", { state: "gone", timeout: 1000 });
 });
 
 test("a pasted sign-in link signs in as the owner", async () => {

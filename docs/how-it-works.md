@@ -14,8 +14,8 @@ the sign-in link and the `laelaps login` approval page always point there. The w
 and its notifications belong to the address it was opened on: on the new address, sign in and turn
 notifications on again ([ops/hub.md](ops/hub.md), "Hostname and email sign-in").
 
-**Signing in by email link** ([client-api.md §5.7](specs/client-api.md)). This is the only way
-a person signs in.
+**Signing in by email link** ([client-api.md §5.7](specs/client-api.md)). One of the two ways
+a person signs in; GitHub is the other (below).
 
 - One address may sign in: the hub's secret `SIGNIN_EMAIL`. The operator sets it.
 - `POST /v1/auth/email/start` returns the same `202` for every address. Only for the allowed
@@ -28,6 +28,18 @@ a person signs in.
 - On a hub that has not been set up yet, the first sign-in creates the org and its owner. If
   no user matches the address, the answer is `403`. Before you change `SIGNIN_EMAIL`, read
   [ops/hub.md](ops/hub.md), "Hostname and email sign-in".
+
+**Signing in with GitHub** ([client-api.md §5.7a](specs/client-api.md), M2-003i). "Continue with
+GitHub" on the hub's own page, through the Laelaps GitHub App's user sign-in (OAuth with PKCE).
+
+- It is on when the A2A Worker has `GITHUB_APP_CLIENT_ID` and `GITHUB_APP_CLIENT_SECRET`
+  ([ops/github-app.md](ops/github-app.md), "Sign in with GitHub"); `GET /v1/auth/options` tells
+  the app whether to show the button.
+- A member signs in when their GitHub account is linked to them, by GitHub's numeric account id.
+- The owner's first GitHub sign-in links their account: GitHub's verified primary email must be
+  `SIGNIN_EMAIL`. On an empty hub that makes the org and owner, as the first email sign-in does.
+- A signed-in member can link GitHub in Settings. Anyone else is refused and nothing is created.
+- The session is the same as an email sign-in's (7 days).
 
 **User sessions.** The web page stores its session in the browser. `laelaps ui login` gets a
 session the same way (you paste the mailed link). It keeps the session in the macOS Keychain or
@@ -231,9 +243,11 @@ recorded run is in [spikes/sandbox-lifecycle.md](spikes/sandbox-lifecycle.md).
 | GitHub repository secrets | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` |
 | GitHub repository variables | `HUB_URL`, `WORKSPACE_IMAGE_DIGESTS` |
 | Hub Worker secrets (`--env production`) | `SIGNIN_EMAIL`, `MASTER_KEY` (or the `MASTER_KEY_STORE` binding; `MASTER_KEY_PREVIOUS` during a rotation), `BOOTSTRAP_OWNER_TOKEN`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `ATTACHMENT_SIGNING_KEY`, `FLEET_TOKEN_KEY` |
+| A2A Worker secrets (`sm-hub-a2a`, `--env production`) | `GITHUB_APP_PRIVATE_KEY`, `GITHUB_APP_ID` (workspace tokens), `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET` (GitHub sign-in) ([ops/github-app.md](ops/github-app.md)) |
 | Local only, never stored in GitHub | `SM_SESSION_TOKEN` / `SM_HUB_TOKEN` (an owner or admin session) |
 
-Without `SIGNIN_EMAIL`, sign-in returns `503`. Without `VAPID_PRIVATE_KEY`, no pushes are sent.
+Without `SIGNIN_EMAIL`, email sign-in returns `503`; without the GitHub App's client id and
+secret, GitHub sign-in does. Without `VAPID_PRIVATE_KEY`, no pushes are sent.
 Without `ATTACHMENT_SIGNING_KEY`, attachments fail closed. Without a master key, the org
 credential routes return `503`.
 

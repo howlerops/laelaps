@@ -4,6 +4,11 @@
 # routes). It shares the hub's D1 database and reaches the hub's Thread DOs by script_name.
 # Local runs: scripts/hub-test.sh starts it in the same `wrangler dev` session as the hub.
 #
+# It also serves the GitHub sign-in (M2-003i, crates/hub/src/auth/github_routes.rs). Secrets
+# (docs/ops/github-app.md; never in this file): GITHUB_APP_CLIENT_ID and GITHUB_APP_CLIENT_SECRET
+# for the sign-in, GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY for workspace tokens (M6-001b). The
+# callback GitHub returns to is HUB_PUBLIC_URL (below) + /auth/github/callback.
+#
 # First deploy (crates/hub and this Worker bind each other): deploy-hub.yml deploys
 # [env.bootstrap] (this Worker without the THREAD binding) when sm-hub-a2a-production does not
 # exist yet, then the hub, then [env.production].
@@ -92,7 +97,8 @@ workers_dev = false
 preview_urls = false
 build = { cwd = "../a2a-worker", command = "env ${HUB_WASM_TARGET_DIR:+CARGO_TARGET_DIR=$HUB_WASM_TARGET_DIR} worker-build --profile wasm-release && ${HUB_STRIP_BIN:-${CARGO_TARGET_DIR:-../../target}/debug/cli} wasm strip-names build/index_bg.wasm" }
 
-# The hub's public origin, for the URLs in agent cards (default: the forwarded request's Host).
+# The hub's public origin, for the URLs in agent cards and the GitHub sign-in's callback (default:
+# the forwarded request's Host).
 [env.production.vars]
 HUB_PUBLIC_URL = "https://laelaps.howlerops.com"
 

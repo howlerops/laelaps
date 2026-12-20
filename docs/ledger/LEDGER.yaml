@@ -7815,6 +7815,34 @@ items:
       - 'POST /v1/auth/email/start answers 202 (not 503) on https://hub.howlerops.com; the allowed address receives the link and signs in'
     verify: []
     howto: 'After M2-003g is merged and deployed: from crates/hub run `wrangler secret put SIGNIN_EMAIL --env production` and type the address (never commit it). The deploy creates the Custom Domain hub.howlerops.com (howlerops.com must be a zone on the same Cloudflare account). Optionally set the repo variable HUB_URL to https://hub.howlerops.com. Open https://hub.howlerops.com, enter the address, follow the mailed link. The A2A Worker''s old GitHub secrets/vars (GITHUB_CLIENT_SECRET, GITHUB_CLIENT_ID, BOOTSTRAP_OWNER_GITHUB_LOGIN) can be deleted.'
+  - id: M2-003i
+    title: 'Sign in with GitHub through the Laelaps GitHub App, beside email sign-in'
+    milestone: M2
+    phase: P7
+    deps: [M2-003g, M6-001b]
+    status: done
+    evidence: 'Sign in with GitHub is back beside email sign-in (unchanged), through the Laelaps GitHub App''s user sign-in (the app of M6-001b; GitHub''s OAuth web flow with its Client ID and a client secret, PKCE S256 on both legs). Hub logic in crates/hub/src/auth/github.rs (platform neutral, GitHub behind the SigninHttp trait), Worker glue in auth/github_routes.rs on the A2A Worker: GET /v1/auth/options {email, github}, GET /v1/auth/github/authorize, POST /v1/auth/github/link, GET /auth/github/callback, POST /v1/auth/github/token; the hub forwards exactly those five paths (a2a/forward.rs, forward_signin) and hands the A2A Worker its SIGNIN_EMAIL in x-sm-signin-email (a client''s copy dropped). Who may sign in: the member whose users.github_id is the account''s numeric id (login refreshed, the login moves with its account); a member made with that login and no GitHub id less than 7 days ago; the owner on first use when GitHub''s verified primary email (GET /user/emails, account permission Email addresses read-only) is SIGNIN_EMAIL, linked to whoever email::find_account signs in (the user with that email, the org and owner through the bootstrap claim on an empty hub, or the sole email-less owner) unless they already have another GitHub account. Anyone else: 302 back with error=access_denied, nothing created or changed. Link from Settings: POST /v1/auth/github/link with a session; the callback only records the account (oauth_codes.github_id/login, migration 0044 also adds oauth_requests.link_user_id) and the link is made at the token trade with the same member''s session. Kept from M2-003e: per-IP limit on starts (devices::limits::check_github_start, 10/min and 60/h, IPv6 by /64, check and count in one statement; check_email_start now shares check_ip_window), every start purges expired requests and codes, hash-only single-use state (10 min) and code (2 min), the one allowed redirect_uri (<HUB_PUBLIC_URL>/auth/github/callback), no-store/no-referrer redirects, secret and codes redacted in Debug and never logged or audited. Config: GITHUB_APP_CLIENT_ID and GITHUB_APP_CLIENT_SECRET secrets (or vars) on sm-hub-a2a; without them the GitHub routes are 503 not_configured and options say github false (also false when the page is not the hub''s public origin). App: Continue with GitHub on the sign-in card and Link GitHub in Settings, only on the hub''s own web page when options say so (ui/github.ts, PKCE verifier and state in storage for 10 minutes, the tab goes through the page host''s new nav.go, which allows only this hub''s /v1/auth/github/authorize and github.com''s authorize page); the /#/auth/github return is taken from the address, cleared, and finished (session stored, or the link noted in Settings). Tests: cargo test -p hub --test github_signin 19 (start with PKCE and state, bad starts store nothing, per-IP limit and purge, trade with the app''s client id and secret and the hub verifier, linked member, renamed account kept by id, renamed login with another id refused, young login linked and old not, owner first sign-in by verified primary email links login and id, empty hub makes the org, unverified/other/non-primary/unreadable email or no SIGNIN_EMAIL refused with nothing created, member with no org refused, expired/used/unknown state 400, decline and GitHub failures back to the app, wrong verifier burns, single use, expired code, link only with the starter''s session, already_linked, 503 not_configured, options, Debug redaction); cargo test -p hub 625 pass (email sign-in tests unchanged and passing), sidecar 188, runner 378, protocol 217; node --test ui/web-host.test.mjs 8 and ui/sw.test.mjs pass; tsc over ui/ against nsh''s generated types clean but for the existing sm-mods alias; clippy clean (hub, sidecar, runner all targets; hub wasm32). Hub wasm-release +3,086 B raw, +113 B gzip (1,027,994 to 1,028,107; the GitHub code is not in the hub, the change is the forward and the email code''s inlining); A2A Worker +86,904 B raw, +30,742 B gzip (821,068 to 851,810). Not run here: nsh check, nsh test ui/tests (address.test.ts, new github.test.ts) and bash ui/e2e/run.sh (signin.test.tsx gains a test that a hub without the client id and secret offers email only and shows no GitHub button), which need nsh (CI ui job); a live check with the owner''s app (set the Callback URL, Email addresses read-only, client secret and the two wrangler secrets per docs/ops/github-app.md, then Continue with GitHub on https://laelaps.howlerops.com). Not done: invites are still not accepted by any sign-in (GitHub sign-in signs in only linked members and the owner).'
+    paths:
+      - 'crates/hub/src/auth/github.rs'
+      - 'crates/hub/src/auth/github_routes.rs'
+      - 'crates/hub/src/a2a/forward.rs'
+      - 'crates/hub/src/devices/limits.rs'
+      - 'crates/hub/migrations/0044_github_signin.sql'
+      - 'crates/hub/tests/github_signin.rs'
+      - 'ui/github.ts'
+      - 'ui/screens/SignIn.tsx'
+      - 'ui/screens/Settings.tsx'
+      - 'ui/web-host.js'
+    context:
+      - 'docs/ops/github-app.md (Sign in with GitHub)'
+      - 'docs/specs/client-api.md §5.7a'
+      - 'git show 952013f^ (the removed M2-003b/e/f GitHub sign-in and WEB-006 app code)'
+    acceptance:
+      - 'With GITHUB_APP_CLIENT_ID and GITHUB_APP_CLIENT_SECRET on the A2A Worker, Continue with GitHub on the hub''s own page signs in a member linked by GitHub numeric id, and links and signs in the owner on first use when GitHub''s verified primary email is SIGNIN_EMAIL; anyone else is refused with nothing created; without the config the routes are 503 not_configured and no button shows; email sign-in unchanged'
+    verify:
+      - 'cargo test -p hub --test github_signin'
+      - 'node --test ui/web-host.test.mjs'
+
   - id: WEB-006
     title: 'web: GitHub sign-in (PKCE verifier in sessionStorage, /#/auth/github?code= handling) and a members/invites settings screen'
     milestone: M2b

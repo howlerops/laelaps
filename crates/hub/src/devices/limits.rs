@@ -13,6 +13,10 @@
 //!   present; an IPv6 address counts by its /64) 5 per minute and 20 per hour; every call counts,
 //!   and the check and the count are one statement. The mails themselves are limited per address
 //!   in `auth::email::issue`.
+//! - `GET /v1/auth/github/authorize` and `POST /v1/auth/github/link` (GitHub sign-in, M2-003i,
+//!   `auth::github`): per `CF-Connecting-IP` (its /64 for IPv6) 10 per minute and 60 per hour,
+//!   counted the same way, since each start is unauthenticated (or cheap to repeat) and writes a
+//!   row.
 //!
 //! The clock is passed in. Expired pairings (after a grace period, so a late poll still sees
 //! `expired_token`) and old attempts are purged by [`purge`], from the cron trigger and
@@ -27,6 +31,8 @@ pub const CODE_PER_IP_PER_MINUTE: i64 = 10;
 pub const TOKEN_PER_IP_PER_MINUTE: i64 = 60;
 pub const EMAIL_PER_IP_PER_MINUTE: i64 = 5;
 pub const EMAIL_PER_IP_PER_HOUR: i64 = 20;
+pub const GITHUB_PER_IP_PER_MINUTE: i64 = 10;
+pub const GITHUB_PER_IP_PER_HOUR: i64 = 60;
 /// Live (pending, unexpired) pairings the hub holds at once.
 pub const MAX_PENDING: i64 = 1000;
 
@@ -212,10 +218,49 @@ pub async fn check_email_start(
     client_ip: Option<&str>,
     now_ms: i64,
 ) -> Result<Option<Limited>, ApiError> {
+    check_ip_window(
+        db,
+        "email",
+        client_ip,
+        now_ms,
+        EMAIL_PER_IP_PER_MINUTE,
+        EMAIL_PER_IP_PER_HOUR,
+    )
+    .await
+}
+
+/// Gate for the GitHub sign-in starts (`GET /v1/auth/github/authorize`, `POST
+/// /v1/auth/github/link`): like [`check_email_start`], with [`GITHUB_PER_IP_PER_MINUTE`] and
+/// [`GITHUB_PER_IP_PER_HOUR`].
+pub async fn check_github_start(
+    db: &impl Db,
+    client_ip: Option<&str>,
+    now_ms: i64,
+) -> Result<Option<Limited>, ApiError> {
+    check_ip_window(
+        db,
+        "github",
+        client_ip,
+        now_ms,
+        GITHUB_PER_IP_PER_MINUTE,
+        GITHUB_PER_IP_PER_HOUR,
+    )
+    .await
+}
+
+/// The per-IP minute and hour windows of `kind`, checked and counted in one statement.
+async fn check_ip_window(
+    db: &impl Db,
+    kind: &str,
+    client_ip: Option<&str>,
+    now_ms: i64,
+    per_minute: i64,
+    per_hour: i64,
+) -> Result<Option<Limited>, ApiError> {
     let Some(ip) = client_ip.map(str::trim).filter(|ip| !ip.is_empty()) else {
         return Ok(None);
     };
-    let scope = format!("email:ip:{}", ip_key(ip));
+    let scope = format!("{kind}:ip:{}", ip_key(ip));
     let counted = db
         .execute(
             "INSERT INTO device_attempts (scope, at_ms) SELECT ?, ? \
@@ -226,10 +271,10 @@ pub async fn check_email_start(
                 now_ms.into(),
                 scope.as_str().into(),
                 (now_ms - MINUTE_MS).into(),
-                EMAIL_PER_IP_PER_MINUTE.into(),
+                per_minute.into(),
                 scope.as_str().into(),
                 (now_ms - HOUR_MS).into(),
-                EMAIL_PER_IP_PER_HOUR.into(),
+                per_hour.into(),
             ],
         )
         .await
@@ -237,10 +282,10 @@ pub async fn check_email_start(
     if counted > 0 {
         return Ok(None);
     }
-    let minute = over(db, &scope, now_ms, EMAIL_PER_IP_PER_MINUTE, MINUTE_MS)
+    let minute = over(db, &scope, now_ms, per_minute, MINUTE_MS)
         .await
         .map_err(db_failure)?;
-    let hour = over(db, &scope, now_ms, EMAIL_PER_IP_PER_HOUR, HOUR_MS)
+    let hour = over(db, &scope, now_ms, per_hour, HOUR_MS)
         .await
         .map_err(db_failure)?;
     Ok(Some(longer(minute, hour).unwrap_or(Limited {

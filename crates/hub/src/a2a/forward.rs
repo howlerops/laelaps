@@ -5,7 +5,8 @@
 //!
 //! The A2A Worker has no public URL (no workers.dev, no routes), so the hub is its only caller.
 //! It cannot read the hub's vars, so the hub says in [`DEV_FIXTURES_HEADER`] whether dev fixtures
-//! are on; a client's own copy of that header is always dropped first.
+//! are on, and hands the GitHub sign-in routes (M2-003i) its `SIGNIN_EMAIL` in
+//! [`SIGNIN_EMAIL_HEADER`]; a client's own copy of either header is always dropped first.
 
 use axum::{
     Router,
@@ -15,7 +16,10 @@ use axum::{
     routing::any,
 };
 
+use worker::Env;
+
 use crate::auth::dev_fixtures_enabled;
+use crate::auth::github::{CALLBACK_PATH, SIGNIN_EMAIL_HEADER};
 use crate::auth::routes::error_response;
 use crate::threads::ApiError;
 use crate::worker::AppState;
@@ -59,11 +63,35 @@ pub fn routes() -> Router<AppState> {
             "/v1/workspaces/{workspace_id}/credentials/{binding_id}",
             any(forward),
         )
+        // The GitHub sign-in (M2-003i, `auth::github_routes`) and the sign-ins to offer.
+        .route("/v1/auth/options", any(forward_signin))
+        .route("/v1/auth/github/authorize", any(forward_signin))
+        .route("/v1/auth/github/link", any(forward_signin))
+        .route("/v1/auth/github/token", any(forward_signin))
+        .route(CALLBACK_PATH, any(forward_signin))
 }
 
 #[worker::send]
-async fn forward(State(env): State<AppState>, mut req: Request) -> Response {
+async fn forward(State(env): State<AppState>, req: Request) -> Response {
+    pass(&env, req, false).await
+}
+
+/// The sign-in routes also carry the hub's `SIGNIN_EMAIL`: the GitHub sign-in links the account
+/// whose verified primary email it is, and the options say whether email sign-in is on.
+#[worker::send]
+async fn forward_signin(State(env): State<AppState>, req: Request) -> Response {
+    pass(&env, req, true).await
+}
+
+async fn pass(env: &Env, mut req: Request, signin: bool) -> Response {
     req.headers_mut().remove(DEV_FIXTURES_HEADER);
+    req.headers_mut().remove(SIGNIN_EMAIL_HEADER);
+    if signin
+        && let Ok(email) = env.var("SIGNIN_EMAIL")
+        && let Ok(value) = HeaderValue::from_str(email.to_string().trim())
+    {
+        req.headers_mut().insert(SIGNIN_EMAIL_HEADER, value);
+    }
     let dev = dev_fixtures_enabled(
         env.var("DEV_FIXTURES")
             .ok()

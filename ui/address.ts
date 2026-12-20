@@ -1,16 +1,18 @@
 // What the page's address asks the app to show (M7-009b7). The hub serves the app at `/`, so the
 // links it and `sm` hand out land on the app: the email sign-in link (`/signin#token=…`), the page
 // where `sm login` sends you to approve a computer (`/device?user_code=…`), a thread (the hub sends
-// `/t/<id>`, a notification's link, to `/#/t/<id>`) and the members page. Anyone can make such a
-// link, so this only names a screen: a sign-in token is checked by the hub, a computer is approved
-// only when the signed-in person types its code, checks where it came from and presses Approve, and
-// a thread still needs a session.
+// `/t/<id>`, a notification's link, to `/#/t/<id>`), the members page and the hub's return from GitHub
+// (`/#/auth/github?…`, M2-003i). Anyone can make such a link, so this only names a screen: a sign-in
+// token is checked by the hub, a GitHub return counts only with the state and verifier this app kept
+// when it started (ui/github.ts), a computer is approved only when the signed-in person types its
+// code, checks where it came from and presses Approve, and a thread still needs a session.
 
 export type Target =
   | { kind: "signin"; token: string | null }
   | { kind: "device"; code: string }
   | { kind: "thread"; id: string }
-  | { kind: "members" };
+  | { kind: "members" }
+  | { kind: "github"; params: string };
 
 const ID = /^[A-Za-z0-9_.-]{1,128}$/;
 const TOKEN = /^sml_[0-9a-f]{64}$/;
@@ -46,6 +48,7 @@ export function addressTarget(address: string | null): Target | null {
   if (path !== "/") return null;
   const hash = url.hash;
   if (hash === "#/members") return { kind: "members" };
+  if (hash.startsWith("#/auth/github?")) return { kind: "github", params: hash.slice("#/auth/github?".length) };
   const thread = /^#\/t\/([^/?#]+)$/.exec(hash);
   if (thread) {
     let id = "";

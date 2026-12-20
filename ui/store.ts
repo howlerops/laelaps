@@ -7,6 +7,7 @@ import { ApiError, type Machine, request, type ThreadRow } from "./hub";
 export type Route =
   | { name: "home" }
   | { name: "signin"; token: string }
+  | { name: "github"; params: string }
   | { name: "device"; code: string }
   | { name: "thread"; id: string }
   | { name: "machine"; id: string }

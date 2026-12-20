@@ -1,6 +1,6 @@
 // Settings (standard §7): grouped rows on `panel` cards, as the phone's lists. Notifications (a
 // Switch), Appearance (System / Dark / Light), Organization (Members, a sub-page) and Account (Sign
-// out), and Your UI: where the look and layout come from (the hub's UI profile, the local folder, or
+// out, and Link GitHub where GitHub sign-in is on, M2-003i), and Your UI: where the look and layout come from (the hub's UI profile, the local folder, or
 // the defaults), with Reset to defaults and How to customize (standard §11).
 
 import type { JSX } from "nsh";
@@ -10,7 +10,8 @@ import { Button, Icon, LetterTile, PaneBody, PaneHeader, SectionLabel } from "..
 import type { Appearance } from "../config/defaults";
 import { profileInfo, setAppearance } from "../config/profile";
 import { settings } from "../config/ui";
-import { session } from "../hub";
+import { githubFailure, githubHere, githubNote, signInOptions, startGithub } from "../github";
+import { hub, session } from "../hub";
 import { disablePush, enablePush, push, pushNote } from "../push";
 import { go } from "../store";
 import { openCustomizing, profileLine, ResetDialog } from "./Customize";
@@ -78,6 +79,13 @@ export function Settings(props: { onSignOut: () => void }) {
   const on = () => push().permission === "granted" && !!push().subscription;
   const who = () => session()?.user?.display_name ?? "You";
   const resetting = signal(false);
+  // Link GitHub: only on the hub's own page, when the hub has GitHub sign-in on.
+  const github = signal(false);
+  if (githubHere(hub())) void signInOptions().then((options) => github.set(options.github));
+  const linkGithub = () => {
+    githubNote.set("");
+    void startGithub(hub() ?? "", true).catch((error) => githubNote.set(githubFailure(error)));
+  };
   return (
     <View class="flex-1">
       <PaneHeader title="Settings" onBack={() => go({ name: "home" })} />
@@ -158,6 +166,16 @@ export function Settings(props: { onSignOut: () => void }) {
             </View>
             <Button testID="settings-signout" size="sm" label="Sign out" onPress={props.onSignOut} />
           </View>
+          <If when={github()}>
+            <Row title="GitHub" detail="Link your GitHub account to sign in with it." testID="settings-github">
+              <Button testID="settings-github-link" size="sm" label="Link GitHub" onPress={linkGithub} />
+            </Row>
+          </If>
+          <If when={githubNote()}>
+            <Text testID="github-note" class="px-4 text-meta text-muted-foreground">
+              {githubNote()}
+            </Text>
+          </If>
         </Section>
       </PaneBody>
       <ResetDialog open={resetting()} onClose={() => resetting.set(false)} />

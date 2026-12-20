@@ -251,8 +251,8 @@ fn name_of(email: &str) -> String {
     }
 }
 
-/// Who a redeemed token signs in.
-enum Account {
+/// Who a redeemed token signs in (also the GitHub sign-in's first link, `auth::github`).
+pub(crate) enum Account {
     /// A user with this email already.
     Existing { user_id: String, org_id: String },
     /// The sole owner, who had no email; it is now theirs.
@@ -262,7 +262,7 @@ enum Account {
 }
 
 impl Account {
-    fn ids(&self) -> (&str, &str) {
+    pub(crate) fn ids(&self) -> (&str, &str) {
         match self {
             Self::Existing { user_id, org_id } | Self::Linked { user_id, org_id } => {
                 (user_id, org_id)
@@ -271,7 +271,7 @@ impl Account {
         }
     }
 
-    fn kind(&self) -> &'static str {
+    pub(crate) fn kind(&self) -> &'static str {
         match self {
             Self::Existing { .. } => "existing",
             Self::Linked { .. } => "linked",
@@ -280,7 +280,7 @@ impl Account {
     }
 }
 
-async fn find_account(db: &impl Db, email: &str) -> Result<Option<Account>, ApiError> {
+pub(crate) async fn find_account(db: &impl Db, email: &str) -> Result<Option<Account>, ApiError> {
     // The user with this address, in the org where their role is highest.
     let rows = db
         .query(
@@ -340,7 +340,7 @@ async fn find_account(db: &impl Db, email: &str) -> Result<Option<Account>, ApiE
 }
 
 /// Undo of a first sign-in that made the org, when what follows fails: the next try starts over.
-async fn undo_created(db: &impl Db, account: &Account) {
+pub(crate) async fn undo_created(db: &impl Db, account: &Account) {
     if let Account::Created(first) = account {
         let _ = store::release_bootstrap(db, &first.org_id, &first.user_id).await;
     }

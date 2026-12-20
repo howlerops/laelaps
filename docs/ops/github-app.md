@@ -1,4 +1,7 @@
-# GitHub App for cloud workspaces (M6-001b)
+# GitHub App for cloud workspaces and sign-in (M6-001b, M2-003i)
+
+One GitHub App does two things: it gives cloud workspaces their repo tokens (below), and it is
+the "Continue with GitHub" sign-in beside email sign-in ([Sign in with GitHub](#sign-in-with-github)).
 
 Cloud workspaces clone, push and open pull requests with short-lived GitHub App installation
 tokens. The hub never stores a GitHub token: at every start and wake the A2A Worker
@@ -26,12 +29,14 @@ A workspace uses the app when it is made with `"github": "github_app"` (client-a
 
 ## What the A2A Worker needs
 
-Both on the A2A Worker, environment `production` (`crates/a2a-worker/wrangler.toml`):
+All on the A2A Worker, environment `production` (`crates/a2a-worker/wrangler.toml`):
 
-| Name | Kind | Value |
-| --- | --- | --- |
-| `GITHUB_APP_PRIVATE_KEY` | secret | the `.pem` file GitHub downloads, as is (`BEGIN RSA PRIVATE KEY`; `BEGIN PRIVATE KEY` works too) |
-| `GITHUB_APP_ID` | secret | the app's numeric App ID |
+| Name | Kind | Value | For |
+| --- | --- | --- | --- |
+| `GITHUB_APP_PRIVATE_KEY` | secret | the `.pem` file GitHub downloads, as is (`BEGIN RSA PRIVATE KEY`; `BEGIN PRIVATE KEY` works too) | workspace tokens |
+| `GITHUB_APP_ID` | secret | the app's numeric App ID | workspace tokens |
+| `GITHUB_APP_CLIENT_ID` | secret | the app's Client ID (`Iv23li…`) | sign-in |
+| `GITHUB_APP_CLIENT_SECRET` | secret | a client secret generated on the app's page | sign-in |
 
 The app id is not secret, but it is set as a Worker secret too: a var in `wrangler.toml` would
 need a commit, and a var and a secret cannot share a name. The code reads `GITHUB_APP_ID` as a
@@ -48,15 +53,20 @@ installed on, or a repo it cannot reach, is `409 conflict`.
    **GitHub Apps** → **New GitHub App**.
 2. **GitHub App name**: `Laelaps howlerops` (any free name; PRs show as this app).
 3. **Homepage URL**: `https://laelaps.howlerops.com`.
-4. **Callback URL**: leave empty. Turn **Request user authorization (OAuth) during installation**
-   off. Leave **Device flow** off.
+4. **Callback URL**: `https://laelaps.howlerops.com/auth/github/callback` (see
+   [the callback URL](#the-callback-url)). Keep **Expire user authorization tokens** as it is
+   (on is fine). Turn **Request user authorization (OAuth) during installation** off. Leave
+   **Device flow** off.
 5. **Webhook**: turn **Active** off (no webhook URL or secret).
 6. **Repository permissions**:
    - **Contents**: Read and write
    - **Pull requests**: Read and write
    - **Issues**: Read-only
    - **Metadata**: Read-only (set by GitHub)
-   - everything else: No access. Organization and account permissions: none.
+   - everything else: No access. Organization permissions: none.
+   - **Account permissions** → **Email addresses**: Read-only (sign-in reads your verified
+     primary email once, to link your GitHub account the first time). Every other account
+     permission: No access.
 7. **Where can this GitHub App be installed?**: **Only on this account**.
 8. **Create GitHub App**.
 
@@ -96,6 +106,77 @@ The Workspace Worker reaches the A2A Worker through its `A2A` service binding
 (`workers/workspace/wrangler.jsonc`, env `production`), deployed by `deploy-workspace.yml`; the
 D1 migration `0043_github_app_source.sql` that allows `github_app` bindings is applied by
 `deploy-hub.yml`. Both run on merge to main.
+
+## Sign in with GitHub
+
+"Continue with GitHub" on the sign-in screen uses the same app's user sign-in (GitHub's OAuth web
+flow, with PKCE). Email sign-in stays as it is. Who can sign in with GitHub:
+
+- a member whose GitHub account is linked to them (found by GitHub's numeric account id, so a
+  renamed GitHub login keeps working and a re-registered old login does not);
+- you, the first time: when the GitHub account's primary email, verified by GitHub, is the hub's
+  `SIGNIN_EMAIL`, that GitHub account is linked to you (the account the email sign-in signs in)
+  and you are signed in. On a hub nobody has signed in to yet, this makes the org and you as its
+  owner, as the first email sign-in does;
+- a signed-in member who links GitHub in **Settings** → **Account** → **Link GitHub**.
+
+Anyone else is told the account has no access, and nothing is created.
+
+The button shows only on the hub's own page at its public address (`https://laelaps.howlerops.com`):
+GitHub can only return there. Until the client id and secret are set, the GitHub routes answer
+`503 not_configured` and the app shows no button.
+
+### The callback URL
+
+The hub sends GitHub `<hub public URL>/auth/github/callback`. The hub public URL is
+`HUB_PUBLIC_URL` of the A2A Worker, in `crates/a2a-worker/wrangler.toml` under
+`[env.production.vars]`: today `https://laelaps.howlerops.com`, so the callback is
+`https://laelaps.howlerops.com/auth/github/callback`. GitHub only accepts a callback that is
+listed exactly, and a GitHub App takes up to 10, so you can also add
+`https://hub.howlerops.com/auth/github/callback` and `<HUB_URL>/auth/github/callback` (the
+workers.dev address in the repo variable `HUB_URL`, **Settings** → **Secrets and variables** →
+**Actions** → **Variables** on GitHub). Those two only matter if `HUB_PUBLIC_URL` is ever changed
+to one of them.
+
+### Turn it on (the app already exists)
+
+1. On github.com: the **howlerops** org → **Settings** → **Developer settings** → **GitHub
+   Apps** → the Laelaps app → **Edit** (General).
+2. **Callback URL**: `https://laelaps.howlerops.com/auth/github/callback` (**Add Callback URL**
+   for the optional extra ones above). Leave **Request user authorization (OAuth) during
+   installation** off. **Expire user authorization tokens** may stay on. **Save changes**.
+3. **Permissions & events** → **Account permissions** → **Email addresses**: **Read-only** →
+   **Save changes**. If GitHub asks the howlerops installation to accept the new permission,
+   accept it (org **Settings** → **GitHub Apps** → the app → **Review request**).
+4. Back on **General**, note the **Client ID** (starts with `Iv`). Under **Client secrets**,
+   choose **Generate a new client secret** and copy it now (GitHub shows it once).
+5. On the Mac, in the repo, signed in to wrangler (`npx wrangler login`). Replace `Iv23liEXAMPLE`
+   with the Client ID. The secret is pasted at a hidden prompt, so it is not in your shell
+   history:
+
+   ```sh
+   cd ~/projects/sprite-machine
+   printf '%s' Iv23liEXAMPLE | npx wrangler secret put GITHUB_APP_CLIENT_ID \
+     --config crates/a2a-worker/wrangler.toml --env production
+   read -rs GH_CLIENT_SECRET   # paste the client secret, press Enter (nothing shows)
+   printf '%s' "$GH_CLIENT_SECRET" | npx wrangler secret put GITHUB_APP_CLIENT_SECRET \
+     --config crates/a2a-worker/wrangler.toml --env production
+   unset GH_CLIENT_SECRET
+   ```
+
+   A secret takes effect at once. `npx wrangler secret list --config
+   crates/a2a-worker/wrangler.toml --env production` shows the names, never the values.
+6. Nothing else to set: the A2A Worker gets the hub's `SIGNIN_EMAIL` from the hub with each
+   sign-in request. The D1 migration `0044_github_signin.sql` and both Workers are deployed by
+   `deploy-hub.yml` on merge to main.
+7. Check: open `https://laelaps.howlerops.com`, signed out. **Continue with GitHub** shows under
+   the email form. Press it, authorize the app on GitHub, and you land signed in. (Sign out
+   first if you are signed in, or link from **Settings** instead.)
+
+To rotate the client secret: **Generate a new client secret**, set it with the same `read` and
+`wrangler secret put GITHUB_APP_CLIENT_SECRET` lines, then delete the old secret on the app's
+page. To turn GitHub sign-in off, `npx wrangler secret delete GITHUB_APP_CLIENT_SECRET --config
+crates/a2a-worker/wrangler.toml --env production`.
 
 ## Rotate the key
 
