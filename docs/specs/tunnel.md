@@ -546,6 +546,22 @@ runner sees no traffic for 3 × `heartbeat_ms`, it closes and reconnects. The ru
 reconnects at once when it detects a wall-clock jump larger than 2 × `heartbeat_ms` (OS
 sleep/wake).
 
+
+### 3.7a `keep_alive` (sandbox runners)
+
+```
+{"t":"keep_alive"}
+```
+
+Runner → hub, not sequenced, not acked, no fields (M1A-010). A runner whose `hello` says
+`host_mode: "sandbox"` sends it after each heartbeat `ping` while work is going on that no
+frame shows: a run open on any thread (`RunStarted` sent, `RunFinished` or `RunError` not yet)
+or an `Interrupt` not yet resolved, until its `expires_at` and for at most the approval TTL
+(10 minutes). Unlike `ping`, which the hub answers without waking the Machine DO, it reaches the
+DO's code, and the DO touches the machine's Workspace DO (throttled to one touch per 30 s) so the
+sandbox does not go to sleep under a long tool call or a pending approval. Local runners never
+send it; a hub without a workspace for the machine ignores it.
+
 ### 3.8 `close`
 
 ```json

@@ -1163,6 +1163,7 @@ items:
     title: 'Workspace DO lifecycle: keep running during turns and pending approvals, idle → backup → stop, wake → restore → runner reattach'
     milestone: M1a
     phase: P4
+    status: "done"
     size: M
     risk: high
     deps: [M0-008a, M0-011, M2B-003, M1A-009]
@@ -1185,6 +1186,25 @@ items:
       - 'cd workers/workspace && npm ci && npx vitest run test/lifecycle'
       - 'cargo test -p sidecar --test keepalive'
       - 'cargo run -p cli -- e2e lifecycle --env preview'
+    evidence: 'Keep running during turns and approvals: the runner''s tunnel client tracks open runs and pending Interrupts from the event frames it sends (sidecar keepalive::WorkTracker; approval hold capped at 10 min) and, in sandbox host mode, sends {"t":"keep_alive"} after each heartbeat while busy (tunnel.md §3.7a); the Machine DO counts it as work and touches the Workspace DO (throttled 30 s). Idle -> backup(/workspace, /home/runner/.sm) -> stop, a failed backup retried and never stopped without it, and wake -> restore -> runner resumes its tunnel with its resume token: M0-011 (PR 81, spike docs/spikes/sandbox-lifecycle.md, live check M0-011b). Tests: cargo test -p sidecar --test keepalive (4), runner tunnel_client keep_alive tests (sandbox sends, local never), protocol keep_alive frame, hub keepalive; vitest test/sleep.test.ts covers turn, idle, backup, stop, wake, restore order. Paths differ from the plan: crates/sidecar/src/keepalive/mod.rs, crates/runner/src/tunnel/client.rs, workers/workspace/src/core.ts. The wake on the next message is split out as M1A-010b.'
+  - id: M1A-010b
+    title: 'Wake a sleeping sandbox workspace on the next message (prompt or command for its machine), with a new short-lived credential'
+    milestone: M1a
+    phase: P4
+    size: M
+    risk: medium
+    deps: [M1A-010, M4-002]
+    paths:
+      - 'crates/hub/src/workspaces/**'
+      - 'crates/hub/src/do/machine.rs'
+    context:
+      - 'docs/PLAN-v2-ade.md §4.3 (Sleep / wake)'
+      - 'crates/hub/src/workspace_do/credential.rs (wake_runner)'
+    acceptance:
+      - 'A command queued for an offline sandbox machine whose workspace is asleep wakes it as POST /v1/workspaces/{id}/runner/wake does (new credential, resume token kept), once per sleep; the command is delivered when the runner is back'
+      - 'Native tests with the fake WorkspaceControl and an in-memory Machine DO'
+    verify:
+      - 'cargo test -p hub --test workspace_credential'
 
   - id: M1A-011
     title: 'Previews on our hostnames via the Workspace DO + hub-signed URLs'

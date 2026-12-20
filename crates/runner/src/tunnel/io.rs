@@ -30,6 +30,9 @@ pub(crate) struct Shared {
     /// `thread_open`. Held across the check and the enqueue, so `thread_open` is always the
     /// first frame of its thread in the outbox.
     pub local_threads: Mutex<HashMap<String, bool>>,
+    /// Open runs and pending approvals, from the event frames sent up (M1A-010): while it says
+    /// busy, a sandbox runner sends `keep_alive` on each heartbeat.
+    pub work: Mutex<sidecar::keepalive::WorkTracker>,
     /// Interrupt answers waiting for the hub's verdict, by `answer_id` (tunnel.md §3.6a), with
     /// the frame body so a reconnect can send the answer again.
     pub answers: Mutex<HashMap<String, PendingAnswer>>,
@@ -81,6 +84,7 @@ impl Shared {
             last_seq: AtomicU64::new(0),
             closed: AtomicBool::new(false),
             local_threads: Mutex::new(HashMap::new()),
+            work: Mutex::new(sidecar::keepalive::WorkTracker::new()),
             answers: Mutex::new(HashMap::new()),
             refusals_tx,
             refusals_rx: Mutex::new(Some(refusals_rx)),

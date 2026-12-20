@@ -174,3 +174,75 @@ impl KeepAliveClient for UnwiredKeepAliveClient {
         })))
     }
 }
+
+/// How long a pending approval keeps a sandbox awake at most (PLAN-v2 §4.3, the default
+/// approval TTL).
+pub const APPROVAL_HOLD_MS: u64 = 10 * 60 * 1000;
+
+/// Whether work is going on, from the TurnEvents the runner sends up (M1A-010): a run open on a
+/// thread (`RunStarted` until `RunFinished` or `RunError`), or an `Interrupt` not yet resolved,
+/// until its `expires_at` and at most [`APPROVAL_HOLD_MS`]. The tunnel client feeds it every
+/// event frame it sends and, in sandbox mode, sends `keep_alive` on each heartbeat while
+/// [`WorkTracker::busy`] holds, so a turn that is silent for a while (a long tool call, a
+/// question waiting on the phone) does not let the workspace sleep.
+#[derive(Debug, Default)]
+pub struct WorkTracker {
+    runs: std::collections::HashSet<String>,
+    interrupts: std::collections::HashMap<String, u64>,
+}
+
+impl WorkTracker {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Reads one up frame body (`{"t":"event","envelope":{...}}`); any other frame is ignored.
+    pub fn observe(&mut self, body: &serde_json::Value, now_ms: u64) {
+        if body.get("t").and_then(serde_json::Value::as_str) != Some("event") {
+            return;
+        }
+        let Some(envelope) = body.get("envelope") else {
+            return;
+        };
+        let thread = envelope
+            .get("thread_id")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default();
+        let event = envelope.get("event");
+        let field = |name: &str| {
+            event
+                .and_then(|e| e.get(name))
+                .and_then(serde_json::Value::as_str)
+        };
+        match field("type") {
+            Some("RunStarted") => {
+                self.runs.insert(thread.to_owned());
+            }
+            Some("RunFinished" | "RunError") => {
+                self.runs.remove(thread);
+            }
+            Some("Interrupt") => {
+                if let Some(id) = field("interrupt_id") {
+                    let cap = now_ms.saturating_add(APPROVAL_HOLD_MS);
+                    let until = field("expires_at")
+                        .and_then(protocol::turn_event::parse_timestamp)
+                        .map_or(cap, |at| at.min(cap));
+                    self.interrupts.insert(id.to_owned(), until);
+                }
+            }
+            Some("InterruptResolved") => {
+                if let Some(id) = field("interrupt_id") {
+                    self.interrupts.remove(id);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether a run is open or an approval is pending at `now_ms`. Expired approvals are
+    /// dropped.
+    pub fn busy(&mut self, now_ms: u64) -> bool {
+        self.interrupts.retain(|_, until| *until > now_ms);
+        !self.runs.is_empty() || !self.interrupts.is_empty()
+    }
+}

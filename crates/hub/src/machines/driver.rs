@@ -268,7 +268,8 @@ where
 
     match frame {
         Frame::Ping => emit(Out::send(Frame::Pong)),
-        Frame::Pong => {}
+        // The Machine DO touches the workspace before the frame gets here (`keepalive`).
+        Frame::Pong | Frame::KeepAlive => {}
         Frame::Hello {
             proto,
             machine_id,

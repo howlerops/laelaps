@@ -156,6 +156,11 @@ pub enum Frame {
     Ping,
     /// Heartbeat answer (§3.7). Serializes to `{"t":"pong"}`.
     Pong,
+    /// Runner → hub: work is going on though no frame carries it (a long tool call, an approval
+    /// waiting on the phone), so a sandbox workspace stays awake (§3.7a, M1A-016's keep-alive).
+    /// Serializes to `{"t":"keep_alive"}`. Unlike `ping` it reaches the Machine DO's code (the hub
+    /// answers `ping` without waking it). Not sequenced, not acked.
+    KeepAlive,
     /// Reason for closing, sent just before the WebSocket close (§3.8).
     Close { code: CloseCode, message: String },
     /// Hub → runner: run `line` for a `sm connect` client (connect.md §4). Not sequenced.
@@ -279,7 +284,7 @@ pub enum ExecErrorCode {
 }
 
 /// Strict parse of one tunnel frame (§6 step 1): unknown `t`, unknown fields and extra fields on
-/// `ping` / `pong` are errors.
+/// `ping` / `pong` / `keep_alive` are errors.
 ///
 /// Use this on the wire. The derived `Deserialize` rejects unknown fields on every struct
 /// variant, but serde does not apply `deny_unknown_fields` to the unit variants `ping` and
@@ -287,10 +292,13 @@ pub enum ExecErrorCode {
 pub fn parse_frame(input: &str) -> Result<Frame, serde_json::Error> {
     let value: Value = serde_json::from_str(input)?;
     if let Some(obj) = value.as_object() {
-        let unit_tag = matches!(obj.get("t").and_then(Value::as_str), Some("ping" | "pong"));
+        let unit_tag = matches!(
+            obj.get("t").and_then(Value::as_str),
+            Some("ping" | "pong" | "keep_alive")
+        );
         if unit_tag && obj.len() != 1 {
             return Err(<serde_json::Error as serde::de::Error>::custom(
-                "`ping` and `pong` take no fields besides `t`",
+                "`ping`, `pong` and `keep_alive` take no fields besides `t`",
             ));
         }
     }
