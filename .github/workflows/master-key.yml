@@ -1,0 +1,95 @@
+# Sets a new MASTER_KEY on the hub and the A2A Worker, once, by hand (docs/ops/secrets.md
+# "Set the master key from CI"). It is not part of any deploy, so a deploy never makes a new key.
+#
+# The key is made in the runner, masked, piped to `wrangler secret put` for both Workers and
+# never printed or saved anywhere else. Nobody keeps a copy: a key that is lost only matters for
+# rows sealed with it, so the job refuses to run while any exist.
+#
+# Guards, in order (any one stops the job before a key is made):
+# 1. the `confirm` input must be exactly `replace-master-key`;
+# 2. the A2A Worker must not have MASTER_KEY yet (a second run would replace a live key);
+# 3. D1 must hold no sealed org credential and no trigger (their secrets use the master key).
+name: master-key
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type replace-master-key to make a new key and set it on both Workers'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: master-key
+  cancel-in-progress: false
+
+env:
+  WRANGLER_SEND_METRICS: 'false'
+  WRANGLER: 'npx --yes wrangler@4.154.0'
+
+jobs:
+  set:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Confirm
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          if [ "$CONFIRM" != "replace-master-key" ]; then
+            echo "::error::confirm must be replace-master-key; nothing changed"
+            exit 1
+          fi
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID are not set; nothing changed"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: The A2A Worker has no MASTER_KEY yet
+        run: |
+          names=$($WRANGLER secret list --config crates/a2a-worker/wrangler.toml --env production --format json | jq -r '.[].name')
+          if printf '%s\n' "$names" | grep -qx MASTER_KEY; then
+            echo "::error::sm-hub-a2a-production already has MASTER_KEY; this job runs once. Rotate by docs/ops/secrets.md instead."
+            exit 1
+          fi
+
+      - name: Nothing stored uses the old key
+        run: |
+          out=$($WRANGLER d1 execute DB --remote --env production --config crates/hub/wrangler.toml --json \
+            --command "SELECT (SELECT count(*) FROM org_secrets WHERE ciphertext IS NOT NULL) AS sealed, (SELECT count(*) FROM flow_triggers) AS triggers")
+          sealed=$(printf '%s' "$out" | jq -r '.[0].results[0].sealed')
+          triggers=$(printf '%s' "$out" | jq -r '.[0].results[0].triggers')
+          echo "sealed org credentials: $sealed, triggers: $triggers"
+          if [ "$sealed" != "0" ] || [ "$triggers" != "0" ]; then
+            echo "::error::rows sealed with the current key exist; a new key would make them unreadable. Rotate by docs/ops/secrets.md instead."
+            exit 1
+          fi
+
+      - name: Make the key and set it on both Workers
+        run: |
+          set +x
+          key=$(openssl rand -base64 32)
+          echo "::add-mask::$key"
+          printf '%s' "$key" | $WRANGLER secret put MASTER_KEY --config crates/hub/wrangler.toml --env production
+          printf '%s' "$key" | $WRANGLER secret put MASTER_KEY --config crates/a2a-worker/wrangler.toml --env production
+          unset key
+
+      - name: Both Workers list MASTER_KEY
+        run: |
+          for cfg in crates/hub/wrangler.toml crates/a2a-worker/wrangler.toml; do
+            $WRANGLER secret list --config "$cfg" --env production --format json | jq -e 'map(.name) | index("MASTER_KEY")' > /dev/null \
+              || { echo "::error::MASTER_KEY missing on $cfg"; exit 1; }
+          done
+          echo "MASTER_KEY is set on the hub and the A2A Worker"
