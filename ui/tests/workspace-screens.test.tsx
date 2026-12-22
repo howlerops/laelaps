@@ -94,7 +94,7 @@ test("New workspace sends the repos, the task and the sign-in, then opens the wo
   expect(sent.length).toBe(1);
   expect(JSON.parse(sent[0].body ?? "{}")).toEqual({
     name: "footer",
-    egress: ["@claude-code"],
+    egress: ["@claude-code", "@openai"],
     repos: [{ repo: "acme/site", branch: "main", issue: 42 }],
     github: "github_app",
     task: { prompt: "Fix the footer" },
@@ -117,7 +117,7 @@ test("a full account queues the workspace, and its page says its place", async (
   await app.press("id:workspace-create");
   await app.waitFor("id:workspace-page-ws_new");
   await app.waitFor("text:Waiting for room under the account's limits: number 2 in line. Press Start to ask again later.");
-  expect(JSON.parse(posts(app, "/v1/workspaces")[0].body ?? "{}")).toEqual({ name: "footer", egress: ["@claude-code"] });
+  expect(JSON.parse(posts(app, "/v1/workspaces")[0].body ?? "{}")).toEqual({ name: "footer", egress: ["@claude-code", "@openai"] });
 });
 
 test("a repo that is not owner/name is refused before any request", async () => {

@@ -16,6 +16,15 @@ Claude Code's programs: the hub's `AGENT_PROGRAMS` (crates/hub/src/workspaces/te
 the Workspace DO's `AGENT_PROGRAMS` (workers/workspace/src/terminal.ts). Only the workspace's owner
 may open the terminal (`403` for anyone else), and the audit log records only the program.
 
+## One sign-in home for every agent (M4-009c)
+
+Keep one long-lived workspace that holds all your sign-ins, and make every task's workspace with
+`login_from` set to it. In the app, New workspace with no agent picked reaches both presets
+(`@claude-code` and `@openai`), so one home can hold Claude Code's token and the Codex ChatGPT
+sign-in that copies borrow. In it, from the Workspace page: Sign in to Claude, Save sign-in for
+tasks, then Codex Sign in. Copies then run Claude Code on the copied Claude token, and Codex,
+Teumi and oh-my-pi on the borrowed ChatGPT sign-in.
+
 ## How a sign-in goes
 
 1. Make the workspace with OpenAI's hosts: `"egress": ["@openai"]` (in the app: New workspace,
