@@ -251,20 +251,45 @@ export type WorkspaceBody = {
   egress: string[];
   repos?: { repo: string; branch?: string; issue?: number }[];
   github?: "github_app";
-  task?: { prompt: string };
+  task?: { prompt: string; agent?: AgentId };
   login_from?: string;
 };
-/** What the New workspace screen holds: one entry per repo row, the prompt and the sign-in. */
+/** What the New workspace screen holds: one entry per repo row, the prompt, the sign-in and the
+ * agent. */
 export type WorkspaceForm = {
   name: string;
   repos: { repo: string; branch: string; issue: string }[];
   prompt: string;
   /** A workspace id, or "" for none. */
   loginFrom: string;
+  /** The agent picked, or "" (none picked: the hub's default, and Claude Code's hosts). */
+  agent?: AgentId | "";
 };
 
 /** Claude Code's hosts (the hub's `@claude-code` egress preset), for its sign-in and its work. */
 export const CLAUDE_CODE_EGRESS = "@claude-code";
+/** OpenAI's hosts (the hub's `@openai` preset, M4-009a): the ChatGPT sign-in and work of Codex,
+ * oh-my-pi and Teumi. */
+export const OPENAI_EGRESS = "@openai";
+
+/** The agents a workspace's task can run (M4-009a): the runner's harness ids. */
+export type AgentId = "claude-code" | "omp" | "codex" | "teumi";
+export const AGENTS: { id: AgentId; label: string }[] = [
+  { id: "claude-code", label: "Claude Code" },
+  { id: "omp", label: "oh-my-pi" },
+  { id: "codex", label: "Codex" },
+  { id: "teumi", label: "Teumi" },
+];
+/** The agent a task runs when none is picked: Claude Code on a copied sign-in, else the hub's
+ * default (`omp`, the sandbox image's harness). */
+export function defaultAgent(loginFrom: string): AgentId {
+  return loginFrom ? "claude-code" : "omp";
+}
+/** The egress preset an agent needs for its sign-in and its work. */
+export function agentEgress(agent: AgentId): string {
+  return agent === "claude-code" ? CLAUDE_CODE_EGRESS : OPENAI_EGRESS;
+}
+export const agentLabel = (id: string | null | undefined) => AGENTS.find((a) => a.id === id)?.label ?? id ?? "";
 const REPO = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
 
 /** The request body for a form, or what to fix first. Empty repo rows are left out; the hub
@@ -282,13 +307,14 @@ export function workspaceBody(form: WorkspaceForm): { body: WorkspaceBody } | { 
     if (issue && !/^[1-9][0-9]{0,9}$/.test(issue)) return { error: `The issue for ${repo} is a number, like 42.` };
     repos.push({ repo, ...(branch ? { branch } : {}), ...(issue ? { issue: Number(issue) } : {}) });
   }
-  const body: WorkspaceBody = { name, egress: [CLAUDE_CODE_EGRESS] };
+  const agent = form.agent || "";
+  const body: WorkspaceBody = { name, egress: [agent ? agentEgress(agent) : CLAUDE_CODE_EGRESS] };
   if (repos.length > 0) {
     body.repos = repos;
     body.github = "github_app";
   }
   const prompt = form.prompt.trim();
-  if (prompt) body.task = { prompt };
+  if (prompt) body.task = agent ? { prompt, agent } : { prompt };
   if (form.loginFrom) body.login_from = form.loginFrom;
   return { body };
 }
@@ -376,8 +402,47 @@ export async function threadLinks(threadId: string): Promise<ThreadLink[]> {
   return answer?.links ?? [];
 }
 
-/** The terminal programs the app offers (the Workspace DO runs a few more). */
-export type TerminalProgram = "login" | "setup-token" | "status";
+/** The terminal programs the app offers (the Workspace DO runs a few more): Claude Code's, and
+ * the other agents' ChatGPT sign-ins (M4-009a). */
+export type TerminalProgram =
+  | "login"
+  | "setup-token"
+  | "status"
+  | "codex-login"
+  | "codex-status"
+  | "omp-login"
+  | "teumi-login"
+  | "teumi-status";
+
+/** The sign-in programs of the agents other than Claude Code, as the Workspace page lists them. */
+export const AGENT_SIGN_INS: { agent: AgentId; program: TerminalProgram; title: string; detail: string }[] = [
+  { agent: "codex", program: "codex-login", title: "Sign in to Codex", detail: "Codex's own sign-in, with your ChatGPT account" },
+  { agent: "codex", program: "codex-status", title: "Codex sign-in status", detail: "Whether Codex is signed in here" },
+  { agent: "omp", program: "omp-login", title: "Sign in to oh-my-pi", detail: "oh-my-pi's ChatGPT sign-in" },
+  { agent: "teumi", program: "teumi-login", title: "Sign in to Teumi", detail: "Teumi's ChatGPT sign-in" },
+  { agent: "teumi", program: "teumi-status", title: "Teumi sign-in status", detail: "Which providers Teumi is signed in to here" },
+];
+
+/** Whether a workspace can reach OpenAI's sign-in (it was made with `@openai`). */
+export const reachesOpenAI = (w: Workspace | null | undefined) => (w?.egress ?? []).includes("auth.openai.com");
+
+/** `POST /v1/threads`: a new task in a running workspace, on its sandbox machine, in /workspace,
+ * with `agent` (signed in there, or with a model key). Resolves to the thread's id. */
+export async function startTask(w: Workspace, agent: AgentId, prompt: string): Promise<string> {
+  const text = prompt.trim();
+  if (!w.machine_id) throw new ApiError(0, { error: "no_machine", message: "This workspace has no sandbox machine yet." });
+  if (!text) throw new ApiError(0, { error: "no_prompt", message: "Write what the agent should do." });
+  const answer = await request<{ thread_id: string }>("POST", "/v1/threads", {
+    body: {
+      machine_id: w.machine_id,
+      agent,
+      workspace: { path: "/workspace", spawn: "same_dir" },
+      prompt: { parts: [{ type: "text", text }] },
+    },
+    key: true,
+  });
+  return answer.thread_id;
+}
 
 /** A one-use ticket (60 s) for the workspace's terminal; its owner's only. */
 export async function terminalTicket(id: string): Promise<string> {

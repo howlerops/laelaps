@@ -672,6 +672,9 @@ fn bindings_are_checked_and_github_ones_scoped_to_repos_with_admin_paths_blocked
             "console.anthropic.com",
             with("host", json!("console.anthropic.com")),
         ),
+        // OpenAI's sign-in hosts (M4-009a): Codex, omp and Teumi sign in there by themselves.
+        ("auth.openai.com", with("host", json!("auth.openai.com"))),
+        ("chatgpt.com", with("host", json!("chatgpt.com"))),
         ("no paths", with("paths", json!([]))),
         ("relative", with("paths", json!(["repos/acme/app/*"]))),
         (

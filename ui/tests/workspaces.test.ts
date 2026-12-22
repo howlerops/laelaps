@@ -2,7 +2,7 @@
 // sign-in offered first, what a create or start came to, and the terminal's text (escape
 // sequences applied and dropped, URLs found, what a typed line sends).
 import { expect, test } from "nsh/test";
-import { ApiError, defaultLoginFrom, startedNote, type Workspace, workspaceBody, workspaceFailure } from "../hub";
+import { AGENT_SIGN_INS, agentEgress, AGENTS, ApiError, defaultAgent, defaultLoginFrom, reachesOpenAI, startedNote, type Workspace, workspaceBody, workspaceFailure } from "../hub";
 import { workspacePresence } from "../status";
 import { blankScreen, exitCode, feed, inputFrames, keyFrame, plainText, screenLinks, segments, shortUrl } from "../terminal";
 
@@ -41,6 +41,30 @@ test("repos bring the GitHub App; the prompt is the task; the sign-in is login_f
       login_from: "ws_home",
     },
   });
+});
+
+test("the agent (M4-009a): its hosts follow it, and the task names it once picked", () => {
+  expect(AGENTS.map((a) => a.id)).toEqual(["claude-code", "omp", "codex", "teumi"]);
+  expect(defaultAgent("ws_home")).toBe("claude-code");
+  expect(defaultAgent("")).toBe("omp");
+  expect(agentEgress("claude-code")).toBe("@claude-code");
+  for (const id of ["omp", "codex", "teumi"] as const) expect(agentEgress(id)).toBe("@openai");
+  // None picked: as before, Claude Code's hosts and no agent named (the hub picks).
+  expect(workspaceBody(form({ prompt: "go", agent: "" }))).toEqual({ body: { name: "footer", egress: ["@claude-code"], task: { prompt: "go" } } });
+  expect(workspaceBody(form({ prompt: "go", agent: "teumi" }))).toEqual({ body: { name: "footer", egress: ["@openai"], task: { prompt: "go", agent: "teumi" } } });
+  expect(workspaceBody(form({ agent: "codex" }))).toEqual({ body: { name: "footer", egress: ["@openai"] } });
+  expect(workspaceBody(form({ prompt: "go", agent: "claude-code", loginFrom: "ws_home" }))).toEqual({
+    body: { name: "footer", egress: ["@claude-code"], task: { prompt: "go", agent: "claude-code" }, login_from: "ws_home" },
+  });
+});
+
+test("the other agents' sign-in programs, and which workspaces can reach them", () => {
+  expect(AGENT_SIGN_INS.map((p) => p.program)).toEqual(["codex-login", "codex-status", "omp-login", "teumi-login", "teumi-status"]);
+  // None of them is Claude's.
+  expect(AGENT_SIGN_INS.every((p) => p.agent !== "claude-code")).toBe(true);
+  expect(reachesOpenAI({ workspace_id: "w", name: "w", egress: ["api.openai.com", "auth.openai.com", "chatgpt.com"] })).toBe(true);
+  expect(reachesOpenAI({ workspace_id: "w", name: "w", egress: ["api.anthropic.com", "claude.ai"] })).toBe(false);
+  expect(reachesOpenAI(null)).toBe(false);
 });
 
 test("what to fix first, before any request", () => {

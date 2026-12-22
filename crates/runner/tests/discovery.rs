@@ -880,3 +880,98 @@ fn claude_code_runs_through_the_runner_on_the_owners_config_dir() {
     // No API key is put in; the adapter takes the sign-in from the config dir.
     assert!(!env.iter().any(|(k, _)| k == "ANTHROPIC_API_KEY"));
 }
+
+#[test]
+fn teumi_is_found_as_its_native_acp_mode() {
+    let bin = TempDir::new().unwrap();
+    stub(bin.path(), "teumi");
+    stub(bin.path(), "codex-acp");
+    let home = TempDir::new().unwrap();
+    let found = harness::discover(&path_env(&[bin.path()]), home.path());
+    assert_eq!(
+        summary(&found),
+        vec![
+            ("codex", "codex-acp".to_owned(), strings(&[])),
+            ("teumi", "teumi".to_owned(), strings(&["acp"])),
+        ]
+    );
+}
+
+/// The environment changes a sandbox spawn makes, as (name, value or removed).
+fn env_changes(cmd: &Command) -> Vec<(String, Option<String>)> {
+    cmd.get_envs()
+        .map(|(k, v)| {
+            (
+                k.to_string_lossy().into_owned(),
+                v.map(|v| v.to_string_lossy().into_owned()),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn agents_signed_in_in_a_workspace_keep_their_state_in_the_harness_home_and_never_get_the_claude_token()
+ {
+    use runner::host::HostMode;
+    let token = harness::CLAUDE_TOKEN_ENV;
+    assert_eq!(token, "CLAUDE_CODE_OAUTH_TOKEN");
+    for (name, program, extra) in [
+        (
+            "codex",
+            "/usr/local/bin/codex-acp",
+            vec![("CODEX_HOME", "/home/harness/.codex")],
+        ),
+        ("omp", "/usr/local/bin/omp", vec![]),
+        (
+            "teumi",
+            "/usr/local/bin/teumi",
+            vec![("TEUMI_DEFAULT_PROVIDER", "chatgpt")],
+        ),
+    ] {
+        let found = Found {
+            harness: name,
+            program: PathBuf::from(program),
+            args: Vec::new(),
+        };
+        let cmd = harness::spawn_command_in(HostMode::Sandbox, &found, Path::new("/workspace"));
+        let env = env_changes(&cmd);
+        // Removed, not just left out: an inherited copy would otherwise pass through.
+        assert!(env.contains(&(token.to_owned(), None)), "{name}: {env:?}");
+        assert!(
+            env.contains(&(
+                "CLAUDE_CONFIG_DIR".to_owned(),
+                Some(harness::DRIVEN_CLAUDE_CONFIG_DIR.to_owned())
+            )),
+            "{name}"
+        );
+        for (key, value) in extra {
+            assert!(
+                env.contains(&(key.to_owned(), Some(value.to_owned()))),
+                "{name}: {env:?}"
+            );
+        }
+        // Nothing names the Claude Code config dir or its token file.
+        assert!(
+            env.iter()
+                .filter_map(|(_, v)| v.as_deref())
+                .all(|v| !v.starts_with("/home/harness/.claude")),
+            "{name}: {env:?}"
+        );
+    }
+    // Claude Code alone keeps the variable (it sets it itself from its token file), and on a
+    // person's own machine nothing is changed.
+    let claude = Found {
+        harness: harness::CLAUDE_CODE,
+        program: PathBuf::from("/usr/local/bin/claude"),
+        args: Vec::new(),
+    };
+    let cmd = harness::spawn_command_in(HostMode::Sandbox, &claude, Path::new("/workspace"));
+    assert!(!env_changes(&cmd).iter().any(|(k, _)| k == token));
+    let local = Found {
+        harness: "codex",
+        program: PathBuf::from("/usr/local/bin/codex-acp"),
+        args: Vec::new(),
+    };
+    let cmd = harness::spawn_command_in(HostMode::Local, &local, Path::new("/tmp"));
+    assert!(env_changes(&cmd).is_empty());
+}

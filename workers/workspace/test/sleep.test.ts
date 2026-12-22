@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { WorkspaceCore, type KvStore } from "../src/core";
 import { FakeSandbox } from "../src/fake";
 import type { WorkspaceDO } from "../src/index";
-import { HARNESS_CLAUDE_DIR, SLEEP_DIRS, SLEEP_RETRY_MS, WAKE_MARKER, WAKE_MARKER_ENV, type Result } from "../src/types";
+import { HARNESS_AGENT_DIRS, HARNESS_CLAUDE_DIR, SLEEP_DIRS, SLEEP_PREPARE_SCRIPT, SLEEP_RETRY_MS, WAKE_MARKER, WAKE_MARKER_ENV, type Result } from "../src/types";
 
 function ok<T>(r: Result<T>): T {
   if (!r.ok) throw new Error(`expected ok, got ${r.error.code}: ${r.error.message}`);
@@ -85,7 +85,8 @@ describe("sleep", () => {
     port.calls.length = 0;
     clock.now += 30_000;
     await core.onAlarm();
-    // `mkdir -p` of the sleep dirs first (an older image may lack Claude Code's, M4-008b), then a
+    // The sleep dirs made where missing first (an older image may lack Claude Code's, M4-008b, or
+    // the other agents', M4-009a), then a
     // look for the setup token, which `loginStatus` answers from while asleep (M4-008c).
     expect(port.calls).toEqual(["exec", "exec", ...SLEEP_DIRS.map(() => "backup"), "stop"]);
     expect(port.running).toBe(false);
@@ -104,6 +105,34 @@ describe("sleep", () => {
     expect(HARNESS_CLAUDE_DIR).toBe("/home/harness/.claude");
     expect(HARNESS_CLAUDE_DIR.startsWith("/workspace")).toBe(false);
     expect(SLEEP_DIRS.slice(0, 2)).toEqual(["/workspace", "/home/runner/.sm"]);
+  });
+
+  it("backs up the other agents' sign-ins too, outside /workspace (M4-009a)", async () => {
+    // Codex, omp and Teumi keep their ChatGPT sign-in under the harness user's home: each dir is
+    // in the sleep backup, so a sign-in survives sleep and wake in this same workspace, and none
+    // is under /workspace, so no turn checkpoint holds one.
+    for (const dir of HARNESS_AGENT_DIRS) {
+      expect(SLEEP_DIRS).toContain(dir);
+      expect(dir.startsWith("/home/harness/")).toBe(true);
+      expect(dir.startsWith("/workspace")).toBe(false);
+    }
+    expect(HARNESS_AGENT_DIRS).toEqual([
+      "/home/harness/.codex",
+      "/home/harness/.omp",
+      "/home/harness/.teumi",
+      "/home/harness/.config/teumi",
+    ]);
+    // Before the backups, a missing dir is made as harness (so the agent can sign in there
+    // later), never as root, and an existing one is left alone.
+    const { core, port, clock } = setup();
+    ok(await core.start({ image: IMG, sleepAfterMs: 30_000 }));
+    clock.now += 30_000;
+    await core.onAlarm();
+    expect(port.scripts[0]).toBe(SLEEP_PREPARE_SCRIPT);
+    for (const dir of [HARNESS_CLAUDE_DIR, ...HARNESS_AGENT_DIRS]) expect(SLEEP_PREPARE_SCRIPT).toContain(` ${dir}`);
+    expect(SLEEP_PREPARE_SCRIPT).toContain('[ -d "$d" ] || install -d -o harness -g harness -m 0700 "$d"');
+    expect(SLEEP_PREPARE_SCRIPT.indexOf("/home/harness/.config ")).toBeLessThan(SLEEP_PREPARE_SCRIPT.indexOf("/home/harness/.config/teumi"));
+    expect(ok(await core.status()).sleepLog.filter((e) => e.event === "backup").map((e) => e.dir)).toEqual([...SLEEP_DIRS]);
   });
 
   it("a failed mkdir of the sleep dirs does not stop the sleep", async () => {

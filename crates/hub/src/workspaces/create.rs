@@ -108,8 +108,35 @@ pub const CLAUDE_SIGN_IN_HOSTS: [&str; 5] = [
     "sso.claude.com",
 ];
 
+/// The egress preset for the agents that sign in with a ChatGPT account inside a workspace
+/// (M4-009a, docs/ops/agents-in-workspaces.md): Codex, oh-my-pi and Teumi. `@openai` stands for
+/// [`OPENAI_HOSTS`]. One preset serves all three: their sign-in and model hosts are the same.
+pub const OPENAI_PRESET: &str = "@openai";
+/// The hosts Codex (and omp's `openai-codex`, Teumi's `chatgpt`) need from inside the workspace:
+/// the device-code sign-in and the token refresh (`auth.openai.com`), the ChatGPT backend that a
+/// ChatGPT sign-in works against (`chatgpt.com/backend-api/codex`) and the API that an API-key
+/// sign-in works against (`api.openai.com/v1`). Read from codex-rs (rust-v0.179.0:
+/// login/src/device_code_auth.rs, login/src/auth/manager.rs, model-provider-info/src/lib.rs),
+/// omp's pi-ai 19.6.1 (registry/oauth/openai-codex.ts, pi-catalog wire/codex.ts) and Teumi 0.1.8
+/// (teumi-core auth.rs `chatgpt` module, teumi-providers openai_responses.rs). The browser half of
+/// the sign-in runs on the person's own phone or computer.
+pub const OPENAI_HOSTS: [&str; 3] = ["api.openai.com", "auth.openai.com", "chatgpt.com"];
+/// OpenAI's sign-in hosts: like [`CLAUDE_SIGN_IN_HOSTS`], no credential binding may name one, so
+/// the agents' own ChatGPT sign-in passes through as it is. `api.openai.com` stays bindable (a
+/// model key).
+pub const OPENAI_SIGN_IN_HOSTS: [&str; 2] = ["auth.openai.com", "chatgpt.com"];
+
+/// The hosts an egress preset stands for, or `None` for anything else.
+fn preset_hosts(entry: &str) -> Option<&'static [&'static str]> {
+    match entry {
+        CLAUDE_CODE_PRESET => Some(&CLAUDE_CODE_HOSTS),
+        OPENAI_PRESET => Some(&OPENAI_HOSTS),
+        _ => None,
+    }
+}
+
 /// Reads `egress`: a list of lowercase hostnames, deduplicated, none added. Missing is empty.
-/// The preset [`CLAUDE_CODE_PRESET`] stands for [`CLAUDE_CODE_HOSTS`].
+/// The presets [`CLAUDE_CODE_PRESET`] and [`OPENAI_PRESET`] stand for their hosts.
 pub fn parse_egress(value: Option<&Value>) -> Result<Vec<String>, ApiError> {
     let Some(value) = value.filter(|v| !v.is_null()) else {
         return Ok(Vec::new());
@@ -124,8 +151,8 @@ pub fn parse_egress(value: Option<&Value>) -> Result<Vec<String>, ApiError> {
     }
     let mut out: Vec<String> = Vec::with_capacity(list.len());
     for entry in list {
-        if entry.as_str() == Some(CLAUDE_CODE_PRESET) {
-            for host in CLAUDE_CODE_HOSTS {
+        if let Some(hosts) = entry.as_str().and_then(preset_hosts) {
+            for &host in hosts {
                 if !out.iter().any(|h| h == host) {
                     out.push(host.to_owned());
                 }
@@ -710,6 +737,44 @@ mod tests {
             parse_egress(Some(&Value::Array(many))).unwrap_err().status,
             400
         );
+    }
+
+    #[test]
+    fn the_openai_preset_stands_for_its_hosts_and_counts_toward_the_limit() {
+        let egress = parse_egress(Some(&json!([
+            "@openai",
+            "chatgpt.com",
+            "@claude-code",
+            "@openai"
+        ])))
+        .expect("egress");
+        assert_eq!(
+            egress,
+            [
+                "api.openai.com",
+                "auth.openai.com",
+                "chatgpt.com",
+                "api.anthropic.com",
+                "claude.ai",
+                "platform.claude.com"
+            ]
+        );
+        for bad in ["@OpenAI", "@codex", "@omp", "@teumi", "openai@"] {
+            assert_eq!(parse_egress(Some(&json!([bad]))).unwrap_err().status, 400);
+        }
+        let mut many: Vec<Value> = (0..EGRESS_LIMIT - 2)
+            .map(|i| json!(format!("h{i}.example")))
+            .collect();
+        many.push(json!(OPENAI_PRESET));
+        assert_eq!(
+            parse_egress(Some(&Value::Array(many))).unwrap_err().status,
+            400
+        );
+        // The API host stays bindable (a model key); the sign-in hosts do not.
+        assert!(!OPENAI_SIGN_IN_HOSTS.contains(&"api.openai.com"));
+        for host in OPENAI_HOSTS {
+            assert!(valid_hostname(host));
+        }
     }
 
     #[test]

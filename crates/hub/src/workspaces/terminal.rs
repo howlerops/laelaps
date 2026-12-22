@@ -10,7 +10,8 @@
 //! Only the person who made the workspace may open it: a sign-in is that person's own Claude
 //! account, which nobody else may use. The program is one of the Workspace DO's fixed Claude Code
 //! programs (`login`, `setup-token`, `status`, `claude`, `continue`, `logout`, `forget-token`;
-//! `workers/workspace/src/terminal.ts`). `setup-token` (M4-008c) makes the long-lived token tasks
+//! `workers/workspace/src/terminal.ts`) or, since M4-009a, one of the other agents' sign-in
+//! programs ([`AGENT_PROGRAMS`]: Codex, omp and Teumi with a ChatGPT account). `setup-token` (M4-008c) makes the long-lived token tasks
 //! and copies use; it runs inside the sandbox so that the token never crosses this route,
 //! never a shell line. The A2A Worker hands the DO a fresh upgrade with only the program and size;
 //! from then on the bytes go between the client and the DO, and nothing here reads, logs or keeps
@@ -33,6 +34,17 @@ pub const PROGRAMS: [&str; 7] = [
     "continue",
     "logout",
     "forget-token",
+];
+/// The other agents' sign-in programs (M4-009a, docs/ops/agents-in-workspaces.md), as the
+/// Workspace DO names them (`AGENT_PROGRAMS` in terminal.ts): Codex's device-code sign-in and its
+/// status, omp's and Teumi's ChatGPT sign-ins, and Teumi's status. None of them signs in to a
+/// Claude plan: that runs only through the unmodified Claude Code, above.
+pub const AGENT_PROGRAMS: [&str; 5] = [
+    "codex-login",
+    "codex-status",
+    "omp-login",
+    "teumi-login",
+    "teumi-status",
 ];
 /// The program when none is given: Claude Code's own sign-in.
 pub const DEFAULT_PROGRAM: &str = "login";
@@ -61,11 +73,13 @@ pub fn parse(query: Option<&str>) -> Result<Terminal, ApiError> {
             "program" => {
                 program = PROGRAMS
                     .iter()
+                    .chain(AGENT_PROGRAMS.iter())
                     .find(|p| **p == value)
                     .ok_or_else(|| {
                         ApiError::invalid_request(format!(
-                            "program must be one of {}",
-                            PROGRAMS.join(", ")
+                            "program must be one of {}, {}",
+                            PROGRAMS.join(", "),
+                            AGENT_PROGRAMS.join(", ")
                         ))
                     })?
                     .to_string();
@@ -167,8 +181,15 @@ mod tests {
             parse(Some("cols=90&cols=100")).unwrap().path,
             "/terminal?program=login&cols=100"
         );
+        for program in AGENT_PROGRAMS {
+            let t = parse(Some(&format!("program={program}&cols=500"))).unwrap();
+            assert_eq!(t.path, format!("/terminal?program={program}&cols=500"));
+        }
         for bad in [
             "program=bash",
+            "program=codex",
+            "program=omp-login%20anthropic",
+            "program=teumi-login-anthropic",
             "program=claude%20--dangerously-skip-permissions",
             "program=",
             "cols=9",

@@ -4,7 +4,8 @@
   "description": "ACP adapters baked into the workspace image. Installed with `npm ci --ignore-scripts`; see ../allow-scripts.txt.",
   "dependencies": {
     "@agentclientprotocol/claude-agent-acp": "0.99.0",
-    "@zed-industries/codex-acp": "0.16.0",
-    "@oh-my-pi/pi-coding-agent": "19.6.1"
+    "@oh-my-pi/pi-coding-agent": "19.6.1",
+    "@openai/codex": "0.179.0",
+    "@zed-industries/codex-acp": "0.16.0"
   }
 }

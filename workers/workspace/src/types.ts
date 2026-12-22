@@ -81,7 +81,44 @@ export const HUB_INTERNAL_URL = `http://${HUB_INTERNAL_HOST}`;
  * it went to sleep with. Activity: every RPC but `status`, and `touch`, which the hub sends while
  * a turn runs.
  */
-export const SLEEP_DIRS: readonly string[] = ["/workspace", "/home/runner/.sm", "/home/harness/.claude"];
+export const SLEEP_DIRS: readonly string[] = [
+  "/workspace",
+  "/home/runner/.sm",
+  "/home/harness/.claude",
+  "/home/harness/.codex",
+  "/home/harness/.omp",
+  "/home/harness/.teumi",
+  "/home/harness/.config/teumi",
+];
+
+/**
+ * Where the other agents keep their state, their ChatGPT sign-in made in the workspace terminal
+ * included (M4-009a, docs/ops/agents-in-workspaces.md): Codex's CODEX_HOME (`auth.json`), omp's
+ * `~/.omp` (`agent/agent.db`), Teumi's `~/.teumi` (`auth/openai.json`) and `~/.config/teumi`
+ * (its `env` file and config). All are in SLEEP_DIRS, so a sign-in survives sleep and wake in this
+ * same workspace. None is ever in a checkpoint (those back up /workspace alone) or in a copied
+ * login (`login_from` moves only HARNESS_TOKEN_FILE): an OpenAI sign-in is not copied between
+ * workspaces.
+ */
+export const HARNESS_AGENT_DIRS: readonly string[] = [
+  "/home/harness/.codex",
+  "/home/harness/.omp",
+  "/home/harness/.teumi",
+  "/home/harness/.config/teumi",
+];
+/** Codex's home for the `harness` user (CODEX_HOME). */
+export const HARNESS_CODEX_HOME = "/home/harness/.codex";
+
+/**
+ * Run before a sleep backup: makes each of SLEEP_DIRS that an older image lacks (a backup of a
+ * missing directory fails, and the workspace would never sleep). The harness user's directories
+ * are made as harness, 0700, so the agent that signs in there later can write them; ones that
+ * exist are left as they are.
+ */
+export const SLEEP_PREPARE_SCRIPT = [
+  "mkdir -p /workspace /home/runner/.sm",
+  `for d in /home/harness/.claude /home/harness/.config ${HARNESS_AGENT_DIRS.join(" ")}; do [ -d "$d" ] || install -d -o harness -g harness -m 0700 "$d"; done`,
+].join("; ");
 
 /**
  * Claude Code's config directory for the `harness` user (M4-008b, docs/ops/harness-login.md):

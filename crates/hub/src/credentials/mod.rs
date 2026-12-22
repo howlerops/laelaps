@@ -314,6 +314,12 @@ fn parse_body(body: &Value) -> Result<Binding, ApiError> {
             "host {host} is Claude's sign-in host: Claude Code signs in there by itself, so no credential may be bound to it"
         )));
     }
+    // Likewise the ChatGPT sign-in of Codex, omp and Teumi (M4-009a).
+    if crate::workspaces::create::OPENAI_SIGN_IN_HOSTS.contains(&host) {
+        return Err(ApiError::invalid_request(format!(
+            "host {host} is OpenAI's sign-in host: the agents sign in there by themselves, so no credential may be bound to it"
+        )));
+    }
     let list = object
         .get("paths")
         .and_then(Value::as_array)
