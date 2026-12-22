@@ -22,8 +22,8 @@ use crate::workspace_do::{InstanceType, WorkspaceControl};
 /// Most hostnames in one egress allowlist (the Workspace DO's own limit).
 pub const EGRESS_LIMIT: usize = 64;
 const NAME_MAX: usize = 64;
-const COLUMNS: &str =
-    "id, name, status, instance, egress, run_state, queued_at, image_tag, created_at, repos";
+const COLUMNS: &str = "id, org_id, name, status, instance, egress, run_state, queued_at, \
+    image_tag, created_at, repos, launch_thread_id";
 
 fn db_failure(error: DbError) -> ApiError {
     if error.to_string().contains("UNIQUE") {
@@ -148,6 +148,15 @@ fn to_json(row: &crate::db::Row) -> Value {
         "image_tag": row.get("image_tag"),
         "created_at": row.get("created_at"),
         "repos": super::repos::stored_json(row.get("repos").and_then(Value::as_str)),
+        // The sandbox machine the runner signs in as, and the thread of the task the workspace
+        // was launched with (M4-007b), `null` until it is made.
+        "machine_id": match (row.get("org_id"), row.get("id")) {
+            (Some(Value::String(org)), Some(Value::String(id))) => {
+                json!(crate::workspace_do::credential::sandbox_machine_id(org, id))
+            }
+            _ => Value::Null,
+        },
+        "launch_thread_id": row.get("launch_thread_id"),
     })
 }
 
@@ -186,11 +195,13 @@ pub async fn get(db: &impl Db, caller: &Principal, workspace_id: &str) -> Result
 }
 
 /// `POST /v1/workspaces` `{name, image?, instance?, egress?, sleep_after_ms?, credentials?,
-/// repos?, github?}`. `credentials` binds credentials for the outbound handler to inject
+/// repos?, github?, task?}`. `credentials` binds credentials for the outbound handler to inject
 /// (M4-004), an object of binding id to `{host, paths, header, format?, source}` as
 /// `PUT .../credentials/{binding}` takes. `repos` lists the GitHub repos to clone (M4-003,
 /// [`super::repos`]); they add github.com and api.github.com to the egress allowlist, and
-/// `github` (a binding source) binds that credential to exactly those repos. Admin; audited.
+/// `github` (a binding source) binds that credential to exactly those repos. `task` (M4-007b,
+/// [`super::launch`]) is stored on the row for [`super::launch::launch`] to start once the
+/// workspace runs. Admin; audited.
 #[allow(clippy::too_many_arguments)]
 pub async fn create<M, W>(
     db: &impl Db,
@@ -272,6 +283,11 @@ where
             }
         }
     }
+    // The task to launch with (M4-007b), checked before anything is written.
+    let task = super::launch::parse_task(body.get("task"))?;
+    let task_text = task
+        .as_ref()
+        .and_then(|task| serde_json::to_string(task).ok());
     let repos_text = (!repos.is_empty())
         .then(|| serde_json::to_string(&repos).unwrap_or_else(|_| "[]".to_owned()));
     let image = body
@@ -291,8 +307,8 @@ where
     let egress_text = serde_json::to_string(&egress).unwrap_or_else(|_| "[]".to_owned());
     db.execute(
         "INSERT INTO workspaces (id, org_id, name, kind, owner_user_id, instance, egress, \
-         run_state, queued_at, repos) VALUES (?, ?, ?, 'cloud', ?, ?, ?, 'queued', \
-         strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?)",
+         run_state, queued_at, repos, pending_task) VALUES (?, ?, ?, 'cloud', ?, ?, ?, 'queued', \
+         strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?, ?)",
         &[
             workspace_id.into(),
             caller.org_id.as_str().into(),
@@ -301,6 +317,7 @@ where
             instance_name.as_str().into(),
             egress_text.as_str().into(),
             repos_text.map_or(Param::Null, Param::Text),
+            task_text.map_or(Param::Null, Param::Text),
         ],
     )
     .await
@@ -337,6 +354,7 @@ where
                 "instance": instance_name,
                 "egress": egress,
                 "repos": repos.iter().map(|r| r.repo.as_str()).collect::<Vec<_>>(),
+                "task": task.is_some(),
             }),
         ),
     )

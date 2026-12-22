@@ -18,6 +18,7 @@ use sidecar::store::Store;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
+use super::launch::Launch;
 use super::local;
 use super::project::{LastSession, Projects};
 use super::session::{SessionCommands, SessionSink, SessionState};
@@ -53,6 +54,9 @@ pub(super) struct Context {
     pub file_policy: FilePolicy,
     /// Where each started session's link (`<hub>/t/<thread id>`) goes. `None`: nowhere.
     pub session_started: Option<Sink>,
+    /// A sandbox made from repos (M4-007b): prompts wait for the clones, and the launch
+    /// thread's first prompt gets the issue seed. `None`: nothing is held.
+    pub launch: Option<Launch>,
 }
 
 struct Session {
@@ -176,12 +180,22 @@ impl Router {
             let mut idle_check = tokio::time::interval(period);
             idle_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
+                let holding = self.ctx.launch.as_ref().is_some_and(Launch::is_holding);
                 tokio::select! {
                     () = &mut shutdown => return Ok(()),
                     incoming = self.commands.next() => match incoming {
-                        Some(incoming) => self.handle(incoming).await?,
+                        Some(incoming) => {
+                            if let Some(incoming) = self.hold_for_repos(incoming) {
+                                self.handle(incoming).await?;
+                            }
+                        }
                         None => return Ok(()),
                     },
+                    held = released(&mut self.ctx.launch), if holding => {
+                        for incoming in held {
+                            self.handle(incoming).await?;
+                        }
+                    }
                     Some((seq, key)) = self.processed_rx.recv() => {
                         self.commands.processed(seq, &key).await;
                     }
@@ -222,6 +236,14 @@ impl Router {
     }
 
     // ---- commands ---------------------------------------------------------------------------
+
+    /// The command to handle now, or `None` when the sandbox holds it for its repos (M4-007b).
+    fn hold_for_repos(&mut self, incoming: IncomingCommand) -> Option<IncomingCommand> {
+        match &mut self.ctx.launch {
+            Some(launch) => launch.admit(incoming),
+            None => Some(incoming),
+        }
+    }
 
     async fn handle(&mut self, incoming: IncomingCommand) -> Result<()> {
         let thread_id = thread_of(&incoming.command).to_owned();
@@ -414,6 +436,10 @@ impl Router {
                 path: session.cwd.to_string_lossy().into_owned(),
                 ..workspace.clone()
             };
+        }
+        // M4-007b: the launch thread's first prompt starts with the repos' issues.
+        if let Some(launch) = &self.ctx.launch {
+            command = launch.seeded(command);
         }
         self.send(thread_id, incoming, command)
     }
@@ -878,6 +904,14 @@ impl Router {
         for thread_id in ids {
             self.close(&thread_id).await;
         }
+    }
+}
+
+/// The commands a sandbox held for its repos, once they may go (pends without a [`Launch`]).
+async fn released(launch: &mut Option<Launch>) -> Vec<IncomingCommand> {
+    match launch {
+        Some(launch) => launch.released().await,
+        None => std::future::pending().await,
     }
 }
 

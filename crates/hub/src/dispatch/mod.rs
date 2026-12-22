@@ -12,9 +12,11 @@
 //! task with `RunError{code:"capacity"}` (the thread shows it failed). The hub does not count
 //! sessions itself.
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use crate::db::{Db, opt_text};
+use crate::audit::{self, Event};
+use crate::auth::Principal;
+use crate::db::{Db, opt_text, queries};
 use crate::threads::ApiError;
 
 /// The spawn modes of `dispatch` (tunnel.md §3.5): the folder itself, or a new git worktree.
@@ -69,10 +71,63 @@ pub async fn machine_capabilities(
     }
 }
 
+/// The checks and writes of `POST /v1/threads` between the caller's role and the Thread DO's
+/// create (M2-008c, M2-008d, M2-008e, M2B-013), shared with the task a cloud workspace is
+/// launched with (M4-007b): `machine_id` must be a machine of the caller's org that is not
+/// revoked (`404` otherwise, the same answer for every case so nothing leaks across orgs), the
+/// body's `workspace.spawn` must be one the machine supports ([`check_spawn`]), and `thread_id`
+/// is then mapped to the org and its machine and audited as `action`. Nothing is written when a
+/// check fails.
+pub async fn claim_thread(
+    db: &impl Db,
+    principal: &Principal,
+    thread_id: &str,
+    machine_id: &str,
+    body: &Value,
+    action: &str,
+    request_id: &str,
+) -> Result<(), ApiError> {
+    let failed = |error: crate::db::DbError| ApiError::internal(format!("threads: {error}"));
+    let org_id = principal.org_id.as_str();
+    let found = db
+        .query(
+            "SELECT id FROM machines WHERE id = ? AND org_id = ? AND revoked_at IS NULL",
+            &[machine_id.into(), org_id.into()],
+        )
+        .await
+        .map_err(failed)?;
+    if found.is_empty() {
+        return Err(ApiError::not_found(format!("no machine {machine_id}")));
+    }
+    check_spawn(
+        body,
+        machine_capabilities(db, machine_id, org_id)
+            .await?
+            .as_deref(),
+    )?;
+    // Map the thread to the caller's org before anything is audited or created (M2-008e).
+    if !queries::claim_thread_host(db, thread_id, org_id, machine_id)
+        .await
+        .map_err(failed)?
+    {
+        return Err(ApiError::not_found(format!("no thread {thread_id}")));
+    }
+    audit::record(
+        db,
+        &Event::by(
+            principal,
+            action,
+            "thread",
+            thread_id,
+            request_id,
+            json!({ "machine_id": machine_id }),
+        ),
+    )
+    .await
+}
+
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
 
     const BOTH: &str = r#"{"spawn":["same_dir","worktree"],"max_sessions":4}"#;

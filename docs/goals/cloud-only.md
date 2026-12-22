@@ -11,13 +11,16 @@ changed.
 1. **Pick:** the app's new-workspace screen takes a name, one or more repos (each with an
    optional branch or issue), a size and the extra hosts the work may reach.
 2. **Create:** `POST /v1/workspaces` stores the workspace and admits it against the account's
-   container limits (M4-002, done). The repo list is stored with it (M4-003, done).
+   container limits (M4-002, done). The repo list is stored with it (M4-003, done). Its `task`
+   (the prompt) becomes the first task of a thread on the workspace's sandbox machine once it
+   starts, in the same call (M4-007b, done); a queued workspace launches it when it is started.
 3. **Clone:** the sandbox starts with egress off. The outbound handler lets through github.com
    and api.github.com, plus the hosts asked for. It injects the GitHub token for the chosen repos
    only (M4-004; the create's `github` field binds it). The runner clones each repo into
    `/workspace/<repo>` (`<owner>-<repo>` when two share a name) on a branch `sm/<slug>`. A repo
-   given with an issue seeds the first prompt from it (the runner's `~/.sm/repos/seed.md`, sent
-   by the task launcher, M4-007).
+   given with an issue seeds the first prompt from it (the runner's `~/.sm/repos/seed.md`). The
+   runner holds the launch thread's first prompt until the clones are done (at most 10 minutes)
+   and puts the seed before it, once (M4-007b, done).
 4. **Work:** omp (in the image, M7-011a) runs the prompt. The model key is injected at the edge
    in the same way, so it never sits in the sandbox env or files. The workspace stays awake while
    a run or an approval is open (M1A-010). It is backed up after each turn (M1A-012) and sleeps
@@ -38,7 +41,7 @@ changed.
 | 5 | M4-003 | Workspace from repos: a list of `{repo, branch?, issue?}`, one clone each | GitHub access to the chosen repos (below) |
 | 6 | M6-001 | Push and open one PR per changed repo (done) | same |
 | 7 | M1A-012, M1A-011 | Checkpoints per turn; previews | none |
-| 8 | M4-007 / app | Start a task in a workspace from the app | none |
+| 8 | M4-007b | Launch a task with the workspace: `POST /v1/workspaces` with a prompt starts the first task on its sandbox machine (done) | none |
 | 9 | M7-012 | App screens: new workspace (multi-repo picker), lifecycle, checkpoints, files, preview, egress | none |
 
 ## GitHub access
