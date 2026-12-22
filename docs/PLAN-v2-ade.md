@@ -324,8 +324,12 @@ Everything lives in one Cloudflare account. There is no Fly / Sprites dependency
 FUSE and only works deployed**. So workspace items carry an "on deployed preview
 environment" verify, run by the leader once Cloudflare credentials exist (P4).
 
-**Subscription logins** (Claude Pro/Max OAuth) can't be injected through the outbound
-handler and are not supported in cloud workspaces. They work through local runners.
+**Subscription logins** (Claude Pro/Max OAuth) are never injected through the outbound
+handler. Since M4-008b (2026-12-22, terms checked: docs/ops/harness-login.md) a workspace's owner
+can sign in to the unmodified Claude Code binary in the image, in the workspace terminal, and run
+it there, as on a Sprite; the token stays in that workspace (`~harness/.claude`, kept by the sleep
+backup) and Laelaps never sees, stores or forwards it. Harnesses Laelaps drives (omp, the ACP
+adapters) keep using the workspace's model key.
 
 **Promote to production**: deploy the workspace's service to **Cloudflare Workers /
 Containers** with an account-scoped deploy token (`wrangler deploy` from a template).
@@ -578,7 +582,7 @@ ships as one static binary, and the desktop app embeds it.
 
 **Local environment**:
 
-- The runner discovers installed harnesses (claude, codex, opencode, pi, gemini, goose) and their ACP adapters, and uses **your existing logins**. That includes Claude subscription logins, which cloud sandboxes can't use (§7.4).
+- The runner discovers installed harnesses (claude, codex, opencode, pi, gemini, goose) and their ACP adapters, and uses **your existing logins**. That includes Claude subscription logins; in a cloud sandbox a person signs in to Claude Code themselves, in the workspace terminal (§4.3, M4-008b).
 - It also uses your local MCP servers, tools and project config.
 - Files and images sent from the phone land in the workspace and are passed to the agent as `@` file references or image blocks.
 
@@ -671,7 +675,7 @@ gateway/  spikes/  scripts/  manifest/ (→ default Loadout)
    - thin views over `client-core`;
    - a serialized client lane.
 5. **Sandbox maturity and limits**: SDK 1.0 is new, snapshots are beta, backup needs FUSE (deployed only), instances max 4 vCPU / 12 GiB / 20 GB. Big repos use local runners; spikes in P0/P4 confirm behaviour.
-6. **Model credentials in the cloud**: API keys only, injected by the outbound handler. Subscription logins work only through local runners.
+6. **Model credentials in the cloud**: API keys, injected by the outbound handler, for every harness Laelaps drives. A person may also sign in to the unmodified Claude Code binary in their own workspace's terminal and use it there (M4-008b, docs/ops/harness-login.md); Laelaps never holds that sign-in.
 7. **Mapping fidelity**: golden tests per mapping; raw payloads preserved.
 8. **Community Rust SDKs** (A2A, AG-UI): they now sit only in the edge adapters, behind traits, checked against 1.0 fixtures.
 9. **Harness parity**: the conformance matrix; claude + opencode first.

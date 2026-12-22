@@ -280,6 +280,13 @@ pub struct Binding {
     source: String,
 }
 
+impl Binding {
+    /// The host the outbound handler injects this binding on.
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+}
+
 fn parse_body(body: &Value) -> Result<Binding, ApiError> {
     let object = body
         .as_object()
@@ -299,6 +306,13 @@ fn parse_body(body: &Value) -> Result<Binding, ApiError> {
         .ok_or_else(|| ApiError::invalid_request("host must be a lowercase hostname"))?;
     if host == "hub.internal" {
         return Err(ApiError::invalid_request("host must not be hub.internal"));
+    }
+    // A person's own sign-in to Claude Code (M4-008b) goes to these hosts with Claude Code's own
+    // headers; Laelaps never puts a credential on them, nor takes one off.
+    if crate::workspaces::create::CLAUDE_SIGN_IN_HOSTS.contains(&host) {
+        return Err(ApiError::invalid_request(format!(
+            "host {host} is Claude's sign-in host: Claude Code signs in there by itself, so no credential may be bound to it"
+        )));
     }
     let list = object
         .get("paths")

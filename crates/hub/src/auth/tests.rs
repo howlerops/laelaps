@@ -786,6 +786,38 @@ mod subscribe_tickets {
     }
 
     #[test]
+    fn a_terminal_ticket_opens_only_its_workspace_terminal_once() {
+        // M4-008b: the same ticket, bound to `terminal:<workspace>` in place of a thread.
+        let (db, _, viewer, _) = setup();
+        let scope = ticket::terminal_scope("ws_1");
+        let value = minted(&db, &viewer, &scope, T0);
+        // Not a thread's ticket, nor another workspace's.
+        assert_eq!(consume(&db, &value, &scope, T0 + 1), Err(401));
+        let value = minted(&db, &viewer, &scope, T0);
+        let other = block_on(ticket::consume_terminal(&db, false, &value, "ws_2", T0 + 1));
+        assert_eq!(other.expect_err("other workspace").status, 401);
+        let value = minted(&db, &viewer, &scope, T0);
+        let who = block_on(ticket::consume_terminal(&db, false, &value, "ws_1", T0 + 1))
+            .expect("terminal ticket");
+        assert_eq!(who.user_id, viewer.user_id);
+        let again = block_on(ticket::consume_terminal(&db, false, &value, "ws_1", T0 + 2));
+        assert_eq!(again.expect_err("single use").status, 401);
+        // A thread's ticket does not open a terminal.
+        let thread = minted(&db, &viewer, "t1", T0);
+        let refused = block_on(ticket::consume_terminal(&db, false, &thread, "t1", T0 + 1));
+        assert_eq!(refused.expect_err("thread ticket").status, 401);
+        let late = minted(&db, &viewer, &scope, T0);
+        let expired = block_on(ticket::consume_terminal(
+            &db,
+            false,
+            &late,
+            "ws_1",
+            T0 + TICKET_TTL_MS,
+        ));
+        assert_eq!(expired.expect_err("expired").status, 401);
+    }
+
+    #[test]
     fn query_helpers_find_and_strip_only_the_ticket() {
         assert_eq!(
             ticket::ticket_in_query(Some("after=3&ticket=sst_ab")),

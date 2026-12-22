@@ -960,7 +960,10 @@ the host of its threads); `launch_thread_id` is the thread of the task it was la
   `standard-4`; anything else is `400`.
 - `egress`: up to 64 lowercase hostnames the workspace may reach. Stored as given (duplicates
   dropped); none are added and an empty list is allowed. The sandbox starts with
-  `enableInternet: false`; the outbound handler (M4-004) lets these hosts through.
+  `enableInternet: false`; the outbound handler (M4-004) lets these hosts through. The entry
+  `@claude-code` (M4-008b) stands for Claude Code's hosts, `api.anthropic.com`, `claude.ai` and
+  `platform.claude.com`, for a person's own sign-in to Claude Code in the workspace terminal
+  (below; docs/ops/harness-login.md).
 - `image`: a registered image tag (M4-001); without one the org's default version.
 - `run_state`: `queued`, `running` or `stopped`. Admission sums the vCPU and memory of every
   running cloud workspace of the account against `ACCOUNT_VCPU_LIMIT` and
@@ -1011,7 +1014,11 @@ the host of its threads); `launch_thread_id` is the thread of the task it was la
   1-200 characters (trimmed); `agent` a harness id of 1-128 `[A-Za-z0-9_:.-]`, default `omp` (the
   sandbox image's harness; `POST /v1/threads` has no default); `permission_mode` one of `plan`,
   `default`, `acceptEdits`, `bypassPermissions` (default `default`, capped by the runner's own
-  mode as for any thread). Anything else is `400` and nothing is written. Once the workspace is
+  mode as for any thread). Anything else is `400` and nothing is written. A task also needs a
+  model key: a `credentials` binding on `api.anthropic.com`, `api.openai.com`, `openrouter.ai` or
+  `generativelanguage.googleapis.com`; without one the create is `400` and nothing is written
+  (M4-008b: the harnesses the runner drives work with the workspace's key, never with a person's
+  own Claude subscription, which is for the Claude Code they run in the terminal). Once the workspace is
   started, the hub makes a thread on its sandbox machine (`machine_id`) exactly as
   `POST /v1/threads` (§5.2) would, the caller as author: workspace `{path: "/workspace", spawn:
   "same_dir"}` and the prompt as its first task. The `dispatch` waits in the machine's queue
@@ -1026,6 +1033,34 @@ the host of its threads); `launch_thread_id` is the thread of the task it was la
   repos' `issue`s) before the launch thread's first prompt, once. Every start and wake of a
   workspace with a task gives the runner the launch thread's id as `SM_LAUNCH_THREAD`, beside
   `SM_REPOS`; a workspace made without one has none, and its seed goes to its first task.
+
+#### Terminal: sign in to Claude Code (M4-008b)
+
+The workspace's owner signs in to Claude Code with their own Claude account inside the
+workspace, and runs it there (docs/ops/harness-login.md, which quotes the terms). Laelaps never
+sees, stores or forwards the resulting token: Claude Code keeps it in the `harness` user's
+`~/.claude`, which the workspace's sleep backup keeps with the workspace.
+
+| Route | Auth | Answer |
+| --- | --- | --- |
+| `POST /v1/workspaces/{id}/terminal-ticket` | the workspace's owner (session token) | `201 {ticket, expires_at}`: one use, 60 s, for a browser |
+| `GET /v1/workspaces/{id}/terminal?program=&cols=&rows=[&ticket=]` | the workspace's owner (session token, or the ticket); audited `workspace.terminal` with the program | `101`, a WebSocket |
+
+- Only the person who made the workspace (`owner_user_id`) may open it: anyone else in the org is
+  `403`, another org's or an archived workspace `404`. A sign-in there is that person's own.
+- `program`: `login` (default, `claude auth login`), `status` (`claude auth status --text`),
+  `claude` (a session in `/workspace`), `continue` (`claude --continue`) or `logout`. Fixed
+  commands, never a shell line; anything else is `400`. `cols` 10-500 (default 80), `rows` 10-200
+  (default 24). The program runs as `harness` in a pseudo-terminal with
+  `CLAUDE_CONFIG_DIR=/home/harness/.claude`, updates and optional telemetry off.
+- Frames: binary from the client is keystrokes; text from the client is JSON,
+  `{"t":"in","data":"..."}` (keystrokes as text) or `{"t":"resize","cols":N,"rows":N}`. The
+  server sends output as binary frames, then `{"t":"exit","code":N}` and closes. Closing the
+  socket ends the program. While bytes flow the workspace stays awake.
+- The workspace needs Claude Code's hosts in `egress` (`@claude-code`) and the workspace must be
+  running (`409` otherwise). No credential binding may name `claude.ai`, `claude.com`,
+  `platform.claude.com`, `console.anthropic.com` or `sso.claude.com` (`400`). A model key bound on
+  `api.anthropic.com` replaces the sign-in's own header there (one or the other).
 
 #### Credential bindings (M4-004)
 

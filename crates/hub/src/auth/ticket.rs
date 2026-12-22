@@ -169,6 +169,50 @@ pub async fn consume(
     thread_id: &str,
     now_ms: i64,
 ) -> Result<Principal, ApiError> {
+    let principal = claim(db, dev_fixtures, ticket, thread_id, now_ms).await?;
+    let owner = queries::thread_org(db, thread_id)
+        .await
+        .map_err(db_failure)?;
+    if owner.as_deref() != Some(principal.org_id.as_str()) {
+        return Err(refused());
+    }
+    Ok(principal)
+}
+
+/// What a workspace terminal ticket (M4-008b) is bound to, in place of a thread id: it opens
+/// `GET /v1/workspaces/{id}/terminal` from a browser, which cannot set `Authorization` on a
+/// WebSocket either. Thread ids never start with `terminal:`.
+pub fn terminal_scope(workspace_id: &str) -> String {
+    format!("terminal:{workspace_id}")
+}
+
+/// [`consume`] for a workspace terminal ticket: the same single-use claim and live-session
+/// checks; the caller then checks the workspace (`workspaces::terminal::authorize`).
+pub async fn consume_terminal(
+    db: &impl Db,
+    dev_fixtures: bool,
+    ticket: &str,
+    workspace_id: &str,
+    now_ms: i64,
+) -> Result<Principal, ApiError> {
+    claim(
+        db,
+        dev_fixtures,
+        ticket,
+        &terminal_scope(workspace_id),
+        now_ms,
+    )
+    .await
+}
+
+/// The ticket's single-use claim and the principal it was minted for, still live and a viewer.
+async fn claim(
+    db: &impl Db,
+    dev_fixtures: bool,
+    ticket: &str,
+    thread_id: &str,
+    now_ms: i64,
+) -> Result<Principal, ApiError> {
     if !looks_like_ticket(ticket) {
         return Err(refused());
     }
@@ -217,12 +261,6 @@ pub async fn consume(
         || principal.org_id != org_id
         || !principal.role.allows(Role::Viewer)
     {
-        return Err(refused());
-    }
-    let owner = queries::thread_org(db, thread_id)
-        .await
-        .map_err(db_failure)?;
-    if owner.as_deref() != Some(principal.org_id.as_str()) {
         return Err(refused());
     }
     Ok(principal)

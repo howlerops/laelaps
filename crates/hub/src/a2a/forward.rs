@@ -49,6 +49,12 @@ pub fn routes() -> Router<AppState> {
         .route("/v1/workspaces", any(forward))
         .route("/v1/workspaces/{workspace_id}", any(forward))
         .route("/v1/workspaces/{workspace_id}/start", any(forward))
+        // The workspace terminal (M4-008b): a WebSocket, handed on like any other request.
+        .route("/v1/workspaces/{workspace_id}/terminal", any(forward))
+        .route(
+            "/v1/workspaces/{workspace_id}/terminal-ticket",
+            any(forward),
+        )
         // Workspace checkpoints (M1A-012, `checkpoints`).
         .route("/v1/workspaces/{workspace_id}/checkpoints", any(forward))
         .route(

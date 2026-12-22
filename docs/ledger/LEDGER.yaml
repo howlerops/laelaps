@@ -22,7 +22,7 @@ phase_order: [P0, P1, P2, P3, P4, P5, P6, P7]
 milestone_order: [M0, M1a, M1b, M2, M2b, M3, M4, M5, M5c, M5b, M6, M7] # M7 = rev 7 proposal (docs/PLAN-rev7-omp-herdr-nsh.md)
 # The current goal (docs/goals/cloud-only.md, Jacob 2026-12-19): start a task from the phone with no computer, end at one PR per
 # changed repo. These items go first, in this order, ahead of phase order.
-goal: { name: cloud-only, doc: docs/goals/cloud-only.md, order: [M4-002, M1A-010, M4-004, M1A-010b, M4-003, M6-001, M6-001b, M1A-012, M1A-011, M4-007b, M7-012] }
+goal: { name: cloud-only, doc: docs/goals/cloud-only.md, order: [M4-002, M1A-010, M4-004, M1A-010b, M4-003, M6-001, M6-001b, M1A-012, M1A-011, M4-008b, M4-007b, M7-012] }
 items:
   # ════════════════════════ M0 — foundations, specs, tracer bullet; Workspace DO + sandbox spikes ════════════════════════
   - id: M0-001
@@ -5830,6 +5830,51 @@ items:
       - 'cargo test -p hub --lib workspaces::launch'
       - 'cargo test -p sidecar repo::'
       - 'cargo test -p runner --lib server::launch'
+
+  - id: M4-008b
+    title: 'Sign in to Claude Code inside a cloud workspace (the user''s own subscription; never seen by the hub)'
+    milestone: M4
+    phase: P4
+    deps: [M4-007b, M0-011]
+    status: review
+    evidence: 'Terms read 2026-12-22 (code.claude.com/docs/en/legal-and-compliance, quoted in docs/ops/harness-login.md): an end user may sign in to the unmodified Claude Code binary with their own subscription where a platform hosts it; developers may not offer Claude.ai login in their apps, route requests through plan credentials for users, or collect, store or intermediate those credentials, and Agent SDK products use API keys. Built: the workspace image installs Claude Code 2.1.353 for linux-x64 from Anthropic''s release bucket, checking manifest.json''s signature against the pinned release key fingerprint (31DD...CACE, GNUPG VALIDSIG) and the binary''s sha256 against the manifest, and creates /home/harness/.claude (harness, 0700); build.sh checks the pins and, in CI, the dir and claude --version. Workspace Worker: SLEEP_DIRS gains /home/harness/.claude (HARNESS_CLAUDE_DIR), so a sign-in survives sleep and wake in this workspace only (checkpoints still back up /workspace alone); the sleep runs mkdir -p of the sleep dirs first so an older image still sleeps; a /terminal WebSocket on the DO runs one of five fixed programs (login = claude auth login, status, claude, continue, logout) as harness in a PTY in /workspace with CLAUDE_CONFIG_DIR, DISABLE_AUTOUPDATER, DISABLE_UPDATES, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC and the CA vars, binary keystrokes and JSON in/resize frames, an exit frame, kill on close, keep-awake every 30 s while bytes flow, nothing logged (terminal.ts; SandboxPort.terminal over container.exec with pty, stdin pipe and user). A2A Worker: GET /v1/workspaces/{id}/terminal (WebSocket; session token or a one-use terminal ticket from POST .../terminal-ticket, the subscribe ticket bound to terminal:<id>), the workspace''s owner only (403 for other members, 404 other org or archived), audited workspace.terminal with the program, a fresh upgrade with only program and size to the Workspace DO; the hub forwards both paths. Hub: egress preset @claude-code (api.anthropic.com, claude.ai, platform.claude.com); credential bindings refused on claude.ai, claude.com, platform.claude.com, console.anthropic.com, sso.claude.com, so the outbound handler passes Claude Code''s own headers through (vitest); a task needs a model key binding (api.anthropic.com, api.openai.com, openrouter.ai or generativelanguage.googleapis.com), else 400 with what to do instead, because driven harnesses never use a subscription. Runner: every harness it starts in a sandbox gets CLAUDE_CONFIG_DIR=/home/harness/.config/laelaps/claude-driven, away from the sign-in. Docs: docs/ops/harness-login.md (terms, flow, where the token lives, what survives what, options with a recommendation, Codex device-auth note), client-api.md §5.18 terminal, PLAN-v2 §4.3/§7, rev 7 item 5 and D5, goals/cloud-only.md. Tests: vitest 169 (terminal 8, sleep and outbound additions), hub workspace_launch 11 (keyless task refused, owner-only terminal), credentials (sign-in hosts refused), lib (terminal parse, egress preset, terminal ticket), runner discovery (driven config dir); cargo test -p hub 631, sidecar 188 (2 ignored), runner 378 (1 ignored), protocol 217; clippy clean (hub, sidecar, runner all targets; hub wasm32; a2a-worker wasm32). Hub gzip +355 (local wasm-release: 1,028,107 to 1,028,462). Not run: the image build in CI (the release path <version>/linux-x64/claude is the installer''s layout, not documented), the WebSocket through the hub''s forward and the A2A Worker to the DO, and a real sign-in from a phone; the app screen (M7-012) is not built.'
+    paths:
+      - 'images/workspace/Dockerfile'
+      - 'images/workspace/build.sh'
+      - 'workers/workspace/src/terminal.ts'
+      - 'workers/workspace/src/types.ts'
+      - 'workers/workspace/src/core.ts'
+      - 'workers/workspace/src/index.ts'
+      - 'workers/workspace/src/port.ts'
+      - 'workers/workspace/src/fake.ts'
+      - 'workers/workspace/src/sandbox.ts'
+      - 'workers/workspace/test/terminal.test.ts'
+      - 'crates/hub/src/workspaces/terminal.rs'
+      - 'crates/hub/src/workspaces/create.rs'
+      - 'crates/hub/src/workspaces/launch.rs'
+      - 'crates/hub/src/credentials/mod.rs'
+      - 'crates/hub/src/auth/ticket.rs'
+      - 'crates/hub/src/workspace_do/routes.rs'
+      - 'crates/hub/src/a2a/forward.rs'
+      - 'crates/runner/src/harness/mod.rs'
+      - 'docs/ops/harness-login.md'
+      - 'docs/specs/client-api.md'
+    context:
+      - 'docs/ops/harness-login.md'
+      - 'docs/goals/cloud-only.md'
+      - 'docs/PLAN-v2-ade.md §4.3 (subscription logins), docs/PLAN-rev7-omp-herdr-nsh.md §3 item 5 and D5'
+    acceptance:
+      - 'The workspace image has the unmodified Claude Code binary, pinned by version and checked against Anthropic''s signed release manifest; the harness user has /home/harness/.claude'
+      - 'The workspace owner opens a terminal on a running workspace and runs Claude Code''s own login as harness in a PTY; nobody else in the org can; nothing of the session is logged or stored by the hub, the A2A Worker or the Workspace DO'
+      - 'The sign-in survives sleep and wake (the config dir is in the sleep backup), is not in turn checkpoints, and is never copied into another workspace'
+      - 'No credential binding may name Claude''s sign-in hosts; @claude-code allows the hosts Claude Code needs; a task without a model key is 400 with what to do instead; driven harnesses never read the sign-in'
+    verify:
+      - 'cd workers/workspace && npx vitest run'
+      - 'cargo test -p hub --test workspace_launch'
+      - 'cargo test -p hub --test credentials'
+      - 'cargo test -p hub --lib workspaces::'
+      - 'cargo test -p runner --test discovery'
+      - 'bash images/workspace/build.sh --dry-run'
 
   - id: M4-008
     title: 'Auto-allow presets evaluated in the sidecar'

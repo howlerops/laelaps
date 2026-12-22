@@ -31,8 +31,14 @@ The hub calls these JS RPC methods (`src/index.ts`):
 
 **Sleep.** The DO sets an alarm `sleepAfterMs` after the last activity. The default is 10
 minutes (`DEFAULT_SLEEP_AFTER_MS` in `src/types.ts`). When the alarm fires, it backs up
-`/workspace` and `/home/runner/.sm`, then stops the container. A failed backup is retried a
-minute later.
+`/workspace`, `/home/runner/.sm` and `/home/harness/.claude` (Claude Code's config dir, with the
+owner's own sign-in, M4-008b), then stops the container. A failed backup is retried a minute
+later.
+
+**Terminal (M4-008b).** `GET /terminal?program=&cols=&rows=` with `Upgrade: websocket` runs one
+of Claude Code's fixed programs (`login`, `status`, `claude`, `continue`, `logout`) as `harness`
+in a pseudo-terminal in `/workspace` (`src/terminal.ts`). Only the A2A Worker reaches it, after
+checking the caller is the workspace's owner (docs/ops/harness-login.md). Nothing of it is logged.
 
 ## The image map
 

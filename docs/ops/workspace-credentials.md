@@ -9,7 +9,10 @@ docs/specs/client-api.md §5.18 ("Credential bindings").
 
 1. An admin binds it: `PUT /v1/workspaces/{id}/credentials/{binding}` with the host, path
    prefixes, header and `source` (an org credential, or a Secrets Store secret by name). D1
-   `workspace_credentials` (migration 0038) keeps the binding, never the value.
+   `workspace_credentials` (migration 0038) keeps the binding, never the value. Claude's sign-in
+   hosts (`claude.ai`, `claude.com`, `platform.claude.com`, `console.anthropic.com`,
+   `sso.claude.com`) cannot be bound: a person's own sign-in to Claude Code goes there with its
+   own headers (M4-008b, docs/ops/harness-login.md).
 2. Each start and wake, the hub (the A2A Worker, which serves the workspace routes) resolves
    the bindings: it decrypts org credentials with the master key and keeps Secrets Store
    secrets as names. It sends them in `StartRequest.credentials` / `WakeRequest.credentials`.

@@ -184,11 +184,19 @@ pub fn spawn_command(found: &Found, cwd: &Path) -> Command {
     spawn_command_in(crate::host::mode(), found, cwd)
 }
 
+/// Claude Code's config directory for the harnesses `sm` drives in a cloud workspace (M4-008b,
+/// docs/ops/harness-login.md). It is not `~harness/.claude`, where the person's own sign-in to
+/// Claude Code lands when they log in in the workspace terminal: a harness the runner drives
+/// (the ACP adapter is built on the Agent SDK) works with the workspace's model key, never with
+/// that person's Claude subscription, so it is pointed away from the sign-in.
+pub const DRIVEN_CLAUDE_CONFIG_DIR: &str = "/home/harness/.config/laelaps/claude-driven";
+
 /// [`spawn_command`] for an explicit host mode. In [`HostMode::Sandbox`] the command is
 /// `sudo -n -E -H -u harness -- <program> <args>`: `-n` never prompts, `-E` keeps the
 /// environment (the sandbox's machine credential was removed from it at start, see
 /// [`crate::host::take_sandbox_env`]) and `-H` gives the harness its own home. The machine
-/// credential's variable is removed from the child's environment as well, in case it came back.
+/// credential's variable is removed from the child's environment as well, in case it came back,
+/// and `CLAUDE_CONFIG_DIR` is [`DRIVEN_CLAUDE_CONFIG_DIR`], away from a Claude sign-in.
 pub fn spawn_command_in(mode: HostMode, found: &Found, cwd: &Path) -> Command {
     let mut cmd = match mode {
         HostMode::Local => {
@@ -201,7 +209,8 @@ pub fn spawn_command_in(mode: HostMode, found: &Found, cwd: &Path) -> Command {
             cmd.args(["-n", "-E", "-H", "-u", crate::host::HARNESS_USER, "--"])
                 .arg(&found.program)
                 .args(&found.args)
-                .env_remove(crate::host::MACHINE_CREDENTIAL_ENV);
+                .env_remove(crate::host::MACHINE_CREDENTIAL_ENV)
+                .env("CLAUDE_CONFIG_DIR", DRIVEN_CLAUDE_CONFIG_DIR);
             cmd
         }
     };

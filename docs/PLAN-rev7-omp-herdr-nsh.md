@@ -71,8 +71,10 @@ herdr-core docs (context7 mirror), nsh.dev and nsh.dev/llms.txt.
    then walks the provider logins omp offers (Anthropic, OpenAI Codex, Copilot OAuth; API
    keys for the rest). Credentials stay in `~/.omp` on that machine and never go to the hub.
    Cloud sandboxes keep plan §4.3: a model key in Cloudflare Secrets Store, injected by the
-   Workspace DO outbound handler, never inside the sandbox. Using a personal subscription
-   OAuth token from a cloud sandbox is left out until the providers' terms are checked.
+   Workspace DO outbound handler, never inside the sandbox. Terms checked 2026-12-22
+   (M4-008b, docs/ops/harness-login.md): a person may sign in to the unmodified Claude Code
+   binary in their own workspace's terminal and use it there; Laelaps never holds the token and
+   never drives omp or another harness with it.
 6. **nsh.dev for every screen we still own**: `sm ui` (TUI in a Herdr pane), the hub web
    page, and optionally a desktop window, over `client-core` through an `nshm` Rust module.
    Gate: a spike must show nsh can hold a live hub subscription (WebSocket or streaming
@@ -86,7 +88,7 @@ herdr-core docs (context7 mirror), nsh.dev and nsh.dev/llms.txt.
 | D2 | Herdr app as the main app; freeze and remove the gpui desktop app; drop native mobile | **Yes** | keep finishing ~40 desktop/mobile items Herdr already covers |
 | D3 | nsh.dev for our remaining screens (`sm ui`, hub web page), replacing `web/` once the spike passes | **Yes, behind the spike** | keep the plain JS web page and no terminal UI for inbox/flows |
 | D4 | Keep the Cloudflare hub, narrowed to sandboxes, push/approvals, `sm connect`, fleet/A2A, flows | **Yes** | without it: no cloud sandboxes, no push, Tailscale required everywhere |
-| D5 | Provider sign-in: OAuth/keys via omp at `sm setup` on your machines; Secrets Store key for cloud | **Yes** | subscription tokens in sandboxes need a terms check and a new secret path |
+| D5 | Provider sign-in: OAuth/keys via omp at `sm setup` on your machines; Secrets Store key for cloud | **Yes** | subscription tokens in sandboxes need a terms check and a new secret path (done 2026-12-22, M4-008b: your own Claude Code sign-in in the workspace terminal, no secret path) |
 
 ## 5. What happens to the open ledger items (172 open)
 

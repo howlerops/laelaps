@@ -79,7 +79,17 @@ export const HUB_INTERNAL_URL = `http://${HUB_INTERNAL_HOST}`;
  * it went to sleep with. Activity: every RPC but `status`, and `touch`, which the hub sends while
  * a turn runs.
  */
-export const SLEEP_DIRS: readonly string[] = ["/workspace", "/home/runner/.sm"];
+export const SLEEP_DIRS: readonly string[] = ["/workspace", "/home/runner/.sm", "/home/harness/.claude"];
+
+/**
+ * Claude Code's config directory for the `harness` user (M4-008b, docs/ops/harness-login.md):
+ * its settings, sessions and, once the person signs in with their own Claude account in the
+ * workspace's terminal, `.credentials.json`. It is in SLEEP_DIRS, so a sign-in survives sleep
+ * and wake like the rest of the workspace's disk; that backup is restored into this same
+ * workspace only. Turn checkpoints (M1A-012) back up /workspace alone, so it is never in one.
+ * Nothing in Laelaps reads this directory: the terminal only starts Claude Code's own login.
+ */
+export const HARNESS_CLAUDE_DIR = "/home/harness/.claude";
 /** In the runner's home (not writable by the harness user), created by the DO after a wake's restores. */
 export const WAKE_MARKER = "/home/runner/.sm-woke";
 export const WAKE_MARKER_ENV = "SM_WAKE_MARKER";

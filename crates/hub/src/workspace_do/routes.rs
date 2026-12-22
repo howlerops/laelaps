@@ -17,6 +17,9 @@
 //! | `PUT /v1/workspaces/{id}/credentials/{binding}` `{host, paths, header, format?, source}` | session token, admin; audited: binds a credential for the outbound handler to inject |
 //! | `DELETE /v1/workspaces/{id}/credentials/{binding}` | session token, admin; audited              |
 //!
+//! | `POST /v1/workspaces/{id}/terminal-ticket`     | session token, the workspace's owner: a one-use ticket for the terminal below (M4-008b) |
+//! | `GET /v1/workspaces/{id}/terminal?program=&cols=&rows=[&ticket=]` (WebSocket) | session token or ticket, the workspace's owner; audited: Claude Code's own sign-in and sessions in a pseudo-terminal as `harness` (M4-008b, `workspaces::terminal`) |
+//!
 //! | `POST /internal/workspaces/{id}/wake` `{org_id, machine_id}` | none: only the hub's Machine DO reaches it (this Worker has no public URL and the hub forwards no `/internal` path); wakes the sleeping workspace of a sandbox machine a command was queued for, as its owner (M1A-010b) |
 //! | `POST /internal/workspaces/{id}/credentials/refresh` `{orgId, workspaceId, expiresMs, grant}` | the refresh grant of the workspace's last start or wake; only the Workspace Worker's outbound handler reaches it (its `A2A` service binding): fresh GitHub App tokens (M6-001b, `credentials::refresh`) |
 //!
@@ -63,6 +66,11 @@ pub fn workspace_routes() -> Router<AppState> {
             get(workspace).delete(workspace),
         )
         .route("/v1/workspaces/{workspace_id}/start", post(workspace))
+        .route("/v1/workspaces/{workspace_id}/terminal", get(terminal))
+        .route(
+            "/v1/workspaces/{workspace_id}/terminal-ticket",
+            post(terminal_ticket),
+        )
         .route(
             "/v1/workspaces/{workspace_id}/credentials",
             get(credentials),
@@ -312,6 +320,98 @@ async fn launch_started(
         request_id,
     )
     .await
+}
+
+/// `POST /v1/workspaces/{id}/terminal-ticket` (M4-008b): a one-use ticket, for a browser, which
+/// cannot set `Authorization` on the terminal's WebSocket. The workspace's owner only.
+#[worker::send]
+async fn terminal_ticket(
+    State(env): State<AppState>,
+    Path(workspace_id): Path<String>,
+    req: Request,
+) -> Response {
+    let headers = req.headers().clone();
+    let result = async {
+        let database = database(&env)?;
+        let db = D1::new(&database);
+        let caller = caller(&db, &headers).await?;
+        crate::workspaces::terminal::authorize(&db, &caller, &workspace_id).await?;
+        let now = i64::try_from(worker::Date::now().as_millis()).unwrap_or(i64::MAX);
+        let scope = crate::auth::ticket::terminal_scope(&workspace_id);
+        crate::auth::ticket::mint(&db, &caller, &scope, now)
+            .await
+            .map(|v| (201, v))
+    }
+    .await;
+    respond_with(result)
+}
+
+/// `GET /v1/workspaces/{id}/terminal` (M4-008b, `workspaces::terminal`): checks the caller is the
+/// workspace's owner, records the program in the audit log, then hands a fresh upgrade (the
+/// program and size, nothing else of the request) to the Workspace DO and the client's socket to
+/// it. The bytes never pass through code here.
+#[worker::send]
+async fn terminal(
+    State(env): State<AppState>,
+    Path(workspace_id): Path<String>,
+    req: Request,
+) -> Response {
+    let headers = req.headers().clone();
+    let query = req.uri().query().map(str::to_owned);
+    let result: Result<Response, ApiError> = async {
+        if !header(&headers, "upgrade").is_some_and(|u| u.eq_ignore_ascii_case("websocket")) {
+            return Err(ApiError::new(
+                426,
+                "upgrade_required",
+                "expected Upgrade: websocket",
+            ));
+        }
+        let wanted = crate::workspaces::terminal::parse(query.as_deref())?;
+        let database = database(&env)?;
+        let db = D1::new(&database);
+        let caller = match crate::auth::ticket::ticket_in_query(query.as_deref()) {
+            Some(ticket) => {
+                let dev = dev_fixtures_enabled(header(&headers, DEV_FIXTURES_HEADER).as_deref());
+                let now = i64::try_from(worker::Date::now().as_millis()).unwrap_or(i64::MAX);
+                crate::auth::ticket::consume_terminal(&db, dev, ticket, &workspace_id, now).await?
+            }
+            None => caller(&db, &headers).await?,
+        };
+        crate::workspaces::terminal::authorize(&db, &caller, &workspace_id).await?;
+        crate::workspaces::terminal::record(
+            &db,
+            &caller,
+            &workspace_id,
+            &wanted,
+            &request_id_of(&headers),
+        )
+        .await?;
+        let object =
+            crate::workspace_do::credential::workspace_object(&caller.org_id, &workspace_id);
+        open_terminal(&env, &object, &wanted.path).await
+    }
+    .await;
+    result.unwrap_or_else(|error| crate::auth::routes::error_response(&error))
+}
+
+/// A fresh upgrade request to the Workspace DO's `/terminal`, and its `101` with the socket.
+async fn open_terminal(env: &AppState, object: &str, path: &str) -> Result<Response, ApiError> {
+    let internal = |error: worker::Error| ApiError::internal(error.to_string());
+    let upgrade = worker::Headers::new();
+    upgrade.set("Upgrade", "websocket").map_err(internal)?;
+    let mut init = worker::RequestInit::new();
+    init.with_method(worker::Method::Get).with_headers(upgrade);
+    let url = format!("https://workspace.internal{path}");
+    let request = worker::Request::new_with_init(&url, &init).map_err(internal)?;
+    let namespace = env
+        .durable_object(crate::workspace_do::binding::WORKSPACE_BINDING)
+        .map_err(internal)?;
+    let stub = namespace
+        .id_from_name(object)
+        .and_then(|id| id.get_stub())
+        .map_err(internal)?;
+    let response = stub.fetch_with_request(request).await.map_err(internal)?;
+    Ok(response.into())
 }
 
 async fn caller(db: &D1<'_>, headers: &HeaderMap) -> Result<crate::auth::Principal, ApiError> {

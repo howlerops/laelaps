@@ -88,7 +88,28 @@ pub fn valid_hostname(host: &str) -> bool {
         })
 }
 
+/// The egress preset for Claude Code (M4-008b, docs/ops/harness-login.md): `@claude-code` in a
+/// workspace's `egress` stands for [`CLAUDE_CODE_HOSTS`].
+pub const CLAUDE_CODE_PRESET: &str = "@claude-code";
+/// The hosts Claude Code needs from inside the workspace to sign in with a Claude account and
+/// work (code.claude.com/docs/en/network-config, "Network access requirements"): the API, the
+/// claude.ai account sign-in, and the OAuth token exchange and refresh. The browser half of the
+/// sign-in (claude.com, hCaptcha, Cloudflare's checks) runs on the person's own phone or
+/// computer, not in the sandbox. Telemetry and updates are off in the terminal, so their hosts are
+/// not needed.
+pub const CLAUDE_CODE_HOSTS: [&str; 3] = ["api.anthropic.com", "claude.ai", "platform.claude.com"];
+/// Claude's sign-in hosts: no credential binding may name one (`credentials`), so the outbound
+/// handler passes Claude Code's own sign-in through as it is.
+pub const CLAUDE_SIGN_IN_HOSTS: [&str; 5] = [
+    "claude.ai",
+    "claude.com",
+    "platform.claude.com",
+    "console.anthropic.com",
+    "sso.claude.com",
+];
+
 /// Reads `egress`: a list of lowercase hostnames, deduplicated, none added. Missing is empty.
+/// The preset [`CLAUDE_CODE_PRESET`] stands for [`CLAUDE_CODE_HOSTS`].
 pub fn parse_egress(value: Option<&Value>) -> Result<Vec<String>, ApiError> {
     let Some(value) = value.filter(|v| !v.is_null()) else {
         return Ok(Vec::new());
@@ -103,6 +124,14 @@ pub fn parse_egress(value: Option<&Value>) -> Result<Vec<String>, ApiError> {
     }
     let mut out: Vec<String> = Vec::with_capacity(list.len());
     for entry in list {
+        if entry.as_str() == Some(CLAUDE_CODE_PRESET) {
+            for host in CLAUDE_CODE_HOSTS {
+                if !out.iter().any(|h| h == host) {
+                    out.push(host.to_owned());
+                }
+            }
+            continue;
+        }
         let host = entry
             .as_str()
             .filter(|h| valid_hostname(h))
@@ -114,6 +143,11 @@ pub fn parse_egress(value: Option<&Value>) -> Result<Vec<String>, ApiError> {
         if !out.iter().any(|h| h == host) {
             out.push(host.to_owned());
         }
+    }
+    if out.len() > EGRESS_LIMIT {
+        return Err(ApiError::invalid_request(format!(
+            "egress has more than {EGRESS_LIMIT} hostnames"
+        )));
     }
     Ok(out)
 }
@@ -282,8 +316,13 @@ where
             }
         }
     }
-    // The task to launch with (M4-007b), checked before anything is written.
+    // The task to launch with (M4-007b), checked before anything is written. Its harness runs
+    // with the workspace's model key, so a task needs one bound (M4-008b).
     let task = super::launch::parse_task(body.get("task"))?;
+    super::launch::require_model_key(
+        task.as_ref(),
+        credentials.iter().map(|(_, binding)| binding.host()),
+    )?;
     let task_text = task
         .as_ref()
         .and_then(|task| serde_json::to_string(task).ok());
@@ -570,4 +609,54 @@ where
         .map_err(db_failure)?;
     }
     Ok(stopped)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_claude_code_preset_stands_for_its_hosts_once() {
+        let egress = parse_egress(Some(&json!([
+            "registry.npmjs.org",
+            "@claude-code",
+            "claude.ai",
+            "@claude-code"
+        ])))
+        .expect("egress");
+        assert_eq!(
+            egress,
+            [
+                "registry.npmjs.org",
+                "api.anthropic.com",
+                "claude.ai",
+                "platform.claude.com"
+            ]
+        );
+        // Only the exact preset: anything else with an @ is not a hostname.
+        for bad in ["@claude", "@Claude-Code", "claude-code@"] {
+            assert_eq!(parse_egress(Some(&json!([bad]))).unwrap_err().status, 400);
+        }
+        // The preset counts toward the limit.
+        let mut many: Vec<Value> = (0..EGRESS_LIMIT - 1)
+            .map(|i| json!(format!("h{i}.example")))
+            .collect();
+        many.push(json!(CLAUDE_CODE_PRESET));
+        assert_eq!(
+            parse_egress(Some(&Value::Array(many))).unwrap_err().status,
+            400
+        );
+    }
+
+    #[test]
+    fn claude_code_needs_no_sign_in_host_bound() {
+        for host in CLAUDE_CODE_HOSTS {
+            assert!(valid_hostname(host));
+        }
+        // The API host stays bindable (an optional model key); the sign-in hosts do not.
+        assert!(!CLAUDE_SIGN_IN_HOSTS.contains(&"api.anthropic.com"));
+        for host in ["claude.ai", "platform.claude.com"] {
+            assert!(CLAUDE_SIGN_IN_HOSTS.contains(&host));
+        }
+    }
 }
