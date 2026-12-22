@@ -9446,3 +9446,38 @@ items:
     evidence: 'dropped: kept on purpose (docs/ledger/reports/UX-006c.md, standard.md §7 Names that stay): each is matched by deployed code, stored data or other clients, and no person reads it'
     acceptance:
       - 'None: reopen only if one of these names starts showing to people'
+
+  - id: UX-006e
+    title: 'The final Laelaps mark: the owner''s sitting wolfhound sprite (16 × 16, 8 × 8, 6 × 2 badge) in the sidebar, on the sign-in card, as the web icons and as the terminal badge'
+    milestone: M7
+    phase: P4
+    lane: client
+    priority: 2
+    owner: worker
+    status: "review"
+    blocked_on: null
+    deps: [UX-006]
+    context:
+      - 'docs/ux/standard.md §7 (The app''s name and mark)'
+      - 'docs/ledger/reports/UX-006.md (Follow-ups: the hound mark)'
+      - 'https://github.com/jbeck018/modron/pull/55 (Teumi, the standard it is drawn to)'
+    paths:
+      - 'ui/icons/**'
+      - 'ui/components/Button.tsx'
+      - 'ui/nsh.json'
+      - 'ui/sw.js'
+      - 'ui/sw.test.mjs'
+      - 'ui/tests/mark.test.tsx'
+      - 'scripts/hub-assets.sh'
+      - '.github/workflows/rust.yml'
+      - 'docs/ux/**'
+    acceptance:
+      - 'ui/icons/laelaps-mark.json holds the owner''s grids and palette unchanged; ui/icons/gen-mark.py (stdlib, deterministic) writes laelaps-16.svg, laelaps-8.svg (crispEdges) and the PNGs; CI runs --check'
+      - 'AppMark shows the sprite untinted on no tile: 1x in the 20 px sidebar slot, 2x on the sign-in card, the 8 × 8 at 12 px and under; hidden from screen readers; no "L" default and no hound.svg left'
+      - 'The packaged web app serves the mark scaled nearest-neighbour on #0b0c0e: apple-touch-icon 180, manifest 192 and 512 (any) and maskable 192 and 512, a 32 px favicon'
+      - 'The terminal shows the 6 × 2 badge as one row of six ▀ Cells in true colour (xterm-256 without COLORTERM); "L" under NO_COLOR'
+      - 'Screenshots at 1x and 2x (sidebar crop, sign-in card, dark and light), a TUI capture of the badge and the icons, looked at; nsh check, ui tests headless/tui/web, ui/e2e/run.sh'
+    verify:
+      - 'python3 ui/icons/gen-mark.py --check'
+      - 'cd ui && nsh test tests/mark.test.tsx && nsh test tests/mark.test.tsx --target tui'
+    evidence: 'PR ui/laelaps-mark'

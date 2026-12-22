@@ -220,14 +220,31 @@ The app is **Laelaps**: in the myth, the hound that never fails to catch what it
 destined counterpart of the Teumessian fox (Teumi, the mascot of modron, the coding-agent harness
 it sits beside). Laelaps is the watcher that catches everything that needs you, on every machine.
 
-- **Mark today:** the `AppMark` tile (`ui/components/Button.tsx`): an "L" in `primary-fg` on
-  `primary`, 20 px in the sidebar header and 32 px on the sign-in card; a plain "L" in the
-  terminal.
-- **Mark to come:** a hound drawn the way Teumi is: a 16 × 16 pixel sprite, flat colours, a dark
-  outline, one gold accent (Teumi wears a gold diadem; Laelaps would wear a gold collar), and a
-  6 × 2 badge for the terminal's status row. `ui/icons/hound.svg` is a first one-colour cut (a
-  running hound, tinted like the icons) behind `AppMark`'s `glyph="hound"`; it is not the default
-  until it holds up at 20 px next to Teumi. The TODO is in `AppMark`.
+- **Mark today:** Laelaps as a sitting wolfhound in black sable, drawn to Teumi's standard: a
+  16 × 16 pixel sprite, flat colours, a dark outline, one gold accent (Teumi wears a gold
+  diadem; Laelaps wears a gold collar with a red tag). Palette: `k` #1B1626 outline, `D` #2B2632
+  and `d` #453E4E sable, `T` #B98454 and `t` #8C5F38 tan, `w` #FFF8E7 cream, `y` #D9A520 and
+  `Y` #F6D774 gold, `r` #E5484D tag. Three drawings: the 16 × 16; an 8 × 8 for 12 px and under;
+  a 6 × 2 badge for the terminal.
+  - **Where:** `AppMark` (`ui/components/Button.tsx`) draws it untinted on no tile (its own
+    outline carries it, on dark and light): 1x (16 px of art in the 20 px slot) in the sidebar
+    header, 2x (32 px) on the sign-in card, the 8 × 8 at 1x wherever the mark is 12 px or less.
+    It is decorative: "Laelaps" is written beside or under it, so screen readers skip it.
+  - **Icons:** the 16 × 16 on the dark `background` (#0b0c0e), centred: apple-touch-icon 180
+    (10x), the manifest's 192 (10x) and 512 (28x) `purpose: any`, maskable 192 and 512 (scaled
+    so every pixel is inside the 40% safe circle), and a 32 px favicon (the 16 × 16 at 2x on
+    transparency: the tab draws it at 16 px, so every pixel stays one; the 8 × 8 loses the face).
+  - **Terminal:** the badge, one row of six `▀` Cells (foreground the top pixel, background the
+    bottom one), drawn as a canvas so nsh keeps its colours: true colour when `COLORTERM` is
+    `truecolor`/`24bit`, else the nearest xterm-256 entry (16 colours when `TERM` names
+    neither). Under `NO_COLOR` the plain "L".
+  - **The rule:** nearest neighbour only. Every art pixel is a whole number of screen pixels
+    (`shape-rendering="crispEdges"` in the SVGs, integer scales in the PNGs); never smooth it,
+    never a fractional size.
+  - **Source:** `ui/icons/laelaps-mark.json` (the grids and palette). `python3
+    ui/icons/gen-mark.py` writes `laelaps-16.svg`, `laelaps-8.svg` and `ui/icons/web/*.png`, and
+    `--check` (CI) fails when they drift; `scripts/hub-assets.sh` puts the PNGs over the ones
+    nsh resamples from nsh.json `icon` (which would blur them). The badge reads the JSON itself.
 - **Names that moved** (UX-006c, each with the old name still working):
   - the repository: `howlerops/laelaps` (GitHub redirects `howlerops/sprite-machine`);
   - the command: `laelaps` in usage, help and docs; `sm` is the same binary and stays as its
