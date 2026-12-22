@@ -26,6 +26,11 @@ use crate::workspace_do::credential::sandbox_machine_id;
 /// The harness that runs Claude Code on its owner's login (the runner's `harness::CLAUDE_CODE`).
 pub const CLAUDE_CODE_AGENT: &str = "claude-code";
 
+/// The agents that can run on sign-ins kept in a workspace (Claude Code's Claude login; Codex's,
+/// oh-my-pi's and Teumi's ChatGPT sign-ins, M4-009a). Their threads on a cloud workspace are the
+/// owner's alone, since each sign-in is that person's own.
+pub const SIGNED_IN_AGENTS: &[&str] = &[CLAUDE_CODE_AGENT, "codex", "omp", "teumi"];
+
 fn failed(error: crate::db::DbError) -> ApiError {
     ApiError::internal(format!("workspaces: {error}"))
 }
@@ -89,8 +94,10 @@ pub async fn require_login(source: &impl WorkspaceControl) -> Result<(), ApiErro
 }
 
 /// Checks that `principal` may start a thread with `body` on `machine_id`. On a cloud workspace's
-/// sandbox machine, a thread that runs Claude Code on the workspace's login, or any thread on a
-/// workspace that holds a copied login, is the workspace owner's alone (`403`). Other machines,
+/// sandbox machine, a thread with an agent that can use the workspace's own sign-ins
+/// ([`SIGNED_IN_AGENTS`]: Claude Code's Claude login, and the ChatGPT sign-ins of Codex,
+/// oh-my-pi and Teumi, M4-009a), or any thread on a workspace that holds a copied login, is the
+/// workspace owner's alone (`403`). Other machines,
 /// and other threads, are not checked here.
 pub async fn guard_thread(
     db: &impl Db,
@@ -101,7 +108,11 @@ pub async fn guard_thread(
     if !machine_id.starts_with("mch_ws_") {
         return Ok(());
     }
-    let claude = body.get("agent").and_then(Value::as_str) == Some(CLAUDE_CODE_AGENT);
+    let signed_in = body
+        .get("agent")
+        .and_then(Value::as_str)
+        // No agent named: the runner's default (omp) can use the sign-ins too.
+        .is_none_or(|agent| SIGNED_IN_AGENTS.contains(&agent));
     let rows = db
         .query(
             "SELECT id, owner_user_id, login_from FROM workspaces WHERE org_id = ? AND kind = 'cloud'",
@@ -117,13 +128,13 @@ pub async fn guard_thread(
         return Ok(());
     };
     let copied = row.get("login_from").is_some_and(|v| !v.is_null());
-    if (claude || copied)
+    if (signed_in || copied)
         && row.get("owner_user_id").and_then(Value::as_str) != Some(principal.user_id.as_str())
     {
         return Err(ApiError::new(
             403,
             "forbidden",
-            "only the workspace's owner may run tasks there: Claude Code runs on that person's own Claude login",
+            "only the workspace's owner may run tasks there: Claude Code, Codex, oh-my-pi and Teumi run on that person's own sign-ins",
         ));
     }
     Ok(())

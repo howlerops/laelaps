@@ -1199,7 +1199,8 @@ fn a_workspace_with_a_copied_login_is_its_owners_alone() {
             &json!({ "machine_id": machine, "agent": agent }),
         ))
     };
-    // Nobody but Ann runs anything on the copy, and nobody but Ann runs Claude Code on her source.
+    // Nobody but Ann runs anything on the copy, and nobody but Ann runs an agent that can use her
+    // sign-ins on her source.
     assert_eq!(guard(&bob, &copy_machine, "omp").unwrap_err().status, 403);
     assert_eq!(
         guard(&bob, &copy_machine, "claude-code")
@@ -1211,7 +1212,26 @@ fn a_workspace_with_a_copied_login_is_its_owners_alone() {
         guard(&bob, &src_machine, "claude-code").unwrap_err().status,
         403
     );
-    guard(&bob, &src_machine, "omp").expect("a keyed harness on a workspace with no copy");
+    // Codex, oh-my-pi and Teumi can run on the owner's ChatGPT sign-ins in the workspace (M4-009a).
+    for agent in ["omp", "codex", "teumi"] {
+        assert_eq!(
+            guard(&bob, &src_machine, agent).unwrap_err().status,
+            403,
+            "{agent}"
+        );
+    }
+    guard(&bob, &src_machine, "opencode").expect("a keyed harness on a workspace with no copy");
+    let no_agent = block_on(hub::workspaces::login::guard_thread(
+        &w.db,
+        &bob,
+        &src_machine,
+        &json!({ "machine_id": src_machine }),
+    ));
+    assert_eq!(
+        no_agent.unwrap_err().status,
+        403,
+        "no agent: the default can use the sign-ins"
+    );
     guard(&owner(), &copy_machine, "claude-code").expect("the owner");
     guard(&bob, "mch_laptop", "claude-code").expect("not a cloud workspace's machine");
     // The thread route's check holds it too.

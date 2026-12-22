@@ -94,13 +94,13 @@ signed-in workspace that runs all ChatGPT tasks) is pending Jacob's decision.
 ## Owner only, and what is still open
 
 - The terminal (and so every sign-in) is the workspace owner's only, as for Claude Code.
-- **Open decision:** the hub cannot tell whether a workspace holds a ChatGPT sign-in. A thread on
-  a cloud workspace's machine with `agent` `codex`, `omp` or `teumi` is not owner-only today
-  (`login::guard_thread` restricts only `claude-code`, and any thread on a copy): another admin
-  of the org could start one there and it would run on the owner's ChatGPT sign-in. With one
-  person using Laelaps that cannot happen; before a second member, either make those threads
-  owner-only on cloud workspace machines (it changes the existing rule that keyed omp threads
-  are open to admins) or record which workspaces hold a sign-in.
+- Threads that can use a workspace's sign-ins are the owner's only: on a cloud workspace's
+  machine, `login::guard_thread` refuses (`403`) anyone but the owner a thread with `agent`
+  `claude-code`, `codex`, `omp` or `teumi`, or with no agent (the runner's default is omp), and
+  any thread at all on a workspace that holds a copied login. Another admin can still run an
+  agent that only uses a model key, such as `opencode`, on a workspace without a copy.
+- The reading of OpenAI's and Anthropic's terms behind these sign-ins holds only while Laelaps
+  is one person's: the owner's own plans, used by that person alone.
 - A launched task (`POST /v1/workspaces` with `task`) still needs a model key unless it runs
   Claude Code on `login_from`: a new workspace has no ChatGPT sign-in yet. Sign in first, then use
   New task here.
