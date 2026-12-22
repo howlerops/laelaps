@@ -36,8 +36,13 @@ pub const LAUNCH_THREAD_ENV: &str = "SM_LAUNCH_THREAD";
 /// The permission modes a thread may ask for (client-api.md §5.2), strictest first.
 pub const PERMISSION_MODES: [&str; 4] = ["plan", "default", "acceptEdits", "bypassPermissions"];
 
+/// The agent a task runs with when it names none and the workspace starts with its owner's
+/// Claude login (`login_from`, M4-008c): the unmodified Claude Code on that login.
+pub const LOGIN_AGENT: &str = super::login::CLAUDE_CODE_AGENT;
+
 /// The model APIs a task's harness can work with (M4-008b): a workspace launched with a task must
-/// bind a model key to one of them (M4-004), since the harnesses `sm` drives work with a key.
+/// bind a model key to one of them (M4-004), unless its task runs Claude Code on the owner's
+/// copied login (M4-008c).
 pub const MODEL_HOSTS: [&str; 4] = [
     "api.anthropic.com",
     "api.openai.com",
@@ -45,25 +50,29 @@ pub const MODEL_HOSTS: [&str; 4] = [
     "generativelanguage.googleapis.com",
 ];
 
-/// Checks that a workspace with a task has a model key: a credential binding on one of
-/// [`MODEL_HOSTS`] among `hosts`. A person's own Claude subscription is not one: it is for the
-/// Claude Code they run themselves in the workspace's terminal, never for a harness Laelaps drives
-/// (docs/ops/harness-login.md, which quotes the terms). `400` with what to do instead.
+/// Checks that a workspace with a task can run it: a `claude-code` task on a workspace that starts
+/// with its owner's Claude login (`login`, M4-008c) needs nothing more; any other task needs a
+/// model key, a credential binding on one of [`MODEL_HOSTS`] among `hosts`. `400` with what to do
+/// otherwise (docs/ops/harness-login.md, which quotes the terms).
 pub fn require_model_key<'h>(
     task: Option<&Task>,
     hosts: impl IntoIterator<Item = &'h str>,
+    login: bool,
 ) -> Result<(), ApiError> {
     let Some(task) = task else {
         return Ok(());
     };
+    if login && task.agent == LOGIN_AGENT {
+        return Ok(());
+    }
     if hosts.into_iter().any(|host| MODEL_HOSTS.contains(&host)) {
         return Ok(());
     }
     Err(ApiError::invalid_request(format!(
-        "task needs a model key: bind one in credentials (a host among {}), because {} runs with \
-         the workspace's key. To work with your own Claude subscription instead, create the \
-         workspace without a task and with egress \"@claude-code\", sign in to Claude Code in its \
-         terminal and run it there (docs/ops/harness-login.md)",
+        "task needs a Claude login or a model key: give login_from (one of your workspaces with \
+         egress \"@claude-code\" where you ran setup-token in the terminal) to run Claude Code on \
+         your own sign-in, or bind a model key in credentials (a host among {}) for {} \
+         (docs/ops/harness-login.md)",
         MODEL_HOSTS.join(", "),
         task.agent
     )))
@@ -85,6 +94,15 @@ pub struct Task {
 /// characters as a thread's, the agent a harness id (default [`DEFAULT_AGENT`]) and the mode one
 /// of [`PERMISSION_MODES`]. `400` otherwise.
 pub fn parse_task(value: Option<&Value>) -> Result<Option<Task>, ApiError> {
+    parse_task_for(value, DEFAULT_AGENT)
+}
+
+/// [`parse_task`] with `default_agent` for a task that names none ([`LOGIN_AGENT`] when the
+/// workspace starts with its owner's Claude login).
+pub fn parse_task_for(
+    value: Option<&Value>,
+    default_agent: &str,
+) -> Result<Option<Task>, ApiError> {
     let Some(value) = value.filter(|v| !v.is_null()) else {
         return Ok(None);
     };
@@ -119,7 +137,7 @@ pub fn parse_task(value: Option<&Value>) -> Result<Option<Task>, ApiError> {
         }
     };
     let agent = match field("agent")? {
-        None => DEFAULT_AGENT,
+        None => default_agent,
         Some(agent) if is_valid_id(agent) => agent,
         Some(_) => {
             return Err(ApiError::invalid_request(

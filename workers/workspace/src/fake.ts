@@ -34,8 +34,20 @@ export class FakeSandbox implements SandboxPort {
   /** The outbound handler's allowlist and rules of the last start (the real port's intercept props). */
   outbound: Outbound | undefined = undefined;
   readonly snapshots = new Map<string, PortSnapshot>();
-  readonly backups = new Map<string, BackupHandle>();
+  /** The backups' "bucket": this fake's own, or one shared between fakes as R2 is between DOs. */
+  readonly backups: Map<string, BackupHandle>;
   readonly calls: string[] = [];
+  /** Files `test -s` finds (M4-008c). */
+  readonly files = new Set<string>();
+  /** The `sh -c` scripts run, in order, and the exit code the next one gets (default 0). */
+  readonly scripts: string[] = [];
+  shExit = 0;
+  /** Where each backup was restored to, by backup id. */
+  readonly restoredTo = new Map<string, string>();
+
+  constructor(bucket?: Map<string, BackupHandle>) {
+    this.backups = bucket ?? new Map();
+  }
   private seq = 0;
   private failures = new Map<FakeOp, string>();
 
@@ -102,11 +114,12 @@ export class FakeSandbox implements SandboxPort {
     return handle;
   }
 
-  async restoreBackup(handle: BackupHandle, _dir?: string): Promise<void> {
+  async restoreBackup(handle: BackupHandle, dir?: string): Promise<void> {
     this.enter("restoreBackup");
     if (!this.backups.has(handle.id)) {
       throw new SandboxPortError("not_found", `unknown backup ${handle.id}`);
     }
+    this.restoredTo.set(handle.id, dir ?? handle.dir);
   }
 
   async deleteBackup(handle: BackupHandle): Promise<void> {
@@ -114,7 +127,11 @@ export class FakeSandbox implements SandboxPort {
     this.backups.delete(handle.id);
   }
 
-  /** `echo` prints its args, `false` exits 1, `touch` succeeds, `env` prints KEY=VALUE lines; anything else exits 127. */
+  /**
+   * `echo` prints its args, `false` exits 1, `touch` and `rm` succeed, `env` prints KEY=VALUE
+   * lines, `test -s <path>` finds `files`, `sh -c <script>` records the script and exits
+   * `shExit` (then 0 again); anything else exits 127.
+   */
   async exec(
     cmd: string[],
     opts: { env?: Record<string, string>; cwd?: string },
@@ -127,7 +144,17 @@ export class FakeSandbox implements SandboxPort {
       case "false":
         return { exitCode: 1, stdout: "", stderr: "" };
       case "touch":
+      case "rm":
+      case "mkdir":
         return { exitCode: 0, stdout: "", stderr: "" };
+      case "test":
+        return { exitCode: this.files.has(args.at(-1) ?? "") ? 0 : 1, stdout: "", stderr: "" };
+      case "sh": {
+        this.scripts.push(args.at(-1) ?? "");
+        const exitCode = this.shExit;
+        this.shExit = 0;
+        return { exitCode, stdout: "", stderr: "" };
+      }
       case "env":
         return {
           exitCode: 0,

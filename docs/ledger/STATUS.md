@@ -2,9 +2,9 @@
 
 _Rewritten by `scripts/ledger-status.py` on every ledger commit._
 
-done 305/364 (61 dropped) · in-flight M4-001c, M4-008b, M2-003g, UX-001, UX-002, UX-003, UX-005, M7-016, UX-004, UX-006, UX-006b, UX-006c, UX-006e · blocked 7 (human: M0-014, M0-020, M2B-020, M6-002, M2-003h, M7-005a) · attempts 179/400
+done 305/365 (61 dropped) · in-flight M4-001c, M4-008b, M4-008c, M2-003g, UX-001, UX-002, UX-003, UX-005, M7-016, UX-004, UX-006, UX-006b, UX-006c, UX-006e · blocked 7 (human: M0-014, M0-020, M2B-020, M6-002, M2-003h, M7-005a) · attempts 179/400
 
-Goal **cloud-only** (docs/goals/cloud-only.md): M4-002 ✓ → M1A-010 ✓ → M4-004 todo → M1A-010b ✓ → M4-003 ✓ → M6-001 ✓ → M6-001b ✓ → M1A-012 ✓ → M1A-011 todo → M4-008b review → M4-007b ✓ → M7-012 todo
+Goal **cloud-only** (docs/goals/cloud-only.md): M4-002 ✓ → M1A-010 ✓ → M4-004 todo → M1A-010b ✓ → M4-003 ✓ → M6-001 ✓ → M6-001b ✓ → M1A-012 ✓ → M1A-011 todo → M4-008b review → M4-008c review → M4-007b ✓ → M7-012 todo
 
 ## Per phase
 
@@ -14,7 +14,7 @@ Goal **cloud-only** (docs/goals/cloud-only.md): M4-002 ✓ → M1A-010 ✓ → M
 | P1 | 37 | 37 | 0 |
 | P2 | 81 | 78 | 0 |
 | P3 | 69 | 68 | 1 |
-| P4 | 94 | 64 | 12 |
+| P4 | 95 | 64 | 13 |
 | P5 | 36 | 28 | 0 |
 | P6 | 28 | 14 | 0 |
 | P7 | 7 | 4 | 0 |
@@ -48,6 +48,7 @@ Goal **cloud-only** (docs/goals/cloud-only.md): M4-002 ✓ → M1A-010 ✓ → M
 | M4-006 | worker | rust | todo | hub: exec/fs/terminal through the runner + Workspace DO terminals; previews |
 | M4-007 | worker | rust | todo | Managed agent launch API |
 | M4-008b | worker | rust | review | Sign in to Claude Code inside a cloud workspace (the user's own subscription; never seen by the hub) |
+| M4-008c | worker | rust | review | Tasks run Claude Code on the owner's own sign-in; new workspaces copy it |
 | M4-008 | worker | rust | todo | Auto-allow presets evaluated in the sidecar |
 | M4-009 | worker | rust | todo | Reaper: retention, TTL archive (latest backup kept in R2, sandbox deleted), restore, budgets |
 | M4-010 | leader | rust | todo | Exfiltration E2E against the outbound handler + threat model doc |

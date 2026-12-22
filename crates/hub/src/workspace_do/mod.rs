@@ -168,6 +168,11 @@ pub struct StartRequest {
     /// `credentials` expire (M6-001b). Like them, never stored, logged or returned.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub credential_refresh: Option<crate::github::app::RefreshGrant>,
+    /// The DO name of the workspace whose Claude login this one starts with (M4-008c,
+    /// `workspaces::login`): the Workspace Worker copies its token file between the two
+    /// containers. A name, never a credential.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login_from: Option<String>,
 }
 
 /// `CredentialRule` (types.ts): one credential the outbound handler injects for HTTPS requests to
@@ -575,6 +580,17 @@ pub trait WorkspaceControl {
     /// no `StatusResponse` decoder for it (the hub's bundle has a size limit).
     fn asleep(&self) -> impl Future<Output = Result<bool, WorkspaceError>> {
         async { Ok(self.status(StatusRequest {}).await?.asleep) }
+    }
+
+    /// `loginStatus` (M4-008c): whether the workspace holds a Claude login a new workspace can
+    /// copy. Only that yes or no. A control that does not implement it refuses.
+    fn login_present(&self) -> impl Future<Output = Result<bool, WorkspaceError>> {
+        async {
+            Err(WorkspaceError::new(
+                ErrorCode::Internal,
+                "this workspace control cannot read a login status",
+            ))
+        }
     }
 
     /// [`WorkspaceControl::wake`] with the answer kept as JSON, which the hub only passes on.

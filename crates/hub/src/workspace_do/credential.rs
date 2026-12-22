@@ -315,6 +315,7 @@ pub async fn start_runner(
         egress: None,
         keys: None,
         github: None,
+        login_from: None,
     };
     start_runner_with(
         db,
@@ -343,6 +344,9 @@ pub struct RunnerOptions<'a> {
     /// The GitHub App, for the workspace's `github_app` bindings (M6-001b). `None` fails a start
     /// whose workspace has such a binding (`503`).
     pub github: Option<&'a dyn crate::github::app::AppTokens>,
+    /// The DO name of the workspace whose Claude login this start copies (M4-008c), checked by
+    /// the caller (`workspaces::login`).
+    pub login_from: Option<String>,
 }
 
 /// [`start_runner`] with the egress allowlist too (M4-002, `workspaces::create`).
@@ -364,6 +368,7 @@ pub async fn start_runner_with(
         egress,
         keys,
         github,
+        login_from,
     } = options;
     let sources = Sources { keys, github };
     check_admin(caller, workspace_id)?;
@@ -399,6 +404,7 @@ pub async fn start_runner_with(
         egress,
         credentials: (!credentials.is_empty()).then_some(credentials),
         credential_refresh,
+        login_from,
     };
     let Issued {
         machine_id,

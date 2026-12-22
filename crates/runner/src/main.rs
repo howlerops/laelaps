@@ -18,7 +18,7 @@ pub const CRATE: &str = env!("CARGO_PKG_NAME");
 const USAGE: &str = "usage: laelaps [--rc [name]] [--permission-mode <mode>] [--agent <harness>] | laelaps login --hub <url> | laelaps logout | laelaps status | laelaps rc [flags] | \
 laelaps rc close <thread id> | laelaps trust <dir> | laelaps untrust <dir> | laelaps relay add|remove|list | laelaps mobile [--hub <url>] | laelaps doctor | \
 laelaps setup [provider] | laelaps ui [--hub <url>] [--target <t>] [--safe] | laelaps ui init|check|push|pull|reset|path|migrate|login|logout | laelaps connect <machine> <command> | \
-laelaps omp-bridge --listen <socket> | laelaps --host sandbox\n\
+laelaps omp-bridge --listen <socket> | laelaps --host sandbox | laelaps claude-acp|claude-approve|claude-setup-token|claude-exec (cloud workspace)\n\
 `sm` is the same command, its short name: scripts and sandboxes keep calling `sm`.";
 const CONNECT_USAGE: &str = "usage: laelaps connect <machine> <command...>";
 const DOCTOR_USAGE: &str = "usage: laelaps doctor";
@@ -77,6 +77,10 @@ async fn dispatch(args: Vec<String>) -> Result<()> {
         Some("relay") => run_relay(&args[1..]),
         Some("mobile") => run_mobile(&args[1..]),
         Some("omp-bridge") => run_omp_bridge(&args[1..]).await,
+        Some("claude-acp") => run_claude_acp(&args[1..]).await,
+        Some("claude-approve") => run_claude_approve(&args[1..]),
+        Some("claude-setup-token") => run_claude_setup_token(&args[1..]),
+        Some("claude-exec") => run_claude_exec(&args[1..]),
         Some("doctor") => run_doctor(&args[1..]),
         Some("setup") => run_setup(&args[1..]),
         Some("connect") => run_connect_cmd(&args[1..]).await,
@@ -135,6 +139,85 @@ async fn run_omp_bridge(args: &[String]) -> Result<()> {
     }
     let socket = socket.ok_or_else(|| anyhow!(OMP_BRIDGE_USAGE))?;
     runner::omp_bridge::listen_and_print(&socket, &thread, std::io::stdout().lock()).await
+}
+
+const CLAUDE_ACP_USAGE: &str = "usage: laelaps claude-acp --claude <path>";
+const CLAUDE_APPROVE_USAGE: &str = "usage: laelaps claude-approve --socket <path>";
+
+/// The `claude` binary: `--claude <path>` or the first `claude` on `PATH`.
+fn claude_binary(args: &[String]) -> Result<PathBuf> {
+    if let [flag, path, ..] = args
+        && flag == "--claude"
+    {
+        return Ok(PathBuf::from(path));
+    }
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path)
+        .map(|dir| dir.join("claude"))
+        .find(|p| p.is_file())
+        .ok_or_else(|| anyhow!("claude is not on PATH"))
+}
+
+fn claude_config_dir() -> PathBuf {
+    runner::claude_code::config_dir_from(std::env::var_os("CLAUDE_CONFIG_DIR"))
+}
+
+/// `sm claude-acp --claude <path>`: Claude Code as an ACP agent (runner::claude_code::adapter),
+/// the `claude-code` harness the runner starts for a task.
+async fn run_claude_acp(args: &[String]) -> Result<()> {
+    let claude = match args {
+        [flag, path] if flag == "--claude" => PathBuf::from(path),
+        _ => bail!(CLAUDE_ACP_USAGE),
+    };
+    let run_dir = std::env::temp_dir().join(format!(
+        "laelaps-claude-{}-{:08x}",
+        std::process::id(),
+        rand::random::<u32>()
+    ));
+    let opts = runner::claude_code::adapter::Options {
+        claude,
+        sm: std::env::current_exe().context("this program's path")?,
+        config_dir: claude_config_dir(),
+        run_dir: run_dir.clone(),
+    };
+    let result =
+        runner::claude_code::adapter::run(opts, tokio::io::stdin(), tokio::io::stdout()).await;
+    let _ = std::fs::remove_dir_all(&run_dir);
+    result
+}
+
+/// `sm claude-approve --socket <path>`: the MCP server of Claude Code's permission prompt tool.
+fn run_claude_approve(args: &[String]) -> Result<()> {
+    match args {
+        [flag, socket] if flag == "--socket" => {
+            runner::claude_code::approve::serve(std::path::Path::new(socket))
+        }
+        _ => bail!(CLAUDE_APPROVE_USAGE),
+    }
+}
+
+/// `sm claude-setup-token [--claude <path>]`: the workspace terminal's `setup-token` program.
+fn run_claude_setup_token(args: &[String]) -> Result<()> {
+    let code =
+        runner::claude_code::token::run_setup_token(&claude_binary(args)?, &claude_config_dir())?;
+    std::process::exit(code);
+}
+
+/// `sm claude-exec [--claude <path>] [-- args...]`: the terminal's `claude` and `continue`.
+fn run_claude_exec(args: &[String]) -> Result<()> {
+    let (claude, rest) = match args {
+        [flag, path, rest @ ..] if flag == "--claude" => (PathBuf::from(path), rest),
+        rest => (claude_binary(&[])?, rest),
+    };
+    let rest = match rest {
+        [dash, rest @ ..] if dash == "--" => rest,
+        rest => rest,
+    };
+    Err(runner::claude_code::token::run_claude(
+        &claude,
+        &claude_config_dir(),
+        rest,
+    ))
 }
 
 /// `sm login --hub <url>`: pair this machine with a hub by device code.

@@ -49,6 +49,9 @@ ratatui = { version = "0.30", default-features = false, features = ["crossterm"]
 unicode-width = "0.2"
 # `sm connect` (connect.md): pipe bytes travel as base64 in JSON frames. Same pin as sidecar.
 base64 = "=0.22.1"
+# `sm claude-setup-token` (M4-008c): `claude setup-token` in a pseudo-terminal of its own, so the
+# token it prints never reaches the workspace terminal. Same pin as sidecar.
+portable-pty = "=0.9.0"
 
 # The macOS Keychain for the machine credential (M2B-005). Platform-native only, no default
 # features: no openssl, no libdbus. Linux keeps the credential in the 0600 file (keyutils is lost

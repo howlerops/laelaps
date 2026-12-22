@@ -22,7 +22,7 @@ phase_order: [P0, P1, P2, P3, P4, P5, P6, P7]
 milestone_order: [M0, M1a, M1b, M2, M2b, M3, M4, M5, M5c, M5b, M6, M7] # M7 = rev 7 proposal (docs/PLAN-rev7-omp-herdr-nsh.md)
 # The current goal (docs/goals/cloud-only.md, Jacob 2026-12-19): start a task from the phone with no computer, end at one PR per
 # changed repo. These items go first, in this order, ahead of phase order.
-goal: { name: cloud-only, doc: docs/goals/cloud-only.md, order: [M4-002, M1A-010, M4-004, M1A-010b, M4-003, M6-001, M6-001b, M1A-012, M1A-011, M4-008b, M4-007b, M7-012] }
+goal: { name: cloud-only, doc: docs/goals/cloud-only.md, order: [M4-002, M1A-010, M4-004, M1A-010b, M4-003, M6-001, M6-001b, M1A-012, M1A-011, M4-008b, M4-008c, M4-007b, M7-012] }
 items:
   # ════════════════════════ M0 — foundations, specs, tracer bullet; Workspace DO + sandbox spikes ════════════════════════
   - id: M0-001
@@ -5875,6 +5875,51 @@ items:
       - 'cargo test -p hub --lib workspaces::'
       - 'cargo test -p runner --test discovery'
       - 'bash images/workspace/build.sh --dry-run'
+
+  - id: M4-008c
+    title: 'Tasks run Claude Code on the owner''s own sign-in; new workspaces copy it'
+    milestone: M4
+    phase: P4
+    deps: [M4-008b]
+    status: review
+    evidence: 'Owner''s decision 2026-12-22 ("Build it that way"): Sprite-style, new workspaces start with a copy of the owner''s Claude login and Laelaps-launched tasks run the unmodified Claude Code on his plan, no model key. Terms read again 2026-12-22 and quoted in docs/ops/harness-login.md (legal-and-compliance: an end user signing in to the unmodified binary with their own subscription is not restricted; OAuth is for ordinary use by plan purchasers; authentication docs: claude setup-token makes "a one-year OAuth token" for "CI pipelines, scripts", used as CLAUDE_CODE_OAUTH_TOKEN; Anthropic''s claude-code-action takes claude_code_oauth_token from a Pro/Max user''s setup-token). Our reading, not Anthropic''s: allowed only while Laelaps is one person''s, with his own account; the doc says what changes with a second member. Risk A (refresh rotation of copied .credentials.json) is undocumented, so copies carry only the setup token, never the interactive sign-in. Built: runner harness claude-code (sandbox only, after goose in the table) started as sm claude-acp --claude <path> with CLAUDE_CONFIG_DIR=/home/harness/.claude: an ACP agent over claude -p --input-format/--output-format stream-json --verbose --permission-mode <mode> --permission-prompt-tool mcp__laelaps__approve --strict-mcp-config --mcp-config <0600 file> --session-id|--resume <uuid> (ACP session id = Claude session id), stream-json lines mapped to ACP updates (text, thinking, tool_use, tool_result, result: end_turn, max_turn_requests, failed is_error), approvals through sm claude-approve (stdio MCP, one tool) to the adapter over a 0700 unix socket to ACP session/request_permission (allow once, for the session, deny), cancel = SIGINT; auth: token file laelaps/oauth-token as CLAUDE_CODE_OAUTH_TOKEN, else .credentials.json, else a placeholder ANTHROPIC_API_KEY replaced at the edge; ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, ANTHROPIC_PROFILE removed. sm claude-setup-token runs claude setup-token in its own PTY (500 cols), redacts sk-ant- runs and, after the code is sent, any 32+ token-character run, saves the token 0600 in a 0700 dir; sm claude-exec runs the terminal''s claude/continue/status on it. Workspace Worker: terminal programs setup-token and forget-token, claude/continue/status through sm claude-exec; RPC loginStatus (token file present, persisted for while asleep, looked at before each sleep and after each terminal program) and exportLogin (running: stage only the token file root-only, DirectoryBackup it, unstage; asleep: its own sleep backup of the config dir; stopped: refused); start with loginFrom (a DO name, same org when the DO knows its name, not itself) asks the source DO through the namespace, starts, restores into a scratch dir, keeps only the token file (harness, 0600), deletes the scratch dir and a staged backup (never a sleep backup), stops the container on failure; only handles cross between DOs, nothing logged. Hub: POST /v1/workspaces login_from (owner of a live cloud workspace in the org: 404/403; the source DO''s loginStatus: 409), stored in workspaces.login_from (migration 0045), Claude Code''s hosts added to egress, loginFrom on every start (owner only; a gone source 409), audit workspace.login_copied {from}; task.agent defaults to claude-code with login_from and needs no model key (other harnesses still do; keyless with neither 400); threads on a copy''s sandbox machine, and claude-code threads on any cloud workspace''s, are the owner''s only (403, in dispatch::claim_thread); terminal programs setup-token, forget-token. Docs: harness-login.md (terms and the Action finding, one-person limit, risk A choice, how a copy moves, who may use it, the harness, the owner''s steps, what survives what, live test plan), cloud-only goal, client-api §5.18. Not run: a live sign-in and setup-token, a real claude binary (the stream-json and approval shapes are from the docs, the mapping is tested on sample lines and a fake claude), the two-copies refresh test, the app screen (M7-012).'
+    paths:
+      - 'crates/runner/src/claude_code/**'
+      - 'crates/runner/src/harness/mod.rs'
+      - 'crates/runner/src/main.rs'
+      - 'crates/runner/tests/claude_code_bridge.rs'
+      - 'crates/runner/tests/discovery.rs'
+      - 'workers/workspace/src/core.ts'
+      - 'workers/workspace/src/index.ts'
+      - 'workers/workspace/src/terminal.ts'
+      - 'workers/workspace/src/types.ts'
+      - 'workers/workspace/src/fake.ts'
+      - 'workers/workspace/test/login.test.ts'
+      - 'crates/hub/src/workspaces/login.rs'
+      - 'crates/hub/src/workspaces/create.rs'
+      - 'crates/hub/src/workspaces/launch.rs'
+      - 'crates/hub/src/workspaces/terminal.rs'
+      - 'crates/hub/src/dispatch/mod.rs'
+      - 'crates/hub/src/workspace_do/*'
+      - 'crates/hub/migrations/0045_workspace_login_from.sql'
+      - 'crates/hub/tests/workspace_launch.rs'
+      - 'docs/ops/harness-login.md'
+      - 'docs/specs/client-api.md'
+      - 'docs/goals/cloud-only.md'
+    context:
+      - 'docs/ops/harness-login.md'
+      - 'docs/goals/cloud-only.md'
+    acceptance:
+      - 'A new cloud workspace made with login_from starts with a copy of its owner''s Claude token, moved by the Workspace Worker from the source''s container or sleep backup; the hub, A2A Worker, D1 and logs never read, store, forward or inject it'
+      - 'Only the source''s owner may copy it, into a workspace of theirs in the same org; nobody else may start, open the terminal of, or run threads on a copy, or run claude-code on another''s workspace'
+      - 'A task in such a workspace runs the unmodified claude binary headless on that login (no Agent SDK, no API key), its events map to the hub''s turn events, approvals reach the hub, and RunFinished drives the PR flow and checkpoints unchanged'
+      - 'The setup token never crosses the terminal; copies carry only it, never the interactive sign-in; checkpoints never hold it'
+    verify:
+      - 'cd workers/workspace && npx vitest run'
+      - 'cargo test -p hub --test workspace_launch'
+      - 'cargo test -p runner --lib claude_code'
+      - 'cargo test -p runner --test claude_code_bridge'
+      - 'cargo test -p runner --test discovery'
 
   - id: M4-008
     title: 'Auto-allow presets evaluated in the sidecar'

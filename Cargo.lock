@@ -2995,6 +2995,7 @@ dependencies = [
  "jsonschema",
  "keyring",
  "libc",
+ "portable-pty",
  "protocol",
  "qrcode",
  "rand 0.9.5",

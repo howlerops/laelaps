@@ -85,8 +85,9 @@ describe("sleep", () => {
     port.calls.length = 0;
     clock.now += 30_000;
     await core.onAlarm();
-    // `mkdir -p` of the sleep dirs first (an older image may lack Claude Code's, M4-008b).
-    expect(port.calls).toEqual(["exec", ...SLEEP_DIRS.map(() => "backup"), "stop"]);
+    // `mkdir -p` of the sleep dirs first (an older image may lack Claude Code's, M4-008b), then a
+    // look for the setup token, which `loginStatus` answers from while asleep (M4-008c).
+    expect(port.calls).toEqual(["exec", "exec", ...SLEEP_DIRS.map(() => "backup"), "stop"]);
     expect(port.running).toBe(false);
     const st = ok(await core.status());
     expect(st).toMatchObject({ state: "stopped", asleep: true, sleptAt: 1_030_000, idleAt: null });

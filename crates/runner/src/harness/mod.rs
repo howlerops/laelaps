@@ -55,6 +55,10 @@ pub struct Harness {
 ///   checked 2026-12-15 (M7-001): `protocolVersion: 1`, loadSession, session list/fork/resume/
 ///   close, MCP http+sse. It is first in the table, so `sm` picks it by default where it is
 ///   installed (plan rev 7, D1).
+/// - claude-code (M4-008c): the unmodified `claude` binary itself, which has no ACP mode; the
+///   runner drives it through `sm claude-acp` ([`crate::claude_code`]) on the cloud workspace
+///   owner's own Claude sign-in. Offered in a sandbox only ([`discover_in`]): on a person's own
+///   machine `claude` is their CLI, not a harness (the ACP adapters above are).
 pub const HARNESSES: &[Harness] = &[
     Harness {
         name: "omp",
@@ -117,7 +121,17 @@ pub const HARNESSES: &[Harness] = &[
             args: &["acp"],
         }],
     },
+    Harness {
+        name: CLAUDE_CODE,
+        acp: &[Entry {
+            program: "claude",
+            args: &[],
+        }],
+    },
 ];
+
+/// The harness that runs the unmodified Claude Code on the workspace owner's sign-in (M4-008c).
+pub const CLAUDE_CODE: &str = "claude-code";
 
 /// A harness found on this machine: the command and arguments that start it in ACP mode.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -133,6 +147,11 @@ pub struct Found {
 /// target, and a file must have an execute bit to count. Empty `PATH` entries are skipped.
 /// The result is in table order.
 pub fn discover(path_env: &OsStr, home: &Path) -> Vec<Found> {
+    discover_in(crate::host::mode(), path_env, home)
+}
+
+/// [`discover`] for an explicit host mode: [`CLAUDE_CODE`] is found in a sandbox only.
+pub fn discover_in(mode: HostMode, path_env: &OsStr, home: &Path) -> Vec<Found> {
     let mut dirs: Vec<PathBuf> = std::env::split_paths(path_env)
         .filter(|dir| !dir.as_os_str().is_empty())
         .collect();
@@ -141,6 +160,7 @@ pub fn discover(path_env: &OsStr, home: &Path) -> Vec<Found> {
     }
     HARNESSES
         .iter()
+        .filter(|harness| harness.name != CLAUDE_CODE || mode == HostMode::Sandbox)
         .filter_map(|harness| {
             harness.acp.iter().find_map(|entry| {
                 dirs.iter()
@@ -197,20 +217,43 @@ pub const DRIVEN_CLAUDE_CONFIG_DIR: &str = "/home/harness/.config/laelaps/claude
 /// [`crate::host::take_sandbox_env`]) and `-H` gives the harness its own home. The machine
 /// credential's variable is removed from the child's environment as well, in case it came back,
 /// and `CLAUDE_CONFIG_DIR` is [`DRIVEN_CLAUDE_CONFIG_DIR`], away from a Claude sign-in.
+///
+/// [`CLAUDE_CODE`] is started as `sm claude-acp --claude <claude>` (this program, see
+/// [`crate::claude_code`]), with `CLAUDE_CONFIG_DIR` the owner's own Claude Code config dir
+/// ([`crate::claude_code::CONFIG_DIR`]): it is the harness that runs on the owner's sign-in.
 pub fn spawn_command_in(mode: HostMode, found: &Found, cwd: &Path) -> Command {
+    let (program, args, config_dir): (std::ffi::OsString, Vec<std::ffi::OsString>, &str) =
+        if found.harness == CLAUDE_CODE {
+            let sm = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("sm"));
+            (
+                sm.into_os_string(),
+                vec![
+                    "claude-acp".into(),
+                    "--claude".into(),
+                    found.program.clone().into_os_string(),
+                ],
+                crate::claude_code::CONFIG_DIR,
+            )
+        } else {
+            (
+                found.program.clone().into_os_string(),
+                found.args.iter().map(Into::into).collect(),
+                DRIVEN_CLAUDE_CONFIG_DIR,
+            )
+        };
     let mut cmd = match mode {
         HostMode::Local => {
-            let mut cmd = Command::new(&found.program);
-            cmd.args(&found.args);
+            let mut cmd = Command::new(&program);
+            cmd.args(&args);
             cmd
         }
         HostMode::Sandbox => {
             let mut cmd = Command::new("sudo");
             cmd.args(["-n", "-E", "-H", "-u", crate::host::HARNESS_USER, "--"])
-                .arg(&found.program)
-                .args(&found.args)
+                .arg(&program)
+                .args(&args)
                 .env_remove(crate::host::MACHINE_CREDENTIAL_ENV)
-                .env("CLAUDE_CONFIG_DIR", DRIVEN_CLAUDE_CONFIG_DIR);
+                .env("CLAUDE_CONFIG_DIR", config_dir);
             cmd
         }
     };

@@ -99,6 +99,8 @@ pub async fn claim_thread(
     if found.is_empty() {
         return Err(ApiError::not_found(format!("no machine {machine_id}")));
     }
+    // A cloud workspace's own Claude login is its owner's alone (M4-008c).
+    crate::workspaces::login::guard_thread(db, principal, machine_id, body).await?;
     check_spawn(
         body,
         machine_capabilities(db, machine_id, org_id)

@@ -209,6 +209,16 @@ async fn workspaces(State(env): State<AppState>, req: Request) -> Response {
                 .await
                 .map(|v| (200, v));
         }
+        // A copy of the caller's Claude login (M4-008c): theirs to copy, and there to copy (the
+        // source's Workspace DO says yes or no, nothing more).
+        if let Some(source) = crate::workspaces::login::parse(body.get("login_from"))? {
+            crate::workspaces::login::owned_source(&db, &caller, &source).await?;
+            let source = crate::workspace_do::credential::workspace_object(&caller.org_id, &source);
+            crate::workspaces::login::require_login(
+                &crate::workspace_do::binding::WorkspaceDoBinding::new(&env, &source),
+            )
+            .await?;
+        }
         let workspace_id = crate::auth::token::new_id("ws")?;
         let object =
             crate::workspace_do::credential::workspace_object(&caller.org_id, &workspace_id);
@@ -547,6 +557,7 @@ async fn runner_action(
                 egress: None,
                 keys: keys.as_ref(),
                 github: Some(github.as_ref()),
+                login_from: None,
             };
             crate::workspace_do::credential::start_runner_with(
                 &db,

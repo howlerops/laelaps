@@ -174,6 +174,10 @@ struct Workspace {
     inner: FakeWorkspace,
     fail_start: bool,
     refuse_image: bool,
+    /// The `loginFrom` of each start, in order (M4-008c).
+    login_from: RefCell<Vec<Option<String>>>,
+    /// What `loginStatus` answers (`None`: the DO call fails).
+    login: std::cell::Cell<Option<bool>>,
 }
 
 impl WorkspaceControl for Workspace {
@@ -193,7 +197,16 @@ impl WorkspaceControl for Workspace {
                 "no capacity",
             ));
         }
+        self.login_from.borrow_mut().push(req.login_from.clone());
         self.inner.start(req).await
+    }
+    async fn login_present(&self) -> Result<bool, hub::workspace_do::WorkspaceError> {
+        self.login.get().ok_or_else(|| {
+            hub::workspace_do::WorkspaceError::new(
+                hub::workspace_do::ErrorCode::SandboxError,
+                "container unreachable",
+            )
+        })
     }
     async fn touch(
         &self,
@@ -268,6 +281,8 @@ fn workspace() -> Workspace {
         inner: FakeWorkspace::new(),
         fail_start: false,
         refuse_image: false,
+        login_from: RefCell::new(Vec::new()),
+        login: std::cell::Cell::new(Some(true)),
     }
 }
 fn seeded() -> Fake {
@@ -761,12 +776,13 @@ fn a_bad_task_is_refused_and_nothing_is_written() {
 
 #[test]
 fn a_task_without_a_model_key_is_refused_with_what_to_do_and_nothing_is_written() {
-    // M4-008b: the harnesses Laelaps drives work with the workspace's model key, never with a
-    // person's own Claude subscription, so a task in a keyless workspace is refused.
+    // M4-008b/M4-008c: a task needs a model key, or Claude Code on the owner's copied login
+    // (`login_from`); a keyless workspace with neither is refused, `claude-code` included.
     let w = world(Limits::default());
     let ws = workspace();
     for body in [
         json!({ "name": "api", "task": { "prompt": "go" } }),
+        json!({ "name": "api", "task": { "prompt": "go", "agent": "claude-code" }, "egress": ["@claude-code"] }),
         json!({ "name": "api", "task": { "prompt": "go", "agent": "claude" }, "egress": ["@claude-code"] }),
         json!({ "name": "api", "task": { "prompt": "go" }, "credentials": {
             "npm": { "host": "registry.npmjs.org", "paths": ["/*"], "header": "authorization",
@@ -782,6 +798,7 @@ fn a_task_without_a_model_key_is_refused_with_what_to_do_and_nothing_is_written(
             "{body}"
         );
         assert!(error.message.contains("model key"), "{}", error.message);
+        assert!(error.message.contains("login_from"), "{}", error.message);
         assert!(error.message.contains("@claude-code"), "{}", error.message);
         assert!(
             error.message.contains("docs/ops/harness-login.md"),
@@ -994,4 +1011,265 @@ fn the_runner_is_told_its_launch_thread_at_every_start_and_wake() {
         Some(&ids.thread_id)
     );
     assert_eq!(w.threads.creates.get(), 1);
+}
+
+// ---- M4-008c: a new workspace starts with a copy of its owner's Claude login -------------------
+
+/// Ann's signed-in workspace `ws_src` (Claude Code's hosts allowed, no task).
+fn with_source(w: &World) -> Workspace {
+    let src = workspace();
+    w.create(
+        &src,
+        "ws_src",
+        json!({ "name": "signed-in", "egress": ["@claude-code"] }),
+    )
+    .expect("source");
+    src
+}
+
+fn create_as(
+    w: &World,
+    who: &Principal,
+    ws: &Workspace,
+    id: &str,
+    body: Value,
+) -> Result<Created, ApiError> {
+    block_on(hub::workspaces::create(
+        &w.db,
+        &w.machines,
+        ws,
+        who,
+        &body,
+        w.limits,
+        None,
+        id,
+        NOW,
+        "r",
+    ))
+}
+
+#[test]
+fn login_from_copies_the_owners_login_and_its_task_runs_claude_code_without_a_key() {
+    let w = world(Limits::default());
+    let _src = with_source(&w);
+    let ws = workspace();
+    let created = w
+        .create(
+            &ws,
+            "ws_new",
+            json!({ "name": "task", "egress": ["registry.npmjs.org"], "login_from": "ws_src",
+                    "task": { "prompt": "Fix the flaky test" } }),
+        )
+        .expect("create with login_from and no model key");
+    assert_eq!(created.status(), 201);
+    // Claude Code's hosts come with the login.
+    assert_eq!(
+        created.to_json()["workspace"]["egress"],
+        json!([
+            "registry.npmjs.org",
+            "api.anthropic.com",
+            "claude.ai",
+            "platform.claude.com"
+        ])
+    );
+    // The DO is told only which workspace's DO to copy from: a name, no credential.
+    assert_eq!(
+        *ws.login_from.borrow(),
+        [Some("org_acme:ws_src".to_owned())]
+    );
+    assert!(ws.inner.started_credentials().is_none());
+    // The task runs the unmodified Claude Code on that login.
+    let ids = launch_ids("org_acme", "ws_new");
+    let command = &w.threads.commands(&ids.thread_id)[0]["command"];
+    assert_eq!(command["agent"], "claude-code");
+    // Recorded with ids only.
+    assert_eq!(w.row("ws_new")["login_from"], "ws_src");
+    assert_eq!(w.get("ws_new")["login_from"], "ws_src");
+    let audit = block_on(w.db.query(
+        "SELECT actor_user_id, target_id, detail_json FROM audit_log WHERE action = 'workspace.login_copied'",
+        &[],
+    ))
+    .unwrap();
+    assert_eq!(audit.len(), 1);
+    assert_eq!(audit[0]["actor_user_id"], "u_ann");
+    assert_eq!(audit[0]["target_id"], "ws_new");
+    let detail: Value = serde_json::from_str(audit[0]["detail_json"].as_str().unwrap()).unwrap();
+    assert_eq!(detail, json!({ "from": "ws_src" }));
+
+    // Another harness still needs a key, login or not.
+    let error = w
+        .create(
+            &workspace(),
+            "ws_omp",
+            json!({ "name": "omp", "login_from": "ws_src", "task": { "prompt": "go", "agent": "omp" } }),
+        )
+        .expect_err("omp without a key");
+    assert_eq!(error.status, 400);
+}
+
+#[test]
+fn only_the_sources_owner_may_copy_it_and_only_from_a_live_workspace_of_the_org() {
+    let w = world(Limits::default());
+    let _src = with_source(&w);
+    let before = w.count("SELECT COUNT(*) FROM workspaces");
+    // Bob is an admin of the same org: he may make workspaces, never with Ann's login.
+    let bob = principal("u_bob", Role::Admin);
+    let ws = workspace();
+    let refused = create_as(
+        &w,
+        &bob,
+        &ws,
+        "ws_bob",
+        json!({ "name": "bob", "login_from": "ws_src" }),
+    )
+    .expect_err("not his");
+    assert_eq!((refused.status, refused.code), (403, "forbidden"));
+    for (source, status) in [("ws_none", 404), ("bad id!", 400)] {
+        let error = w
+            .create(&ws, "ws_x", json!({ "name": "x", "login_from": source }))
+            .expect_err(source);
+        assert_eq!(error.status, status, "{source}");
+    }
+    // Another org's workspace of the same id is not found.
+    let mut other = owner();
+    other.org_id = "org_other".to_owned();
+    assert_eq!(
+        block_on(hub::workspaces::login::owned_source(
+            &w.db, &other, "ws_src"
+        ))
+        .unwrap_err()
+        .status,
+        404
+    );
+    assert_eq!(w.count("SELECT COUNT(*) FROM workspaces"), before);
+    assert!(ws.login_from.borrow().is_empty());
+    // An archived source is gone.
+    block_on(hub::workspaces::stop(
+        &w.db,
+        &w.machines,
+        &_src,
+        &owner(),
+        "ws_src",
+        true,
+        "r",
+    ))
+    .expect("archive");
+    let gone = w
+        .create(&ws, "ws_y", json!({ "name": "y", "login_from": "ws_src" }))
+        .expect_err("archived");
+    assert_eq!(gone.status, 404);
+}
+
+#[test]
+fn a_source_without_a_login_is_a_409_and_the_do_says_only_yes_or_no() {
+    let src = workspace();
+    block_on(hub::workspaces::login::require_login(&src)).expect("present");
+    src.login.set(Some(false));
+    let none = block_on(hub::workspaces::login::require_login(&src)).unwrap_err();
+    assert_eq!(none.status, 409);
+    assert!(none.message.contains("setup-token"), "{}", none.message);
+    src.login.set(None);
+    assert_eq!(
+        block_on(hub::workspaces::login::require_login(&src))
+            .unwrap_err()
+            .status,
+        502
+    );
+}
+
+#[test]
+fn a_workspace_with_a_copied_login_is_its_owners_alone() {
+    let w = world(Limits::default());
+    let src = with_source(&w);
+    let ws = workspace();
+    w.create(
+        &ws,
+        "ws_new",
+        json!({ "name": "copy", "login_from": "ws_src" }),
+    )
+    .expect("create");
+    let bob = principal("u_bob", Role::Admin);
+    let copy_machine = sandbox_machine_id("org_acme", "ws_new");
+    let src_machine = sandbox_machine_id("org_acme", "ws_src");
+    let guard = |who: &Principal, machine: &str, agent: &str| {
+        block_on(hub::workspaces::login::guard_thread(
+            &w.db,
+            who,
+            machine,
+            &json!({ "machine_id": machine, "agent": agent }),
+        ))
+    };
+    // Nobody but Ann runs anything on the copy, and nobody but Ann runs Claude Code on her source.
+    assert_eq!(guard(&bob, &copy_machine, "omp").unwrap_err().status, 403);
+    assert_eq!(
+        guard(&bob, &copy_machine, "claude-code")
+            .unwrap_err()
+            .status,
+        403
+    );
+    assert_eq!(
+        guard(&bob, &src_machine, "claude-code").unwrap_err().status,
+        403
+    );
+    guard(&bob, &src_machine, "omp").expect("a keyed harness on a workspace with no copy");
+    guard(&owner(), &copy_machine, "claude-code").expect("the owner");
+    guard(&bob, "mch_laptop", "claude-code").expect("not a cloud workspace's machine");
+    // The thread route's check holds it too.
+    let refused = block_on(hub::dispatch::claim_thread(
+        &w.db,
+        &bob,
+        "th_bob",
+        &copy_machine,
+        &json!({ "machine_id": copy_machine, "agent": "claude-code" }),
+        "thread.create",
+        "r",
+    ))
+    .unwrap_err();
+    assert_eq!(refused.status, 403);
+    // So is the terminal (M4-008b).
+    assert_eq!(
+        block_on(hub::workspaces::terminal::authorize(&w.db, &bob, "ws_new"))
+            .unwrap_err()
+            .status,
+        403
+    );
+    // Only Ann starts it again, which copies the login again; a gone source stops that.
+    w.stop(&ws, "ws_new");
+    let not_his = block_on(hub::workspaces::start(
+        &w.db,
+        &w.machines,
+        &ws,
+        &bob,
+        "ws_new",
+        w.limits,
+        None,
+        NOW,
+        "r",
+    ))
+    .unwrap_err();
+    assert_eq!(not_his.status, 403);
+    w.start(&ws, "ws_new").expect("restart");
+    assert_eq!(
+        *ws.login_from.borrow(),
+        [
+            Some("org_acme:ws_src".to_owned()),
+            Some("org_acme:ws_src".to_owned())
+        ]
+    );
+    assert_eq!(
+        w.count("SELECT COUNT(*) FROM audit_log WHERE action = 'workspace.login_copied'"),
+        2
+    );
+    w.stop(&ws, "ws_new");
+    block_on(hub::workspaces::stop(
+        &w.db,
+        &w.machines,
+        &src,
+        &owner(),
+        "ws_src",
+        true,
+        "r",
+    ))
+    .expect("archive the source");
+    assert_eq!(w.start(&ws, "ws_new").unwrap_err().status, 409);
 }
