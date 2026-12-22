@@ -150,6 +150,7 @@ Letter tiles (spaces, machines) take a stable hue from the name: one of eight mu
   - then **Needs you**, with a count, listed only when it has items;
   - then one section per machine (letter tile, name, online dot, `+` to start a session) with
     its sessions under it;
+  - then **Workspaces** (letter tile; opens the cloud workspaces, M7-012a);
   - the bottom holds Settings and the account (avatar letter, name; its menu has Members,
     Notifications and Sign out).
 - **Main pane**: the selected item. Its header is the title, then a muted line with path ·
@@ -163,7 +164,8 @@ A stack, as Rex's and Herdr's phone apps:
 
 1. **Home**:
    - a large title ("Laelaps"), with the account avatar on the right;
-   - grouped lists in status order: Needs you, Working, Idle; then Machines;
+   - grouped lists in status order: Needs you, Working, Idle; then Machines; then Cloud
+     (one row, Workspaces);
    - row: title, a muted status line, age right-aligned, and a status dot.
 2. **Detail**:
    - the header has a back chevron and the title, with the machine and path under it;
@@ -212,6 +214,10 @@ screen. Screens never set raw colours, sizes or radii.
 | **Machines** | Sidebar sections on desktop (the machine's header row opens its page); a list on phones. The machine page: title with its presence dot, "Online · 3m ago", its sessions in state order (layout `machine.row`), an About group; header action "Add a computer" (secondary pill) opens the Approve a computer flow. |
 | **Approve a computer** | Dialog (sheet on phones): code field (OtpInput, 8 characters, `ABCD-EFGH`), "Check code" primary; then the request's origin (code, time, country, IP) in a muted panel and Deny / Approve. A code named by the opened link is only shown for comparison, never filled in. |
 | **Members** | Settings sub-page: rows with avatar letter, name, email in `muted` (when the hub sends one), role Select, an overflow menu with Remove (confirm dialog, destructive). No invites: nothing accepts them (GitHub sign-in, back since M2-003i, signs in only linked members and the owner). |
+| **Workspaces** | Cloud workspaces (M7-012a; client-api.md §5.18). A page from the sidebar's Workspaces row (the phone home's Cloud row, the palette): one row per workspace with its run-state dot ("Running", "Queued", "Stopped"), name and repos; header action "New workspace" (secondary pill, admins only; others read "Only admins can make, start or archive workspaces."). |
+| **New workspace** | A form (400 px measure): Name; Repos, one card per repo (Repo `owner/name` in mono, Branch and Issue optional) with "Add a repo" and "Remove this repo"; Task (optional, multiline); "Use my Claude sign-in from", a row of pills (None and each workspace; the one this device used last, or else the one others copy, is chosen first) with a muted line saying what it means; "Create workspace" (primary) and Cancel. Repos send `github: "github_app"`, egress is `@claude-code`. A refusal shows under the form in the hub's own words; a 429 opens the workspace with its place in the queue. |
+| **Workspace** | Header: name with its run-state dot, "Running · standard-2", "Start" (secondary pill, admins, when not running). Body: a note from the create or start (started, the task did not launch, or the queue place); Claude Code (rows Sign in to Claude, Save sign-in for tasks, Sign-in status, while it runs; else "Start the workspace to sign in to Claude Code here."; a muted line that only its maker can open them); Task (Open the task, and each draft pull request, which opens on GitHub); Repos (mono repo, branch or issue, work branch); About (State, Size, Sign-in from, Allowed hosts, Image, Made); "Archive workspace" (ghost) behind a destructive dialog. |
+| **Workspace terminal** | A page per program (`login`, `setup-token`, `status`), line by line, not a terminal emulator: a muted line on what to do, the output in Geist Mono with colours dropped and each URL a link, then a bar pinned to the bottom: "Open claude.ai/…" primary pills for the latest links, a `❯` mono input ("Paste the code here") with Send, and ghost keys ↑ ↓ Return. Header status "Connecting…", "Connected", "Finished", "Closed"; Close while open, "Open again" after (each opening starts the program anew). |
 | **Settings** | Sections: Notifications (Switch), Appearance (System / Dark / Light), Organization (Members), Account (Sign out; a "GitHub" row with "Link GitHub" where GitHub sign-in is on, and what the link came to in muted text under it). |
 
 ### The app's name and mark

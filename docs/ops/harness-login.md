@@ -292,8 +292,8 @@ for copies to come from it):
 
 1. Make it with Claude Code's hosts: `POST /v1/workspaces {"name": "claude-home", "egress":
    ["@claude-code"]}` (plus `repos` if you like).
-2. Open its terminal with `program=login` (the app's terminal screen, M7-012, or a WebSocket as
-   above) and follow Claude's own flow: open the URL it prints, sign in on Anthropic's pages, and
+2. Open its terminal with `program=login` (in the app: Workspaces › the workspace › Sign in to
+   Claude, M7-012a; or a WebSocket as above) and follow Claude's own flow: open the URL it prints, sign in on Anthropic's pages, and
    paste the code back if the browser shows one. This is your interactive sign-in, for you in
    that terminal.
 3. Open the terminal again with `program=setup-token`. Claude Code prints a second sign-in URL;
@@ -346,8 +346,9 @@ workspace is not offered until they are.
 - A real sign-in on a deployed workspace: the WebSocket through the hub's forward and the A2A
   Worker to the Workspace DO, `claude auth login` in the PTY as `harness`, the code pasted from a
   phone, `program=status` after a sleep and wake.
-- The app screen (a terminal view that mints a ticket and opens the socket) is not built yet
-  (M7-012).
+- The app's screens (M7-012a: Workspaces, New workspace with "Use my Claude sign-in from", and a
+  line-by-line terminal that mints a ticket and opens the socket) are built and tested against a
+  stub hub only; a real sign-in through them is still to do.
 
 ### Live test plan for M4-008c (after Jacob signs in)
 

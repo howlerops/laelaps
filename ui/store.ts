@@ -2,7 +2,7 @@
 // the note about the last answer to an approval.
 
 import { signal } from "nsh";
-import { ApiError, type Machine, request, type ThreadRow } from "./hub";
+import { ApiError, type Machine, request, type TerminalProgram, type ThreadRow } from "./hub";
 
 export type Route =
   | { name: "home" }
@@ -12,7 +12,11 @@ export type Route =
   | { name: "thread"; id: string }
   | { name: "machine"; id: string }
   | { name: "members" }
-  | { name: "settings" };
+  | { name: "settings" }
+  | { name: "workspaces" }
+  | { name: "new-workspace" }
+  | { name: "workspace"; id: string }
+  | { name: "terminal"; id: string; program: TerminalProgram };
 
 export const route = signal<Route>({ name: "home" });
 
@@ -23,6 +27,10 @@ export const go = (next: Route) => {
   answered.set("");
   route.set(next);
 };
+
+/** A note for a workspace's page from the screen that sent the person there ("Queued: next in
+ * line."), shown once on that workspace. */
+export const workspaceNote = signal<{ id: string; text: string } | null>(null);
 
 export const machines = signal<Machine[]>([]);
 export const threads = signal<ThreadRow[]>([]);

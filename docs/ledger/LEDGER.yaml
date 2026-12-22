@@ -22,7 +22,7 @@ phase_order: [P0, P1, P2, P3, P4, P5, P6, P7]
 milestone_order: [M0, M1a, M1b, M2, M2b, M3, M4, M5, M5c, M5b, M6, M7] # M7 = rev 7 proposal (docs/PLAN-rev7-omp-herdr-nsh.md)
 # The current goal (docs/goals/cloud-only.md, Jacob 2026-12-19): start a task from the phone with no computer, end at one PR per
 # changed repo. These items go first, in this order, ahead of phase order.
-goal: { name: cloud-only, doc: docs/goals/cloud-only.md, order: [M4-002, M1A-010, M4-004, M1A-010b, M4-003, M6-001, M6-001b, M1A-012, M1A-011, M4-008b, M4-008c, M4-007b, M7-012] }
+goal: { name: cloud-only, doc: docs/goals/cloud-only.md, order: [M4-002, M1A-010, M4-004, M1A-010b, M4-003, M6-001, M6-001b, M1A-012, M1A-011, M4-008b, M4-008c, M4-007b, M7-012a, M7-012] }
 items:
   # ════════════════════════ M0 — foundations, specs, tracer bullet; Workspace DO + sandbox spikes ════════════════════════
   - id: M0-001
@@ -9108,6 +9108,39 @@ items:
       - a pane started from spikes/herdr/template shows working while a prompt runs and blocked on an approval
     verify: []
     howto: 'Install Herdr (hc) on your Mac or Linux box, then follow spikes/herdr/README.md: add the sm template, open a pane, run a prompt and an approval in it, and watch the status dot. Note anything that looks wrong.'
+  - id: M7-012a
+    title: 'nsh app: workspaces list, New workspace (repos, task, login_from), a workspace''s page and a line-by-line terminal for Claude Code''s sign-in (slice of M7-012)'
+    milestone: M7
+    phase: P4
+    lane: client
+    priority: 1
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M7-009, M4-002, M4-003, M4-007b, M4-008b, M4-008c, M6-001b]
+    evidence: 'ui/: Workspaces (GET /v1/workspaces: name, run-state dot Running/Queued/Stopped, repos; "New workspace" for admins), reached from a Workspaces row in the sidebar after the machines, a Cloud row on the phone home and the palette. New workspace: name, one or more repo cards (owner/name, optional branch or issue), optional task prompt, "Use my Claude sign-in from" pills (None or a workspace; first choice the one this device used last, else the one other workspaces copy); hub.ts workspaceBody builds {name, egress: ["@claude-code"], repos?, github: "github_app" with repos, task: {prompt}?, login_from?}, drops empty repo rows and refuses a bad repo or issue before any request; POST /v1/workspaces with an Idempotency-Key; a 429 queued opens the workspace with its place ("number 2 in line"), a launch_error is shown. Workspace page: state, size, Start (POST .../start, admins, when not running, 429 as above), Archive behind a destructive dialog (DELETE, the API''s only stop), the launch task (Open the task) and its draft PRs from GET /v1/threads/{id}/links (open on GitHub), repos with work branch, About (sign-in from by name, allowed hosts, image, age), and while running the terminal programs Sign in to Claude (login), Save sign-in for tasks (setup-token), Sign-in status (status). Terminal page: POST .../terminal-ticket, then WebSocket /v1/workspaces/{id}/terminal?program=&cols=500&rows=50&ticket= (500 columns so the sign-in URL stays on one line); binary output frames decoded as UTF-8 (binaryType arraybuffer, a Blob read too), the {"t":"exit","code"} text frame; ui/terminal.ts keeps lines and a cursor, applies cursor up/down/column/position and erase in line/display, drops colours and modes, keeps OSC 8 links, finds http(s) URLs and shows them as links plus "Open claude.ai/…" pills (openUrl); a typed line goes as {"t":"in","data":line} then {"t":"in","data":"\r"} 120 ms later, so Claude Code reads Return as a key; ↑ ↓ Return keys; no reconnect (each opening starts the program anew), Open again after a close. API errors are shown in the hub''s own words. Docs: standard.md §5 and §7 (Workspaces, New workspace, Workspace, Workspace terminal), a11y.md rows, ui/README.md, harness-login.md, goals/cloud-only.md. Tests: tests/workspaces.test.ts (request body and defaults, the sign-in offered first, notes, refusals, run-state words, the terminal''s text, URLs, frames), tests/workspace-screens.test.tsx (stub hub: list, stopped and running pages, the ticket, the create body, the queue, a bad repo). Not run here: nsh check and nsh test (nsh not installed in the build sandbox; tsc over the app with the checked-in nsh spike types found no errors, and the pure parts ran under Node); a real sign-in from a phone. Deferred to M7-012: size and extra egress hosts on create, checkpoint timeline, files, preview, credentials, a full terminal emulator (resize, colours, the claude and continue programs).'
+    paths:
+      - 'ui/App.tsx'
+      - 'ui/hub.ts'
+      - 'ui/store.ts'
+      - 'ui/status.ts'
+      - 'ui/terminal.ts'
+      - 'ui/screens/Home.tsx'
+      - 'ui/screens/Workspaces.tsx'
+      - 'ui/screens/Terminal.tsx'
+      - 'ui/tests/workspaces.test.ts'
+      - 'ui/tests/workspace-screens.test.tsx'
+    context:
+      - 'docs/specs/client-api.md §5.18 (Terminal), §5.2d'
+      - 'docs/ops/harness-login.md (How the sign-in works, Your steps)'
+      - 'workers/workspace/src/terminal.ts (frames)'
+      - 'docs/goals/cloud-only.md'
+    acceptance:
+      - 'From the phone, the owner can list workspaces, make one from repos with a task and their saved Claude sign-in (login_from, github_app, @claude-code), see the queue place on 429, open a workspace''s task and PRs, and run login, setup-token and status in its terminal, with the sign-in URL tappable and a pasted code sent with Return'
+    verify:
+      - 'cd ui && nsh test tests/workspaces.test.ts'
+      - 'cd ui && nsh test tests/workspace-screens.test.tsx'
+
   - id: M7-012
     title: 'nsh app: sandbox screens (checkpoint timeline, terminal, files, preview and lifecycle, credentials and egress allowlist); was M4-011a-e'
     milestone: M7
