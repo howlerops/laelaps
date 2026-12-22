@@ -1,0 +1,475 @@
+// Cloud workspaces (standard §7 Workspaces, M7-012a; client-api.md §5.18): the list, New workspace
+// and a workspace's page. Enough for the owner to start cloud work and sign in to Claude Code from
+// the phone; the checkpoint timeline, files, preview and a full terminal are M7-012.
+//
+//   Workspaces:      each workspace with its run state and repos; "New workspace" for admins.
+//   New workspace:   a name, one or more repos (owner/name, an optional branch or issue), an optional
+//                    task prompt and "Use my Claude sign-in from" (`login_from`). Repos bring the
+//                    GitHub App (`github: "github_app"`); egress is Claude Code's hosts. A 429 is the
+//                    account's queue: the workspace's page says its place.
+//   A workspace:     its state, the task and its pull requests, the Claude Code programs of its
+//                    terminal (sign in, save the sign-in for tasks, status), its repos, Start for a
+//                    queued or stopped one, and Archive behind a confirm dialog.
+//
+// The hub enforces every rule (admins create, start and archive; only a workspace's owner opens
+// its terminal or copies its sign-in); the screens show its refusals in its own words.
+
+import { cleanup, openUrl, signal, Storage, Text, untracked, View } from "nsh";
+import { Input } from "nsh/base";
+import { Button, ButtonRow, Dialog, Field, ListGroup, ListRow, Meta, Note, PaneBody, PaneHeader, SectionLabel, StatusDot } from "../components";
+import {
+  ApiError,
+  archiveWorkspace,
+  createWorkspace,
+  defaultLoginFrom,
+  getWorkspace,
+  listWorkspaces,
+  session,
+  startedNote,
+  startWorkspace,
+  type TerminalProgram,
+  type ThreadLink,
+  threadLinks,
+  type Workspace,
+  workspaceBody,
+  workspaceFailure,
+} from "../hub";
+import { age, workspacePresence } from "../status";
+import { go, workspaceNote } from "../store";
+
+const POLL_MS = 5000;
+/** The workspace whose sign-in this device last copied, offered first next time. */
+const LAST_LOGIN_KEY = "laelaps.workspaces.login_from";
+
+/** Workspaces the screens have seen, for names (the sign-in picker, "Sign-in from"). */
+const known = signal<Workspace[]>([]);
+
+const isAdmin = () => ["admin", "owner"].includes(session()?.role ?? "");
+const reposLine = (w: Workspace) => (w.repos ?? []).map((r) => r.repo).join(", ");
+const nameOf = (id: string | null | undefined) => (id ? (known().find((w) => w.workspace_id === id)?.name ?? id) : "");
+
+/** One label and value, as on a machine's page. */
+function Fact(props: { label: string; value: string; testID?: string }) {
+  return (
+    <View testID={props.testID} class="ml-4 min-h-11 flex-row items-center gap-3 border-t border-border py-2 pr-4 first:border-t-0">
+      <Text class="w-28 text-meta text-muted-foreground">{props.label}</Text>
+      <Text class="flex-1 text-body text-foreground">{props.value}</Text>
+    </View>
+  );
+}
+
+/** A plain-words line for a failed or refused call (none for a 401: the app signs in again). */
+const failure = (error: unknown) => (error instanceof ApiError && error.status === 401 ? "" : workspaceFailure(error));
+
+// ---- the list ---------------------------------------------------------------------------------
+
+export function Workspaces() {
+  const list = signal<Workspace[]>([]);
+  const message = signal("");
+  const loaded = signal(false);
+  let alive = true;
+  const load = async () => {
+    try {
+      const next = await listWorkspaces();
+      if (!alive) return;
+      list.set(next);
+      known.set(next);
+      message.set("");
+    } catch (error) {
+      if (alive) message.set(failure(error));
+    }
+    if (alive) loaded.set(true);
+  };
+  void load();
+  const timer = setInterval(() => void load(), POLL_MS);
+  cleanup(() => {
+    alive = false;
+    clearInterval(timer);
+  });
+  return (
+    <View testID="workspaces-page" class="flex-1">
+      <PaneHeader
+        title="Workspaces"
+        subtitle="Cloud sandboxes that work from your repos"
+        onBack={() => go({ name: "home" })}
+        actions={
+          <If when={isAdmin()}>
+            <Button testID="workspace-new" size="sm" label="New workspace" onPress={() => go({ name: "new-workspace" })} />
+          </If>
+        }
+      />
+      <PaneBody measure="list">
+        <If when={message()}>
+          <Text testID="workspaces-message" class="text-body text-destructive">
+            {message()}
+          </Text>
+        </If>
+        <ListGroup testID="workspaces-list">
+          <If when={loaded() && list().length === 0 && !message()}>
+            <View class="px-4 py-3">
+              <Note>No workspaces yet.</Note>
+            </View>
+          </If>
+          <Each of={list()} key={(w) => w.workspace_id}>
+            {(w) => {
+              const presence = () => workspacePresence(w());
+              return (
+                <ListRow
+                  testID={`workspace-${w().workspace_id}`}
+                  row={{
+                    title: w().name,
+                    subtitle: [presence().label, reposLine(w())].filter(Boolean).join(" · "),
+                    status: presence().status,
+                    statusLabel: presence().label,
+                    statusTestID: `workspace-state-${w().workspace_id}`,
+                  }}
+                  fields={["status", "title", "subtitle"]}
+                  dim={!presence().online}
+                  onPress={() => go({ name: "workspace", id: w().workspace_id })}
+                />
+              );
+            }}
+          </Each>
+        </ListGroup>
+        <If when={!isAdmin()}>
+          <Meta class="px-4">Only admins can make, start or archive workspaces.</Meta>
+        </If>
+      </PaneBody>
+    </View>
+  );
+}
+
+// ---- New workspace ----------------------------------------------------------------------------
+
+let nextRow = 0;
+const makeRow = () => {
+  nextRow += 1;
+  return { key: nextRow, repo: signal(""), branch: signal(""), issue: signal("") };
+};
+type RepoRow = ReturnType<typeof makeRow>;
+
+export function NewWorkspace() {
+  const name = signal("");
+  const rows = signal<RepoRow[]>([makeRow()]);
+  const prompt = signal("");
+  const loginFrom = signal("");
+  const sources = signal<Workspace[]>([]);
+  const message = signal("");
+  const busy = signal(false);
+  let alive = true;
+  cleanup(() => {
+    alive = false;
+  });
+  void (async () => {
+    try {
+      const [list, last] = await Promise.all([listWorkspaces(), Storage.getItem(LAST_LOGIN_KEY)]);
+      if (!alive) return;
+      known.set(list);
+      sources.set(list);
+      loginFrom.set(defaultLoginFrom(list, last));
+    } catch (error) {
+      if (alive) message.set(failure(error));
+    }
+  })();
+  const removeRow = (key: number) => {
+    const left = rows().filter((r) => r.key !== key);
+    rows.set(left.length > 0 ? left : [makeRow()]);
+  };
+  const submit = async () => {
+    if (busy()) return;
+    const built = workspaceBody({
+      name: name(),
+      repos: rows().map((r) => ({ repo: r.repo(), branch: r.branch(), issue: r.issue() })),
+      prompt: prompt(),
+      loginFrom: loginFrom(),
+    });
+    if ("error" in built) {
+      message.set(built.error);
+      return;
+    }
+    message.set("");
+    busy.set(true);
+    try {
+      const result = await createWorkspace(built.body);
+      if (built.body.login_from) await Storage.setItem(LAST_LOGIN_KEY, built.body.login_from);
+      const id = result.workspace?.workspace_id;
+      if (id) {
+        workspaceNote.set({ id, text: startedNote(result) });
+        go({ name: "workspace", id });
+        return;
+      }
+      message.set(startedNote(result));
+    } catch (error) {
+      if (alive) message.set(failure(error));
+    }
+    if (alive) busy.set(false);
+  };
+  const choice = (id: string, label: string, testID: string) => (
+    <Button testID={testID} size="sm" label={label} variant={loginFrom() === id ? "primary" : "secondary"} selected={loginFrom() === id} onPress={() => loginFrom.set(id)} />
+  );
+  return (
+    <View testID="new-workspace-page" class="flex-1">
+      <PaneHeader title="New workspace" subtitle="A cloud sandbox from your repos, with a task if you like" onBack={() => go({ name: "workspaces" })} />
+      <PaneBody measure="form">
+        <Field testID="workspace-name" label="Name" value={name()} onChange={(v) => name.set(v)} placeholder="pricing-page" />
+
+        <View class="gap-3">
+          <SectionLabel>Repos</SectionLabel>
+          <Each of={rows()} key={(r) => r.key}>
+            {(r) => {
+              // Test ids by place (repo-1, repo-2, …), the same in every run.
+              const at = () => rows().indexOf(r()) + 1;
+              return (
+                <View testID={`repo-row-${at()}`} class="gap-2 rounded-lg bg-card p-3">
+                  <Field testID={`repo-${at()}`} label="Repo" value={r().repo()} onChange={(v) => r().repo.set(v)} placeholder="owner/name" keyboardType="url" mono />
+                  <View class="flex-row gap-2">
+                    <Field class="flex-1" testID={`repo-branch-${at()}`} label="Branch (optional)" value={r().branch()} onChange={(v) => r().branch.set(v)} placeholder="main" keyboardType="url" mono />
+                    <Field class="w-28" testID={`repo-issue-${at()}`} label="Issue (optional)" value={r().issue()} onChange={(v) => r().issue.set(v)} placeholder="42" mono />
+                  </View>
+                  <If when={rows().length > 1}>
+                    <Button testID={`repo-remove-${at()}`} variant="ghost" size="sm" label="Remove this repo" class="self-start" onPress={() => removeRow(r().key)} />
+                  </If>
+                </View>
+              );
+            }}
+          </Each>
+          <Button testID="repo-add" size="sm" label="Add a repo" icon="plus" class="self-start" onPress={() => rows.set([...rows(), makeRow()])} />
+          <Meta>Repos are cloned with the Laelaps GitHub App. Each changed repo gets one draft pull request.</Meta>
+        </View>
+
+        <View class="gap-1.5">
+          <Text class="text-meta font-medium text-muted-foreground">Task (optional)</Text>
+          <Input
+            testID="workspace-prompt"
+            multiline
+            value={prompt()}
+            onChange={(e) => prompt.set(e.value)}
+            placeholder="What should Claude Code do?"
+            accessibilityLabel="Task"
+            class="min-h-24 rounded-md border border-border bg-raised px-3 py-2 text-body text-foreground placeholder:text-muted-foreground focus:border-border-strong max-wide:text-input"
+          />
+        </View>
+
+        <View class="gap-2">
+          <Text class="text-meta font-medium text-muted-foreground">Use my Claude sign-in from</Text>
+          <View testID="login-from" role="radiogroup" accessibilityLabel="Use my Claude sign-in from" class="flex-row flex-wrap gap-2">
+            {choice("", "None", "login-from-none")}
+            <Each of={sources()} key={(w) => w.workspace_id}>
+              {(w) => choice(w().workspace_id, w().name, `login-from-${w().workspace_id}`)}
+            </Each>
+          </View>
+          <Meta>
+            {loginFrom()
+              ? "The task runs Claude Code on your own Claude plan, with the sign-in you saved in that workspace (Save sign-in for tasks)."
+              : "Without a sign-in, a task needs a model key bound to the workspace."}
+          </Meta>
+        </View>
+
+        <If when={message()}>
+          <Text testID="new-workspace-message" class="text-body text-destructive">
+            {message()}
+          </Text>
+        </If>
+        <ButtonRow>
+          <Button testID="workspace-create" variant="primary" label="Create workspace" busy={busy()} disabled={busy()} onPress={() => void submit()} />
+          <Button testID="workspace-cancel" variant="ghost" label="Cancel" onPress={() => go({ name: "workspaces" })} />
+        </ButtonRow>
+      </PaneBody>
+    </View>
+  );
+}
+
+// ---- a workspace ------------------------------------------------------------------------------
+
+const PROGRAMS: { program: TerminalProgram; title: string; detail: string }[] = [
+  { program: "login", title: "Sign in to Claude", detail: "Claude Code's own sign-in, with your Claude account" },
+  { program: "setup-token", title: "Save sign-in for tasks", detail: "A one-year sign-in that tasks and new workspaces copy" },
+  { program: "status", title: "Sign-in status", detail: "Which sign-in Claude Code uses here, and until when" },
+];
+
+export function WorkspacePage(props: { id: string }) {
+  const workspace = signal<Workspace | null>(null);
+  const links = signal<ThreadLink[]>([]);
+  const loaded = signal(false);
+  const loadError = signal("");
+  const message = signal("");
+  const note = signal(untracked(() => (workspaceNote()?.id === props.id ? workspaceNote()!.text : "")));
+  workspaceNote.set(null);
+  const busy = signal(false);
+  const archiving = signal(false);
+  let alive = true;
+  const load = async () => {
+    try {
+      const w = await getWorkspace(props.id);
+      if (!alive) return;
+      workspace.set(w);
+      loadError.set("");
+      if (w.launch_thread_id) {
+        const found = await threadLinks(w.launch_thread_id).catch(() => null);
+        if (alive && found) links.set(found);
+      }
+    } catch (error) {
+      if (alive) loadError.set(failure(error));
+    }
+    if (alive) loaded.set(true);
+  };
+  void load();
+  if (known().length === 0) void listWorkspaces().then((list) => known.set(list)).catch(() => {});
+  const timer = setInterval(() => void load(), POLL_MS);
+  cleanup(() => {
+    alive = false;
+    clearInterval(timer);
+  });
+  const start = async () => {
+    if (busy()) return;
+    busy.set(true);
+    message.set("");
+    note.set("");
+    try {
+      const result = await startWorkspace(props.id);
+      if (!alive) return;
+      note.set(startedNote(result));
+      if (result.workspace) workspace.set(result.workspace);
+    } catch (error) {
+      if (alive) message.set(failure(error));
+    }
+    if (!alive) return;
+    busy.set(false);
+    void load();
+  };
+  const archive = async () => {
+    if (busy()) return;
+    busy.set(true);
+    message.set("");
+    try {
+      await archiveWorkspace(props.id);
+      archiving.set(false);
+      go({ name: "workspaces" });
+      return;
+    } catch (error) {
+      if (alive) message.set(failure(error));
+    }
+    if (!alive) return;
+    archiving.set(false);
+    busy.set(false);
+  };
+  const presence = () => workspacePresence(workspace() ?? undefined);
+  const running = () => workspace()?.run_state === "running";
+  const created = () => {
+    const at = age(workspace()?.created_at);
+    return at ? (at === "now" ? "Just now" : `${at} ago`) : "";
+  };
+  return (
+    <View testID={`workspace-page-${props.id}`} class="flex-1">
+      <PaneHeader
+        title={workspace()?.name ?? (loaded() ? "Unknown workspace" : "Loading…")}
+        subtitle={[presence().label, workspace()?.instance].filter(Boolean).join(" · ")}
+        badge={<StatusDot testID={`workspace-presence-${props.id}`} status={presence().status} label={presence().label} />}
+        onBack={() => go({ name: "workspaces" })}
+        actions={
+          <If when={isAdmin() && !!workspace() && !running()}>
+            <Button testID="workspace-start" size="sm" label="Start" disabled={busy()} onPress={() => void start()} />
+          </If>
+        }
+      />
+      <PaneBody measure="list">
+        <If when={note()}>
+          <Text testID="workspace-note" class="text-body text-foreground">
+            {note()}
+          </Text>
+        </If>
+        <If when={message() || loadError()}>
+          <Text testID="workspace-message" class="text-body text-destructive">
+            {message() || loadError()}
+          </Text>
+        </If>
+
+        <ListGroup
+          label="Claude Code"
+          testID="workspace-claude"
+          footer={<Meta class="px-4">Only the person who made this workspace can open these. Sign in first, then save the sign-in for tasks.</Meta>}
+        >
+          <If when={!!workspace() && !running()}>
+            <View class="px-4 py-3">
+              <Note>Start the workspace to sign in to Claude Code here.</Note>
+            </View>
+          </If>
+          <If when={running()}>
+            <Each of={PROGRAMS}>
+              {(p) => (
+                <ListRow
+                  testID={`terminal-${p().program}`}
+                  row={{ title: p().title, subtitle: p().detail }}
+                  fields={["title", "subtitle"]}
+                  onPress={() => go({ name: "terminal", id: props.id, program: p().program })}
+                />
+              )}
+            </Each>
+          </If>
+        </ListGroup>
+
+        <If when={!!workspace()?.launch_thread_id}>
+          <ListGroup label="Task" testID="workspace-task">
+            <ListRow
+              testID="workspace-open-task"
+              row={{ title: "Open the task", subtitle: "Its session: transcript and approvals" }}
+              fields={["title", "subtitle"]}
+              onPress={() => go({ name: "thread", id: workspace()!.launch_thread_id! })}
+            />
+            <Each of={links()} key={(l) => l.url}>
+              {(l) => (
+                <ListRow
+                  testID={`workspace-pr-${l().number ?? l().url}`}
+                  row={{ title: l().repo && l().number ? `${l().repo} #${l().number}` : l().url, subtitle: "Draft pull request · opens on GitHub" }}
+                  fields={["title", "subtitle"]}
+                  onPress={() => void openUrl(l().url).catch(() => {})}
+                />
+              )}
+            </Each>
+          </ListGroup>
+        </If>
+
+        <If when={(workspace()?.repos ?? []).length > 0}>
+          <ListGroup label="Repos" testID="workspace-repos">
+            <Each of={workspace()?.repos ?? []} key={(r) => r.repo}>
+              {(r) => (
+                <View class="ml-4 min-h-11 gap-0.5 border-t border-border py-2 pr-4 first:border-t-0">
+                  <Text class="font-mono text-row text-foreground">{r().repo}</Text>
+                  <Text class="text-meta text-muted-foreground">
+                    {[r().branch ? `from ${r().branch}` : "from the default branch", r().issue ? `issue #${r().issue}` : "", r().work_branch ? `works on ${r().work_branch}` : ""]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </Text>
+                </View>
+              )}
+            </Each>
+          </ListGroup>
+        </If>
+
+        <ListGroup label="About" testID="workspace-about">
+          <Fact label="State" value={presence().label} />
+          <Fact label="Size" value={workspace()?.instance ?? "—"} />
+          <Fact testID="workspace-login-from" label="Sign-in from" value={nameOf(workspace()?.login_from) || "None"} />
+          <Fact label="Allowed hosts" value={(workspace()?.egress ?? []).join(", ") || "None"} />
+          <Fact label="Image" value={workspace()?.image_tag ?? "Default"} />
+          <Fact label="Made" value={created() || "—"} />
+        </ListGroup>
+
+        <If when={isAdmin() && !!workspace()}>
+          <View class="items-start px-4">
+            <Button testID="workspace-archive" variant="ghost" size="sm" label="Archive workspace" onPress={() => archiving.set(true)} />
+          </View>
+        </If>
+      </PaneBody>
+      <Dialog open={archiving()} onClose={() => archiving.set(false)} title={`Archive ${workspace()?.name ?? "this workspace"}?`} testID="archive-dialog">
+        <Text class="text-body text-muted-foreground">
+          Its sandbox stops now and the workspace leaves the list. Its Claude sign-in goes with it, and workspaces that copy it can no longer start.
+        </Text>
+        <ButtonRow class="justify-end">
+          <Button testID="archive-cancel" label="Cancel" onPress={() => archiving.set(false)} />
+          <Button testID="archive-confirm" variant="destructive" label="Archive" disabled={busy()} onPress={() => void archive()} />
+        </ButtonRow>
+      </Dialog>
+    </View>
+  );
+}

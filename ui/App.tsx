@@ -9,7 +9,9 @@
 //   signed in:   the shell (components/Shell): on wide screens a sidebar (Needs you, each machine
 //                with its sessions, Settings and the account) beside the main pane; on phones the
 //                grouped home lists and one page at a time. Pages: a session (screens/Session), a
-//                machine (screens/Machine), Settings and its Members sub-page; Approve a computer
+//                machine (screens/Machine), Settings and its Members sub-page, cloud workspaces
+//                (screens/Workspaces: the list, New workspace, a workspace) and a workspace's
+//                terminal for Claude Code's sign-in (screens/Terminal); Approve a computer
 //                is a dialog (a sheet on phones) over the page behind it (screens/Device).
 //                Cmd/Ctrl+K opens the palette: every action and every session.
 
@@ -37,6 +39,8 @@ import { Machine } from "./screens/Machine";
 import { Members } from "./screens/Members";
 import { Session } from "./screens/Session";
 import { Settings } from "./screens/Settings";
+import { Terminal } from "./screens/Terminal";
+import { NewWorkspace, WorkspacePage, Workspaces } from "./screens/Workspaces";
 import { ResetDialog, SafeBanner } from "./screens/Customize";
 import { modPaletteCommands } from "./screens/Mods";
 import { setPaletteRunner } from "./config/mods";
@@ -97,6 +101,10 @@ function Page() {
   if (r.name === "machine") return <Machine id={r.id} />;
   if (r.name === "members") return <Members />;
   if (r.name === "settings") return <Settings onSignOut={signOutNow} />;
+  if (r.name === "workspaces") return <Workspaces />;
+  if (r.name === "new-workspace") return <NewWorkspace />;
+  if (r.name === "workspace") return <WorkspacePage id={r.id} />;
+  if (r.name === "terminal") return <Terminal id={r.id} program={r.program} />;
   return isWide() ? <MainHome /> : <PhoneHome onSignOut={signOutNow} />;
 }
 
@@ -105,6 +113,11 @@ function backOf(): (() => void) | undefined {
   const r = route();
   if (r.name === "home" || r.name === "device") return undefined;
   if (r.name === "members") return () => go({ name: "settings" });
+  if (r.name === "workspace" || r.name === "new-workspace") return () => go({ name: "workspaces" });
+  if (r.name === "terminal") {
+    const id = r.id;
+    return () => go({ name: "workspace", id });
+  }
   return () => go({ name: "home" });
 }
 
@@ -171,6 +184,8 @@ function SignedIn() {
     { id: "needs-you.prev", label: "Previous that needs you", group: "Actions", shortcut: keyOf("needs-you.prev") || undefined, run: () => nextNeedingYou(-1) },
     { id: "home", label: "Go home", group: "Actions", run: () => go({ name: "home" }) },
     { id: "device", label: "Add a computer", group: "Actions", keywords: ["approve", "laelaps login", "sm login", "code"], run: () => go({ name: "device", code: "" }) },
+    { id: "workspaces", label: "Workspaces", group: "Actions", keywords: ["cloud", "sandbox"], run: () => go({ name: "workspaces" }) },
+    { id: "new-workspace", label: "New workspace", group: "Actions", keywords: ["cloud", "sandbox", "task", "repo"], run: () => go({ name: "new-workspace" }) },
     { id: "members", label: "Members", group: "Actions", run: () => go({ name: "members" }) },
     { id: "settings", label: "Settings", group: "Actions", run: () => go({ name: "settings" }) },
     { id: "notifications", label: "Notifications", group: "Actions", keywords: ["push"], run: () => go({ name: "settings" }) },

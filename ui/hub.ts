@@ -219,3 +219,183 @@ export async function answer(threadId: string, interruptId: string, option: Inte
     return answerError(error);
   }
 }
+
+// ---- cloud workspaces (client-api.md §5.18, M7-012a) ------------------------------------------
+
+/** A repo a workspace is made from; read back with its clone `dir` and `work_branch`. */
+export type WorkspaceRepo = { repo: string; branch?: string | null; issue?: number | null; dir?: string; work_branch?: string };
+export type Workspace = {
+  workspace_id: string;
+  name: string;
+  status?: string;
+  instance?: string;
+  egress?: string[];
+  /** `queued`, `running` or `stopped`. */
+  run_state?: string;
+  image_tag?: string | null;
+  created_at?: string;
+  repos?: WorkspaceRepo[];
+  /** Its sandbox machine: the runner's, and the host of its threads. */
+  machine_id?: string | null;
+  /** The thread of the task it was launched with, or null. */
+  launch_thread_id?: string | null;
+  /** The workspace whose Claude sign-in it copies at each start, or null. */
+  login_from?: string | null;
+};
+/** One pull request a task opened (`GET /v1/threads/{id}/links`, §5.2d). */
+export type ThreadLink = { kind: string; url: string; repo?: string; number?: number; task_id?: string; created_at?: string };
+
+/** The body of `POST /v1/workspaces` that the New workspace screen sends. */
+export type WorkspaceBody = {
+  name: string;
+  egress: string[];
+  repos?: { repo: string; branch?: string; issue?: number }[];
+  github?: "github_app";
+  task?: { prompt: string };
+  login_from?: string;
+};
+/** What the New workspace screen holds: one entry per repo row, the prompt and the sign-in. */
+export type WorkspaceForm = {
+  name: string;
+  repos: { repo: string; branch: string; issue: string }[];
+  prompt: string;
+  /** A workspace id, or "" for none. */
+  loginFrom: string;
+};
+
+/** Claude Code's hosts (the hub's `@claude-code` egress preset), for its sign-in and its work. */
+export const CLAUDE_CODE_EGRESS = "@claude-code";
+const REPO = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
+
+/** The request body for a form, or what to fix first. Empty repo rows are left out; the hub
+ * checks everything again (`400` with its reason). */
+export function workspaceBody(form: WorkspaceForm): { body: WorkspaceBody } | { error: string } {
+  const name = form.name.trim();
+  if (!name) return { error: "Give the workspace a name." };
+  const repos: NonNullable<WorkspaceBody["repos"]> = [];
+  for (const row of form.repos) {
+    const repo = row.repo.trim().replace(/^https:\/\/github\.com\//, "").replace(/\/+$/, "");
+    const branch = row.branch.trim();
+    const issue = row.issue.trim().replace(/^#/, "");
+    if (!repo && !branch && !issue) continue;
+    if (!REPO.test(repo) || repo.endsWith("/.") || repo.endsWith("/..")) return { error: `Write each repo as owner/name ("${repo || "…"}").` };
+    if (issue && !/^[1-9][0-9]{0,9}$/.test(issue)) return { error: `The issue for ${repo} is a number, like 42.` };
+    repos.push({ repo, ...(branch ? { branch } : {}), ...(issue ? { issue: Number(issue) } : {}) });
+  }
+  const body: WorkspaceBody = { name, egress: [CLAUDE_CODE_EGRESS] };
+  if (repos.length > 0) {
+    body.repos = repos;
+    body.github = "github_app";
+  }
+  const prompt = form.prompt.trim();
+  if (prompt) body.task = { prompt };
+  if (form.loginFrom) body.login_from = form.loginFrom;
+  return { body };
+}
+
+/** The sign-in the New workspace screen offers first: the one this device used last, else the one
+ * the org's other workspaces copy, else none (""). Only ids still listed count. */
+export function defaultLoginFrom(list: Workspace[], last: string | null): string {
+  const listed = (id: string | null | undefined) => !!id && list.some((w) => w.workspace_id === id);
+  if (last && listed(last)) return last;
+  const copied = list.find((w) => listed(w.login_from));
+  return copied?.login_from ?? "";
+}
+
+/** What a create or a start came to: running (with the launch thread and any launch error), or
+ * waiting in the account's queue at `position` (1 is next). */
+export type Started =
+  | { kind: "started"; workspace: Workspace; thread_id?: string; launch_error?: { error?: string; message?: string } }
+  | { kind: "queued"; workspace: Workspace | null; position: number };
+
+type StartAnswer = { workspace: Workspace; thread_id?: string; launch_error?: { error?: string; message?: string } | null };
+
+function started(answer: StartAnswer): Started {
+  return { kind: "started", workspace: answer.workspace, thread_id: answer.thread_id, launch_error: answer.launch_error ?? undefined };
+}
+
+function queued(error: unknown): Started | null {
+  if (!(error instanceof ApiError) || error.status !== 429 || error.code !== "queued") return null;
+  const position = typeof error.body.position === "number" ? error.body.position : 0;
+  const workspace = error.body.workspace && typeof error.body.workspace === "object" ? (error.body.workspace as Workspace) : null;
+  return { kind: "queued", workspace, position };
+}
+
+/** What a create or a start came to, in words for the workspace's page. */
+export function startedNote(result: Started): string {
+  if (result.kind === "queued") {
+    const place = result.position === 1 ? "next in line" : result.position > 1 ? `number ${result.position} in line` : "in line";
+    return `Waiting for room under the account's limits: ${place}. Press Start to ask again later.`;
+  }
+  if (result.launch_error) {
+    const why = result.launch_error.message ?? result.launch_error.error ?? "unknown error";
+    return `Started, but its task did not launch: ${why}.`;
+  }
+  return result.thread_id ? "Started. Its task begins once the sandbox is up." : "Started.";
+}
+
+export async function listWorkspaces(): Promise<Workspace[]> {
+  const answer = await request<{ workspaces?: Workspace[] }>("GET", "/v1/workspaces");
+  return answer?.workspaces ?? [];
+}
+
+export async function getWorkspace(id: string): Promise<Workspace> {
+  return request<Workspace>("GET", `/v1/workspaces/${encodeURIComponent(id)}`);
+}
+
+/** `POST /v1/workspaces`; a 429 is the queue, not a failure. Rejects with ApiError otherwise. */
+export async function createWorkspace(body: WorkspaceBody): Promise<Started> {
+  try {
+    return started(await request<StartAnswer>("POST", "/v1/workspaces", { body, key: true }));
+  } catch (error) {
+    const wait = queued(error);
+    if (wait) return wait;
+    throw error;
+  }
+}
+
+/** `POST /v1/workspaces/{id}/start`: a queued or stopped workspace asks for room again. */
+export async function startWorkspace(id: string): Promise<Started> {
+  try {
+    return started(await request<StartAnswer>("POST", `/v1/workspaces/${encodeURIComponent(id)}/start`, { body: {}, key: true }));
+  } catch (error) {
+    const wait = queued(error);
+    if (wait) return wait;
+    throw error;
+  }
+}
+
+/** `DELETE /v1/workspaces/{id}`: stops the sandbox and archives the workspace. */
+export async function archiveWorkspace(id: string): Promise<void> {
+  await request("DELETE", `/v1/workspaces/${encodeURIComponent(id)}`, { key: true });
+}
+
+/** The pull requests the workspace's launch task opened. */
+export async function threadLinks(threadId: string): Promise<ThreadLink[]> {
+  const answer = await request<{ links?: ThreadLink[] }>("GET", `/v1/threads/${encodeURIComponent(threadId)}/links`);
+  return answer?.links ?? [];
+}
+
+/** The terminal programs the app offers (the Workspace DO runs a few more). */
+export type TerminalProgram = "login" | "setup-token" | "status";
+
+/** A one-use ticket (60 s) for the workspace's terminal; its owner's only. */
+export async function terminalTicket(id: string): Promise<string> {
+  const answer = await request<{ ticket: string }>("POST", `/v1/workspaces/${encodeURIComponent(id)}/terminal-ticket`, { body: {} });
+  return answer.ticket;
+}
+
+/** The terminal's WebSocket URL. 500 columns, so Claude Code's long sign-in URL stays on one line. */
+export function terminalUrl(id: string, program: TerminalProgram, ticket: string): string {
+  return socketUrl(
+    `/v1/workspaces/${encodeURIComponent(id)}/terminal?program=${program}&cols=500&rows=50&ticket=${encodeURIComponent(ticket)}`,
+  );
+}
+
+/** The hub's own words for a refused workspace call, so the person sees why. */
+export function workspaceFailure(error: unknown): string {
+  if (!(error instanceof ApiError)) return "Could not reach the hub. Try again.";
+  if (error.status === 0) return error.message;
+  const why = error.message && error.message !== `HTTP ${error.status}` ? `: ${error.message}` : "";
+  return `The hub refused it (${error.status})${why}.`;
+}

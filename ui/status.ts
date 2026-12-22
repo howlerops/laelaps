@@ -1,7 +1,7 @@
 // The one status vocabulary (docs/ux/standard.md §3): every list, dot and pill takes its state from
 // here, so the hub's thread and presence states map to the same six words everywhere.
 
-import type { Machine, ThreadRow } from "./hub";
+import type { Machine, ThreadRow, Workspace } from "./hub";
 
 export type Status = "needs_you" | "working" | "idle" | "done" | "failed" | "offline";
 
@@ -60,6 +60,15 @@ export function machinePresence(machine: Pick<Machine, "presence"> | undefined):
   if (state === "online") return { status: "working", label: "Online", online: true };
   if (state === "asleep") return { status: "idle", label: "Asleep", online: false };
   return { status: "offline", label: "Offline", online: false };
+}
+
+/** A cloud workspace's run state in the same words: running works, queued waits, stopped is off. */
+export function workspacePresence(workspace: Pick<Workspace, "run_state"> | undefined): Presence {
+  const state = workspace?.run_state ?? "";
+  if (state === "running") return { status: "working", label: "Running", online: true };
+  if (state === "queued") return { status: "idle", label: "Queued", online: false };
+  if (state === "stopped") return { status: "offline", label: "Stopped", online: false };
+  return { status: "offline", label: "Unknown", online: false };
 }
 
 /** The plain-words line under a row ("Waiting for permission: Allow pnpm db:migrate", "Working"). */

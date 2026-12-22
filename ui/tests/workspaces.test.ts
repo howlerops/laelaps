@@ -1,0 +1,142 @@
+// Cloud workspaces' pure parts (M7-012a): the New workspace request body and its defaults, the
+// sign-in offered first, what a create or start came to, and the terminal's text (escape
+// sequences applied and dropped, URLs found, what a typed line sends).
+import { expect, test } from "nsh/test";
+import { ApiError, defaultLoginFrom, startedNote, type Workspace, workspaceBody, workspaceFailure } from "../hub";
+import { workspacePresence } from "../status";
+import { blankScreen, exitCode, feed, inputFrames, keyFrame, plainText, screenLinks, segments, shortUrl } from "../terminal";
+
+const form = (extra: Partial<Parameters<typeof workspaceBody>[0]> = {}) => ({
+  name: "footer",
+  repos: [{ repo: "", branch: "", issue: "" }],
+  prompt: "",
+  loginFrom: "",
+  ...extra,
+});
+
+test("a workspace with a name only: Claude Code's hosts, nothing else", () => {
+  expect(workspaceBody(form())).toEqual({ body: { name: "footer", egress: ["@claude-code"] } });
+});
+
+test("repos bring the GitHub App; the prompt is the task; the sign-in is login_from", () => {
+  const built = workspaceBody(
+    form({
+      name: "  footer ",
+      repos: [
+        { repo: "acme/site", branch: "main", issue: "#42" },
+        { repo: "", branch: "", issue: "" },
+        { repo: "https://github.com/acme/api/", branch: "", issue: "" },
+      ],
+      prompt: "  Fix the footer\n",
+      loginFrom: "ws_home",
+    }),
+  );
+  expect(built).toEqual({
+    body: {
+      name: "footer",
+      egress: ["@claude-code"],
+      repos: [{ repo: "acme/site", branch: "main", issue: 42 }, { repo: "acme/api" }],
+      github: "github_app",
+      task: { prompt: "Fix the footer" },
+      login_from: "ws_home",
+    },
+  });
+});
+
+test("what to fix first, before any request", () => {
+  expect(workspaceBody(form({ name: "  " }))).toEqual({ error: "Give the workspace a name." });
+  const bad = workspaceBody(form({ repos: [{ repo: "not a repo", branch: "", issue: "" }] }));
+  expect("error" in bad && bad.error).toBe('Write each repo as owner/name ("not a repo").');
+  const branchOnly = workspaceBody(form({ repos: [{ repo: "", branch: "main", issue: "" }] }));
+  expect("error" in branchOnly).toBe(true);
+  const issue = workspaceBody(form({ repos: [{ repo: "acme/site", branch: "", issue: "x1" }] }));
+  expect("error" in issue && issue.error).toBe("The issue for acme/site is a number, like 42.");
+  expect("error" in workspaceBody(form({ repos: [{ repo: "acme/..", branch: "", issue: "" }] }))).toBe(true);
+});
+
+test("the sign-in offered first: this device's last, else the one others copy, else none", () => {
+  const ws = (id: string, from: string | null = null): Workspace => ({ workspace_id: id, name: id, login_from: from });
+  const list = [ws("ws_b", "ws_home"), ws("ws_home"), ws("ws_other")];
+  expect(defaultLoginFrom(list, "ws_other")).toBe("ws_other");
+  expect(defaultLoginFrom(list, "ws_gone")).toBe("ws_home");
+  expect(defaultLoginFrom(list, null)).toBe("ws_home");
+  expect(defaultLoginFrom([ws("ws_b", "ws_gone"), ws("ws_c")], null)).toBe("");
+  expect(defaultLoginFrom([], "ws_home")).toBe("");
+});
+
+test("what a create or a start came to", () => {
+  const workspace: Workspace = { workspace_id: "ws_1", name: "footer" };
+  expect(startedNote({ kind: "queued", workspace, position: 1 })).toContain("next in line");
+  expect(startedNote({ kind: "queued", workspace, position: 3 })).toContain("number 3 in line");
+  expect(startedNote({ kind: "started", workspace })).toBe("Started.");
+  expect(startedNote({ kind: "started", workspace, thread_id: "th_1" })).toContain("Its task");
+  expect(startedNote({ kind: "started", workspace, launch_error: { error: "x", message: "no runner" } })).toBe("Started, but its task did not launch: no runner.");
+});
+
+test("a refusal is shown in the hub's own words", () => {
+  const refused = new ApiError(403, { error: "forbidden", message: "only the workspace's owner may start it" });
+  expect(workspaceFailure(refused)).toBe("The hub refused it (403): only the workspace's owner may start it.");
+  expect(workspaceFailure(new ApiError(500, null))).toBe("The hub refused it (500).");
+  expect(workspaceFailure(new Error("offline"))).toBe("Could not reach the hub. Try again.");
+});
+
+test("a workspace's run state in the status words", () => {
+  expect(workspacePresence({ run_state: "running" })).toEqual({ status: "working", label: "Running", online: true });
+  expect(workspacePresence({ run_state: "queued" }).label).toBe("Queued");
+  expect(workspacePresence({ run_state: "stopped" }).status).toBe("offline");
+  expect(workspacePresence(undefined).label).toBe("Unknown");
+});
+
+// ---- the terminal's text ----------------------------------------------------------------------
+
+test("colours and modes are dropped; lines end at a newline", () => {
+  expect(plainText("\x1b[?25l\x1b[1mWelcome\x1b[22m to \x1b[38;5;174mClaude Code\x1b[39m\r\n\x1b[2mdim\x1b[0m\r\n")).toBe("Welcome to Claude Code\ndim");
+  expect(plainText("ab\tc\r\nx\by")).toBe("ab      c\ny");
+});
+
+test("a redraw moves up and erases, as a terminal shows it", () => {
+  let screen = feed(blankScreen(), "Opening browser…\r\nwait\r\n");
+  screen = feed(screen, "\x1b[2K\x1b[1A\x1b[2K\x1b[1A\x1b[2K\x1b[GSigned in\r\n");
+  expect(screen.lines[0]).toBe("Signed in");
+  expect(screen.lines.slice(1).every((l) => l === "")).toBe(true);
+  expect(screen.row).toBe(1);
+  expect(plainText("12345\r\x1b[3Cx\x1b[K")).toBe("123x");
+});
+
+test("a sequence cut between two chunks is finished by the next", () => {
+  const first = feed(blankScreen(), "Paste code\x1b[3");
+  expect(first.rest).toBe("\x1b[3");
+  const second = feed(first, "8;5;246m here\x1b[39m: ");
+  expect(second.lines[0]).toBe("Paste code here: ");
+  expect(second.rest).toBe("");
+});
+
+test("URLs are found in the text and in OSC 8 links, newest first", () => {
+  const url = "https://claude.ai/oauth/authorize?code=true&client_id=abc&state=xyz";
+  const screen = feed(blankScreen(), `Browser didn't open? Use the url below to sign in:\r\n\r\n${url}\r\n\x1b]8;;https://example.com/docs\x07docs\x1b]8;;\x07\r\n`);
+  expect(screen.lines.some((l) => l.includes(url))).toBe(true);
+  expect(screenLinks(screen)).toEqual(["https://example.com/docs", url]);
+  const parts = segments(`Open ${url}. Then paste the code`);
+  expect(parts.map((p) => p.url ?? null)).toEqual([null, url, null]);
+  expect(parts[1].text).toBe(shortUrl(url));
+  expect(shortUrl("https://claude.ai/x")).toBe("claude.ai/x");
+  expect(shortUrl(url, 20)).toBe("claude.ai/oauth/aut…");
+  expect(segments("no links here")).toEqual([{ text: "no links here" }]);
+  expect(segments("javascript:alert(1) ftp://x.example").every((p) => !p.url)).toBe(true);
+});
+
+test("a typed line goes as its text, then Return in a frame of its own", () => {
+  expect(inputFrames("abc-123#def").map((f) => JSON.parse(f))).toEqual([
+    { t: "in", data: "abc-123#def" },
+    { t: "in", data: "\r" },
+  ]);
+  expect(inputFrames("").map((f) => JSON.parse(f))).toEqual([{ t: "in", data: "\r" }]);
+  expect(JSON.parse(keyFrame("\x1b[A"))).toEqual({ t: "in", data: "\x1b[A" });
+});
+
+test("the server's exit frame, and nothing else, is an exit", () => {
+  expect(exitCode('{"t":"exit","code":0}')).toBe(0);
+  expect(exitCode('{"t":"exit","code":1}')).toBe(1);
+  expect(exitCode('{"t":"in","data":"x"}')).toBe(null);
+  expect(exitCode("not json")).toBe(null);
+});

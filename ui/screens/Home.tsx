@@ -1,7 +1,8 @@
 // The signed-in home (standard §5, §7 Home / Needs you): on wide screens the sidebar (Needs you,
 // then one section per machine with its sessions, then Settings and the account) beside the main
 // pane; on phones the grouped lists (Needs you, Working, Idle, …, then Machines). What shows, and in
-// what order, comes from the layout (config/defaults.ts).
+// what order, comes from the layout (config/defaults.ts). Workspaces (cloud sandboxes, M7-012a) has
+// its own row after the machines on both.
 
 import { Scroll, Text, View } from "nsh";
 import { Button as BaseButton, Menu, MenuItem, MenuSeparator } from "nsh/base";
@@ -114,6 +115,7 @@ const selectedMachine = () => {
   const r = route();
   return r.name === "machine" ? r.id : "";
 };
+const inWorkspaces = () => ["workspaces", "new-workspace", "workspace", "terminal"].includes(route().name);
 
 /** The sidebar rows in the order the arrows walk them: Needs you, then each machine and its sessions. */
 const navOrder = () => {
@@ -227,6 +229,16 @@ export function HomeSidebar(props: { onPalette: () => void; onSignOut: () => voi
                   {(m) => <MachineSection machine={m()} nav={nav} />}
                 </Each>
                 <SidebarAction testID="device" icon="plus" label="Add a computer" onPress={() => go({ name: "device", code: "" })} />
+                <View class="pt-3">
+                  <SidebarSection
+                    label="Workspaces"
+                    tile="Workspaces"
+                    headerTestID="workspaces-open"
+                    accessibilityLabel="Workspaces: cloud sandboxes"
+                    selected={inWorkspaces()}
+                    onPress={() => go({ name: "workspaces" })}
+                  />
+                </View>
               </View>
             )
           }
@@ -418,6 +430,14 @@ export function PhoneHome(props: { onSignOut: () => void }) {
             )
           }
         </Each>
+        <ListGroup label="Cloud">
+          <ListRow
+            testID="workspaces-open"
+            row={{ title: "Workspaces", subtitle: "Start work from your repos, sign in to Claude", tile: "Workspaces" }}
+            fields={["tile", "title", "subtitle"]}
+            onPress={() => go({ name: "workspaces" })}
+          />
+        </ListGroup>
         <If when={threads().length === 0 && loaded()}>
           <EmptyState text="Nothing needs you. No sessions yet." />
         </If>
