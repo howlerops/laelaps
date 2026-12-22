@@ -114,6 +114,7 @@ async fn exercise(base: &str, work: &TempDir) -> Result<()> {
         asker: None,
         allow_remote_terminal: false,
         allow_connect: false,
+        launch: None,
     };
     let (stop_tx, stop_rx) = oneshot::channel::<()>();
     let runner = tokio::spawn(server::run(options, async {
