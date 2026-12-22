@@ -274,6 +274,12 @@ scope in a thread. The hub re-synthesises snapshots at subscription time (§6).
 **`Checkpoint`** (scope: run). End of a turn: shadow-git commit (local) and/or
 `DirectoryBackup` (sandbox). Fields: `checkpoint_id` ✓, `kind` ✓ (`shadow_git` \| `backup` \|
 `snapshot`), `git_ref` (`refs/sm/checkpoints/<thread>/<n>`), `backup_handle`, `label`, `files_changed`.
+A sandbox runner (M1A-012) sends one just before each `RunFinished` with outcome `success` or
+`interrupt`: kind `backup`, `checkpoint_id` the hub's checkpoint (client-api.md §5.18
+"Checkpoints"), `backup_handle` the R2 backup's id, `label` `task:<task_id> turn:<n>`, and
+`git_ref` / `files_changed` from the shadow commit when `/workspace` has git work trees. When the
+backup failed it is kind `shadow_git` with no `backup_handle` (no event at all without a work
+tree), and a `checkpoint_failed` `Custom` says why.
 
 **`Presence`** (scope: thread). Published by the Machine DO into every thread hosted on the
 machine when its presence changes. Fields: `machine_id` ✓, `state` ✓ (`online` \| `asleep` \|
@@ -289,6 +295,9 @@ event. Known names:
   draft}`. The hub records it as a link of the thread (`task_links`, client-api.md
   `GET /v1/threads/{id}/links`) when the repo is one of the thread's workspace's repos, and
   sends one `pr_opened` notification per new link.
+- `checkpoint_failed` (M1A-012): a sandbox runner could not checkpoint a settled turn (the
+  shadow commit, the hub's backup, or both). `value`: `{task_id, turn, label, message}`. The
+  turn itself is unaffected.
 
 ### 4.9 Mapper decisions (settled by M1A-006a, SPEC-001a)
 

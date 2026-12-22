@@ -692,7 +692,12 @@ fn a_workspace_without_repos_is_as_before() {
     assert_eq!(out["workspace"]["egress"], json!(["registry.npmjs.org"]));
     let env = last_env(&ws);
     assert!(!env.contains_key(REPOS_ENV));
-    assert_eq!(env.len(), 3, "the runner's sign-in details only");
+    assert_eq!(
+        env.len(),
+        4,
+        "the runner's sign-in details and its workspace id (M1A-012) only"
+    );
+    assert_eq!(env.get("SM_WORKSPACE_ID").map(String::as_str), Some("ws_1"));
     assert!(ws.starts.borrow()[0].credentials.is_none());
     assert!(bindings(&db, "ws_1").is_empty());
     let row = block_on(db.query("SELECT repos FROM workspaces WHERE id = 'ws_1'", &[])).unwrap();

@@ -44,6 +44,8 @@ pub const SANDBOX_KIND: &str = "sandbox";
 pub const HUB_URL_ENV: &str = "SM_HUB_URL";
 pub const MACHINE_ID_ENV: &str = "SM_MACHINE_ID";
 pub const MACHINE_CREDENTIAL_ENV: &str = "SM_MACHINE_CREDENTIAL";
+/// The workspace id, so the runner can name its workspace in the checkpoint route (M1A-012).
+pub const WORKSPACE_ID_ENV: &str = "SM_WORKSPACE_ID";
 
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 const MAX_NAME_CHARS: usize = 128;
@@ -88,11 +90,12 @@ pub fn workspace_object(org_id: &str, workspace_id: &str) -> String {
 }
 
 /// The container env of a runner start. The credential appears here and nowhere else.
-pub fn runner_env(machine_id: &str, credential: &str) -> SecretEnv {
+pub fn runner_env(machine_id: &str, credential: &str, workspace_id: &str) -> SecretEnv {
     SecretEnv(BTreeMap::from([
         (HUB_URL_ENV.to_owned(), SANDBOX_HUB_URL.to_owned()),
         (MACHINE_ID_ENV.to_owned(), machine_id.to_owned()),
         (MACHINE_CREDENTIAL_ENV.to_owned(), credential.to_owned()),
+        (WORKSPACE_ID_ENV.to_owned(), workspace_id.to_owned()),
     ]))
 }
 
@@ -361,7 +364,7 @@ pub async fn start_runner_with(
         instance,
         mode: Some(StartMode::Runner),
         env: Some(with_repos(
-            runner_env(&issued.machine_id, &issued.credential),
+            runner_env(&issued.machine_id, &issued.credential, workspace_id),
             repos,
         )),
         sleep_after_ms,
@@ -493,7 +496,7 @@ async fn wake_asleep(
     let request = WakeRequest {
         mode: Some(StartMode::Runner),
         env: Some(with_repos(
-            runner_env(&issued.machine_id, &issued.credential),
+            runner_env(&issued.machine_id, &issued.credential, workspace_id),
             repos,
         )),
         credentials: (!credentials.is_empty()).then_some(credentials),

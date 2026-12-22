@@ -7,11 +7,12 @@ use worker::wasm_bindgen::JsValue;
 use worker::{Env, Headers, Method, Request, RequestInit};
 
 use super::{
-    BackupRequest, BackupResponse, ErrorCode, ExecRequest, ExecResponse, PreviewRequest,
-    PreviewResponse, RestoreBackupRequest, RestoreBackupResponse, RestoreRequest, RestoreResponse,
-    SnapshotRequest, SnapshotResponse, StartRequest, StartResponse, StatusRequest, StatusResponse,
-    StopRequest, StopResponse, TouchRequest, TouchResponse, WakeRequest, WakeResponse,
-    WorkspaceControl, WorkspaceError, decode_response,
+    BackupRequest, BackupResponse, DeleteBackupRequest, DeleteBackupResponse, ErrorCode,
+    ExecRequest, ExecResponse, PreviewRequest, PreviewResponse, RestoreBackupRequest,
+    RestoreBackupResponse, RestoreRequest, RestoreResponse, SnapshotRequest, SnapshotResponse,
+    StartRequest, StartResponse, StatusRequest, StatusResponse, StopRequest, StopResponse,
+    TouchRequest, TouchResponse, WakeRequest, WakeResponse, WorkspaceControl, WorkspaceError,
+    decode_response,
 };
 
 /// The binding name in `crates/hub/wrangler.toml`.
@@ -117,6 +118,13 @@ impl WorkspaceControl for WorkspaceDoBinding<'_> {
 
     async fn exec(&self, req: ExecRequest) -> Result<ExecResponse, WorkspaceError> {
         self.call("exec", &req).await
+    }
+
+    async fn delete_backup(
+        &self,
+        req: DeleteBackupRequest,
+    ) -> Result<DeleteBackupResponse, WorkspaceError> {
+        self.call("deleteBackup", &req).await
     }
 
     async fn preview(&self, req: PreviewRequest) -> Result<PreviewResponse, WorkspaceError> {

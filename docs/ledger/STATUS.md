@@ -2,9 +2,9 @@
 
 _Rewritten by `scripts/ledger-status.py` on every ledger commit._
 
-done 302/361 (61 dropped) · in-flight M4-001c, M2-003g, UX-001, UX-002, UX-003, UX-005, M7-016, UX-004, UX-006, UX-006b, UX-006c, UX-006e · blocked 7 (human: M0-014, M0-020, M2B-020, M6-002, M2-003h, M7-005a) · attempts 179/400
+done 303/361 (61 dropped) · in-flight M4-001c, M2-003g, UX-001, UX-002, UX-003, UX-005, M7-016, UX-004, UX-006, UX-006b, UX-006c, UX-006e · blocked 7 (human: M0-014, M0-020, M2B-020, M6-002, M2-003h, M7-005a) · attempts 179/400
 
-Goal **cloud-only** (docs/goals/cloud-only.md): M4-002 ✓ → M1A-010 ✓ → M4-004 todo → M1A-010b ✓ → M4-003 ✓ → M6-001 ✓ → M1A-012 todo → M1A-011 todo → M4-007b ✓ → M7-012 todo
+Goal **cloud-only** (docs/goals/cloud-only.md): M4-002 ✓ → M1A-010 ✓ → M4-004 todo → M1A-010b ✓ → M4-003 ✓ → M6-001 ✓ → M1A-012 ✓ → M1A-011 todo → M4-007b ✓ → M7-012 todo
 
 ## Per phase
 
@@ -14,7 +14,7 @@ Goal **cloud-only** (docs/goals/cloud-only.md): M4-002 ✓ → M1A-010 ✓ → M
 | P1 | 37 | 37 | 0 |
 | P2 | 81 | 78 | 0 |
 | P3 | 69 | 68 | 1 |
-| P4 | 93 | 63 | 11 |
+| P4 | 93 | 64 | 11 |
 | P5 | 36 | 28 | 0 |
 | P6 | 28 | 14 | 0 |
 | P7 | 5 | 2 | 0 |
@@ -40,7 +40,6 @@ Goal **cloud-only** (docs/goals/cloud-only.md): M4-002 ✓ → M1A-010 ✓ → M
 | M0-013 | leader | rust | todo | Sandbox spike: outbound-handler credential injection (api.anthropic.com, api.github.com), enableInternet false allowlist, denied-host log |
 | M0-020 | human | rust | blocked | Add a model API key to Cloudflare Secrets Store |
 | M1A-011 | worker | rust | todo | Previews on our hostnames via the Workspace DO + hub-signed URLs |
-| M1A-012 | worker | rust | todo | Sandbox checkpoints: DirectoryBackup per turn + shadow-git commit; keep last K = 20; restore into the running sandbox |
 | M1A-017 | leader | rust | todo | E2E on the deployed preview env: claude-agent-acp in a sandbox with outbound-handler key injection, driven through the hub |
 | M2-review | leader | rust | todo | M2 exit review |
 | M4-001c | worker | rust | review | Image versions become startable without hand edits: deploy-workspace adds the recent images by digest, workspace-image dispatches it, scripts/register-image.sh registers from the Mac |

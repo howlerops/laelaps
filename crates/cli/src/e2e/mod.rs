@@ -3,6 +3,7 @@
 pub mod app;
 pub mod attachments;
 pub mod byo;
+pub mod checkpoint;
 pub mod connect;
 pub mod omp;
 pub mod rc;
@@ -23,6 +24,8 @@ pub async fn run(args: &[&str]) -> Result<()> {
         ["byo"] => byo::run().await,
         ["connect"] => connect::run().await,
         ["ui"] => ui::run().await,
+        // M1A-012, against the deployed preview Worker (or `--dry-run`).
+        ["checkpoint", rest @ ..] => checkpoint::run(rest).await,
         // Not a check: `sm connect` through the dev route, for herdr's `--via` in that check.
         ["connect-via", base, target, line] => connect::via(base, target, line).await,
         // Not a check: the computer alone, for a check that drives a phone screen against it
@@ -31,7 +34,7 @@ pub async fn run(args: &[&str]) -> Result<()> {
         // Not a check: the agent process the attachments check's stub harness starts.
         ["attachments-agent"] => attachments::agent().await,
         _ => bail!(
-            "usage: cli e2e tracer | cli e2e attachments | cli e2e app | cli e2e rc | cli e2e omp | cli e2e connect | cli e2e byo | cli e2e ui"
+            "usage: cli e2e tracer | cli e2e attachments | cli e2e app | cli e2e rc | cli e2e omp | cli e2e connect | cli e2e byo | cli e2e ui | cli e2e checkpoint --env preview [--dry-run]"
         ),
     }
 }

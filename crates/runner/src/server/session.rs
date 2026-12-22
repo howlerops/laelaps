@@ -114,7 +114,11 @@ pub(super) struct SessionCommands {
 
 impl CommandSource for SessionCommands {
     async fn next(&mut self) -> Option<IncomingCommand> {
-        self.rx.recv().await
+        let mut command = self.rx.recv().await?;
+        // After the hub restored a checkpoint into the sandbox, the harness hears of it with the
+        // thread's next prompt (M1A-012; nothing in local mode).
+        crate::checkpoint::sandbox::note_restore(&mut command);
+        Some(command)
     }
 
     async fn processed(&mut self, seq: u64, idempotency_key: &str) {
