@@ -128,7 +128,10 @@ async function iconUrl() {
   try {
     const reply = await fetch('/manifest.webmanifest', { cache: 'no-store' });
     const icons = reply.ok ? (await reply.json()).icons : [];
-    const list = Array.isArray(icons) ? icons.filter((i) => i && typeof i.src === 'string') : [];
+    // Not a maskable one: its art is shrunk into the safe zone for launchers to crop.
+    const list = Array.isArray(icons)
+      ? icons.filter((i) => i && typeof i.src === 'string' && String(i.purpose || 'any').split(' ').includes('any'))
+      : [];
     const pick = list.find((i) => String(i.sizes || '').split(' ').includes('192x192')) || list[0];
     return pick ? new URL(pick.src, self.location.origin + '/manifest.webmanifest').pathname : undefined;
   } catch {
