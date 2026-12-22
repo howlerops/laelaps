@@ -30,6 +30,9 @@ if command -v "$NSH" >/dev/null 2>&1; then
   if "$NSH" package --target web ui -o "$out/site" >"$out/log" 2>&1 \
     && index=$(find "$out/site" -maxdepth 2 -name index.html -print -quit) && [[ -n $index ]]; then
     cp -R "$(dirname "$index")/." crates/hub/.assets.tmp/
+    # The mark's icons, scaled nearest-neighbour (standard §7), over those nsh resampled from
+    # nsh.json `icon`, and the maskable ones in the manifest.
+    python3 ui/icons/gen-mark.py --site crates/hub/.assets.tmp
     echo "hub-assets: the app is at / ($(find crates/hub/.assets.tmp -type f | wc -l) files)"
   else
     cat "$out/log" >&2
