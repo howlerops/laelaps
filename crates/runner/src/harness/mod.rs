@@ -55,6 +55,10 @@ pub struct Harness {
 ///   checked 2026-12-15 (M7-001): `protocolVersion: 1`, loadSession, session list/fork/resume/
 ///   close, MCP http+sse. It is first in the table, so `sm` picks it by default where it is
 ///   installed (plan rev 7, D1).
+/// - teumi (M4-009a): native `teumi acp` (Teumi 0.1.8, the `teumi` binary of the release's
+///   `teumi-x86_64-unknown-linux-gnu.tar.gz`; howlerops/teumi crates/teumi-cli `Command::Acp`,
+///   "Agent Client Protocol server for editors: JSON-RPC over stdio"). Found from its source, not
+///   yet checked against a running binary.
 /// - claude-code (M4-008c): the unmodified `claude` binary itself, which has no ACP mode; the
 ///   runner drives it through `sm claude-acp` ([`crate::claude_code`]) on the cloud workspace
 ///   owner's own Claude sign-in. Offered in a sandbox only ([`discover_in`]): on a person's own
@@ -118,6 +122,13 @@ pub const HARNESSES: &[Harness] = &[
         name: "goose",
         acp: &[Entry {
             program: "goose",
+            args: &["acp"],
+        }],
+    },
+    Harness {
+        name: "teumi",
+        acp: &[Entry {
+            program: "teumi",
             args: &["acp"],
         }],
     },
@@ -211,6 +222,30 @@ pub fn spawn_command(found: &Found, cwd: &Path) -> Command {
 /// that person's Claude subscription, so it is pointed away from the sign-in.
 pub const DRIVEN_CLAUDE_CONFIG_DIR: &str = "/home/harness/.config/laelaps/claude-driven";
 
+/// The Codex home of the `harness` user in a cloud workspace (M4-009a): where `codex login` in
+/// the workspace terminal keeps its sign-in (`auth.json`) and where `codex-acp` reads it. In the
+/// workspace's sleep backup (workers/workspace SLEEP_DIRS), never in a checkpoint or a copy.
+pub const HARNESS_CODEX_HOME: &str = "/home/harness/.codex";
+
+/// The variable Claude Code takes a long-lived token from (M4-008c). Only [`CLAUDE_CODE`] may
+/// see it, and only from its own token file ([`crate::claude_code`]); every other harness has it
+/// removed from its environment, so no other agent runs on the owner's Claude plan.
+pub const CLAUDE_TOKEN_ENV: &str = "CLAUDE_CODE_OAUTH_TOKEN";
+
+/// The extra environment of a harness the runner drives in a cloud workspace (M4-009a): each
+/// agent's state under the `harness` user's home (`sudo -H` makes it `HOME`), where its sign-in
+/// in the workspace terminal landed. Codex takes `CODEX_HOME`; omp keeps `~/.omp` and Teumi
+/// `~/.teumi` and `~/.config/teumi` under `HOME` with nothing set. Teumi defaults to its
+/// Anthropic provider, which in a workspace would mean a Claude login it must never have, so it
+/// is pointed at the ChatGPT sign-in (`TEUMI_DEFAULT_PROVIDER`, teumi-cli config.rs).
+pub fn sandbox_env(harness: &str) -> &'static [(&'static str, &'static str)] {
+    match harness {
+        "codex" => &[("CODEX_HOME", HARNESS_CODEX_HOME)],
+        "teumi" => &[("TEUMI_DEFAULT_PROVIDER", "chatgpt")],
+        _ => &[],
+    }
+}
+
 /// [`spawn_command`] for an explicit host mode. In [`HostMode::Sandbox`] the command is
 /// `sudo -n -E -H -u harness -- <program> <args>`: `-n` never prompts, `-E` keeps the
 /// environment (the sandbox's machine credential was removed from it at start, see
@@ -221,6 +256,7 @@ pub const DRIVEN_CLAUDE_CONFIG_DIR: &str = "/home/harness/.config/laelaps/claude
 /// [`CLAUDE_CODE`] is started as `sm claude-acp --claude <claude>` (this program, see
 /// [`crate::claude_code`]), with `CLAUDE_CONFIG_DIR` the owner's own Claude Code config dir
 /// ([`crate::claude_code::CONFIG_DIR`]): it is the harness that runs on the owner's sign-in.
+/// Every other harness gets [`sandbox_env`] and has [`CLAUDE_TOKEN_ENV`] removed.
 pub fn spawn_command_in(mode: HostMode, found: &Found, cwd: &Path) -> Command {
     let (program, args, config_dir): (std::ffi::OsString, Vec<std::ffi::OsString>, &str) =
         if found.harness == CLAUDE_CODE {
@@ -254,6 +290,10 @@ pub fn spawn_command_in(mode: HostMode, found: &Found, cwd: &Path) -> Command {
                 .args(&args)
                 .env_remove(crate::host::MACHINE_CREDENTIAL_ENV)
                 .env("CLAUDE_CONFIG_DIR", config_dir);
+            if found.harness != CLAUDE_CODE {
+                cmd.env_remove(CLAUDE_TOKEN_ENV)
+                    .envs(sandbox_env(found.harness).iter().copied());
+            }
             cmd
         }
     };

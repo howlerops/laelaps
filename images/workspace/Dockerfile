@@ -3,8 +3,8 @@
 # The sprite-machine workspace image (M0-008c, docs/PLAN-v2-ade.md §4.3).
 #
 # Built only in CI (.github/workflows/workspace-image.yml), never on a laptop. Every input is
-# pinned: base images and Bun by digest, rustup-init and the `sm` binary by sha256, the ACP
-# adapters and omp by the integrity hashes in adapters/package-lock.json. `build.sh --dry-run`
+# pinned: base images and Bun by digest, rustup-init, Teumi and the `sm` binary by sha256, the ACP
+# adapters, omp and Codex by the integrity hashes in adapters/package-lock.json. `build.sh --dry-run`
 # checks the pins without a docker daemon.
 #
 # Sandbox SDK 1.0: the image brings its own OS and copies `sandbox-shim` from the
@@ -51,13 +51,17 @@ RUN ln -s /usr/local/bin/bun /usr/local/bin/bunx && bun --version
 # Users: `runner` runs `sm` and owns its state (~/.sm, 0700); `harness` runs the agent and owns
 # /workspace. The harness cannot read the runner's credentials. `~harness/.claude` is Claude
 # Code's config dir (M4-008b): the person's own sign-in lands there, and the Workspace DO's sleep
-# backup keeps it with the workspace (workers/workspace SLEEP_DIRS), so it must exist.
+# backup keeps it with the workspace (workers/workspace SLEEP_DIRS), so it must exist. The same
+# holds for the other agents' state (M4-009a, docs/ops/agents-in-workspaces.md): Codex's
+# CODEX_HOME `~harness/.codex`, omp's `~/.omp`, Teumi's `~/.teumi` and `~/.config/teumi`.
 RUN groupadd --system harness \
  && useradd --create-home --home-dir /home/runner --shell /bin/bash runner \
  && useradd --create-home --home-dir /home/harness --gid harness --shell /bin/bash harness \
  && install -d -o runner -g runner -m 0700 /home/runner/.sm \
  && install -d -o harness -g harness -m 0755 /workspace \
  && install -d -o harness -g harness -m 0700 /home/harness/.claude \
+ && install -d -o harness -g harness -m 0700 /home/harness/.codex /home/harness/.omp \
+      /home/harness/.teumi /home/harness/.config /home/harness/.config/teumi \
  && echo 'runner ALL=(harness) NOPASSWD:SETENV: ALL' > /etc/sudoers.d/runner \
  && chmod 0440 /etc/sudoers.d/runner \
  && visudo -cf /etc/sudoers.d/runner
@@ -76,6 +80,10 @@ RUN curl -fsSLo /tmp/rustup-init \
 
 # ACP adapters from the committed lockfile. No install script runs unless its package is in
 # allow-scripts.txt; check-scripts.sh fails the build if a package wants one that is not listed.
+# The official Codex CLI (`@openai/codex`, M4-009a) comes the same way: it has no install script;
+# its native binary is the optional dependency `@openai/codex-linux-x64` (an npm alias of
+# `@openai/codex@<version>-linux-x64`, pinned with its integrity in the lockfile), which npm ci
+# installs for this platform and `bin/codex.js` finds with require.resolve.
 COPY adapters/package.json adapters/package-lock.json adapters/allow-scripts.txt /opt/adapters/
 COPY check-scripts.sh /opt/adapters/check-scripts.sh
 RUN cd /opt/adapters \
@@ -84,8 +92,28 @@ RUN cd /opt/adapters \
  && ln -s /opt/adapters/node_modules/.bin/claude-agent-acp /usr/local/bin/claude-agent-acp \
  && ln -s /opt/adapters/node_modules/.bin/codex-acp /usr/local/bin/codex-acp \
  && ln -s /opt/adapters/node_modules/.bin/omp /usr/local/bin/omp \
+ && ln -s /opt/adapters/node_modules/.bin/codex /usr/local/bin/codex \
+ && test -x /opt/adapters/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex \
  && chmod -R a+rX /opt/adapters \
- && HOME=/tmp/omp-check omp --version && rm -rf /tmp/omp-check
+ && HOME=/tmp/omp-check omp --version && rm -rf /tmp/omp-check \
+ && HOME=/tmp/codex-check CODEX_HOME=/tmp/codex-check codex --version && rm -rf /tmp/codex-check
+
+# Teumi (M4-009a, howlerops/teumi): the `teumi` binary of the release tarball, pinned by version
+# and by the tarball's sha256 (checked against the release's SHA256SUMS). Only `teumi`: the
+# tarball's `teumi-app-tui` needs glibc 2.43, newer than this base's, and the terminal app is not
+# used here. `teumi` needs glibc 2.39 (the base is Debian 13). Its ChatGPT sign-in runs in the
+# workspace terminal (`teumi auth login --provider chatgpt`); nothing here signs in.
+ARG TEUMI_VERSION=0.1.8
+ARG TEUMI_SHA256=8a65947c689e107ea232aa803182f3c66bb7e408169364b5dfb2ec4183f89193
+RUN work="$(mktemp -d)" \
+ && curl -fsSLo "$work/teumi.tar.gz" \
+      "https://github.com/howlerops/teumi/releases/download/v${TEUMI_VERSION}/teumi-x86_64-unknown-linux-gnu.tar.gz" \
+ && echo "${TEUMI_SHA256}  $work/teumi.tar.gz" | sha256sum -c - \
+ && tar -xzf "$work/teumi.tar.gz" -C "$work" teumi \
+ && install -D -m 0755 "$work/teumi" "/usr/local/lib/teumi/${TEUMI_VERSION}/teumi" \
+ && ln -s "/usr/local/lib/teumi/${TEUMI_VERSION}/teumi" /usr/local/bin/teumi \
+ && rm -rf "$work" \
+ && HOME=/tmp/teumi-check teumi --version && rm -rf /tmp/teumi-check
 
 # Claude Code (M4-008b, docs/ops/harness-login.md): the unmodified binary as Anthropic publishes
 # it, so the person can sign in with their own Claude account in the workspace terminal and use

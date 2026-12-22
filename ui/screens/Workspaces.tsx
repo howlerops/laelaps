@@ -4,12 +4,16 @@
 //
 //   Workspaces:      each workspace with its run state and repos; "New workspace" for admins.
 //   New workspace:   a name, one or more repos (owner/name, an optional branch or issue), an optional
-//                    task prompt and "Use my Claude sign-in from" (`login_from`). Repos bring the
-//                    GitHub App (`github: "github_app"`); egress is Claude Code's hosts. A 429 is the
-//                    account's queue: the workspace's page says its place.
+//                    task prompt, "Use my Claude sign-in from" (`login_from`) and the agent (M4-009a:
+//                    Claude Code, oh-my-pi, Codex or Teumi; Claude Code with a sign-in, else the
+//                    hub's default). Repos bring the GitHub App (`github: "github_app"`); egress
+//                    follows the agent (`@claude-code` or `@openai`; Claude Code's hosts until one is
+//                    picked). A 429 is the account's queue: the workspace's page says its place.
 //   A workspace:     its state, the task and its pull requests, the Claude Code programs of its
-//                    terminal (sign in, save the sign-in for tasks, status), its repos, Start for a
-//                    queued or stopped one, and Archive behind a confirm dialog.
+//                    terminal (sign in, save the sign-in for tasks, status), the other agents'
+//                    ChatGPT sign-ins (M4-009a: Codex, oh-my-pi, Teumi) and a new task here with any
+//                    of them, its repos, Start for a queued or stopped one, and Archive behind a
+//                    confirm dialog.
 //
 // The hub enforces every rule (admins create, start and archive; only a workspace's owner opens
 // its terminal or copies its sign-in); the screens show its refusals in its own words.
@@ -18,14 +22,21 @@ import { cleanup, openUrl, signal, Storage, Text, untracked, View } from "nsh";
 import { Input } from "nsh/base";
 import { Button, ButtonRow, Dialog, Field, ListGroup, ListRow, Meta, Note, PaneBody, PaneHeader, SectionLabel, StatusDot } from "../components";
 import {
+  AGENT_SIGN_INS,
+  type AgentId,
+  agentLabel,
+  AGENTS,
   ApiError,
   archiveWorkspace,
   createWorkspace,
+  defaultAgent,
   defaultLoginFrom,
   getWorkspace,
   listWorkspaces,
+  reachesOpenAI,
   session,
   startedNote,
+  startTask,
   startWorkspace,
   type TerminalProgram,
   type ThreadLink,
@@ -54,6 +65,26 @@ function Fact(props: { label: string; value: string; testID?: string }) {
     <View testID={props.testID} class="ml-4 min-h-11 flex-row items-center gap-3 border-t border-border py-2 pr-4 first:border-t-0">
       <Text class="w-28 text-meta text-muted-foreground">{props.label}</Text>
       <Text class="flex-1 text-body text-foreground">{props.value}</Text>
+    </View>
+  );
+}
+
+/** The agent picker (a radio group of buttons): `picked` is shown chosen, a press picks another. */
+function AgentPicker(props: { testID: string; picked: AgentId; onPick: (id: AgentId) => void }) {
+  return (
+    <View testID={props.testID} role="radiogroup" accessibilityLabel="Agent" class="flex-row flex-wrap gap-2">
+      <Each of={AGENTS} key={(a) => a.id}>
+        {(a) => (
+          <Button
+            testID={`${props.testID}-${a().id}`}
+            size="sm"
+            label={a().label}
+            variant={props.picked === a().id ? "primary" : "secondary"}
+            selected={props.picked === a().id}
+            onPress={() => props.onPick(a().id)}
+          />
+        )}
+      </Each>
     </View>
   );
 }
@@ -153,6 +184,8 @@ export function NewWorkspace() {
   const rows = signal<RepoRow[]>([makeRow()]);
   const prompt = signal("");
   const loginFrom = signal("");
+  /** The agent picked, or "" until one is: then the default for the sign-in shows as chosen. */
+  const agent = signal<AgentId | "">("");
   const sources = signal<Workspace[]>([]);
   const message = signal("");
   const busy = signal(false);
@@ -182,6 +215,7 @@ export function NewWorkspace() {
       repos: rows().map((r) => ({ repo: r.repo(), branch: r.branch(), issue: r.issue() })),
       prompt: prompt(),
       loginFrom: loginFrom(),
+      agent: agent(),
     });
     if ("error" in built) {
       message.set(built.error);
@@ -265,6 +299,16 @@ export function NewWorkspace() {
           </Meta>
         </View>
 
+        <View class="gap-2">
+          <Text class="text-meta font-medium text-muted-foreground">Agent</Text>
+          <AgentPicker testID="workspace-agent" picked={agent() || defaultAgent(loginFrom())} onPick={(id) => agent.set(id)} />
+          <Meta>
+            {(agent() || defaultAgent(loginFrom())) === "claude-code"
+              ? "Claude Code's hosts are allowed, for its sign-in and its work."
+              : `OpenAI's hosts are allowed, so you can sign in to ${agentLabel(agent() || defaultAgent(loginFrom()))} with your ChatGPT account on the workspace's page, then start tasks there. ChatGPT sign-ins are not copied to new workspaces.`}
+          </Meta>
+        </View>
+
         <If when={message()}>
           <Text testID="new-workspace-message" class="text-body text-destructive">
             {message()}
@@ -297,6 +341,10 @@ export function WorkspacePage(props: { id: string }) {
   workspaceNote.set(null);
   const busy = signal(false);
   const archiving = signal(false);
+  const taskAgent = signal<AgentId | "">("");
+  const taskPrompt = signal("");
+  const taskMessage = signal("");
+  const taskBusy = signal(false);
   let alive = true;
   const load = async () => {
     try {
@@ -353,6 +401,24 @@ export function WorkspacePage(props: { id: string }) {
     archiving.set(false);
     busy.set(false);
   };
+  /** The agent a new task here runs when none is picked: Claude Code where its hosts are allowed. */
+  const pickedAgent = (): AgentId => taskAgent() || ((workspace()?.egress ?? []).includes("claude.ai") ? "claude-code" : "omp");
+  const newTask = async () => {
+    const w = workspace();
+    if (taskBusy() || !w) return;
+    taskBusy.set(true);
+    taskMessage.set("");
+    try {
+      const thread = await startTask(w, pickedAgent(), taskPrompt());
+      if (!alive) return;
+      taskPrompt.set("");
+      go({ name: "thread", id: thread });
+      return;
+    } catch (error) {
+      if (alive) taskMessage.set(error instanceof ApiError && error.status === 0 ? error.message : failure(error));
+    }
+    if (alive) taskBusy.set(false);
+  };
   const presence = () => workspacePresence(workspace() ?? undefined);
   const running = () => workspace()?.run_state === "running";
   const created = () => {
@@ -407,6 +473,60 @@ export function WorkspacePage(props: { id: string }) {
             </Each>
           </If>
         </ListGroup>
+
+        <ListGroup
+          label="Codex, oh-my-pi and Teumi"
+          testID="workspace-agents"
+          footer={<Meta class="px-4">Each signs in with your ChatGPT account, here only; the sign-in stays with this workspace while it sleeps.</Meta>}
+        >
+          <If when={!!workspace() && !running()}>
+            <View class="px-4 py-3">
+              <Note>Start the workspace to sign in to these agents here.</Note>
+            </View>
+          </If>
+          <If when={running() && !reachesOpenAI(workspace())}>
+            <View class="px-4 py-3">
+              <Note>This workspace cannot reach OpenAI's sign-in. Make one with Codex, oh-my-pi or Teumi as its agent.</Note>
+            </View>
+          </If>
+          <If when={running() && reachesOpenAI(workspace())}>
+            <Each of={AGENT_SIGN_INS} key={(p) => p.program}>
+              {(p) => (
+                <ListRow
+                  testID={`terminal-${p().program}`}
+                  row={{ title: p().title, subtitle: p().detail }}
+                  fields={["title", "subtitle"]}
+                  onPress={() => go({ name: "terminal", id: props.id, program: p().program })}
+                />
+              )}
+            </Each>
+          </If>
+        </ListGroup>
+
+        <If when={running()}>
+          <View testID="workspace-new-task" class="gap-2 px-4">
+            <SectionLabel>New task here</SectionLabel>
+            <AgentPicker testID="task-agent" picked={pickedAgent()} onPick={(id) => taskAgent.set(id)} />
+            <Input
+              testID="task-prompt"
+              multiline
+              value={taskPrompt()}
+              onChange={(e) => taskPrompt.set(e.value)}
+              placeholder={`What should ${agentLabel(pickedAgent())} do?`}
+              accessibilityLabel="Task"
+              class="min-h-20 rounded-md border border-border bg-raised px-3 py-2 text-body text-foreground placeholder:text-muted-foreground focus:border-border-strong max-wide:text-input"
+            />
+            <If when={taskMessage()}>
+              <Text testID="task-message" class="text-body text-destructive">
+                {taskMessage()}
+              </Text>
+            </If>
+            <Meta>Runs in /workspace on the sign-in made here (or a model key bound to the workspace).</Meta>
+            <ButtonRow>
+              <Button testID="task-start" variant="primary" size="sm" label="Start task" busy={taskBusy()} disabled={taskBusy()} onPress={() => void newTask()} />
+            </ButtonRow>
+          </View>
+        </If>
 
         <If when={!!workspace()?.launch_thread_id}>
           <ListGroup label="Task" testID="workspace-task">

@@ -7,16 +7,18 @@ import { describe, expect, it } from "vitest";
 import type { FakeSandbox } from "../src/fake";
 import type { Env, WorkspaceDO } from "../src/index";
 import {
+  AGENT_PROGRAMS,
   KEEP_AWAKE_EVERY_MS,
   MAX_INPUT_BYTES,
   TERMINAL_PROGRAMS,
+  agentEnv,
   parseTerminal,
   pumpTerminal,
   terminalEnv,
   type PortTerminal,
   type TerminalSocket,
 } from "../src/terminal";
-import { CA_CERT_PATH, HARNESS_CLAUDE_DIR, HARNESS_TOKEN_FILE, type Result } from "../src/types";
+import { CA_CERT_PATH, HARNESS_AGENT_DIRS, HARNESS_CLAUDE_DIR, HARNESS_TOKEN_FILE, type Result } from "../src/types";
 
 declare module "cloudflare:test" {
   // eslint-disable-next-line @typescript-eslint/no-empty-object-type
@@ -69,6 +71,28 @@ describe("parseTerminal", () => {
     }
   });
 
+  it("runs the other agents' own ChatGPT sign-ins, never a Claude one (M4-009a)", () => {
+    expect(AGENT_PROGRAMS).toEqual({
+      "codex-login": ["codex", "login", "--device-auth"],
+      "codex-status": ["codex", "login", "status"],
+      "omp-login": ["omp", "login", "openai-codex-device"],
+      "teumi-login": ["teumi", "auth", "login", "--provider", "chatgpt"],
+      "teumi-status": ["teumi", "auth", "status"],
+    });
+    // No name is shared with Claude Code's programs, and none reaches Claude Code, its token file
+    // or an Anthropic sign-in (omp's `anthropic`, Teumi's default provider).
+    for (const [name, argv] of Object.entries(AGENT_PROGRAMS)) {
+      expect(Object.hasOwn(TERMINAL_PROGRAMS, name)).toBe(false);
+      expect(["codex", "omp", "teumi"]).toContain(argv[0]);
+      expect(argv.join(" ")).not.toMatch(/claude|anthropic|HARNESS|\.claude/i);
+      if (argv[0] === "teumi" && argv.includes("login")) expect(argv.slice(-2)).toEqual(["--provider", "chatgpt"]);
+      expect(parseTerminal(new URLSearchParams({ program: name, cols: "500" }))).toEqual({ program: name, argv: [...argv], cols: 500, rows: 24 });
+    }
+    for (const bad of ["codex", "omp", "teumi", "codex login", "omp-login anthropic", "teumi-login-anthropic"]) {
+      expect(typeof parseTerminal(new URLSearchParams({ program: bad }))).toBe("string");
+    }
+  });
+
   it("refuses sizes out of range", () => {
     for (const q of ["cols=9", "cols=501", "rows=201", "rows=-1", "cols=1e2", "cols=80.5", "cols="]) {
       expect(typeof parseTerminal(new URLSearchParams(q))).toBe("string");
@@ -94,6 +118,27 @@ describe("terminalEnv", () => {
     }
     expect(e["NODE_EXTRA_CA_CERTS"]).toBeUndefined();
     expect(terminalEnv(true)["NODE_EXTRA_CA_CERTS"]).toBe(CA_CERT_PATH);
+    expect(terminalEnv(false, "status")).toEqual(e);
+  });
+
+  it("gives the other agents their own homes and nothing of Claude Code (M4-009a)", () => {
+    for (const name of Object.keys(AGENT_PROGRAMS)) {
+      for (const outbound of [false, true]) {
+        const e = terminalEnv(outbound, name);
+        expect(e).toEqual(agentEnv(outbound));
+        expect(e).toMatchObject({ HOME: "/home/harness", USER: "harness", CODEX_HOME: "/home/harness/.codex" });
+        expect(HARNESS_AGENT_DIRS).toContain(e["CODEX_HOME"]);
+        // Never the Claude token, its file or Claude Code's config dir, under any name.
+        expect(e["CLAUDE_CODE_OAUTH_TOKEN"]).toBeUndefined();
+        for (const [key, value] of Object.entries(e)) {
+          expect(key).not.toMatch(/^(ANTHROPIC_|CLAUDE|SM_)/);
+          expect(key).not.toMatch(/KEY|TOKEN|SECRET|CREDENTIAL/);
+          expect(value).not.toContain(HARNESS_CLAUDE_DIR);
+          expect(value).not.toContain(HARNESS_TOKEN_FILE);
+        }
+        expect(e["NODE_EXTRA_CA_CERTS"]).toBe(outbound ? CA_CERT_PATH : undefined);
+      }
+    }
   });
 });
 
@@ -226,6 +271,25 @@ describe("the DO's /terminal", () => {
       // Nothing of the session reaches the DO's storage.
       const stored = JSON.stringify([...(await state.storage.list()).entries()]);
       expect(stored).not.toContain("pasted-code");
+    });
+    ws.close(1000, "done");
+  });
+
+  it("runs Codex's device sign-in as harness with its own home and no Claude token (M4-009a)", async () => {
+    const stub = env.WORKSPACE.getByName(`term-${++n}`);
+    ok(await stub.start({ image: IMG, egress: ["api.openai.com", "auth.openai.com", "chatgpt.com"] }));
+    const res = await stub.fetch("https://workspace.internal/terminal?program=codex-login&cols=500", { headers: { upgrade: "websocket" } });
+    expect(res.status).toBe(101);
+    const ws = res.webSocket;
+    if (!ws) throw new Error("no websocket");
+    ws.accept();
+    await runInDurableObject(stub, async (inst: WorkspaceDO) => {
+      const t = (inst.port as FakeSandbox).lastTerminal;
+      expect(t?.cmd).toEqual(["codex", "login", "--device-auth"]);
+      expect(t?.opts).toMatchObject({ user: "harness", cwd: "/workspace", cols: 500 });
+      expect(t?.opts.env["CODEX_HOME"]).toBe("/home/harness/.codex");
+      expect(t?.opts.env["NODE_EXTRA_CA_CERTS"]).toBe(CA_CERT_PATH);
+      expect(Object.keys(t?.opts.env ?? {}).filter((k) => /CLAUDE/.test(k))).toEqual([]);
     });
     ws.close(1000, "done");
   });

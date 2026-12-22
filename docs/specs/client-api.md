@@ -964,7 +964,10 @@ launched with, or `null`; `login_from` the workspace whose Claude login it copie
   `enableInternet: false`; the outbound handler (M4-004) lets these hosts through. The entry
   `@claude-code` (M4-008b) stands for Claude Code's hosts, `api.anthropic.com`, `claude.ai` and
   `platform.claude.com`, for a person's own sign-in to Claude Code in the workspace terminal
-  (below; docs/ops/harness-login.md).
+  (below; docs/ops/harness-login.md). The entry `@openai` (M4-009a) stands for `api.openai.com`,
+  `auth.openai.com` and `chatgpt.com`, for the ChatGPT sign-in of Codex, oh-my-pi and Teumi in
+  the terminal and their work (docs/ops/agents-in-workspaces.md). A preset's hosts count toward
+  the 64.
 - `image`: a registered image tag (M4-001); without one the org's default version.
 - `run_state`: `queued`, `running` or `stopped`. Admission sums the vCPU and memory of every
   running cloud workspace of the account against `ACCOUNT_VCPU_LIMIT` and
@@ -1014,7 +1017,9 @@ launched with, or `null`; `login_from` the workspace whose Claude login it copie
   missing or `null` is none. `prompt` is text of 1 to 32 KiB (32,768 bytes), not blank; `title`
   1-200 characters (trimmed); `agent` a harness id of 1-128 `[A-Za-z0-9_:.-]`, default
   `claude-code` with `login_from` (the unmodified Claude Code on the owner's copied login), else
-  `omp` (the sandbox image's harness; `POST /v1/threads` has no default); `permission_mode` one of
+  `omp` (the sandbox image's harness; `POST /v1/threads` has no default). The image's agents are
+  `claude-code`, `omp`, `codex` (`codex-acp`) and `teumi` (`teumi acp`, M4-009a); the app's
+  New workspace offers these four; `permission_mode` one of
   `plan`, `default`, `acceptEdits`, `bypassPermissions` (default `default`, capped by the runner's
   own mode as for any thread). Anything else is `400` and nothing is written. A `claude-code` task
   with `login_from` needs nothing more; any other task needs a model key: a `credentials` binding
@@ -1071,17 +1076,25 @@ sees, stores or forwards the resulting token: Claude Code keeps it in the `harne
   terminal and saves it to `/home/harness/.claude/laelaps/oauth-token`, mode 0600, for tasks and
   copies), `status` (`claude auth status --text`, with that token if there is one), `claude` (a
   session in `/workspace`, on that token if there is one), `continue` (`claude --continue`),
-  `logout` (`claude auth logout`) or `forget-token` (deletes the token file). Fixed commands,
-  never a shell line; anything else is `400`. `cols` 10-500 (default 80), `rows` 10-200
+  `logout` (`claude auth logout`) or `forget-token` (deletes the token file); and the other
+  agents' ChatGPT sign-ins (M4-009a, docs/ops/agents-in-workspaces.md): `codex-login`
+  (`codex login --device-auth`), `codex-status` (`codex login status`), `omp-login`
+  (`omp login openai-codex-device`), `teumi-login` (`teumi auth login --provider chatgpt`) and
+  `teumi-status` (`teumi auth status`), with `HOME=/home/harness`,
+  `CODEX_HOME=/home/harness/.codex` and nothing of Claude Code's (no `CLAUDE_CONFIG_DIR`, no
+  token). None signs in to a Claude plan. Their sign-ins stay in the harness user's home, in the
+  sleep backup, never in a checkpoint or a `login_from` copy. Fixed commands, never a shell
+  line; anything else is `400`. `cols` 10-500 (default 80), `rows` 10-200
   (default 24). The program runs as `harness` in a pseudo-terminal with
   `CLAUDE_CONFIG_DIR=/home/harness/.claude`, updates and optional telemetry off.
 - Frames: binary from the client is keystrokes; text from the client is JSON,
   `{"t":"in","data":"..."}` (keystrokes as text) or `{"t":"resize","cols":N,"rows":N}`. The
   server sends output as binary frames, then `{"t":"exit","code":N}` and closes. Closing the
   socket ends the program. While bytes flow the workspace stays awake.
-- The workspace needs Claude Code's hosts in `egress` (`@claude-code`) and the workspace must be
-  running (`409` otherwise). No credential binding may name `claude.ai`, `claude.com`,
-  `platform.claude.com`, `console.anthropic.com` or `sso.claude.com` (`400`). A model key bound on
+- The workspace needs Claude Code's hosts in `egress` (`@claude-code`; `@openai` for the other
+  agents' programs) and the workspace must be running (`409` otherwise). No credential binding
+  may name `claude.ai`, `claude.com`, `platform.claude.com`, `console.anthropic.com`,
+  `sso.claude.com`, `auth.openai.com` or `chatgpt.com` (`400`). A model key bound on
   `api.anthropic.com` replaces the sign-in's own header there (one or the other).
 
 #### Credential bindings (M4-004)

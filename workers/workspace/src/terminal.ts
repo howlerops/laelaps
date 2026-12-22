@@ -10,12 +10,15 @@
 // workspace and passes the request's own headers through), and keeps the token in its own config
 // directory (HARNESS_CLAUDE_DIR). This module never parses, logs or keeps any of the bytes.
 //
+// Since M4-009a the same terminal also runs the other agents' own ChatGPT sign-ins (Codex, omp,
+// Teumi: AGENT_PROGRAMS), in the same way.
+//
 // Frames: binary frames from the client are keystrokes; a text frame is JSON control,
 // `{"t":"in","data":"<text>"}` (keystrokes as text, for clients that only send strings) or
 // `{"t":"resize","cols":N,"rows":N}`. The server sends the terminal's output as binary frames,
 // then `{"t":"exit","code":N}` as text, then closes.
 
-import { CA_ENV, HARNESS_CLAUDE_DIR, HARNESS_TOKEN_FILE } from "./types";
+import { CA_ENV, HARNESS_CLAUDE_DIR, HARNESS_CODEX_HOME, HARNESS_TOKEN_FILE } from "./types";
 
 /** The Linux user every terminal program runs as: the user whose home holds Claude Code's login. */
 export const TERMINAL_USER = "harness";
@@ -51,7 +54,42 @@ export const TERMINAL_PROGRAMS: Readonly<Record<string, readonly string[]>> = {
   logout: ["claude", "auth", "logout"],
   "forget-token": ["rm", "-f", HARNESS_TOKEN_FILE],
 };
+
+/**
+ * The other agents' sign-in programs (M4-009a, docs/ops/agents-in-workspaces.md), each with a
+ * ChatGPT account, each the agent's own device-code flow: it prints a URL and a one-time code, the
+ * person opens the URL on their phone, signs in on OpenAI's pages and enters the code there, and
+ * the agent, polling from inside the sandbox, saves its own sign-in under the harness user's home
+ * (HARNESS_AGENT_DIRS, in the sleep backup). Fixed argv, as above.
+ *
+ * - `codex-login`: `codex login --device-auth` (the official Codex CLI's sign-in for a machine
+ *   without a browser), into CODEX_HOME;
+ * - `codex-status`: `codex login status`;
+ * - `omp-login`: `omp login openai-codex-device`, omp's headless (device-code) ChatGPT sign-in,
+ *   stored as its `openai-codex` provider; omp's plain `openai-codex` waits for a browser
+ *   redirect to localhost, which a phone cannot reach;
+ * - `teumi-login`: `teumi auth login --provider chatgpt` (without `--provider` Teumi signs in to a
+ *   Claude plan, which runs only through the unmodified Claude Code here);
+ * - `teumi-status`: `teumi auth status`, every provider's state with keys masked.
+ *
+ * No program here signs in to Anthropic or reads Claude Code's config dir, and none is given the
+ * Claude token (agentEnv).
+ */
+export const AGENT_PROGRAMS: Readonly<Record<string, readonly string[]>> = {
+  "codex-login": ["codex", "login", "--device-auth"],
+  "codex-status": ["codex", "login", "status"],
+  "omp-login": ["omp", "login", "openai-codex-device"],
+  "teumi-login": ["teumi", "auth", "login", "--provider", "chatgpt"],
+  "teumi-status": ["teumi", "auth", "status"],
+};
 export const DEFAULT_PROGRAM = "login";
+
+/** The argv of a program by name, Claude Code's or another agent's; none for anything else. */
+function programArgv(program: string): readonly string[] | undefined {
+  if (Object.hasOwn(TERMINAL_PROGRAMS, program)) return TERMINAL_PROGRAMS[program];
+  if (Object.hasOwn(AGENT_PROGRAMS, program)) return AGENT_PROGRAMS[program];
+  return undefined;
+}
 
 export const MIN_SIZE = 10;
 export const MAX_COLS = 500;
@@ -71,8 +109,8 @@ export interface TerminalSpec {
 /** Reads `program`, `cols` and `rows`; an error message for anything else. */
 export function parseTerminal(params: URLSearchParams): TerminalSpec | string {
   const program = params.get("program") ?? DEFAULT_PROGRAM;
-  const argv = Object.hasOwn(TERMINAL_PROGRAMS, program) ? TERMINAL_PROGRAMS[program] : undefined;
-  if (!argv) return `program must be one of ${Object.keys(TERMINAL_PROGRAMS).join(", ")}`;
+  const argv = programArgv(program);
+  if (!argv) return `program must be one of ${[...Object.keys(TERMINAL_PROGRAMS), ...Object.keys(AGENT_PROGRAMS)].join(", ")}`;
   const size = (name: string, fallback: number, max: number): number | string => {
     const raw = params.get(name);
     if (raw === null) return fallback;
@@ -86,13 +124,8 @@ export function parseTerminal(params: URLSearchParams): TerminalSpec | string {
   return { program, argv: [...argv], cols, rows };
 }
 
-/**
- * The environment of a terminal program (exec() inherits only PATH from the container). Claude
- * Code keeps everything, its login included, in HARNESS_CLAUDE_DIR; it does not update itself
- * (the image pins its version) and sends no optional telemetry. With the outbound handler on,
- * the usual CA variables point at the runtime's CA, as the runner's start env does.
- */
-export function terminalEnv(outbound: boolean): Record<string, string> {
+/** What every terminal program gets: the harness user's home and a plain terminal. */
+function baseEnv(outbound: boolean): Record<string, string> {
   return {
     HOME: "/home/harness",
     USER: TERMINAL_USER,
@@ -102,12 +135,36 @@ export function terminalEnv(outbound: boolean): Record<string, string> {
     LANG: "C.UTF-8",
     RUSTUP_HOME: "/opt/rustup",
     CARGO_HOME: "/opt/cargo",
+    ...(outbound ? CA_ENV : {}),
+  };
+}
+
+/**
+ * The environment of a terminal program (exec() inherits only PATH from the container). Claude
+ * Code keeps everything, its login included, in HARNESS_CLAUDE_DIR; it does not update itself
+ * (the image pins its version) and sends no optional telemetry. With the outbound handler on,
+ * the usual CA variables point at the runtime's CA, as the runner's start env does. Another
+ * agent's program (AGENT_PROGRAMS) gets agentEnv instead.
+ */
+export function terminalEnv(outbound: boolean, program: string = DEFAULT_PROGRAM): Record<string, string> {
+  if (Object.hasOwn(AGENT_PROGRAMS, program)) return agentEnv(outbound);
+  return {
+    ...baseEnv(outbound),
     CLAUDE_CONFIG_DIR: HARNESS_CLAUDE_DIR,
     DISABLE_AUTOUPDATER: "1",
     DISABLE_UPDATES: "1",
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-    ...(outbound ? CA_ENV : {}),
   };
+}
+
+/**
+ * The environment of another agent's sign-in program (M4-009a): Codex's home named outright,
+ * omp's and Teumi's state under HOME by default. Nothing of Claude Code: no CLAUDE_CONFIG_DIR, no
+ * CLAUDE_CODE_OAUTH_TOKEN, no token file. (`sm claude-exec` puts the token into `claude`'s own
+ * environment only; this terminal never holds it.)
+ */
+export function agentEnv(outbound: boolean): Record<string, string> {
+  return { ...baseEnv(outbound), CODEX_HOME: HARNESS_CODEX_HOME };
 }
 
 /** A program running in a pseudo-terminal in the sandbox (SandboxPort.terminal). */

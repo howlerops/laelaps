@@ -1,6 +1,8 @@
 // A workspace's terminal, line by line (M7-012a; client-api.md §5.18 Terminal, docs/ops/harness-login.md
-// "Your steps"): enough for Claude Code's own sign-in from a phone. It opens one of the hub's fixed
-// programs (`login`, `setup-token`, `status`) with a one-use ticket, shows the output as plain text
+// "Your steps"): enough for Claude Code's own sign-in from a phone, and the other agents' (M4-009a,
+// docs/ops/agents-in-workspaces.md). It opens one of the hub's fixed programs (`login`,
+// `setup-token`, `status`, `codex-login`, `codex-status`, `omp-login`, `teumi-login`,
+// `teumi-status`) with a one-use ticket, shows the output as plain text
 // (ui/terminal.ts applies and drops the escape sequences), turns the URLs Claude Code prints into
 // links that open in the browser, and sends what is typed in one line, then Return.
 //
@@ -24,13 +26,27 @@ const TITLE: Record<TerminalProgram, string> = {
   login: "Sign in to Claude",
   "setup-token": "Save sign-in for tasks",
   status: "Sign-in status",
+  "codex-login": "Sign in to Codex",
+  "codex-status": "Codex sign-in status",
+  "omp-login": "Sign in to oh-my-pi",
+  "teumi-login": "Sign in to Teumi",
+  "teumi-status": "Teumi sign-in status",
 };
+
+/** The other agents' device sign-in (M4-009a): a link and a one-time code, entered on OpenAI's page. */
+const DEVICE_HELP =
+  "prints a sign-in link and a one-time code. Open the link, sign in with your ChatGPT account and enter the code there; this terminal finishes by itself. The sign-in stays in this workspace.";
 
 const HELP: Record<TerminalProgram, string> = {
   login: "Claude Code prints a sign-in link. Open it, sign in with your Claude account, and if the page shows a code, paste it below and press Send.",
   "setup-token":
     "Claude Code prints a second sign-in link. Open it, approve, and paste the code below. Laelaps saves the sign-in in this workspace for tasks and for new workspaces that copy it; it is never shown here.",
   status: "Which sign-in Claude Code uses in this workspace, and until when.",
+  "codex-login": `Codex ${DEVICE_HELP}`,
+  "codex-status": "Whether Codex is signed in in this workspace.",
+  "omp-login": `oh-my-pi ${DEVICE_HELP}`,
+  "teumi-login": `Teumi ${DEVICE_HELP}`,
+  "teumi-status": "Which providers Teumi is signed in to in this workspace, keys masked.",
 };
 
 /** Keys a phone keyboard has no way to type: Claude Code's menus take arrows and Return. */
@@ -167,7 +183,7 @@ export function Terminal(props: { id: string; program: TerminalProgram }) {
       write(decoder.decode());
       if (exited) return;
       state.set("Closed");
-      if (!heard) problem.set("The terminal did not open. The workspace must be running with Claude Code's hosts allowed, and only the person who made it can open it.");
+      if (!heard) problem.set("The terminal did not open. The workspace must be running with the agent's hosts allowed, and only the person who made it can open it.");
     };
   };
   void connect();

@@ -35,6 +35,12 @@ check_pins() {
   [[ "$(arg CLAUDE_CODE_KEY_FINGERPRINT)" == "31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE" ]] \
     || fail "CLAUDE_CODE_KEY_FINGERPRINT is not Anthropic's release signing key"
   grep -q 'VALIDSIG' "$dockerfile" || fail "the Dockerfile must check Claude Code's signed manifest"
+  [[ "$(arg TEUMI_VERSION)" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+    || fail "TEUMI_VERSION must be an exact version, got '$(arg TEUMI_VERSION)'"
+  [[ "$(arg TEUMI_SHA256)" =~ ^[0-9a-f]{64}$ ]] || fail "TEUMI_SHA256 is not a sha256"
+  grep -q 'TEUMI_SHA256}  ' "$dockerfile" || fail "the Dockerfile must check Teumi's tarball against TEUMI_SHA256"
+  grep -q '"@openai/codex": "[0-9]*\.[0-9]*\.[0-9]*"' "$here/adapters/package.json" \
+    || fail "adapters/package.json must pin @openai/codex to an exact version"
   grep -q 'sha256sum -c' "$dockerfile" || fail "the Dockerfile does not check sha256 sums"
   grep -q 'npm ci --ignore-scripts' "$dockerfile" || fail "adapters must install with npm ci --ignore-scripts"
   grep -q 'CMD \["sm", "--host", "sandbox"\]' "$dockerfile" || fail "CMD must be sm --host sandbox"
@@ -60,10 +66,11 @@ Workspace image build plan
   base:      $(arg BASE_IMAGE)
   rust:      $(arg RUST_VERSION) via rustup-init $(arg RUSTUP_VERSION) (sha256 $(arg RUSTUP_INIT_SHA256))
   bun:       $(arg BUN_IMAGE)
-  adapters:  npm ci --ignore-scripts from adapters/package-lock.json (claude-agent-acp, codex-acp, omp)
+  adapters:  npm ci --ignore-scripts from adapters/package-lock.json (claude-agent-acp, codex-acp, omp, codex)
   claude:    Claude Code $(arg CLAUDE_CODE_VERSION) linux-x64, manifest signed by $(arg CLAUDE_CODE_KEY_FINGERPRINT), sha256 from the manifest
+  teumi:     Teumi $(arg TEUMI_VERSION) x86_64-unknown-linux-gnu, the teumi binary only (sha256 $(arg TEUMI_SHA256))
   sm:        bin/sm (x86_64-unknown-linux-musl, built in CI, sha256 passed as SM_SHA256)
-  users:     runner (owns /home/runner/.sm, 0700), harness (owns /workspace and /home/harness/.claude, 0700)
+  users:     runner (owns /home/runner/.sm, 0700), harness (owns /workspace and /home/harness/{.claude,.codex,.omp,.teumi,.config/teumi}, 0700)
   cmd:       sm --host sandbox
   steps:     docker buildx build --platform linux/amd64 --build-arg SM_SHA256=... --load -t <tag>
              syft <tag> -o spdx-json > sbom.spdx.json
@@ -94,6 +101,14 @@ case "${1:-}" in
       || fail "/home/harness/.claude must be owned by harness, mode 700 (M4-008b)"
     docker run --rm --user harness -e HOME=/tmp -e CLAUDE_CONFIG_DIR=/tmp/c -e DISABLE_AUTOUPDATER=1 \
       --entrypoint claude "$tag" --version
+    # The other agents (M4-009a): each runs as harness, and each has its state dir.
+    docker run --rm --user harness -e HOME=/tmp -e CODEX_HOME=/tmp/codex --entrypoint codex "$tag" --version
+    docker run --rm --user harness -e HOME=/tmp --entrypoint teumi "$tag" --version
+    docker run --rm --user harness -e HOME=/tmp --entrypoint omp "$tag" --version
+    for dir in .codex .omp .teumi .config/teumi; do
+      docker run --rm --user root --entrypoint stat "$tag" -c '%U %a' "/home/harness/$dir" | grep -qx 'harness 700' \
+        || fail "/home/harness/$dir must be owned by harness, mode 700 (M4-009a)"
+    done
     syft "$tag" -o spdx-json > "$here/sbom.spdx.json"
     echo "built $tag (sm sha256 $sum); SBOM at images/workspace/sbom.spdx.json"
     ;;

@@ -130,3 +130,84 @@ test("a repo that is not owner/name is refused before any request", async () => 
   await app.waitFor("id:new-workspace-message");
   expect(posts(app, "/v1/workspaces").length).toBe(0);
 });
+
+// ---- the other agents (M4-009a) ---------------------------------------------------------------
+
+const OPENAI = ["api.openai.com", "auth.openai.com", "chatgpt.com"];
+const codexHome = { ...home, workspace_id: "ws_codex", name: "codex-home", egress: OPENAI, machine_id: "mch_ws_codex" };
+const agentNetwork = (extra: Record<string, Stub> = {}) =>
+  wide({
+    [`GET ${HUB}/v1/workspaces`]: { body: { workspaces: [codexHome, copy, home] } },
+    [`GET ${HUB}/v1/workspaces/ws_codex`]: { body: codexHome },
+    [`POST ${HUB}/v1/workspaces/ws_codex/terminal-ticket`]: { status: 201, body: { ticket: "tkt_2", expires_at: "2026-12-22T00:01:00Z" } },
+    ...extra,
+  });
+
+test("New workspace: the agent follows the sign-in until one is picked, and its hosts follow it", async () => {
+  const created = { status: 201, body: { workspace: made, runner: {} } };
+  const app = await open("../App.tsx", wide({ [`POST ${HUB}/v1/workspaces`]: created }));
+  await app.press("id:workspaces-open");
+  await app.press("id:workspace-new");
+  await app.waitFor("id:workspace-name");
+  // With the sign-in the others copy, Claude Code; with none, the hub's default (oh-my-pi).
+  await app.waitUntil(() => app.accessibility("id:workspace-agent-claude-code")?.selected === true);
+  await app.press("id:login-from-none");
+  await app.waitUntil(() => app.accessibility("id:workspace-agent-omp")?.selected === true);
+  await app.press("id:workspace-agent-codex");
+  await app.waitUntil(() => app.accessibility("id:workspace-agent-codex")?.selected === true);
+  expect(app.accessibility("id:workspace-agent-omp")?.selected).toBe(false);
+  await app.type("id:workspace-name", "codex-home");
+  await app.type("id:workspace-prompt", "Add a test");
+  await app.press("id:workspace-create");
+  await app.waitFor("id:workspace-page-ws_new");
+  expect(JSON.parse(posts(app, "/v1/workspaces")[0].body ?? "{}")).toEqual({
+    name: "codex-home",
+    egress: ["@openai"],
+    task: { prompt: "Add a test", agent: "codex" },
+  });
+});
+
+test("a workspace that reaches OpenAI offers Codex, oh-my-pi and Teumi sign-ins; one opens the terminal", async () => {
+  const app = await open("../App.tsx", agentNetwork());
+  await app.press("id:workspaces-open");
+  await app.press("id:workspace-ws_codex");
+  for (const program of ["codex-login", "codex-status", "omp-login", "teumi-login", "teumi-status"]) {
+    await app.waitFor(`id:terminal-${program}`);
+  }
+  await app.press("id:terminal-codex-login");
+  await app.waitFor("id:terminal-page-codex-login");
+  await app.waitFor("text:Sign in to Codex");
+  await app.waitUntil(() => posts(app, "/v1/workspaces/ws_codex/terminal-ticket").length === 1);
+  expect(app.texts().some((t) => t.includes("tkt_2"))).toBe(false);
+});
+
+test("a workspace made for Claude Code says it cannot reach OpenAI's sign-in", async () => {
+  const app = await open("../App.tsx", wide());
+  await app.press("id:workspaces-open");
+  await app.press("id:workspace-ws_home");
+  await app.waitFor("id:terminal-login");
+  await app.waitFor("text:This workspace cannot reach OpenAI's sign-in. Make one with Codex, oh-my-pi or Teumi as its agent.");
+  expect(app.shows("id:terminal-codex-login")).toBe(false);
+});
+
+test("a new task here asks for the picked agent on the workspace's machine, and shows a refusal", async () => {
+  const refused = { status: 403, body: { error: "forbidden", message: "only the workspace's owner may run tasks there" } };
+  const app = await open("../App.tsx", agentNetwork({ [`POST ${HUB}/v1/threads`]: refused }));
+  await app.press("id:workspaces-open");
+  await app.press("id:workspace-ws_codex");
+  await app.waitFor("id:workspace-new-task");
+  // No Claude Code hosts here: oh-my-pi until another is picked.
+  await app.waitUntil(() => app.accessibility("id:task-agent-omp")?.selected === true);
+  await app.press("id:task-agent-teumi");
+  await app.type("id:task-prompt", "Fix the build");
+  await app.press("id:task-start");
+  await app.waitUntil(() => posts(app, "/v1/threads").length === 1);
+  expect(JSON.parse(posts(app, "/v1/threads")[0].body ?? "{}")).toEqual({
+    machine_id: "mch_ws_codex",
+    agent: "teumi",
+    workspace: { path: "/workspace", spawn: "same_dir" },
+    prompt: { parts: [{ type: "text", text: "Fix the build" }] },
+  });
+  await app.waitFor("text:The hub refused it (403): only the workspace's owner may run tasks there.");
+  expect(app.shows("id:workspace-page-ws_codex")).toBe(true);
+});

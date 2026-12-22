@@ -22,7 +22,7 @@ phase_order: [P0, P1, P2, P3, P4, P5, P6, P7]
 milestone_order: [M0, M1a, M1b, M2, M2b, M3, M4, M5, M5c, M5b, M6, M7] # M7 = rev 7 proposal (docs/PLAN-rev7-omp-herdr-nsh.md)
 # The current goal (docs/goals/cloud-only.md, Jacob 2026-12-19): start a task from the phone with no computer, end at one PR per
 # changed repo. These items go first, in this order, ahead of phase order.
-goal: { name: cloud-only, doc: docs/goals/cloud-only.md, order: [M4-002, M1A-010, M4-004, M1A-010b, M4-003, M6-001, M6-001b, M1A-012, M1A-011, M4-008b, M4-008c, M4-007b, M7-012a, M7-012] }
+goal: { name: cloud-only, doc: docs/goals/cloud-only.md, order: [M4-002, M1A-010, M4-004, M1A-010b, M4-003, M6-001, M6-001b, M1A-012, M1A-011, M4-008b, M4-008c, M4-007b, M7-012a, M4-009a, M7-012] }
 items:
   # ════════════════════════ M0 — foundations, specs, tracer bullet; Workspace DO + sandbox spikes ════════════════════════
   - id: M0-001
@@ -5920,6 +5920,57 @@ items:
       - 'cargo test -p runner --lib claude_code'
       - 'cargo test -p runner --test claude_code_bridge'
       - 'cargo test -p runner --test discovery'
+
+  - id: M4-009a
+    title: 'oh-my-pi, Codex and Teumi as first-class agents in cloud workspaces, each signed in once with ChatGPT in the workspace''s own terminal'
+    milestone: M4
+    phase: P4
+    owner: worker
+    deps: [M4-008b, M4-008c, M7-012a]
+    status: done
+    blocked_on: null
+    evidence: 'Jacob 2026-12-22: "can we also make it work natively with oh my pi, our own agent teumi (howlerops/teumi) and codex too?". Built: image adds the official Codex CLI (@openai/codex 0.179.0 in adapters/package.json and package-lock.json with integrity; no install script, its native binary is the optional dep @openai/codex-linux-x64, an alias of @openai/codex@0.179.0-linux-x64, installed by npm ci --ignore-scripts and found by bin/codex.js; linked to /usr/local/bin/codex) and Teumi v0.1.8 (release tarball pinned by sha256 8a65947c...9193, only the teumi binary installed, not teumi-app-tui which needs glibc 2.43); harness state dirs /home/harness/.codex, .omp, .teumi, .config/teumi made as harness 0700; build.sh pins TEUMI_VERSION/TEUMI_SHA256 and @openai/codex, smoke checks codex/teumi/omp --version as harness and the dirs'' owner and mode. Runner: harness table row teumi (teumi acp); in a sandbox every harness but claude-code has CLAUDE_CODE_OAUTH_TOKEN removed, codex gets CODEX_HOME=/home/harness/.codex, teumi TEUMI_DEFAULT_PROVIDER=chatgpt (its default anthropic would want a Claude login). Hub: egress preset @openai = api.openai.com, auth.openai.com, chatgpt.com (one preset for the three agents: same hosts, read in codex-rs rust-v0.179.0 login and model-provider-info, omp pi-ai 19.6.1 openai-codex.ts and pi-catalog, Teumi 0.1.8 teumi-core auth.rs and teumi-providers), counted toward the 64; no credential binding on auth.openai.com or chatgpt.com; terminal AGENT_PROGRAMS codex-login (codex login --device-auth), codex-status (codex login status), omp-login (omp login openai-codex-device: omp''s plain openai-codex waits for a localhost redirect a phone cannot reach), teumi-login (teumi auth login --provider chatgpt), teumi-status (teumi auth status), owner only as before. Workspace Worker: the same AGENT_PROGRAMS with agentEnv (HOME and CODEX_HOME, nothing of Claude Code''s); SLEEP_DIRS gain the four agent dirs, made as harness 0700 before a sleep when an older image lacks them (SLEEP_PREPARE_SCRIPT); exports and login_from still move only the Claude token file. App: New workspace agent picker (Claude Code, oh-my-pi, Codex, Teumi; Claude Code with a sign-in source, else the hub''s default), egress following the picked agent (@claude-code or @openai, unchanged until one is picked), task.agent once picked; the Workspace page lists Sign in to Codex, Codex sign-in status, Sign in to oh-my-pi, Sign in to Teumi, Teumi sign-in status when the workspace reaches OpenAI, and New task here (agent picker and prompt, POST /v1/threads on the workspace''s machine in /workspace), so a ChatGPT sign-in made there can run tasks. Docs: docs/ops/agents-in-workspaces.md (each agent''s sign-in, where it lives, sleep backup, never a Claude plan through another agent, Teumi''s reuse offer never used, OpenAI sign-ins not copied: pending a decision, one session per machine and rotating refresh tokens), harness-login.md, client-api §5.18. Checks: clippy clean; cargo test hub, runner, sidecar, protocol 1,444 passed; hub gzip 1,029,066 (unchanged); Workspace Worker typecheck and vitest 186 passed. Not run: the image build (CI), nsh check/test (nsh not installed; esbuild parses the changed UI files), any real sign-in or task with codex-acp, omp or teumi acp. Open decision: threads with codex, omp or teumi on a cloud workspace machine are not owner-only (guard_thread restricts claude-code and copies only).'
+    paths:
+      - 'images/workspace/Dockerfile'
+      - 'images/workspace/build.sh'
+      - 'images/workspace/adapters/package.json'
+      - 'images/workspace/adapters/package-lock.json'
+      - 'crates/runner/src/harness/mod.rs'
+      - 'crates/runner/tests/discovery.rs'
+      - 'crates/hub/src/workspaces/create.rs'
+      - 'crates/hub/src/workspaces/terminal.rs'
+      - 'crates/hub/src/credentials/mod.rs'
+      - 'crates/hub/tests/credentials.rs'
+      - 'workers/workspace/src/terminal.ts'
+      - 'workers/workspace/src/types.ts'
+      - 'workers/workspace/src/core.ts'
+      - 'workers/workspace/test/terminal.test.ts'
+      - 'workers/workspace/test/sleep.test.ts'
+      - 'workers/workspace/test/login.test.ts'
+      - 'ui/hub.ts'
+      - 'ui/screens/Workspaces.tsx'
+      - 'ui/screens/Terminal.tsx'
+      - 'ui/tests/workspaces.test.ts'
+      - 'ui/tests/workspace-screens.test.tsx'
+      - 'docs/ops/agents-in-workspaces.md'
+      - 'docs/ops/harness-login.md'
+      - 'docs/specs/client-api.md'
+    context:
+      - 'docs/ops/harness-login.md'
+      - 'docs/ops/agents-in-workspaces.md'
+    acceptance:
+      - 'The workspace image has the official Codex CLI and Teumi pinned (npm integrity; tarball sha256) beside omp and codex-acp, and the runner finds omp, codex and teumi as harnesses in a sandbox with their state under /home/harness'
+      - 'The owner signs in to Codex, oh-my-pi and Teumi with a ChatGPT account in the workspace terminal through fixed programs (and checks Codex and Teumi status), from the app; no program signs in to a Claude plan, and none of them, nor any harness but claude-code, gets CLAUDE_CODE_OAUTH_TOKEN or Claude Code''s config dir'
+      - 'The sign-ins survive sleep and wake (sleep backup) and are never in a checkpoint, an export or a login_from copy'
+      - 'Egress preset @openai with the hosts confirmed in the agents'' source; OpenAI''s sign-in hosts cannot be bound'
+    verify:
+      - 'cd workers/workspace && npx vitest run'
+      - 'cargo test -p hub --lib workspaces'
+      - 'cargo test -p hub --test credentials'
+      - 'cargo test -p runner --test discovery'
+      - 'cd ui && nsh test tests/workspaces.test.ts'
+      - 'cd ui && nsh test tests/workspace-screens.test.tsx'
+      - 'images/workspace/build.sh --dry-run'
 
   - id: M4-008
     title: 'Auto-allow presets evaluated in the sidecar'

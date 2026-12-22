@@ -8,6 +8,7 @@ import { EXPORT_SCRIPT, IMPORT_SCRIPT, WorkspaceCore, type KvStore, type LoginSo
 import { FakeSandbox } from "../src/fake";
 import type { Env, WorkspaceDO } from "../src/index";
 import {
+  HARNESS_AGENT_DIRS,
   HARNESS_CLAUDE_DIR,
   HARNESS_TOKEN_FILE,
   LOGIN_EXPORT_DIR,
@@ -108,6 +109,28 @@ describe("exportLogin", () => {
     expect(ok(await source.loginStatus({}))).toMatchObject({ present: true });
     const out = ok(await source.exportLogin({}));
     expect(out).toMatchObject({ temporary: false, handle: { dir: HARNESS_CLAUDE_DIR } });
+  });
+
+  it("never carries the other agents' sign-ins: only the Claude token file moves (M4-009a)", async () => {
+    // Codex, omp and Teumi keep their ChatGPT sign-ins in their own dirs, which the sleep backup
+    // holds; a copy takes the Claude Code config dir's backup alone, and the scripts name no
+    // other dir. OpenAI sign-ins are not copied between workspaces.
+    for (const dir of HARNESS_AGENT_DIRS) {
+      expect(EXPORT_SCRIPT).not.toContain(dir);
+      expect(IMPORT_SCRIPT).not.toContain(dir);
+    }
+    expect(EXPORT_SCRIPT).not.toMatch(/codex|\.omp|teumi/);
+    expect(IMPORT_SCRIPT).not.toMatch(/codex|\.omp|teumi/);
+    const { source, sourcePort, clock, target, targetPort, sourceName } = pair();
+    ok(await source.start({ image: IMG, sleepAfterMs: 30_000 }));
+    sourcePort.files.add(HARNESS_TOKEN_FILE);
+    clock.now += 30_000;
+    await source.onAlarm();
+    const out = ok(await source.exportLogin({}));
+    expect(out.handle.dir).toBe(HARNESS_CLAUDE_DIR);
+    ok(await target.start({ image: IMG, loginFrom: sourceName }));
+    // One restore, of the Claude Code config dir's backup, into the import dir.
+    expect([...targetPort.restoredTo.entries()]).toEqual([[out.handle.id, LOGIN_IMPORT_DIR]]);
   });
 
   it("asleep without a token: refused", async () => {

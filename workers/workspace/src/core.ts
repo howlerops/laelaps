@@ -22,6 +22,7 @@ import {
   MAX_SLEEP_AFTER_MS,
   MIN_SLEEP_AFTER_MS,
   SLEEP_DIRS,
+  SLEEP_PREPARE_SCRIPT,
   SLEEP_RETRY_MS,
   START_MODES,
   WAKE_MARKER,
@@ -628,10 +629,11 @@ export class WorkspaceCore {
       await this.scheduler?.setAlarm(at);
       return;
     }
-    // An image built before a directory joined SLEEP_DIRS (Claude Code's, M4-008b) may lack it,
+    // An image built before a directory joined SLEEP_DIRS (Claude Code's, M4-008b; the other
+    // agents', M4-009a) may lack it,
     // and a backup of a missing directory fails: make sure each exists, or the workspace would
     // never sleep. Best effort; a real failure shows in the backup below.
-    await this.port.exec(["mkdir", "-p", ...SLEEP_DIRS], {}).catch(() => undefined);
+    await this.port.exec(["sh", "-c", SLEEP_PREPARE_SCRIPT], {}).catch(() => undefined);
     // What `loginStatus` answers while asleep (M4-008c).
     await this.lookForLogin().catch(() => undefined);
     p = await this.load();
@@ -794,7 +796,7 @@ export class WorkspaceCore {
       this.requireRunning();
       const p = await this.active();
       return this.port.terminal(spec.argv, {
-        env: terminalEnv((p.egress?.length ?? 0) > 0),
+        env: terminalEnv((p.egress?.length ?? 0) > 0, spec.program),
         cwd: TERMINAL_CWD,
         user: TERMINAL_USER,
         cols: spec.cols,
