@@ -365,6 +365,35 @@ describe("Workspace DO: credentials go to the outbound handler only", () => {
     expect(err(await s.exec({ cmd: ["env"], env: { ANTHROPIC_API_KEY: FAKE_ANT } })).code).toBe("invalid_argument");
   });
 
+  it("takes the repo plan (SM_REPOS, M4-003) in the env, and still refuses a token beside it", async () => {
+    const plan = JSON.stringify([
+      { repo: "acme/app", issue: 12, dir: "app", work_branch: "sm/fix-login" },
+      { repo: "other/app", branch: "release-1.0", dir: "other-app", work_branch: "sm/fix-login" },
+    ]);
+    expect(keyShaped("SM_REPOS", plan)).toBe(false);
+    const s = ws();
+    ok(await s.start({ image: IMG, env: { ...RUNNER_ENV, SM_REPOS: plan }, egress: ["github.com", "api.github.com"], credentials: [GH_RULE, GIT_RULE] }));
+    await runInDurableObject(s, (inst: WorkspaceDO) => {
+      const startEnv = (inst.port as FakeSandbox).env ?? {};
+      expect(startEnv.SM_REPOS).toBe(plan);
+      assertNoKeys(
+        "start env with SM_REPOS",
+        Object.entries(startEnv)
+          .map(([k, v]) => `${k}=${v}`)
+          .join("\n"),
+      );
+    });
+    // A token smuggled into the plan, or next to it, is refused as any key-shaped value is.
+    const smuggled = JSON.stringify([{ repo: "acme/app", dir: "app", work_branch: "sm/x", token: FAKE_GH }]);
+    expect(keyShaped("SM_REPOS", smuggled)).toBe(true);
+    const extras: Record<string, string>[] = [{ SM_REPOS: smuggled }, { SM_REPOS: plan, GH_TOKEN: FAKE_GH }];
+    for (const extra of extras) {
+      const e = err(await ws().start({ image: IMG, env: { ...RUNNER_ENV, ...extra } }));
+      expect(e.code).toBe("invalid_argument");
+      expect(e.message).not.toContain(FAKE_GH);
+    }
+  });
+
   it("keeps egress fully off without an allowlist or rules, as before", async () => {
     const s = ws();
     ok(await s.start({ image: IMG }));

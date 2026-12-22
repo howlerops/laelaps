@@ -11,11 +11,13 @@ changed.
 1. **Pick:** the app's new-workspace screen takes a name, one or more repos (each with an
    optional branch or issue), a size and the extra hosts the work may reach.
 2. **Create:** `POST /v1/workspaces` stores the workspace and admits it against the account's
-   container limits (M4-002, done). The repo list is stored with it (M4-003).
+   container limits (M4-002, done). The repo list is stored with it (M4-003, done).
 3. **Clone:** the sandbox starts with egress off. The outbound handler lets through github.com
    and api.github.com, plus the hosts asked for. It injects the GitHub token for the chosen repos
-   only (M4-004). The runner clones each repo into `/workspace/<repo>` on a branch
-   `sm/<slug>`. A repo given with an issue seeds the first prompt from it.
+   only (M4-004; the create's `github` field binds it). The runner clones each repo into
+   `/workspace/<repo>` (`<owner>-<repo>` when two share a name) on a branch `sm/<slug>`. A repo
+   given with an issue seeds the first prompt from it (the runner's `~/.sm/repos/seed.md`, sent
+   by the task launcher, M4-007).
 4. **Work:** omp (in the image, M7-011a) runs the prompt. The model key is injected at the edge
    in the same way, so it never sits in the sandbox env or files. The workspace stays awake while
    a run or an approval is open (M1A-010). It is backed up after each turn (M1A-012) and sleeps

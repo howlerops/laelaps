@@ -7,7 +7,7 @@
 //! | `POST /v1/workspaces/{id}/runner` `{image?, instance?, sleep_after_ms?}` | session token, admin; audited: starts the sandbox runner with a new short-lived credential (M1A-016) |
 //! | `DELETE /v1/workspaces/{id}/runner`              | session token, admin; audited: stops it and revokes its credential |
 //! | `POST /v1/workspaces/{id}/runner/wake`           | session token, admin; audited: wakes a sleeping workspace with a new credential, keeping the runner's resume token (M0-011) |
-//! | `POST /v1/workspaces` `{name, image?, instance?, egress?, sleep_after_ms?}` | session token, admin; audited: stores a cloud workspace and starts it, or `429` with its queue place (M4-002) |
+//! | `POST /v1/workspaces` `{name, image?, instance?, egress?, sleep_after_ms?, credentials?, repos?, github?}` | session token, admin; audited: stores a cloud workspace (from GitHub repos, M4-003) and starts it, or `429` with its queue place (M4-002) |
 //! | `GET /v1/workspaces`                             | session token, viewer: the org's cloud workspaces |
 //! | `GET /v1/workspaces/{id}`                        | session token, viewer                        |
 //! | `POST /v1/workspaces/{id}/start`                 | session token, admin: starts a queued or stopped workspace (admission first) |

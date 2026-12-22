@@ -1,0 +1,468 @@
+//! The repos a cloud workspace is made from (M4-003), cloned by the runner in the sandbox.
+//!
+//! The hub hands the plan over as [`REPOS_ENV`] (`SM_REPOS`) at every start and wake: a JSON
+//! array of `{repo, branch?, issue?, dir, work_branch}` (`hub::workspaces::repos::RepoPlan`).
+//! [`prepare`] clones each repo that is not there yet into `<root>/<dir>`
+//! (`git clone [--branch <branch>] https://github.com/<owner>/<repo>.git`), checks out its work
+//! branch (`git checkout -B <work_branch>`), and leaves a clone that is already there as it is
+//! (a wake restores `/workspace`). Git runs with `GIT_TERMINAL_PROMPT=0`, no credential helper and
+//! no credential in its URL, arguments or environment: the Workspace DO's outbound handler adds
+//! the GitHub token at the edge, for the chosen repos' paths only (M4-004). A clone that fails is
+//! recorded and the others go on.
+//!
+//! Repos given with an issue have it read from `api.github.com` (title, body, link) and turned
+//! into the workspace's first prompt ([`seed_prompt`]), written once to `<meta>/seed.md`; the
+//! task launcher (M4-007) sends it. `<meta>/repos.json` records what became of each repo.
+
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+/// The env var the hub puts the plan in.
+pub const REPOS_ENV: &str = "SM_REPOS";
+/// The file the first prompt is written to, under the meta directory.
+pub const SEED_FILE: &str = "seed.md";
+/// The file each repo's result is written to, under the meta directory.
+pub const REPORT_FILE: &str = "repos.json";
+const BODY_MAX_CHARS: usize = 20_000;
+const REASON_MAX_CHARS: usize = 300;
+
+/// One repo of the plan, as the hub sends it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepoPlan {
+    /// `owner/name`.
+    pub repo: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue: Option<u32>,
+    /// The directory under the workspace root.
+    pub dir: String,
+    /// The branch checked out after the clone.
+    pub work_branch: String,
+}
+
+/// Reads the plan from [`REPOS_ENV`]'s value.
+pub fn parse_plan(text: &str) -> Result<Vec<RepoPlan>, String> {
+    serde_json::from_str(text).map_err(|e| format!("{REPOS_ENV} is not a repo plan: {e}"))
+}
+
+/// The plan in the environment: `None` when [`REPOS_ENV`] is unset or empty.
+pub fn plan_from_env(
+    lookup: impl Fn(&str) -> Option<String>,
+) -> Option<Result<Vec<RepoPlan>, String>> {
+    lookup(REPOS_ENV)
+        .filter(|text| !text.trim().is_empty())
+        .map(|text| parse_plan(&text))
+}
+
+fn plain(text: &str, extra: &[u8]) -> bool {
+    !text.is_empty()
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b) || extra.contains(&b))
+}
+
+fn safe_branch(branch: &str) -> bool {
+    !branch.is_empty()
+        && branch.len() <= 255
+        && !branch.starts_with(['-', '/', '.'])
+        && !branch.contains("..")
+        && !branch
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || "~^:?*[\\".contains(c))
+}
+
+/// Why an entry cannot be used (the hub checks the same and more; this guards the paths and
+/// arguments the runner builds from it).
+fn entry_problem(entry: &RepoPlan) -> Option<&'static str> {
+    let repo_ok = entry.repo.split_once('/').is_some_and(|(owner, name)| {
+        plain(owner, b"") && plain(name, b"") && name != "." && name != ".."
+    });
+    if !repo_ok {
+        return Some("repo is not owner/name");
+    }
+    if !plain(&entry.dir, b"") || entry.dir.starts_with(['.', '-']) {
+        return Some("dir is not a plain directory name");
+    }
+    if entry.branch.as_deref().is_some_and(|b| !safe_branch(b)) || !safe_branch(&entry.work_branch)
+    {
+        return Some("branch is not a safe branch name");
+    }
+    None
+}
+
+/// Runs git (`args` as given, after `git`). The real one is [`CommandGit`]; tests use a fake.
+pub trait Git {
+    /// Runs `git <args>`; the error is a short reason (git's last line of stderr).
+    fn run(&self, args: &[String]) -> Result<(), String>;
+}
+
+/// A GitHub issue, as the seed prompt uses it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Issue {
+    pub title: String,
+    pub body: String,
+    pub html_url: String,
+}
+
+/// Reads issues. The real one is [`GithubIssues`]; tests use a fake.
+pub trait Issues {
+    /// `GET https://api.github.com/repos/<repo>/issues/<number>`, with no credential of its own.
+    fn issue(&self, repo: &str, number: u32) -> Result<Issue, String>;
+}
+
+/// What became of one repo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    /// Cloned now (and on its work branch).
+    Cloned,
+    /// Already there (a wake, or a second start): left as it is.
+    Present,
+    /// Not cloned, and why.
+    Failed(String),
+}
+
+/// One repo's result.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepoResult {
+    pub plan: RepoPlan,
+    pub outcome: Outcome,
+    /// The issue, read or not (`None`: no issue, or the seed was already written).
+    pub issue: Option<Result<Issue, String>>,
+}
+
+/// What [`prepare`] did: each repo's result and the first prompt, if issues seeded one now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Prepared {
+    pub repos: Vec<RepoResult>,
+    pub seed: Option<String>,
+}
+
+impl Prepared {
+    /// `repos.json`: each repo with `status` `cloned`, `present` or `failed` (and `reason`).
+    pub fn report(&self) -> Value {
+        let repos: Vec<Value> = self
+            .repos
+            .iter()
+            .map(|r| {
+                let mut out = json!({ "repo": r.plan.repo, "dir": r.plan.dir });
+                let (status, reason) = match &r.outcome {
+                    Outcome::Cloned => ("cloned", None),
+                    Outcome::Present => ("present", None),
+                    Outcome::Failed(reason) => ("failed", Some(reason)),
+                };
+                out["status"] = json!(status);
+                if let Some(reason) = reason {
+                    out["reason"] = json!(reason);
+                }
+                if let Some(issue) = &r.issue {
+                    out["issue"] = match issue {
+                        Ok(issue) => json!({ "number": r.plan.issue, "title": issue.title }),
+                        Err(reason) => json!({ "number": r.plan.issue, "error": reason }),
+                    };
+                }
+                out
+            })
+            .collect();
+        json!({ "repos": repos })
+    }
+}
+
+/// The URL a repo is cloned from. It never holds a credential.
+pub fn clone_url(repo: &str) -> String {
+    format!("https://github.com/{repo}.git")
+}
+
+/// The git arguments of a clone: no credential helper, the branch if given, `--` before the URL.
+pub fn clone_args(entry: &RepoPlan, dest: &Path) -> Vec<String> {
+    let mut args = vec![
+        "-c".to_owned(),
+        "credential.helper=".to_owned(),
+        "clone".to_owned(),
+    ];
+    if let Some(branch) = &entry.branch {
+        args.extend(["--branch".to_owned(), branch.clone()]);
+    }
+    args.extend([
+        "--".to_owned(),
+        clone_url(&entry.repo),
+        dest.display().to_string(),
+    ]);
+    args
+}
+
+/// The git arguments that put a fresh clone on its work branch.
+pub fn checkout_args(entry: &RepoPlan, dest: &Path) -> Vec<String> {
+    vec![
+        "-C".to_owned(),
+        dest.display().to_string(),
+        "checkout".to_owned(),
+        "-B".to_owned(),
+        entry.work_branch.clone(),
+    ]
+}
+
+fn clip(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_owned();
+    }
+    let mut out: String = text.chars().take(max).collect();
+    out.push('…');
+    out
+}
+
+/// The first prompt from the repos' issues: each issue's title, link, where its repo is and its
+/// text. `root` is the workspace root the repos are cloned under.
+pub fn seed_prompt(root: &Path, issues: &[(&RepoPlan, &Result<Issue, String>)]) -> String {
+    let mut out = String::from(if issues.len() == 1 {
+        "Work on this GitHub issue.\n"
+    } else {
+        "Work on these GitHub issues.\n"
+    });
+    for (plan, issue) in issues {
+        let number = plan.issue.unwrap_or_default();
+        let place = root.join(&plan.dir);
+        out.push('\n');
+        match issue {
+            Ok(issue) => {
+                let _ = writeln!(out, "## {}#{number}: {}", plan.repo, issue.title.trim());
+                let _ = writeln!(out, "{}", issue.html_url);
+            }
+            Err(reason) => {
+                let _ = writeln!(
+                    out,
+                    "## {}#{number} (its text could not be read: {reason})",
+                    plan.repo
+                );
+                let _ = writeln!(out, "https://github.com/{}/issues/{number}", plan.repo);
+            }
+        }
+        let _ = writeln!(
+            out,
+            "The repo is cloned in {} on branch {}.",
+            place.display(),
+            plan.work_branch
+        );
+        if let Ok(issue) = issue {
+            let body = issue.body.trim();
+            if !body.is_empty() {
+                let _ = write!(out, "\n{}\n", clip(body, BODY_MAX_CHARS));
+            }
+        }
+    }
+    out
+}
+
+/// Clones the planned repos under `root` and writes `repos.json` (and `seed.md`, once) under
+/// `meta`. Never fails: a repo that cannot be cloned is recorded and the rest go on.
+pub fn prepare(
+    root: &Path,
+    meta: &Path,
+    plan: &[RepoPlan],
+    git: &impl Git,
+    issues: &impl Issues,
+) -> Prepared {
+    let seed_path = meta.join(SEED_FILE);
+    let seeded = seed_path.exists();
+    let mut results = Vec::with_capacity(plan.len());
+    for entry in plan {
+        let outcome = match entry_problem(entry) {
+            Some(problem) => Outcome::Failed(problem.to_owned()),
+            None => {
+                let dest = root.join(&entry.dir);
+                if dest.join(".git").exists() {
+                    Outcome::Present
+                } else {
+                    git.run(&clone_args(entry, &dest))
+                        .and_then(|()| git.run(&checkout_args(entry, &dest)))
+                        .map_or_else(Outcome::Failed, |()| Outcome::Cloned)
+                }
+            }
+        };
+        let issue = match entry.issue {
+            Some(number) if !seeded && entry_problem(entry).is_none() => {
+                Some(issues.issue(&entry.repo, number))
+            }
+            _ => None,
+        };
+        results.push(RepoResult {
+            plan: entry.clone(),
+            outcome,
+            issue,
+        });
+    }
+    let with_issues: Vec<(&RepoPlan, &Result<Issue, String>)> = results
+        .iter()
+        .filter_map(|r| r.issue.as_ref().map(|issue| (&r.plan, issue)))
+        .collect();
+    let seed = (!with_issues.is_empty()).then(|| seed_prompt(root, &with_issues));
+    let prepared = Prepared {
+        repos: results,
+        seed,
+    };
+    if let Err(error) = write_meta(meta, &prepared) {
+        tracing::warn!(%error, "could not write the repo report");
+    }
+    prepared
+}
+
+fn write_meta(meta: &Path, prepared: &Prepared) -> std::io::Result<()> {
+    std::fs::create_dir_all(meta)?;
+    if let Some(seed) = &prepared.seed {
+        std::fs::write(meta.join(SEED_FILE), seed)?;
+    }
+    let report = serde_json::to_vec_pretty(&prepared.report()).unwrap_or_default();
+    std::fs::write(meta.join(REPORT_FILE), report)
+}
+
+/// Git through `std::process::Command`, as `run_as` (`sudo -n -E -H -u <user> --`) when given:
+/// in the sandbox the harness user owns `/workspace`. No prompt, no credential helper, no
+/// askpass; the machine credential is removed from its env in case it came back.
+#[derive(Debug, Clone, Default)]
+pub struct CommandGit {
+    pub run_as: Option<String>,
+}
+
+impl Git for CommandGit {
+    fn run(&self, args: &[String]) -> Result<(), String> {
+        let mut command = match &self.run_as {
+            Some(user) => {
+                let mut c = Command::new("sudo");
+                c.args(["-n", "-E", "-H", "-u", user, "--", "git"]);
+                c
+            }
+            None => Command::new("git"),
+        };
+        let output = command
+            .args(args)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env_remove("GIT_ASKPASS")
+            .env_remove("SSH_ASKPASS")
+            .env_remove("SM_MACHINE_CREDENTIAL")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .output()
+            .map_err(|e| format!("git did not run: {e}"))?;
+        if output.status.success() {
+            return Ok(());
+        }
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let line = stderr
+            .lines()
+            .rev()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("git failed");
+        Err(clip(line.trim(), REASON_MAX_CHARS))
+    }
+}
+
+/// Issues from `api.github.com` with the runner's HTTP client, trusting the CA in
+/// `SSL_CERT_FILE` too (the outbound handler's, which terminates the sandbox's HTTPS). It sends
+/// no credential: the outbound handler adds the token for the chosen repos.
+pub struct GithubIssues {
+    client: reqwest::Client,
+    runtime: tokio::runtime::Runtime,
+}
+
+impl GithubIssues {
+    pub fn new(ca_file: Option<&Path>) -> Result<Self, String> {
+        let mut builder = reqwest::Client::builder()
+            .user_agent("laelaps-runner")
+            .timeout(std::time::Duration::from_secs(20));
+        // The CA file exists only while the outbound handler is on; without it the public roots do.
+        if let Some(path) = ca_file.filter(|p| p.exists()) {
+            let pem = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            for cert in reqwest::Certificate::from_pem_bundle(&pem).map_err(|e| e.to_string())? {
+                builder = builder.add_root_certificate(cert);
+            }
+        }
+        let client = builder.build().map_err(|e| e.to_string())?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| e.to_string())?;
+        Ok(Self { client, runtime })
+    }
+}
+
+impl Issues for GithubIssues {
+    fn issue(&self, repo: &str, number: u32) -> Result<Issue, String> {
+        let url = format!("https://api.github.com/repos/{repo}/issues/{number}");
+        self.runtime.block_on(async {
+            let response = self
+                .client
+                .get(&url)
+                .header("accept", "application/vnd.github+json")
+                .send()
+                .await
+                .map_err(|e| format!("GitHub could not be reached: {e}"))?;
+            let status = response.status();
+            if !status.is_success() {
+                return Err(format!("GitHub answered {status}"));
+            }
+            let value: Value = response.json().await.map_err(|e| e.to_string())?;
+            let text = |key: &str| value[key].as_str().unwrap_or_default().to_owned();
+            Ok(Issue {
+                title: text("title"),
+                body: text("body"),
+                html_url: text("html_url"),
+            })
+        })
+    }
+}
+
+/// Reads the plan from the environment and prepares it on a thread of its own, so the runner's
+/// tunnel does not wait for the clones. `root` is the workspace, `meta` where the report and
+/// seed go, `run_as` the user git runs as. Does nothing when there is no plan.
+pub fn spawn_from_env(
+    root: PathBuf,
+    meta: PathBuf,
+    run_as: Option<String>,
+) -> Option<std::thread::JoinHandle<Prepared>> {
+    let plan = match plan_from_env(|name| std::env::var(name).ok())? {
+        Ok(plan) => plan,
+        Err(error) => {
+            tracing::warn!(%error, "ignoring the repo plan");
+            return None;
+        }
+    };
+    let ca = std::env::var_os("SSL_CERT_FILE").map(PathBuf::from);
+    std::thread::Builder::new()
+        .name("repo-prepare".to_owned())
+        .spawn(move || {
+            let issues = GithubIssues::new(ca.as_deref());
+            let git = CommandGit { run_as };
+            let prepared = match &issues {
+                Ok(issues) => prepare(&root, &meta, &plan, &git, issues),
+                Err(error) => prepare(&root, &meta, &plan, &git, &Unreadable(error.clone())),
+            };
+            for repo in &prepared.repos {
+                match &repo.outcome {
+                    Outcome::Failed(reason) => {
+                        tracing::warn!(repo = %repo.plan.repo, %reason, "repo not cloned")
+                    }
+                    outcome => tracing::info!(repo = %repo.plan.repo, ?outcome, "repo ready"),
+                }
+            }
+            prepared
+        })
+        .map_err(|error| tracing::warn!(%error, "could not start the repo clone"))
+        .ok()
+}
+
+/// Issues when no HTTP client could be built: every read fails with the reason.
+struct Unreadable(String);
+
+impl Issues for Unreadable {
+    fn issue(&self, _repo: &str, _number: u32) -> Result<Issue, String> {
+        Err(self.0.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests;
