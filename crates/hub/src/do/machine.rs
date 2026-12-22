@@ -128,6 +128,8 @@ pub struct Machine {
     relays: RefCell<HashMap<String, UnboundedSender<Frame>>>,
     /// Throttles keep-alive touches of a sandbox machine's workspace (M0-011).
     touches: crate::workspace_do::keepalive::Throttle,
+    /// Asks for a sleeping workspace's wake once per sleep (M1A-010b).
+    wakes: crate::workspace_do::keepalive::WakeGate,
 }
 
 impl DurableObject for Machine {
@@ -140,6 +142,7 @@ impl DurableObject for Machine {
             draining: Cell::new(false),
             relays: RefCell::new(HashMap::new()),
             touches: Default::default(),
+            wakes: Default::default(),
         }
     }
 
@@ -507,6 +510,42 @@ impl Machine {
         let workspace = crate::workspace_do::binding::WorkspaceDoBinding::new(&self.env, &object);
         if let Err(error) = workspace.post_raw("touch", "{}").await {
             worker::console_log!("machine: keeping workspace awake: {}", error.message);
+        }
+    }
+
+    /// A command was pushed to a sandbox machine whose runner is away: if its workspace went to
+    /// sleep, wake it (M1A-010b), once per sleep. The A2A Worker does the wake (new credential,
+    /// resume token kept) at its internal route, which only the hub reaches; the command waits
+    /// in the outbox and goes down when the runner says `hello`. A failed ask only loses this
+    /// one: the next command asks again after `WAKE_RETRY_MS`.
+    async fn wake_workspace(&self) {
+        let Ok(core) = self.core() else { return };
+        let (path, body) = {
+            let core = core.borrow();
+            let state = core.state();
+            let Some(workspace_id) = &state.workspace_id else {
+                return;
+            };
+            let online = !self.sockets_of(state.cur_conn).is_empty();
+            if !self.wakes.due(online, now_ms()) {
+                return;
+            }
+            (
+                format!("https://a2a.internal/internal/workspaces/{workspace_id}/wake"),
+                json!({ "org_id": state.org_id, "machine_id": state.machine_id }).to_string(),
+            )
+        };
+        let mut init = worker::RequestInit::new();
+        init.with_method(Method::Post).with_body(Some(body.into()));
+        let answer = async {
+            self.env
+                .service(crate::a2a::forward::A2A_BINDING)?
+                .fetch(path, Some(init))
+                .await
+        }
+        .await;
+        if let Err(error) = answer {
+            worker::console_log!("machine: waking workspace: {error}");
         }
     }
 
@@ -1090,6 +1129,7 @@ impl Machine {
         match result {
             Ok(()) => {
                 self.keep_workspace_awake().await;
+                self.wake_workspace().await;
                 json_response(200, &json!({ "queued": queued }))
             }
             Err(error) => json_response(409, &error_body(&error.0)),

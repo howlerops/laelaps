@@ -452,6 +452,21 @@ pub async fn wake_runner_with(
             "workspace is not asleep; start it instead",
         ));
     }
+    wake_asleep(db, machines, workspace, caller, workspace_id, keys, now_ms).await
+}
+
+/// The wake itself, once the workspace is known to be asleep: the workspace's credentials, a new
+/// machine credential that keeps the resume token, then the DO's wake. A failed wake revokes the
+/// new credential.
+async fn wake_asleep(
+    db: &impl Db,
+    machines: &impl SandboxMachines,
+    workspace: &impl WorkspaceControl,
+    caller: &Principal,
+    workspace_id: &str,
+    keys: Option<&Keyring>,
+    now_ms: u64,
+) -> Result<RunnerWake, ApiError> {
     let credentials = crate::credentials::resolve(db, keys, &caller.org_id, workspace_id).await?;
     let issued = issue(db, machines, caller, workspace_id, now_ms, true).await?;
     let request = WakeRequest {
@@ -476,6 +491,105 @@ pub async fn wake_runner_with(
             Err(workspace_failure(error))
         }
     }
+}
+
+/// What a message for a sleeping machine did to its workspace (M1A-010b).
+#[derive(Debug, Clone, PartialEq)]
+pub enum MessageWake {
+    /// It was asleep and is waking with a new credential.
+    Woke(RunnerWake),
+    /// Left as it is, and why: `not_asleep` (running, or already waking), `not_running` (a
+    /// workspace someone stopped stays stopped until started), `no_workspace`, `owner_not_admin`.
+    Left(&'static str),
+}
+
+impl MessageWake {
+    /// The internal answer to the Machine DO. It holds no credential.
+    pub fn to_json(&self) -> Value {
+        match self {
+            Self::Woke(woken) => json!({ "woke": true, "wake": woken.to_json() }),
+            Self::Left(reason) => json!({ "woke": false, "reason": reason }),
+        }
+    }
+}
+
+/// Wakes the sleeping workspace of sandbox machine `machine_id` because a command was queued for
+/// it while its runner was away (M1A-010b), as `POST /v1/workspaces/{id}/runner/wake` would:
+/// a new credential, the resume token kept, the workspace's credentials given again.
+///
+/// The Machine DO asks; no person does. So the wake acts for the workspace's owner, and only
+/// while the owner may still start it (admin or owner of the org), and only for a cloud
+/// workspace whose admission state is `running`: one stopped by hand, queued or archived is
+/// left alone. It is audited as `workspace.runner_wake` with `trigger: "message"`, by the owner
+/// with no device. A workspace that is awake, or already waking, is left as it is, so asking
+/// twice wakes it once.
+#[allow(clippy::too_many_arguments)]
+pub async fn wake_for_message(
+    db: &impl Db,
+    machines: &impl SandboxMachines,
+    workspace: &impl WorkspaceControl,
+    org_id: &str,
+    workspace_id: &str,
+    machine_id: &str,
+    keys: Option<&Keyring>,
+    now_ms: u64,
+    request_id: &str,
+) -> Result<MessageWake, ApiError> {
+    if !valid_workspace_id(workspace_id) || machine_id != sandbox_machine_id(org_id, workspace_id) {
+        return Err(ApiError::invalid_request(
+            "machine is not the sandbox machine of that workspace",
+        ));
+    }
+    let rows = db
+        .query(
+            "SELECT owner_user_id, run_state FROM workspaces \
+             WHERE org_id = ? AND id = ? AND kind = 'cloud' AND status = 'active'",
+            &[org_id.into(), workspace_id.into()],
+        )
+        .await
+        .map_err(db_failure)?;
+    let Some(row) = rows.first() else {
+        return Ok(MessageWake::Left("no_workspace"));
+    };
+    if row.get("run_state").and_then(Value::as_str) != Some("running") {
+        return Ok(MessageWake::Left("not_running"));
+    }
+    let Some(owner) = row.get("owner_user_id").and_then(Value::as_str) else {
+        return Ok(MessageWake::Left("owner_not_admin"));
+    };
+    let role = crate::db::queries::member_role(db, org_id, owner)
+        .await
+        .map_err(db_failure)?;
+    let Some(role) = role.filter(|role| role.allows(Role::Admin)) else {
+        return Ok(MessageWake::Left("owner_not_admin"));
+    };
+    if !workspace.asleep().await.map_err(workspace_failure)? {
+        return Ok(MessageWake::Left("not_asleep"));
+    }
+    crate::audit::record_runner(
+        db,
+        &crate::machines::driver::MachineAudit {
+            org_id,
+            actor_user_id: Some(owner),
+            machine_id,
+            action: "workspace.runner_wake".to_owned(),
+            thread_id: None,
+            request_id,
+            detail: json!({ "workspace_id": workspace_id, "trigger": "message" }),
+        },
+    )
+    .await?;
+    let actor = Principal {
+        user_id: owner.to_owned(),
+        device_id: String::new(),
+        org_id: org_id.to_owned(),
+        role,
+        display_name: String::new(),
+        session_id: None,
+    };
+    wake_asleep(db, machines, workspace, &actor, workspace_id, keys, now_ms)
+        .await
+        .map(MessageWake::Woke)
 }
 
 /// Stops `workspace_id` and revokes its sandbox machine's credential, so a copy of it is useless

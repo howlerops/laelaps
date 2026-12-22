@@ -16,8 +16,9 @@ use hub::machines::core::{Auth, HelloInfo, MachineCore};
 use hub::machines::store::MemoryStore;
 use hub::threads::ApiError;
 use hub::workspace_do::credential::{
-    CREDENTIAL_TTL_MS, HUB_URL_ENV, MACHINE_CREDENTIAL_ENV, MACHINE_ID_ENV, Rotation,
-    SANDBOX_HUB_URL, SandboxMachines, sandbox_machine_id, start_runner, stop_runner, wake_runner,
+    CREDENTIAL_TTL_MS, HUB_URL_ENV, MACHINE_CREDENTIAL_ENV, MACHINE_ID_ENV, MessageWake, Rotation,
+    SANDBOX_HUB_URL, SandboxMachines, sandbox_machine_id, start_runner, stop_runner,
+    wake_for_message, wake_runner,
 };
 use hub::workspace_do::fake::FakeWorkspace;
 use hub::workspace_do::{SecretEnv, StatusRequest, WorkspaceControl, WorkspaceState};
@@ -904,4 +905,257 @@ fn a_start_the_workspace_refuses_is_a_4xx_and_revokes_the_credential() {
     assert_eq!(error.code, "invalid_argument");
     let machine_id = sandbox_machine_id("org_acme", "ws_1");
     assert!(!machine_row(&db, &machine_id)["revoked_at"].is_null());
+}
+
+// ---- M1A-010b: the next message wakes a sleeping workspace ---------------------------------
+
+/// `ws_1` as M4-002 stores a cloud workspace: Ann owns it, admission says `run_state`.
+fn cloud_workspace(db: &Fake, run_state: &str) {
+    block_on(db.execute(
+        "INSERT INTO workspaces (id, org_id, name, kind, owner_user_id, run_state) \
+         VALUES ('ws_1', 'org_acme', 'one', 'cloud', 'u_ann', ?)",
+        &[run_state.into()],
+    ))
+    .unwrap();
+}
+
+fn message_wake(
+    db: &Fake,
+    machines: &Machines,
+    ws: &Workspace,
+    machine_id: &str,
+    now_ms: u64,
+) -> Result<MessageWake, ApiError> {
+    block_on(wake_for_message(
+        db, machines, ws, "org_acme", "ws_1", machine_id, None, now_ms, "req_msg",
+    ))
+}
+
+/// A prompt the Thread DO pushes to the machine, as `POST /internal/machines/{id}/push` does.
+fn push_prompt(machines: &Machines, machine_id: &str, now_ms: u64) {
+    use hub::machines::core::{PushBody, PushCommand};
+    use hub::machines::store::HostKind;
+    use protocol::tunnel::{Actor, ActorKind, Command, ContentPart};
+    let body = PushBody {
+        thread_id: "th_1".to_owned(),
+        host: HostKind::Thread,
+        snapshot: false,
+        commands: vec![PushCommand {
+            source_id: "1".to_owned(),
+            idempotency_key: "idk_1".to_owned(),
+            issued_at: protocol::turn_event::format_timestamp(now_ms),
+            command: Command::Prompt {
+                thread_id: "th_1".to_owned(),
+                task_id: "tk_1".to_owned(),
+                message_id: "msg_1".to_owned(),
+                parts: vec![ContentPart::Text {
+                    text: "fix the build".to_owned(),
+                }],
+                author: Actor {
+                    kind: ActorKind::User,
+                    id: "u_ann".to_owned(),
+                    name: None,
+                    device_id: None,
+                },
+                fleet_token: None,
+            },
+        }],
+    };
+    machines
+        .cores
+        .borrow_mut()
+        .get_mut(machine_id)
+        .expect("the machine's object exists")
+        .push(body, now_ms)
+        .expect("store")
+        .expect("push");
+}
+
+#[test]
+fn a_message_for_a_sleeping_workspace_wakes_it_as_its_owner_and_the_command_goes_down() {
+    let db = seeded();
+    cloud_workspace(&db, "running");
+    let machines = Machines::default();
+    let ws = workspace();
+    start(&db, &machines, &ws, Some(60_000));
+    let machine_id = sandbox_machine_id("org_acme", "ws_1");
+    let first = credential_of(&ws);
+    machines.hello(&machine_id, NOW);
+    let resume = machines.resume_hash(&machine_id);
+    // The runner goes away with its workspace's sleep; a prompt waits in the outbox.
+    ws.inner.sleep();
+    let later = NOW + 3_600_000;
+    {
+        let mut cores = machines.cores.borrow_mut();
+        let core = cores.get_mut(&machine_id).unwrap();
+        let conn = core.state().cur_conn;
+        core.connection_closed(conn, false, later).expect("close");
+    }
+    push_prompt(&machines, &machine_id, later);
+    assert_eq!(machines.cores.borrow()[&machine_id].store().outbox_len(), 1);
+
+    let woke = message_wake(&db, &machines, &ws, &machine_id, later).expect("wake");
+    let MessageWake::Woke(woken) = &woke else {
+        panic!("it should wake: {woke:?}");
+    };
+    assert_eq!(woken.machine_id, machine_id);
+    assert_eq!(woken.expires_ms, later + CREDENTIAL_TTL_MS);
+    assert!(!ws.inner.asleep());
+    let second = credential_of(&ws);
+    assert_ne!(first, second);
+    assert!(!woke.to_json().to_string().contains(&second));
+    assert_eq!(machines.auth(&machine_id, &second, later), Auth::Ok);
+    assert_eq!(
+        machines.resume_hash(&machine_id),
+        resume,
+        "resume token kept"
+    );
+
+    // Audited by the owner, with no device: no person asked.
+    let audit = block_on(db.query(
+        "SELECT actor_user_id, actor_device_id, detail_json FROM audit_log \
+         WHERE action = 'workspace.runner_wake'",
+        &[],
+    ))
+    .unwrap();
+    assert_eq!(audit.len(), 1);
+    assert_eq!(audit[0]["actor_user_id"], json!("u_ann"));
+    assert!(audit[0]["actor_device_id"].is_null());
+    let detail: Value = serde_json::from_str(audit[0]["detail_json"].as_str().unwrap()).unwrap();
+    assert_eq!(detail["trigger"], json!("message"));
+
+    // The runner is back: the queued prompt goes down.
+    let effects = {
+        let mut cores = machines.cores.borrow_mut();
+        let core = cores.get_mut(&machine_id).unwrap();
+        core.begin_connection(later + 1).expect("connect");
+        core.on_hello(
+            HelloInfo {
+                proto: protocol::tunnel::PROTO_VERSION,
+                machine_id: machine_id.clone(),
+                runner_version: "test".to_owned(),
+                resume_token: None,
+                last_down_seq: 0,
+                capabilities: json!({}),
+            },
+            later + 1,
+        )
+        .expect("hello")
+    };
+    let prompts = effects
+        .out
+        .iter()
+        .filter(|out| {
+            matches!(
+                out,
+                hub::machines::core::Out::Send(frame)
+                    if matches!(**frame, protocol::tunnel::Frame::Command { .. })
+            )
+        })
+        .count();
+    assert_eq!(prompts, 1);
+}
+
+#[test]
+fn asking_twice_wakes_once() {
+    let db = seeded();
+    cloud_workspace(&db, "running");
+    let machines = Machines::default();
+    let ws = workspace();
+    start(&db, &machines, &ws, None);
+    let machine_id = sandbox_machine_id("org_acme", "ws_1");
+    ws.inner.sleep();
+    assert!(matches!(
+        message_wake(&db, &machines, &ws, &machine_id, NOW + 1_000).unwrap(),
+        MessageWake::Woke(_)
+    ));
+    let credential = credential_of(&ws);
+    assert_eq!(
+        message_wake(&db, &machines, &ws, &machine_id, NOW + 2_000).unwrap(),
+        MessageWake::Left("not_asleep")
+    );
+    // The woken runner keeps its credential.
+    assert_eq!(credential_of(&ws), credential);
+    assert_eq!(
+        machines.auth(&machine_id, &credential, NOW + 2_000),
+        Auth::Ok
+    );
+}
+
+#[test]
+fn a_workspace_stopped_by_hand_queued_or_not_cloud_stays_as_it_is() {
+    let machine_id = sandbox_machine_id("org_acme", "ws_1");
+    for state in ["stopped", "queued"] {
+        let db = seeded();
+        cloud_workspace(&db, state);
+        let machines = Machines::default();
+        let ws = workspace();
+        start(&db, &machines, &ws, None);
+        ws.inner.sleep();
+        assert_eq!(
+            message_wake(&db, &machines, &ws, &machine_id, NOW + 1_000).unwrap(),
+            MessageWake::Left("not_running"),
+            "{state}"
+        );
+        assert!(ws.inner.asleep());
+    }
+    // A workspace started only through the runner route has no cloud row.
+    let db = seeded();
+    let machines = Machines::default();
+    let ws = workspace();
+    start(&db, &machines, &ws, None);
+    ws.inner.sleep();
+    assert_eq!(
+        message_wake(&db, &machines, &ws, &machine_id, NOW + 1_000).unwrap(),
+        MessageWake::Left("no_workspace")
+    );
+    assert!(ws.inner.asleep());
+}
+
+#[test]
+fn an_owner_who_may_no_longer_start_it_wakes_nothing() {
+    let db = seeded();
+    cloud_workspace(&db, "running");
+    let machines = Machines::default();
+    let ws = workspace();
+    start(&db, &machines, &ws, None);
+    ws.inner.sleep();
+    block_on(q::set_member_role(&db, "org_acme", "u_ann", Role::Member)).unwrap();
+    let machine_id = sandbox_machine_id("org_acme", "ws_1");
+    assert_eq!(
+        message_wake(&db, &machines, &ws, &machine_id, NOW + 1_000).unwrap(),
+        MessageWake::Left("owner_not_admin")
+    );
+    assert!(ws.inner.asleep());
+}
+
+#[test]
+fn only_the_workspaces_own_machine_can_ask() {
+    let db = seeded();
+    cloud_workspace(&db, "running");
+    let machines = Machines::default();
+    let ws = workspace();
+    start(&db, &machines, &ws, None);
+    ws.inner.sleep();
+    let other = sandbox_machine_id("org_other", "ws_1");
+    let error = message_wake(&db, &machines, &ws, &other, NOW).expect_err("not its machine");
+    assert_eq!(error.status, 400);
+    assert!(ws.inner.asleep());
+}
+
+#[test]
+fn a_failed_message_wake_revokes_the_new_credential() {
+    let db = seeded();
+    cloud_workspace(&db, "running");
+    let machines = Machines::default();
+    let mut ws = workspace();
+    start(&db, &machines, &ws, None);
+    ws.inner.sleep();
+    ws.fail_start = true;
+    let machine_id = sandbox_machine_id("org_acme", "ws_1");
+    let error =
+        message_wake(&db, &machines, &ws, &machine_id, NOW + 1_000).expect_err("the wake fails");
+    assert_eq!(error.status, 502);
+    assert!(!machine_row(&db, &machine_id)["revoked_at"].is_null());
+    assert!(ws.inner.asleep());
 }

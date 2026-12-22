@@ -42,7 +42,10 @@ summary and its `sandbox-lifecycle` artifact.
   a new short-lived credential and has the Machine DO keep the runner's resume token, then
   calls the DO's `wake`: start, restore both backups, and in runner mode `touch
   /home/runner/.sm-woke` so `sm --host sandbox` waits for the restore before it reads its state.
-  A failed wake revokes the new credential and the workspace stays asleep.
+  A failed wake revokes the new credential and the workspace stays asleep. A cloud workspace
+  also wakes on the next command queued for its machine (M1A-010b): the Machine DO asks the A2A
+  Worker's internal route `POST /internal/workspaces/{id}/wake`, which wakes it the same way for
+  the workspace's owner.
 - **Stop.** A stop after a wake deletes the sleep backups; a stop while asleep keeps them.
 
 ## Live hub check (M0-011b, M1A-016b)

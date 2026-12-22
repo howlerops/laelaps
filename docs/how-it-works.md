@@ -153,7 +153,15 @@ start with a longer `sleep_after_ms`.
 3. restores both backups.
 
 The runner reads its state after the restore and resumes its tunnel as the same machine. If the
-wake fails, the new credential is revoked and the workspace stays asleep. `DELETE
+wake fails, the new credential is revoked and the workspace stays asleep.
+
+**Wake on the next message.** A cloud workspace (`POST /v1/workspaces`) also wakes by itself
+when a prompt or command is queued for its sandbox machine while the runner is away. The Machine
+DO asks the A2A Worker once per sleep (again after 2 minutes if the runner has not come back),
+and the A2A Worker wakes it as above, acting for the workspace's owner while they are still an
+admin. It is audited as `workspace.runner_wake` with `trigger: "message"`. A workspace stopped by
+hand, or one waiting in the admission queue, stays as it is. The command waits in the machine's
+outbox and goes down when the runner says `hello`. `DELETE
 /v1/workspaces/{id}/runner` stops the workspace and revokes the machine.
 
 Still open (see [ledger/STATUS.md](ledger/STATUS.md)):
