@@ -466,6 +466,7 @@ fn payload_is_ids_a_generic_title_and_approval_actions() {
         allow_option_id: None,
         deny_option_id: None,
         machine_id: None,
+        link: None,
         subscriptions: None,
         attempt: 0,
     };
@@ -485,6 +486,7 @@ fn topic_is_the_task_id_or_a_32_character_hash() {
         allow_option_id: None,
         deny_option_id: None,
         machine_id: None,
+        link: None,
         subscriptions: None,
         attempt: 0,
     };
@@ -515,6 +517,7 @@ fn a_batch_sends_only_the_last_job_per_task() {
         allow_option_id: None,
         deny_option_id: None,
         machine_id: None,
+        link: None,
         subscriptions: None,
         attempt: 0,
     };
@@ -565,6 +568,7 @@ fn job_for(thread: &str, kind: Kind) -> NotifyJob {
         allow_option_id: None,
         deny_option_id: None,
         machine_id: None,
+        link: None,
         subscriptions: None,
         attempt: 0,
     }

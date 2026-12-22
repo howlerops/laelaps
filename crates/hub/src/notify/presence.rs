@@ -69,6 +69,7 @@ pub fn machine_back_job(thread_id: &str, machine_id: &str) -> NotifyJob {
         allow_option_id: None,
         deny_option_id: None,
         machine_id: Some(machine_id.to_owned()),
+        link: None,
         subscriptions: None,
         attempt: 0,
     }

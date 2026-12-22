@@ -398,6 +398,16 @@ async fn run_with(
         .signin
         .map(|sink| signin::spawn(sink, login.clone()));
     let (client, sink, commands) = tunnel(config, tunnel_store, credentials);
+    // M6-001: a sandbox made from repos pushes them and opens its pull requests when a run
+    // finishes (`SM_REPOS`; the clones and `repos/` are M4-003's, see `run_sandbox`).
+    if crate::host::mode() == crate::host::HostMode::Sandbox {
+        crate::pulls::install(
+            &sink,
+            options.cwd.clone(),
+            options.state_dir.join("repos"),
+            Some(crate::host::HARNESS_USER.to_owned()),
+        );
+    }
     let client = client.with_connect(options.allow_connect.then(|| {
         tracing::warn!(
             "sm connect is allowed on this machine: your other machines can run commands here"

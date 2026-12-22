@@ -144,7 +144,9 @@ enum Scope {
 
 fn scope_of(event: &Event) -> Option<Scope> {
     match event {
-        Event::Presence(_) | Event::StateSnapshot(_) | Event::StateDelta(_) => Some(Scope::Thread),
+        Event::Presence(_) | Event::Custom(_) | Event::StateSnapshot(_) | Event::StateDelta(_) => {
+            Some(Scope::Thread)
+        }
         Event::UserMessage(_) | Event::InterruptResolved(_) => Some(Scope::Task),
         Event::Unknown => None,
         _ => Some(Scope::Run),
@@ -274,7 +276,7 @@ impl SequenceValidator {
         }
 
         match &envelope.event {
-            Event::Presence(_) => Ok(()),
+            Event::Presence(_) | Event::Custom(_) => Ok(()),
             Event::StateSnapshot(snapshot) => {
                 if !self.scopes.contains(&snapshot.scope) {
                     self.scopes.push(snapshot.scope);

@@ -269,9 +269,11 @@ impl TurnA2a {
                 });
                 vec![self.status(seq, ts, message, None)]
             }
-            Event::UserMessage(_) | Event::Presence(_) | Event::Raw(_) | Event::Unknown => {
-                Vec::new()
-            }
+            Event::UserMessage(_)
+            | Event::Presence(_)
+            | Event::Raw(_)
+            | Event::Custom(_)
+            | Event::Unknown => Vec::new(),
         }
     }
 

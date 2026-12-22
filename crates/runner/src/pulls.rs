@@ -1,0 +1,228 @@
+//! M6-001 (sandbox only): when a run finishes successfully, push each repo of the workspace whose
+//! tree changed and open one draft pull request per repo (`sidecar::repo::pr`), then tell the
+//! hub of each new one with a `Custom{name: "pr_opened"}` event on the thread (turn-event.md
+//! §4.8). The hub records it as the task's link and notifies once per pull request.
+//!
+//! The work runs on a thread of its own, one run at a time, so neither the tunnel nor the next
+//! turn waits for git or GitHub. Git runs as the harness user with no credential; the outbound
+//! handler adds the GitHub token at the edge for the workspace's repos only. A later push to a
+//! pull request that is already open sends nothing up.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use protocol::turn_event::{Custom, Envelope, format_timestamp};
+use serde_json::json;
+use sidecar::repo::pr::{GithubApi, PullRequest, TaskRef, publish};
+use sidecar::repo::{CommandGit, Git, GithubIssues, RepoPlan};
+
+use crate::tunnel::TunnelSink;
+
+/// The `pr_opened` event for one new pull request: thread-scoped (no task or run id: the run has
+/// ended), the task in its value.
+pub fn pr_opened_event(
+    thread_id: &str,
+    task_id: Option<&str>,
+    plan: &RepoPlan,
+    pull: &PullRequest,
+    now_ms: u64,
+) -> Envelope {
+    let value = json!({
+        "task_id": task_id,
+        "repo": plan.repo,
+        "number": pull.number,
+        "url": pull.url,
+        "draft": pull.draft,
+    });
+    Envelope::new(
+        thread_id,
+        None,
+        None,
+        format_timestamp(now_ms),
+        Custom {
+            name: Custom::PR_OPENED.to_owned(),
+            value: value.as_object().cloned().unwrap_or_default(),
+        },
+    )
+}
+
+/// Runs the flow for one finished run and returns the events to send up (one per pull request
+/// opened now).
+pub fn settle(
+    root: &Path,
+    meta: &Path,
+    plan: &[RepoPlan],
+    task: &TaskRef,
+    git: &impl Git,
+    api: &impl GithubApi,
+    now_ms: u64,
+) -> Vec<Envelope> {
+    let published = publish(root, meta, plan, task, git, api);
+    for repo in &published.repos {
+        tracing::info!(repo = %repo.plan.repo, outcome = ?repo.outcome, "pull request flow");
+    }
+    published
+        .opened()
+        .map(|(plan, pull)| {
+            pr_opened_event(&task.thread_id, task.task_id.as_deref(), plan, pull, now_ms)
+        })
+        .collect()
+}
+
+fn unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+/// Sets the flow up on `sink` when the environment has a repo plan (`SM_REPOS`). `root` is the
+/// workspace the repos are cloned under, `meta` where `prs.json` goes. Does nothing without a
+/// plan.
+pub fn install(sink: &TunnelSink, root: PathBuf, meta: PathBuf, run_as: Option<String>) {
+    let plan = match sidecar::repo::plan_from_env(|name| std::env::var(name).ok()) {
+        Some(Ok(plan)) if !plan.is_empty() => plan,
+        Some(Err(error)) => {
+            tracing::warn!(%error, "no pull requests: the repo plan does not parse");
+            return;
+        }
+        _ => return,
+    };
+    let ca = std::env::var_os("SSL_CERT_FILE").map(PathBuf::from);
+    let one_at_a_time = Arc::new(Mutex::new(()));
+    let up = sink.clone();
+    sink.on_run_finished(Arc::new(move |thread_id: &str, task_id: Option<&str>| {
+        let task = TaskRef {
+            thread_id: thread_id.to_owned(),
+            task_id: task_id.map(str::to_owned),
+            title: None,
+        };
+        let (root, meta, plan, ca) = (root.clone(), meta.clone(), plan.clone(), ca.clone());
+        let (run_as, lock, up) = (run_as.clone(), Arc::clone(&one_at_a_time), up.clone());
+        let started = std::thread::Builder::new()
+            .name("pull-requests".to_owned())
+            .spawn(move || {
+                let _one = lock
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let api = match GithubIssues::new(ca.as_deref()) {
+                    Ok(api) => api,
+                    Err(error) => {
+                        tracing::warn!(%error, "no pull requests: no GitHub client");
+                        return;
+                    }
+                };
+                let git = CommandGit { run_as };
+                let events = settle(&root, &meta, &plan, &task, &git, &api, unix_ms());
+                if !events.is_empty()
+                    && let Err(error) = up.send_events(&events)
+                {
+                    tracing::warn!(%error, "could not tell the hub of the pull requests");
+                }
+            });
+        if let Err(error) = started {
+            tracing::warn!(%error, "could not start the pull request flow");
+        }
+    }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use protocol::turn_event::Event;
+    use sidecar::repo::pr::NewPull;
+    use std::cell::RefCell;
+
+    /// A clone with one changed file on its work branch, as git would answer for it.
+    struct ChangedGit;
+
+    impl Git for ChangedGit {
+        fn run(&self, _args: &[String]) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn read(&self, args: &[String]) -> Result<String, String> {
+            Ok(match args.get(2).map(String::as_str) {
+                Some("rev-parse") if args.last().is_some_and(|a| a == "HEAD") => {
+                    "sm/fix\n".to_owned()
+                }
+                Some("rev-parse") => "origin/main\n".to_owned(),
+                Some("status") => " M a.rs\n".to_owned(),
+                _ => "1\n".to_owned(),
+            })
+        }
+    }
+
+    #[derive(Default)]
+    struct Github {
+        created: RefCell<u64>,
+    }
+
+    impl GithubApi for Github {
+        fn default_branch(&self, _repo: &str) -> Result<String, String> {
+            Ok("main".to_owned())
+        }
+        fn open_pull(&self, _repo: &str, _head: &str) -> Result<Option<PullRequest>, String> {
+            Ok(None)
+        }
+        fn create_pull(&self, repo: &str, _pull: &NewPull<'_>) -> Result<PullRequest, String> {
+            *self.created.borrow_mut() += 1;
+            let number = 40 + *self.created.borrow();
+            Ok(PullRequest {
+                number,
+                url: format!("https://github.com/{repo}/pull/{number}"),
+                draft: true,
+            })
+        }
+        fn set_body(&self, _repo: &str, _number: u64, _body: &str) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn each_new_pull_request_becomes_one_thread_scoped_pr_opened_event() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let root = dir.path().join("w");
+        for name in ["api", "web"] {
+            std::fs::create_dir_all(root.join(name).join(".git")).unwrap();
+        }
+        let plan: Vec<RepoPlan> = ["acme/api", "acme/web"]
+            .iter()
+            .map(|repo| RepoPlan {
+                repo: (*repo).to_owned(),
+                branch: None,
+                issue: None,
+                dir: repo.trim_start_matches("acme/").to_owned(),
+                work_branch: "sm/fix".to_owned(),
+            })
+            .collect();
+        let task = TaskRef {
+            thread_id: "th_1".to_owned(),
+            task_id: Some("tk_1".to_owned()),
+            title: None,
+        };
+        let events = settle(
+            &root,
+            &dir.path().join("meta"),
+            &plan,
+            &task,
+            &ChangedGit,
+            &Github::default(),
+            1_800_000_000_000,
+        );
+        assert_eq!(events.len(), 2);
+        let value = serde_json::to_value(&events[0]).unwrap();
+        assert_eq!(value["thread_id"], "th_1");
+        assert_eq!(value["task_id"], serde_json::Value::Null);
+        assert_eq!(value["run_id"], serde_json::Value::Null);
+        assert_eq!(value["event"]["type"], "Custom");
+        assert_eq!(value["event"]["name"], "pr_opened");
+        assert_eq!(
+            value["event"]["value"],
+            json!({"task_id": "tk_1", "repo": "acme/api", "number": 41,
+                   "url": "https://github.com/acme/api/pull/41", "draft": true})
+        );
+        let back: Envelope = serde_json::from_value(value).unwrap();
+        assert!(matches!(back.event, Event::Custom(_)));
+        assert!(dir.path().join("meta/prs.json").exists());
+    }
+}

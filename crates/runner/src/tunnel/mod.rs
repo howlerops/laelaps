@@ -25,7 +25,7 @@ pub use audit_ship::{SHIP_EVERY, ship as ship_audit, ship_once as ship_audit_onc
 pub use backoff::{Backoff, Jitter, RandomJitter};
 pub use client::{CredentialSource, Exit, SleepHint, StaticCredential, TunnelClient};
 pub use connect_client::{ConnectTarget, run_connect};
-pub use io::{AnswerReply, PromptRefusal, TunnelCommands, TunnelSink};
+pub use io::{AnswerReply, PromptRefusal, RunFinishedHook, TunnelCommands, TunnelSink};
 pub use pipes::ConnectPolicy;
 
 use std::sync::Arc;

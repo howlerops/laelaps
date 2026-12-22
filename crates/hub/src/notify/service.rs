@@ -380,8 +380,9 @@ where
 /// own), only the last job. A run that asked for approval and finished in the same batch needs
 /// one notification, the latest. Everything else is acknowledged without sending.
 pub fn collapse_batch(jobs: &[NotifyJob]) -> Vec<bool> {
-    let key = |job: &NotifyJob| (job.thread_id.clone(), job.task_id.clone());
-    let mut last: HashMap<(String, Option<String>), usize> = HashMap::new();
+    // Each pull request of a task notifies on its own (M6-001).
+    let key = |job: &NotifyJob| (job.thread_id.clone(), job.task_id.clone(), job.link.clone());
+    let mut last: HashMap<(String, Option<String>, Option<String>), usize> = HashMap::new();
     for (index, job) in jobs.iter().enumerate() {
         last.insert(key(job), index);
     }

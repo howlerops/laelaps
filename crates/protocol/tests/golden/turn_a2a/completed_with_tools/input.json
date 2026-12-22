@@ -359,6 +359,25 @@
         "message_id": "msg_late",
         "role": "assistant"
       }
+    },
+    {
+      "v": 1,
+      "seq": 24,
+      "thread_id": "th_1",
+      "task_id": null,
+      "run_id": null,
+      "ts": "2026-12-16T10:00:24.000Z",
+      "event": {
+        "type": "Custom",
+        "name": "pr_opened",
+        "value": {
+          "task_id": "tk_1",
+          "repo": "acme/api",
+          "number": 42,
+          "url": "https://github.com/acme/api/pull/42",
+          "draft": true
+        }
+      }
     }
   ]
 }

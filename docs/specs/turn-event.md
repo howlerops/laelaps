@@ -269,7 +269,7 @@ scope in a thread. The hub re-synthesises snapshots at subscription time (§6).
 | `StepFinished`     | flow step ends                                                           | `step_id` ✓, `step_name` ✓, `iteration`, `outcome` ✓ (`success` \| `failed` \| `skipped` \| `cancelled`)                                      | run   |
 | `Raw`              | a child thread's event nested in its parent; or an unmapped source event | `source` ✓ (`child` \| `acp` \| `a2a` \| `flow`), `child_thread_id`, `event` ✓ (a full child envelope for `child`)                            | run   |
 
-### 4.8 Checkpoints and presence
+### 4.8 Checkpoints, presence and custom events
 
 **`Checkpoint`** (scope: run). End of a turn: shadow-git commit (local) and/or
 `DirectoryBackup` (sandbox). Fields: `checkpoint_id` ✓, `kind` ✓ (`shadow_git` \| `backup` \|
@@ -278,6 +278,17 @@ scope in a thread. The hub re-synthesises snapshots at subscription time (§6).
 **`Presence`** (scope: thread). Published by the Machine DO into every thread hosted on the
 machine when its presence changes. Fields: `machine_id` ✓, `state` ✓ (`online` \| `asleep` \|
 `offline`), `since` ✓.
+
+**`Custom`** (scope: thread). A named event a producer adds about its thread, like AG-UI's
+`CUSTOM`. Fields: `name` ✓ (1 to 64 characters), `value` (an object, default `{}`). Clients
+show or ignore it by name; the hub acts on the names it knows and stores the rest like any
+event. Known names:
+
+- `pr_opened` (M6-001): a sandbox runner opened a pull request for a task.
+  `value`: `{task_id, repo: "owner/name", number, url: "https://github.com/<repo>/pull/<number>",
+  draft}`. The hub records it as a link of the thread (`task_links`, client-api.md
+  `GET /v1/threads/{id}/links`) when the repo is one of the thread's workspace's repos, and
+  sends one `pr_opened` notification per new link.
 
 ### 4.9 Mapper decisions (settled by M1A-006a, SPEC-001a)
 
@@ -350,7 +361,7 @@ parent_run_id}` → … . The task ends at the first `RunFinished{success}` or `
    `iteration`, before the run's `RunFinished{success}` or `RunError`. (A run that ends
    `RunFinished{interrupt}` may leave them open; the resume run closes them.)
 8. **Snapshot before delta**, per state scope and per `activity_id`.
-9. **Thread-scoped events** (`Presence`, `StateSnapshot`, `StateDelta`) may appear anywhere,
+9. **Thread-scoped events** (`Presence`, `Custom`, `StateSnapshot`, `StateDelta`) may appear anywhere,
    including inside an open run.
 
 Golden tests in `crates/protocol` check these rules with a pure `validate_sequence()`
@@ -417,7 +428,7 @@ No other crate depends on A2A or AG-UI types.
 crates/protocol/schemas/turn-event/
   envelope.schema.json        # the envelope; event = oneOf every events/*.schema.json
   common.schema.json          # Id, Timestamp, Actor, ContentPart, JsonPatch, Location, Chunk
-  events/<Type>.schema.json   # one per variant (27)
+  events/<Type>.schema.json   # one per variant (28)
   examples/<Type>.json        # one valid envelope per variant (+ extra: Activity.plan/terminal/policy,
                               #   RunFinished.interrupt, RunStarted.resume)
   validate.py                 # validates every example against the envelope schema

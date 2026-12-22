@@ -42,6 +42,7 @@ pub enum Event {
     Checkpoint(Checkpoint),
     Presence(Presence),
     Raw(Raw),
+    Custom(Custom),
     /// A `type` this build does not know. Ignore it.
     #[serde(other)]
     Unknown,
@@ -78,12 +79,13 @@ impl Event {
             Self::Checkpoint(_) => "Checkpoint",
             Self::Presence(_) => "Presence",
             Self::Raw(_) => "Raw",
+            Self::Custom(_) => "Custom",
             Self::Unknown => "Unknown",
         }
     }
 
-    /// Every known `type` string, in §4 order (27 variants, one schema each).
-    pub const TYPE_NAMES: [&'static str; 27] = [
+    /// Every known `type` string, in §4 order (28 variants, one schema each).
+    pub const TYPE_NAMES: [&'static str; 28] = [
         "UserMessage",
         "RunStarted",
         "RunFinished",
@@ -111,6 +113,7 @@ impl Event {
         "Checkpoint",
         "Presence",
         "Raw",
+        "Custom",
     ];
 }
 
@@ -157,6 +160,7 @@ into_event!(
     Checkpoint,
     Presence,
     Raw,
+    Custom,
 );
 into_event!(boxed: Interrupt, SubagentStarted);
 
@@ -768,6 +772,23 @@ pub struct Presence {
     pub machine_id: String,
     pub state: MachinePresence,
     pub since: String,
+}
+
+/// A named event a producer adds about its thread (scope: thread, like AG-UI's `CUSTOM`). The
+/// hub acts on the names it knows and stores the rest like any event. Known names:
+///
+/// - [`Custom::PR_OPENED`]: a sandbox runner opened a pull request for a task (M6-001), with
+///   `value` `{task_id?, repo, number, url, draft}` (turn-event.md §4.8).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Custom {
+    pub name: String,
+    #[serde(default)]
+    pub value: Map<String, Value>,
+}
+
+impl Custom {
+    /// A pull request was opened (M6-001).
+    pub const PR_OPENED: &'static str = "pr_opened";
 }
 
 /// Machine presence as clients see it.

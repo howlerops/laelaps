@@ -6,6 +6,7 @@
 //! ```text
 //! Thread DO appends Interrupt / RunFinished{success|interrupt} / RunError
 //!   -> jobs_for(appended)            ids only: {kind, thread_id, task_id, interrupt_id?, option ids?}
+//!      (and Custom{pr_opened}: github::record stores the link, a job per new one, M6-001)
 //!   -> NOTIFY queue                  (queues/notify.rs `enqueue`; a failed send is logged, never fatal)
 //!   -> consumer: process_job         thread -> org (thread_hosts), subscriptions of the org's members
 //!        per subscription: role (approvals need member), prefs (class off, thread muted,
