@@ -43,6 +43,19 @@ Keep a copy of the master key outside Cloudflare (a password manager). Without i
 `org_secrets` cannot be opened, and a D1 restore (docs/ops/dr.md) brings back rows that only that
 key opens.
 
+## Set the master key from CI
+
+`.github/workflows/master-key.yml` makes a new key and sets it as `MASTER_KEY` on the hub and
+the A2A Worker (`sm-hub-a2a-production`, which decrypts org credentials for workspace starts).
+Run it by hand once (Actions → master-key → Run workflow, `confirm` = `replace-master-key`).
+It is not part of any deploy, so a deploy never makes a new key.
+
+It stops before making a key if the A2A Worker already has `MASTER_KEY` (so a second run never
+replaces a live key) or if D1 holds a sealed org credential or a trigger (their values would
+become unreadable). The key is masked in the log, piped straight to `wrangler secret put`, and
+kept nowhere else, so nobody holds a copy. That costs nothing while nothing is sealed; once
+values are stored, change the key only by the rotation below.
+
 ## Rotate the master key
 
 1. Make a new key (above). Note its id: the first 16 hex digits of `sha256` of the 32 key bytes.
