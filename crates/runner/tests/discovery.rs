@@ -800,6 +800,20 @@ fn in_a_sandbox_the_harness_runs_as_the_harness_user_without_the_machine_credent
             .any(|(k, v)| k.to_str() == Some(MACHINE_CREDENTIAL_ENV) && v.is_none())
     );
 
+    // A driven harness never reads the person's own Claude sign-in (M4-008b).
+    assert!(
+        cmd.get_envs()
+            .any(|(k, v)| k.to_str() == Some("CLAUDE_CONFIG_DIR")
+                && v.and_then(|v| v.to_str()) == Some(harness::DRIVEN_CLAUDE_CONFIG_DIR))
+    );
+    assert_ne!(harness::DRIVEN_CLAUDE_CONFIG_DIR, "/home/harness/.claude");
+
     let local = harness::spawn_command_in(HostMode::Local, &found, cwd);
     assert_eq!(local.get_program(), "/usr/local/bin/omp");
+    // On the person's own machine nothing is redirected: their logins are theirs to use there.
+    assert!(
+        !local
+            .get_envs()
+            .any(|(k, _)| k.to_str() == Some("CLAUDE_CONFIG_DIR"))
+    );
 }

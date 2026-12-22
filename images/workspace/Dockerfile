@@ -38,7 +38,7 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # env_reset drops the runner's environment, so the harness sees only what the runner passes.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      ca-certificates curl git openssh-client sudo build-essential pkg-config \
+      ca-certificates curl git gnupg openssh-client sudo build-essential pkg-config \
  && rm -rf /var/lib/apt/lists/*
 
 # The sandbox shim from the matching cloudflare/sandbox image.
@@ -49,12 +49,15 @@ COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 RUN ln -s /usr/local/bin/bun /usr/local/bin/bunx && bun --version
 
 # Users: `runner` runs `sm` and owns its state (~/.sm, 0700); `harness` runs the agent and owns
-# /workspace. The harness cannot read the runner's credentials.
+# /workspace. The harness cannot read the runner's credentials. `~harness/.claude` is Claude
+# Code's config dir (M4-008b): the person's own sign-in lands there, and the Workspace DO's sleep
+# backup keeps it with the workspace (workers/workspace SLEEP_DIRS), so it must exist.
 RUN groupadd --system harness \
  && useradd --create-home --home-dir /home/runner --shell /bin/bash runner \
  && useradd --create-home --home-dir /home/harness --gid harness --shell /bin/bash harness \
  && install -d -o runner -g runner -m 0700 /home/runner/.sm \
  && install -d -o harness -g harness -m 0755 /workspace \
+ && install -d -o harness -g harness -m 0700 /home/harness/.claude \
  && echo 'runner ALL=(harness) NOPASSWD:SETENV: ALL' > /etc/sudoers.d/runner \
  && chmod 0440 /etc/sudoers.d/runner \
  && visudo -cf /etc/sudoers.d/runner
@@ -83,6 +86,36 @@ RUN cd /opt/adapters \
  && ln -s /opt/adapters/node_modules/.bin/omp /usr/local/bin/omp \
  && chmod -R a+rX /opt/adapters \
  && HOME=/tmp/omp-check omp --version && rm -rf /tmp/omp-check
+
+# Claude Code (M4-008b, docs/ops/harness-login.md): the unmodified binary as Anthropic publishes
+# it, so the person can sign in with their own Claude account in the workspace terminal and use
+# it there, as on any Linux box. Nothing in the image signs in or holds a credential for it.
+# Pinned by version. The build checks the release's manifest.json against Anthropic's release
+# signing key (the fingerprint is pinned; code.claude.com/docs/en/setup, "Binary integrity and
+# code signing") and the binary against the manifest's sha256 for linux-x64, then prints that
+# sha256 for the build log. Updates are off (DISABLE_AUTOUPDATER, DISABLE_UPDATES in the
+# terminal's env): a new version is a new pin here.
+ARG CLAUDE_CODE_VERSION=2.1.353
+ARG CLAUDE_CODE_KEY_FINGERPRINT=31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE
+RUN work="$(mktemp -d)" \
+ && export GNUPGHOME="$work/gnupg" \
+ && install -d -m 0700 "$GNUPGHOME" \
+ && rel="https://downloads.claude.ai/claude-code-releases/${CLAUDE_CODE_VERSION}" \
+ && curl -fsSLo "$work/key.asc" https://downloads.claude.ai/keys/claude-code.asc \
+ && gpg --batch --quiet --import "$work/key.asc" \
+ && curl -fsSLo "$work/manifest.json" "$rel/manifest.json" \
+ && curl -fsSLo "$work/manifest.json.sig" "$rel/manifest.json.sig" \
+ && gpg --batch --status-fd 1 --verify "$work/manifest.json.sig" "$work/manifest.json" > "$work/verify.txt" \
+ && grep -Eq "^\[GNUPG:\] VALIDSIG .* ${CLAUDE_CODE_KEY_FINGERPRINT}\$" "$work/verify.txt" \
+ && want="$(node -e 'const m = require(process.argv[1]); const p = (m.platforms || {})["linux-x64"]; if (!p || !/^[0-9a-f]{64}$/.test(p.checksum)) process.exit(1); process.stdout.write(p.checksum)' "$work/manifest.json")" \
+ && curl -fsSLo "$work/claude" "$rel/linux-x64/claude" \
+ && echo "${want}  $work/claude" | sha256sum -c - \
+ && echo "claude-code ${CLAUDE_CODE_VERSION} linux-x64 sha256 ${want}" \
+ && install -D -m 0755 "$work/claude" "/usr/local/lib/claude-code/${CLAUDE_CODE_VERSION}/claude" \
+ && ln -s "/usr/local/lib/claude-code/${CLAUDE_CODE_VERSION}/claude" /usr/local/bin/claude \
+ && rm -rf "$work" \
+ && HOME=/tmp/claude-check CLAUDE_CONFIG_DIR=/tmp/claude-check DISABLE_AUTOUPDATER=1 claude --version \
+ && rm -rf /tmp/claude-check
 
 # The runner itself: the musl `sm` CI built, checked against SM_SHA256. `laelaps` (the product's
 # name) is a symlink to it; everything in the sandbox keeps calling `sm`.

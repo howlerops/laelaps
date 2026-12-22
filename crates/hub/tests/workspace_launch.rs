@@ -518,6 +518,10 @@ impl World {
         block_on(hub::workspaces::get(&self.db, &owner(), id)).expect("get")
     }
 
+    fn db_exec(&self, sql: &str) {
+        block_on(self.db.execute(sql, &[])).expect("exec");
+    }
+
     fn count(&self, sql: &str) -> i64 {
         block_on(self.db.query(sql, &[]))
             .unwrap()
@@ -547,8 +551,20 @@ fn one_standard_2() -> Limits {
     }
 }
 
+/// The model key a workspace with a task binds (M4-008b): a Secrets Store secret on the API host.
+fn model_key() -> Value {
+    json!({
+        "anthropic": {
+            "host": "api.anthropic.com",
+            "paths": ["/v1/*"],
+            "header": "x-api-key",
+            "source": "secrets_store:ANTHROPIC_API_KEY",
+        }
+    })
+}
+
 fn with_task(name: &str, task: Value) -> Value {
-    json!({ "name": name, "task": task })
+    json!({ "name": name, "task": task, "credentials": model_key() })
 }
 
 // ---- tests -------------------------------------------------------------------------------------
@@ -741,6 +757,119 @@ fn a_bad_task_is_refused_and_nothing_is_written() {
         .create(&ws, "ws_a", with_task("api", json!({ "prompt": most })))
         .expect("the limit");
     assert_eq!(ok.status(), 201);
+}
+
+#[test]
+fn a_task_without_a_model_key_is_refused_with_what_to_do_and_nothing_is_written() {
+    // M4-008b: the harnesses Laelaps drives work with the workspace's model key, never with a
+    // person's own Claude subscription, so a task in a keyless workspace is refused.
+    let w = world(Limits::default());
+    let ws = workspace();
+    for body in [
+        json!({ "name": "api", "task": { "prompt": "go" } }),
+        json!({ "name": "api", "task": { "prompt": "go", "agent": "claude" }, "egress": ["@claude-code"] }),
+        json!({ "name": "api", "task": { "prompt": "go" }, "credentials": {
+            "npm": { "host": "registry.npmjs.org", "paths": ["/*"], "header": "authorization",
+                     "format": "Bearer {}", "source": "secrets_store:NPM_TOKEN" }
+        } }),
+    ] {
+        let error = w
+            .create(&ws, "ws_a", body.clone())
+            .expect_err(&body.to_string());
+        assert_eq!(
+            (error.status, error.code),
+            (400, "invalid_request"),
+            "{body}"
+        );
+        assert!(error.message.contains("model key"), "{}", error.message);
+        assert!(error.message.contains("@claude-code"), "{}", error.message);
+        assert!(
+            error.message.contains("docs/ops/harness-login.md"),
+            "{}",
+            error.message
+        );
+    }
+    assert_eq!(w.count("SELECT COUNT(*) FROM workspaces"), 0);
+    assert_eq!(w.count("SELECT COUNT(*) FROM audit_log"), 0);
+    assert!(ws.inner.started_env().is_none());
+
+    // Without a task, a keyless workspace for a Claude Code sign-in is made as before.
+    let out = w
+        .create(
+            &ws,
+            "ws_b",
+            json!({ "name": "mine", "egress": ["@claude-code"] }),
+        )
+        .expect("keyless, no task")
+        .to_json();
+    assert_eq!(
+        out["workspace"]["egress"],
+        json!(["api.anthropic.com", "claude.ai", "platform.claude.com"])
+    );
+}
+
+#[test]
+fn only_the_workspace_owner_opens_its_terminal_and_each_opening_is_audited() {
+    // M4-008b: a sign-in in the terminal is that person's own Claude account.
+    let w = world(Limits::default());
+    let ws = workspace();
+    w.create(
+        &ws,
+        "ws_a",
+        json!({ "name": "mine", "egress": ["@claude-code"] }),
+    )
+    .expect("create");
+    let terminal = hub::workspaces::terminal::parse(Some("program=login")).unwrap();
+    block_on(hub::workspaces::terminal::authorize(
+        &w.db,
+        &owner(),
+        "ws_a",
+    ))
+    .expect("owner");
+    let bob = principal("u_bob", Role::Member);
+    let refused = block_on(hub::workspaces::terminal::authorize(&w.db, &bob, "ws_a"));
+    assert_eq!(refused.unwrap_err().status, 403);
+    let mut stranger = owner();
+    stranger.org_id = "org_other".into();
+    let missing = block_on(hub::workspaces::terminal::authorize(
+        &w.db, &stranger, "ws_a",
+    ));
+    assert_eq!(missing.unwrap_err().status, 404);
+    let nothing = block_on(hub::workspaces::terminal::authorize(
+        &w.db,
+        &owner(),
+        "ws_none",
+    ));
+    assert_eq!(nothing.unwrap_err().status, 404);
+    block_on(hub::workspaces::terminal::record(
+        &w.db,
+        &owner(),
+        "ws_a",
+        &terminal,
+        "r",
+    ))
+    .expect("record");
+    let audit = block_on(w.db.query(
+        "SELECT action, target_id, detail_json FROM audit_log WHERE action = 'workspace.terminal'",
+        &[],
+    ))
+    .unwrap();
+    assert_eq!(audit.len(), 1);
+    assert_eq!(audit[0]["target_id"], json!("ws_a"));
+    assert!(
+        audit[0]["detail_json"]
+            .as_str()
+            .unwrap()
+            .contains("\"program\":\"login\"")
+    );
+    // An archived workspace has no terminal.
+    w.db_exec("UPDATE workspaces SET status = 'archived' WHERE id = 'ws_a'");
+    let archived = block_on(hub::workspaces::terminal::authorize(
+        &w.db,
+        &owner(),
+        "ws_a",
+    ));
+    assert_eq!(archived.unwrap_err().status, 404);
 }
 
 #[test]

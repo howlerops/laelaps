@@ -661,6 +661,17 @@ fn bindings_are_checked_and_github_ones_scoped_to_repos_with_admin_paths_blocked
         ("value given", with("value", json!(fake_gh()))),
         ("upper host", with("host", json!("API.github.com"))),
         ("hub.internal", with("host", json!("hub.internal"))),
+        // Claude's sign-in hosts (M4-008b): Claude Code signs in there by itself.
+        ("claude.ai", with("host", json!("claude.ai"))),
+        ("claude.com", with("host", json!("claude.com"))),
+        (
+            "platform.claude.com",
+            with("host", json!("platform.claude.com")),
+        ),
+        (
+            "console.anthropic.com",
+            with("host", json!("console.anthropic.com")),
+        ),
         ("no paths", with("paths", json!([]))),
         ("relative", with("paths", json!(["repos/acme/app/*"]))),
         (

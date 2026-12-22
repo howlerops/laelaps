@@ -9,6 +9,7 @@ import {
   type SandboxPort,
   type StartOpts,
 } from "./port";
+import type { PortTerminal, TerminalOpts } from "./terminal";
 import type { BackupHandle, InstanceType, StartMode } from "./types";
 
 export type FakeOp =
@@ -20,6 +21,7 @@ export type FakeOp =
   | "restoreBackup"
   | "deleteBackup"
   | "exec"
+  | "terminal"
   | "fetchPort";
 
 export class FakeSandbox implements SandboxPort {
@@ -137,6 +139,57 @@ export class FakeSandbox implements SandboxPort {
       default:
         return { exitCode: 127, stdout: "", stderr: `${bin}: command not found\n` };
     }
+  }
+
+  /** The last terminal started: its argv and options (tests check the user, cwd and env). */
+  lastTerminal: { cmd: string[]; opts: TerminalOpts; sizes: [number, number][]; killed: boolean; end(code: number): void } | null =
+    null;
+
+  /**
+   * A fake terminal: it prints `$ <argv>` and then echoes every keystroke back; `end(code)` (on
+   * `lastTerminal`) ends it as the program would, and a kill ends it with 130.
+   */
+  async terminal(cmd: string[], opts: TerminalOpts): Promise<PortTerminal> {
+    this.enter("terminal");
+    if (!this.running) throw new SandboxPortError("invalid_state", "workspace is stopped");
+    let ctl!: ReadableStreamDefaultController<Uint8Array>;
+    let finish!: (code: number) => void;
+    const exited = new Promise<number>((resolve) => (finish = resolve));
+    const output = new ReadableStream<Uint8Array>({
+      start(c) {
+        ctl = c;
+      },
+    });
+    const enc = new TextEncoder();
+    ctl.enqueue(enc.encode(`$ ${cmd.join(" ")}\r\n`));
+    let done = false;
+    const state = {
+      cmd,
+      opts,
+      sizes: [] as [number, number][],
+      killed: false,
+      end: (code: number) => {
+        if (done) return;
+        done = true;
+        ctl.close();
+        finish(code);
+      },
+    };
+    this.lastTerminal = state;
+    return {
+      write: async (bytes) => {
+        if (!done) ctl.enqueue(bytes.slice());
+      },
+      output,
+      exited,
+      resize: (cols, rows) => {
+        state.sizes.push([cols, rows]);
+      },
+      kill: () => {
+        state.killed = true;
+        state.end(130);
+      },
+    };
   }
 
   async fetchPort(port: number, request: Request): Promise<Response> {

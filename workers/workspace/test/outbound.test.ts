@@ -542,3 +542,37 @@ describe("CloudflareSandbox: intercepts", () => {
     expect(c.started).toBeNull();
   });
 });
+
+describe("handleEgress: Claude Code's own sign-in (M4-008b)", () => {
+  // A keyless workspace has Claude Code's hosts on its allowlist and no rule on them: Claude
+  // Code's own `Authorization` goes through untouched, and nothing of it is logged.
+  const keyless: EgressProps = {
+    workspace: "org_acme:ws_1",
+    allow: ["api.anthropic.com", "claude.ai", "platform.claude.com"],
+    rules: [GH_RULE],
+  };
+  const own = "Bearer " + "own-" + "session".repeat(4);
+
+  it("passes Claude Code's own headers and body through on hosts with no rule", async () => {
+    for (const url of ["https://api.anthropic.com/v1/messages", "https://platform.claude.com/v1/oauth/token"]) {
+      const { response, forwarded, logs } = await run(
+        new Request(url, { method: "POST", headers: { authorization: own, "content-type": "application/json" }, body: "{}" }),
+        keyless,
+      );
+      expect(response.status).toBe(200);
+      expect(forwarded?.headers.get("authorization")).toBe(own);
+      expect(forwarded?.headers.get("x-api-key")).toBeNull();
+      expect(await forwarded?.text()).toBe("{}");
+      expect(logs).toEqual([]);
+    }
+  });
+
+  it("a model key bound on api.anthropic.com replaces a sign-in there (one or the other)", async () => {
+    const { forwarded } = await run(
+      new Request("https://api.anthropic.com/v1/messages", { method: "POST", headers: { authorization: own }, body: "{}" }),
+      { ...keyless, rules: [MODEL_RULE] },
+    );
+    expect(forwarded?.headers.get("authorization")).toBeNull();
+    expect(forwarded?.headers.get("x-api-key")).toBe(FAKE_ANT);
+  });
+});

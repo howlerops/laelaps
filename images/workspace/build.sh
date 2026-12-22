@@ -29,6 +29,12 @@ check_pins() {
   [[ "$(arg RUSTUP_INIT_SHA256)" =~ ^[0-9a-f]{64}$ ]] || fail "RUSTUP_INIT_SHA256 is not a sha256"
   [[ "$(arg RUST_VERSION)" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "RUST_VERSION must be an exact version"
   grep -q '^ARG SM_SHA256$' "$dockerfile" || fail "the Dockerfile must take SM_SHA256 with no default"
+  [[ "$(arg CLAUDE_CODE_VERSION)" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+    || fail "CLAUDE_CODE_VERSION must be an exact version, got '$(arg CLAUDE_CODE_VERSION)'"
+  # Anthropic's Claude Code release signing key (code.claude.com/docs/en/setup).
+  [[ "$(arg CLAUDE_CODE_KEY_FINGERPRINT)" == "31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE" ]] \
+    || fail "CLAUDE_CODE_KEY_FINGERPRINT is not Anthropic's release signing key"
+  grep -q 'VALIDSIG' "$dockerfile" || fail "the Dockerfile must check Claude Code's signed manifest"
   grep -q 'sha256sum -c' "$dockerfile" || fail "the Dockerfile does not check sha256 sums"
   grep -q 'npm ci --ignore-scripts' "$dockerfile" || fail "adapters must install with npm ci --ignore-scripts"
   grep -q 'CMD \["sm", "--host", "sandbox"\]' "$dockerfile" || fail "CMD must be sm --host sandbox"
@@ -55,8 +61,9 @@ Workspace image build plan
   rust:      $(arg RUST_VERSION) via rustup-init $(arg RUSTUP_VERSION) (sha256 $(arg RUSTUP_INIT_SHA256))
   bun:       $(arg BUN_IMAGE)
   adapters:  npm ci --ignore-scripts from adapters/package-lock.json (claude-agent-acp, codex-acp, omp)
+  claude:    Claude Code $(arg CLAUDE_CODE_VERSION) linux-x64, manifest signed by $(arg CLAUDE_CODE_KEY_FINGERPRINT), sha256 from the manifest
   sm:        bin/sm (x86_64-unknown-linux-musl, built in CI, sha256 passed as SM_SHA256)
-  users:     runner (owns /home/runner/.sm, 0700), harness (owns /workspace)
+  users:     runner (owns /home/runner/.sm, 0700), harness (owns /workspace and /home/harness/.claude, 0700)
   cmd:       sm --host sandbox
   steps:     docker buildx build --platform linux/amd64 --build-arg SM_SHA256=... --load -t <tag>
              syft <tag> -o spdx-json > sbom.spdx.json
@@ -82,6 +89,11 @@ case "${1:-}" in
       || fail "/home/runner/.sm must be owned by runner, mode 700"
     docker run --rm --entrypoint stat "$tag" -c '%U' /workspace | grep -qx harness \
       || fail "/workspace must be owned by harness"
+    # As root: the image's default user (runner) cannot enter ~harness (0700), by design.
+    docker run --rm --user root --entrypoint stat "$tag" -c '%U %a' /home/harness/.claude | grep -qx 'harness 700' \
+      || fail "/home/harness/.claude must be owned by harness, mode 700 (M4-008b)"
+    docker run --rm --user harness -e HOME=/tmp -e CLAUDE_CONFIG_DIR=/tmp/c -e DISABLE_AUTOUPDATER=1 \
+      --entrypoint claude "$tag" --version
     syft "$tag" -o spdx-json > "$here/sbom.spdx.json"
     echo "built $tag (sm sha256 $sum); SBOM at images/workspace/sbom.spdx.json"
     ;;

@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { WorkspaceCore, type KvStore } from "../src/core";
 import { FakeSandbox } from "../src/fake";
 import type { WorkspaceDO } from "../src/index";
-import { SLEEP_DIRS, SLEEP_RETRY_MS, WAKE_MARKER, WAKE_MARKER_ENV, type Result } from "../src/types";
+import { HARNESS_CLAUDE_DIR, SLEEP_DIRS, SLEEP_RETRY_MS, WAKE_MARKER, WAKE_MARKER_ENV, type Result } from "../src/types";
 
 function ok<T>(r: Result<T>): T {
   if (!r.ok) throw new Error(`expected ok, got ${r.error.code}: ${r.error.message}`);
@@ -85,13 +85,34 @@ describe("sleep", () => {
     port.calls.length = 0;
     clock.now += 30_000;
     await core.onAlarm();
-    expect(port.calls).toEqual([...SLEEP_DIRS.map(() => "backup"), "stop"]);
+    // `mkdir -p` of the sleep dirs first (an older image may lack Claude Code's, M4-008b).
+    expect(port.calls).toEqual(["exec", ...SLEEP_DIRS.map(() => "backup"), "stop"]);
     expect(port.running).toBe(false);
     const st = ok(await core.status());
     expect(st).toMatchObject({ state: "stopped", asleep: true, sleptAt: 1_030_000, idleAt: null });
     expect(st.sleepLog.map((e) => e.event)).toEqual([...SLEEP_DIRS.map(() => "backup"), "stop"]);
     expect(st.sleepLog.filter((e) => e.event === "backup").map((e) => e.dir)).toEqual([...SLEEP_DIRS]);
     expect(JSON.stringify(st)).not.toContain("smm_secret");
+  });
+
+  it("backs up the harness user's Claude Code directory with the workspace (M4-008b)", () => {
+    // A sign-in to Claude Code survives sleep and wake: its config dir is in the sleep backup,
+    // which is restored into this same workspace only. It is outside /workspace, so turn
+    // checkpoints (which back up /workspace alone) never hold it.
+    expect(SLEEP_DIRS).toContain(HARNESS_CLAUDE_DIR);
+    expect(HARNESS_CLAUDE_DIR).toBe("/home/harness/.claude");
+    expect(HARNESS_CLAUDE_DIR.startsWith("/workspace")).toBe(false);
+    expect(SLEEP_DIRS.slice(0, 2)).toEqual(["/workspace", "/home/runner/.sm"]);
+  });
+
+  it("a failed mkdir of the sleep dirs does not stop the sleep", async () => {
+    const { core, port, clock } = setup();
+    ok(await core.start({ image: IMG, sleepAfterMs: 30_000 }));
+    clock.now += 30_000;
+    port.failNext("exec", "no mkdir");
+    await core.onAlarm();
+    expect(port.running).toBe(false);
+    expect(ok(await core.status()).asleep).toBe(true);
   });
 
   it("a failed backup never stops: it keeps the container and retries later", async () => {
@@ -144,7 +165,7 @@ describe("wake", () => {
     expect(port.env).toEqual({ ...fresh, [WAKE_MARKER_ENV]: WAKE_MARKER });
     const st = ok(await core.status());
     expect(st).toMatchObject({ state: "running", asleep: false, idleAt: clock.now + 30_000 });
-    expect(st.sleepLog.map((e) => e.event).slice(-4)).toEqual([
+    expect(st.sleepLog.map((e) => e.event).slice(-(SLEEP_DIRS.length + 2))).toEqual([
       "wake_start",
       ...SLEEP_DIRS.map(() => "wake_restore"),
       "wake_ready",

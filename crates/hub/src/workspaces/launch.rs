@@ -36,6 +36,39 @@ pub const LAUNCH_THREAD_ENV: &str = "SM_LAUNCH_THREAD";
 /// The permission modes a thread may ask for (client-api.md §5.2), strictest first.
 pub const PERMISSION_MODES: [&str; 4] = ["plan", "default", "acceptEdits", "bypassPermissions"];
 
+/// The model APIs a task's harness can work with (M4-008b): a workspace launched with a task must
+/// bind a model key to one of them (M4-004), since the harnesses `sm` drives work with a key.
+pub const MODEL_HOSTS: [&str; 4] = [
+    "api.anthropic.com",
+    "api.openai.com",
+    "openrouter.ai",
+    "generativelanguage.googleapis.com",
+];
+
+/// Checks that a workspace with a task has a model key: a credential binding on one of
+/// [`MODEL_HOSTS`] among `hosts`. A person's own Claude subscription is not one: it is for the
+/// Claude Code they run themselves in the workspace's terminal, never for a harness Laelaps drives
+/// (docs/ops/harness-login.md, which quotes the terms). `400` with what to do instead.
+pub fn require_model_key<'h>(
+    task: Option<&Task>,
+    hosts: impl IntoIterator<Item = &'h str>,
+) -> Result<(), ApiError> {
+    let Some(task) = task else {
+        return Ok(());
+    };
+    if hosts.into_iter().any(|host| MODEL_HOSTS.contains(&host)) {
+        return Ok(());
+    }
+    Err(ApiError::invalid_request(format!(
+        "task needs a model key: bind one in credentials (a host among {}), because {} runs with \
+         the workspace's key. To work with your own Claude subscription instead, create the \
+         workspace without a task and with egress \"@claude-code\", sign in to Claude Code in its \
+         terminal and run it there (docs/ops/harness-login.md)",
+        MODEL_HOSTS.join(", "),
+        task.agent
+    )))
+}
+
 /// The task a workspace is launched with, as stored on its row until its thread is made.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Task {

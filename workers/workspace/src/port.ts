@@ -3,6 +3,7 @@
 // `FakeSandbox` (src/fake.ts) is an in-memory stand-in for tests and `wrangler dev`.
 
 import type { Outbound } from "./outbound";
+import type { PortTerminal, TerminalOpts } from "./terminal";
 import type { BackupHandle, InstanceType, StartMode } from "./types";
 
 export type PortErrorCode = "not_found" | "sandbox_error" | "invalid_state" | "invalid_argument";
@@ -57,6 +58,11 @@ export interface SandboxPort {
     cmd: string[],
     opts: { env?: Record<string, string>; cwd?: string },
   ): Promise<PortExecResult>;
+  /**
+   * Starts `cmd` in a pseudo-terminal as `opts.user` (M4-008b, the workspace terminal). The
+   * caller owns the process: it writes the keystrokes, reads the output and kills it.
+   */
+  terminal(cmd: string[], opts: TerminalOpts): Promise<PortTerminal>;
   /** Forward a request to a TCP port inside the sandbox (previews). */
   fetchPort(port: number, request: Request): Promise<Response>;
 }

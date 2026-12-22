@@ -14,6 +14,7 @@ import {
   type SandboxPort,
   type StartOpts,
 } from "./port";
+import type { PortTerminal, TerminalOpts } from "./terminal";
 import { CA_ENV, HUB_INTERNAL_HOST, IDLE_ENTRYPOINT, type BackupHandle } from "./types";
 
 export interface CloudflareSandboxDeps {
@@ -283,6 +284,34 @@ export class CloudflareSandbox implements SandboxPort {
         exitCode: out.exitCode,
         stdout: this.#dec.decode(out.stdout),
         stderr: this.#dec.decode(out.stderr),
+      };
+    } catch (e) {
+      throw toPortError(e);
+    }
+  }
+
+  /**
+   * `exec` with a pseudo-terminal and piped stdin (M4-008b). `user` sets the process's Linux user,
+   * so the files Claude Code writes (its login among them) belong to `harness`; in a deployed
+   * container it does not restrict what the process may read (Containers docs, exec()).
+   */
+  async terminal(cmd: string[], opts: TerminalOpts): Promise<PortTerminal> {
+    try {
+      const p = await this.#c.exec(cmd, {
+        pty: { cols: opts.cols, rows: opts.rows },
+        stdin: "pipe",
+        user: opts.user,
+        env: opts.env,
+        cwd: opts.cwd,
+      });
+      if (!p.stdin || !p.stdout) throw new SandboxPortError("sandbox_error", "the terminal has no stdin or stdout");
+      const writer = p.stdin.getWriter();
+      return {
+        write: (bytes) => writer.write(bytes),
+        output: p.stdout as ReadableStream<Uint8Array>,
+        exited: p.exitCode,
+        resize: (cols, rows) => p.resize(cols, rows),
+        kill: () => p.kill(),
       };
     } catch (e) {
       throw toPortError(e);

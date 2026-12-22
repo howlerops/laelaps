@@ -9,6 +9,7 @@ import { FakeSandbox } from "./fake";
 import { askForFresh, FreshTokens, handleEgress, readStoreSecret, type EgressProps } from "./outbound";
 import type { SandboxPort } from "./port";
 import { CloudflareSandbox } from "./sandbox";
+import { pumpTerminal } from "./terminal";
 import {
   RPC_METHODS,
   type BackupRequest,
@@ -230,6 +231,21 @@ export class WorkspaceDO extends DurableObject<Env> {
       }
       const result = await this.dispatch(method as RpcMethod, body);
       return json(result, result.ok ? 200 : STATUS[result.error.code]);
+    }
+
+    // The workspace terminal (M4-008b, terminal.ts): only the hub's A2A Worker reaches it, through
+    // the namespace binding, after it checked the caller is the workspace's owner.
+    if (url.pathname === "/terminal") {
+      if (request.method !== "GET" || (request.headers.get("upgrade") ?? "").toLowerCase() !== "websocket") {
+        return fail("invalid_argument", "expected a GET with Upgrade: websocket");
+      }
+      const opened = await this.core.openTerminal(url.searchParams);
+      if (!opened.ok) return json(opened, STATUS[opened.error.code]);
+      const pair = new WebSocketPair();
+      const [client, server] = Object.values(pair) as [WebSocket, WebSocket];
+      server.accept();
+      this.ctx.waitUntil(pumpTerminal(opened.value, server, () => this.core.keepAwake()));
+      return new Response(null, { status: 101, webSocket: client });
     }
 
     const prev = /^\/preview\/(\d+)(\/.*)?$/.exec(url.pathname);

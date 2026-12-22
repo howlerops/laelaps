@@ -4,6 +4,7 @@
 
 import { keyShaped, type Outbound } from "./outbound";
 import { SandboxPortError, type SandboxPort } from "./port";
+import { parseTerminal, TERMINAL_CWD, TERMINAL_USER, terminalEnv, type PortTerminal } from "./terminal";
 import {
   CREDENTIAL_LIMIT,
   CREDENTIAL_PATH_LIMIT,
@@ -553,6 +554,10 @@ export class WorkspaceCore {
       await this.scheduler?.setAlarm(at);
       return;
     }
+    // An image built before a directory joined SLEEP_DIRS (Claude Code's, M4-008b) may lack it,
+    // and a backup of a missing directory fails: make sure each exists, or the workspace would
+    // never sleep. Best effort; a real failure shows in the backup below.
+    await this.port.exec(["mkdir", "-p", ...SLEEP_DIRS], {}).catch(() => undefined);
     const backups: BackupHandle[] = [];
     for (const dir of SLEEP_DIRS) {
       const t0 = this.now();
@@ -633,6 +638,32 @@ export class WorkspaceCore {
       await this.active({ ...p, sleptAt: null, startedAt: this.now() });
       return { state: "running", restored: backups.length, wakeMs } as const;
     });
+  }
+
+  /**
+   * Starts a terminal program (M4-008b, terminal.ts) for the DO's `/terminal` WebSocket: one of
+   * the fixed Claude Code programs, as `harness`, in /workspace, in a pseudo-terminal. Counts as
+   * activity. The caller joins it to the socket with `pumpTerminal`.
+   */
+  openTerminal(params: URLSearchParams): Promise<Result<PortTerminal>> {
+    return this.guard(async () => {
+      const spec = parseTerminal(params);
+      if (typeof spec === "string") return bad(spec);
+      this.requireRunning();
+      const p = await this.active();
+      return this.port.terminal(spec.argv, {
+        env: terminalEnv((p.egress?.length ?? 0) > 0),
+        cwd: TERMINAL_CWD,
+        user: TERMINAL_USER,
+        cols: spec.cols,
+        rows: spec.rows,
+      });
+    });
+  }
+
+  /** Activity from an open terminal: pushes the idle time out while the workspace runs. */
+  async keepAwake(): Promise<void> {
+    if (this.port.running) await this.active();
   }
 
   /** Proxy for `/preview/<port>/...` requests (the DO's fetch handler). */
