@@ -73,7 +73,8 @@ export const TERMINAL_PROGRAMS: Readonly<Record<string, readonly string[]>> = {
  * - `teumi-status`: `teumi auth status`, every provider's state with keys masked.
  *
  * No program here signs in to Anthropic or reads Claude Code's config dir, and none is given the
- * Claude token (agentEnv).
+ * Claude token (agentEnv). A workspace that borrows its ChatGPT session from another (M4-009b)
+ * refuses the three sign-ins (`BORROWER_REFUSED_PROGRAMS` in core.ts): sign in on the source.
  */
 export const AGENT_PROGRAMS: Readonly<Record<string, readonly string[]>> = {
   "codex-login": ["codex", "login", "--device-auth"],

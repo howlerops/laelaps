@@ -173,6 +173,19 @@ pub struct StartRequest {
     /// containers. A name, never a credential.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub login_from: Option<String>,
+    /// With `login_from` (M4-009b): also borrow that workspace's ChatGPT session, for Codex,
+    /// oh-my-pi and Teumi. The Workspace Worker gets the session's files from the source, made
+    /// without its real refresh token, and sends the copy's refreshes to the source. A flag.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub borrow_chatgpt: bool,
+}
+
+/// What a workspace holds that a new one can copy or borrow (`loginStatus`, M4-008c and
+/// M4-009b): the Claude setup token, and its own ChatGPT sign-in. Yes or no, nothing more.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct LoginKinds {
+    pub claude: bool,
+    pub chatgpt: bool,
 }
 
 /// `CredentialRule` (types.ts): one credential the outbound handler injects for HTTPS requests to
@@ -590,6 +603,17 @@ pub trait WorkspaceControl {
                 ErrorCode::Internal,
                 "this workspace control cannot read a login status",
             ))
+        }
+    }
+
+    /// `loginStatus` with the ChatGPT sign-in too (M4-009b). By default, [`Self::login_present`]
+    /// and no ChatGPT sign-in.
+    fn logins(&self) -> impl Future<Output = Result<LoginKinds, WorkspaceError>> {
+        async {
+            Ok(LoginKinds {
+                claude: self.login_present().await?,
+                chatgpt: false,
+            })
         }
     }
 

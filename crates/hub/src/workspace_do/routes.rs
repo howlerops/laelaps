@@ -21,6 +21,7 @@
 //! | `GET /v1/workspaces/{id}/terminal?program=&cols=&rows=[&ticket=]` (WebSocket) | session token or ticket, the workspace's owner; audited: Claude Code's own sign-in and sessions in a pseudo-terminal as `harness` (M4-008b, `workspaces::terminal`) |
 //!
 //! | `POST /internal/workspaces/{id}/wake` `{org_id, machine_id}` | none: only the hub's Machine DO reaches it (this Worker has no public URL and the hub forwards no `/internal` path); wakes the sleeping workspace of a sandbox machine a command was queued for, as its owner (M1A-010b) |
+//! | `POST /internal/workspaces/{id}/borrow` `{org_id, copy, wake}` | none: only the Workspace Worker's DOs reach it (its `A2A` binding); whether `copy` may borrow this workspace's ChatGPT session now, and with `wake` wakes it if asleep (M4-009b, `workspaces::login::borrow_check`) |
 //! | `POST /internal/workspaces/{id}/credentials/refresh` `{orgId, workspaceId, expiresMs, grant}` | the refresh grant of the workspace's last start or wake; only the Workspace Worker's outbound handler reaches it (its `A2A` service binding): fresh GitHub App tokens (M6-001b, `credentials::refresh`) |
 //!
 //! Starts and wakes resolve the workspace's credential bindings (`credentials::resolve`); an org
@@ -59,6 +60,10 @@ pub fn workspace_routes() -> Router<AppState> {
         .route(
             "/internal/workspaces/{workspace_id}/credentials/refresh",
             post(refresh_credentials),
+        )
+        .route(
+            "/internal/workspaces/{workspace_id}/borrow",
+            post(borrow_check),
         )
         .route("/v1/workspaces", post(workspaces).get(workspaces))
         .route(
@@ -115,6 +120,56 @@ async fn refresh_credentials(
             worker::Date::now().as_millis(),
         )
         .await
+    }
+    .await;
+    respond(result, StatusCode::OK)
+}
+
+/// `POST /internal/workspaces/{source}/borrow` `{org_id, copy, wake}` (M4-009b): a source's
+/// Workspace DO asks, at every refresh a copy hands it, whether the copy may still borrow its
+/// ChatGPT session (`workspaces::login::borrow_check`), and with `wake` to be woken if asleep
+/// (as for a queued message, `credential::wake_for_message`). Ids in, `{ok}` or a refusal out.
+#[worker::send]
+async fn borrow_check(
+    State(env): State<AppState>,
+    Path(source): Path<String>,
+    req: Request,
+) -> Response {
+    let result = async {
+        let (headers, body) = read_body(req).await?;
+        let field = |name: &str| {
+            body.get(name)
+                .and_then(Value::as_str)
+                .filter(|id| protocol::turn_event::is_valid_id(id))
+                .map(str::to_owned)
+                .ok_or_else(|| ApiError::invalid_request(format!("{name} is missing")))
+        };
+        let (org_id, copy) = (field("org_id")?, field("copy")?);
+        let database = database(&env)?;
+        let db = D1::new(&database);
+        crate::workspaces::login::borrow_check(&db, &org_id, &source, &copy).await?;
+        if body.get("wake").and_then(Value::as_bool) == Some(true) {
+            let object = crate::workspace_do::credential::workspace_object(&org_id, &source);
+            let machine_id = crate::workspace_do::credential::sandbox_machine_id(&org_id, &source);
+            let keys = keys(&env).await;
+            let github = github(&env);
+            crate::workspace_do::credential::wake_for_message(
+                &db,
+                &DoControl { env: &env },
+                &crate::workspace_do::binding::WorkspaceDoBinding::new(&env, &object),
+                &org_id,
+                &source,
+                &machine_id,
+                crate::credentials::Sources {
+                    keys: keys.as_ref(),
+                    github: Some(github.as_ref()),
+                },
+                worker::Date::now().as_millis(),
+                &request_id_of(&headers),
+            )
+            .await?;
+        }
+        Ok(serde_json::json!({ "ok": true }))
     }
     .await;
     respond(result, StatusCode::OK)
@@ -209,15 +264,25 @@ async fn workspaces(State(env): State<AppState>, req: Request) -> Response {
                 .await
                 .map(|v| (200, v));
         }
-        // A copy of the caller's Claude login (M4-008c): theirs to copy, and there to copy (the
-        // source's Workspace DO says yes or no, nothing more).
+        // A copy of the caller's Claude login (M4-008c) and a loan of their ChatGPT session
+        // (M4-009b): theirs to copy, and there for the task's agent (the source's Workspace DO
+        // says yes or no for each, nothing more).
+        let mut logins = None;
         if let Some(source) = crate::workspaces::login::parse(body.get("login_from"))? {
             crate::workspaces::login::owned_source(&db, &caller, &source).await?;
             let source = crate::workspace_do::credential::workspace_object(&caller.org_id, &source);
-            crate::workspaces::login::require_login(
-                &crate::workspace_do::binding::WorkspaceDoBinding::new(&env, &source),
-            )
-            .await?;
+            let agent = body.get("task").filter(|t| !t.is_null()).map(|task| {
+                task.get("agent")
+                    .and_then(Value::as_str)
+                    .unwrap_or(crate::workspaces::launch::LOGIN_AGENT)
+            });
+            logins = Some(
+                crate::workspaces::login::require_logins(
+                    &crate::workspace_do::binding::WorkspaceDoBinding::new(&env, &source),
+                    agent,
+                )
+                .await?,
+            );
         }
         let workspace_id = crate::auth::token::new_id("ws")?;
         let object =
@@ -225,7 +290,7 @@ async fn workspaces(State(env): State<AppState>, req: Request) -> Response {
         let request_id = request_id_of(&headers);
         let keys = keys(&env).await;
         let github = github(&env);
-        let created = crate::workspaces::create(
+        let created = crate::workspaces::create::create_with(
             &db,
             &DoControl { env: &env },
             &crate::workspace_do::binding::WorkspaceDoBinding::new(&env, &object),
@@ -239,6 +304,7 @@ async fn workspaces(State(env): State<AppState>, req: Request) -> Response {
             &workspace_id,
             worker::Date::now().as_millis(),
             &request_id,
+            logins,
         )
         .await?;
         let created = launch_started(&db, &env, &caller, &workspace_id, created, &request_id).await;
@@ -558,6 +624,7 @@ async fn runner_action(
                 keys: keys.as_ref(),
                 github: Some(github.as_ref()),
                 login_from: None,
+                borrow_chatgpt: false,
             };
             crate::workspace_do::credential::start_runner_with(
                 &db,

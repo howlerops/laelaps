@@ -10,7 +10,7 @@ import {
   type StartOpts,
 } from "./port";
 import type { PortTerminal, TerminalOpts } from "./terminal";
-import type { BackupHandle, InstanceType, StartMode } from "./types";
+import { CODEX_AUTH_FILE, type BackupHandle, type InstanceType, type StartMode } from "./types";
 
 export type FakeOp =
   | "start"
@@ -44,6 +44,12 @@ export class FakeSandbox implements SandboxPort {
   shExit = 0;
   /** Where each backup was restored to, by backup id. */
   readonly restoredTo = new Map<string, string>();
+  /** The `sm openai-borrow` calls (M4-009b): their arguments after `openai-borrow`, and env. */
+  readonly borrowCalls: { args: string[]; env: Record<string, string> | undefined }[] = [];
+  /** Exit codes for `sm openai-borrow <verb>` (once each); otherwise see `exec`. */
+  readonly borrowExit = new Map<string, number>();
+  /** The real refresh token `sm openai-borrow token` prints (a fake; `store` rotates it). */
+  refreshToken = "rt_fake_real_refresh_token_0";
 
   constructor(bucket?: Map<string, BackupHandle>) {
     this.backups = bucket ?? new Map();
@@ -130,7 +136,10 @@ export class FakeSandbox implements SandboxPort {
   /**
    * `echo` prints its args, `false` exits 1, `touch` and `rm` succeed, `env` prints KEY=VALUE
    * lines, `test -s <path>` finds `files`, `sh -c <script>` records the script and exits
-   * `shExit` (then 0 again); anything else exits 127.
+   * `shExit` (then 0 again); `sm openai-borrow check|token` succeed while `files` has
+   * CODEX_AUTH_FILE (`token` prints `refreshToken`), `store` takes `SM_OPENAI_REFRESH`'s refresh
+   * token as the new `refreshToken`, any verb's exit code can be set in `borrowExit`; anything
+   * else exits 127.
    */
   async exec(
     cmd: string[],
@@ -153,6 +162,22 @@ export class FakeSandbox implements SandboxPort {
         this.scripts.push(args.at(-1) ?? "");
         const exitCode = this.shExit;
         this.shExit = 0;
+        return { exitCode, stdout: "", stderr: "" };
+      }
+      case "sm": {
+        if (args[0] !== "openai-borrow") return { exitCode: 127, stdout: "", stderr: "" };
+        const verb = args[1] ?? "";
+        this.borrowCalls.push({ args: args.slice(1), env: opts.env });
+        const set = this.borrowExit.get(verb);
+        this.borrowExit.delete(verb);
+        const signedIn = this.files.has(CODEX_AUTH_FILE);
+        const exitCode = set ?? ((verb === "check" || verb === "token") && !signedIn ? 3 : 0);
+        if (exitCode !== 0) return { exitCode, stdout: "", stderr: "" };
+        if (verb === "token") return { exitCode, stdout: this.refreshToken, stderr: "" };
+        if (verb === "store") {
+          const answer = JSON.parse(opts.env?.["SM_OPENAI_REFRESH"] ?? "{}") as { refresh_token?: unknown };
+          if (typeof answer.refresh_token === "string") this.refreshToken = answer.refresh_token;
+        }
         return { exitCode, stdout: "", stderr: "" };
       }
       case "env":

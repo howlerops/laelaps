@@ -87,8 +87,9 @@ describe("sleep", () => {
     await core.onAlarm();
     // The sleep dirs made where missing first (an older image may lack Claude Code's, M4-008b, or
     // the other agents', M4-009a), then a
-    // look for the setup token, which `loginStatus` answers from while asleep (M4-008c).
-    expect(port.calls).toEqual(["exec", "exec", ...SLEEP_DIRS.map(() => "backup"), "stop"]);
+    // look for the setup token and for a ChatGPT sign-in to lend, which `loginStatus` answers
+    // from while asleep (M4-008c, M4-009b).
+    expect(port.calls).toEqual(["exec", "exec", "exec", ...SLEEP_DIRS.map(() => "backup"), "stop"]);
     expect(port.running).toBe(false);
     const st = ok(await core.status());
     expect(st).toMatchObject({ state: "stopped", asleep: true, sleptAt: 1_030_000, idleAt: null });

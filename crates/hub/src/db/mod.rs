@@ -203,6 +203,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0045_workspace_login_from.sql",
         include_str!("../../migrations/0045_workspace_login_from.sql"),
     ),
+    (
+        "0046_workspace_borrows_chatgpt.sql",
+        include_str!("../../migrations/0046_workspace_borrows_chatgpt.sql"),
+    ),
 ];
 
 /// One result row: column name to JSON value (what D1 returns for an object row).

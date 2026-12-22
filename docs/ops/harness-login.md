@@ -340,8 +340,10 @@ this check could read, so its terms for a hosted machine were not confirmed.
 
 Built since (M4-009a, on Jacob's ask to make oh-my-pi, Codex and Teumi work natively): Codex,
 omp and Teumi each sign in once with the owner's ChatGPT account in a workspace's own terminal,
-as one person's own use of their own account, and the sign-in is never copied to another
-workspace. See docs/ops/agents-in-workspaces.md. None of them ever signs in to a Claude plan.
+as one person's own use of their own account. Since M4-009b (Jacob, 2026-12-22: "Copies borrow
+its sign-in") a `login_from` copy borrows that session without ever holding its refresh token: its
+refreshes go to the source's Workspace DO, the single refresher. See
+docs/ops/agents-in-workspaces.md. None of them ever signs in to a Claude plan.
 
 ## Live checks still to do
 

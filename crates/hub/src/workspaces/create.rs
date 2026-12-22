@@ -22,7 +22,7 @@ use crate::workspace_do::{InstanceType, WorkspaceControl};
 pub const EGRESS_LIMIT: usize = 64;
 const NAME_MAX: usize = 64;
 const COLUMNS: &str = "id, org_id, name, status, instance, egress, run_state, queued_at, \
-    image_tag, created_at, repos, launch_thread_id, owner_user_id, login_from";
+    image_tag, created_at, repos, launch_thread_id, owner_user_id, login_from, borrows_chatgpt";
 
 fn db_failure(error: DbError) -> ApiError {
     if error.to_string().contains("UNIQUE") {
@@ -219,6 +219,8 @@ fn to_json(row: &crate::db::Row) -> Value {
         "launch_thread_id": row.get("launch_thread_id"),
         // The workspace whose Claude login this one copies at each start (M4-008c), or null.
         "login_from": row.get("login_from"),
+        // Whether it also borrows that workspace's ChatGPT session (M4-009b).
+        "borrows_chatgpt": super::login::flag(row.get("borrows_chatgpt")),
     })
 }
 
@@ -276,6 +278,44 @@ pub async fn create<'s, M, W>(
     workspace_id: &str,
     now_ms: u64,
     request_id: &str,
+) -> Result<Created, ApiError>
+where
+    M: SandboxMachines,
+    W: WorkspaceControl,
+{
+    create_with(
+        db,
+        machines,
+        workspace,
+        caller,
+        body,
+        limits,
+        keys,
+        workspace_id,
+        now_ms,
+        request_id,
+        None,
+    )
+    .await
+}
+
+/// [`create`] with what `login_from`'s source holds (M4-009b, `login::require_logins`): with a
+/// ChatGPT sign-in there, the new workspace borrows it (`borrows_chatgpt`), its egress gains
+/// OpenAI's hosts and a Codex, oh-my-pi or Teumi task needs no model key. `None` is a source with
+/// the Claude token alone, as before M4-009b.
+#[allow(clippy::too_many_arguments)]
+pub async fn create_with<'s, M, W>(
+    db: &impl Db,
+    machines: &M,
+    workspace: &W,
+    caller: &Principal,
+    body: &Value,
+    limits: Limits,
+    keys: impl Into<crate::credentials::Sources<'s>>,
+    workspace_id: &str,
+    now_ms: u64,
+    request_id: &str,
+    logins: Option<crate::workspace_do::LoginKinds>,
 ) -> Result<Created, ApiError>
 where
     M: SandboxMachines,
@@ -348,17 +388,22 @@ where
     // A copy of the caller's Claude login from another of their workspaces (M4-008c): theirs to
     // ask for only. The route checked that the source holds one.
     let login_from = super::login::parse(body.get("login_from"))?;
+    // M4-009b: a source with a ChatGPT sign-in lends it too.
+    let borrows_chatgpt = login_from.is_some() && logins.is_some_and(|k| k.chatgpt);
+    let copies_claude = login_from.is_some() && logins.is_none_or(|k| k.claude);
     if let Some(source) = &login_from {
         super::login::owned_source(db, caller, source).await?;
-        // Claude Code needs its hosts to work on the copied login.
-        for host in CLAUDE_CODE_HOSTS {
+        // Claude Code needs its hosts to work on the copied login, and the other agents OpenAI's
+        // on the borrowed one.
+        let openai: &[&str] = if borrows_chatgpt { &OPENAI_HOSTS } else { &[] };
+        for host in CLAUDE_CODE_HOSTS.iter().chain(openai) {
             if !egress.iter().any(|h| h == host) {
-                egress.push(host.to_owned());
+                egress.push((*host).to_owned());
             }
         }
         if egress.len() > EGRESS_LIMIT {
             return Err(ApiError::invalid_request(format!(
-                "egress has more than {EGRESS_LIMIT} hostnames with Claude Code's hosts added for login_from"
+                "egress has more than {EGRESS_LIMIT} hostnames with the sign-ins' hosts added for login_from"
             )));
         }
     }
@@ -373,7 +418,8 @@ where
     super::launch::require_model_key(
         task.as_ref(),
         credentials.iter().map(|(_, binding)| binding.host()),
-        login_from.is_some(),
+        copies_claude,
+        borrows_chatgpt,
     )?;
     let task_text = task
         .as_ref()
@@ -397,8 +443,8 @@ where
     let egress_text = serde_json::to_string(&egress).unwrap_or_else(|_| "[]".to_owned());
     db.execute(
         "INSERT INTO workspaces (id, org_id, name, kind, owner_user_id, instance, egress, \
-         run_state, queued_at, repos, pending_task, login_from) VALUES (?, ?, ?, 'cloud', ?, ?, ?, \
-         'queued', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?, ?, ?)",
+         run_state, queued_at, repos, pending_task, login_from, borrows_chatgpt) VALUES (?, ?, ?, \
+         'cloud', ?, ?, ?, 'queued', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?, ?, ?, ?)",
         &[
             workspace_id.into(),
             caller.org_id.as_str().into(),
@@ -409,6 +455,7 @@ where
             repos_text.map_or(Param::Null, Param::Text),
             task_text.map_or(Param::Null, Param::Text),
             login_from.clone().map_or(Param::Null, Param::Text),
+            Param::Int(i64::from(borrows_chatgpt)),
         ],
     )
     .await
@@ -447,6 +494,7 @@ where
                 "repos": repos.iter().map(|r| r.repo.as_str()).collect::<Vec<_>>(),
                 "task": task.is_some(),
                 "login_from": login_from,
+                "borrows_chatgpt": borrows_chatgpt,
             }),
         ),
     )
@@ -470,6 +518,7 @@ where
         image: image.map(str::to_owned),
         sleep_after_ms,
         login_from,
+        borrow_chatgpt: borrows_chatgpt,
     };
     admit_and_start(
         db,
@@ -552,6 +601,7 @@ where
         egress,
         image: text("image_tag"),
         sleep_after_ms: None,
+        borrow_chatgpt: login_from.is_some() && super::login::flag(row.get("borrows_chatgpt")),
         login_from,
     };
     admit_and_start(
@@ -576,6 +626,8 @@ struct Run<'a> {
     sleep_after_ms: Option<u64>,
     /// The workspace whose Claude login the start copies (M4-008c), checked by the caller.
     login_from: Option<String>,
+    /// Whether the start also borrows its ChatGPT session (M4-009b).
+    borrow_chatgpt: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -612,6 +664,7 @@ where
         login_from: run.login_from.as_deref().map(|source| {
             crate::workspace_do::credential::workspace_object(&caller.org_id, source)
         }),
+        borrow_chatgpt: run.borrow_chatgpt,
     };
     let started = start_runner_with(
         db, machines, workspace, caller, id, options, now_ms, request_id,
@@ -629,7 +682,11 @@ where
                         "workspace",
                         id,
                         request_id,
-                        json!({ "from": source }),
+                        if run.borrow_chatgpt {
+                            json!({ "from": source, "chatgpt": true })
+                        } else {
+                            json!({ "from": source })
+                        },
                     ),
                 )
                 .await?;

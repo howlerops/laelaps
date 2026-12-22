@@ -114,7 +114,8 @@ describe("exportLogin", () => {
   it("never carries the other agents' sign-ins: only the Claude token file moves (M4-009a)", async () => {
     // Codex, omp and Teumi keep their ChatGPT sign-ins in their own dirs, which the sleep backup
     // holds; a copy takes the Claude Code config dir's backup alone, and the scripts name no
-    // other dir. OpenAI sign-ins are not copied between workspaces.
+    // other dir. A ChatGPT session is only ever borrowed, without its refresh token (M4-009b,
+    // borrow.test.ts), never copied.
     for (const dir of HARNESS_AGENT_DIRS) {
       expect(EXPORT_SCRIPT).not.toContain(dir);
       expect(IMPORT_SCRIPT).not.toContain(dir);
@@ -207,12 +208,12 @@ describe("start with loginFrom", () => {
 describe("loginStatus", () => {
   it("looks in the container while it runs and remembers it for while it sleeps", async () => {
     const { source, sourcePort } = pair();
-    expect(ok(await source.loginStatus({}))).toEqual({ present: false, checkedAt: null });
+    expect(ok(await source.loginStatus({}))).toEqual({ present: false, chatgpt: false, checkedAt: null });
     ok(await source.start({ image: IMG }));
     expect(ok(await source.loginStatus({})).present).toBe(false);
     sourcePort.files.add(HARNESS_TOKEN_FILE);
     await source.refreshLogin();
-    expect(ok(await source.loginStatus({}))).toEqual({ present: true, checkedAt: 1_000_000 });
+    expect(ok(await source.loginStatus({}))).toEqual({ present: true, chatgpt: false, checkedAt: 1_000_000 });
     ok(await source.stop());
     expect(ok(await source.loginStatus({})).present).toBe(false);
   });
