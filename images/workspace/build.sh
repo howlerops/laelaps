@@ -89,7 +89,8 @@ case "${1:-}" in
       || fail "/home/runner/.sm must be owned by runner, mode 700"
     docker run --rm --entrypoint stat "$tag" -c '%U' /workspace | grep -qx harness \
       || fail "/workspace must be owned by harness"
-    docker run --rm --entrypoint stat "$tag" -c '%U %a' /home/harness/.claude | grep -qx 'harness 700' \
+    # As root: the image's default user (runner) cannot enter ~harness (0700), by design.
+    docker run --rm --user root --entrypoint stat "$tag" -c '%U %a' /home/harness/.claude | grep -qx 'harness 700' \
       || fail "/home/harness/.claude must be owned by harness, mode 700 (M4-008b)"
     docker run --rm --user harness -e HOME=/tmp -e CLAUDE_CONFIG_DIR=/tmp/c -e DISABLE_AUTOUPDATER=1 \
       --entrypoint claude "$tag" --version
