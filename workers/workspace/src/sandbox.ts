@@ -176,6 +176,7 @@ export class CloudflareSandbox implements SandboxPort {
       allow: outbound.allow,
       rules: outbound.rules,
       ...(outbound.refresh ? { refresh: outbound.refresh } : {}),
+      ...(outbound.borrow ? { borrow: outbound.borrow } : {}),
     });
     await this.#c.interceptOutboundHttps("*", handler);
     await this.#c.interceptAllOutboundHttp(handler);

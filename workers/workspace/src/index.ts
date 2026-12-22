@@ -4,6 +4,7 @@
 
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import type { DirectoryBackupGatewayBinding } from "@cloudflare/sandbox";
+import { askBorrow } from "./borrow";
 import { WorkspaceCore } from "./core";
 import { FakeSandbox } from "./fake";
 import { askForFresh, FreshTokens, handleEgress, readStoreSecret, type EgressProps } from "./outbound";
@@ -44,6 +45,8 @@ import {
   type LoginStatusRequest,
   type LoginStatusResponse,
   type BackupHandle,
+  type BorrowRefreshRequest,
+  type BorrowRefreshResponse,
 } from "./types";
 
 /** The fakes' shared "R2 bucket" (DEV_FAKE_SANDBOX): one per isolate, as the real bucket is one per Worker. */
@@ -73,6 +76,8 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
       refresh: (grant) => askForFresh(this.env.A2A, grant),
       fresh: freshTokens,
       now: Date.now,
+      // A borrowing copy's ChatGPT refresh goes to its source's DO (M4-009b): DO to DO, in this Worker.
+      borrow: (source, req) => this.env.WORKSPACE.getByName(source).borrowRefresh(req),
     });
   }
 }
@@ -151,7 +156,14 @@ export class WorkspaceDO extends DurableObject<Env> {
         // This DO's name (`<org>:<workspace>`, as the hub names it) and the way to ask another
         // workspace's DO in this Worker for its login (M4-008c). Only a backup handle comes back.
         self: ctx.id.name,
-        exportFrom: (name: string) => env.WORKSPACE.getByName(name).exportLogin({}),
+        exportFrom: (name: string, req?: ExportLoginRequest) => env.WORKSPACE.getByName(name).exportLogin(req ?? {}),
+      },
+      {
+        // Lending this workspace's ChatGPT session to copies (M4-009b): the hub checks each copy
+        // (and wakes this workspace) over the A2A binding; refreshes go to OpenAI from here.
+        self: ctx.id.name,
+        check: (copy: string, wake: boolean) => askBorrow(env.A2A, ctx.id.name, copy, wake),
+        fetch: (request: Request) => fetch(request, { redirect: "manual" }),
       },
     );
   }
@@ -221,6 +233,13 @@ export class WorkspaceDO extends DurableObject<Env> {
   }
   exportLogin(req?: ExportLoginRequest): Promise<Result<ExportLoginResponse>> {
     return this.core.exportLogin(req);
+  }
+  /**
+   * A borrowing copy's ChatGPT refresh (M4-009b): only this Worker's outbound handler calls it,
+   * DO to DO. Not on the HTTP surface.
+   */
+  borrowRefresh(req: BorrowRefreshRequest): Promise<BorrowRefreshResponse> {
+    return this.core.borrowRefresh(req);
   }
 
   /** Sleep: the core backs up and stops an idle workspace (plan §4.3). */

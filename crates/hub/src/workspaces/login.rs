@@ -14,14 +14,20 @@
 //! - a workspace that holds a copy, and any task that runs Claude Code on a login, is its owner's
 //!   alone: nobody else may start a thread on its sandbox machine ([`guard_thread`]); the terminal
 //!   is the owner's only already (`terminal::authorize`).
+//!
+//! M4-009b: a copy also borrows the source's ChatGPT session (its Codex sign-in) when the source
+//! has one (`workspaces.borrows_chatgpt`), for Codex, oh-my-pi and Teumi. The copy never holds the
+//! real refresh token: its refreshes go to the source's Workspace DO, which asks
+//! `POST /internal/workspaces/{source}/borrow` ([`borrow_check`]) at every refresh whether the copy
+//! may still borrow, and to wake the source if it is asleep.
 
 use serde_json::Value;
 
 use crate::auth::Principal;
 use crate::db::Db;
 use crate::threads::ApiError;
-use crate::workspace_do::WorkspaceControl;
 use crate::workspace_do::credential::sandbox_machine_id;
+use crate::workspace_do::{LoginKinds, WorkspaceControl};
 
 /// The harness that runs Claude Code on its owner's login (the runner's `harness::CLAUDE_CODE`).
 pub const CLAUDE_CODE_AGENT: &str = "claude-code";
@@ -30,6 +36,9 @@ pub const CLAUDE_CODE_AGENT: &str = "claude-code";
 /// oh-my-pi's and Teumi's ChatGPT sign-ins, M4-009a). Their threads on a cloud workspace are the
 /// owner's alone, since each sign-in is that person's own.
 pub const SIGNED_IN_AGENTS: &[&str] = &[CLAUDE_CODE_AGENT, "codex", "omp", "teumi"];
+
+/// The agents that run on a ChatGPT sign-in (M4-009a), and so on a borrowed one (M4-009b).
+pub const CHATGPT_AGENTS: &[&str] = &["codex", "omp", "teumi"];
 
 fn failed(error: crate::db::DbError) -> ApiError {
     ApiError::internal(format!("workspaces: {error}"))
@@ -77,20 +86,107 @@ pub async fn owned_source(
 /// Checks that the source's Workspace DO holds a login to copy (the setup token file): `409`
 /// with what to do otherwise. Only a yes or no comes back.
 pub async fn require_login(source: &impl WorkspaceControl) -> Result<(), ApiError> {
-    match source.login_present().await {
-        Ok(true) => Ok(()),
-        Ok(false) => Err(ApiError::new(
-            409,
-            "invalid_state",
-            "login_from: that workspace has no Claude token to copy. Open its terminal, sign in \
-             (program=login), then run program=setup-token, and keep it running or asleep",
-        )),
-        Err(error) => Err(ApiError::new(
+    require_logins(source, Some(CLAUDE_CODE_AGENT))
+        .await
+        .map(|_| ())
+}
+
+const NO_CLAUDE_TOKEN: &str = "login_from: that workspace has no Claude token to copy. Open its \
+    terminal, sign in (program=login), then run program=setup-token, and keep it running or asleep";
+const NO_CHATGPT: &str = "login_from: that workspace has no ChatGPT sign-in of its own to lend. \
+    Open its terminal, run program=codex-login, and keep it running or asleep";
+
+/// What the source's Workspace DO holds for a new workspace (M4-008c, M4-009b), checked against
+/// the agent the new workspace's task runs (`agent`, none for no task): `claude-code` needs the
+/// Claude token, Codex, oh-my-pi and Teumi a ChatGPT sign-in to borrow, and with no task either
+/// will do. `409` with what to do otherwise, `502` when the DO cannot say. Only yes or no comes
+/// back from the DO.
+pub async fn require_logins(
+    source: &impl WorkspaceControl,
+    agent: Option<&str>,
+) -> Result<LoginKinds, ApiError> {
+    let kinds = source.logins().await.map_err(|error| {
+        ApiError::new(
             502,
             "sandbox_error",
             format!("login_from: {}", error.message),
-        )),
+        )
+    })?;
+    let missing = match agent {
+        Some(CLAUDE_CODE_AGENT) if !kinds.claude => Some(NO_CLAUDE_TOKEN),
+        Some(agent) if CHATGPT_AGENTS.contains(&agent) && !kinds.chatgpt => Some(NO_CHATGPT),
+        None if !kinds.claude && !kinds.chatgpt => Some(
+            "login_from: that workspace has nothing to copy: neither a Claude token \
+             (program=setup-token) nor a ChatGPT sign-in (program=codex-login)",
+        ),
+        _ => None,
+    };
+    match missing {
+        Some(message) => Err(ApiError::new(409, "invalid_state", message)),
+        None => Ok(kinds),
     }
+}
+
+/// A 0/1 column as D1 gives it (an integer, or a float in JSON), as a yes or no.
+pub fn flag(value: Option<&Value>) -> bool {
+    value.is_some_and(|v| {
+        v.as_i64() == Some(1) || v.as_f64() == Some(1.0) || v.as_bool() == Some(true)
+    })
+}
+
+/// `POST /internal/workspaces/{source}/borrow` (M4-009b): whether the cloud workspace `copy` may
+/// borrow `source`'s ChatGPT session now. The copy must not be archived, made from the source
+/// (`login_from`), borrowing (`borrows_chatgpt`) and owned by the source's owner (`403`
+/// otherwise); the source must be the org's and not archived (`409`). Checked at every refresh, so
+/// archiving the source or anything else that breaks the pair stops the copy's refreshes. Only the
+/// Workspace Worker's DOs ask (its `A2A` binding); ids only, and only yes or no comes back.
+pub async fn borrow_check(
+    db: &impl Db,
+    org_id: &str,
+    source: &str,
+    copy: &str,
+) -> Result<(), ApiError> {
+    let rows = db
+        .query(
+            "SELECT id, owner_user_id, status, login_from, borrows_chatgpt FROM workspaces \
+             WHERE org_id = ? AND kind = 'cloud' AND id IN (?, ?)",
+            &[org_id.into(), source.into(), copy.into()],
+        )
+        .await
+        .map_err(failed)?;
+    let find = |id: &str| {
+        rows.iter()
+            .find(|row| row.get("id").and_then(Value::as_str) == Some(id))
+    };
+    let text =
+        |row: &crate::db::Row, key: &str| row.get(key).and_then(Value::as_str).map(str::to_owned);
+    let refused = |message: &str| ApiError::new(403, "forbidden", message.to_owned());
+    let copy_row = find(copy)
+        .filter(|row| text(row, "status").as_deref() != Some("archived"))
+        .ok_or_else(|| refused("that workspace may not borrow a ChatGPT sign-in"))?;
+    if text(copy_row, "login_from").as_deref() != Some(source)
+        || !flag(copy_row.get("borrows_chatgpt"))
+    {
+        return Err(refused(
+            "that workspace does not borrow this workspace's ChatGPT sign-in",
+        ));
+    }
+    let source_row = find(source)
+        .filter(|row| text(row, "status").as_deref() != Some("archived"))
+        .ok_or_else(|| {
+            ApiError::new(
+                409,
+                "invalid_state",
+                "the workspace this one borrows its ChatGPT sign-in from is archived",
+            )
+        })?;
+    let owner = text(source_row, "owner_user_id");
+    if owner.is_none() || text(copy_row, "owner_user_id") != owner {
+        return Err(refused(
+            "only the workspace's owner may borrow its ChatGPT sign-in, which is that person's own",
+        ));
+    }
+    Ok(())
 }
 
 /// Checks that `principal` may start a thread with `body` on `machine_id`. On a cloud workspace's

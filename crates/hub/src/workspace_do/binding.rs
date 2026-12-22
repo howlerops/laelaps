@@ -147,11 +147,21 @@ impl WorkspaceControl for WorkspaceDoBinding<'_> {
     }
 
     async fn login_present(&self) -> Result<bool, WorkspaceError> {
+        Ok(self.logins().await?.claude)
+    }
+
+    async fn logins(&self) -> Result<super::LoginKinds, WorkspaceError> {
         let status: serde_json::Value = self.call("loginStatus", &serde_json::json!({})).await?;
-        Ok(status
-            .get("present")
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(false))
+        let yes = |key: &str| {
+            status
+                .get(key)
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false)
+        };
+        Ok(super::LoginKinds {
+            claude: yes("present"),
+            chatgpt: yes("chatgpt"),
+        })
     }
 
     async fn wake_json(&self, req: WakeRequest) -> Result<serde_json::Value, WorkspaceError> {

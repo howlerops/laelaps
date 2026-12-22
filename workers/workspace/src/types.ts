@@ -96,9 +96,9 @@ export const SLEEP_DIRS: readonly string[] = [
  * included (M4-009a, docs/ops/agents-in-workspaces.md): Codex's CODEX_HOME (`auth.json`), omp's
  * `~/.omp` (`agent/agent.db`), Teumi's `~/.teumi` (`auth/openai.json`) and `~/.config/teumi`
  * (its `env` file and config). All are in SLEEP_DIRS, so a sign-in survives sleep and wake in this
- * same workspace. None is ever in a checkpoint (those back up /workspace alone) or in a copied
- * login (`login_from` moves only HARNESS_TOKEN_FILE): an OpenAI sign-in is not copied between
- * workspaces.
+ * same workspace. None is ever in a checkpoint (those back up /workspace alone). A copied login
+ * (`login_from`) never carries these dirs: since M4-009b a copy borrows the source's ChatGPT
+ * session through files the source makes without its real refresh token (CODEX_AUTH_FILE).
  */
 export const HARNESS_AGENT_DIRS: readonly string[] = [
   "/home/harness/.codex",
@@ -139,6 +139,23 @@ export const HARNESS_CLAUDE_DIR = "/home/harness/.claude";
  * same path (`claude_code::TOKEN_FILE` under `claude_code::CONFIG_DIR`).
  */
 export const HARNESS_TOKEN_FILE = "/home/harness/.claude/laelaps/oauth-token";
+/**
+ * Codex's sign-in file for the `harness` user (M4-009b, docs/ops/agents-in-workspaces.md): the one
+ * ChatGPT session a copy made with `login_from` borrows. The source keeps the only real refresh
+ * token; a copy's Codex, oh-my-pi and Teumi get the session with the refresh token replaced by
+ * `BORROW_PREFIX` and the source's workspace id (the runner's `sm openai-borrow export`), and
+ * their refreshes go to the source's DO through the copy's outbound handler.
+ */
+export const CODEX_AUTH_FILE = "/home/harness/.codex/auth.json";
+/** What a copy's placeholder refresh token starts with (the runner's `PLACEHOLDER_PREFIX`). */
+export const BORROW_PREFIX = "laelaps-borrowed:";
+/** OpenAI's token endpoint, where every ChatGPT refresh goes (codex-rs `REFRESH_TOKEN_URL`). */
+export const OPENAI_TOKEN_HOST = "auth.openai.com";
+export const OPENAI_TOKEN_PATH = "/oauth/token";
+/** A source hands a copy its cached access token only while this much of it is left. */
+export const BORROW_MIN_LEFT_MS = 10 * 60_000;
+/** The largest refresh request body the source takes from a copy. */
+export const BORROW_BODY_LIMIT = 16 * 1024;
 /** Where a source stages its token for a copy (root-owned, 0700, removed right after the backup). */
 export const LOGIN_EXPORT_DIR = "/run/laelaps-login-export";
 /** Where a new workspace unpacks a copied login before it moves the token into place (removed after). */
@@ -274,6 +291,13 @@ export interface StartRequest {
    * container. A source without one fails the start (`invalid_state`).
    */
   loginFrom?: string;
+  /**
+   * With `loginFrom` (M4-009b): the new workspace also borrows that workspace's ChatGPT session
+   * (its Codex sign-in), for Codex, oh-my-pi and Teumi. The source must hold one; its Claude token
+   * then comes along only if it has one. The source is woken if asleep, since only a running
+   * source can make the copy's files without its real refresh token.
+   */
+  borrowChatgpt?: boolean;
 }
 export interface StartResponse {
   state: "running";
@@ -408,11 +432,18 @@ export type LoginStatusRequest = Record<string, never>;
  */
 export interface LoginStatusResponse {
   present: boolean;
+  /** Whether it holds a ChatGPT sign-in a new workspace can borrow (M4-009b): its own Codex sign-in, not a borrowed one. */
+  chatgpt: boolean;
   /** When it was last looked at (ms), or null if never. */
   checkedAt: number | null;
 }
 
-export type ExportLoginRequest = Record<string, never>;
+export interface ExportLoginRequest {
+  /** Also lend the ChatGPT session (M4-009b): the copy's files, never the real refresh token. */
+  chatgpt?: boolean;
+  /** With `chatgpt`: the copy's DO name, for the hub's check when the source must be woken. */
+  copy?: string;
+}
 /**
  * A copy of the workspace's login for another workspace of this Worker (M4-008c): a backup handle
  * in the shared R2 bucket, never the token. `temporary`: a backup made for this copy, which the
@@ -422,6 +453,27 @@ export type ExportLoginRequest = Record<string, never>;
 export interface ExportLoginResponse {
   handle: BackupHandle;
   temporary: boolean;
+  /** Whether the handle holds the Claude token (always, without `chatgpt`). */
+  claude?: boolean;
+  /** Whether it holds the borrowed ChatGPT session's files (under `openai/`). */
+  chatgpt?: boolean;
+}
+
+/**
+ * A copy's ChatGPT refresh, sent to its source's DO (M4-009b, `borrowRefresh`): the request body
+ * the agent sent to OpenAI's token endpoint, which carries the placeholder, never a real token.
+ */
+export interface BorrowRefreshRequest {
+  /** The copy's DO name. */
+  copy: string;
+  body: string;
+  contentType: string;
+}
+/** What goes back to the copy's agent: OpenAI's answer with the placeholder for the refresh token. */
+export interface BorrowRefreshResponse {
+  status: number;
+  body: string;
+  contentType: string;
 }
 
 /** Request/response map, used to type the RPC surface and the HTTP dispatcher. */

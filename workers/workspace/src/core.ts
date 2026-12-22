@@ -2,6 +2,7 @@
 // failures to typed results. Pure over a SandboxPort and a tiny key-value store, so it runs the
 // same against FakeSandbox and the real sandbox.
 
+import { answerExpiry, placeholderOf, readTokenBody, refusal, stripTokens, withRefreshToken, workspaceIdOf, type BorrowCheck } from "./borrow";
 import { keyShaped, type Outbound } from "./outbound";
 import { SandboxPortError, type SandboxPort } from "./port";
 import { parseTerminal, TERMINAL_CWD, TERMINAL_USER, terminalEnv, type PortTerminal } from "./terminal";
@@ -12,6 +13,13 @@ import {
   LOGIN_EXPORT_DIR,
   LOGIN_IMPORT_DIR,
   OBJECT_NAME,
+  BORROW_BODY_LIMIT,
+  BORROW_MIN_LEFT_MS,
+  BORROW_PREFIX,
+  OPENAI_TOKEN_HOST,
+  OPENAI_TOKEN_PATH,
+  type BorrowRefreshResponse,
+  type ExportLoginRequest,
   type ExportLoginResponse,
   type LoginStatusResponse,
   CREDENTIAL_PATH_LIMIT,
@@ -61,7 +69,19 @@ export interface KvStore {
 export interface LoginSource {
   /** Undefined where the runtime does not give a DO its name: the hub's checks stand alone then. */
   self: string | undefined;
-  exportFrom(name: string): Promise<Result<ExportLoginResponse>>;
+  exportFrom(name: string, req?: ExportLoginRequest): Promise<Result<ExportLoginResponse>>;
+}
+
+/**
+ * What a workspace needs to lend its ChatGPT session to copies (M4-009b, borrow.ts): its own DO
+ * name, the hub's check of a copy (and the source's wake) and OpenAI's token endpoint.
+ */
+export interface Borrowing {
+  self: string | undefined;
+  /** Whether `copy` may borrow this workspace's session now; with `wake`, wakes this workspace if asleep. */
+  check(copy: string, wake: boolean): Promise<BorrowCheck>;
+  /** Sends a request to OpenAI (the DO's own fetch, not the sandbox's egress). */
+  fetch(request: Request): Promise<Response>;
 }
 
 /** The DO's alarm: one pending time, replaced by each call. */
@@ -85,8 +105,17 @@ interface Persisted {
    * starts with `enableInternet: false` either way; the outbound handler (M4-004) allows these.
    */
   egress?: string[];
-  /** Whether the token file was there when last looked (M4-008c): `loginStatus` while asleep. */
-  login?: { present: boolean; at: number };
+  /**
+   * Whether the token file was there when last looked (M4-008c), and a ChatGPT sign-in to lend
+   * (M4-009b): `loginStatus` while asleep.
+   */
+  login?: { present: boolean; at: number; chatgpt?: boolean };
+  /**
+   * The workspace whose ChatGPT session this one borrows (M4-009b): its DO name, set by a start
+   * with `borrowChatgpt`, so a wake or restore gives the outbound handler the same source. A name,
+   * never a credential.
+   */
+  borrow?: { source: string } | null;
 }
 
 const KEY = "workspace";
@@ -315,6 +344,7 @@ function outboundOf(
   allow: string[] | undefined,
   rules: CredentialRule[] | undefined,
   refresh?: RefreshGrant,
+  borrow?: string,
 ): Outbound | undefined {
   // An empty allowlist with no rules allows nothing, as egress-off already does: no intercepts.
   if (!allow?.length && !rules?.length) return undefined;
@@ -322,7 +352,13 @@ function outboundOf(
   for (const r of rules ?? []) if (!hosts.includes(r.host)) hosts.push(r.host);
   // A grant is only of use with a rule it can refresh.
   const refreshable = refresh && rules?.some((r) => r.expiresMs !== undefined);
-  return { allow: hosts, rules: rules ?? [], ...(refreshable ? { refresh } : {}) };
+  const id = borrow === undefined ? null : workspaceIdOf(borrow);
+  return {
+    allow: hosts,
+    rules: rules ?? [],
+    ...(refreshable ? { refresh } : {}),
+    ...(borrow !== undefined && id !== null ? { borrow: { source: borrow, id } } : {}),
+  };
 }
 
 function handle(v: unknown): BackupHandle {
@@ -352,6 +388,25 @@ export const EXPORT_SCRIPT = `set -e; rm -rf ${LOGIN_EXPORT_DIR}; install -d -m 
  */
 export const IMPORT_SCRIPT = `trap 'rm -rf ${LOGIN_IMPORT_DIR}' EXIT; f=${LOGIN_IMPORT_DIR}/oauth-token; [ -s "$f" ] || f=${LOGIN_IMPORT_DIR}/laelaps/oauth-token; [ -s "$f" ] || exit 3; install -d -o harness -g harness -m 0700 ${HARNESS_CLAUDE_DIR} ${HARNESS_CLAUDE_DIR}/laelaps && install -o harness -g harness -m 0600 "$f" ${HARNESS_TOKEN_FILE}`;
 
+/** Where a source stages a borrowed ChatGPT session's files for a copy (M4-009b), inside the export dir. */
+export const OPENAI_EXPORT_DIR = `${LOGIN_EXPORT_DIR}/openai`;
+/**
+ * Stages a lending source's export (M4-009b): the export dir with its `openai/` dir, and the
+ * Claude token file if there is one. `sm openai-borrow export` then writes the copy's ChatGPT
+ * files into `openai/`, never the real refresh token. A fixed script.
+ */
+export const BORROW_EXPORT_SCRIPT = `set -e; rm -rf ${LOGIN_EXPORT_DIR}; install -d -m 0700 ${LOGIN_EXPORT_DIR} ${OPENAI_EXPORT_DIR}; if [ -s ${HARNESS_TOKEN_FILE} ]; then cp -p ${HARNESS_TOKEN_FILE} ${LOGIN_EXPORT_DIR}/oauth-token; fi`;
+/**
+ * A borrowing copy's import (M4-009b): the Claude token if the source had one (as IMPORT_SCRIPT,
+ * but optional), then `sm openai-borrow import`, which installs Codex's, Teumi's and omp's files
+ * for harness (0600) and refuses any that holds a real refresh token. Everything unpacked is
+ * deleted after.
+ */
+export const BORROW_IMPORT_SCRIPT = `trap 'rm -rf ${LOGIN_IMPORT_DIR}' EXIT; f=${LOGIN_IMPORT_DIR}/oauth-token; if [ -s "$f" ]; then install -d -o harness -g harness -m 0700 ${HARNESS_CLAUDE_DIR} ${HARNESS_CLAUDE_DIR}/laelaps && install -o harness -g harness -m 0600 "$f" ${HARNESS_TOKEN_FILE} || exit 4; fi; sm openai-borrow import ${LOGIN_IMPORT_DIR}/openai`;
+
+/** The terminal programs a borrowing copy refuses (M4-009b): a second sign-in there would be another session. */
+export const BORROWER_REFUSED_PROGRAMS: ReadonlySet<string> = new Set(["codex-login", "omp-login", "teumi-login"]);
+
 /**
  * Checks `loginFrom`: a workspace's DO name and, where this DO knows its own name, another
  * workspace of its org. The hub, the only caller of `start`, has already checked that both are
@@ -370,6 +425,12 @@ function loginFrom(v: unknown, logins: LoginSource | undefined): string | undefi
   return v as string;
 }
 
+/** A refresh answer for a copy: `expires_in` the time still left on its access token. */
+function lend(answer: Record<string, unknown>, expiresAt: number | null, now: number): BorrowRefreshResponse {
+  const out = expiresAt === null ? answer : { ...answer, expires_in: Math.max(0, Math.floor((expiresAt - now) / 1000)) };
+  return { status: 200, body: JSON.stringify(out), contentType: "application/json" };
+}
+
 export class WorkspaceCore {
   constructor(
     private readonly port: SandboxPort,
@@ -377,7 +438,16 @@ export class WorkspaceCore {
     private readonly now: () => number = Date.now,
     private readonly scheduler?: Scheduler,
     private readonly logins?: LoginSource,
+    private readonly borrowing?: Borrowing,
   ) {}
+
+  /** Copies' refreshes, one at a time (M4-009b): the tail of the queue. */
+  private borrowTail: Promise<unknown> = Promise.resolve();
+  /**
+   * The last refresh answer lent to copies (M4-009b), in this object's memory only, never in
+   * storage: its refresh token is already the placeholder, so it holds no real refresh token.
+   */
+  private borrowCache: { answer: Record<string, unknown>; expiresAt: number } | undefined;
 
   private idleAt(p: Persisted): number | null {
     if (!this.port.running || !p.sleepAfterMs || p.lastActivityAt == null) return null;
@@ -435,28 +505,42 @@ export class WorkspaceCore {
       const rules = credentials(o["credentials"]);
       const refresh = credentialRefresh(o["credentialRefresh"]);
       const from = loginFrom(o["loginFrom"], this.logins);
+      const borrowChatgpt = o["borrowChatgpt"];
+      if (borrowChatgpt !== undefined && typeof borrowChatgpt !== "boolean") bad("borrowChatgpt must be a boolean");
+      const borrow = borrowChatgpt === true;
+      if (borrow && from === undefined) bad("borrowChatgpt goes with loginFrom");
+      if (borrow && this.logins?.self === undefined) bad("this workspace cannot borrow a ChatGPT sign-in");
       if (this.port.running) state("workspace is already running");
       const before = await this.load();
       if (before.sleptAt != null) state("workspace is asleep; call wake, or stop to forget the sleep");
       // The source's login first (M4-008c): a source without one fails the start before anything
-      // runs.
+      // runs. Borrowing its ChatGPT session too (M4-009b), the Claude token is optional.
       let copy: ExportLoginResponse | undefined;
       if (from !== undefined && this.logins) {
-        const exported = await this.logins.exportFrom(from);
+        const exported = await this.logins.exportFrom(
+          from,
+          borrow ? { chatgpt: true, copy: this.logins.self as string } : {},
+        );
         if (!exported.ok) {
           throw new ArgError(
             exported.error.code === "internal" ? "internal" : "invalid_state",
-            `cannot copy the Claude login: ${exported.error.message}`,
+            borrow
+              ? `cannot borrow the ChatGPT sign-in: ${exported.error.message}`
+              : `cannot copy the Claude login: ${exported.error.message}`,
           );
         }
         copy = exported.value;
+        if (borrow && copy.chatgpt !== true) {
+          if (copy.temporary) await this.port.deleteBackup(copy.handle).catch(() => undefined);
+          throw new ArgError("invalid_state", "cannot borrow the ChatGPT sign-in: the source lent none");
+        }
       }
       // The env (with the machine credential) goes to the container and nowhere else; the
       // credentials go to the outbound handler's props and nowhere else (never stored).
-      const outbound = outboundOf(allow ?? before.egress, rules, refresh);
+      const outbound = outboundOf(allow ?? before.egress, rules, refresh, borrow ? from : undefined);
       try {
         await this.port.start({ image, instance: inst, mode: m, ...(e ? { env: e } : {}), ...(outbound ? { outbound } : {}) });
-        if (copy) await this.importLogin(copy.handle);
+        if (copy) await this.importLogin(copy.handle, borrow);
       } catch (err) {
         if (copy && this.port.running) await this.port.stop().catch(() => undefined);
         throw err;
@@ -471,7 +555,8 @@ export class WorkspaceCore {
         startedAt: this.now(),
         sleepAfterMs: after,
         ...(allow ? { egress: allow } : {}),
-        ...(copy ? { login: { present: true, at: this.now() } } : {}),
+        ...(copy ? { login: { present: copy.claude !== false, at: this.now(), chatgpt: false } } : {}),
+        borrow: borrow ? { source: from as string } : null,
       });
       return { state: "running", image, instance: inst } as const;
     });
@@ -479,6 +564,9 @@ export class WorkspaceCore {
 
   stop(_req?: unknown): Promise<Result<StopResponse>> {
     return this.guard(async () => {
+      // Never under a copy's refresh (M4-009b): it writes the rotated tokens into this container.
+      await this.borrowIdle();
+      this.borrowCache = undefined;
       const wasRunning = this.port.running;
       if (wasRunning) await this.port.stop();
       const p = await this.load();
@@ -534,7 +622,7 @@ export class WorkspaceCore {
       const rules = credentials(o["credentials"]);
       const refresh = credentialRefresh(o["credentialRefresh"]);
       const p = await this.load();
-      const outbound = outboundOf(p.egress, rules, refresh);
+      const outbound = outboundOf(p.egress, rules, refresh, p.borrow?.source);
       await this.port.startFromSnapshot({
         id,
         instance: p.instance ?? DEFAULT_INSTANCE,
@@ -620,6 +708,8 @@ export class WorkspaceCore {
    * and tries again after SLEEP_RETRY_MS. Otherwise moves the alarm to the next idle time.
    */
   async onAlarm(): Promise<void> {
+    // Never sleep under a copy's refresh (M4-009b): it writes the rotated tokens into this container.
+    await this.borrowIdle();
     let p = await this.load();
     if (!this.port.running || !p.sleepAfterMs || p.sleptAt != null) return;
     const at = this.idleAt(p);
@@ -634,8 +724,8 @@ export class WorkspaceCore {
     // and a backup of a missing directory fails: make sure each exists, or the workspace would
     // never sleep. Best effort; a real failure shows in the backup below.
     await this.port.exec(["sh", "-c", SLEEP_PREPARE_SCRIPT], {}).catch(() => undefined);
-    // What `loginStatus` answers while asleep (M4-008c).
-    await this.lookForLogin().catch(() => undefined);
+    // What `loginStatus` answers while asleep (M4-008c, M4-009b).
+    await this.lookForLogins().catch(() => undefined);
     p = await this.load();
     const backups: BackupHandle[] = [];
     for (const dir of SLEEP_DIRS) {
@@ -686,7 +776,7 @@ export class WorkspaceCore {
       const inst = p.instance ?? DEFAULT_INSTANCE;
       const t0 = this.now();
       const mainEnv = m === "runner" ? { ...(e ?? {}), [WAKE_MARKER_ENV]: WAKE_MARKER } : e;
-      const outbound = outboundOf(p.egress, rules, refresh);
+      const outbound = outboundOf(p.egress, rules, refresh, p.borrow?.source);
       await this.port.start({
         image,
         instance: inst,
@@ -719,10 +809,13 @@ export class WorkspaceCore {
     });
   }
 
-  /** Restores a copied login into this container and moves only the token into place. */
-  private async importLogin(h: BackupHandle): Promise<void> {
+  /**
+   * Restores a copied login into this container and moves only the token into place; borrowing
+   * (M4-009b), also installs the borrowed ChatGPT session's files.
+   */
+  private async importLogin(h: BackupHandle, borrow = false): Promise<void> {
     await this.port.restoreBackup(h, LOGIN_IMPORT_DIR);
-    const r = await this.port.exec(["sh", "-c", IMPORT_SCRIPT], {});
+    const r = await this.port.exec(["sh", "-c", borrow ? BORROW_IMPORT_SCRIPT : IMPORT_SCRIPT], {});
     if (r.exitCode !== 0) {
       // The script prints nothing of the token; its exit code says which step failed.
       throw new SandboxPortError("sandbox_error", `moving the copied login into place exited ${r.exitCode}`);
@@ -734,25 +827,48 @@ export class WorkspaceCore {
     const r = await this.port.exec(["test", "-s", HARNESS_TOKEN_FILE], {});
     const present = r.exitCode === 0;
     const p = await this.load();
-    await this.save({ ...p, login: { present, at: this.now() } });
+    await this.save({ ...p, login: { ...p.login, present, at: this.now() } });
     return present;
+  }
+
+  /**
+   * Looks for a ChatGPT sign-in this workspace may lend (M4-009b): its own Codex sign-in with a
+   * real refresh token (`sm openai-borrow check`; a borrowed one does not count). Records it.
+   */
+  private async lookForChatgpt(): Promise<boolean> {
+    const r = await this.port.exec(["sm", "openai-borrow", "check"], {});
+    const chatgpt = r.exitCode === 0;
+    const p = await this.load();
+    await this.save({ ...p, login: { present: p.login?.present === true, at: this.now(), chatgpt } });
+    return chatgpt;
+  }
+
+  private async lookForLogins(): Promise<{ present: boolean; chatgpt: boolean }> {
+    const present = await this.lookForLogin();
+    const chatgpt = await this.lookForChatgpt();
+    return { present, chatgpt };
   }
 
   /** After a terminal program ends (the token may have been made or deleted). Best effort. */
   async refreshLogin(): Promise<void> {
-    if (this.port.running) await this.lookForLogin().catch(() => undefined);
+    // A new sign-in in the terminal: never lend an answer of the old one again.
+    this.borrowCache = undefined;
+    if (this.port.running) await this.lookForLogins().catch(() => undefined);
   }
 
-  /** Whether this workspace holds a Claude login a new workspace can copy (M4-008c). */
+  /**
+   * Whether this workspace holds a Claude login a new workspace can copy (M4-008c), and a ChatGPT
+   * sign-in it can lend (M4-009b).
+   */
   loginStatus(_req?: unknown): Promise<Result<LoginStatusResponse>> {
     return this.guard(async () => {
       if (this.port.running) {
-        const present = await this.lookForLogin();
-        return { present, checkedAt: this.now() };
+        const { present, chatgpt } = await this.lookForLogins();
+        return { present, chatgpt, checkedAt: this.now() };
       }
       const p = await this.load();
-      if (p.sleptAt == null) return { present: false, checkedAt: p.login?.at ?? null };
-      return { present: p.login?.present === true, checkedAt: p.login?.at ?? null };
+      if (p.sleptAt == null) return { present: false, chatgpt: false, checkedAt: p.login?.at ?? null };
+      return { present: p.login?.present === true, chatgpt: p.login?.chatgpt === true, checkedAt: p.login?.at ?? null };
     });
   }
 
@@ -762,8 +878,12 @@ export class WorkspaceCore {
    * sleep backup of the config dir, from which the copier keeps only the token file. Stopped:
    * the login went with the container. Does not count as activity.
    */
-  exportLogin(_req?: unknown): Promise<Result<ExportLoginResponse>> {
+  exportLogin(req?: unknown): Promise<Result<ExportLoginResponse>> {
     return this.guard(async () => {
+      const o = obj(req ?? {}, "request");
+      const chatgpt = o["chatgpt"];
+      if (chatgpt !== undefined && typeof chatgpt !== "boolean") bad("chatgpt must be a boolean");
+      if (chatgpt === true) return this.lendChatgpt(o["copy"]);
       const none = "the source workspace has no Claude token to copy: open its terminal, sign in (program=login), then run program=setup-token";
       if (this.port.running) {
         if (!(await this.lookForLogin())) state(none);
@@ -785,6 +905,139 @@ export class WorkspaceCore {
   }
 
   /**
+   * A copy of this workspace's logins that borrows its ChatGPT session (M4-009b): staged in the
+   * running container (woken through the hub if asleep: only a running source can make the copy's
+   * files without its real refresh token), the Claude token if there is one, and the files
+   * `sm openai-borrow export` writes with the placeholder naming this workspace. Only a backup
+   * handle leaves this object.
+   */
+  private async lendChatgpt(copyName: unknown): Promise<ExportLoginResponse> {
+    const self = this.borrowing?.self;
+    const id = self === undefined ? null : workspaceIdOf(self);
+    if (!this.borrowing || self === undefined || id === null) return state("this workspace cannot lend its ChatGPT sign-in");
+    const copy = typeof copyName === "string" ? OBJECT_NAME.exec(copyName) : null;
+    const own = OBJECT_NAME.exec(self);
+    if (!copy || !own || copy[1] !== own[1] || copyName === self) return bad("copy must be another workspace of the same org");
+    if (!this.port.running) {
+      const p = await this.load();
+      if (p.sleptAt == null) state("the source workspace is stopped, and its sign-ins went with its container: start it and sign in again");
+      const woke = await this.borrowing.check(copyName as string, true);
+      if (!woke.ok) state(`the source workspace is asleep and could not be woken: ${woke.message}`);
+      if (!this.port.running) state("the source workspace is asleep and could not be woken");
+    }
+    const claude = await this.lookForLogin();
+    if (!(await this.lookForChatgpt())) {
+      state("the source workspace has no ChatGPT sign-in of its own to lend: open its terminal and run codex-login");
+    }
+    const staged = await this.port.exec(["sh", "-c", BORROW_EXPORT_SCRIPT], {});
+    try {
+      if (staged.exitCode !== 0) throw new SandboxPortError("sandbox_error", `staging the login exited ${staged.exitCode}`);
+      const made = await this.port.exec(["sm", "openai-borrow", "export", "--source", id, OPENAI_EXPORT_DIR], {});
+      if (made.exitCode !== 0) throw new SandboxPortError("sandbox_error", `making the borrowed sign-in exited ${made.exitCode}`);
+      return { handle: await this.port.backup(LOGIN_EXPORT_DIR, "login-copy"), temporary: true, claude, chatgpt: true };
+    } finally {
+      await this.port.exec(["rm", "-rf", LOGIN_EXPORT_DIR], {}).catch(() => undefined);
+    }
+  }
+
+  /** Waits until no copy's refresh is under way (M4-009b). */
+  private async borrowIdle(): Promise<void> {
+    await this.borrowTail.catch(() => undefined);
+  }
+
+  /**
+   * A copy's ChatGPT refresh (M4-009b, borrow.ts), one at a time: the hub checks that `copy` may
+   * borrow this workspace's session (each time); a cached answer with at least BORROW_MIN_LEFT_MS
+   * left is lent again; otherwise this workspace (woken through the hub if asleep) reads its real
+   * refresh token from its container, refreshes against OpenAI with the copy's request, and on 200
+   * writes the rotated tokens back into its own `auth.json` before it answers. What goes back has
+   * the placeholder for the refresh token; an error answer has every token-like field removed.
+   * Nothing here is logged or stored, and it does not count as activity.
+   */
+  borrowRefresh(req: unknown): Promise<BorrowRefreshResponse> {
+    const run = this.borrowTail.then(() => this.borrowOnce(req));
+    this.borrowTail = run.catch(() => undefined);
+    return run.catch(() => refusal(500, "the borrowed refresh failed"));
+  }
+
+  private async borrowOnce(req: unknown): Promise<BorrowRefreshResponse> {
+    const self = this.borrowing?.self;
+    const id = self === undefined ? null : workspaceIdOf(self);
+    if (!this.borrowing || self === undefined || id === null) return refusal(503, "this workspace cannot lend its ChatGPT sign-in");
+    const o = typeof req === "object" && req !== null ? (req as Record<string, unknown>) : {};
+    const { copy, body, contentType } = o;
+    const copyMatch = typeof copy === "string" ? OBJECT_NAME.exec(copy) : null;
+    const own = OBJECT_NAME.exec(self);
+    if (!copyMatch || !own || copyMatch[1] !== own[1] || copy === self) return refusal(400, "not a copy of this workspace");
+    if (typeof body !== "string" || body.length > BORROW_BODY_LIMIT || typeof contentType !== "string" || contentType.length > 256) {
+      return refusal(400, "not a refresh request");
+    }
+    const fields = readTokenBody(body, contentType);
+    const stand = placeholderOf(id);
+    if (fields?.["grant_type"] !== "refresh_token" || fields["refresh_token"] !== stand) {
+      return refusal(400, "not a refresh of the sign-in this workspace lends");
+    }
+    // Who may borrow, checked at every refresh: the copy's owner is this workspace's.
+    const allowed = await this.borrowing.check(copy as string, false);
+    if (!allowed.ok) return refusal(allowed.status, allowed.message);
+    const now = this.now();
+    const cached = this.borrowCache;
+    if (cached && cached.expiresAt - now >= BORROW_MIN_LEFT_MS) return lend(cached.answer, cached.expiresAt, now);
+    if (!this.port.running) {
+      const woke = await this.borrowing.check(copy as string, true);
+      if (!woke.ok) return refusal(woke.status, woke.message);
+      if (!this.port.running) return refusal(503, "the workspace this one borrows its sign-in from is not running");
+    }
+    const read = await this.port.exec(["sm", "openai-borrow", "token"], {});
+    const real = read.exitCode === 0 ? read.stdout.trim() : "";
+    if (real === "" || real.startsWith(BORROW_PREFIX)) {
+      return refusal(409, "the workspace this one borrows from has no ChatGPT sign-in of its own: run codex-login there");
+    }
+    const upstreamBody = withRefreshToken(body, contentType, real);
+    if (upstreamBody === null) return refusal(400, "not a refresh request");
+    let status: number;
+    let text: string;
+    let answerType: string;
+    try {
+      const response = await this.borrowing.fetch(
+        new Request(`https://${OPENAI_TOKEN_HOST}${OPENAI_TOKEN_PATH}`, {
+          method: "POST",
+          headers: { "content-type": contentType, accept: "application/json" },
+          body: upstreamBody,
+          redirect: "manual",
+        }),
+      );
+      status = response.status;
+      answerType = response.headers.get("content-type") ?? "application/json";
+      text = await response.text();
+    } catch {
+      return refusal(502, "OpenAI's token endpoint did not answer");
+    }
+    let answer: Record<string, unknown> | null = null;
+    try {
+      const v: unknown = JSON.parse(text);
+      if (typeof v === "object" && v !== null && !Array.isArray(v)) answer = v as Record<string, unknown>;
+    } catch {
+      answer = null;
+    }
+    if (status !== 200) {
+      // OpenAI's own refusal, for the agent to act on, with nothing token-like in it.
+      const safe = answer === null ? { error: "upstream_error" } : stripTokens(answer, real);
+      return { status, body: JSON.stringify(safe), contentType: answerType.includes("json") ? answerType : "application/json" };
+    }
+    if (answer === null || typeof answer["access_token"] !== "string") {
+      return refusal(502, "OpenAI's refresh answer was not readable");
+    }
+    // The rotated tokens go into this workspace's own auth.json before anyone gets them.
+    const stored = await this.port.exec(["sm", "openai-borrow", "store"], { env: { SM_OPENAI_REFRESH: text } });
+    if (stored.exitCode !== 0) return refusal(500, "the source workspace could not save its refreshed sign-in");
+    const lent: Record<string, unknown> = { ...answer, refresh_token: stand };
+    const expiresAt = answerExpiry(answer, now);
+    this.borrowCache = expiresAt === null ? undefined : { answer: lent, expiresAt };
+    return lend(lent, expiresAt, now);
+  }
+
+  /**
    * Starts a terminal program (M4-008b, terminal.ts) for the DO's `/terminal` WebSocket: one of
    * the fixed Claude Code programs, as `harness`, in /workspace, in a pseudo-terminal. Counts as
    * activity. The caller joins it to the socket with `pumpTerminal`.
@@ -794,6 +1047,11 @@ export class WorkspaceCore {
       const spec = parseTerminal(params);
       if (typeof spec === "string") return bad(spec);
       this.requireRunning();
+      const borrowing = (await this.load()).borrow;
+      if (borrowing && BORROWER_REFUSED_PROGRAMS.has(spec.program)) {
+        // A second sign-in in a copy would be another session the source's refresher mixes up.
+        bad(`this workspace borrows its ChatGPT sign-in from workspace ${workspaceIdOf(borrowing.source) ?? "?"}: sign in there instead`);
+      }
       const p = await this.active();
       return this.port.terminal(spec.argv, {
         env: terminalEnv((p.egress?.length ?? 0) > 0, spec.program),

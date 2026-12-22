@@ -19,7 +19,17 @@
 // (`FreshTokens`, per grant, never stored or logged) and injects the fresh one. A token past its
 // expiry is never injected: the request gets 503 until a refresh, a wake or a new start.
 
-import type { CredentialRule, RefreshGrant } from "./types";
+import { placeholderOf, readTokenBody, refusal } from "./borrow";
+import {
+  BORROW_BODY_LIMIT,
+  BORROW_PREFIX,
+  OPENAI_TOKEN_HOST,
+  OPENAI_TOKEN_PATH,
+  type BorrowRefreshRequest,
+  type BorrowRefreshResponse,
+  type CredentialRule,
+  type RefreshGrant,
+} from "./types";
 
 /** What the DO gives the port at a start: the allowlist (credential hosts included) and rules. */
 export interface Outbound {
@@ -27,6 +37,11 @@ export interface Outbound {
   rules: CredentialRule[];
   /** How to get fresh GitHub App tokens for the rules with `expiresMs` (M6-001b). */
   refresh?: RefreshGrant;
+  /**
+   * A copy that borrows its source's ChatGPT session (M4-009b, borrow.ts): the source's DO name
+   * and workspace id. Its placeholder refreshes go to that DO; the placeholder goes nowhere else.
+   */
+  borrow?: { source: string; id: string };
 }
 
 /** The props of the `Egress` entrypoint: runtime memory only, never visible to the container. */
@@ -35,7 +50,7 @@ export interface EgressProps extends Outbound {
   workspace: string;
 }
 
-export type EgressEvent = "egress_denied" | "egress_credential" | "egress_refresh";
+export type EgressEvent = "egress_denied" | "egress_credential" | "egress_refresh" | "egress_borrow";
 
 /** One log line. It never holds a credential, a header value or a query string. */
 export interface EgressLog {
@@ -44,7 +59,17 @@ export interface EgressLog {
   method: string;
   host: string;
   path: string;
-  reason?: "host" | "scheme" | "admin_path" | "path" | "credential_unavailable" | "credential_expired" | "refresh_failed";
+  reason?:
+    | "host"
+    | "scheme"
+    | "admin_path"
+    | "path"
+    | "credential_unavailable"
+    | "credential_expired"
+    | "refresh_failed"
+    | "borrowed_elsewhere";
+  /** For `egress_borrow`: the status the source answered (never its body). */
+  status?: number;
   binding?: string;
 }
 
@@ -62,6 +87,11 @@ export interface EgressDeps {
   /** The fresh tokens this isolate holds (one `FreshTokens` per Worker isolate). */
   fresh?: FreshTokens;
   now?(): number;
+  /**
+   * Hands a copy's ChatGPT refresh to its source's DO (M4-009b, `borrowRefresh` on the DO named
+   * `source`). Without it a borrowing copy's refresh gets 503.
+   */
+  borrow?(source: string, request: BorrowRefreshRequest): Promise<BorrowRefreshResponse>;
 }
 
 /** Ask for fresh tokens this long before a token expires. */
@@ -319,6 +349,77 @@ function deny(): Response {
   return new Response("Forbidden by the workspace's egress policy\n", { status: 403 });
 }
 
+/** Whether `text` holds the placeholder prefix, as is or percent-encoded. */
+function mentions(text: string): boolean {
+  if (text.includes(BORROW_PREFIX)) return true;
+  if (!text.includes("%")) return false;
+  try {
+    return decodeURIComponent(text.replace(/\+/g, " ")).includes(BORROW_PREFIX);
+  } catch {
+    return text.toLowerCase().includes(encodeURIComponent(BORROW_PREFIX).toLowerCase());
+  }
+}
+
+function borrowedElsewhere(): Response {
+  return new Response(
+    JSON.stringify({
+      error: "laelaps_borrow_refused",
+      error_description: "this workspace borrows its ChatGPT sign-in; its placeholder goes only to a refresh",
+    }),
+    { status: 400, headers: { "content-type": "application/json" } },
+  );
+}
+
+/**
+ * A borrowing copy's request (M4-009b): a placeholder refresh to OpenAI's token endpoint goes to
+ * the source's DO, and the answer comes back as OpenAI's would; the placeholder anywhere else
+ * (another path or host, a header, the URL, a revoke) is refused with 400. Bodies are read on
+ * OpenAI's sign-in host only, where a refresh token is sent; other hosts' bodies stream on
+ * unread. Returns the answer, or the request to send on (its body re-read if it was read).
+ */
+async function borrowed(
+  request: Request,
+  url: URL,
+  host: string,
+  props: EgressProps & { borrow: { source: string; id: string } },
+  deps: EgressDeps,
+  base: Omit<EgressLog, "event">,
+): Promise<Response | Request> {
+  const refuse = () => {
+    deps.log({ event: "egress_denied", ...base, reason: "borrowed_elsewhere" });
+    return borrowedElsewhere();
+  };
+  if (mentions(url.href)) return refuse();
+  for (const [, value] of request.headers) if (mentions(value)) return refuse();
+  if (host !== OPENAI_TOKEN_HOST || request.body === null) return request;
+  const body = await request.text();
+  const unread = new Request(request, { body });
+  if (!mentions(body)) return unread;
+  const contentType = request.headers.get("content-type") ?? "";
+  const fields = readTokenBody(body, contentType);
+  const refresh =
+    request.method === "POST" &&
+    url.pathname === OPENAI_TOKEN_PATH &&
+    url.search === "" &&
+    body.length <= BORROW_BODY_LIMIT &&
+    fields?.["grant_type"] === "refresh_token" &&
+    fields["refresh_token"] === placeholderOf(props.borrow.id);
+  if (!refresh) return refuse();
+  if (!deps.borrow) {
+    deps.log({ event: "egress_borrow", ...base, status: 503 });
+    const r = refusal(503, "this workspace cannot reach the workspace it borrows its sign-in from");
+    return new Response(r.body, { status: r.status, headers: { "content-type": r.contentType } });
+  }
+  let answer: BorrowRefreshResponse;
+  try {
+    answer = await deps.borrow(props.borrow.source, { copy: props.workspace, body, contentType });
+  } catch {
+    answer = refusal(503, "the workspace this one borrows its sign-in from did not answer");
+  }
+  deps.log({ event: "egress_borrow", ...base, status: answer.status });
+  return new Response(answer.body, { status: answer.status, headers: { "content-type": answer.contentType } });
+}
+
 /** Handles one request from the sandbox. */
 export async function handleEgress(request: Request, props: EgressProps, deps: EgressDeps): Promise<Response> {
   const url = new URL(request.url);
@@ -332,6 +433,11 @@ export async function handleEgress(request: Request, props: EgressProps, deps: E
   if (!props.allow.includes(host)) {
     deps.log({ event: "egress_denied", ...base, reason: "host" });
     return deny();
+  }
+  if (props.borrow) {
+    const handled = await borrowed(request, url, host, { ...props, borrow: props.borrow }, deps, base);
+    if (handled instanceof Response) return handled;
+    request = handled;
   }
   const hostRules = props.rules.filter((r) => r.host === host);
   const headers = new Headers(request.headers);

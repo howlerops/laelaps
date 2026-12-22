@@ -316,6 +316,7 @@ pub async fn start_runner(
         keys: None,
         github: None,
         login_from: None,
+        borrow_chatgpt: false,
     };
     start_runner_with(
         db,
@@ -347,6 +348,8 @@ pub struct RunnerOptions<'a> {
     /// The DO name of the workspace whose Claude login this start copies (M4-008c), checked by
     /// the caller (`workspaces::login`).
     pub login_from: Option<String>,
+    /// With `login_from` (M4-009b): the start also borrows the source's ChatGPT session.
+    pub borrow_chatgpt: bool,
 }
 
 /// [`start_runner`] with the egress allowlist too (M4-002, `workspaces::create`).
@@ -369,6 +372,7 @@ pub async fn start_runner_with(
         keys,
         github,
         login_from,
+        borrow_chatgpt,
     } = options;
     let sources = Sources { keys, github };
     check_admin(caller, workspace_id)?;
@@ -404,6 +408,7 @@ pub async fn start_runner_with(
         egress,
         credentials: (!credentials.is_empty()).then_some(credentials),
         credential_refresh,
+        borrow_chatgpt: borrow_chatgpt && login_from.is_some(),
         login_from,
     };
     let Issued {

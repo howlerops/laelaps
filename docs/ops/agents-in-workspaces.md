@@ -1,4 +1,4 @@
-# oh-my-pi, Codex and Teumi in a cloud workspace (M4-009a)
+# oh-my-pi, Codex and Teumi in a cloud workspace (M4-009a, M4-009b)
 
 Besides Claude Code (docs/ops/harness-login.md), a cloud workspace runs three more agents as
 first-class harnesses, each signed in once, in that workspace's own terminal, with the
@@ -67,10 +67,11 @@ stores the same credential under `openai-codex`.
   the image) or its server, and the terminal runs only the fixed programs above. Inside a
   sandbox every process can read every file (harness-login.md, "Who can use a login"), so this
   is a rule about what Laelaps runs, not a wall.
-- **No copy between workspaces.** `login_from` still copies only Claude Code's setup token
-  (`/home/harness/.claude/laelaps/oauth-token`); the export and import scripts name no other
-  path, and an asleep source hands over only its Claude config dir's backup (tested in
-  workers/workspace/test/login.test.ts).
+- **No copy of a real refresh token.** `login_from` copies Claude Code's setup token as before
+  (`/home/harness/.claude/laelaps/oauth-token`; those scripts name no other path), and since
+  M4-009b a copy borrows the source's ChatGPT session through files the source makes without its
+  real refresh token (below). No agent dir is ever moved between workspaces, and a sleep backup of
+  `~/.codex` is never handed to a copy.
 
 ## What survives what
 
@@ -78,18 +79,132 @@ stores the same credential under `openai-codex`.
 | --- | --- |
 | Sleep and wake | Kept: `/home/harness/.codex`, `/home/harness/.omp`, `/home/harness/.teumi` and `/home/harness/.config/teumi` are in the sleep backup (`SLEEP_DIRS`), restored into this same workspace. Before each sleep, a dir an older image lacks is made as `harness`, 0700 (`SLEEP_PREPARE_SCRIPT`). Four more backups per sleep and restores per wake. |
 | Turn checkpoints and their restore | Not in them: checkpoints back up `/workspace` only. |
-| Exports, previews, `login_from` copies | Never. |
+| Exports, previews | Never. |
+| `login_from` copies | Borrowed (M4-009b): the source's Codex session, without its refresh token, at every start of the copy. |
 | Stop, then start | Gone (a stop after a wake deletes the sleep backups). Sign in again. |
-| A new workspace | Never carried. Sign in again in it. |
+| A new workspace | Sign in again in it, or make it with `login_from` from a signed-in one to borrow that session. |
 
-## Not built: copying an OpenAI sign-in to new workspaces
+## Borrowing a ChatGPT sign-in (M4-009b)
 
-Claude Code's copies work because `claude setup-token` makes a long-lived token that is never
-refreshed. A ChatGPT sign-in has no such token: OpenAI's guidance for Codex is one session per
-machine, and its refresh tokens rotate on use, so two workspaces holding copies of one sign-in
-would sign each other out at the first refresh. So
-each workspace signs in once by itself. A design for copies (an API key per workspace, or one
-signed-in workspace that runs all ChatGPT tasks) is pending Jacob's decision.
+Jacob's decision (2026-12-22): "Copies borrow its sign-in". A workspace made with
+`login_from: "<signed-in workspace>"` borrows that workspace's ChatGPT session for Codex,
+oh-my-pi and Teumi, as Claude Code's copies carry the setup token.
+
+Why it cannot be a plain copy: OpenAI's ChatGPT sign-ins rotate the refresh token on every
+refresh (codex-rs `persist_rotation` writes the new one; a reused one is refused with
+`refresh_token_reused`, classified `Exhausted` in login/src/auth/manager.rs), OpenAI's guidance is
+one `auth.json` per machine with refreshes serialized, and access tokens last about an hour. Two
+workspaces holding the same refresh token would sign each other out at the first refresh.
+
+### The design: one refresher, behind the edge
+
+- **One session to borrow: the source's Codex sign-in** (`/home/harness/.codex/auth.json`, from
+  `codex-login`). A workspace whose `auth.json` holds a ChatGPT sign-in with a real refresh token
+  can lend (`sm openai-borrow check`; the Workspace DO's `loginStatus` answers `chatgpt`). A copy
+  never lends: its refresh token is a placeholder.
+- **Copies never hold the real refresh token.** At each start of a copy (`borrowChatgpt` in the
+  Workspace DO's start, set by the hub from `workspaces.borrows_chatgpt`, migration 0046), the
+  source's DO, running (woken through the hub if asleep: a sleep backup of `~/.codex` holds the
+  real token and is never handed over), stages the Claude token if any and runs
+  `sm openai-borrow export --source <source id>` (crates/runner/src/openai_borrow.rs), which writes
+  the copy's three files with `refresh_token` replaced by `laelaps-borrowed:<source workspace id>`
+  and `last_refresh` set to now. They move DO to DO as the Claude token does: one staged
+  directory, one DirectoryBackup in the Workspace Worker's R2 bucket, only the handle crossing
+  between the DOs, deleted after the restore. In the copy, `sm openai-borrow import` installs them
+  as `harness`, 0600 in 0700 dirs, and refuses any file that holds a real refresh token.
+- **The copy's refresh goes to the source, through the edge.** The copy's outbound handler
+  (workers/workspace/src/outbound.ts, `borrowed`) takes `POST https://auth.openai.com/oauth/token`
+  with `grant_type=refresh_token` and the copy's own placeholder (JSON as Codex sends it, form as
+  omp and Teumi do) and hands it to the source's DO (`borrowRefresh`, a DO RPC in the same
+  Worker; the copy's Egress props carry the source's DO name, kept in the copy's DO storage as a
+  name so a wake or restore sets it again). The placeholder anywhere else (another path, a revoke,
+  a query, a header, another source's placeholder) is refused with `400` and never leaves the
+  edge. Bodies are read on `auth.openai.com` only.
+- **The source's DO is the single refresher** (workers/workspace/src/core.ts `borrowRefresh`),
+  one request at a time (a promise queue per DO; a sleep or stop waits for it):
+  1. it asks the A2A Worker (`POST /internal/workspaces/{source}/borrow`, crates/hub
+     `workspaces::login::borrow_check`) whether the copy is not archived, made from it, borrowing, and
+     its owner's: `403` otherwise, `409` for an archived source. Every refresh, cached or not;
+  2. a cached answer (this DO's memory only, its refresh token already the placeholder) whose
+     access token has 10 minutes or more left is lent again, `expires_in` set to what is left;
+  3. otherwise, woken through the hub if asleep, it reads the real refresh token from its own
+     container (`sm openai-borrow token`), sends the copy's request to OpenAI with the real token
+     in the placeholder's place, and on `200` writes the rotated access, id and refresh tokens and
+     `last_refresh` into its own `auth.json` (`sm openai-borrow store`: atomic, owner kept, 0600)
+     **before** it answers; then it caches and answers with `refresh_token` the placeholder again.
+     If it cannot save, it answers `500` and lends nothing. A non-`200` from OpenAI goes back with
+     its status and every token-like field removed (`error.code` such as `refresh_token_reused`
+     kept, so the agent knows why), and the file is left alone.
+- **Where the real refresh token is**: the source container's `auth.json` (and so the source's
+  own sleep backup, which already held its home dir), and the source DO's memory for the length
+  of one refresh. Never in the hub, the A2A Worker, D1, R2 (but that sleep backup), a copy, a log,
+  an error or DO storage. vitest checks that no console method is called and that nothing put into
+  DO storage holds a token (workers/workspace/test/borrow.test.ts).
+
+### What each agent in a copy gets
+
+| Agent | File in the copy | Shape (the source's tokens, refresh token the placeholder) |
+| --- | --- | --- |
+| Codex, codex-acp | `/home/harness/.codex/auth.json` | `{"auth_mode": "chatgpt", "OPENAI_API_KEY": null, "tokens": {"id_token", "access_token", "refresh_token", "account_id", "oauth_provenance"?, "login_owner_id"?}, "last_refresh": "<now, RFC 3339>"}`: codex-rs `AuthDotJson`/`TokenData` (login/src/auth/storage.rs, login/src/token_data.rs at `rust-v0.179.0`); other saved sessions (`other_sessions`) and any API key or other credential are left out. |
+| Teumi | `/home/harness/.teumi/auth/openai.json` | `{"access_token", "refresh_token", "account_id", "saved_at"}`: what Teumi's own Codex import writes (teumi-core auth.rs `chatgpt::save_at`, crates/teumi-cli/src/auth.rs `chatgpt_login`). Written only when the account id is known (`tokens.account_id`, else the id token's `https://api.openai.com/auth`.`chatgpt_account_id`). |
+| oh-my-pi | its SQLite store (`~/.omp/agent/agent.db`, provider `openai-codex`) | `omp auth-broker import <file>` run as `harness` with no broker variables, of CLIProxyAPI's JSON `{"type": "codex", "access_token", "refresh_token", "id_token", "expired": "<access token's exp>", "last_refresh", "account_id", "email"}` (pi-coding-agent 19.6.1 src/cli/auth-broker-cli.ts `loadImportPlan`, which upserts `{type: "oauth", access, refresh, expires}` into the local store); the file is deleted after. An omp import that fails is reported on stderr and does not fail the start (Codex and Teumi still work); omp then has no sign-in there. |
+
+The refresh each sends, all to `https://auth.openai.com/oauth/token` with client id
+`app_EMoamEEZ73f0CkXaXp7hrann`:
+
+- Codex 0.179.0: JSON `{"client_id", "grant_type": "refresh_token", "refresh_token",
+  "refresh_reason"}` (login/src/oauth/client.rs `refresh`, `TokenEncoding::Json` in
+  auth/manager.rs `request_chatgpt_token_refresh`); it reads `id_token`, `access_token`,
+  `refresh_token` from the answer. It refreshes when the access token's JWT `exp` is within 5
+  minutes (`proactive_refresh_reason`), else after 8 days from `last_refresh`, and on a `401`.
+- omp 19.6.1: form `grant_type=refresh_token&client_id&refresh_token&refresh_reason`
+  (pi-catalog src/compat/rules/auth/openai-codex.kdl `refresh`); it needs `expires_in` in the
+  answer, which the source always sets.
+- Teumi 0.1.8: form `grant_type=refresh_token&client_id&refresh_token`
+  (teumi-providers openai_responses.rs `refresh_grant`), on a `401` only.
+
+Runner and agents in a copy keep `CODEX_HOME=/home/harness/.codex` and
+`TEUMI_DEFAULT_PROVIDER=chatgpt`; `last_refresh` now and the source's still-valid access token
+mean nothing refreshes at start.
+
+### A second sign-in in a copy is refused
+
+In a borrowing copy the terminal refuses `codex-login`, `omp-login` and `teumi-login` (`400`,
+"sign in there instead"): a second session there would be one the source's refresher knows
+nothing of. `codex-status` and `teumi-status` still run. To change the account, sign in again on
+the source; copies get the new session at their next start, and the source drops its cached
+answer when a terminal program ends there.
+
+### Residual risks
+
+- **The source's own Codex refreshing at the same moment.** If Codex running in the source itself
+  refreshes while the DO refreshes for a copy, both send the same refresh token and one of them
+  gets `refresh_token_reused` (and OpenAI may revoke the session). The DO does not see the
+  source's own processes. Keep the source a sign-in holder: mostly asleep or idle, not running
+  tasks of its own. Codex re-reads `auth.json` on a `401` and takes the rotated tokens the DO
+  wrote, so ordinary use there recovers; a true race does not.
+- **A failed save.** If OpenAI rotates the token and the DO then cannot write it back (the
+  container died mid-refresh), the session is lost: sign in again on the source. Sleep and stop
+  wait for a refresh in progress, so only a crash leads here.
+- **Every refresh needs the source and the hub.** An asleep source is woken for a refresh (once an
+  hour per source at most, given the cache); a stopped or archived source, or an unreachable hub,
+  means the copies' refreshes fail (`503`/`409`; Codex treats those as transient and retries).
+- **Inside a copy every process can read the borrowed access token**, as for any sign-in in a
+  workspace (harness-login.md, "Who can use a login"). A copy is its owner's alone (`guard_thread`
+  refuses anyone else any thread there).
+
+### Live test plan (needs Jacob's yes: container time and plan usage)
+
+1. In the source: `codex-login`, then `codex-status` shows ChatGPT.
+2. Make two copies with `login_from` and no task; `GET` each: `borrows_chatgpt: true`, audit
+   `workspace.login_copied` with `chatgpt: true`. In each, `codex-status` shows ChatGPT and
+   `codex-login` is refused.
+3. In each copy start a `codex` task, an `omp` task and a `teumi` task that run, or are re-sent,
+   for more than an hour, past the access token's expiry, while the source sleeps in between.
+4. Pass: no `refresh_token_reused`, `401` or sign-out in any of the three workspaces; the source's
+   `codex-status` still signed in; `wrangler tail` on the Workspace Worker shows `egress_borrow`
+   lines with status 200 and no token anywhere in the hub's, A2A's or the Workspace Worker's logs.
+5. Archive the source: the copies' next refresh is refused (`409`), with no call to OpenAI.
 
 ## Owner only, and what is still open
 
@@ -101,9 +216,9 @@ signed-in workspace that runs all ChatGPT tasks) is pending Jacob's decision.
   agent that only uses a model key, such as `opencode`, on a workspace without a copy.
 - The reading of OpenAI's and Anthropic's terms behind these sign-ins holds only while Laelaps
   is one person's: the owner's own plans, used by that person alone.
-- A launched task (`POST /v1/workspaces` with `task`) still needs a model key unless it runs
-  Claude Code on `login_from`: a new workspace has no ChatGPT sign-in yet. Sign in first, then use
-  New task here.
+- A launched task (`POST /v1/workspaces` with `task`) needs a model key unless it runs Claude
+  Code on `login_from`'s Claude token, or Codex, omp or Teumi on `login_from`'s borrowed ChatGPT
+  session (M4-009b).
 - OpenAI's terms for running Codex on a ChatGPT plan in a hosted sandbox were not confirmed
   (harness-login.md, "OpenAI Codex CLI"); this is one person's own use of their own account.
 

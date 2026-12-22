@@ -51,18 +51,23 @@ pub const MODEL_HOSTS: [&str; 4] = [
 ];
 
 /// Checks that a workspace with a task can run it: a `claude-code` task on a workspace that starts
-/// with its owner's Claude login (`login`, M4-008c) needs nothing more; any other task needs a
-/// model key, a credential binding on one of [`MODEL_HOSTS`] among `hosts`. `400` with what to do
-/// otherwise (docs/ops/harness-login.md, which quotes the terms).
+/// with its owner's Claude login (`login`, M4-008c) needs nothing more, nor does a Codex, oh-my-pi
+/// or Teumi task on one that borrows its owner's ChatGPT session (`chatgpt`, M4-009b); any other
+/// task needs a model key, a credential binding on one of [`MODEL_HOSTS`] among `hosts`. `400`
+/// with what to do otherwise (docs/ops/harness-login.md, which quotes the terms).
 pub fn require_model_key<'h>(
     task: Option<&Task>,
     hosts: impl IntoIterator<Item = &'h str>,
     login: bool,
+    chatgpt: bool,
 ) -> Result<(), ApiError> {
     let Some(task) = task else {
         return Ok(());
     };
     if login && task.agent == LOGIN_AGENT {
+        return Ok(());
+    }
+    if chatgpt && super::login::CHATGPT_AGENTS.contains(&task.agent.as_str()) {
         return Ok(());
     }
     if hosts.into_iter().any(|host| MODEL_HOSTS.contains(&host)) {

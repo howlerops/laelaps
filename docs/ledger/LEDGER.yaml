@@ -22,7 +22,7 @@ phase_order: [P0, P1, P2, P3, P4, P5, P6, P7]
 milestone_order: [M0, M1a, M1b, M2, M2b, M3, M4, M5, M5c, M5b, M6, M7] # M7 = rev 7 proposal (docs/PLAN-rev7-omp-herdr-nsh.md)
 # The current goal (docs/goals/cloud-only.md, Jacob 2026-12-19): start a task from the phone with no computer, end at one PR per
 # changed repo. These items go first, in this order, ahead of phase order.
-goal: { name: cloud-only, doc: docs/goals/cloud-only.md, order: [M4-002, M1A-010, M4-004, M1A-010b, M4-003, M6-001, M6-001b, M1A-012, M1A-011, M4-008b, M4-008c, M4-007b, M7-012a, M4-009a, M7-012] }
+goal: { name: cloud-only, doc: docs/goals/cloud-only.md, order: [M4-002, M1A-010, M4-004, M1A-010b, M4-003, M6-001, M6-001b, M1A-012, M1A-011, M4-008b, M4-008c, M4-007b, M7-012a, M4-009a, M4-009b, M7-012] }
 items:
   # ════════════════════════ M0 — foundations, specs, tracer bullet; Workspace DO + sandbox spikes ════════════════════════
   - id: M0-001
@@ -5971,6 +5971,49 @@ items:
       - 'cd ui && nsh test tests/workspaces.test.ts'
       - 'cd ui && nsh test tests/workspace-screens.test.tsx'
       - 'images/workspace/build.sh --dry-run'
+
+  - id: M4-009b
+    title: 'New workspaces borrow the source workspace''s ChatGPT sign-in: copies never hold the refresh token, the source''s Workspace DO is the single refresher behind the edge'
+    milestone: M4
+    phase: P4
+    owner: worker
+    deps: [M4-009a]
+    status: done
+    blocked_on: null
+    evidence: 'Jacob 2026-12-22: "Copies borrow its sign-in". Built: runner `sm openai-borrow check|export|import|token|store` (crates/runner/src/openai_borrow.rs, 8 unit tests): export writes the copy''s Codex auth.json (codex-rs rust-v0.179.0 AuthDotJson/TokenData, only the active ChatGPT session, other_sessions and API keys dropped), Teumi''s openai.json (teumi-core chatgpt::save_at shape) and omp''s CLIProxyAPI import file (pi-coding-agent 19.6.1 auth-broker import, run as harness, failure not fatal), each with refresh_token laelaps-borrowed:<source id> and last_refresh now; import installs them as harness 0600 and refuses a real refresh token; token prints the real one for the source DO; store merges OpenAI''s answer atomically keeping owner, 0600. Workspace Worker: loginStatus answers chatgpt; start borrowChatgpt (with loginFrom) asks the source''s exportLogin {chatgpt, copy}, which stages the Claude token if any plus the export (an asleep source woken through the hub, never its ~/.codex sleep backup) as one DirectoryBackup, imported by BORROW_IMPORT_SCRIPT; the copy keeps the source''s DO name (a name) so wake and restore set Egress props borrow {source, id} again; the copy''s outbound handler hands POST auth.openai.com/oauth/token refreshes carrying its own placeholder (JSON or form) to the source DO''s borrowRefresh and refuses the placeholder anywhere else (400; bodies read on auth.openai.com only); borrowRefresh serializes per source, checks the copy with the A2A Worker at every refresh, lends a memory-only cached answer with >=10 min left (expires_in adjusted), else (woken if asleep) reads the real token, refreshes upstream with it, writes the rotated tokens back before answering (500 and nothing lent if it cannot), answers with the placeholder; OpenAI''s non-200 passes with token-like fields stripped (error code kept), file untouched; sleep and stop wait for a refresh; the copy''s terminal refuses codex-login, omp-login, teumi-login. Hub: migration 0046 workspaces.borrows_chatgpt; the create route asks the source''s logins against the task''s agent (require_logins: claude-code needs the Claude token, codex/omp/teumi the ChatGPT sign-in, no task either, 409 with what to do), create_with records borrowing, adds @openai hosts, lets codex/omp/teumi tasks run without a model key, sends borrowChatgpt at every start, audits login_copied with chatgpt: true; A2A POST /internal/workspaces/{source}/borrow {org_id, copy, wake} (borrow_check: copy not archived, from that source, borrowing, same owner, else 403; archived source 409; with wake, wake_for_message). Docs: agents-in-workspaces.md (design, shapes and refresh requests with source paths, residual risks, live test plan), client-api, harness-login. Checks: clippy clean; cargo test hub, runner, sidecar, protocol 1,455 passed; hub gzip 1,029,230 (+16); Workspace Worker typecheck and vitest 210 passed (24 new; console never called, DO storage never holds a token). Not run: any real sign-in, refresh or two-copies test; omp auth-broker import against a real omp; the hub''s A2A route against D1.'
+    paths:
+      - 'crates/runner/src/openai_borrow.rs'
+      - 'crates/runner/src/main.rs'
+      - 'crates/hub/migrations/0046_workspace_borrows_chatgpt.sql'
+      - 'crates/hub/src/workspaces/login.rs'
+      - 'crates/hub/src/workspaces/create.rs'
+      - 'crates/hub/src/workspaces/launch.rs'
+      - 'crates/hub/src/workspace_do/routes.rs'
+      - 'crates/hub/src/workspace_do/mod.rs'
+      - 'crates/hub/src/workspace_do/binding.rs'
+      - 'crates/hub/src/workspace_do/credential.rs'
+      - 'crates/hub/tests/workspace_launch.rs'
+      - 'workers/workspace/src/borrow.ts'
+      - 'workers/workspace/src/core.ts'
+      - 'workers/workspace/src/outbound.ts'
+      - 'workers/workspace/src/index.ts'
+      - 'workers/workspace/src/types.ts'
+      - 'workers/workspace/src/fake.ts'
+      - 'workers/workspace/test/borrow.test.ts'
+      - 'docs/ops/agents-in-workspaces.md'
+      - 'docs/specs/client-api.md'
+    context:
+      - 'docs/ops/agents-in-workspaces.md'
+      - 'docs/ops/harness-login.md'
+    acceptance:
+      - 'A workspace made with login_from from a workspace with its own Codex sign-in borrows that ChatGPT session for Codex, oh-my-pi and Teumi, and a codex, omp or teumi task there needs no model key'
+      - 'No copy ever holds the real refresh token: copies get it as a placeholder naming the source, files made in the source and moved DO to DO through R2'
+      - 'A copy''s refresh goes through its outbound handler to the source''s Workspace DO, which alone refreshes (serialized, short memory cache), writes the rotated tokens back before answering, checks the owner with the hub each time, and never logs or stores a token; the placeholder is refused anywhere else'
+      - 'A borrowing copy''s terminal refuses a second ChatGPT sign-in'
+    verify:
+      - 'cd workers/workspace && npx vitest run test/borrow.test.ts'
+      - 'cargo test -p runner --lib openai_borrow'
+      - 'cargo test -p hub --test workspace_launch'
 
   - id: M4-008
     title: 'Auto-allow presets evaluated in the sidecar'

@@ -178,6 +178,10 @@ struct Workspace {
     login_from: RefCell<Vec<Option<String>>>,
     /// What `loginStatus` answers (`None`: the DO call fails).
     login: std::cell::Cell<Option<bool>>,
+    /// Whether `loginStatus` says it has a ChatGPT sign-in to lend (M4-009b).
+    chatgpt: std::cell::Cell<bool>,
+    /// The `borrowChatgpt` of each start, in order (M4-009b).
+    borrows: RefCell<Vec<bool>>,
 }
 
 impl WorkspaceControl for Workspace {
@@ -198,6 +202,7 @@ impl WorkspaceControl for Workspace {
             ));
         }
         self.login_from.borrow_mut().push(req.login_from.clone());
+        self.borrows.borrow_mut().push(req.borrow_chatgpt);
         self.inner.start(req).await
     }
     async fn login_present(&self) -> Result<bool, hub::workspace_do::WorkspaceError> {
@@ -206,6 +211,14 @@ impl WorkspaceControl for Workspace {
                 hub::workspace_do::ErrorCode::SandboxError,
                 "container unreachable",
             )
+        })
+    }
+    async fn logins(
+        &self,
+    ) -> Result<hub::workspace_do::LoginKinds, hub::workspace_do::WorkspaceError> {
+        Ok(hub::workspace_do::LoginKinds {
+            claude: self.login_present().await?,
+            chatgpt: self.chatgpt.get(),
         })
     }
     async fn touch(
@@ -283,6 +296,8 @@ fn workspace() -> Workspace {
         refuse_image: false,
         login_from: RefCell::new(Vec::new()),
         login: std::cell::Cell::new(Some(true)),
+        chatgpt: std::cell::Cell::new(false),
+        borrows: RefCell::new(Vec::new()),
     }
 }
 fn seeded() -> Fake {
@@ -1292,4 +1307,257 @@ fn a_workspace_with_a_copied_login_is_its_owners_alone() {
     ))
     .expect("archive the source");
     assert_eq!(w.start(&ws, "ws_new").unwrap_err().status, 409);
+}
+
+// ---- M4-009b: a copy borrows its owner's ChatGPT session ---------------------------------------
+
+/// `POST /v1/workspaces` as the A2A Worker serves it with `login_from`: the source's logins first
+/// (`require_logins` for the task's agent), then `create_with` them.
+fn create_borrowing(
+    w: &World,
+    src: &Workspace,
+    ws: &Workspace,
+    id: &str,
+    body: Value,
+) -> Result<Created, ApiError> {
+    let agent = body.get("task").map(|task| {
+        task.get("agent")
+            .and_then(Value::as_str)
+            .unwrap_or("claude-code")
+            .to_owned()
+    });
+    let kinds = block_on(hub::workspaces::login::require_logins(
+        src,
+        agent.as_deref(),
+    ))?;
+    let created = block_on(hub::workspaces::create::create_with(
+        &w.db,
+        &w.machines,
+        ws,
+        &owner(),
+        &body,
+        w.limits,
+        None,
+        id,
+        NOW,
+        "r",
+        Some(kinds),
+    ))?;
+    Ok(w.launch(id, created))
+}
+
+#[test]
+fn login_from_borrows_the_owners_chatgpt_session_and_a_codex_task_needs_no_key() {
+    let w = world(Limits::default());
+    let src = with_source(&w);
+    src.chatgpt.set(true);
+    let ws = workspace();
+    let created = create_borrowing(
+        &w,
+        &src,
+        &ws,
+        "ws_new",
+        json!({ "name": "task", "login_from": "ws_src",
+                "task": { "prompt": "Fix the flaky test", "agent": "codex" } }),
+    )
+    .expect("a codex task on the borrowed session, no model key");
+    assert_eq!(created.status(), 201);
+    // OpenAI's hosts come with the borrowed session, Claude Code's with the copied token.
+    assert_eq!(
+        created.to_json()["workspace"]["egress"],
+        json!([
+            "api.anthropic.com",
+            "claude.ai",
+            "platform.claude.com",
+            "api.openai.com",
+            "auth.openai.com",
+            "chatgpt.com"
+        ])
+    );
+    // The DO is told which workspace to borrow from and that it borrows: a name and a flag.
+    assert_eq!(
+        *ws.login_from.borrow(),
+        [Some("org_acme:ws_src".to_owned())]
+    );
+    assert_eq!(*ws.borrows.borrow(), [true]);
+    assert!(ws.inner.started_credentials().is_none());
+    let ids = launch_ids("org_acme", "ws_new");
+    assert_eq!(
+        w.threads.commands(&ids.thread_id)[0]["command"]["agent"],
+        "codex"
+    );
+    assert_eq!(w.get("ws_new")["borrows_chatgpt"], true);
+    let audit = block_on(w.db.query(
+        "SELECT detail_json FROM audit_log WHERE action = 'workspace.login_copied'",
+        &[],
+    ))
+    .unwrap();
+    let detail: Value = serde_json::from_str(audit[0]["detail_json"].as_str().unwrap()).unwrap();
+    assert_eq!(detail, json!({ "from": "ws_src", "chatgpt": true }));
+    // omp and Teumi run on it too; every start borrows again.
+    for (id, agent) in [("ws_omp", "omp"), ("ws_teumi", "teumi")] {
+        create_borrowing(
+            &w,
+            &src,
+            &workspace(),
+            id,
+            json!({ "name": id, "login_from": "ws_src", "task": { "prompt": "go", "agent": agent } }),
+        )
+        .expect(agent);
+    }
+    w.stop(&ws, "ws_new");
+    w.start(&ws, "ws_new").expect("restart");
+    assert_eq!(*ws.borrows.borrow(), [true, true]);
+    // A copy of a source without a ChatGPT sign-in does not borrow, and its codex task needs a key.
+    let plain = workspace();
+    w.create(
+        &plain,
+        "ws_plain",
+        json!({ "name": "plain", "login_from": "ws_src" }),
+    )
+    .expect("plain copy");
+    assert_eq!(*plain.borrows.borrow(), [false]);
+    assert_eq!(w.get("ws_plain")["borrows_chatgpt"], false);
+    let keyless = w
+        .create(
+            &workspace(),
+            "ws_k",
+            json!({ "name": "k", "login_from": "ws_src", "task": { "prompt": "go", "agent": "codex" } }),
+        )
+        .expect_err("codex without a borrowed session or a key");
+    assert_eq!(keyless.status, 400);
+}
+
+#[test]
+fn the_source_must_hold_what_the_tasks_agent_needs() {
+    let src = workspace();
+    let logins =
+        |agent: Option<&str>| block_on(hub::workspaces::login::require_logins(&src, agent));
+    // Claude token only.
+    assert!(logins(Some("claude-code")).is_ok());
+    let no_chatgpt = logins(Some("codex")).unwrap_err();
+    assert_eq!(no_chatgpt.status, 409);
+    assert!(
+        no_chatgpt.message.contains("codex-login"),
+        "{}",
+        no_chatgpt.message
+    );
+    // ChatGPT sign-in only.
+    src.login.set(Some(false));
+    src.chatgpt.set(true);
+    for agent in ["codex", "omp", "teumi"] {
+        assert_eq!(
+            logins(Some(agent)).unwrap(),
+            hub::workspace_do::LoginKinds {
+                claude: false,
+                chatgpt: true
+            }
+        );
+    }
+    assert!(logins(None).is_ok());
+    let no_claude = logins(Some("claude-code")).unwrap_err();
+    assert!(
+        no_claude.message.contains("setup-token"),
+        "{}",
+        no_claude.message
+    );
+    // An agent on a model key needs neither.
+    assert!(logins(Some("opencode")).is_ok());
+    // Nothing at all.
+    src.chatgpt.set(false);
+    assert_eq!(logins(None).unwrap_err().status, 409);
+    src.login.set(None);
+    assert_eq!(logins(None).unwrap_err().status, 502);
+}
+
+#[test]
+fn a_copy_may_borrow_only_while_it_is_its_owners_copy_of_a_live_source() {
+    let w = world(Limits::default());
+    let src = with_source(&w);
+    src.chatgpt.set(true);
+    let ws = workspace();
+    create_borrowing(
+        &w,
+        &src,
+        &ws,
+        "ws_new",
+        json!({ "name": "copy", "login_from": "ws_src" }),
+    )
+    .expect("copy");
+    w.create(
+        &workspace(),
+        "ws_plain",
+        json!({ "name": "plain", "login_from": "ws_src" }),
+    )
+    .expect("plain copy");
+    w.create(&workspace(), "ws_other", json!({ "name": "other" }))
+        .expect("unrelated");
+    let check = |source: &str, copy: &str| {
+        block_on(hub::workspaces::login::borrow_check(
+            &w.db, "org_acme", source, copy,
+        ))
+    };
+    check("ws_src", "ws_new").expect("its owner's copy");
+    for (source, copy) in [
+        ("ws_src", "ws_plain"),
+        ("ws_src", "ws_other"),
+        ("ws_other", "ws_new"),
+        ("ws_src", "ws_none"),
+    ] {
+        let refused = check(source, copy).unwrap_err();
+        assert_eq!(refused.status, 403, "{source} {copy}");
+    }
+    assert_eq!(
+        block_on(hub::workspaces::login::borrow_check(
+            &w.db,
+            "org_other",
+            "ws_src",
+            "ws_new"
+        ))
+        .unwrap_err()
+        .status,
+        403
+    );
+    // Another owner: refused, checked at each refresh.
+    block_on(w.db.execute(
+        "UPDATE workspaces SET owner_user_id = 'u_bob' WHERE id = 'ws_new'",
+        &[],
+    ))
+    .unwrap();
+    assert!(
+        check("ws_src", "ws_new")
+            .unwrap_err()
+            .message
+            .contains("owner")
+    );
+    block_on(w.db.execute(
+        "UPDATE workspaces SET owner_user_id = 'u_ann' WHERE id = 'ws_new'",
+        &[],
+    ))
+    .unwrap();
+    check("ws_src", "ws_new").expect("again");
+    // An archived source stops the copy's refreshes.
+    block_on(hub::workspaces::stop(
+        &w.db,
+        &w.machines,
+        &src,
+        &owner(),
+        "ws_src",
+        true,
+        "r",
+    ))
+    .expect("archive the source");
+    assert_eq!(check("ws_src", "ws_new").unwrap_err().status, 409);
+    // An archived copy may not borrow either.
+    block_on(hub::workspaces::stop(
+        &w.db,
+        &w.machines,
+        &ws,
+        &owner(),
+        "ws_new",
+        true,
+        "r",
+    ))
+    .expect("archive the copy");
+    assert_eq!(check("ws_src", "ws_new").unwrap_err().status, 403);
 }

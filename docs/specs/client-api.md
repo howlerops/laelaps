@@ -952,10 +952,10 @@ M4-002 (repos: M4-003; launch with a task: M4-007b; a copied Claude login: M4-00
 | `DELETE /v1/workspaces/{id}` | admin; audited | stops the sandbox, revokes its credential, archives the workspace |
 
 A workspace is `{workspace_id, name, status, instance, egress, run_state, image_tag, created_at,
-repos, machine_id, launch_thread_id, login_from}`. `machine_id` is its sandbox machine (the
-runner's, and the host of its threads); `launch_thread_id` is the thread of the task it was
-launched with, or `null`; `login_from` the workspace whose Claude login it copies (M4-008c), or
-`null`.
+repos, machine_id, launch_thread_id, login_from, borrows_chatgpt}`. `machine_id` is its sandbox
+machine (the runner's, and the host of its threads); `launch_thread_id` is the thread of the task
+it was launched with, or `null`; `login_from` the workspace whose Claude login it copies (M4-008c),
+or `null`; `borrows_chatgpt` whether it also borrows that workspace's ChatGPT session (M4-009b).
 
 - `instance`: `lite`, `basic`, `standard-1`, `standard-2` (default), `standard-3` or
   `standard-4`; anything else is `400`.
@@ -1022,7 +1022,8 @@ launched with, or `null`; `login_from` the workspace whose Claude login it copie
   New workspace offers these four; `permission_mode` one of
   `plan`, `default`, `acceptEdits`, `bypassPermissions` (default `default`, capped by the runner's
   own mode as for any thread). Anything else is `400` and nothing is written. A `claude-code` task
-  with `login_from` needs nothing more; any other task needs a model key: a `credentials` binding
+  with `login_from` needs nothing more, nor does a `codex`, `omp` or `teumi` task on a workspace
+  that borrows its source's ChatGPT session (M4-009b); any other task needs a model key: a `credentials` binding
   on `api.anthropic.com`, `api.openai.com`, `openrouter.ai` or
   `generativelanguage.googleapis.com`; without one the create is `400` and nothing is written.
   Once the workspace is
@@ -1057,6 +1058,23 @@ launched with, or `null`; `login_from` the workspace whose Claude login it copie
   workspace's sandbox machine, a thread with `agent: "claude-code"` is the workspace owner's only
   (`403`), since it runs on their login.
 
+  M4-009b (docs/ops/agents-in-workspaces.md, "Borrowing a ChatGPT sign-in"): when the source also
+  holds a ChatGPT sign-in of its own (`program=codex-login` in its terminal), the new workspace
+  borrows that session for Codex, oh-my-pi and Teumi (`borrows_chatgpt: true`), and OpenAI's hosts
+  (`@openai`) are added to `egress`. What the source must hold follows the task's agent:
+  `claude-code` (the default with `login_from`) the Claude token, `codex`, `omp` or `teumi` the
+  ChatGPT sign-in, no task either one (`409` with what to do). The copy never holds the session's
+  real refresh token: at every start the source (woken if asleep) makes the copy's files with a
+  placeholder, `laelaps-borrowed:<source id>`, in its place, and the copy's outbound handler sends
+  each refresh that carries it to the source's Workspace DO, which alone refreshes against OpenAI
+  (one at a time, an answer with 10 minutes or more left lent again) and writes the rotated tokens
+  back into its own container before it answers. The placeholder anywhere else is refused (`400`).
+  Every refresh asks the A2A Worker (`POST /internal/workspaces/{source}/borrow`, the Workspace
+  Worker only) whether the copy is still its owner's copy of a live source: an archived source
+  (`409`) or another owner (`403`) stops its refreshes. The audit's `workspace.login_copied` adds
+  `chatgpt: true`. In a borrowing copy the terminal refuses `codex-login`, `omp-login` and
+  `teumi-login` (`400`: sign in on the source); `codex-status` and `teumi-status` still run.
+
 #### Terminal: sign in to Claude Code (M4-008b)
 
 The workspace's owner signs in to Claude Code with their own Claude account inside the
@@ -1083,7 +1101,8 @@ sees, stores or forwards the resulting token: Claude Code keeps it in the `harne
   `teumi-status` (`teumi auth status`), with `HOME=/home/harness`,
   `CODEX_HOME=/home/harness/.codex` and nothing of Claude Code's (no `CLAUDE_CONFIG_DIR`, no
   token). None signs in to a Claude plan. Their sign-ins stay in the harness user's home, in the
-  sleep backup, never in a checkpoint or a `login_from` copy. Fixed commands, never a shell
+  sleep backup, never in a checkpoint; a `login_from` copy borrows the session without its real
+  refresh token (M4-009b, above) and refuses the three sign-in programs. Fixed commands, never a shell
   line; anything else is `400`. `cols` 10-500 (default 80), `rows` 10-200
   (default 24). The program runs as `harness` in a pseudo-terminal with
   `CLAUDE_CONFIG_DIR=/home/harness/.claude`, updates and optional telemetry off.
