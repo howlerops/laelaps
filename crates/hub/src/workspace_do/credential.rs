@@ -28,6 +28,7 @@ use crate::audit::{self, Event};
 use crate::auth::Principal;
 use crate::db::{Db, DbError, Role};
 use crate::machines::credential::{hash, new_credential};
+use crate::secrets::envelope::Keyring;
 use crate::threads::ApiError;
 
 /// How long a sandbox runner's credential works after its start: 12 hours.
@@ -273,6 +274,7 @@ pub async fn start_runner(
         instance,
         sleep_after_ms,
         egress: None,
+        keys: None,
     };
     start_runner_with(
         db,
@@ -295,6 +297,9 @@ pub struct RunnerOptions<'a> {
     pub sleep_after_ms: Option<u64>,
     /// The workspace's egress allowlist (M4-002); `None` keeps what the DO has.
     pub egress: Option<Vec<String>>,
+    /// The master keys, to decrypt the org credentials bound to the workspace (M4-004). `None`
+    /// fails a start whose workspace has such a binding.
+    pub keys: Option<&'a Keyring>,
 }
 
 /// [`start_runner`] with the egress allowlist too (M4-002, `workspaces::create`).
@@ -314,9 +319,12 @@ pub async fn start_runner_with(
         instance,
         sleep_after_ms,
         egress,
+        keys,
     } = options;
     check_admin(caller, workspace_id)?;
     let image = runner_image(db, &caller.org_id, image).await?;
+    // The credentials the outbound handler injects (M4-004), resolved before anything is minted.
+    let credentials = crate::credentials::resolve(db, keys, &caller.org_id, workspace_id).await?;
     let machine_id = sandbox_machine_id(&caller.org_id, workspace_id);
     audit::record(
         db,
@@ -338,6 +346,7 @@ pub async fn start_runner_with(
         env: Some(runner_env(&issued.machine_id, &issued.credential)),
         sleep_after_ms,
         egress,
+        credentials: (!credentials.is_empty()).then_some(credentials),
     };
     let Issued {
         machine_id,
@@ -393,6 +402,33 @@ pub async fn wake_runner(
     now_ms: u64,
     request_id: &str,
 ) -> Result<RunnerWake, ApiError> {
+    wake_runner_with(
+        db,
+        machines,
+        workspace,
+        caller,
+        workspace_id,
+        None,
+        now_ms,
+        request_id,
+    )
+    .await
+}
+
+/// [`wake_runner`] with the master keys, for the org credentials bound to the workspace: the
+/// wake gives the outbound handler the workspace's credentials again (M4-004), since the DO
+/// never keeps them.
+#[allow(clippy::too_many_arguments)]
+pub async fn wake_runner_with(
+    db: &impl Db,
+    machines: &impl SandboxMachines,
+    workspace: &impl WorkspaceControl,
+    caller: &Principal,
+    workspace_id: &str,
+    keys: Option<&Keyring>,
+    now_ms: u64,
+    request_id: &str,
+) -> Result<RunnerWake, ApiError> {
     check_admin(caller, workspace_id)?;
     let machine_id = sandbox_machine_id(&caller.org_id, workspace_id);
     audit::record(
@@ -416,10 +452,12 @@ pub async fn wake_runner(
             "workspace is not asleep; start it instead",
         ));
     }
+    let credentials = crate::credentials::resolve(db, keys, &caller.org_id, workspace_id).await?;
     let issued = issue(db, machines, caller, workspace_id, now_ms, true).await?;
     let request = WakeRequest {
         mode: Some(StartMode::Runner),
         env: Some(runner_env(&issued.machine_id, &issued.credential)),
+        credentials: (!credentials.is_empty()).then_some(credentials),
     };
     let Issued {
         machine_id,

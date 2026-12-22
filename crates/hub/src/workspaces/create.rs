@@ -12,6 +12,7 @@ use super::admission::{self, Limits};
 use crate::audit::{self, Event};
 use crate::auth::Principal;
 use crate::db::{Db, DbError, Param, Role};
+use crate::secrets::envelope::Keyring;
 use crate::threads::ApiError;
 use crate::workspace_do::credential::{
     RunnerOptions, SandboxMachines, start_runner_with, stop_runner,
@@ -183,7 +184,10 @@ pub async fn get(db: &impl Db, caller: &Principal, workspace_id: &str) -> Result
     Ok(to_json(&row(db, &caller.org_id, workspace_id).await?))
 }
 
-/// `POST /v1/workspaces` `{name, image?, instance?, egress?, sleep_after_ms?}`. Admin; audited.
+/// `POST /v1/workspaces` `{name, image?, instance?, egress?, sleep_after_ms?, credentials?}`.
+/// `credentials` binds credentials for the outbound handler to inject (M4-004), an object of
+/// binding id to `{host, paths, header, format?, source}` as `PUT .../credentials/{binding}`
+/// takes. Admin; audited.
 #[allow(clippy::too_many_arguments)]
 pub async fn create<M, W>(
     db: &impl Db,
@@ -192,6 +196,7 @@ pub async fn create<M, W>(
     caller: &Principal,
     body: &Value,
     limits: Limits,
+    keys: Option<&Keyring>,
     workspace_id: &str,
     now_ms: u64,
     request_id: &str,
@@ -210,6 +215,8 @@ where
         })?;
     let instance = parse_instance(body.get("instance"))?;
     let egress = parse_egress(body.get("egress"))?;
+    // Credentials to inject (M4-004), checked before anything is written.
+    let credentials = crate::credentials::checked_many(db, caller, body.get("credentials")).await?;
     let image = body
         .get("image")
         .and_then(Value::as_str)
@@ -271,6 +278,18 @@ where
         ),
     )
     .await?;
+    for (binding_id, binding) in &credentials {
+        crate::credentials::store(
+            db,
+            caller,
+            workspace_id,
+            binding_id,
+            binding,
+            i64::try_from(now_ms).unwrap_or(i64::MAX),
+            request_id,
+        )
+        .await?;
+    }
     let run = Run {
         workspace_id,
         instance,
@@ -279,7 +298,7 @@ where
         sleep_after_ms,
     };
     admit_and_start(
-        db, machines, workspace, caller, run, limits, now_ms, request_id,
+        db, machines, workspace, caller, run, limits, keys, now_ms, request_id,
     )
     .await
 }
@@ -294,6 +313,7 @@ pub async fn start<M, W>(
     caller: &Principal,
     workspace_id: &str,
     limits: Limits,
+    keys: Option<&Keyring>,
     now_ms: u64,
     request_id: &str,
 ) -> Result<Created, ApiError>
@@ -337,7 +357,7 @@ where
         sleep_after_ms: None,
     };
     admit_and_start(
-        db, machines, workspace, caller, run, limits, now_ms, request_id,
+        db, machines, workspace, caller, run, limits, keys, now_ms, request_id,
     )
     .await
 }
@@ -358,6 +378,7 @@ async fn admit_and_start<M, W>(
     caller: &Principal,
     run: Run<'_>,
     limits: Limits,
+    keys: Option<&Keyring>,
     now_ms: u64,
     request_id: &str,
 ) -> Result<Created, ApiError>
@@ -378,6 +399,7 @@ where
         instance: Some(run.instance),
         sleep_after_ms: run.sleep_after_ms,
         egress: Some(run.egress),
+        keys,
     };
     let started = start_runner_with(
         db, machines, workspace, caller, id, options, now_ms, request_id,

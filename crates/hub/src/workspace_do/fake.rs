@@ -44,6 +44,8 @@ struct State {
     sleep_after_ms: Option<u64>,
     /// The egress allowlist the DO keeps (M4-002); a start without one keeps it.
     egress: Option<Vec<String>>,
+    /// The credential rules of the last start or wake (the outbound handler's props, M4-004).
+    credentials: Option<Vec<super::CredentialRule>>,
 }
 
 /// One in-memory workspace. Methods take `&self` (interior mutability), as the trait requires.
@@ -66,6 +68,11 @@ impl FakeWorkspace {
     /// The `env` the last start passed to the container (`None`: none was given).
     pub fn started_env(&self) -> Option<BTreeMap<String, String>> {
         self.state.borrow().env.clone()
+    }
+
+    /// The credential rules the last start or wake gave the outbound handler.
+    pub fn started_credentials(&self) -> Option<Vec<super::CredentialRule>> {
+        self.state.borrow().credentials.clone()
     }
 
     /// How many times the workspace was started.
@@ -231,6 +238,7 @@ impl WorkspaceControl for FakeWorkspace {
             ));
         }
         state.env = req.env.map(|env| env.0);
+        state.credentials = req.credentials;
         state.sleep_after_ms = req.sleep_after_ms;
         if req.egress.is_some() {
             state.egress = req.egress.clone();
@@ -435,6 +443,7 @@ impl WorkspaceControl for FakeWorkspace {
             return Err(invalid_state("workspace is not asleep"));
         }
         state.env = req.env.map(|env| env.0);
+        state.credentials = req.credentials;
         state.starts += 1;
         state.running = true;
         state.asleep = false;

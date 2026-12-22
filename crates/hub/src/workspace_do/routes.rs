@@ -12,6 +12,13 @@
 //! | `GET /v1/workspaces/{id}`                        | session token, viewer                        |
 //! | `POST /v1/workspaces/{id}/start`                 | session token, admin: starts a queued or stopped workspace (admission first) |
 //! | `DELETE /v1/workspaces/{id}`                     | session token, admin; audited: stops it, revokes its credential, archives it |
+//! | `GET /v1/workspaces/{id}/credentials`            | session token, admin: the workspace's credential bindings, never a value (M4-004) |
+//! | `GET /v1/workspaces/{id}/credentials/{binding}`  | session token, admin                         |
+//! | `PUT /v1/workspaces/{id}/credentials/{binding}` `{host, paths, header, format?, source}` | session token, admin; audited: binds a credential for the outbound handler to inject |
+//! | `DELETE /v1/workspaces/{id}/credentials/{binding}` | session token, admin; audited              |
+//!
+//! Starts and wakes resolve the workspace's credential bindings (`credentials::resolve`); an org
+//! credential needs this Worker's master key (`MASTER_KEY`, as the hub's).
 
 use axum::{
     Router,
@@ -44,6 +51,82 @@ pub fn workspace_routes() -> Router<AppState> {
             get(workspace).delete(workspace),
         )
         .route("/v1/workspaces/{workspace_id}/start", post(workspace))
+        .route(
+            "/v1/workspaces/{workspace_id}/credentials",
+            get(credentials),
+        )
+        .route(
+            "/v1/workspaces/{workspace_id}/credentials/{binding_id}",
+            get(credentials).put(credentials).delete(credentials),
+        )
+}
+
+/// The master keys, for the org credentials bound to a workspace. A key that does not parse
+/// counts as none here: only a start that needs it fails (`503`), not every start.
+async fn keys(env: &AppState) -> Option<crate::secrets::envelope::Keyring> {
+    crate::secrets::routes::keyring(env).await.ok().flatten()
+}
+
+/// The credential binding routes (M4-004), one handler for all four.
+#[worker::send]
+async fn credentials(State(env): State<AppState>, req: Request) -> Response {
+    let method = req.method().clone();
+    let segments: Vec<String> = req
+        .uri()
+        .path()
+        .trim_matches('/')
+        .split('/')
+        .map(str::to_owned)
+        .collect();
+    let result = async {
+        let (workspace_id, binding_id) = match segments.as_slice() {
+            [_, _, workspace, _] => (workspace.clone(), None),
+            [_, _, workspace, _, binding] => (workspace.clone(), Some(binding.clone())),
+            _ => return Err(ApiError::not_found("no such route")),
+        };
+        let (headers, body) = if method == axum::http::Method::PUT {
+            read_body(req).await?
+        } else {
+            (req.headers().clone(), Value::Null)
+        };
+        let database = database(&env)?;
+        let db = D1::new(&database);
+        let caller = caller(&db, &headers).await?;
+        let request_id = request_id_of(&headers);
+        let now = i64::try_from(worker::Date::now().as_millis()).unwrap_or(i64::MAX);
+        match (method.as_str(), binding_id.as_deref()) {
+            ("GET", None) => crate::credentials::list(&db, &caller, &workspace_id)
+                .await
+                .map(|v| (200, v)),
+            ("GET", Some(binding)) => crate::credentials::get(&db, &caller, &workspace_id, binding)
+                .await
+                .map(|v| (200, v)),
+            ("PUT", Some(binding)) => {
+                crate::credentials::put(
+                    &db,
+                    &caller,
+                    &workspace_id,
+                    binding,
+                    &body,
+                    now,
+                    &request_id,
+                )
+                .await
+            }
+            ("DELETE", Some(binding)) => {
+                crate::credentials::delete(&db, &caller, &workspace_id, binding, &request_id)
+                    .await
+                    .map(|v| (200, v))
+            }
+            _ => Err(ApiError::new(
+                405,
+                "method_not_allowed",
+                "method not allowed",
+            )),
+        }
+    }
+    .await;
+    respond_with(result)
 }
 
 /// The account limits for admission, from this Worker's vars (`workspaces::admission`).
@@ -83,6 +166,7 @@ async fn workspaces(State(env): State<AppState>, req: Request) -> Response {
             &caller,
             &body,
             limits(&env),
+            keys(&env).await.as_ref(),
             &workspace_id,
             worker::Date::now().as_millis(),
             &request_id_of(&headers),
@@ -121,6 +205,7 @@ async fn workspace(
                 &caller,
                 &workspace_id,
                 limits(&env),
+                keys(&env).await.as_ref(),
                 worker::Date::now().as_millis(),
                 &request_id,
             )
@@ -227,27 +312,34 @@ async fn runner_action(
                     )
                 })?),
             };
-            crate::workspace_do::credential::start_runner(
+            let keys = keys(env).await;
+            let options = crate::workspace_do::credential::RunnerOptions {
+                image,
+                instance,
+                sleep_after_ms,
+                egress: None,
+                keys: keys.as_ref(),
+            };
+            crate::workspace_do::credential::start_runner_with(
                 &db,
                 &machines,
                 &workspace,
                 &caller,
                 workspace_id,
-                image,
-                instance,
-                sleep_after_ms,
+                options,
                 now_ms,
                 &request_id,
             )
             .await
             .map(|started| started.to_json())
         }
-        RunnerAction::Wake => crate::workspace_do::credential::wake_runner(
+        RunnerAction::Wake => crate::workspace_do::credential::wake_runner_with(
             &db,
             &machines,
             &workspace,
             &caller,
             workspace_id,
+            keys(env).await.as_ref(),
             now_ms,
             &request_id,
         )

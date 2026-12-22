@@ -159,6 +159,41 @@ pub struct StartRequest {
     /// container starts with egress off either way; `None` keeps what the DO has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub egress: Option<Vec<String>>,
+    /// Credentials the DO's outbound handler injects (M4-004). Like `env`, the DO never stores,
+    /// logs or returns them; every start and wake sends them again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credentials: Option<Vec<CredentialRule>>,
+}
+
+/// `CredentialRule` (types.ts): one credential the outbound handler injects for HTTPS requests to
+/// `host` whose path matches one of `paths`, as `header: format` with the value in `format`'s
+/// placeholder. Exactly one of `value` (an org credential the hub decrypted) and `secret` (a
+/// Secrets Store secret's name, read by the Workspace Worker). Its `Debug` never shows `value`.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CredentialRule {
+    pub id: String,
+    pub host: String,
+    pub paths: Vec<String>,
+    pub header: String,
+    pub format: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret: Option<String>,
+}
+
+impl fmt::Debug for CredentialRule {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CredentialRule")
+            .field("id", &self.id)
+            .field("host", &self.host)
+            .field("paths", &self.paths)
+            .field("header", &self.header)
+            .field("format", &self.format)
+            .field("value", &self.value.as_ref().map(|_| "<redacted>"))
+            .field("secret", &self.secret)
+            .finish()
+    }
 }
 
 /// `StartMode`: what the container runs as its main process.
@@ -254,6 +289,9 @@ pub struct WakeRequest {
     pub mode: Option<StartMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub env: Option<SecretEnv>,
+    /// As for start: the credentials to inject, never stored by the DO.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credentials: Option<Vec<CredentialRule>>,
 }
 
 /// `WakeResponse`.

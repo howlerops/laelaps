@@ -867,7 +867,7 @@ M4-002. Served by the A2A Worker; the hub forwards these paths (docs/spikes/hub-
 
 | Route | Auth | Answer |
 | --- | --- | --- |
-| `POST /v1/workspaces` `{name, image?, instance?, egress?, sleep_after_ms?}` | admin; audited `workspace.create` | `201 {workspace, runner}` started, or `429 {error: "queued", position, workspace}` |
+| `POST /v1/workspaces` `{name, image?, instance?, egress?, sleep_after_ms?, credentials?}` | admin; audited `workspace.create` | `201 {workspace, runner}` started, or `429 {error: "queued", position, workspace}` |
 | `GET /v1/workspaces` | viewer | `{workspaces: [...]}`, newest first, archived left out |
 | `GET /v1/workspaces/{id}` | viewer | one workspace |
 | `POST /v1/workspaces/{id}/start` | admin | as create: `201` or `429` |
@@ -888,6 +888,57 @@ A workspace is `{workspace_id, name, status, instance, egress, run_state, image_
   `429` with `position` (1 is next). `POST .../start` asks again. A workspace asleep (M0-011)
   still counts until it is stopped.
 - The runner machine is the workspace's sandbox machine (`machines.kind` `sandbox`, M1A-016).
+- `credentials`: bindings to store before the first start, an object of binding id to a binding
+  body as below. A bad one refuses the whole create (nothing is written).
+
+#### Credential bindings (M4-004)
+
+A workspace's keys never enter its sandbox: the Workspace DO's outbound handler adds them to
+the sandbox's HTTPS requests at the edge. A binding names the credential, the host, the path
+prefixes and the header; it never holds a value, and no answer returns one.
+
+| Route | Auth | Answer |
+| --- | --- | --- |
+| `GET /v1/workspaces/{id}/credentials` | admin | `{credentials: [binding, ...]}` by id |
+| `GET /v1/workspaces/{id}/credentials/{binding}` | admin | `{credential: binding}` |
+| `PUT /v1/workspaces/{id}/credentials/{binding}` `{host, paths, header, format?, source}` | admin; audited `workspace_credential.set` | `201` created or `200` replaced, `{credential}` |
+| `DELETE /v1/workspaces/{id}/credentials/{binding}` | admin; audited `workspace_credential.delete` | `{deleted}` |
+
+A binding is `{id, workspace_id, host, paths, header, format, source, created_at_ms,
+updated_at_ms}`. `{binding}` is the admin's own name for it (1-64 of `[a-z0-9_.-]`), at most 32
+per workspace.
+
+- `host`: a lowercase hostname (not `hub.internal`). It is allowed out whether or not it is in
+  `egress`.
+- `paths`: 1 to 16 prefixes. `/a/b/*` matches `/a/b` and everything under it, `/*` every path,
+  anything else that exact path. No `?`, `#`, `%`, `\`, whitespace, empty, `.` or `..` segments.
+  GitHub is scoped by repo: `api.github.com` takes only `/repos/<owner>/<repo>...` and
+  `github.com` only `/<owner>/<repo>...`, and neither takes an admin path (hooks, deploy keys,
+  collaborators, invitations, environments, rulesets, transfer, pages, Actions / Dependabot /
+  Codespaces secrets and settings, branch protection, `settings`). `400` otherwise.
+- `header`: a header name, lowercased (`authorization`, `x-api-key`); not `host` or a hop-by-hop
+  header.
+- `format`: one line with exactly one placeholder: `{}` (the value as is) or `{basic:USER}`
+  (base64 of `USER:value`, e.g. `Basic {basic:x-access-token}` for git over HTTPS). Default
+  `Bearer {}` for `authorization`, else `{}`.
+- `source`: `org_credential:<name>`, an org credential (§5.12; it must exist, else `404`), or
+  `secrets_store:<name>`, a Cloudflare Secrets Store secret the Workspace Worker reads through
+  its binding `SS_<name with - as _>` (docs/ops/workspace-credentials.md). An org credential of
+  kind `model_key` resolves to its Secrets Store name.
+
+Every start and wake (`POST /v1/workspaces`, `.../start`, `.../runner`, `.../runner/wake`)
+resolves the workspace's bindings and gives them to the outbound handler only: the Workspace DO
+never stores, logs or returns them, and the sandbox's env and files never hold them. A change
+takes effect at the next start or wake. A binding whose org credential is gone fails the start
+(`409`); one that needs the master key when the A2A Worker has none fails it with `503
+not_configured`. In the sandbox:
+
+- requests to a host neither in `egress` nor bound are refused (`403`) and logged;
+- on a bound host the sandbox's own `authorization`, `proxy-authorization` and the bound header
+  are dropped, GitHub admin paths are refused (`403`, logged), and the header is set only over
+  HTTPS on a matching path; redirects are handed back, never followed with the credential;
+- an env value shaped like a key (`sk-ant-…`, `ghp_…`, `github_pat_…`, or a `*_API_KEY` that is
+  not a placeholder) is refused by the Workspace DO (`400`).
 
 ## 6. Who emits what
 

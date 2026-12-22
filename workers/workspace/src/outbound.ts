@@ -1,0 +1,242 @@
+// The outbound handler (M4-004, plan §4.3 Credentials and Egress). The container starts with
+// `enableInternet: false`; the Workspace DO routes every HTTP and HTTPS request it makes to the
+// `Egress` entrypoint (index.ts), whose props carry this workspace's allowlist and credential
+// rules. This module is the handler's logic, pure over its dependencies so vitest runs it:
+//
+// - a host not on the allowlist is refused (403) and logged;
+// - on a host with credential rules, a client's own `authorization`, `proxy-authorization` and
+//   each rule's header are always dropped, GitHub admin paths are refused (403, logged), and the
+//   rule's header is set only for HTTPS requests whose path matches one of its prefixes;
+// - the request goes on with `redirect: "manual"`, so an injected credential never follows a
+//   redirect to another host.
+//
+// The hostname is read from the request URL (the Host header, which the container controls),
+// never trusted from the intercept: the allowlist and the rules are checked against it.
+
+import type { CredentialRule } from "./types";
+
+/** What the DO gives the port at a start: the allowlist (credential hosts included) and rules. */
+export interface Outbound {
+  allow: string[];
+  rules: CredentialRule[];
+}
+
+/** The props of the `Egress` entrypoint: runtime memory only, never visible to the container. */
+export interface EgressProps extends Outbound {
+  /** The workspace, for logs. */
+  workspace: string;
+}
+
+export type EgressEvent = "egress_denied" | "egress_credential";
+
+/** One log line. It never holds a credential, a header value or a query string. */
+export interface EgressLog {
+  event: EgressEvent;
+  workspace: string;
+  method: string;
+  host: string;
+  path: string;
+  reason?: "host" | "scheme" | "admin_path" | "path" | "credential_unavailable";
+  binding?: string;
+}
+
+export interface EgressDeps {
+  /** Sends the request on (the Worker's `fetch`, redirects not followed). */
+  fetch(request: Request): Promise<Response>;
+  /** Reads a Secrets Store secret by name; `null` when its binding is missing or empty. */
+  secret(name: string): Promise<string | null>;
+  log(entry: EgressLog): void;
+}
+
+/** The Workspace Worker binding a Secrets Store secret is read through: `SS_` and its name, `-` as `_`. */
+export function storeBinding(name: string): string {
+  return `SS_${name.replace(/-/g, "_")}`;
+}
+
+/** Reads a Secrets Store secret through its binding in `env` (see `storeBinding`). */
+export async function readStoreSecret(env: object, name: string): Promise<string | null> {
+  const binding = (env as Record<string, unknown>)[storeBinding(name)];
+  if (typeof binding !== "object" || binding === null) return null;
+  const get = (binding as { get?: unknown }).get;
+  if (typeof get !== "function") return null;
+  try {
+    const value: unknown = await (get as () => Promise<unknown>).call(binding);
+    return typeof value === "string" && value !== "" ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether a rule's path prefix covers `path` (see `CredentialRule.paths`). */
+export function pathMatches(prefix: string, path: string): boolean {
+  if (prefix === "/*") return true;
+  if (prefix.endsWith("/*")) {
+    const base = prefix.slice(0, -2);
+    return path === base || path.startsWith(`${base}/`);
+  }
+  return path === prefix;
+}
+
+/** The rule for `host` + `path`: the one with the longest matching prefix, or null. */
+export function matchRule(rules: readonly CredentialRule[], host: string, path: string): CredentialRule | null {
+  let best: CredentialRule | null = null;
+  let bestLen = -1;
+  for (const rule of rules) {
+    if (rule.host !== host) continue;
+    for (const prefix of rule.paths) {
+      if (pathMatches(prefix, path) && prefix.length > bestLen) {
+        best = rule;
+        bestLen = prefix.length;
+      }
+    }
+  }
+  return best;
+}
+
+// Kept in step with crates/hub/src/credentials/mod.rs (REPO_ADMIN), which refuses bindings that
+// name these paths; the handler refuses requests to them as well.
+const REPO_ADMIN = new Set([
+  "hooks",
+  "keys",
+  "collaborators",
+  "invitations",
+  "environments",
+  "rulesets",
+  "transfer",
+  "pages",
+  "autolinks",
+  "vulnerability-alerts",
+  "automated-security-fixes",
+  "private-vulnerability-reporting",
+  "interaction-limits",
+]);
+const REPO_ADMIN_UNDER: Record<string, ReadonlySet<string>> = {
+  actions: new Set(["secrets", "variables", "permissions", "runners", "oidc"]),
+  dependabot: new Set(["secrets"]),
+  codespaces: new Set(["secrets"]),
+};
+const TOP_ADMIN = new Set(["admin", "enterprises", "authorizations", "applications", "app", "app-manifests"]);
+const USER_ADMIN = new Set(["keys", "gpg_keys", "ssh_signing_keys", "emails"]);
+const ORG_ADMIN = new Set([
+  "hooks",
+  "members",
+  "memberships",
+  "outside_collaborators",
+  "invitations",
+  "actions",
+  "dependabot",
+  "codespaces",
+  "credential-authorizations",
+  "personal-access-tokens",
+  "personal-access-token-requests",
+  "security-managers",
+  "organization-roles",
+]);
+
+/**
+ * Whether a request is a GitHub admin call (repo settings, hooks, deploy keys, collaborators,
+ * secrets, branch protection, org and account administration): refused on a credential host
+ * whatever the rules say. Other hosts have no admin paths here.
+ */
+export function isAdminPath(host: string, method: string, path: string): boolean {
+  const segs = path.split("/").filter((s) => s !== "");
+  if (host === "github.com") {
+    return segs[0] === "settings" || (segs.length >= 3 && segs[2] === "settings");
+  }
+  if (host !== "api.github.com") return false;
+  const [first, second, third, fourth] = segs;
+  if (first === undefined) return false;
+  if (TOP_ADMIN.has(first)) return true;
+  if (first === "user" && second !== undefined && USER_ADMIN.has(second)) return true;
+  if (first === "orgs" && third !== undefined && ORG_ADMIN.has(third)) return true;
+  if (first === "repos" && segs.length >= 3) {
+    // DELETE /repos/o/r deletes the repo; PATCH changes its settings.
+    if (segs.length === 3) return method === "DELETE" || method === "PATCH";
+    if (fourth === undefined) return false;
+    if (REPO_ADMIN.has(fourth)) return true;
+    const under = REPO_ADMIN_UNDER[fourth];
+    if (under && segs[4] !== undefined && under.has(segs[4])) return true;
+    if (fourth === "branches" && segs[5] === "protection") return true;
+  }
+  return false;
+}
+
+/** Fills a rule's format with the value: `{}` as is, `{basic:USER}` as base64 of `USER:value`. */
+export function renderHeader(format: string, value: string): string {
+  const basic = /\{basic:([^{}]*)\}/.exec(format);
+  if (basic) {
+    const pair = new TextEncoder().encode(`${basic[1]}:${value}`);
+    let bin = "";
+    for (const b of pair) bin += String.fromCharCode(b);
+    return format.replace(basic[0], btoa(bin));
+  }
+  return format.replace("{}", value);
+}
+
+// Paths whose meaning the upstream may decode differently from the prefix check.
+const AMBIGUOUS_PATH = /%2f|%5c|\\/i;
+
+function deny(): Response {
+  return new Response("Forbidden by the workspace's egress policy\n", { status: 403 });
+}
+
+/** Handles one request from the sandbox. */
+export async function handleEgress(request: Request, props: EgressProps, deps: EgressDeps): Promise<Response> {
+  const url = new URL(request.url);
+  const host = url.hostname.toLowerCase();
+  const path = url.pathname;
+  const base = { workspace: props.workspace, method: request.method, host, path };
+  if (url.protocol !== "https:" && url.protocol !== "http:") {
+    deps.log({ event: "egress_denied", ...base, reason: "scheme" });
+    return deny();
+  }
+  if (!props.allow.includes(host)) {
+    deps.log({ event: "egress_denied", ...base, reason: "host" });
+    return deny();
+  }
+  const hostRules = props.rules.filter((r) => r.host === host);
+  const headers = new Headers(request.headers);
+  if (hostRules.length > 0) {
+    // The sandbox never authenticates to a credential host itself.
+    headers.delete("authorization");
+    headers.delete("proxy-authorization");
+    for (const r of hostRules) headers.delete(r.header);
+    if (isAdminPath(host, request.method, path)) {
+      deps.log({ event: "egress_denied", ...base, reason: "admin_path" });
+      return deny();
+    }
+    // Credentials go over HTTPS only; plain HTTP to the host goes on without them.
+    const rule = url.protocol === "https:" ? matchRule(hostRules, host, path) : null;
+    if (rule) {
+      if (AMBIGUOUS_PATH.test(url.pathname)) {
+        deps.log({ event: "egress_denied", ...base, reason: "path", binding: rule.id });
+        return deny();
+      }
+      const value = rule.value ?? (rule.secret !== undefined ? await deps.secret(rule.secret) : null);
+      if (value === null || value === "") {
+        deps.log({ event: "egress_denied", ...base, reason: "credential_unavailable", binding: rule.id });
+        return new Response("The workspace's credential for this host is not available\n", { status: 503 });
+      }
+      headers.set(rule.header, renderHeader(rule.format, value));
+      deps.log({ event: "egress_credential", ...base, binding: rule.id });
+    }
+  }
+  return deps.fetch(new Request(request, { headers, redirect: "manual" }));
+}
+
+const KEY_PATTERNS: readonly RegExp[] = [
+  /sk-ant-[A-Za-z0-9_-]{8,}/,
+  /\bgh[pousr]_[A-Za-z0-9]{16,}/,
+  /github_pat_[A-Za-z0-9_]{16,}/,
+];
+const PLACEHOLDER = /^(|\$\{?[A-Za-z_][A-Za-z0-9_]*\}?|<[^<>]*>|__[A-Z0-9_]+__|placeholder|changeme|dummy|unset|none|x+)$/i;
+
+/**
+ * Whether an env entry carries something shaped like a key: an Anthropic key (`sk-ant-…`), a
+ * GitHub token (`ghp_…` and its kin, `github_pat_…`) or a `*_API_KEY` that is not a
+ * placeholder. Keys reach the sandbox only through the outbound handler, never its env.
+ */
+export function keyShaped(name: string, value: string): boolean {
+  if (KEY_PATTERNS.some((p) => p.test(value))) return true;
+  return /(^|_)API_KEY$/i.test(name) && !PLACEHOLDER.test(value.trim());
+}

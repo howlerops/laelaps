@@ -1,0 +1,70 @@
+# Workspace credentials (M4-004)
+
+A cloud workspace's keys (the model key, a GitHub token) never enter its sandbox. The Workspace
+DO's outbound handler (`workers/workspace/src/outbound.ts`, the `Egress` entrypoint) adds them to
+the sandbox's HTTPS requests at the edge, by host and path. The API is in
+docs/specs/client-api.md §5.18 ("Credential bindings").
+
+## How a credential reaches a request
+
+1. An admin binds it: `PUT /v1/workspaces/{id}/credentials/{binding}` with the host, path
+   prefixes, header and `source` (an org credential, or a Secrets Store secret by name). D1
+   `workspace_credentials` (migration 0038) keeps the binding, never the value.
+2. Each start and wake, the hub (the A2A Worker, which serves the workspace routes) resolves
+   the bindings: it decrypts org credentials with the master key and keeps Secrets Store
+   secrets as names. It sends them in `StartRequest.credentials` / `WakeRequest.credentials`.
+3. The Workspace DO registers, before the container starts: `hub.internal` (HTTP, to the hub),
+   the backup gateway, then `interceptOutboundHttps("*")` and `interceptAllOutboundHttp()` to
+   the `Egress` entrypoint, whose props carry the allowlist (`egress` plus every bound host) and
+   the rules. Props live in the runtime; the container never sees them. The DO never stores,
+   logs or returns the rules.
+4. The handler checks the request's own host and scheme, refuses and logs hosts not allowed,
+   drops the sandbox's own auth headers on bound hosts, refuses GitHub admin paths, sets the
+   header over HTTPS on a matching path, and fetches with `redirect: "manual"`.
+
+A workspace with no `egress` list and no bindings (the bare `/runner` route) keeps egress fully
+off: only `hub.internal` resolves, as before M4-004.
+
+After a Durable Object eviction or a container restart the intercepts and their props are gone
+with the container. Nothing to restore: the next start or wake resolves the bindings again. A
+binding added or removed while the workspace runs takes effect at its next start or wake.
+
+## Setup (operator)
+
+- **Master key on the A2A Worker.** Org credentials are decrypted by the A2A Worker, so it needs
+  the same master key as the hub: `npx wrangler secret put MASTER_KEY --env production` in
+  `crates/a2a-worker` (Worker `sm-hub-a2a-production`), with the hub's value. Without it a start
+  of a workspace bound to an org credential fails with `503 not_configured` (Secrets Store
+  bindings need no master key).
+- **Secrets Store secrets.** A binding per secret is static Worker config, so each secret a
+  workspace may name needs a `secrets_store_secrets` entry in `workers/workspace/wrangler.jsonc`
+  (`env.production`) named `SS_` plus the secret's name with `-` as `_`:
+
+  ```jsonc
+  "secrets_store_secrets": [
+    { "binding": "SS_ANTHROPIC_API_KEY", "store_id": "<store id>", "secret_name": "ANTHROPIC_API_KEY" }
+  ]
+  ```
+
+  A rule whose secret has no binding answers the sandbox `503` and logs
+  `credential_unavailable`. Org credentials need no Worker config.
+- **CA trust.** Intercepted HTTPS is signed by the runtime's CA at
+  `/etc/cloudflare/certs/cloudflare-containers-ca.crt`. With the outbound handler on, the DO
+  adds `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `GIT_SSL_CAINFO`, `CURL_CA_BUNDLE` and
+  `REQUESTS_CA_BUNDLE` pointing at it to the container's env; the runner hands its env to the
+  harness (`sudo -E`).
+
+## Logs
+
+The handler writes one JSON line per refusal or injection to the Workspace Worker's logs, never
+a value, header or query string: `{"event":"egress_denied","workspace","method","host","path",
+"reason"}` with `reason` one of `host`, `scheme`, `admin_path`, `path` (an escaped `/` or `\` in
+a path that would get a credential), `credential_unavailable`; and
+`{"event":"egress_credential",...,"binding"}` for each request a credential was added to.
+
+## Not yet verified live
+
+The intercept order and the `*` catch-alls run only on deployed containers. The leader-run check
+(`cargo run -p cli -- e2e credentials --env preview`, M4-004's last acceptance line) has to
+confirm that `hub.internal`, the backup gateway and a model call with the injected key all work
+on the preview environment.
