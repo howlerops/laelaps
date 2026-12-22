@@ -7,8 +7,9 @@
 //!   and which action it audits; [`service::authorize_thread`] does all three for one request.
 //! - [`service`] holds the auth endpoints' logic (bootstrap, issue and revoke sessions) over the
 //!   `Db` trait, so it runs natively in the unit tests. `routes` (wasm32 only) is the axum glue.
-//! - [`email`] is the email sign-in (a magic link to the one allowed address), the only browser
-//!   and app sign-in.
+//! - [`email`] is the email sign-in (a magic link to the one allowed address).
+//! - [`github`] is the GitHub sign-in through the Laelaps GitHub App (M2-003i), beside it: served
+//!   by the A2A Worker (`github_routes`), for the hub's bundle size.
 //!
 //! The actor is derived only from the session, never from a request body. Tokens and the
 //! bootstrap secret are never stored in clear, logged or put in an audit row.
@@ -30,6 +31,9 @@ use crate::threads::ApiError;
 pub mod email;
 #[cfg(test)]
 mod email_tests;
+pub mod github;
+#[cfg(target_arch = "wasm32")]
+pub mod github_routes;
 pub mod policy;
 #[cfg(target_arch = "wasm32")]
 pub mod routes;

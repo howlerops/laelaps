@@ -20,7 +20,7 @@
 ## 2. Auth
 
 - Every route requires `Authorization: Bearer <access token>` (a session from the email sign-in,
-  §5.7, or the one-time bootstrap; machines get their own credential by device-code pairing,
+  §5.7, the GitHub sign-in, §5.7a, or the one-time bootstrap; machines get their own credential by device-code pairing,
   M2-003a / M2B-005). The token identifies the **user and device**; the hub derives
   `author` / `resolved_by` (`Actor`) from it. Clients never send an `Actor`.
 - Until M2-003a lands: the hub accepts only the literal token `dev` and only when the dev var
@@ -324,9 +324,10 @@ Anything else as `sha256` is 400. `client_core::upload_attachment` always sends 
 
 ### 5.7 Email sign-in (the app and the web page)
 
-> The only sign-in for people. One address may sign in: the hub's secret `SIGNIN_EMAIL`. It
-> replaced GitHub sign-in, the browser device code and the sign-in links `sm rc` printed (all
-> removed, with their routes). Machines still pair with device codes (`sm login`, M2B-005).
+> One address may sign in by email: the hub's secret `SIGNIN_EMAIL`. It replaced the browser
+> device code and the sign-in links `sm rc` printed (removed, with their routes). GitHub sign-in
+> came back beside it (§5.7a, M2-003i). Machines still pair with device codes (`sm login`,
+> M2B-005).
 
 1. **`POST /v1/auth/email/start`** `{ "email" }` (no auth) → **202** `{ "status": "sent",
    "expires_in": 900 }` for **every** address, so the answer never says which one is allowed. Only
@@ -365,6 +366,62 @@ else → 404, counted as a failed attempt like a wrong code on approve (`429` pa
 The app stores the session at once: the link went to the person's own inbox, and only one address
 can sign in, so there is no confirm step.
 
+**`GET /v1/auth/options`** (no auth) → 200 `{ "email": bool, "github": bool }`: the sign-ins the
+app offers on this page. `email` is whether the hub has `SIGNIN_EMAIL`; `github` is whether the
+GitHub App's client id and secret are set **and** the request came to the hub's public origin
+(`HUB_PUBLIC_URL`), the one page GitHub can return to.
+
+### 5.7a GitHub sign-in (M2-003i)
+
+> Through the Laelaps GitHub App (the same app as §5.18's `github_app` tokens): GitHub's OAuth web
+> flow with the app's Client ID and client secret, PKCE S256 on both legs. Served by the A2A
+> Worker and forwarded by the hub path by path. Config on the A2A Worker: `GITHUB_APP_CLIENT_ID`,
+> `GITHUB_APP_CLIENT_SECRET` (docs/ops/github-app.md); without them every route below answers
+> **503 `not_configured`**. Only the hub's own web page can use it: the one allowed
+> `redirect_uri` is `<HUB_PUBLIC_URL>/auth/github/callback`.
+
+1. **`GET /v1/auth/github/authorize`** `?redirect_uri&code_challenge&code_challenge_method=S256&state`
+   (no auth; the browser navigates here) → **302** to `https://github.com/login/oauth/authorize`
+   with the app's client id, the callback, the hub's own `state` (`ost_` + 256 random bits, single
+   use, **10 minutes**, stored as SHA-256) and the hub's own S256 challenge. A `redirect_uri` that
+   is not exactly the callback, a method other than `S256`, a challenge that is not 43 base64url
+   characters or a `state` that is not 8-128 of `[A-Za-z0-9-._~]` → 400 `invalid_request`, nothing
+   stored. More than 10 starts a minute or 60 an hour from one `CF-Connecting-IP` (IPv6 by its
+   /64) → **429 `rate_limited`** with `Retry-After`. Each start purges expired requests and codes.
+2. **`GET /auth/github/callback`** `?code&state` (GitHub's redirect) consumes the state, trades the
+   code at GitHub (client id, client secret, the hub's verifier), reads `GET /user` and decides who
+   that is:
+   - the user whose `github_id` is the account's numeric id (their `github_login` is refreshed;
+     another user holding that login loses it); else
+   - a user with that login and no `github_id`, made less than 7 days ago (linked by id now); else
+   - when GitHub's **verified primary** email (`GET /user/emails`) is `SIGNIN_EMAIL`: whoever
+     §5.7's redeem would sign in for that address (the user with it, a new org and owner on an
+     empty hub, or the sole email-less owner), linked to this account unless they already have
+     another one.
+
+   → **302** to `<hub>/#/auth/github?code=<oac_…>&state=<the app's state>` (the hub's code: single
+   use, **2 minutes**, stored as SHA-256). Anyone else, a decline at GitHub, or GitHub failing →
+   **302** to `<hub>/#/auth/github?error=access_denied|server_error&state=…`, nothing created or
+   changed. An unknown, used or expired `state` → 400 `invalid_request` (no redirect: nothing says
+   where to). Redirects carry `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
+3. **`POST /v1/auth/github/token`** `{ "code", "code_verifier", "redirect_uri" }` (no auth) →
+   **201** `{ "token", "expires_at", "user", "org", "role" }` (device `web`, 7 days, as §5.7). A
+   wrong verifier or `redirect_uri`, or a used, expired or unknown code → **400 `invalid_grant`**,
+   and the code is spent. Audited: `auth.github.signin` (`github_login`, `by`), and
+   `auth.github.link` when this sign-in linked the account (`by`: `login`, `email` or
+   `email_created`).
+
+**Link from Settings.** **`POST /v1/auth/github/link`** `{ "redirect_uri", "code_challenge",
+"code_challenge_method", "state" }` (any member's session; same checks and limit as step 1) → 200
+`{ "url" }`, the GitHub address to open. The callback then links nothing: it returns
+`?code&state&intent=link` (or `?error=already_linked` when the account belongs to another
+member), and the app trades the code at **`POST /v1/auth/github/token`** with the **same
+session** → 200 `{ "linked": true, "github_login" }` (audited `auth.github.link`, `by`:
+`settings`). Without that member's session → 400 `invalid_grant` (code spent); the account taken
+meanwhile → 409 `conflict`.
+
+Codes, tokens, verifiers and the client secret never reach an audit row, a log or an error.
+
 ### 5.8 Push notifications
 
 > M2-011. Web Push (RFC 8291 aes128gcm, RFC 8292 VAPID); APNs/FCM later behind the same hub
@@ -390,10 +447,9 @@ can sign in, so there is no confirm step.
 
 ### 5.9 Members and invites
 
-> M2-003b. GitHub sign-in (OAuth + PKCE, `/v1/auth/github/authorize`, `/auth/github/callback`,
-> `/v1/auth/github/token`) was removed when the email sign-in (§5.7) replaced it; those routes are
-> 404. Invites are still recorded, but nothing accepts one any more. The members routes are
-> unchanged.
+> M2-003b. GitHub sign-in is §5.7a (M2-003i, through the GitHub App). Invites are still
+> recorded, but nothing accepts one: the GitHub sign-in signs in only linked members and the
+> owner. The members routes are unchanged.
 
 **Members and invites** (all scoped to the org of the session; no session is 401):
 

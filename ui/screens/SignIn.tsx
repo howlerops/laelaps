@@ -1,6 +1,7 @@
 // Signed out (standard §7 Sign in): the hub's address (native only), the email sign-in in a centred
 // card, "Check your email" with a pasted link for a link opened elsewhere, and the link's landing
-// (`/signin#token=…`).
+// (`/signin#token=…`). On the hub's own web page, when the hub has it on, "Continue with GitHub"
+// under the email form (M2-003i, ui/github.ts) and the landing of GitHub's return.
 //
 // The hub mails a sign-in link only to the one address it allows, so a redeemed link is that
 // person's own sign-in: the session is stored at once, with no confirm step.
@@ -11,6 +12,7 @@ import { Button as BaseButton } from "nsh/base";
 import { AppMark, Body, Button, Display, Field, Meta, Note } from "../components";
 import { ApiError, hub, normalizeHub, notice, pageOrigin, request, saveSession, type Session, setHub } from "../hub";
 import { signinToken } from "../address";
+import { finishGithub, githubFailure, githubHere, githubNote, signInOptions, startGithub } from "../github";
 import { go } from "../store";
 
 /** What a failed sign-in call means to the person. */
@@ -94,6 +96,19 @@ export function SignIn() {
   const status = signal("");
   const busy = signal(false);
   const pasted = signal("");
+  const github = signal(false);
+  if (githubHere(hub())) void signInOptions().then((options) => github.set(options.github));
+  const continueGithub = async () => {
+    busy.set(true);
+    status.set("");
+    notice.set("");
+    try {
+      await startGithub(hub() ?? "");
+    } catch (error) {
+      status.set(githubFailure(error));
+      busy.set(false);
+    }
+  };
   const send = async () => {
     const address = email().trim();
     if (!address.includes("@")) {
@@ -155,6 +170,16 @@ export function SignIn() {
             />
             <Button testID="email-send" variant="primary" size="lg" block label="Email me a link" busy={busy()} disabled={busy()} onPress={() => void send()} />
           </View>
+          <If when={github()}>
+            <View class="gap-3">
+              <View class="flex-row items-center gap-3">
+                <View class="h-px flex-1 bg-border" />
+                <Meta>or</Meta>
+                <View class="h-px flex-1 bg-border" />
+              </View>
+              <Button testID="github-signin" variant="secondary" size="lg" block label="Continue with GitHub" disabled={busy()} onPress={() => void continueGithub()} />
+            </View>
+          </If>
         </View>
       </If>
       <If when={sentTo()}>
@@ -220,6 +245,40 @@ export function SigningIn(props: { token: string }) {
       </Text>
       <If when={failed()}>
         <Button testID="signin-again" variant="primary" size="lg" block label="Back to sign in" onPress={() => go({ name: "home" })} />
+      </If>
+    </Card>
+  );
+}
+
+/** The hub's return from GitHub (`/#/auth/github?…`): finishes the sign-in (then home) or the link
+ * from Settings (then Settings, with what came of it). */
+export function GithubLanding(props: { params: string }) {
+  const status = signal("Finishing with GitHub…");
+  const failed = signal(false);
+  void finishGithub(new URLSearchParams(props.params), hub() ?? "").then(
+    async (done) => {
+      if ("session" in done) {
+        await saveSession(done.session);
+        notice.set("");
+        go({ name: "home" });
+        return;
+      }
+      githubNote.set(`GitHub linked: @${done.linked}. You can sign in with GitHub now.`);
+      go({ name: "settings" });
+    },
+    (error) => {
+      failed.set(true);
+      status.set(githubFailure(error));
+    },
+  );
+  return (
+    <Card>
+      <Display>Sign in</Display>
+      <Text testID="github-landing" class="text-body text-muted-foreground">
+        {status()}
+      </Text>
+      <If when={failed()}>
+        <Button testID="github-again" variant="primary" size="lg" block label="Back" onPress={() => go({ name: "home" })} />
       </If>
     </Card>
   );

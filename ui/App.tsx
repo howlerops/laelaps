@@ -4,7 +4,8 @@
 // defaults and shortcuts in config/defaults.ts.
 //
 //   signed out:  hub address (native), then the email sign-in: an email address, "check your
-//                email", and the link landing (`/signin#token=…`) or a pasted link (screens/SignIn)
+//                email", and the link landing (`/signin#token=…`) or a pasted link (screens/SignIn);
+//                on the hub's own page also "Continue with GitHub" and its return (`/#/auth/github?…`)
 //   signed in:   the shell (components/Shell): on wide screens a sidebar (Needs you, each machine
 //                with its sessions, Settings and the account) beside the main pane; on phones the
 //                grouped home lists and one page at a time. Pages: a session (screens/Session), a
@@ -39,7 +40,7 @@ import { Settings } from "./screens/Settings";
 import { ResetDialog, SafeBanner } from "./screens/Customize";
 import { modPaletteCommands } from "./screens/Mods";
 import { setPaletteRunner } from "./config/mods";
-import { HubAddress, SignIn, SigningIn } from "./screens/SignIn";
+import { GithubLanding, HubAddress, SignIn, SigningIn } from "./screens/SignIn";
 
 export { signInFailure } from "./screens/SignIn";
 export { membersFailure } from "./screens/Members";
@@ -51,24 +52,32 @@ const landing = computed(() => {
   const r = route();
   return r.name === "signin" ? r.token : "";
 });
+/** GitHub's return being finished (a sign-in, or a link from Settings), if any. */
+const githubLanding = computed(() => {
+  const r = route();
+  return r.name === "github" ? r.params : "";
+});
 const POLL_MS = 5000;
 
 const signOutNow = () => void clearOutbox().then(() => disablePush()).then(forgetProfile).then(signOut);
 
-/** On the web, the screen the page's address names (address.ts). A sign-in token is used once, so
- * the address is set back to the page's own at once (the token leaves the address bar and history). */
+/** On the web, the screen the page's address names (address.ts). A sign-in token or GitHub's return
+ * is used once, so the address is set back to the page's own at once (it leaves the address bar and
+ * history). */
 function openAddress(): void {
   if (platform.os !== "web") return;
   const address = UrlScheme.url();
   const target = addressTarget(address);
   if (!target) return;
-  if (target.kind === "signin" || target.kind === "device") {
+  if (target.kind === "signin" || target.kind === "device" || target.kind === "github") {
     const origin = pageOrigin(address);
     if (origin) UrlScheme.setUrl(`${origin}/`);
   }
   if (target.kind === "signin") {
     if (target.token) go({ name: "signin", token: target.token });
     else notice.set("That sign-in link is not complete. Ask for a new one.");
+  } else if (target.kind === "github") {
+    go({ name: "github", params: target.params });
   } else if (target.kind === "device") {
     go({ name: "device", code: target.code });
   } else if (target.kind === "thread") {
@@ -218,6 +227,7 @@ function App() {
         if (!ready()) return <Meta class="p-4">Loading…</Meta>;
         if (!hub()) return <HubAddress />;
         if (landing()) return <SigningIn token={landing()} />;
+        if (githubLanding()) return <GithubLanding params={githubLanding()} />;
         if (!session()) return <SignIn />;
         return <SignedIn />;
       }}

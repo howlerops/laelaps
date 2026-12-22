@@ -79,8 +79,8 @@ pub fn router(env: Env) -> Router {
         .with_state(SendWrapper::new(env))
 }
 
-/// The A2A Worker's router (crates/a2a-worker, M2-004a): the A2A, agent registry and UI profile routes the
-/// hub forwards, and the JSON 404. No `observe` layer: the hub's already rate-limited, logged and counted the
+/// The A2A Worker's router (crates/a2a-worker, M2-004a): the A2A, agent registry, UI profile,
+/// workspace and GitHub sign-in (M2-003i) routes the hub forwards, and the JSON 404. No `observe` layer: the hub's already rate-limited, logged and counted the
 /// request, and sets `x-request-id` on the answer.
 pub fn a2a_router(env: Env) -> Router {
     Router::new()
@@ -89,6 +89,7 @@ pub fn a2a_router(env: Env) -> Router {
         .merge(crate::workspace_do::routes::workspace_routes())
         .merge(crate::checkpoints::routes::checkpoint_routes())
         .merge(crate::github::routes::link_routes())
+        .merge(crate::auth::github_routes::github_routes())
         .fallback(not_found)
         .with_state(SendWrapper::new(env))
 }

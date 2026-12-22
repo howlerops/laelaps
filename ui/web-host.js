@@ -6,6 +6,9 @@
 //   push.enable  { hub, key, token }   -> the permission prompt, then the browser's subscription
 //   push.session { hub, token|null }   -> hands the session to the worker (IndexedDB `sm-push`)
 //   push.disable {}                    -> { endpoint }: unsubscribes and forgets the token
+//   nav.go       { url }               -> true: this tab goes to `url` (GitHub sign-in, M2-003i);
+//                                         only this page's /v1/auth/github/authorize or GitHub's
+//                                         https://github.com/login/oauth/authorize, else false
 //
 // The worker answers Allow / Deny with relative URLs on its own origin, so push is offered only
 // when the app talks to the hub that serves this page; elsewhere `supported` is false and no token
@@ -68,6 +71,20 @@ export async function createHost(player, env = globalThis) {
     return { endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth } };
   };
 
+  // The only places `nav.go` sends this tab: the start of the GitHub sign-in on this page's own
+  // hub, and GitHub's authorize page (a link from Settings starts there).
+  const navAllowed = (url) => {
+    let target;
+    try {
+      target = new URL(url);
+    } catch {
+      return false;
+    }
+    if (target.username || target.password) return false;
+    if (target.origin === env.location.origin) return target.pathname === "/v1/auth/github/authorize";
+    return target.origin === "https://github.com" && target.pathname === "/login/oauth/authorize";
+  };
+
   return {
     async call(name, args) {
       const a = args && typeof args === "object" ? args : {};
@@ -110,6 +127,11 @@ export async function createHost(player, env = globalThis) {
         }
         await forget();
         return { endpoint };
+      }
+      if (name === "nav.go") {
+        if (!env.location || typeof a.url !== "string" || !navAllowed(a.url)) return false;
+        env.location.assign(a.url);
+        return true;
       }
       throw new Error(`no host function ${name}`);
     },

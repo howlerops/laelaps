@@ -40,3 +40,10 @@ test("anything else names no screen", () => {
   expect(addressTarget(`dev.howlerops.spritemachine:/signin#token=${TOKEN}`)).toBe(null);
   expect(addressTarget("javascript:alert(1)")).toBe(null);
 });
+
+test("the hub's return from GitHub names its parameters, nothing else", () => {
+  expect(addressTarget("https://hub.example.com/#/auth/github?code=oac_1&state=s1")).toEqual({ kind: "github", params: "code=oac_1&state=s1" });
+  expect(addressTarget("http://127.0.0.1:8787/#/auth/github?error=access_denied&state=s2")).toEqual({ kind: "github", params: "error=access_denied&state=s2" });
+  expect(addressTarget("https://hub.example.com/elsewhere#/auth/github?code=x&state=y")).toBe(null);
+  expect(addressTarget("https://hub.example.com/#/auth/githubx?code=x")).toBe(null);
+});

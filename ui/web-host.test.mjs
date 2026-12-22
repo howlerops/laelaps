@@ -156,3 +156,29 @@ test("an unknown name is an error", async () => {
   const host = await createHost({}, {});
   await assert.rejects(host.call("push.nope", {}), /no host function push\.nope/);
 });
+
+test("nav.go sends the tab only to this hub's GitHub start or GitHub's authorize page", async () => {
+  const went = [];
+  const env = { location: { origin: ORIGIN, assign: (url) => went.push(url) } };
+  const host = await createHost({}, env);
+  const start = `${ORIGIN}/v1/auth/github/authorize?redirect_uri=x&state=s`;
+  const github = "https://github.com/login/oauth/authorize?client_id=Iv1.x&state=ost_1";
+  assert.equal(await host.call("nav.go", { url: start }), true);
+  assert.equal(await host.call("nav.go", { url: github }), true);
+  for (const url of [
+    `${ORIGIN}/v1/auth/github/token`,
+    `${ORIGIN}/elsewhere`,
+    "https://evil.example/v1/auth/github/authorize",
+    "https://github.com/settings",
+    "http://github.com/login/oauth/authorize",
+    "https://user:pw@github.com/login/oauth/authorize",
+    "javascript:alert(1)",
+    "not a url",
+  ]) {
+    assert.equal(await host.call("nav.go", { url }), false, url);
+  }
+  assert.equal(await host.call("nav.go", {}), false);
+  assert.deepEqual(went, [start, github]);
+  // Without a page (headless), nothing goes anywhere.
+  assert.equal(await (await createHost({}, {})).call("nav.go", { url: start }), false);
+});
