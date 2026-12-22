@@ -21,14 +21,15 @@ changed.
    given with an issue seeds the first prompt from it (the runner's `~/.sm/repos/seed.md`). The
    runner holds the launch thread's first prompt until the clones are done (at most 10 minutes)
    and puts the seed before it, once (M4-007b, done).
-4. **Work:** omp (in the image, M7-011a) runs the prompt. The model key is injected at the edge
-   in the same way, so it never sits in the sandbox env or files. A task needs that key: the
-   harnesses Laelaps drives never use a person's Claude subscription. Without a key, work goes
-   the Sprite way (M4-008b, docs/ops/harness-login.md): make the workspace with
-   `egress: ["@claude-code"]`, sign in to Claude Code in its terminal once, and run Claude Code
-   there; the sign-in survives sleep and wake. The workspace stays awake while
-   a run or an approval is open (M1A-010). It is backed up after each turn (M1A-012) and sleeps
-   when idle (M0-011). The next message wakes it (M1A-010b).
+4. **Work:** the task runs the unmodified Claude Code on your own Claude plan, Sprite-style
+   (M4-008c, docs/ops/harness-login.md): make the workspace with `login_from` naming your
+   signed-in workspace (signed in once in its terminal with `login`, then `setup-token`), and the
+   Workspace Worker copies that one token file into the new sandbox before the task starts; the
+   hub never sees it, and no model key is needed. Without `login_from`, omp (in the image,
+   M7-011a) runs it on a model key injected at the edge (M4-004), so it never sits in the sandbox
+   env or files. The workspace stays awake while a run or an approval is open (M1A-010). It is
+   backed up after each turn (M1A-012) and sleeps when idle (M0-011). The next message wakes it
+   (M1A-010b).
 5. **Review:** when a run finishes successfully, the runner commits and pushes each repo whose
    tree changed and opens one draft PR per repo (M6-001, done); a repo that already has one is
    only pushed. The PRs' bodies name the task and link one another. Each new PR is a link of the
@@ -48,6 +49,7 @@ changed.
 | 7 | M1A-012, M1A-011 | Checkpoints per turn; previews | none |
 | 8 | M4-007b | Launch a task with the workspace: `POST /v1/workspaces` with a prompt starts the first task on its sandbox machine (done) | none |
 | 8b | M4-008b | Sign in to Claude Code in the workspace terminal with your own subscription (no model key); the token stays in the workspace (done; live sign-in to run) | a real sign-in from the phone once the app has the terminal screen |
+| 8c | M4-008c | Tasks run Claude Code on your own sign-in; new workspaces copy it from your signed-in workspace (`login_from`), Sprite-style (built; live runs to do) | the sign-in and `setup-token` in one workspace, then a yes for the live test plan in docs/ops/harness-login.md |
 | 9 | M7-012 | App screens: new workspace (multi-repo picker), lifecycle, checkpoints, files, preview, egress, the terminal (sign-in) | none |
 
 ## GitHub access

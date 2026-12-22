@@ -24,6 +24,8 @@ export const RPC_METHODS = [
   "preview",
   "touch",
   "wake",
+  "loginStatus",
+  "exportLogin",
 ] as const;
 export type RpcMethod = (typeof RPC_METHODS)[number];
 
@@ -90,6 +92,23 @@ export const SLEEP_DIRS: readonly string[] = ["/workspace", "/home/runner/.sm", 
  * Nothing in Laelaps reads this directory: the terminal only starts Claude Code's own login.
  */
 export const HARNESS_CLAUDE_DIR = "/home/harness/.claude";
+/**
+ * The owner's long-lived Claude Code token (M4-008c, docs/ops/harness-login.md): written by
+ * `sm claude-setup-token` (the terminal's `setup-token` program) in the owner's signed-in
+ * workspace, mode 0600, and read by the runner's `claude-code` harness when it starts `claude`.
+ * A new workspace made with `login_from` gets a copy of this one file, and nothing else of the
+ * config dir: the copy moves from the source's container or sleep backup into the new container
+ * through this Worker's R2 bucket (DirectoryBackup), never through the hub. The runner names the
+ * same path (`claude_code::TOKEN_FILE` under `claude_code::CONFIG_DIR`).
+ */
+export const HARNESS_TOKEN_FILE = "/home/harness/.claude/laelaps/oauth-token";
+/** Where a source stages its token for a copy (root-owned, 0700, removed right after the backup). */
+export const LOGIN_EXPORT_DIR = "/run/laelaps-login-export";
+/** Where a new workspace unpacks a copied login before it moves the token into place (removed after). */
+export const LOGIN_IMPORT_DIR = "/run/laelaps-login-import";
+/** A Workspace DO's name: `<org id>:<workspace id>` (the hub's `workspace_object`). */
+export const OBJECT_NAME = /^([A-Za-z0-9_.-]{1,128}):[A-Za-z0-9_.-]{1,128}$/;
+
 /** In the runner's home (not writable by the harness user), created by the DO after a wake's restores. */
 export const WAKE_MARKER = "/home/runner/.sm-woke";
 export const WAKE_MARKER_ENV = "SM_WAKE_MARKER";
@@ -211,6 +230,13 @@ export interface StartRequest {
   credentials?: CredentialRule[];
   /** For GitHub App tokens in `credentials` (M6-001b): how to get fresh ones. Never stored. */
   credentialRefresh?: RefreshGrant;
+  /**
+   * The DO name of the workspace whose Claude login this one starts with (M4-008c). The hub
+   * checked that both are the same person's, in one org. Before the runner can launch a task, the
+   * DO asks that workspace's DO for its login (`exportLogin`) and moves the token file into this
+   * container. A source without one fails the start (`invalid_state`).
+   */
+  loginFrom?: string;
 }
 export interface StartResponse {
   state: "running";
@@ -337,6 +363,30 @@ export interface PreviewResponse {
   path: string;
 }
 
+export type LoginStatusRequest = Record<string, never>;
+/**
+ * Whether the workspace holds a Claude login a new workspace can copy (M4-008c): the setup token
+ * file. Read in the container while it runs; while asleep, as it was when the workspace went to
+ * sleep. Never the token.
+ */
+export interface LoginStatusResponse {
+  present: boolean;
+  /** When it was last looked at (ms), or null if never. */
+  checkedAt: number | null;
+}
+
+export type ExportLoginRequest = Record<string, never>;
+/**
+ * A copy of the workspace's login for another workspace of this Worker (M4-008c): a backup handle
+ * in the shared R2 bucket, never the token. `temporary`: a backup made for this copy, which the
+ * copier deletes once it has restored it; otherwise it is the source's own sleep backup, which
+ * the copier must leave alone.
+ */
+export interface ExportLoginResponse {
+  handle: BackupHandle;
+  temporary: boolean;
+}
+
 /** Request/response map, used to type the RPC surface and the HTTP dispatcher. */
 export interface RpcMap {
   start: [StartRequest, StartResponse];
@@ -351,4 +401,6 @@ export interface RpcMap {
   preview: [PreviewRequest, PreviewResponse];
   touch: [TouchRequest, TouchResponse];
   wake: [WakeRequest, WakeResponse];
+  loginStatus: [LoginStatusRequest, LoginStatusResponse];
+  exportLogin: [ExportLoginRequest, ExportLoginResponse];
 }

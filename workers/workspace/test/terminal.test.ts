@@ -16,7 +16,7 @@ import {
   type PortTerminal,
   type TerminalSocket,
 } from "../src/terminal";
-import { CA_CERT_PATH, HARNESS_CLAUDE_DIR, type Result } from "../src/types";
+import { CA_CERT_PATH, HARNESS_CLAUDE_DIR, HARNESS_TOKEN_FILE, type Result } from "../src/types";
 
 declare module "cloudflare:test" {
   // eslint-disable-next-line @typescript-eslint/no-empty-object-type
@@ -42,10 +42,25 @@ describe("parseTerminal", () => {
   });
 
   it("runs only the fixed Claude Code programs", () => {
-    expect(Object.keys(TERMINAL_PROGRAMS).sort()).toEqual(["claude", "continue", "login", "logout", "status"]);
-    for (const argv of Object.values(TERMINAL_PROGRAMS)) expect(argv[0]).toBe("claude");
+    expect(Object.keys(TERMINAL_PROGRAMS).sort()).toEqual([
+      "claude",
+      "continue",
+      "forget-token",
+      "login",
+      "logout",
+      "setup-token",
+      "status",
+    ]);
+    // Claude Code itself, or `sm` starting the unmodified `claude` (claude-exec, claude-setup-token),
+    // or the removal of the token file and nothing else.
+    for (const [name, argv] of Object.entries(TERMINAL_PROGRAMS)) {
+      if (argv[0] === "sm") expect(["claude-exec", "claude-setup-token"]).toContain(argv[1]);
+      else if (argv[0] === "rm") expect(argv).toEqual(["rm", "-f", HARNESS_TOKEN_FILE]);
+      else expect(argv[0], name).toBe("claude");
+    }
+    expect(TERMINAL_PROGRAMS["setup-token"]).toEqual(["sm", "claude-setup-token"]);
     expect(parseTerminal(new URLSearchParams("program=continue&cols=120&rows=40"))).toMatchObject({
-      argv: ["claude", "--continue"],
+      argv: ["sm", "claude-exec", "--", "--continue"],
       cols: 120,
       rows: 40,
     });

@@ -22,7 +22,7 @@ use crate::workspace_do::{InstanceType, WorkspaceControl};
 pub const EGRESS_LIMIT: usize = 64;
 const NAME_MAX: usize = 64;
 const COLUMNS: &str = "id, org_id, name, status, instance, egress, run_state, queued_at, \
-    image_tag, created_at, repos, launch_thread_id";
+    image_tag, created_at, repos, launch_thread_id, owner_user_id, login_from";
 
 fn db_failure(error: DbError) -> ApiError {
     if error.to_string().contains("UNIQUE") {
@@ -190,6 +190,8 @@ fn to_json(row: &crate::db::Row) -> Value {
             _ => Value::Null,
         },
         "launch_thread_id": row.get("launch_thread_id"),
+        // The workspace whose Claude login this one copies at each start (M4-008c), or null.
+        "login_from": row.get("login_from"),
     })
 }
 
@@ -316,12 +318,35 @@ where
             }
         }
     }
-    // The task to launch with (M4-007b), checked before anything is written. Its harness runs
-    // with the workspace's model key, so a task needs one bound (M4-008b).
-    let task = super::launch::parse_task(body.get("task"))?;
+    // A copy of the caller's Claude login from another of their workspaces (M4-008c): theirs to
+    // ask for only. The route checked that the source holds one.
+    let login_from = super::login::parse(body.get("login_from"))?;
+    if let Some(source) = &login_from {
+        super::login::owned_source(db, caller, source).await?;
+        // Claude Code needs its hosts to work on the copied login.
+        for host in CLAUDE_CODE_HOSTS {
+            if !egress.iter().any(|h| h == host) {
+                egress.push(host.to_owned());
+            }
+        }
+        if egress.len() > EGRESS_LIMIT {
+            return Err(ApiError::invalid_request(format!(
+                "egress has more than {EGRESS_LIMIT} hostnames with Claude Code's hosts added for login_from"
+            )));
+        }
+    }
+    // The task to launch with (M4-007b), checked before anything is written. With a copied login
+    // it runs Claude Code on it by default; any other harness needs a model key bound (M4-008b).
+    let default_agent = if login_from.is_some() {
+        super::launch::LOGIN_AGENT
+    } else {
+        super::launch::DEFAULT_AGENT
+    };
+    let task = super::launch::parse_task_for(body.get("task"), default_agent)?;
     super::launch::require_model_key(
         task.as_ref(),
         credentials.iter().map(|(_, binding)| binding.host()),
+        login_from.is_some(),
     )?;
     let task_text = task
         .as_ref()
@@ -345,8 +370,8 @@ where
     let egress_text = serde_json::to_string(&egress).unwrap_or_else(|_| "[]".to_owned());
     db.execute(
         "INSERT INTO workspaces (id, org_id, name, kind, owner_user_id, instance, egress, \
-         run_state, queued_at, repos, pending_task) VALUES (?, ?, ?, 'cloud', ?, ?, ?, 'queued', \
-         strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?, ?)",
+         run_state, queued_at, repos, pending_task, login_from) VALUES (?, ?, ?, 'cloud', ?, ?, ?, \
+         'queued', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?, ?, ?)",
         &[
             workspace_id.into(),
             caller.org_id.as_str().into(),
@@ -356,6 +381,7 @@ where
             egress_text.as_str().into(),
             repos_text.map_or(Param::Null, Param::Text),
             task_text.map_or(Param::Null, Param::Text),
+            login_from.clone().map_or(Param::Null, Param::Text),
         ],
     )
     .await
@@ -393,6 +419,7 @@ where
                 "egress": egress,
                 "repos": repos.iter().map(|r| r.repo.as_str()).collect::<Vec<_>>(),
                 "task": task.is_some(),
+                "login_from": login_from,
             }),
         ),
     )
@@ -415,6 +442,7 @@ where
         egress,
         image: image.map(str::to_owned),
         sleep_after_ms,
+        login_from,
     };
     admit_and_start(
         db,
@@ -476,12 +504,28 @@ where
     let egress = text("egress")
         .and_then(|e| serde_json::from_str::<Vec<String>>(&e).ok())
         .unwrap_or_default();
+    // A workspace with a copied login copies it again at each start (M4-008c): its owner's to
+    // start, from a source they still own.
+    let login_from = text("login_from");
+    if let Some(source) = &login_from {
+        if text("owner_user_id").as_deref() != Some(caller.user_id.as_str()) {
+            return Err(ApiError::new(
+                403,
+                "forbidden",
+                "only the workspace's owner may start it: it starts with that person's own Claude login",
+            ));
+        }
+        super::login::owned_source(db, caller, source)
+            .await
+            .map_err(|error| ApiError::new(409, "invalid_state", error.message))?;
+    }
     let run = Run {
         workspace_id,
         instance: admission::parse_instance(&text("instance").unwrap_or_default()),
         egress,
         image: text("image_tag"),
         sleep_after_ms: None,
+        login_from,
     };
     admit_and_start(
         db,
@@ -503,6 +547,8 @@ struct Run<'a> {
     egress: Vec<String>,
     image: Option<String>,
     sleep_after_ms: Option<u64>,
+    /// The workspace whose Claude login the start copies (M4-008c), checked by the caller.
+    login_from: Option<String>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -536,6 +582,9 @@ where
         egress: Some(run.egress),
         keys: sources.keys,
         github: sources.github,
+        login_from: run.login_from.as_deref().map(|source| {
+            crate::workspace_do::credential::workspace_object(&caller.org_id, source)
+        }),
     };
     let started = start_runner_with(
         db, machines, workspace, caller, id, options, now_ms, request_id,
@@ -543,6 +592,21 @@ where
     .await;
     match started {
         Ok(started) => {
+            if let Some(source) = &run.login_from {
+                // Ids only: never anything of the login.
+                audit::record(
+                    db,
+                    &Event::by(
+                        caller,
+                        "workspace.login_copied",
+                        "workspace",
+                        id,
+                        request_id,
+                        json!({ "from": source }),
+                    ),
+                )
+                .await?;
+            }
             let row = row(db, &caller.org_id, id).await?;
             let mut out = json!({ "workspace": to_json(&row) });
             out["runner"] = started.to_json();

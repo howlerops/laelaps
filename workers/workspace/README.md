@@ -40,6 +40,13 @@ of Claude Code's fixed programs (`login`, `status`, `claude`, `continue`, `logou
 in a pseudo-terminal in `/workspace` (`src/terminal.ts`). Only the A2A Worker reaches it, after
 checking the caller is the workspace's owner (docs/ops/harness-login.md). Nothing of it is logged.
 
+**Copied logins (M4-008c).** `setup-token` (a terminal program) saves the owner's long-lived Claude
+token in `/home/harness/.claude/laelaps/oauth-token` without showing it. `loginStatus` says whether
+that file is there; `exportLogin` hands another workspace of this Worker a backup handle of it (a
+staged backup of that one file while running, the sleep backup while asleep). A `start` with
+`loginFrom` (another workspace's DO name) asks that DO, restores into a scratch dir and keeps only
+the token file. Only handles cross between DOs; the hub never sees the token.
+
 ## The image map
 
 The container runtime starts only images that wrangler deployed with the Worker. These are the

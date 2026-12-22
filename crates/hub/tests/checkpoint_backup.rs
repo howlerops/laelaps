@@ -154,6 +154,7 @@ impl Workspace {
             egress: None,
             credentials: None,
             credential_refresh: None,
+            login_from: None,
         }))
         .expect("start");
         Self { inner }

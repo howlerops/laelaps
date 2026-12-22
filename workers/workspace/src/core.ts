@@ -7,6 +7,13 @@ import { SandboxPortError, type SandboxPort } from "./port";
 import { parseTerminal, TERMINAL_CWD, TERMINAL_USER, terminalEnv, type PortTerminal } from "./terminal";
 import {
   CREDENTIAL_LIMIT,
+  HARNESS_CLAUDE_DIR,
+  HARNESS_TOKEN_FILE,
+  LOGIN_EXPORT_DIR,
+  LOGIN_IMPORT_DIR,
+  OBJECT_NAME,
+  type ExportLoginResponse,
+  type LoginStatusResponse,
   CREDENTIAL_PATH_LIMIT,
   type CredentialRule,
   type RefreshGrant,
@@ -45,6 +52,17 @@ export interface KvStore {
   put<T>(key: string, value: T): Promise<void>;
 }
 
+/**
+ * Other workspaces of this Worker, for copying a Claude login (M4-008c). `self` is this DO's
+ * name; `exportFrom` asks the DO named `name` for its login (its `exportLogin`). Only handles
+ * cross: the token goes from R2 to the container, never through this object or the hub.
+ */
+export interface LoginSource {
+  /** Undefined where the runtime does not give a DO its name: the hub's checks stand alone then. */
+  self: string | undefined;
+  exportFrom(name: string): Promise<Result<ExportLoginResponse>>;
+}
+
 /** The DO's alarm: one pending time, replaced by each call. */
 export interface Scheduler {
   setAlarm(at: number): Promise<void>;
@@ -66,6 +84,8 @@ interface Persisted {
    * starts with `enableInternet: false` either way; the outbound handler (M4-004) allows these.
    */
   egress?: string[];
+  /** Whether the token file was there when last looked (M4-008c): `loginStatus` while asleep. */
+  login?: { present: boolean; at: number };
 }
 
 const KEY = "workspace";
@@ -319,12 +339,43 @@ function handle(v: unknown): BackupHandle {
   };
 }
 
+/**
+ * Stages a source's token for a copy: only the token file, in a root-owned 0700 directory. A
+ * fixed script: nothing from a request is in it.
+ */
+export const EXPORT_SCRIPT = `set -e; rm -rf ${LOGIN_EXPORT_DIR}; install -d -m 0700 ${LOGIN_EXPORT_DIR}; cp -p ${HARNESS_TOKEN_FILE} ${LOGIN_EXPORT_DIR}/oauth-token`;
+/**
+ * Moves a copied token into place and deletes everything else that was unpacked. The unpacked
+ * directory is a staged export (the token at its top) or a source's sleep backup of its whole
+ * config dir (the token under laelaps/): only the token file is kept, owned by harness, 0600.
+ */
+export const IMPORT_SCRIPT = `trap 'rm -rf ${LOGIN_IMPORT_DIR}' EXIT; f=${LOGIN_IMPORT_DIR}/oauth-token; [ -s "$f" ] || f=${LOGIN_IMPORT_DIR}/laelaps/oauth-token; [ -s "$f" ] || exit 3; install -d -o harness -g harness -m 0700 ${HARNESS_CLAUDE_DIR} ${HARNESS_CLAUDE_DIR}/laelaps && install -o harness -g harness -m 0600 "$f" ${HARNESS_TOKEN_FILE}`;
+
+/**
+ * Checks `loginFrom`: a workspace's DO name and, where this DO knows its own name, another
+ * workspace of its org. The hub, the only caller of `start`, has already checked that both are
+ * the same person's (owner_user_id) in one org.
+ */
+function loginFrom(v: unknown, logins: LoginSource | undefined): string | undefined {
+  if (v === undefined) return undefined;
+  if (!logins) return bad("this workspace cannot copy a login");
+  const from = typeof v === "string" ? OBJECT_NAME.exec(v) : null;
+  if (!from) return bad("loginFrom must be a workspace's object name");
+  if (logins.self !== undefined) {
+    const own = OBJECT_NAME.exec(logins.self);
+    if (!own || from[1] !== own[1]) return bad("loginFrom must be a workspace of the same org");
+    if (v === logins.self) return bad("loginFrom must be another workspace");
+  }
+  return v as string;
+}
+
 export class WorkspaceCore {
   constructor(
     private readonly port: SandboxPort,
     private readonly store: KvStore,
     private readonly now: () => number = Date.now,
     private readonly scheduler?: Scheduler,
+    private readonly logins?: LoginSource,
   ) {}
 
   private idleAt(p: Persisted): number | null {
@@ -382,13 +433,35 @@ export class WorkspaceCore {
       const allow = egress(o["egress"]);
       const rules = credentials(o["credentials"]);
       const refresh = credentialRefresh(o["credentialRefresh"]);
+      const from = loginFrom(o["loginFrom"], this.logins);
       if (this.port.running) state("workspace is already running");
       const before = await this.load();
       if (before.sleptAt != null) state("workspace is asleep; call wake, or stop to forget the sleep");
+      // The source's login first (M4-008c): a source without one fails the start before anything
+      // runs.
+      let copy: ExportLoginResponse | undefined;
+      if (from !== undefined && this.logins) {
+        const exported = await this.logins.exportFrom(from);
+        if (!exported.ok) {
+          throw new ArgError(
+            exported.error.code === "internal" ? "internal" : "invalid_state",
+            `cannot copy the Claude login: ${exported.error.message}`,
+          );
+        }
+        copy = exported.value;
+      }
       // The env (with the machine credential) goes to the container and nowhere else; the
       // credentials go to the outbound handler's props and nowhere else (never stored).
       const outbound = outboundOf(allow ?? before.egress, rules, refresh);
-      await this.port.start({ image, instance: inst, mode: m, ...(e ? { env: e } : {}), ...(outbound ? { outbound } : {}) });
+      try {
+        await this.port.start({ image, instance: inst, mode: m, ...(e ? { env: e } : {}), ...(outbound ? { outbound } : {}) });
+        if (copy) await this.importLogin(copy.handle);
+      } catch (err) {
+        if (copy && this.port.running) await this.port.stop().catch(() => undefined);
+        throw err;
+      } finally {
+        if (copy?.temporary) await this.port.deleteBackup(copy.handle).catch(() => undefined);
+      }
       const p = await this.load();
       await this.active({
         ...p,
@@ -397,6 +470,7 @@ export class WorkspaceCore {
         startedAt: this.now(),
         sleepAfterMs: after,
         ...(allow ? { egress: allow } : {}),
+        ...(copy ? { login: { present: true, at: this.now() } } : {}),
       });
       return { state: "running", image, instance: inst } as const;
     });
@@ -558,6 +632,9 @@ export class WorkspaceCore {
     // and a backup of a missing directory fails: make sure each exists, or the workspace would
     // never sleep. Best effort; a real failure shows in the backup below.
     await this.port.exec(["mkdir", "-p", ...SLEEP_DIRS], {}).catch(() => undefined);
+    // What `loginStatus` answers while asleep (M4-008c).
+    await this.lookForLogin().catch(() => undefined);
+    p = await this.load();
     const backups: BackupHandle[] = [];
     for (const dir of SLEEP_DIRS) {
       const t0 = this.now();
@@ -637,6 +714,71 @@ export class WorkspaceCore {
       p = this.log(p, { event: "wake_ready", at: this.now(), ms: wakeMs });
       await this.active({ ...p, sleptAt: null, startedAt: this.now() });
       return { state: "running", restored: backups.length, wakeMs } as const;
+    });
+  }
+
+  /** Restores a copied login into this container and moves only the token into place. */
+  private async importLogin(h: BackupHandle): Promise<void> {
+    await this.port.restoreBackup(h, LOGIN_IMPORT_DIR);
+    const r = await this.port.exec(["sh", "-c", IMPORT_SCRIPT], {});
+    if (r.exitCode !== 0) {
+      // The script prints nothing of the token; its exit code says which step failed.
+      throw new SandboxPortError("sandbox_error", `moving the copied login into place exited ${r.exitCode}`);
+    }
+  }
+
+  /** Looks for the token file in the running container and records what it found. */
+  private async lookForLogin(): Promise<boolean> {
+    const r = await this.port.exec(["test", "-s", HARNESS_TOKEN_FILE], {});
+    const present = r.exitCode === 0;
+    const p = await this.load();
+    await this.save({ ...p, login: { present, at: this.now() } });
+    return present;
+  }
+
+  /** After a terminal program ends (the token may have been made or deleted). Best effort. */
+  async refreshLogin(): Promise<void> {
+    if (this.port.running) await this.lookForLogin().catch(() => undefined);
+  }
+
+  /** Whether this workspace holds a Claude login a new workspace can copy (M4-008c). */
+  loginStatus(_req?: unknown): Promise<Result<LoginStatusResponse>> {
+    return this.guard(async () => {
+      if (this.port.running) {
+        const present = await this.lookForLogin();
+        return { present, checkedAt: this.now() };
+      }
+      const p = await this.load();
+      if (p.sleptAt == null) return { present: false, checkedAt: p.login?.at ?? null };
+      return { present: p.login?.present === true, checkedAt: p.login?.at ?? null };
+    });
+  }
+
+  /**
+   * A copy of this workspace's login for a new workspace of the same Worker (M4-008c): while it
+   * runs, a backup of only the token file (staged, backed up, unstaged); while it sleeps, its own
+   * sleep backup of the config dir, from which the copier keeps only the token file. Stopped:
+   * the login went with the container. Does not count as activity.
+   */
+  exportLogin(_req?: unknown): Promise<Result<ExportLoginResponse>> {
+    return this.guard(async () => {
+      const none = "the source workspace has no Claude token to copy: open its terminal, sign in (program=login), then run program=setup-token";
+      if (this.port.running) {
+        if (!(await this.lookForLogin())) state(none);
+        const staged = await this.port.exec(["sh", "-c", EXPORT_SCRIPT], {});
+        if (staged.exitCode !== 0) throw new SandboxPortError("sandbox_error", `staging the login exited ${staged.exitCode}`);
+        try {
+          return { handle: await this.port.backup(LOGIN_EXPORT_DIR, "login-copy"), temporary: true } as const;
+        } finally {
+          await this.port.exec(["rm", "-rf", LOGIN_EXPORT_DIR], {}).catch(() => undefined);
+        }
+      }
+      const p = await this.load();
+      if (p.sleptAt == null) state("the source workspace is stopped, and its login went with its container: start it and sign in again");
+      if (p.login?.present !== true) state(none);
+      const handle = (p.sleepBackups ?? []).find((h) => h.dir === HARNESS_CLAUDE_DIR);
+      if (!handle) state("the source workspace's sleep backup has no Claude config dir");
+      return { handle: handle as BackupHandle, temporary: false } as const;
     });
   }
 

@@ -817,3 +817,66 @@ fn in_a_sandbox_the_harness_runs_as_the_harness_user_without_the_machine_credent
             .any(|(k, _)| k.to_str() == Some("CLAUDE_CONFIG_DIR"))
     );
 }
+
+#[test]
+fn claude_code_is_a_harness_in_a_sandbox_only() {
+    use runner::host::HostMode;
+    let bin = TempDir::new().unwrap();
+    stub(bin.path(), "claude");
+    let home = TempDir::new().unwrap();
+    let path = path_env(&[bin.path()]);
+    // On a person's own machine `claude` is their CLI, not a harness.
+    assert!(harness::discover_in(HostMode::Local, &path, home.path()).is_empty());
+    let found = harness::discover_in(HostMode::Sandbox, &path, home.path());
+    assert_eq!(
+        summary(&found),
+        vec![(harness::CLAUDE_CODE, "claude".to_owned(), strings(&[]))]
+    );
+    assert_eq!(
+        harness::capabilities(&found, 1).harnesses,
+        [harness::CLAUDE_CODE]
+    );
+}
+
+#[test]
+fn claude_code_runs_through_the_runner_on_the_owners_config_dir() {
+    use runner::host::{HARNESS_USER, HostMode, MACHINE_CREDENTIAL_ENV};
+    let found = Found {
+        harness: harness::CLAUDE_CODE,
+        program: PathBuf::from("/usr/local/bin/claude"),
+        args: Vec::new(),
+    };
+    let cmd = harness::spawn_command_in(HostMode::Sandbox, &found, Path::new("/workspace"));
+    assert_eq!(cmd.get_program(), "sudo");
+    let args: Vec<_> = cmd
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        &args[..6],
+        strings(&["-n", "-E", "-H", "-u", HARNESS_USER, "--"])
+    );
+    // This program, as the ACP adapter for the unmodified binary.
+    let sm = std::env::current_exe().unwrap();
+    assert_eq!(args[6], sm.to_string_lossy());
+    assert_eq!(
+        &args[7..],
+        strings(&["claude-acp", "--claude", "/usr/local/bin/claude"])
+    );
+    let env: Vec<(String, Option<String>)> = cmd
+        .get_envs()
+        .map(|(k, v)| {
+            (
+                k.to_string_lossy().into_owned(),
+                v.map(|v| v.to_string_lossy().into_owned()),
+            )
+        })
+        .collect();
+    assert!(env.contains(&(MACHINE_CREDENTIAL_ENV.to_owned(), None)));
+    assert!(env.contains(&(
+        "CLAUDE_CONFIG_DIR".to_owned(),
+        Some(runner::claude_code::CONFIG_DIR.to_owned())
+    )));
+    // No API key is put in; the adapter takes the sign-in from the config dir.
+    assert!(!env.iter().any(|(k, _)| k == "ANTHROPIC_API_KEY"));
+}

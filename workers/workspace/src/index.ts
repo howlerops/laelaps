@@ -39,7 +39,15 @@ import {
   type TouchResponse,
   type WakeRequest,
   type WakeResponse,
+  type ExportLoginRequest,
+  type ExportLoginResponse,
+  type LoginStatusRequest,
+  type LoginStatusResponse,
+  type BackupHandle,
 } from "./types";
+
+/** The fakes' shared "R2 bucket" (DEV_FAKE_SANDBOX): one per isolate, as the real bucket is one per Worker. */
+const FAKE_BUCKET = new Map<string, BackupHandle>();
 
 // The package's R2 gateway must be exported from the Worker entry so `ctx.exports` can find it.
 export { DirectoryBackupGateway } from "@cloudflare/sandbox";
@@ -139,11 +147,17 @@ export class WorkspaceDO extends DurableObject<Env> {
       },
       Date.now,
       { setAlarm: (at: number) => ctx.storage.setAlarm(at) },
+      {
+        // This DO's name (`<org>:<workspace>`, as the hub names it) and the way to ask another
+        // workspace's DO in this Worker for its login (M4-008c). Only a backup handle comes back.
+        self: ctx.id.name,
+        exportFrom: (name: string) => env.WORKSPACE.getByName(name).exportLogin({}),
+      },
     );
   }
 
   private makePort(): SandboxPort {
-    if (this.env.DEV_FAKE_SANDBOX === "1") return new FakeSandbox();
+    if (this.env.DEV_FAKE_SANDBOX === "1") return new FakeSandbox(FAKE_BUCKET);
     const container = this.ctx.container;
     if (!container) throw new Error("no container configured for WorkspaceDO (wrangler `containers`)");
     // ctx.exports.DirectoryBackupGateway is the loopback service of the class re-exported above;
@@ -202,6 +216,12 @@ export class WorkspaceDO extends DurableObject<Env> {
   wake(req?: WakeRequest): Promise<Result<WakeResponse>> {
     return this.core.wake(req);
   }
+  loginStatus(req?: LoginStatusRequest): Promise<Result<LoginStatusResponse>> {
+    return this.core.loginStatus(req);
+  }
+  exportLogin(req?: ExportLoginRequest): Promise<Result<ExportLoginResponse>> {
+    return this.core.exportLogin(req);
+  }
 
   /** Sleep: the core backs up and stops an idle workspace (plan §4.3). */
   override async alarm(): Promise<void> {
@@ -244,7 +264,10 @@ export class WorkspaceDO extends DurableObject<Env> {
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair) as [WebSocket, WebSocket];
       server.accept();
-      this.ctx.waitUntil(pumpTerminal(opened.value, server, () => this.core.keepAwake()));
+      // When the program ends, look for the token file again (setup-token or forget-token).
+      this.ctx.waitUntil(
+        pumpTerminal(opened.value, server, () => this.core.keepAwake()).then(() => this.core.refreshLogin()),
+      );
       return new Response(null, { status: 101, webSocket: client });
     }
 
@@ -286,6 +309,10 @@ export class WorkspaceDO extends DurableObject<Env> {
         return this.core.touch(body);
       case "wake":
         return this.core.wake(body);
+      case "loginStatus":
+        return this.core.loginStatus(body);
+      case "exportLogin":
+        return this.core.exportLogin(body);
     }
   }
 }

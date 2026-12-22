@@ -9,7 +9,9 @@
 //!
 //! Only the person who made the workspace may open it: a sign-in is that person's own Claude
 //! account, which nobody else may use. The program is one of the Workspace DO's fixed Claude Code
-//! programs (`login`, `status`, `claude`, `continue`, `logout`; `workers/workspace/src/terminal.ts`),
+//! programs (`login`, `setup-token`, `status`, `claude`, `continue`, `logout`, `forget-token`;
+//! `workers/workspace/src/terminal.ts`). `setup-token` (M4-008c) makes the long-lived token tasks
+//! and copies use; it runs inside the sandbox so that the token never crosses this route,
 //! never a shell line. The A2A Worker hands the DO a fresh upgrade with only the program and size;
 //! from then on the bytes go between the client and the DO, and nothing here reads, logs or keeps
 //! them. The sign-in's token never crosses this route: Claude Code exchanges the code the person
@@ -23,7 +25,15 @@ use crate::db::{Db, Role};
 use crate::threads::ApiError;
 
 /// The programs the Workspace DO's terminal runs, as `workers/workspace/src/terminal.ts` names them.
-pub const PROGRAMS: [&str; 5] = ["login", "status", "claude", "continue", "logout"];
+pub const PROGRAMS: [&str; 7] = [
+    "login",
+    "setup-token",
+    "status",
+    "claude",
+    "continue",
+    "logout",
+    "forget-token",
+];
 /// The program when none is given: Claude Code's own sign-in.
 pub const DEFAULT_PROGRAM: &str = "login";
 

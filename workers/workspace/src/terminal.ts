@@ -15,7 +15,7 @@
 // `{"t":"resize","cols":N,"rows":N}`. The server sends the terminal's output as binary frames,
 // then `{"t":"exit","code":N}` as text, then closes.
 
-import { CA_ENV, HARNESS_CLAUDE_DIR } from "./types";
+import { CA_ENV, HARNESS_CLAUDE_DIR, HARNESS_TOKEN_FILE } from "./types";
 
 /** The Linux user every terminal program runs as: the user whose home holds Claude Code's login. */
 export const TERMINAL_USER = "harness";
@@ -27,18 +27,29 @@ export const TERMINAL_CWD = "/workspace";
  * is for Claude Code's own sign-in and sessions, not a general shell.
  *
  * - `login`: `claude auth login`, Claude Code's own browser sign-in (the default);
- * - `status`: `claude auth status --text`, which says whether and until when it is signed in;
- * - `claude`: an interactive Claude Code session in /workspace;
+ * - `setup-token` (M4-008c): `claude setup-token` through `sm claude-setup-token`, which runs it in
+ *   a terminal of its own inside the sandbox, passes the sign-in URL and the pasted code, keeps
+ *   the token it prints out of this terminal and saves it to HARNESS_TOKEN_FILE (0600). Tasks
+ *   (the runner's `claude-code` harness) and new workspaces made with `login_from` use that file;
+ * - `status`: `claude auth status --text` with the token file's token if there is one (through
+ *   `sm claude-exec`), so it shows the sign-in tasks use and until when;
+ * - `claude`: an interactive Claude Code session in /workspace, on the same sign-in;
  * - `continue`: `claude --continue`, the last session again (its history is in the config
  *   directory, which survives sleep and wake);
- * - `logout`: `claude auth logout`.
+ * - `logout`: `claude auth logout` (the interactive sign-in);
+ * - `forget-token`: deletes the token file (the token itself stays valid until it expires).
+ *
+ * `sm claude-exec` starts the unmodified `claude` with the given arguments; it changes only the
+ * environment (the token, CLAUDE_CONFIG_DIR).
  */
 export const TERMINAL_PROGRAMS: Readonly<Record<string, readonly string[]>> = {
   login: ["claude", "auth", "login"],
-  status: ["claude", "auth", "status", "--text"],
-  claude: ["claude"],
-  continue: ["claude", "--continue"],
+  "setup-token": ["sm", "claude-setup-token"],
+  status: ["sm", "claude-exec", "--", "auth", "status", "--text"],
+  claude: ["sm", "claude-exec"],
+  continue: ["sm", "claude-exec", "--", "--continue"],
   logout: ["claude", "auth", "logout"],
+  "forget-token": ["rm", "-f", HARNESS_TOKEN_FILE],
 };
 export const DEFAULT_PROGRAM = "login";
 

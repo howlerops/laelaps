@@ -3,12 +3,14 @@
 //! ([`admission`]) and starts its sandbox with the runner ([`crate::workspace_do::credential`]).
 //! A workspace may be made from GitHub repos ([`repos`], M4-003) and launched with a task, the
 //! first task of a thread on its sandbox machine ([`launch`], M4-007b). Its owner can sign in to
-//! Claude Code with their own account in its terminal ([`terminal`], M4-008b).
+//! Claude Code with their own account in its terminal ([`terminal`], M4-008b), and a new workspace can
+//! start with a copy of that login, which tasks then run Claude Code on ([`login`], M4-008c).
 //! The routes are served by the A2A Worker (`workspace_do::routes`), for the hub's bundle size.
 
 pub mod admission;
 pub mod create;
 pub mod launch;
+pub mod login;
 pub mod repos;
 pub mod terminal;
 

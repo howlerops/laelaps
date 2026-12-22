@@ -941,19 +941,20 @@ a `404` puts the defaults back and forgets that copy. A layout's keys include `s
 
 ### 5.18 Cloud workspaces
 
-M4-002 (repos: M4-003; launch with a task: M4-007b). Served by the A2A Worker; the hub forwards these paths (docs/spikes/hub-size.md).
+M4-002 (repos: M4-003; launch with a task: M4-007b; a copied Claude login: M4-008c). Served by the A2A Worker; the hub forwards these paths (docs/spikes/hub-size.md).
 
 | Route | Auth | Answer |
 | --- | --- | --- |
-| `POST /v1/workspaces` `{name, image?, instance?, egress?, sleep_after_ms?, credentials?, repos?, github?, task?}` | admin; audited `workspace.create` (and `thread.create` for a task's thread) | `201 {workspace, runner, thread_id?, task_id?, launch_error?}` started, or `429 {error: "queued", position, workspace}` |
+| `POST /v1/workspaces` `{name, image?, instance?, egress?, sleep_after_ms?, credentials?, repos?, github?, task?, login_from?}` | admin; audited `workspace.create` (and `thread.create` for a task's thread, `workspace.login_copied` for a copied login) | `201 {workspace, runner, thread_id?, task_id?, launch_error?}` started, or `429 {error: "queued", position, workspace}` |
 | `GET /v1/workspaces` | viewer | `{workspaces: [...]}`, newest first, archived left out |
 | `GET /v1/workspaces/{id}` | viewer | one workspace |
-| `POST /v1/workspaces/{id}/start` | admin | as create: `201` (with `thread_id` and `task_id` when it launches the workspace's task) or `429` |
+| `POST /v1/workspaces/{id}/start` | admin (a workspace with `login_from`: its owner) | as create: `201` (with `thread_id` and `task_id` when it launches the workspace's task) or `429` |
 | `DELETE /v1/workspaces/{id}` | admin; audited | stops the sandbox, revokes its credential, archives the workspace |
 
 A workspace is `{workspace_id, name, status, instance, egress, run_state, image_tag, created_at,
-repos, machine_id, launch_thread_id}`. `machine_id` is its sandbox machine (the runner's, and
-the host of its threads); `launch_thread_id` is the thread of the task it was launched with, or
+repos, machine_id, launch_thread_id, login_from}`. `machine_id` is its sandbox machine (the
+runner's, and the host of its threads); `launch_thread_id` is the thread of the task it was
+launched with, or `null`; `login_from` the workspace whose Claude login it copies (M4-008c), or
 `null`.
 
 - `instance`: `lite`, `basic`, `standard-1`, `standard-2` (default), `standard-3` or
@@ -1011,14 +1012,15 @@ the host of its threads); `launch_thread_id` is the thread of the task it was la
   returned.
 - `task` (M4-007b): the workspace's first task, `{prompt, title?, agent?, permission_mode?}`;
   missing or `null` is none. `prompt` is text of 1 to 32 KiB (32,768 bytes), not blank; `title`
-  1-200 characters (trimmed); `agent` a harness id of 1-128 `[A-Za-z0-9_:.-]`, default `omp` (the
-  sandbox image's harness; `POST /v1/threads` has no default); `permission_mode` one of `plan`,
-  `default`, `acceptEdits`, `bypassPermissions` (default `default`, capped by the runner's own
-  mode as for any thread). Anything else is `400` and nothing is written. A task also needs a
-  model key: a `credentials` binding on `api.anthropic.com`, `api.openai.com`, `openrouter.ai` or
-  `generativelanguage.googleapis.com`; without one the create is `400` and nothing is written
-  (M4-008b: the harnesses the runner drives work with the workspace's key, never with a person's
-  own Claude subscription, which is for the Claude Code they run in the terminal). Once the workspace is
+  1-200 characters (trimmed); `agent` a harness id of 1-128 `[A-Za-z0-9_:.-]`, default
+  `claude-code` with `login_from` (the unmodified Claude Code on the owner's copied login), else
+  `omp` (the sandbox image's harness; `POST /v1/threads` has no default); `permission_mode` one of
+  `plan`, `default`, `acceptEdits`, `bypassPermissions` (default `default`, capped by the runner's
+  own mode as for any thread). Anything else is `400` and nothing is written. A `claude-code` task
+  with `login_from` needs nothing more; any other task needs a model key: a `credentials` binding
+  on `api.anthropic.com`, `api.openai.com`, `openrouter.ai` or
+  `generativelanguage.googleapis.com`; without one the create is `400` and nothing is written.
+  Once the workspace is
   started, the hub makes a thread on its sandbox machine (`machine_id`) exactly as
   `POST /v1/threads` (§5.2) would, the caller as author: workspace `{path: "/workspace", spawn:
   "same_dir"}` and the prompt as its first task. The `dispatch` waits in the machine's queue
@@ -1033,6 +1035,22 @@ the host of its threads); `launch_thread_id` is the thread of the task it was la
   repos' `issue`s) before the launch thread's first prompt, once. Every start and wake of a
   workspace with a task gives the runner the launch thread's id as `SM_LAUNCH_THREAD`, beside
   `SM_REPOS`; a workspace made without one has none, and its seed goes to its first task.
+- `login_from` (M4-008c, docs/ops/harness-login.md): the id of another cloud workspace whose Claude
+  login this one starts with, Sprite-style, so its tasks run the unmodified Claude Code on the
+  owner's own Claude plan with no model key. Missing or `null` is none. The source must be a cloud
+  workspace of the caller's org, not archived (`404`), that the caller owns (`403`: a login is its
+  owner's alone), and must hold a Claude token made with the terminal's `setup-token` program
+  while it is running or asleep (`409` with what to do; the source's Workspace DO answers only
+  yes or no). Claude Code's hosts (`@claude-code`) are added to `egress`. The hub stores only
+  the id. At every start (not at a wake: the token is in the
+  sleep backup) the Workspace Worker copies the token file, and nothing else of the source's
+  Claude config dir, from the source's container or sleep backup into the new container through
+  its own R2 bucket, before the task launches; the hub, the A2A Worker, D1 and the logs never see
+  it. Each copy is audited `workspace.login_copied` `{from}` (ids only). A workspace with
+  `login_from` is its owner's alone: only they may start it (`403`), start threads on its sandbox
+  machine (`403`), or open its terminal; a start whose source is gone is `409`. On any cloud
+  workspace's sandbox machine, a thread with `agent: "claude-code"` is the workspace owner's only
+  (`403`), since it runs on their login.
 
 #### Terminal: sign in to Claude Code (M4-008b)
 
@@ -1048,9 +1066,13 @@ sees, stores or forwards the resulting token: Claude Code keeps it in the `harne
 
 - Only the person who made the workspace (`owner_user_id`) may open it: anyone else in the org is
   `403`, another org's or an archived workspace `404`. A sign-in there is that person's own.
-- `program`: `login` (default, `claude auth login`), `status` (`claude auth status --text`),
-  `claude` (a session in `/workspace`), `continue` (`claude --continue`) or `logout`. Fixed
-  commands, never a shell line; anything else is `400`. `cols` 10-500 (default 80), `rows` 10-200
+- `program`: `login` (default, `claude auth login`), `setup-token` (M4-008c: `claude setup-token`
+  run inside the sandbox by `sm claude-setup-token`, which keeps the printed token out of the
+  terminal and saves it to `/home/harness/.claude/laelaps/oauth-token`, mode 0600, for tasks and
+  copies), `status` (`claude auth status --text`, with that token if there is one), `claude` (a
+  session in `/workspace`, on that token if there is one), `continue` (`claude --continue`),
+  `logout` (`claude auth logout`) or `forget-token` (deletes the token file). Fixed commands,
+  never a shell line; anything else is `400`. `cols` 10-500 (default 80), `rows` 10-200
   (default 24). The program runs as `harness` in a pseudo-terminal with
   `CLAUDE_CONFIG_DIR=/home/harness/.claude`, updates and optional telemetry off.
 - Frames: binary from the client is keystrokes; text from the client is JSON,
