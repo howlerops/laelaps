@@ -938,7 +938,18 @@ the host of its threads); `launch_thread_id` is the thread of the task it was la
   `github-api-<n>` for `api.github.com` `/repos/<owner>/<repo>/*` as `Bearer {}`: the token goes
   to those repos and no others. A `credentials` id that clashes with these, or more than 32
   bindings in all, is `400`. Without `github` no binding is written: public repos still clone and
-  a private one fails and is reported.
+  a private one fails and is reported. `"github": "github_app"` (M6-001b, the recommended
+  source) uses the hub's GitHub App instead of a stored token: at every start and wake the hub
+  mints one installation token per repo owner, for exactly that owner's chosen repos, with
+  `contents: write`, `pull_requests: write`, `issues: read` and `metadata: read`, and each
+  binding gets its owner's token. Tokens last an hour; the Workspace Worker's outbound handler
+  asks the A2A Worker for fresh ones before they run out (with a refresh grant that holds only
+  for the workspace's current sandbox credential: until its next start, wake or stop, at most
+  12 hours). With the app not configured on the A2A Worker (`GITHUB_APP_ID`,
+  `GITHUB_APP_PRIVATE_KEY`; docs/ops/github-app.md) the start is `503 not_configured`; with an
+  owner where the app is not installed, or a repo it cannot reach, `409 conflict`. Either way
+  nothing starts and no sandbox credential is minted. No token is stored, logged, audited or
+  returned.
 - `task` (M4-007b): the workspace's first task, `{prompt, title?, agent?, permission_mode?}`;
   missing or `null` is none. `prompt` is text of 1 to 32 KiB (32,768 bytes), not blank; `title`
   1-200 characters (trimmed); `agent` a harness id of 1-128 `[A-Za-z0-9_:.-]`, default `omp` (the
@@ -990,24 +1001,31 @@ per workspace.
 - `format`: one line with exactly one placeholder: `{}` (the value as is) or `{basic:USER}`
   (base64 of `USER:value`, e.g. `Basic {basic:x-access-token}` for git over HTTPS). Default
   `Bearer {}` for `authorization`, else `{}`.
-- `source`: `org_credential:<name>`, an org credential (§5.12; it must exist, else `404`), or
+- `source`: `org_credential:<name>`, an org credential (§5.12; it must exist, else `404`),
   `secrets_store:<name>`, a Cloudflare Secrets Store secret the Workspace Worker reads through
-  its binding `SS_<name with - as _>` (docs/ops/workspace-credentials.md). An org credential of
-  kind `model_key` resolves to its Secrets Store name.
+  its binding `SS_<name with - as _>` (docs/ops/workspace-credentials.md), or `github_app`
+  (M6-001b), a GitHub App installation token minted at each start and wake (above); a
+  `github_app` binding is for `github.com` or `api.github.com` and its paths name repos of one
+  owner (`400` otherwise). An org credential of kind `model_key` resolves to its Secrets Store
+  name.
 
 Every start and wake (`POST /v1/workspaces`, `.../start`, `.../runner`, `.../runner/wake`)
 resolves the workspace's bindings and gives them to the outbound handler only: the Workspace DO
 never stores, logs or returns them, and the sandbox's env and files never hold them. A change
 takes effect at the next start or wake. A binding whose org credential is gone fails the start
-(`409`); one that needs the master key when the A2A Worker has none fails it with `503
-not_configured`. In the sandbox:
+(`409`); one that needs the master key, or the GitHub App, when the A2A Worker has none fails
+it with `503 not_configured`. In the sandbox:
 
 - requests to a host neither in `egress` nor bound are refused (`403`) and logged;
 - on a bound host the sandbox's own `authorization`, `proxy-authorization` and the bound header
   are dropped, GitHub admin paths are refused (`403`, logged), and the header is set only over
   HTTPS on a matching path; redirects are handed back, never followed with the credential;
 - an env value shaped like a key (`sk-ant-…`, `ghp_…`, `github_pat_…`, or a `*_API_KEY` that is
-  not a placeholder) is refused by the Workspace DO (`400`).
+  not a placeholder) is refused by the Workspace DO (`400`);
+- a GitHub App token is never sent after its expiry: within 5 minutes of it the outbound handler
+  asks for fresh tokens (`POST /internal/workspaces/{id}/credentials/refresh` on the A2A
+  Worker, through the Workspace Worker's `A2A` service binding, which the sandbox cannot reach),
+  and a request whose token has run out with no fresh one gets `503`.
 
 #### Checkpoints (M1A-012)
 

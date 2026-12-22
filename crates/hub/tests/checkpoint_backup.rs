@@ -153,6 +153,7 @@ impl Workspace {
             sleep_after_ms: None,
             egress: None,
             credentials: None,
+            credential_refresh: None,
         }))
         .expect("start");
         Self { inner }

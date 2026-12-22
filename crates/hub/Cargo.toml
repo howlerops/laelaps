@@ -48,6 +48,11 @@ live = []
 # migration files the Worker runs on D1. Dev/test only: never in the wasm32 Worker or the
 # native lib. Same version and bundling as client-core, so the lock file gains no new crate.
 rusqlite = { version = "0.41.0", features = ["bundled"] }
+# The GitHub App tests (tests/github_app.rs, M6-001b) make a throwaway RSA key and sign and
+# verify the app JWT natively. Same version and features as a2a-edge's, both already in the lock
+# file; the Worker signs with WebCrypto instead.
+rsa = { version = "0.9", default-features = false, features = ["sha2", "std"] }
+rand_core = { version = "0.6", default-features = false }
 
 [[test]]
 name = "smoke"

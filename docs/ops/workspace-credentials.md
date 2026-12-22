@@ -25,6 +25,10 @@ docs/specs/client-api.md §5.18 ("Credential bindings").
 A workspace with no `egress` list and no bindings (the bare `/runner` route) keeps egress fully
 off: only `hub.internal` resolves, as before M4-004.
 
+A binding's `source` may also be `github_app` (M6-001b): the A2A Worker mints a GitHub App
+installation token per repo owner at each start and wake, and the outbound handler refreshes it
+before it expires over its `A2A` service binding. Setup and owner steps: docs/ops/github-app.md.
+
 After a Durable Object eviction or a container restart the intercepts and their props are gone
 with the container. Nothing to restore: the next start or wake resolves the bindings again. A
 binding added or removed while the workspace runs takes effect at its next start or wake.

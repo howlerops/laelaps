@@ -8,6 +8,7 @@ import {
   CREDENTIAL_LIMIT,
   CREDENTIAL_PATH_LIMIT,
   type CredentialRule,
+  type RefreshGrant,
   DEFAULT_SLEEP_AFTER_MS,
   INSTANCE_TYPES,
   MAX_SLEEP_AFTER_MS,
@@ -255,8 +256,32 @@ function credentials(v: unknown): CredentialRule[] | undefined {
       if (typeof secret !== "string" || !STORE_NAME.test(secret)) return bad(`${what}.secret must be 1 to 255 of [A-Za-z0-9_-]`);
       rule.secret = secret;
     }
+    const expiresMs = o["expiresMs"];
+    if (expiresMs !== undefined) {
+      if (!Number.isSafeInteger(expiresMs) || (expiresMs as number) <= 0) return bad(`${what}.expiresMs must be a time in ms`);
+      if (value === undefined) return bad(`${what}.expiresMs goes with a value`);
+      rule.expiresMs = expiresMs as number;
+    }
     return rule;
   });
+}
+
+const GRANT = /^[A-Za-z0-9_-]{16,128}$/;
+const WORKSPACE_ID = /^[A-Za-z0-9_.-]{1,128}$/;
+
+/**
+ * The refresh grant of a start or wake (M6-001b). Error messages name fields, never values: the
+ * grant is a secret.
+ */
+function credentialRefresh(v: unknown): RefreshGrant | undefined {
+  if (v === undefined) return undefined;
+  const o = obj(v, "credentialRefresh");
+  const { orgId, workspaceId, expiresMs, grant } = o;
+  if (typeof orgId !== "string" || !WORKSPACE_ID.test(orgId)) return bad("credentialRefresh.orgId is not an org id");
+  if (typeof workspaceId !== "string" || !WORKSPACE_ID.test(workspaceId)) return bad("credentialRefresh.workspaceId is not a workspace id");
+  if (!Number.isSafeInteger(expiresMs) || (expiresMs as number) <= 0) return bad("credentialRefresh.expiresMs must be a time in ms");
+  if (typeof grant !== "string" || !GRANT.test(grant)) return bad("credentialRefresh.grant is not a grant");
+  return { orgId, workspaceId, expiresMs: expiresMs as number, grant };
 }
 
 /**
@@ -264,12 +289,18 @@ function credentials(v: unknown): CredentialRule[] | undefined {
  * Undefined (egress fully off, only hub.internal) when the workspace has no allowlist and the
  * start brings no rules.
  */
-function outboundOf(allow: string[] | undefined, rules: CredentialRule[] | undefined): Outbound | undefined {
+function outboundOf(
+  allow: string[] | undefined,
+  rules: CredentialRule[] | undefined,
+  refresh?: RefreshGrant,
+): Outbound | undefined {
   // An empty allowlist with no rules allows nothing, as egress-off already does: no intercepts.
   if (!allow?.length && !rules?.length) return undefined;
   const hosts = [...(allow ?? [])];
   for (const r of rules ?? []) if (!hosts.includes(r.host)) hosts.push(r.host);
-  return { allow: hosts, rules: rules ?? [] };
+  // A grant is only of use with a rule it can refresh.
+  const refreshable = refresh && rules?.some((r) => r.expiresMs !== undefined);
+  return { allow: hosts, rules: rules ?? [], ...(refreshable ? { refresh } : {}) };
 }
 
 function handle(v: unknown): BackupHandle {
@@ -349,12 +380,13 @@ export class WorkspaceCore {
       const after = sleepAfter(o["sleepAfterMs"]);
       const allow = egress(o["egress"]);
       const rules = credentials(o["credentials"]);
+      const refresh = credentialRefresh(o["credentialRefresh"]);
       if (this.port.running) state("workspace is already running");
       const before = await this.load();
       if (before.sleptAt != null) state("workspace is asleep; call wake, or stop to forget the sleep");
       // The env (with the machine credential) goes to the container and nowhere else; the
       // credentials go to the outbound handler's props and nowhere else (never stored).
-      const outbound = outboundOf(allow ?? before.egress, rules);
+      const outbound = outboundOf(allow ?? before.egress, rules, refresh);
       await this.port.start({ image, instance: inst, mode: m, ...(e ? { env: e } : {}), ...(outbound ? { outbound } : {}) });
       const p = await this.load();
       await this.active({
@@ -424,8 +456,9 @@ export class WorkspaceCore {
       const m = mode(o["mode"]);
       const e = env(o["env"]);
       const rules = credentials(o["credentials"]);
+      const refresh = credentialRefresh(o["credentialRefresh"]);
       const p = await this.load();
-      const outbound = outboundOf(p.egress, rules);
+      const outbound = outboundOf(p.egress, rules, refresh);
       await this.port.startFromSnapshot({
         id,
         instance: p.instance ?? DEFAULT_INSTANCE,
@@ -561,6 +594,7 @@ export class WorkspaceCore {
       const m = mode(o["mode"]);
       const e = env(o["env"]);
       const rules = credentials(o["credentials"]);
+      const refresh = credentialRefresh(o["credentialRefresh"]);
       let p = await this.load();
       if (this.port.running) state("workspace is already running");
       if (p.sleptAt == null || p.image === null) state("workspace is not asleep");
@@ -568,7 +602,7 @@ export class WorkspaceCore {
       const inst = p.instance ?? DEFAULT_INSTANCE;
       const t0 = this.now();
       const mainEnv = m === "runner" ? { ...(e ?? {}), [WAKE_MARKER_ENV]: WAKE_MARKER } : e;
-      const outbound = outboundOf(p.egress, rules);
+      const outbound = outboundOf(p.egress, rules, refresh);
       await this.port.start({
         image,
         instance: inst,

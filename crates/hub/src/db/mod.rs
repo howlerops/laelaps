@@ -191,6 +191,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0042_checkpoints.sql",
         include_str!("../../migrations/0042_checkpoints.sql"),
     ),
+    (
+        "0043_github_app_source.sql",
+        include_str!("../../migrations/0043_github_app_source.sql"),
+    ),
 ];
 
 /// One result row: column name to JSON value (what D1 returns for an object row).

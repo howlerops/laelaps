@@ -1454,6 +1454,8 @@ dependencies = [
  "hmac",
  "p256",
  "protocol",
+ "rand_core 0.6.4",
+ "rsa",
  "rusqlite",
  "serde",
  "serde_json",

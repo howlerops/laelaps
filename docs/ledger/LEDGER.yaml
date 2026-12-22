@@ -22,7 +22,7 @@ phase_order: [P0, P1, P2, P3, P4, P5, P6, P7]
 milestone_order: [M0, M1a, M1b, M2, M2b, M3, M4, M5, M5c, M5b, M6, M7] # M7 = rev 7 proposal (docs/PLAN-rev7-omp-herdr-nsh.md)
 # The current goal (docs/goals/cloud-only.md, Jacob 2026-12-19): start a task from the phone with no computer, end at one PR per
 # changed repo. These items go first, in this order, ahead of phase order.
-goal: { name: cloud-only, doc: docs/goals/cloud-only.md, order: [M4-002, M1A-010, M4-004, M1A-010b, M4-003, M6-001, M1A-012, M1A-011, M4-007b, M7-012] }
+goal: { name: cloud-only, doc: docs/goals/cloud-only.md, order: [M4-002, M1A-010, M4-004, M1A-010b, M4-003, M6-001, M6-001b, M1A-012, M1A-011, M4-007b, M7-012] }
 items:
   # ════════════════════════ M0 — foundations, specs, tracer bullet; Workspace DO + sandbox spikes ════════════════════════
   - id: M0-001
@@ -6926,6 +6926,27 @@ items:
       - 'Branch, push, open PR from a workspace: one PR per repo whose tree changed, each linking the others and the task; PR artifacts; pr_opened notification per PR'
     verify:
       - 'cargo test -p hub --test github'
+
+  - id: M6-001b
+    title: 'GitHub App access for cloud workspaces: short-lived installation tokens per workspace''s repos'
+    milestone: M6
+    phase: P7
+    deps: [M4-003, M4-004]
+    status: done
+    evidence: 'A workspace made with github: github_app (or any credential binding with source github_app, which must be for github.com or api.github.com with paths of one owner''s repos) gets GitHub App installation tokens instead of a stored token. At every start and wake (credentials::resolve, before any sandbox credential is minted) the A2A Worker groups the github_app bindings'' repos by owner and, per owner, signs an app JWT (RS256, iat now-60 s, exp now+9 min, iss the app id; WebCrypto importKey pkcs8 + sign RSASSA-PKCS1-v1_5 SHA-256 in github::app_worker, PKCS#1 .pem wrapped into PKCS#8 in code, PKCS#8 also read), finds the installation (GET /repos/{owner}/{repo}/installation) and POSTs /app/installations/{id}/access_tokens naming only that owner''s repos with contents write, pull_requests write, issues read, metadata read; each binding gets its owner''s token and expiresMs. Refresh: the start/wake also sends credentialRefresh, an HMAC grant (key = SHA-256 of a label and the app''s private key) over org, workspace, sandbox machine, its current credential hash and that credential''s expiry; it goes to the outbound handler''s props only. 5 minutes before a token expires the handler asks POST /internal/workspaces/{id}/credentials/refresh on the A2A Worker over a new A2A service binding (workers/workspace wrangler.jsonc production; the sandbox only reaches hub.internal and the hub forwards no /internal path); the route checks the grant in constant time against D1 (workspace live, sandbox machine not revoked, now < expiry) and answers fresh rules; the handler shares one refresh per grant, waits 30 s after a failure, keeps fresh tokens in isolate memory only and never injects an expired token (503, logged credential_expired). So a session gets fresh tokens until its next start, wake or stop, at most 12 h. Config on sm-hub-a2a-production: secrets GITHUB_APP_PRIVATE_KEY and GITHUB_APP_ID (read as a secret, or a var); missing or bad is 503 not_configured naming which, before anything starts; app not installed on an owner or a repo it cannot reach is 409 conflict. No token in D1, logs, audit or answers; AppToken, AppKey, GithubRequest/Response, RefreshGrant and CredentialRule redact in Debug. Migration 0043 widens workspace_credentials.source''s CHECK to github_app. Tests: cargo test -p hub --test github_app (10: JWT header/claims/signature verified with a throwaway RSA key made in the test, PKCS#1 and PKCS#8, 503 config, two owners two tokens with only their repos and the permissions, bindings only for the chosen repos, wake mints anew, no token in the start answer/audit/D1/Debug, refresh grant holds only while the sandbox credential does); workers/workspace vitest test/refresh.test.ts (12) and typecheck; cargo test -p hub 606 pass, sidecar 188, runner 378, protocol 217, workspace vitest 157; clippy clean (all targets and hub wasm32). Hub wasm-release +193 B raw, -41 B gzip (local: 1,028,035 to 1,027,994); A2A Worker +47,054 B raw, +15,646 B gzip (805,422 to 821,068). Not run: a live check with the owner''s app (create the app, set the two secrets per docs/ops/github-app.md, start a workspace on a real repo, push and PR, and a refresh past the first hour). Paths differ: also crates/hub/src/credentials/mod.rs, crates/hub/src/workspace_do/{mod,credential,routes}.rs, crates/hub/src/workspaces/create.rs, crates/hub/migrations/0043_github_app_source.sql, workers/workspace/src/{outbound,core,index,sandbox,types}.ts, workers/workspace/wrangler.jsonc, docs/ops/github-app.md.'
+    paths:
+      - 'crates/hub/src/github/app.rs'
+      - 'crates/hub/src/github/app_worker.rs'
+      - 'crates/hub/tests/github_app.rs'
+      - 'workers/workspace/test/refresh.test.ts'
+    context:
+      - 'docs/goals/cloud-only.md (GitHub access)'
+      - 'docs/ops/github-app.md'
+      - 'crates/hub/src/credentials (M4-004)'
+    acceptance:
+      - 'A workspace with github: github_app gets one installation token per repo owner at every start and wake, naming only its repos of that owner, with contents write, pull_requests write, issues read, metadata read; injected only for those repos'' paths; refreshed before the 1-hour expiry; never stored, logged, audited or returned; 503 not_configured before anything starts when the app is not configured'
+    verify:
+      - 'cargo test -p hub --test github_app'
 
   - id: M6-002
     title: 'Provide a Cloudflare account-scoped deploy token for promotion'

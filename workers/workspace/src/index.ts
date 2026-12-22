@@ -6,7 +6,7 @@ import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import type { DirectoryBackupGatewayBinding } from "@cloudflare/sandbox";
 import { WorkspaceCore } from "./core";
 import { FakeSandbox } from "./fake";
-import { handleEgress, readStoreSecret, type EgressProps } from "./outbound";
+import { askForFresh, FreshTokens, handleEgress, readStoreSecret, type EgressProps } from "./outbound";
 import type { SandboxPort } from "./port";
 import { CloudflareSandbox } from "./sandbox";
 import {
@@ -44,11 +44,16 @@ import {
 export { DirectoryBackupGateway } from "@cloudflare/sandbox";
 export * from "./types";
 
+/** Fresh GitHub App tokens (M6-001b), in this isolate's memory only. */
+const freshTokens = new FreshTokens();
+
 /**
  * The outbound handler (M4-004): every HTTP and HTTPS request a sandbox makes, but those to
  * hub.internal and the backup gateway, comes here with its workspace's allowlist and credential
  * rules in `props` (see outbound.ts). Secrets Store secrets are read through this Worker's
  * bindings named `SS_<secret name, - as _>` (wrangler `secrets_store_secrets`), one per secret.
+ * GitHub App tokens are refreshed through the `A2A` service binding (M6-001b), which the sandbox
+ * cannot reach: it sees only hub.internal, and the hub forwards no `/internal` path.
  */
 export class Egress extends WorkerEntrypoint<Env, EgressProps> {
   override fetch(request: Request): Promise<Response> {
@@ -56,6 +61,9 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
       fetch: (req) => fetch(req, { redirect: "manual" }),
       secret: (name) => readStoreSecret(this.env, name),
       log: (entry) => console.warn(JSON.stringify(entry)),
+      refresh: (grant) => askForFresh(this.env.A2A, grant),
+      fresh: freshTokens,
+      now: Date.now,
     });
   }
 }
@@ -74,6 +82,11 @@ export interface Env {
   HTTP_TOKEN?: string;
   /** The hub Worker (service binding). Sandboxes reach it as http://hub.internal (M1A-016). */
   HUB?: Fetcher;
+  /**
+   * The hub's A2A Worker (service binding, M6-001b): the outbound handler asks it for fresh
+   * GitHub App tokens. Never routed to the sandbox. Unset: tokens last until they expire.
+   */
+  A2A?: Fetcher;
 }
 
 /**

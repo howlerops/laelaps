@@ -760,6 +760,7 @@ fn a_start_sends_the_resolved_rules_to_the_outbound_handler_and_no_key_to_the_sa
             format: "Bearer {}".into(),
             value: Some(fake_gh()),
             secret: None,
+            expires_ms: None,
         }
     );
     assert_eq!(by_id("git").format, "Basic {basic:x-access-token}");
@@ -955,6 +956,7 @@ fn the_wire_shape_matches_types_ts() {
         format: "{}".into(),
         value: None,
         secret: Some("ANTHROPIC_API_KEY".into()),
+        expires_ms: None,
     };
     assert_eq!(
         serde_json::to_value(&rule).unwrap(),
