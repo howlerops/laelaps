@@ -6070,7 +6070,6 @@ items:
       - 'A workspace made in the app with no agent picked can sign in to both Claude Code and Codex'
     verify:
       - 'cd ui && nsh test tests/workspaces.test.ts tests/workspace-screens.test.tsx'
-<<<<<<< HEAD
   - id: M2-003j
     title: 'The sign-in page says why Continue with GitHub is missing'
     milestone: M2
@@ -6130,7 +6129,6 @@ items:
     verify:
       - 'cargo test -p hub --test github_accounts --test github_app --test github_signin'
       - 'cd ui && nsh test tests/repos.test.ts tests/workspace-screens.test.tsx'
-=======
   - id: M7-012b
     title: 'First run: New workspace offers to make the sign-in home before anything else'
     milestone: M7
@@ -6147,7 +6145,6 @@ items:
       - 'With no workspace yet, New workspace offers to make home, and the made workspace opens on its Claude sign-in'
     verify:
       - 'cd ui && nsh test tests/workspace-screens.test.tsx'
->>>>>>> origin/main
   - id: M4-008
     title: 'Auto-allow presets evaluated in the sidecar'
     milestone: M4
