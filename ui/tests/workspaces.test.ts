@@ -15,7 +15,7 @@ const form = (extra: Partial<Parameters<typeof workspaceBody>[0]> = {}) => ({
 });
 
 test("a workspace with a name only: Claude Code's hosts, nothing else", () => {
-  expect(workspaceBody(form())).toEqual({ body: { name: "footer", egress: ["@claude-code"] } });
+  expect(workspaceBody(form())).toEqual({ body: { name: "footer", egress: ["@claude-code", "@openai"] } });
 });
 
 test("repos bring the GitHub App; the prompt is the task; the sign-in is login_from", () => {
@@ -34,7 +34,7 @@ test("repos bring the GitHub App; the prompt is the task; the sign-in is login_f
   expect(built).toEqual({
     body: {
       name: "footer",
-      egress: ["@claude-code"],
+      egress: ["@claude-code", "@openai"],
       repos: [{ repo: "acme/site", branch: "main", issue: 42 }, { repo: "acme/api" }],
       github: "github_app",
       task: { prompt: "Fix the footer" },
@@ -50,7 +50,7 @@ test("the agent (M4-009a): its hosts follow it, and the task names it once picke
   expect(agentEgress("claude-code")).toBe("@claude-code");
   for (const id of ["omp", "codex", "teumi"] as const) expect(agentEgress(id)).toBe("@openai");
   // None picked: as before, Claude Code's hosts and no agent named (the hub picks).
-  expect(workspaceBody(form({ prompt: "go", agent: "" }))).toEqual({ body: { name: "footer", egress: ["@claude-code"], task: { prompt: "go" } } });
+  expect(workspaceBody(form({ prompt: "go", agent: "" }))).toEqual({ body: { name: "footer", egress: ["@claude-code", "@openai"], task: { prompt: "go" } } });
   expect(workspaceBody(form({ prompt: "go", agent: "teumi" }))).toEqual({ body: { name: "footer", egress: ["@openai"], task: { prompt: "go", agent: "teumi" } } });
   expect(workspaceBody(form({ agent: "codex" }))).toEqual({ body: { name: "footer", egress: ["@openai"] } });
   expect(workspaceBody(form({ prompt: "go", agent: "claude-code", loginFrom: "ws_home" }))).toEqual({

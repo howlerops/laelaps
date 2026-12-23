@@ -308,7 +308,9 @@ export function workspaceBody(form: WorkspaceForm): { body: WorkspaceBody } | { 
     repos.push({ repo, ...(branch ? { branch } : {}), ...(issue ? { issue: Number(issue) } : {}) });
   }
   const agent = form.agent || "";
-  const body: WorkspaceBody = { name, egress: [agent ? agentEgress(agent) : CLAUDE_CODE_EGRESS] };
+  // No agent picked: the workspace may hold sign-ins for any agent (a sign-in home, M4-009b), so it
+  // reaches both Claude Code's and OpenAI's hosts.
+  const body: WorkspaceBody = { name, egress: agent ? [agentEgress(agent)] : [CLAUDE_CODE_EGRESS, OPENAI_EGRESS] };
   if (repos.length > 0) {
     body.repos = repos;
     body.github = "github_app";

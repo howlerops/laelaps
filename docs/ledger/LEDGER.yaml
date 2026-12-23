@@ -22,7 +22,7 @@ phase_order: [P0, P1, P2, P3, P4, P5, P6, P7]
 milestone_order: [M0, M1a, M1b, M2, M2b, M3, M4, M5, M5c, M5b, M6, M7] # M7 = rev 7 proposal (docs/PLAN-rev7-omp-herdr-nsh.md)
 # The current goal (docs/goals/cloud-only.md, Jacob 2026-12-19): start a task from the phone with no computer, end at one PR per
 # changed repo. These items go first, in this order, ahead of phase order.
-goal: { name: cloud-only, doc: docs/goals/cloud-only.md, order: [M4-002, M1A-010, M4-004, M1A-010b, M4-003, M6-001, M6-001b, M1A-012, M1A-011, M4-008b, M4-008c, M4-007b, M7-012a, M4-009a, M4-009b, M7-012] }
+goal: { name: cloud-only, doc: docs/goals/cloud-only.md, order: [M4-002, M1A-010, M4-004, M1A-010b, M4-003, M6-001, M6-001b, M1A-012, M1A-011, M4-008b, M4-008c, M4-007b, M7-012a, M4-009a, M4-009b, M4-009c, M7-012] }
 items:
   # ════════════════════════ M0 — foundations, specs, tracer bullet; Workspace DO + sandbox spikes ════════════════════════
   - id: M0-001
@@ -6015,6 +6015,24 @@ items:
       - 'cargo test -p runner --lib openai_borrow'
       - 'cargo test -p hub --test workspace_launch'
 
+  - id: M4-009c
+    title: 'One sign-in home for every agent: New workspace with no agent reaches both @claude-code and @openai'
+    milestone: M4
+    phase: P4
+    owner: worker
+    deps: [M4-009b]
+    status: done
+    blocked_on: null
+    evidence: 'A copy borrows Claude and ChatGPT sign-ins from one login_from source, so the source must reach both sign-in hosts. ui/hub.ts workspaceBody: with no agent picked the body sends egress ["@claude-code", "@openai"]; with an agent, that agent''s preset as before. Tests in ui/tests updated to the new default. Docs: agents-in-workspaces.md "One sign-in home for every agent".'
+    paths:
+      - 'ui/hub.ts'
+      - 'ui/tests/workspaces.test.ts'
+      - 'ui/tests/workspace-screens.test.tsx'
+      - 'docs/ops/agents-in-workspaces.md'
+    acceptance:
+      - 'A workspace made in the app with no agent picked can sign in to both Claude Code and Codex'
+    verify:
+      - 'cd ui && nsh test tests/workspaces.test.ts tests/workspace-screens.test.tsx'
   - id: M4-008
     title: 'Auto-allow presets evaluated in the sidecar'
     milestone: M4
