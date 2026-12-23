@@ -2,7 +2,30 @@
 // sign-in offered first, what a create or start came to, and the terminal's text (escape
 // sequences applied and dropped, URLs found, what a typed line sends).
 import { expect, test } from "nsh/test";
-import { AGENT_SIGN_INS, agentEgress, AGENTS, ApiError, defaultAgent, defaultLoginFrom, reachesOpenAI, startedNote, type Workspace, workspaceBody, workspaceFailure } from "../hub";
+import {
+  AGENT_SIGN_INS,
+  AGENTS,
+  agentSignin,
+  ApiError,
+  DEFAULT_AGENT,
+  DRAFT_TTL_MS,
+  defaultLoginFrom,
+  homeName,
+  ownWorkspaces,
+  reaches,
+  reachesClaude,
+  reachesOpenAI,
+  readDraft,
+  SIGNIN_PROGRAM,
+  signinHome,
+  type Signins,
+  signinSources,
+  startedNote,
+  type Workspace,
+  workspaceBody,
+  workspaceFailure,
+  writeDraft,
+} from "../hub";
 import { workspacePresence } from "../status";
 import { blankScreen, exitCode, feed, inputFrames, keyFrame, plainText, screenLinks, segments, shortUrl } from "../terminal";
 
@@ -14,7 +37,7 @@ const form = (extra: Partial<Parameters<typeof workspaceBody>[0]> = {}) => ({
   ...extra,
 });
 
-test("a workspace with a name only: Claude Code's hosts, nothing else", () => {
+test("a workspace with a name only: Claude Code's and OpenAI's hosts, nothing else", () => {
   expect(workspaceBody(form())).toEqual({ body: { name: "footer", egress: ["@claude-code", "@openai"] } });
 });
 
@@ -43,18 +66,20 @@ test("repos bring the GitHub App; the prompt is the task; the sign-in is login_f
   });
 });
 
-test("the agent (M4-009a): its hosts follow it, and the task names it once picked", () => {
+test("the agent (M4-009a, M7-012c): both presets whatever it is, and the task names it", () => {
   expect(AGENTS.map((a) => a.id)).toEqual(["claude-code", "omp", "codex", "teumi"]);
-  expect(defaultAgent("ws_home")).toBe("claude-code");
-  expect(defaultAgent("")).toBe("omp");
-  expect(agentEgress("claude-code")).toBe("@claude-code");
-  for (const id of ["omp", "codex", "teumi"] as const) expect(agentEgress(id)).toBe("@openai");
-  // None picked: as before, Claude Code's hosts and no agent named (the hub picks).
-  expect(workspaceBody(form({ prompt: "go", agent: "" }))).toEqual({ body: { name: "footer", egress: ["@claude-code", "@openai"], task: { prompt: "go" } } });
-  expect(workspaceBody(form({ prompt: "go", agent: "teumi" }))).toEqual({ body: { name: "footer", egress: ["@openai"], task: { prompt: "go", agent: "teumi" } } });
-  expect(workspaceBody(form({ agent: "codex" }))).toEqual({ body: { name: "footer", egress: ["@openai"] } });
+  expect(DEFAULT_AGENT).toBe("claude-code");
+  // The Claude plan's sign-in is Claude Code's only.
+  expect(agentSignin("claude-code")).toBe("claude");
+  for (const id of ["omp", "codex", "teumi"] as const) expect(agentSignin(id)).toBe("chatgpt");
+  expect(SIGNIN_PROGRAM).toEqual({ claude: "setup-token", chatgpt: "codex-login" });
+  const both = ["@claude-code", "@openai"];
+  // None named (the sign-in home): no agent in a task.
+  expect(workspaceBody(form({ prompt: "go", agent: "" }))).toEqual({ body: { name: "footer", egress: both, task: { prompt: "go" } } });
+  expect(workspaceBody(form({ prompt: "go", agent: "teumi" }))).toEqual({ body: { name: "footer", egress: both, task: { prompt: "go", agent: "teumi" } } });
+  expect(workspaceBody(form({ agent: "codex" }))).toEqual({ body: { name: "footer", egress: both } });
   expect(workspaceBody(form({ prompt: "go", agent: "claude-code", loginFrom: "ws_home" }))).toEqual({
-    body: { name: "footer", egress: ["@claude-code"], task: { prompt: "go", agent: "claude-code" }, login_from: "ws_home" },
+    body: { name: "footer", egress: both, task: { prompt: "go", agent: "claude-code" }, login_from: "ws_home" },
   });
 });
 
@@ -65,6 +90,66 @@ test("the other agents' sign-in programs, and which workspaces can reach them", 
   expect(reachesOpenAI({ workspace_id: "w", name: "w", egress: ["api.openai.com", "auth.openai.com", "chatgpt.com"] })).toBe(true);
   expect(reachesOpenAI({ workspace_id: "w", name: "w", egress: ["api.anthropic.com", "claude.ai"] })).toBe(false);
   expect(reachesOpenAI(null)).toBe(false);
+  expect(reachesOpenAI({ workspace_id: "w", name: "w", egress: ["@openai"] })).toBe(true);
+});
+
+test("which workspaces can reach Claude's sign-in: all of its hosts, or the preset", () => {
+  const w = (egress: string[]): Workspace => ({ workspace_id: "w", name: "w", egress });
+  expect(reachesClaude(w(["api.anthropic.com", "claude.ai", "platform.claude.com"]))).toBe(true);
+  expect(reachesClaude(w(["@claude-code"]))).toBe(true);
+  // Without platform.claude.com, the sign-in's token exchange is refused (the 403 of Dec 23).
+  expect(reachesClaude(w(["api.anthropic.com", "claude.ai"]))).toBe(false);
+  expect(reachesClaude(w(["api.openai.com", "auth.openai.com", "chatgpt.com"]))).toBe(false);
+  expect(reachesClaude(null)).toBe(false);
+  expect(reaches("claude", w(["@claude-code"]))).toBe(true);
+  expect(reaches("chatgpt", w(["@claude-code"]))).toBe(false);
+  expect(reaches("chatgpt", w(["auth.openai.com"]))).toBe(true);
+});
+
+test("the sign-in workspace: the last copied from, else home, else the first that holds a sign-in", () => {
+  const ws = (id: string, extra: Partial<Workspace> = {}): Workspace => ({ workspace_id: id, name: id, login_from: null, ...extra });
+  const none: Record<string, Signins | undefined> = {};
+  const held = (claude: boolean, chatgpt: boolean): Signins => ({ claude, chatgpt, checked_at: null });
+  // This device's last, if still listed.
+  expect(signinHome([ws("a"), ws("b", { name: "home" })], "u", "a", none)).toBe("a");
+  // The one the others copy.
+  expect(signinHome([ws("a", { login_from: "c" }), ws("c"), ws("b", { name: "home" })], "u", null, none)).toBe("c");
+  // Else the one named home.
+  expect(signinHome([ws("a"), ws("b", { name: "home" })], "u", "gone", none)).toBe("b");
+  // Else the first holding a sign-in, as far as read.
+  expect(signinHome([ws("a"), ws("b"), ws("c")], "u", null, { b: held(false, true), c: held(true, false) })).toBe("b");
+  expect(signinHome([ws("a"), ws("b")], "u", null, { a: held(false, false) })).toBe("");
+  expect(signinHome([], "u", null, none)).toBe("");
+  // Another person's are never theirs to use, even named home.
+  const theirs = ws("t", { name: "home", owner_user_id: "u_bob" });
+  expect(signinHome([theirs, ws("m", { owner_user_id: "u_ann" })], "u_ann", "t", none)).toBe("");
+  expect(ownWorkspaces([theirs, ws("m", { owner_user_id: "u_ann" }), ws("old")], "u_ann").map((w) => w.workspace_id)).toEqual(["m", "old"]);
+  // The chooser: the home and the others that hold a sign-in.
+  const list = [ws("h", { name: "home" }), ws("x"), ws("y")];
+  expect(signinSources(list, "u", "h", { x: held(true, false), y: held(false, false) }).map((w) => w.workspace_id)).toEqual(["h", "x"]);
+  expect(signinSources(list, "u", "h", {}).length).toBe(1);
+});
+
+test("the sign-in workspace's name: home, or the next free home-n", () => {
+  const ws = (name: string): Workspace => ({ workspace_id: name, name });
+  expect(homeName([])).toBe("home");
+  expect(homeName([ws("pricing")])).toBe("home");
+  expect(homeName([ws("home")])).toBe("home-2");
+  expect(homeName([ws("home"), ws("home-2"), ws("home-4")])).toBe("home-3");
+});
+
+test("the form kept for a GitHub trip comes back once, and only while fresh", () => {
+  const kept = { name: "footer", repos: [{ repo: "acme/site", branch: "main", issue: "7" }], prompt: "Fix it", loginFrom: "ws_home", agent: "codex" as const };
+  const now = 1_800_000_000_000;
+  const raw = writeDraft(kept, now);
+  expect(readDraft(raw, now + 1000)).toEqual(kept);
+  expect(readDraft(raw, now + DRAFT_TTL_MS + 1)).toBe(null);
+  expect(readDraft(null, now)).toBe(null);
+  expect(readDraft("not json", now)).toBe(null);
+  expect(readDraft(JSON.stringify({ v: 2, at: now, form: kept }), now)).toBe(null);
+  // Anything odd in it is dropped, not trusted.
+  const odd = JSON.stringify({ v: 1, at: now, form: { name: 7, repos: [null, { repo: "a/b", branch: 1 }], prompt: "p", agent: "bash" } });
+  expect(readDraft(odd, now)).toEqual({ name: "", repos: [{ repo: "", branch: "", issue: "" }, { repo: "a/b", branch: "", issue: "" }], prompt: "p", loginFrom: "", agent: "" });
 });
 
 test("what to fix first, before any request", () => {

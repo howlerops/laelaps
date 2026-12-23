@@ -958,9 +958,11 @@ M4-002 (repos: M4-003; launch with a task: M4-007b; a copied Claude login: M4-00
 | `GET /v1/workspaces/{id}` | viewer | one workspace |
 | `POST /v1/workspaces/{id}/start` | admin (a workspace with `login_from`: its owner) | as create: `201` (with `thread_id` and `task_id` when it launches the workspace's task) or `429` |
 | `DELETE /v1/workspaces/{id}` | admin; audited | stops the sandbox, revokes its credential, archives the workspace |
+| `GET /v1/workspaces/{id}/signins` | the workspace's owner (M7-012c) | `{claude, chatgpt, checked_at}`, below |
 
 A workspace is `{workspace_id, name, status, instance, egress, run_state, image_tag, created_at,
-repos, machine_id, launch_thread_id, login_from, borrows_chatgpt}`. `machine_id` is its sandbox
+repos, machine_id, launch_thread_id, owner_user_id, login_from, borrows_chatgpt}`.
+`owner_user_id` is who made it (M7-012c): only they may open its terminal or read its sign-ins. `machine_id` is its sandbox
 machine (the runner's, and the host of its threads); `launch_thread_id` is the thread of the task
 it was launched with, or `null`; `login_from` the workspace whose Claude login it copies (M4-008c),
 or `null`; `borrows_chatgpt` whether it also borrows that workspace's ChatGPT session (M4-009b).
@@ -1087,6 +1089,23 @@ or `null`; `borrows_chatgpt` whether it also borrows that workspace's ChatGPT se
   (`409`) or another owner (`403`) stops its refreshes. The audit's `workspace.login_copied` adds
   `chatgpt: true`. In a borrowing copy the terminal refuses `codex-login`, `omp-login` and
   `teumi-login` (`400`: sign in on the source); `codex-status` and `teumi-status` still run.
+
+#### Sign-ins (M7-012c)
+
+`GET /v1/workspaces/{id}/signins` answers which sign-ins a workspace keeps, for the app's New
+workspace page ("Sign-ins": Claude, ChatGPT, GitHub): `{claude: bool, chatgpt: bool, checked_at:
+ms | null}`. `claude` is the saved Claude sign-in that tasks and `login_from` copies use (the
+terminal's `setup-token` file), `chatgpt` the workspace's own ChatGPT sign-in (`codex-login`, the
+one copies borrow), `checked_at` when the Workspace DO last looked (now, while it runs; at its last
+sleep while asleep; `null` if never). The Workspace DO's `loginStatus` answers, yes or no only;
+nothing secret is returned and nothing is audited. Only the workspace's owner (`403` for anyone
+else in the org; `404` for another org's, a missing or an archived one); `502 sandbox_error` when
+the Workspace DO cannot say. A stopped workspace keeps none (its sign-ins went with the container).
+The app keeps the sign-ins in one workspace (`home`, made by its first "Sign in" with both
+`@claude-code` and `@openai`, started when stopped), opens its terminal on `setup-token` or
+`codex-login`, reads this again on the way back, and sends that workspace as `login_from`. Every
+workspace the app makes has both presets in `egress`, whatever its task's agent, and a task names
+its agent (`claude-code` unless another is picked).
 
 #### Terminal: sign in to Claude Code (M4-008b)
 

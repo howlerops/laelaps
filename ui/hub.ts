@@ -241,7 +241,15 @@ export type Workspace = {
   launch_thread_id?: string | null;
   /** The workspace whose Claude sign-in it copies at each start, or null. */
   login_from?: string | null;
+  /** Who made it: the only person who may open its terminal or read its sign-ins (M7-012c). */
+  owner_user_id?: string | null;
 };
+/** Which sign-ins a workspace holds (`GET /v1/workspaces/{id}/signins`, M7-012c): `claude`, the
+ * saved Claude sign-in tasks and copies use; `chatgpt`, its own ChatGPT sign-in (Codex's). */
+export type Signins = { claude: boolean; chatgpt: boolean; checked_at: number | null };
+/** The two sign-ins the New workspace page makes: Claude's (Claude Code) and ChatGPT's (Codex,
+ * oh-my-pi and Teumi). */
+export type SigninKind = "claude" | "chatgpt";
 /** One pull request a task opened (`GET /v1/threads/{id}/links`, §5.2d). */
 export type ThreadLink = { kind: string; url: string; repo?: string; number?: number; task_id?: string; created_at?: string };
 
@@ -262,9 +270,34 @@ export type WorkspaceForm = {
   prompt: string;
   /** A workspace id, or "" for none. */
   loginFrom: string;
-  /** The agent picked, or "" (none picked: the hub's default, and Claude Code's hosts). */
+  /** The agent the task runs, named in the task; "" or none leaves it to the hub. */
   agent?: AgentId | "";
 };
+
+/** How long a New workspace form kept for a GitHub connect (a full-page trip) is restored. */
+export const DRAFT_TTL_MS = 30 * 60 * 1000;
+/** The New workspace form as kept in storage while the page goes to GitHub and back (M7-012c). */
+export function writeDraft(form: WorkspaceForm, at: number): string {
+  return JSON.stringify({ v: 1, at, form });
+}
+/** A kept form, or null when there is none, it is not one, or it is older than DRAFT_TTL_MS. */
+export function readDraft(raw: string | null, now: number): WorkspaceForm | null {
+  try {
+    const kept = JSON.parse(raw ?? "null") as { v?: unknown; at?: unknown; form?: Record<string, unknown> } | null;
+    if (!kept || kept.v !== 1 || typeof kept.at !== "number" || now - kept.at > DRAFT_TTL_MS || kept.at - now > 60_000) return null;
+    const f = kept.form && typeof kept.form === "object" ? kept.form : {};
+    const text = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : "");
+    const rows = Array.isArray(f.repos) ? (f.repos as unknown[]).slice(0, 10) : [];
+    const repos = rows.map((r) => {
+      const row = r && typeof r === "object" ? (r as Record<string, unknown>) : {};
+      return { repo: text(row.repo, 200), branch: text(row.branch, 200), issue: text(row.issue, 20) };
+    });
+    const agent = AGENTS.find((a) => a.id === f.agent)?.id ?? "";
+    return { name: text(f.name, 200), repos, prompt: text(f.prompt, 40_000), loginFrom: text(f.loginFrom, 100), agent };
+  } catch {
+    return null;
+  }
+}
 
 /** Claude Code's hosts (the hub's `@claude-code` egress preset), for its sign-in and its work. */
 export const CLAUDE_CODE_EGRESS = "@claude-code";
@@ -280,15 +313,12 @@ export const AGENTS: { id: AgentId; label: string }[] = [
   { id: "codex", label: "Codex" },
   { id: "teumi", label: "Teumi" },
 ];
-/** The agent a task runs when none is picked: Claude Code on a copied sign-in, else the hub's
- * default (`omp`, the sandbox image's harness). */
-export function defaultAgent(loginFrom: string): AgentId {
-  return loginFrom ? "claude-code" : "omp";
-}
-/** The egress preset an agent needs for its sign-in and its work. */
-export function agentEgress(agent: AgentId): string {
-  return agent === "claude-code" ? CLAUDE_CODE_EGRESS : OPENAI_EGRESS;
-}
+/** The agent New workspace shows picked, and sends, until another is picked: Claude Code, on
+ * the Claude plan's sign-in (M7-012c). */
+export const DEFAULT_AGENT: AgentId = "claude-code";
+/** The sign-in an agent runs on: Claude Code on the Claude plan's, the others on ChatGPT's. The
+ * Claude plan's sign-in is Claude Code's only. */
+export const agentSignin = (agent: AgentId): SigninKind => (agent === "claude-code" ? "claude" : "chatgpt");
 export const agentLabel = (id: string | null | undefined) => AGENTS.find((a) => a.id === id)?.label ?? id ?? "";
 const REPO = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
 
@@ -308,9 +338,9 @@ export function workspaceBody(form: WorkspaceForm): { body: WorkspaceBody } | { 
     repos.push({ repo, ...(branch ? { branch } : {}), ...(issue ? { issue: Number(issue) } : {}) });
   }
   const agent = form.agent || "";
-  // No agent picked: the workspace may hold sign-ins for any agent (a sign-in home, M4-009b), so it
-  // reaches both Claude Code's and OpenAI's hosts.
-  const body: WorkspaceBody = { name, egress: agent ? [agentEgress(agent)] : [CLAUDE_CODE_EGRESS, OPENAI_EGRESS] };
+  // Every workspace made here reaches both Claude Code's and OpenAI's hosts (M7-012c), so either
+  // sign-in works in it and any agent can run there; the agent picks only what runs the task.
+  const body: WorkspaceBody = { name, egress: [CLAUDE_CODE_EGRESS, OPENAI_EGRESS] };
   if (repos.length > 0) {
     body.repos = repos;
     body.github = "github_app";
@@ -416,6 +446,11 @@ export type TerminalProgram =
   | "teumi-login"
   | "teumi-status";
 
+/** The terminal program each sign-in on New workspace runs (M7-012c): Claude's `setup-token` (one
+ * sign-in round makes the one-year sign-in that tasks and copies use) and Codex's ChatGPT sign-in
+ * (the one copies borrow, for Codex, oh-my-pi and Teumi). */
+export const SIGNIN_PROGRAM: Record<SigninKind, TerminalProgram> = { claude: "setup-token", chatgpt: "codex-login" };
+
 /** The sign-in programs of the agents other than Claude Code, as the Workspace page lists them. */
 export const AGENT_SIGN_INS: { agent: AgentId; program: TerminalProgram; title: string; detail: string }[] = [
   { agent: "codex", program: "codex-login", title: "Sign in to Codex", detail: "Codex's own sign-in, with your ChatGPT account" },
@@ -426,7 +461,59 @@ export const AGENT_SIGN_INS: { agent: AgentId; program: TerminalProgram; title: 
 ];
 
 /** Whether a workspace can reach OpenAI's sign-in (it was made with `@openai`). */
-export const reachesOpenAI = (w: Workspace | null | undefined) => (w?.egress ?? []).includes("auth.openai.com");
+export const reachesOpenAI = (w: Workspace | null | undefined) => {
+  const egress = w?.egress ?? [];
+  return egress.includes(OPENAI_EGRESS) || egress.includes("auth.openai.com");
+};
+/** Claude's hosts that Claude Code's sign-in needs (the `@claude-code` preset): its token
+ * exchange goes to platform.claude.com. */
+const CLAUDE_HOSTS = ["api.anthropic.com", "claude.ai", "platform.claude.com"];
+/** Whether a workspace can reach Claude's sign-in: the `@claude-code` preset, or all its hosts. */
+export const reachesClaude = (w: Workspace | null | undefined) => {
+  const egress = w?.egress ?? [];
+  return egress.includes(CLAUDE_CODE_EGRESS) || CLAUDE_HOSTS.every((h) => egress.includes(h));
+};
+/** Whether a workspace can reach the sign-in of `kind`. */
+export const reaches = (kind: SigninKind, w: Workspace | null | undefined) => (kind === "claude" ? reachesClaude(w) : reachesOpenAI(w));
+
+/** `GET /v1/workspaces/{id}/signins` (M7-012c): the owner's sign-ins kept in the workspace. */
+export async function getSignins(id: string): Promise<Signins> {
+  const answer = await request<Partial<Signins> | null>("GET", `/v1/workspaces/${encodeURIComponent(id)}/signins`);
+  return { claude: answer?.claude === true, chatgpt: answer?.chatgpt === true, checked_at: typeof answer?.checked_at === "number" ? answer.checked_at : null };
+}
+
+/** The name of the workspace that keeps the sign-ins (M4-009c): the first-run one is made so. */
+export const HOME_NAME = "home";
+
+/** The workspace the New workspace page keeps the sign-ins in (M7-012c), among the caller's own
+ * (`me`; a hub that does not say whose a workspace is: any): the one this device copied from
+ * last, or that the others copy (defaultLoginFrom), if still listed; else the one named `home`;
+ * else the first that holds a sign-in (`signins`, as far as read). "" for none: the page makes
+ * `home` when a sign-in starts. */
+export function signinHome(list: Workspace[], me: string | null | undefined, last: string | null, signins: Record<string, Signins | undefined>): string {
+  const mine = ownWorkspaces(list, me);
+  const first = defaultLoginFrom(mine, last);
+  if (first) return first;
+  const named = mine.find((w) => w.name === HOME_NAME);
+  if (named) return named.workspace_id;
+  return mine.find((w) => signins[w.workspace_id]?.claude || signins[w.workspace_id]?.chatgpt)?.workspace_id ?? "";
+}
+/** The caller's own workspaces: only theirs hold sign-ins they may use. */
+export const ownWorkspaces = (list: Workspace[], me: string | null | undefined) => list.filter((w) => !w.owner_user_id || !me || w.owner_user_id === me);
+/** The workspaces the "Sign-ins from" chooser offers: the home, and the caller's others that hold a
+ * sign-in. The chooser shows only when there are two or more. */
+export function signinSources(list: Workspace[], me: string | null | undefined, home: string, signins: Record<string, Signins | undefined>): Workspace[] {
+  return ownWorkspaces(list, me).filter((w) => w.workspace_id === home || signins[w.workspace_id]?.claude || signins[w.workspace_id]?.chatgpt);
+}
+/** The name of the sign-in workspace the page makes: `home`, or `home-2`, `home-3`… when the name
+ * is taken (by one that cannot reach the sign-in wanted). */
+export function homeName(list: Workspace[]): string {
+  const names = new Set(list.map((w) => w.name));
+  if (!names.has(HOME_NAME)) return HOME_NAME;
+  let n = 2;
+  while (names.has(`${HOME_NAME}-${n}`)) n += 1;
+  return `${HOME_NAME}-${n}`;
+}
 
 /** `POST /v1/threads`: a new task in a running workspace, on its sandbox machine, in /workspace,
  * with `agent` (signed in there, or with a model key). Resolves to the thread's id. */

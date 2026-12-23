@@ -55,6 +55,8 @@ pub fn routes() -> Router<AppState> {
             "/v1/workspaces/{workspace_id}/terminal-ticket",
             any(forward),
         )
+        // Which sign-ins a workspace holds (M7-012c, `workspaces::login::signins`).
+        .route("/v1/workspaces/{workspace_id}/signins", any(forward))
         // Workspace checkpoints (M1A-012, `checkpoints`).
         .route("/v1/workspaces/{workspace_id}/checkpoints", any(forward))
         .route(

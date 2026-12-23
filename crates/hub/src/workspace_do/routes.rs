@@ -19,6 +19,7 @@
 //!
 //! | `POST /v1/workspaces/{id}/terminal-ticket`     | session token, the workspace's owner: a one-use ticket for the terminal below (M4-008b) |
 //! | `GET /v1/workspaces/{id}/terminal?program=&cols=&rows=[&ticket=]` (WebSocket) | session token or ticket, the workspace's owner; audited: Claude Code's own sign-in and sessions in a pseudo-terminal as `harness` (M4-008b, `workspaces::terminal`) |
+//! | `GET /v1/workspaces/{id}/signins`             | session token, the workspace's owner: `{claude, chatgpt, checked_at}`, yes or no only (M7-012c, `workspaces::login::signins`) |
 //!
 //! | `POST /internal/workspaces/{id}/wake` `{org_id, machine_id}` | none: only the hub's Machine DO reaches it (this Worker has no public URL and the hub forwards no `/internal` path); wakes the sleeping workspace of a sandbox machine a command was queued for, as its owner (M1A-010b) |
 //! | `POST /internal/workspaces/{id}/borrow` `{org_id, copy, wake}` | none: only the Workspace Worker's DOs reach it (its `A2A` binding); whether `copy` may borrow this workspace's ChatGPT session now, and with `wake` wakes it if asleep (M4-009b, `workspaces::login::borrow_check`) |
@@ -76,6 +77,7 @@ pub fn workspace_routes() -> Router<AppState> {
             "/v1/workspaces/{workspace_id}/terminal-ticket",
             post(terminal_ticket),
         )
+        .route("/v1/workspaces/{workspace_id}/signins", get(signins))
         .route(
             "/v1/workspaces/{workspace_id}/credentials",
             get(credentials),
@@ -431,6 +433,33 @@ async fn terminal_ticket(
     }
     .await;
     respond_with(result)
+}
+
+/// `GET /v1/workspaces/{id}/signins` (M7-012c): which sign-ins the workspace holds, for its owner
+/// (`workspaces::login::signins`).
+#[worker::send]
+async fn signins(
+    State(env): State<AppState>,
+    Path(workspace_id): Path<String>,
+    req: Request,
+) -> Response {
+    let headers = req.headers().clone();
+    let result = async {
+        let database = database(&env)?;
+        let db = D1::new(&database);
+        let caller = caller(&db, &headers).await?;
+        let object =
+            crate::workspace_do::credential::workspace_object(&caller.org_id, &workspace_id);
+        crate::workspaces::login::signins(
+            &db,
+            &caller,
+            &workspace_id,
+            &crate::workspace_do::binding::WorkspaceDoBinding::new(&env, &object),
+        )
+        .await
+    }
+    .await;
+    respond(result, StatusCode::OK)
 }
 
 /// `GET /v1/workspaces/{id}/terminal` (M4-008b, `workspaces::terminal`): checks the caller is the

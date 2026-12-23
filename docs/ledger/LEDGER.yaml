@@ -6145,6 +6145,42 @@ items:
       - 'With no workspace yet, New workspace offers to make home, and the made workspace opens on its Claude sign-in'
     verify:
       - 'cd ui && nsh test tests/workspace-screens.test.tsx'
+  - id: M7-012c
+    title: 'New workspace holds every sign-in: Claude, ChatGPT and GitHub, with the repo picker; every workspace reaches both Claude''s and OpenAI''s hosts'
+    milestone: M7
+    phase: P4
+    owner: worker
+    deps: [M7-012b, M6-001c, M4-009c]
+    status: done
+    blocked_on: null
+    evidence: 'Jacob 2026-12-23, first try from the phone: New workspace offered only None under "Use my Claude sign-in from", the Claude sign-in lived on a workspace he had to know to make, and a workspace made with oh-my-pi, Codex or Teumi reached only OpenAI''s hosts, so Sign in to Claude there was refused by our own egress filter (403 at platform.claude.com). He asked for one page with all the auth, showing what is connected and what is missing. Built: A2A Worker route GET /v1/workspaces/{id}/signins (the owner only: 403 for other members, 404 for another org''s, missing or archived; {claude, chatgpt, checked_at} from the Workspace DO''s loginStatus, yes or no only, not audited; 502 when the DO cannot say), forwarded by the hub with one route line; LoginKinds carries checkedAt; terminal::owned shared with the terminal''s check; workspaces now read back owner_user_id. App: New workspace opens with Sign-ins, three rows (Claude: Claude Code on the Claude plan; ChatGPT: Codex, oh-my-pi, Teumi; GitHub: PR 121''s accounts, Connect GitHub, Use another account and install links moved there), each Connected or Not connected with its action. The sign-ins live in one sign-in workspace: the one this device copied from last or the others copy, else the one named home, else the first of the caller''s own holding a sign-in; with none (or none that reaches the sign-in wanted) Sign in makes home (or home-2…) with both presets, no repos and no agent; a stopped one is started and waited for ("Starting your sign-in workspace…", up to 90 s). Then the terminal opens on setup-token (Claude) or codex-login (ChatGPT) with back: new-workspace; its back button, and a clean exit after 1.5 s, return to New workspace, which reads the sign-ins again and says "Claude connected." or "Claude sign-in didn''t finish. Try again." (ChatGPT alike). The form (name, repo rows, task, agent, picked source) is module state kept across the terminal trip, and saved to storage before the GitHub connect redirect and restored once on return (30-minute limit), which PR 121 lost. The found or made home is login_from without asking; "Sign-ins from" shows only with two or more holding sign-ins. Under the agent picker: whether its sign-in is ready (Claude Code needs Claude''s, the others ChatGPT''s), with that sign-in''s button when not; a task whose agent lacks its sign-in is stopped with a line before any request. Claude Code is the default shown and sent (task.agent always set with a task). Egress is always [@claude-code, @openai] from this page. PR 119''s Make home note is gone. Workspace page: Claude programs only where it reaches Claude''s hosts (all of api.anthropic.com, claude.ai, platform.claude.com, or @claude-code), OpenAI programs only where it reaches OpenAI''s, else one note pointing to New workspace. Terminal: setup-token''s help no longer says "second" link. Tests: hub workspace_launch a_workspaces_signins_are_yes_or_no_for_its_owner_only (owner yes/no and checked_at, 403 member without asking the DO, 404 other org/missing/archived, 502, nothing audited); all hub tests pass (654); clippy native and wasm32 (hub, a2a-worker) clean; cargo fmt; hub wasm gzip 1,025,465 (worker-build wasm-release, custom sections stripped; index.js 9,717 more), under 1,048,576. UI tests written (not run): workspace-screens.test.tsx first visit at 1440 and 390 wide (all Not connected, Sign in to Claude makes home with both presets, opens setup-token with a ticket, back keeps the form and shows Connected, create copies home), a sign-in that did not finish, an existing stopped home started then codex-login, a home that cannot reach Claude makes home-2, the agent note and its button (phone), both presets for any agent with task.agent, the Sign-ins from chooser, the GitHub return restoring the form, an OpenAI-only workspace page hiding the Claude programs (both widths), and the existing tests updated; workspaces.test.ts for reachesClaude, signinHome, signinSources, homeName, readDraft/writeDraft. Not run: nsh check/test (nsh is not installed here; the changed UI files were only type-checked with tsc --strict against a hand-typed nsh stub, CI''s ui job runs both); saving the form before the GitHub redirect is not screen-tested (it needs the hub''s own web page), only its restore and the helpers; no live hub, Workspace DO or real sign-in. Not built: the optional Claude API key field for oh-my-pi and Teumi (a key bound on api.anthropic.com replaces the copied Claude sign-in''s header in that workspace, so later Claude Code tasks there would bill per use; left for the API-key test).'
+    paths:
+      - 'crates/hub/src/workspaces/login.rs'
+      - 'crates/hub/src/workspaces/terminal.rs'
+      - 'crates/hub/src/workspaces/create.rs'
+      - 'crates/hub/src/workspace_do/mod.rs'
+      - 'crates/hub/src/workspace_do/binding.rs'
+      - 'crates/hub/src/workspace_do/routes.rs'
+      - 'crates/hub/src/a2a/forward.rs'
+      - 'crates/hub/tests/workspace_launch.rs'
+      - 'ui/hub.ts'
+      - 'ui/store.ts'
+      - 'ui/App.tsx'
+      - 'ui/screens/Workspaces.tsx'
+      - 'ui/screens/Terminal.tsx'
+      - 'ui/tests/workspaces.test.ts'
+      - 'ui/tests/workspace-screens.test.tsx'
+      - 'docs/specs/client-api.md'
+      - 'docs/ops/harness-login.md'
+      - 'docs/ops/agents-in-workspaces.md'
+    acceptance:
+      - 'New workspace shows Claude, ChatGPT and GitHub as connected or not, each with its action, and the repo picker'
+      - 'Sign in makes or starts the sign-in workspace, opens its terminal on setup-token or codex-login, and comes back to New workspace with the form kept and the new state shown'
+      - 'Every workspace New workspace makes reaches both Claude''s and OpenAI''s hosts; the task names its agent'
+      - 'GET /v1/workspaces/{id}/signins answers yes or no to the owner only'
+    verify:
+      - 'cargo test -p hub --test workspace_launch'
+      - 'cd ui && nsh test tests/workspaces.test.ts tests/workspace-screens.test.tsx'
   - id: M4-008
     title: 'Auto-allow presets evaluated in the sidecar'
     milestone: M4

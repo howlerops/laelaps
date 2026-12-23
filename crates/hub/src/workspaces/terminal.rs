@@ -114,6 +114,23 @@ pub async fn authorize(
     caller: &Principal,
     workspace_id: &str,
 ) -> Result<(), ApiError> {
+    owned(
+        db,
+        caller,
+        workspace_id,
+        "only the workspace's owner may open its terminal: a sign-in there is that person's own account",
+    )
+    .await
+}
+
+/// Checks that `caller` owns the cloud workspace `workspace_id` (as [`authorize`]), with
+/// `refusal` as the `403`'s message. Also for its sign-ins (`login::signins`, M7-012c).
+pub async fn owned(
+    db: &impl Db,
+    caller: &Principal,
+    workspace_id: &str,
+    refusal: &str,
+) -> Result<(), ApiError> {
     caller.require(Role::Viewer)?;
     let rows = db
         .query(
@@ -128,11 +145,7 @@ pub async fn authorize(
         .filter(|row| row.get("status").and_then(Value::as_str) != Some("archived"))
         .ok_or_else(|| ApiError::new(404, "not_found", "no such workspace"))?;
     if row.get("owner_user_id").and_then(Value::as_str) != Some(caller.user_id.as_str()) {
-        return Err(ApiError::new(
-            403,
-            "forbidden",
-            "only the workspace's owner may open its terminal: a sign-in there is that person's own account",
-        ));
+        return Err(ApiError::new(403, "forbidden", refusal.to_owned()));
     }
     Ok(())
 }

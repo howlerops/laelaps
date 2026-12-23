@@ -3,19 +3,26 @@
 // the phone; the checkpoint timeline, files, preview and a full terminal are M7-012.
 //
 //   Workspaces:      each workspace with its run state and repos; "New workspace" for admins.
-//   New workspace:   a name, one or more repos (picked from the repos the person's connected GitHub
-//                    accounts reach, M6-001c, or typed as owner/name; a branch from the repo's list or
-//                    typed; an optional issue), the connected accounts with "Connect GitHub", "Use
-//                    another account", "Install on another account or org" and, where the app covers
-//                    only some of an account's repos, "Add repos on GitHub"; an optional
-//                    task prompt, "Use my Claude sign-in from" (`login_from`) and the agent (M4-009a:
-//                    Claude Code, oh-my-pi, Codex or Teumi; Claude Code with a sign-in, else the
-//                    hub's default). Repos bring the GitHub App (`github: "github_app"`); egress
-//                    follows the agent (`@claude-code` or `@openai`; Claude Code's hosts until one is
-//                    picked). A 429 is the account's queue: the workspace's page says its place.
+//   New workspace:   "Sign-ins" first (M7-012c): Claude (Claude Code, on the Claude plan), ChatGPT
+//                    (Codex, oh-my-pi, Teumi) and GitHub, each connected or not, with its action.
+//                    The Claude and ChatGPT sign-ins live in one sign-in workspace (`home`, made by
+//                    the first "Sign in"; started when it is not running); "Sign in" opens its
+//                    terminal on `setup-token` or `codex-login` and comes back here, the form kept.
+//                    GitHub: the connected accounts with "Connect GitHub", "Use another account",
+//                    "Install on another account or org" and, where the app covers only some of an
+//                    account's repos, "Add repos on GitHub" (the form is kept across the trip).
+//                    Then a name, one or more repos (picked from the repos the connected GitHub
+//                    accounts reach, M6-001c, or typed as owner/name; a branch from the repo's list
+//                    or typed; an optional issue), an optional task prompt and the agent (M4-009a:
+//                    Claude Code, the default, sent with the task; oh-my-pi, Codex or Teumi), with
+//                    whether its sign-in is ready. The sign-in workspace is `login_from`; "Sign-ins
+//                    from" shows only when there are two to pick from. Repos bring the GitHub App
+//                    (`github: "github_app"`); egress is always both `@claude-code` and `@openai`.
+//                    A 429 is the account's queue: the workspace's page says its place.
 //   A workspace:     its state, the task and its pull requests, the Claude Code programs of its
-//                    terminal (sign in, save the sign-in for tasks, status), the other agents'
-//                    ChatGPT sign-ins (M4-009a: Codex, oh-my-pi, Teumi) and a new task here with any
+//                    terminal (sign in, save the sign-in for tasks, status) where it reaches
+//                    Claude's hosts, the other agents' ChatGPT sign-ins (M4-009a: Codex, oh-my-pi,
+//                    Teumi) where it reaches OpenAI's, and a new task here with any
 //                    of them, its repos, Start for a queued or stopped one, and Archive behind a
 //                    confirm dialog.
 //
@@ -31,16 +38,28 @@ import {
   type AgentId,
   agentLabel,
   AGENTS,
+  agentSignin,
   ApiError,
   archiveWorkspace,
   createWorkspace,
-  defaultAgent,
-  defaultLoginFrom,
+  DEFAULT_AGENT,
+  getSignins,
   getWorkspace,
+  HOME_NAME,
+  homeName,
   hub,
   listWorkspaces,
+  ownWorkspaces,
+  reaches,
+  reachesClaude,
   reachesOpenAI,
+  readDraft,
   session,
+  SIGNIN_PROGRAM,
+  type SigninKind,
+  signinHome,
+  type Signins,
+  signinSources,
   startedNote,
   startTask,
   startWorkspace,
@@ -50,6 +69,8 @@ import {
   type Workspace,
   workspaceBody,
   workspaceFailure,
+  type WorkspaceForm,
+  writeDraft,
 } from "../hub";
 import {
   branchChoices,
@@ -65,14 +86,12 @@ import {
   type RepoList,
   repoListFailure,
 } from "../repos";
-import { age, workspacePresence } from "../status";
+import { age, type Status, workspacePresence } from "../status";
 import { go, workspaceNote } from "../store";
 
 const POLL_MS = 5000;
 /** The workspace whose sign-in this device last copied, offered first next time. */
 const LAST_LOGIN_KEY = "laelaps.workspaces.login_from";
-/** The name of the workspace the first-run note makes: the one sign-in home (M4-009c). */
-const HOME_NAME = "home";
 
 /** Workspaces the screens have seen, for names (the sign-in picker, "Sign-in from"). */
 const known = signal<Workspace[]>([]);
@@ -205,19 +224,103 @@ type RepoRow = ReturnType<typeof makeRow>;
 const SUGGESTIONS = 5;
 /** Branches offered under a row. */
 const BRANCH_CHOICES = 6;
+/** The New workspace form kept in storage for a GitHub connect (a full-page trip), M7-012c. */
+const DRAFT_KEY = "laelaps.workspaces.draft";
+/** The caller's own workspaces whose sign-ins the page reads, at most. */
+const SIGNIN_READS = 12;
+/** How long the page waits for a sign-in workspace to run, and how often it looks. */
+const START_WAIT_MS = 90_000;
+const START_POLL_MS = 1500;
+
+/** The form, kept outside the page (M7-012c) so a trip to the terminal for a sign-in, and back,
+ * keeps what was typed. A visit from anywhere else starts it afresh. */
+const draft = {
+  name: signal(""),
+  rows: signal<RepoRow[]>([makeRow()]),
+  prompt: signal(""),
+  /** The workspace picked under "Sign-ins from", or "" for the page's own choice. */
+  loginFrom: signal(""),
+  agent: signal<AgentId>(DEFAULT_AGENT),
+};
+/** Set on the way to the terminal: the next New workspace keeps the form. */
+let keepDraft = false;
+/** The sign-in the person went to the terminal for, checked once on the way back. */
+let pendingSignin: { id: string; kind: SigninKind } | null = null;
+
+const formOf = (): WorkspaceForm => ({
+  name: draft.name(),
+  repos: draft.rows().map((r) => ({ repo: r.repo(), branch: r.branch(), issue: r.issue() })),
+  prompt: draft.prompt(),
+  loginFrom: draft.loginFrom(),
+  agent: draft.agent(),
+});
+function setForm(form: WorkspaceForm): void {
+  draft.name.set(form.name);
+  const rows = form.repos.map((r) => {
+    const row = makeRow();
+    row.repo.set(r.repo);
+    row.branch.set(r.branch);
+    row.issue.set(r.issue);
+    return row;
+  });
+  draft.rows.set(rows.length > 0 ? rows : [makeRow()]);
+  draft.prompt.set(form.prompt);
+  draft.loginFrom.set(form.loginFrom);
+  draft.agent.set(form.agent || DEFAULT_AGENT);
+}
+const resetForm = () => setForm({ name: "", repos: [], prompt: "", loginFrom: "", agent: DEFAULT_AGENT });
+
+/** What a sign-in row shows: connected, not connected, still being read, or unreadable. */
+type SigninState = "on" | "off" | "checking" | "unknown";
+const STATE_LABEL: Record<SigninState, string> = { on: "Connected", off: "Not connected", checking: "Checking…", unknown: "Couldn't check" };
+const STATE_DOT: Record<SigninState, Status> = { on: "done", off: "offline", checking: "idle", unknown: "failed" };
+const KIND_NAME: Record<SigninKind, string> = { claude: "Claude", chatgpt: "ChatGPT" };
+const KIND_ACTION: Record<SigninKind, string> = { claude: "Sign in to Claude", chatgpt: "Sign in with ChatGPT" };
+/** A workspace's sign-ins as read: the answer, or still being read, or unreadable. */
+type Read = Signins | "checking" | "unknown";
+
+/** One row of New workspace's "Sign-ins": what it is for, its state, then its actions. */
+function SigninRow(props: { testID: string; title: string; detail: string; state: SigninState; children?: unknown }) {
+  return (
+    <View testID={props.testID} class="gap-2 border-t border-border p-3 first:border-t-0">
+      <View class="flex-row flex-wrap items-center gap-x-3 gap-y-1">
+        <View class="min-w-40 flex-1 gap-0.5">
+          <Text class="text-body font-medium text-foreground">{props.title}</Text>
+          <Text class="text-meta text-muted-foreground">{props.detail}</Text>
+        </View>
+        <View class="flex-row items-center gap-1.5">
+          <StatusDot status={STATE_DOT[props.state]} label={STATE_LABEL[props.state]} />
+          <Text testID={`${props.testID}-state`} accessibilityLabel={`${props.title}: ${STATE_LABEL[props.state]}`} class="text-meta text-foreground">
+            {STATE_LABEL[props.state]}
+          </Text>
+        </View>
+      </View>
+      {props.children}
+    </View>
+  );
+}
 
 export function NewWorkspace() {
-  const name = signal("");
-  const rows = signal<RepoRow[]>([makeRow()]);
-  const prompt = signal("");
-  const loginFrom = signal("");
-  /** The agent picked, or "" until one is: then the default for the sign-in shows as chosen. */
-  const agent = signal<AgentId | "">("");
-  const sources = signal<Workspace[]>([]);
-  /** The list has come back: until then the first-run note stays hidden. */
+  if (!keepDraft) resetForm();
+  keepDraft = false;
+  const returned = pendingSignin;
+  pendingSignin = null;
+  const { name, rows, prompt, loginFrom, agent } = draft;
+  const me = session()?.user?.id ?? null;
+  /** The org's workspaces, and this device's last sign-in source. */
+  const list = signal<Workspace[]>([]);
+  const last = signal<string | null>(null);
+  /** The list has come back: until then the sign-ins read "Checking…". */
   const loaded = signal(false);
+  /** The sign-ins of the caller's own workspaces, by id. */
+  const reads = signal<Record<string, Read>>({});
   const message = signal("");
   const busy = signal(false);
+  /** A sign-in on its way: what the page is doing ("Starting your sign-in workspace…"). */
+  const signinStep = signal("");
+  const signinKind = signal<SigninKind | "">("");
+  const signinMessage = signal("");
+  const signinNote = signal("");
   /** The repos the person's connected GitHub accounts reach (M6-001c), and why not when not. */
   const github = signal<RepoList | null>(null);
   const githubError = signal("");
@@ -231,9 +334,81 @@ export function NewWorkspace() {
   });
   const repoList = () => github()?.repos ?? [];
   const accounts = () => github()?.accounts ?? [];
+
+  // ---- the sign-ins ----
+  const answered = (): Record<string, Signins | undefined> => {
+    const out: Record<string, Signins | undefined> = {};
+    for (const [id, read] of Object.entries(reads())) if (typeof read === "object") out[id] = read;
+    return out;
+  };
+  const home = () => signinHome(list(), me, last(), answered());
+  /** Where this workspace's sign-ins come from: the one picked, if still the caller's, else the home. */
+  const source = () => {
+    const picked = loginFrom();
+    return picked && ownWorkspaces(list(), me).some((w) => w.workspace_id === picked) ? picked : home();
+  };
+  const sourceOf = () => list().find((w) => w.workspace_id === source()) ?? null;
+  const sources = () => signinSources(list(), me, source(), answered());
+  const stateOf = (kind: SigninKind): SigninState => {
+    if (!loaded()) return "checking";
+    const id = source();
+    if (!id) return "off";
+    const read = reads()[id];
+    if (read === undefined || read === "checking") return "checking";
+    if (read === "unknown") return "unknown";
+    return read[kind] ? "on" : "off";
+  };
+  const githubState = (): SigninState => {
+    if (!github()) return "checking";
+    return accounts().some((a) => a.connected) ? "on" : "off";
+  };
+  const readSignins = async (id: string): Promise<Signins | null> => {
+    reads.set({ ...reads(), [id]: "checking" });
+    try {
+      const answer = await getSignins(id);
+      if (alive) reads.set({ ...reads(), [id]: answer });
+      return answer;
+    } catch {
+      if (alive) reads.set({ ...reads(), [id]: "unknown" });
+      return null;
+    }
+  };
+  const listed = (w: Workspace) => {
+    const next = [...list().filter((x) => x.workspace_id !== w.workspace_id), w];
+    list.set(next);
+    known.set(next);
+  };
+
+  // ---- GitHub ----
+  /** Loads the branches of the repo a row names, once per repo; the default goes in an empty
+   * branch field. */
+  const loadBranches = (row: RepoRow, repo: GithubRepo) => {
+    if (row.branchesFor() === repo.repo) return;
+    row.branchesFor.set(repo.repo);
+    row.branches.set(null);
+    if (!row.branch() && repo.default_branch) row.branch.set(repo.default_branch);
+    void listBranches(repo.repo).then(
+      (branches) => {
+        // Kept even when the page was left meanwhile: the row is the form's, kept for the way back.
+        if (row.branchesFor() !== repo.repo) return;
+        row.branches.set(branches);
+        if (!row.branch() && branches.default_branch) row.branch.set(branches.default_branch);
+      },
+      () => {},
+    );
+  };
+  /** Each row whose repo is one of the connected accounts' gets its branches. */
+  const loadAllBranches = () => {
+    for (const row of rows()) {
+      const found = findRepo(repoList(), row.repo());
+      if (found) loadBranches(row, found);
+    }
+  };
   void listGithubRepos().then(
-    (list) => {
-      if (alive) github.set(list);
+    (repos) => {
+      if (!alive) return;
+      github.set(repos);
+      loadAllBranches();
     },
     (error) => {
       if (!alive) return;
@@ -251,33 +426,23 @@ export function NewWorkspace() {
     const at = (hub() ?? "").replace(/^https?:\/\//, "");
     linkOff.set(at ? `Connect GitHub accounts on the hub's own web page, ${at}.` : "Connect GitHub accounts on the hub's own web page.");
   }
-  /** Connects a GitHub account (GitHub's account picker when one is connected already); the
-   * return comes back here. */
+  /** Connects a GitHub account (GitHub's account picker when one is connected already). The page
+   * leaves for GitHub, so the form is kept in storage first, and restored on the return here. */
   const connect = () => {
     githubNote.set("");
     linkNote.set("");
-    void startGithub(hub() ?? "", true, { selectAccount: accounts().length > 0, back: "new-workspace" }).catch((error) => {
-      if (alive) linkNote.set(githubFailure(error));
-    });
+    void (async () => {
+      await Storage.setItem(DRAFT_KEY, writeDraft(formOf(), Date.now()));
+      try {
+        await startGithub(hub() ?? "", true, { selectAccount: accounts().length > 0, back: "new-workspace" });
+      } catch (error) {
+        await Storage.removeItem(DRAFT_KEY);
+        if (alive) linkNote.set(githubFailure(error));
+      }
+    })();
   };
   const open = (url: string | null | undefined) => {
     if (url) void openUrl(url).catch(() => {});
-  };
-  /** Loads the branches of the repo a row names, once per repo; the default goes in an empty
-   * branch field. */
-  const loadBranches = (row: RepoRow, repo: GithubRepo) => {
-    if (row.branchesFor() === repo.repo) return;
-    row.branchesFor.set(repo.repo);
-    row.branches.set(null);
-    if (!row.branch() && repo.default_branch) row.branch.set(repo.default_branch);
-    void listBranches(repo.repo).then(
-      (list) => {
-        if (!alive || row.branchesFor() !== repo.repo) return;
-        row.branches.set(list);
-        if (!row.branch() && list.default_branch) row.branch.set(list.default_branch);
-      },
-      () => {},
-    );
   };
   const typeRepo = (row: RepoRow, text: string) => {
     row.repo.set(text);
@@ -289,31 +454,139 @@ export function NewWorkspace() {
     if (row.branchesFor() !== repo.repo) row.branch.set("");
     loadBranches(row, repo);
   };
+
+  // ---- loading ----
   void (async () => {
     try {
-      const [list, last] = await Promise.all([listWorkspaces(), Storage.getItem(LAST_LOGIN_KEY)]);
+      const [all, lastId, kept] = await Promise.all([listWorkspaces(), Storage.getItem(LAST_LOGIN_KEY), Storage.getItem(DRAFT_KEY)]);
       if (!alive) return;
-      known.set(list);
-      sources.set(list);
-      loginFrom.set(defaultLoginFrom(list, last));
+      // Back from GitHub: the form as it was, once.
+      if (kept) {
+        await Storage.removeItem(DRAFT_KEY);
+        const form = readDraft(kept, Date.now());
+        if (form) {
+          setForm(form);
+          loadAllBranches();
+        }
+      }
+      known.set(all);
+      list.set(all);
+      last.set(lastId);
       loaded.set(true);
+      // The home and the picked one first, then the caller's others (some, for the chooser).
+      const ids = [returned?.id ?? "", signinHome(all, me, lastId, {}), loginFrom(), ...ownWorkspaces(all, me).map((w) => w.workspace_id)].filter(Boolean);
+      const unique = [...new Set(ids)].filter((id) => all.some((w) => w.workspace_id === id)).slice(0, SIGNIN_READS);
+      await Promise.all(unique.map((id) => readSignins(id)));
+      if (!alive || !returned) return;
+      // Back from the terminal: did the sign-in take?
+      const read = reads()[returned.id];
+      if (typeof read !== "object") return;
+      if (read[returned.kind]) signinNote.set(`${KIND_NAME[returned.kind]} connected.`);
+      else signinMessage.set(`${KIND_NAME[returned.kind]} sign-in didn't finish. Try again.`);
     } catch (error) {
-      if (alive) message.set(failure(error));
+      if (!alive) return;
+      message.set(failure(error));
+      loaded.set(true);
     }
   })();
-  const removeRow = (key: number) => {
-    const left = rows().filter((r) => r.key !== key);
-    rows.set(left.length > 0 ? left : [makeRow()]);
+
+  // ---- signing in ----
+  const pause = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
+  /** Waits for the workspace to run; false when it does not in time (or the page is gone). */
+  const waitRunning = async (id: string): Promise<boolean> => {
+    const until = Date.now() + START_WAIT_MS;
+    while (alive && Date.now() < until) {
+      await pause(START_POLL_MS);
+      if (!alive) return false;
+      const w = await getWorkspace(id).catch(() => null);
+      if (w) listed(w);
+      if (w?.run_state === "running") return true;
+    }
+    return false;
   };
+  /** Opens the sign-in of `kind` in the sign-in workspace's terminal: makes that workspace first
+   * when there is none that can reach the sign-in, and starts it when it is not running. */
+  const signIn = async (kind: SigninKind) => {
+    if (signinStep()) return;
+    signinMessage.set("");
+    signinNote.set("");
+    signinKind.set(kind);
+    const stop = (text: string) => {
+      if (!alive) return;
+      signinStep.set("");
+      signinKind.set("");
+      if (text) signinMessage.set(text);
+    };
+    try {
+      let target = sourceOf();
+      if (!target || !reaches(kind, target)) {
+        const made = homeName(list());
+        signinStep.set(`Making your sign-in workspace, ${made}…`);
+        const built = workspaceBody({ name: made, repos: [], prompt: "", loginFrom: "" });
+        if ("error" in built) return stop(built.error);
+        const result = await createWorkspace(built.body);
+        if (!alive) return;
+        if (result.workspace) {
+          listed(result.workspace);
+          loginFrom.set(result.workspace.workspace_id);
+        }
+        if (result.kind === "queued" || !result.workspace) return stop(startedNote(result));
+        target = result.workspace;
+        loginFrom.set(target.workspace_id);
+        reads.set({ ...reads(), [target.workspace_id]: { claude: false, chatgpt: false, checked_at: null } });
+      }
+      if (target.run_state !== "running") {
+        signinStep.set("Starting your sign-in workspace…");
+        const result = await startWorkspace(target.workspace_id).catch((error: unknown) => {
+          // Already running since the list was read: go on.
+          if (error instanceof ApiError && error.status === 409 && /already running/.test(error.message)) return null;
+          throw error;
+        });
+        if (!alive) return;
+        if (result?.workspace) listed(result.workspace);
+        if (result?.kind === "queued") return stop(startedNote(result));
+        const running = result === null || result.workspace?.run_state === "running";
+        if (!running && !(await waitRunning(target.workspace_id))) {
+          return stop(alive ? "Your sign-in workspace didn't start in time. Try again in a minute." : "");
+        }
+      }
+      if (!alive) return;
+      pendingSignin = { id: target.workspace_id, kind };
+      keepDraft = true;
+      go({ name: "terminal", id: target.workspace_id, program: SIGNIN_PROGRAM[kind], back: "new-workspace" });
+    } catch (error) {
+      stop(failure(error) || "Could not start the sign-in. Try again.");
+    }
+  };
+  const signinButton = (kind: SigninKind, testID: string) => (
+    <Button
+      testID={testID}
+      size="sm"
+      class="self-start"
+      variant={stateOf(kind) === "on" ? "ghost" : "primary"}
+      label={stateOf(kind) === "on" ? "Sign in again" : KIND_ACTION[kind]}
+      busy={signinKind() === kind && !!signinStep()}
+      disabled={!!signinStep() || !loaded()}
+      onPress={() => void signIn(kind)}
+    />
+  );
+
+  // ---- creating ----
+  const needs = () => agentSignin(agent());
   const submit = async () => {
     if (busy()) return;
-    const built = workspaceBody({
-      name: name(),
-      repos: rows().map((r) => ({ repo: r.repo(), branch: r.branch(), issue: r.issue() })),
-      prompt: prompt(),
-      loginFrom: loginFrom(),
-      agent: agent(),
-    });
+    const hasTask = !!prompt().trim();
+    const from = source();
+    const read = from ? reads()[from] : undefined;
+    const held = typeof read === "object" ? read : null;
+    // Tasks copy the sign-ins from the sign-in workspace: Claude Code needs the Claude one, the
+    // others the ChatGPT one. Unread (the hub could not say): send it, and the hub checks.
+    if (hasTask && (!from || (held && !held[needs()]))) {
+      message.set(`${agentLabel(agent())} needs your ${KIND_NAME[needs()]} sign-in first: press ${KIND_ACTION[needs()]} above.`);
+      return;
+    }
+    const copy = !from ? "" : !held ? from : hasTask ? from : held.claude || held.chatgpt ? from : "";
+    const built = workspaceBody({ ...formOf(), loginFrom: copy, agent: agent() });
     if ("error" in built) {
       message.set(built.error);
       return;
@@ -325,6 +598,7 @@ export function NewWorkspace() {
       if (built.body.login_from) await Storage.setItem(LAST_LOGIN_KEY, built.body.login_from);
       const id = result.workspace?.workspace_id;
       if (id) {
+        resetForm();
         workspaceNote.set({ id, text: startedNote(result) });
         go({ name: "workspace", id });
         return;
@@ -335,81 +609,122 @@ export function NewWorkspace() {
     }
     if (alive) busy.set(false);
   };
-  // First run: no workspace yet, so no sign-in to copy. Make the sign-in home first (no repos,
-  // no agent: it reaches both Claude's and OpenAI's hosts) and open it, where "Sign in to Claude"
-  // is the first thing on the page.
-  const makeHome = async () => {
-    if (busy()) return;
-    const built = workspaceBody({ name: HOME_NAME, repos: [], prompt: "", loginFrom: "", agent: "" });
-    if ("error" in built) return;
-    message.set("");
-    busy.set(true);
-    try {
-      const result = await createWorkspace(built.body);
-      const id = result.workspace?.workspace_id;
-      if (id) {
-        workspaceNote.set({ id, text: "Your sign-in home is starting. Sign in to Claude here, then Save sign-in for tasks." });
-        go({ name: "workspace", id });
-        return;
-      }
-      message.set(startedNote(result));
-    } catch (error) {
-      if (alive) message.set(failure(error));
-    }
-    if (alive) busy.set(false);
+  const removeRow = (key: number) => {
+    const left = rows().filter((r) => r.key !== key);
+    rows.set(left.length > 0 ? left : [makeRow()]);
   };
-  const choice = (id: string, label: string, testID: string) => (
-    <Button testID={testID} size="sm" label={label} variant={loginFrom() === id ? "primary" : "secondary"} selected={loginFrom() === id} onPress={() => loginFrom.set(id)} />
+  const leave = () => {
+    resetForm();
+    go({ name: "workspaces" });
+  };
+  const choice = (w: Workspace) => (
+    <Button
+      testID={`login-from-${w.workspace_id}`}
+      size="sm"
+      label={w.name}
+      variant={source() === w.workspace_id ? "primary" : "secondary"}
+      selected={source() === w.workspace_id}
+      onPress={() => loginFrom.set(w.workspace_id)}
+    />
   );
   return (
     <View testID="new-workspace-page" class="flex-1">
-      <PaneHeader title="New workspace" subtitle="A cloud sandbox from your repos, with a task if you like" onBack={() => go({ name: "workspaces" })} />
+      <PaneHeader title="New workspace" subtitle="A cloud sandbox from your repos, with a task if you like" onBack={leave} />
       <PaneBody measure="form">
+        <View testID="signins" class="gap-2">
+          <SectionLabel>Sign-ins</SectionLabel>
+          <View class="rounded-lg bg-card">
+            <SigninRow testID="signin-claude" title="Claude" detail="Claude Code, on your Claude plan" state={stateOf("claude")}>
+              {signinButton("claude", "signin-claude-go")}
+            </SigninRow>
+            <SigninRow testID="signin-chatgpt" title="ChatGPT" detail="Codex, oh-my-pi and Teumi" state={stateOf("chatgpt")}>
+              {signinButton("chatgpt", "signin-chatgpt-go")}
+            </SigninRow>
+            <SigninRow testID="signin-github" title="GitHub" detail="Your repos" state={githubState()}>
+              <View testID="github-accounts" class="gap-2">
+                <If when={githubNote()}>
+                  <Text testID="github-note" class="text-meta text-foreground">
+                    {githubNote()}
+                  </Text>
+                </If>
+                <If when={accounts().length > 0}>
+                  <View class="flex-row flex-wrap items-center gap-2">
+                    <Each of={accounts()} key={(a) => a.id}>
+                      {(a) => (
+                        <Text testID={`github-account-${a().login}`} class="rounded-full bg-raised px-3 py-1 text-meta text-foreground">
+                          {a().connected ? `@${a().login}` : `@${a().login} · reconnect`}
+                        </Text>
+                      )}
+                    </Each>
+                  </View>
+                </If>
+                <If when={githubLine(github(), githubError())}>
+                  <Meta testID="github-line">{githubLine(github(), githubError())}</Meta>
+                </If>
+                <View class="flex-row flex-wrap gap-2">
+                  <If when={linkReady()}>
+                    <Button
+                      testID="github-connect"
+                      size="sm"
+                      variant={accounts().length > 0 ? "secondary" : "primary"}
+                      label={accounts().length > 0 ? "Use another account" : "Connect GitHub"}
+                      onPress={connect}
+                    />
+                  </If>
+                  <If when={!!github()?.install_url}>
+                    <Button testID="github-install" size="sm" variant="ghost" label="Install on another account or org" onPress={() => open(github()?.install_url)} />
+                  </If>
+                  <Each of={github() ? partialInstallations(github()!) : []} key={(i) => String(i.id)}>
+                    {(i) => <Button testID={`github-manage-${i().owner}`} size="sm" variant="ghost" label={`Add ${i().owner} repos on GitHub`} onPress={() => open(i().manage_url)} />}
+                  </Each>
+                </View>
+                <If when={!linkReady() && linkOff()}>
+                  <Meta testID="github-link-off">{linkOff()}</Meta>
+                </If>
+                <If when={linkNote()}>
+                  <Text testID="github-link-message" class="text-meta text-destructive">
+                    {linkNote()}
+                  </Text>
+                </If>
+              </View>
+            </SigninRow>
+          </View>
+          <If when={signinStep()}>
+            <Text testID="signin-progress" class="text-body text-foreground">
+              {signinStep()}
+            </Text>
+          </If>
+          <If when={signinMessage()}>
+            <Text testID="signin-message" class="text-body text-destructive">
+              {signinMessage()}
+            </Text>
+          </If>
+          <If when={signinNote()}>
+            <Text testID="signin-note" class="text-body text-foreground">
+              {signinNote()}
+            </Text>
+          </If>
+          <Meta testID="signin-home">
+            {sourceOf()
+              ? `Your Claude and ChatGPT sign-ins are kept in the workspace ${sourceOf()!.name}; new workspaces copy them for their tasks.`
+              : `Your Claude and ChatGPT sign-ins are kept in a workspace of their own, ${HOME_NAME}, made when you first sign in.`}
+          </Meta>
+          <If when={sources().length > 1}>
+            <View class="gap-2">
+              <Text class="text-meta font-medium text-muted-foreground">Sign-ins from</Text>
+              <View testID="login-from" role="radiogroup" accessibilityLabel="Sign-ins from" class="flex-row flex-wrap gap-2">
+                <Each of={sources()} key={(w) => w.workspace_id}>
+                  {(w) => choice(w())}
+                </Each>
+              </View>
+            </View>
+          </If>
+        </View>
+
         <Field testID="workspace-name" label="Name" value={name()} onChange={(v) => name.set(v)} placeholder="pricing-page" />
 
         <View class="gap-3">
           <SectionLabel>Repos</SectionLabel>
-          <View testID="github-accounts" class="gap-2">
-            <If when={githubNote()}>
-              <Text testID="github-note" class="text-meta text-foreground">
-                {githubNote()}
-              </Text>
-            </If>
-            <If when={accounts().length > 0}>
-              <View class="flex-row flex-wrap items-center gap-2">
-                <Text class="text-meta text-muted-foreground">GitHub</Text>
-                <Each of={accounts()} key={(a) => a.id}>
-                  {(a) => (
-                    <Text testID={`github-account-${a().login}`} class="rounded-full bg-raised px-3 py-1 text-meta text-foreground">
-                      {a().connected ? `@${a().login}` : `@${a().login} · reconnect`}
-                    </Text>
-                  )}
-                </Each>
-              </View>
-            </If>
-            <If when={githubLine(github(), githubError())}>
-              <Meta testID="github-line">{githubLine(github(), githubError())}</Meta>
-            </If>
-            <View class="flex-row flex-wrap gap-2">
-              <If when={linkReady()}>
-                <Button testID="github-connect" size="sm" label={accounts().length > 0 ? "Use another account" : "Connect GitHub"} onPress={connect} />
-              </If>
-              <If when={!!github()?.install_url}>
-                <Button testID="github-install" size="sm" variant="ghost" label="Install on another account or org" onPress={() => open(github()?.install_url)} />
-              </If>
-              <Each of={github() ? partialInstallations(github()!) : []} key={(i) => String(i.id)}>
-                {(i) => <Button testID={`github-manage-${i().owner}`} size="sm" variant="ghost" label={`Add ${i().owner} repos on GitHub`} onPress={() => open(i().manage_url)} />}
-              </Each>
-            </View>
-            <If when={!linkReady() && linkOff()}>
-              <Meta testID="github-link-off">{linkOff()}</Meta>
-            </If>
-            <If when={linkNote()}>
-              <Text testID="github-link-message" class="text-meta text-destructive">
-                {linkNote()}
-              </Text>
-            </If>
-          </View>
           <Each of={rows()} key={(r) => r.key}>
             {(r) => {
               // Test ids by place (repo-1, repo-2, …), the same in every run.
@@ -418,8 +733,8 @@ export function NewWorkspace() {
               const suggestions = () => (picked() ? [] : filterRepos(repoList(), r().repo(), SUGGESTIONS));
               // The branch list, filtered by a typed branch that is not one of them yet.
               const branches = () => {
-                const list = picked() && r().branchesFor() === picked()!.repo ? r().branches() : null;
-                return branchChoices(list, list?.branches.includes(r().branch()) ? "" : r().branch(), BRANCH_CHOICES);
+                const branchList = picked() && r().branchesFor() === picked()!.repo ? r().branches() : null;
+                return branchChoices(branchList, branchList?.branches.includes(r().branch()) ? "" : r().branch(), BRANCH_CHOICES);
               };
               return (
                 <View testID={`repo-row-${at()}`} class="gap-2 rounded-lg bg-card p-3">
@@ -486,48 +801,29 @@ export function NewWorkspace() {
             testID="workspace-prompt"
             multiline
             value={prompt()}
-            onChange={(e) => prompt.set(e.value)}
-            placeholder="What should Claude Code do?"
+            onChange={(e: { value: string }) => prompt.set(e.value)}
+            placeholder={`What should ${agentLabel(agent())} do?`}
             accessibilityLabel="Task"
             class="min-h-24 rounded-md border border-border bg-raised px-3 py-2 text-body text-foreground placeholder:text-muted-foreground focus:border-border-strong max-wide:text-input"
           />
         </View>
 
-        <If when={loaded() && sources().length === 0}>
-          <View testID="first-signin" class="gap-2 rounded-lg bg-card p-3">
-            <Text class="text-body font-medium text-foreground">Set up your Claude sign-in first</Text>
-            <Meta>
-              Tasks run on your own Claude plan, with a sign-in you make once in a workspace called {HOME_NAME}. Make it, sign in to Claude there, then come back here.
-            </Meta>
-            <Button testID="first-signin-make" variant="primary" size="sm" label={`Make ${HOME_NAME}`} class="self-start" busy={busy()} disabled={busy()} onPress={() => void makeHome()} />
-          </View>
-        </If>
-
-        <View class="gap-2">
-          <Text class="text-meta font-medium text-muted-foreground">Use my Claude sign-in from</Text>
-          <View testID="login-from" role="radiogroup" accessibilityLabel="Use my Claude sign-in from" class="flex-row flex-wrap gap-2">
-            {choice("", "None", "login-from-none")}
-            <Each of={sources()} key={(w) => w.workspace_id}>
-              {(w) => choice(w().workspace_id, w().name, `login-from-${w().workspace_id}`)}
-            </Each>
-          </View>
-          <Meta>
-            {loginFrom()
-              ? "The task runs Claude Code on your own Claude plan, with the sign-in you saved in that workspace (Save sign-in for tasks)."
-              : "Without a sign-in, a task needs a model key bound to the workspace."}
-          </Meta>
-        </View>
-
         <View class="gap-2">
           <Text class="text-meta font-medium text-muted-foreground">Agent</Text>
-          <AgentPicker testID="workspace-agent" picked={agent() || defaultAgent(loginFrom())} onPick={(id) => agent.set(id)} />
-          <Meta>
-            {(agent() || defaultAgent(loginFrom())) === "claude-code"
-              ? "Claude Code's hosts are allowed, for its sign-in and its work."
-              : loginFrom()
-                ? `OpenAI's hosts are allowed. ${agentLabel(agent() || defaultAgent(loginFrom()))} borrows the ChatGPT sign-in from the workspace you picked above.`
-                : `OpenAI's hosts are allowed, so you can sign in to ${agentLabel(agent() || defaultAgent(loginFrom()))} with your ChatGPT account on the workspace's page, then start tasks there.`}
-          </Meta>
+          <AgentPicker testID="workspace-agent" picked={agent()} onPick={(id) => agent.set(id)} />
+          <View testID="agent-signin" class="gap-2">
+            <Text testID="agent-signin-line" class={stateOf(needs()) === "off" ? "text-meta text-attention" : "text-meta text-muted-foreground"}>
+              {stateOf(needs()) === "on"
+                ? `Ready: ${agentLabel(agent())} runs on your ${needs() === "claude" ? "Claude plan" : "ChatGPT"} sign-in.`
+                : stateOf(needs()) === "off"
+                  ? `${agentLabel(agent())} needs your ${KIND_NAME[needs()]} sign-in.`
+                  : stateOf(needs()) === "unknown"
+                    ? `Could not check your ${KIND_NAME[needs()]} sign-in; the hub checks it when you create.`
+                    : `Checking your ${KIND_NAME[needs()]} sign-in…`}
+            </Text>
+            {() => (stateOf(needs()) === "off" ? signinButton(needs(), "agent-signin-go") : null)}
+          </View>
+          <Meta>Every new workspace reaches both Claude's and OpenAI's hosts, so either sign-in works there. The agent picks only what runs the task.</Meta>
         </View>
 
         <If when={message()}>
@@ -537,7 +833,7 @@ export function NewWorkspace() {
         </If>
         <ButtonRow>
           <Button testID="workspace-create" variant="primary" label="Create workspace" busy={busy()} disabled={busy()} onPress={() => void submit()} />
-          <Button testID="workspace-cancel" variant="ghost" label="Cancel" onPress={() => go({ name: "workspaces" })} />
+          <Button testID="workspace-cancel" variant="ghost" label="Cancel" onPress={leave} />
         </ButtonRow>
       </PaneBody>
     </View>
@@ -623,7 +919,7 @@ export function WorkspacePage(props: { id: string }) {
     busy.set(false);
   };
   /** The agent a new task here runs when none is picked: Claude Code where its hosts are allowed. */
-  const pickedAgent = (): AgentId => taskAgent() || ((workspace()?.egress ?? []).includes("claude.ai") ? "claude-code" : "omp");
+  const pickedAgent = (): AgentId => taskAgent() || (reachesClaude(workspace()) ? "claude-code" : "omp");
   const newTask = async () => {
     const w = workspace();
     if (taskBusy() || !w) return;
@@ -681,7 +977,12 @@ export function WorkspacePage(props: { id: string }) {
               <Note>Start the workspace to sign in to Claude Code here.</Note>
             </View>
           </If>
-          <If when={running()}>
+          <If when={running() && !reachesClaude(workspace())}>
+            <View class="px-4 py-3">
+              <Note>This workspace can't reach Claude's sign-in. New workspaces reach both; sign in from New workspace.</Note>
+            </View>
+          </If>
+          <If when={running() && reachesClaude(workspace())}>
             <Each of={PROGRAMS}>
               {(p) => (
                 <ListRow
@@ -707,7 +1008,7 @@ export function WorkspacePage(props: { id: string }) {
           </If>
           <If when={running() && !reachesOpenAI(workspace())}>
             <View class="px-4 py-3">
-              <Note>This workspace cannot reach OpenAI's sign-in. Make one with Codex, oh-my-pi or Teumi as its agent.</Note>
+              <Note>This workspace can't reach ChatGPT's sign-in. New workspaces reach both; sign in from New workspace.</Note>
             </View>
           </If>
           <If when={running() && reachesOpenAI(workspace())}>

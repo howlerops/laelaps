@@ -217,6 +217,8 @@ fn to_json(row: &crate::db::Row) -> Value {
             _ => Value::Null,
         },
         "launch_thread_id": row.get("launch_thread_id"),
+        // Who made it: only they may open its terminal or read its sign-ins (M7-012c).
+        "owner_user_id": row.get("owner_user_id"),
         // The workspace whose Claude login this one copies at each start (M4-008c), or null.
         "login_from": row.get("login_from"),
         // Whether it also borrows that workspace's ChatGPT session (M4-009b).
