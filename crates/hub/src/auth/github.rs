@@ -167,6 +167,8 @@ impl GithubConfig {
 pub enum GithubOff {
     /// The A2A Worker has no GitHub App client id or secret ([`CLIENT_ID_VAR`], [`CLIENT_SECRET_VAR`]).
     NotConfigured,
+    /// A client id or secret is saved on the A2A Worker but empty (or only whitespace).
+    SecretBlank,
     /// The page is not the hub's public origin, the one address GitHub returns to.
     OtherAddress,
 }
@@ -175,6 +177,7 @@ impl GithubOff {
     pub fn code(self) -> &'static str {
         match self {
             Self::NotConfigured => "not_configured",
+            Self::SecretBlank => "secret_blank",
             Self::OtherAddress => "other_address",
         }
     }

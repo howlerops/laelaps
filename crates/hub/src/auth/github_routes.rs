@@ -176,7 +176,18 @@ async fn signin(State(env): State<AppState>, req: Request) -> Response {
 
 fn options(env: &Env, uri: &axum::http::Uri, headers: &HeaderMap) -> Response {
     let config = config(env, headers);
+    // A name that is saved but empty reads as missing to `configured`; say which it is (never the
+    // value): a pasted newline saved as the client secret looked exactly like no secret at all.
+    let blank = |name: &str| {
+        env.secret(name)
+            .map(|secret| secret.to_string())
+            .or_else(|_| env.var(name).map(|var| var.to_string()))
+            .is_ok_and(|value| value.trim().is_empty())
+    };
     let github = match &config {
+        Err(_) if blank(CLIENT_ID_VAR) || blank(CLIENT_SECRET_VAR) => {
+            Err((github::GithubOff::SecretBlank, None))
+        }
         Err(_) => Err((github::GithubOff::NotConfigured, None)),
         Ok(config) if config.hub_origin != request_origin(uri, headers) => Err((
             github::GithubOff::OtherAddress,

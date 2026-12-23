@@ -150,22 +150,34 @@ to one of them.
    accept it (org **Settings** → **GitHub Apps** → the app → **Review request**).
 4. Back on **General**, note the **Client ID** (starts with `Iv`). Under **Client secrets**,
    choose **Generate a new client secret** and copy it now (GitHub shows it once).
-5. On the Mac, in the repo, signed in to wrangler (`npx wrangler login`). Replace `Iv23liEXAMPLE`
-   with the Client ID. The secret is pasted at a hidden prompt, so it is not in your shell
-   history:
+5. On the Mac, in the repo, signed in to wrangler (`npx wrangler login`). Run each command on
+   its own, not pasted as one block: a pasted block can feed the next line, or a bare newline,
+   to a prompt as the value (on 2026-12-22 the client secret was saved empty that way). First the
+   Client ID, replacing `Iv23liEXAMPLE`:
 
    ```sh
    cd ~/projects/sprite-machine
    printf '%s' Iv23liEXAMPLE | npx wrangler secret put GITHUB_APP_CLIENT_ID \
      --config crates/a2a-worker/wrangler.toml --env production
-   read -rs GH_CLIENT_SECRET   # paste the client secret, press Enter (nothing shows)
-   printf '%s' "$GH_CLIENT_SECRET" | npx wrangler secret put GITHUB_APP_CLIENT_SECRET \
-     --config crates/a2a-worker/wrangler.toml --env production
-   unset GH_CLIENT_SECRET
+   ```
+
+   Then the client secret, on its own. wrangler asks for it at its own hidden prompt; paste it
+   there and press Enter, so it is not in your shell history:
+
+   ```sh
+   npx wrangler secret put GITHUB_APP_CLIENT_SECRET --config crates/a2a-worker/wrangler.toml --env production
    ```
 
    A secret takes effect at once. `npx wrangler secret list --config
-   crates/a2a-worker/wrangler.toml --env production` shows the names, never the values.
+   crates/a2a-worker/wrangler.toml --env production` shows the names, never the values, so it
+   cannot show an empty value. Check that the values work:
+
+   ```sh
+   curl -s https://laelaps.howlerops.com/v1/auth/options
+   ```
+
+   It must show `"github":true`. `"github_off":"secret_blank"` means a value was saved empty: put
+   that secret again with the command above. `"not_configured"` means a name is missing.
 6. Nothing else to set: the A2A Worker gets the hub's `SIGNIN_EMAIL` from the hub with each
    sign-in request. The D1 migration `0044_github_signin.sql` and both Workers are deployed by
    `deploy-hub.yml` on merge to main.
