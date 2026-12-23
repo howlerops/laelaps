@@ -470,6 +470,10 @@ fn options_say_which_sign_ins_are_on_and_why_github_is_off() {
             "github_url": "https://hub.example.test",
         })
     );
+    assert_eq!(
+        github::options(None, Err((github::GithubOff::SecretBlank, None)))["github_off"],
+        json!("secret_blank")
+    );
     assert_eq!(github::options(Some("  "), Ok(()))["email"], json!(false));
 }
 

@@ -35,6 +35,7 @@ test("where GitHub is off, the sign-in page says why", () => {
   expect(githubOffNote({ email: true, github: true })).toBe("");
   expect(githubOffNote({ email: true, github: false, github_off: "not_configured" })).toBe("GitHub sign-in is not set up on this hub.");
   expect(githubOffNote({ email: true, github: false, github_off: "other_address", github_url: "https://laelaps.example.com" })).toBe("GitHub sign-in is on laelaps.example.com.");
+  expect(githubOffNote({ email: true, github: false, github_off: "secret_blank" })).toBe("GitHub sign-in is set up on this hub, but its client ID or secret was saved empty.");
   expect(githubOffNote({ email: true, github: false, github_off: "unreachable" })).toBe("Could not check for GitHub sign-in. Reload to try again.");
   expect(githubOffNote({ email: true, github: false })).toBe("");
 });

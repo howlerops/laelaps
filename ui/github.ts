@@ -30,7 +30,7 @@ export type LinkOptions = { selectAccount?: boolean; back?: LinkBack };
 /** `github_off` says why GitHub is not offered here: the hub has no GitHub App client id and secret
  * (`not_configured`), or this is not the hub's public address (`other_address`, with `github_url`
  * where it is on). `unreachable`: the options did not come back. */
-export type Options = { email: boolean; github: boolean; github_off?: "not_configured" | "other_address" | "unreachable"; github_url?: string };
+export type Options = { email: boolean; github: boolean; github_off?: "not_configured" | "secret_blank" | "other_address" | "unreachable"; github_url?: string };
 
 /** What the last link from Settings came to, shown there. */
 export const githubNote = signal("");
@@ -87,7 +87,7 @@ export async function signInOptions(): Promise<Options> {
   try {
     const options = await request<Partial<Options>>("GET", "/v1/auth/options", { auth: false });
     const github = options.github === true;
-    const off = github ? undefined : options.github_off === "not_configured" || options.github_off === "other_address" ? options.github_off : undefined;
+    const off = github ? undefined : options.github_off === "not_configured" || options.github_off === "secret_blank" || options.github_off === "other_address" ? options.github_off : undefined;
     const url = off === "other_address" && typeof options.github_url === "string" && /^https:\/\/[^/?#\s]+$/.test(options.github_url) ? options.github_url : undefined;
     return { email: options.email !== false, github, ...(off ? { github_off: off } : {}), ...(url ? { github_url: url } : {}) };
   } catch {
@@ -100,6 +100,7 @@ export function githubOffNote(options: Options): string {
   if (options.github) return "";
   if (options.github_off === "other_address" && options.github_url) return `GitHub sign-in is on ${options.github_url.replace(/^https:\/\//, "")}.`;
   if (options.github_off === "not_configured") return "GitHub sign-in is not set up on this hub.";
+  if (options.github_off === "secret_blank") return "GitHub sign-in is set up on this hub, but its client ID or secret was saved empty.";
   if (options.github_off === "unreachable") return "Could not check for GitHub sign-in. Reload to try again.";
   return "";
 }
