@@ -51,6 +51,8 @@ import { go, workspaceNote } from "../store";
 const POLL_MS = 5000;
 /** The workspace whose sign-in this device last copied, offered first next time. */
 const LAST_LOGIN_KEY = "laelaps.workspaces.login_from";
+/** The name of the workspace the first-run note makes: the one sign-in home (M4-009c). */
+const HOME_NAME = "home";
 
 /** Workspaces the screens have seen, for names (the sign-in picker, "Sign-in from"). */
 const known = signal<Workspace[]>([]);
@@ -187,6 +189,8 @@ export function NewWorkspace() {
   /** The agent picked, or "" until one is: then the default for the sign-in shows as chosen. */
   const agent = signal<AgentId | "">("");
   const sources = signal<Workspace[]>([]);
+  /** The list has come back: until then the first-run note stays hidden. */
+  const loaded = signal(false);
   const message = signal("");
   const busy = signal(false);
   let alive = true;
@@ -200,6 +204,7 @@ export function NewWorkspace() {
       known.set(list);
       sources.set(list);
       loginFrom.set(defaultLoginFrom(list, last));
+      loaded.set(true);
     } catch (error) {
       if (alive) message.set(failure(error));
     }
@@ -229,6 +234,29 @@ export function NewWorkspace() {
       const id = result.workspace?.workspace_id;
       if (id) {
         workspaceNote.set({ id, text: startedNote(result) });
+        go({ name: "workspace", id });
+        return;
+      }
+      message.set(startedNote(result));
+    } catch (error) {
+      if (alive) message.set(failure(error));
+    }
+    if (alive) busy.set(false);
+  };
+  // First run: no workspace yet, so no sign-in to copy. Make the sign-in home first (no repos,
+  // no agent: it reaches both Claude's and OpenAI's hosts) and open it, where "Sign in to Claude"
+  // is the first thing on the page.
+  const makeHome = async () => {
+    if (busy()) return;
+    const built = workspaceBody({ name: HOME_NAME, repos: [], prompt: "", loginFrom: "", agent: "" });
+    if ("error" in built) return;
+    message.set("");
+    busy.set(true);
+    try {
+      const result = await createWorkspace(built.body);
+      const id = result.workspace?.workspace_id;
+      if (id) {
+        workspaceNote.set({ id, text: "Your sign-in home is starting. Sign in to Claude here, then Save sign-in for tasks." });
         go({ name: "workspace", id });
         return;
       }
@@ -284,6 +312,16 @@ export function NewWorkspace() {
           />
         </View>
 
+        <If when={loaded() && sources().length === 0}>
+          <View testID="first-signin" class="gap-2 rounded-lg bg-card p-3">
+            <Text class="text-body font-medium text-foreground">Set up your Claude sign-in first</Text>
+            <Meta>
+              Tasks run on your own Claude plan, with a sign-in you make once in a workspace called {HOME_NAME}. Make it, sign in to Claude there, then come back here.
+            </Meta>
+            <Button testID="first-signin-make" variant="primary" size="sm" label={`Make ${HOME_NAME}`} class="self-start" busy={busy()} disabled={busy()} onPress={() => void makeHome()} />
+          </View>
+        </If>
+
         <View class="gap-2">
           <Text class="text-meta font-medium text-muted-foreground">Use my Claude sign-in from</Text>
           <View testID="login-from" role="radiogroup" accessibilityLabel="Use my Claude sign-in from" class="flex-row flex-wrap gap-2">
@@ -305,7 +343,9 @@ export function NewWorkspace() {
           <Meta>
             {(agent() || defaultAgent(loginFrom())) === "claude-code"
               ? "Claude Code's hosts are allowed, for its sign-in and its work."
-              : `OpenAI's hosts are allowed, so you can sign in to ${agentLabel(agent() || defaultAgent(loginFrom()))} with your ChatGPT account on the workspace's page, then start tasks there. ChatGPT sign-ins are not copied to new workspaces.`}
+              : loginFrom()
+                ? `OpenAI's hosts are allowed. ${agentLabel(agent() || defaultAgent(loginFrom()))} borrows the ChatGPT sign-in from the workspace you picked above.`
+                : `OpenAI's hosts are allowed, so you can sign in to ${agentLabel(agent() || defaultAgent(loginFrom()))} with your ChatGPT account on the workspace's page, then start tasks there.`}
           </Meta>
         </View>
 
