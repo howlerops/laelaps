@@ -6070,6 +6070,7 @@ items:
       - 'A workspace made in the app with no agent picked can sign in to both Claude Code and Codex'
     verify:
       - 'cd ui && nsh test tests/workspaces.test.ts tests/workspace-screens.test.tsx'
+<<<<<<< HEAD
   - id: M2-003j
     title: 'The sign-in page says why Continue with GitHub is missing'
     milestone: M2
@@ -6129,6 +6130,24 @@ items:
     verify:
       - 'cargo test -p hub --test github_accounts --test github_app --test github_signin'
       - 'cd ui && nsh test tests/repos.test.ts tests/workspace-screens.test.tsx'
+=======
+  - id: M7-012b
+    title: 'First run: New workspace offers to make the sign-in home before anything else'
+    milestone: M7
+    phase: P4
+    owner: worker
+    deps: [M7-012a, M4-009c]
+    status: done
+    blocked_on: null
+    evidence: 'Jacob 2026-12-23, on a screenshot of New workspace with no workspace yet: the sign-in picker showed only None and oh-my-pi was preselected, with nothing pointing to signing in to Claude first. Built: ui/screens/Workspaces.tsx NewWorkspace shows "Set up your Claude sign-in first" once the list has loaded empty, with Make home (POST /v1/workspaces {name: home, egress [@claude-code, @openai]}, no repos, no agent: the M4-009c sign-in home) that opens the new workspace, where Sign in to Claude is the first program, with a note to sign in and then Save sign-in for tasks. The OpenAI agents'' note no longer says ChatGPT sign-ins are not copied (M4-009b borrows them): with a sign-in source it says the agent borrows its ChatGPT sign-in, without one it says to sign in on the workspace''s page. Tests: workspace-screens.test.tsx (empty list: note, Make home sends the body above and opens the page with Sign in to Claude; a listed workspace: no note). Not run: nsh check/test locally (nsh is not installed here; CI''s ui job runs both).'
+    paths:
+      - 'ui/screens/Workspaces.tsx'
+      - 'ui/tests/workspace-screens.test.tsx'
+    acceptance:
+      - 'With no workspace yet, New workspace offers to make home, and the made workspace opens on its Claude sign-in'
+    verify:
+      - 'cd ui && nsh test tests/workspace-screens.test.tsx'
+>>>>>>> origin/main
   - id: M4-008
     title: 'Auto-allow presets evaluated in the sidecar'
     milestone: M4
