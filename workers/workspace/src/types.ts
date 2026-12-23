@@ -89,6 +89,7 @@ export const SLEEP_DIRS: readonly string[] = [
   "/home/harness/.omp",
   "/home/harness/.teumi",
   "/home/harness/.config/teumi",
+  "/home/harness/.config/laelaps/claude-driven",
 ];
 
 /**
@@ -106,6 +107,14 @@ export const HARNESS_AGENT_DIRS: readonly string[] = [
   "/home/harness/.teumi",
   "/home/harness/.config/teumi",
 ];
+/**
+ * The Claude Code config dir of the `claude` agent the runner drives (M1A-017a; the runner's
+ * `harness::DRIVEN_CLAUDE_CONFIG_DIR`): its sessions, so a task's conversation survives sleep and
+ * wake. That agent runs on the workspace's model key at the edge, never on a sign-in, so the dir
+ * holds no credential. It is in SLEEP_DIRS only: never in a checkpoint (those back up /workspace
+ * alone) and never in a copied login (`login_from` moves the Claude token file alone).
+ */
+export const HARNESS_DRIVEN_CLAUDE_DIR = "/home/harness/.config/laelaps/claude-driven";
 /** Codex's home for the `harness` user (CODEX_HOME). */
 export const HARNESS_CODEX_HOME = "/home/harness/.codex";
 
@@ -117,7 +126,7 @@ export const HARNESS_CODEX_HOME = "/home/harness/.codex";
  */
 export const SLEEP_PREPARE_SCRIPT = [
   "mkdir -p /workspace /home/runner/.sm",
-  `for d in /home/harness/.claude /home/harness/.config ${HARNESS_AGENT_DIRS.join(" ")}; do [ -d "$d" ] || install -d -o harness -g harness -m 0700 "$d"; done`,
+  `for d in /home/harness/.claude /home/harness/.config ${HARNESS_AGENT_DIRS.join(" ")} /home/harness/.config/laelaps ${HARNESS_DRIVEN_CLAUDE_DIR}; do [ -d "$d" ] || install -d -o harness -g harness -m 0700 "$d"; done`,
 ].join("; ");
 
 /**

@@ -60,6 +60,25 @@ binding added or removed while the workspace runs takes effect at its next start
   adds `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `GIT_SSL_CAINFO`, `CURL_CA_BUNDLE` and
   `REQUESTS_CA_BUNDLE` pointing at it to the container's env; the runner hands its env to the
   harness (`sudo -E`).
+  The runner's own HTTPS clients add the same file as a root: the GitHub calls
+  (`sidecar::repo::GithubIssues`) and, since M1A-017a, the fetch of a task's attachments
+  (`sidecar::bridge::files`, `FilePolicy::ca_file`, from `SSL_CERT_FILE`).
+
+## The model key and the `claude` agent (M1A-017a)
+
+The `claude` agent (`claude-agent-acp`, the ACP adapter on the Agent SDK) runs only on a model
+key bound at the edge, never on a Claude sign-in. In a cloud workspace the runner starts it with
+`ANTHROPIC_API_KEY` set to the placeholder `sm-placeholder-injected-by-outbound-handler`
+(`claude_code::KEY_PLACEHOLDER`, the one the `claude-code` harness uses when it has no sign-in),
+`DISABLE_AUTOUPDATER=1`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `CLAUDE_CONFIG_DIR` the
+driven config dir `/home/harness/.config/laelaps/claude-driven` and `CLAUDE_CODE_OAUTH_TOKEN`
+removed (`harness::sandbox_env`, `harness::spawn_command_in`). The placeholder is set on the
+agent's process only, never in the container's env (where `keyShaped` would refuse a
+`*_API_KEY` that is not a placeholder). On `api.anthropic.com` the outbound handler drops the
+request's own `x-api-key` and sets the bound one, so a workspace needs an `x-api-key` binding on
+`api.anthropic.com` (`/v1/*`) for this agent; without one its model calls fail. Its sessions
+are in the driven config dir, which is in the sleep backup (`SLEEP_DIRS`) and never in a
+checkpoint or a copied login.
 
 ## Logs
 

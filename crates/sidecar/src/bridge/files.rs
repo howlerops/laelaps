@@ -84,6 +84,11 @@ pub struct FilePolicy {
     insecure_loopback_for_tests: bool,
     /// Host resolver. `None` uses the system resolver.
     pub resolver: Option<Resolver>,
+    /// A PEM bundle of extra CA roots the download trusts, besides the public ones: in a cloud
+    /// workspace the outbound handler's, which terminates the sandbox's HTTPS (M1A-017a, as
+    /// `repo::GithubIssues`). [`FilePolicy::default`] takes it from `SSL_CERT_FILE`; a path that
+    /// does not exist adds nothing.
+    pub ca_file: Option<PathBuf>,
 }
 
 impl Default for FilePolicy {
@@ -93,6 +98,7 @@ impl Default for FilePolicy {
             timeout: Duration::from_secs(60),
             insecure_loopback_for_tests: false,
             resolver: None,
+            ca_file: std::env::var_os("SSL_CERT_FILE").map(PathBuf::from),
         }
     }
 }
@@ -107,6 +113,7 @@ impl std::fmt::Debug for FilePolicy {
                 &self.insecure_loopback_for_tests,
             )
             .field("resolver", &self.resolver.is_some())
+            .field("ca_file", &self.ca_file)
             .finish()
     }
 }
@@ -330,6 +337,19 @@ pub async fn fetch(name: &str, url: &str, policy: &FilePolicy) -> Result<Vec<u8>
         // A redirect could lead to an address that was never checked.
         .redirect(reqwest::redirect::Policy::none())
         .timeout(policy.timeout);
+    // The CA file exists only while the outbound handler is on; without it the public roots do.
+    if let Some(path) = policy.ca_file.as_deref().filter(|p| p.exists()) {
+        let ca_error = |message: String| AttachmentError::Download {
+            name: name.to_owned(),
+            message: format!("{}: {message}", path.display()),
+        };
+        let pem = std::fs::read(path).map_err(|e| ca_error(e.to_string()))?;
+        for cert in
+            reqwest::Certificate::from_pem_bundle(&pem).map_err(|e| ca_error(e.to_string()))?
+        {
+            builder = builder.add_root_certificate(cert);
+        }
+    }
     if literal.is_none() {
         let pinned: Vec<SocketAddr> = addresses
             .iter()

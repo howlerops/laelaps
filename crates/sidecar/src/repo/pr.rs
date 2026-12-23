@@ -35,6 +35,8 @@ pub const AUTHOR_NAME: &str = "Laelaps agent";
 /// The commit email of the agent's work (`.invalid`: it reaches nobody).
 pub const AUTHOR_EMAIL: &str = "agent@laelaps.invalid";
 const TITLE_MAX_CHARS: usize = 200;
+/// Longest reason a `pr_failed` event carries ([`failure_reason`]), in characters.
+pub const FAILURE_REASON_MAX_CHARS: usize = 200;
 
 /// A pull request on GitHub.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -127,6 +129,15 @@ impl Published {
         })
     }
 
+    /// The repos whose flow failed in this call, with the recorded reason (what the hub is told
+    /// of as `pr_failed`, through [`failure_reason`]).
+    pub fn failed(&self) -> impl Iterator<Item = (&RepoPlan, &str)> {
+        self.repos.iter().filter_map(|r| match &r.outcome {
+            PrOutcome::Failed(reason) => Some((&r.plan, reason.as_str())),
+            _ => None,
+        })
+    }
+
     /// `prs.json`: the task and each repo with `status` (`opened`, `existing`, `unchanged`,
     /// `absent` or `failed`) and, for a pull request, `number`, `url` and `state`.
     pub fn report(&self) -> Value {
@@ -166,6 +177,69 @@ impl Published {
             "repos": repos,
         })
     }
+}
+
+/// The reason a `pr_failed` event carries for `raw` (M1A-017a): its first non-blank line, with
+/// every URL cut to its scheme and host (no user, password, path or query), every word shaped
+/// like a token or key replaced by `[redacted]`, and at most [`FAILURE_REASON_MAX_CHARS`]
+/// characters. Never empty.
+pub fn failure_reason(raw: &str) -> String {
+    let line = raw
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("the pull request flow failed");
+    let words: Vec<String> = line.split_whitespace().map(scrub_word).collect();
+    clip(&words.join(" "), FAILURE_REASON_MAX_CHARS)
+}
+
+/// Prefixes of credentials that must never leave the sandbox in a reason.
+const SECRET_MARKERS: [&str; 10] = [
+    "ghp_",
+    "gho_",
+    "ghs_",
+    "ghu_",
+    "ghr_",
+    "github_pat_",
+    "x-access-token",
+    "sk-ant-",
+    "smm_",
+    "laelaps-borrowed:",
+];
+
+fn scrub_word(word: &str) -> String {
+    let lower = word.to_ascii_lowercase();
+    if SECRET_MARKERS.iter().any(|m| lower.contains(m)) || long_opaque(word) {
+        return "[redacted]".to_owned();
+    }
+    let Some(at) = word.find("://") else {
+        return word.to_owned();
+    };
+    let start = word[..at]
+        .rfind(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')))
+        .map_or(0, |i| i + 1);
+    let rest = &word[at + 3..];
+    let end = rest
+        .find(|c: char| {
+            matches!(
+                c,
+                '/' | '?' | '#' | '\'' | '"' | '`' | ')' | '>' | ',' | ';'
+            )
+        })
+        .unwrap_or(rest.len());
+    let host = rest[..end].rsplit('@').next().unwrap_or_default();
+    format!("{}{}://{host}", &word[..start], &word[start..at])
+}
+
+/// A run of 32 or more letters, digits, `_` or `-` with both letters and digits: an opaque
+/// token or key, whatever its prefix.
+fn long_opaque(word: &str) -> bool {
+    word.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+        .any(|run| {
+            run.len() >= 32
+                && run.chars().any(|c| c.is_ascii_digit())
+                && run.chars().any(|c| c.is_ascii_alphabetic())
+        })
 }
 
 fn dir_args(dest: &Path, rest: &[&str]) -> Vec<String> {

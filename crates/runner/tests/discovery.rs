@@ -975,3 +975,72 @@ fn agents_signed_in_in_a_workspace_keep_their_state_in_the_harness_home_and_neve
     let cmd = harness::spawn_command_in(HostMode::Local, &local, Path::new("/tmp"));
     assert!(env_changes(&cmd).is_empty());
 }
+
+#[test]
+fn the_claude_adapter_in_a_workspace_runs_on_the_key_at_the_edge_and_never_on_a_sign_in() {
+    use runner::host::HostMode;
+    let token = harness::CLAUDE_TOKEN_ENV;
+    let claude = Found {
+        harness: "claude",
+        program: PathBuf::from("/usr/local/bin/claude-agent-acp"),
+        args: Vec::new(),
+    };
+    let cmd = harness::spawn_command_in(HostMode::Sandbox, &claude, Path::new("/workspace"));
+    let env = env_changes(&cmd);
+    // The placeholder the outbound handler swaps for the bound key, the same one the
+    // `claude-code` harness uses, and nothing shaped like a real key.
+    assert_eq!(
+        runner::claude_code::KEY_PLACEHOLDER,
+        "sm-placeholder-injected-by-outbound-handler"
+    );
+    assert!(
+        env.contains(&(
+            "ANTHROPIC_API_KEY".to_owned(),
+            Some(runner::claude_code::KEY_PLACEHOLDER.to_owned())
+        )),
+        "{env:?}"
+    );
+    assert!(
+        env.iter()
+            .filter_map(|(_, v)| v.as_deref())
+            .all(|v| !v.contains("sk-ant-")),
+        "{env:?}"
+    );
+    for quiet in [
+        "DISABLE_AUTOUPDATER",
+        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+    ] {
+        assert!(
+            env.contains(&(quiet.to_owned(), Some("1".to_owned()))),
+            "{quiet}: {env:?}"
+        );
+    }
+    // Never the owner's Claude plan: the token is removed and the config dir is the driven one.
+    assert!(env.contains(&(token.to_owned(), None)), "{env:?}");
+    assert!(env.contains(&(
+        "CLAUDE_CONFIG_DIR".to_owned(),
+        Some(harness::DRIVEN_CLAUDE_CONFIG_DIR.to_owned())
+    )));
+    // The other agents get no Anthropic key and still have the token removed.
+    for (name, program) in [
+        ("codex", "/usr/local/bin/codex-acp"),
+        ("omp", "/usr/local/bin/omp"),
+        ("teumi", "/usr/local/bin/teumi"),
+    ] {
+        let found = Found {
+            harness: name,
+            program: PathBuf::from(program),
+            args: Vec::new(),
+        };
+        let cmd = harness::spawn_command_in(HostMode::Sandbox, &found, Path::new("/workspace"));
+        let env = env_changes(&cmd);
+        assert!(
+            !env.iter().any(|(k, _)| k == "ANTHROPIC_API_KEY"),
+            "{name}: {env:?}"
+        );
+        assert!(env.contains(&(token.to_owned(), None)), "{name}: {env:?}");
+    }
+    // On a person's own machine the adapter's environment is left as it is.
+    let cmd = harness::spawn_command_in(HostMode::Local, &claude, Path::new("/tmp"));
+    assert!(env_changes(&cmd).is_empty());
+}

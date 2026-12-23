@@ -1226,6 +1226,7 @@ backup: {id, size}, created_at, restored_at}`; a named one has `thread_id`, `tas
 | `InterruptResolved` (cancelled/expired)           | runner     | on cancel, or on TTL expiry (turn-event.md §5 rule 6)                                                                 |
 | `Presence`                                        | hub        | Machine DO presence change                                                                                            |
 | `Custom{pr_opened}`                               | runner     | a cloud workspace's runner opened a pull request (M6-001, §5.2d)                                                      |
+| `Custom{pr_failed}`                               | runner     | a cloud workspace's runner could not push or open a repo's pull request (M1A-017a, turn-event.md §4.8)                |
 | everything else                                   | runner     | mapped from ACP (turn-event.md §4)                                                                                    |
 
 The runner therefore does **not** emit `UserMessage` for a `prompt` or `dispatch` command; it

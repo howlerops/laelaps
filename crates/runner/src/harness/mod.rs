@@ -219,7 +219,9 @@ pub fn spawn_command(found: &Found, cwd: &Path) -> Command {
 /// docs/ops/harness-login.md). It is not `~harness/.claude`, where the person's own sign-in to
 /// Claude Code lands when they log in in the workspace terminal: a harness the runner drives
 /// (the ACP adapter is built on the Agent SDK) works with the workspace's model key, never with
-/// that person's Claude subscription, so it is pointed away from the sign-in.
+/// that person's Claude subscription, so it is pointed away from the sign-in. Its sessions are in
+/// the workspace's sleep backup (workers/workspace SLEEP_DIRS, M1A-017a), never in a checkpoint
+/// or a copy.
 pub const DRIVEN_CLAUDE_CONFIG_DIR: &str = "/home/harness/.config/laelaps/claude-driven";
 
 /// The Codex home of the `harness` user in a cloud workspace (M4-009a): where `codex login` in
@@ -238,8 +240,18 @@ pub const CLAUDE_TOKEN_ENV: &str = "CLAUDE_CODE_OAUTH_TOKEN";
 /// `~/.teumi` and `~/.config/teumi` under `HOME` with nothing set. Teumi defaults to its
 /// Anthropic provider, which in a workspace would mean a Claude login it must never have, so it
 /// is pointed at the ChatGPT sign-in (`TEUMI_DEFAULT_PROVIDER`, teumi-cli config.rs).
+///
+/// `claude` (the ACP adapter on the Agent SDK, M1A-017a) runs on the workspace's model key at
+/// the edge, never on a sign-in: `ANTHROPIC_API_KEY` is the placeholder
+/// [`crate::claude_code::KEY_PLACEHOLDER`], which the outbound handler replaces with the bound key
+/// on `api.anthropic.com`, plus Claude Code's no-self-update and no-optional-traffic settings.
 pub fn sandbox_env(harness: &str) -> &'static [(&'static str, &'static str)] {
     match harness {
+        "claude" => &[
+            ("ANTHROPIC_API_KEY", crate::claude_code::KEY_PLACEHOLDER),
+            ("DISABLE_AUTOUPDATER", "1"),
+            ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),
+        ],
         "codex" => &[("CODEX_HOME", HARNESS_CODEX_HOME)],
         "teumi" => &[("TEUMI_DEFAULT_PROVIDER", "chatgpt")],
         _ => &[],
