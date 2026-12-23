@@ -63,6 +63,8 @@ pub fn routes() -> Router<AppState> {
         )
         // A thread's links, its pull requests (M6-001, `github`).
         .route("/v1/threads/{thread_id}/links", any(forward))
+        // Connected GitHub accounts, their repos and branches (M6-001c, `github::accounts`).
+        .route("/v1/github/{*rest}", any(forward))
         // Credential bindings (M4-004, `credentials`).
         .route("/v1/workspaces/{workspace_id}/credentials", any(forward))
         .route(

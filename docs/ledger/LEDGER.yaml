@@ -6092,6 +6092,43 @@ items:
     verify:
       - 'cargo test -p hub --test github_signin'
       - 'cd ui && nsh test tests/github.test.ts'
+  - id: M6-001c
+    title: 'New workspace picks repos from the person''s own connected GitHub accounts; the hub checks push at creation'
+    milestone: M6
+    phase: P4
+    owner: worker
+    deps: [M6-001b, M2-003i, M2-003j]
+    status: done
+    blocked_on: null
+    evidence: 'Jacob 2026-12-23: Repo on New workspace was a blank owner/name box; he wants a searchable list found through his GitHub sign-in, its branches, whose account or org each repo is, several GitHub logins per person plus orgs connected from that screen, a link to fix a repo the app is not installed on, each person limited to their own GitHub access (enforced, not only listed), and connecting to work after an email sign-in. Built: migration 0047 (github_accounts: several per person, github_id unique; the GitHub App user access and refresh tokens sealed with the master key, AAD naming person, account and token; oauth_codes carries the sealed pair from callback to the code trade and loses it at the trade); link and GitHub sign-in add or renew a row (users.github_id unchanged, sign-in also finds a member by any connected account); select_account on the link adds prompt=select_account; refresh within 5 min of expiry; a 401, a refused refresh or a token that no longer opens means reconnect. A2A Worker routes GET /v1/github/accounts, DELETE /v1/github/accounts/{id} (revokes at GitHub), GET /v1/github/repos (installations and their repos across accounts, deduped, manage URLs, 10 pages of 100 per list), GET /v1/github/branches; the hub forwards /v1/github/* (one route line). Workspace create with github_app refuses (403, before anything is written) a repo none of the creator''s own accounts can push to (GET /repos/{o}/{r} permissions.push), 503 when the check is not wired. App: New workspace lists the accounts with Connect GitHub / Use another account (the link returns to New workspace), Install on another account or org, Add <org> repos on GitHub for partial installations, a search over the repos under each row (owner and the reaching account shown), the branch list with the default chosen, typing owner/name still works; off the hub''s own page it says where connecting works. Tests: hub github_accounts (11: link stores sealed tokens and a second account adds a row, select_account, no master key, sign-in adds and finds, repos across two accounts and both installation kinds with dedupe and pages, branches, refresh and refused refresh, revoked token, delete revokes and removes own row only, can_push, no token in D1, answers or audit); github_app (refused before anything is written, allowed, 503 without the check); all hub tests pass; clippy native and wasm32 (hub, a2a-worker) clean; hub bundle gzip 1,025,492 and A2A Worker 860,648 (worker-build wasm-release, custom sections stripped). A refused refresh clears the tokens only while the row still holds the refused refresh token (two requests refreshing at once keep the winner''s pair); that race has no test. Not run: nsh check/test (nsh not installed here; ui/repos.ts, the screen and both test files only type-checked with tsc against an any-typed nsh stub), the live hub and GitHub (no network calls to GitHub from this sandbox); the GitHub App settings Any account and the optional GITHUB_APP_SLUG var are the owner''s.'
+    paths:
+      - 'crates/hub/migrations/0047_github_accounts.sql'
+      - 'crates/hub/src/github/accounts.rs'
+      - 'crates/hub/src/github/accounts_routes.rs'
+      - 'crates/hub/src/github/app.rs'
+      - 'crates/hub/src/auth/github.rs'
+      - 'crates/hub/src/auth/github_routes.rs'
+      - 'crates/hub/src/a2a/forward.rs'
+      - 'crates/hub/src/credentials/mod.rs'
+      - 'crates/hub/src/workspaces/create.rs'
+      - 'crates/hub/src/workspace_do/routes.rs'
+      - 'crates/hub/tests/github_accounts.rs'
+      - 'crates/hub/tests/github_app.rs'
+      - 'ui/repos.ts'
+      - 'ui/github.ts'
+      - 'ui/screens/Workspaces.tsx'
+      - 'ui/screens/SignIn.tsx'
+      - 'ui/tests/repos.test.ts'
+      - 'ui/tests/workspace-screens.test.tsx'
+      - 'docs/ops/github-app.md'
+      - 'docs/specs/client-api.md'
+    acceptance:
+      - 'New workspace offers the repos the person''s own connected GitHub accounts reach, with their branches, and connecting another account from there'
+      - 'Workspace creation with github_app refuses a repo none of the creator''s own connected accounts can push to'
+      - 'No GitHub token is in an answer, a log, the audit log or D1 unsealed'
+    verify:
+      - 'cargo test -p hub --test github_accounts --test github_app --test github_signin'
+      - 'cd ui && nsh test tests/repos.test.ts tests/workspace-screens.test.tsx'
   - id: M4-008
     title: 'Auto-allow presets evaluated in the sidecar'
     milestone: M4

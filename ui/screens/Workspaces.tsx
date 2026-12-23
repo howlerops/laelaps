@@ -3,7 +3,11 @@
 // the phone; the checkpoint timeline, files, preview and a full terminal are M7-012.
 //
 //   Workspaces:      each workspace with its run state and repos; "New workspace" for admins.
-//   New workspace:   a name, one or more repos (owner/name, an optional branch or issue), an optional
+//   New workspace:   a name, one or more repos (picked from the repos the person's connected GitHub
+//                    accounts reach, M6-001c, or typed as owner/name; a branch from the repo's list or
+//                    typed; an optional issue), the connected accounts with "Connect GitHub", "Use
+//                    another account", "Install on another account or org" and, where the app covers
+//                    only some of an account's repos, "Add repos on GitHub"; an optional
 //                    task prompt, "Use my Claude sign-in from" (`login_from`) and the agent (M4-009a:
 //                    Claude Code, oh-my-pi, Codex or Teumi; Claude Code with a sign-in, else the
 //                    hub's default). Repos bring the GitHub App (`github: "github_app"`); egress
@@ -21,6 +25,7 @@
 import { cleanup, openUrl, signal, Storage, Text, untracked, View } from "nsh";
 import { Input } from "nsh/base";
 import { Button, ButtonRow, Dialog, Field, ListGroup, ListRow, Meta, Note, PaneBody, PaneHeader, SectionLabel, StatusDot } from "../components";
+import { githubFailure, githubHere, githubNote, githubOffNote, signInOptions, startGithub } from "../github";
 import {
   AGENT_SIGN_INS,
   type AgentId,
@@ -32,6 +37,7 @@ import {
   defaultAgent,
   defaultLoginFrom,
   getWorkspace,
+  hub,
   listWorkspaces,
   reachesOpenAI,
   session,
@@ -45,6 +51,20 @@ import {
   workspaceBody,
   workspaceFailure,
 } from "../hub";
+import {
+  branchChoices,
+  type Branches,
+  filterRepos,
+  findRepo,
+  type GithubRepo,
+  githubLine,
+  listBranches,
+  listGithubRepos,
+  partialInstallations,
+  repoLine,
+  type RepoList,
+  repoListFailure,
+} from "../repos";
 import { age, workspacePresence } from "../status";
 import { go, workspaceNote } from "../store";
 
@@ -175,9 +195,14 @@ export function Workspaces() {
 let nextRow = 0;
 const makeRow = () => {
   nextRow += 1;
-  return { key: nextRow, repo: signal(""), branch: signal(""), issue: signal("") };
+  /** `branches` is the list for the repo named in `branchesFor` (M6-001c). */
+  return { key: nextRow, repo: signal(""), branch: signal(""), issue: signal(""), branches: signal<Branches | null>(null), branchesFor: signal("") };
 };
 type RepoRow = ReturnType<typeof makeRow>;
+/** Repos offered under a row while what is typed is not one of them. */
+const SUGGESTIONS = 5;
+/** Branches offered under a row. */
+const BRANCH_CHOICES = 6;
 
 export function NewWorkspace() {
   const name = signal("");
@@ -189,10 +214,77 @@ export function NewWorkspace() {
   const sources = signal<Workspace[]>([]);
   const message = signal("");
   const busy = signal(false);
+  /** The repos the person's connected GitHub accounts reach (M6-001c), and why not when not. */
+  const github = signal<RepoList | null>(null);
+  const githubError = signal("");
+  /** Whether "Connect GitHub" works here (the hub's own page, with GitHub on), else why not. */
+  const linkReady = signal(false);
+  const linkOff = signal("");
+  const linkNote = signal("");
   let alive = true;
   cleanup(() => {
     alive = false;
   });
+  const repoList = () => github()?.repos ?? [];
+  const accounts = () => github()?.accounts ?? [];
+  void listGithubRepos().then(
+    (list) => {
+      if (alive) github.set(list);
+    },
+    (error) => {
+      if (!alive) return;
+      github.set({ accounts: [], installations: [], repos: [], install_url: null, master_key: true, truncated: false });
+      githubError.set(repoListFailure(error));
+    },
+  );
+  if (githubHere(hub())) {
+    void signInOptions().then((options) => {
+      if (!alive) return;
+      linkReady.set(options.github);
+      linkOff.set(options.github ? "" : githubOffNote(options));
+    });
+  } else {
+    const at = (hub() ?? "").replace(/^https?:\/\//, "");
+    linkOff.set(at ? `Connect GitHub accounts on the hub's own web page, ${at}.` : "Connect GitHub accounts on the hub's own web page.");
+  }
+  /** Connects a GitHub account (GitHub's account picker when one is connected already); the
+   * return comes back here. */
+  const connect = () => {
+    githubNote.set("");
+    linkNote.set("");
+    void startGithub(hub() ?? "", true, { selectAccount: accounts().length > 0, back: "new-workspace" }).catch((error) => {
+      if (alive) linkNote.set(githubFailure(error));
+    });
+  };
+  const open = (url: string | null | undefined) => {
+    if (url) void openUrl(url).catch(() => {});
+  };
+  /** Loads the branches of the repo a row names, once per repo; the default goes in an empty
+   * branch field. */
+  const loadBranches = (row: RepoRow, repo: GithubRepo) => {
+    if (row.branchesFor() === repo.repo) return;
+    row.branchesFor.set(repo.repo);
+    row.branches.set(null);
+    if (!row.branch() && repo.default_branch) row.branch.set(repo.default_branch);
+    void listBranches(repo.repo).then(
+      (list) => {
+        if (!alive || row.branchesFor() !== repo.repo) return;
+        row.branches.set(list);
+        if (!row.branch() && list.default_branch) row.branch.set(list.default_branch);
+      },
+      () => {},
+    );
+  };
+  const typeRepo = (row: RepoRow, text: string) => {
+    row.repo.set(text);
+    const found = findRepo(repoList(), text);
+    if (found) loadBranches(row, found);
+  };
+  const pick = (row: RepoRow, repo: GithubRepo) => {
+    row.repo.set(repo.repo);
+    if (row.branchesFor() !== repo.repo) row.branch.set("");
+    loadBranches(row, repo);
+  };
   void (async () => {
     try {
       const [list, last] = await Promise.all([listWorkspaces(), Storage.getItem(LAST_LOGIN_KEY)]);
@@ -249,17 +341,106 @@ export function NewWorkspace() {
 
         <View class="gap-3">
           <SectionLabel>Repos</SectionLabel>
+          <View testID="github-accounts" class="gap-2">
+            <If when={githubNote()}>
+              <Text testID="github-note" class="text-meta text-foreground">
+                {githubNote()}
+              </Text>
+            </If>
+            <If when={accounts().length > 0}>
+              <View class="flex-row flex-wrap items-center gap-2">
+                <Text class="text-meta text-muted-foreground">GitHub</Text>
+                <Each of={accounts()} key={(a) => a.id}>
+                  {(a) => (
+                    <Text testID={`github-account-${a().login}`} class="rounded-full bg-raised px-3 py-1 text-meta text-foreground">
+                      {a().connected ? `@${a().login}` : `@${a().login} · reconnect`}
+                    </Text>
+                  )}
+                </Each>
+              </View>
+            </If>
+            <If when={githubLine(github(), githubError())}>
+              <Meta testID="github-line">{githubLine(github(), githubError())}</Meta>
+            </If>
+            <View class="flex-row flex-wrap gap-2">
+              <If when={linkReady()}>
+                <Button testID="github-connect" size="sm" label={accounts().length > 0 ? "Use another account" : "Connect GitHub"} onPress={connect} />
+              </If>
+              <If when={!!github()?.install_url}>
+                <Button testID="github-install" size="sm" variant="ghost" label="Install on another account or org" onPress={() => open(github()?.install_url)} />
+              </If>
+              <Each of={github() ? partialInstallations(github()!) : []} key={(i) => String(i.id)}>
+                {(i) => <Button testID={`github-manage-${i().owner}`} size="sm" variant="ghost" label={`Add ${i().owner} repos on GitHub`} onPress={() => open(i().manage_url)} />}
+              </Each>
+            </View>
+            <If when={!linkReady() && linkOff()}>
+              <Meta testID="github-link-off">{linkOff()}</Meta>
+            </If>
+            <If when={linkNote()}>
+              <Text testID="github-link-message" class="text-meta text-destructive">
+                {linkNote()}
+              </Text>
+            </If>
+          </View>
           <Each of={rows()} key={(r) => r.key}>
             {(r) => {
               // Test ids by place (repo-1, repo-2, …), the same in every run.
               const at = () => rows().indexOf(r()) + 1;
+              const picked = () => findRepo(repoList(), r().repo());
+              const suggestions = () => (picked() ? [] : filterRepos(repoList(), r().repo(), SUGGESTIONS));
+              // The branch list, filtered by a typed branch that is not one of them yet.
+              const branches = () => {
+                const list = picked() && r().branchesFor() === picked()!.repo ? r().branches() : null;
+                return branchChoices(list, list?.branches.includes(r().branch()) ? "" : r().branch(), BRANCH_CHOICES);
+              };
               return (
                 <View testID={`repo-row-${at()}`} class="gap-2 rounded-lg bg-card p-3">
-                  <Field testID={`repo-${at()}`} label="Repo" value={r().repo()} onChange={(v) => r().repo.set(v)} placeholder="owner/name" keyboardType="url" mono />
+                  <Field
+                    testID={`repo-${at()}`}
+                    label="Repo"
+                    value={r().repo()}
+                    onChange={(v) => typeRepo(r(), v)}
+                    placeholder={repoList().length > 0 ? "Search your repos, or owner/name" : "owner/name"}
+                    keyboardType="url"
+                    mono
+                  />
+                  <If when={!!picked()}>
+                    <Meta testID={`repo-info-${at()}`}>{picked() ? repoLine(picked()!) : ""}</Meta>
+                  </If>
+                  <If when={suggestions().length > 0}>
+                    <ListGroup testID={`repo-options-${at()}`}>
+                      <Each of={suggestions()} key={(s) => s.repo}>
+                        {(s) => (
+                          <ListRow
+                            testID={`repo-option-${at()}-${s().owner}-${s().name}`}
+                            row={{ title: s().repo, subtitle: repoLine(s()) }}
+                            fields={["title", "subtitle"]}
+                            onPress={() => pick(r(), s())}
+                          />
+                        )}
+                      </Each>
+                    </ListGroup>
+                  </If>
                   <View class="flex-row gap-2">
                     <Field class="flex-1" testID={`repo-branch-${at()}`} label="Branch (optional)" value={r().branch()} onChange={(v) => r().branch.set(v)} placeholder="main" keyboardType="url" mono />
                     <Field class="w-28" testID={`repo-issue-${at()}`} label="Issue (optional)" value={r().issue()} onChange={(v) => r().issue.set(v)} placeholder="42" mono />
                   </View>
+                  <If when={branches().length > 0}>
+                    <View testID={`repo-branches-${at()}`} role="radiogroup" accessibilityLabel="Branch" class="flex-row flex-wrap gap-2">
+                      <Each of={branches()} key={(b) => b}>
+                        {(b) => (
+                          <Button
+                            testID={`repo-branch-${at()}-pick-${b()}`}
+                            size="sm"
+                            label={b() === picked()?.default_branch ? `${b()} (default)` : b()}
+                            variant={r().branch() === b() ? "primary" : "secondary"}
+                            selected={r().branch() === b()}
+                            onPress={() => r().branch.set(b())}
+                          />
+                        )}
+                      </Each>
+                    </View>
+                  </If>
                   <If when={rows().length > 1}>
                     <Button testID={`repo-remove-${at()}`} variant="ghost" size="sm" label="Remove this repo" class="self-start" onPress={() => removeRow(r().key)} />
                   </If>
@@ -268,7 +449,7 @@ export function NewWorkspace() {
             }}
           </Each>
           <Button testID="repo-add" size="sm" label="Add a repo" icon="plus" class="self-start" onPress={() => rows.set([...rows(), makeRow()])} />
-          <Meta>Repos are cloned with the Laelaps GitHub App. Each changed repo gets one draft pull request.</Meta>
+          <Meta>Repos are cloned with the Laelaps GitHub App, and only repos one of your connected GitHub accounts can push to. Each changed repo gets one draft pull request.</Meta>
         </View>
 
         <View class="gap-1.5">

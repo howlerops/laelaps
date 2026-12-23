@@ -1,6 +1,7 @@
 // Cloud workspaces' screens (M7-012a; docs/ux/standard.md §7 Workspaces) against a stub hub: the
 // list, a workspace's page (state, Start, its pull request, the Claude Code programs), New
-// workspace (the request it sends, the sign-in offered first, the queue on 429) and the
+// workspace (the request it sends, the sign-in offered first, the queue on 429, the repo picker
+// over the connected GitHub accounts' repos, M6-001c) and the
 // terminal's ticket. The terminal's WebSocket is not stubbed: ui/tests/workspaces.test.ts checks
 // what it shows and sends.
 import { expect, open, test } from "nsh/test";
@@ -34,6 +35,9 @@ const network = (extra: Record<string, Stub> = {}): Record<string, Stub> => ({
   [`GET ${HUB}/v1/threads/th_launch/links`]: { body: { links: [pr] } },
   [`GET ${HUB}/v1/threads/th_new/links`]: { body: { links: [] } },
   [`POST ${HUB}/v1/workspaces/ws_home/terminal-ticket`]: { status: 201, body: { ticket: "tkt_1", expires_at: "2026-12-22T00:01:00Z" } },
+  // No GitHub account connected yet (M6-001c), and GitHub sign-in off here.
+  [`GET ${HUB}/v1/github/repos`]: { body: { accounts: [], installations: [], repos: [], install_url: null, master_key: true, truncated: false } },
+  [`GET ${HUB}/v1/auth/options`]: { body: { email: true, github: false, github_off: "not_configured" } },
   ...extra,
 });
 const storage = { "sm.hub": HUB, "sm.session": SESSION };
@@ -210,4 +214,90 @@ test("a new task here asks for the picked agent on the workspace's machine, and 
   });
   await app.waitFor("text:The hub refused it (403): only the workspace's owner may run tasks there.");
   expect(app.shows("id:workspace-page-ws_codex")).toBe(true);
+});
+
+// ---- the repo picker (M6-001c) ----------------------------------------------------------------
+
+const INSTALL = "https://github.com/apps/laelaps/installations/select_target";
+const ACME_MANAGE = "https://github.com/organizations/acme/settings/installations/2";
+const ghList = {
+  accounts: [
+    { id: "gha_1", login: "ann-personal", connected: true },
+    { id: "gha_2", login: "ann-work", connected: true },
+  ],
+  installations: [
+    { id: 1, account_login: "ann-personal", owner: "ann-personal", owner_type: "User", repository_selection: "all", manage_url: "https://github.com/settings/installations/1" },
+    { id: 2, account_login: "ann-work", owner: "acme", owner_type: "Organization", repository_selection: "selected", manage_url: ACME_MANAGE },
+  ],
+  repos: [
+    { repo: "acme/app", owner: "acme", name: "app", account_login: "ann-work", private: true, default_branch: "main", push: true },
+    { repo: "acme/lib", owner: "acme", name: "lib", account_login: "ann-work", private: true, default_branch: "trunk", push: true },
+    { repo: "ann-personal/dots", owner: "ann-personal", name: "dots", account_login: "ann-personal", private: true, default_branch: "main", push: true },
+  ],
+  install_url: INSTALL,
+  master_key: true,
+  truncated: false,
+};
+const pickerNetwork = (extra: Record<string, Stub> = {}) =>
+  wide({
+    [`GET ${HUB}/v1/github/repos`]: { body: ghList },
+    [`GET ${HUB}/v1/github/branches?repo=acme%2Fapp`]: { body: { repo: "acme/app", account_login: "ann-work", default_branch: "main", branches: ["main", "dev", "release"], truncated: false } },
+    ...extra,
+  });
+
+test("New workspace: a repo picked from the connected accounts' repos, then one of its branches", async () => {
+  const created = { status: 201, body: { workspace: made, runner: {} } };
+  const app = await open("../App.tsx", pickerNetwork({ [`POST ${HUB}/v1/workspaces`]: created }));
+  await app.press("id:workspaces-open");
+  await app.press("id:workspace-new");
+  await app.waitFor("id:github-account-ann-personal");
+  await app.waitFor("id:github-account-ann-work");
+  await app.type("id:workspace-name", "footer");
+  await app.type("id:repo-1", "app");
+  await app.waitFor("id:repo-option-1-acme-app");
+  expect(app.shows("id:repo-option-1-acme-lib")).toBe(false);
+  await app.press("id:repo-option-1-acme-app");
+  // Whose it is and which account reaches it; the default branch chosen, the others offered.
+  await app.waitFor("text:Private · via @ann-work");
+  await app.waitUntil(() => app.accessibility("id:repo-branch-1-pick-main")?.selected === true);
+  await app.press("id:repo-branch-1-pick-dev");
+  await app.waitUntil(() => app.accessibility("id:repo-branch-1-pick-dev")?.selected === true);
+  await app.press("id:workspace-create");
+  await app.waitFor("id:workspace-page-ws_new");
+  expect(JSON.parse(posts(app, "/v1/workspaces")[0].body ?? "{}").repos).toEqual([{ repo: "acme/app", branch: "dev" }]);
+});
+
+test("New workspace: install the app elsewhere, or add an org's repos, on GitHub", async () => {
+  const app = await open("../App.tsx", pickerNetwork());
+  await app.press("id:workspaces-open");
+  await app.press("id:workspace-new");
+  await app.waitFor("id:github-install");
+  await app.press("id:github-install");
+  await app.waitUntil(() => app.openedUrls().includes(INSTALL));
+  // acme's installation covers only some repos; ann-personal's covers all.
+  await app.press("id:github-manage-acme");
+  await app.waitUntil(() => app.openedUrls().includes(ACME_MANAGE));
+  expect(app.shows("id:github-manage-ann-personal")).toBe(false);
+});
+
+test("New workspace with no GitHub account says to connect one, and where that works", async () => {
+  const app = await open("../App.tsx", wide());
+  await app.press("id:workspaces-open");
+  await app.press("id:workspace-new");
+  await app.waitFor("text:Connect GitHub to choose from your repos, or type owner/name.");
+  await app.waitFor("id:github-link-off");
+  expect(app.shows("id:repo-options-1")).toBe(false);
+});
+
+test("a hub without the repo list still takes a typed repo", async () => {
+  const created = { status: 201, body: { workspace: made, runner: {} } };
+  const app = await open("../App.tsx", wide({ [`GET ${HUB}/v1/github/repos`]: { status: 404, body: { error: "not_found", message: "no route" } }, [`POST ${HUB}/v1/workspaces`]: created }));
+  await app.press("id:workspaces-open");
+  await app.press("id:workspace-new");
+  await app.waitFor("text:This hub cannot list GitHub repos yet. Type owner/name.");
+  await app.type("id:workspace-name", "footer");
+  await app.type("id:repo-1", "acme/site");
+  await app.press("id:workspace-create");
+  await app.waitFor("id:workspace-page-ws_new");
+  expect(JSON.parse(posts(app, "/v1/workspaces")[0].body ?? "{}").repos).toEqual([{ repo: "acme/site" }]);
 });

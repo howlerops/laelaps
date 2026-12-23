@@ -1,10 +1,13 @@
-# GitHub App for cloud workspaces and sign-in (M6-001b, M2-003i)
+# GitHub App for cloud workspaces and sign-in (M6-001b, M2-003i, M6-001c)
 
-One GitHub App does two things: it gives cloud workspaces their repo tokens (below), and it is
-the "Continue with GitHub" sign-in beside email sign-in ([Sign in with GitHub](#sign-in-with-github)).
+One GitHub App does three things: it gives cloud workspaces their repo tokens (below), it is
+the "Continue with GitHub" sign-in beside email sign-in ([Sign in with GitHub](#sign-in-with-github)),
+and it lets each person connect their own GitHub accounts so New workspace can list the repos
+they can reach and the hub can check, at creation, that they can push to the repos they chose
+([Connected GitHub accounts](#connected-github-accounts-and-the-repo-picker)).
 
 Cloud workspaces clone, push and open pull requests with short-lived GitHub App installation
-tokens. The hub never stores a GitHub token: at every start and wake the A2A Worker
+tokens. Installation tokens are never stored: at every start and wake the A2A Worker
 (`sm-hub-a2a-production`) signs an app JWT with the app's private key, finds the app's
 installation for each repo owner and mints one installation token per owner, scoped to exactly
 that workspace's repos of that owner, with these permissions:
@@ -23,9 +26,12 @@ fresh ones (`POST /internal/workspaces/{id}/credentials/refresh`, over the Works
 `A2A` service binding, which the sandbox cannot reach). The refresh holds only for the
 workspace's current sandbox credential: it stops at the workspace's next start, wake or stop, and
 after at most 12 hours (the sandbox credential's lifetime; the next start or wake mints new
-tokens). No token is kept in D1, logs, the audit log or any answer.
+tokens). No installation token is kept in D1, logs, the audit log or any answer.
 
 A workspace uses the app when it is made with `"github": "github_app"` (client-api.md §5.18).
+Since M6-001c such a workspace is made only for repos one of its creator's own connected GitHub
+accounts can push to (below); the installation covers more than any one person may use, so this
+check is what keeps each person to their own GitHub access.
 
 ## What the A2A Worker needs
 
@@ -67,7 +73,9 @@ installed on, or a repo it cannot reach, is `409 conflict`.
    - **Account permissions** → **Email addresses**: Read-only (sign-in reads your verified
      primary email once, to link your GitHub account the first time). Every other account
      permission: No access.
-7. **Where can this GitHub App be installed?**: **Only on this account**.
+7. **Where can this GitHub App be installed?**: **Any account**, so people can install it on their
+   own account and their other orgs (New workspace's **Install on another account or org**).
+   **Only on this account** works for the howlerops org's repos alone.
 8. **Create GitHub App**.
 
 ## After creating it
@@ -178,6 +186,60 @@ To rotate the client secret: **Generate a new client secret**, set it with the s
 page. To turn GitHub sign-in off, `npx wrangler secret delete GITHUB_APP_CLIENT_SECRET --config
 crates/a2a-worker/wrangler.toml --env production`.
 
+## Connected GitHub accounts and the repo picker
+
+New workspace lists the repos a person can use, through the GitHub accounts they connected
+(`GET /v1/github/repos`, client-api.md §5.19). A person connects an account when they link GitHub
+(**Connect GitHub** on New workspace, or **Link GitHub** in Settings), and **Use another account**
+asks GitHub for its account picker (`prompt=select_account`) to connect a second one: a personal
+account and a work account, say, each with its orgs. Signing in with GitHub connects that account
+too. Connecting works for someone who signed in by email; like the sign-in, it only works on the
+hub's own page at its public address.
+
+What the hub stores, and where:
+
+- **What**: per connected account (D1 table `github_accounts`, migration
+  `0047_github_accounts.sql`): the person, the GitHub account's numeric id and login, and the
+  GitHub App's **user access token** (8 hours) and **refresh token** (6 months) from the sign-in's
+  code trade, with their expiry times.
+- **Sealed how**: each token is sealed with the hub's master key (the same envelope as org
+  credentials: a fresh AES-256-GCM data key per token, wrapped by the master key), with associated
+  data naming the person, the GitHub account and which token, so a sealed token opens only on its
+  own row. Without a master key an account is still connected but no token is kept, and New
+  workspace says repos can only be typed. Between GitHub's callback and the app's trade of the
+  hub's one-time code (at most 2 minutes) the sealed pair rides on that code's row; the trade
+  clears it whatever its outcome.
+- **Read by**: the A2A Worker only (`sm-hub-a2a-production`), which opens a token to call GitHub as
+  that person. It never goes to a workspace, a log, the audit log or an answer.
+- **Used for**: listing the person's installations and their repos (`GET /user/installations`,
+  `GET /user/installations/{id}/repositories`), a repo's branches, and at workspace creation
+  `GET /repos/{owner}/{repo}`: the workspace is refused (`403`) unless one of the creator's own
+  accounts has push on each chosen repo. GitHub answers a user token only for repos both the
+  person and the app can reach. Workspaces still get their repo access from installation tokens,
+  as above.
+- **Refreshed**: when an access token is within 5 minutes of its expiry, with its refresh token
+  (GitHub rotates both; both are sealed again).
+- **Revoked or dropped**: removing an account (`DELETE /v1/github/accounts/{id}`) revokes its token
+  at GitHub and deletes the row. A token that GitHub refuses (`401`, a refused refresh) or that no
+  longer opens (the master key was replaced without `MASTER_KEY_PREVIOUS`) is dropped, and the
+  account shows as needing a reconnect. Removing an account does not change which GitHub account
+  the person signs in with (`users.github_id`). The person can also revoke the app's access on
+  GitHub (**Settings** → **Applications** → **Authorized GitHub Apps**).
+
+App settings this needs (on the app's **General** page):
+
+- **Expire user authorization tokens**: keep it **on** (8-hour tokens with refresh tokens). Off
+  works too (tokens without expiry), but on is safer.
+- **Where can this GitHub App be installed?**: **Any account**, so a person can install it on their
+  own account or another org they belong to. With **Only on this account** only the howlerops org's
+  repos can be listed or used.
+- Optional: the A2A Worker var `GITHUB_APP_SLUG` (the `<slug>` of `github.com/apps/<slug>`) gives
+  the **Install on another account or org** address directly; without it the A2A Worker reads the
+  slug once from `GET /app` with the app's JWT.
+
+When an org has the app but not on the repo someone wants, New workspace offers **Add <org> repos
+on GitHub** (the installation's settings page: an org owner picks the repos there).
+
 ## Rotate the key
 
 1. On the app's page → **Private keys** → **Generate a private key** (the old one keeps working
@@ -198,4 +260,4 @@ minted still expires within an hour.
   the app does not ask for; GitHub refuses such a push.
 - To use repos of another account (for example a personal account), set **Where can this GitHub
   App be installed?** to **Any account** and install it there too. Each owner gets its own
-  installation token.
+  installation token. The person also connects a GitHub account that can push there (above).

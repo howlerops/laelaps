@@ -279,6 +279,11 @@ export function GithubLanding(props: { params: string }) {
         go({ name: "home" });
         return;
       }
+      if (done.back === "new-workspace") {
+        githubNote.set(`GitHub account connected: @${done.linked}.`);
+        go({ name: "new-workspace" });
+        return;
+      }
       githubNote.set(`GitHub linked: @${done.linked}. You can sign in with GitHub now.`);
       go({ name: "settings" });
     },

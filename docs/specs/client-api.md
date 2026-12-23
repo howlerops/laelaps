@@ -420,7 +420,12 @@ page), with `github_url`, the public origin, for the second.
 member), and the app trades the code at **`POST /v1/auth/github/token`** with the **same
 session** → 200 `{ "linked": true, "github_login" }` (audited `auth.github.link`, `by`:
 `settings`). Without that member's session → 400 `invalid_grant` (code spent); the account taken
-meanwhile → 409 `conflict`.
+meanwhile → 409 `conflict`. With `"select_account": true` in the body (M6-001c) the GitHub
+address carries `prompt=select_account`, GitHub's account picker, so another of the person's
+GitHub accounts can be connected. A person may link several accounts (§5.19); the first one is
+also the one they sign in with, and GitHub sign-in finds a member by any account they connected.
+Each link, and each GitHub sign-in, keeps the GitHub App's user access and refresh tokens from
+the trade, sealed with the master key, for the repo list (§5.19); they are never in an answer.
 
 Codes, tokens, verifiers and the client secret never reach an audit row, a log or an error.
 
@@ -1014,7 +1019,12 @@ or `null`; `borrows_chatgpt` whether it also borrows that workspace's ChatGPT se
   `GITHUB_APP_PRIVATE_KEY`; docs/ops/github-app.md) the start is `503 not_configured`; with an
   owner where the app is not installed, or a repo it cannot reach, `409 conflict`. Either way
   nothing starts and no sandbox credential is minted. No token is stored, logged, audited or
-  returned.
+  returned. Before anything is written (M6-001c), each chosen repo must be one the creator's own
+  connected GitHub accounts (§5.19) can push to (`GET /repos/{owner}/{repo}` with their user
+  token answers `200` with `permissions.push: true` for at least one of them); otherwise `403
+  forbidden` naming the repo and saying to connect a GitHub account that can push to it or to
+  install the app on it. A GitHub failure there is `502 upstream_error`. Other sources are not
+  checked this way.
 - `task` (M4-007b): the workspace's first task, `{prompt, title?, agent?, permission_mode?}`;
   missing or `null` is none. `prompt` is text of 1 to 32 KiB (32,768 bytes), not blank; `title`
   1-200 characters (trimmed); `agent` a harness id of 1-128 `[A-Za-z0-9_:.-]`, default
@@ -1217,6 +1227,40 @@ backup: {id, size}, created_at, restored_at}`; a named one has `thread_id`, `tas
   after a new restore starts with a note that the workspace was restored to that checkpoint, so
   the agent reads its files again. The shadow refs stay as they are; a restore does not reset
   the turn count.
+
+### 5.19 Connected GitHub accounts and their repos
+
+> M6-001c. Served by the A2A Worker (`github::accounts`); the hub forwards `/v1/github/*`. How the
+> tokens are kept: docs/ops/github-app.md "Connected GitHub accounts".
+
+A person connects GitHub accounts with the link of §5.7 (several, each a row: a personal account
+and a work account, say). The New workspace screen lists the repos those accounts reach through
+the Laelaps GitHub App, and workspace creation checks the creator's own access (§5.18 `github`).
+Every route takes any member's session and answers for the caller's own accounts only.
+
+| Route | Answer |
+| --- | --- |
+| `GET /v1/github/accounts` | `{accounts: [{id, login, connected}], install_url, master_key}` |
+| `DELETE /v1/github/accounts/{id}` | `{removed: true, id}`; audited `github.account.remove`; another person's or unknown id → `404` |
+| `GET /v1/github/repos` | `{accounts, installations, repos, install_url, master_key, truncated}` (below) |
+| `GET /v1/github/branches?repo=owner/name` | `{repo, account_login, default_branch, branches: [names], truncated}`; none of the caller's accounts reaches it → `404`; not `owner/name` → `400` |
+
+- `connected` is false when the hub keeps no usable token for the account (none was kept, GitHub
+  refused it, or it no longer opens): the person reconnects it with the link. `master_key` is
+  false when the hub has no master key, so no token can be kept. `install_url` is
+  `https://github.com/apps/<slug>/installations/select_target` (install the app on another
+  account or org), or `null` when the hub does not know the app's slug.
+- `installations`: `[{id, account_login, owner, owner_type, repository_selection, manage_url}]`,
+  each installation once (`account_login` is the first connected account that sees it).
+  `manage_url` is where its repos are chosen: `https://github.com/settings/installations/{id}`
+  for a user, `https://github.com/organizations/{owner}/settings/installations/{id}` for an org.
+- `repos`: `[{repo: "owner/name", owner, name, account_login, installation_id, private,
+  default_branch, push}]`, sorted by `owner/name` (case-insensitive), each repo once:
+  `account_login` is the connected account that reaches it, one with `push` when there is one.
+  Each list is read 100 at a time, at most 10 pages per list; `truncated` says one was cut.
+  An account whose GitHub calls failed has `problem` (a short reason) in `accounts`.
+- A token within 5 minutes of its expiry is refreshed first. Tokens never appear in an answer,
+  a log or the audit log.
 
 ## 6. Who emits what
 

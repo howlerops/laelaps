@@ -163,6 +163,7 @@ async fn borrow_check(
                 crate::credentials::Sources {
                     keys: keys.as_ref(),
                     github: Some(github.as_ref()),
+                    access: None,
                 },
                 worker::Date::now().as_millis(),
                 &request_id_of(&headers),
@@ -290,6 +291,14 @@ async fn workspaces(State(env): State<AppState>, req: Request) -> Response {
         let request_id = request_id_of(&headers);
         let keys = keys(&env).await;
         let github = github(&env);
+        // M6-001c: GitHub App access only to repos the creator's own GitHub accounts can push to.
+        let client = crate::github::accounts_routes::client(&env);
+        let access = crate::github::accounts::Linked {
+            db: &db,
+            keys: keys.as_ref(),
+            client: client.as_ref(),
+            http: &crate::github::accounts_routes::FetchAccounts,
+        };
         let created = crate::workspaces::create::create_with(
             &db,
             &DoControl { env: &env },
@@ -300,6 +309,7 @@ async fn workspaces(State(env): State<AppState>, req: Request) -> Response {
             crate::credentials::Sources {
                 keys: keys.as_ref(),
                 github: Some(github.as_ref()),
+                access: Some(&access),
             },
             &workspace_id,
             worker::Date::now().as_millis(),
@@ -346,6 +356,7 @@ async fn workspace(
                 crate::credentials::Sources {
                     keys: keys.as_ref(),
                     github: Some(github.as_ref()),
+                    access: None,
                 },
                 worker::Date::now().as_millis(),
                 &request_id,
@@ -546,6 +557,7 @@ async fn wake_for_message(
             crate::credentials::Sources {
                 keys: keys.as_ref(),
                 github: Some(github.as_ref()),
+                access: None,
             },
             worker::Date::now().as_millis(),
             &request_id_of(&headers),
@@ -650,6 +662,7 @@ async fn runner_action(
                 crate::credentials::Sources {
                     keys: keys.as_ref(),
                     github: Some(github.as_ref()),
+                    access: None,
                 },
                 now_ms,
                 &request_id,

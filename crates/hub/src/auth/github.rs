@@ -17,8 +17,9 @@
 //!
 //! Who may sign in (nothing is ever created for anyone else):
 //!
-//! 1. the member whose `users.github_id` is the GitHub account's numeric id. Their login is
-//!    refreshed (a renamed account keeps its member; whoever held the login before loses it);
+//! 1. the member whose `users.github_id` is the GitHub account's numeric id, or who connected that
+//!    account (`github_accounts`, M6-001c). Their login is refreshed (a renamed account keeps its
+//!    member; whoever held the login before loses it);
 //! 2. a member an admin made with this login and no GitHub id yet, while younger than
 //!    [`LINK_BY_LOGIN_MAX_AGE_MS`] (an older login may have been renamed and re-registered by
 //!    someone else). A member whose stored id differs is never taken by login;
@@ -30,9 +31,14 @@
 //!    GitHub account.
 //!
 //! A signed-in member can also link their GitHub account (`POST /v1/auth/github/link`, the same
-//! legs). The callback only notes which account came back; the link is made when the app that
-//! started it trades the code with its verifier and its session, so a callback that someone else
-//! completes links nothing.
+//! legs; `select_account` asks GitHub for its account picker). The callback only notes which
+//! account came back; the link is made when the app that started it trades the code with its
+//! verifier and its session, so a callback that someone else completes links nothing. A person may
+//! link several GitHub accounts (M6-001c, `github::accounts`): each link, and each GitHub sign-in,
+//! adds or renews a `github_accounts` row. The GitHub App's user access and refresh tokens from
+//! the trade are sealed with the master key at the callback, carried on the hub's code and moved
+//! to that row when the app trades the code (and dropped from the code whatever happens then);
+//! without a master key the account is linked with no token.
 //!
 //! Hardening kept from M2-003e: the starts are limited per IP (`devices::limits`), every start
 //! purges expired requests and codes, the `state` and the hub's code are random, single use,
@@ -58,7 +64,9 @@ use super::{DEV_ORG_ID, Principal};
 use crate::audit::{self, Event};
 use crate::db::{Db, DbError, Param, Role, int, opt_text, text};
 use crate::devices::limits;
+use crate::github::accounts::{self, SealedGrant, Upserted};
 use crate::github::app::GithubResponse;
+use crate::secrets::envelope::Keyring;
 use crate::threads::ApiError;
 
 /// The A2A Worker's var or secret holding the GitHub App's Client ID (its settings page).
@@ -117,6 +125,9 @@ pub struct GithubConfig {
     pub hub_origin: String,
     /// The hub's `SIGNIN_EMAIL`, normalized; `None` when the hub has none.
     pub signin_email: Option<String>,
+    /// The master keys the GitHub tokens of a connected account are sealed with
+    /// (`github::accounts`); `None`: accounts are connected with no token.
+    keys: Option<Keyring>,
 }
 
 impl fmt::Debug for GithubConfig {
@@ -126,6 +137,7 @@ impl fmt::Debug for GithubConfig {
             .field("client_secret", &"<redacted>")
             .field("hub_origin", &self.hub_origin)
             .field("signin_email", &self.signin_email.as_ref().map(|_| "<set>"))
+            .field("keys", &self.keys.as_ref().map(|_| "<set>"))
             .finish()
     }
 }
@@ -153,7 +165,14 @@ impl GithubConfig {
             client_secret,
             hub_origin: hub_origin.trim_end_matches('/').to_owned(),
             signin_email: signin_email.map(email::normalize).filter(|e| !e.is_empty()),
+            keys: None,
         })
+    }
+
+    /// The same, sealing connected accounts' GitHub tokens with `keys` (M6-001c).
+    pub fn with_keys(mut self, keys: Option<Keyring>) -> Self {
+        self.keys = keys;
+        self
     }
 
     /// The URL GitHub sends the browser back to (a Callback URL of the GitHub App).
@@ -265,12 +284,60 @@ fn bad_gateway(message: &str) -> ApiError {
     ApiError::new(502, "bad_gateway", message.to_owned())
 }
 
+/// What GitHub's token answer grants: the user access token and, when the app's "Expire user
+/// authorization tokens" is on, when it expires (8 hours) and the refresh token with its expiry
+/// (6 months). Times are ms since the epoch. `Debug` hides both tokens.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Grant {
+    pub access: String,
+    pub access_expires_ms: Option<i64>,
+    pub refresh: Option<String>,
+    pub refresh_expires_ms: Option<i64>,
+}
+
+impl fmt::Debug for Grant {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Grant")
+            .field("access_expires_ms", &self.access_expires_ms)
+            .field("refresh", &self.refresh.as_ref().map(|_| "<redacted>"))
+            .field("refresh_expires_ms", &self.refresh_expires_ms)
+            .finish_non_exhaustive()
+    }
+}
+
+fn usable_token(value: Option<&Value>) -> Option<String> {
+    value
+        .and_then(Value::as_str)
+        .filter(|t| !t.is_empty() && t.len() <= 1024 && !t.contains(['\r', '\n', '\0']))
+        .map(str::to_owned)
+}
+
+/// GitHub's token answer at `now_ms` (GitHub answers `200` with `{error}` on a bad code or a
+/// refused refresh token).
+pub fn parse_grant(response: &GithubResponse, now_ms: i64) -> Result<Grant, ApiError> {
+    let body = &response.body;
+    let Some(access) = usable_token(body.get("access_token")).filter(|_| response.status == 200)
+    else {
+        return Err(bad_gateway("GitHub did not grant an access token"));
+    };
+    let after = |key: &str| {
+        body.get(key)
+            .and_then(Value::as_i64)
+            .filter(|secs| *secs > 0)
+            .map(|secs| now_ms.saturating_add(secs.saturating_mul(1000)))
+    };
+    let refresh = usable_token(body.get("refresh_token"));
+    Ok(Grant {
+        access,
+        access_expires_ms: after("expires_in"),
+        refresh_expires_ms: refresh.as_ref().and(after("refresh_token_expires_in")),
+        refresh,
+    })
+}
+
 /// The `access_token` of GitHub's token answer (GitHub answers `200` with `{error}` on a bad code).
 pub fn parse_token(response: &GithubResponse) -> Result<String, ApiError> {
-    match response.body.get("access_token").and_then(Value::as_str) {
-        Some(token) if response.status == 200 && !token.is_empty() => Ok(token.to_owned()),
-        _ => Err(bad_gateway("GitHub did not grant an access token")),
-    }
+    parse_grant(response, 0).map(|grant| grant.access)
 }
 
 /// `GET /user`: the numeric id and the login.
@@ -457,6 +524,7 @@ async fn begin(
     config: &GithubConfig,
     start: &Start<'_>,
     link: Option<&Principal>,
+    select_account: bool,
     client_ip: Option<&str>,
     now_ms: i64,
 ) -> Result<String, ApiError> {
@@ -487,11 +555,17 @@ async fn begin(
     .map_err(db_failure)?;
     Ok(format!(
         "{OAUTH_BASE}/login/oauth/authorize?client_id={}&redirect_uri={}&state={}\
-         &allow_signup=false&code_challenge={}&code_challenge_method=S256",
+         &allow_signup=false&code_challenge={}&code_challenge_method=S256{}",
         pct_encode(&config.client_id),
         pct_encode(&config.callback_url()),
         pct_encode(&state),
         s256_challenge(&verifier),
+        // GitHub's account picker, to connect another of the person's accounts (M6-001c).
+        if select_account {
+            "&prompt=select_account"
+        } else {
+            ""
+        },
     ))
 }
 
@@ -505,11 +579,13 @@ pub async fn authorize(
     now_ms: i64,
 ) -> Result<String, ApiError> {
     let start = read_start(config, |key| param(query, key))?;
-    begin(db, config, &start, None, client_ip, now_ms).await
+    begin(db, config, &start, None, false, client_ip, now_ms).await
 }
 
-/// `POST /v1/auth/github/link {redirect_uri, code_challenge, code_challenge_method, state}` (any
-/// member's session): `{url}`, the GitHub URL to open to link the caller's GitHub account.
+/// `POST /v1/auth/github/link {redirect_uri, code_challenge, code_challenge_method, state,
+/// select_account?}` (any member's session): `{url}`, the GitHub URL to open to link the caller's
+/// GitHub account. With `select_account: true` GitHub shows its account picker first, so another
+/// of the person's GitHub accounts can be connected (M6-001c); a person may connect several.
 pub async fn link_start(
     db: &impl Db,
     config: &GithubConfig,
@@ -525,7 +601,17 @@ pub async fn link_start(
         ));
     }
     let start = read_start(config, |key| body.get(key).and_then(Value::as_str))?;
-    let url = begin(db, config, &start, Some(caller), client_ip, now_ms).await?;
+    let select_account = body.get("select_account").and_then(Value::as_bool) == Some(true);
+    let url = begin(
+        db,
+        config,
+        &start,
+        Some(caller),
+        select_account,
+        client_ip,
+        now_ms,
+    )
+    .await?;
     Ok(json!({ "url": url }))
 }
 
@@ -635,15 +721,16 @@ pub async fn callback(
     };
     let fetched = async {
         let reply = http.exchange(&exchange).await.map_err(|_| ())?;
-        let access_token = parse_token(&reply).map_err(|_| ())?;
-        let user = http.get("/user", &access_token).await.map_err(|_| ())?;
+        let grant = parse_grant(&reply, now_ms).map_err(|_| ())?;
+        let user = http.get("/user", &grant.access).await.map_err(|_| ())?;
         let user = parse_user(&user).map_err(|_| ())?;
-        Ok::<_, ()>((access_token, user))
+        Ok::<_, ()>((grant, user))
     }
     .await;
-    let Ok((access_token, user)) = fetched else {
+    let Ok((grant, user)) = fetched else {
         return Ok(error_location(config, &pending, "server_error"));
     };
+    let access_token = grant.access.as_str();
 
     let (user_id, org_id, how) = match &pending.link_user_id {
         Some(link_user) => {
@@ -655,7 +742,7 @@ pub async fn callback(
             let org_id = pending.org_id.clone().unwrap_or_default();
             (link_user.clone(), org_id, LINK_MARKER.to_owned())
         }
-        None => match sign_in_account(db, config, http, &access_token, &user, now_ms).await? {
+        None => match sign_in_account(db, config, http, access_token, &user, now_ms).await? {
             Some((user_id, org_id, how)) => (user_id, org_id, format!("@{how}")),
             None => return Ok(error_location(config, &pending, "access_denied")),
         },
@@ -663,10 +750,14 @@ pub async fn callback(
 
     let code = new_secret(CODE_PREFIX)?;
     let link = pending.link_user_id.is_some();
+    // The tokens, sealed for the person and account, ride on the code to its trade (M6-001c).
+    let sealed = accounts::seal_grant(config.keys.as_ref(), &user_id, user.id, &grant);
+    let opt = |v: Option<i64>| v.map_or(Param::Null, Param::Int);
     db.execute(
         "INSERT INTO oauth_codes (id, code_hash, user_id, org_id, redirect_uri, challenge, \
-         invite_ids, github_id, github_login, created_at_ms, expires_at_ms) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         invite_ids, github_id, github_login, access_sealed, access_expires_ms, refresh_sealed, \
+         refresh_expires_ms, created_at_ms, expires_at_ms) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         &[
             new_id("oac")?.into(),
             hash_token(&code).into(),
@@ -675,8 +766,12 @@ pub async fn callback(
             pending.redirect_uri.as_str().into(),
             pending.challenge.as_str().into(),
             how.as_str().into(),
-            if link { user.id.into() } else { Param::Null },
-            Param::opt(link.then_some(user.login.as_str())),
+            user.id.into(),
+            user.login.as_str().into(),
+            Param::opt(sealed.access.clone()),
+            opt(sealed.access_expires_ms),
+            Param::opt(sealed.refresh.clone()),
+            opt(sealed.refresh_expires_ms),
             now_ms.into(),
             (now_ms + CODE_TTL_MS).into(),
         ],
@@ -690,6 +785,8 @@ pub async fn callback(
     Ok(app_location(config, &params))
 }
 
+/// The member who has the GitHub account `github_id`: the one who signs in with it
+/// (`users.github_id`), else the one who connected it (`github_accounts`, M6-001c).
 async fn user_by_github_id(db: &impl Db, github_id: i64) -> Result<Option<String>, ApiError> {
     let rows = db
         .query(
@@ -698,10 +795,10 @@ async fn user_by_github_id(db: &impl Db, github_id: i64) -> Result<Option<String
         )
         .await
         .map_err(db_failure)?;
-    rows.first()
-        .map(|row| text(row, "id"))
-        .transpose()
-        .map_err(db_failure)
+    if let Some(row) = rows.first() {
+        return text(row, "id").map(Some).map_err(db_failure);
+    }
+    accounts::holder(db, github_id).await
 }
 
 /// The org the user signs in to: where their role is highest (as the email sign-in picks).
@@ -848,12 +945,14 @@ struct CodeRow {
     how: String,
     github_id: Option<i64>,
     github_login: Option<String>,
+    sealed: SealedGrant,
 }
 
 async fn find_code(db: &impl Db, code_hash: &str) -> Result<Option<CodeRow>, ApiError> {
     let rows = db
         .query(
-            "SELECT user_id, org_id, redirect_uri, challenge, invite_ids, github_id, github_login \
+            "SELECT user_id, org_id, redirect_uri, challenge, invite_ids, github_id, github_login, \
+             access_sealed, access_expires_ms, refresh_sealed, refresh_expires_ms \
              FROM oauth_codes WHERE code_hash = ?",
             &[code_hash.into()],
         )
@@ -874,6 +973,7 @@ async fn find_code(db: &impl Db, code_hash: &str) -> Result<Option<CodeRow>, Api
                 Some(_) => Some(int(row, "github_id")?),
             },
             github_login: opt_text(row, "github_login")?,
+            sealed: accounts::sealed_of(row)?,
         })
     };
     read().map(Some).map_err(db_failure)
@@ -919,6 +1019,14 @@ pub async fn redeem(
     if claimed != 1 {
         return Err(used());
     }
+    // The sealed tokens leave the code at its trade, whatever comes next.
+    db.execute(
+        "UPDATE oauth_codes SET access_sealed = NULL, access_expires_ms = NULL, \
+         refresh_sealed = NULL, refresh_expires_ms = NULL WHERE code_hash = ?",
+        &[hash.as_str().into()],
+    )
+    .await
+    .map_err(db_failure)?;
     if redirect_uri != row.redirect_uri
         || !ct_eq(
             s256_challenge(verifier).as_bytes(),
@@ -930,7 +1038,7 @@ pub async fn redeem(
         ));
     }
     if row.how == LINK_MARKER {
-        return link(db, &row, caller, request_id).await;
+        return link(db, &row, caller, now_ms, request_id).await;
     }
 
     let Some(session) = issue_member_session(
@@ -963,6 +1071,23 @@ pub async fn redeem(
             json!({ "github_login": login, "by": how }),
         ));
     }
+    // The account the member signed in with is one of their connected accounts (M6-001c); one
+    // another member connected stays theirs.
+    if let (Some(github_id), Some(login)) = (row.github_id, row.github_login.as_deref())
+        && let Err(error) = accounts::upsert(
+            db,
+            &row.user_id,
+            Some(&row.org_id),
+            github_id,
+            login,
+            &row.sealed,
+            now_ms,
+        )
+        .await
+    {
+        discard_member_session(db, &session).await;
+        return Err(error);
+    }
     for (action, kind, target, detail) in &events {
         let event = Event {
             org_id: &row.org_id,
@@ -982,11 +1107,14 @@ pub async fn redeem(
     Ok((201, session.to_json()))
 }
 
-/// The end of a link: the caller must be the member who started it.
+/// The end of a link: the caller must be the member who started it. The account joins the
+/// caller's connected accounts (`github_accounts`, M6-001c; a person may have several); it also
+/// becomes the one they sign in with when they have none yet.
 async fn link(
     db: &impl Db,
     row: &CodeRow,
     caller: Option<&Principal>,
+    now_ms: i64,
     request_id: &str,
 ) -> Result<(u16, Value), ApiError> {
     let Some(caller) = caller.filter(|c| c.user_id == row.user_id) else {
@@ -1001,12 +1129,16 @@ async fn link(
         ApiError::new(
             409,
             "conflict",
-            "this GitHub account is linked to another member, or you already linked another one",
+            "this GitHub account is linked to another member",
         )
     };
+    // Either table: the member who signs in with it, or who connected it.
     if user_by_github_id(db, github_id)
         .await?
         .is_some_and(|holder| holder != caller.user_id)
+        || accounts::holder(db, github_id)
+            .await?
+            .is_some_and(|holder| holder != caller.user_id)
     {
         return Err(conflict());
     }
@@ -1019,9 +1151,22 @@ async fn link(
         json!({ "github_login": login, "by": "settings" }),
     );
     audit::record(db, &event).await?;
-    if !set_github(db, &caller.user_id, github_id, login).await? {
+    if accounts::upsert(
+        db,
+        &caller.user_id,
+        Some(&caller.org_id),
+        github_id,
+        login,
+        &row.sealed,
+        now_ms,
+    )
+    .await?
+        == Upserted::HeldByOther
+    {
         return Err(conflict());
     }
+    // The sign-in account too, while they have none (`false`: they sign in with another).
+    set_github(db, &caller.user_id, github_id, login).await?;
     Ok((200, json!({ "linked": true, "github_login": login })))
 }
 

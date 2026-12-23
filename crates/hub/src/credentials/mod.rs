@@ -60,10 +60,14 @@ pub const GITHUB_APP: &str = crate::github::app::SOURCE;
 /// Where a start or wake gets the values its bindings name: the master keys for org credentials
 /// (M4-004) and the GitHub App for `github_app` bindings (M6-001b). `None` fails a start whose
 /// workspace has such a binding (`503`). An `Option<&Keyring>` converts into one with no app.
+/// `access` (M6-001c) is the check workspace creation makes before it gives a workspace GitHub
+/// App access to a repo: that the creator's own connected GitHub accounts can push to it. Without
+/// it such a creation is refused (`503`); starts and wakes do not use it.
 #[derive(Clone, Copy, Default)]
 pub struct Sources<'a> {
     pub keys: Option<&'a Keyring>,
     pub github: Option<&'a dyn AppTokens>,
+    pub access: Option<&'a dyn crate::github::accounts::RepoAccess>,
 }
 
 impl std::fmt::Debug for Sources<'_> {
@@ -71,13 +75,17 @@ impl std::fmt::Debug for Sources<'_> {
         f.debug_struct("Sources")
             .field("keys", &self.keys.map(|_| "<redacted>"))
             .field("github", &self.github)
+            .field("access", &self.access.map(|_| "<set>"))
             .finish()
     }
 }
 
 impl<'a> From<Option<&'a Keyring>> for Sources<'a> {
     fn from(keys: Option<&'a Keyring>) -> Self {
-        Self { keys, github: None }
+        Self {
+            keys,
+            ..Self::default()
+        }
     }
 }
 
@@ -703,7 +711,7 @@ pub async fn resolve<'s>(
     workspace_id: &str,
     now_ms: u64,
 ) -> Result<Vec<CredentialRule>, ApiError> {
-    let Sources { keys, github } = sources.into();
+    let Sources { keys, github, .. } = sources.into();
     let rows = bindings_of(db, org_id, workspace_id).await?;
     let tokens = github_tokens(&rows, github, now_ms).await?;
     let mut rules = Vec::with_capacity(rows.len());

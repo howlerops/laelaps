@@ -221,7 +221,9 @@ async fn link(env: &Env, req: Request) -> Result<serde_json::Value, ApiError> {
 }
 
 async fn callback(env: &Env, req: &Request) -> Result<String, ApiError> {
-    let config = config(env, req.headers())?;
+    // The connected account's GitHub tokens are sealed with the master key (M6-001c).
+    let keys = crate::secrets::routes::keyring(env).await.ok().flatten();
+    let config = config(env, req.headers())?.with_keys(keys);
     let query = github::parse_query(req.uri().query().unwrap_or(""));
     let database = database(env)?;
     github::callback(&D1::new(&database), &config, &FetchGithub, &query, now_ms()).await

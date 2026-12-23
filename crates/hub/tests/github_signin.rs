@@ -458,7 +458,10 @@ fn options_say_which_sign_ins_are_on_and_why_github_is_off() {
     assert_eq!(
         github::options(
             Some(OWNER_EMAIL),
-            Err((github::GithubOff::OtherAddress, Some("https://hub.example.test")))
+            Err((
+                github::GithubOff::OtherAddress,
+                Some("https://hub.example.test")
+            ))
         ),
         json!({
             "email": true,
