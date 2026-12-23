@@ -49,7 +49,7 @@ const storage = { "sm.hub": HUB, "sm.session": SESSION };
 const wide = (extra: Record<string, Stub | ((r: Req) => Stub)> = {}) => ({ storage, network: network(extra as Record<string, Stub>), width: 1440, height: 900 });
 const phone = (extra: Record<string, Stub | ((r: Req) => Stub)> = {}) => ({ ...wide(extra), width: 390, height: 844 });
 /** What a sign-in row says (M7-012c): "Claude: Connected", "ChatGPT: Not connected"… */
-const signinState = (app: { accessibility(q: string): { label?: string } | null | undefined }, kind: string) => app.accessibility(`id:signin-${kind}-state`)?.label;
+const signinState = (app: { accessibility(q: string): { label?: string | null } | null | undefined }, kind: string) => app.accessibility(`id:signin-${kind}-state`)?.label;
 const posts = (app: { requests(): unknown[] }, path: string) => (app.requests() as Req[]).filter((r) => r.method === "POST" && r.url === `${HUB}${path}`);
 
 test("the list, and a stopped workspace's page: Start, its pull request, no sign-in until it runs", async () => {

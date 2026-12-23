@@ -29,6 +29,7 @@
 // The hub enforces every rule (admins create, start and archive; only a workspace's owner opens
 // its terminal or copies its sign-in); the screens show its refusals in its own words.
 
+import type { JSX } from "nsh";
 import { cleanup, openUrl, signal, Storage, Text, untracked, View } from "nsh";
 import { Input } from "nsh/base";
 import { Button, ButtonRow, Dialog, Field, ListGroup, ListRow, Meta, Note, PaneBody, PaneHeader, SectionLabel, StatusDot } from "../components";
@@ -280,7 +281,7 @@ const KIND_ACTION: Record<SigninKind, string> = { claude: "Sign in to Claude", c
 type Read = Signins | "checking" | "unknown";
 
 /** One row of New workspace's "Sign-ins": what it is for, its state, then its actions. */
-function SigninRow(props: { testID: string; title: string; detail: string; state: SigninState; children?: unknown }) {
+function SigninRow(props: { testID: string; title: string; detail: string; state: SigninState; children?: JSX.Element }) {
   return (
     <View testID={props.testID} class="gap-2 border-t border-border p-3 first:border-t-0">
       <View class="flex-row flex-wrap items-center gap-x-3 gap-y-1">
