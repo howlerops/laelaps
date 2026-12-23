@@ -120,6 +120,34 @@ test("a full account queues the workspace, and its page says its place", async (
   expect(JSON.parse(posts(app, "/v1/workspaces")[0].body ?? "{}")).toEqual({ name: "footer", egress: ["@claude-code", "@openai"] });
 });
 
+test("with no workspace yet, New workspace offers to make the sign-in home first", async () => {
+  const homeMade = { ...home, workspace_id: "ws_new", name: "home" };
+  const created = { status: 201, body: { workspace: homeMade, runner: {} } };
+  const app = await open(
+    "../App.tsx",
+    wide({
+      [`GET ${HUB}/v1/workspaces`]: { body: { workspaces: [] } },
+      [`POST ${HUB}/v1/workspaces`]: created,
+      [`GET ${HUB}/v1/workspaces/ws_new`]: { body: homeMade },
+    }),
+  );
+  await app.press("id:workspaces-open");
+  await app.press("id:workspace-new");
+  await app.waitFor("id:first-signin");
+  await app.press("id:first-signin-make");
+  await app.waitFor("id:workspace-page-ws_new");
+  await app.waitFor("id:terminal-login");
+  expect(JSON.parse(posts(app, "/v1/workspaces")[0].body ?? "{}")).toEqual({ name: "home", egress: ["@claude-code", "@openai"] });
+});
+
+test("with a workspace to copy a sign-in from, the first-run note stays away", async () => {
+  const app = await open("../App.tsx", wide());
+  await app.press("id:workspaces-open");
+  await app.press("id:workspace-new");
+  await app.waitUntil(() => app.accessibility("id:login-from-ws_home")?.selected === true);
+  expect(app.shows("id:first-signin")).toBe(false);
+});
+
 test("a repo that is not owner/name is refused before any request", async () => {
   const app = await open("../App.tsx", wide());
   await app.press("id:workspaces-open");
