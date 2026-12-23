@@ -295,6 +295,13 @@ event. Known names:
   draft}`. The hub records it as a link of the thread (`task_links`, client-api.md
   `GET /v1/threads/{id}/links`) when the repo is one of the thread's workspace's repos, and
   sends one `pr_opened` notification per new link.
+- `pr_failed` (M1A-017a): a sandbox runner could not push or open a task's pull request for one
+  repo (`PrOutcome::Failed`), so no `pr_opened` comes for it from that run. Thread-scoped like
+  `pr_opened`. `value`: `{task_id, repo: "owner/name", reason}`, where `reason` is one line of at
+  most 200 characters (plus `…` when cut): the failure's first line with every URL cut to its
+  scheme and host and every token- or key-shaped word replaced by `[redacted]`
+  (`sidecar::repo::pr::failure_reason`). Never a token, a credentialed URL or a stderr dump. The
+  hub stores it like any event; it records no link and sends no notification for it.
 - `checkpoint_failed` (M1A-012): a sandbox runner could not checkpoint a settled turn (the
   shadow commit, the hub's backup, or both). `value`: `{task_id, turn, label, message}`. The
   turn itself is unaffected.

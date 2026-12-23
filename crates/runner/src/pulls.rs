@@ -1,7 +1,8 @@
 //! M6-001 (sandbox only): when a run finishes successfully, push each repo of the workspace whose
 //! tree changed and open one draft pull request per repo (`sidecar::repo::pr`), then tell the
 //! hub of each new one with a `Custom{name: "pr_opened"}` event on the thread (turn-event.md
-//! §4.8). The hub records it as the task's link and notifies once per pull request.
+//! §4.8). The hub records it as the task's link and notifies once per pull request. A repo whose
+//! flow failed gets a `Custom{name: "pr_failed"}` with a short scrubbed reason instead (M1A-017a).
 //!
 //! The work runs on a thread of its own, one run at a time, so neither the tunnel nor the next
 //! turn waits for git or GitHub. Git runs as the harness user with no credential; the outbound
@@ -13,7 +14,7 @@ use std::sync::{Arc, Mutex};
 
 use protocol::turn_event::{Custom, Envelope, format_timestamp};
 use serde_json::json;
-use sidecar::repo::pr::{GithubApi, PullRequest, TaskRef, publish};
+use sidecar::repo::pr::{GithubApi, PullRequest, TaskRef, failure_reason, publish};
 use sidecar::repo::{CommandGit, Git, GithubIssues, RepoPlan};
 
 use crate::tunnel::TunnelSink;
@@ -46,8 +47,35 @@ pub fn pr_opened_event(
     )
 }
 
-/// Runs the flow for one finished run and returns the events to send up (one per pull request
-/// opened now).
+/// The `pr_failed` event for one repo whose flow failed (M1A-017a): thread-scoped like
+/// [`pr_opened_event`], with the repo and a reason from [`failure_reason`] (one bounded line, no
+/// credential, no URL path).
+pub fn pr_failed_event(
+    thread_id: &str,
+    task_id: Option<&str>,
+    plan: &RepoPlan,
+    reason: &str,
+    now_ms: u64,
+) -> Envelope {
+    let value = json!({
+        "task_id": task_id,
+        "repo": plan.repo,
+        "reason": failure_reason(reason),
+    });
+    Envelope::new(
+        thread_id,
+        None,
+        None,
+        format_timestamp(now_ms),
+        Custom {
+            name: Custom::PR_FAILED.to_owned(),
+            value: value.as_object().cloned().unwrap_or_default(),
+        },
+    )
+}
+
+/// Runs the flow for one finished run and returns the events to send up: one `pr_opened` per
+/// pull request opened now, then one `pr_failed` per repo whose flow failed.
 pub fn settle(
     root: &Path,
     meta: &Path,
@@ -61,11 +89,15 @@ pub fn settle(
     for repo in &published.repos {
         tracing::info!(repo = %repo.plan.repo, outcome = ?repo.outcome, "pull request flow");
     }
+    let task_id = task.task_id.as_deref();
     published
         .opened()
-        .map(|(plan, pull)| {
-            pr_opened_event(&task.thread_id, task.task_id.as_deref(), plan, pull, now_ms)
-        })
+        .map(|(plan, pull)| pr_opened_event(&task.thread_id, task_id, plan, pull, now_ms))
+        .chain(
+            published.failed().map(|(plan, reason)| {
+                pr_failed_event(&task.thread_id, task_id, plan, reason, now_ms)
+            }),
+        )
         .collect()
 }
 
@@ -224,5 +256,74 @@ mod tests {
         let back: Envelope = serde_json::from_value(value).unwrap();
         assert!(matches!(back.event, Event::Custom(_)));
         assert!(dir.path().join("meta/prs.json").exists());
+    }
+    /// GitHub refusing every new pull request, with a token and a credentialed URL in its error
+    /// (as a careless proxy might put them there).
+    struct RefusingGithub;
+
+    impl GithubApi for RefusingGithub {
+        fn default_branch(&self, _repo: &str) -> Result<String, String> {
+            Ok("main".to_owned())
+        }
+        fn open_pull(&self, _repo: &str, _head: &str) -> Result<Option<PullRequest>, String> {
+            Ok(None)
+        }
+        fn create_pull(&self, repo: &str, _pull: &NewPull<'_>) -> Result<PullRequest, String> {
+            Err(format!(
+                "GitHub answered 422 for https://x:{}@api.github.com/repos/{repo}/pulls\nbody: details",
+                format_args!("gh{}{}", "p_", "FAKE".repeat(9))
+            ))
+        }
+        fn set_body(&self, _repo: &str, _number: u64, _body: &str) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_repo_whose_pull_request_failed_becomes_one_pr_failed_event_with_a_scrubbed_reason() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let root = dir.path().join("w");
+        std::fs::create_dir_all(root.join("api").join(".git")).unwrap();
+        let plan = vec![RepoPlan {
+            repo: "acme/api".to_owned(),
+            branch: None,
+            issue: None,
+            dir: "api".to_owned(),
+            work_branch: "sm/fix".to_owned(),
+        }];
+        let task = TaskRef {
+            thread_id: "th_1".to_owned(),
+            task_id: Some("tk_1".to_owned()),
+            title: None,
+        };
+        let events = settle(
+            &root,
+            &dir.path().join("meta"),
+            &plan,
+            &task,
+            &ChangedGit,
+            &RefusingGithub,
+            1_800_000_000_000,
+        );
+        assert_eq!(events.len(), 1);
+        let value = serde_json::to_value(&events[0]).unwrap();
+        assert_eq!(value["thread_id"], "th_1");
+        assert_eq!(value["task_id"], serde_json::Value::Null);
+        assert_eq!(value["run_id"], serde_json::Value::Null);
+        assert_eq!(value["event"]["type"], "Custom");
+        assert_eq!(value["event"]["name"], "pr_failed");
+        assert_eq!(
+            value["event"]["value"],
+            json!({"task_id": "tk_1", "repo": "acme/api",
+                   "reason": "GitHub answered 422 for [redacted]"})
+        );
+        let text = value.to_string();
+        assert!(
+            !text.contains("ghp_") && !text.contains("FAKEFAKE"),
+            "{text}"
+        );
+        assert!(!text.contains("body: details"), "{text}");
+        let back: Envelope = serde_json::from_value(value).unwrap();
+        assert!(matches!(back.event, Event::Custom(_)));
     }
 }

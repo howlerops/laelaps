@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { WorkspaceCore, type KvStore } from "../src/core";
 import { FakeSandbox } from "../src/fake";
 import type { WorkspaceDO } from "../src/index";
-import { HARNESS_AGENT_DIRS, HARNESS_CLAUDE_DIR, SLEEP_DIRS, SLEEP_PREPARE_SCRIPT, SLEEP_RETRY_MS, WAKE_MARKER, WAKE_MARKER_ENV, type Result } from "../src/types";
+import { HARNESS_AGENT_DIRS, HARNESS_CLAUDE_DIR, HARNESS_DRIVEN_CLAUDE_DIR, SLEEP_DIRS, SLEEP_PREPARE_SCRIPT, SLEEP_RETRY_MS, WAKE_MARKER, WAKE_MARKER_ENV, type Result } from "../src/types";
 
 function ok<T>(r: Result<T>): T {
   if (!r.ok) throw new Error(`expected ok, got ${r.error.code}: ${r.error.message}`);
@@ -134,6 +134,25 @@ describe("sleep", () => {
     expect(SLEEP_PREPARE_SCRIPT).toContain('[ -d "$d" ] || install -d -o harness -g harness -m 0700 "$d"');
     expect(SLEEP_PREPARE_SCRIPT.indexOf("/home/harness/.config ")).toBeLessThan(SLEEP_PREPARE_SCRIPT.indexOf("/home/harness/.config/teumi"));
     expect(ok(await core.status()).sleepLog.filter((e) => e.event === "backup").map((e) => e.dir)).toEqual([...SLEEP_DIRS]);
+  });
+
+  it("backs up the driven claude agent's sessions too, outside /workspace (M1A-017a)", async () => {
+    // The `claude` agent the runner drives keeps its sessions in its own Claude Code config dir
+    // (the runner's DRIVEN_CLAUDE_CONFIG_DIR), away from the owner's sign-in: a task's
+    // conversation survives sleep and wake in this same workspace, and no turn checkpoint holds it.
+    expect(HARNESS_DRIVEN_CLAUDE_DIR).toBe("/home/harness/.config/laelaps/claude-driven");
+    expect(SLEEP_DIRS).toContain(HARNESS_DRIVEN_CLAUDE_DIR);
+    expect(HARNESS_DRIVEN_CLAUDE_DIR.startsWith("/workspace")).toBe(false);
+    expect(HARNESS_DRIVEN_CLAUDE_DIR.startsWith(`${HARNESS_CLAUDE_DIR}/`)).toBe(false);
+    // Made as harness before the backups where missing, its parent first.
+    expect(SLEEP_PREPARE_SCRIPT).toContain(` /home/harness/.config/laelaps ${HARNESS_DRIVEN_CLAUDE_DIR};`);
+    expect(SLEEP_PREPARE_SCRIPT.indexOf("/home/harness/.config ")).toBeLessThan(SLEEP_PREPARE_SCRIPT.indexOf("/home/harness/.config/laelaps "));
+    const { core, port, clock } = setup();
+    ok(await core.start({ image: IMG, sleepAfterMs: 30_000 }));
+    clock.now += 30_000;
+    await core.onAlarm();
+    expect(port.scripts[0]).toBe(SLEEP_PREPARE_SCRIPT);
+    expect(ok(await core.status()).sleepLog.filter((e) => e.event === "backup").map((e) => e.dir)).toContain(HARNESS_DRIVEN_CLAUDE_DIR);
   });
 
   it("a failed mkdir of the sleep dirs does not stop the sleep", async () => {

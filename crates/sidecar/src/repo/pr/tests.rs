@@ -604,3 +604,73 @@ fn a_bad_plan_entry_is_refused_before_git_runs() {
     assert!(matches!(&published.repos[0].outcome, PrOutcome::Failed(_)));
     assert!(git.calls().is_empty());
 }
+
+#[test]
+fn failed_repos_are_listed_with_their_reason() {
+    let s = setup();
+    let plan = vec![entry("acme/api", "api"), entry("acme/web", "web")];
+    let git = FakeGit {
+        fail_push: vec!["/api".to_owned()],
+        ..FakeGit::default()
+    }
+    .with(&s.root.join("api"), dirty())
+    .with(&s.root.join("web"), dirty());
+    let github = FakeGithub::default();
+    let published = publish(&s.root, &s.meta, &plan, &task(), &git, &github);
+    let failed: Vec<(&str, &str)> = published
+        .failed()
+        .map(|(plan, reason)| (plan.repo.as_str(), reason))
+        .collect();
+    assert_eq!(failed.len(), 1);
+    assert_eq!(failed[0].0, "acme/api");
+    assert!(failed[0].1.contains("unable to access"), "{failed:?}");
+    assert_eq!(published.opened().count(), 1);
+}
+
+#[test]
+fn a_failure_reason_is_one_bounded_line_with_no_credential_or_url_path() {
+    let token = fake_token();
+    let reason = failure_reason(&format!(
+        "fatal: unable to access 'https://x-access-token:{token}@github.com/acme/api.git/': 403\n\
+         second line of stderr\nthird"
+    ));
+    assert!(!reason.contains(&token), "{reason}");
+    for marker in ["ghp_", "x-access-token", "@github.com", ".git/"] {
+        assert!(!reason.contains(marker), "{marker}: {reason}");
+    }
+    assert!(!reason.contains("second line"), "{reason}");
+    assert!(!reason.contains("acme/api"), "{reason}");
+    assert!(reason.starts_with("fatal: unable to access"), "{reason}");
+
+    let reason = failure_reason(
+        "GitHub could not be reached: error sending request for url \
+         (https://user:pw@api.github.com/repos/acme/api/pulls?access_token=abc)",
+    );
+    assert_eq!(
+        reason,
+        "GitHub could not be reached: error sending request for url (https://api.github.com"
+    );
+
+    for secret in [
+        token.clone(),
+        format!("github_pat_{}", "A1".repeat(20)),
+        format!("sk-ant-api03-{}", "b2".repeat(20)),
+        "smm_machinecredential".to_owned(),
+        "0123456789abcdef0123456789abcdef01234567".to_owned(),
+    ] {
+        let reason = failure_reason(&format!("push refused: token={secret} rejected"));
+        assert!(!reason.contains(&secret), "{reason}");
+        assert!(reason.contains("[redacted]"), "{reason}");
+    }
+
+    let reason = failure_reason(&"word ".repeat(200));
+    assert!(
+        reason.chars().count() <= FAILURE_REASON_MAX_CHARS + 1,
+        "{reason}"
+    );
+    assert_eq!(failure_reason("  \n\n"), "the pull request flow failed");
+    assert_eq!(
+        failure_reason("GitHub answered 422 Unprocessable Entity"),
+        "GitHub answered 422 Unprocessable Entity"
+    );
+}

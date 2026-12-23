@@ -10,6 +10,7 @@ import type { Env, WorkspaceDO } from "../src/index";
 import {
   HARNESS_AGENT_DIRS,
   HARNESS_CLAUDE_DIR,
+  HARNESS_DRIVEN_CLAUDE_DIR,
   HARNESS_TOKEN_FILE,
   LOGIN_EXPORT_DIR,
   LOGIN_IMPORT_DIR,
@@ -122,6 +123,11 @@ describe("exportLogin", () => {
     }
     expect(EXPORT_SCRIPT).not.toMatch(/codex|\.omp|teumi/);
     expect(IMPORT_SCRIPT).not.toMatch(/codex|\.omp|teumi/);
+    // Nor the driven claude agent's sessions (M1A-017a), which only the sleep backup keeps.
+    expect(EXPORT_SCRIPT).not.toContain(HARNESS_DRIVEN_CLAUDE_DIR);
+    expect(IMPORT_SCRIPT).not.toContain(HARNESS_DRIVEN_CLAUDE_DIR);
+    expect(EXPORT_SCRIPT).not.toContain("claude-driven");
+    expect(IMPORT_SCRIPT).not.toContain("claude-driven");
     const { source, sourcePort, clock, target, targetPort, sourceName } = pair();
     ok(await source.start({ image: IMG, sleepAfterMs: 30_000 }));
     sourcePort.files.add(HARNESS_TOKEN_FILE);

@@ -617,3 +617,117 @@ fn production_default_never_allows_the_test_flag() {
     assert!(!policy.allows_loopback());
     assert_eq!(policy.max_bytes, 20 * 1024 * 1024);
 }
+
+// ---- the edge's CA (M1A-017a) ------------------------------------------------------------------
+
+/// An HTTPS server on 127.0.0.1 whose certificate is signed by a CA made here (as the outbound
+/// handler's, which terminates a cloud workspace's HTTPS). Returns its address and the CA's PEM.
+async fn serve_tls() -> (SocketAddr, String) {
+    use rcgen::{BasicConstraints, CertificateParams, IsCa, KeyPair};
+    use tokio_rustls::rustls;
+    use tokio_rustls::rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
+
+    let ca_key = KeyPair::generate().expect("ca key");
+    let mut ca_params = CertificateParams::new(Vec::new()).expect("ca params");
+    ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    let ca = ca_params.self_signed(&ca_key).expect("ca");
+    let leaf_key = KeyPair::generate().expect("leaf key");
+    let leaf = CertificateParams::new(vec!["127.0.0.1".to_owned()])
+        .expect("leaf params")
+        .signed_by(&leaf_key, &ca, &ca_key)
+        .expect("leaf");
+    let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(leaf_key.serialize_der()));
+    let config = rustls::ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .expect("versions")
+    .with_no_client_auth()
+    .with_single_cert(vec![leaf.der().clone()], key)
+    .expect("server config");
+    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("local addr");
+    tokio::spawn(async move {
+        loop {
+            let Ok((tcp, _)) = listener.accept().await else {
+                return;
+            };
+            let acceptor = acceptor.clone();
+            tokio::spawn(async move {
+                // A client that does not trust the CA ends the handshake here.
+                let Ok(mut socket) = acceptor.accept(tcp).await else {
+                    return;
+                };
+                let mut request = Vec::new();
+                let mut buf = [0u8; 1024];
+                loop {
+                    match socket.read(&mut buf).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => request.extend_from_slice(&buf[..n]),
+                    }
+                    if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                        break;
+                    }
+                }
+                let text = String::from_utf8_lossy(&request).into_owned();
+                let path = text.split_whitespace().nth(1).unwrap_or("/").to_owned();
+                let _ = socket.write_all(&wire(&reply_for(&path))).await;
+                let _ = socket.shutdown().await;
+            });
+        }
+    });
+    (addr, ca.pem())
+}
+
+#[tokio::test]
+async fn the_download_trusts_the_ca_in_the_policy_as_behind_the_outbound_handler() {
+    let (addr, ca_pem) = serve_tls().await;
+    let ca_dir = tempfile::tempdir().expect("tempdir");
+    let ca_file = ca_dir.path().join("ca.pem");
+    std::fs::write(&ca_file, ca_pem).expect("write ca");
+    let url = format!("https://{addr}/notes.txt");
+
+    // Without the CA (or with a CA file that is not there) the edge's certificate is not trusted.
+    for missing in [None, Some(ca_dir.path().join("absent.pem"))] {
+        let (_dir, ws) = workspace();
+        let mut policy = test_policy();
+        policy.ca_file = missing.clone();
+        let error = prompt_blocks(
+            &[file("notes.txt", "text/plain", url.clone())],
+            &ws,
+            &policy,
+        )
+        .await
+        .expect_err("untrusted certificate");
+        assert!(
+            matches!(error, AttachmentError::Download { .. }),
+            "{missing:?}: {error}"
+        );
+        assert!(!error.to_string().contains("/notes.txt"), "{error}");
+    }
+
+    // With it, the file comes through.
+    let (dir, ws) = workspace();
+    let mut policy = test_policy();
+    policy.ca_file = Some(ca_file);
+    let blocks = prompt_blocks(&[file("notes.txt", "text/plain", url)], &ws, &policy)
+        .await
+        .expect("trusted through the CA file");
+    let value = serde_json::to_value(&blocks[0]).expect("json");
+    assert_eq!(value["text"], "@.sm/attachments/notes.txt");
+    assert_eq!(
+        std::fs::read_to_string(attachments_dir(dir.path()).join("notes.txt")).expect("written"),
+        NOTES
+    );
+}
+
+#[test]
+fn the_production_policy_takes_its_ca_from_ssl_cert_file() {
+    // Read, not set: the variable is the process's, shared with the other tests.
+    assert_eq!(
+        FilePolicy::default().ca_file,
+        std::env::var_os("SSL_CERT_FILE").map(std::path::PathBuf::from)
+    );
+}

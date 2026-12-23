@@ -47,3 +47,7 @@ jsonschema = { version = "=0.60.2", default-features = false }
 tempfile = "3"
 # The integration tests build their loopback policy with the test-support constructor.
 sidecar = { path = ".", features = ["test-support"] }
+# The attachment fetch against a TLS server whose certificate comes from a CA made in the test
+# (tests/files.rs, M1A-017a). Same pins as crates/runner's dev-dependencies.
+rcgen = { version = "0.13", default-features = false, features = ["crypto", "ring", "pem"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }

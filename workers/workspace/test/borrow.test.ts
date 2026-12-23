@@ -178,6 +178,9 @@ describe("lending: the source's export", () => {
     expect(BORROW_EXPORT_SCRIPT).toContain(`install -d -m 0700 ${LOGIN_EXPORT_DIR} ${OPENAI_EXPORT_DIR}`);
     // The real auth.json is never copied: only `sm openai-borrow export` reads it, and writes the copy's files.
     expect(BORROW_EXPORT_SCRIPT).not.toContain(".codex");
+    // Nor the driven claude agent's sessions (M1A-017a), which only the sleep backup keeps.
+    expect(BORROW_EXPORT_SCRIPT).not.toContain("claude-driven");
+    expect(BORROW_IMPORT_SCRIPT).not.toContain("claude-driven");
     expect(w.sourcePort.borrowCalls.map((c) => c.args)).toEqual([
       ["check"],
       ["export", "--source", "ws_src", OPENAI_EXPORT_DIR],

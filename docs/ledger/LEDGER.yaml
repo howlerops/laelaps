@@ -1326,6 +1326,7 @@ items:
     risk: medium
     deps: [M1A-014]
     paths:
+      - 'crates/sidecar/Cargo.toml'
       - 'crates/sidecar/src/bridge/files.rs'
       - 'crates/sidecar/tests/files.rs'
       - 'crates/sidecar/tests/bridge_attachments.rs'
@@ -1415,6 +1416,42 @@ items:
     verify:
       - 'cargo run -p cli -- e2e claude --env preview'
       - 'test -s docs/spikes/m1a-e2e.md'
+
+  - id: M1A-017a
+    title: 'Make a claude agent run on a key at the edge possible: placeholder, session kept at sleep, attachment CA, pr_failed'
+    milestone: M1a
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M1A-016, M1A-010, M1A-012, M4-004, M6-001]
+    paths:
+      - 'crates/runner/src/harness/mod.rs'
+      - 'crates/runner/tests/discovery.rs'
+      - 'crates/runner/src/pulls.rs'
+      - 'crates/sidecar/src/bridge/files.rs'
+      - 'crates/sidecar/tests/files.rs'
+      - 'crates/sidecar/src/repo/pr.rs'
+      - 'crates/sidecar/src/repo/pr/tests.rs'
+      - 'crates/protocol/src/turn_event/event.rs'
+      - 'workers/workspace/src/types.ts'
+      - 'workers/workspace/test/**'
+      - 'docs/specs/turn-event.md'
+      - 'docs/specs/client-api.md'
+      - 'docs/ops/workspace-credentials.md'
+    acceptance:
+      - 'In a sandbox the claude agent (claude-agent-acp) gets ANTHROPIC_API_KEY = the claude-code harness''s KEY_PLACEHOLDER, DISABLE_AUTOUPDATER=1 and CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1, never a real key; no other agent gets ANTHROPIC_API_KEY, and none but claude-code gets CLAUDE_CODE_OAUTH_TOKEN'
+      - '/home/harness/.config/laelaps/claude-driven is in SLEEP_DIRS and made as harness before a sleep, and is in no checkpoint, login export or borrow script'
+      - 'The attachment fetch trusts the CA in SSL_CERT_FILE (FilePolicy::ca_file), as the GitHub client does'
+      - 'A repo whose pull request flow failed gives one thread-scoped Custom{pr_failed} {task_id, repo, reason}, the reason one line of at most 200 characters with no token, credentialed URL or stderr dump; documented in turn-event.md §4.8'
+    verify:
+      - 'cargo test -p runner --test discovery'
+      - 'cargo test -p runner --lib pulls'
+      - 'cargo test -p sidecar --test files'
+      - 'cargo test -p sidecar --lib repo::pr'
+      - 'cd workers/workspace && npx vitest run test/sleep.test.ts test/login.test.ts test/borrow.test.ts'
+    evidence: 'Jacob 2026-12-23: "Make all four fixes" (the four the API-key test needed). 1) harness::sandbox_env("claude"): ANTHROPIC_API_KEY = claude_code::KEY_PLACEHOLDER (reused, not copied), DISABLE_AUTOUPDATER=1, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1; set on the agent process only, so the Worker''s keyShaped check on container env never sees it; outbound.ts drops the request''s x-api-key on a bound host and sets the bound one. claude-agent-acp 0.99.0 source read: without --hide-claude-auth session creation needs no authenticate call and the query env is process.env, so the SDK''s claude takes ANTHROPIC_API_KEY (apiKeySource ANTHROPIC_API_KEY, which outranks a stored subscription); --hide-claude-auth would only add a subscription refusal and is not added, since the entry args also apply on a person''s own machine. 2) /home/harness/.config/laelaps/claude-driven (HARNESS_DRIVEN_CLAUDE_DIR) in SLEEP_DIRS and SLEEP_PREPARE_SCRIPT (its parent made first, as harness 0700); not in HARNESS_AGENT_DIRS, checkpoints, EXPORT/IMPORT or BORROW scripts (tests). 3) FilePolicy::ca_file (default SSL_CERT_FILE) adds the PEM bundle as roots, as GithubIssues; test against a TLS server signed by a test CA (fails without it, passes with it; rcgen and tokio-rustls dev-deps at runner''s pins, no new packages in Cargo.lock). 4) Custom{pr_failed} {task_id, repo, reason} per PrOutcome::Failed, after the pr_opened events; reason from sidecar::repo::pr::failure_reason (first line, URLs cut to scheme://host, token-shaped words [redacted], 200 chars); protocol Custom::PR_FAILED; turn-event.md §4.8, client-api.md table. The app does not render pr_opened, so no UI change. Checks: cargo fmt, clippy -D warnings clean; cargo test runner, sidecar, protocol, hub 1,461 passed; hub gzip 1,029,230 (unchanged); Workspace Worker typecheck and vitest 211 passed. Not run: a real task on a bound key (the API-key test waits on Jacob''s key and go).'
 
   - id: M1A-review
     title: 'M1a exit review'
