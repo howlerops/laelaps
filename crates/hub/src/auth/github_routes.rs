@@ -175,8 +175,15 @@ async fn signin(State(env): State<AppState>, req: Request) -> Response {
 }
 
 fn options(env: &Env, uri: &axum::http::Uri, headers: &HeaderMap) -> Response {
-    let github =
-        config(env, headers).is_ok_and(|config| config.hub_origin == request_origin(uri, headers));
+    let config = config(env, headers);
+    let github = match &config {
+        Err(_) => Err((github::GithubOff::NotConfigured, None)),
+        Ok(config) if config.hub_origin != request_origin(uri, headers) => Err((
+            github::GithubOff::OtherAddress,
+            Some(config.hub_origin.as_str()),
+        )),
+        Ok(_) => Ok(()),
+    };
     let mut response = Json(github::options(
         header(headers, SIGNIN_EMAIL_HEADER).as_deref(),
         github,

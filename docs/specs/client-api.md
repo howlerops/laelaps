@@ -369,7 +369,9 @@ can sign in, so there is no confirm step.
 **`GET /v1/auth/options`** (no auth) → 200 `{ "email": bool, "github": bool }`: the sign-ins the
 app offers on this page. `email` is whether the hub has `SIGNIN_EMAIL`; `github` is whether the
 GitHub App's client id and secret are set **and** the request came to the hub's public origin
-(`HUB_PUBLIC_URL`), the one page GitHub can return to.
+(`HUB_PUBLIC_URL`), the one page GitHub can return to. When `github` is false, `github_off` says
+why: `not_configured` (no client id or secret on the A2A Worker) or `other_address` (another
+page), with `github_url`, the public origin, for the second.
 
 ### 5.7a GitHub sign-in (M2-003i)
 

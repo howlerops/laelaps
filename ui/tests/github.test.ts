@@ -1,6 +1,6 @@
 // The returns from GitHub that the app takes and what a failure says (ui/github.ts, M2-003i).
 import { expect, test } from "nsh/test";
-import { challengeOf, GithubError, githubFailure, githubReturn } from "../github";
+import { challengeOf, GithubError, githubFailure, githubOffNote, githubReturn } from "../github";
 
 test("the hub's return is the app's page at /", () => {
   expect(githubReturn("https://hub.example.com/#/auth/github?code=oac_1&state=s1")?.get("code")).toBe("oac_1");
@@ -29,4 +29,12 @@ test("a refused account points to email sign-in and linking", () => {
   expect(githubFailure(new GithubError("access_denied"))).toContain("Sign in by email");
   expect(githubFailure(new GithubError("state"))).toContain("Try again");
   expect(githubFailure(new Error("offline"))).toContain("Could not reach the hub");
+});
+
+test("where GitHub is off, the sign-in page says why", () => {
+  expect(githubOffNote({ email: true, github: true })).toBe("");
+  expect(githubOffNote({ email: true, github: false, github_off: "not_configured" })).toBe("GitHub sign-in is not set up on this hub.");
+  expect(githubOffNote({ email: true, github: false, github_off: "other_address", github_url: "https://laelaps.example.com" })).toBe("GitHub sign-in is on laelaps.example.com.");
+  expect(githubOffNote({ email: true, github: false, github_off: "unreachable" })).toBe("Could not check for GitHub sign-in. Reload to try again.");
+  expect(githubOffNote({ email: true, github: false })).toBe("");
 });

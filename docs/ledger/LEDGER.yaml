@@ -6070,6 +6070,28 @@ items:
       - 'A workspace made in the app with no agent picked can sign in to both Claude Code and Codex'
     verify:
       - 'cd ui && nsh test tests/workspaces.test.ts tests/workspace-screens.test.tsx'
+  - id: M2-003j
+    title: 'The sign-in page says why Continue with GitHub is missing'
+    milestone: M2
+    phase: P4
+    owner: worker
+    deps: [M2-003i]
+    status: done
+    blocked_on: null
+    evidence: 'Jacob 2026-12-23: no Continue with GitHub on https://laelaps.howlerops.com after the GitHub App secrets were set. The page hid the button silently whatever the reason (the A2A Worker without GITHUB_APP_CLIENT_ID or GITHUB_APP_CLIENT_SECRET, a page other than HUB_PUBLIC_URL, or the options call failing), so nobody could tell which. Built: GET /v1/auth/options adds github_off (not_configured, other_address) and, on another address, github_url (the public origin); the app keeps only those values and an https origin, and says under the email form "GitHub sign-in is not set up on this hub.", "GitHub sign-in is on <host>." with Open that address, or "Could not check for GitHub sign-in. Reload to try again." when the call failed. Tests: hub github_signin (options with each reason), ui github.test.ts (the notes), e2e signin (a hub without the client id and secret answers not_configured and the page says so). Not run: nsh check/test locally (not installed here), the live hub (this sandbox cannot reach laelaps.howlerops.com).'
+    paths:
+      - 'crates/hub/src/auth/github.rs'
+      - 'crates/hub/src/auth/github_routes.rs'
+      - 'crates/hub/tests/github_signin.rs'
+      - 'ui/github.ts'
+      - 'ui/screens/SignIn.tsx'
+      - 'ui/tests/github.test.ts'
+      - 'ui/e2e/signin.test.tsx'
+    acceptance:
+      - 'Where Continue with GitHub is not offered, the sign-in page says why'
+    verify:
+      - 'cargo test -p hub --test github_signin'
+      - 'cd ui && nsh test tests/github.test.ts'
   - id: M4-008
     title: 'Auto-allow presets evaluated in the sidecar'
     milestone: M4

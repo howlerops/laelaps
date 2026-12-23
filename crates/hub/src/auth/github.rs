@@ -162,14 +162,42 @@ impl GithubConfig {
     }
 }
 
+/// Why GitHub sign-in is not offered on the page that asked (`github_off` in the options).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GithubOff {
+    /// The A2A Worker has no GitHub App client id or secret ([`CLIENT_ID_VAR`], [`CLIENT_SECRET_VAR`]).
+    NotConfigured,
+    /// The page is not the hub's public origin, the one address GitHub returns to.
+    OtherAddress,
+}
+
+impl GithubOff {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::NotConfigured => "not_configured",
+            Self::OtherAddress => "other_address",
+        }
+    }
+}
+
 /// `GET /v1/auth/options`: which sign-ins the app should offer here. `github` is on only when the
 /// app is configured and the page is the hub's public origin (the one place GitHub can return
-/// to; elsewhere the button would end on a refusal).
-pub fn options(signin_email: Option<&str>, github: bool) -> Value {
-    json!({
+/// to). Otherwise `github_off` says why, so the page can say so instead of hiding the button
+/// silently, and on another address `github_url` is the public origin, where it is on.
+pub fn options(signin_email: Option<&str>, github: Result<(), (GithubOff, Option<&str>)>) -> Value {
+    let mut body = json!({
         "email": signin_email.is_some_and(|e| !e.trim().is_empty()),
-        "github": github,
-    })
+        "github": github.is_ok(),
+    });
+    if let Err((off, url)) = github {
+        body["github_off"] = json!(off.code());
+        if off == GithubOff::OtherAddress
+            && let Some(url) = url
+        {
+            body["github_url"] = json!(url);
+        }
+    }
+    body
 }
 
 // ---- GitHub ------------------------------------------------------------------------------------
