@@ -182,6 +182,8 @@ struct Workspace {
     chatgpt: std::cell::Cell<bool>,
     /// The `borrowChatgpt` of each start, in order (M4-009b).
     borrows: RefCell<Vec<bool>>,
+    /// The `copySetup` of each start, in order (M4-008d).
+    copies: RefCell<Vec<bool>>,
     /// When `loginStatus` says it last looked (M7-012c).
     checked_at: std::cell::Cell<Option<i64>>,
 }
@@ -205,6 +207,7 @@ impl WorkspaceControl for Workspace {
         }
         self.login_from.borrow_mut().push(req.login_from.clone());
         self.borrows.borrow_mut().push(req.borrow_chatgpt);
+        self.copies.borrow_mut().push(req.copy_setup);
         self.inner.start(req).await
     }
     async fn login_present(&self) -> Result<bool, hub::workspace_do::WorkspaceError> {
@@ -301,6 +304,7 @@ fn workspace() -> Workspace {
         login: std::cell::Cell::new(Some(true)),
         chatgpt: std::cell::Cell::new(false),
         borrows: RefCell::new(Vec::new()),
+        copies: RefCell::new(Vec::new()),
         checked_at: std::cell::Cell::new(None),
     }
 }
@@ -800,10 +804,9 @@ fn a_task_without_a_model_key_is_refused_with_what_to_do_and_nothing_is_written(
     let w = world(Limits::default());
     let ws = workspace();
     for body in [
-        json!({ "name": "api", "task": { "prompt": "go" } }),
         json!({ "name": "api", "task": { "prompt": "go", "agent": "claude-code" }, "egress": ["@claude-code"] }),
         json!({ "name": "api", "task": { "prompt": "go", "agent": "claude" }, "egress": ["@claude-code"] }),
-        json!({ "name": "api", "task": { "prompt": "go" }, "credentials": {
+        json!({ "name": "api", "task": { "prompt": "go", "agent": "omp" }, "credentials": {
             "npm": { "host": "registry.npmjs.org", "paths": ["/*"], "header": "authorization",
                      "format": "Bearer {}", "source": "secrets_store:NPM_TOKEN" }
         } }),
@@ -828,6 +831,58 @@ fn a_task_without_a_model_key_is_refused_with_what_to_do_and_nothing_is_written(
     assert_eq!(w.count("SELECT COUNT(*) FROM workspaces"), 0);
     assert_eq!(w.count("SELECT COUNT(*) FROM audit_log"), 0);
     assert!(ws.inner.started_env().is_none());
+}
+
+#[test]
+fn teumi_is_the_default_and_a_task_with_nothing_for_it_to_run_on_is_refused_saying_what_to_sign_in_to()
+ {
+    // M4-009f: a task that names no agent runs Teumi, which runs on the copied Claude token, a
+    // borrowed ChatGPT sign-in or a Claude API key. With none, the create is refused before
+    // anything is written, naming what to sign in to; an OpenAI or other model key is not one.
+    assert_eq!(DEFAULT_AGENT, "teumi");
+    let w = world(Limits::default());
+    let ws = workspace();
+    for body in [
+        json!({ "name": "api", "task": { "prompt": "go" } }),
+        json!({ "name": "api", "task": { "prompt": "go", "agent": "teumi" }, "egress": ["@claude-code", "@openai"] }),
+        json!({ "name": "api", "task": { "prompt": "go" }, "credentials": {
+            "openai": { "host": "api.openai.com", "paths": ["/v1/*"], "header": "authorization",
+                        "format": "Bearer {}", "source": "secrets_store:OPENAI_API_KEY" }
+        } }),
+    ] {
+        let error = w
+            .create(&ws, "ws_a", body.clone())
+            .expect_err(&body.to_string());
+        assert_eq!(
+            (error.status, error.code),
+            (400, "invalid_request"),
+            "{body}"
+        );
+        for words in [
+            "Teumi needs a sign-in",
+            "Sign in to Claude",
+            "Sign in with ChatGPT",
+            "login_from",
+            "Claude API key",
+            "another agent",
+        ] {
+            assert!(error.message.contains(words), "{words}: {}", error.message);
+        }
+    }
+    assert_eq!(w.count("SELECT COUNT(*) FROM workspaces"), 0);
+    assert_eq!(w.count("SELECT COUNT(*) FROM audit_log"), 0);
+    // On a Claude API key it runs, as Teumi.
+    w.create(
+        &workspace(),
+        "ws_key",
+        with_task("key", json!({ "prompt": "go" })),
+    )
+    .expect("Teumi on the key");
+    let ids = launch_ids("org_acme", "ws_key");
+    assert_eq!(
+        w.threads.commands(&ids.thread_id)[0]["command"]["agent"],
+        "teumi"
+    );
 
     // Without a task, a keyless workspace for a Claude Code sign-in is made as before.
     let out = w
@@ -1068,7 +1123,7 @@ fn create_as(
 }
 
 #[test]
-fn login_from_copies_the_owners_login_and_its_task_runs_claude_code_without_a_key() {
+fn login_from_copies_the_owners_login_and_its_task_runs_teumi_by_default_without_a_key() {
     let w = world(Limits::default());
     let _src = with_source(&w);
     let ws = workspace();
@@ -1097,10 +1152,10 @@ fn login_from_copies_the_owners_login_and_its_task_runs_claude_code_without_a_ke
         [Some("org_acme:ws_src".to_owned())]
     );
     assert!(ws.inner.started_credentials().is_none());
-    // The task runs the unmodified Claude Code on that login.
+    // The task names no agent, so it runs Teumi on that login (M4-009f).
     let ids = launch_ids("org_acme", "ws_new");
     let command = &w.threads.commands(&ids.thread_id)[0]["command"];
-    assert_eq!(command["agent"], "claude-code");
+    assert_eq!(command["agent"], "teumi");
     // Recorded with ids only.
     assert_eq!(w.row("ws_new")["login_from"], "ws_src");
     assert_eq!(w.get("ws_new")["login_from"], "ws_src");
@@ -1115,8 +1170,12 @@ fn login_from_copies_the_owners_login_and_its_task_runs_claude_code_without_a_ke
     let detail: Value = serde_json::from_str(audit[0]["detail_json"].as_str().unwrap()).unwrap();
     assert_eq!(detail, json!({ "from": "ws_src" }));
 
-    // omp and Teumi run on the copied Claude token too (M4-009e), with no model key.
-    for (id, agent) in [("ws_omp", "omp"), ("ws_teumi", "teumi")] {
+    // Claude Code, omp and Teumi run on the copied Claude token too (M4-009e), with no model key.
+    for (id, agent) in [
+        ("ws_cc", "claude-code"),
+        ("ws_omp", "omp"),
+        ("ws_teumi", "teumi"),
+    ] {
         w.create(
             &workspace(),
             id,
@@ -1124,6 +1183,100 @@ fn login_from_copies_the_owners_login_and_its_task_runs_claude_code_without_a_ke
         )
         .unwrap_or_else(|e| panic!("{agent}: {e:?}"));
     }
+}
+
+// ---- M4-008d: Copy my setup ---------------------------------------------------------------------
+
+#[test]
+fn login_from_copies_the_setup_too_by_default_at_every_start_and_audits_counts_only() {
+    let w = world(Limits::default());
+    let _src = with_source(&w);
+    let ws = workspace();
+    let created = w
+        .create(
+            &ws,
+            "ws_new",
+            json!({ "name": "copy", "login_from": "ws_src" }),
+        )
+        .expect("create");
+    // The DO is told to copy the settings with the login: a flag, nothing else.
+    assert_eq!(*ws.copies.borrow(), [true]);
+    assert_eq!(w.get("ws_new")["copies_setup"], true);
+    assert_eq!(
+        created.to_json()["runner"]["setup"],
+        json!({ "copied": true, "files": 0, "skipped": 0 })
+    );
+    let audit = block_on(w.db.query(
+        "SELECT target_id, detail_json FROM audit_log WHERE action = 'workspace.setup_copied'",
+        &[],
+    ))
+    .unwrap();
+    assert_eq!(audit.len(), 1);
+    assert_eq!(audit[0]["target_id"], "ws_new");
+    let detail: Value = serde_json::from_str(audit[0]["detail_json"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        detail,
+        json!({ "from": "ws_src", "files": 0, "skipped": 0 })
+    );
+    // Every start copies again, like the login.
+    w.stop(&ws, "ws_new");
+    w.start(&ws, "ws_new").expect("start again");
+    assert_eq!(*ws.copies.borrow(), [true, true]);
+    assert_eq!(
+        w.count("SELECT COUNT(*) FROM audit_log WHERE action = 'workspace.setup_copied'"),
+        2
+    );
+}
+
+#[test]
+fn copy_setup_false_copies_the_login_alone_and_copy_setup_needs_login_from() {
+    let w = world(Limits::default());
+    let _src = with_source(&w);
+    let ws = workspace();
+    let created = w
+        .create(
+            &ws,
+            "ws_new",
+            json!({ "name": "bare", "login_from": "ws_src", "copy_setup": false }),
+        )
+        .expect("create");
+    assert_eq!(*ws.copies.borrow(), [false]);
+    assert_eq!(
+        *ws.login_from.borrow(),
+        [Some("org_acme:ws_src".to_owned())]
+    );
+    assert_eq!(w.get("ws_new")["copies_setup"], false);
+    assert!(created.to_json()["runner"].get("setup").is_none());
+    assert_eq!(
+        w.count("SELECT COUNT(*) FROM audit_log WHERE action = 'workspace.setup_copied'"),
+        0
+    );
+    // Without login_from there is nothing to copy from: false is taken, true and junk are not.
+    let plain = workspace();
+    w.create(
+        &plain,
+        "ws_plain",
+        json!({ "name": "plain", "copy_setup": false }),
+    )
+    .expect("false is fine");
+    assert_eq!(*plain.copies.borrow(), [false]);
+    assert_eq!(w.get("ws_plain")["copies_setup"], false);
+    let before = w.count("SELECT COUNT(*) FROM workspaces");
+    for body in [
+        json!({ "name": "x", "copy_setup": true }),
+        json!({ "name": "x", "login_from": "ws_src", "copy_setup": "yes" }),
+    ] {
+        let error = w
+            .create(&workspace(), "ws_x", body.clone())
+            .expect_err(&body.to_string());
+        assert_eq!(
+            (error.status, error.code),
+            (400, "invalid_request"),
+            "{body}"
+        );
+        assert!(error.message.contains("copy_setup"), "{}", error.message);
+    }
+    assert_eq!(w.count("SELECT COUNT(*) FROM workspaces"), before);
 }
 
 #[test]

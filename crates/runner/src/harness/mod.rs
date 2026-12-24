@@ -54,7 +54,7 @@ pub struct Harness {
 /// - omp (oh-my-pi): native `omp acp` (npm `@oh-my-pi/pi-coding-agent` 19.6.1, needs Bun),
 ///   checked 2026-12-15 (M7-001): `protocolVersion: 1`, loadSession, session list/fork/resume/
 ///   close, MCP http+sse. It is first in the table, so `sm` picks it by default where it is
-///   installed (plan rev 7, D1).
+///   installed and Teumi is not (plan rev 7, D1; Teumi first since M4-009f, [`default_found`]).
 /// - teumi (M4-009a): native `teumi acp` (Teumi 0.1.8, the `teumi` binary of the release's
 ///   `teumi-x86_64-unknown-linux-gnu.tar.gz`; howlerops/teumi crates/teumi-cli `Command::Acp`,
 ///   "Agent Client Protocol server for editors: JSON-RPC over stdio"). Found from its source, not
@@ -143,6 +143,20 @@ pub const HARNESSES: &[Harness] = &[
 
 /// The harness that runs the unmodified Claude Code on the workspace owner's sign-in (M4-008c).
 pub const CLAUDE_CODE: &str = "claude-code";
+
+/// The harness `sm` starts when none is named, where it is installed (M4-009f): Teumi, Laelaps's
+/// own agent (howlerops/teumi), as the hub's and the app's default. A machine without Teumi
+/// keeps the table's order ([`default_found`]).
+pub const PREFERRED_DEFAULT: &str = "teumi";
+
+/// The harness to start when none is named: [`PREFERRED_DEFAULT`] when it is among `found`, else
+/// the first found in table order (omp first), else none.
+pub fn default_found(found: &[Found]) -> Option<&Found> {
+    found
+        .iter()
+        .find(|f| f.harness == PREFERRED_DEFAULT)
+        .or_else(|| found.first())
+}
 
 /// A harness found on this machine: the command and arguments that start it in ACP mode.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -169,6 +169,15 @@ export const BORROW_BODY_LIMIT = 16 * 1024;
 export const LOGIN_EXPORT_DIR = "/run/laelaps-login-export";
 /** Where a new workspace unpacks a copied login before it moves the token into place (removed after). */
 export const LOGIN_IMPORT_DIR = "/run/laelaps-login-import";
+/**
+ * Copy my setup (M4-008d, docs/ops/harness-login.md): where a source stages its settings files
+ * for a copy, inside its login export (`sm setup-copy export`, filtered by the runner's
+ * allowlist, never a credential). On the copy, `sm setup-copy import` installs them from the
+ * restored export for harness, filtering again, before the login's import script deletes it.
+ */
+export const SETUP_EXPORT_DIR = `${LOGIN_EXPORT_DIR}/setup`;
+/** The restored setup files on the copy (inside the login import dir, removed with it). */
+export const SETUP_IMPORT_DIR = `${LOGIN_IMPORT_DIR}/setup`;
 /** A Workspace DO's name: `<org id>:<workspace id>` (the hub's `workspace_object`). */
 export const OBJECT_NAME = /^([A-Za-z0-9_.-]{1,128}):[A-Za-z0-9_.-]{1,128}$/;
 
@@ -307,11 +316,28 @@ export interface StartRequest {
    * source can make the copy's files without its real refresh token.
    */
   borrowChatgpt?: boolean;
+  /**
+   * With `loginFrom` (M4-008d): the new workspace also gets the source's settings files (Claude
+   * Code's, git's, Codex's, oh-my-pi's and Teumi's, by the runner's allowlist, never a
+   * credential). Best effort: a source or image that cannot make the copy starts the workspace
+   * without it, and the answer's `setup` says so.
+   */
+  copySetup?: boolean;
+}
+/** What a start with `copySetup` did (M4-008d): counts only, never a path or a file's contents. */
+export interface SetupCopied {
+  copied: boolean;
+  /** Files installed. */
+  files?: number;
+  /** Files left out by the filter or the limits. */
+  skipped?: number;
 }
 export interface StartResponse {
   state: "running";
   image: string;
   instance: InstanceType;
+  /** Only with `copySetup`. */
+  setup?: SetupCopied;
 }
 
 export type StopRequest = Record<string, never>;
@@ -452,6 +478,8 @@ export interface ExportLoginRequest {
   chatgpt?: boolean;
   /** With `chatgpt`: the copy's DO name, for the hub's check when the source must be woken. */
   copy?: string;
+  /** Also stage the settings files (M4-008d) where the source can: best effort. */
+  setup?: boolean;
 }
 /**
  * A copy of the workspace's login for another workspace of this Worker (M4-008c): a backup handle
@@ -466,6 +494,12 @@ export interface ExportLoginResponse {
   claude?: boolean;
   /** Whether it holds the borrowed ChatGPT session's files (under `openai/`). */
   chatgpt?: boolean;
+  /**
+   * Where the settings files are (M4-008d): `staged`, under `setup/` in a staged export; `claude`,
+   * the handle is the source's sleep backup of `~/.claude`, from which a copy takes Claude Code's
+   * settings alone (an asleep source cannot stage the others). Absent: none to copy.
+   */
+  setup?: "staged" | "claude";
 }
 
 /**

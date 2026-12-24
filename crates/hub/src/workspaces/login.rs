@@ -55,6 +55,24 @@ pub fn parse(value: Option<&Value>) -> Result<Option<String>, ApiError> {
     }
 }
 
+/// Reads `copy_setup` (M4-008d): whether a workspace made with `login_from` also copies its
+/// source's settings files at each start. Missing or `null` is yes with `login_from` and no
+/// without; `true` without `login_from` is `400` (there is nothing to copy from), and so is
+/// anything but a boolean.
+pub fn parse_copy_setup(value: Option<&Value>, login_from: bool) -> Result<bool, ApiError> {
+    match value.filter(|v| !v.is_null()) {
+        None => Ok(login_from),
+        Some(Value::Bool(true)) if !login_from => Err(ApiError::invalid_request(
+            "copy_setup copies the settings files of login_from's workspace: give login_from too, \
+             or leave copy_setup out",
+        )),
+        Some(Value::Bool(copy)) => Ok(*copy),
+        Some(_) => Err(ApiError::invalid_request(
+            "copy_setup must be true or false",
+        )),
+    }
+}
+
 /// Checks that `caller` may copy the login of `source_id`: a cloud workspace of the caller's org,
 /// not archived (`404` otherwise), that the caller owns (`403`).
 pub async fn owned_source(
@@ -98,6 +116,9 @@ const NO_CHATGPT: &str = "login_from: that workspace has no ChatGPT sign-in of i
 const NO_OMP_LOGIN: &str = "login_from: that workspace has neither a Claude token nor a ChatGPT \
     sign-in. Open its terminal, run program=setup-token or program=codex-login, and keep it \
     running or asleep";
+const NO_TEUMI_LOGIN: &str = "login_from: Teumi needs your Claude or ChatGPT sign-in, and that \
+    workspace has neither. Sign in to Claude (program=setup-token) or to ChatGPT \
+    (program=codex-login) in its terminal, or on New workspace, and keep it running or asleep";
 
 /// What the source's Workspace DO holds for a new workspace (M4-008c, M4-009b), checked against
 /// the agent the new workspace's task runs (`agent`, none for no task): `claude-code` needs the
@@ -119,9 +140,8 @@ pub async fn require_logins(
     let missing = match agent {
         Some(CLAUDE_CODE_AGENT) if !kinds.claude => Some(NO_CLAUDE_TOKEN),
         Some("codex") if !kinds.chatgpt => Some(NO_CHATGPT),
-        Some(agent) if matches!(agent, "omp" | "teumi") && !kinds.chatgpt && !kinds.claude => {
-            Some(NO_OMP_LOGIN)
-        }
+        Some("teumi") if !kinds.chatgpt && !kinds.claude => Some(NO_TEUMI_LOGIN),
+        Some("omp") if !kinds.chatgpt && !kinds.claude => Some(NO_OMP_LOGIN),
         None if !kinds.claude && !kinds.chatgpt => Some(
             "login_from: that workspace has nothing to copy: neither a Claude token \
              (program=setup-token) nor a ChatGPT sign-in (program=codex-login)",
@@ -214,7 +234,8 @@ pub async fn guard_thread(
     let signed_in = body
         .get("agent")
         .and_then(Value::as_str)
-        // No agent named: the runner's default (omp) can use the sign-ins too.
+        // No agent named (threads must name one; kept strict): the default, Teumi, can use the
+        // sign-ins too.
         .is_none_or(|agent| SIGNED_IN_AGENTS.contains(&agent));
     let rows = db
         .query(

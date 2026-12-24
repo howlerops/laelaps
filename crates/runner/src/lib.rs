@@ -16,6 +16,7 @@ pub mod relay;
 pub mod server;
 pub mod settings;
 pub mod setup;
+pub mod setup_copy;
 pub mod sleep;
 pub mod tracer;
 pub mod trust;

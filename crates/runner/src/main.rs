@@ -18,7 +18,7 @@ pub const CRATE: &str = env!("CARGO_PKG_NAME");
 const USAGE: &str = "usage: laelaps [--rc [name]] [--permission-mode <mode>] [--agent <harness>] | laelaps login --hub <url> | laelaps logout | laelaps status | laelaps rc [flags] | \
 laelaps rc close <thread id> | laelaps trust <dir> | laelaps untrust <dir> | laelaps relay add|remove|list | laelaps mobile [--hub <url>] | laelaps doctor | \
 laelaps setup [provider] | laelaps ui [--hub <url>] [--target <t>] [--safe] | laelaps ui init|check|push|pull|reset|path|migrate|login|logout | laelaps connect <machine> <command> | \
-laelaps omp-bridge --listen <socket> | laelaps --host sandbox | laelaps claude-acp|claude-approve|claude-setup-token|claude-exec|claude-plan|openai-borrow (cloud workspace)\n\
+laelaps omp-bridge --listen <socket> | laelaps --host sandbox | laelaps claude-acp|claude-approve|claude-setup-token|claude-exec|claude-plan|openai-borrow|setup-copy (cloud workspace)\n\
 `sm` is the same command, its short name: scripts and sandboxes keep calling `sm`.";
 const CONNECT_USAGE: &str = "usage: laelaps connect <machine> <command...>";
 const DOCTOR_USAGE: &str = "usage: laelaps doctor";
@@ -85,6 +85,7 @@ async fn dispatch(args: Vec<String>) -> Result<()> {
             runner::claude_code::plan::run(&args[1..]);
         }
         Some("openai-borrow") => std::process::exit(runner::openai_borrow::run(&args[1..])),
+        Some("setup-copy") => std::process::exit(runner::setup_copy::run(&args[1..])),
         Some("doctor") => run_doctor(&args[1..]),
         Some("setup") => run_setup(&args[1..]),
         Some("connect") => run_connect_cmd(&args[1..]).await,

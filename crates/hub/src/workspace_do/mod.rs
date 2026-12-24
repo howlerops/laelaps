@@ -178,6 +178,22 @@ pub struct StartRequest {
     /// without its real refresh token, and sends the copy's refreshes to the source. A flag.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub borrow_chatgpt: bool,
+    /// With `login_from` (M4-008d): also copy that workspace's settings files (Claude Code's,
+    /// git's, Codex's, oh-my-pi's and Teumi's, by the runner's allowlist, never a credential).
+    /// Best effort on the DO side: its answer's `setup` says whether they came. A flag.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub copy_setup: bool,
+}
+
+/// What a start with `copySetup` did (M4-008d, `SetupCopied` in types.ts): whether the settings
+/// files came, and how many were installed and left out. Counts only, never a path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetupCopied {
+    pub copied: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skipped: Option<u64>,
 }
 
 /// What a workspace holds that a new one can copy or borrow (`loginStatus`, M4-008c and
@@ -257,6 +273,9 @@ pub struct StartResponse {
     pub state: WorkspaceState,
     pub image: String,
     pub instance: InstanceType,
+    /// Only for a start with `copy_setup` (M4-008d).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup: Option<SetupCopied>,
 }
 
 /// `StopRequest`: the empty object.

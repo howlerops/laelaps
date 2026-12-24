@@ -85,7 +85,7 @@ pub fn pick_agent(found: &[harness::Found], wanted: Option<&str>) -> Result<harn
                 };
                 anyhow!("{wanted} is not installed here (found: {installed})")
             }),
-        None => found.first().cloned().ok_or_else(|| {
+        None => harness::default_found(found).cloned().ok_or_else(|| {
             anyhow!(
                 "no coding agent found on PATH: install one of {}",
                 harness::HARNESSES
@@ -551,5 +551,20 @@ mod tests {
                 .to_string()
                 .contains("install one of")
         );
+    }
+
+    #[test]
+    fn teumi_is_the_default_where_it_is_installed() {
+        // M4-009f: Teumi first, wherever it sits in the table; without it the table's order.
+        let all = [found("omp"), found("claude"), found("teumi")];
+        assert_eq!(pick_agent(&all, None).unwrap().harness, "teumi");
+        assert_eq!(pick_agent(&all, Some("omp")).unwrap().harness, "omp");
+        let without = [found("omp"), found("claude")];
+        assert_eq!(pick_agent(&without, None).unwrap().harness, "omp");
+        assert_eq!(
+            harness::default_found(&[found("codex")]).map(|f| f.harness),
+            Some("codex")
+        );
+        assert_eq!(harness::default_found(&[]), None);
     }
 }
