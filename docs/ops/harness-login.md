@@ -340,9 +340,23 @@ before keep theirs until they stop; the token stays valid until it expires).
 | --- | --- | --- |
 | **(a) Sprite-style copies** (M4-008c) | One signed-in workspace with a setup token, kept running or asleep; every task a new workspace with `login_from` and a `task`. | Fully unattended: Claude Code runs, one PR per changed repo, on your plan. Clean disks per task. The source must not be stopped or archived. |
 | (b) One long-lived personal workspace | Work in the signed-in workspace's terminal yourself (`program=claude`). | You drive Claude Code; one disk for everything. |
-| (c) The model key | Bind a model key (M4-004, docs/ops/workspace-credentials.md); omp or another harness runs the task. | Billed per token to the key, not to your plan. The fallback, and the only option if Laelaps ever has more than one person. |
+| (c) The model key | Bind a model key (M4-004, docs/ops/workspace-credentials.md); omp or another harness runs the task. Since M4-009d New workspace offers it for oh-my-pi and Teumi: "Claude models with an API key", the key saved once (docs/ops/agents-in-workspaces.md). | Billed per token to the key, not to your plan. The fallback, and the only option if Laelaps ever has more than one person. Never in the same workspace as the plan's sign-in (below). |
 
 **Recommendation: (a)**, with (c) kept as the fallback.
+
+### The plan or the key, never both (M4-009d)
+
+The outbound handler replaces a request's own `authorization` and `x-api-key` with a binding's
+header on the binding's host. A Claude API key bound on `api.anthropic.com` in a workspace that
+also holds or copies the plan's sign-in would so turn Claude Code's plan requests there into
+API-key requests, without a word. So the hub keeps them apart (crates/hub/src/workspaces/
+claude_key.rs): no key binding with `login_from` or beside a `claude-code` task at create, none
+added later to a workspace that copies a sign-in, waits to launch a `claude-code` task or holds
+a saved `setup-token` sign-in, and no Claude Code sign-in program (`login`, `setup-token`,
+`claude`, `continue`) in the terminal of a workspace with one. A Claude plan token
+(`sk-ant-oat…`) is refused as an `agent_api_key` (`PUT /v1/secrets/{name}`, `400`), and the app
+refuses it before it sends anything. Claude Code itself stays on the plan; oh-my-pi and Teumi
+run Claude models only on a key (docs/ops/agents-in-workspaces.md).
 
 ## OpenAI Codex CLI
 

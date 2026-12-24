@@ -100,9 +100,20 @@ pub fn runner_env(machine_id: &str, credential: &str, workspace_id: &str) -> Sec
     ]))
 }
 
-/// Adds the workspace's repo plan (M4-003, `SM_REPOS`) and its launch thread (M4-007b,
-/// `SM_LAUNCH_THREAD`), which hold no credential, to an env.
-fn with_repos(mut env: SecretEnv, plan: crate::workspaces::repos::RunnerPlan) -> SecretEnv {
+/// Adds the workspace's repo plan (M4-003, `SM_REPOS`), its launch thread (M4-007b,
+/// `SM_LAUNCH_THREAD`) and the model keys its outbound handler injects (M4-009d, `SM_EDGE_KEYS`:
+/// provider names only), which hold no credential, to an env.
+fn with_repos(
+    mut env: SecretEnv,
+    plan: crate::workspaces::repos::RunnerPlan,
+    credentials: &[crate::workspace_do::CredentialRule],
+) -> SecretEnv {
+    if let Some(keys) = crate::workspaces::claude_key::edge_keys(credentials) {
+        env.0.insert(
+            crate::workspaces::claude_key::EDGE_KEYS_ENV.to_owned(),
+            keys.to_owned(),
+        );
+    }
     if let Some(repos) = plan.repos {
         env.0
             .insert(crate::workspaces::repos::REPOS_ENV.to_owned(), repos);
@@ -407,6 +418,7 @@ pub async fn start_runner_with(
         env: Some(with_repos(
             runner_env(&issued.machine_id, &issued.credential, workspace_id),
             repos,
+            &credentials,
         )),
         sleep_after_ms,
         egress,
@@ -553,6 +565,7 @@ async fn wake_asleep(
         env: Some(with_repos(
             runner_env(&issued.machine_id, &issued.credential, workspace_id),
             repos,
+            &credentials,
         )),
         credentials: (!credentials.is_empty()).then_some(credentials),
         credential_refresh,

@@ -1625,3 +1625,316 @@ fn a_workspaces_signins_are_yes_or_no_for_its_owner_only() {
     w.db_exec("UPDATE workspaces SET status = 'archived' WHERE id = 'ws_home'");
     assert_eq!(signins(&owner(), "ws_home").unwrap_err().status, 404);
 }
+
+// ---- M4-009d: Claude models on a Claude API key, never beside the Claude plan ------------------
+
+/// A Claude API key the owner added (`org_credential:` in the app; a Secrets Store secret here,
+/// which needs no master key), bound as the app binds it.
+fn claude_key() -> Value {
+    json!({
+        "anthropic": {
+            "host": "api.anthropic.com",
+            "paths": ["/v1/*"],
+            "header": "x-api-key",
+            "source": "secrets_store:ANTHROPIC_KEY",
+        }
+    })
+}
+
+#[test]
+fn a_claude_api_key_runs_omp_and_teumi_and_the_runner_is_told_at_every_start_and_wake() {
+    use hub::workspaces::claude_key::EDGE_KEYS_ENV;
+    let w = world(Limits::default());
+    for (id, agent) in [("ws_omp", "omp"), ("ws_teumi", "teumi")] {
+        let ws = workspace();
+        let created = w
+            .create(
+                &ws,
+                id,
+                json!({ "name": id, "egress": ["@claude-code", "@openai"],
+                        "credentials": claude_key(),
+                        "task": { "prompt": "Fix the flaky test", "agent": agent } }),
+            )
+            .expect(agent);
+        assert_eq!(created.status(), 201);
+        let workspace = &created.to_json()["workspace"];
+        assert_eq!(workspace["claude_api_key"], true, "{workspace}");
+        assert_eq!(workspace["login_from"], Value::Null);
+        assert_eq!(workspace["borrows_chatgpt"], false);
+        // No sign-in copied, nothing borrowed; the runner is told the key's provider, not the key.
+        assert_eq!(*ws.login_from.borrow(), [None]);
+        assert_eq!(*ws.borrows.borrow(), [false]);
+        let env = ws.inner.started_env().expect("an env");
+        assert_eq!(
+            env.get(EDGE_KEYS_ENV).map(String::as_str),
+            Some("anthropic")
+        );
+        assert!(
+            env.values().all(|v| !v.contains("ANTHROPIC_KEY")),
+            "{env:?}"
+        );
+        let ids = launch_ids("org_acme", id);
+        assert_eq!(
+            w.threads.commands(&ids.thread_id)[0]["command"]["agent"],
+            agent
+        );
+        assert_eq!(w.get(id)["claude_api_key"], true);
+        // A wake names it again.
+        ws.inner.sleep();
+        block_on(hub::workspace_do::credential::wake_runner(
+            &w.db,
+            &w.machines,
+            &ws,
+            &owner(),
+            id,
+            NOW,
+            "r",
+        ))
+        .expect("wake");
+        assert_eq!(
+            ws.inner
+                .started_env()
+                .unwrap()
+                .get(EDGE_KEYS_ENV)
+                .map(String::as_str),
+            Some("anthropic")
+        );
+    }
+    // Without the key, nothing is named, and the list says so.
+    let plain = workspace();
+    w.create(&plain, "ws_plain", json!({ "name": "plain" }))
+        .expect("plain");
+    assert!(
+        !plain
+            .inner
+            .started_env()
+            .unwrap()
+            .contains_key(EDGE_KEYS_ENV)
+    );
+    assert_eq!(w.get("ws_plain")["claude_api_key"], false);
+    // A key on another host is not a Claude API key.
+    let openai = workspace();
+    w.create(
+        &openai,
+        "ws_openai",
+        json!({ "name": "openai", "credentials": { "openai": { "host": "api.openai.com",
+            "paths": ["/v1/*"], "header": "authorization", "source": "secrets_store:OPENAI" } } }),
+    )
+    .expect("openai key");
+    assert!(
+        !openai
+            .inner
+            .started_env()
+            .unwrap()
+            .contains_key(EDGE_KEYS_ENV)
+    );
+    assert_eq!(w.get("ws_openai")["claude_api_key"], false);
+}
+
+#[test]
+fn a_workspace_runs_on_the_claude_plan_or_a_claude_api_key_never_both() {
+    let w = world(Limits::default());
+    let src = with_source(&w);
+    src.chatgpt.set(true);
+    // login_from (the plan's copy and the ChatGPT borrow) with a key: 400, whatever the agent,
+    // and before the source is asked anything (create_with gets no logins here).
+    for task in [
+        Value::Null,
+        json!({ "prompt": "go", "agent": "omp" }),
+        json!({ "prompt": "go", "agent": "teumi" }),
+        json!({ "prompt": "go", "agent": "claude-code" }),
+        json!({ "prompt": "go" }),
+    ] {
+        let ws = workspace();
+        let body = json!({ "name": "both", "login_from": "ws_src", "credentials": claude_key(), "task": task });
+        let error = w
+            .create(&ws, "ws_both", body.clone())
+            .expect_err(&body.to_string());
+        assert_eq!(
+            (error.status, error.code),
+            (400, "invalid_request"),
+            "{body}"
+        );
+        assert!(error.message.contains("never both"), "{}", error.message);
+        assert!(error.message.contains("login_from"), "{}", error.message);
+        assert!(ws.login_from.borrow().is_empty());
+        // The A2A route's own check, before it asks the source's DO.
+        let raw = hub::workspaces::claude_key::plan_or_key(
+            true,
+            None,
+            hub::workspaces::claude_key::body_binds_key(&body),
+        )
+        .unwrap_err();
+        assert_eq!(raw.status, 400);
+    }
+    // A claude-code task with a key: 400 (Claude Code is the plan's harness).
+    let error = w
+        .create(
+            &workspace(),
+            "ws_cc",
+            json!({ "name": "cc", "credentials": claude_key(),
+                    "task": { "prompt": "go", "agent": "claude-code" } }),
+        )
+        .expect_err("claude-code on a key");
+    assert_eq!(error.status, 400);
+    assert!(error.message.contains("omp or teumi"), "{}", error.message);
+    // Nothing was written for any of them.
+    assert_eq!(
+        w.count("SELECT COUNT(*) FROM workspaces WHERE id IN ('ws_both', 'ws_cc')"),
+        0
+    );
+    assert_eq!(w.count("SELECT COUNT(*) FROM workspace_credentials"), 0);
+    // The plan without a key, and the key without the plan, are both fine.
+    w.create(
+        &workspace(),
+        "ws_plan",
+        json!({ "name": "plan", "login_from": "ws_src", "task": { "prompt": "go" } }),
+    )
+    .expect("the plan alone");
+    w.create(
+        &workspace(),
+        "ws_key",
+        json!({ "name": "key", "credentials": claude_key(), "task": { "prompt": "go" } }),
+    )
+    .expect("the key alone, default agent omp");
+    // The claude adapter (Agent SDK, M1A-017a) on a key is not the plan either.
+    w.create(
+        &workspace(),
+        "ws_sdk",
+        json!({ "name": "sdk", "credentials": claude_key(), "task": { "prompt": "go", "agent": "claude" } }),
+    )
+    .expect("the claude adapter on a key");
+}
+
+fn put_key(w: &World, workspace_id: &str) -> Result<(u16, Value), ApiError> {
+    block_on(hub::credentials::put(
+        &w.db,
+        &owner(),
+        workspace_id,
+        "anthropic",
+        &claude_key()["anthropic"],
+        1,
+        "r",
+    ))
+}
+
+#[test]
+fn a_claude_api_key_added_later_follows_the_same_rule() {
+    let w = world(Limits::default());
+    let _src = with_source(&w);
+    // A copy of the plan's sign-in: refused.
+    w.create(
+        &workspace(),
+        "ws_copy",
+        json!({ "name": "copy", "login_from": "ws_src" }),
+    )
+    .expect("copy");
+    let error = put_key(&w, "ws_copy").expect_err("key on a copy");
+    assert_eq!(error.status, 400);
+    assert!(error.message.contains("never both"), "{}", error.message);
+    // One waiting to launch a claude-code task: refused.
+    let ws = workspace();
+    w.create(&ws, "ws_waiting", json!({ "name": "waiting" }))
+        .expect("plain");
+    w.db_exec(
+        "UPDATE workspaces SET pending_task = '{\"prompt\":\"go\",\"agent\":\"claude-code\"}' \
+         WHERE id = 'ws_waiting'",
+    );
+    assert_eq!(put_key(&w, "ws_waiting").unwrap_err().status, 400);
+    // A plain one: added, and its next start tells the runner.
+    let plain = workspace();
+    w.create(&plain, "ws_plain", json!({ "name": "plain" }))
+        .expect("plain");
+    assert_eq!(put_key(&w, "ws_plain").expect("added").0, 201);
+    assert_eq!(w.get("ws_plain")["claude_api_key"], true);
+    w.stop(&plain, "ws_plain");
+    w.start(&plain, "ws_plain").expect("start");
+    assert_eq!(
+        plain
+            .inner
+            .started_env()
+            .unwrap()
+            .get(hub::workspaces::claude_key::EDGE_KEYS_ENV)
+            .map(String::as_str),
+        Some("anthropic")
+    );
+    // Other hosts are not checked.
+    let other = json!({ "host": "api.openai.com", "paths": ["/v1/*"], "header": "authorization",
+                        "source": "secrets_store:OPENAI" });
+    block_on(hub::credentials::put(
+        &w.db,
+        &owner(),
+        "ws_copy",
+        "openai",
+        &other,
+        1,
+        "r",
+    ))
+    .expect("an OpenAI key on a copy");
+    // The route also asks the workspace's DO: a saved Claude sign-in there is a 409, a DO that
+    // cannot say a 502, none fine; and only an admin gets that far.
+    let do_check = |ws: &Workspace, who: &Principal| {
+        block_on(hub::workspaces::claude_key::require_no_plan_sign_in(
+            who, ws,
+        ))
+    };
+    let signed_in = workspace();
+    let held = do_check(&signed_in, &owner()).unwrap_err();
+    assert_eq!((held.status, held.code), (409, "invalid_state"));
+    assert!(held.message.contains("new workspace"), "{}", held.message);
+    signed_in.login.set(None);
+    assert_eq!(do_check(&signed_in, &owner()).unwrap_err().status, 502);
+    signed_in.login.set(Some(false));
+    do_check(&signed_in, &owner()).expect("no plan sign-in");
+    let bob = principal("u_bob", Role::Member);
+    assert_eq!(do_check(&signed_in, &bob).unwrap_err().status, 403);
+    assert!(hub::workspaces::claude_key::names_key_host(
+        &claude_key()["anthropic"]
+    ));
+}
+
+#[test]
+fn the_terminal_of_a_workspace_on_a_claude_api_key_runs_no_claude_plan_program() {
+    let w = world(Limits::default());
+    w.create(
+        &workspace(),
+        "ws_key",
+        json!({ "name": "key", "egress": ["@claude-code", "@openai"], "credentials": claude_key() }),
+    )
+    .expect("key");
+    w.create(
+        &workspace(),
+        "ws_plan",
+        json!({ "name": "plan", "egress": ["@claude-code", "@openai"] }),
+    )
+    .expect("plan");
+    let check = |id: &str, program: &str| {
+        block_on(hub::workspaces::claude_key::check_terminal(
+            &w.db, "org_acme", id, program,
+        ))
+    };
+    for program in ["login", "setup-token", "claude", "continue"] {
+        let error = check("ws_key", program).unwrap_err();
+        assert_eq!(
+            (error.status, error.code),
+            (400, "invalid_request"),
+            "{program}"
+        );
+        assert!(
+            error.message.contains("Claude API key"),
+            "{}",
+            error.message
+        );
+        check("ws_plan", program).expect(program);
+    }
+    for program in [
+        "status",
+        "logout",
+        "forget-token",
+        "codex-login",
+        "omp-login",
+        "teumi-login",
+    ] {
+        check("ws_key", program).expect(program);
+    }
+}

@@ -538,7 +538,9 @@ A credential is `{ "name", "kind", "version", "hint", "secret_name", "created_at
 "updated_at_ms", "last_tested_at_ms", "last_test_ok" }`. `name` is 1 to 64 of `[a-z0-9_.-]`,
 starting with a letter or digit. `kind` is `github_token`, `agent_api_key`,
 `access_service_token`, `cloudflare_deploy_token` or `model_key`. `hint` is the last four
-characters of a value of 12 or more, else empty. `secret_name` is set only on a `model_key`.
+characters of a value of 12 or more, else empty. `secret_name` is set only on a `model_key`. An
+`agent_api_key` whose value is a Claude plan OAuth token (`sk-ant-oat…`, from `claude
+setup-token`) is `400` (M4-009d): agents other than Claude Code never run on the Claude plan.
 
 **`GET /v1/secrets`** → 200 `{ "secrets": [...] }`, by name.
 
@@ -961,11 +963,13 @@ M4-002 (repos: M4-003; launch with a task: M4-007b; a copied Claude login: M4-00
 | `GET /v1/workspaces/{id}/signins` | the workspace's owner (M7-012c) | `{claude, chatgpt, checked_at}`, below |
 
 A workspace is `{workspace_id, name, status, instance, egress, run_state, image_tag, created_at,
-repos, machine_id, launch_thread_id, owner_user_id, login_from, borrows_chatgpt}`.
+repos, machine_id, launch_thread_id, owner_user_id, login_from, borrows_chatgpt, claude_api_key}`.
 `owner_user_id` is who made it (M7-012c): only they may open its terminal or read its sign-ins. `machine_id` is its sandbox
 machine (the runner's, and the host of its threads); `launch_thread_id` is the thread of the task
 it was launched with, or `null`; `login_from` the workspace whose Claude login it copies (M4-008c),
-or `null`; `borrows_chatgpt` whether it also borrows that workspace's ChatGPT session (M4-009b).
+or `null`; `borrows_chatgpt` whether it also borrows that workspace's ChatGPT session (M4-009b);
+`claude_api_key` whether it has a credential binding on `api.anthropic.com`, a Claude API key that
+oh-my-pi and Teumi run Claude models on (M4-009d, below), and so never the Claude plan's sign-in.
 
 - `instance`: `lite`, `basic`, `standard-1`, `standard-2` (default), `standard-3` or
   `standard-4`; anything else is `400`.
@@ -1090,6 +1094,24 @@ or `null`; `borrows_chatgpt` whether it also borrows that workspace's ChatGPT se
   `chatgpt: true`. In a borrowing copy the terminal refuses `codex-login`, `omp-login` and
   `teumi-login` (`400`: sign in on the source); `codex-status` and `teumi-status` still run.
 
+- **The Claude plan or a Claude API key, never both** (M4-009d, docs/ops/agents-in-workspaces.md,
+  "Claude models on a Claude API key"). The outbound handler sets a binding's header on its host
+  over the request's own, so a key bound on `api.anthropic.com` would turn Claude Code's plan
+  requests there into API-key requests. A create with a `credentials` binding on
+  `api.anthropic.com` is `400` together with `login_from` (the plan's copy and the ChatGPT borrow:
+  a workspace on the key copies and borrows no sign-in), and with a `task` whose `agent` is
+  `claude-code` (the A2A route checks it before it asks the source's Workspace DO anything);
+  nothing is written. `PUT .../credentials/{binding}` on `api.anthropic.com` is `400` on a
+  workspace with `login_from` or a pending `claude-code` task, and `409` when the workspace's own
+  Workspace DO holds a saved Claude sign-in (`setup-token`; `502` when it cannot say). The
+  terminal of a workspace with such a binding refuses `login`, `setup-token`, `claude` and
+  `continue` (`400`). Every start and wake of it gives the runner `SM_EDGE_KEYS=anthropic` (a
+  provider's name, never a key), and the runner then gives `omp` and `teumi` the placeholder
+  `ANTHROPIC_API_KEY` that the outbound handler replaces with the bound key, `omp` on
+  `--model anthropic/claude-opus-5-5` and Teumi on its `anthropic` provider. The app binds
+  `{host: "api.anthropic.com", paths: ["/v1/*"], header: "x-api-key", source:
+  "org_credential:anthropic-key"}`, an `agent_api_key` the owner saved once (§5.12).
+
 #### Sign-ins (M7-012c)
 
 `GET /v1/workspaces/{id}/signins` answers which sign-ins a workspace keeps, for the app's New
@@ -1145,8 +1167,9 @@ sees, stores or forwards the resulting token: Claude Code keeps it in the `harne
 - The workspace needs Claude Code's hosts in `egress` (`@claude-code`; `@openai` for the other
   agents' programs) and the workspace must be running (`409` otherwise). No credential binding
   may name `claude.ai`, `claude.com`, `platform.claude.com`, `console.anthropic.com`,
-  `sso.claude.com`, `auth.openai.com` or `chatgpt.com` (`400`). A model key bound on
-  `api.anthropic.com` replaces the sign-in's own header there (one or the other).
+  `sso.claude.com`, `auth.openai.com` or `chatgpt.com` (`400`). A workspace with a model key
+  bound on `api.anthropic.com` has no Claude Code sign-in: its terminal refuses `login`,
+  `setup-token`, `claude` and `continue` (`400`, M4-009d).
 
 #### Credential bindings (M4-004)
 

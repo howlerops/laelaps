@@ -213,6 +213,18 @@ async fn credentials(State(env): State<AppState>, req: Request) -> Response {
                 .await
                 .map(|v| (200, v)),
             ("PUT", Some(binding)) => {
+                // M4-009d: no Claude API key beside a saved Claude plan sign-in.
+                if crate::workspaces::claude_key::names_key_host(&body) {
+                    let object = crate::workspace_do::credential::workspace_object(
+                        &caller.org_id,
+                        &workspace_id,
+                    );
+                    crate::workspaces::claude_key::require_no_plan_sign_in(
+                        &caller,
+                        &crate::workspace_do::binding::WorkspaceDoBinding::new(&env, &object),
+                    )
+                    .await?;
+                }
                 crate::credentials::put(
                     &db,
                     &caller,
@@ -272,6 +284,12 @@ async fn workspaces(State(env): State<AppState>, req: Request) -> Response {
         // says yes or no for each, nothing more).
         let mut logins = None;
         if let Some(source) = crate::workspaces::login::parse(body.get("login_from"))? {
+            // M4-009d: refused with a Claude API key before the source is asked anything.
+            crate::workspaces::claude_key::plan_or_key(
+                true,
+                None,
+                crate::workspaces::claude_key::body_binds_key(&body),
+            )?;
             crate::workspaces::login::owned_source(&db, &caller, &source).await?;
             let source = crate::workspace_do::credential::workspace_object(&caller.org_id, &source);
             let agent = body.get("task").filter(|t| !t.is_null()).map(|task| {
@@ -494,6 +512,14 @@ async fn terminal(
             None => caller(&db, &headers).await?,
         };
         crate::workspaces::terminal::authorize(&db, &caller, &workspace_id).await?;
+        // M4-009d: no Claude plan sign-in in a workspace with a Claude API key.
+        crate::workspaces::claude_key::check_terminal(
+            &db,
+            &caller.org_id,
+            &workspace_id,
+            &wanted.program,
+        )
+        .await?;
         crate::workspaces::terminal::record(
             &db,
             &caller,

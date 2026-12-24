@@ -243,6 +243,9 @@ export type Workspace = {
   login_from?: string | null;
   /** Who made it: the only person who may open its terminal or read its sign-ins (M7-012c). */
   owner_user_id?: string | null;
+  /** It runs Claude models on a Claude API key bound on api.anthropic.com, never on the Claude
+   * plan's sign-in (M4-009d). */
+  claude_api_key?: boolean;
 };
 /** Which sign-ins a workspace holds (`GET /v1/workspaces/{id}/signins`, M7-012c): `claude`, the
  * saved Claude sign-in tasks and copies use; `chatgpt`, its own ChatGPT sign-in (Codex's). */
@@ -261,7 +264,12 @@ export type WorkspaceBody = {
   github?: "github_app";
   task?: { prompt: string; agent?: AgentId };
   login_from?: string;
+  /** Credential bindings for the outbound handler (M4-004): here only the Claude API key's. */
+  credentials?: Record<string, CredentialBinding>;
 };
+/** A credential binding (`PUT /v1/workspaces/{id}/credentials/{binding}`'s body): the host and
+ * paths the outbound handler sets `header` on, from `source`. Never a value. */
+export type CredentialBinding = { host: string; paths: string[]; header: string; source: string };
 /** What the New workspace screen holds: one entry per repo row, the prompt, the sign-in and the
  * agent. */
 export type WorkspaceForm = {
@@ -272,6 +280,9 @@ export type WorkspaceForm = {
   loginFrom: string;
   /** The agent the task runs, named in the task; "" or none leaves it to the hub. */
   agent?: AgentId | "";
+  /** oh-my-pi or Teumi run Claude models on the saved Claude API key (M4-009d), not on ChatGPT:
+   * the workspace gets the key's binding and no sign-in copy (`login_from`). */
+  claudeKey?: boolean;
 };
 
 /** How long a New workspace form kept for a GitHub connect (a full-page trip) is restored. */
@@ -293,7 +304,7 @@ export function readDraft(raw: string | null, now: number): WorkspaceForm | null
       return { repo: text(row.repo, 200), branch: text(row.branch, 200), issue: text(row.issue, 20) };
     });
     const agent = AGENTS.find((a) => a.id === f.agent)?.id ?? "";
-    return { name: text(f.name, 200), repos, prompt: text(f.prompt, 40_000), loginFrom: text(f.loginFrom, 100), agent };
+    return { name: text(f.name, 200), repos, prompt: text(f.prompt, 40_000), loginFrom: text(f.loginFrom, 100), agent, ...(f.claudeKey === true ? { claudeKey: true } : {}) };
   } catch {
     return null;
   }
@@ -320,6 +331,66 @@ export const DEFAULT_AGENT: AgentId = "claude-code";
  * Claude plan's sign-in is Claude Code's only. */
 export const agentSignin = (agent: AgentId): SigninKind => (agent === "claude-code" ? "claude" : "chatgpt");
 export const agentLabel = (id: string | null | undefined) => AGENTS.find((a) => a.id === id)?.label ?? id ?? "";
+
+/** The agents that can run Claude models on a Claude API key (M4-009d): oh-my-pi and Teumi. Claude
+ * Code runs on the Claude plan's sign-in, and the plan's sign-in is Claude Code's only. */
+export const CLAUDE_KEY_AGENTS: AgentId[] = ["omp", "teumi"];
+export const takesClaudeKey = (agent: AgentId | "" | undefined) => !!agent && CLAUDE_KEY_AGENTS.includes(agent);
+/** The org credential the Claude API key is saved as (`PUT /v1/secrets/{name}`, kind
+ * `agent_api_key`): its value is never shown again, only its last four characters. */
+export const CLAUDE_KEY_NAME = "anthropic-key";
+/** The binding a workspace on the Claude API key gets: the key as `x-api-key` on Anthropic's API,
+ * set by the outbound handler on requests from inside the sandbox. */
+export const CLAUDE_KEY_BINDING: CredentialBinding = {
+  host: "api.anthropic.com",
+  paths: ["/v1/*"],
+  header: "x-api-key",
+  source: `org_credential:${CLAUDE_KEY_NAME}`,
+};
+/** Whether a form runs Claude models on the Claude API key: chosen, with oh-my-pi or Teumi. */
+export const usesClaudeKey = (form: Pick<WorkspaceForm, "agent" | "claudeKey">) => !!form.claudeKey && takesClaudeKey(form.agent);
+
+/** An org credential as `GET /v1/secrets` lists it (§5.12): never its value. */
+export type SecretRow = { name: string; kind: string; version?: number; hint?: string; updated_at_ms?: number };
+
+/** What is wrong with a typed Claude API key, or "" when it looks like one. A Claude plan token
+ * (`sk-ant-oat…`, from `claude setup-token`) is refused: the plan's sign-in is Claude Code's only. */
+export function claudeKeyProblem(value: string): string {
+  const key = value.trim();
+  if (!key) return "Paste your Claude API key.";
+  if (/\s/.test(key)) return "The key has a space or line break in it.";
+  if (key.includes("sk-ant-oat")) return "That is a Claude plan sign-in token, not an API key. Make an API key in the Claude Console.";
+  if (!key.startsWith("sk-ant-")) return "A Claude API key starts with sk-ant-.";
+  if (key.length < 20) return "That is too short for a Claude API key.";
+  return "";
+}
+
+/** The saved Claude API key as read (M4-009d): not yet asked, being read, unreadable, or the
+ * answer (null: none saved). */
+export type KeyRead = "idle" | "checking" | "unknown" | { saved: SecretRow | null };
+/** What New workspace says of the saved Claude API key. */
+export function claudeKeyLine(read: KeyRead): string {
+  if (read === "idle" || read === "checking") return "Checking your saved Claude API key…";
+  if (read === "unknown") return "Couldn't check your saved Claude API key; the hub checks it when you create.";
+  if (!read.saved) return "No Claude API key saved yet. Paste one below; it is saved once and never shown again.";
+  return read.saved.hint ? `Your Claude API key is saved (ends in ${read.saved.hint}).` : "Your Claude API key is saved.";
+}
+
+/** The saved Claude API key (`GET /v1/secrets`, admin), or null when there is none. */
+export async function getClaudeKey(): Promise<SecretRow | null> {
+  const answer = await request<{ secrets?: SecretRow[] }>("GET", "/v1/secrets");
+  return (answer?.secrets ?? []).find((s) => s.name === CLAUDE_KEY_NAME && s.kind === "agent_api_key") ?? null;
+}
+
+/** Saves (or replaces) the Claude API key: `PUT /v1/secrets/anthropic-key` `{kind, value}`, sealed
+ * by the hub and never returned. Resolves to the saved row (its last four characters). */
+export async function saveClaudeKey(value: string): Promise<SecretRow> {
+  const answer = await request<{ secret: SecretRow }>("PUT", `/v1/secrets/${CLAUDE_KEY_NAME}`, {
+    body: { kind: "agent_api_key", value: value.trim() },
+    key: true,
+  });
+  return answer.secret;
+}
 const REPO = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
 
 /** The request body for a form, or what to fix first. Empty repo rows are left out; the hub
@@ -347,7 +418,10 @@ export function workspaceBody(form: WorkspaceForm): { body: WorkspaceBody } | { 
   }
   const prompt = form.prompt.trim();
   if (prompt) body.task = agent ? { prompt, agent } : { prompt };
-  if (form.loginFrom) body.login_from = form.loginFrom;
+  // M4-009d: the Claude plan's sign-in or a Claude API key, never both. On the key the workspace
+  // copies and borrows no sign-in.
+  if (usesClaudeKey(form)) body.credentials = { anthropic: { ...CLAUDE_KEY_BINDING, paths: [...CLAUDE_KEY_BINDING.paths] } };
+  else if (form.loginFrom) body.login_from = form.loginFrom;
   return { body };
 }
 

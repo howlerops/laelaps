@@ -7,6 +7,11 @@ import {
   AGENTS,
   agentSignin,
   ApiError,
+  CLAUDE_KEY_AGENTS,
+  CLAUDE_KEY_BINDING,
+  CLAUDE_KEY_NAME,
+  claudeKeyLine,
+  claudeKeyProblem,
   DEFAULT_AGENT,
   DRAFT_TTL_MS,
   defaultLoginFrom,
@@ -21,6 +26,8 @@ import {
   type Signins,
   signinSources,
   startedNote,
+  takesClaudeKey,
+  usesClaudeKey,
   type Workspace,
   workspaceBody,
   workspaceFailure,
@@ -248,4 +255,65 @@ test("the server's exit frame, and nothing else, is an exit", () => {
   expect(exitCode('{"t":"exit","code":1}')).toBe(1);
   expect(exitCode('{"t":"in","data":"x"}')).toBe(null);
   expect(exitCode("not json")).toBe(null);
+});
+
+// ---- M4-009d: Claude models on a Claude API key -----------------------------------------------
+
+test("oh-my-pi and Teumi on the Claude API key: the key's binding, and no sign-in copied", () => {
+  const both = ["@claude-code", "@openai"];
+  const binding = { host: "api.anthropic.com", paths: ["/v1/*"], header: "x-api-key", source: "org_credential:anthropic-key" };
+  expect(CLAUDE_KEY_NAME).toBe("anthropic-key");
+  expect(CLAUDE_KEY_BINDING).toEqual(binding);
+  expect(CLAUDE_KEY_AGENTS).toEqual(["omp", "teumi"]);
+  for (const agent of ["omp", "teumi"] as const) {
+    // The sign-in workspace given is dropped: the plan or the key, never both.
+    expect(workspaceBody(form({ prompt: "go", agent, claudeKey: true, loginFrom: "ws_home" }))).toEqual({
+      body: { name: "footer", egress: both, task: { prompt: "go", agent }, credentials: { anthropic: binding } },
+    });
+    expect(workspaceBody(form({ agent, claudeKey: true }))).toEqual({ body: { name: "footer", egress: both, credentials: { anthropic: binding } } });
+    // Not chosen: ChatGPT, as before.
+    expect(workspaceBody(form({ prompt: "go", agent, claudeKey: false, loginFrom: "ws_home" }))).toEqual({
+      body: { name: "footer", egress: both, task: { prompt: "go", agent }, login_from: "ws_home" },
+    });
+  }
+  // Claude Code and Codex never take the key, even when it was chosen for another agent.
+  for (const agent of ["claude-code", "codex", ""] as const) {
+    expect(takesClaudeKey(agent)).toBe(false);
+    expect(usesClaudeKey({ agent, claudeKey: true })).toBe(false);
+    expect(workspaceBody(form({ prompt: "go", agent, claudeKey: true, loginFrom: "ws_home" }))).toEqual({
+      body: { name: "footer", egress: both, task: agent ? { prompt: "go", agent } : { prompt: "go" }, login_from: "ws_home" },
+    });
+  }
+  // A built body never holds a key, only the name of the saved one.
+  const built = JSON.stringify(workspaceBody(form({ agent: "omp", claudeKey: true })));
+  expect(built.includes("sk-ant")).toBe(false);
+});
+
+test("a typed Claude API key is checked before it is saved; a Claude plan token never is", () => {
+  expect(claudeKeyProblem("")).toBe("Paste your Claude API key.");
+  expect(claudeKeyProblem("   ")).toBe("Paste your Claude API key.");
+  expect(claudeKeyProblem("sk-ant-api03-abc def-0123456789")).toBe("The key has a space or line break in it.");
+  expect(claudeKeyProblem("sk-ant-oat01-abcdefghijklmnopqrstuvwxyz")).toBe(
+    "That is a Claude plan sign-in token, not an API key. Make an API key in the Claude Console.",
+  );
+  expect(claudeKeyProblem("sk-proj-abcdefghijklmnopqrstuvwxyz")).toBe("A Claude API key starts with sk-ant-.");
+  expect(claudeKeyProblem("sk-ant-api03")).toBe("That is too short for a Claude API key.");
+  expect(claudeKeyProblem("  sk-ant-api03-abcdefghijklmnopqrstuvwxyz\n")).toBe("");
+});
+
+test("what New workspace says of the saved Claude API key: its last four characters at most", () => {
+  expect(claudeKeyLine("idle")).toBe("Checking your saved Claude API key…");
+  expect(claudeKeyLine("checking")).toBe("Checking your saved Claude API key…");
+  expect(claudeKeyLine("unknown")).toBe("Couldn't check your saved Claude API key; the hub checks it when you create.");
+  expect(claudeKeyLine({ saved: null })).toBe("No Claude API key saved yet. Paste one below; it is saved once and never shown again.");
+  expect(claudeKeyLine({ saved: { name: "anthropic-key", kind: "agent_api_key", hint: "WXYZ" } })).toBe("Your Claude API key is saved (ends in WXYZ).");
+  expect(claudeKeyLine({ saved: { name: "anthropic-key", kind: "agent_api_key", hint: "" } })).toBe("Your Claude API key is saved.");
+});
+
+test("a form on the Claude API key is kept across a GitHub trip; anything else is not a yes", () => {
+  const now = 1_800_000_000_000;
+  const kept = { name: "footer", repos: [], prompt: "Fix it", loginFrom: "", agent: "teumi" as const, claudeKey: true };
+  expect(readDraft(writeDraft(kept, now), now + 1000)).toEqual(kept);
+  const odd = JSON.stringify({ v: 1, at: now, form: { name: "x", agent: "omp", claudeKey: "yes" } });
+  expect(readDraft(odd, now)?.claudeKey).toBe(undefined);
 });
