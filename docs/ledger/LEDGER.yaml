@@ -1453,6 +1453,33 @@ items:
       - 'cd workers/workspace && npx vitest run test/sleep.test.ts test/login.test.ts test/borrow.test.ts'
     evidence: 'Jacob 2026-12-23: "Make all four fixes" (the four the API-key test needed). 1) harness::sandbox_env("claude"): ANTHROPIC_API_KEY = claude_code::KEY_PLACEHOLDER (reused, not copied), DISABLE_AUTOUPDATER=1, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1; set on the agent process only, so the Worker''s keyShaped check on container env never sees it; outbound.ts drops the request''s x-api-key on a bound host and sets the bound one. claude-agent-acp 0.99.0 source read: without --hide-claude-auth session creation needs no authenticate call and the query env is process.env, so the SDK''s claude takes ANTHROPIC_API_KEY (apiKeySource ANTHROPIC_API_KEY, which outranks a stored subscription); --hide-claude-auth would only add a subscription refusal and is not added, since the entry args also apply on a person''s own machine. 2) /home/harness/.config/laelaps/claude-driven (HARNESS_DRIVEN_CLAUDE_DIR) in SLEEP_DIRS and SLEEP_PREPARE_SCRIPT (its parent made first, as harness 0700); not in HARNESS_AGENT_DIRS, checkpoints, EXPORT/IMPORT or BORROW scripts (tests). 3) FilePolicy::ca_file (default SSL_CERT_FILE) adds the PEM bundle as roots, as GithubIssues; test against a TLS server signed by a test CA (fails without it, passes with it; rcgen and tokio-rustls dev-deps at runner''s pins, no new packages in Cargo.lock). 4) Custom{pr_failed} {task_id, repo, reason} per PrOutcome::Failed, after the pr_opened events; reason from sidecar::repo::pr::failure_reason (first line, URLs cut to scheme://host, token-shaped words [redacted], 200 chars); protocol Custom::PR_FAILED; turn-event.md §4.8, client-api.md table. The app does not render pr_opened, so no UI change. Checks: cargo fmt, clippy -D warnings clean; cargo test runner, sidecar, protocol, hub 1,461 passed; hub gzip 1,029,230 (unchanged); Workspace Worker typecheck and vitest 211 passed. Not run: a real task on a bound key (the API-key test waits on Jacob''s key and go).'
 
+  - id: M1A-018a
+    title: 'A re-attached session the agent has no history for (Teumi after a restart or sleep): fresh session/new, the same prompt sent once, a note in the thread'
+    milestone: M1a
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M1A-009, M4-009a]
+    paths:
+      - 'crates/sidecar/src/acp/reattach.rs'
+      - 'crates/sidecar/src/bridge/mod.rs'
+      - 'crates/sidecar/src/bridge/runtime.rs'
+      - 'crates/sidecar/tests/bridge.rs'
+      - 'crates/protocol/src/mapping/acp_turn.rs'
+      - 'crates/protocol/tests/golden_acp_turn.rs'
+      - 'docs/specs/turn-event.md'
+    acceptance:
+      - 'When the attach was session/resume or session/load and the next prompt fails with a JSON-RPC error whose message holds a phrase of reattach::NO_HISTORY_PHRASES ("nothing to resume", Teumi''s), the bridge opens session/new for the thread (same cwd and MCP servers), stores it in place of the stale session, adds one runner note to the run and sends the same prompt there once'
+      - 'The note is one whole assistant text message before the agent''s reply: "<agent> couldn''t continue the earlier conversation after the workspace restarted, so this message started a new session. The workspace''s files are unchanged.", the app''s agent name (Teumi, Claude Code, oh-my-pi, Codex), else "The agent"; documented in turn-event.md §4.9'
+      - 'Any other prompt error, a new or live session, or a failed retry: no (further) retry, RunError as before'
+    verify:
+      - 'cargo test -p sidecar --test bridge'
+      - 'cargo test -p sidecar --lib acp::reattach'
+      - 'cargo test -p protocol --test golden_acp_turn'
+    evidence: 'Found by reading Teumi''s source, not run against the real binary: teumi-cli acp.rs (v0.1.8 and v0.1.16) has no session/resume, accepts any id at session/load and binds it lazily, and its prompt then runs teumi-core Engine::run_task_resuming_with_attachments, which fails with -32000 "session <id> has no events — nothing to resume" because the id Laelaps stored is Teumi''s ACP handle, not its own session id. So the second message to a Teumi thread after a restart or cold wake failed. Workaround on the Laelaps side: the matcher is one function (agent_has_no_history) with a phrase list for other agents'' wording; the retry runs inside the same run (one RunStarted) and is never repeated (ActiveTask.fresh_retry is taken when the prompt ends). The earlier conversation is not carried over: the proper fix belongs to Teumi (session/load or resume of its own session, so a thread keeps its history). Tests with a hand-played Teumi-like agent: load accepted and prompt fails with Teumi''s message -> session/new, prompt resent to it, note before the reply, store holds the new session; another prompt error -> no retry; a retry that fails too -> its error, no second retry, neutral "The agent" wording; a new session with the same error -> no retry; mapper test for the note. Checks: cargo test -p sidecar -p protocol 416 passed (2 ignored as before), clippy -p sidecar --all-targets -D warnings clean, cargo fmt.'
+
   - id: M1A-review
     title: 'M1a exit review'
     milestone: M1a

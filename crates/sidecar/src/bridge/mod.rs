@@ -63,7 +63,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use protocol::acp::{McpCapabilities, McpServer, RequestPermissionResponse, SessionId};
+use protocol::acp::{
+    ContentBlock, McpCapabilities, McpServer, RequestPermissionResponse, SessionId,
+};
 use protocol::mapping::acp_turn::AcpTurnMapper;
 use protocol::tunnel::{Actor, ContentPart};
 use protocol::turn_event::Envelope;
@@ -189,6 +191,11 @@ struct ActiveTask {
     task_id: String,
     /// Terminal output teed while the run was paused; sent after the resume `RunStarted`.
     held: Vec<Envelope>,
+    /// The prompt as sent, kept while it went to a re-attached session (`session/resume` or
+    /// `session/load`): if the agent answers that it has no history for that session, the
+    /// prompt is sent once more to a fresh session (see `runtime::Bridge::retry_fresh`). Taken
+    /// when the prompt ends, so it is retried at most once.
+    fresh_retry: Option<Vec<ContentBlock>>,
 }
 
 struct ThreadState {

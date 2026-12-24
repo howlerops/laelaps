@@ -450,6 +450,37 @@ impl<I: IdSource> AcpTurnMapper<I> {
         )
     }
 
+    /// A note the runner adds to the open run, not something the agent said (§4.9): one whole
+    /// assistant text message, `TextMessageStart` + `TextMessageContent` + `TextMessageEnd`,
+    /// after closing any open message, so the agent's next chunk starts a message of its own.
+    /// Empty when no run is open (none, or paused) or `text` is empty.
+    pub fn on_runner_note(&mut self, text: &str, ts: &str) -> Vec<Envelope> {
+        if text.is_empty() {
+            return Vec::new();
+        }
+        self.with_run(ts, |ctx| {
+            ctx.close_message();
+            let message_id = ctx.ids.next_id("msg_");
+            ctx.em.run(
+                te::TextMessageStart {
+                    message_id: message_id.clone(),
+                    role: te::AssistantRole::Assistant,
+                },
+                None,
+            );
+            for piece in convert::split_escaped(text, TEXT_CHUNK_BYTES) {
+                ctx.em.run(
+                    te::TextMessageContent {
+                        message_id: message_id.clone(),
+                        delta: piece.to_owned(),
+                    },
+                    None,
+                );
+            }
+            ctx.em.run(te::TextMessageEnd { message_id }, None);
+        })
+    }
+
     // ---- ACP input ------------------------------------------------------------------------
 
     /// One `session/update` notification (§4.2–§4.4, §4.6). Updates that arrive while the run is
