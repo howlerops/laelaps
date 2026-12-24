@@ -225,6 +225,24 @@ function TerminalBadge() {
   );
 }
 
+/** The hound's strip: the 6 x 2 badge, 6 px to an art pixel, on a page's bottom line where Teumi has
+ * its own. Decorative; in a terminal, the same badge as one row of Cells. */
+export function MarkStrip() {
+  if (platform.idiom === "terminal") return <TerminalBadge />;
+  const palette: Record<string, string> = MARK.palette;
+  return (
+    <View accessibilityElementsHidden class="shrink-0">
+      {MARK.badge.map((row) => (
+        <View class="flex-row">
+          {[...row].map((letter) => (
+            <View class="size-1.5" style={{ backgroundColor: palette[letter] ?? "transparent" }} />
+          ))}
+        </View>
+      ))}
+    </View>
+  );
+}
+
 /** A row of buttons, gap 8. */
 export function ButtonRow(props: { children?: JSX.Element; class?: string }) {
   return <View class={join("flex-row flex-wrap items-center gap-2", props.class)}>{props.children}</View>;

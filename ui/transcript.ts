@@ -368,21 +368,166 @@ export function apply(t: Transcript, env: Envelope): boolean {
   return true;
 }
 
-/** What became of an answered approval, in a word: the option chosen ("Allow", "Deny"), or
+// ---- what a person reads (standard §6 Transcript) ------------------------------------------------
+
+/** A file the agent changed in one turn: its diffs, and the lines they add and remove. */
+export type Changed = { path: string; diffs: Diff[]; added: number; removed: number };
+
+/** The transcript as it is drawn: a message, an answer or a failure is its own block; the steps
+ * between them fold into one; a turn's changed files come after its last answer. */
+export type Block =
+  | { id: string; kind: "item"; item: Item }
+  | { id: string; kind: "steps"; items: Item[] }
+  | { id: string; kind: "changed"; files: Changed[] };
+
+const isStep = (item: Item) => item.kind === "tool" || item.kind === "reasoning" || item.kind === "subagent";
+const going = (status: string | undefined) => status === "in_progress" || status === "pending" || status === "running";
+
+/** The lines a diff adds and removes, counted once per diff (every event reads the transcript). */
+const counted = new WeakMap<Diff, { added: number; removed: number }>();
+export function countLines(diff: Diff): { added: number; removed: number } {
+  const known = counted.get(diff);
+  if (known) return known;
+  const lines = diffLines(diff.oldText, diff.newText, 0);
+  const count = { added: lines.filter((l) => l.op === "+").length, removed: lines.filter((l) => l.op === "-").length };
+  counted.set(diff, count);
+  return count;
+}
+
+/** The files `items` changed, in the order first touched. */
+export function changedFiles(items: Item[]): Changed[] {
+  const files = new Map<string, Changed>();
+  for (const item of items) {
+    if (item.status === "failed") continue;
+    for (const diff of item.diffs ?? []) {
+      const file = files.get(diff.path) ?? { path: diff.path, diffs: [], added: 0, removed: 0 };
+      const { added, removed } = countLines(diff);
+      files.set(diff.path, { ...file, diffs: [...file.diffs, diff], added: file.added + added, removed: file.removed + removed });
+    }
+  }
+  return [...files.values()];
+}
+
+/** The step going on now, if any: the last tool call of the run, still open. */
+export function currentStep(items: Item[]): Item | null {
+  const last = [...items].reverse().find((item) => item.kind === "tool" || item.kind === "user" || item.kind === "text");
+  return last?.kind === "tool" && going(last.status) ? last : null;
+}
+
+/** The items as blocks. `live`: a run is going on, so its current step is drawn by itself (the
+ * screen puts it last) and is left out here. */
+export function blocks(items: Item[], live: boolean): Block[] {
+  const out: Block[] = [];
+  const now = live ? currentStep(items) : null;
+  let turn: Item[] = [];
+  let turnId = "start";
+  const endTurn = () => {
+    const files = changedFiles(turn);
+    if (files.length > 0) out.push({ id: `changed:${turnId}`, kind: "changed", files });
+    turn = [];
+  };
+  for (const item of items) {
+    if (item === now) {
+      turn.push(item);
+      continue;
+    }
+    if (item.kind === "user") {
+      endTurn();
+      turnId = item.key;
+    }
+    turn.push(item);
+    if (isStep(item)) {
+      const last = out.at(-1);
+      if (last?.kind === "steps") last.items.push(item);
+      else out.push({ id: `steps:${item.id}`, kind: "steps", items: [item] });
+      continue;
+    }
+    // An open question is asked where a message is typed, not here; a run shows only its end.
+    if (item.kind === "interrupt" && !item.outcome) continue;
+    if (item.kind === "run" && item.status !== "finished" && item.status !== "error") continue;
+    if (item.kind === "text" && !item.text) continue;
+    out.push({ id: item.id, kind: "item", item });
+  }
+  endTurn();
+  return out;
+}
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** What folded steps came to: "3 steps: 1 command, 2 files read". */
+export function stepsLine(items: Item[]): string {
+  const tools = items.filter((item) => item.kind === "tool");
+  if (tools.length === 0) return items.some((item) => item.kind === "subagent") ? plural(items.filter((i) => i.kind === "subagent").length, "helper") : "Thought it over";
+  const of = (...kinds: string[]) => tools.filter((t) => kinds.includes(t.toolKind ?? (commandOf(t) ? "execute" : ""))).length;
+  const parts = [
+    [of("execute"), "command", "commands"],
+    [of("read"), "file read", "files read"],
+    [of("edit", "delete", "move"), "change", "changes"],
+    [of("search"), "search", "searches"],
+    [of("fetch"), "page opened", "pages opened"],
+    [tools.filter((t) => t.status === "failed").length, "failed", "failed"],
+  ] as [number, string, string][];
+  const said = parts.filter(([n]) => n > 0).map(([n, one, many]) => plural(n, one, many));
+  return `${plural(tools.length, "step")}${said.length > 0 ? `: ${said.join(", ")}` : ""}`;
+}
+
+/** One step in words: what it does ("Running", "Reading") or did ("Ran", "Read"), and to what. */
+export function stepWords(item: Item): { verb: string; what: string } {
+  const now = going(item.status);
+  const command = commandOf(item);
+  const path = item.paths?.[0] ?? item.diffs?.[0]?.path;
+  const kind = item.toolKind ?? (command ? "execute" : "");
+  if (kind === "execute" && command) return { verb: now ? "Running" : "Ran", what: command };
+  if (kind === "read" && path) return { verb: now ? "Reading" : "Read", what: path };
+  if (kind === "edit" && path) return { verb: now ? "Changing" : "Changed", what: path };
+  if (kind === "delete" && path) return { verb: now ? "Deleting" : "Deleted", what: path };
+  return { verb: "", what: item.title ?? item.key };
+}
+
+/** A run that ended in an error, in plain words: what happened and what it means. The agent's own
+ * words go under it, whole. */
+export function failureOf(item: Pick<Item, "message">, agent: string): { title: string; meaning: string; signin: boolean } {
+  const said = item.message ?? "";
+  if (/authentication|unauthori[sz]ed|oauth|not logged in|log ?in again|sign ?in again|invalid.{0,12}(api|x-api).?key|\b401\b/i.test(said)) {
+    return { title: `${agent || "The agent"} isn't signed in any more`, meaning: "It stopped before it could go on. Your message is saved.", signin: true };
+  }
+  if (/usage limit|rate.?limit|too many requests|quota|\b429\b/i.test(said)) {
+    return { title: "The plan's limit is used up for now", meaning: "It stopped here. Your message is saved, so you can send it again later.", signin: false };
+  }
+  return { title: "It stopped with an error", meaning: "What it did so far is kept. You can send another message to go on.", signin: false };
+}
+
+// ---- answers (standard §6 Question) ----
+
+type Option = { option_id: string; name: string; kind?: string };
+export const allows = (o: Option) => /^allow|^approve|^accept/i.test(o.kind ?? "") || /^(allow|approve|yes|accept)/i.test(o.name);
+const always = (o: Option) => /always/i.test(o.kind ?? "") || /always/i.test(o.name);
+/** Yes once, then yes always, then no. */
+export const rank = (o: Option) => (!allows(o) ? 2 : always(o) ? 1 : 0);
+
+/** An answer as a whole sentence. Agents name theirs "Allow", "Always Allow", "Reject"; a name that
+ * says more than that is kept, and so is every name when two options would read the same. */
+export function choiceOf(option: Option, all: Option[]): string {
+  const plain = /^(allow|approve|accept|yes|deny|reject|decline|no|cancel)?[ ,]*(once|always|for this session|this time)?[ ,]*(allow|approve|deny|reject)?$/i.test(option.name.trim());
+  const say = (o: Option) => (allows(o) ? (always(o) ? "Yes, and don't ask again" : "Yes, this once") : always(o) ? "No, and don't ask again" : "No");
+  if (!plain || all.filter((o) => say(o) === say(option)).length > 1) return option.name;
+  return say(option);
+}
+
+/** What became of an answered approval, in words: the answer chosen ("Yes, this once", "No"), or
  * "Expired", "Cancelled", "Declined", "Answered". */
 export function outcomeOf(item: Pick<Item, "outcome" | "options">): string {
   const outcome = item.outcome;
   if (!outcome) return "";
   const chosen = item.options?.find((o) => o.option_id === outcome.option_id);
-  if (chosen) return chosen.name;
+  if (chosen) return choiceOf(chosen, item.options ?? []);
   if (outcome.type === "expired") return "Expired";
   if (outcome.type === "cancelled") return "Cancelled";
   if (outcome.type === "declined") return "Declined";
   return "Answered";
 }
 
-/** A run's footer (standard §6 Transcript): "Worked for 85s", "Paused · waiting for you",
- * "Failed: …"; a run still going is drawn as "Working…" at the transcript's end instead. */
+/** A run's end in a line: "Worked for 85s", "Paused · waiting for you", "Failed: …". */
 export function footerOf(item: Item): string {
   if (item.status === "running") return "Working…";
   if (item.status === "interrupted") return "Paused · waiting for you";

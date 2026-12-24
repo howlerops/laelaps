@@ -14,7 +14,7 @@ async function runningThread() {
   const app = await open(APP, { storage: storage(await session()), network: "live" });
   await app.waitFor(`id:session-${thread}`, { timeout: 15000 });
   await app.press(`id:session-${thread}`);
-  await app.waitFor("text:Live", { timeout: 15000 });
+  await app.waitFor("label:Live", { timeout: 15000 });
   await app.waitFor("id:working", { timeout: 15000 });
   return { app, thread, task };
 }
@@ -38,8 +38,8 @@ test("a message sent while a task runs waits as a queued chip that Remove takes 
 test("Stop cancels the running task", async () => {
   const { app, task } = await runningThread();
   await app.press("id:stop");
-  await app.waitFor("text:/^(Stopping…|Could not stop)/", { timeout: 15000 });
-  expect((await app.texts()).includes("Could not stop the run. Try again.")).toBe(false);
+  await app.waitFor("text:/^(Stopping…|Couldn't stop)/", { timeout: 15000 });
+  expect((await app.texts()).includes("Couldn't stop it. Try again.")).toBe(false);
   const cancel = (await app.requests()).find((r) => r.method === "POST" && r.url.endsWith("/cancel"));
   expect(JSON.parse(cancel?.body ?? "{}").task_id).toBe(task);
 });

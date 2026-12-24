@@ -73,6 +73,11 @@ export async function refreshCloud(): Promise<void> {
 export const machineOf = (id: string) => machines().find((m) => m.machine_id === id);
 /** The hub enrols a workspace's machine as "sandbox ws_…": a name for the hub, not for a person. */
 const isCloud = (m: Pick<Machine, "name">) => /^sandbox ws_/.test(m.name);
+/** Whether a machine is a cloud workspace's. */
+export const isCloudId = (id: string) => {
+  const m = machineOf(id);
+  return !!workspaceOf(id) || (!!m && isCloud(m));
+};
 export const workspaceOf = (machineId: string) => cloud().find((w) => w.machine_id === machineId);
 /** What a person calls a machine: its own name, or its workspace's when it is a cloud one. */
 export const machineName = (id: string) => {

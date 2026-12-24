@@ -89,7 +89,7 @@ test(
     const app = await open(APP, { storage: storage(signedIn), network: "live" });
       await app.waitFor(`id:session-${thread}`, { timeout: 15000 });
     await app.press(`id:session-${thread}`);
-    await app.waitFor("text:Live", { timeout: 15000 });
+    await app.waitFor("label:Live", { timeout: 15000 });
     await app.waitFor(`label:You: ${USER[0]}`, { timeout: 15000 });
     await app.waitFor(`text:/${escape(AGENT[0])}/`, { timeout: 15000 });
 

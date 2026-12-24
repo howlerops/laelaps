@@ -1,21 +1,20 @@
-// A session (standard §5, §6, §7 Session): the header (title, the "Needs you" pill while an
-// approval is open, a mono "path · machine · agent" line, Stop and an overflow menu), the transcript
-// in Geist Mono with its approvals inline (on phones a bottom sheet), and the composer pinned to the
-// bottom: queued and unsent messages as muted rows, attachment chips, a mono input, attach and
-// photo, and Send (Cmd/Ctrl+Enter).
+// A task (standard §5, §6, §7 Task): its title and where it works, the conversation, then where you
+// type. While the agent waits for an answer, its question stands there instead, in the gold frame.
+// Under it one line says how the task stands, beside the hound's strip. With room for it, a side
+// panel lists the steps, the changed files and the pull requests.
 //
 // The transcript comes from the thread's event log over a subscription; a message goes into the
 // outbox first (ui/outbox.ts), so it survives going offline and a restart.
 
-import { cleanup, computed, effect, platform, safeArea, Scroll, signal, Text, untracked, View } from "nsh";
-import { Input, Menu, MenuItem } from "nsh/base";
-import { Button, Icon, IconButton, isWide, PaneHeader, Pill, Sheet, Transcript } from "../components";
-import { bindKey, keyLabel, layout } from "../config/ui";
-import { ApiError, newId, request, socketUrl } from "../hub";
+import { cleanup, computed, effect, openUrl, platform, safeArea, Scroll, signal, Text, untracked, View } from "nsh";
+import { Button as BaseButton, Input, Menu, MenuItem } from "nsh/base";
+import { Button, Icon, IconButton, isWide, MarkStrip, PaneHeader, SectionLabel, StatusDot, Transcript } from "../components";
+import { bindKey, keyLabel, layout, roomForPanel, setSidePanel, sidePanel } from "../config/ui";
+import { agentLabel, ApiError, newId, request, socketUrl, type ThreadLink, threadLinks } from "../hub";
 import { attachments } from "../attachments";
 import { enqueue, flushOutbox, outbox, removeEntry, retryEntry } from "../outbox";
-import { apply, empty, type Envelope, type Item, pendingTasks, type Transcript as Model } from "../transcript";
-import { answered, go, machineName, threads } from "../store";
+import { apply, changedFiles, empty, type Envelope, type Item, pendingTasks, stepWords, type Transcript as Model } from "../transcript";
+import { answered, go, isCloudId, machineName, machineOf, refreshCloud, threads, workspaceOf } from "../store";
 import { Approval, detailOf } from "./Approval";
 import { ModFooter, ModHeaderActions } from "./Mods";
 
@@ -85,7 +84,7 @@ export function Session(props: { id: string }) {
     } catch (error) {
       if (stopped) return;
       if (error instanceof ApiError && error.status === 404) {
-        connection.set("This session was not found.");
+        connection.set("This task was not found");
         return;
       }
       if (error instanceof ApiError && error.status === 401) return;
@@ -97,6 +96,18 @@ export function Session(props: { id: string }) {
 
   // ---- sending --------------------------------------------------------------------------------
   const files = attachments();
+  const post = async (parts: unknown[], preview: string) => {
+    // Into the outbox first: the message survives going offline and a restart, and every retry
+    // carries the same Idempotency-Key.
+    const entry = await enqueue(props.id, { task_id: newId("tk"), message_id: newId("msg"), parts }, preview);
+    sendNote.set("Sending…");
+    const outcome = (await flushOutbox()).get(entry.key);
+    if (outcome?.state === "sent") {
+      const reply = outcome.reply;
+      sendNote.set(reply?.status === "pending" ? `Queued (${reply.position ?? 1} ahead).` : "Sent.");
+    } else if (outcome?.state === "failed") sendNote.set(`That didn't go through (${outcome.status}).`);
+    else sendNote.set("Waiting to send. It goes as soon as you are back online.");
+  };
   const send = async () => {
     const text = draft().trim();
     if (files.uploading()) {
@@ -112,18 +123,9 @@ export function Session(props: { id: string }) {
       return;
     }
     const preview = text || ready.map((part) => part.name).filter(Boolean).join(", ") || "Attachment";
-    // Into the outbox first: the message survives going offline and a restart, and every retry
-    // carries the same Idempotency-Key.
-    const entry = await enqueue(props.id, { task_id: newId("tk"), message_id: newId("msg"), parts }, preview);
     draft.set("");
     files.sent();
-    sendNote.set("Sending…");
-    const outcome = (await flushOutbox()).get(entry.key);
-    if (outcome?.state === "sent") {
-      const reply = outcome.reply;
-      sendNote.set(reply?.status === "pending" ? `Queued (${reply.position ?? 1} ahead).` : "Sent.");
-    } else if (outcome?.state === "failed") sendNote.set(`That didn't go through (${outcome.status}).`);
-    else sendNote.set("Waiting to send. It goes as soon as you are back online.");
+    await post(parts, preview);
   };
   effect(() => bindKey("session.send", () => void send(), { when: "always" }));
   const pick = async (photo: boolean) => {
@@ -141,7 +143,7 @@ export function Session(props: { id: string }) {
       await request("POST", path("/cancel"), { body: { task_id: task }, key: true });
       sendNote.set("Stopping…");
     } catch {
-      sendNote.set("Could not stop the run. Try again.");
+      sendNote.set("Couldn't stop it. Try again.");
     }
     stopping.set(false);
   };
@@ -156,90 +158,114 @@ export function Session(props: { id: string }) {
       }
     }
   };
-  const waiting = () => outbox().filter((entry) => entry.thread_id === props.id);
+  const unsent = () => outbox().filter((entry) => entry.thread_id === props.id);
 
-  // ---- what the header and the approvals read -------------------------------------------------
+  // ---- what the screen reads --------------------------------------------------------------------
   const row = () => threads().find((t) => t.thread_id === props.id);
+  const agent = () => agentLabel(row()?.agent);
+  /** The cloud workspace it runs in, if it does. */
+  const workspace = () => (row() ? workspaceOf(row()!.machine_id) : undefined);
+  const machine = () => {
+    const r = row();
+    return r ? machineName(r.machine_id) : "";
+  };
+  /** "orders-api on sm/rate-limit" for cloud work; a computer's own tasks say the layout's fields. */
   const meta = () => {
     const r = row();
     if (!r) return "";
-    const parts: Record<string, string | null | undefined> = { path: r.workspace, machine: machineName(r.machine_id), agent: r.agent };
+    const repos = workspace()?.repos ?? [];
+    if (repos.length > 0) {
+      const first = repos[0]!;
+      const name = first.dir || first.repo.split("/").at(-1)!;
+      const more = repos.length > 1 ? ` and ${repos.length - 1} more` : "";
+      return `${name}${more}${first.work_branch ? ` on ${first.work_branch}` : ""}`;
+    }
+    const parts: Record<string, string | null | undefined> = { path: inCloud() ? "" : r.workspace, machine: machine(), agent: agent() };
     return layout()
       .session.meta.map((field) => parts[field])
       .filter(Boolean)
       .join(" · ");
   };
-  const machine = () => {
-    const r = row();
-    return r ? machineName(r.machine_id) : "";
-  };
-  const openApprovals = () => model().items.filter((item) => item.kind === "interrupt" && !item.outcome && (item.options ?? []).length > 0);
-  const needsYou = () => openApprovals().length > 0 || (row()?.pending_interrupts ?? []).length > 0;
+  const inCloud = () => !!row() && isCloudId(row()!.machine_id);
+  const where = () => (inCloud() ? "in this task's own copy" : machine() ? `on ${machine()}` : "");
+  const questions = () => model().items.filter((item) => item.kind === "interrupt" && !item.outcome && (item.options ?? []).length > 0);
+  const waiting = () => questions().length > 0 || (row()?.pending_interrupts ?? []).length > 0;
   const toolOf = (interrupt: Item) => model().items.find((item) => item.kind === "tool" && item.key === interrupt.toolCallId);
-  // "Working…" while a task runs and nothing waits on a person.
-  const running = () => model().task !== null && openApprovals().length === 0;
-
-  // Phones: an approval comes up as a bottom sheet once, when it first shows; dismissed, the inline
-  // row opens it again.
-  const sheetFor = signal("");
-  const seen = new Set<string>();
-  const useSheet = () => !isWide() && layout().session.approvalSheet;
-  const noticeApprovals = () => {
-    for (const item of openApprovals()) {
-      if (seen.has(item.key)) continue;
-      seen.add(item.key);
-      // A sheet whose approval was answered elsewhere no longer counts as open.
-      if (useSheet() && !sheetItem()) sheetFor.set(item.key);
-    }
-    return null;
+  const live = () => connection() === "Live";
+  const started = () => model().items.some((item) => item.kind === "run");
+  /** A run is going on and nothing waits on a person. */
+  const running = () => model().task !== null && questions().length === 0 && started();
+  /** Cloud work whose agent has not begun: its copy is still being made ready. */
+  const gettingReady = () => live() && !!workspace() && !started() && (model().items.length > 0 || workspace()?.launch_thread_id === props.id);
+  const readyTimer = setInterval(() => {
+    if (gettingReady()) void refreshCloud();
+  }, 4000);
+  cleanup(() => clearInterval(readyTimer));
+  const lastRun = () => model().items.filter((item) => item.kind === "run").at(-1);
+  /** How the task stands, in the bottom line's words. */
+  const standing = (): string => {
+    if (!live()) return connection();
+    if (waiting()) return "Waiting for you";
+    if (gettingReady()) return "Getting ready";
+    if (running()) return "Working";
+    const last = lastRun();
+    if (!last) return "Ready";
+    return last.status === "error" ? "Failed" : row()?.status === "cancelled" ? "Stopped" : "Done";
   };
-  const sheetItem = () => openApprovals().find((item) => item.key === sheetFor());
 
-  // The card is made once per approval: later events (a new line of output, a poll) must not make
-  // its buttons again under a press, so what it reads is read untracked.
-  const approval = (item: Item) => (
-    <>
-      {() =>
-        useSheet() ? (
-          <View class="flex-row items-center gap-3 rounded-lg border border-border bg-card px-3 py-2">
-            <Pill label="Waiting for you" />
-            <Text class="flex-1 text-body text-foreground truncate">{item.title ?? "Approval"}</Text>
-            <Button testID={`review-${item.key}`} size="sm" label="Review" onPress={() => sheetFor.set(item.key)} />
-          </View>
-        ) : (
-          untracked(() => (
-            <Approval
-              threadId={props.id}
-              interruptId={item.key}
-              title={item.title ?? "Approval"}
-              options={item.options ?? []}
-              detail={detailOf(item, toolOf(item), machine())}
-            />
-          ))
-        )
-      }
-    </>
-  );
-  const sheetKey = computed(() => sheetItem()?.key ?? "");
+  // The question is made once each: later events (a new line of output, a poll) must not make its
+  // buttons again under a press, so what it reads is read untracked.
+  const questionKey = computed(() => questions()[0]?.key ?? "");
+  const question = () => {
+    if (!questionKey()) return null;
+    return untracked(() => {
+      const item = questions()[0];
+      if (!item) return null;
+      return (
+        <Approval
+          threadId={props.id}
+          interruptId={item.key}
+          title={item.title ?? "The agent asks"}
+          options={item.options ?? []}
+          detail={detailOf(item, toolOf(item), where())}
+          onInstead={(text) => void post([{ type: "text", text }], text)}
+        />
+      );
+    });
+  };
 
+  // ---- the pull requests ------------------------------------------------------------------------
+  const links = signal<ThreadLink[]>([]);
+  const readLinks = () =>
+    void threadLinks(props.id).then(
+      (found) => {
+        if (!stopped) links.set(found.filter((l) => l.kind === "pull_request"));
+      },
+      () => {},
+    );
+  // Read on opening and each time a run ends; while one goes on, now and then.
+  effect(() => {
+    model().task;
+    readLinks();
+  });
+  const linkTimer = setInterval(() => {
+    if (model().task) readLinks();
+  }, 20_000);
+  cleanup(() => clearInterval(linkTimer));
+  const prName = (l: ThreadLink) => (l.number ? `Pull request #${l.number}` : "Pull request");
+  const openLink = (l: ThreadLink) => void openUrl(l.url).catch(() => {});
 
+  const panel = () => roomForPanel() && sidePanel();
 
   return (
     <View class="flex-1">
-      {() => noticeApprovals()}
       <PaneHeader
         title={title()}
         subtitle={meta()}
-        mono
-        badge={needsYou() ? <Pill testID="session-needs-you" label="Waiting for you" /> : undefined}
         onBack={() => go({ name: "home" })}
-        status={<><Text class="text-meta text-muted-foreground">·</Text><Text testID="connection" class={"text-meta text-muted-foreground"}>{connection()}</Text></>}
         actions={
           <>
             <ModHeaderActions threadId={props.id} />
-            <If when={model().task !== null}>
-              <Button testID="stop" size="sm" label="Stop" disabled={stopping()} onPress={() => void stop()} />
-            </If>
             <Menu
               placement="bottom"
               align="end"
@@ -256,9 +282,21 @@ export function Session(props: { id: string }) {
                 <MenuItem
                   testID="session-machine"
                   class="h-9 flex-row items-center rounded-md px-3 text-body text-popover-foreground hover:bg-accent focus:bg-accent"
-                  onSelect={() => go({ name: "machine", id: row()!.machine_id })}
+                  onSelect={() => {
+                    const cloud = workspace();
+                    go(cloud ? { name: "workspace", id: cloud.workspace_id } : { name: "machine", id: row()!.machine_id });
+                  }}
                 >
-                  <Text>{`Open ${machine()}`}</Text>
+                  <Text>{workspace() ? "Where it runs" : `Open ${machine()}`}</Text>
+                </MenuItem>
+              </If>
+              <If when={roomForPanel()}>
+                <MenuItem
+                  testID="session-panel"
+                  class="h-9 flex-row items-center rounded-md px-3 text-body text-popover-foreground hover:bg-accent focus:bg-accent"
+                  onSelect={() => setSidePanel(!sidePanel())}
+                >
+                  <Text>{sidePanel() ? "Hide the side panel" : "Show the side panel"}</Text>
                 </MenuItem>
               </If>
               <MenuItem
@@ -277,22 +315,35 @@ export function Session(props: { id: string }) {
           {answered()}
         </Text>
       </If>
-      <Scroll testID="transcript" class="flex-1" ref={(r: unknown) => (scroller = r as typeof scroller)}>
-        <View class="w-full max-w-[808px] self-center p-4 wide:px-6">
-          <Transcript items={model().items} running={running()} approval={approval} />
-          <If when={model().items.length === 0 && connection() === "Live"}>
-            <Text class="py-8 text-center text-body text-muted-foreground">Nothing here yet. Send a message to start.</Text>
-          </If>
-        </View>
-      </Scroll>
+      <View class="flex-1 flex-row">
+        <View class="flex-1">
+          <Scroll testID="transcript" class="flex-1" ref={(r: unknown) => (scroller = r as typeof scroller)}>
+            <View class="w-full max-w-[808px] gap-4 self-center p-4 wide:px-6">
+              <Transcript items={model().items} running={running()} agent={agent()} />
+              <If when={gettingReady()}>
+                <GettingReady awake={workspace()?.run_state === "running"} connected={machineOf(row()?.machine_id ?? "")?.presence?.state === "online"} agent={agent()} />
+              </If>
+              <Each of={links()} key={(l) => l.url}>
+                {(l) => (
+                  <View testID={`pr-${l().number ?? l().url}`} class="flex-row items-center gap-3 rounded-md bg-raised py-3 pl-4 pr-3">
+                    <View class="flex-1 gap-0.5">
+                      <Text class="text-body font-medium text-foreground max-wide:text-input">{prName(l())}</Text>
+                      <Text class="text-row text-muted-foreground truncate">{l().repo ?? l().url}</Text>
+                    </View>
+                    <Button testID={`pr-open-${l().number ?? l().url}`} variant="primary" size="sm" label="Review on GitHub" onPress={() => openLink(l())} />
+                  </View>
+                )}
+              </Each>
+              <If when={model().items.length === 0 && live() && !gettingReady()}>
+                <Text class="py-8 text-center text-body text-muted-foreground">Nothing here yet. Send a message to start.</Text>
+              </If>
+            </View>
+          </Scroll>
 
-      {/* The composer, pinned to the bottom (above the keyboard and the home indicator). */}
-      <View
-        testID="composer-bar"
-        class="gap-2 border-t border-border bg-background px-4 pt-2 wide:px-6"
-        style={{ paddingBottom: 12 + (isWide() ? 0 : safeArea().bottom) }}
-      >
-        <View class="w-full max-w-[760px] gap-1 self-center">
+          {/* Where you type, or the question that stands in its place; then how the task stands.
+              Pinned to the bottom, above the keyboard and the home indicator. */}
+          <View testID="composer-bar" class="gap-2 bg-background px-3 pt-2 wide:px-6" style={{ paddingBottom: 10 + (isWide() ? 0 : safeArea().bottom) }}>
+            <View class="w-full max-w-[760px] gap-1 self-center">
           <ModFooter threadId={props.id} />
           <Each of={pendingTasks(model())} key={(task) => task.task_id}>
             {(task) => (
@@ -301,7 +352,7 @@ export function Session(props: { id: string }) {
               </QueueRow>
             )}
           </Each>
-          <Each of={waiting()} key={(entry) => entry.key}>
+          <Each of={unsent()} key={(entry) => entry.key}>
             {(entry) => (
               <QueueRow
                 testID={`outbox-${entry().key}`}
@@ -340,6 +391,8 @@ export function Session(props: { id: string }) {
               </Each>
             </View>
           </If>
+          {() => question()}
+          <If when={!questionKey()}>
           <View class="gap-1 rounded-md bg-raised px-3 py-2">
             <View class="flex-row items-start">
               <Text class="w-5 pt-px font-mono text-row leading-[1.5] text-attention max-wide:text-input">❯</Text>
@@ -348,9 +401,9 @@ export function Session(props: { id: string }) {
                 multiline
                 value={draft()}
                 onChange={(e) => draft.set(e.value)}
-                placeholder="Message"
+                placeholder={started() ? "Ask for the next change" : "Add something"}
                 accessibilityLabel="Message"
-                class="max-h-40 min-h-6 flex-1 font-mono text-row leading-[1.5] text-foreground placeholder:text-muted-foreground max-wide:text-input"
+                class="max-h-40 min-h-6 flex-1 text-body leading-[1.5] text-foreground placeholder:text-muted-foreground max-wide:text-input"
               />
             </View>
             <View class="flex-row items-center gap-1">
@@ -366,33 +419,120 @@ export function Session(props: { id: string }) {
               <Button testID="send" variant="primary" size="sm" label="Send" onPress={() => void send().then(() => scroller?.scrollTo?.({ y: 1e7, animated: true }))} />
             </View>
           </View>
+          </If>
           <If when={sendNote()}>
-            <Text testID="send-note" class="text-meta text-muted-foreground">
+            <Text testID="send-note" class="px-1 text-meta text-muted-foreground">
               {sendNote()}
             </Text>
           </If>
+          <View class="min-h-8 flex-row items-center gap-3 px-1">
+            <MarkStrip />
+            <Text testID="standing" class={join("text-row", live() && waiting() ? "text-attention" : "text-muted-foreground")}>
+              {standing()}
+            </Text>
+            {/* For a screen reader, and the tests: the connection by itself. */}
+            <View testID="connection" accessibilityLabel={connection()} class="size-px" />
+            <View class="flex-1" />
+            {() =>
+              model().task !== null ? (
+                <Button testID="stop" size="sm" variant="ghost" label="Stop" disabled={stopping()} onPress={() => void stop()} />
+              ) : (
+                <Text class="text-row text-muted-foreground">{agent()}</Text>
+              )
+            }
+          </View>
+            </View>
+          </View>
         </View>
+        <If when={panel()}>
+          <SidePanel items={model().items} links={links()} prName={prName} onOpen={openLink} where={inCloud() ? "Its own copy in the cloud" : machine()} agent={agent()} />
+        </If>
       </View>
+    </View>
+  );
+}
 
-      <Sheet open={!!sheetKey()} onClose={() => sheetFor.set("")} testID="approval-sheet" title="">
-        {() => {
-          // Made again only when another approval comes up, never for the events around it.
-          if (!sheetKey()) return null;
-          const item = untracked(() => sheetItem());
-          if (!item) return null;
-          return untracked(() => (
-            <Approval
-              layout="sheet"
-              threadId={props.id}
-              interruptId={item.key}
-              title={item.title ?? "Approval"}
-              options={item.options ?? []}
-              detail={detailOf(item, toolOf(item), machine())}
-              onAnswered={() => sheetFor.set("")}
-            />
-          ));
-        }}
-      </Sheet>
+/** Cloud work before its agent begins: what has happened so far, from what the hub says. */
+function GettingReady(props: { awake: boolean; connected: boolean; agent: string }) {
+  const steps = () => [
+    { text: "Making this task's own copy", state: props.awake ? "done" : "now" },
+    { text: "Connecting to it", state: props.connected ? "done" : props.awake ? "now" : "next" },
+    { text: `Starting ${props.agent || "the agent"}`, state: props.connected ? "now" : "next" },
+  ];
+  return (
+    <View testID="getting-ready" class="gap-2">
+      <Each of={steps()} key={(step) => step.text}>
+        {(step) => (
+          <View class="flex-row items-center gap-1">
+            <View class="w-5">
+              <StatusDot status={step().state === "done" ? "done" : step().state === "now" ? "working" : "offline"} label={step().state === "done" ? "Done" : step().state === "now" ? "Working" : "Next"} />
+            </View>
+            <Text class={join("flex-1 text-body", step().state === "now" ? "text-foreground" : "text-muted-foreground")}>{step().text}</Text>
+          </View>
+        )}
+      </Each>
+      <Text class="pt-1 text-body text-muted-foreground">You can close this. It keeps going without you.</Text>
+    </View>
+  );
+}
+
+/** Beside a task, with room for it: its steps, the files it changed, its pull requests, where it runs. */
+function SidePanel(props: { items: Item[]; links: ThreadLink[]; prName: (l: ThreadLink) => string; onOpen: (l: ThreadLink) => void; where: string; agent: string }) {
+  const steps = () => props.items.filter((item) => item.kind === "tool").slice(-30);
+  const files = () => changedFiles(props.items);
+  return (
+    <View testID="side-panel" class="w-72 shrink-0 border-l border-border">
+      <Scroll class="flex-1">
+        <View class="gap-6 p-5">
+          <If when={steps().length > 0}>
+            <View class="gap-2">
+              <SectionLabel>Steps in this task</SectionLabel>
+              <Each of={steps()} key={(s) => s.id}>
+                {(s) => (
+                  <View class="flex-row items-start gap-2">
+                    <StatusDot status={s().status === "failed" ? "failed" : s().status === "completed" ? "done" : "working"} />
+                    <Text class="flex-1 text-meta leading-[1.35] text-foreground truncate">
+                      {stepWords(s()).verb ? `${stepWords(s()).verb} ` : ""}
+                      <Text class="font-mono">{stepWords(s()).what}</Text>
+                    </Text>
+                  </View>
+                )}
+              </Each>
+            </View>
+          </If>
+          <If when={files().length > 0}>
+            <View class="gap-2">
+              <SectionLabel>Changed</SectionLabel>
+              <Each of={files()} key={(f) => f.path}>
+                {(f) => (
+                  <View class="flex-row items-center gap-2">
+                    <Text class="flex-1 font-mono text-meta text-foreground truncate">{f().path}</Text>
+                    <Text class="font-mono text-meta text-done">{`+${f().added}`}</Text>
+                    <Text class="font-mono text-meta text-destructive">{`−${f().removed}`}</Text>
+                  </View>
+                )}
+              </Each>
+            </View>
+          </If>
+          <If when={props.links.length > 0}>
+            <View class="items-start gap-2">
+              <SectionLabel>Pull request</SectionLabel>
+              <Each of={props.links} key={(l) => l.url}>
+                {(l) => (
+                  <BaseButton onPress={() => props.onOpen(l())} accessibilityLabel={`Open ${props.prName(l())}`} class="rounded-sm focus-visible:outline-2 focus-visible:outline-ring">
+                    <Text class="text-row text-link underline">{l().repo && l().number ? `${l().repo} #${l().number}` : props.prName(l())}</Text>
+                  </BaseButton>
+                )}
+              </Each>
+            </View>
+          </If>
+          <View class="gap-1">
+            <SectionLabel>Runs on</SectionLabel>
+            <Text class="text-row text-foreground">{props.where || "Unknown"}</Text>
+            <Text class="text-meta text-muted-foreground">{props.agent}</Text>
+          </View>
+        </View>
+      </Scroll>
     </View>
   );
 }

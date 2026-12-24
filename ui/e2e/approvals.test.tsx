@@ -31,36 +31,41 @@ async function pendingOf(thread: string): Promise<unknown[]> {
   return reply.body?.pending_interrupts ?? reply.body?.thread?.pending_interrupts ?? [];
 }
 
-test("the inbox lists the approval; Allow answers it on the hub", async () => {
+test("the home lists the question; the task asks it, and a yes answers it on the hub", async () => {
   const title = unique("Allow edit");
   const { thread } = await approval("int_a", title);
   const app = await open(APP, { storage: storage(await session()), network: "live" });
   await app.waitFor(`text:${title}`, { timeout: 15000 });
+  await app.press(`id:open-${thread}`);
+  await app.waitFor("id:answer-int_a-allow", { timeout: 15000 });
+  // The question stands where a message is typed.
+  expect(app.shows("id:composer")).toBe(false);
   await app.press("id:answer-int_a-allow");
-  await app.waitFor("text:Sent: Allow", { timeout: 15000 });
+  await app.waitFor("text:Sent: Yes, this once", { timeout: 15000 });
   expect((await pendingOf(thread)).length).toBe(0);
-  await app.waitFor(`text:${title}`, { state: "gone", timeout: 15000 });
+  await app.waitFor("id:answer-int_a-allow", { state: "gone", timeout: 15000 });
+  await app.waitFor("id:composer", { timeout: 15000 });
 });
 
-test("Deny in the transcript answers with the reject option and shows it resolved", async () => {
+test("No in the task answers with the reject option and shows it resolved", async () => {
   const title = unique("Deny edit");
   const { thread } = await approval("int_d", title);
   const app = await open(APP, { storage: storage(await session()), network: "live" });
   await app.waitFor(`text:${title}`, { timeout: 15000 });
   await app.press(`id:open-${thread}`);
-  // On a phone the approval comes up as a bottom sheet over the transcript.
   await app.waitFor("id:approval-int_d", { timeout: 15000 });
   await app.press("id:answer-int_d-reject");
   await app.waitFor("id:answered-int_d", { timeout: 15000 });
-  await app.waitFor("text:Deny", { timeout: 15000 });
+  await app.waitFor("text:/^No: /", { timeout: 15000 });
   expect((await pendingOf(thread)).length).toBe(0);
 });
 
 test("an approval someone else answered first says who", async () => {
   const title = unique("Raced edit");
   const { thread } = await approval("int_c", title);
-  const app = await open(APP, { storage: storage(await session()), network: "live" });
+  const app = await open(APP, { storage: storage(await session()), network: "live", width: 1440, height: 900 });
   await app.waitFor(`text:${title}`, { timeout: 15000 });
+  await app.waitFor("id:answer-int_c-reject", { timeout: 15000 });
   const first = await owner("POST", `/v1/threads/${thread}/interrupts/int_c`, { outcome: { type: "selected", option_id: "allow" } });
   expect(first.status).toBe(200);
   await app.press("id:answer-int_c-reject");

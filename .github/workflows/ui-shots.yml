@@ -76,8 +76,10 @@ jobs:
         run: |
           mkdir -p ../report
           { echo "== nsh check"; nsh check; echo "exit $?"; } > ../report/check.txt 2>&1 || true
-          { echo "== tests"; nsh test tests; echo "exit $?"; } > ../report/tests.txt 2>&1 || true
-          { echo "== terminal"; nsh test tests --target tui; echo "exit $?"; } > ../report/tests-tui.txt 2>&1 || true
+          run() { ls tests/*.test.ts tests/*.test.tsx | xargs -P 4 -I{} sh -c 'out=$(nsh test {} '"$1"' 2>&1); code=$?; echo "== {} exit $code
+          $out"'; }
+          run "" > ../report/tests.txt 2>&1 || true
+          run "--target tui" > ../report/tests-tui.txt 2>&1 || true
           tail -c 20000 ../report/*.txt
       - uses: actions/upload-artifact@v4
         if: always()

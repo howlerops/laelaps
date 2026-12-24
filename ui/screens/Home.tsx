@@ -251,7 +251,7 @@ export function HomeSidebar(props: { onPalette: () => void; onSignOut: () => voi
 /** The approvals waiting on a person, as cards: the wide main pane's home, and the phone's top group. */
 function WaitingCard(props: { thread: ThreadRow }) {
   return (
-    <View class="gap-3 rounded-lg border border-border bg-card p-4">
+    <View class="gap-3">
       <View class="flex-row items-center gap-2">
         <View class="flex-1">
           <IconlessLink testID={`open-${props.thread.thread_id}`} label={titleOf(props.thread)} onPress={() => go({ name: "thread", id: props.thread.thread_id })} />
@@ -261,10 +261,9 @@ function WaitingCard(props: { thread: ThreadRow }) {
       <Each of={props.thread.pending_interrupts ?? []} key={(i) => i.interrupt_id}>
         {(interrupt) => (
           <Approval
-            layout="compact"
             threadId={props.thread.thread_id}
             interruptId={interrupt().interrupt_id}
-            title={interrupt().title ?? "Approval"}
+            title={interrupt().title ?? "The agent asks"}
             options={interrupt().options}
           />
         )}
@@ -401,27 +400,9 @@ export function PhoneHome(props: { onSignOut: () => void }) {
                         <ListRow
                           testID={group().status === "needs_you" ? `open-${t().thread_id}` : `session-${t().thread_id}`}
                           row={rowOf(t())}
-                          fields={
-                            // An open approval shows its own words under the row, so the row keeps to its machine.
-                            (t().pending_interrupts ?? []).length > 0 ? layout().home.row.filter((f) => f !== "subtitle") : layout().home.row
-                          }
+                          fields={layout().home.row}
                           onPress={() => go({ name: "thread", id: t().thread_id })}
-                        >
-                          <If when={group().status === "needs_you"}>
-                            <Each of={t().pending_interrupts ?? []} key={(i) => i.interrupt_id}>
-                              {(interrupt) => (
-                                <Approval
-                                  layout="compact"
-                                  class="pb-3 pl-7 pr-4"
-                                  threadId={t().thread_id}
-                                  interruptId={interrupt().interrupt_id}
-                                  title={interrupt().title ?? "Approval"}
-                                  options={interrupt().options}
-                                />
-                              )}
-                            </Each>
-                          </If>
-                        </ListRow>
+                        />
                       )}
                     </Each>
                   </ListGroup>

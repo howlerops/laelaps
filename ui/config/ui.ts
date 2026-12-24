@@ -3,7 +3,7 @@
 // folder on a local host) through these, one layer at a time; ./defaults.ts is what each layer
 // starts from.
 
-import { keymap, setColorScheme, setTheme, signal, type Theme, windowSize } from "nsh";
+import { keymap, setColorScheme, setTheme, signal, Storage, type Theme, windowSize } from "nsh";
 import baseTheme from "../theme.json";
 import { type CommandId, defaultKeys, defaultLayout, defaultSettings, type Keys, type Layout, type Settings } from "./defaults";
 
@@ -17,6 +17,20 @@ export const sidebarHidden = signal(false);
 
 /** Two panes (sidebar + main) at the layout's `wideFrom` and above; a navigation stack below. */
 export const wide = () => windowSize().width >= layout().wideFrom;
+
+/** The side panel beside a task (its steps, changed files and pull requests): on unless this device
+ * turned it off, and shown only where there is room for it. */
+export const sidePanel = signal(true);
+const PANEL_KEY = "laelaps.side_panel";
+export const loadSidePanel = async (): Promise<void> => {
+  sidePanel.set((await Storage.getItem(PANEL_KEY).catch(() => null)) !== "off");
+};
+export const setSidePanel = (on: boolean): void => {
+  sidePanel.set(on);
+  void Storage.setItem(PANEL_KEY, on ? "on" : "off").catch(() => {});
+};
+/** Room for the sidebar, the conversation and the panel. */
+export const roomForPanel = () => wide() && windowSize().width >= 1200;
 
 /** A command's keystroke, "" when it has none. */
 export const keyOf = (id: CommandId): string => keys()[id] ?? "";

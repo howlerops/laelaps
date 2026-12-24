@@ -9,7 +9,7 @@ import { Button as BaseButton, Switch } from "nsh/base";
 import { Button, Icon, LetterTile, PaneBody, PaneHeader, SectionLabel } from "../components";
 import type { Appearance } from "../config/defaults";
 import { profileInfo, setAppearance } from "../config/profile";
-import { settings } from "../config/ui";
+import { settings, setSidePanel, sidePanel } from "../config/ui";
 import { githubFailure, githubHere, githubNote, signInOptions, startGithub } from "../github";
 import { hub, session } from "../hub";
 import { disablePush, enablePush, push, pushNote } from "../push";
@@ -125,12 +125,24 @@ export function Settings(props: { onSignOut: () => void }) {
           <Row title="Theme" detail="System follows your device.">
             <AppearancePicker />
           </Row>
+          <Row title="Side panel" detail="A task's steps and changed files beside it, where there is room.">
+            <Switch
+              testID="side-panel"
+              checked={sidePanel()}
+              accessibilityLabel="Side panel"
+              onChange={({ checked }) => setSidePanel(checked)}
+              hitSlop={8}
+              class={join("rounded-full", FOCUS)}
+              trackClass="h-6 w-10 rounded-full bg-border-strong p-0.5 transition-colors checked:bg-primary"
+              thumbClass="size-5 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4"
+            />
+          </Row>
         </Section>
         <Section
           label="Your UI"
           testID="settings-ui"
           footer={
-            <Text class="px-4 text-meta text-muted-foreground">Appearance chosen here wins over your UI profile until its next version.</Text>
+            <Text class="px-4 text-meta text-muted-foreground">What you choose here wins until you change your UI files again.</Text>
           }
         >
           <Row title="Look and layout" detail={profileLine()} testID="settings-profile">
