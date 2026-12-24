@@ -6,6 +6,7 @@ import {
   AGENT_SIGN_INS,
   AGENTS,
   agentSignin,
+  agentSignins,
   ApiError,
   CLAUDE_KEY_AGENTS,
   CLAUDE_KEY_BINDING,
@@ -76,9 +77,9 @@ test("repos bring the GitHub App; the prompt is the task; the sign-in is login_f
 test("the agent (M4-009a, M7-012c): both presets whatever it is, and the task names it", () => {
   expect(AGENTS.map((a) => a.id)).toEqual(["claude-code", "omp", "codex", "teumi"]);
   expect(DEFAULT_AGENT).toBe("claude-code");
-  // The Claude plan's sign-in is Claude Code's only.
   expect(agentSignin("claude-code")).toBe("claude");
-  for (const id of ["omp", "codex", "teumi"] as const) expect(agentSignin(id)).toBe("chatgpt");
+  expect(agentSignin("codex")).toBe("chatgpt");
+  for (const id of ["omp", "teumi"] as const) expect(agentSignins(id)).toEqual(["claude", "chatgpt"]);
   expect(SIGNIN_PROGRAM).toEqual({ claude: "setup-token", chatgpt: "codex-login" });
   const both = ["@claude-code", "@openai"];
   // None named (the sign-in home): no agent in a task.

@@ -779,20 +779,13 @@ fn in_a_sandbox_the_harness_runs_as_the_harness_user_without_the_machine_credent
         .get_args()
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect();
-    assert_eq!(
-        args,
-        strings(&[
-            "-n",
-            "-E",
-            "-H",
-            "-u",
-            HARNESS_USER,
-            "--",
-            "/usr/local/bin/omp",
-            "--mode",
-            "acp"
-        ])
+    assert_eq!(&args[..6], ["-n", "-E", "-H", "-u", HARNESS_USER, "--"]);
+    assert!(
+        args.windows(4)
+            .any(|w| w == ["claude-plan", "--", "/usr/local/bin/omp", "--mode"]),
+        "{args:?}"
     );
+    assert_eq!(args.last().map(String::as_str), Some("acp"));
     assert_eq!(cmd.get_current_dir(), Some(cwd));
     // Removed, not just left out: an inherited copy would otherwise pass through.
     assert!(
@@ -1199,10 +1192,14 @@ fn without_a_key_at_the_edge_omp_and_teumi_keep_their_chatgpt_sign_in() {
         };
         let cmd =
             harness::spawn_command_with(HostMode::Sandbox, &found, Path::new("/workspace"), none);
+        let args = spawn_args(&cmd);
+        // Started through `sm claude-plan`, which uses the setup token when the file is there
+        // and otherwise execs the harness unchanged (M4-009e).
+        assert!(args.iter().any(|a| a == "claude-plan"), "{name}: {args:?}");
         assert_eq!(
-            spawn_args(&cmd).last().map(String::as_str),
+            args.last().map(String::as_str),
             Some("acp"),
-            "{name}: no --model"
+            "{name}: no --model until a token is there"
         );
         let env = env_changes(&cmd);
         assert!(

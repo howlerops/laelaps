@@ -23,6 +23,7 @@
 
 pub mod adapter;
 pub mod approve;
+pub mod plan;
 pub mod stream;
 pub mod token;
 

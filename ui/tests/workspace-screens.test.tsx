@@ -305,7 +305,7 @@ test("any agent's workspace reaches both Claude's and OpenAI's hosts, and names 
   await app.press("id:workspace-new");
   await app.waitUntil(() => signinState(app, "chatgpt") === "ChatGPT: Connected");
   await app.press("id:workspace-agent-teumi");
-  await app.waitFor("text:Ready: Teumi runs on your ChatGPT sign-in.");
+  await app.waitFor("text:Ready: Teumi runs on your Claude plan sign-in.");
   await app.type("id:workspace-name", "teumi-work");
   await app.type("id:workspace-prompt", "Add a test");
   await app.press("id:workspace-create");

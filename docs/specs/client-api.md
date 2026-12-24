@@ -1081,8 +1081,9 @@ oh-my-pi and Teumi run Claude models on (M4-009d, below), and so never the Claud
   holds a ChatGPT sign-in of its own (`program=codex-login` in its terminal), the new workspace
   borrows that session for Codex, oh-my-pi and Teumi (`borrows_chatgpt: true`), and OpenAI's hosts
   (`@openai`) are added to `egress`. What the source must hold follows the task's agent:
-  `claude-code` (the default with `login_from`) the Claude token, `codex`, `omp` or `teumi` the
-  ChatGPT sign-in, no task either one (`409` with what to do). The copy never holds the session's
+  `claude-code` (the default with `login_from`) the Claude token, `codex` the ChatGPT sign-in,
+  `omp` or `teumi` either one (they run Claude models on the copied token), no task either one
+  (`409` with what to do). The copy never holds the session's
   real refresh token: at every start the source (woken if asleep) makes the copy's files with a
   placeholder, `laelaps-borrowed:<source id>`, in its place, and the copy's outbound handler sends
   each refresh that carries it to the source's Workspace DO, which alone refreshes against OpenAI

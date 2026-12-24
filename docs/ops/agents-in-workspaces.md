@@ -1,4 +1,4 @@
-# oh-my-pi, Codex and Teumi in a cloud workspace (M4-009a, M4-009b, M4-009d)
+# oh-my-pi, Codex and Teumi in a cloud workspace (M4-009a, M4-009b, M4-009d, M4-009e)
 
 Besides Claude Code (docs/ops/harness-login.md), a cloud workspace runs three more agents as
 first-class harnesses, each signed in once, in that workspace's own terminal, with the
@@ -26,15 +26,29 @@ on `setup-token`, **Sign in with ChatGPT** on `codex-login` (the Codex sign-in c
 Codex, oh-my-pi and Teumi), each starting the home first when it is stopped and coming back to
 New workspace with the form kept. Under the agent picker the page says whether the picked agent's
 sign-in is ready (Claude Code needs Claude's, the others ChatGPT's) and offers that sign-in there.
-Copies then run Claude Code on the copied Claude token, and Codex, Teumi and oh-my-pi on the
-borrowed ChatGPT sign-in. The Claude plan's sign-in stays Claude Code's only.
+Copies then run Claude Code, oh-my-pi and Teumi on the copied Claude token when the source holds
+one, and Codex, Teumi and oh-my-pi on the borrowed ChatGPT sign-in. When both are there, oh-my-pi
+and Teumi use the Claude token.
+
+## Claude models on the Claude plan (M4-009e)
+
+The owner's `setup-token` sign-in is a one-year OAuth token. `login_from` copies that file.
+With no Claude API key bound, the runner starts oh-my-pi and Teumi through `sm claude-plan`,
+which reads the file as `harness` and never prints it. omp gets the token as
+`ANTHROPIC_OAUTH_TOKEN`. That token is shaped `sk-ant-oat`, so omp uses its Claude Code
+subscription path: `Authorization: Bearer`, not `x-api-key`, plus the Claude Code headers
+(`claude-cli` user agent, the OAuth `anthropic-beta` list, the billing header). Teumi's
+subscription path sends the same kind of request from `~/.teumi/auth/anthropic.json` holding
+only `access_token`, with `TEUMI_DEFAULT_PROVIDER=anthropic`. Both are given the image's Claude
+Code version (`PI_AI_CLAUDE_CODE_VERSION`, `TEUMI_CLAUDE_CODE_VERSION`) so the user agent matches
+the installed binary. With no refresh token and no expiry Teumi does not try to renew the
+year-long token. An API key would bill the API instead of the coding plan. Codex stays on
+ChatGPT. A workspace with a Claude API key does not use this path.
 
 ## Claude models on a Claude API key (M4-009d)
 
-Jacob's ask (2026-12-23): oh-my-pi and Teumi should run Claude models too. The Claude plan's
-sign-in stays Claude Code's only (harness-login.md, "What the terms allow"), so they run them on a
-Claude API key the owner adds himself, billed per use by Anthropic. Never through omp's or Teumi's
-own Claude Code OAuth paths.
+A Claude API key the owner adds himself, billed per use by Anthropic, is the other way for
+oh-my-pi and Teumi to run Claude models, for a workspace that is not on the plan.
 
 **The rule: a workspace runs on the Claude plan or on a Claude API key, never both.** The outbound
 handler injects a binding by host: on `api.anthropic.com` it drops the request's own
@@ -138,15 +152,15 @@ stores the same credential under `openai-codex`.
 
 ## What never happens
 
-- **No Claude plan through another agent.** The Claude plan sign-in runs only through the
-  unmodified Claude Code (harness-login.md); omp and Teumi run Claude models only on a Claude
-  API key at the edge, never in a workspace with the plan's sign-in (M4-009d, above). No terminal program signs in to Anthropic with
-  omp's `anthropic` or Teumi's default provider: `teumi-login` always passes
-  `--provider chatgpt`, and there is no `omp login anthropic` program. The terminal gives the
-  other agents' programs an environment with no `CLAUDE_CONFIG_DIR`, no `CLAUDE_CODE_OAUTH_TOKEN`
-  and nothing naming `/home/harness/.claude` (workers/workspace `agentEnv`, tested). The runner
-  removes `CLAUDE_CODE_OAUTH_TOKEN` from every harness but `claude-code` and points their
-  `CLAUDE_CONFIG_DIR` away from the sign-in (tested in crates/runner/tests/discovery.rs).
+- **The Claude plan token reaches oh-my-pi and Teumi only through `sm claude-plan`.** The
+  terminal still gives the other agents' sign-in programs an environment with no
+  `CLAUDE_CONFIG_DIR`, no `CLAUDE_CODE_OAUTH_TOKEN` and nothing naming `/home/harness/.claude`.
+  The runner still removes `CLAUDE_CODE_OAUTH_TOKEN` from the spawn environment. When the setup
+  token file is there and no Claude API key is bound, `sm claude-plan` (as `harness`) reads that
+  file and starts omp with `ANTHROPIC_OAUTH_TOKEN` and `--model anthropic/claude-opus-5-5`, or
+  writes Teumi's `~/.teumi/auth/anthropic.json` with the access token only and sets
+  `TEUMI_DEFAULT_PROVIDER=anthropic`. The token is not printed. With no token file they stay on
+  ChatGPT. A Claude API key still excludes the plan (M4-009d).
 - **Teumi's "reuse a sign-in" offer is never used.** Teumi can offer, in its own app's setup
   screen, to import a sign-in it finds in `~/.codex/auth.json` or `~/.claude/.credentials.json`
   (teumi-core auth.rs `discovery`). Laelaps never runs Teumi's app (`teumi-app-tui` is not in

@@ -67,6 +67,10 @@ pub fn require_model_key<'h>(
     if login && task.agent == LOGIN_AGENT {
         return Ok(());
     }
+    // omp and Teumi run Claude models on the copied setup token (M4-009e).
+    if login && matches!(task.agent.as_str(), "omp" | "teumi") {
+        return Ok(());
+    }
     if chatgpt && super::login::CHATGPT_AGENTS.contains(&task.agent.as_str()) {
         return Ok(());
     }
@@ -75,8 +79,8 @@ pub fn require_model_key<'h>(
     }
     Err(ApiError::invalid_request(format!(
         "task needs a Claude login or a model key: give login_from (one of your workspaces with \
-         egress \"@claude-code\" where you ran setup-token in the terminal) to run Claude Code on \
-         your own sign-in, or bind a model key in credentials (a host among {}) for {} \
+         egress \"@claude-code\" where you ran setup-token in the terminal) to run Claude Code, \
+         oh-my-pi or Teumi on your own sign-in, or bind a model key in credentials (a host among {}) for {} \
          (docs/ops/harness-login.md)",
         MODEL_HOSTS.join(", "),
         task.agent
