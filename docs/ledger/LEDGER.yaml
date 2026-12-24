@@ -6474,6 +6474,36 @@ items:
       - 'cd workers/workspace && npx vitest run test/fork.test.ts'
     evidence: 'Hub tests: a fork passes forkFrom (and no login), records and shows fork_from, answers runner.forked, audits ids and a count, forks again at a second start; with login_from too it copies login and setup as before; Bob (an admin, not the owner) gets 403, an unknown or archived source 404, a non-id 400, and nothing is written. Workspace Worker tests: the fork dirs; a running source''s fresh backups restored before the marker and deleted; an asleep source''s sleep backups used and kept; a stopped source refused; a failed restore stops the fork and cleans up; forkFrom''s form and org. The screens are the design thread''s; not run live.'
 
+  - id: M4-013b
+    title: 'Fork a workspace (screens): a new task from a copy, a task or Your computer; the fork''s clones go on a work branch of its own'
+    milestone: M4
+    phase: P4
+    lane: ui
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M4-013a]
+    paths:
+      - 'crates/sidecar/src/repo/mod.rs'
+      - 'crates/sidecar/src/repo/pr.rs'
+      - 'ui/hub.ts'
+      - 'ui/screens/draft.ts'
+      - 'ui/screens/NewTask.tsx'
+      - 'ui/screens/Workspaces.tsx'
+      - 'ui/screens/Session.tsx'
+      - 'ui/screens/Setup.tsx'
+      - 'ui/tests/workspace-screens.test.tsx'
+      - 'docs/ux/standard.md'
+      - 'docs/ops/harness-login.md'
+    acceptance:
+      - 'New task opens as a full copy from a copy''s page, a task''s menu and Your computer: Copy of names it, its repos are fixed (Your computer has none, so the repo is chosen), Start clean instead drops it'
+      - 'The body has fork_from, the source''s repos without issues, and login_from where the source got its sign-ins; the task''s name is one no copy here has'
+      - 'A clone that came with a fork''s files goes on the fork''s work branch with its uncommitted changes; a wake moves nothing; commits already pushed by the source open no pull request'
+    verify:
+      - 'cargo test -p sidecar --lib repo'
+      - 'cd ui && nsh test tests/workspace-screens.test.tsx tests/workspaces.test.ts'
+    evidence: 'Sidecar tests, one with git itself; app tests of the three ways in, the request, a stopped source and Start clean. Not run live.'
+
   - id: M4-011a
     title: 'client: checkpoint timeline UI'
     milestone: M4

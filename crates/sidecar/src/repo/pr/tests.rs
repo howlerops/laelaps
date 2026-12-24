@@ -17,6 +17,8 @@ struct Clone {
     /// Commits on no `origin` ref.
     unpushed: u64,
     origin_head: Option<String>,
+    /// The work branch is on `origin` (false: a fork's, before its first push).
+    on_origin: bool,
 }
 
 impl Default for Clone {
@@ -27,6 +29,7 @@ impl Default for Clone {
             ahead: 0,
             unpushed: 0,
             origin_head: Some("origin/main".to_owned()),
+            on_origin: true,
         }
     }
 }
@@ -73,6 +76,10 @@ impl FakeGit {
             .unwrap_or_default();
         match verb {
             "rev-parse" if rest.last() == Some(&"HEAD") => Ok(format!("{}\n", clone.branch)),
+            "rev-parse" if rest.contains(&"--verify") => clone
+                .on_origin
+                .then(String::new)
+                .ok_or_else(|| "git failed".to_owned()),
             "rev-parse" => clone
                 .origin_head
                 .clone()
@@ -295,6 +302,37 @@ fn nothing_changed_means_no_push_and_no_pull_request() {
     assert!(github.created.borrow().is_empty());
     assert!(github.asked_open.borrow().is_empty());
     assert_eq!(published.opened().count(), 0);
+}
+
+/// M4-013a: a fork's clone holds its source's pushed commits. Alone they are the source's to review;
+/// with one of its own, the fork's branch goes up and gets its own pull request.
+#[test]
+fn a_fork_opens_a_pull_request_only_for_work_of_its_own() {
+    let s = setup();
+    let plan = vec![entry("acme/api", "api")];
+    let forked = Clone {
+        ahead: 2,
+        on_origin: false,
+        ..Clone::default()
+    };
+    let git = FakeGit::default().with(&s.root.join("api"), forked.clone());
+    let github = FakeGithub::default();
+    let published = publish(&s.root, &s.meta, &plan, &task(), &git, &github);
+    assert_eq!(published.repos[0].outcome, PrOutcome::Unchanged);
+    assert!(git.calls_for("push").is_empty());
+    assert!(github.asked_open.borrow().is_empty());
+
+    let worked = Clone {
+        dirty: true,
+        ..forked
+    };
+    let git = FakeGit::default().with(&s.root.join("api"), worked);
+    let published = publish(&s.root, &s.meta, &plan, &task(), &git, &github);
+    assert!(matches!(published.repos[0].outcome, PrOutcome::Opened(_)));
+    assert_eq!(
+        git.calls_for("push"),
+        [push_args(&s.root.join("api"), "sm/fix-login")]
+    );
 }
 
 #[test]

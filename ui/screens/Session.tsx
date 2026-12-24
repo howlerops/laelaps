@@ -16,7 +16,7 @@ import { enqueue, flushOutbox, outbox, removeEntry, retryEntry } from "../outbox
 import { apply, changedFiles, empty, type Envelope, failureOf, type Item, pendingTasks, stepWords, type Transcript as Model } from "../transcript";
 import { answered, go, isAdmin, isCloudId, machineName, machineOf, refreshCloud, threads, workspaceOf } from "../store";
 import { Approval, detailOf } from "./Approval";
-import { openTask } from "./draft";
+import { copyName, mayCopy, openCopy, openTask } from "./draft";
 import { ModFooter, ModHeaderActions } from "./Mods";
 
 const join = (...parts: (string | undefined | false | null)[]) => parts.filter(Boolean).join(" ");
@@ -303,6 +303,15 @@ export function Session(props: { id: string }) {
                   <Text>{workspace() ? "Where it runs" : `Open ${machine()}`}</Text>
                 </MenuItem>
               </If>
+              <If when={mayCopy(workspace())}>
+                <MenuItem
+                  testID="session-copy"
+                  class="h-9 flex-row items-center rounded-md px-3 text-body text-popover-foreground hover:bg-accent focus:bg-accent"
+                  onSelect={() => openCopy(workspace()!, AGENTS.find((a) => a.id === row()?.agent)?.id)}
+                >
+                  <Text>New task from here</Text>
+                </MenuItem>
+              </If>
               <If when={roomForPanel()}>
                 <MenuItem
                   testID="session-panel"
@@ -334,7 +343,7 @@ export function Session(props: { id: string }) {
             <View class="w-full max-w-[808px] gap-4 self-center p-4 wide:px-6">
               <Transcript items={model().items} running={running()} agent={agent()} />
               <If when={gettingReady()}>
-                <GettingReady awake={workspace()?.run_state === "running"} connected={machineOf(row()?.machine_id ?? "")?.presence?.state === "online"} agent={agent()} />
+                <GettingReady copyOf={workspace()?.fork_from ? copyName(workspace()!.fork_from) : ""} awake={workspace()?.run_state === "running"} connected={machineOf(row()?.machine_id ?? "")?.presence?.state === "online"} agent={agent()} />
               </If>
               <If when={signedOut()}>
                 <View testID="signed-out" class="gap-3 rounded-md border-2 border-attention p-4">
@@ -479,9 +488,9 @@ export function Session(props: { id: string }) {
 }
 
 /** Cloud work before its agent begins: what has happened so far, from what the hub says. */
-function GettingReady(props: { awake: boolean; connected: boolean; agent: string }) {
+function GettingReady(props: { copyOf: string; awake: boolean; connected: boolean; agent: string }) {
   const steps = () => [
-    { text: "Making this task's own copy", state: props.awake ? "done" : "now" },
+    { text: props.copyOf ? `Copying ${props.copyOf}, its files and tools too` : "Making this task's own copy", state: props.awake ? "done" : "now" },
     { text: "Connecting to it", state: props.connected ? "done" : props.awake ? "now" : "next" },
     { text: `Starting ${props.agent || "the agent"}`, state: props.connected ? "now" : "next" },
   ];

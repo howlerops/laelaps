@@ -12,9 +12,20 @@ use super::*;
 struct FakeGit {
     calls: RefCell<Vec<Vec<String>>>,
     fail: Vec<String>,
+    /// Clones without their work branch (a fork's, at its first start), by a part of their path.
+    no_branch: Vec<String>,
 }
 
 impl Git for FakeGit {
+    /// The one thing `prepare` reads: whether a clone has its work branch. Not in `calls`.
+    fn read(&self, args: &[String]) -> Result<String, String> {
+        assert!(args.contains(&"--verify".to_owned()), "{args:?}");
+        match self.no_branch.iter().any(|d| args[1].ends_with(d.as_str())) {
+            true => Err("git failed".to_owned()),
+            false => Ok(String::new()),
+        }
+    }
+
     fn run(&self, args: &[String]) -> Result<(), String> {
         self.calls.borrow_mut().push(args.to_vec());
         if self
@@ -185,6 +196,79 @@ fn an_existing_clone_is_left_as_it_is() {
     );
     assert!(prepared.repos.iter().all(|r| r.outcome == Outcome::Present));
     assert!(again.calls.borrow().is_empty());
+}
+
+#[test]
+fn a_forks_clone_goes_on_its_own_work_branch() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(root.path().join("app/.git")).unwrap();
+    std::fs::create_dir_all(root.path().join("web/.git")).unwrap();
+    let plan = [entry("acme/app", "app"), entry("acme/web", "web")];
+    let git = FakeGit {
+        no_branch: vec!["app".to_owned()],
+        ..FakeGit::default()
+    };
+    let prepared = prepare(
+        root.path(),
+        &root.path().join(".sm"),
+        &plan,
+        &git,
+        &FakeIssues::default(),
+    );
+    assert!(prepared.repos.iter().all(|r| r.outcome == Outcome::Present));
+    let app = root.path().join("app").display().to_string();
+    assert_eq!(
+        *git.calls.borrow(),
+        [["-C", &app, "checkout", "-b", "sm/fix-login"].map(str::to_owned)]
+    );
+}
+
+/// The same with git itself: the new branch starts where the source stood, and what was not
+/// committed is still there; a wake after the agent switched branches moves nothing.
+#[test]
+fn a_forks_clone_keeps_the_sources_uncommitted_changes() {
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path().join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    let git = CommandGit::default();
+    let run = |args: &[&str]| {
+        let mut all = vec!["-C".to_owned(), app.display().to_string()];
+        all.extend(args.iter().map(|a| (*a).to_owned()));
+        git.read(&all).unwrap()
+    };
+    run(&["init", "-q", "-b", "sm/source"]);
+    std::fs::write(app.join("a.txt"), "one\n").unwrap();
+    run(&["add", "-A"]);
+    run(&[
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@t.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-q",
+        "-m",
+        "one",
+    ]);
+    std::fs::write(app.join("a.txt"), "two\n").unwrap();
+    let plan = [entry("acme/app", "app")];
+    let start = || {
+        prepare(
+            root.path(),
+            &root.path().join(".sm"),
+            &plan,
+            &git,
+            &FakeIssues::default(),
+        )
+    };
+    assert_eq!(start().repos[0].outcome, Outcome::Present);
+    let head = || run(&["rev-parse", "--abbrev-ref", "HEAD"]);
+    assert_eq!(head().trim(), "sm/fix-login");
+    assert_eq!(run(&["status", "--porcelain"]).trim(), "M a.txt");
+    run(&["checkout", "-q", "-b", "other"]);
+    start();
+    assert_eq!(head().trim(), "other");
 }
 
 #[test]

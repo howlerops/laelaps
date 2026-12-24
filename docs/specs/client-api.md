@@ -1118,7 +1118,8 @@ oh-my-pi and Teumi run Claude models on (M4-009d, below), and so never the Claud
   backups if it sleeps; a stopped source fails the start (`409`). The runner waits until they are
   restored. No sign-in, setting or task history comes with the files: give `login_from` (and
   `copy_setup`) too for a full copy of the computer, and `repos`/`github` as for any workspace so
-  its repos get their GitHub credential (the app sends the source's). The answer's `runner.forked`
+  its repos get their GitHub credential (the app sends the source's). Its clones go on the fork's own
+  `work_branch`, uncommitted changes included. The answer's `runner.forked`
   is `{dirs}`; the workspace's `fork_from` names the source; a fork is audited `workspace.forked`
   `{from, dirs}`. Only its owner may start it again.
 

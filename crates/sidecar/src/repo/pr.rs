@@ -9,7 +9,8 @@
 //!    `git commit` with [`AUTHOR_NAME`] and [`AUTHOR_EMAIL`] given by `-c`, and the task's title
 //!    (else `Laelaps: <work_branch>`) as the message.
 //! 3. A branch with no commits ahead of its base (the chosen branch, else the clone's default
-//!    branch `origin/HEAD`) has nothing to review: no push, no pull request.
+//!    branch `origin/HEAD`) has nothing to review: no push, no pull request. Nor has a fork's
+//!    (M4-013a) whose commits are all its source's, already pushed there.
 //! 4. Commits not on any `origin` ref are pushed: `git push -u origin <work_branch>`, with no
 //!    credential helper, prompt or credential in the URL, arguments or environment. The
 //!    Workspace DO's outbound handler adds the GitHub token at the edge for the chosen repos only.
@@ -396,6 +397,14 @@ fn one_repo(
     )?;
     if unpushed > 0 {
         git.run(&push_args(&dest, &plan.work_branch))?;
+    } else {
+        // A fork (M4-013a) starts with its source's pushed commits ahead of the base. Until it has
+        // one of its own, its branch is not on GitHub and there is nothing of its own to review.
+        let pushed = format!("refs/remotes/origin/{}", plan.work_branch);
+        let args = dir_args(&dest, &["rev-parse", "--verify", "--quiet", &pushed]);
+        if git.read(&args).is_err() {
+            return Ok(PrOutcome::Unchanged);
+        }
     }
     let owner = plan.repo.split('/').next().unwrap_or_default();
     let head_ref = format!("{owner}:{}", plan.work_branch);

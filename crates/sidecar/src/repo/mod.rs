@@ -5,7 +5,10 @@
 //! [`prepare`] clones each repo that is not there yet into `<root>/<dir>`
 //! (`git clone [--branch <branch>] https://github.com/<owner>/<repo>.git`), checks out its work
 //! branch (`git checkout -B <work_branch>`), and leaves a clone that is already there as it is
-//! (a wake restores `/workspace`). Git runs with `GIT_TERMINAL_PROMPT=0`, no credential helper and
+//! (a wake restores `/workspace`). A clone that came with a fork's files (M4-013a) is on the
+//! source's work branch and has none of this workspace's: it goes on this workspace's own from
+//! where it stands, uncommitted changes and all ([`own_branch`]), so the fork's work never lands on
+//! the source's pull request. Git runs with `GIT_TERMINAL_PROMPT=0`, no credential helper and
 //! no credential in its URL, arguments or environment: the Workspace DO's outbound handler adds
 //! the GitHub token at the edge, for the chosen repos' paths only (M4-004). A clone that fails is
 //! recorded and the others go on.
@@ -222,6 +225,25 @@ pub fn checkout_args(entry: &RepoPlan, dest: &Path) -> Vec<String> {
     ]
 }
 
+/// Puts a clone that came with a fork's files on this workspace's own work branch, made from where
+/// the clone stands (`git checkout -b`, which keeps uncommitted changes). A clone that has the
+/// branch is left alone, on whatever branch it is: a wake must not move an agent's checkout.
+fn own_branch(entry: &RepoPlan, dest: &Path, git: &impl Git) -> Result<(), String> {
+    let at = |rest: &[&str]| -> Vec<String> {
+        let mut args = vec!["-C".to_owned(), dest.display().to_string()];
+        args.extend(rest.iter().map(|a| (*a).to_owned()));
+        args
+    };
+    let own = format!("refs/heads/{}", entry.work_branch);
+    if git
+        .read(&at(&["rev-parse", "--verify", "--quiet", &own]))
+        .is_ok()
+    {
+        return Ok(());
+    }
+    git.run(&at(&["checkout", "-b", &entry.work_branch]))
+}
+
 fn clip(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         return text.to_owned();
@@ -291,6 +313,9 @@ pub fn prepare(
             None => {
                 let dest = root.join(&entry.dir);
                 if dest.join(".git").exists() {
+                    if let Err(error) = own_branch(entry, &dest, git) {
+                        tracing::warn!(%error, dir = %entry.dir, "could not put a clone on its work branch");
+                    }
                     Outcome::Present
                 } else {
                     git.run(&clone_args(entry, &dest))
