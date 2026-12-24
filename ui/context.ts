@@ -24,6 +24,8 @@ export type Entry = {
   agent: string | null;
   thread_id: string | null;
   replaces: string | null;
+  /** The kept entry it would take the place of, for a suggestion. */
+  replaces_title: string | null;
   replaced_by: string | null;
   version: number;
   created_at_ms: number;
@@ -88,7 +90,7 @@ export function contextFailure(error: unknown): string {
   if (error.status === 400 || error.status === 503) return sentence(error.message);
   if (error.status === 403) return "Your role does not allow that.";
   if (error.status === 404) return "That entry is gone.";
-  if (error.status === 409) return "Someone changed this meanwhile. It now shows how it stands.";
+  if (error.status === 409) return "Someone changed this meanwhile. Look at how it stands now, then try again.";
   return "That did not work. Try again.";
 }
 const sentence = (text: string) => (text ? `${text[0].toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? "" : "."}` : "That did not work. Try again.");

@@ -50,7 +50,9 @@ pub const SUGGESTION_TTL_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 const COLUMNS: &str = "e.id, e.project, e.kind, e.state, e.title, e.body, e.user_id, \
      u.display_name AS by_name, e.agent, e.thread_id, e.task_id, e.message_id, e.replaces, \
      e.replaced_by, e.version, e.created_at_ms, e.updated_at_ms, e.remote_rev, e.synced_version, \
-     e.theirs, e.sync_error, e.by_name AS from_name";
+     e.theirs, e.sync_error, e.by_name AS from_name, \
+     (SELECT o.title FROM context_entries o WHERE o.id = e.replaces AND o.org_id = e.org_id \
+     AND o.project = e.project AND o.state = 'kept') AS replaces_title";
 
 /// Whether shared context is on, from the value of [`SWITCH_VAR`] and the dev fixtures.
 pub fn enabled(var: Option<&str>, dev_fixtures: bool) -> bool {
@@ -140,6 +142,7 @@ fn entry_json(row: &Row) -> Result<Value, DbError> {
         "task_id": opt_text(row, "task_id")?,
         "message_id": opt_text(row, "message_id")?,
         "replaces": opt_text(row, "replaces")?,
+        "replaces_title": opt_text(row, "replaces_title")?,
         "replaced_by": opt_text(row, "replaced_by")?,
         "version": int(row, "version")?,
         "created_at_ms": int(row, "created_at_ms")?,
@@ -409,12 +412,14 @@ impl<D: Db> Change<'_, D> {
             .execute(
                 "UPDATE context_entries SET state = 'replaced', replaced_by = ?, \
                  version = version + 1, updated_at_ms = ? \
-                 WHERE id = ? AND org_id = ? AND state = 'kept'",
+                 WHERE id = ? AND org_id = ? AND state = 'kept' \
+                 AND project = (SELECT project FROM context_entries WHERE id = ?)",
                 &[
                     new.into(),
                     self.now_ms.into(),
                     old.into(),
                     self.caller.org_id.as_str().into(),
+                    new.into(),
                 ],
             )
             .await

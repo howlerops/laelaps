@@ -275,7 +275,11 @@ pub async fn resolve(
             .map_err(failed)?;
         }
         Some("theirs") => {
-            take(change.db, &caller.org_id, id, theirs, change.now_ms).await?;
+            let version = entry["version"].as_i64().unwrap_or_default();
+            let of = (id, version);
+            if !take(change.db, &caller.org_id, of, theirs, change.now_ms).await? {
+                return Err(changed_meanwhile());
+            }
         }
         _ => {
             return Err(ApiError::invalid_request("use must be mine or theirs"));
@@ -298,6 +302,7 @@ pub async fn due(db: &impl Db, now_ms: i64) -> Result<Vec<String>, ApiError> {
                 "SELECT DISTINCT e.org_id FROM context_entries e \
                  JOIN context_tokens t ON t.org_id = e.org_id AND t.user_id = e.user_id \
                  AND t.state IN ('checking', 'ok') \
+                 JOIN members m ON m.org_id = t.org_id AND m.user_id = t.user_id \
                  LEFT JOIN context_homes h ON h.org_id = e.org_id \
                  WHERE {WAITING} AND COALESCE(h.next_try_ms, 0) <= ? \
                  AND COALESCE(h.running_until_ms, 0) <= ? LIMIT 20"
@@ -334,7 +339,9 @@ pub async fn stale(db: &impl Db, org_id: &str, now_ms: i64) -> Result<bool, ApiE
 /// Why a sync stopped before its end.
 #[derive(Debug)]
 enum Stop {
-    /// No answer, or "not now": the same calls are tried again later.
+    /// No answer at all: the same calls are tried again later.
+    Silent,
+    /// "Not now", which may be about one entry only: tried again later.
     Later,
     /// knowledge-ops refused this person's token.
     Token,
@@ -351,6 +358,13 @@ impl From<DbError> for Stop {
     fn from(error: DbError) -> Self {
         Stop::Failed(failed(error))
     }
+}
+
+/// A person's token, opened, and as it is stored.
+struct Token {
+    user: String,
+    token: String,
+    sealed: String,
 }
 
 /// One org's sync, with what it needs.
@@ -373,7 +387,7 @@ impl<D: Db, H: HomeHttp> Sync<'_, D, H> {
             return Ok(false);
         }
         let result = self.work(&tokens).await;
-        let later = matches!(result, Err(Stop::Later));
+        let later = matches!(result, Err(Stop::Later | Stop::Silent));
         self.release(later).await?;
         match result {
             Err(Stop::Failed(error)) => Err(error),
@@ -381,13 +395,15 @@ impl<D: Db, H: HomeHttp> Sync<'_, D, H> {
         }
     }
 
-    /// The people whose token may work, with the token.
-    async fn tokens(&self) -> Result<Vec<(String, String)>, ApiError> {
+    /// The people of the org whose token may work, with the token.
+    async fn tokens(&self) -> Result<Vec<Token>, ApiError> {
         let rows = self
             .db
             .query(
-                "SELECT user_id, token_sealed FROM context_tokens \
-                 WHERE org_id = ? AND state IN ('checking', 'ok') ORDER BY added_at_ms, user_id",
+                "SELECT t.user_id, t.token_sealed FROM context_tokens t \
+                 JOIN members m ON m.org_id = t.org_id AND m.user_id = t.user_id \
+                 WHERE t.org_id = ? AND t.state IN ('checking', 'ok') \
+                 ORDER BY t.added_at_ms, t.user_id",
                 &[self.org_id.into()],
             )
             .await
@@ -396,20 +412,34 @@ impl<D: Db, H: HomeHttp> Sync<'_, D, H> {
         for row in &rows {
             let user = text(row, "user_id").map_err(failed)?;
             let sealed = text(row, "token_sealed").map_err(failed)?;
-            match open_token(self.keys, self.org_id, &user, &sealed) {
-                Some(token) => out.push((user, token)),
+            let opened = open_token(self.keys, self.org_id, &user, &sealed);
+            let token = Token {
+                user,
+                token: opened.unwrap_or_default(),
+                sealed,
+            };
+            if token.token.is_empty() {
                 // The master key changed: the person connects again.
-                None => self.token_state(&user, "refused").await?,
+                self.token_state(&token, "refused").await?;
+            } else {
+                out.push(token);
             }
         }
         Ok(out)
     }
 
-    async fn token_state(&self, user_id: &str, state: &str) -> Result<(), ApiError> {
+    /// Only while it is still the person's token: they may have pasted a new one meanwhile.
+    async fn token_state(&self, of: &Token, state: &str) -> Result<(), ApiError> {
         self.db
             .execute(
-                "UPDATE context_tokens SET state = ? WHERE org_id = ? AND user_id = ?",
-                &[state.into(), self.org_id.into(), user_id.into()],
+                "UPDATE context_tokens SET state = ? \
+                 WHERE org_id = ? AND user_id = ? AND token_sealed = ?",
+                &[
+                    state.into(),
+                    self.org_id.into(),
+                    of.user.as_str().into(),
+                    of.sealed.as_str().into(),
+                ],
             )
             .await
             .map_err(failed)?;
@@ -442,9 +472,11 @@ impl<D: Db, H: HomeHttp> Sync<'_, D, H> {
 
     async fn release(&self, later: bool) -> Result<(), ApiError> {
         let sql = if later {
+            // A try before its time (a person's change) does not make the next one wait longer.
             "UPDATE context_homes SET running_until_ms = 0, \
-             next_try_ms = ? + MIN(?, ? * (1 << MIN(failures, 10))), failures = failures + 1 \
-             WHERE org_id = ?"
+             next_try_ms = MAX(next_try_ms, ?1 + MIN(?2, ?3 * (1 << MIN(failures, 10))) \
+             * (next_try_ms <= ?1)), failures = failures + (next_try_ms <= ?1) \
+             WHERE org_id = ?4"
         } else {
             "UPDATE context_homes SET running_until_ms = 0, next_try_ms = 0, failures = 0 \
              WHERE org_id = ?"
@@ -458,27 +490,50 @@ impl<D: Db, H: HomeHttp> Sync<'_, D, H> {
         Ok(())
     }
 
-    async fn work(&self, tokens: &[(String, String)]) -> Result<(), Stop> {
+    async fn work(&self, tokens: &[Token]) -> Result<(), Stop> {
         let mut usable = Vec::new();
-        for (user, token) in tokens {
-            match self.greet(user, token).await {
-                Ok(true) => usable.push((user, token)),
+        for token in tokens {
+            match self.greet(token).await {
+                Ok(true) => usable.push(token),
                 Ok(false) => {}
-                Err(Stop::Token) => self.token_state(user, "refused").await?,
+                Err(Stop::Token) => self.token_state(token, "refused").await?,
                 Err(stop) => return Err(stop),
             }
         }
-        for (user, token) in &usable {
-            match self.send_waiting(user, token).await {
-                Err(Stop::Token) => self.token_state(user, "refused").await?,
+        // A workspace never read before is read first: what is there already is not sent again.
+        if let Some(first) = usable.first()
+            && self.never_read().await?
+        {
+            self.read(first).await?;
+        }
+        let mut sent = Ok(());
+        for token in &usable {
+            match self.send_waiting(token).await {
+                Err(Stop::Token) => self.token_state(token, "refused").await?,
+                Err(Stop::Later) => sent = Err(Stop::Later),
                 other => other?,
             }
         }
-        let Some((user, token)) = usable.first() else {
-            return Ok(());
-        };
-        match self.read_changes(token).await {
-            Err(Stop::Token) => Ok(self.token_state(user, "refused").await?),
+        if let Some(first) = usable.first() {
+            self.read(first).await?;
+        }
+        sent
+    }
+
+    async fn never_read(&self) -> Result<bool, Stop> {
+        let rows = self
+            .db
+            .query(
+                "SELECT 1 AS n FROM context_homes WHERE org_id = ? AND pulled_at_ms IS NULL",
+                &[self.org_id.into()],
+            )
+            .await?;
+        Ok(!rows.is_empty())
+    }
+
+    async fn read(&self, token: &Token) -> Result<(), Stop> {
+        match self.read_changes(&token.token).await {
+            Err(Stop::Token) => Ok(self.token_state(token, "refused").await?),
             other => other,
         }
     }
@@ -493,15 +548,18 @@ impl<D: Db, H: HomeHttp> Sync<'_, D, H> {
         let call = Call { method, path, body };
         match self.http.send(token, &call).await {
             Ok((401, _)) => Err(Stop::Token),
-            Ok((429 | 500..=599, _)) | Err(_) => Err(Stop::Later),
+            Ok((429 | 500..=599, _)) => Err(Stop::Later),
+            Err(_) => Err(Stop::Silent),
             Ok(answer) => Ok(answer),
         }
     }
 
     /// Whose token it is and of which workspace, before anything is sent with it. `false`: it is
     /// of another workspace than the org's entries live in. The first person to connect sets the
-    /// org's workspace; the only one connected can move it, and then everything is sent again.
-    async fn greet(&self, user_id: &str, token: &str) -> Result<bool, Stop> {
+    /// org's workspace; while anyone else has a token of it, also one that ran out, nobody moves
+    /// it. Alone, a person can, and then everything is sent again.
+    async fn greet(&self, of: &Token) -> Result<bool, Stop> {
+        let (user_id, token) = (of.user.as_str(), of.token.as_str());
         let rows = self
             .db
             .query(
@@ -519,6 +577,9 @@ impl<D: Db, H: HomeHttp> Sync<'_, D, H> {
         }
         let path = "/v1/entries/changes?since=0&limit=1".to_owned();
         let (status, answer) = self.call(token, "GET", path, None).await?;
+        if status == 403 {
+            return Err(Stop::Token);
+        }
         let slug = answer.pointer("/workspace/slug").and_then(Value::as_str);
         let (200, Some(slug)) = (status, slug) else {
             return Err(Stop::Later);
@@ -528,16 +589,17 @@ impl<D: Db, H: HomeHttp> Sync<'_, D, H> {
             let others = self
                 .db
                 .query(
-                    "SELECT 1 AS n FROM context_tokens \
-                     WHERE org_id = ? AND user_id <> ? AND state = 'ok' LIMIT 1",
+                    "SELECT 1 AS n FROM context_tokens t \
+                     JOIN members m ON m.org_id = t.org_id AND m.user_id = t.user_id \
+                     WHERE t.org_id = ? AND t.user_id <> ? AND t.state IN ('ok', 'refused') LIMIT 1",
                     &[self.org_id.into(), user_id.into()],
                 )
                 .await?;
             if had.is_some() && !others.is_empty() {
-                self.token_state(user_id, "elsewhere").await?;
+                self.token_state(of, "elsewhere").await?;
                 return Ok(false);
             }
-            self.move_to(slug).await?;
+            self.move_to(slug, user_id).await?;
         }
         let name = |at: &str| Param::opt(answer.pointer(at).and_then(Value::as_str));
         self.db
@@ -549,14 +611,20 @@ impl<D: Db, H: HomeHttp> Sync<'_, D, H> {
         self.db
             .execute(
                 "UPDATE context_tokens SET state = 'ok', person = ? \
-                 WHERE org_id = ? AND user_id = ?",
-                &[name("/me/name"), self.org_id.into(), user_id.into()],
+                 WHERE org_id = ? AND user_id = ? AND token_sealed = ?",
+                &[
+                    name("/me/name"),
+                    self.org_id.into(),
+                    user_id.into(),
+                    of.sealed.as_str().into(),
+                ],
             )
             .await?;
         Ok(true)
     }
 
-    async fn move_to(&self, slug: &str) -> Result<(), Stop> {
+    /// The entries live in `slug` from now on. Those that had no person here go as the mover's.
+    async fn move_to(&self, slug: &str, mover: &str) -> Result<(), Stop> {
         self.db
             .execute(
                 "UPDATE context_homes SET slug = ?, cursor = 0, pulled_at_ms = NULL \
@@ -567,8 +635,10 @@ impl<D: Db, H: HomeHttp> Sync<'_, D, H> {
         self.db
             .execute(
                 "UPDATE context_entries SET remote_id = NULL, remote_rev = NULL, \
-                 synced_version = 0, theirs = NULL, sync_error = NULL WHERE org_id = ?",
-                &[self.org_id.into()],
+                 synced_version = 0, theirs = NULL, sync_error = NULL, \
+                 user_id = CASE WHEN state = 'suggested' THEN user_id ELSE COALESCE(user_id, ?) END \
+                 WHERE org_id = ?",
+                &[mover.into(), self.org_id.into()],
             )
             .await?;
         Ok(())
@@ -576,35 +646,74 @@ impl<D: Db, H: HomeHttp> Sync<'_, D, H> {
 
     // ---- sending ---------------------------------------------------------------------------
 
-    async fn send_waiting(&self, user_id: &str, token: &str) -> Result<(), Stop> {
+    async fn send_waiting(&self, of: &Token) -> Result<(), Stop> {
         // The oldest first, so an entry is there before the one that replaces it.
         let rows = self
             .db
             .query(
                 &format!(
-                    "SELECT e.*, old.remote_id AS old_remote_id, old.state AS old_state, \
-                     new.remote_rev AS new_remote_rev \
-                     FROM context_entries e \
-                     LEFT JOIN context_entries old ON old.id = e.replaces AND old.org_id = e.org_id \
-                     AND old.remote_rev IS NOT NULL \
+                    "SELECT e.*, new.remote_rev AS new_remote_rev FROM context_entries e \
                      LEFT JOIN context_entries new ON new.id = e.replaced_by AND new.org_id = e.org_id \
                      WHERE {WAITING} AND e.org_id = ? AND e.user_id = ? \
                      ORDER BY e.created_at_ms, e.id LIMIT {SEND_MAX}"
                 ),
-                &[self.org_id.into(), user_id.into()],
+                &[self.org_id.into(), of.user.as_str().into()],
             )
             .await?;
+        let mut later = 0;
         for row in &rows {
-            self.send_one(token, row).await?;
+            match self.send_one(&of.token, row).await {
+                // One entry that always fails must not hold up the others.
+                Err(Stop::Later) if later == 0 => later += 1,
+                other => other?,
+            }
+        }
+        if later > 0 {
+            return Err(Stop::Later);
         }
         Ok(())
     }
 
+    /// Sends one entry as it stands. A save whose answer was lost is repeated first, to learn what
+    /// knowledge-ops has; what changed here since goes after it.
     async fn send_one(&self, token: &str, row: &Row) -> Result<(), Stop> {
+        if let Some(rev) = self.send(token, row, None).await? {
+            self.send(token, row, Some(rev)).await?;
+        }
+        Ok(())
+    }
+
+    /// The entry `id` replaces, when knowledge-ops has it.
+    async fn old_remote(&self, row: &Row) -> Result<Option<String>, Stop> {
+        let Some(old) = opt_text(row, "replaces")? else {
+            return Ok(None);
+        };
+        let rows = self
+            .db
+            .query(
+                "SELECT remote_id FROM context_entries \
+                 WHERE id = ? AND org_id = ? AND remote_rev IS NOT NULL",
+                &[old.into(), self.org_id.into()],
+            )
+            .await?;
+        Ok(match rows.first() {
+            Some(row) => opt_text(row, "remote_id")?,
+            None => None,
+        })
+    }
+
+    /// One call for one entry. `Some(rev)`: knowledge-ops has it at `rev`, in other words or another
+    /// state than ours, which are still to be sent.
+    async fn send(
+        &self,
+        token: &str,
+        row: &Row,
+        learned: Option<i64>,
+    ) -> Result<Option<i64>, Stop> {
         let id = text(row, "id")?;
         let version = int(row, "version")?;
         let state = text(row, "state")?;
-        let rev = row.get("remote_rev").and_then(Value::as_i64);
+        let rev = learned.or(row.get("remote_rev").and_then(Value::as_i64));
         let remote_id = opt_text(row, "remote_id")?;
         let title = text(row, "title")?;
         let body = text(row, "body")?;
@@ -616,9 +725,10 @@ impl<D: Db, H: HomeHttp> Sync<'_, D, H> {
             "text": if body.is_empty() { &title } else { &body },
         });
         let (status, answer) = match (rev, remote_id) {
-            // Over before knowledge-ops ever had it: there is nothing to send.
-            (None, _) if state != "kept" => {
-                return Ok(self.synced(&id, version, None).await?);
+            // Over before it was ever sent: there is nothing to send.
+            (None, None) if state != "kept" => {
+                self.synced(&id, version, None).await?;
+                return Ok(None);
             }
             (None, had) => {
                 let remote = match had {
@@ -641,14 +751,14 @@ impl<D: Db, H: HomeHttp> Sync<'_, D, H> {
                     words["source_url"] =
                         json!(format!("{}/#/t/{thread}", url.trim_end_matches('/')));
                 }
-                if let Some(old) = opt_text(row, "old_remote_id")? {
+                if let Some(old) = self.old_remote(row).await? {
                     words["replaces"] = json!(old);
                 }
                 let saved = self
                     .call(token, "POST", "/v1/entries".into(), Some(words.clone()))
                     .await?;
                 // The entry it replaces is already over there: this one stands by itself.
-                if saved.0 == 409
+                let saved = if saved.0 == 409
                     && words.get("replaces").is_some()
                     && code(&saved.1) == "entry_not_active"
                 {
@@ -657,7 +767,20 @@ impl<D: Db, H: HomeHttp> Sync<'_, D, H> {
                         .await?
                 } else {
                     saved
+                };
+                if let (200 | 201, Some(rev)) =
+                    (saved.0, saved.1.get("rev").and_then(Value::as_i64))
+                    && (state != "kept" || (saved.0 == 200 && !says(&saved.1, &words, &state)))
+                {
+                    self.db
+                        .execute(
+                            "UPDATE context_entries SET remote_rev = ? WHERE id = ? AND org_id = ?",
+                            &[rev.into(), id.as_str().into(), self.org_id.into()],
+                        )
+                        .await?;
+                    return Ok(Some(rev));
                 }
+                saved
             }
             (Some(rev), Some(remote)) => match state.as_str() {
                 "kept" => {
@@ -667,16 +790,16 @@ impl<D: Db, H: HomeHttp> Sync<'_, D, H> {
                 }
                 // The save of the entry that took its place says it; wait for that one.
                 "replaced" if row.get("new_remote_rev").is_none_or(Value::is_null) => {
-                    return Ok(());
+                    return Ok(None);
                 }
-                "replaced" => return Ok(self.synced(&id, version, None).await?),
+                // Also for a replaced one: mostly the answer is that it is over there already.
                 _ => {
                     let path = format!("/v1/entries/{remote}/retire");
                     self.call(token, "POST", path, Some(json!({ "base_rev": rev })))
                         .await?
                 }
             },
-            (Some(_), None) => return Ok(()),
+            (Some(_), None) => return Ok(None),
         };
         match (status, code(&answer)) {
             (200 | 201, _) => {
@@ -695,12 +818,9 @@ impl<D: Db, H: HomeHttp> Sync<'_, D, H> {
             (409, _) if answer.get("current").is_some_and(Value::is_object) => {
                 let theirs = &answer["current"];
                 let theirs_rev = theirs.get("rev").and_then(Value::as_i64);
-                let same = theirs["state"] == active(&state)
-                    && ["kind", "project", "title", "text"]
-                        .iter()
-                        .all(|name| theirs[*name] == words[*name]);
-                // Both retired it, or the answer to our own change was lost.
-                if same || (state == "retired" && theirs["state"] != "active") {
+                // Both ended it, or the answer to our own change was lost.
+                if says(theirs, &words, &state) || (state != "kept" && theirs["state"] != "active")
+                {
                     self.synced(&id, version, theirs_rev).await?;
                 } else {
                     self.both_changed(&id, theirs).await?;
@@ -726,14 +846,14 @@ impl<D: Db, H: HomeHttp> Sync<'_, D, H> {
                     .await?;
             }
         }
-        Ok(())
+        Ok(None)
     }
 
-    /// knowledge-ops has this version (a later edit still waits).
+    /// knowledge-ops has this version (a later edit still waits), so there is nothing to pick.
     async fn synced(&self, id: &str, version: i64, rev: Option<i64>) -> Result<(), ApiError> {
         self.db
             .execute(
-                "UPDATE context_entries SET synced_version = ?, \
+                "UPDATE context_entries SET synced_version = ?, theirs = NULL, \
                  remote_rev = COALESCE(?, remote_rev) WHERE id = ? AND org_id = ?",
                 &[
                     version.into(),
@@ -835,7 +955,7 @@ impl<D: Db, H: HomeHttp> Sync<'_, D, H> {
         } else if version > int(row, "synced_version")? {
             self.both_changed(&id, theirs).await?;
         } else {
-            take(self.db, self.org_id, &id, theirs, self.now_ms).await?;
+            take(self.db, self.org_id, (&id, version), theirs, self.now_ms).await?;
         }
         Ok(())
     }
@@ -846,6 +966,31 @@ impl<D: Db, H: HomeHttp> Sync<'_, D, H> {
         let Some(words) = Words::of(theirs) else {
             return Ok(());
         };
+        // The same entry made on both sides, or sent there under an id we no longer have (the org
+        // moved away and back): it is that one, not a second.
+        let same = self
+            .db
+            .execute(
+                "UPDATE context_entries SET remote_id = ?, remote_rev = ?, synced_version = version \
+                 WHERE id = (SELECT id FROM context_entries WHERE org_id = ? AND remote_id IS NULL \
+                 AND state = ? AND project = ? AND kind = ? AND title = ? AND body = ? \
+                 ORDER BY created_at_ms, id LIMIT 1)",
+                &[
+                    remote_id.into(),
+                    rev.into(),
+                    self.org_id.into(),
+                    words.state.into(),
+                    words.project.as_str().into(),
+                    words.kind.as_str().into(),
+                    words.title.as_str().into(),
+                    words.body.as_str().into(),
+                ],
+            )
+            .await
+            .map_err(failed)?;
+        if same > 0 {
+            return Ok(());
+        }
         let replaces = self.local_id(theirs.get("replaces")).await?;
         let replaced_by = self.local_id(theirs.get("replaced_by")).await?;
         self.db
@@ -964,49 +1109,61 @@ impl Words {
     }
 }
 
-/// The local entry `id` becomes what knowledge-ops says.
+/// The local entry `id`, still at `version`, becomes what knowledge-ops says. `false`: a person
+/// changed it meanwhile, so nothing is written, and sending their change finds the difference.
 async fn take(
     db: &impl Db,
     org_id: &str,
-    id: &str,
+    (id, version): (&str, i64),
     theirs: &Value,
     now_ms: i64,
-) -> Result<(), ApiError> {
+) -> Result<bool, ApiError> {
     let Some(words) = Words::of(theirs) else {
         // Moved to a project that is not a repo: no task here starts with it any more.
-        db.execute(
-            "DELETE FROM context_entries WHERE org_id = ? AND id = ?",
-            &[org_id.into(), id.into()],
-        )
-        .await
-        .map_err(failed)?;
-        return Ok(());
+        let gone = db
+            .execute(
+                "DELETE FROM context_entries WHERE org_id = ? AND id = ? AND version = ?",
+                &[org_id.into(), id.into(), version.into()],
+            )
+            .await
+            .map_err(failed)?;
+        return Ok(gone > 0);
     };
     let replaced_by = match theirs.get("replaced_by").and_then(Value::as_str) {
         Some(remote) => local_id(db, org_id, remote).await?,
         None => None,
     };
-    db.execute(
-        "UPDATE context_entries SET project = ?, kind = ?, state = ?, title = ?, body = ?, \
+    let taken = db
+        .execute(
+            "UPDATE context_entries SET project = ?, kind = ?, state = ?, title = ?, body = ?, \
          replaced_by = COALESCE(?, replaced_by), remote_rev = ?, theirs = NULL, \
          sync_error = NULL, version = version + 1, synced_version = version + 1, \
-         updated_at_ms = ? WHERE org_id = ? AND id = ?",
-        &[
-            words.project.into(),
-            words.kind.into(),
-            words.state.into(),
-            words.title.into(),
-            words.body.into(),
-            Param::opt(replaced_by.as_deref()),
-            theirs["rev"].as_i64().unwrap_or_default().into(),
-            words.updated_at_ms.unwrap_or(now_ms).into(),
-            org_id.into(),
-            id.into(),
-        ],
-    )
-    .await
-    .map_err(failed)?;
-    Ok(())
+         updated_at_ms = ? WHERE org_id = ? AND id = ? AND version = ?",
+            &[
+                words.project.into(),
+                words.kind.into(),
+                words.state.into(),
+                words.title.into(),
+                words.body.into(),
+                Param::opt(replaced_by.as_deref()),
+                theirs["rev"].as_i64().unwrap_or_default().into(),
+                words.updated_at_ms.unwrap_or(now_ms).into(),
+                org_id.into(),
+                id.into(),
+                version.into(),
+            ],
+        )
+        .await
+        .map_err(failed)?;
+    Ok(taken > 0)
+}
+
+/// Whether knowledge-ops's copy says what we send of an entry in `state`.
+fn says(theirs: &Value, words: &Value, state: &str) -> bool {
+    theirs["state"] == active(state)
+        && ["kind", "project", "title", "text"]
+            .iter()
+            .all(|name| theirs[*name] == words[*name])
 }
 
 fn code(answer: &Value) -> &str {

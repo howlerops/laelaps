@@ -16,6 +16,7 @@ const entry = (id: string, extra: Record<string, unknown> = {}) => ({
   agent: null,
   thread_id: null,
   replaces: null,
+  replaces_title: null,
   replaced_by: null,
   version: 1,
   created_at_ms: NOW,
@@ -132,6 +133,31 @@ test("an entry is added, changed and retired", async () => {
   await app.waitFor("id:context-older");
   expect(app.shows("id:entry-d1")).toBe(false);
   expect(sent[1].act).toBe("retire d1");
+});
+
+test("words typed while someone else changed the entry are kept, and a replacement says so", async () => {
+  const { network, sent } = hub([entry("d1", { title: "One price table" }), suggested("s1", { title: "Two price tables", replaces: "d1", replaces_title: "One price table" })]);
+  let first = true;
+  const patch = network[`PATCH ${HUB}/v1/context/d1`] as unknown as (r: Req) => Stub;
+  (network as Record<string, unknown>)[`PATCH ${HUB}/v1/context/d1`] = (r: Req) => {
+    if (!first) return patch(r);
+    first = false;
+    return { status: 409, body: { error: { code: "conflict", message: "changed" } } };
+  };
+  const app = await open("../App.tsx", wide(network));
+  await toContext(app);
+  await app.waitFor("id:suggestion-old-s1");
+  expect(app.shows("text:Replaces: One price table")).toBe(true);
+  await app.press("id:entry-open-d1");
+  await app.press("id:entry-edit-d1");
+  await app.waitFor("id:context-editor");
+  await app.type("id:context-line", "One price table for all");
+  await app.press("id:context-save");
+  await app.waitFor("id:context-problem");
+  expect(app.shows("id:context-editor")).toBe(true);
+  await app.press("id:context-save");
+  await app.waitUntil(() => !app.shows("id:context-editor"));
+  expect(sent[0].body.title).toBe("One price table for all");
 });
 
 test("an entry changed on both sides asks which one is right", async () => {

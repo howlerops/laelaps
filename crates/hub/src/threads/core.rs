@@ -1074,8 +1074,14 @@ impl<S: ThreadStore> ThreadCore<S> {
         ))
     }
 
-    /// `parts` with the thread's note of shared context in front, for its first command only.
+    /// `parts` with the thread's note of shared context in front, for its first command only. A
+    /// command of the harness's own (`/review`) must come first to work, so the note waits for
+    /// the message after it.
     fn with_context(&mut self, parts: &[ContentPart]) -> Result<Vec<ContentPart>, ApiError> {
+        if matches!(parts.first(), Some(ContentPart::Text { text }) if text.trim_start().starts_with('/'))
+        {
+            return Ok(parts.to_vec());
+        }
         let note = self.store.get_meta(CONTEXT_META)?.and_then(|meta| {
             meta.get("waiting")
                 .and_then(Value::as_str)

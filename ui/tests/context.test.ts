@@ -15,6 +15,7 @@ const entry = (extra: Partial<Entry> = {}): Entry => ({
   agent: null,
   thread_id: null,
   replaces: null,
+  replaces_title: null,
   replaced_by: null,
   version: 1,
   created_at_ms: NOW,

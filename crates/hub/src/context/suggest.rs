@@ -106,7 +106,8 @@ pub async fn record(
             .execute(
                 "INSERT INTO context_entries (id, org_id, project, kind, state, title, body, \
                  agent, thread_id, task_id, message_id, replaces, created_at_ms, updated_at_ms) \
-                 SELECT ?, ?, ?, ?, 'suggested', ?, ?, ?, ?, ?, ?, ?, ?, ? \
+                 SELECT ?, ?, ?, ?, 'suggested', ?, ?, ?, ?, ?, ?, \
+                 (SELECT id FROM context_entries WHERE id = ? AND org_id = ? AND project = ?), ?, ? \
                  WHERE NOT EXISTS (SELECT 1 FROM context_entries WHERE org_id = ? AND project = ? \
                  AND lower(title) = lower(?) AND state IN ('suggested', 'kept', 'dismissed') \
                  AND (state = 'kept' OR created_at_ms > ?))",
@@ -121,7 +122,10 @@ pub async fn record(
                     thread_id.into(),
                     last.task_id.as_str().into(),
                     last.message_id.as_str().into(),
+                    // Only an entry of the same repo.
                     Param::opt(replaces.map(String::as_str)),
+                    org_id.as_str().into(),
+                    project.as_str().into(),
                     now_ms.into(),
                     now_ms.into(),
                     org_id.as_str().into(),

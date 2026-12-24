@@ -580,3 +580,120 @@ fn a_read_that_is_ahead_starts_over() {
     w.sync();
     assert_eq!(w.entries()[0]["title"], "Changed");
 }
+
+#[test]
+fn what_happened_here_after_a_lost_answer_still_reaches_it() {
+    // Changed since: the repeat of the save answers the first words, and the new ones follow.
+    let w = World::new();
+    let id = w.create(json!({ "title": "First" }));
+    w.home.lose.set(1);
+    w.sync();
+    w.edit(&id, json!({ "title": "Second" }));
+    w.sync();
+    assert_eq!(w.remote(&id)["title"], "Second");
+    assert_eq!(w.entry(&id)["home"], "saved");
+    assert_eq!(w.home.entries.borrow().len(), 1);
+
+    // Retired since: it does not come back.
+    let id = w.create(json!({ "title": "Wrong" }));
+    w.home.lose.set(1);
+    w.sync();
+    block_on(w.change().put_away(&id, false)).expect("retire");
+    w.sync();
+    assert_eq!(w.entry(&id)["state"], "retired");
+    assert_eq!(w.remote(&id)["state"], "retired");
+
+    // Replaced since: one is kept, on both sides.
+    let old = w.create(json!({ "title": "Old" }));
+    w.home.lose.set(1);
+    w.sync();
+    let new = w.create(json!({ "title": "New", "replaces": old }));
+    w.sync();
+    w.sync();
+    assert_eq!(w.entry(&old)["state"], "replaced");
+    assert_eq!(w.entry(&new)["state"], "kept");
+    assert_eq!(w.remote(&old)["state"], "replaced");
+    assert_eq!(w.remote(&new)["state"], "active");
+    assert_eq!(w.status()["waiting"], 0);
+}
+
+#[test]
+fn a_difference_that_settles_itself_leaves_nothing_to_pick() {
+    let w = World::new();
+    let id = w.create(json!({ "title": "Start" }));
+    w.sync();
+    let remote = w.remote(&id)["id"].as_str().unwrap().to_owned();
+    w.edit(&id, json!({ "title": "Here" }));
+    w.home.edit(&remote, json!({ "title": "There" }));
+    w.sync();
+    assert_eq!(w.entry(&id)["home"], "both_changed");
+    w.home
+        .edit(&remote, json!({ "title": "Here", "text": "Here" }));
+    w.sync();
+    assert_eq!(w.entry(&id)["home"], "saved");
+    assert_eq!(w.entry(&id)["title"], "Here");
+}
+
+#[test]
+fn a_token_that_ran_out_still_holds_the_workspace_and_a_move_back_makes_no_copies() {
+    let w = World::new();
+    w.create(json!({ "title": "One" }));
+    w.home.add("r1", "There", REPO);
+    w.sync();
+    w.home.refused.borrow_mut().push(token('a'));
+    w.create(json!({ "title": "Two" }));
+    w.sync();
+    assert_eq!(w.status()["state"], "refused");
+    w.db.exec(
+        "INSERT INTO users (id, display_name) VALUES ('usr_2', 'Two');
+         INSERT INTO members (org_id, user_id, role) VALUES ('org_1', 'usr_2', 'member');",
+    );
+    let two = Principal {
+        user_id: "usr_2".into(),
+        role: Role::Member,
+        ..w.owner.clone()
+    };
+    let change = Change {
+        caller: &two,
+        ..w.change()
+    };
+    let body = map(json!({ "token": token('c') }));
+    block_on(connect(&change, Some(&keys(7)), &body)).expect("connect");
+    *w.home.slug.borrow_mut() = "personal".into();
+    w.sync();
+    let theirs = block_on(status(&w.db, &two, true)).unwrap();
+    assert_eq!(theirs["state"], "elsewhere");
+    assert_eq!(w.status()["workspace"]["slug"], "real");
+
+    // Someone who left the org neither holds the workspace nor sends anything.
+    w.db.exec("DELETE FROM members WHERE user_id = 'usr_2'");
+    // Away and back: every entry is there once, on both sides.
+    let real = w.home.entries.borrow().clone();
+    w.home.entries.borrow_mut().clear();
+    w.connect('d');
+    w.sync();
+    assert_eq!(w.status()["workspace"]["slug"], "personal");
+    assert_eq!(w.home.entries.borrow().len(), 3);
+    assert_eq!(w.status()["waiting"], 0);
+    *w.home.entries.borrow_mut() = real;
+    *w.home.slug.borrow_mut() = "real".into();
+    w.connect('e');
+    w.sync();
+    assert_eq!(w.entries().len(), 3);
+    assert_eq!(w.home.entries.borrow().len(), 3);
+}
+
+#[test]
+fn a_person_s_changes_while_it_sleeps_do_not_make_the_next_try_later() {
+    let w = World::new();
+    w.home.asleep.set(true);
+    w.create(json!({ "title": "One" }));
+    w.sync();
+    let next = || w.db.rows("SELECT next_try_ms, failures FROM context_homes")[0].clone();
+    let first = next();
+    for title in ["Two", "Three", "Four"] {
+        w.create(json!({ "title": title }));
+        w.sync();
+    }
+    assert_eq!(next(), first);
+}

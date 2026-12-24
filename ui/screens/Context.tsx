@@ -59,7 +59,8 @@ function Panel(props: { onClose: () => void; title: string; testID: string; chil
 
 // ---- writing one -------------------------------------------------------------------------------
 
-export type Draft = { title: string; action: string; words: Words; save: (words: Words) => Promise<unknown>; done: string };
+/** `note`: what else saving it does. `save` reads the entry as it is by then. */
+export type Draft = { title: string; action: string; words: Words; note?: string; save: (words: Words) => Promise<unknown>; done: string };
 
 /** A field on a dialog or a sheet, whose ground is `raised` too: only its border shows it. */
 const BOX = "rounded-md border border-border bg-raised px-3 text-body text-foreground placeholder:text-muted-foreground focus:border-border-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-wide:text-input";
@@ -86,14 +87,17 @@ function EditorPanel(props: { draft: Draft; onClose: () => void; onSaved: () => 
       toast(d.done);
       props.onClose();
     } catch (error) {
-      problem.set(contextFailure(error));
-      if (error instanceof ApiError && error.status === 409) props.onClose();
+      // The words stay, whatever happened; after a conflict the entry is read again below.
+      problem.set(error instanceof ApiError && error.status === 409 ? `Someone changed this meanwhile. Your words are still here: press ${d.action} again to use them.` : contextFailure(error));
     }
     busy.set(false);
     props.onSaved();
   };
   return (
     <Panel onClose={props.onClose} title={d.title} testID="context-editor">
+      <If when={d.note}>
+        <Note testID="context-note">{d.note ?? ""}</Note>
+      </If>
       <View role="radiogroup" accessibilityLabel="What it is" class="flex-row flex-wrap gap-2">
         <Each of={KINDS} key={(k) => k.id}>
           {(k) => (
@@ -142,8 +146,9 @@ function EditorPanel(props: { draft: Draft; onClose: () => void; onSaved: () => 
 /** What waits for a person, in the gold frame the questions have. */
 const CARD = "gap-3 rounded-md border-2 border-attention p-4";
 
-/** An agent's suggestion, whole, with Keep, Edit and Dismiss. `old`: the entry it would replace. */
-export function SuggestionCard(props: { entry: Entry; old?: Entry; showTask?: boolean; onEdit: (draft: Draft) => void; onChanged: () => void }) {
+/** An agent's suggestion, whole, with Keep, Edit and Dismiss. It
+ * names the entry it would replace. */
+export function SuggestionCard(props: { entry: Entry; showTask?: boolean; onEdit: (draft: Draft) => void; onChanged: () => void }) {
   const busy = signal(false);
   const problem = signal("");
   const run = async (call: () => Promise<unknown>, done: string) => {
@@ -169,8 +174,8 @@ export function SuggestionCard(props: { entry: Entry; old?: Entry; showTask?: bo
           <Body>{props.entry.body}</Body>
         </If>
       </View>
-      <If when={props.old}>
-        <Meta testID={`suggestion-old-${id}`}>{`Replaces: ${props.old?.title ?? ""}`}</Meta>
+      <If when={props.entry.replaces_title}>
+        <Body testID={`suggestion-old-${id}`} class="text-attention">{`Replaces: ${props.entry.replaces_title ?? ""}`}</Body>
       </If>
       <If when={problem()}>
         <Text class="text-body text-destructive">{problem()}</Text>
@@ -183,8 +188,8 @@ export function SuggestionCard(props: { entry: Entry; old?: Entry; showTask?: bo
           label="Edit"
           disabled={busy()}
           onPress={() => {
-            const entry = props.entry;
-            props.onEdit({ title: "Keep this", action: "Keep", words: words(), save: (w) => keepEntry(entry, w), done: "Kept" });
+            const old = props.entry.replaces_title;
+            props.onEdit({ title: "Keep this", action: "Keep", words: words(), note: old ? `Replaces: ${old}` : undefined, save: (w) => keepEntry(props.entry, w), done: "Kept" });
           }}
         />
         <Button testID={`suggestion-dismiss-${id}`} size="sm" variant="ghost" label="Dismiss" disabled={busy()} onPress={() => void run(() => dismissEntry(props.entry), "Dismissed")} />
@@ -323,6 +328,7 @@ export function Context() {
       action: old ? "Replace" : "Keep",
       words: { kind: old?.kind ?? "decision", title: "", body: "" },
       save: (w) => createEntry({ ...w, project: into, replaces: old?.id }),
+      note: old ? `Replaces: ${old.title}` : undefined,
       done: old ? "Replaced" : "Kept",
     });
   const retire = async (e: Entry) => {
@@ -374,7 +380,7 @@ export function Context() {
                 label="Edit"
                 onPress={() => {
                   const entry = e();
-                  draft.set({ title: "Edit", action: "Save", words: { kind: entry.kind, title: entry.title, body: entry.body }, save: (w) => editEntry(entry, w), done: "Saved" });
+                  draft.set({ title: "Edit", action: "Save", words: { kind: entry.kind, title: entry.title, body: entry.body }, save: (w) => editEntry(byId(entry.id) ?? entry, w), done: "Saved" });
                 }}
               />
               <Button testID={`entry-replace-${e().id}`} size="sm" label="Replace" onPress={() => add(e().project, e())} />
@@ -416,7 +422,7 @@ export function Context() {
                 e().home === "both_changed" ? (
                   <BothChangedCard entry={e()} onChanged={() => void load()} />
                 ) : (
-                  <SuggestionCard entry={e()} old={byId(e().replaces)} showTask onEdit={(d) => draft.set(d)} onChanged={() => void load()} />
+                  <SuggestionCard entry={e()} showTask onEdit={(d) => draft.set(d)} onChanged={() => void load()} />
                 )
               }
             </Each>

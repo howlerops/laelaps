@@ -3047,6 +3047,21 @@ fn the_context_note_goes_before_the_first_command_and_never_into_the_transcript(
     let parts = command_parts(&core);
     assert_eq!(parts[0], ["Agreed so far", "One"]);
     assert_eq!(parts[1], ["Two"]);
+
+    // A command of the harness's own goes as it is, and the note with the message after it.
+    let mut core = ThreadCore::new_in_memory("th_1");
+    let mut body = create_body(true);
+    body["prompt"]["parts"][0]["text"] = json!("/review");
+    body["context"] = json!("Agreed so far");
+    let task = body["prompt"]["task_id"].as_str().unwrap().to_owned();
+    created(&mut core, body);
+    append(&mut core, started(&task, "run_1"));
+    append(&mut core, success(&task, "run_1"));
+    core.submit_prompt(&actor("usr_1"), "idk_2", prompt("tk_2", "Two"), NOW)
+        .expect("second");
+    let parts = command_parts(&core);
+    assert_eq!(parts[0], ["/review"]);
+    assert_eq!(parts[1], ["Agreed so far", "Two"]);
 }
 
 #[test]
@@ -3099,4 +3114,22 @@ fn the_last_message_is_read_only_after_a_run_ends_well_in_a_thread_with_a_note()
         assert!(last.text.starts_with("b0 b1 ") && last.text.ends_with("b699 "));
         assert_eq!(last.text.split_whitespace().count(), 700);
     }
+}
+
+#[test]
+fn a_create_tried_again_is_the_same_request_whatever_its_note() {
+    let mut core = ThreadCore::new_in_memory("th_1");
+    let path = "/internal/threads/th_1/create";
+    let mut create = |note: Option<&str>| {
+        let mut body = create_body(true);
+        if let Some(note) = note {
+            body["context"] = json!(note);
+        }
+        let request = request("POST", path, "usr_1", Some("idk_1"), body);
+        api::handle(&mut core, &request, NOW)
+    };
+    let first = create(Some("Agreed so far"));
+    assert_eq!(first.status, 201);
+    assert_eq!(create(Some("Agreed since")), first);
+    assert_eq!(create(None), first);
 }
