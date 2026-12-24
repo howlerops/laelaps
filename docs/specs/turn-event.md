@@ -340,6 +340,18 @@ These cases are not spelled out by ACP; `AcpTurnMapper` implements them and they
   event; the closing terminal snapshot keeps the last 128 KiB of output so it fits §2.
 - **Invalid ids**: ACP tool-call ids outside the Id pattern are hashed to `tc_<hash>`; permission
   options with an invalid `optionId` are dropped.
+- **Runner notes** (M1A-018a): a note the runner adds to the open run, not something the agent
+  said, is one whole assistant message (`TextMessageStart`, `TextMessageContent`,
+  `TextMessageEnd`), after any open message is closed, so the agent's next chunk opens a message
+  of its own (`AcpTurnMapper::on_runner_note`). No new variant: every client already shows text
+  messages. The one note today: when a session re-attached with `session/resume` or
+  `session/load` fails its prompt because the agent has no history for it (Teumi accepts any id
+  at `session/load` and only says "nothing to resume" at the prompt), the runner opens a fresh
+  `session/new`, stores it for the thread, adds "<agent> couldn't continue the earlier
+  conversation after the workspace restarted, so this message started a new session. The
+  workspace's files are unchanged." (the app's name for the agent, else "The agent") and sends
+  the same prompt there once, inside the same run. Any other prompt error, or a failure of that
+  retry, ends the run with `RunError` as usual.
 
 ## 5. Tasks, runs and ordering rules
 

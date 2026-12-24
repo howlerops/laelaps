@@ -197,6 +197,36 @@ impl Reattacher {
         })
     }
 
+    /// Replaces `thread_id`'s stored session with a fresh `session/new` (same `cwd` and
+    /// `mcp_servers` a first prompt would use), stored as active. For an agent that accepted
+    /// `session/resume` or `session/load` but then said it has no history for the session (see
+    /// [`agent_has_no_history`]). The answer is [`Attach::New`].
+    pub async fn start_fresh<H: ClientHandler>(
+        &self,
+        client: &AcpClient<H>,
+        thread_id: &str,
+        harness: &str,
+        cwd: &Path,
+        mcp_servers: &[McpServer],
+    ) -> Result<Attached, ReattachError> {
+        let stale = self.store.session_for_thread(thread_id)?;
+        let response = client
+            .new_session_response(cwd, mcp_servers.to_vec())
+            .await?;
+        if let Some(stale) = stale {
+            self.attached
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&stale.session_id);
+        }
+        self.record(thread_id, harness, &response.session_id, cwd)?;
+        Ok(Attached {
+            session: response.session_id.clone(),
+            how: Attach::New,
+            response: Some(response),
+        })
+    }
+
     /// Re-attaches if needed (see [`Reattacher::ensure_session`]), then sends the prompt.
     pub async fn prompt<H: ClientHandler>(
         &self,
@@ -237,6 +267,51 @@ impl Reattacher {
             .unwrap_or_else(PoisonError::into_inner)
             .insert(session.0.to_string());
         Ok(())
+    }
+}
+
+/// What agents say, in a prompt's JSON-RPC error, when they accepted `session/resume` or
+/// `session/load` for a session id but hold no history for it. Lower case; matched as
+/// substrings of the lower-cased message.
+///
+/// - Teumi (`teumi acp`, v0.1.8 to v0.1.16): `session/load` accepts any id and binds it lazily,
+///   then the first `session/prompt` fails with code -32000 and "session <id> has no events —
+///   nothing to resume; …" (teumi-core `Engine::run_task_resuming_with_attachments`), because
+///   the id the client stored is Teumi's ACP handle, not its own session id.
+const NO_HISTORY_PHRASES: &[&str] = &["nothing to resume"];
+
+/// Whether a failed prompt says the agent has no history for the session it was sent to (see
+/// [`NO_HISTORY_PHRASES`]): only a JSON-RPC error from the agent, whatever its code, whose
+/// message holds one of the phrases. Add other agents' wording to that list.
+pub fn agent_has_no_history(error: &ClientError) -> bool {
+    let ClientError::Rpc { message, .. } = error else {
+        return false;
+    };
+    let message = message.to_lowercase();
+    NO_HISTORY_PHRASES
+        .iter()
+        .any(|phrase| message.contains(phrase))
+}
+
+/// The note a thread gets when its message went to a fresh session because the agent could not
+/// continue the re-attached one. `agent` is the harness's display name, if known.
+pub fn fresh_session_note(agent: Option<&str>) -> String {
+    let agent = agent.unwrap_or("The agent");
+    format!(
+        "{agent} couldn't continue the earlier conversation after the workspace restarted, so \
+         this message started a new session. The workspace's files are unchanged."
+    )
+}
+
+/// The display name of a harness id, as the app shows it (ui/hub.ts `AGENTS`), or `None` for
+/// one the app has no name for.
+pub fn harness_display_name(harness: &str) -> Option<&'static str> {
+    match harness {
+        "teumi" => Some("Teumi"),
+        "claude-code" => Some("Claude Code"),
+        "omp" => Some("oh-my-pi"),
+        "codex" => Some("Codex"),
+        _ => None,
     }
 }
 
@@ -320,4 +395,40 @@ pub fn rfc3339(ms: u64) -> String {
         rem % 3600 / 60,
         rem % 60
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rpc(code: i64, message: &str) -> ClientError {
+        ClientError::Rpc {
+            code,
+            message: message.to_owned(),
+        }
+    }
+
+    #[test]
+    fn no_history_is_matched_by_the_agents_wording_only() {
+        assert!(agent_has_no_history(&rpc(
+            -32000,
+            "session error: session 0f3c has no events — nothing to resume; check the id"
+        )));
+        assert!(agent_has_no_history(&rpc(-32603, "Nothing To Resume")));
+        assert!(!agent_has_no_history(&rpc(-32000, "rate limited")));
+        assert!(!agent_has_no_history(&rpc(
+            -32000,
+            "a prompt is already running"
+        )));
+        assert!(!agent_has_no_history(&ClientError::Closed));
+    }
+
+    #[test]
+    fn the_note_names_the_agent_where_the_app_has_a_name() {
+        assert!(fresh_session_note(harness_display_name("teumi")).starts_with("Teumi couldn't"));
+        assert!(
+            fresh_session_note(harness_display_name("gemini")).starts_with("The agent couldn't")
+        );
+        assert!(fresh_session_note(None).ends_with("The workspace's files are unchanged."));
+    }
 }
