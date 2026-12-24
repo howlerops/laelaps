@@ -26,6 +26,9 @@ use crate::threads::ApiError;
 use crate::uiprofile::secrets::looks_secret;
 use crate::workspaces::repos::{valid_owner, valid_repo_name};
 
+pub mod home;
+#[cfg(test)]
+mod home_tests;
 pub mod note;
 #[cfg(target_arch = "wasm32")]
 pub mod routes;
@@ -46,7 +49,8 @@ pub const SUGGESTION_TTL_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 
 const COLUMNS: &str = "e.id, e.project, e.kind, e.state, e.title, e.body, e.user_id, \
      u.display_name AS by_name, e.agent, e.thread_id, e.task_id, e.message_id, e.replaces, \
-     e.replaced_by, e.version, e.created_at_ms, e.updated_at_ms";
+     e.replaced_by, e.version, e.created_at_ms, e.updated_at_ms, e.remote_rev, e.synced_version, \
+     e.theirs, e.sync_error, e.by_name AS from_name";
 
 /// Whether shared context is on, from the value of [`SWITCH_VAR`] and the dev fixtures.
 pub fn enabled(var: Option<&str>, dev_fixtures: bool) -> bool {
@@ -98,8 +102,28 @@ pub(crate) fn checked_words(title: &str, body: &str) -> Result<(String, String),
 
 /// One entry as the routes answer it.
 fn entry_json(row: &Row) -> Result<Value, DbError> {
-    let by = opt_text(row, "user_id")?
-        .map(|id| json!({ "id": id, "name": row.get("by_name").cloned().unwrap_or(Value::Null) }));
+    // The author of an entry that came from knowledge-ops, else the person who kept it here.
+    let by = match (opt_text(row, "from_name")?, opt_text(row, "user_id")?) {
+        (Some(name), id) => json!({ "id": id, "name": name }),
+        (None, Some(id)) => json!({
+            "id": id,
+            "name": row.get("by_name").cloned().unwrap_or(Value::Null),
+        }),
+        (None, None) => Value::Null,
+    };
+    let theirs: Value = opt_text(row, "theirs")?
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or(Value::Null);
+    let sync_error = opt_text(row, "sync_error")?;
+    let home = if !theirs.is_null() {
+        "both_changed"
+    } else if sync_error.is_some() {
+        "refused"
+    } else if int(row, "version")? > int(row, "synced_version")? {
+        "waiting"
+    } else {
+        "saved"
+    };
     Ok(json!({
         "id": text(row, "id")?,
         "project": text(row, "project")?,
@@ -117,6 +141,9 @@ fn entry_json(row: &Row) -> Result<Value, DbError> {
         "version": int(row, "version")?,
         "created_at_ms": int(row, "created_at_ms")?,
         "updated_at_ms": int(row, "updated_at_ms")?,
+        "home": home,
+        "home_error": sync_error,
+        "theirs": theirs,
     }))
 }
 
@@ -403,7 +430,9 @@ impl<D: Db> Change<'_, D> {
         }
         check_version(body, &entry)?;
         let words = words(body, &entry)?;
-        self.write(id, &entry, &state, words, None).await?;
+        // One that came from knowledge-ops is sent back as the person who changed it.
+        let by = (state == "kept" && entry["by"]["id"].is_null()).then_some(&*self.caller.user_id);
+        self.write(id, &entry, &state, words, by).await?;
         self.audit("context.edit", id, json!({ "project": entry["project"] }))
             .await?;
         find(self.db, self.caller, id).await
@@ -447,7 +476,8 @@ impl<D: Db> Change<'_, D> {
             .db
             .execute(
                 "UPDATE context_entries SET state = ?, kind = ?, title = ?, body = ?, \
-                 user_id = COALESCE(?, user_id), version = version + 1, updated_at_ms = ? \
+                 user_id = COALESCE(?, user_id), version = version + 1, updated_at_ms = ?, \
+                 sync_error = NULL \
                  WHERE id = ? AND org_id = ? AND version = ?",
                 &[
                     state.into(),
@@ -488,11 +518,13 @@ impl<D: Db> Change<'_, D> {
         let changed = self
             .db
             .execute(
-                "UPDATE context_entries SET state = ?, version = version + 1, updated_at_ms = ? \
+                "UPDATE context_entries SET state = ?, version = version + 1, updated_at_ms = ?, \
+                 user_id = COALESCE(user_id, ?), sync_error = NULL \
                  WHERE id = ? AND org_id = ? AND state = ?",
                 &[
                     to.into(),
                     self.now_ms.into(),
+                    Param::opt((!dismiss).then_some(self.caller.user_id.as_str())),
                     id.into(),
                     self.caller.org_id.as_str().into(),
                     from.into(),

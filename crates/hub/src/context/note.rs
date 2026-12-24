@@ -43,7 +43,7 @@ pub struct Kept {
     pub at_ms: i64,
 }
 
-fn date(ms: i64) -> String {
+pub(super) fn date(ms: i64) -> String {
     let full = protocol::turn_event::format_timestamp(u64::try_from(ms).unwrap_or_default());
     full.chars().take(10).collect()
 }
@@ -226,7 +226,7 @@ async fn kept(db: &impl Db, org_id: &str, projects: &[String]) -> Result<Vec<Kep
     let rows = db
         .query(
             &format!(
-                "SELECT e.id, e.project, e.kind, e.title, e.body, u.display_name AS by_name, \
+                "SELECT e.id, e.project, e.kind, e.title, e.body, COALESCE(e.by_name, u.display_name) AS by_name, \
                  e.updated_at_ms FROM context_entries e LEFT JOIN users u ON u.id = e.user_id \
                  WHERE e.org_id = ? AND e.project IN ({marks}) AND e.state = 'kept' \
                  AND e.kind IN ('decision', 'plan') \
@@ -327,7 +327,7 @@ pub async fn search(
     let rows = db
         .query(
             &format!(
-                "SELECT e.project, e.kind, e.title, e.body, u.display_name AS by_name, \
+                "SELECT e.project, e.kind, e.title, e.body, COALESCE(e.by_name, u.display_name) AS by_name, \
                  e.updated_at_ms FROM context_entries e LEFT JOIN users u ON u.id = e.user_id \
                  WHERE e.org_id = ? AND e.project IN ({marks}) AND e.state = 'kept'{filter} \
                  ORDER BY e.updated_at_ms DESC, e.id LIMIT {SEARCH_MAX}"
