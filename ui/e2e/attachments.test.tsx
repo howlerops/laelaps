@@ -5,7 +5,7 @@
 // checks that and stops (`--target tui`). nsh answers picks only headless; in a browser
 // (`--target web`) the real file dialog opens, so there each test checks the buttons and stops.
 import { expect, open, test } from "nsh/test";
-import { addHostedThread, api, base, machine as sharedMachine, session, storage, target, unique } from "./hubapi";
+import { addHostedThread, api, base, machine as sharedMachine, session, storage, tall, target, unique } from "./hubapi";
 
 const APP = "../App.tsx";
 const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x11, 0x22, 0x33]);
@@ -13,7 +13,7 @@ const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00
 async function openThread(files: { name: string; type: string; data: Uint8Array }[]) {
   const machine = await sharedMachine();
   const thread = (await addHostedThread(machine.machine_id, unique("Attach"))).thread_id;
-  const app = await open(APP, { storage: storage(await session()), network: "live" });
+  const app = await open(APP, { storage: storage(await session()), network: "live", ...tall });
   await app.waitFor(`id:session-${thread}`, { timeout: 15000 });
   await app.press(`id:session-${thread}`);
   await app.waitFor("label:Live", { timeout: 15000 });

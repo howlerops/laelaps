@@ -11,7 +11,7 @@
 // targets (`--target tui|web`) rcctl uploads the same bytes and sends the same prompt as the app
 // would, and every other step still goes through the app.
 import { expect, open, test } from "nsh/test";
-import { computer, owner, pairMachine, session, spoken, storage, target, unique } from "./hubapi";
+import { computer, owner, pairMachine, session, spoken, storage, tall, target, unique } from "./hubapi";
 
 const APP = "../App.tsx";
 
@@ -86,7 +86,7 @@ test(
 
     // 1. The terminal types; the phone finds the session the computer started and sees it.
     await type(USER[0]);
-    const app = await open(APP, { storage: storage(signedIn), network: "live" });
+    const app = await open(APP, { storage: storage(signedIn), network: "live", ...tall });
       await app.waitFor(`id:session-${thread}`, { timeout: 15000 });
     await app.press(`id:session-${thread}`);
     await app.waitFor("label:Live", { timeout: 15000 });
