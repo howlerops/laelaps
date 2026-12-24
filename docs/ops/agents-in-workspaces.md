@@ -262,6 +262,24 @@ stores the same credential under `openai-codex`.
 | Stop, then start | Gone (a stop after a wake deletes the sleep backups). Sign in again. |
 | A new workspace | Sign in again in it, or make it with `login_from` from a signed-in one to borrow that session. |
 
+## Tools you install are kept (M4-012a)
+
+What you or an agent install for the `harness` user outside the project goes to one kept tools
+folder, `/home/harness/.local`, which is in the sleep backup like `/workspace`:
+
+- `npm i -g` (`NPM_CONFIG_PREFIX`), `bun add -g` (`BUN_INSTALL`; Bun's cache is in
+  `~/.cache/bun`, not kept), `cargo install` (`CARGO_INSTALL_ROOT`), and anything you put in
+  `~/.local/bin` yourself.
+- `~/.local/bin` is first on the harness user's PATH, in the terminal and for every agent (the
+  runner starts agents through `env PATH=...` after `sudo`, whose `secure_path` would replace it).
+  The runner's own PATH never has it: the folder is the harness user's to write.
+- `CARGO_HOME` is `~/.cargo` for the harness user, so `cargo` can fetch crates (the image's
+  `/opt/cargo` is read-only to it). That cache is not kept.
+- Not kept: system packages (`apt` needs root, which the harness user has not), caches, and
+  anything else outside `/workspace` and the folders in the table below. A stop, then a start,
+  loses the kept folder too, as it does the project files.
+- It is backed up at every sleep, so a large install makes sleep and wake slower.
+
 ## Borrowing a ChatGPT sign-in (M4-009b)
 
 Jacob's decision (2026-12-22): "Copies borrow its sign-in". A workspace made with

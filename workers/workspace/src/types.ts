@@ -75,6 +75,16 @@ export const HUB_INTERNAL_HOST = "hub.internal";
 export const HUB_INTERNAL_URL = `http://${HUB_INTERNAL_HOST}`;
 
 /**
+ * The harness user's kept tools folder (M4-012a): what an agent or the person installs for
+ * themselves outside the project (`npm i -g`, `bun add -g`, `cargo install`, a binary dropped in
+ * `~/.local/bin`) goes here, and it is in SLEEP_DIRS, so it comes back after sleep and wake like
+ * the project files. Its `bin/` is first on the harness user's PATH (HARNESS_PATH), never on the
+ * runner's. The image ships nothing in it. It holds no credential by design, but it is the
+ * person's own disk like /workspace: never in a checkpoint and never in a copied setup.
+ */
+export const HARNESS_KEPT_TOOLS_DIR = "/home/harness/.local";
+
+/**
  * Sleep / wake (plan §4.3, M0-011). After `sleepAfterMs` with no activity the DO backs up these
  * directories, then stops the container. `wake` starts it again, restores them, and only then
  * lets the runner go on (it waits for WAKE_MARKER), so its tunnel resumes with the resume token
@@ -90,7 +100,27 @@ export const SLEEP_DIRS: readonly string[] = [
   "/home/harness/.teumi",
   "/home/harness/.config/teumi",
   "/home/harness/.config/laelaps/claude-driven",
+  HARNESS_KEPT_TOOLS_DIR,
 ];
+
+/**
+ * The harness user's PATH: the kept tools' `bin/` first, then the image's own
+ * (images/workspace/Dockerfile `ENV PATH`; the runner's `harness::HARNESS_PATH` is the same).
+ */
+export const HARNESS_PATH = `${HARNESS_KEPT_TOOLS_DIR}/bin:/opt/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`;
+/**
+ * Where installers put things for the harness user, so they land in the kept tools folder:
+ * npm's global prefix, Bun's global installs (its cache stays out, in ~/.cache), and
+ * `cargo install`'s root. CARGO_HOME (registry and git caches) is the harness user's own, which it
+ * can write (the image's /opt/cargo is read-only to it); it is not kept.
+ */
+export const HARNESS_TOOLS_ENV: Readonly<Record<string, string>> = {
+  NPM_CONFIG_PREFIX: HARNESS_KEPT_TOOLS_DIR,
+  BUN_INSTALL: HARNESS_KEPT_TOOLS_DIR,
+  BUN_INSTALL_CACHE_DIR: "/home/harness/.cache/bun",
+  CARGO_INSTALL_ROOT: HARNESS_KEPT_TOOLS_DIR,
+  CARGO_HOME: "/home/harness/.cargo",
+};
 
 /**
  * Where the other agents keep their state, their ChatGPT sign-in made in the workspace terminal
@@ -126,7 +156,7 @@ export const HARNESS_CODEX_HOME = "/home/harness/.codex";
  */
 export const SLEEP_PREPARE_SCRIPT = [
   "mkdir -p /workspace /home/runner/.sm",
-  `for d in /home/harness/.claude /home/harness/.config ${HARNESS_AGENT_DIRS.join(" ")} /home/harness/.config/laelaps ${HARNESS_DRIVEN_CLAUDE_DIR}; do [ -d "$d" ] || install -d -o harness -g harness -m 0700 "$d"; done`,
+  `for d in /home/harness/.claude /home/harness/.config ${HARNESS_AGENT_DIRS.join(" ")} /home/harness/.config/laelaps ${HARNESS_DRIVEN_CLAUDE_DIR} ${HARNESS_KEPT_TOOLS_DIR}; do [ -d "$d" ] || install -d -o harness -g harness -m 0700 "$d"; done`,
 ].join("; ");
 
 /**
