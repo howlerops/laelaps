@@ -95,6 +95,7 @@ jobs:
           npm run typecheck
           npm test
           bash scripts/test-collect-image-digests.sh
+          bash scripts/test-register-image-ci.sh
       - name: wrangler deploy --dry-run --env production (builds the image)
         working-directory: workers/workspace
         run: npx --no-install wrangler deploy --dry-run --env production --outdir "$RUNNER_TEMP/workspace-dry"

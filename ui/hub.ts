@@ -319,14 +319,14 @@ export const OPENAI_EGRESS = "@openai";
 /** The agents a workspace's task can run (M4-009a): the runner's harness ids. */
 export type AgentId = "claude-code" | "omp" | "codex" | "teumi";
 export const AGENTS: { id: AgentId; label: string }[] = [
+  { id: "teumi", label: "Teumi" },
   { id: "claude-code", label: "Claude Code" },
   { id: "omp", label: "oh-my-pi" },
   { id: "codex", label: "Codex" },
-  { id: "teumi", label: "Teumi" },
 ];
-/** The agent New workspace shows picked, and sends, until another is picked: Claude Code, on
- * the Claude plan's sign-in (M7-012c). */
-export const DEFAULT_AGENT: AgentId = "claude-code";
+/** The agent New workspace shows picked, and sends, until another is picked (M4-009f): Teumi, on
+ * the Claude plan's sign-in, the ChatGPT one or a Claude API key, as the hub's default. */
+export const DEFAULT_AGENT: AgentId = "teumi";
 /** The sign-ins an agent can run on (M4-009e): Claude Code on the Claude plan, Codex on ChatGPT,
  * oh-my-pi and Teumi on either. The Claude plan is used through each agent's own subscription path. */
 export const agentSignins = (agent: AgentId): SigninKind[] =>
@@ -629,4 +629,55 @@ export function workspaceFailure(error: unknown): string {
   if (error.status === 0) return error.message;
   const why = error.message && error.message !== `HTTP ${error.status}` ? `: ${error.message}` : "";
   return `The hub refused it (${error.status})${why}.`;
+}
+
+// ---- workspace images (M4-001e) --------------------------------------------------------------
+
+/** One registered workspace image version (`GET /v1/images`, client-api.md §5.14). */
+export type ImageVersion = { tag: string; digest?: string; created_at?: string; is_default: boolean };
+/** The org's image versions, newest first, and its default tag (null: none yet). */
+export type ImageList = { versions: ImageVersion[]; default: string | null };
+/** The image versions as read: being read, unreadable, or the answer. */
+export type ImagesRead = "checking" | "unknown" | ImageList;
+
+/** `GET /v1/images` (viewer): the versions CI registered, newest first, and the default. */
+export async function listImages(): Promise<ImageList> {
+  const answer = await request<{ versions?: unknown; default?: unknown } | null>("GET", "/v1/images");
+  const rows = Array.isArray(answer?.versions) ? (answer!.versions as Record<string, unknown>[]) : [];
+  const versions = rows
+    .filter((v) => v && typeof v.tag === "string")
+    .map((v) => ({
+      tag: v.tag as string,
+      ...(typeof v.digest === "string" ? { digest: v.digest } : {}),
+      ...(typeof v.created_at === "string" ? { created_at: v.created_at } : {}),
+      is_default: v.is_default === true,
+    }));
+  const tag = typeof answer?.default === "string" ? answer.default : null;
+  return { versions, default: tag };
+}
+
+/** `POST /v1/images/{tag}/default` (admin): new workspaces start this version from now on. */
+export async function makeDefaultImage(tag: string): Promise<ImageVersion> {
+  const answer = await request<{ version?: Record<string, unknown> } | null>("POST", `/v1/images/${encodeURIComponent(tag)}/default`, { key: true });
+  const v = answer?.version ?? {};
+  return { tag: typeof v.tag === "string" ? v.tag : tag, is_default: true, ...(typeof v.created_at === "string" ? { created_at: v.created_at } : {}) };
+}
+
+/** The newest registered version when it is not the default yet, else null. */
+export function newerImage(list: ImageList): ImageVersion | null {
+  const newest = list.versions[0];
+  return newest && newest.tag !== list.default ? newest : null;
+}
+
+/** What Settings says of the workspace image. */
+export function imageLine(read: ImagesRead): string {
+  if (read === "checking") return "Checking…";
+  if (read === "unknown") return "Couldn't check the image versions.";
+  if (!read.default) return read.versions.length > 0 ? "No default yet." : "No image registered yet.";
+  return `Default: ${read.default}`;
+}
+
+/** The list once `tag` is the default. */
+export function withDefault(list: ImageList, tag: string): ImageList {
+  return { default: tag, versions: list.versions.map((v) => ({ ...v, is_default: v.tag === tag })) };
 }
