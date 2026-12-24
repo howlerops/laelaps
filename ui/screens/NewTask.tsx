@@ -341,10 +341,10 @@ export function NewTask() {
                   <Choice testID={`row-repo-${at()}`} label="Repo" value={r().repo() || "Choose one"} mono={!!r().repo()} open={opened() === id()} onPress={() => toggle(id())}>
                     <Field
                       testID={`repo-${at()}`}
-                      label="Repo"
+                      label={repoList().length > 0 ? "Search your repos, or type owner/name" : "Type owner/name"}
                       value={r().repo()}
                       onChange={(v) => typeRepo(r(), v)}
-                      placeholder={repoList().length > 0 ? "Search your repos, or owner/name" : "owner/name"}
+                      placeholder="owner/name"
                       keyboardType="url"
                       mono
                     />

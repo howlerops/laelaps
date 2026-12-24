@@ -454,7 +454,10 @@ export function blocks(items: Item[], live: boolean): Block[] {
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-/** What folded steps came to: "3 steps: 1 command, 2 files read". */
+/** Whether a step has not ended (it runs, or waits for an answer). */
+export const isGoing = (item: Item) => item.kind === "tool" && going(item.status);
+
+/** What folded steps came to: "3 steps: 1 command, 2 files read"; a single one is just "1 command". */
 export function stepsLine(items: Item[]): string {
   const tools = items.filter((item) => item.kind === "tool");
   if (tools.length === 0) return items.some((item) => item.kind === "subagent") ? plural(items.filter((i) => i.kind === "subagent").length, "helper") : "Thought it over";
@@ -468,6 +471,7 @@ export function stepsLine(items: Item[]): string {
     [tools.filter((t) => t.status === "failed").length, "failed", "failed"],
   ] as [number, string, string][];
   const said = parts.filter(([n]) => n > 0).map(([n, one, many]) => plural(n, one, many));
+  if (tools.length === 1 && said.length > 0) return said.join(", ");
   return `${plural(tools.length, "step")}${said.length > 0 ? `: ${said.join(", ")}` : ""}`;
 }
 

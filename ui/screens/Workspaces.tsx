@@ -108,7 +108,7 @@ export function Workspaces() {
                 <ListRow
                   testID={`workspace-${w().workspace_id}`}
                   row={{
-                    title: w().name,
+                    title: w().workspace_id === computer()?.id ? "Your computer" : w().name,
                     subtitle: [presence().label, reposLine(w())].filter(Boolean).join(" · "),
                     status: presence().status,
                     statusLabel: presence().label,

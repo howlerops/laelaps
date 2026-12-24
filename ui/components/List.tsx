@@ -310,7 +310,7 @@ export function ListRow(props: {
           </If>
         </View>
         <Marks row={props.row} fields={props.fields} size="sm" where="after" />
-        <If when={props.chevron !== false && !props.task}>
+        <If when={props.chevron ?? !props.task}>
           <Icon name="chevron" tone="subtle" />
         </If>
       </BaseButton>

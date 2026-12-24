@@ -21,7 +21,7 @@ import {
   type Item,
   lineOf,
   outcomeOf,
-  stepsLine,
+  isGoing, stepsLine,
   stepWords,
 } from "../transcript";
 import { Icon } from "./Button";
@@ -203,7 +203,9 @@ function Fold(props: { testID: string; label: string; open: boolean; onPress: ()
 
 function Steps(props: { id: string; items: Item[]; live: boolean; open: boolean; onPress: () => void }) {
   const failed = () => props.items.filter((item) => item.kind === "tool").at(-1)?.status === "failed";
-  const glyph = () => (props.live ? "•" : failed() ? "✗" : "✓");
+  /** Not over yet: more may come, or its last step waits for an answer. */
+  const live = () => props.live || props.items.some(isGoing);
+  const glyph = () => (live() ? "•" : failed() ? "✗" : "✓");
   return (
     <Fold
       testID={props.id}
@@ -212,7 +214,7 @@ function Steps(props: { id: string; items: Item[]; live: boolean; open: boolean;
       onPress={props.onPress}
       line={
         <>
-          <Mark glyph={glyph()} tone={props.live ? undefined : failed() ? "text-destructive" : "text-done"} />
+          <Mark glyph={glyph()} tone={live() ? undefined : failed() ? "text-destructive" : "text-done"} />
           <Text class="flex-1 text-body leading-[1.5] text-muted-foreground">{stepsLine(props.items)}</Text>
         </>
       }

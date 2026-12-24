@@ -114,6 +114,10 @@ export function Computer() {
   const mine = () => s.sourceOf();
   const copies = () => cloud().filter((w) => w.workspace_id !== mine()?.workspace_id);
   const awake = () => copies().filter((w) => w.run_state === "running").length;
+  const tasksOn = (id: string) => {
+    const n = threads().filter((t) => t.machine_id === id).length;
+    return n === 1 ? "1 task" : `${n} tasks`;
+  };
   const own = () => machines().filter((m) => !isCloudId(m.machine_id));
   return (
     <View testID="computer-page" class="flex-1">
@@ -131,6 +135,8 @@ export function Computer() {
         </If>
         <ListGroup label="In the cloud" flat>
           <ListRow
+            task
+            chevron
             testID="workspaces-open"
             row={{ title: copies().length === 1 ? "1 task copy" : `${copies().length} task copies`, subtitle: awake() ? `${awake()} awake` : "All asleep" }}
             fields={["title", "subtitle"]}
@@ -138,6 +144,8 @@ export function Computer() {
           />
           <If when={!!mine()}>
             <ListRow
+              task
+              chevron
               testID="computer-details"
               row={{ title: "Details", subtitle: "Its size, what it can reach, and each agent's own sign-in" }}
               fields={["title", "subtitle"]}
@@ -149,10 +157,12 @@ export function Computer() {
           <Each of={own()} key={(m) => m.machine_id}>
             {(m) => (
               <ListRow
+                task
+                chevron
                 testID={`computer-machine-${m().machine_id}`}
                 row={{
                   title: machineName(m().machine_id),
-                  subtitle: [machinePresence(m()).label, `${threads().filter((t) => t.machine_id === m().machine_id).length} tasks`].join(" · "),
+                  subtitle: [machinePresence(m()).label, tasksOn(m().machine_id)].join(" · "),
                   status: machinePresence(m()).status,
                   statusLabel: machinePresence(m()).label,
                 }}
@@ -162,6 +172,8 @@ export function Computer() {
             )}
           </Each>
           <ListRow
+            task
+            chevron
             testID="device"
             row={{ title: own().length > 0 ? "Add another computer" : "Use your own computer too", subtitle: "Optional. Needs a small install" }}
             fields={["title", "subtitle"]}
