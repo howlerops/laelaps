@@ -1,0 +1,4 @@
+== nsh check
+✓ checked sm-mods (37.1s)
+✓ built the Rust crate sm-mods (48.6s)
+exit 0
