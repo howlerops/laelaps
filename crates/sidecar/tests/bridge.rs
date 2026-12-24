@@ -24,7 +24,7 @@ use sidecar::bridge::{
     Bridge, BridgeError, CommandFailure, CommandFeed, Config, MemoryCommands, MemorySink,
     SequentialGenerator, SinkItem,
 };
-use sidecar::store::{ManualClock, Store};
+use sidecar::store::{ManualClock, SessionState, Store};
 use tempfile::TempDir;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
@@ -959,4 +959,251 @@ async fn a_known_thread_resumes_its_session_after_a_restart() {
         store.task("tk_2").expect("read").expect("task").state,
         "completed"
     );
+}
+
+// ---- an agent with no history for a loaded session (Teumi, M1A-018a) ---------------------------
+
+/// What Teumi's `session/prompt` answers for an ACP id it bound at `session/load` but holds no
+/// events for (teumi-core `Engine::run_task_resuming_with_attachments`, v0.1.8 to v0.1.16).
+const TEUMI_NO_HISTORY: &str = "session error: session 0f3c has no events — nothing to resume; \
+                                check the id against `teumi --resume <id>` of a completed run";
+
+/// An agent played by hand like `teumi acp`: no `session/resume`, any id accepted at
+/// `session/load`, `session/new` answering `s_new_1`, `s_new_2`, …, and each `session/prompt`
+/// answered by the next of `replies`: `Ok(text)` streams `text` and ends the turn, `Err(message)`
+/// is a -32000 error. Every request the client sends goes to `seen`.
+async fn teumi_like_agent(
+    reader: tokio::io::ReadHalf<tokio::io::DuplexStream>,
+    mut writer: tokio::io::WriteHalf<tokio::io::DuplexStream>,
+    mut replies: VecDeque<Result<&'static str, &'static str>>,
+    seen: mpsc::UnboundedSender<Value>,
+) {
+    let mut lines = BufReader::new(reader).lines();
+    let mut sessions = 0;
+    while let Ok(Some(line)) = lines.next_line().await {
+        let message: Value = serde_json::from_str(&line).expect("client sends JSON");
+        let (Some(method), Some(id)) = (message["method"].as_str(), message.get("id")) else {
+            continue;
+        };
+        let _ = seen.send(message.clone());
+        let session = message["params"]["sessionId"].clone();
+        let answer = match method {
+            "initialize" => Ok(json!({ "protocolVersion": 1, "agentCapabilities": {} })),
+            "session/new" => {
+                sessions += 1;
+                Ok(json!({ "sessionId": format!("s_new_{sessions}") }))
+            }
+            "session/resume" => Err((-32601, "Method not found".to_owned())),
+            "session/load" => Ok(json!({})),
+            "session/prompt" => match replies.pop_front().expect("a reply for every prompt") {
+                Ok(text) => {
+                    let update = json!({ "jsonrpc": "2.0", "method": "session/update",
+                        "params": { "sessionId": session, "update": {
+                            "sessionUpdate": "agent_message_chunk",
+                            "content": { "type": "text", "text": text } } } });
+                    writer
+                        .write_all(format!("{update}\n").as_bytes())
+                        .await
+                        .expect("write update");
+                    Ok(json!({ "stopReason": "end_turn" }))
+                }
+                Err(message) => Err((-32000, message.to_owned())),
+            },
+            _ => Ok(json!({})),
+        };
+        let response = match answer {
+            Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
+            Err((code, message)) => {
+                json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
+            }
+        };
+        writer
+            .write_all(format!("{response}\n").as_bytes())
+            .await
+            .expect("write response");
+    }
+}
+
+/// A Teumi-like agent behind a bridge whose store already knows `th_1`, run by `harness` on the
+/// stored session `s_old` (as after a restart or cold wake), or a fresh store when `stored` is
+/// false. The state directory is returned to read the store afterwards.
+fn teumi_bridge(
+    harness: &str,
+    stored: bool,
+    replies: Vec<Result<&'static str, &'static str>>,
+) -> (Harness, mpsc::UnboundedReceiver<Value>, TempDir) {
+    let state = TempDir::new().expect("state dir");
+    let work = TempDir::new().expect("work dir");
+    if stored {
+        let store =
+            Store::open_with_clock(state.path(), Arc::new(ManualClock::new(T0))).expect("store");
+        let cwd = work.path().to_string_lossy();
+        store.upsert_thread("th_1", harness, &cwd).expect("thread");
+        store
+            .upsert_session("th_1", harness, "s_old", &cwd, SessionState::Active)
+            .expect("session");
+    }
+    let (client_io, agent_io) = tokio::io::duplex(1 << 16);
+    let (agent_r, agent_w) = tokio::io::split(agent_io);
+    let (seen_tx, seen) = mpsc::unbounded_channel();
+    tokio::spawn(teumi_like_agent(agent_r, agent_w, replies.into(), seen_tx));
+    let (client_r, client_w) = tokio::io::split(client_io);
+    let mut h = Harness::with_state(client_r, client_w, state.path(), work.path(), |_| {});
+    h._dirs = vec![work];
+    (h, seen, state)
+}
+
+/// `method(sessionId)` of every request the agent saw, `initialize` left out.
+fn calls(seen: &mut mpsc::UnboundedReceiver<Value>) -> Vec<String> {
+    let mut out = Vec::new();
+    while let Ok(message) = seen.try_recv() {
+        let method = message["method"].as_str().unwrap_or_default();
+        if method == "initialize" {
+            continue;
+        }
+        match message["params"]["sessionId"].as_str() {
+            Some(session) => out.push(format!("{method}({session})")),
+            None => out.push(method.to_owned()),
+        }
+    }
+    out
+}
+
+fn deltas(events: &[Envelope]) -> Vec<&str> {
+    events
+        .iter()
+        .filter_map(|e| match &e.event {
+            Event::TextMessageContent(c) => Some(c.delta.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn stored_session(state: &TempDir) -> String {
+    Store::open_with_clock(state.path(), Arc::new(ManualClock::new(T0)))
+        .expect("store")
+        .session_for_thread("th_1")
+        .expect("read")
+        .expect("the thread has a session")
+        .session_id
+}
+
+fn ended(envelope: &Envelope) -> bool {
+    is_success(envelope) || is_run_error(envelope)
+}
+
+#[tokio::test]
+async fn a_loaded_session_the_agent_has_no_history_for_is_replaced_and_the_prompt_resent() {
+    let (mut h, mut seen, state) =
+        teumi_bridge("teumi", true, vec![Err(TEUMI_NO_HISTORY), Ok("two")]);
+    h.prompt("th_1", "tk_1", "second message");
+    let stream = h.until(ended).await;
+    assert!(is_success(stream.last().expect("events")), "{stream:#?}");
+    assert_eq!(
+        deltas(&stream),
+        [
+            "Teumi couldn't continue the earlier conversation after the workspace restarted, so \
+             this message started a new session. The workspace's files are unchanged.",
+            "two"
+        ],
+        "one note, before the agent's reply"
+    );
+    assert_eq!(
+        stream
+            .iter()
+            .filter(|e| matches!(e.event, Event::RunStarted(_)))
+            .count(),
+        1,
+        "the retry stays in the task's run"
+    );
+    let log = h.finish().await;
+    assert_valid_log(&log);
+    assert_eq!(
+        calls(&mut seen),
+        [
+            "session/resume(s_old)",
+            "session/load(s_old)",
+            "session/prompt(s_old)",
+            "session/new",
+            "session/prompt(s_new_1)",
+        ]
+    );
+    assert_eq!(
+        stored_session(&state),
+        "s_new_1",
+        "the fresh session is stored"
+    );
+}
+
+#[tokio::test]
+async fn another_prompt_error_after_a_load_is_not_retried() {
+    let (mut h, mut seen, state) = teumi_bridge("teumi", true, vec![Err("rate limited")]);
+    h.prompt("th_1", "tk_1", "second message");
+    let stream = h.until(ended).await;
+    match &stream.last().expect("events").event {
+        Event::RunError(error) => assert!(error.message.contains("rate limited"), "{error:?}"),
+        other => panic!("expected RunError, got {other:?}"),
+    }
+    assert!(deltas(&stream).is_empty(), "no note: {stream:#?}");
+    let log = h.finish().await;
+    assert_valid_log(&log);
+    assert_eq!(
+        calls(&mut seen),
+        [
+            "session/resume(s_old)",
+            "session/load(s_old)",
+            "session/prompt(s_old)",
+        ]
+    );
+    assert_eq!(stored_session(&state), "s_old");
+}
+
+#[tokio::test]
+async fn a_retry_that_fails_too_ends_the_task_with_its_error_and_is_not_retried_again() {
+    // A harness the app has no display name for gets the neutral wording.
+    let (mut h, mut seen, _state) = teumi_bridge(
+        "agt_mock",
+        true,
+        vec![Err(TEUMI_NO_HISTORY), Err(TEUMI_NO_HISTORY)],
+    );
+    h.prompt("th_1", "tk_1", "second message");
+    let stream = h.until(ended).await;
+    match &stream.last().expect("events").event {
+        Event::RunError(error) => {
+            assert_eq!(error.code.as_deref(), Some("protocol"));
+            assert!(error.message.contains("nothing to resume"), "{error:?}");
+        }
+        other => panic!("expected RunError, got {other:?}"),
+    }
+    assert_eq!(
+        deltas(&stream),
+        [
+            "The agent couldn't continue the earlier conversation after the workspace restarted, \
+          so this message started a new session. The workspace's files are unchanged."
+        ]
+    );
+    let log = h.finish().await;
+    assert_valid_log(&log);
+    assert_eq!(
+        calls(&mut seen),
+        [
+            "session/resume(s_old)",
+            "session/load(s_old)",
+            "session/prompt(s_old)",
+            "session/new",
+            "session/prompt(s_new_1)",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_new_session_is_not_retried_on_a_no_history_error() {
+    let (mut h, mut seen, _state) = teumi_bridge("teumi", false, vec![Err(TEUMI_NO_HISTORY)]);
+    h.prompt("th_1", "tk_1", "first message");
+    let stream = h.until(ended).await;
+    assert!(is_run_error(stream.last().expect("events")), "{stream:#?}");
+    assert!(deltas(&stream).is_empty());
+    let log = h.finish().await;
+    assert_valid_log(&log);
+    assert_eq!(calls(&mut seen), ["session/new", "session/prompt(s_new_1)"]);
 }

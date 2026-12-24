@@ -234,6 +234,30 @@ for (const [size, at] of [["wide", wide], ["phone", phone]] as const) {
   });
 }
 
+test("the first sign-in goes on through the list's next reads while the new computer wakes", async () => {
+  // The home page is read again every 5 s; the computer takes longer than that to run.
+  let asked = 0;
+  const waking = { ...homeMade, run_state: "starting" };
+  const awake = () => asked > 0 && Date.now() - asked > 6500;
+  const app = await open(
+    "../App.tsx",
+    phone({
+      ...firstRun(() => false),
+      [`POST ${HUB}/v1/workspaces`]: () => {
+        asked = Date.now();
+        return { status: 201, body: { workspace: waking, runner: {} } };
+      },
+      [`GET ${HUB}/v1/workspaces`]: () => ({ body: { workspaces: asked ? [awake() ? homeMade : waking] : [] } }),
+      [`GET ${HUB}/v1/workspaces/ws_new`]: () => ({ body: awake() ? homeMade : waking }),
+      [`POST ${HUB}/v1/workspaces/ws_new/start`]: { status: 201, body: { workspace: waking, runner: {} } },
+    }),
+  );
+  await app.press("id:signin-claude-go");
+  await app.waitFor("text:Waking your computer…");
+  await app.waitFor("id:terminal-page-setup-token", { timeout: 20000 });
+  expect(posts(app, "/v1/workspaces").length).toBe(1);
+});
+
 test("the first visit can be skipped, and New task then asks for the sign-in in place", async () => {
   const app = await open("../App.tsx", phone(firstRun(() => false)));
   await app.press("id:setup-skip");
