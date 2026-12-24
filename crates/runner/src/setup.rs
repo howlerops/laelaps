@@ -51,9 +51,10 @@ impl Report {
         self.found.iter().find(|f| f.harness == "omp")
     }
 
-    /// The harness `sm` starts by default: the first one found in table order (omp first).
+    /// The harness `sm` starts by default: Teumi where it is installed, else the first one found
+    /// in table order (omp first) ([`harness::default_found`], M4-009f).
     pub fn default_harness(&self) -> Option<&Found> {
-        self.found.first()
+        harness::default_found(&self.found)
     }
 
     /// The next step `sm setup` takes.

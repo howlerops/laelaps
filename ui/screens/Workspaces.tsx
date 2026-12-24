@@ -14,7 +14,8 @@
 //                    Then a name, one or more repos (picked from the repos the connected GitHub
 //                    accounts reach, M6-001c, or typed as owner/name; a branch from the repo's list
 //                    or typed; an optional issue), an optional task prompt and the agent (M4-009a:
-//                    Claude Code, the default, sent with the task; oh-my-pi, Codex or Teumi), with
+//                    Teumi, the default since M4-009f, sent with the task; Claude Code, oh-my-pi or
+//                    Codex), with
 //                    whether its sign-in is ready (M4-009d: oh-my-pi and Teumi can instead run Claude
 //                    models on a Claude API key, saved once and never shown again; that workspace
 //                    gets the key's binding and no sign-in copy). The sign-in workspace is `login_from`; "Sign-ins
@@ -697,7 +698,7 @@ export function NewWorkspace() {
       message.set(
         needs().length === 1
           ? `${agentLabel(agent())} needs your ${KIND_NAME[kind]} sign-in first: press ${KIND_ACTION[kind]} above.`
-          : `${agentLabel(agent())} needs your Claude or ChatGPT sign-in first.`,
+          : `${agentLabel(agent())} needs your Claude or ChatGPT sign-in first: press ${KIND_ACTION.claude} or ${KIND_ACTION.chatgpt} above.`,
       );
       return;
     }
@@ -1101,9 +1102,9 @@ export function WorkspacePage(props: { id: string }) {
   /** On a Claude API key (M4-009d): Claude Code's sign-in is off here, and oh-my-pi and Teumi run
    * Claude models on the key. */
   const onKey = () => workspace()?.claude_api_key === true;
-  /** The agent a new task here runs when none is picked: Claude Code where its hosts are allowed
-   * and the workspace is not on a Claude API key, else oh-my-pi. */
-  const pickedAgent = (): AgentId => taskAgent() || (reachesClaude(workspace()) && !onKey() ? "claude-code" : "omp");
+  /** The agent a new task here runs when none is picked: Teumi (M4-009f), which runs on the
+   * Claude plan's sign-in, the ChatGPT one or the Claude API key. */
+  const pickedAgent = (): AgentId => taskAgent() || DEFAULT_AGENT;
   const newTask = async () => {
     const w = workspace();
     if (taskBusy() || !w) return;

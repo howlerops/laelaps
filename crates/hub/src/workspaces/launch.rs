@@ -26,8 +26,12 @@ use crate::workspace_do::credential::sandbox_machine_id;
 
 /// Most bytes in a task's prompt.
 pub const PROMPT_MAX_BYTES: usize = 32 * 1024;
-/// The agent a task runs with when it names none: the sandbox image's default harness.
-pub const DEFAULT_AGENT: &str = "omp";
+/// The agent a task runs with when it names none (M4-009f): Teumi, Laelaps's own agent
+/// (howlerops/teumi), in the image since M4-009a. It runs on the owner's copied Claude plan token
+/// (`sm claude-plan`, M4-009e), a borrowed ChatGPT sign-in (M4-009b) or a Claude API key bound on
+/// `api.anthropic.com` (M4-009d); a task with none of them is refused ([`require_model_key`]).
+/// Claude Code, oh-my-pi and Codex stay choices (`task.agent`).
+pub const DEFAULT_AGENT: &str = "teumi";
 /// Where the workspace's repos are, and where the task's agent runs.
 pub const WORKSPACE_PATH: &str = "/workspace";
 /// The variable a start or wake names the launch thread in for the runner, whose first task gets
@@ -36,9 +40,20 @@ pub const LAUNCH_THREAD_ENV: &str = "SM_LAUNCH_THREAD";
 /// The permission modes a thread may ask for (client-api.md §5.2), strictest first.
 pub const PERMISSION_MODES: [&str; 4] = ["plan", "default", "acceptEdits", "bypassPermissions"];
 
-/// The agent a task runs with when it names none and the workspace starts with its owner's
-/// Claude login (`login_from`, M4-008c): the unmodified Claude Code on that login.
+/// The agent that runs only on its owner's copied Claude login (`login_from`, M4-008c): the
+/// unmodified Claude Code. It was the default with `login_from` until M4-009f made Teumi the
+/// default everywhere ([`DEFAULT_AGENT`]).
 pub const LOGIN_AGENT: &str = super::login::CLAUDE_CODE_AGENT;
+
+/// The agent that is Teumi.
+pub const TEUMI_AGENT: &str = "teumi";
+
+/// Why a Teumi task is refused when it has nothing to run on (M4-009f): what to sign in to.
+pub const TEUMI_NEEDS_SIGN_IN: &str = "Teumi needs a sign-in to run on, and this workspace would \
+    have none: sign in to Claude (Sign in to Claude on New workspace, or program=setup-token in \
+    your sign-in workspace's terminal) or to ChatGPT (Sign in with ChatGPT, or program=codex-login \
+    there) and give login_from, or bind a Claude API key on api.anthropic.com in credentials, or \
+    pick another agent (task.agent) (docs/ops/agents-in-workspaces.md)";
 
 /// The model APIs a task's harness can work with (M4-008b): a workspace launched with a task must
 /// bind a model key to one of them (M4-004), unless its task runs Claude Code on the owner's
@@ -64,6 +79,15 @@ pub fn require_model_key<'h>(
     let Some(task) = task else {
         return Ok(());
     };
+    let hosts: Vec<&str> = hosts.into_iter().collect();
+    // M4-009f: Teumi, the default, runs on the copied Claude token, a borrowed ChatGPT sign-in or
+    // a Claude API key, and on nothing else: refused here rather than started to fail.
+    if task.agent == TEUMI_AGENT {
+        if login || chatgpt || hosts.contains(&super::claude_key::ANTHROPIC_HOST) {
+            return Ok(());
+        }
+        return Err(ApiError::invalid_request(TEUMI_NEEDS_SIGN_IN));
+    }
     if login && task.agent == LOGIN_AGENT {
         return Ok(());
     }
@@ -74,7 +98,7 @@ pub fn require_model_key<'h>(
     if chatgpt && super::login::CHATGPT_AGENTS.contains(&task.agent.as_str()) {
         return Ok(());
     }
-    if hosts.into_iter().any(|host| MODEL_HOSTS.contains(&host)) {
+    if hosts.iter().any(|host| MODEL_HOSTS.contains(host)) {
         return Ok(());
     }
     Err(ApiError::invalid_request(format!(
@@ -106,8 +130,7 @@ pub fn parse_task(value: Option<&Value>) -> Result<Option<Task>, ApiError> {
     parse_task_for(value, DEFAULT_AGENT)
 }
 
-/// [`parse_task`] with `default_agent` for a task that names none ([`LOGIN_AGENT`] when the
-/// workspace starts with its owner's Claude login).
+/// [`parse_task`] with `default_agent` for a task that names none.
 pub fn parse_task_for(
     value: Option<&Value>,
     default_agent: &str,

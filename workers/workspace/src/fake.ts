@@ -50,6 +50,12 @@ export class FakeSandbox implements SandboxPort {
   readonly borrowExit = new Map<string, number>();
   /** The real refresh token `sm openai-borrow token` prints (a fake; `store` rotates it). */
   refreshToken = "rt_fake_real_refresh_token_0";
+  /** The `sm setup-copy` calls (M4-008d): their arguments after `setup-copy`. */
+  readonly setupCalls: string[][] = [];
+  /** The exit code of the next `sm setup-copy` (then 0 again); 127 is an image without it. */
+  setupExit = 0;
+  /** What `sm setup-copy import` prints. */
+  setupOutput = '{"files":3,"skipped":1}\n';
 
   constructor(bucket?: Map<string, BackupHandle>) {
     this.backups = bucket ?? new Map();
@@ -138,8 +144,8 @@ export class FakeSandbox implements SandboxPort {
    * lines, `test -s <path>` finds `files`, `sh -c <script>` records the script and exits
    * `shExit` (then 0 again); `sm openai-borrow check|token` succeed while `files` has
    * CODEX_AUTH_FILE (`token` prints `refreshToken`), `store` takes `SM_OPENAI_REFRESH`'s refresh
-   * token as the new `refreshToken`, any verb's exit code can be set in `borrowExit`; anything
-   * else exits 127.
+   * token as the new `refreshToken`, any verb's exit code can be set in `borrowExit`;
+   * `sm setup-copy` exits `setupExit` and its imports print `setupOutput`; anything else exits 127.
    */
   async exec(
     cmd: string[],
@@ -165,6 +171,13 @@ export class FakeSandbox implements SandboxPort {
         return { exitCode, stdout: "", stderr: "" };
       }
       case "sm": {
+        if (args[0] === "setup-copy") {
+          this.setupCalls.push(args.slice(1));
+          const exitCode = this.setupExit;
+          this.setupExit = 0;
+          const prints = exitCode === 0 && args[1] !== "export";
+          return { exitCode, stdout: prints ? this.setupOutput : "", stderr: "" };
+        }
         if (args[0] !== "openai-borrow") return { exitCode: 127, stdout: "", stderr: "" };
         const verb = args[1] ?? "";
         this.borrowCalls.push({ args: args.slice(1), env: opts.env });

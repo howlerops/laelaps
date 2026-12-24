@@ -156,6 +156,7 @@ impl Workspace {
             credential_refresh: None,
             login_from: None,
             borrow_chatgpt: false,
+            copy_setup: false,
         }))
         .expect("start");
         Self { inner }

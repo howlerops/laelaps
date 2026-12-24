@@ -23,7 +23,7 @@ pub const EGRESS_LIMIT: usize = 64;
 const NAME_MAX: usize = 64;
 const COLUMNS: &str = "id, org_id, name, status, instance, egress, run_state, queued_at, \
     image_tag, created_at, repos, launch_thread_id, owner_user_id, login_from, borrows_chatgpt, \
-    EXISTS (SELECT 1 FROM workspace_credentials c WHERE c.org_id = workspaces.org_id \
+    copies_setup, EXISTS (SELECT 1 FROM workspace_credentials c WHERE c.org_id = workspaces.org_id \
     AND c.workspace_id = workspaces.id AND c.host = 'api.anthropic.com') AS claude_api_key";
 
 fn db_failure(error: DbError) -> ApiError {
@@ -225,6 +225,8 @@ fn to_json(row: &crate::db::Row) -> Value {
         "login_from": row.get("login_from"),
         // Whether it also borrows that workspace's ChatGPT session (M4-009b).
         "borrows_chatgpt": super::login::flag(row.get("borrows_chatgpt")),
+        // Whether each start also copies that workspace's settings files (M4-008d).
+        "copies_setup": super::login::flag(row.get("copies_setup")),
         // Whether it runs Claude models on a Claude API key bound on api.anthropic.com, and so
         // never on the Claude plan's sign-in (M4-009d).
         "claude_api_key": super::login::flag(row.get("claude_api_key")),
@@ -415,9 +417,11 @@ where
     // A copy of the caller's Claude login from another of their workspaces (M4-008c): theirs to
     // ask for only. The route checked that the source holds one.
     let login_from = super::login::parse(body.get("login_from"))?;
+    // M4-008d: with it, the source's settings files too, unless the body says no.
+    let copies_setup =
+        super::login::parse_copy_setup(body.get("copy_setup"), login_from.is_some())?;
     // M4-009d: the Claude plan's sign-in or a Claude API key, never both. Checked before the
-    // source is: a task with no agent here runs omp (or, with login_from, which is refused with a
-    // key anyway, Claude Code).
+    // source is: a task with no agent here runs Teumi (M4-009f), which may use either.
     super::claude_key::plan_or_key(
         login_from.is_some(),
         body.get("task")
@@ -446,14 +450,10 @@ where
             )));
         }
     }
-    // The task to launch with (M4-007b), checked before anything is written. With a copied login
-    // it runs Claude Code on it by default; any other harness needs a model key bound (M4-008b).
-    let default_agent = if login_from.is_some() {
-        super::launch::LOGIN_AGENT
-    } else {
-        super::launch::DEFAULT_AGENT
-    };
-    let task = super::launch::parse_task_for(body.get("task"), default_agent)?;
+    // The task to launch with (M4-007b), checked before anything is written. With no agent named
+    // it runs Teumi (M4-009f), which needs the copied Claude token, a borrowed ChatGPT sign-in or
+    // a Claude API key; the other harnesses need theirs (M4-008b).
+    let task = super::launch::parse_task_for(body.get("task"), super::launch::DEFAULT_AGENT)?;
     super::launch::require_model_key(
         task.as_ref(),
         credentials.iter().map(|(_, binding)| binding.host()),
@@ -482,8 +482,9 @@ where
     let egress_text = serde_json::to_string(&egress).unwrap_or_else(|_| "[]".to_owned());
     db.execute(
         "INSERT INTO workspaces (id, org_id, name, kind, owner_user_id, instance, egress, \
-         run_state, queued_at, repos, pending_task, login_from, borrows_chatgpt) VALUES (?, ?, ?, \
-         'cloud', ?, ?, ?, 'queued', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?, ?, ?, ?)",
+         run_state, queued_at, repos, pending_task, login_from, borrows_chatgpt, copies_setup) \
+         VALUES (?, ?, ?, 'cloud', ?, ?, ?, 'queued', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?, ?, \
+         ?, ?, ?)",
         &[
             workspace_id.into(),
             caller.org_id.as_str().into(),
@@ -495,6 +496,7 @@ where
             task_text.map_or(Param::Null, Param::Text),
             login_from.clone().map_or(Param::Null, Param::Text),
             Param::Int(i64::from(borrows_chatgpt)),
+            Param::Int(i64::from(copies_setup)),
         ],
     )
     .await
@@ -534,6 +536,7 @@ where
                 "task": task.is_some(),
                 "login_from": login_from,
                 "borrows_chatgpt": borrows_chatgpt,
+                "copies_setup": copies_setup,
             }),
         ),
     )
@@ -558,6 +561,7 @@ where
         sleep_after_ms,
         login_from,
         borrow_chatgpt: borrows_chatgpt,
+        copy_setup: copies_setup,
     };
     admit_and_start(
         db, machines, workspace, caller, run, limits, sources, now_ms, request_id,
@@ -633,6 +637,7 @@ where
         image: text("image_tag"),
         sleep_after_ms: None,
         borrow_chatgpt: login_from.is_some() && super::login::flag(row.get("borrows_chatgpt")),
+        copy_setup: login_from.is_some() && super::login::flag(row.get("copies_setup")),
         login_from,
     };
     admit_and_start(
@@ -659,6 +664,8 @@ struct Run<'a> {
     login_from: Option<String>,
     /// Whether the start also borrows its ChatGPT session (M4-009b).
     borrow_chatgpt: bool,
+    /// Whether the start also copies its settings files (M4-008d).
+    copy_setup: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -696,6 +703,7 @@ where
             crate::workspace_do::credential::workspace_object(&caller.org_id, source)
         }),
         borrow_chatgpt: run.borrow_chatgpt,
+        copy_setup: run.copy_setup,
     };
     let started = start_runner_with(
         db, machines, workspace, caller, id, options, now_ms, request_id,
@@ -721,6 +729,21 @@ where
                     ),
                 )
                 .await?;
+                // M4-008d: the settings files, when they came. Ids and counts only.
+                if let Some(setup) = started.start.setup.filter(|s| s.copied) {
+                    audit::record(
+                        db,
+                        &Event::by(
+                            caller,
+                            "workspace.setup_copied",
+                            "workspace",
+                            id,
+                            request_id,
+                            json!({ "from": source, "files": setup.files, "skipped": setup.skipped }),
+                        ),
+                    )
+                    .await?;
+                }
             }
             let row = row(db, &caller.org_id, id).await?;
             let mut out = json!({ "workspace": to_json(&row) });

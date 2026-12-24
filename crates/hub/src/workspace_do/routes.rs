@@ -295,7 +295,7 @@ async fn workspaces(State(env): State<AppState>, req: Request) -> Response {
             let agent = body.get("task").filter(|t| !t.is_null()).map(|task| {
                 task.get("agent")
                     .and_then(Value::as_str)
-                    .unwrap_or(crate::workspaces::launch::LOGIN_AGENT)
+                    .unwrap_or(crate::workspaces::launch::DEFAULT_AGENT)
             });
             logins = Some(
                 crate::workspaces::login::require_logins(
@@ -692,6 +692,7 @@ async fn runner_action(
                 github: Some(github.as_ref()),
                 login_from: None,
                 borrow_chatgpt: false,
+                copy_setup: false,
             };
             crate::workspace_do::credential::start_runner_with(
                 &db,

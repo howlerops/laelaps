@@ -138,13 +138,18 @@ pub struct RunnerStart {
 impl RunnerStart {
     /// The API answer. It holds no credential.
     pub fn to_json(&self) -> Value {
-        json!({
+        let mut out = json!({
             "machine_id": self.machine_id,
             "credential_expires_ms": self.expires_ms,
             "state": self.start.state,
             "image": self.start.image,
             "instance": self.start.instance,
-        })
+        });
+        // M4-008d: whether the source's settings files came, counts only.
+        if let Some(setup) = self.start.setup {
+            out["setup"] = json!(setup);
+        }
+        out
     }
 }
 
@@ -328,6 +333,7 @@ pub async fn start_runner(
         github: None,
         login_from: None,
         borrow_chatgpt: false,
+        copy_setup: false,
     };
     start_runner_with(
         db,
@@ -361,6 +367,8 @@ pub struct RunnerOptions<'a> {
     pub login_from: Option<String>,
     /// With `login_from` (M4-009b): the start also borrows the source's ChatGPT session.
     pub borrow_chatgpt: bool,
+    /// With `login_from` (M4-008d): the start also copies the source's settings files.
+    pub copy_setup: bool,
 }
 
 /// [`start_runner`] with the egress allowlist too (M4-002, `workspaces::create`).
@@ -384,6 +392,7 @@ pub async fn start_runner_with(
         github,
         login_from,
         borrow_chatgpt,
+        copy_setup,
     } = options;
     let sources = Sources {
         keys,
@@ -425,6 +434,7 @@ pub async fn start_runner_with(
         credentials: (!credentials.is_empty()).then_some(credentials),
         credential_refresh,
         borrow_chatgpt: borrow_chatgpt && login_from.is_some(),
+        copy_setup: copy_setup && login_from.is_some(),
         login_from,
     };
     let Issued {

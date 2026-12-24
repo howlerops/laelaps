@@ -69,7 +69,8 @@ pub struct SessionSpec {
     pub cwd: PathBuf,
     /// The session's name on the hub; `None`: a generated one.
     pub title: Option<String>,
-    /// The harness to run (`claude`, `opencode`, ...); `None`: the first one found.
+    /// The harness to run (`claude`, `opencode`, ...); `None`: Teumi where installed, else the
+    /// first one found (`harness::default_found`).
     pub harness: Option<String>,
 }
 
@@ -221,7 +222,7 @@ impl Embedded {
     pub async fn open_session(&self, spec: SessionSpec) -> Result<SessionInfo> {
         let agent = match &spec.harness {
             Some(name) => self.found.iter().find(|f| f.harness == name.as_str()),
-            None => self.found.first(),
+            None => crate::harness::default_found(&self.found),
         }
         .cloned()
         .ok_or_else(|| match &spec.harness {
