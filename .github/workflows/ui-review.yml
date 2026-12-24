@@ -1,0 +1,126 @@
+name: ui-review
+# Temporary, on the redesign's own branch: the terminal and browser app tests side by side. Removed before merge.
+on:
+  push:
+    branches: [claude/project-thread-17xn0p]
+permissions:
+  contents: read
+concurrency:
+  group: ui-review
+  cancel-in-progress: true
+jobs:
+  tui:
+    # M7-009: the nsh app (ui/) against a local hub (wrangler dev --local, DEV_FIXTURES=1, random
+    # per-run secrets), headless and in nsh's in-memory terminal host. Local only: no Cloudflare
+    # credentials are used or needed.
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CLOUDFLARE_API_TOKEN: ''
+      WRANGLER_SEND_METRICS: 'false'
+      NSH_VERSION: v0.9.0
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install lld
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq lld libssl-dev pkg-config
+      - name: Toolchain (from rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Install worker-build 0.8.7
+        uses: taiki-e/install-action@v2
+        with:
+          tool: worker-build@0.8.7
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install wrangler 4.154.0
+        run: npm install -g wrangler@4.154.0
+      - name: Install nsh
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+      # UX-005: the app's own nshm (ui/ext/sm-mods, the mod sandbox) makes nsh build the headless
+      # runner and the terminal host with it; nsh keeps those builds in ~/.nsh/builds.
+      - name: Cache nsh's builds of the app's Rust
+        uses: actions/cache@v4
+        with:
+          path: ~/.nsh/builds
+          key: nsh-builds-${{ runner.os }}-${{ env.NSH_VERSION }}-${{ hashFiles('ui/nsh.lock', 'ui/ext/**', 'crates/mod-sandbox/**') }}
+          restore-keys: nsh-builds-${{ runner.os }}-${{ env.NSH_VERSION }}-
+      - name: Type check
+        working-directory: ui
+        run: nsh --version && nsh check
+      - name: The app mark's files match its grids (ui/icons/laelaps-mark.json)
+        run: python3 ui/icons/gen-mark.py --check
+      - name: The service worker (node tests on fake browser objects)
+        run: node --test ui/sw.test.mjs
+      - name: The page's host module (node tests on fake browser objects)
+        run: node --test ui/web-host.test.mjs
+      - name: Package the app for the hub (fails loudly if nsh cannot)
+        run: SM_REQUIRE_UI=1 bash scripts/hub-assets.sh
+      - name: App tests in the terminal host
+        run: bash ui/e2e/run.sh --target tui
+
+  web:
+    # M7-009: the nsh app (ui/) against a local hub (wrangler dev --local, DEV_FIXTURES=1, random
+    # per-run secrets), headless and in nsh's in-memory terminal host. Local only: no Cloudflare
+    # credentials are used or needed.
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CLOUDFLARE_API_TOKEN: ''
+      WRANGLER_SEND_METRICS: 'false'
+      NSH_VERSION: v0.9.0
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install lld
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq lld libssl-dev pkg-config
+      - name: Toolchain (from rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Install worker-build 0.8.7
+        uses: taiki-e/install-action@v2
+        with:
+          tool: worker-build@0.8.7
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install wrangler 4.154.0
+        run: npm install -g wrangler@4.154.0
+      - name: Install nsh
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+      # UX-005: the app's own nshm (ui/ext/sm-mods, the mod sandbox) makes nsh build the headless
+      # runner and the terminal host with it; nsh keeps those builds in ~/.nsh/builds.
+      - name: Cache nsh's builds of the app's Rust
+        uses: actions/cache@v4
+        with:
+          path: ~/.nsh/builds
+          key: nsh-builds-${{ runner.os }}-${{ env.NSH_VERSION }}-${{ hashFiles('ui/nsh.lock', 'ui/ext/**', 'crates/mod-sandbox/**') }}
+          restore-keys: nsh-builds-${{ runner.os }}-${{ env.NSH_VERSION }}-
+      - name: Type check
+        working-directory: ui
+        run: nsh --version && nsh check
+      - name: The app mark's files match its grids (ui/icons/laelaps-mark.json)
+        run: python3 ui/icons/gen-mark.py --check
+      - name: The service worker (node tests on fake browser objects)
+        run: node --test ui/sw.test.mjs
+      - name: The page's host module (node tests on fake browser objects)
+        run: node --test ui/web-host.test.mjs
+      - name: Package the app for the hub (fails loudly if nsh cannot)
+        run: SM_REQUIRE_UI=1 bash scripts/hub-assets.sh
+      # M7-009a: the app's own tests in a headless Chrome (the runner's), as the hub's / serves it.
+      - name: App tests in a browser (headless Chrome)
+        working-directory: ui
+        run: |
+          for file in tests/*.test.ts tests/*.test.tsx; do
+            nsh test "$file" --target web --browser "$(command -v google-chrome || command -v chromium)"
+          done
+      # M7-009b: the hub tests (ui/e2e) in the same browser. The page is on nsh's dev server, another
+      # origin than the local hub; the hub allows loopback origins only with DEV_FIXTURES=1 (cors.rs).
+      - name: App tests against a local hub in a browser (headless Chrome)
+        run: bash ui/e2e/run.sh --target web --browser "$(command -v google-chrome || command -v chromium)"
+

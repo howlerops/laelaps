@@ -451,12 +451,13 @@ export function Session(props: { id: string }) {
             </Text>
           </If>
           <View class="min-h-8 flex-row items-center gap-3 px-1">
-            <MarkStrip />
+            {/* The hound also says the connection by itself, for a screen reader. */}
+            <View testID="connection" accessibilityLabel={connection()}>
+              <MarkStrip />
+            </View>
             <Text testID="standing" class={join("text-row", live() && waiting() ? "text-attention" : "text-muted-foreground")}>
               {standing()}
             </Text>
-            {/* For a screen reader, and the tests: the connection by itself. */}
-            <View testID="connection" accessibilityLabel={connection()} class="size-px" />
             <View class="flex-1" />
             {() =>
               model().task !== null ? (
