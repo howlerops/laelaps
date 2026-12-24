@@ -1115,15 +1115,15 @@ fn login_from_copies_the_owners_login_and_its_task_runs_claude_code_without_a_ke
     let detail: Value = serde_json::from_str(audit[0]["detail_json"].as_str().unwrap()).unwrap();
     assert_eq!(detail, json!({ "from": "ws_src" }));
 
-    // Another harness still needs a key, login or not.
-    let error = w
-        .create(
+    // omp and Teumi run on the copied Claude token too (M4-009e), with no model key.
+    for (id, agent) in [("ws_omp", "omp"), ("ws_teumi", "teumi")] {
+        w.create(
             &workspace(),
-            "ws_omp",
-            json!({ "name": "omp", "login_from": "ws_src", "task": { "prompt": "go", "agent": "omp" } }),
+            id,
+            json!({ "name": id, "login_from": "ws_src", "task": { "prompt": "go", "agent": agent } }),
         )
-        .expect_err("omp without a key");
-    assert_eq!(error.status, 400);
+        .unwrap_or_else(|e| panic!("{agent}: {e:?}"));
+    }
 }
 
 #[test]
@@ -1437,8 +1437,10 @@ fn the_source_must_hold_what_the_tasks_agent_needs() {
     let src = workspace();
     let logins =
         |agent: Option<&str>| block_on(hub::workspaces::login::require_logins(&src, agent));
-    // Claude token only.
+    // Claude token only. omp and Teumi run on it; Codex still needs ChatGPT.
     assert!(logins(Some("claude-code")).is_ok());
+    assert!(logins(Some("omp")).is_ok());
+    assert!(logins(Some("teumi")).is_ok());
     let no_chatgpt = logins(Some("codex")).unwrap_err();
     assert_eq!(no_chatgpt.status, 409);
     assert!(

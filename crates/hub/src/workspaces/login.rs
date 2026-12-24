@@ -95,12 +95,16 @@ const NO_CLAUDE_TOKEN: &str = "login_from: that workspace has no Claude token to
     terminal, sign in (program=login), then run program=setup-token, and keep it running or asleep";
 const NO_CHATGPT: &str = "login_from: that workspace has no ChatGPT sign-in of its own to lend. \
     Open its terminal, run program=codex-login, and keep it running or asleep";
+const NO_OMP_LOGIN: &str = "login_from: that workspace has neither a Claude token nor a ChatGPT \
+    sign-in. Open its terminal, run program=setup-token or program=codex-login, and keep it \
+    running or asleep";
 
 /// What the source's Workspace DO holds for a new workspace (M4-008c, M4-009b), checked against
 /// the agent the new workspace's task runs (`agent`, none for no task): `claude-code` needs the
-/// Claude token, Codex, oh-my-pi and Teumi a ChatGPT sign-in to borrow, and with no task either
-/// will do. `409` with what to do otherwise, `502` when the DO cannot say. Only yes or no comes
-/// back from the DO.
+/// Claude token, Codex a ChatGPT sign-in to borrow, oh-my-pi and Teumi either the Claude token
+/// (they run Claude models on it, M4-009e) or a ChatGPT sign-in, and with no task either will do.
+/// `409` with what to do otherwise, `502` when the DO cannot say. Only yes or no comes back from
+/// the DO.
 pub async fn require_logins(
     source: &impl WorkspaceControl,
     agent: Option<&str>,
@@ -114,7 +118,10 @@ pub async fn require_logins(
     })?;
     let missing = match agent {
         Some(CLAUDE_CODE_AGENT) if !kinds.claude => Some(NO_CLAUDE_TOKEN),
-        Some(agent) if CHATGPT_AGENTS.contains(&agent) && !kinds.chatgpt => Some(NO_CHATGPT),
+        Some("codex") if !kinds.chatgpt => Some(NO_CHATGPT),
+        Some(agent) if matches!(agent, "omp" | "teumi") && !kinds.chatgpt && !kinds.claude => {
+            Some(NO_OMP_LOGIN)
+        }
         None if !kinds.claude && !kinds.chatgpt => Some(
             "login_from: that workspace has nothing to copy: neither a Claude token \
              (program=setup-token) nor a ChatGPT sign-in (program=codex-login)",

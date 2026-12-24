@@ -100,8 +100,9 @@ credentials: the only user is the account's owner. So Laelaps:
    runner reads only to start `claude` with it;
 4. runs Claude Code (never the Agent SDK) for the tasks it launches, and only on the login of
    the workspace's owner, who is the only person who may start those tasks (the hub enforces it);
-5. keeps omp, the ACP adapter (built on the Agent SDK) and every other harness on a model key,
-   pointed away from the sign-in (`DRIVEN_CLAUDE_CONFIG_DIR`, crates/runner/src/harness/mod.rs).
+5. keeps the ACP adapter (built on the Agent SDK) on a model key, pointed away from the sign-in
+   (`DRIVEN_CLAUDE_CONFIG_DIR`). oh-my-pi and Teumi may run on the same setup token, through
+   `sm claude-plan`, which reads the token file and does not print it.
 
 "Advertised usage limits for Pro, Max, and Ultra plans assume ordinary, individual usage of
 Claude Code and the Agent SDK" (same page): many tasks at once count against Jacob's own plan
@@ -355,8 +356,9 @@ added later to a workspace that copies a sign-in, waits to launch a `claude-code
 a saved `setup-token` sign-in, and no Claude Code sign-in program (`login`, `setup-token`,
 `claude`, `continue`) in the terminal of a workspace with one. A Claude plan token
 (`sk-ant-oat…`) is refused as an `agent_api_key` (`PUT /v1/secrets/{name}`, `400`), and the app
-refuses it before it sends anything. Claude Code itself stays on the plan; oh-my-pi and Teumi
-run Claude models only on a key (docs/ops/agents-in-workspaces.md).
+refuses it before it sends anything. Claude Code, oh-my-pi and Teumi can all run on the plan's
+setup token; a key is the other way for oh-my-pi and Teumi, never beside the plan
+(docs/ops/agents-in-workspaces.md).
 
 ## OpenAI Codex CLI
 

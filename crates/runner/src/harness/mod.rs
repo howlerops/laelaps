@@ -365,6 +365,20 @@ pub fn spawn_command_with(mode: HostMode, found: &Found, cwd: &Path, keys: EdgeK
                 ],
                 crate::claude_code::CONFIG_DIR,
             )
+        } else if mode == HostMode::Sandbox
+            && !keys.anthropic
+            && matches!(found.harness, "omp" | "teumi")
+        {
+            // The setup token, when the workspace holds one, is read by `sm claude-plan` as the
+            // harness user (M4-009e). With no token file the harness starts as it is, on ChatGPT.
+            let sm = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("sm"));
+            let mut args = vec![
+                "claude-plan".into(),
+                "--".into(),
+                found.program.clone().into(),
+            ];
+            args.extend(found.args.iter().map(Into::into));
+            (sm.into_os_string(), args, DRIVEN_CLAUDE_CONFIG_DIR)
         } else {
             (
                 found.program.clone().into_os_string(),

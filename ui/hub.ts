@@ -327,9 +327,12 @@ export const AGENTS: { id: AgentId; label: string }[] = [
 /** The agent New workspace shows picked, and sends, until another is picked: Claude Code, on
  * the Claude plan's sign-in (M7-012c). */
 export const DEFAULT_AGENT: AgentId = "claude-code";
-/** The sign-in an agent runs on: Claude Code on the Claude plan's, the others on ChatGPT's. The
- * Claude plan's sign-in is Claude Code's only. */
-export const agentSignin = (agent: AgentId): SigninKind => (agent === "claude-code" ? "claude" : "chatgpt");
+/** The sign-ins an agent can run on (M4-009e): Claude Code on the Claude plan, Codex on ChatGPT,
+ * oh-my-pi and Teumi on either. The Claude plan is used through each agent's own subscription path. */
+export const agentSignins = (agent: AgentId): SigninKind[] =>
+  agent === "claude-code" ? ["claude"] : agent === "codex" ? ["chatgpt"] : ["claude", "chatgpt"];
+/** The sign-in named first for an agent, kept for callers that want one kind. */
+export const agentSignin = (agent: AgentId): SigninKind => agentSignins(agent)[0]!;
 export const agentLabel = (id: string | null | undefined) => AGENTS.find((a) => a.id === id)?.label ?? id ?? "";
 
 /** The agents that can run Claude models on a Claude API key (M4-009d): oh-my-pi and Teumi. Claude
@@ -354,7 +357,7 @@ export const usesClaudeKey = (form: Pick<WorkspaceForm, "agent" | "claudeKey">) 
 export type SecretRow = { name: string; kind: string; version?: number; hint?: string; updated_at_ms?: number };
 
 /** What is wrong with a typed Claude API key, or "" when it looks like one. A Claude plan token
- * (`sk-ant-oat…`, from `claude setup-token`) is refused: the plan's sign-in is Claude Code's only. */
+ * (`sk-ant-oat…`, from `claude setup-token`) is refused: a plan token is not an API key. */
 export function claudeKeyProblem(value: string): string {
   const key = value.trim();
   if (!key) return "Paste your Claude API key.";
