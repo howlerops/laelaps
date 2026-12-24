@@ -35,7 +35,8 @@ test("the home lists the question; the task asks it, and a yes answers it on the
   const title = unique("Allow edit");
   const { thread } = await approval("int_a", title);
   const app = await open(APP, { storage: storage(await session()), network: "live" });
-  await app.waitFor(`text:${title}`, { timeout: 15000 });
+  // The row's line is the question, then where the task works.
+  await app.waitFor(`text:/^${title}/`, { timeout: 15000 });
   await app.press(`id:open-${thread}`);
   await app.waitFor("id:answer-int_a-allow", { timeout: 15000 });
   // The question stands where a message is typed.
@@ -51,7 +52,8 @@ test("No in the task answers with the reject option and shows it resolved", asyn
   const title = unique("Deny edit");
   const { thread } = await approval("int_d", title);
   const app = await open(APP, { storage: storage(await session()), network: "live" });
-  await app.waitFor(`text:${title}`, { timeout: 15000 });
+  // The row's line is the question, then where the task works.
+  await app.waitFor(`text:/^${title}/`, { timeout: 15000 });
   await app.press(`id:open-${thread}`);
   await app.waitFor("id:approval-int_d", { timeout: 15000 });
   await app.press("id:answer-int_d-reject");
