@@ -218,6 +218,7 @@ fn start_req(instance: Option<InstanceType>) -> StartRequest {
         login_from: None,
         borrow_chatgpt: false,
         copy_setup: false,
+        fork_from: None,
     }
 }
 
@@ -282,6 +283,7 @@ fn start_defaults_the_instance_and_rejects_a_second_start() {
         login_from: None,
         borrow_chatgpt: false,
         copy_setup: false,
+        fork_from: None,
     })));
     assert_eq!(err.code, ErrorCode::InvalidArgument);
     assert_eq!(err.message, "image must be a non-empty string");

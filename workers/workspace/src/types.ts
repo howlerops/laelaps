@@ -353,6 +353,14 @@ export interface StartRequest {
    * without it, and the answer's `setup` says so.
    */
   copySetup?: boolean;
+  /**
+   * The DO name of the workspace this one is a fork of (M4-013a): before the runner starts its
+   * work, the DO asks that workspace's DO for its files (`exportFiles`: FORK_DIRS, the project
+   * files and the kept tools) and restores them into this container. The hub checked that both
+   * are the same person's, in one org. Sign-ins and settings come with `loginFrom` and
+   * `copySetup` as usual, never with the files. A source that is stopped fails the start.
+   */
+  forkFrom?: string;
 }
 /** What a start with `copySetup` did (M4-008d): counts only, never a path or a file's contents. */
 export interface SetupCopied {
@@ -368,6 +376,8 @@ export interface StartResponse {
   instance: InstanceType;
   /** Only with `copySetup`. */
   setup?: SetupCopied;
+  /** Only with `forkFrom`: how many of the source's directories were restored. */
+  forked?: { dirs: number };
 }
 
 export type StopRequest = Record<string, never>;
@@ -517,6 +527,23 @@ export interface ExportLoginRequest {
  * copier deletes once it has restored it; otherwise it is the source's own sleep backup, which
  * the copier must leave alone.
  */
+/**
+ * What a fork copies from its source (M4-013a): the project files and the kept tools folder, the
+ * person's own disk. Never the runner's state (`~/.sm`, the source's threads) and never an
+ * agent's or Claude Code's directory (sign-ins move only with `loginFrom`).
+ */
+export const FORK_DIRS: readonly string[] = ["/workspace", HARNESS_KEPT_TOOLS_DIR];
+/**
+ * A fork's copy of the source's files (M4-013a): backup handles in the shared R2 bucket, one per
+ * directory of FORK_DIRS the source has. `temporary`: backups made for this fork, which the fork
+ * deletes once it has restored them; otherwise they are the source's own sleep backups, which
+ * the fork must leave alone.
+ */
+export interface ExportFilesResponse {
+  handles: BackupHandle[];
+  temporary: boolean;
+}
+
 export interface ExportLoginResponse {
   handle: BackupHandle;
   temporary: boolean;

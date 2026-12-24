@@ -693,6 +693,7 @@ async fn runner_action(
                 login_from: None,
                 borrow_chatgpt: false,
                 copy_setup: false,
+                fork_from: None,
             };
             crate::workspace_do::credential::start_runner_with(
                 &db,

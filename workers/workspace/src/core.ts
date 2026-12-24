@@ -22,8 +22,11 @@ import {
   OPENAI_TOKEN_HOST,
   OPENAI_TOKEN_PATH,
   type BorrowRefreshResponse,
+  type ExportFilesResponse,
   type ExportLoginRequest,
   type ExportLoginResponse,
+  FORK_DIRS,
+  HARNESS_KEPT_TOOLS_DIR,
   type LoginStatusResponse,
   CREDENTIAL_PATH_LIMIT,
   type CredentialRule,
@@ -73,6 +76,8 @@ export interface LoginSource {
   /** Undefined where the runtime does not give a DO its name: the hub's checks stand alone then. */
   self: string | undefined;
   exportFrom(name: string, req?: ExportLoginRequest): Promise<Result<ExportLoginResponse>>;
+  /** Another workspace's files, for a fork of it (M4-013a): only backup handles come back. */
+  filesFrom(name: string): Promise<Result<ExportFilesResponse>>;
 }
 
 /**
@@ -440,18 +445,25 @@ export const BORROWER_REFUSED_PROGRAMS: ReadonlySet<string> = new Set(["codex-lo
  * workspace of its org. The hub, the only caller of `start`, has already checked that both are
  * the same person's (owner_user_id) in one org.
  */
-function loginFrom(v: unknown, logins: LoginSource | undefined): string | undefined {
+function loginFrom(v: unknown, logins: LoginSource | undefined, field = "loginFrom"): string | undefined {
   if (v === undefined) return undefined;
-  if (!logins) return bad("this workspace cannot copy a login");
+  if (!logins) return bad(field === "loginFrom" ? "this workspace cannot copy a login" : "this workspace cannot be a fork");
   const from = typeof v === "string" ? OBJECT_NAME.exec(v) : null;
-  if (!from) return bad("loginFrom must be a workspace's object name");
+  if (!from) return bad(`${field} must be a workspace's object name`);
   if (logins.self !== undefined) {
     const own = OBJECT_NAME.exec(logins.self);
-    if (!own || from[1] !== own[1]) return bad("loginFrom must be a workspace of the same org");
-    if (v === logins.self) return bad("loginFrom must be another workspace");
+    if (!own || from[1] !== own[1]) return bad(`${field} must be a workspace of the same org`);
+    if (v === logins.self) return bad(`${field} must be another workspace`);
   }
   return v as string;
 }
+
+/**
+ * Run in a source before a fork's backups (M4-013a): makes each of FORK_DIRS it lacks (a backup
+ * of a missing directory fails). The kept tools folder is made as harness, 0700, like
+ * SLEEP_PREPARE_SCRIPT does; one that exists is left as it is.
+ */
+export const FORK_PREPARE_SCRIPT = `mkdir -p /workspace; [ -d ${HARNESS_KEPT_TOOLS_DIR} ] || install -d -o harness -g harness -m 0700 ${HARNESS_KEPT_TOOLS_DIR}`;
 
 /** A refresh answer for a copy: `expires_in` the time still left on its access token. */
 function lend(answer: Record<string, unknown>, expiresAt: number | null, now: number): BorrowRefreshResponse {
@@ -542,6 +554,7 @@ export class WorkspaceCore {
       if (copySetup !== undefined && typeof copySetup !== "boolean") bad("copySetup must be a boolean");
       const setupWanted = copySetup === true;
       if (setupWanted && from === undefined) bad("copySetup goes with loginFrom");
+      const forkOf = loginFrom(o["forkFrom"], this.logins, "forkFrom");
       if (this.port.running) state("workspace is already running");
       const before = await this.load();
       if (before.sleptAt != null) state("workspace is asleep; call wake, or stop to forget the sleep");
@@ -567,18 +580,37 @@ export class WorkspaceCore {
           throw new ArgError("invalid_state", "cannot borrow the ChatGPT sign-in: the source lent none");
         }
       }
+      // A fork's files (M4-013a): asked for after the login, so a source without one fails first.
+      let files: ExportFilesResponse | undefined;
+      if (forkOf !== undefined && this.logins) {
+        const exported = await this.logins.filesFrom(forkOf).catch((err: unknown) => ({ ok: false, error: { code: "internal", message: message(err) } }) as const);
+        if (!exported.ok) {
+          if (copy?.temporary) await this.port.deleteBackup(copy.handle).catch(() => undefined);
+          throw new ArgError(exported.error.code === "internal" ? "internal" : "invalid_state", `cannot copy the workspace's files: ${exported.error.message}`);
+        }
+        files = exported.value;
+      }
       // The env (with the machine credential) goes to the container and nowhere else; the
-      // credentials go to the outbound handler's props and nowhere else (never stored).
+      // credentials go to the outbound handler's props and nowhere else (never stored). A fork's
+      // runner waits for the marker, as after a wake, until the files are in place.
+      const waits = files !== undefined && m === "runner";
+      const mainEnv = waits ? { ...(e ?? {}), [WAKE_MARKER_ENV]: WAKE_MARKER } : e;
       const outbound = outboundOf(allow ?? before.egress, rules, refresh, borrow ? from : undefined);
       let setup: SetupCopied | undefined;
       try {
-        await this.port.start({ image, instance: inst, mode: m, ...(e ? { env: e } : {}), ...(outbound ? { outbound } : {}) });
+        await this.port.start({ image, instance: inst, mode: m, ...(mainEnv ? { env: mainEnv } : {}), ...(outbound ? { outbound } : {}) });
+        for (const h of files?.handles ?? []) await this.port.restoreBackup(h);
         if (copy) setup = await this.importLogin(copy, borrow, setupWanted);
+        if (waits) {
+          const r = await this.port.exec(["touch", WAKE_MARKER], {});
+          if (r.exitCode !== 0) throw new SandboxPortError("sandbox_error", `touch ${WAKE_MARKER} exited ${r.exitCode}: ${r.stderr.trim()}`);
+        }
       } catch (err) {
-        if (copy && this.port.running) await this.port.stop().catch(() => undefined);
+        if ((copy || files) && this.port.running) await this.port.stop().catch(() => undefined);
         throw err;
       } finally {
         if (copy?.temporary) await this.port.deleteBackup(copy.handle).catch(() => undefined);
+        if (files?.temporary) for (const h of files.handles) await this.port.deleteBackup(h).catch(() => undefined);
       }
       const p = await this.load();
       await this.active({
@@ -591,7 +623,13 @@ export class WorkspaceCore {
         ...(copy ? { login: { present: copy.claude !== false, at: this.now(), chatgpt: false } } : {}),
         borrow: borrow ? { source: from as string } : null,
       });
-      return { state: "running", image, instance: inst, ...(setupWanted ? { setup: setup ?? { copied: false } } : {}) } as const;
+      return {
+        state: "running",
+        image,
+        instance: inst,
+        ...(setupWanted ? { setup: setup ?? { copied: false } } : {}),
+        ...(files ? { forked: { dirs: files.handles.length } } : {}),
+      } as const;
     });
   }
 
@@ -969,6 +1007,34 @@ export class WorkspaceCore {
       // Asleep, only Claude Code's settings can come (M4-008d): from this same backup, by the
       // copier's filter. The other agents' dirs hold sign-ins a copy must never unpack.
       return { handle: handle as BackupHandle, temporary: false, ...(setup ? { setup: "claude" as const } : {}) };
+    });
+  }
+
+  /**
+   * A copy of this workspace's files for a fork (M4-013a): FORK_DIRS, the project files and the
+   * kept tools. While it runs, a backup of each made for the fork (the fork deletes them once
+   * restored); while it sleeps, its own sleep backups of those directories (left alone). Stopped:
+   * the files went with the container. Never a sign-in or the runner's state. Does not count as
+   * activity. Only this Worker's DOs call it, DO to DO.
+   */
+  exportFiles(_req?: unknown): Promise<Result<ExportFilesResponse>> {
+    return this.guard(async () => {
+      if (this.port.running) {
+        await this.port.exec(["sh", "-c", FORK_PREPARE_SCRIPT], {}).catch(() => undefined);
+        const handles: BackupHandle[] = [];
+        try {
+          for (const dir of FORK_DIRS) handles.push(await this.port.backup(dir, "fork"));
+        } catch (err) {
+          for (const h of handles) await this.port.deleteBackup(h).catch(() => undefined);
+          throw err;
+        }
+        return { handles, temporary: true };
+      }
+      const p = await this.load();
+      if (p.sleptAt == null) state("the workspace to fork is stopped, and its files went with its container: start it first");
+      const handles = (p.sleepBackups ?? []).filter((h) => FORK_DIRS.includes(h.dir));
+      if (!handles.some((h) => h.dir === "/workspace")) state("the workspace to fork has no backup of its project files");
+      return { handles, temporary: false };
     });
   }
 

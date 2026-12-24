@@ -41,6 +41,7 @@ import {
   type WakeRequest,
   type WakeResponse,
   type ExportLoginRequest,
+  type ExportFilesResponse,
   type ExportLoginResponse,
   type LoginStatusRequest,
   type LoginStatusResponse,
@@ -157,6 +158,8 @@ export class WorkspaceDO extends DurableObject<Env> {
         // workspace's DO in this Worker for its login (M4-008c). Only a backup handle comes back.
         self: ctx.id.name,
         exportFrom: (name: string, req?: ExportLoginRequest) => env.WORKSPACE.getByName(name).exportLogin(req ?? {}),
+        // A fork's files (M4-013a): the source's DO makes backups or names its sleep backups.
+        filesFrom: (name: string) => env.WORKSPACE.getByName(name).exportFiles(),
       },
       {
         // Lending this workspace's ChatGPT session to copies (M4-009b): the hub checks each copy
@@ -233,6 +236,13 @@ export class WorkspaceDO extends DurableObject<Env> {
   }
   exportLogin(req?: ExportLoginRequest): Promise<Result<ExportLoginResponse>> {
     return this.core.exportLogin(req);
+  }
+  /**
+   * A fork's copy of this workspace's files (M4-013a): only another workspace's DO of this Worker
+   * calls it, DO to DO. Not on the HTTP surface.
+   */
+  exportFiles(): Promise<Result<ExportFilesResponse>> {
+    return this.core.exportFiles();
   }
   /**
    * A borrowing copy's ChatGPT refresh (M4-009b): only this Worker's outbound handler calls it,

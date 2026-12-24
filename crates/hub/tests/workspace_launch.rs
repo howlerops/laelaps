@@ -184,6 +184,8 @@ struct Workspace {
     borrows: RefCell<Vec<bool>>,
     /// The `copySetup` of each start, in order (M4-008d).
     copies: RefCell<Vec<bool>>,
+    /// The `forkFrom` of each start, in order (M4-013a).
+    forks: RefCell<Vec<Option<String>>>,
     /// When `loginStatus` says it last looked (M7-012c).
     checked_at: std::cell::Cell<Option<i64>>,
 }
@@ -208,6 +210,7 @@ impl WorkspaceControl for Workspace {
         self.login_from.borrow_mut().push(req.login_from.clone());
         self.borrows.borrow_mut().push(req.borrow_chatgpt);
         self.copies.borrow_mut().push(req.copy_setup);
+        self.forks.borrow_mut().push(req.fork_from.clone());
         self.inner.start(req).await
     }
     async fn login_present(&self) -> Result<bool, hub::workspace_do::WorkspaceError> {
@@ -305,6 +308,7 @@ fn workspace() -> Workspace {
         chatgpt: std::cell::Cell::new(false),
         borrows: RefCell::new(Vec::new()),
         copies: RefCell::new(Vec::new()),
+        forks: RefCell::new(Vec::new()),
         checked_at: std::cell::Cell::new(None),
     }
 }
@@ -1277,6 +1281,111 @@ fn copy_setup_false_copies_the_login_alone_and_copy_setup_needs_login_from() {
         assert!(error.message.contains("copy_setup"), "{}", error.message);
     }
     assert_eq!(w.count("SELECT COUNT(*) FROM workspaces"), before);
+}
+
+// ---- M4-013a: Fork ------------------------------------------------------------------------------
+
+#[test]
+fn fork_from_starts_with_the_sources_files_at_every_start_and_audits_ids_only() {
+    let w = world(Limits::default());
+    let _src = with_source(&w);
+    let ws = workspace();
+    let created = w
+        .create(
+            &ws,
+            "ws_fork",
+            json!({ "name": "fork", "fork_from": "ws_src" }),
+        )
+        .expect("create a fork");
+    assert_eq!(created.status(), 201);
+    // The DO is told only which workspace's DO to copy the files from: a name.
+    assert_eq!(*ws.forks.borrow(), [Some("org_acme:ws_src".to_owned())]);
+    // No sign-in comes with the files: that is login_from's.
+    assert_eq!(*ws.login_from.borrow(), [None]);
+    assert_eq!(created.to_json()["runner"]["forked"], json!({ "dirs": 2 }));
+    assert_eq!(w.row("ws_fork")["fork_from"], "ws_src");
+    assert_eq!(w.get("ws_fork")["fork_from"], "ws_src");
+    let audit = block_on(w.db.query(
+        "SELECT actor_user_id, target_id, detail_json FROM audit_log WHERE action = 'workspace.forked'",
+        &[],
+    ))
+    .unwrap();
+    assert_eq!(audit.len(), 1);
+    assert_eq!(audit[0]["actor_user_id"], "u_ann");
+    assert_eq!(audit[0]["target_id"], "ws_fork");
+    let detail: Value = serde_json::from_str(audit[0]["detail_json"].as_str().unwrap()).unwrap();
+    assert_eq!(detail, json!({ "from": "ws_src", "dirs": 2 }));
+    // Every start forks again: a stop loses the disk, as for any workspace.
+    w.stop(&ws, "ws_fork");
+    w.start(&ws, "ws_fork").expect("start again");
+    assert_eq!(ws.forks.borrow().len(), 2);
+    assert_eq!(
+        w.count("SELECT COUNT(*) FROM audit_log WHERE action = 'workspace.forked'"),
+        2
+    );
+    // With login_from and copy_setup too: the whole computer, files, settings and sign-ins.
+    let full = workspace();
+    w.create(
+        &full,
+        "ws_full",
+        json!({ "name": "full", "fork_from": "ws_src", "login_from": "ws_src" }),
+    )
+    .expect("a full copy");
+    assert_eq!(*full.forks.borrow(), [Some("org_acme:ws_src".to_owned())]);
+    assert_eq!(
+        *full.login_from.borrow(),
+        [Some("org_acme:ws_src".to_owned())]
+    );
+    assert_eq!(*full.copies.borrow(), [true]);
+    // A plain workspace is no fork.
+    let plain = workspace();
+    w.create(&plain, "ws_plain", json!({ "name": "plain" }))
+        .expect("plain");
+    assert_eq!(*plain.forks.borrow(), [None]);
+    assert!(w.get("ws_plain")["fork_from"].is_null());
+}
+
+#[test]
+fn only_the_sources_owner_may_fork_it_and_only_a_live_workspace_of_the_org() {
+    let w = world(Limits::default());
+    let _src = with_source(&w);
+    let before = w.count("SELECT COUNT(*) FROM workspaces");
+    let bob = principal("u_bob", Role::Admin);
+    let refused = create_as(
+        &w,
+        &bob,
+        &workspace(),
+        "ws_bob",
+        json!({ "name": "b", "fork_from": "ws_src" }),
+    )
+    .expect_err("not Bob's");
+    assert_eq!((refused.status, refused.code), (403, "forbidden"));
+    assert!(refused.message.contains("fork_from"), "{}", refused.message);
+    for (body, status) in [
+        (json!({ "name": "x", "fork_from": "ws_nope" }), 404),
+        (json!({ "name": "x", "fork_from": 7 }), 400),
+    ] {
+        let error = w
+            .create(&workspace(), "ws_x", body.clone())
+            .expect_err(&body.to_string());
+        assert_eq!(error.status, status, "{body}");
+        assert!(error.message.contains("fork_from"), "{}", error.message);
+    }
+    assert_eq!(w.count("SELECT COUNT(*) FROM workspaces"), before);
+    // An archived source cannot be forked.
+    block_on(w.db.execute(
+        "UPDATE workspaces SET status = 'archived' WHERE id = 'ws_src'",
+        &[],
+    ))
+    .unwrap();
+    let gone = w
+        .create(
+            &workspace(),
+            "ws_y",
+            json!({ "name": "y", "fork_from": "ws_src" }),
+        )
+        .expect_err("archived");
+    assert_eq!(gone.status, 404);
 }
 
 #[test]
