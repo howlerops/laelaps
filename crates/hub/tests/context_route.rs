@@ -5,43 +5,12 @@
 
 mod common;
 
-use std::process::Command;
 use std::time::{Duration, Instant};
 
+use common::cloud::{cloud_machine, event, send, task_token};
 use common::tunnel::Runner;
-use common::{dev_credential, http, http_as, serial, unique};
-use hub::workspace_do::credential::sandbox_machine_id;
-use protocol::turn_event::format_timestamp;
+use common::{dev_credential, http, http_as, serial};
 use serde_json::{Value, json};
-
-const ORG: &str = "org_dev";
-
-/// Runs `sql` on the hub's local D1.
-fn sql(sql: &str) {
-    let var = |name: &str| {
-        std::env::var(name)
-            .unwrap_or_else(|_| panic!("{name} is unset: run scripts/hub-test.sh context_route"))
-    };
-    let out = Command::new("wrangler")
-        .args(["d1", "execute", "DB", "--local", "--persist-to"])
-        .arg(var("HUB_PERSIST"))
-        .args(["--command", sql])
-        .current_dir(var("HUB_DIR"))
-        .output()
-        .expect("run wrangler");
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-}
-
-fn send(method: &str, path: &str, body: Value, status: u16) -> Value {
-    let key = unique("idk", "ctx");
-    let reply = http(method, path, true, Some(&key), Some(&body));
-    assert_eq!(reply.status, status, "{method} {path}: {}", reply.body);
-    reply.json()
-}
 
 fn get(path: &str) -> Value {
     let reply = http("GET", path, true, None, None);
@@ -49,31 +18,10 @@ fn get(path: &str) -> Value {
     reply.json()
 }
 
-fn event(thread: &str, task: &str, event: Value) {
-    let envelope = json!({
-        "v": 1, "seq": 0, "thread_id": thread, "task_id": task, "run_id": "run_1",
-        "ts": format_timestamp(common::now_ms()), "event": event,
-    });
-    let path = format!("/v1/dev/threads/{thread}/events");
-    let reply = http("POST", &path, true, None, Some(&envelope));
-    assert_eq!(reply.status, 200, "dev append: {}", reply.body);
-}
-
 #[test]
 fn a_cloud_task_starts_with_what_is_kept_searches_it_and_suggests_more() {
     let _guard = serial();
-    // The first machine of the dev org makes the org's row too.
-    let named = json!({ "name": unique("mch", "ctx") });
-    send("POST", "/v1/machines", named, 201);
-    let workspace = unique("ws", "ctx");
-    let machine = sandbox_machine_id(ORG, &workspace);
-    sql(&format!(
-        "INSERT INTO workspaces (id, org_id, name, kind, repos) VALUES ('{workspace}', '{ORG}', \
-         '{workspace}', 'cloud', '[{{\"repo\":\"Acme/Site\",\"dir\":\"site\",\"work_branch\":\"sm/ctx\"}}]'); \
-         INSERT INTO machines (id, org_id, name, kind, credential_hash) VALUES ('{machine}', \
-         '{ORG}', 'sandbox', 'sandbox', '{hash}');",
-        hash = "0".repeat(64)
-    ));
+    let machine = cloud_machine("Acme/Site");
     let entry = json!({ "kind": "decision", "title": "One price table", "body": "The page and the invoice read it.", "project": "acme/site" });
     let kept = send("POST", "/v1/context", entry, 201);
 
@@ -117,23 +65,12 @@ fn a_cloud_task_starts_with_what_is_kept_searches_it_and_suggests_more() {
         "tk_1",
         json!({ "type": "RunStarted", "reason": "prompt" }),
     );
-    let token = send(
-        "POST",
-        "/v1/dev/fleet/tokens",
-        json!({ "thread_id": thread, "task_id": "tk_1", "run_id": "run_1" }),
-        201,
-    );
+    let token = task_token(&thread, "tk_1");
     let search = json!({
         "jsonrpc": "2.0", "id": 1, "method": "tools/call",
         "params": { "name": "context_search", "arguments": { "query": "invoice" } },
     });
-    let found = http_as(
-        "POST",
-        "/mcp/fleet",
-        token["token"].as_str(),
-        None,
-        Some(&search),
-    );
+    let found = http_as("POST", "/mcp/fleet", Some(&token), None, Some(&search));
     let found = found.json()["result"]["structuredContent"].clone();
     assert_eq!(found["entries"][0]["title"], "One price table", "{found}");
 
@@ -185,6 +122,6 @@ fn a_cloud_task_starts_with_what_is_kept_searches_it_and_suggests_more() {
     );
 
     // A token of an agent is no person's session.
-    let agent = http_as("GET", "/v1/context", token["token"].as_str(), None, None);
+    let agent = http_as("GET", "/v1/context", Some(&token), None, None);
     assert_eq!(agent.status, 401, "{}", agent.body);
 }

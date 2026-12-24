@@ -885,7 +885,12 @@ fn teumi_is_found_as_its_native_acp_mode() {
         summary(&found),
         vec![
             ("codex", "codex-acp".to_owned(), strings(&[])),
-            ("teumi", "teumi".to_owned(), strings(&["acp"])),
+            (
+                "teumi",
+                "teumi".to_owned(),
+                // The read-only search asks nobody; the live check is hub/tests/context_teumi.rs.
+                strings(&["acp", "--allow", "mcp__fleet__context_search"]),
+            ),
         ]
     );
 }

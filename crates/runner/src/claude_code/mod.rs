@@ -139,7 +139,7 @@ pub const MODES: [(&str, &str); 5] = [
 
 /// The arguments of the headless `claude` for one session (headless docs and the CLI reference):
 /// stream-json both ways, `--verbose` (stream-json output needs it), the permission mode,
-/// approvals through [`APPROVE_TOOL`], only the MCP servers in `mcp_config` (so a repo's own
+/// approvals through [`APPROVE_TOOL`] for all but the hub's read-only search, only the MCP servers in `mcp_config` (so a repo's own
 /// `.mcp.json` does not start servers the runner did not pass), and `--session-id` for a new
 /// session or `--resume` for one Claude Code already has.
 pub fn claude_args(mode: &str, session: &str, resume: bool, mcp_config: &str) -> Vec<String> {
@@ -154,6 +154,8 @@ pub fn claude_args(mode: &str, session: &str, resume: bool, mcp_config: &str) ->
         mode,
         "--permission-prompt-tool",
         APPROVE_TOOL,
+        "--allowedTools",
+        crate::harness::CONTEXT_SEARCH_TOOL,
         "--strict-mcp-config",
         "--mcp-config",
         mcp_config,
@@ -281,7 +283,10 @@ mod tests {
         );
         assert!(joined.contains("--permission-mode acceptEdits"));
         assert!(joined.contains(&format!("--permission-prompt-tool {APPROVE_TOOL}")));
-        assert!(joined.contains("--strict-mcp-config --mcp-config {}"));
+        // The hub's read-only search asks nobody, and nothing else is allowed ahead.
+        assert!(joined.contains(
+            "--allowedTools mcp__fleet__context_search --strict-mcp-config --mcp-config {}"
+        ));
         assert!(joined.ends_with(&format!("--session-id {id}")));
         assert!(
             claude_args("default", &id, true, "{}")

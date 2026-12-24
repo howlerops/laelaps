@@ -1,9 +1,11 @@
 //! Helpers shared by the live hub suites (M2B-014c): plain HTTP against `HUB_URL`, the dev
-//! fixture routes, a minimal WebSocket client and runner ([`tunnel`]), and a fake push service
-//! with a browser's subscription keys ([`push`]). Each suite uses some of them.
+//! fixture routes, a minimal WebSocket client and runner ([`tunnel`]), a fake push service
+//! with a browser's subscription keys ([`push`]), and a cloud workspace with a task ([`cloud`]).
+//! Each suite uses some of them.
 
 #![allow(dead_code)]
 
+pub mod cloud;
 pub mod push;
 pub mod tunnel;
 
