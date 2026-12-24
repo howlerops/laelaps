@@ -82,6 +82,19 @@ test("the account menu has Members, Notifications and Sign out", async () => {
   await app.waitFor("text:Email me a link");
 });
 
+test("an open menu stays through the list's next read, with nothing signed in for cloud work yet", async () => {
+  const app = await open("../App.tsx", { storage: storage(), network: { ...network, [`GET ${HUB}/v1/workspaces`]: { body: { workspaces: [] } } }, width: 390, height: 844 });
+  const reads = () => (app.requests() as { method: string; url: string }[]).filter((r) => r.method === "GET" && r.url === `${HUB}/v1/machines`).length;
+  await app.waitFor("text:Not signed in yet");
+  await app.press("id:account");
+  await app.waitFor("id:notifications");
+  const before = reads();
+  for (let i = 0; i < 80 && reads() === before; i++) await app.wait(100);
+  expect(reads() > before).toBe(true);
+  await app.wait(200);
+  expect(app.shows("id:notifications")).toBe(true);
+});
+
 test("the appearance setting is kept, and dark is the default", async () => {
   const app = await open("../App.tsx", { storage: storage(), network, width: 1440, height: 900 });
   await app.press("id:settings");
