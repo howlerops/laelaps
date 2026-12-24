@@ -6234,6 +6234,101 @@ items:
       - 'cargo test -p hub --lib secrets'
       - 'cargo test -p runner --test discovery'
       - 'cd ui && nsh test tests/workspaces.test.ts tests/workspace-screens.test.tsx'
+  - id: M4-008d
+    title: 'Copy my setup: a login_from copy also gets its source''s settings files, never a credential'
+    milestone: M4
+    phase: P4
+    owner: worker
+    deps: [M4-008c, M4-009b]
+    status: done
+    blocked_on: null
+    evidence: 'Jacob 2026-12-24 15:33Z: "The ideal for this app is that we should be authing using that plan like it''s a computer and just copying it as other computers"; the build thread''s plan, first step "Copy my setup" (settings files, no rotating credentials); 16:08Z "we should get the full new setup built and out before I test again". Built: runner sm setup-copy export|import|import-claude (crates/runner/src/setup_copy.rs), an allowlist of paths under /home/harness: .claude/settings.json (env, apiKeyHelper, awsAuthRefresh, awsCredentialExport, gcpAuthRefresh, otelHeadersHelper, forceLoginMethod, forceLoginOrgUUID removed), .claude/keybindings.json, .claude/CLAUDE.md, .claude/{agents,commands,skills,output-styles}/, .gitconfig and .config/git/{config,ignore} ([credential] sections and credential-like keys removed), .codex/{config.toml,AGENTS.md,prompts/}, .omp/agent/{config.yml,config.yaml,AGENTS.md,SYSTEM.md,RULES.md,PERSONALITY.md,skills/,agents/,rules/}, .config/teumi/{config.toml,agents/}. Left out on purpose: .credentials.json and laelaps/ (sign-ins), ~/.claude.json (account identity, project state, MCP servers with env/headers: MCP config there is not copied), .claude/plugins and session state, Codex auth.json, omp agent.db and models.yml, Teumi env and mcp-trust.json, all of ~/.teumi (no settings there; read from the read-only clones of omp 19.6.1 pi-utils dirs.ts / config-file.ts / discovery and teumi-cli config.rs, mcp_trust.rs, teumi-core auth.rs). Filter on both sides: regular files and dirs only (symlinks skipped, nothing written through a symlink), 1 MiB a file, 16 MiB / 2,000 files / depth 10 a copy, a file with a secret-shaped run (sk-ant-, sk-proj-, sk-<32 alnum>, ghp_/gho_/ghu_/ghs_/ghr_, github_pat_, glpat-, xox[bpa]-, AIza, AKIA/ASIA, private key block) skipped; JSON/TOML/YAML skipped whole on a credential-like key (env, auth, cookie, *token, *secret, *password, *apikey, *headers, *credential(s), *privatekey, *authorization, extraheader, bearer). Output is counts only. Workspace Worker: ExportLoginRequest.setup; a running source stages sm setup-copy export into /run/laelaps-login-export/setup inside the login export (best effort: a failure removes it and exports the login alone), a lending source the same in its borrow export, an asleep source answers setup: claude (its own sleep backup of ~/.claude); StartRequest.copySetup (with loginFrom only), the copy runs sm setup-copy import (or import-claude) on the restored export before the login''s import script deletes it, and StartResponse.setup is {copied, files?, skipped?}; never fails the start. Hub: POST /v1/workspaces copy_setup (missing or null: true with login_from, false without; true without login_from 400; non-boolean 400), stored as workspaces.copies_setup (migration 0048), read back as copies_setup, sent at every start (create and POST .../start, owner-only like login_from), runner.setup in the answer, audit workspace.setup_copied {from, files, skipped} when copied. Tests: runner setup_copy 9 unit tests (keys, secret shapes, Claude settings filter, TOML/YAML, gitconfig, export then import on disk with every left-out path checked, import-claude, no write through a destination symlink, usage); workers/workspace test/setup.test.ts 15 (staging, failure, asleep, lending, copy import order and counts, image without setup-copy, borrowing copy, odd counts dropped, bad args), vitest 226 passed, typecheck clean; hub workspace_launch 2 new (default on, every start, audit counts; copy_setup false and the 400s). Not run: a real copy on a deployed workspace (needs the new image and Jacob''s go), so the allowlist is from docs and source, not from his actual files.'
+    paths:
+      - 'crates/runner/src/setup_copy.rs'
+      - 'crates/runner/src/main.rs'
+      - 'workers/workspace/src/core.ts'
+      - 'workers/workspace/src/types.ts'
+      - 'workers/workspace/src/fake.ts'
+      - 'workers/workspace/test/setup.test.ts'
+      - 'crates/hub/migrations/0048_workspace_copies_setup.sql'
+      - 'crates/hub/src/workspaces/create.rs'
+      - 'crates/hub/src/workspaces/login.rs'
+      - 'crates/hub/src/workspace_do/mod.rs'
+      - 'crates/hub/src/workspace_do/credential.rs'
+      - 'crates/hub/src/workspace_do/fake.rs'
+      - 'crates/hub/tests/workspace_launch.rs'
+      - 'docs/ops/harness-login.md'
+      - 'docs/specs/client-api.md'
+    acceptance:
+      - 'A workspace made with login_from starts with the source''s allowlisted settings files, owned by harness, at every start, and never with a sign-in, token, key or ~/.claude.json'
+      - 'copy_setup false copies the login alone; copy_setup true without login_from is 400'
+      - 'A source or image that cannot make the copy still starts the workspace, and the answer says setup was not copied'
+    verify:
+      - 'cargo test -p runner --lib setup_copy'
+      - 'cd workers/workspace && npx vitest run test/setup.test.ts'
+      - 'cargo test -p hub --test workspace_launch'
+  - id: M4-001e
+    title: 'CI registers each pushed workspace image for every org; Settings makes the newest the default'
+    milestone: M4
+    phase: P4
+    owner: worker
+    deps: [M4-001d]
+    status: done
+    blocked_on: null
+    evidence: 'Until now a new image was registered only from Jacob''s Mac (scripts/register-image.sh with his hub session; the 2026-12-24 a111cca image waited on that). Built: workers/workspace/scripts/register-image-ci.sh, run by workspace-image.yml right after the push on main with only CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID (the old HUB_URL/SM_HUB_TOKEN step is gone): digest with the pinned crane v0.22.1 (sha256 checked, as deploy-workspace) and 5-minute pull credentials (masked, in a temporary DOCKER_CONFIG), SBOM to R2 at sm-workspace-backups/sboms/<tag>.spdx.json (SM_SBOM_BUCKET overrides), then one wrangler d1 execute: an image.register audit row per org without the tag and INSERT OR IGNORE INTO image_versions (org_id, tag, digest, sbom_r2_key) SELECT id ... FROM orgs; is_default never touched. Tag YYYY.MM.DD-<sha12> (UTC day of the step). No bind parameters in wrangler d1 execute, so the SQL is built only after sha ^[0-9a-f]{40}$, tag ^[0-9]{4}\.[0-9]{2}\.[0-9]{2}-[0-9a-f]{12}$, digest ^sha256:[0-9a-f]{64}$, bucket and env names matched. A tag registered before with another digest keeps it and exits 3. Fail safe: the workflow only warns (crane install or any step) and the push counts. scripts/test-register-image-ci.sh (fakes for wrangler and crane, the real hub schema in SQLite via python3): 22 checks pass (every org gets the version not as default, the old default stays, one audit row per org, idempotent rerun, another digest kept and reported, bad sha/digest/date refused before any R2 or D1 call, R2 failure stops before D1, no credentials, no SBOM); run in workspace-image.yml (every run) and deploy-workspace.yml. App: Settings > Organization > Workspace image, owners and admins only: the default tag (GET /v1/images) and, when the newest registered version is not it, Make newest the default (POST /v1/images/{tag}/default with an Idempotency-Key), then the new default and a note; ui/hub.ts listImages, makeDefaultImage, newerImage, imageLine, withDefault. scripts/register-image.sh: the pin-in-WORKSPACE_IMAGE_DIGESTS advice dropped (deploy-workspace keeps every org default startable since PR 123), still the manual fallback. Docs: docs/ops/hub.md Workspace image versions. Workflow YAML parsed with python yaml. UI tests written, not run (nsh is not installed here): tests/images.test.ts (pure helpers), tests/screens.test.tsx (the row and the button as owner, no button when newest is default, no row for a member); changed files type-checked with tsc --strict against a hand-typed nsh stub only (no new errors against a111cca). Not run: the workflow itself (it runs on merge), so the token''s R2 write and D1 write rights are assumed from deploy-hub''s migrations and the old cli image release step. Not done: the registration does not wait for the dispatched deploy-workspace, so a version made the default within a few minutes of its push may not start until that deploy ends (the row says so).'
+    paths:
+      - 'workers/workspace/scripts/register-image-ci.sh'
+      - 'workers/workspace/scripts/test-register-image-ci.sh'
+      - '.github/workflows/workspace-image.yml'
+      - '.github/workflows/deploy-workspace.yml'
+      - 'scripts/register-image.sh'
+      - 'ui/hub.ts'
+      - 'ui/screens/Settings.tsx'
+      - 'ui/tests/images.test.ts'
+      - 'ui/tests/screens.test.tsx'
+      - 'docs/ops/hub.md'
+    acceptance:
+      - 'After a push on main, the new image version is registered in every org without anyone''s Mac, and the default is unchanged'
+      - 'An owner or admin makes the newest version the default from Settings; members see no such row'
+      - 'A registration failure warns and never fails the image run'
+    verify:
+      - 'bash workers/workspace/scripts/test-register-image-ci.sh'
+      - 'cd ui && nsh test tests/images.test.ts tests/screens.test.tsx'
+      - 'the workspace-image log on main shows "registered <tag> for every org"'
+  - id: M4-009f
+    title: 'Teumi is the default agent, refused with what to sign in to when it has nothing to run on'
+    milestone: M4
+    phase: P4
+    owner: worker
+    deps: [M4-009d, M4-009b, M7-012c]
+    status: done
+    blocked_on: null
+    evidence: 'Jacob 2026-12-24 16:07Z: "can we make teumi the default harnes". Built: hub launch::DEFAULT_AGENT is teumi, used with or without login_from (create no longer picks claude-code for a copy; the A2A route asks the source for what Teumi needs); a teumi task is taken only with the copied Claude token, a borrowed ChatGPT sign-in or a Claude API key bound on api.anthropic.com, else 400 TEUMI_NEEDS_SIGN_IN naming Sign in to Claude, Sign in with ChatGPT, login_from, a Claude API key or another agent (an OpenAI or other model key is not one); with login_from from a source holding neither, 409 NO_TEUMI_LOGIN. Claude Code, omp and Codex unchanged as choices. Runner: harness::default_found (Teumi where installed, else the table''s order, omp first) for sm''s TUI, the desktop embed and sm doctor''s default; the table and the hello order unchanged, so a machine without Teumi works as before. App: DEFAULT_AGENT teumi, first in AGENTS; a workspace page''s new task defaults to Teumi; New workspace says before sending that Teumi needs the Claude or ChatGPT sign-in and names both buttons. Tests: hub workspace_launch teumi_is_the_default_... (three refused bodies, words checked, nothing written; on a Claude API key it runs as teumi), login_from''s default task now teumi and claude-code still runs on the copy; runner tui host teumi_is_the_default_where_it_is_installed; cargo test -p hub -p runner: 1094 passed, 0 failed; clippy -D warnings clean for hub and runner all targets and hub + a2a-worker on wasm32; cargo fmt. Hub wasm gzip (raw cargo wasm-release, custom sections stripped): 1,029,425 at a111cca, 1,029,436 here (+11); A2A Worker 892,041 to 894,944. UI tests updated, not run (nsh not installed): workspaces.test.ts, workspace-screens.test.tsx (first visit, the unfinished sign-in, the agent line, the key tests, a workspace''s new task); type-checked against a stub only. Not run: a live Teumi task (needs the new image as default and Jacob''s test).'
+    paths:
+      - 'crates/hub/src/workspaces/launch.rs'
+      - 'crates/hub/src/workspaces/create.rs'
+      - 'crates/hub/src/workspaces/login.rs'
+      - 'crates/hub/src/workspace_do/routes.rs'
+      - 'crates/hub/tests/workspace_launch.rs'
+      - 'crates/runner/src/harness/mod.rs'
+      - 'crates/runner/src/setup.rs'
+      - 'crates/runner/src/tui/host.rs'
+      - 'crates/runner/src/embed.rs'
+      - 'ui/hub.ts'
+      - 'ui/screens/Workspaces.tsx'
+      - 'ui/tests/workspaces.test.ts'
+      - 'ui/tests/workspace-screens.test.tsx'
+      - 'docs/ops/agents-in-workspaces.md'
+      - 'docs/ops/harness-login.md'
+      - 'docs/specs/client-api.md'
+    acceptance:
+      - 'A task that names no agent runs Teumi, in the hub and the app'
+      - 'A Teumi task with no Claude token, ChatGPT sign-in or Claude API key is refused before anything is written, naming what to sign in to'
+      - 'sm on a machine with Teumi starts it by default; without Teumi it keeps the old default'
+    verify:
+      - 'cargo test -p hub --test workspace_launch'
+      - 'cargo test -p runner --lib tui::host'
+      - 'cd ui && nsh test tests/workspaces.test.ts tests/workspace-screens.test.tsx'
   - id: M4-008
     title: 'Auto-allow presets evaluated in the sidecar'
     milestone: M4

@@ -955,7 +955,7 @@ M4-002 (repos: M4-003; launch with a task: M4-007b; a copied Claude login: M4-00
 
 | Route | Auth | Answer |
 | --- | --- | --- |
-| `POST /v1/workspaces` `{name, image?, instance?, egress?, sleep_after_ms?, credentials?, repos?, github?, task?, login_from?}` | admin; audited `workspace.create` (and `thread.create` for a task's thread, `workspace.login_copied` for a copied login) | `201 {workspace, runner, thread_id?, task_id?, launch_error?}` started, or `429 {error: "queued", position, workspace}` |
+| `POST /v1/workspaces` `{name, image?, instance?, egress?, sleep_after_ms?, credentials?, repos?, github?, task?, login_from?, copy_setup?}` | admin; audited `workspace.create` (and `thread.create` for a task's thread, `workspace.login_copied` for a copied login, `workspace.setup_copied` for copied settings) | `201 {workspace, runner, thread_id?, task_id?, launch_error?}` started, or `429 {error: "queued", position, workspace}` |
 | `GET /v1/workspaces` | viewer | `{workspaces: [...]}`, newest first, archived left out |
 | `GET /v1/workspaces/{id}` | viewer | one workspace |
 | `POST /v1/workspaces/{id}/start` | admin (a workspace with `login_from`: its owner) | as create: `201` (with `thread_id` and `task_id` when it launches the workspace's task) or `429` |
@@ -963,11 +963,13 @@ M4-002 (repos: M4-003; launch with a task: M4-007b; a copied Claude login: M4-00
 | `GET /v1/workspaces/{id}/signins` | the workspace's owner (M7-012c) | `{claude, chatgpt, checked_at}`, below |
 
 A workspace is `{workspace_id, name, status, instance, egress, run_state, image_tag, created_at,
-repos, machine_id, launch_thread_id, owner_user_id, login_from, borrows_chatgpt, claude_api_key}`.
+repos, machine_id, launch_thread_id, owner_user_id, login_from, borrows_chatgpt, copies_setup,
+claude_api_key}`.
 `owner_user_id` is who made it (M7-012c): only they may open its terminal or read its sign-ins. `machine_id` is its sandbox
 machine (the runner's, and the host of its threads); `launch_thread_id` is the thread of the task
 it was launched with, or `null`; `login_from` the workspace whose Claude login it copies (M4-008c),
 or `null`; `borrows_chatgpt` whether it also borrows that workspace's ChatGPT session (M4-009b);
+`copies_setup` whether each start also copies that workspace's settings files (M4-008d);
 `claude_api_key` whether it has a credential binding on `api.anthropic.com`, a Claude API key that
 oh-my-pi and Teumi run Claude models on (M4-009d, below), and so never the Claude plan's sign-in.
 
@@ -1034,16 +1036,18 @@ oh-my-pi and Teumi run Claude models on (M4-009d, below), and so never the Claud
   checked this way.
 - `task` (M4-007b): the workspace's first task, `{prompt, title?, agent?, permission_mode?}`;
   missing or `null` is none. `prompt` is text of 1 to 32 KiB (32,768 bytes), not blank; `title`
-  1-200 characters (trimmed); `agent` a harness id of 1-128 `[A-Za-z0-9_:.-]`, default
-  `claude-code` with `login_from` (the unmodified Claude Code on the owner's copied login), else
-  `omp` (the sandbox image's harness; `POST /v1/threads` has no default). The image's agents are
+  1-200 characters (trimmed); `agent` a harness id of 1-128 `[A-Za-z0-9_:.-]`, default `teumi`
+  (M4-009f, with or without `login_from`; `POST /v1/threads` has no default). The image's agents are
   `claude-code`, `omp`, `codex` (`codex-acp`) and `teumi` (`teumi acp`, M4-009a); the app's
   New workspace offers these four; `permission_mode` one of
   `plan`, `default`, `acceptEdits`, `bypassPermissions` (default `default`, capped by the runner's
-  own mode as for any thread). Anything else is `400` and nothing is written. A `claude-code` task
-  with `login_from` needs nothing more, nor does a `codex`, `omp` or `teumi` task on a workspace
-  that borrows its source's ChatGPT session (M4-009b); any other task needs a model key: a `credentials` binding
-  on `api.anthropic.com`, `api.openai.com`, `openrouter.ai` or
+  own mode as for any thread). Anything else is `400` and nothing is written. A `teumi` task (the
+  default) runs on the copied Claude token (`login_from`), a borrowed ChatGPT sign-in (M4-009b) or
+  a Claude API key bound on `api.anthropic.com`, and on nothing else: without one of them the
+  create is `400` ("Teumi needs a sign-in to run on ...", naming what to sign in to) and nothing is
+  written. A `claude-code` or `omp` task with `login_from` needs nothing more, nor does a `codex`
+  or `omp` task on a workspace that borrows its source's ChatGPT session; any other task needs a
+  model key: a `credentials` binding on `api.anthropic.com`, `api.openai.com`, `openrouter.ai` or
   `generativelanguage.googleapis.com`; without one the create is `400` and nothing is written.
   Once the workspace is
   started, the hub makes a thread on its sandbox machine (`machine_id`) exactly as
@@ -1081,8 +1085,8 @@ oh-my-pi and Teumi run Claude models on (M4-009d, below), and so never the Claud
   holds a ChatGPT sign-in of its own (`program=codex-login` in its terminal), the new workspace
   borrows that session for Codex, oh-my-pi and Teumi (`borrows_chatgpt: true`), and OpenAI's hosts
   (`@openai`) are added to `egress`. What the source must hold follows the task's agent:
-  `claude-code` (the default with `login_from`) the Claude token, `codex` the ChatGPT sign-in,
-  `omp` or `teumi` either one (they run Claude models on the copied token), no task either one
+  `claude-code` the Claude token, `codex` the ChatGPT sign-in, `omp` or `teumi` (the default)
+  either one (they run Claude models on the copied token), no task either one
   (`409` with what to do). The copy never holds the session's
   real refresh token: at every start the source (woken if asleep) makes the copy's files with a
   placeholder, `laelaps-borrowed:<source id>`, in its place, and the copy's outbound handler sends
@@ -1094,6 +1098,17 @@ oh-my-pi and Teumi run Claude models on (M4-009d, below), and so never the Claud
   (`409`) or another owner (`403`) stops its refreshes. The audit's `workspace.login_copied` adds
   `chatgpt: true`. In a borrowing copy the terminal refuses `codex-login`, `omp-login` and
   `teumi-login` (`400`: sign in on the source); `codex-status` and `teumi-status` still run.
+
+- `copy_setup` (M4-008d, docs/ops/harness-login.md "Copy my setup"): `true` or `false`, missing or
+  `null` is `true` with `login_from` and `false` without; `true` without `login_from` is `400`, and
+  so is anything but a boolean. With it, every start of the workspace also copies the source's
+  settings files (Claude Code's `settings.json` without its auth keys, `CLAUDE.md`, agents,
+  commands, skills and output styles; git's config; Codex's, oh-my-pi's and Teumi's settings, by
+  the runner's allowlist), never a credential, through the Workspace Worker as the token is; from
+  an asleep source only Claude Code's. Best effort: the start's `runner.setup` is `{copied: true,
+  files, skipped}` (counts only) or `{copied: false}` (an image or source that cannot make the
+  copy), and a copy is audited `workspace.setup_copied` `{from, files, skipped}`. The answer's
+  `runner` has no `setup` without `copy_setup`.
 
 - **The Claude plan or a Claude API key, never both** (M4-009d, docs/ops/agents-in-workspaces.md,
   "Claude models on a Claude API key"). The outbound handler sets a binding's header on its host
