@@ -112,8 +112,8 @@ test("New workspace sends the repos, the task and the sign-in, then opens the wo
     egress: ["@claude-code", "@openai"],
     repos: [{ repo: "acme/site", branch: "main", issue: 42 }],
     github: "github_app",
-    // The agent shown is the agent sent.
-    task: { prompt: "Fix the footer", agent: "claude-code" },
+    // The agent shown is the agent sent: Teumi, the default (M4-009f).
+    task: { prompt: "Fix the footer", agent: "teumi" },
     login_from: "ws_home",
   });
 });
@@ -168,9 +168,9 @@ for (const [size, at] of [["wide", wide], ["phone", phone]] as const) {
     expect(app.shows("id:login-from")).toBe(false);
     expect(app.shows("id:first-signin")).toBe(false);
     await app.waitFor("text:Your Claude and ChatGPT sign-ins are kept in a workspace of their own, home, made when you first sign in.");
-    // The default agent is Claude Code, and it says what it still needs.
-    expect(app.accessibility("id:workspace-agent-claude-code")?.selected).toBe(true);
-    await app.waitFor("text:Claude Code needs your Claude sign-in.");
+    // The default agent is Teumi (M4-009f), and it says what it still needs.
+    expect(app.accessibility("id:workspace-agent-teumi")?.selected).toBe(true);
+    await app.waitFor("text:Teumi needs your Claude or ChatGPT sign-in.");
     // Some of the form, then the sign-in.
     await app.type("id:workspace-name", "footer");
     await app.type("id:repo-1", "acme/site");
@@ -188,7 +188,7 @@ for (const [size, at] of [["wide", wide], ["phone", phone]] as const) {
     await app.waitFor("id:new-workspace-page");
     await app.waitUntil(() => signinState(app, "claude") === "Claude: Connected");
     await app.waitFor("text:Claude connected.");
-    await app.waitFor("text:Ready: Claude Code runs on your Claude plan sign-in.");
+    await app.waitFor("text:Ready: Teumi runs on your Claude plan sign-in.");
     // The form came back as it was, and the new workspace copies home's sign-in.
     await app.press("id:workspace-create");
     await app.waitUntil(() => posts(app, "/v1/workspaces").length === 2);
@@ -197,7 +197,7 @@ for (const [size, at] of [["wide", wide], ["phone", phone]] as const) {
       egress: ["@claude-code", "@openai"],
       repos: [{ repo: "acme/site" }],
       github: "github_app",
-      task: { prompt: "Fix the footer", agent: "claude-code" },
+      task: { prompt: "Fix the footer", agent: "teumi" },
       login_from: "ws_new",
     });
   });
@@ -215,9 +215,14 @@ test("back from a sign-in that did not finish says so, and offers it again", asy
   await app.waitFor("text:Claude sign-in didn't finish. Try again.");
   await app.waitUntil(() => signinState(app, "claude") === "Claude: Not connected");
   expect(app.shows("id:signin-claude-go")).toBe(true);
-  // A task for Claude Code is not sent without the sign-in.
+  // A task for Teumi, the default, is not sent without a sign-in, and it says which.
   await app.type("id:workspace-name", "footer");
   await app.type("id:workspace-prompt", "Fix the footer");
+  await app.press("id:workspace-create");
+  await app.waitFor("text:Teumi needs your Claude or ChatGPT sign-in first: press Sign in to Claude or Sign in with ChatGPT above.");
+  expect(posts(app, "/v1/workspaces").length).toBe(1);
+  // Claude Code needs the Claude one.
+  await app.press("id:workspace-agent-claude-code");
   await app.press("id:workspace-create");
   await app.waitFor("text:Claude Code needs your Claude sign-in first: press Sign in to Claude above.");
   expect(posts(app, "/v1/workspaces").length).toBe(1);
@@ -275,7 +280,7 @@ test("the agent picked says whether its sign-in is ready, and its sign-in is rig
   await app.press("id:workspaces-open");
   await app.press("id:workspace-new");
   await app.waitUntil(() => signinState(app, "claude") === "Claude: Connected");
-  await app.waitFor("text:Ready: Claude Code runs on your Claude plan sign-in.");
+  await app.waitFor("text:Ready: Teumi runs on your Claude plan sign-in.");
   expect(app.shows("id:agent-signin-go")).toBe(false);
   // Codex runs on ChatGPT's sign-in, which home does not hold.
   await app.press("id:workspace-agent-codex");
@@ -431,15 +436,15 @@ test("a new task here asks for the picked agent on the workspace's machine, and 
   await app.press("id:workspaces-open");
   await app.press("id:workspace-ws_codex");
   await app.waitFor("id:workspace-new-task");
-  // No Claude Code hosts here: oh-my-pi until another is picked.
-  await app.waitUntil(() => app.accessibility("id:task-agent-omp")?.selected === true);
-  await app.press("id:task-agent-teumi");
+  // Teumi until another is picked (M4-009f).
+  await app.waitUntil(() => app.accessibility("id:task-agent-teumi")?.selected === true);
+  await app.press("id:task-agent-codex");
   await app.type("id:task-prompt", "Fix the build");
   await app.press("id:task-start");
   await app.waitUntil(() => posts(app, "/v1/threads").length === 1);
   expect(JSON.parse(posts(app, "/v1/threads")[0].body ?? "{}")).toEqual({
     machine_id: "mch_ws_codex",
-    agent: "teumi",
+    agent: "codex",
     workspace: { path: "/workspace", spawn: "same_dir" },
     prompt: { parts: [{ type: "text", text: "Fix the build" }] },
   });
@@ -560,8 +565,11 @@ for (const [size, at] of [["wide", wide], ["phone", phone]] as const) {
     await app.press("id:workspace-new");
     await app.waitFor("id:workspace-name");
     await app.waitUntil(() => signinState(app, "claude") === "Claude: Connected");
-    // Claude Code (the default) has no key choice: it runs on the Claude plan's sign-in.
-    expect(app.shows("id:workspace-models")).toBe(false);
+    // Teumi, the default, may run on the key (M4-009f); Claude Code has no key choice: it runs on
+    // the Claude plan's sign-in.
+    await app.waitFor("id:workspace-models");
+    await app.press("id:workspace-agent-claude-code");
+    await app.waitUntil(() => !app.shows("id:workspace-models"));
     await app.press("id:workspace-agent-omp");
     await app.waitFor("id:workspace-models");
     expect(app.accessibility("id:models-chatgpt")?.selected).toBe(true);
@@ -662,7 +670,7 @@ for (const [size, at] of [["wide", wide], ["phone", phone]] as const) {
     );
     for (const program of ["login", "setup-token", "status"]) expect(app.shows(`id:terminal-${program}`)).toBe(false);
     await app.waitFor("id:workspace-models");
-    // A new task here runs oh-my-pi unless another agent is picked.
-    await app.waitUntil(() => app.accessibility("id:task-agent-omp")?.selected === true);
+    // A new task here runs Teumi unless another agent is picked (M4-009f).
+    await app.waitUntil(() => app.accessibility("id:task-agent-teumi")?.selected === true);
   });
 }
