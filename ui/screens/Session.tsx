@@ -274,9 +274,19 @@ export function Session(props: { id: string }) {
   const context = taskContext(props.id, () => contextOn() === true && inCloud());
   const drafting = signal<Draft | null>(null);
   // Read on opening and each time a run ends: that is when an agent's suggestions arrive.
+  // The hub stores them just after it says so, hence the second look.
+  let ran = false;
+  let again: ReturnType<typeof setTimeout> | undefined;
   effect(() => {
-    if (contextOn() && inCloud() && !model().task) untracked(() => void context.load());
+    if (!contextOn() || !inCloud()) return;
+    const busy = !!model().task;
+    if (!busy) {
+      untracked(() => void context.load());
+      if (ran) again = setTimeout(() => void context.load(), 4000);
+    }
+    ran = busy;
   });
+  cleanup(() => clearTimeout(again));
   const keepMessage = (item: Item) =>
     drafting.set({
       title: "Keep this",
