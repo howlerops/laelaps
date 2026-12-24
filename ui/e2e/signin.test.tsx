@@ -21,7 +21,7 @@ test("asking for a link shows check your email, for any address alike", async ()
 test("without the GitHub App's client id and secret the hub offers email only, and no GitHub button shows", async () => {
   const options = await api("GET", "/v1/auth/options");
   expect(options.status).toBe(200);
-  expect(options.body).toEqual({ email: true, github: false });
+  expect(options.body).toEqual({ email: true, github: false, github_off: "not_configured" });
   expect((await api("GET", "/v1/auth/github/authorize?state=x", { redirect: "manual" })).status).toBe(503);
   expect((await api("POST", "/v1/auth/github/token", { body: {} })).status).toBe(503);
   const app = await open(APP, { storage: storage(), network: "live" });

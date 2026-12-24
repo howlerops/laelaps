@@ -175,8 +175,26 @@ async fn signin(State(env): State<AppState>, req: Request) -> Response {
 }
 
 fn options(env: &Env, uri: &axum::http::Uri, headers: &HeaderMap) -> Response {
-    let github =
-        config(env, headers).is_ok_and(|config| config.hub_origin == request_origin(uri, headers));
+    let config = config(env, headers);
+    // A name that is saved but empty reads as missing to `configured`; say which it is (never the
+    // value): a pasted newline saved as the client secret looked exactly like no secret at all.
+    let blank = |name: &str| {
+        env.secret(name)
+            .map(|secret| secret.to_string())
+            .or_else(|_| env.var(name).map(|var| var.to_string()))
+            .is_ok_and(|value| value.trim().is_empty())
+    };
+    let github = match &config {
+        Err(_) if blank(CLIENT_ID_VAR) || blank(CLIENT_SECRET_VAR) => {
+            Err((github::GithubOff::SecretBlank, None))
+        }
+        Err(_) => Err((github::GithubOff::NotConfigured, None)),
+        Ok(config) if config.hub_origin != request_origin(uri, headers) => Err((
+            github::GithubOff::OtherAddress,
+            Some(config.hub_origin.as_str()),
+        )),
+        Ok(_) => Ok(()),
+    };
     let mut response = Json(github::options(
         header(headers, SIGNIN_EMAIL_HEADER).as_deref(),
         github,
@@ -214,7 +232,9 @@ async fn link(env: &Env, req: Request) -> Result<serde_json::Value, ApiError> {
 }
 
 async fn callback(env: &Env, req: &Request) -> Result<String, ApiError> {
-    let config = config(env, req.headers())?;
+    // The connected account's GitHub tokens are sealed with the master key (M6-001c).
+    let keys = crate::secrets::routes::keyring(env).await.ok().flatten();
+    let config = config(env, req.headers())?.with_keys(keys);
     let query = github::parse_query(req.uri().query().unwrap_or(""));
     let database = database(env)?;
     github::callback(&D1::new(&database), &config, &FetchGithub, &query, now_ms()).await

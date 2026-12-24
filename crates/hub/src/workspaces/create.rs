@@ -217,6 +217,8 @@ fn to_json(row: &crate::db::Row) -> Value {
             _ => Value::Null,
         },
         "launch_thread_id": row.get("launch_thread_id"),
+        // Who made it: only they may open its terminal or read its sign-ins (M7-012c).
+        "owner_user_id": row.get("owner_user_id"),
         // The workspace whose Claude login this one copies at each start (M4-008c), or null.
         "login_from": row.get("login_from"),
         // Whether it also borrows that workspace's ChatGPT session (M4-009b).
@@ -263,7 +265,9 @@ pub async fn get(db: &impl Db, caller: &Principal, workspace_id: &str) -> Result
 /// (M4-004), an object of binding id to `{host, paths, header, format?, source}` as
 /// `PUT .../credentials/{binding}` takes. `repos` lists the GitHub repos to clone (M4-003,
 /// [`super::repos`]); they add github.com and api.github.com to the egress allowlist, and
-/// `github` (a binding source) binds that credential to exactly those repos. `task` (M4-007b,
+/// `github` (a binding source) binds that credential to exactly those repos; for `github_app`
+/// each repo must be one the creator's own connected GitHub accounts can push to (M6-001c,
+/// `github::accounts`, `403` otherwise, checked before anything is written). `task` (M4-007b,
 /// [`super::launch`]) is stored on the row for [`super::launch::launch`] to start once the
 /// workspace runs. Admin; audited.
 #[allow(clippy::too_many_arguments)]
@@ -322,6 +326,7 @@ where
     W: WorkspaceControl,
 {
     caller.require(Role::Admin)?;
+    let sources: crate::credentials::Sources<'s> = keys.into();
     let name = body
         .get("name")
         .and_then(Value::as_str)
@@ -382,6 +387,23 @@ where
                     id.clone(),
                     crate::credentials::checked(db, caller, id, binding).await?,
                 ));
+            }
+            // M6-001c: the GitHub App reaches whatever its installations cover, so a workspace
+            // gets it only for repos the creator's own connected GitHub accounts can push to.
+            if source == crate::credentials::GITHUB_APP {
+                let access = sources.access.ok_or_else(|| {
+                    ApiError::new(
+                        503,
+                        "not_configured",
+                        "this hub cannot check your GitHub access to the repos (github_app)",
+                    )
+                })?;
+                let now = i64::try_from(now_ms).unwrap_or(i64::MAX);
+                for repo in &repos {
+                    if !access.can_push(&caller.user_id, &repo.repo, now).await? {
+                        return Err(crate::github::accounts::refused(&repo.repo));
+                    }
+                }
             }
         }
     }
@@ -521,15 +543,7 @@ where
         borrow_chatgpt: borrows_chatgpt,
     };
     admit_and_start(
-        db,
-        machines,
-        workspace,
-        caller,
-        run,
-        limits,
-        keys.into(),
-        now_ms,
-        request_id,
+        db, machines, workspace, caller, run, limits, sources, now_ms, request_id,
     )
     .await
 }

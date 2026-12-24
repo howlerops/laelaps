@@ -161,6 +161,9 @@ impl WorkspaceControl for WorkspaceDoBinding<'_> {
         Ok(super::LoginKinds {
             claude: yes("present"),
             chatgpt: yes("chatgpt"),
+            checked_at: status
+                .get("checkedAt")
+                .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64))),
         })
     }
 

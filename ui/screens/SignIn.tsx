@@ -7,12 +7,12 @@
 // person's own sign-in: the session is stored at once, with no confirm step.
 
 import type { JSX } from "nsh";
-import { platform, Scroll, signal, Text, UrlScheme, View } from "nsh";
+import { openUrl, platform, Scroll, signal, Text, UrlScheme, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { AppMark, Body, Button, Display, Field, Meta, Note } from "../components";
 import { ApiError, hub, normalizeHub, notice, pageOrigin, request, saveSession, type Session, setHub } from "../hub";
 import { signinToken } from "../address";
-import { finishGithub, githubFailure, githubHere, githubNote, signInOptions, startGithub } from "../github";
+import { finishGithub, githubFailure, githubHere, githubNote, githubOffNote, signInOptions, startGithub } from "../github";
 import { go } from "../store";
 
 /** What a failed sign-in call means to the person. */
@@ -97,7 +97,15 @@ export function SignIn() {
   const busy = signal(false);
   const pasted = signal("");
   const github = signal(false);
-  if (githubHere(hub())) void signInOptions().then((options) => github.set(options.github));
+  /** Why GitHub is not offered here, said under the email form instead of a silent gap. */
+  const githubOff = signal("");
+  const githubUrl = signal("");
+  if (githubHere(hub()))
+    void signInOptions().then((options) => {
+      github.set(options.github);
+      githubOff.set(githubOffNote(options));
+      githubUrl.set(options.github_off === "other_address" ? (options.github_url ?? "") : "");
+    });
   const continueGithub = async () => {
     busy.set(true);
     status.set("");
@@ -178,6 +186,14 @@ export function SignIn() {
                 <View class="h-px flex-1 bg-border" />
               </View>
               <Button testID="github-signin" variant="secondary" size="lg" block label="Continue with GitHub" disabled={busy()} onPress={() => void continueGithub()} />
+            </View>
+          </If>
+          <If when={githubOff()}>
+            <View class="gap-2">
+              <Meta testID="github-off">{githubOff()}</Meta>
+              <If when={githubUrl()}>
+                <Button testID="github-elsewhere" variant="secondary" size="sm" class="self-start" label="Open that address" onPress={() => void openUrl(githubUrl())} />
+              </If>
             </View>
           </If>
         </View>
@@ -261,6 +277,11 @@ export function GithubLanding(props: { params: string }) {
         await saveSession(done.session);
         notice.set("");
         go({ name: "home" });
+        return;
+      }
+      if (done.back === "new-workspace") {
+        githubNote.set(`GitHub account connected: @${done.linked}.`);
+        go({ name: "new-workspace" });
         return;
       }
       githubNote.set(`GitHub linked: @${done.linked}. You can sign in with GitHub now.`);

@@ -235,3 +235,33 @@ pub async fn guard_thread(
     }
     Ok(())
 }
+
+/// `GET /v1/workspaces/{id}/signins` (M7-012c): which sign-ins the workspace holds, for the New
+/// workspace page's "Sign-ins" rows: `{claude, chatgpt, checked_at}`. `claude` is the saved
+/// setup-token sign-in that tasks and copies use (`loginStatus.present`), `chatgpt` its own Codex
+/// ChatGPT sign-in, `checked_at` when the Workspace DO last looked (ms) or `null`. The workspace's
+/// owner only (`403` for anyone else in the org, `404` for another org's or an archived one), as
+/// its terminal: whether someone is signed in is theirs to know. Yes or no only, nothing secret,
+/// not audited. `502` when the Workspace DO cannot say.
+pub async fn signins(
+    db: &impl Db,
+    caller: &Principal,
+    workspace_id: &str,
+    workspace: &impl WorkspaceControl,
+) -> Result<Value, ApiError> {
+    crate::workspaces::terminal::owned(
+        db,
+        caller,
+        workspace_id,
+        "only the workspace's owner may see its sign-ins, which are that person's own",
+    )
+    .await?;
+    let kinds = workspace.logins().await.map_err(|error| {
+        ApiError::new(502, "sandbox_error", format!("signins: {}", error.message))
+    })?;
+    Ok(serde_json::json!({
+        "claude": kinds.claude,
+        "chatgpt": kinds.chatgpt,
+        "checked_at": kinds.checked_at,
+    }))
+}

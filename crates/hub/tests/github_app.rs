@@ -12,16 +12,18 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::future::{Future, ready};
-use std::pin::pin;
+use std::pin::{Pin, pin};
 use std::sync::OnceLock;
 use std::task::{Context, Poll, Waker};
 
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use hub::auth::Principal;
+use hub::auth::github::Grant;
 use hub::credentials::Sources;
 use hub::db::queries::{self as q, NewOrg, NewUser};
 use hub::db::{Db, DbError, MIGRATIONS, Param, Role, Row};
+use hub::github::accounts::{self, AccountsHttp, Call, Linked, RepoAccess};
 use hub::github::app::{
     AppKey, AppTokens, GithubApp, GithubHttp, GithubRequest, GithubResponse, RefreshGrant, Rs256,
     TOKEN_PERMISSIONS, Unconfigured, jwt_signing_input, parse_utc, pem_to_pkcs8, pkcs1_to_pkcs8,
@@ -448,10 +450,35 @@ fn seeded() -> Fake {
     db
 }
 
+/// The creator's own GitHub access reaches every repo.
+struct PushAll;
+
+impl RepoAccess for PushAll {
+    fn can_push<'a>(
+        &'a self,
+        _user_id: &'a str,
+        _repo: &'a str,
+        _now_ms: i64,
+    ) -> Pin<Box<dyn Future<Output = Result<bool, ApiError>> + 'a>> {
+        Box::pin(ready(Ok(true)))
+    }
+}
+
 fn create_with(
     db: &Fake,
     ws: &Recorder,
     github: Option<&dyn AppTokens>,
+    body: Value,
+) -> Result<Created, ApiError> {
+    // The creator can push to every repo here (the real check is tested below, M6-001c).
+    create_checked(db, ws, github, Some(&PushAll), body)
+}
+
+fn create_checked(
+    db: &Fake,
+    ws: &Recorder,
+    github: Option<&dyn AppTokens>,
+    access: Option<&dyn RepoAccess>,
     body: Value,
 ) -> Result<Created, ApiError> {
     let k = keys();
@@ -465,6 +492,7 @@ fn create_with(
         Sources {
             keys: Some(&k),
             github,
+            access,
         },
         "ws_1",
         NOW,
@@ -761,6 +789,7 @@ fn a_wake_mints_fresh_tokens_and_a_new_grant() {
         Sources {
             keys: Some(&k),
             github: Some(&app),
+            access: None,
         },
         NOW + 60_000,
         "r",
@@ -979,6 +1008,7 @@ fn a_refresh_grant_gives_fresh_tokens_only_while_it_holds() {
         Sources {
             keys: Some(&k),
             github: Some(&app),
+            access: None,
         },
         NOW + 60 * 60_000,
         "r",
@@ -988,4 +1018,157 @@ fn a_refresh_grant_gives_fresh_tokens_only_while_it_holds() {
     let renewed = last_start(&ws).credential_refresh.unwrap();
     assert_ne!(renewed.grant, grant.grant);
     refresh(&db, &app, &renewed, later + 10 * 60_000).expect("the new grant holds");
+}
+
+// ---- the creator's own GitHub access (M6-001c) --------------------------------------------------
+
+const CREATOR_TOKEN: &str = "ghu_TESTONLY_creator";
+
+/// GitHub as the creator's connected account's user token sees it: repo (lowercase) -> push.
+struct UserGithub {
+    repos: HashMap<String, bool>,
+    reads: RefCell<Vec<String>>,
+}
+
+impl UserGithub {
+    fn with(repos: &[(&str, bool)]) -> Self {
+        Self {
+            repos: repos
+                .iter()
+                .map(|(r, p)| (r.to_ascii_lowercase(), *p))
+                .collect(),
+            reads: RefCell::new(Vec::new()),
+        }
+    }
+}
+
+impl AccountsHttp for UserGithub {
+    fn send(&self, call: Call<'_>) -> impl Future<Output = Result<GithubResponse, String>> {
+        let Call::Get { path, token } = call else {
+            panic!("only reads here: {call:?}");
+        };
+        assert_eq!(token, CREATOR_TOKEN);
+        self.reads.borrow_mut().push(path.to_owned());
+        let repo = path
+            .strip_prefix("/repos/")
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        ready(Ok(match self.repos.get(&repo) {
+            Some(push) => GithubResponse {
+                status: 200,
+                body: json!({ "full_name": repo, "permissions": { "push": push, "pull": true } }),
+            },
+            None => GithubResponse {
+                status: 404,
+                body: json!({ "message": "Not Found" }),
+            },
+        }))
+    }
+}
+
+/// The creator (`u_ann`) connects one GitHub account, its token sealed as a link stores it.
+fn connect_creator(db: &Fake, k: &Keyring) {
+    let grant = Grant {
+        access: CREATOR_TOKEN.to_owned(),
+        access_expires_ms: None,
+        refresh: None,
+        refresh_expires_ms: None,
+    };
+    let sealed = accounts::seal_grant(Some(k), "u_ann", 5150, &grant);
+    block_on(accounts::upsert(
+        db,
+        "u_ann",
+        Some("org_acme"),
+        5150,
+        "ann-gh",
+        &sealed,
+        NOW as i64,
+    ))
+    .expect("connect");
+}
+
+#[test]
+fn a_repo_the_creators_own_accounts_cannot_push_to_is_refused_before_anything_is_written() {
+    let k = keys();
+    let user_github = UserGithub::with(&[
+        ("acme/app", true),
+        ("acme/lib", true),
+        ("other/tool", false),
+    ]);
+    let gh_app = app(FakeGithub::with(&[("acme", 11), ("other", 22)]));
+    for (connected, github) in [(true, &user_github), (false, &user_github)] {
+        let db = seeded();
+        if connected {
+            connect_creator(&db, &k);
+        }
+        let ws = Recorder::default();
+        let access = Linked {
+            db: &db,
+            keys: Some(&k),
+            client: None,
+            http: github,
+        };
+        let error = create_checked(&db, &ws, Some(&gh_app), Some(&access), three_repos())
+            .expect_err("refused");
+        assert_eq!((error.status, error.code), (403, "forbidden"));
+        let named = if connected { "other/tool" } else { "acme/app" };
+        assert!(error.message.contains(named), "{}", error.message);
+        assert!(error.message.contains("connect a GitHub account"));
+        assert!(ws.starts.borrow().is_empty(), "nothing started");
+        let rows = block_on(db.query("SELECT id FROM workspaces", &[])).unwrap();
+        assert!(rows.is_empty(), "no workspace row");
+        let bindings = block_on(db.query("SELECT id FROM workspace_credentials", &[])).unwrap();
+        assert!(bindings.is_empty(), "no binding");
+    }
+    // Pull only is not enough; a repo no account reaches neither.
+    let db = seeded();
+    connect_creator(&db, &k);
+    let ws = Recorder::default();
+    let reads = UserGithub::with(&[("acme/app", true)]);
+    let access = Linked {
+        db: &db,
+        keys: Some(&k),
+        client: None,
+        http: &reads,
+    };
+    let body = json!({ "name": "x", "repos": [{ "repo": "acme/app" }, { "repo": "acme/lib" }], "github": "github_app" });
+    let error = create_checked(&db, &ws, Some(&gh_app), Some(&access), body).expect_err("refused");
+    assert!(error.message.contains("acme/lib"));
+    assert_eq!(
+        *reads.reads.borrow(),
+        vec!["/repos/acme/app", "/repos/acme/lib"]
+    );
+}
+
+#[test]
+fn repos_the_creators_own_account_can_push_to_are_allowed() {
+    let k = keys();
+    let db = seeded();
+    connect_creator(&db, &k);
+    let ws = Recorder::default();
+    let user_github =
+        UserGithub::with(&[("acme/app", true), ("acme/lib", true), ("other/tool", true)]);
+    let access = Linked {
+        db: &db,
+        keys: Some(&k),
+        client: None,
+        http: &user_github,
+    };
+    let gh_app = app(FakeGithub::with(&[("acme", 11), ("other", 22)]));
+    create_checked(&db, &ws, Some(&gh_app), Some(&access), three_repos()).expect("created");
+    assert_eq!(ws.starts.borrow().len(), 1);
+    assert_eq!(user_github.reads.borrow().len(), 3, "one check per repo");
+    // The creator's token is nowhere in D1 but sealed, nor in the start request.
+    assert!(!all_of_d1(&db).contains(CREATOR_TOKEN));
+    assert!(!format!("{:?}", last_start(&ws)).contains(CREATOR_TOKEN));
+}
+
+#[test]
+fn github_app_access_without_the_check_is_503() {
+    let db = seeded();
+    let ws = Recorder::default();
+    let gh_app = app(FakeGithub::with(&[("acme", 11), ("other", 22)]));
+    let error = create_checked(&db, &ws, Some(&gh_app), None, three_repos()).expect_err("refused");
+    assert_eq!((error.status, error.code), (503, "not_configured"));
+    assert!(ws.starts.borrow().is_empty());
 }

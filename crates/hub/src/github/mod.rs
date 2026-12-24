@@ -27,6 +27,9 @@ use crate::threads::ApiError;
 use crate::workspace_do::credential::sandbox_machine_id;
 use crate::workspaces::repos::{valid_owner, valid_repo_name};
 
+pub mod accounts;
+#[cfg(target_arch = "wasm32")]
+pub mod accounts_routes;
 pub mod app;
 #[cfg(target_arch = "wasm32")]
 pub mod app_worker;

@@ -12,6 +12,9 @@
 // reads the Return as a key, not as part of a paste. Closing the socket ends the program, so a
 // closed terminal is opened again only by a press: it starts the program anew.
 //
+// Opened from New workspace's sign-ins (M7-012c, `back: "new-workspace"`), its back button, and the
+// program's end, return there instead of to the workspace's page.
+//
 // Nothing here keeps or logs what passes: the screen holds the output while it is open, and the
 // typed line is cleared once it is sent. `setup-token` never shows the token it saves.
 
@@ -40,7 +43,7 @@ const DEVICE_HELP =
 const HELP: Record<TerminalProgram, string> = {
   login: "Claude Code prints a sign-in link. Open it, sign in with your Claude account, and if the page shows a code, paste it below and press Send.",
   "setup-token":
-    "Claude Code prints a second sign-in link. Open it, approve, and paste the code below. Laelaps saves the sign-in in this workspace for tasks and for new workspaces that copy it; it is never shown here.",
+    "Claude Code prints a sign-in link. Open it, sign in with your Claude account and approve, then paste the code it shows below and press Send. Laelaps saves the sign-in in this workspace for tasks and for new workspaces that copy it; it is never shown here.",
   status: "Which sign-in Claude Code uses in this workspace, and until when.",
   "codex-login": `Codex ${DEVICE_HELP}`,
   "codex-status": "Whether Codex is signed in in this workspace.",
@@ -48,6 +51,14 @@ const HELP: Record<TerminalProgram, string> = {
   "teumi-login": `Teumi ${DEVICE_HELP}`,
   "teumi-status": "Which providers Teumi is signed in to in this workspace, keys masked.",
 };
+
+/** The titles of the two programs New workspace's sign-ins open (M7-012c). */
+const SIGNIN_TITLE: Partial<Record<TerminalProgram, string>> = {
+  "setup-token": "Sign in to Claude",
+  "codex-login": "Sign in with ChatGPT",
+};
+/** How long after a sign-in finishes the terminal goes back to New workspace by itself. */
+const BACK_AFTER_MS = 1500;
 
 /** Keys a phone keyboard has no way to type: Claude Code's menus take arrows and Return. */
 const KEYS: { id: string; label: string; name: string; keys: string }[] = [
@@ -92,7 +103,7 @@ function Line(props: { text: string }) {
   );
 }
 
-export function Terminal(props: { id: string; program: TerminalProgram }) {
+export function Terminal(props: { id: string; program: TerminalProgram; back?: "new-workspace" }) {
   let scroller: { scrollTo?: (o: { y?: number; animated?: boolean }) => void } | null = null;
   const screen = signal(blankScreen());
   const open = signal(false);
@@ -100,6 +111,9 @@ export function Terminal(props: { id: string; program: TerminalProgram }) {
   const problem = signal("");
   const draft = signal("");
   const name = signal("");
+  /** The program ended: from New workspace, the way back is offered (and taken on a clean end). */
+  const ended = signal(false);
+  const leave = () => (props.back === "new-workspace" ? go({ name: "new-workspace" }) : go({ name: "workspace", id: props.id }));
   let socket: WebSocket | null = null;
   let stopped = false;
   const timers = new Set<ReturnType<typeof setTimeout>>();
@@ -118,6 +132,7 @@ export function Terminal(props: { id: string; program: TerminalProgram }) {
     if (stopped || socket) return;
     screen.set(blankScreen());
     problem.set("");
+    ended.set(false);
     state.set("Connecting…");
     let ticket: string;
     try {
@@ -160,7 +175,15 @@ export function Terminal(props: { id: string; program: TerminalProgram }) {
         const code = exitCode(data);
         if (code !== null) {
           exited = true;
+          ended.set(true);
           state.set(code === 0 ? "Finished" : `Ended (code ${code})`);
+          if (code === 0 && props.back === "new-workspace") {
+            const timer = setTimeout(() => {
+              timers.delete(timer);
+              if (!stopped) leave();
+            }, BACK_AFTER_MS);
+            timers.add(timer);
+          }
         }
         return;
       }
@@ -210,9 +233,9 @@ export function Terminal(props: { id: string; program: TerminalProgram }) {
   return (
     <View testID={`terminal-page-${props.program}`} class="flex-1">
       <PaneHeader
-        title={TITLE[props.program]}
+        title={(props.back === "new-workspace" ? SIGNIN_TITLE[props.program] : undefined) ?? TITLE[props.program]}
         subtitle={name() || "Workspace terminal"}
-        onBack={() => go({ name: "workspace", id: props.id })}
+        onBack={leave}
         status={
           <>
             <Text class="text-meta text-muted-foreground">·</Text>
@@ -228,6 +251,9 @@ export function Terminal(props: { id: string; program: TerminalProgram }) {
             </If>
             <If when={!open() && state() !== "Connecting…"}>
               <Button testID="terminal-reopen" size="sm" label="Open again" onPress={() => void connect()} />
+            </If>
+            <If when={ended() && props.back === "new-workspace"}>
+              <Button testID="terminal-back" variant="primary" size="sm" label="Back to New workspace" onPress={leave} />
             </If>
           </>
         }

@@ -374,7 +374,11 @@ pub async fn start_runner_with(
         login_from,
         borrow_chatgpt,
     } = options;
-    let sources = Sources { keys, github };
+    let sources = Sources {
+        keys,
+        github,
+        ..Sources::default()
+    };
     check_admin(caller, workspace_id)?;
     let image = runner_image(db, &caller.org_id, image).await?;
     // The credentials the outbound handler injects (M4-004), resolved before anything is minted.
