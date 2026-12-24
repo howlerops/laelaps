@@ -19,7 +19,8 @@ use worker::wasm_bindgen::JsValue;
 use worker::{AbortController, Context, Delay, Env, Fetch, Headers, Method, RequestInit};
 
 use super::home::{self, Call, HomeHttp, Sync};
-use super::{Change, on};
+use super::suggest::{self, LastMessage};
+use super::{Change, note, on};
 use crate::a2a::forward::DEV_FIXTURES_HEADER;
 use crate::auth::{authenticate, dev_fixtures_enabled, github::parse_query};
 use crate::db::d1::D1;
@@ -33,15 +34,16 @@ const MAX_BODY_BYTES: usize = 64 * 1024;
 /// lets the Worker finish (30 seconds), and from the cron, where it may wake first (2 minutes).
 const SOON_MS: u64 = 20_000;
 const WAKE_MS: u64 = 150_000;
-/// The cron's call (`sync_scheduled`), over the hub's service binding.
-const SYNC_PATH: &str = "/internal/context/sync";
+/// What the hub asks this Worker ([`ask`]), over its service binding. Nothing else reaches it: this
+/// Worker has no public URL and the hub forwards no `/internal` path.
+const ASK_PATH: &str = "/internal/context";
 
 pub fn context_routes() -> Router<AppState> {
     Router::new()
         .route("/v1/context", any(run))
         .route("/v1/context/{*rest}", any(run))
         .route("/v1/threads/{thread_id}/context", any(run))
-        .route(SYNC_PATH, post(sync_due))
+        .route(ASK_PATH, post(answer))
 }
 
 fn header(headers: &HeaderMap, name: &str) -> Option<String> {
@@ -193,43 +195,106 @@ async fn sync(env: &Env, org_id: &str, timeout_ms: u64) {
     }
 }
 
-/// `POST /internal/context/sync`: sends what still waits in every org. Only the hub's cron
-/// reaches it: this Worker has no public URL and the hub forwards no `/internal` path.
+/// Sends what still waits in every org.
+async fn sync_due(env: &AppState, db: &D1<'_>, now_ms: i64) -> Result<Value, ApiError> {
+    let orgs = home::due(db, now_ms).await?;
+    for org_id in &orgs {
+        sync(env, org_id, WAKE_MS).await;
+    }
+    Ok(json!({ "orgs": orgs.len() }))
+}
+
+/// The hub's five-minute cron. This Worker looks whether anything waits; mostly nothing does.
+pub async fn sync_scheduled(env: &Env) {
+    let dev = env.var("DEV_FIXTURES").ok().map(|v| v.to_string());
+    if !on(env, dev_fixtures_enabled(dev.as_deref())) {
+        return;
+    }
+    if let Err(error) = ask(env, &json!({ "op": "sync" })).await {
+        worker::console_log!("context sync: {}", error.message);
+    }
+}
+
+// ---- what the hub asks --------------------------------------------------------------------------
+
+/// The hub's side of [`answer`]. The note, the suggestions and the search run in the A2A Worker, so
+/// they stay out of the hub's bundle (1 MiB gzip at most). `ask` is an `op` and its fields.
+pub async fn ask(env: &Env, ask: &Value) -> Result<Value, ApiError> {
+    let failed = |error: worker::Error| {
+        ApiError::new(502, "a2a_unavailable", format!("shared context: {error}"))
+    };
+    let headers = Headers::new();
+    headers
+        .set("content-type", "application/json")
+        .map_err(failed)?;
+    let mut init = RequestInit::new();
+    init.with_method(Method::Post)
+        .with_headers(headers)
+        .with_body(Some(JsValue::from_str(&ask.to_string())));
+    let response = env
+        .service(crate::a2a::forward::A2A_BINDING)
+        .map_err(failed)?
+        .fetch(format!("https://a2a.internal{ASK_PATH}"), Some(init))
+        .await
+        .map_err(failed)?;
+    if response.status() != StatusCode::OK {
+        return Err(ApiError::new(
+            502,
+            "a2a_unavailable",
+            format!("shared context: status {}", response.status()),
+        ));
+    }
+    let bytes = axum::body::to_bytes(axum::body::Body::new(response.into_body()), usize::MAX)
+        .await
+        .map_err(|error| ApiError::internal(error.to_string()))?;
+    serde_json::from_slice(&bytes).map_err(|error| ApiError::internal(error.to_string()))
+}
+
+/// `POST /internal/context`, by `op`:
+///
+/// - `note` (`org_id`, `thread_id`, `machine_id`): `{"context"?}`, the note a new thread starts
+///   with, stored with it;
+/// - `suggest` (`thread_id`, `task_id`, `message_id`, `agent`, `text`): stores the suggestions in
+///   an agent's last message;
+/// - `search` (`org_id`, `thread_id`, `query`): the `context_search` tool's answer;
+/// - `sync`: sends what still waits for knowledge-ops.
 #[worker::send]
-async fn sync_due(State(env): State<AppState>) -> Response {
+async fn answer(State(env): State<AppState>, req: Request) -> Response {
     let result = async {
+        let bytes = axum::body::to_bytes(req.into_body(), usize::MAX)
+            .await
+            .map_err(|_| ApiError::invalid_request("the body is unreadable"))?;
+        let ask: Value = serde_json::from_slice(&bytes)
+            .map_err(|_| ApiError::invalid_request("the body is not JSON"))?;
+        let field = |name: &str| ask[name].as_str().unwrap_or_default();
         let database = database(&env)?;
+        let db = D1::new(&database);
         let now_ms = i64::try_from(worker::Date::now().as_millis()).unwrap_or(i64::MAX);
-        let orgs = home::due(&D1::new(&database), now_ms).await?;
-        for org_id in &orgs {
-            sync(&env, org_id, WAKE_MS).await;
+        let (org_id, thread_id) = (field("org_id"), field("thread_id"));
+        match field("op") {
+            "note" => {
+                let mut body = json!({});
+                let machine_id = field("machine_id");
+                note::attach(&db, org_id, thread_id, machine_id, &mut body, true, now_ms).await?;
+                Ok(body)
+            }
+            "suggest" => {
+                let last = LastMessage {
+                    task_id: field("task_id").to_owned(),
+                    message_id: field("message_id").to_owned(),
+                    agent: ask["agent"].as_str().map(str::to_owned),
+                    text: field("text").to_owned(),
+                };
+                let stored = suggest::record(&db, thread_id, &last, now_ms).await?;
+                Ok(json!({ "stored": stored }))
+            }
+            "search" => note::search(&db, org_id, thread_id, field("query")).await,
+            "sync" => sync_due(&env, &db, now_ms).await,
+            _ => Err(ApiError::invalid_request("no such op")),
         }
-        Ok(json!({ "orgs": orgs.len() }))
     }
     .await;
     respond(result, StatusCode::OK)
-}
-
-/// The hub's five-minute cron: asks the A2A Worker to send what still waits, and only then.
-pub async fn sync_scheduled(env: &Env) {
-    let Ok(database) = database(env) else { return };
-    let now_ms = i64::try_from(worker::Date::now().as_millis()).unwrap_or(i64::MAX);
-    match home::due(&D1::new(&database), now_ms).await {
-        Ok(orgs) if orgs.is_empty() => return,
-        Ok(_) => {}
-        Err(error) => return worker::console_log!("context sync: {}", error.message),
-    }
-    let asked = async {
-        let mut init = RequestInit::new();
-        init.with_method(Method::Post);
-        env.service(crate::a2a::forward::A2A_BINDING)?
-            .fetch(format!("https://a2a.internal{SYNC_PATH}"), Some(init))
-            .await
-    }
-    .await;
-    if let Err(error) = asked {
-        worker::console_log!("context sync: {error}");
-    }
 }
 
 /// knowledge-ops over `fetch`. Tokens and answers are never logged.

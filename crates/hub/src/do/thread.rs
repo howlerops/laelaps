@@ -301,19 +301,20 @@ impl Thread {
         thread_id: &str,
         last: &crate::context::suggest::LastMessage,
     ) {
-        let done = match self.env.d1("DB") {
-            Ok(db) => crate::context::suggest::record(
-                &crate::db::d1::D1::new(&db),
-                thread_id,
-                last,
-                i64::try_from(now_ms()).unwrap_or(i64::MAX),
-            )
-            .await
-            .map_err(|e| e.message),
-            Err(e) => Err(e.to_string()),
-        };
-        if let Err(e) = done {
-            worker::console_error!("thread {thread_id}: suggestions: {e}");
+        // Most answers suggest nothing: those are not passed on.
+        if !last.text.contains(crate::context::suggest::FENCE) {
+            return;
+        }
+        let ask = serde_json::json!({
+            "op": "suggest",
+            "thread_id": thread_id,
+            "task_id": last.task_id,
+            "message_id": last.message_id,
+            "agent": last.agent,
+            "text": last.text,
+        });
+        if let Err(error) = crate::context::routes::ask(&self.env, &ask).await {
+            worker::console_error!("thread {thread_id}: suggestions: {}", error.message);
         }
     }
 

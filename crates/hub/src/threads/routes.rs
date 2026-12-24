@@ -326,23 +326,30 @@ async fn create_inner(env: &Env, req: Request) -> Result<Response, ApiError> {
     .await?;
     // CTX-001: a cloud workspace's task starts with what is kept for its repos. A client's own
     // `context` is dropped, and a failure here never stops the task.
-    let on = crate::context::on(env, dev_fixtures(env));
-    let sent_context = value.get("context").is_some();
-    let now_ms = i64::try_from(worker::Date::now().as_millis()).unwrap_or(i64::MAX);
-    if let Err(error) = crate::context::note::attach(
-        &db,
-        &principal.org_id,
-        &thread_id,
-        &machine_id,
-        &mut value,
-        on,
-        now_ms,
-    )
-    .await
+    let mut changed = value
+        .as_object_mut()
+        .is_some_and(|body| body.remove("context").is_some());
+    if machine_id.starts_with(crate::context::SANDBOX_PREFIX)
+        && crate::context::on(env, dev_fixtures(env))
     {
-        worker::console_error!("thread {thread_id}: context note: {}", error.message);
+        let ask = serde_json::json!({
+            "op": "note",
+            "org_id": principal.org_id,
+            "thread_id": thread_id,
+            "machine_id": machine_id,
+        });
+        match crate::context::routes::ask(env, &ask).await {
+            Ok(mut answer) if answer["context"].is_string() => {
+                value["context"] = answer["context"].take();
+                changed = true;
+            }
+            Ok(_) => {}
+            Err(error) => {
+                worker::console_error!("thread {thread_id}: context note: {}", error.message);
+            }
+        }
     }
-    let bytes = if sent_context || value.get("context").is_some() {
+    let bytes = if changed {
         serde_json::to_vec(&value)
             .map_err(|error| ApiError::internal(error.to_string()))?
             .into()

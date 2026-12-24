@@ -57,6 +57,9 @@ pub fn enabled(var: Option<&str>, dev_fixtures: bool) -> bool {
     dev_fixtures || var.is_some_and(|value| value.trim() == "1")
 }
 
+/// What the machine id of a cloud workspace's sandbox starts with.
+pub const SANDBOX_PREFIX: &str = "mch_ws_";
+
 /// Whether shared context is on for this Worker.
 #[cfg(target_arch = "wasm32")]
 pub fn on(env: &worker::Env, dev_fixtures: bool) -> bool {

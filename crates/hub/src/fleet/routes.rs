@@ -321,9 +321,15 @@ impl Backend for HubBackend {
         caller: &Caller,
         query: &str,
     ) -> Result<Value, BackendError> {
-        crate::context::note::search(&self.db()?, &caller.org_id, &caller.thread_id, query)
+        let ask = serde_json::json!({
+            "op": "search",
+            "org_id": caller.org_id,
+            "thread_id": caller.thread_id,
+            "query": query,
+        });
+        crate::context::routes::ask(&self.env, &ask)
             .await
-            .map_err(|error| backend_error(error.code, error.message))
+            .map_err(|error| backend_error("unavailable", error.message))
     }
 
     /// A thread token (the one the runner gets, M5-014c) has no task: it speaks for the task

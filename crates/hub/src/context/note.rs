@@ -18,8 +18,6 @@ use crate::workspaces::repos::RepoPlan;
 pub const ENTRIES_MAX_CHARS: usize = 12_000;
 /// Most entries read for one note.
 const READ_MAX: i64 = 200;
-/// What the machine id of a cloud workspace's sandbox starts with.
-const SANDBOX_PREFIX: &str = "mch_ws_";
 
 /// A thread's stored note.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -151,7 +149,7 @@ pub async fn projects_of_machine(
     org_id: &str,
     machine_id: &str,
 ) -> Result<Vec<String>, ApiError> {
-    if !machine_id.starts_with(SANDBOX_PREFIX) {
+    if !machine_id.starts_with(super::SANDBOX_PREFIX) {
         return Ok(Vec::new());
     }
     let rows = db
