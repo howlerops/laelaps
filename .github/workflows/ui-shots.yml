@@ -5,7 +5,7 @@ name: ui-shots
 on:
   push:
     branches: [claude/project-thread-17xn0p]
-    paths: ['ui/**', '.github/workflows/ui-shots.yml']
+    paths: ['ui/**', 'design-review/**', '.github/workflows/ui-shots.yml']
 
 permissions:
   contents: read
@@ -35,4 +35,19 @@ jobs:
           name: laelaps-web
           path: crates/hub/.assets
           include-hidden-files: true
+          retention-days: 7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Picture each screen against the stand-in hub
+        working-directory: design-review
+        run: |
+          npm init -y >/dev/null && npm pkg set type=module >/dev/null
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install --no-save --ignore-scripts playwright-core@1.63.0
+          node shots.mjs ../crates/hub/.assets ../shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots
+          path: shots
           retention-days: 7

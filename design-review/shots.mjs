@@ -1,0 +1,124 @@
+// Pictures of the packaged app against the stand-in hub (stub.mjs). CI only.
+//   node shots.mjs <assets dir> <out dir>
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import { chromium } from "playwright-core";
+import { answer, LOGS, TERMINAL_TEXT } from "./stub.mjs";
+
+const [assets, out] = process.argv.slice(2);
+fs.mkdirSync(out, { recursive: true });
+const TYPES = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm", ".css": "text/css", ".json": "application/json", ".png": "image/png", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".webmanifest": "application/manifest+json" };
+const server = http.createServer((req, res) => {
+  const p = decodeURIComponent(new URL(req.url, "http://x").pathname);
+  let file = path.join(assets, p);
+  if (!file.startsWith(path.resolve(assets)) && !file.startsWith(assets)) return res.writeHead(403).end();
+  if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(assets, "index.html");
+  res.writeHead(200, { "content-type": TYPES[path.extname(file)] ?? "application/octet-stream" });
+  fs.createReadStream(file).pipe(res);
+});
+await new Promise((r) => server.listen(4173, "127.0.0.1", r));
+const BASE = "http://127.0.0.1:4173";
+const browser = await chromium.launch({ channel: "chrome", args: ["--no-sandbox"] });
+const SIZES = { phone: { width: 390, height: 844, dpr: 2 }, desk: { width: 1280, height: 800, dpr: 1.5 } };
+const problems = [];
+
+async function start(size, scheme, mode, { signedIn = true, height } = {}) {
+  const s = SIZES[size];
+  const context = await browser.newContext({ viewport: { width: s.width, height: height ?? s.height }, deviceScaleFactor: s.dpr, colorScheme: scheme, hasTouch: size === "phone", isMobile: size === "phone", serviceWorkers: "block" });
+  const page = await context.newPage();
+  const state = { mode };
+  page.on("pageerror", (e) => problems.push(`${size}/${scheme}/${mode}: ${e.message}`));
+  await page.route(/127\.0\.0\.1:4173\/(v1|healthz)/, async (route) => {
+    const r = route.request();
+    const u = new URL(r.url());
+    const a = answer(state.mode, r.method(), u.pathname + u.search, r.postData());
+    if (a.abort) return route.abort();
+    return route.fulfill({ status: a.status, contentType: "application/json", body: JSON.stringify(a.body) });
+  });
+  await page.routeWebSocket(/\/v1\/threads\/([^/]+)\/subscribe/, (ws) => {
+    const id = /threads\/([^/]+)\//.exec(ws.url())[1];
+    setTimeout(() => {
+      if (state.mode === "cut") return ws.close();
+      for (const envelope of LOGS[id] ?? []) ws.send(JSON.stringify({ type: "event", envelope }));
+      ws.send(JSON.stringify({ type: "live" }));
+    }, 50);
+  });
+  await page.routeWebSocket(/\/v1\/workspaces\/[^/]+\/terminal/, (ws) => { setTimeout(() => ws.send(Buffer.from(TERMINAL_TEXT)), 100); });
+  if (signedIn) {
+    const at = state.mode;
+    if (at === "down") state.mode = "used";
+    await page.goto(`${BASE}/signin#token=sml_${"a".repeat(64)}`);
+    await page.waitForTimeout(2500);
+    state.mode = at;
+  } else await page.goto(`${BASE}/`);
+  await page.waitForTimeout(1500);
+  return { page, state, context };
+}
+/** Any attribute equal to the test id (nsh's name for it is not ours to know). */
+const at = (page, id) => page.locator(`xpath=//*[@*[.="${id}"]]`).first();
+const press = async (page, id, wait = 700) => { await at(page, id).click({ timeout: 8000 }); await page.waitForTimeout(wait); };
+const type = async (page, id, text) => { const el = at(page, id); await el.click({ timeout: 8000 }); await page.keyboard.type(text); await page.waitForTimeout(250); };
+
+const SHOTS = [
+  ["01-signin", "first", { signedIn: false }, async () => {}],
+  ["02-signin-sent", "first", { signedIn: false }, async (p) => { await type(p, "email", "ada@example.com"); await press(p, "email-send"); }],
+  ["03-signin-refused", "first", { signedIn: false }, async (p) => { await type(p, "email", "nobody@example.com"); await press(p, "email-send"); }],
+  ["04-home-first", "first", {}, async () => {}],
+  ["05-home", "used", {}, async () => {}],
+  ["06-home-down", "down", {}, async (p) => { await p.waitForTimeout(6000); }],
+  ["07-workspaces-first", "first", {}, async (p) => { await press(p, "workspaces-open"); }],
+  ["08-workspaces", "used", {}, async (p) => { await press(p, "workspaces-open"); }],
+  ["09-new-first", "first", {}, async (p) => { await press(p, "workspaces-open"); await press(p, "workspace-new", 1500); }],
+  ["10-new-first-full", "first", { height: 2300 }, async (p) => { await press(p, "workspaces-open"); await press(p, "workspace-new", 1500); }],
+  ["11-new", "used", {}, async (p) => { await press(p, "workspaces-open"); await press(p, "workspace-new", 1500); }],
+  ["12-new-full", "used", { height: 2300 }, async (p) => {
+    await press(p, "workspaces-open"); await press(p, "workspace-new", 1500);
+    await type(p, "workspace-name", "rate-limit"); await type(p, "repo-1", "acme/orders-api"); await p.waitForTimeout(500);
+    await type(p, "workspace-prompt", "Fix the rate limit reset test.");
+  }],
+  ["13-new-failed", "used", { height: 2300 }, async (p) => {
+    await press(p, "workspaces-open"); await press(p, "workspace-new", 1500);
+    await type(p, "workspace-name", "rate-limit"); await type(p, "repo-1", "acme/orders-api"); await p.waitForTimeout(400);
+    await type(p, "workspace-prompt", "Fix the rate limit reset test."); await press(p, "workspace-create", 1200);
+  }],
+  ["14-claude-signin", "first", {}, async (p) => { await press(p, "workspaces-open"); await press(p, "workspace-new", 1500); await press(p, "signin-claude-go", 2500); }],
+  ["15-workspace", "used", {}, async (p) => { await press(p, "workspaces-open"); await press(p, "workspace-ws_limiter", 1200); }],
+  ["16-workspace-full", "used", { height: 2100 }, async (p) => { await press(p, "workspaces-open"); await press(p, "workspace-ws_limiter", 1200); }],
+  ["17-workspace-stopped", "used", {}, async (p) => { await press(p, "workspaces-open"); await press(p, "workspace-ws_footer", 1200); }],
+  ["18-session-working", "used", {}, async (p) => { await press(p, "session-th_run", 1500); }],
+  ["19-session-asks", "used", {}, async (p, size) => { await press(p, size === "phone" ? "open-th_ask" : "needs-th_ask", 1500); }],
+  ["20-session-done", "used", {}, async (p) => { await press(p, "session-th_done", 1500); }],
+  ["21-session-done-full", "used", { height: 1900 }, async (p) => { await press(p, "session-th_done", 1500); }],
+  ["22-session-failed", "used", {}, async (p) => { await press(p, "session-th_fail", 1500); }],
+  ["23-session-empty", "used", {}, async (p) => { await press(p, "session-th_idle", 1500); }],
+  ["24-session-cut", "used", {}, async (p, size, state) => { state.mode = "cut"; await press(p, "session-th_idle", 1500); }],
+  ["25-settings", "used", {}, async (p, size) => { if (size === "phone") { await press(p, "account"); await press(p, "settings-item"); } else await press(p, "settings"); }],
+  ["26-members", "used", {}, async (p) => { await press(p, "account"); await press(p, "members"); }],
+  ["27-add-computer", "used", {}, async (p) => { await press(p, "device"); }],
+  ["28-machine", "used", {}, async (p, size) => { await press(p, size === "phone" ? "machine-m_1" : "machine-open-m_1"); }],
+  ["29-palette", "used", {}, async (p) => { await p.keyboard.press("Control+k"); await p.waitForTimeout(600); }],
+];
+const only = process.env.ONLY ? new RegExp(process.env.ONLY) : null;
+let dumped = false;
+for (const [name, mode, options, steps] of SHOTS) {
+  if (only && !only.test(name)) continue;
+  for (const size of ["phone", "desk"]) {
+    if (name === "29-palette" && size === "phone") continue;
+    for (const scheme of ["dark", "light"]) {
+      const { page, state, context } = await start(size, scheme, mode, options);
+      try {
+        await steps(page, size, state);
+      } catch (e) {
+        problems.push(`${name} ${size} ${scheme}: ${String(e.message).split("\n")[0]}`);
+      }
+      if (!dumped) { fs.writeFileSync(path.join(out, "dom.html"), await page.content()); fs.writeFileSync(path.join(out, "storage.json"), JSON.stringify(await page.evaluate(() => ({ ...localStorage })))); dumped = true; }
+      await page.screenshot({ path: path.join(out, `${name}-${size}-${scheme}.png`) });
+      await context.close();
+    }
+  }
+}
+fs.writeFileSync(path.join(out, "problems.txt"), problems.join("\n"));
+console.log(problems.join("\n") || "no problems");
+await browser.close();
+server.close();
