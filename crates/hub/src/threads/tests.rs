@@ -5,8 +5,8 @@ use protocol::tunnel::{Actor, ActorKind, Command, ContentPart, Outcome};
 use protocol::turn_event::{
     Envelope, Event, Interrupt, InterruptKind, InterruptOption, PatchOp, PatchOpKind,
     PermissionOptionKind, ResolvedOutcome, RunError, RunErrorReason, RunFinished, RunOutcome,
-    RunReason, RunStarted, StateDelta, StateScope, StateSnapshot, StopReason, TextMessageEnd,
-    TextMessageStart, format_timestamp,
+    RunReason, RunStarted, StateDelta, StateScope, StateSnapshot, StopReason, TextMessageContent,
+    TextMessageEnd, TextMessageStart, format_timestamp,
 };
 use serde_json::{Value, json};
 
@@ -2988,4 +2988,115 @@ fn agui_resume_maps_payloads_to_outcomes() {
         )
         .is_err()
     );
+}
+
+// ---- shared context (CTX-001) --------------------------------------------------------------
+
+fn command_parts(core: &ThreadCore<MemoryStore>) -> Vec<Vec<String>> {
+    core.store()
+        .unacked_commands(10)
+        .expect("commands")
+        .into_iter()
+        .filter_map(|record| match record.command {
+            Command::Dispatch { parts, .. } | Command::Prompt { parts, .. } => Some(
+                parts
+                    .into_iter()
+                    .map(|part| match part {
+                        ContentPart::Text { text } => text,
+                        ContentPart::File { name, .. } => name,
+                    })
+                    .collect(),
+            ),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_context_note_goes_before_the_first_command_and_never_into_the_transcript() {
+    // With a prompt at the create.
+    let mut core = core();
+    let mut body = create_body(true);
+    body["prompt"]["parts"][0]["text"] = json!("Fix it");
+    body["context"] = json!("Agreed so far");
+    created(&mut core, body);
+    assert_eq!(command_parts(&core), [["Agreed so far", "Fix it"]]);
+    let told: Vec<Envelope> = core.take_appended();
+    let said = told.iter().find_map(|e| match &e.event {
+        Event::UserMessage(message) => Some(message.parts.clone()),
+        _ => None,
+    });
+    assert_eq!(
+        said,
+        Some(vec![ContentPart::Text {
+            text: "Fix it".to_owned()
+        }])
+    );
+
+    // Without one, before the first prompt only.
+    let mut core = ThreadCore::new_in_memory("th_1");
+    let mut body = create_body(false);
+    body["context"] = json!("Agreed so far");
+    created(&mut core, body);
+    core.submit_prompt(&actor("usr_1"), "idk_1", prompt("tk_1", "One"), NOW)
+        .expect("first");
+    append(&mut core, started("tk_1", "run_1"));
+    append(&mut core, success("tk_1", "run_1"));
+    core.submit_prompt(&actor("usr_1"), "idk_2", prompt("tk_2", "Two"), NOW)
+        .expect("second");
+    let parts = command_parts(&core);
+    assert_eq!(parts[0], ["Agreed so far", "One"]);
+    assert_eq!(parts[1], ["Two"]);
+}
+
+#[test]
+fn the_last_message_is_read_only_after_a_run_ends_well_in_a_thread_with_a_note() {
+    let say = |core: &mut ThreadCore<MemoryStore>, id: &str, chunks: usize| {
+        let start = TextMessageStart {
+            message_id: id.to_owned(),
+            role: Default::default(),
+        };
+        append(core, run_event("tk_1", "run_1", start));
+        for n in 0..chunks {
+            let chunk = TextMessageContent {
+                message_id: id.to_owned(),
+                delta: format!("{id}{n} "),
+            };
+            append(core, run_event("tk_1", "run_1", chunk));
+        }
+        let end = TextMessageEnd {
+            message_id: id.to_owned(),
+        };
+        append(core, run_event("tk_1", "run_1", end));
+    };
+    for note in [true, false] {
+        let mut core = ThreadCore::new_in_memory("th_1");
+        let mut body = create_body(false);
+        if note {
+            body["context"] = json!("Agreed so far");
+        }
+        created(&mut core, body);
+        core.submit_prompt(&actor("usr_1"), "idk_1", prompt("tk_1", "One"), NOW)
+            .expect("prompt");
+        append(&mut core, started("tk_1", "run_1"));
+        say(&mut core, "a", 2);
+        // Longer than one page of the log.
+        say(&mut core, "b", 700);
+        core.take_appended();
+        append(&mut core, success("tk_1", "run_1"));
+        let appended = core.take_appended();
+        let last = core.last_message(&appended).expect("read");
+        assert_eq!(core.last_message(&[]).expect("read"), None);
+        if !note {
+            assert_eq!(last, None);
+            continue;
+        }
+        let last = last.expect("a last message");
+        assert_eq!(
+            (last.task_id.as_str(), last.message_id.as_str()),
+            ("tk_1", "b")
+        );
+        assert!(last.text.starts_with("b0 b1 ") && last.text.ends_with("b699 "));
+        assert_eq!(last.text.split_whitespace().count(), 700);
+    }
 }

@@ -92,6 +92,13 @@ const EVENT_FLOOR_KEY: &str = "event_floor";
 /// The meta key of the terminal sweep: the last `seq` whose terminal output retention checked.
 const TERMINAL_SWEPT_KEY: &str = "terminal_swept";
 
+/// Meta key of a thread that started with a note of shared context (CTX-001): `{waiting}` until
+/// its first command takes the note, then `{}`.
+const CONTEXT_META: &str = "context";
+
+/// Events read at a time, back from the end of a run, to find its last message.
+const LAST_MESSAGE_PAGE: u64 = 500;
+
 /// At most this many events are read per retention phase per call; the hourly cron continues.
 pub const PRUNE_SCAN_LIMIT: u64 = 5_000;
 
@@ -192,6 +199,11 @@ pub struct CreateThreadBody {
     pub title: Option<String>,
     #[serde(default)]
     pub prompt: Option<PromptBody>,
+    /// The note of shared context this thread starts with (`context::note`), set by the Worker
+    /// and never by a client. It goes in front of the first command's parts; the transcript's
+    /// `UserMessage` stays what the person wrote.
+    #[serde(default)]
+    pub context: Option<String>,
 }
 
 /// The logic of one thread over a [`ThreadStore`].
@@ -1018,6 +1030,10 @@ impl<S: ThreadStore> ThreadCore<S> {
             info.insert("title".to_owned(), json!(title));
         }
         self.init_thread(&info, now_ms)?;
+        if let Some(note) = body.context.filter(|note| !note.is_empty()) {
+            self.store
+                .put_meta(CONTEXT_META, &json!({ "waiting": note }))?;
+        }
 
         let Some((task_id, message_id, parts)) = prompt else {
             return Ok(Reply::new(
@@ -1046,7 +1062,7 @@ impl<S: ThreadStore> ThreadCore<S> {
             workspace: body.workspace,
             permission_mode,
             message_id: task.message_id.clone(),
-            parts: task.parts.clone(),
+            parts: self.with_context(&task.parts)?,
             author: actor.clone(),
             fleet_token: None,
         };
@@ -1056,6 +1072,81 @@ impl<S: ThreadStore> ThreadCore<S> {
             201,
             json!({ "thread_id": self.thread_id, "task_id": task_id, "status": "started" }),
         ))
+    }
+
+    /// `parts` with the thread's note of shared context in front, for its first command only.
+    fn with_context(&mut self, parts: &[ContentPart]) -> Result<Vec<ContentPart>, ApiError> {
+        let note = self.store.get_meta(CONTEXT_META)?.and_then(|meta| {
+            meta.get("waiting")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        });
+        let Some(note) = note else {
+            return Ok(parts.to_vec());
+        };
+        // Kept without the note: it says that this thread started with one.
+        self.store.put_meta(CONTEXT_META, &json!({}))?;
+        let mut out = vec![ContentPart::Text { text: note }];
+        out.extend_from_slice(parts);
+        Ok(out)
+    }
+
+    /// The agent's last message of the task whose run ended well in `appended`, in a thread that
+    /// started with a note of shared context (`context::suggest` reads it); `None` otherwise.
+    pub fn last_message(
+        &self,
+        appended: &[Envelope],
+    ) -> Result<Option<crate::context::suggest::LastMessage>, ApiError> {
+        let Some(done) = appended.iter().rev().find(|e| {
+            matches!(&e.event, Event::RunFinished(run)
+                if matches!(run.outcome, RunOutcome::Success { .. }))
+        }) else {
+            return Ok(None);
+        };
+        let (Some(task_id), Some(run_id)) = (&done.task_id, &done.run_id) else {
+            return Ok(None);
+        };
+        if self.store.get_meta(CONTEXT_META)?.is_none() {
+            return Ok(None);
+        }
+        let Some(run) = self.store.get_run(run_id)? else {
+            return Ok(None);
+        };
+        // Back from the end, a page at a time, to the start of the run's last message.
+        let mut last: Option<String> = None;
+        let mut chunks: Vec<String> = Vec::new();
+        let mut to = self.head;
+        'log: while to >= run.start_seq && to > 0 {
+            let from = to.saturating_sub(LAST_MESSAGE_PAGE - 1).max(run.start_seq);
+            for envelope in self.store.read_range(from, to)?.into_iter().rev() {
+                if envelope.run_id.as_ref() != Some(run_id) {
+                    continue;
+                }
+                match envelope.event {
+                    Event::TextMessageContent(chunk) => {
+                        let id = last.get_or_insert_with(|| chunk.message_id.clone());
+                        if *id == chunk.message_id {
+                            chunks.push(chunk.delta);
+                        }
+                    }
+                    Event::TextMessageStart(start) if last.as_ref() == Some(&start.message_id) => {
+                        break 'log;
+                    }
+                    _ => {}
+                }
+            }
+            to = from.saturating_sub(1);
+        }
+        chunks.reverse();
+        Ok(last.map(|message_id| crate::context::suggest::LastMessage {
+            task_id: task_id.clone(),
+            message_id,
+            agent: self
+                .info()
+                .ok()
+                .and_then(|info| info.get("agent").and_then(Value::as_str).map(str::to_owned)),
+            text: chunks.concat(),
+        }))
     }
 
     /// `GET /v1/threads/{id}`; `404` for a thread nothing has happened to.
@@ -1714,7 +1805,7 @@ impl<S: ThreadStore> ThreadCore<S> {
             thread_id: self.thread_id.clone(),
             task_id: task.task_id.clone(),
             message_id: task.message_id.clone(),
-            parts: task.parts.clone(),
+            parts: self.with_context(&task.parts)?,
             author: task.author.clone(),
             fleet_token: None,
         };
