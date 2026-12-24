@@ -324,12 +324,17 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
             }
         };
         let reattached = matches!(attached.how, Attach::Resumed | Attach::Loaded);
+        let fresh = attached.how == Attach::Fresh;
         let Some(session) = self
             .use_session(&thread_id, &task_id, run_id, &workspace, attached)
             .await?
         else {
             return Ok(());
         };
+        if fresh {
+            // The agent had no saved session to load (M1A-018b): the thread is told once.
+            self.fresh_note(&thread_id, &harness).await?;
+        }
 
         // Files are fetched and stored before the prompt is sent; a failure ends the task
         // without the agent seeing the prompt.
@@ -488,15 +493,21 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
         else {
             return Ok(());
         };
+        self.fresh_note(thread_id, &harness).await?;
+        self.submit_prompt(thread_id.to_owned(), task_id.to_owned(), &session, blocks)
+            .await
+    }
+
+    /// Tells the thread that its message went to a new session of the agent, which does not
+    /// have the conversation so far ([`fresh_session_note`]).
+    async fn fresh_note(&mut self, thread_id: &str, harness: &str) -> Result<(), BridgeError> {
         let ts = self.ts();
-        let note = fresh_session_note(harness_display_name(&harness));
+        let note = fresh_session_note(harness_display_name(harness));
         let events = match self.threads.get_mut(thread_id) {
             Some(thread) => thread.mapper.on_runner_note(&note, &ts),
             None => Vec::new(),
         };
-        self.emit(thread_id, events).await?;
-        self.submit_prompt(thread_id.to_owned(), task_id.to_owned(), &session, blocks)
-            .await
+        self.emit(thread_id, events).await
     }
 
     /// The harness and directory of a thread: the command's, else the stored thread's, else the

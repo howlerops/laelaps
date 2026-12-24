@@ -17,7 +17,7 @@
 //! `current_mode_update` / `config_option_update`), so the bridge can check a `session_config`
 //! command before it reaches the agent ([`AcpClient::advertised`]).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Display;
 use std::future::Future;
 use std::path::PathBuf;
@@ -308,6 +308,7 @@ impl<H: ClientHandler> AcpClient<H> {
             calls: Mutex::new(Calls::default()),
             sessions: SessionTable::default(),
             advertised: Mutex::new(HashMap::new()),
+            loading: Mutex::new(HashSet::new()),
             updates: updates.into(),
             closed: watch::channel(false).0,
         });
@@ -442,10 +443,14 @@ impl<H: ClientHandler> AcpClient<H> {
     ) -> Result<LoadSessionResponse, ClientError> {
         let request =
             protocol::acp::LoadSessionRequest::new(session.clone(), cwd).mcp_servers(mcp_servers);
+        let key = session.0.to_string();
+        lock(&self.inner.loading).insert(key.clone());
         let value = self
             .inner
             .call("session/load", serde_json::to_value(request)?)
-            .await?;
+            .await;
+        lock(&self.inner.loading).remove(&key);
+        let value = value?;
         let response = serde_json::from_value::<LoadSessionResponse>(value)
             .unwrap_or_else(|_| LoadSessionResponse::new());
         self.inner.sessions.insert(session);
@@ -579,6 +584,10 @@ struct Inner<H> {
     sessions: SessionTable,
     /// What each session advertises, by session id (see [`AcpClient::advertised`]).
     advertised: Mutex<HashMap<String, Advertised>>,
+    /// Sessions whose `session/load` is in flight. The agent tells the conversation so far as
+    /// `session/update`s before it answers (ACP "Loading Sessions"); those are history the
+    /// thread already shows, so they are not forwarded.
+    loading: Mutex<HashSet<String>>,
     updates: Updates,
     /// `true` once the connection has ended.
     closed: watch::Sender<bool>,
@@ -860,6 +869,11 @@ fn notification<H: ClientHandler>(inner: &Arc<Inner<H>>, method: &str, params: O
     let parsed = serde_json::from_value::<SessionNotification>(params.clone());
     if let Ok(update) = &parsed {
         inner.observe(update);
+    }
+    let session = params.get("sessionId").and_then(Value::as_str);
+    if session.is_some_and(|id| lock(&inner.loading).contains(id)) {
+        tracing::debug!("dropping a session/update replayed by session/load");
+        return;
     }
     match (&inner.updates, parsed) {
         (Updates::Typed(sender), Ok(update)) => {
