@@ -12,8 +12,9 @@ name: deploy-workspace
 #
 # Image versions (M4-001c): before deploying it adds to the Worker's image map the digests of
 # `sm-workspace:<sha>` for the last RECENT_IMAGE_COMMITS first-parent commits that have one in
-# the registry, plus the pinned digests in the repo variable WORKSPACE_IMAGE_DIGESTS, so those
-# versions can start once registered in the hub (scripts/register-image.sh).
+# the registry, plus the pinned digests in the repo variable WORKSPACE_IMAGE_DIGESTS, plus every
+# org's default image read from the hub's D1 (so the default never ages out of the window), so
+# those versions can start once registered in the hub (scripts/register-image.sh).
 #
 # Ordering: workspace-image.yml pushes `sm-workspace:<sha>` and then dispatches this workflow on
 # main, so the image of a commit that changes it exists before the deploy looks for it. The push
@@ -123,8 +124,21 @@ jobs:
             echo "::warning title=crane::could not install crane $CRANE_VERSION (download or checksum failed)"
             export CRANE=false
           fi
+          # Every org's default image (the hub's image_versions, is_default) stays startable too,
+          # however many commits ago it was built, so new workspaces never start an image this
+          # deploy dropped. Read only; fail safe: on any error it warns and adds nothing.
+          defaults=""
+          if out=$(npx --no-install wrangler d1 execute DB --remote --env production --config ../../crates/hub/wrangler.toml --json \
+              --command "SELECT DISTINCT digest FROM image_versions WHERE is_default = 1" 2>/dev/null); then
+            defaults=$(printf '%s' "$out" | jq -r '.[0].results[].digest' 2>/dev/null | grep -E '^sha256:[0-9a-f]{64}$' | tr '\n' ' ' || true)
+          fi
+          if [ -n "$defaults" ]; then
+            echo "default image digests from the hub: $defaults"
+          else
+            echo "::warning title=default images::could not read the hub's default image digests; deploying the recent and pinned ones only"
+          fi
           # shellcheck disable=SC2086
-          digests="$(./scripts/collect-image-digests.sh "$GITHUB_SHA" $WORKSPACE_IMAGE_DIGESTS)"
+          digests="$(./scripts/collect-image-digests.sh "$GITHUB_SHA" $WORKSPACE_IMAGE_DIGESTS $defaults)"
           # shellcheck disable=SC2086
           ./scripts/add-image-digests.sh production $digests
           npx --no-install wrangler deploy --env production

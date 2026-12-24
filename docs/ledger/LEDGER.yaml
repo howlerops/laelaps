@@ -6145,6 +6145,21 @@ items:
       - 'With no workspace yet, New workspace offers to make home, and the made workspace opens on its Claude sign-in'
     verify:
       - 'cd ui && nsh test tests/workspace-screens.test.tsx'
+  - id: M4-001d
+    title: 'The default workspace image stays startable however many commits ago it was built'
+    milestone: M4
+    phase: P4
+    owner: worker
+    deps: [M4-001c]
+    status: done
+    blocked_on: null
+    evidence: 'The Workspace Worker is deployed with the images of the last 10 main commits plus WORKSPACE_IMAGE_DIGESTS; the org default registered 2026-12-23 (2026.12.23-2b4a70a4c967) would stop starting after ten more merges unless pinned by hand. deploy-workspace.yml now reads SELECT DISTINCT digest FROM image_versions WHERE is_default = 1 from the hub''s D1 (wrangler d1 execute --remote, read only, with the deploy''s own Cloudflare token), keeps only sha256:<64 hex> values, and passes them to collect-image-digests.sh with the pinned ones; on any error it warns and deploys as before. Not run: the live deploy (it runs on merge).'
+    paths:
+      - '.github/workflows/deploy-workspace.yml'
+    acceptance:
+      - 'After more than ten merges to main, a new workspace still starts the org default image'
+    verify:
+      - 'the deploy-workspace log prints the default digests it added'
   - id: M7-012c
     title: 'New workspace holds every sign-in: Claude, ChatGPT and GitHub, with the repo picker; every workspace reaches both Claude''s and OpenAI''s hosts'
     milestone: M7
