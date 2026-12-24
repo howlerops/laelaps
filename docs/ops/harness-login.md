@@ -287,7 +287,21 @@ docs).
 
 ## Your steps (from the phone or a computer)
 
-Once, in the workspace that will hold your login (it must keep running or asleep, not be stopped,
+In the app (M7-012c), all of this is on New workspace, under "Sign-ins": the Claude row says
+Connected or Not connected, and **Sign in to Claude** makes your sign-in workspace (`home`, no
+repos, both `@claude-code` and `@openai`) if there is none, starts it if it is stopped, and opens
+its terminal on `program=setup-token`. One round there is enough for tasks: open the link Claude
+Code prints, sign in with your Claude account and approve, paste the code back and press Send.
+The terminal's back button (and, after a clean finish, the terminal itself) comes back to New
+workspace with the form as it was, and the row reads Connected (`GET /v1/workspaces/{id}/signins`,
+client-api.md §5.18). New workspaces made there copy that sign-in (`login_from` is set for you;
+"Sign-ins from" appears only when two of your workspaces hold sign-ins). A workspace page offers
+the Claude programs (`login`, `setup-token`, `status`) only where the workspace reaches Claude's
+hosts, and says to sign in from New workspace otherwise: a workspace made for an OpenAI agent
+before Dec 23 could not reach `platform.claude.com`, so the sign-in's token exchange came back
+`403` from our own egress filter.
+
+By the API, once, in the workspace that will hold your login (it must keep running or asleep, not be stopped,
 for copies to come from it):
 
 1. Make it with Claude Code's hosts: `POST /v1/workspaces {"name": "claude-home", "egress":
@@ -352,9 +366,10 @@ docs/ops/agents-in-workspaces.md. None of them ever signs in to a Claude plan.
 - A real sign-in on a deployed workspace: the WebSocket through the hub's forward and the A2A
   Worker to the Workspace DO, `claude auth login` in the PTY as `harness`, the code pasted from a
   phone, `program=status` after a sleep and wake.
-- The app's screens (M7-012a: Workspaces, New workspace with "Use my Claude sign-in from", and a
-  line-by-line terminal that mints a ticket and opens the socket) are built and tested against a
-  stub hub only; a real sign-in through them is still to do.
+- The app's screens (M7-012a: Workspaces, a line-by-line terminal that mints a ticket and opens
+  the socket; M7-012c: New workspace's Sign-ins with the sign-in workspace made, started and its
+  terminal opened and come back from) are built and tested against a stub hub only; a real
+  sign-in through them is still to do.
 
 ### Live test plan for M4-008c (after Jacob signs in)
 

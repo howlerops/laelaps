@@ -19,16 +19,20 @@ may open the terminal (`403` for anyone else), and the audit log records only th
 ## One sign-in home for every agent (M4-009c)
 
 Keep one long-lived workspace that holds all your sign-ins, and make every task's workspace with
-`login_from` set to it. In the app, New workspace with no agent picked reaches both presets
-(`@claude-code` and `@openai`), so one home can hold Claude Code's token and the Codex ChatGPT
-sign-in that copies borrow. In it, from the Workspace page: Sign in to Claude, Save sign-in for
-tasks, then Codex Sign in. Copies then run Claude Code on the copied Claude token, and Codex,
-Teumi and oh-my-pi on the borrowed ChatGPT sign-in.
+`login_from` set to it. In the app (M7-012c), New workspace does this for you: every workspace it
+makes reaches both presets (`@claude-code` and `@openai`), whatever the agent, and its
+"Sign-ins" rows make and use one home (`home`). **Sign in to Claude** opens that home's terminal
+on `setup-token`, **Sign in with ChatGPT** on `codex-login` (the Codex sign-in copies borrow for
+Codex, oh-my-pi and Teumi), each starting the home first when it is stopped and coming back to
+New workspace with the form kept. Under the agent picker the page says whether the picked agent's
+sign-in is ready (Claude Code needs Claude's, the others ChatGPT's) and offers that sign-in there.
+Copies then run Claude Code on the copied Claude token, and Codex, Teumi and oh-my-pi on the
+borrowed ChatGPT sign-in. The Claude plan's sign-in stays Claude Code's only.
 
 ## How a sign-in goes
 
-1. Make the workspace with OpenAI's hosts: `"egress": ["@openai"]` (in the app: New workspace,
-   Agent: Codex, oh-my-pi or Teumi). `@openai` stands for `api.openai.com`, `auth.openai.com` and
+1. Make the workspace with OpenAI's hosts: `"egress": ["@openai"]` (in the app every new
+   workspace has them, with Claude Code's). `@openai` stands for `api.openai.com`, `auth.openai.com` and
    `chatgpt.com`. One preset serves all three agents because their hosts are the same:
    - `auth.openai.com`: the device-code sign-in (`/api/accounts/deviceauth/usercode`,
      `/api/accounts/deviceauth/token`, `/codex/device`, `/deviceauth/callback`) and the token
@@ -44,8 +48,8 @@ Teumi and oh-my-pi on the borrowed ChatGPT sign-in.
    The browser half of the sign-in (OpenAI's login pages) runs on the phone, not in the sandbox.
    No credential binding may name `auth.openai.com` or `chatgpt.com` (`400`), so the agents' own
    sign-in passes the outbound handler unchanged, like Claude Code's.
-2. On the workspace's page (Codex, oh-my-pi and Teumi), press Sign in to Codex, oh-my-pi or
-   Teumi. The agent prints a link and a one-time code. Open the link, sign in with the ChatGPT
+2. On New workspace, press Sign in with ChatGPT (Codex's sign-in, in the sign-in home), or on the
+   workspace's page (Codex, oh-my-pi and Teumi), press Sign in to Codex, oh-my-pi or Teumi. The agent prints a link and a one-time code. Open the link, sign in with the ChatGPT
    account, and enter the code there. The agent polls OpenAI from inside the sandbox and saves
    its own tokens in its own directory; nothing is typed back into the terminal.
    OpenAI notes that a ChatGPT workspace admin may have to allow device-code sign-in first

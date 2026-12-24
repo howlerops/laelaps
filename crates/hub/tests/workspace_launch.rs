@@ -182,6 +182,8 @@ struct Workspace {
     chatgpt: std::cell::Cell<bool>,
     /// The `borrowChatgpt` of each start, in order (M4-009b).
     borrows: RefCell<Vec<bool>>,
+    /// When `loginStatus` says it last looked (M7-012c).
+    checked_at: std::cell::Cell<Option<i64>>,
 }
 
 impl WorkspaceControl for Workspace {
@@ -219,6 +221,7 @@ impl WorkspaceControl for Workspace {
         Ok(hub::workspace_do::LoginKinds {
             claude: self.login_present().await?,
             chatgpt: self.chatgpt.get(),
+            checked_at: self.checked_at.get(),
         })
     }
     async fn touch(
@@ -298,6 +301,7 @@ fn workspace() -> Workspace {
         login: std::cell::Cell::new(Some(true)),
         chatgpt: std::cell::Cell::new(false),
         borrows: RefCell::new(Vec::new()),
+        checked_at: std::cell::Cell::new(None),
     }
 }
 fn seeded() -> Fake {
@@ -1450,7 +1454,8 @@ fn the_source_must_hold_what_the_tasks_agent_needs() {
             logins(Some(agent)).unwrap(),
             hub::workspace_do::LoginKinds {
                 claude: false,
-                chatgpt: true
+                chatgpt: true,
+                checked_at: None,
             }
         );
     }
@@ -1560,4 +1565,63 @@ fn a_copy_may_borrow_only_while_it_is_its_owners_copy_of_a_live_source() {
     ))
     .expect("archive the copy");
     assert_eq!(check("ws_src", "ws_new").unwrap_err().status, 403);
+}
+
+// ---- M7-012c: the New workspace page's sign-ins ------------------------------------------------
+
+#[test]
+fn a_workspaces_signins_are_yes_or_no_for_its_owner_only() {
+    let w = world(Limits::default());
+    let ws = workspace();
+    w.create(
+        &ws,
+        "ws_home",
+        json!({ "name": "home", "egress": ["@claude-code", "@openai"] }),
+    )
+    .expect("create");
+    let signins =
+        |who: &Principal, id: &str| block_on(hub::workspaces::login::signins(&w.db, who, id, &ws));
+    // The saved Claude sign-in only, and when the Workspace DO looked.
+    ws.checked_at.set(Some(1_800_000_000_123));
+    assert_eq!(
+        signins(&owner(), "ws_home").unwrap(),
+        json!({ "claude": true, "chatgpt": false, "checked_at": 1_800_000_000_123_i64 })
+    );
+    // Both, then neither (never checked).
+    ws.chatgpt.set(true);
+    assert_eq!(
+        signins(&owner(), "ws_home").unwrap(),
+        json!({ "claude": true, "chatgpt": true, "checked_at": 1_800_000_000_123_i64 })
+    );
+    ws.login.set(Some(false));
+    ws.chatgpt.set(false);
+    ws.checked_at.set(None);
+    let answer = signins(&owner(), "ws_home").unwrap();
+    assert_eq!(
+        answer,
+        json!({ "claude": false, "chatgpt": false, "checked_at": null })
+    );
+    // Nothing else is in the answer.
+    assert_eq!(answer.as_object().unwrap().len(), 3);
+    // Another member of the org: 403, the DO is not asked.
+    let bob = principal("u_bob", Role::Member);
+    let refused = signins(&bob, "ws_home").unwrap_err();
+    assert_eq!(refused.status, 403);
+    assert!(refused.message.contains("owner"), "{}", refused.message);
+    // Another org's, a missing one, an archived one: 404.
+    let mut stranger = owner();
+    stranger.org_id = "org_other".into();
+    assert_eq!(signins(&stranger, "ws_home").unwrap_err().status, 404);
+    assert_eq!(signins(&owner(), "ws_none").unwrap_err().status, 404);
+    // The DO cannot say: 502.
+    ws.login.set(None);
+    assert_eq!(signins(&owner(), "ws_home").unwrap_err().status, 502);
+    ws.login.set(Some(true));
+    // Not audited.
+    assert_eq!(
+        w.count("SELECT COUNT(*) FROM audit_log WHERE action LIKE '%signin%'"),
+        0
+    );
+    w.db_exec("UPDATE workspaces SET status = 'archived' WHERE id = 'ws_home'");
+    assert_eq!(signins(&owner(), "ws_home").unwrap_err().status, 404);
 }

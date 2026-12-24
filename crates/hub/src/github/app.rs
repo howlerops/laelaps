@@ -301,6 +301,12 @@ pub trait AppTokens: fmt::Debug {
 
     /// The key refresh grants are signed with; `None` when the app is not configured.
     fn grant_key(&self) -> Option<[u8; 32]>;
+
+    /// The app's slug (`GET /app`, M6-001c), for its install address; `None` when unknown.
+    fn slug<'a>(&'a self, now_ms: u64) -> Pin<Box<dyn Future<Output = Option<String>> + 'a>> {
+        let _ = now_ms;
+        Box::pin(std::future::ready(None))
+    }
 }
 
 /// The GitHub App, as the A2A Worker has it configured.
@@ -451,6 +457,17 @@ impl<S: Rs256, H: GithubHttp> GithubApp<S, H> {
         }
     }
 
+    /// The app's slug, from `GET /app` with the app JWT; `None` on any failure.
+    pub async fn app_slug(&self, now_ms: u64) -> Option<String> {
+        let jwt = self.jwt(now_ms).await.ok()?;
+        let answer = self.call("GET", "/app".to_owned(), &jwt, None).await.ok()?;
+        (answer.status == 200)
+            .then(|| answer.body.get("slug").and_then(Value::as_str))
+            .flatten()
+            .filter(|slug| super::accounts::valid_slug(slug))
+            .map(str::to_owned)
+    }
+
     /// An installation token for `owner`'s `repos` (names) with [`TOKEN_PERMISSIONS`].
     pub async fn mint(
         &self,
@@ -522,6 +539,10 @@ impl<S: Rs256, H: GithubHttp> AppTokens for GithubApp<S, H> {
 
     fn grant_key(&self) -> Option<[u8; 32]> {
         Some(self.key.grant_key())
+    }
+
+    fn slug<'a>(&'a self, now_ms: u64) -> Pin<Box<dyn Future<Output = Option<String>> + 'a>> {
+        Box::pin(self.app_slug(now_ms))
     }
 }
 

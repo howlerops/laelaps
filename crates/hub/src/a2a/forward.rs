@@ -55,6 +55,8 @@ pub fn routes() -> Router<AppState> {
             "/v1/workspaces/{workspace_id}/terminal-ticket",
             any(forward),
         )
+        // Which sign-ins a workspace holds (M7-012c, `workspaces::login::signins`).
+        .route("/v1/workspaces/{workspace_id}/signins", any(forward))
         // Workspace checkpoints (M1A-012, `checkpoints`).
         .route("/v1/workspaces/{workspace_id}/checkpoints", any(forward))
         .route(
@@ -63,6 +65,8 @@ pub fn routes() -> Router<AppState> {
         )
         // A thread's links, its pull requests (M6-001, `github`).
         .route("/v1/threads/{thread_id}/links", any(forward))
+        // Connected GitHub accounts, their repos and branches (M6-001c, `github::accounts`).
+        .route("/v1/github/{*rest}", any(forward))
         // Credential bindings (M4-004, `credentials`).
         .route("/v1/workspaces/{workspace_id}/credentials", any(forward))
         .route(

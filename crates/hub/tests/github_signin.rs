@@ -446,16 +446,35 @@ fn config_and_trade_debug_hide_the_secret() {
 }
 
 #[test]
-fn options_say_which_sign_ins_are_on() {
+fn options_say_which_sign_ins_are_on_and_why_github_is_off() {
     assert_eq!(
-        github::options(Some(OWNER_EMAIL), true),
+        github::options(Some(OWNER_EMAIL), Ok(())),
         json!({ "email": true, "github": true })
     );
     assert_eq!(
-        github::options(None, false),
-        json!({ "email": false, "github": false })
+        github::options(None, Err((github::GithubOff::NotConfigured, None))),
+        json!({ "email": false, "github": false, "github_off": "not_configured" })
     );
-    assert_eq!(github::options(Some("  "), true)["email"], json!(false));
+    assert_eq!(
+        github::options(
+            Some(OWNER_EMAIL),
+            Err((
+                github::GithubOff::OtherAddress,
+                Some("https://hub.example.test")
+            ))
+        ),
+        json!({
+            "email": true,
+            "github": false,
+            "github_off": "other_address",
+            "github_url": "https://hub.example.test",
+        })
+    );
+    assert_eq!(
+        github::options(None, Err((github::GithubOff::SecretBlank, None)))["github_off"],
+        json!("secret_blank")
+    );
+    assert_eq!(github::options(Some("  "), Ok(()))["email"], json!(false));
 }
 
 // ---- the start --------------------------------------------------------------------------------

@@ -16,7 +16,9 @@ export type Route =
   | { name: "workspaces" }
   | { name: "new-workspace" }
   | { name: "workspace"; id: string }
-  | { name: "terminal"; id: string; program: TerminalProgram };
+  // `back`: where the terminal returns to, its workspace's page unless it was opened from New
+  // workspace's sign-ins (M7-012c).
+  | { name: "terminal"; id: string; program: TerminalProgram; back?: "new-workspace" };
 
 export const route = signal<Route>({ name: "home" });
 

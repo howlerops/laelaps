@@ -19,6 +19,7 @@
 //!
 //! | `POST /v1/workspaces/{id}/terminal-ticket`     | session token, the workspace's owner: a one-use ticket for the terminal below (M4-008b) |
 //! | `GET /v1/workspaces/{id}/terminal?program=&cols=&rows=[&ticket=]` (WebSocket) | session token or ticket, the workspace's owner; audited: Claude Code's own sign-in and sessions in a pseudo-terminal as `harness` (M4-008b, `workspaces::terminal`) |
+//! | `GET /v1/workspaces/{id}/signins`             | session token, the workspace's owner: `{claude, chatgpt, checked_at}`, yes or no only (M7-012c, `workspaces::login::signins`) |
 //!
 //! | `POST /internal/workspaces/{id}/wake` `{org_id, machine_id}` | none: only the hub's Machine DO reaches it (this Worker has no public URL and the hub forwards no `/internal` path); wakes the sleeping workspace of a sandbox machine a command was queued for, as its owner (M1A-010b) |
 //! | `POST /internal/workspaces/{id}/borrow` `{org_id, copy, wake}` | none: only the Workspace Worker's DOs reach it (its `A2A` binding); whether `copy` may borrow this workspace's ChatGPT session now, and with `wake` wakes it if asleep (M4-009b, `workspaces::login::borrow_check`) |
@@ -76,6 +77,7 @@ pub fn workspace_routes() -> Router<AppState> {
             "/v1/workspaces/{workspace_id}/terminal-ticket",
             post(terminal_ticket),
         )
+        .route("/v1/workspaces/{workspace_id}/signins", get(signins))
         .route(
             "/v1/workspaces/{workspace_id}/credentials",
             get(credentials),
@@ -163,6 +165,7 @@ async fn borrow_check(
                 crate::credentials::Sources {
                     keys: keys.as_ref(),
                     github: Some(github.as_ref()),
+                    access: None,
                 },
                 worker::Date::now().as_millis(),
                 &request_id_of(&headers),
@@ -290,6 +293,14 @@ async fn workspaces(State(env): State<AppState>, req: Request) -> Response {
         let request_id = request_id_of(&headers);
         let keys = keys(&env).await;
         let github = github(&env);
+        // M6-001c: GitHub App access only to repos the creator's own GitHub accounts can push to.
+        let client = crate::github::accounts_routes::client(&env);
+        let access = crate::github::accounts::Linked {
+            db: &db,
+            keys: keys.as_ref(),
+            client: client.as_ref(),
+            http: &crate::github::accounts_routes::FetchAccounts,
+        };
         let created = crate::workspaces::create::create_with(
             &db,
             &DoControl { env: &env },
@@ -300,6 +311,7 @@ async fn workspaces(State(env): State<AppState>, req: Request) -> Response {
             crate::credentials::Sources {
                 keys: keys.as_ref(),
                 github: Some(github.as_ref()),
+                access: Some(&access),
             },
             &workspace_id,
             worker::Date::now().as_millis(),
@@ -346,6 +358,7 @@ async fn workspace(
                 crate::credentials::Sources {
                     keys: keys.as_ref(),
                     github: Some(github.as_ref()),
+                    access: None,
                 },
                 worker::Date::now().as_millis(),
                 &request_id,
@@ -420,6 +433,33 @@ async fn terminal_ticket(
     }
     .await;
     respond_with(result)
+}
+
+/// `GET /v1/workspaces/{id}/signins` (M7-012c): which sign-ins the workspace holds, for its owner
+/// (`workspaces::login::signins`).
+#[worker::send]
+async fn signins(
+    State(env): State<AppState>,
+    Path(workspace_id): Path<String>,
+    req: Request,
+) -> Response {
+    let headers = req.headers().clone();
+    let result = async {
+        let database = database(&env)?;
+        let db = D1::new(&database);
+        let caller = caller(&db, &headers).await?;
+        let object =
+            crate::workspace_do::credential::workspace_object(&caller.org_id, &workspace_id);
+        crate::workspaces::login::signins(
+            &db,
+            &caller,
+            &workspace_id,
+            &crate::workspace_do::binding::WorkspaceDoBinding::new(&env, &object),
+        )
+        .await
+    }
+    .await;
+    respond(result, StatusCode::OK)
 }
 
 /// `GET /v1/workspaces/{id}/terminal` (M4-008b, `workspaces::terminal`): checks the caller is the
@@ -546,6 +586,7 @@ async fn wake_for_message(
             crate::credentials::Sources {
                 keys: keys.as_ref(),
                 github: Some(github.as_ref()),
+                access: None,
             },
             worker::Date::now().as_millis(),
             &request_id_of(&headers),
@@ -650,6 +691,7 @@ async fn runner_action(
                 crate::credentials::Sources {
                     keys: keys.as_ref(),
                     github: Some(github.as_ref()),
+                    access: None,
                 },
                 now_ms,
                 &request_id,

@@ -1,6 +1,8 @@
 // Cloud workspaces' screens (M7-012a; docs/ux/standard.md §7 Workspaces) against a stub hub: the
-// list, a workspace's page (state, Start, its pull request, the Claude Code programs), New
-// workspace (the request it sends, the sign-in offered first, the queue on 429) and the
+// list, a workspace's page (state, Start, its pull request, the Claude Code programs where it
+// reaches Claude), New workspace (the request it sends, its Sign-ins: Claude, ChatGPT and GitHub
+// with the sign-in workspace made, started and its terminal opened and come back from, M7-012c;
+// the queue on 429, the repo picker over the connected GitHub accounts' repos, M6-001c) and the
 // terminal's ticket. The terminal's WebSocket is not stubbed: ui/tests/workspaces.test.ts checks
 // what it shows and sends.
 import { expect, open, test } from "nsh/test";
@@ -34,10 +36,20 @@ const network = (extra: Record<string, Stub> = {}): Record<string, Stub> => ({
   [`GET ${HUB}/v1/threads/th_launch/links`]: { body: { links: [pr] } },
   [`GET ${HUB}/v1/threads/th_new/links`]: { body: { links: [] } },
   [`POST ${HUB}/v1/workspaces/ws_home/terminal-ticket`]: { status: 201, body: { ticket: "tkt_1", expires_at: "2026-12-22T00:01:00Z" } },
+  // M7-012c: ws_home keeps the Claude sign-in (and no ChatGPT one); ws_copy keeps none.
+  [`GET ${HUB}/v1/workspaces/ws_home/signins`]: { body: { claude: true, chatgpt: false, checked_at: 1 } },
+  [`GET ${HUB}/v1/workspaces/ws_copy/signins`]: { body: { claude: false, chatgpt: false, checked_at: null } },
+  [`GET ${HUB}/v1/workspaces/ws_new/signins`]: { body: { claude: false, chatgpt: false, checked_at: null } },
+  // No GitHub account connected yet (M6-001c), and GitHub sign-in off here.
+  [`GET ${HUB}/v1/github/repos`]: { body: { accounts: [], installations: [], repos: [], install_url: null, master_key: true, truncated: false } },
+  [`GET ${HUB}/v1/auth/options`]: { body: { email: true, github: false, github_off: "not_configured" } },
   ...extra,
 });
 const storage = { "sm.hub": HUB, "sm.session": SESSION };
-const wide = (extra: Record<string, Stub> = {}) => ({ storage, network: network(extra), width: 1440, height: 900 });
+const wide = (extra: Record<string, Stub | ((r: Req) => Stub)> = {}) => ({ storage, network: network(extra as Record<string, Stub>), width: 1440, height: 900 });
+const phone = (extra: Record<string, Stub | ((r: Req) => Stub)> = {}) => ({ ...wide(extra), width: 390, height: 844 });
+/** What a sign-in row says (M7-012c): "Claude: Connected", "ChatGPT: Not connected"… */
+const signinState = (app: { accessibility(q: string): { label?: string | null } | null | undefined }, kind: string) => app.accessibility(`id:signin-${kind}-state`)?.label;
 const posts = (app: { requests(): unknown[] }, path: string) => (app.requests() as Req[]).filter((r) => r.method === "POST" && r.url === `${HUB}${path}`);
 
 test("the list, and a stopped workspace's page: Start, its pull request, no sign-in until it runs", async () => {
@@ -80,8 +92,11 @@ test("New workspace sends the repos, the task and the sign-in, then opens the wo
   await app.press("id:workspaces-open");
   await app.press("id:workspace-new");
   await app.waitFor("id:workspace-name");
-  // The sign-in the other workspaces copy is offered first.
-  await app.waitUntil(() => app.accessibility("id:login-from-ws_home")?.selected === true);
+  // The sign-in the other workspaces copy is used, and it holds the Claude sign-in; with one
+  // place to take sign-ins from, there is no chooser.
+  await app.waitUntil(() => signinState(app, "claude") === "Claude: Connected");
+  expect(signinState(app, "chatgpt")).toBe("ChatGPT: Not connected");
+  expect(app.shows("id:login-from")).toBe(false);
   await app.type("id:workspace-name", "footer");
   await app.type("id:repo-1", "acme/site");
   await app.type("id:repo-branch-1", "main");
@@ -97,7 +112,8 @@ test("New workspace sends the repos, the task and the sign-in, then opens the wo
     egress: ["@claude-code", "@openai"],
     repos: [{ repo: "acme/site", branch: "main", issue: 42 }],
     github: "github_app",
-    task: { prompt: "Fix the footer" },
+    // The agent shown is the agent sent.
+    task: { prompt: "Fix the footer", agent: "claude-code" },
     login_from: "ws_home",
   });
 });
@@ -112,40 +128,244 @@ test("a full account queues the workspace, and its page says its place", async (
   await app.press("id:workspaces-open");
   await app.press("id:workspace-new");
   await app.waitFor("id:workspace-name");
+  await app.waitUntil(() => signinState(app, "claude") === "Claude: Connected");
   await app.type("id:workspace-name", "footer");
-  await app.press("id:login-from-none");
   await app.press("id:workspace-create");
   await app.waitFor("id:workspace-page-ws_new");
   await app.waitFor("text:Waiting for room under the account's limits: number 2 in line. Press Start to ask again later.");
-  expect(JSON.parse(posts(app, "/v1/workspaces")[0].body ?? "{}")).toEqual({ name: "footer", egress: ["@claude-code", "@openai"] });
+  expect(JSON.parse(posts(app, "/v1/workspaces")[0].body ?? "{}")).toEqual({ name: "footer", egress: ["@claude-code", "@openai"], login_from: "ws_home" });
 });
 
-test("with no workspace yet, New workspace offers to make the sign-in home first", async () => {
-  const homeMade = { ...home, workspace_id: "ws_new", name: "home" };
-  const created = { status: 201, body: { workspace: homeMade, runner: {} } };
+// ---- the sign-ins on New workspace (M7-012c) --------------------------------------------------
+
+const homeMade = { ...home, workspace_id: "ws_new", name: "home", egress: [...CLAUDE, "api.openai.com", "auth.openai.com", "chatgpt.com"], machine_id: "mch_ws_new" };
+/** A hub with no workspace until `home` is made, whose Claude sign-in is there once `signedIn()`. */
+const firstRun = (signedIn: () => boolean) => {
+  let made = false;
+  return {
+    [`GET ${HUB}/v1/workspaces`]: () => ({ body: { workspaces: made ? [homeMade] : [] } }),
+    [`POST ${HUB}/v1/workspaces`]: (r: Req) => {
+      made = made || JSON.parse(r.body ?? "{}").name === "home";
+      return { status: 201, body: { workspace: homeMade, runner: {} } };
+    },
+    [`GET ${HUB}/v1/workspaces/ws_new`]: { body: homeMade },
+    [`GET ${HUB}/v1/workspaces/ws_new/signins`]: () => ({ body: { claude: signedIn(), chatgpt: false, checked_at: 2 } }),
+    [`POST ${HUB}/v1/workspaces/ws_new/terminal-ticket`]: { status: 201, body: { ticket: "tkt_3", expires_at: "2026-12-23T00:01:00Z" } },
+  };
+};
+
+for (const [size, at] of [["wide", wide], ["phone", phone]] as const) {
+  test(`first visit (${size}): nothing connected; Sign in to Claude makes home, opens setup-token, and back keeps the form`, async () => {
+    let signedIn = false;
+    const app = await open("../App.tsx", at(firstRun(() => signedIn)));
+    await app.press("id:workspaces-open");
+    await app.press("id:workspace-new");
+    await app.waitFor("id:signins");
+    // All three rows say what is missing; no chooser, no first-run note of its own.
+    await app.waitUntil(() => signinState(app, "claude") === "Claude: Not connected");
+    expect(signinState(app, "chatgpt")).toBe("ChatGPT: Not connected");
+    await app.waitUntil(() => signinState(app, "github") === "GitHub: Not connected");
+    expect(app.shows("id:login-from")).toBe(false);
+    expect(app.shows("id:first-signin")).toBe(false);
+    await app.waitFor("text:Your Claude and ChatGPT sign-ins are kept in a workspace of their own, home, made when you first sign in.");
+    // The default agent is Claude Code, and it says what it still needs.
+    expect(app.accessibility("id:workspace-agent-claude-code")?.selected).toBe(true);
+    await app.waitFor("text:Claude Code needs your Claude sign-in.");
+    // Some of the form, then the sign-in.
+    await app.type("id:workspace-name", "footer");
+    await app.type("id:repo-1", "acme/site");
+    await app.type("id:workspace-prompt", "Fix the footer");
+    await app.press("id:signin-claude-go");
+    // home: no repos, no task, both presets; then its terminal on setup-token, with a ticket.
+    await app.waitFor("id:terminal-page-setup-token");
+    expect(JSON.parse(posts(app, "/v1/workspaces")[0].body ?? "{}")).toEqual({ name: "home", egress: ["@claude-code", "@openai"] });
+    await app.waitFor("text:Sign in to Claude");
+    await app.waitUntil(() => posts(app, "/v1/workspaces/ws_new/terminal-ticket").length === 1);
+    await app.waitFor("text:Claude Code prints a sign-in link. Open it, sign in with your Claude account and approve, then paste the code it shows below and press Send. Laelaps saves the sign-in in this workspace for tasks and for new workspaces that copy it; it is never shown here.");
+    // Signed in there; back comes to New workspace, not to home's page.
+    signedIn = true;
+    await app.press("id:back");
+    await app.waitFor("id:new-workspace-page");
+    await app.waitUntil(() => signinState(app, "claude") === "Claude: Connected");
+    await app.waitFor("text:Claude connected.");
+    await app.waitFor("text:Ready: Claude Code runs on your Claude plan sign-in.");
+    // The form came back as it was, and the new workspace copies home's sign-in.
+    await app.press("id:workspace-create");
+    await app.waitUntil(() => posts(app, "/v1/workspaces").length === 2);
+    expect(JSON.parse(posts(app, "/v1/workspaces")[1].body ?? "{}")).toEqual({
+      name: "footer",
+      egress: ["@claude-code", "@openai"],
+      repos: [{ repo: "acme/site" }],
+      github: "github_app",
+      task: { prompt: "Fix the footer", agent: "claude-code" },
+      login_from: "ws_new",
+    });
+  });
+}
+
+test("back from a sign-in that did not finish says so, and offers it again", async () => {
+  const app = await open("../App.tsx", wide(firstRun(() => false)));
+  await app.press("id:workspaces-open");
+  await app.press("id:workspace-new");
+  await app.waitUntil(() => signinState(app, "claude") === "Claude: Not connected");
+  await app.press("id:signin-claude-go");
+  await app.waitFor("id:terminal-page-setup-token");
+  await app.press("id:back");
+  await app.waitFor("id:new-workspace-page");
+  await app.waitFor("text:Claude sign-in didn't finish. Try again.");
+  await app.waitUntil(() => signinState(app, "claude") === "Claude: Not connected");
+  expect(app.shows("id:signin-claude-go")).toBe(true);
+  // A task for Claude Code is not sent without the sign-in.
+  await app.type("id:workspace-name", "footer");
+  await app.type("id:workspace-prompt", "Fix the footer");
+  await app.press("id:workspace-create");
+  await app.waitFor("text:Claude Code needs your Claude sign-in first: press Sign in to Claude above.");
+  expect(posts(app, "/v1/workspaces").length).toBe(1);
+});
+
+test("an existing home that is stopped is started, then Sign in with ChatGPT opens codex-login there", async () => {
+  const stopped = { ...homeMade, workspace_id: "ws_h", name: "home", run_state: "stopped" };
   const app = await open(
     "../App.tsx",
     wide({
-      [`GET ${HUB}/v1/workspaces`]: { body: { workspaces: [] } },
-      [`POST ${HUB}/v1/workspaces`]: created,
-      [`GET ${HUB}/v1/workspaces/ws_new`]: { body: homeMade },
+      [`GET ${HUB}/v1/workspaces`]: { body: { workspaces: [stopped] } },
+      [`GET ${HUB}/v1/workspaces/ws_h`]: { body: { ...stopped, run_state: "running" } },
+      [`GET ${HUB}/v1/workspaces/ws_h/signins`]: { body: { claude: true, chatgpt: false, checked_at: null } },
+      [`POST ${HUB}/v1/workspaces/ws_h/start`]: { status: 201, body: { workspace: { ...stopped, run_state: "running" }, runner: {} } },
+      [`POST ${HUB}/v1/workspaces/ws_h/terminal-ticket`]: { status: 201, body: { ticket: "tkt_4", expires_at: "2026-12-23T00:01:00Z" } },
     }),
   );
   await app.press("id:workspaces-open");
   await app.press("id:workspace-new");
-  await app.waitFor("id:first-signin");
-  await app.press("id:first-signin-make");
-  await app.waitFor("id:workspace-page-ws_new");
-  await app.waitFor("id:terminal-login");
-  expect(JSON.parse(posts(app, "/v1/workspaces")[0].body ?? "{}")).toEqual({ name: "home", egress: ["@claude-code", "@openai"] });
+  await app.waitUntil(() => signinState(app, "claude") === "Claude: Connected");
+  expect(signinState(app, "chatgpt")).toBe("ChatGPT: Not connected");
+  await app.waitFor("text:Your Claude and ChatGPT sign-ins are kept in the workspace home; new workspaces copy them for their tasks.");
+  await app.press("id:signin-chatgpt-go");
+  await app.waitFor("id:terminal-page-codex-login");
+  await app.waitFor("text:Sign in with ChatGPT");
+  expect(posts(app, "/v1/workspaces/ws_h/start").length).toBe(1);
+  // Nothing new was made.
+  expect(posts(app, "/v1/workspaces").length).toBe(0);
+  await app.waitUntil(() => posts(app, "/v1/workspaces/ws_h/terminal-ticket").length === 1);
 });
 
-test("with a workspace to copy a sign-in from, the first-run note stays away", async () => {
-  const app = await open("../App.tsx", wide());
+test("a home that cannot reach Claude's sign-in is left alone: Sign in to Claude makes home-2", async () => {
+  const openaiHome = { ...home, workspace_id: "ws_oa", name: "home", egress: ["api.openai.com", "auth.openai.com", "chatgpt.com"] };
+  const second = { ...homeMade, workspace_id: "ws_h2", name: "home-2" };
+  const app = await open(
+    "../App.tsx",
+    wide({
+      [`GET ${HUB}/v1/workspaces`]: { body: { workspaces: [openaiHome] } },
+      [`GET ${HUB}/v1/workspaces/ws_oa/signins`]: { body: { claude: false, chatgpt: true, checked_at: 3 } },
+      [`POST ${HUB}/v1/workspaces`]: { status: 201, body: { workspace: second, runner: {} } },
+      [`GET ${HUB}/v1/workspaces/ws_h2`]: { body: second },
+      [`POST ${HUB}/v1/workspaces/ws_h2/terminal-ticket`]: { status: 201, body: { ticket: "tkt_5", expires_at: "2026-12-23T00:01:00Z" } },
+    }),
+  );
   await app.press("id:workspaces-open");
   await app.press("id:workspace-new");
+  await app.waitUntil(() => signinState(app, "chatgpt") === "ChatGPT: Connected");
+  await app.press("id:signin-claude-go");
+  await app.waitFor("id:terminal-page-setup-token");
+  expect(JSON.parse(posts(app, "/v1/workspaces")[0].body ?? "{}")).toEqual({ name: "home-2", egress: ["@claude-code", "@openai"] });
+});
+
+test("the agent picked says whether its sign-in is ready, and its sign-in is right there", async () => {
+  const app = await open("../App.tsx", phone());
+  await app.press("id:workspaces-open");
+  await app.press("id:workspace-new");
+  await app.waitUntil(() => signinState(app, "claude") === "Claude: Connected");
+  await app.waitFor("text:Ready: Claude Code runs on your Claude plan sign-in.");
+  expect(app.shows("id:agent-signin-go")).toBe(false);
+  // Codex runs on ChatGPT's sign-in, which home does not hold.
+  await app.press("id:workspace-agent-codex");
+  await app.waitUntil(() => app.accessibility("id:workspace-agent-codex")?.selected === true);
+  await app.waitFor("text:Codex needs your ChatGPT sign-in.");
+  await app.waitFor("id:agent-signin-go");
+  await app.waitFor("text:Sign in with ChatGPT");
+  // Its task is not sent without it.
+  await app.type("id:workspace-name", "codex-work");
+  await app.type("id:workspace-prompt", "Add a test");
+  await app.press("id:workspace-create");
+  await app.waitFor("text:Codex needs your ChatGPT sign-in first: press Sign in with ChatGPT above.");
+  expect(posts(app, "/v1/workspaces").length).toBe(0);
+  // Back to Claude Code: ready again.
+  await app.press("id:workspace-agent-claude-code");
+  await app.waitFor("text:Ready: Claude Code runs on your Claude plan sign-in.");
+  expect(app.shows("id:agent-signin-go")).toBe(false);
+});
+
+test("any agent's workspace reaches both Claude's and OpenAI's hosts, and names the agent in its task", async () => {
+  const created = { status: 201, body: { workspace: made, runner: {} } };
+  const app = await open(
+    "../App.tsx",
+    wide({ [`POST ${HUB}/v1/workspaces`]: created, [`GET ${HUB}/v1/workspaces/ws_home/signins`]: { body: { claude: true, chatgpt: true, checked_at: 1 } } }),
+  );
+  await app.press("id:workspaces-open");
+  await app.press("id:workspace-new");
+  await app.waitUntil(() => signinState(app, "chatgpt") === "ChatGPT: Connected");
+  await app.press("id:workspace-agent-teumi");
+  await app.waitFor("text:Ready: Teumi runs on your ChatGPT sign-in.");
+  await app.type("id:workspace-name", "teumi-work");
+  await app.type("id:workspace-prompt", "Add a test");
+  await app.press("id:workspace-create");
+  await app.waitFor("id:workspace-page-ws_new");
+  expect(JSON.parse(posts(app, "/v1/workspaces")[0].body ?? "{}")).toEqual({
+    name: "teumi-work",
+    egress: ["@claude-code", "@openai"],
+    task: { prompt: "Add a test", agent: "teumi" },
+    login_from: "ws_home",
+  });
+});
+
+test("two workspaces holding sign-ins: Sign-ins from picks which one new workspaces copy", async () => {
+  const other = { ...home, workspace_id: "ws_other", name: "work-signins", login_from: null };
+  const created = { status: 201, body: { workspace: made, runner: {} } };
+  const app = await open(
+    "../App.tsx",
+    wide({
+      [`GET ${HUB}/v1/workspaces`]: { body: { workspaces: [copy, home, other] } },
+      [`GET ${HUB}/v1/workspaces/ws_other/signins`]: { body: { claude: true, chatgpt: true, checked_at: 1 } },
+      [`POST ${HUB}/v1/workspaces`]: created,
+    }),
+  );
+  await app.press("id:workspaces-open");
+  await app.press("id:workspace-new");
+  await app.waitFor("id:login-from");
   await app.waitUntil(() => app.accessibility("id:login-from-ws_home")?.selected === true);
-  expect(app.shows("id:first-signin")).toBe(false);
+  // ws_copy holds none, so it is not offered.
+  expect(app.shows("id:login-from-ws_copy")).toBe(false);
+  await app.press("id:login-from-ws_other");
+  await app.waitUntil(() => signinState(app, "chatgpt") === "ChatGPT: Connected");
+  await app.type("id:workspace-name", "footer");
+  await app.press("id:workspace-create");
+  await app.waitFor("id:workspace-page-ws_new");
+  expect(JSON.parse(posts(app, "/v1/workspaces")[0].body ?? "{}").login_from).toBe("ws_other");
+});
+
+test("back from GitHub, the form kept before the trip is restored once", async () => {
+  const created = { status: 201, body: { workspace: made, runner: {} } };
+  const kept = JSON.stringify({
+    v: 1,
+    at: Date.now(),
+    form: { name: "footer", repos: [{ repo: "acme/site", branch: "main", issue: "7" }], prompt: "Fix the footer", loginFrom: "", agent: "claude-code" },
+  });
+  const app = await open("../App.tsx", { ...wide({ [`POST ${HUB}/v1/workspaces`]: created }), storage: { ...storage, "laelaps.workspaces.draft": kept } });
+  await app.press("id:workspaces-open");
+  await app.press("id:workspace-new");
+  await app.waitUntil(() => signinState(app, "claude") === "Claude: Connected");
+  await app.press("id:workspace-create");
+  await app.waitFor("id:workspace-page-ws_new");
+  // Used once: gone from storage.
+  expect((await app.storage())["laelaps.workspaces.draft"]).toBe(undefined);
+  expect(JSON.parse(posts(app, "/v1/workspaces")[0].body ?? "{}")).toEqual({
+    name: "footer",
+    egress: ["@claude-code", "@openai"],
+    repos: [{ repo: "acme/site", branch: "main", issue: 7 }],
+    github: "github_app",
+    task: { prompt: "Fix the footer", agent: "claude-code" },
+    login_from: "ws_home",
+  });
 });
 
 test("a repo that is not owner/name is refused before any request", async () => {
@@ -171,30 +391,6 @@ const agentNetwork = (extra: Record<string, Stub> = {}) =>
     ...extra,
   });
 
-test("New workspace: the agent follows the sign-in until one is picked, and its hosts follow it", async () => {
-  const created = { status: 201, body: { workspace: made, runner: {} } };
-  const app = await open("../App.tsx", wide({ [`POST ${HUB}/v1/workspaces`]: created }));
-  await app.press("id:workspaces-open");
-  await app.press("id:workspace-new");
-  await app.waitFor("id:workspace-name");
-  // With the sign-in the others copy, Claude Code; with none, the hub's default (oh-my-pi).
-  await app.waitUntil(() => app.accessibility("id:workspace-agent-claude-code")?.selected === true);
-  await app.press("id:login-from-none");
-  await app.waitUntil(() => app.accessibility("id:workspace-agent-omp")?.selected === true);
-  await app.press("id:workspace-agent-codex");
-  await app.waitUntil(() => app.accessibility("id:workspace-agent-codex")?.selected === true);
-  expect(app.accessibility("id:workspace-agent-omp")?.selected).toBe(false);
-  await app.type("id:workspace-name", "codex-home");
-  await app.type("id:workspace-prompt", "Add a test");
-  await app.press("id:workspace-create");
-  await app.waitFor("id:workspace-page-ws_new");
-  expect(JSON.parse(posts(app, "/v1/workspaces")[0].body ?? "{}")).toEqual({
-    name: "codex-home",
-    egress: ["@openai"],
-    task: { prompt: "Add a test", agent: "codex" },
-  });
-});
-
 test("a workspace that reaches OpenAI offers Codex, oh-my-pi and Teumi sign-ins; one opens the terminal", async () => {
   const app = await open("../App.tsx", agentNetwork());
   await app.press("id:workspaces-open");
@@ -209,14 +405,25 @@ test("a workspace that reaches OpenAI offers Codex, oh-my-pi and Teumi sign-ins;
   expect(app.texts().some((t) => t.includes("tkt_2"))).toBe(false);
 });
 
-test("a workspace made for Claude Code says it cannot reach OpenAI's sign-in", async () => {
+test("a workspace made for Claude Code says it cannot reach ChatGPT's sign-in", async () => {
   const app = await open("../App.tsx", wide());
   await app.press("id:workspaces-open");
   await app.press("id:workspace-ws_home");
   await app.waitFor("id:terminal-login");
-  await app.waitFor("text:This workspace cannot reach OpenAI's sign-in. Make one with Codex, oh-my-pi or Teumi as its agent.");
+  await app.waitFor("text:This workspace can't reach ChatGPT's sign-in. New workspaces reach both; sign in from New workspace.");
   expect(app.shows("id:terminal-codex-login")).toBe(false);
 });
+
+for (const [size, at] of [["wide", agentNetwork], ["phone", (extra: Record<string, Stub> = {}) => ({ ...agentNetwork(extra), width: 390, height: 844 })]] as const) {
+  test(`an OpenAI-only workspace's page (${size}) offers no Claude programs, and says where Claude's sign-in is`, async () => {
+    const app = await open("../App.tsx", at());
+    await app.press("id:workspaces-open");
+    await app.press("id:workspace-ws_codex");
+    await app.waitFor("id:terminal-codex-login");
+    await app.waitFor("text:This workspace can't reach Claude's sign-in. New workspaces reach both; sign in from New workspace.");
+    for (const program of ["login", "setup-token", "status"]) expect(app.shows(`id:terminal-${program}`)).toBe(false);
+  });
+}
 
 test("a new task here asks for the picked agent on the workspace's machine, and shows a refusal", async () => {
   const refused = { status: 403, body: { error: "forbidden", message: "only the workspace's owner may run tasks there" } };
@@ -238,4 +445,90 @@ test("a new task here asks for the picked agent on the workspace's machine, and 
   });
   await app.waitFor("text:The hub refused it (403): only the workspace's owner may run tasks there.");
   expect(app.shows("id:workspace-page-ws_codex")).toBe(true);
+});
+
+// ---- the repo picker (M6-001c) ----------------------------------------------------------------
+
+const INSTALL = "https://github.com/apps/laelaps/installations/select_target";
+const ACME_MANAGE = "https://github.com/organizations/acme/settings/installations/2";
+const ghList = {
+  accounts: [
+    { id: "gha_1", login: "ann-personal", connected: true },
+    { id: "gha_2", login: "ann-work", connected: true },
+  ],
+  installations: [
+    { id: 1, account_login: "ann-personal", owner: "ann-personal", owner_type: "User", repository_selection: "all", manage_url: "https://github.com/settings/installations/1" },
+    { id: 2, account_login: "ann-work", owner: "acme", owner_type: "Organization", repository_selection: "selected", manage_url: ACME_MANAGE },
+  ],
+  repos: [
+    { repo: "acme/app", owner: "acme", name: "app", account_login: "ann-work", private: true, default_branch: "main", push: true },
+    { repo: "acme/lib", owner: "acme", name: "lib", account_login: "ann-work", private: true, default_branch: "trunk", push: true },
+    { repo: "ann-personal/dots", owner: "ann-personal", name: "dots", account_login: "ann-personal", private: true, default_branch: "main", push: true },
+  ],
+  install_url: INSTALL,
+  master_key: true,
+  truncated: false,
+};
+const pickerNetwork = (extra: Record<string, Stub> = {}) =>
+  wide({
+    [`GET ${HUB}/v1/github/repos`]: { body: ghList },
+    [`GET ${HUB}/v1/github/branches?repo=acme%2Fapp`]: { body: { repo: "acme/app", account_login: "ann-work", default_branch: "main", branches: ["main", "dev", "release"], truncated: false } },
+    ...extra,
+  });
+
+test("New workspace: a repo picked from the connected accounts' repos, then one of its branches", async () => {
+  const created = { status: 201, body: { workspace: made, runner: {} } };
+  const app = await open("../App.tsx", pickerNetwork({ [`POST ${HUB}/v1/workspaces`]: created }));
+  await app.press("id:workspaces-open");
+  await app.press("id:workspace-new");
+  await app.waitFor("id:github-account-ann-personal");
+  await app.waitFor("id:github-account-ann-work");
+  await app.type("id:workspace-name", "footer");
+  await app.type("id:repo-1", "app");
+  await app.waitFor("id:repo-option-1-acme-app");
+  expect(app.shows("id:repo-option-1-acme-lib")).toBe(false);
+  await app.press("id:repo-option-1-acme-app");
+  // Whose it is and which account reaches it; the default branch chosen, the others offered.
+  await app.waitFor("text:Private · via @ann-work");
+  await app.waitUntil(() => app.accessibility("id:repo-branch-1-pick-main")?.selected === true);
+  await app.press("id:repo-branch-1-pick-dev");
+  await app.waitUntil(() => app.accessibility("id:repo-branch-1-pick-dev")?.selected === true);
+  await app.press("id:workspace-create");
+  await app.waitFor("id:workspace-page-ws_new");
+  expect(JSON.parse(posts(app, "/v1/workspaces")[0].body ?? "{}").repos).toEqual([{ repo: "acme/app", branch: "dev" }]);
+});
+
+test("New workspace: install the app elsewhere, or add an org's repos, on GitHub", async () => {
+  const app = await open("../App.tsx", pickerNetwork());
+  await app.press("id:workspaces-open");
+  await app.press("id:workspace-new");
+  await app.waitFor("id:github-install");
+  await app.press("id:github-install");
+  await app.waitUntil(() => app.openedUrls().includes(INSTALL));
+  // acme's installation covers only some repos; ann-personal's covers all.
+  await app.press("id:github-manage-acme");
+  await app.waitUntil(() => app.openedUrls().includes(ACME_MANAGE));
+  expect(app.shows("id:github-manage-ann-personal")).toBe(false);
+});
+
+test("New workspace with no GitHub account says to connect one, and where that works", async () => {
+  const app = await open("../App.tsx", wide());
+  await app.press("id:workspaces-open");
+  await app.press("id:workspace-new");
+  await app.waitFor("text:Connect GitHub to choose from your repos, or type owner/name.");
+  await app.waitFor("id:github-link-off");
+  expect(app.shows("id:repo-options-1")).toBe(false);
+});
+
+test("a hub without the repo list still takes a typed repo", async () => {
+  const created = { status: 201, body: { workspace: made, runner: {} } };
+  const app = await open("../App.tsx", wide({ [`GET ${HUB}/v1/github/repos`]: { status: 404, body: { error: "not_found", message: "no route" } }, [`POST ${HUB}/v1/workspaces`]: created }));
+  await app.press("id:workspaces-open");
+  await app.press("id:workspace-new");
+  await app.waitFor("text:This hub cannot list GitHub repos yet. Type owner/name.");
+  await app.type("id:workspace-name", "footer");
+  await app.type("id:repo-1", "acme/site");
+  await app.press("id:workspace-create");
+  await app.waitFor("id:workspace-page-ws_new");
+  expect(JSON.parse(posts(app, "/v1/workspaces")[0].body ?? "{}").repos).toEqual([{ repo: "acme/site" }]);
 });

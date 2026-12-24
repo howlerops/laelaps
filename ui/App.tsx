@@ -104,7 +104,7 @@ function Page() {
   if (r.name === "workspaces") return <Workspaces />;
   if (r.name === "new-workspace") return <NewWorkspace />;
   if (r.name === "workspace") return <WorkspacePage id={r.id} />;
-  if (r.name === "terminal") return <Terminal id={r.id} program={r.program} />;
+  if (r.name === "terminal") return <Terminal id={r.id} program={r.program} back={r.back} />;
   return isWide() ? <MainHome /> : <PhoneHome onSignOut={signOutNow} />;
 }
 
@@ -116,6 +116,7 @@ function backOf(): (() => void) | undefined {
   if (r.name === "workspace" || r.name === "new-workspace") return () => go({ name: "workspaces" });
   if (r.name === "terminal") {
     const id = r.id;
+    if (r.back === "new-workspace") return () => go({ name: "new-workspace" });
     return () => go({ name: "workspace", id });
   }
   return () => go({ name: "home" });

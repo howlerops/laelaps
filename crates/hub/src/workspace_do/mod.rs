@@ -181,11 +181,13 @@ pub struct StartRequest {
 }
 
 /// What a workspace holds that a new one can copy or borrow (`loginStatus`, M4-008c and
-/// M4-009b): the Claude setup token, and its own ChatGPT sign-in. Yes or no, nothing more.
+/// M4-009b): the Claude setup token, and its own ChatGPT sign-in. Yes or no, nothing more, and
+/// when the Workspace DO last looked (`checkedAt`, ms; M7-012c), if it knows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct LoginKinds {
     pub claude: bool,
     pub chatgpt: bool,
+    pub checked_at: Option<i64>,
 }
 
 /// `CredentialRule` (types.ts): one credential the outbound handler injects for HTTPS requests to
@@ -613,6 +615,7 @@ pub trait WorkspaceControl {
             Ok(LoginKinds {
                 claude: self.login_present().await?,
                 chatgpt: false,
+                checked_at: None,
             })
         }
     }

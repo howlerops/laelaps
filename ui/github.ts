@@ -3,8 +3,11 @@
 //
 //   start:   a fresh verifier and state are kept in the app's storage (one pending sign-in or
 //            link, single use, 10 minutes), then the page goes, in this tab, to the hub's authorize
-//            route; for a link from Settings, to the GitHub address `POST /v1/auth/github/link`
-//            answers. The page's host module does the going (`nav.go`, ui/web-host.js).
+//            route; for a link from Settings or New workspace, to the GitHub address
+//            `POST /v1/auth/github/link` answers (with `select_account` for "Use another account",
+//            M6-001c: GitHub's account picker). The page's host module does the going (`nav.go`,
+//            ui/web-host.js). A link from New workspace notes that in the pending record, so the
+//            return goes back there.
 //   return:  the hub sends the page back to `/#/auth/github?code=&state=` (`&intent=link` for a
 //            link) or `?error=&state=`.
 //   finish:  the code and the verifier are traded (`POST /v1/auth/github/token`): a session for a
@@ -19,8 +22,15 @@ const PENDING_KEY = "laelaps.github.pending";
 const PENDING_TTL_MS = 10 * 60 * 1000;
 const CALLBACK_PATH = "/auth/github/callback";
 
-type Pending = { verifier: string; state: string; redirect_uri: string; hub: string; link: boolean; at: number };
-export type Options = { email: boolean; github: boolean };
+/** Where a link's return goes back to: Settings unless it started on New workspace. */
+export type LinkBack = "settings" | "new-workspace";
+type Pending = { verifier: string; state: string; redirect_uri: string; hub: string; link: boolean; at: number; back?: LinkBack };
+/** How a link starts: GitHub's account picker first (another account), and where to come back. */
+export type LinkOptions = { selectAccount?: boolean; back?: LinkBack };
+/** `github_off` says why GitHub is not offered here: the hub has no GitHub App client id and secret
+ * (`not_configured`), or this is not the hub's public address (`other_address`, with `github_url`
+ * where it is on). `unreachable`: the options did not come back. */
+export type Options = { email: boolean; github: boolean; github_off?: "not_configured" | "secret_blank" | "other_address" | "unreachable"; github_url?: string };
 
 /** What the last link from Settings came to, shown there. */
 export const githubNote = signal("");
@@ -76,14 +86,27 @@ export function githubHere(base: string | null): boolean {
 export async function signInOptions(): Promise<Options> {
   try {
     const options = await request<Partial<Options>>("GET", "/v1/auth/options", { auth: false });
-    return { email: options.email !== false, github: options.github === true };
+    const github = options.github === true;
+    const off = github ? undefined : options.github_off === "not_configured" || options.github_off === "secret_blank" || options.github_off === "other_address" ? options.github_off : undefined;
+    const url = off === "other_address" && typeof options.github_url === "string" && /^https:\/\/[^/?#\s]+$/.test(options.github_url) ? options.github_url : undefined;
+    return { email: options.email !== false, github, ...(off ? { github_off: off } : {}), ...(url ? { github_url: url } : {}) };
   } catch {
-    return { email: true, github: false };
+    return { email: true, github: false, github_off: "unreachable" };
   }
 }
 
+/** What the sign-in page says where GitHub is not offered, or "" to say nothing. */
+export function githubOffNote(options: Options): string {
+  if (options.github) return "";
+  if (options.github_off === "other_address" && options.github_url) return `GitHub sign-in is on ${options.github_url.replace(/^https:\/\//, "")}.`;
+  if (options.github_off === "not_configured") return "GitHub sign-in is not set up on this hub.";
+  if (options.github_off === "secret_blank") return "GitHub sign-in is set up on this hub, but its client ID or secret was saved empty.";
+  if (options.github_off === "unreachable") return "Could not check for GitHub sign-in. Reload to try again.";
+  return "";
+}
+
 /** Keeps a fresh verifier and state, then sends the page to GitHub (through the hub). */
-export async function startGithub(base: string, link = false): Promise<void> {
+export async function startGithub(base: string, link = false, options: LinkOptions = {}): Promise<void> {
   if (!githubHere(base)) throw new GithubError("open");
   const verifier = randomToken(32);
   const state = randomToken(16);
@@ -91,12 +114,13 @@ export async function startGithub(base: string, link = false): Promise<void> {
   const params = { redirect_uri, code_challenge: await challengeOf(verifier), code_challenge_method: "S256", state };
   let url: string;
   if (link) {
-    const answer = await request<{ url: string }>("POST", "/v1/auth/github/link", { body: params });
+    const body = options.selectAccount ? { ...params, select_account: true } : params;
+    const answer = await request<{ url: string }>("POST", "/v1/auth/github/link", { body });
     url = answer.url;
   } else {
     url = `${base}/v1/auth/github/authorize?${new URLSearchParams(params)}`;
   }
-  const pending: Pending = { verifier, state, redirect_uri, hub: base, link, at: Date.now() };
+  const pending: Pending = { verifier, state, redirect_uri, hub: base, link, at: Date.now(), ...(link && options.back === "new-workspace" ? { back: options.back } : {}) };
   await Storage.setItem(PENDING_KEY, JSON.stringify(pending));
   const went = (await host.call("nav.go", { url })) === true;
   if (!went) {
@@ -124,7 +148,7 @@ async function takePending(): Promise<Pending | null> {
   }
 }
 
-export type Finished = { session: Session } | { linked: string };
+export type Finished = { session: Session } | { linked: string; back: LinkBack };
 
 /** Trades the returned code and the kept verifier: a session for a sign-in, the link for a link. */
 export async function finishGithub(params: URLSearchParams, base: string): Promise<Finished> {
@@ -138,7 +162,7 @@ export async function finishGithub(params: URLSearchParams, base: string): Promi
   const body = { code, code_verifier: pending.verifier, redirect_uri: pending.redirect_uri };
   if (pending.link) {
     const answer = await request<{ github_login: string }>("POST", "/v1/auth/github/token", { body });
-    return { linked: answer.github_login };
+    return { linked: answer.github_login, back: pending.back === "new-workspace" ? "new-workspace" : "settings" };
   }
   return { session: await request<Session>("POST", "/v1/auth/github/token", { body, auth: false }) };
 }
