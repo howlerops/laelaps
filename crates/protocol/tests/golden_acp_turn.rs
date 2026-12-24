@@ -1723,3 +1723,54 @@ fn turn_cost_is_left_out_when_the_start_is_unknown_or_the_currency_changes() {
         .expect("usage");
     assert_eq!(last_turn_cost(&log), Some(Value::Null));
 }
+
+#[test]
+fn a_runner_note_is_a_whole_message_and_the_next_chunk_starts_another() {
+    let mut mapper = AcpTurnMapper::with_sequential_ids("th_1");
+    let mut log = vec![hub_user_message_for("tk_1")];
+    log.extend(started(&mut mapper, "tk_1"));
+    let chunk = |text: &str| {
+        json!({"sessionId": "s", "update": {
+            "sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}
+        }})
+    };
+    // A message the agent left open is closed before the note.
+    log.extend(
+        mapper
+            .on_session_update_json(&chunk("before"), TS)
+            .expect("update"),
+    );
+    let note = mapper.on_runner_note("A note.", TS);
+    assert_eq!(
+        note.iter().map(|e| e.event.type_name()).collect::<Vec<_>>(),
+        [
+            "TextMessageEnd",
+            "TextMessageStart",
+            "TextMessageContent",
+            "TextMessageEnd"
+        ]
+    );
+    assert_eq!(text_of(&note[2]), "A note.");
+    log.extend(note);
+    // The agent's next chunk (no ACP messageId) opens its own message.
+    let after = mapper
+        .on_session_update_json(&chunk("after"), TS)
+        .expect("update");
+    assert!(
+        matches!(after[0].event, Event::TextMessageStart(_)),
+        "{after:#?}"
+    );
+    log.extend(after);
+    log.extend(mapper.on_prompt_response(acp::StopReason::EndTurn, TS));
+    let mut seq = ThreadSeq::new();
+    let log: Vec<Envelope> = log
+        .into_iter()
+        .map(|e| seq.stamp(e).expect("stamp"))
+        .collect();
+    assert_well_formed("runner note", &log);
+
+    // Nothing outside a run, and nothing for an empty note.
+    assert!(mapper.on_runner_note("late", TS).is_empty());
+    started(&mut mapper, "tk_2");
+    assert!(mapper.on_runner_note("", TS).is_empty());
+}

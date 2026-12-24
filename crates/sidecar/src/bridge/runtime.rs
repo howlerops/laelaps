@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, PoisonError};
 
+use protocol::acp::{ContentBlock, SessionId};
 use protocol::mapping::acp_turn::{AcpTurnMapper, StartTask, runner_actor};
 use protocol::tunnel::{Command, CommandErrorCode};
 use protocol::turn_event::{Envelope, Event, RunErrorReason, RunOutcome, UserMessage};
@@ -16,7 +17,10 @@ use super::stale::{end_interrupts_of_earlier_process, stale_mapper};
 use super::{ActiveTask, Bridge, BridgeError, Start, ThreadState};
 use crate::acp::client::{AcpClient, ClientError};
 use crate::acp::fs::Workspace;
-use crate::acp::reattach::{ReattachError, expire_overdue_interrupts, rfc3339};
+use crate::acp::reattach::{
+    Attach, Attached, ReattachError, agent_has_no_history, expire_overdue_interrupts,
+    fresh_session_note, harness_display_name, rfc3339,
+};
 use crate::acp::sessions::PromptResult;
 use crate::acp::terminal::{ActivitySink, TerminalScope, Terminals};
 
@@ -284,6 +288,7 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
         thread.task = Some(ActiveTask {
             task_id: task_id.clone(),
             held: Vec::new(),
+            fresh_retry: None,
         });
         self.store
             .upsert_thread(&thread_id, &harness, &cwd.to_string_lossy())?;
@@ -318,35 +323,13 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
                     .await;
             }
         };
-        let session = attached.session;
-        let session_key = session.0.to_string();
-        self.by_session
-            .insert(session_key.clone(), thread_id.clone());
-        if let Some(thread) = self.threads.get_mut(&thread_id) {
-            thread.session = Some(session.clone());
-        }
-        if let Some(response) = attached.response {
-            // The session's modes and config options, before any update of them (§4.6).
-            let snapshot = self.session_snapshot(&thread_id, response);
-            self.emit(&thread_id, snapshot).await?;
-        }
-        // The permission mode is in force before the agent sees the prompt.
-        if let Err(message) = self.apply_initial_mode(&session).await {
-            return self.fail_task(&thread_id, "protocol", &message).await;
-        }
-        let scope = TerminalScope {
-            thread_id: thread_id.clone(),
-            task_id: Some(task_id.clone()),
-            run_id,
+        let reattached = matches!(attached.how, Attach::Resumed | Attach::Loaded);
+        let Some(session) = self
+            .use_session(&thread_id, &task_id, run_id, &workspace, attached)
+            .await?
+        else {
+            return Ok(());
         };
-        let terminals = Terminals::new(workspace.clone(), scope, self.activity_sink(&thread_id));
-        self.handler.register(
-            &session_key,
-            Resources {
-                workspace: workspace.clone(),
-                terminals,
-            },
-        );
 
         // Files are fetched and stored before the prompt is sent; a failure ends the task
         // without the agent seeing the prompt.
@@ -359,7 +342,72 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
                     .await;
             }
         };
-        match self.client.submit(&session, blocks) {
+        if reattached
+            && let Some(task) = self
+                .threads
+                .get_mut(&thread_id)
+                .and_then(|thread| thread.task.as_mut())
+        {
+            task.fresh_retry = Some(blocks.clone());
+        }
+        self.submit_prompt(thread_id, task_id, &session, blocks)
+            .await
+    }
+
+    /// Makes `attached` the session of `thread_id`'s task: routes its updates to the thread,
+    /// sends the snapshot of its modes and config options, puts it in the initial mode and gives
+    /// it the workspace and terminals. `None` when the task was failed instead (the mode could
+    /// not be set).
+    async fn use_session(
+        &mut self,
+        thread_id: &str,
+        task_id: &str,
+        run_id: Option<String>,
+        workspace: &Workspace,
+        attached: Attached,
+    ) -> Result<Option<SessionId>, BridgeError> {
+        let session = attached.session;
+        let session_key = session.0.to_string();
+        self.by_session
+            .insert(session_key.clone(), thread_id.to_owned());
+        if let Some(thread) = self.threads.get_mut(thread_id) {
+            thread.session = Some(session.clone());
+        }
+        if let Some(response) = attached.response {
+            // The session's modes and config options, before any update of them (§4.6).
+            let snapshot = self.session_snapshot(thread_id, response);
+            self.emit(thread_id, snapshot).await?;
+        }
+        // The permission mode is in force before the agent sees the prompt.
+        if let Err(message) = self.apply_initial_mode(&session).await {
+            self.fail_task(thread_id, "protocol", &message).await?;
+            return Ok(None);
+        }
+        let scope = TerminalScope {
+            thread_id: thread_id.to_owned(),
+            task_id: Some(task_id.to_owned()),
+            run_id,
+        };
+        let terminals = Terminals::new(workspace.clone(), scope, self.activity_sink(thread_id));
+        self.handler.register(
+            &session_key,
+            Resources {
+                workspace: workspace.clone(),
+                terminals,
+            },
+        );
+        Ok(Some(session))
+    }
+
+    /// Sends the prompt; its end comes back as [`Internal::PromptDone`].
+    async fn submit_prompt(
+        &mut self,
+        thread_id: String,
+        task_id: String,
+        session: &SessionId,
+        blocks: Vec<ContentBlock>,
+    ) -> Result<(), BridgeError> {
+        match self.client.submit(session, blocks) {
             Ok(submitted) => {
                 let tx = self.internal_tx.clone();
                 tokio::spawn(async move {
@@ -381,6 +429,74 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
                 self.fail_task(&thread_id, code, &error.to_string()).await
             }
         }
+    }
+
+    /// The prompt of a re-attached session failed because the agent holds no history for that
+    /// session ([`agent_has_no_history`]; Teumi accepts any id at `session/load` and only says
+    /// so at the prompt). Opens a fresh `session/new` for the thread, stored in place of the
+    /// stale one, adds a note to the run and sends the same prompt there, once: the retry has no
+    /// `fresh_retry`, so its own failure ends the task as usual.
+    async fn retry_fresh(
+        &mut self,
+        thread_id: &str,
+        task_id: &str,
+        blocks: Vec<ContentBlock>,
+    ) -> Result<(), BridgeError> {
+        let Some(thread) = self.threads.get_mut(thread_id) else {
+            return Ok(());
+        };
+        let harness = thread.harness.clone();
+        let cwd = thread.cwd.clone();
+        let run_id = thread.mapper.run_id().map(str::to_owned);
+        if let Some(stale) = thread.session.take() {
+            self.by_session.remove(&*stale.0);
+            self.handler.release(&stale.0);
+        }
+        let workspace = match Workspace::new(&cwd) {
+            Ok(workspace) => workspace,
+            Err(error) => {
+                let message = format!("workspace {}: {error}", cwd.display());
+                return self.fail_task(thread_id, "protocol", &message).await;
+            }
+        };
+        let mcp_servers = self.mcp_servers_for(thread_id);
+        let attached = match self
+            .reattacher
+            .start_fresh(&self.client, thread_id, &harness, &cwd, &mcp_servers)
+            .await
+        {
+            Ok(attached) => attached,
+            Err(error) => {
+                let code = match &error {
+                    ReattachError::Client(ClientError::Closed | ClientError::Io(_)) => {
+                        "harness_exited"
+                    }
+                    _ => "protocol",
+                };
+                let message = format!("could not start a new session: {error}");
+                return self.fail_task(thread_id, code, &message).await;
+            }
+        };
+        tracing::warn!(
+            %thread_id,
+            session = %attached.session.0,
+            "the agent has no history for the re-attached session; prompt sent to a new session"
+        );
+        let Some(session) = self
+            .use_session(thread_id, task_id, run_id, &workspace, attached)
+            .await?
+        else {
+            return Ok(());
+        };
+        let ts = self.ts();
+        let note = fresh_session_note(harness_display_name(&harness));
+        let events = match self.threads.get_mut(thread_id) {
+            Some(thread) => thread.mapper.on_runner_note(&note, &ts),
+            None => Vec::new(),
+        };
+        self.emit(thread_id, events).await?;
+        self.submit_prompt(thread_id.to_owned(), task_id.to_owned(), &session, blocks)
+            .await
     }
 
     /// The harness and directory of a thread: the command's, else the stored thread's, else the
@@ -540,6 +656,16 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
         if thread.mapper.task_id() != Some(task_id) {
             // The task already ended (cancel, expiry); this is its late stop reason.
             return Ok(());
+        }
+        let retry = thread
+            .task
+            .as_mut()
+            .and_then(|task| task.fresh_retry.take());
+        if let (Err(error), Some(blocks)) = (&result, retry)
+            && agent_has_no_history(error)
+            && !thread.mapper.is_paused()
+        {
+            return self.retry_fresh(thread_id, task_id, blocks).await;
         }
         let events = match result {
             Ok(stop) => thread.mapper.on_prompt_response(stop, &ts),
