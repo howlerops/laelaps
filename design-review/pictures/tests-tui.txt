@@ -1,29 +1,91 @@
 == tests/context.test.ts exit 0
-✓ built the Rust crate sm-mods (295ms)
-✓ built the development host for the terminal (5m 6s)
-✓ tests/context.test.ts › the agent's block of suggestions is not shown, finished or still being written (0ms)
+✓ built the Rust crate sm-mods (362ms)
+✓ built the development host for the terminal (7m 15s)
+✓ tests/context.test.ts › the agent's block of suggestions is not shown, finished or still being written (1ms)
 ✓ tests/context.test.ts › a message becomes a title and its details (0ms)
 ✓ tests/context.test.ts › an entry's line says who, when, and where it stands (0ms)
 ✓ tests/context.test.ts › only a plan nobody touched for a month is asked about (0ms)
 ✓ tests/context.test.ts › the connection says when it needs a new token, before and after it runs out (0ms)
-✓ 5 tests: 5 passed, 0 failed (5m 7s)
+✓ 5 tests: 5 passed, 0 failed (7m 15s)
 == tests/shell.test.tsx exit 0
-✓ built the Rust crate sm-mods (306ms)
-✓ built the development host for the terminal (5m 7s)
+✓ built the Rust crate sm-mods (392ms)
+✓ built the development host for the terminal (7m 15s)
 ✓ tests/shell.test.tsx › wide: the sidebar has what waits for you, your tasks, your own computers, and the account (1.4s)
 ✓ tests/shell.test.tsx › narrow: the phone home has one list of tasks, then your own computers (1.1s)
-✓ tests/shell.test.tsx › the account menu has Members, Notifications and Sign out (1.0s)
+✓ tests/shell.test.tsx › the account menu has Members, Notifications and Sign out (1.1s)
 ✓ tests/shell.test.tsx › the appearance setting is kept, and dark is the default (1.0s)
-✓ tests/shell.test.tsx › the palette lists the sessions and the actions (834ms)
-✓ 5 tests: 5 passed, 0 failed (5m 12s)
+✓ tests/shell.test.tsx › the palette lists the sessions and the actions (804ms)
+✓ 5 tests: 5 passed, 0 failed (7m 20s)
 == tests/context-screens.test.tsx exit 1
-✓ built the Rust crate sm-mods (301ms)
-✓ built the development host for the terminal (5m 7s)
-✓ tests/context-screens.test.tsx › a hub without shared context shows nothing about it (1.7s)
+✓ built the Rust crate sm-mods (360ms)
+✓ built the development host for the terminal (7m 15s)
+✓ tests/context-screens.test.tsx › a hub without shared context shows nothing about it (1.5s)
 ✓ tests/context-screens.test.tsx › the page lists what is kept by kind, and a suggestion shows whole before it is kept (1.3s)
 ✓ tests/context-screens.test.tsx › an entry is added, changed and retired (3.4s)
-✓ tests/context-screens.test.tsx › an entry changed on both sides asks which one is right (1.3s)
-✓ tests/context-screens.test.tsx › knowledge-ops is connected with a token, which is not shown again (2.0s)
-✗ tests/context-screens.test.tsx › a task shows what it was told first and what its agent suggests (6.9s)
-    `id:context-editor` showing never happened in 5000 ms; on screen: ["‹", "th_1", "Cloud", "⋯", "What this task was told first", "Claude Code suggests keeping this decision", "Invoices read it too", "Body s1", "Keep", "Edit", "Dismiss", "❯", "Ctrl+Enter to send", "Send", "Reconnecting…", "Keep this", "Decision", "Plan", "Idea", "In one line", "Details, if a later task needs them", "Every later task on this project can read it, so leave keys and passwords out.", "Cancel", "Keep"]
-error 6 tests: 5 passed, 1 failed (5m 23s)
+✗ tests/context-screens.test.tsx › words typed while someone else changed the entry are kept, and a replacement says so (2.5s)
+    expected "One price tableOne price table for all" to be "One price table for all"
+    at <anonymous> (tests/context-screens.test.tsx:160:30)
+    on screen: "Laelaps", "⌕", "Ctrl+K", "◧", "❯", "New task", "Earlier", "○", "footer", "Your own computers", "+", "Add a computer", "Context", "1", "Your computer", "Couldn't check it", "A", "Ada", "Lab", "⚙", "Context", "What every new cloud task starts with", "+", "Add", "×", "Waiting for you", "Claude Code suggests keeping this decision", "Two price tables", "Body s1", "Replaces: One price table", "Keep", "Edit", "Dismiss", "Open the task", "Decisions", "One price tableOne price table for all", "Ada · Dec 24", "Body d1", "Edit", "Replace", "Retire", "Everything is saved in Lab in knowledge-ops, as Ada.", "Disconnect", "│
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│", "Saved"
+✓ tests/context-screens.test.tsx › an entry changed on both sides asks which one is right (1.2s)
+✓ tests/context-screens.test.tsx › knowledge-ops is connected with a token, which is not shown again (1.8s)
+✗ tests/context-screens.test.tsx › a task shows what it was told first and what its agent suggests (2.5s)
+    expected "Invoices read it tooInvoices read the table" to be "Invoices read the table"
+    at <anonymous> (tests/context-screens.test.tsx:202:30)
+    on screen: "‹", "th_1", "Cloud", "⋯", "What this task was told first", "❯", "Ctrl+Enter to send", "Send", "Reconnecting…", "Kept"
+error 7 tests: 5 passed, 2 failed (7m 29s)
