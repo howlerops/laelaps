@@ -640,14 +640,14 @@ export function NewWorkspace() {
   // ---- creating ----
   const needs = () => agentSignins(agent());
   const heldSignin = (held: Signins | null) => !!held && needs().some((kind) => held[kind]);
-  const signinReady = (): SigninKind | false | null => {
-    const from = source();
-    const read = from ? reads()[from] : undefined;
-    if (typeof read !== "object") return null;
+  const signinReady = (): SigninKind | SigninState => {
+    const states = needs().map((kind) => [kind, stateOf(kind)] as const);
+    if (states.some(([, state]) => state === "checking")) return "checking";
     // The copied Claude token wins for oh-my-pi and Teumi when both sign-ins are there.
-    if (needs().includes("claude") && read.claude) return "claude";
-    if (needs().includes("chatgpt") && read.chatgpt) return "chatgpt";
-    return false;
+    if (states.some(([kind, state]) => kind === "claude" && state === "on")) return "claude";
+    if (states.some(([kind, state]) => kind === "chatgpt" && state === "on")) return "chatgpt";
+    if (states.some(([, state]) => state === "unknown")) return "unknown";
+    return "off";
   };
   /** Sends the create and opens the workspace (a 429: says its place here). */
   const create = async (body: WorkspaceBody) => {
@@ -991,14 +991,16 @@ export function NewWorkspace() {
           </If>
           <If when={!onKey()}>
             <View testID="agent-signin" class="gap-2">
-              <Text testID="agent-signin-line" class={signinReady() === false ? "text-meta text-attention" : "text-meta text-muted-foreground"}>
+              <Text testID="agent-signin-line" class={signinReady() === "off" ? "text-meta text-attention" : "text-meta text-muted-foreground"}>
                 {signinReady() === "claude" || signinReady() === "chatgpt"
                   ? `Ready: ${agentLabel(agent())} runs on your ${signinReady() === "claude" ? "Claude plan" : "ChatGPT"} sign-in.`
-                  : signinReady() === false
+                  : signinReady() === "off"
                     ? `${agentLabel(agent())} needs your ${needs().map((kind) => KIND_NAME[kind]).join(" or ")} sign-in.`
-                    : `Could not check your sign-in; the hub checks it when you create.`}
+                    : signinReady() === "unknown"
+                      ? `Could not check your ${needs().map((kind) => KIND_NAME[kind]).join(" or ")} sign-in; the hub checks it when you create.`
+                      : `Checking your ${needs().map((kind) => KIND_NAME[kind]).join(" or ")} sign-in…`}
               </Text>
-              {() => (signinReady() === false ? signinButton(needs().includes("claude") && needs().length > 1 ? "claude" : needs()[0]!, "agent-signin-go") : null)}
+              {() => (signinReady() === "off" ? signinButton(needs().includes("claude") && needs().length > 1 ? "claude" : needs()[0]!, "agent-signin-go") : null)}
             </View>
           </If>
           <Meta>Every new workspace reaches both Claude's and OpenAI's hosts, so either sign-in works there. The agent picks only what runs the task.</Meta>
