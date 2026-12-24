@@ -12,8 +12,10 @@ const ws = (id, name, run_state, extra = {}) => ({
 export const HOME = ws("ws_home", "home", "running", { created_at: ago(60 * 26) });
 export const LIMITER = ws("ws_limiter", "rate-limit", "running", { login_from: "ws_home", launch_thread_id: "th_run", repos: [{ repo: "acme/orders-api", dir: "orders-api", branch: "main", issue: 42, work_branch: "sm/rate-limit" }] });
 export const FOOTER = ws("ws_footer", "footer", "stopped", { login_from: "ws_home", launch_thread_id: "th_done", repos: [{ repo: "acme/site", dir: "site", work_branch: "sm/footer" }] });
+// The hub names a cloud workspace's machine "sandbox <workspace id>" (workspace_do/credential.rs).
+const ID = { home: "ws_4be1f09c77a2d3586e10b2c4f7a90d31", limiter: "ws_9d20c6e18f4b7a3352d1e0b6c8f4a715", footer: "ws_c31a7f5e0b9d4682a7e6f1c05d38b294" };
 const machine = (id, name, state, kind = "sandbox") => ({ machine_id: id, name, kind, presence: { state, since: ago(30) }, capabilities: { harnesses: ["claude"] } });
-export const MACHINES = [machine("m_1", "macbook", "online", "local"), machine("mch_ws_home", "home", "online"), machine("mch_ws_limiter", "rate-limit", "online"), machine("mch_ws_footer", "footer", "asleep")];
+export const MACHINES = [machine("m_1", "macbook", "online", "local"), machine("mch_ws_home", `sandbox ${ID.home}`, "online"), machine("mch_ws_limiter", `sandbox ${ID.limiter}`, "online"), machine("mch_ws_footer", `sandbox ${ID.footer}`, "asleep")];
 const thread = (id, title, machine_id, status, min, extra = {}) => ({ thread_id: id, title, machine_id, agent: "claude-code", status, updated_at: ago(min), last_seq: 1, workspace: "/workspace/orders-api", archived: false, detached: false, pending_interrupts: [], ...extra });
 export const THREADS = [
   thread("th_ask", "Use Redis for the counter", "mch_ws_limiter", "needs_you", 4, { pending_interrupts: [interrupt("int_1", "npm install ioredis")] }),

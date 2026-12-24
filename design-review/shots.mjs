@@ -26,6 +26,8 @@ const problems = [];
 async function start(size, scheme, mode, { signedIn = true, height } = {}) {
   const s = SIZES[size];
   const context = await browser.newContext({ viewport: { width: s.width, height: height ?? s.height }, deviceScaleFactor: s.dpr, colorScheme: scheme, hasTouch: size === "phone", isMobile: size === "phone", serviceWorkers: "block" });
+  // The app starts dark whatever the system says (settings.json), so light is chosen as Settings would.
+  await context.addInitScript((a) => { window.__scheme = a; }, scheme);
   const page = await context.newPage();
   const state = { mode };
   page.on("pageerror", (e) => problems.push(`${size}/${scheme}/${mode}: ${e.message}`));
@@ -53,7 +55,19 @@ async function start(size, scheme, mode, { signedIn = true, height } = {}) {
     state.mode = at;
   } else await page.goto(`${BASE}/`);
   await page.waitForTimeout(1500);
+  if (scheme === "light") await light(page, signedIn);
   return { page, state, context };
+}
+/** Light: the app's own stored choice, wherever nsh keeps it, then a reload. */
+async function light(page) {
+  await page.evaluate(() => {
+    const keys = Object.keys(localStorage);
+    const like = keys.find((k) => k.endsWith("sm.hub")) ?? keys.find((k) => k.endsWith("sm.session"));
+    const key = like ? like.replace(/sm\.(hub|session)$/, "sm.appearance") : "sm.appearance";
+    localStorage.setItem(key, "light");
+  });
+  await page.reload();
+  await page.waitForTimeout(2500);
 }
 /** Any attribute equal to the test id (nsh's name for it is not ours to know). */
 const at = (page, id) => page.locator(`xpath=//*[@*[.="${id}"]]`).first();
