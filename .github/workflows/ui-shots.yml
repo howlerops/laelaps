@@ -5,7 +5,7 @@ name: ui-shots
 on:
   push:
     branches: [claude/project-thread-17xn0p]
-    paths: ['ui/**', 'design-review/**', '.github/workflows/ui-shots.yml']
+    paths: ['ui/**', 'design-review/*.mjs', '!design-review/mocks.mjs']
 
 permissions:
   contents: read

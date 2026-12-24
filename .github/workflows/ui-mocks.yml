@@ -1,0 +1,46 @@
+name: ui-mocks
+
+# Design review only: pictures of the proposed screens (design-review/mock). No secrets, no deploy.
+on:
+  push:
+    branches: [claude/project-thread-17xn0p]
+    paths: ['design-review/mock/**', 'design-review/page/**', 'design-review/mocks.mjs']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ui-mocks
+  cancel-in-progress: true
+
+jobs:
+  draw:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Draw
+        working-directory: design-review
+        run: |
+          mkdir -p node_modules && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install --prefix . --no-save --no-package-lock --ignore-scripts playwright-core@1.63.0
+          node mocks.mjs drawn
+      - name: Keep the pictures on the review branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get install -y -qq pngquant || (sudo apt-get update -qq && sudo apt-get install -y -qq pngquant)
+          pngquant --force --ext .png --quality 70-95 --skip-if-larger design-review/drawn/*.png || true
+          mkdir -p design-review/proposed && cp design-review/drawn/* design-review/proposed/
+          rm -rf design-review/drawn design-review/node_modules
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add design-review/proposed
+          git commit -qm 'Design review: proposed pictures [skip ci]' || exit 0
+          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          for i in 1 2 3; do git push -q origin HEAD:claude/project-thread-17xn0p && exit 0; git pull -q --rebase origin claude/project-thread-17xn0p; done
+          exit 1
