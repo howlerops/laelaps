@@ -90,6 +90,9 @@ export const skipSetup = (): void => {
 
 /** Finds your computer and reads its sign-ins; any other workspace of yours that keeps some counts too. */
 export async function loadComputer(): Promise<void> {
+  // Another person may have signed in here since.
+  computer.set(null);
+  computerUnread.set(false);
   if (!isAdmin()) return;
   try {
     setupSkipped.set((await Storage.getItem(SKIP_KEY)) === "skipped");
