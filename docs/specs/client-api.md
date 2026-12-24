@@ -1382,7 +1382,8 @@ personal token, which is stored sealed with the hub's master key and sent to kno
 
 - `state` (the caller's own token): `none`, `checking`, `ok`, `refused` (expired or revoked: connect
   a new one) or `elsewhere` (it opens another knowledge-ops workspace than the org's).
-  `available: false` means the hub has no master key. A token lasts 90 days there; `expires_at_ms`
+  `available: false` means that the hub is not set up for it (no `KNOWLEDGE_OPS_URL`, or no master
+  key); the app then shows nothing about it. A token lasts 90 days there; `expires_at_ms`
   counts from the day it was pasted, so the real end can be sooner.
 - An entry has `home`: `saved`, `waiting`, `refused` (with `home_error`) or `both_changed` (with
   `theirs`, knowledge-ops's copy). `both_changed` waits for `resolve`; neither copy is overwritten.
@@ -1396,8 +1397,8 @@ personal token, which is stored sealed with the hub's master key and sent to kno
   ran out, they cannot.
 - Entries whose project there is not a GitHub repo stay there only. One erased there is deleted
   here, with the stored notes that held it.
-- `KNOWLEDGE_OPS_URL` on the A2A Worker names its address (default `https://knowledge-ops.fly.dev`).
-
+- `KNOWLEDGE_OPS_URL` on the A2A Worker names its address. Without it nobody can connect, and
+  entries live in Laelaps alone.
 - Every change is audited (`context.create`, `.edit`, `.keep`, `.dismiss`, `.retire`,
   `.resolve`, `.home.connect`, `.home.disconnect`), without the words.
 

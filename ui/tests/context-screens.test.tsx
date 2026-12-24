@@ -170,6 +170,14 @@ test("an entry changed on both sides asks which one is right", async () => {
   expect(sent).toEqual([{ act: "resolve d1", body: { use: "theirs" } }]);
 });
 
+test("a hub that is not set up for knowledge-ops says nothing about it", async () => {
+  const { network } = hub([entry("d1")], { ...NONE, available: false });
+  const app = await open("../App.tsx", wide(network));
+  await toContext(app);
+  await app.waitFor("id:entry-d1");
+  expect(app.shows("id:context-home")).toBe(false);
+});
+
 test("knowledge-ops is connected with a token, which is not shown again", async () => {
   const { network, sent } = hub([entry("d1")], { ...NONE });
   const app = await open("../App.tsx", wide(network));

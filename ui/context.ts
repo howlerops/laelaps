@@ -37,6 +37,7 @@ export type Entry = {
 };
 export type ThreadContext = { note: string | null; projects: string[]; entries: Entry[] };
 export type Home = {
+  /** Whether this hub is set up for knowledge-ops. While it is not, nothing about it shows. */
   available: boolean;
   state: "none" | "checking" | "ok" | "refused" | "elsewhere";
   person: string | null;
@@ -135,7 +136,7 @@ const WARN_MS = 14 * 24 * 60 * 60 * 1000;
 /** Where the person's knowledge-ops connection stands, in a line; `ask` when it needs them. */
 export function homeLine(h: Home, now = Date.now()): { text: string; ask: boolean } {
   const wait = h.waiting === 1 ? "1 entry waits" : `${h.waiting} entries wait`;
-  if (!h.available) return { text: "This Laelaps cannot connect to knowledge-ops yet: it has no master key.", ask: false };
+  if (!h.available) return { text: "This Laelaps is not set up for knowledge-ops, so entries stay here.", ask: false };
   if (h.state === "none") return { text: "Entries stay in Laelaps until you connect knowledge-ops, their permanent home.", ask: true };
   if (h.state === "refused")
     return { text: `knowledge-ops no longer takes your token. Connect a new one${h.waiting ? `; ${wait} here until then` : ""}.`, ask: true };

@@ -66,6 +66,11 @@ async fn body(req: Request) -> Result<Map<String, Value>, ApiError> {
     }
 }
 
+fn home_url(env: &Env) -> Option<String> {
+    let url = env.var(home::URL_VAR).ok()?.to_string();
+    Some(url.trim().to_owned()).filter(|url| !url.is_empty())
+}
+
 /// One handler for every route (one axum handler keeps the bundle small).
 #[worker::send]
 async fn run(State(env): State<AppState>, req: Request) -> Response {
@@ -96,9 +101,13 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
         let answer = match (method.as_str(), parts.as_slice()) {
             ("GET", ["context", "home"]) => {
                 let keys = keyring(&env).await.ok().flatten();
-                home::status(&db, &caller, keys.is_some()).await
+                home::status(&db, &caller, keys.is_some() && home_url(&env).is_some()).await
             }
             ("PUT", ["context", "home"]) => {
+                if home_url(&env).is_none() {
+                    let why = "this Laelaps is not set up for knowledge-ops yet";
+                    return Err(ApiError::new(503, "not_configured", why));
+                }
                 let keys = keyring(&env).await?;
                 home::connect(&change, keys.as_ref(), &body(req).await?).await?;
                 home::status(&db, &caller, true).await
@@ -164,6 +173,9 @@ pub async fn sync_if_stale(env: &AppState, ctx: Option<Arc<Context>>, org_id: &s
 
 async fn sync(env: &Env, org_id: &str, timeout_ms: u64) {
     let result = async {
+        let Some(base) = home_url(env) else {
+            return Ok(false);
+        };
         let Some(keys) = keyring(env).await? else {
             return Ok(false);
         };
@@ -177,10 +189,7 @@ async fn sync(env: &Env, org_id: &str, timeout_ms: u64) {
         let public_url = var("HUB_PUBLIC_URL");
         Sync {
             db: &D1::new(&database),
-            http: &FetchHome {
-                base: var(home::URL_VAR).unwrap_or_else(|| home::DEFAULT_URL.to_owned()),
-                timeout_ms,
-            },
+            http: &FetchHome { base, timeout_ms },
             keys: &keys,
             org_id,
             public_url: public_url.as_deref(),

@@ -472,11 +472,11 @@ export function Context() {
           </View>
         </If>
 
-        <If when={home()}>
+        <If when={home()?.available}>
           <View testID="context-home" class="gap-2 border-t border-border pt-4">
             <Text class={homeLine(home()!).ask && home()!.state !== "none" ? "text-body text-attention" : "text-body text-muted-foreground"}>{homeLine(home()!).text}</Text>
             <ButtonRow>
-              <If when={home()!.available && homeLine(home()!).ask}>
+              <If when={homeLine(home()!).ask}>
                 <Button testID="context-connect" size="sm" variant="primary" label="Connect knowledge-ops" onPress={() => connecting.set(true)} />
               </If>
               <If when={home()!.state !== "none"}>

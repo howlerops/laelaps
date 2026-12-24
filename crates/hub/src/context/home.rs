@@ -28,10 +28,9 @@ use crate::db::{Db, DbError, Param, Role, Row, int, opt_text, text};
 use crate::secrets::envelope::{self, Keyring, Sealed};
 use crate::threads::ApiError;
 
-/// The var naming knowledge-ops's address, on the A2A Worker.
+/// The var naming knowledge-ops's address, on the A2A Worker. Without it nobody can connect, and
+/// entries live in Laelaps alone.
 pub const URL_VAR: &str = "KNOWLEDGE_OPS_URL";
-/// Its address when the var is not set.
-pub const DEFAULT_URL: &str = "https://knowledge-ops.fly.dev";
 /// What a personal token starts with; 43 more characters follow.
 const TOKEN_PREFIX: &str = "ko_mcp_";
 const TOKEN_REST: usize = 43;
