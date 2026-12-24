@@ -273,6 +273,28 @@ pub fn sandbox_env(harness: &str) -> &'static [(&'static str, &'static str)] {
     }
 }
 
+/// The harness user's kept tools folder in a cloud workspace (M4-012a; the Workspace Worker's
+/// `HARNESS_KEPT_TOOLS_DIR`, in its sleep backup): installers put what an agent or the person
+/// installs there ([`HARNESS_TOOLS_ENV`]), so it comes back after sleep and wake.
+pub const HARNESS_KEPT_TOOLS_DIR: &str = "/home/harness/.local";
+
+/// The harness user's PATH in a cloud workspace: the kept tools' `bin/` first, then the image's
+/// own (images/workspace/Dockerfile `ENV PATH`). Set through `env` after `sudo`, whose
+/// `secure_path` would otherwise replace it. Never the runner's own PATH: the folder is the
+/// harness user's to write.
+pub const HARNESS_PATH: &str = "/home/harness/.local/bin:/opt/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+
+/// Where installers put things for the harness user in a cloud workspace (M4-012a): npm's
+/// global prefix, Bun's global installs (its cache stays out), `cargo install`'s root; and a
+/// CARGO_HOME the harness user can write (the image's /opt/cargo is read-only to it), not kept.
+pub const HARNESS_TOOLS_ENV: &[(&str, &str)] = &[
+    ("NPM_CONFIG_PREFIX", HARNESS_KEPT_TOOLS_DIR),
+    ("BUN_INSTALL", HARNESS_KEPT_TOOLS_DIR),
+    ("BUN_INSTALL_CACHE_DIR", "/home/harness/.cache/bun"),
+    ("CARGO_INSTALL_ROOT", HARNESS_KEPT_TOOLS_DIR),
+    ("CARGO_HOME", "/home/harness/.cargo"),
+];
+
 /// The variable the hub names, at every start and wake of a cloud workspace, the model keys its
 /// outbound handler injects (M4-009d, `workspaces::claude_key::EDGE_KEYS_ENV` in the hub): a
 /// comma-separated list of providers, `anthropic` for a Claude API key bound on
@@ -348,9 +370,10 @@ pub fn sandbox_args(harness: &str, keys: EdgeKeys) -> &'static [&'static str] {
 }
 
 /// [`spawn_command`] for an explicit host mode. In [`HostMode::Sandbox`] the command is
-/// `sudo -n -E -H -u harness -- <program> <args>`: `-n` never prompts, `-E` keeps the
-/// environment (the sandbox's machine credential was removed from it at start, see
-/// [`crate::host::take_sandbox_env`]) and `-H` gives the harness its own home. The machine
+/// `sudo -n -E -H -u harness -- /usr/bin/env PATH=<HARNESS_PATH> <program> <args>`: `-n` never
+/// prompts, `-E` keeps the environment (the sandbox's machine credential was removed from it at
+/// start, see [`crate::host::take_sandbox_env`]), `-H` gives the harness its own home and `env`
+/// gives it [`HARNESS_PATH`], with the kept tools first ([`HARNESS_TOOLS_ENV`]). The machine
 /// credential's variable is removed from the child's environment as well, in case it came back,
 /// and `CLAUDE_CONFIG_DIR` is [`DRIVEN_CLAUDE_CONFIG_DIR`], away from a Claude sign-in.
 ///
@@ -409,10 +432,13 @@ pub fn spawn_command_with(mode: HostMode, found: &Found, cwd: &Path, keys: EdgeK
         HostMode::Sandbox => {
             let mut cmd = Command::new("sudo");
             cmd.args(["-n", "-E", "-H", "-u", crate::host::HARNESS_USER, "--"])
+                .arg("/usr/bin/env")
+                .arg(format!("PATH={HARNESS_PATH}"))
                 .arg(&program)
                 .args(&args)
                 .env_remove(crate::host::MACHINE_CREDENTIAL_ENV)
-                .env("CLAUDE_CONFIG_DIR", config_dir);
+                .env("CLAUDE_CONFIG_DIR", config_dir)
+                .envs(HARNESS_TOOLS_ENV.iter().copied());
             if found.harness != CLAUDE_CODE {
                 cmd.args(sandbox_args(found.harness, keys));
                 cmd.env_remove(CLAUDE_TOKEN_ENV);

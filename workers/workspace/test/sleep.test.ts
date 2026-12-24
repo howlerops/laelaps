@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { WorkspaceCore, type KvStore } from "../src/core";
 import { FakeSandbox } from "../src/fake";
 import type { WorkspaceDO } from "../src/index";
-import { HARNESS_AGENT_DIRS, HARNESS_CLAUDE_DIR, HARNESS_DRIVEN_CLAUDE_DIR, SLEEP_DIRS, SLEEP_PREPARE_SCRIPT, SLEEP_RETRY_MS, WAKE_MARKER, WAKE_MARKER_ENV, type Result } from "../src/types";
+import { HARNESS_AGENT_DIRS, HARNESS_CLAUDE_DIR, HARNESS_DRIVEN_CLAUDE_DIR, HARNESS_KEPT_TOOLS_DIR, SLEEP_DIRS, SLEEP_PREPARE_SCRIPT, SLEEP_RETRY_MS, WAKE_MARKER, WAKE_MARKER_ENV, type Result } from "../src/types";
 
 function ok<T>(r: Result<T>): T {
   if (!r.ok) throw new Error(`expected ok, got ${r.error.code}: ${r.error.message}`);
@@ -145,7 +145,7 @@ describe("sleep", () => {
     expect(HARNESS_DRIVEN_CLAUDE_DIR.startsWith("/workspace")).toBe(false);
     expect(HARNESS_DRIVEN_CLAUDE_DIR.startsWith(`${HARNESS_CLAUDE_DIR}/`)).toBe(false);
     // Made as harness before the backups where missing, its parent first.
-    expect(SLEEP_PREPARE_SCRIPT).toContain(` /home/harness/.config/laelaps ${HARNESS_DRIVEN_CLAUDE_DIR};`);
+    expect(SLEEP_PREPARE_SCRIPT).toContain(` /home/harness/.config/laelaps ${HARNESS_DRIVEN_CLAUDE_DIR} `);
     expect(SLEEP_PREPARE_SCRIPT.indexOf("/home/harness/.config ")).toBeLessThan(SLEEP_PREPARE_SCRIPT.indexOf("/home/harness/.config/laelaps "));
     const { core, port, clock } = setup();
     ok(await core.start({ image: IMG, sleepAfterMs: 30_000 }));
@@ -153,6 +153,20 @@ describe("sleep", () => {
     await core.onAlarm();
     expect(port.scripts[0]).toBe(SLEEP_PREPARE_SCRIPT);
     expect(ok(await core.status()).sleepLog.filter((e) => e.event === "backup").map((e) => e.dir)).toContain(HARNESS_DRIVEN_CLAUDE_DIR);
+  });
+
+  it("backs up the kept tools folder, outside /workspace, and makes it where missing (M4-012a)", async () => {
+    // What is installed for the harness user (npm -g, bun -g, cargo install, ~/.local/bin) comes
+    // back after sleep and wake like the project files; no turn checkpoint holds it.
+    expect(HARNESS_KEPT_TOOLS_DIR).toBe("/home/harness/.local");
+    expect(SLEEP_DIRS).toContain(HARNESS_KEPT_TOOLS_DIR);
+    expect(SLEEP_PREPARE_SCRIPT).toContain(` ${HARNESS_KEPT_TOOLS_DIR}; do`);
+    const { core, port, clock } = setup();
+    ok(await core.start({ image: IMG, sleepAfterMs: 30_000 }));
+    clock.now += 30_000;
+    await core.onAlarm();
+    expect(port.scripts[0]).toBe(SLEEP_PREPARE_SCRIPT);
+    expect(ok(await core.status()).sleepLog.filter((e) => e.event === "backup").map((e) => e.dir)).toContain(HARNESS_KEPT_TOOLS_DIR);
   });
 
   it("a failed mkdir of the sleep dirs does not stop the sleep", async () => {
