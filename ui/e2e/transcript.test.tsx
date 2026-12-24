@@ -32,7 +32,7 @@ test("text, tool calls and runs update in place as events stream in", async () =
   await app.waitFor("id:tool-tc_1", { timeout: 15000 });
   await appendEvent(thread, example("ToolCallEnd", at));
   // Finished steps fold into one line, which opens to them.
-  await app.waitFor("text:/^1 step/", { timeout: 15000 });
+  await app.waitFor("id:steps:tool:tc_1", { timeout: 15000 });
   await app.press("id:steps:tool:tc_1");
   await app.waitFor("id:tool-tc_1", { timeout: 15000 });
   await appendEvent(thread, example("RunFinished", at));

@@ -67,8 +67,7 @@ test("Approve a computer: the code is typed, looked up, and its origin shown bef
 test("a phone shows Approve a computer as a sheet", async () => {
   const app = await open("../App.tsx", { storage, network, width: 390, height: 844 });
   await app.press("id:computer-open");
-  await app.waitFor("id:device");
-  await app.press("id:device");
+  await app.press("id:computer-add");
   await app.waitFor("text:Approve a computer");
   expect(app.shows("id:device-dialog")).toBe(false);
 });

@@ -288,7 +288,7 @@ test("Your computer: its sign-ins, the copies and the person's own computers", a
   await signinSays(app, "claude", "Claude: Connected");
   await app.waitFor("text:1 task copy");
   await app.waitFor("id:computer-details");
-  await app.waitFor("id:device");
+  await app.waitFor("id:computer-add");
   await app.press("id:back");
   await app.waitFor("id:home-prompt");
 });
