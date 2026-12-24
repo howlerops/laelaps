@@ -7,6 +7,9 @@ import { env } from "./env.gen";
 export const base = env.base;
 /** What `run.sh` ran the tests on: "headless", or the `--target` given ("web", "tui", ...). */
 export const target: string = env.target;
+/** The window for tests that open a task from the home. A terminal presses where a row is drawn, and
+ * the home lists every test file's tasks, so there the window is tall enough to draw them all. */
+export const tall = target === "tui" ? { width: 390, height: 2400 } : {};
 export const ownerToken = env.ownerToken;
 
 let counter = 0;

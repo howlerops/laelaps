@@ -2,7 +2,7 @@
 // meanwhile waits behind it as a queued chip that Remove takes off the hub's queue, and Stop
 // cancels the running task.
 import { expect, open, test } from "nsh/test";
-import { addHostedThread, appendEvent, example, machine as sharedMachine, sendPrompt, session, storage, unique } from "./hubapi";
+import { addHostedThread, appendEvent, example, machine as sharedMachine, sendPrompt, session, storage, tall, unique } from "./hubapi";
 
 const APP = "../App.tsx";
 
@@ -11,7 +11,7 @@ async function runningThread() {
   const thread = (await addHostedThread(machine.machine_id, unique("Composer"))).thread_id;
   const task = (await sendPrompt(thread, "first prompt")).task_id;
   await appendEvent(thread, example("RunStarted", { task_id: task, run_id: "run_c" }));
-  const app = await open(APP, { storage: storage(await session()), network: "live" });
+  const app = await open(APP, { storage: storage(await session()), network: "live", ...tall });
   await app.waitFor(`id:session-${thread}`, { timeout: 15000 });
   await app.press(`id:session-${thread}`);
   await app.waitFor("label:Live", { timeout: 15000 });

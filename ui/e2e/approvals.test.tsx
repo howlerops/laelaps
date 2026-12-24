@@ -10,7 +10,7 @@ import {
   owner,
   sendPrompt,
   session,
-  storage,
+  storage, tall,
   unique,
 } from "./hubapi";
 
@@ -34,7 +34,7 @@ async function pendingOf(thread: string): Promise<unknown[]> {
 test("the home lists the question; the task asks it, and a yes answers it on the hub", async () => {
   const title = unique("Allow edit");
   const { thread } = await approval("int_a", title);
-  const app = await open(APP, { storage: storage(await session()), network: "live" });
+  const app = await open(APP, { storage: storage(await session()), network: "live", ...tall });
   // The row's line is the question, then where the task works.
   await app.waitFor(`text:/^${title}/`, { timeout: 15000 });
   await app.press(`id:open-${thread}`);
@@ -51,7 +51,7 @@ test("the home lists the question; the task asks it, and a yes answers it on the
 test("No in the task answers with the reject option and shows it resolved", async () => {
   const title = unique("Deny edit");
   const { thread } = await approval("int_d", title);
-  const app = await open(APP, { storage: storage(await session()), network: "live" });
+  const app = await open(APP, { storage: storage(await session()), network: "live", ...tall });
   // The row's line is the question, then where the task works.
   await app.waitFor(`text:/^${title}/`, { timeout: 15000 });
   await app.press(`id:open-${thread}`);
