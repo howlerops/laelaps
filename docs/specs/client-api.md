@@ -1387,7 +1387,7 @@ personal token, which is stored sealed with the hub's master key and never leave
 - A change is sent right after its answer, with the token of the person who kept the entry. What
   still waits (knowledge-ops sleeps when idle and can take two minutes to wake) goes with the
   hub's five-minute cron, further apart after each failure, up to 6 hours. With nothing waiting it
-  is left asleep. Changes made there are read after a send, and when someone opens the list or
+  is left asleep. Changes made there are read after a send, and when someone asks for the list with `?fresh=1` or
   starts a cloud workspace's task more than ten minutes after the last read.
 - Entries whose project there is not a GitHub repo stay there only. One erased there is deleted
   here, with the stored notes that held it.

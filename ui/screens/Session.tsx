@@ -15,7 +15,9 @@ import { attachments } from "../attachments";
 import { enqueue, flushOutbox, outbox, removeEntry, retryEntry } from "../outbox";
 import { apply, changedFiles, empty, type Envelope, failureOf, type Item, pendingTasks, stepWords, type Transcript as Model } from "../transcript";
 import { answered, go, isAdmin, isCloudId, machineName, machineOf, refreshCloud, threads, workspaceOf } from "../store";
+import { contextOn, createEntry, wordsFrom } from "../context";
 import { Approval, detailOf } from "./Approval";
+import { type Draft, Editor, StartedWith, taskContext, TaskSuggestions } from "./Context";
 import { openTask } from "./draft";
 import { ModFooter, ModHeaderActions } from "./Mods";
 
@@ -268,6 +270,23 @@ export function Session(props: { id: string }) {
   const prName = (l: ThreadLink) => (l.number ? `Pull request #${l.number}` : "Pull request");
   const openLink = (l: ThreadLink) => void openUrl(l.url).catch(() => {});
 
+  // ---- shared context ---------------------------------------------------------------------------
+  const context = taskContext(props.id, () => contextOn() === true && inCloud());
+  const drafting = signal<Draft | null>(null);
+  // Read on opening and each time a run ends: that is when an agent's suggestions arrive.
+  effect(() => {
+    if (contextOn() && inCloud() && !model().task) untracked(() => void context.load());
+  });
+  const keepMessage = (item: Item) =>
+    drafting.set({
+      title: "Keep this",
+      action: "Keep",
+      words: wordsFrom(item.text ?? ""),
+      save: (words) => createEntry({ ...words, thread_id: props.id, message_id: item.key }),
+      done: "Kept",
+    });
+  const canKeep = () => contextOn() === true && (context.data()?.projects ?? []).length > 0;
+
   const panel = () => roomForPanel() && sidePanel();
 
   return (
@@ -332,7 +351,8 @@ export function Session(props: { id: string }) {
         <View class="flex-1">
           <Scroll testID="transcript" class="flex-1" ref={(r: unknown) => (scroller = r as typeof scroller)}>
             <View class="w-full max-w-[808px] gap-4 self-center p-4 wide:px-6">
-              <Transcript items={model().items} running={running()} agent={agent()} />
+              <StartedWith data={context.data()} />
+              <Transcript items={model().items} running={running()} agent={agent()} onKeep={canKeep() ? keepMessage : undefined} />
               <If when={gettingReady()}>
                 <GettingReady awake={workspace()?.run_state === "running"} connected={machineOf(row()?.machine_id ?? "")?.presence?.state === "online"} agent={agent()} />
               </If>
@@ -359,6 +379,7 @@ export function Session(props: { id: string }) {
                   </View>
                 )}
               </Each>
+              <TaskSuggestions data={context.data()} onEdit={(d) => drafting.set(d)} onChanged={() => void context.load()} />
               <If when={model().items.length === 0 && live() && !gettingReady()}>
                 <Text class="py-8 text-center text-body text-muted-foreground">Nothing here yet. Send a message to start.</Text>
               </If>
@@ -473,6 +494,7 @@ export function Session(props: { id: string }) {
           <SidePanel items={model().items} links={links()} prName={prName} onOpen={openLink} where={inCloud() ? "Its own copy in the cloud" : machine()} agent={agent()} />
         </If>
       </View>
+      <Editor draft={drafting()} onClose={() => drafting.set(null)} onSaved={() => void context.load()} />
     </View>
   );
 }

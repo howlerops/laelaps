@@ -127,10 +127,11 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
                 format!("{path} does not take {method}"),
             )),
         }?;
-        // A change goes to knowledge-ops after the answer; opening the page reads what changed
-        // there, when the last look is a while ago.
+        // A change goes to knowledge-ops after the answer; opening the page (`fresh`) reads what
+        // changed there, when the last look is a while ago. Other reads leave it asleep.
         if method != "GET"
-            || (parts == ["context"] && home::stale(&db, &caller.org_id, now_ms).await?)
+            || (query.iter().any(|(k, _)| k == "fresh")
+                && home::stale(&db, &caller.org_id, now_ms).await?)
         {
             soon(&env, ctx, caller.org_id.clone());
         }

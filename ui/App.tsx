@@ -29,6 +29,7 @@ import { forgetProfile, loadUi, paletteCommands, runCommand, safeMode, setAppear
 import { bindKey, keyOf, loadSidePanel, setSidePanel, sidebarHidden, sidePanel } from "./config/ui";
 import { clearSession, hub, load, notice, pageOrigin, session, signOut } from "./hub";
 import { addressTarget } from "./address";
+import { contextOn } from "./context";
 import { clearOutbox, startOutbox } from "./outbox";
 import { disablePush, refreshPush } from "./push";
 import { STATUS, threadStatus } from "./status";
@@ -42,6 +43,7 @@ import { Session } from "./screens/Session";
 import { Settings } from "./screens/Settings";
 import { Terminal } from "./screens/Terminal";
 import { NewTask } from "./screens/NewTask";
+import { Context, readAsks } from "./screens/Context";
 import { Computer, Setup } from "./screens/Setup";
 import { WorkspacePage, Workspaces } from "./screens/Workspaces";
 import { ResetDialog, SafeBanner } from "./screens/Customize";
@@ -65,6 +67,8 @@ const githubLanding = computed(() => {
   return r.name === "github" ? r.params : "";
 });
 const POLL_MS = 5000;
+/** How often the count of suggestions that wait is read. */
+const ASKS_MS = 60_000;
 
 const signOutNow = () => void clearOutbox().then(() => disablePush()).then(forgetProfile).then(signOut);
 
@@ -104,6 +108,7 @@ function Page() {
   if (r.name === "machine") return <Machine id={r.id} />;
   if (r.name === "members") return <Members />;
   if (r.name === "settings") return <Settings onSignOut={signOutNow} />;
+  if (r.name === "context") return <Context />;
   if (r.name === "workspaces") return <Workspaces />;
   if (r.name === "new-workspace") return <NewTask />;
   if (r.name === "setup") return <Setup />;
@@ -148,6 +153,9 @@ function SignedIn() {
   void refreshPush();
   const timer = setInterval(() => void refresh(), POLL_MS);
   cleanup(() => clearInterval(timer));
+  void readAsks();
+  const asksTimer = setInterval(() => void readAsks(), ASKS_MS);
+  cleanup(() => clearInterval(asksTimer));
   const palette = signal(false);
   cleanup(startProfileSync(lifecycle));
   // Bound again whenever the keys change (a profile arrives, the folder is saved).
@@ -199,6 +207,7 @@ function SignedIn() {
     { id: "new-workspace", label: "New task", group: "Actions", keywords: ["cloud", "workspace", "repo", "start"], run: () => openTask("") },
     { id: "computer", label: "Your computer", group: "Actions", keywords: ["cloud", "sign in", "claude", "chatgpt", "github"], run: () => go({ name: "computer" }) },
     { id: "workspaces", label: "Task copies", group: "Actions", keywords: ["cloud", "sandbox", "workspaces"], run: () => go({ name: "workspaces" }) },
+    ...(contextOn() ? [{ id: "context", label: "Context", group: "Actions", keywords: ["decisions", "plans", "ideas", "knowledge"], run: () => go({ name: "context" }) }] : []),
     { id: "members", label: "Members", group: "Actions", run: () => go({ name: "members" }) },
     { id: "settings", label: "Settings", group: "Actions", run: () => go({ name: "settings" }) },
     { id: "notifications", label: "Notifications", group: "Actions", keywords: ["push"], run: () => go({ name: "settings" }) },
