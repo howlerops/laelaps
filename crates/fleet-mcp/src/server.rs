@@ -196,7 +196,7 @@ impl<B: Backend> FleetServer<B> {
         let result = match method {
             "initialize" => Ok(initialize(&params)),
             "ping" => Ok(json!({})),
-            "tools/list" => Ok(json!({ "tools": tools::definitions() })),
+            "tools/list" => Ok(json!({ "tools": tools::offered(self.backend.offers_context()) })),
             "tools/call" => self.tools_call(caller, &params).await,
             other => Err((METHOD_NOT_FOUND, format!("no method {other}"))),
         };
@@ -214,7 +214,7 @@ impl<B: Backend> FleetServer<B> {
         let Some(name) = params.get("name").and_then(Value::as_str) else {
             return Err((INVALID_PARAMS, "params.name is required".into()));
         };
-        if !tools::definitions()
+        if !tools::offered(self.backend.offers_context())
             .as_array()
             .is_some_and(|all| all.iter().any(|t| t["name"] == name))
         {

@@ -114,6 +114,12 @@ pub fn compose(projects: &[String], entries: &[Kept], now_ms: i64) -> (String, V
     if left_out > 0 {
         out.push_str(&format!("\n{left_out} older entries are left out.\n"));
     }
+    if !ids.is_empty() {
+        out.push_str(
+            "\nIf you have the context_search tool, it finds the entries in full, and ideas that \
+             are not agreed yet.\n",
+        );
+    }
     out.push_str(&format!(
         "\nIf this task settles something that later tasks on this project should know, end your \
          last message with one block like this, with at most {} entries:\n\n```{}\n\
@@ -290,4 +296,59 @@ pub async fn attach(
     .map_err(failed)?;
     body["context"] = json!(note);
     Ok(())
+}
+
+/// Most entries one search answers with.
+const SEARCH_MAX: i64 = 10;
+/// Most words of a search that count.
+const SEARCH_WORDS: usize = 8;
+
+/// The kept entries, ideas included, of the repos of `thread_id`'s cloud workspace whose title or
+/// body holds every word of `query`, newest first: what the `context_search` tool answers
+/// (`fleet`). It reads this hub's own copy, so it never waits for another service.
+pub async fn search(
+    db: &impl Db,
+    org_id: &str,
+    thread_id: &str,
+    query: &str,
+) -> Result<Value, ApiError> {
+    let projects = projects_of_thread(db, org_id, thread_id).await?;
+    if projects.is_empty() {
+        return Ok(json!({ "entries": [] }));
+    }
+    let marks = vec!["?"; projects.len()].join(", ");
+    let mut params = vec![org_id.into()];
+    params.extend(projects.iter().map(|p| p.as_str().into()));
+    let mut filter = String::new();
+    for word in query.split_whitespace().take(SEARCH_WORDS) {
+        filter.push_str(" AND instr(lower(e.title || ' ' || e.body), ?) > 0");
+        params.push(word.to_lowercase().into());
+    }
+    let rows = db
+        .query(
+            &format!(
+                "SELECT e.project, e.kind, e.title, e.body, u.display_name AS by_name, \
+                 e.updated_at_ms FROM context_entries e LEFT JOIN users u ON u.id = e.user_id \
+                 WHERE e.org_id = ? AND e.project IN ({marks}) AND e.state = 'kept'{filter} \
+                 ORDER BY e.updated_at_ms DESC, e.id LIMIT {SEARCH_MAX}"
+            ),
+            &params,
+        )
+        .await
+        .map_err(failed)?;
+    let entries = rows
+        .iter()
+        .map(|row| {
+            Ok(json!({
+                "project": text(row, "project")?,
+                "kind": text(row, "kind")?,
+                "title": text(row, "title")?,
+                "body": text(row, "body")?,
+                "by": opt_text(row, "by_name")?,
+                "date": date(int(row, "updated_at_ms")?),
+            }))
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(failed)?;
+    Ok(json!({ "entries": entries }))
 }

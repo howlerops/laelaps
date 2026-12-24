@@ -1362,6 +1362,10 @@ person who kept it, `agent` the harness that suggested it.
   `laelaps-context`, a JSON array of `{kind, title, body?, replaces?, project?}` (`replaces` is a
   number in the note). When a run ends well the hub stores at most three as `suggested`, with the
   thread, task, message and harness it knows itself. A suggestion is gone after 30 days.
+- **Search during a task.** The fleet MCP server (`POST /mcp/fleet`) offers a read-only tool
+  `context_search {query?}` while shared context is on: the ten newest kept entries, ideas
+  included, of the repos of the calling thread's workspace that hold every word of the query. It
+  reads the hub's own copy.
 - Every change is audited (`context.create`, `.edit`, `.keep`, `.dismiss`, `.retire`), without the
   words.
 

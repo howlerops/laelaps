@@ -311,6 +311,21 @@ impl HubBackend {
 }
 
 impl Backend for HubBackend {
+    fn offers_context(&self) -> bool {
+        let dev = self.env.var("DEV_FIXTURES").ok().map(|v| v.to_string());
+        crate::context::on(&self.env, dev_fixtures_enabled(dev.as_deref()))
+    }
+
+    async fn search_context(
+        &mut self,
+        caller: &Caller,
+        query: &str,
+    ) -> Result<Value, BackendError> {
+        crate::context::note::search(&self.db()?, &caller.org_id, &caller.thread_id, query)
+            .await
+            .map_err(|error| backend_error(error.code, error.message))
+    }
+
     /// A thread token (the one the runner gets, M5-014c) has no task: it speaks for the task
     /// running now. Depth and budget come from the thread as it is now; a token can only narrow
     /// them (the larger depth, the smaller budget).

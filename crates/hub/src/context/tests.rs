@@ -422,3 +422,45 @@ fn a_message_is_kept_on_its_threads_first_repo() {
     assert_eq!(entry["kind"], "decision");
     assert_eq!(entry["message_id"], "msg_2");
 }
+
+#[test]
+fn a_search_finds_kept_entries_of_the_threads_repos_only() {
+    let w = World::new(&[REPO]);
+    w.keep_new("Teumi is the default", T0);
+    let kept = |project: &str, kind: &str, title: &str, body: &str, at: i64| {
+        block_on(w.change(&w.owner, at).create(&map(json!({
+            "project": project, "kind": kind, "title": title, "body": body,
+        }))))
+        .expect("create")
+    };
+    kept(
+        REPO,
+        "idea",
+        "Save points",
+        "Go back to a 100% good TEUMI run",
+        T0 + 1,
+    );
+    kept("someone/else", "decision", "Teumi elsewhere", "", T0 + 2);
+    let retired = kept(REPO, "decision", "Teumi retired", "", T0 + 3);
+    block_on(
+        w.change(&w.owner, T0 + 4)
+            .put_away(retired["id"].as_str().unwrap(), false),
+    )
+    .unwrap();
+    let titles = |thread: &str, query: &str| -> Vec<String> {
+        let found = block_on(note::search(&w.db, "org_1", thread, query)).expect("search");
+        let entries = found["entries"].as_array().unwrap().clone();
+        entries
+            .iter()
+            .map(|e| e["title"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(
+        titles("th_1", "teumi"),
+        ["Save points", "Teumi is the default"]
+    );
+    assert_eq!(titles("th_1", "Teumi 100%"), ["Save points"]);
+    assert_eq!(titles("th_1", "").len(), 2);
+    assert!(titles("th_1", "teumi nothing").is_empty());
+    assert!(titles("th_other", "teumi").is_empty());
+}
