@@ -36,7 +36,7 @@ export function Field(props: {
         class={join(
           "h-9 max-wide:h-11 rounded-md border bg-raised px-3 text-body max-wide:text-input text-foreground placeholder:text-muted-foreground",
           "focus:border-border-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
-          props.error ? "border-destructive" : "border-border",
+          props.error ? "border-destructive" : "border-raised",
           props.mono && "font-mono",
         )}
       />

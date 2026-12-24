@@ -26,15 +26,15 @@ test("an unreachable hub says so and stays on the email screen", async () => {
   const app = await open("../App.tsx", { storage: { "sm.hub": "http://127.0.0.1:9" } });
   await app.type("id:email", "you@example.com");
   await app.press("id:email-send");
-  await app.waitFor("text:Could not reach the hub. Check your connection and try again.", { timeout: 15000 });
+  await app.waitFor("text:Can't reach Laelaps. Check your connection and try again.", { timeout: 15000 });
   await app.waitFor("id:email");
 });
 
 test("a stored session opens the home, with sign out in the account menu", async () => {
   const stored = JSON.stringify({ token: "t", user: { id: "u", display_name: "Ada" }, org: { id: "o", name: "Lab" }, role: "owner" });
   const app = await open("../App.tsx", { storage: { "sm.hub": "http://127.0.0.1:9", "sm.session": stored } });
-  await app.waitFor("text:Ada · Lab");
-  await app.waitFor("text:Could not reach the hub. Retrying…");
+  await app.waitUntil(() => app.accessibility("id:account")?.label === "Account: Ada");
+  await app.waitFor("text:Can't reach Laelaps right now. Trying again");
   await app.press("id:account");
   await app.waitFor("id:signout");
 });

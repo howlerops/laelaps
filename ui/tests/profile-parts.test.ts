@@ -57,7 +57,7 @@ test("each layer's shape is checked before it applies", () => {
   expect(settingsOf({ appearance: "light", fontScale: 1.25 }).fontScale).toBe(1.25);
   expect(() => settingsOf({ appearance: "dim" })).toThrow();
   expect(() => settingsOf({ colour: "red" })).toThrow();
-  // Sections the app has no screen for yet are skipped; Needs you must stay.
+  // Sections the app has no screen for yet are skipped; what waits for you must stay.
   expect(layoutOf({ sidebar: { sections: [{ id: "pinned" }, { id: "machines" }, { id: "needs-you" }] } }).sidebar?.sections).toEqual([
     { id: "machines", visible: true },
     { id: "needs-you", visible: true },
@@ -97,11 +97,11 @@ test("the folder is ~/.config/laelaps/ui, the old one only while it is the only 
 test("a theme whose focus ring or text would not show is refused", () => {
   expect(contrast("#ffffffff", "#000000ff")).toBeGreaterThan(20.9);
   const theme: Record<string, string> = {
-    background: "#0b0c0eff",
-    sidebar: "#111215ff",
-    raised: "#18191cff",
-    foreground: "#f3f3f4ff",
-    "muted-foreground": "#8a8e96ff",
+    background: "#16181dff",
+    sidebar: "#16181dff",
+    raised: "#282a2eff",
+    foreground: "#dcdcdeff",
+    "muted-foreground": "#9d9da0ff",
     ring: "#5b8cffff",
   };
   expect(unreadable((n) => theme[n])).toBe(null);

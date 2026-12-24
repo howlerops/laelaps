@@ -128,31 +128,33 @@ fn the_default_theme_passes_its_own_floor_and_matches_the_standard() {
     let dark = &defaults["cssVars"]["dark"];
     let light = &defaults["cssVars"]["light"];
     for (token, d, l) in [
-        ("background", "#0b0c0e", "#ffffff"),
-        ("sidebar", "#111215", "#f4f4f2"),
-        ("raised", "#18191c", "#ffffff"),
-        ("border", "#1f2125", "#e6e6e3"),
-        ("border-strong", "#2c2f34", "#d4d4d0"),
-        ("foreground", "#f3f3f4", "#181d16"),
-        ("muted-foreground", "#8a8e96", "#5f635c"),
-        ("subtle", "#5c6068", "#a3a6a0"),
-        ("primary", "#f3f3f4", "#181d16"),
-        ("primary-foreground", "#0b0c0e", "#ffffff"),
-        ("attention", "#e8b46a", "#8f5200"),
-        ("attention-bg", "#e8b46a1f", "#fff3df"),
-        ("working", "#5ec2a0", "#0d6b54"),
-        ("destructive", "#ef5f5f", "#c0211c"),
-        ("diff-add", "#1f3a2a", "#e7f6ec"),
-        ("diff-del", "#4a2226", "#fdecec"),
-        ("ring", "#8a8e96", "#181d16"),
+        ("background", "#16181d", "#fbfaf7"),
+        ("sidebar", "#16181d", "#fbfaf7"),
+        ("raised", "#282a2e", "#e8e7e5"),
+        ("border", "#323338", "#dddcda"),
+        ("border-strong", "#494b4f", "#c3c3c2"),
+        ("foreground", "#dcdcde", "#24262b"),
+        ("muted-foreground", "#9d9da0", "#5a5b5e"),
+        ("subtle", "#696a6e", "#a1a1a1"),
+        ("primary", "#dcdcde", "#24262b"),
+        ("primary-foreground", "#16181d", "#fbfaf7"),
+        ("attention", "#e2b340", "#855900"),
+        ("attention-bg", "#2e2b21", "#ede7d9"),
+        ("working", "#dcdcde", "#24262b"),
+        ("done", "#7bcb7f", "#256e2e"),
+        ("link", "#7fb2ff", "#1f5fbf"),
+        ("destructive", "#f27d7d", "#b32926"),
+        ("diff-add", "#2a3c31", "#d9e4d7"),
+        ("diff-del", "#422c30", "#efd9d6"),
+        ("ring", "#e2b340", "#855900"),
     ] {
         assert_eq!(dark[token], d, "dark {token}");
         assert_eq!(light[token], l, "light {token}");
     }
     let profile = json!({ "version": 1, "themes": { "copy": defaults } });
     assert_eq!(problems(profile), vec![]);
-    // §9: the lowest text pair of the defaults is 5.35:1 (dark muted on raised).
-    assert!(ratio("#8a8e96", "#18191c") >= 5.3);
+    // §9: the lowest text pair of the defaults is 4.93:1 (light link on raised).
+    assert!(ratio("#1f5fbf", "#e8e7e5") >= 4.9);
 }
 
 #[test]
@@ -429,12 +431,11 @@ fn the_accessibility_floor_names_the_token_and_the_ratio() {
         .iter()
         .filter(|p| p.path == "/themes/pale/cssVars/light/muted-foreground")
         .collect();
-    // On background (#fff) and input (#fff), not on the sidebar (#f4f4f2 is darker: lower still).
     assert_eq!(muted.len(), 3, "{found:#?}");
     assert!(
         muted[0]
             .message
-            .contains("muted-foreground (#777777) on background (#ffffff) is 4.47:1"),
+            .contains("muted-foreground (#777777) on background (#fbfaf7) is 4.29:1"),
         "{}",
         muted[0].message
     );

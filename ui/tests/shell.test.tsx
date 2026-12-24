@@ -28,7 +28,7 @@ const storage = (extra: Record<string, string> = {}) => ({ "sm.hub": HUB, "sm.se
 type App = Awaited<ReturnType<typeof open>>;
 const label = (app: App, selector: string) => app.accessibility(selector)?.label ?? null;
 
-test("wide: the sidebar has Needs you, each machine with its sessions, and the account", async () => {
+test("wide: the sidebar has what waits for you, your tasks, your own computers, and the account", async () => {
   const app = await open("../App.tsx", { storage: storage(), network, width: 1440, height: 900 });
   await app.waitFor("id:sidebar");
   await app.waitFor("id:needs-th_wait");
@@ -37,13 +37,13 @@ test("wide: the sidebar has Needs you, each machine with its sessions, and the a
   expect(label(app, "id:presence-m_1")).toBe("Online");
   expect(label(app, "id:presence-m_2")).toBe("Offline");
   expect(label(app, "id:status-th_run")).toBe("Working");
-  expect(label(app, "id:status-th_wait")).toBe("Needs you");
-  expect(app.count("text:Needs you")).toBeGreaterThan(0);
+  expect(label(app, "id:status-th_wait")).toBe("Waiting for you");
+  expect(app.count("text:Waiting for you")).toBeGreaterThan(0);
   expect(app.count("text:Laelaps")).toBe(1);
   // Nothing selected: the main pane lists what needs you, with its approval.
   await app.waitFor("id:open-th_wait");
   await app.waitFor("id:answer-int_1-allow");
-  // No old tab row ("[Inbox]"); the terminal's "[Needs you]" pill is the one bracket (standard §5).
+  // No old tab row ("[Inbox]") (standard §5).
   expect(app.texts().some((t) => /^\[(Inbox|Machines|Sessions)/.test(t))).toBe(false);
   expect(app.shows("id:tab-sessions")).toBe(false);
   // A session opens in the main pane beside the sidebar; Close goes home.
@@ -54,18 +54,18 @@ test("wide: the sidebar has Needs you, each machine with its sessions, and the a
   await app.waitFor("id:open-th_wait");
 });
 
-test("narrow: the phone home groups sessions by state, then the machines", async () => {
+test("narrow: the phone home has one list of tasks, then your own computers", async () => {
   const app = await open("../App.tsx", { storage: storage(), network });
-  await app.waitFor("text:Ada · Lab");
+  await app.waitUntil(() => label(app, "id:account") === "Account: Ada");
   expect(app.shows("id:sidebar")).toBe(false);
   await app.waitFor("id:open-th_wait");
   await app.waitFor("id:session-th_run");
   await app.waitFor("id:machine-m_2");
   const texts = app.texts();
   const at = (t: string) => texts.indexOf(t);
-  expect(at("Needs you") >= 0 && at("Needs you") < at("Working")).toBe(true);
-  expect(at("Working") < at("Idle")).toBe(true);
-  expect(at("Idle") < at("Machines")).toBe(true);
+  expect(at("Waiting for you") >= 0 && at("Waiting for you") < at("Working")).toBe(true);
+  expect(at("Working") < at("Earlier")).toBe(true);
+  expect(at("Earlier") < at("Your own computers")).toBe(true);
   // A session is a page of its own with a back chevron.
   await app.press("id:session-th_run");
   await app.waitFor("id:composer");
@@ -80,6 +80,19 @@ test("the account menu has Members, Notifications and Sign out", async () => {
   await app.waitFor("id:notifications");
   await app.press("id:signout");
   await app.waitFor("text:Email me a link");
+});
+
+test("an open menu stays through the list's next read, with nothing signed in for cloud work yet", async () => {
+  const app = await open("../App.tsx", { storage: storage(), network: { ...network, [`GET ${HUB}/v1/workspaces`]: { body: { workspaces: [] } } }, width: 390, height: 844 });
+  const reads = () => (app.requests() as { method: string; url: string }[]).filter((r) => r.method === "GET" && r.url === `${HUB}/v1/machines`).length;
+  await app.waitFor("text:Not signed in yet");
+  await app.press("id:account");
+  await app.waitFor("id:notifications");
+  const before = reads();
+  for (let i = 0; i < 80 && reads() === before; i++) await app.wait(100);
+  expect(reads() > before).toBe(true);
+  await app.wait(200);
+  expect(app.shows("id:notifications")).toBe(true);
 });
 
 test("the appearance setting is kept, and dark is the default", async () => {

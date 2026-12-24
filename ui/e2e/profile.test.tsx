@@ -41,7 +41,7 @@ test("a profile pushed to the hub changes the app, and Reset puts the defaults b
     await app.press("id:reset-ui-confirm");
     await app.waitFor("text:The built-in look and layout.", { timeout: 15000 });
     expect((await get()).status).toBe(404);
-    if (target === "headless") expect(sidebarColour(app).startsWith("#111215")).toBe(true);
+    if (target === "headless") expect(sidebarColour(app).startsWith("#16181d")).toBe(true);
   } finally {
     await reset();
   }
@@ -55,7 +55,7 @@ test("a new version reaches an open app when it comes back to the front", async 
   try {
     const app = await open(APP, { storage: storage(await session()), network: "live", ...wide });
     await app.waitFor(`id:machine-${machine.machine_id}`, { timeout: 15000 });
-    expect(sidebarColour(app).startsWith("#111215")).toBe(true);
+    expect(sidebarColour(app).startsWith("#16181d")).toBe(true);
     expect((await put(warm)).status).toBe(200);
     await app.setLifecycle("background");
     await app.setLifecycle("active");

@@ -3,7 +3,7 @@
 // behind a confirm dialog, no invites), Settings (Members entry, the workspace image row), the keyboard (sidebar arrows, the
 // next "needs you" shortcut, the palette's shortcut) and the transcript's diff.
 import { expect, open, test } from "nsh/test";
-import { diffLines, footerOf } from "../transcript";
+import { blocks, choiceOf, diffLines, failureOf, footerOf, type Item, stepsLine } from "../transcript";
 
 const HUB = "https://hub.test";
 const SESSION = JSON.stringify({ token: "t", user: { id: "u", display_name: "Ada" }, org: { id: "o", name: "Lab" }, role: "owner" });
@@ -66,8 +66,8 @@ test("Approve a computer: the code is typed, looked up, and its origin shown bef
 
 test("a phone shows Approve a computer as a sheet", async () => {
   const app = await open("../App.tsx", { storage, network, width: 390, height: 844 });
-  await app.waitFor("id:device");
-  await app.press("id:device");
+  await app.press("id:computer-open");
+  await app.press("id:computer-add");
   await app.waitFor("text:Approve a computer");
   expect(app.shows("id:device-dialog")).toBe(false);
 });
@@ -138,8 +138,8 @@ test("Settings: no image button when the newest is the default, and no row for a
 test("the sidebar's rows take Up and Down, and Return opens one", async () => {
   const app = await open("../App.tsx", { ...wide, platform: "web" });
   await app.waitFor("id:needs-th_a");
-  // Tab past the palette button and the sidebar toggle to the first row, then walk with the arrows.
-  for (let i = 0; i < 3; i += 1) await app.keyboard.press("tab");
+  // Tab past the palette button, the sidebar toggle and New task to the first row, then walk with the arrows.
+  for (let i = 0; i < 4; i += 1) await app.keyboard.press("tab");
   await app.keyboard.press("down");
   await app.keyboard.press("enter");
   await app.waitUntil(() => app.accessibility("id:needs-th_b")?.selected === true);
@@ -152,7 +152,7 @@ test("Cmd or Ctrl+J goes to the next session that needs you, and wraps", async (
   const open_ = (id: string) => app.waitUntil(() => app.accessibility(`id:needs-${id}`)?.selected === true);
   await app.keyboard.press("mod+j");
   await open_("th_a");
-  await app.waitFor("id:session-needs-you");
+  await app.waitFor("id:standing");
   await app.keyboard.press("mod+j");
   await open_("th_b");
   await app.keyboard.press("mod+j");
@@ -168,7 +168,7 @@ test("the palette opens with Cmd/Ctrl+K and names its shortcut on the sidebar", 
   expect(app.texts().some((t) => ["⌘K", "⌃K", "Ctrl+K"].includes(t))).toBe(true);
   await app.keyboard.press("mod+k");
   await app.waitFor("id:palette");
-  await app.waitFor("text:Next that needs you");
+  await app.waitFor("text:Next waiting for you");
   await app.waitFor("text:laptop");
 });
 
@@ -186,4 +186,41 @@ test("a run's footer says how long it worked", () => {
   expect(footerOf({ ...base, status: "finished", startedAt: "2026-01-01T00:00:00Z", endedAt: "2026-01-01T00:00:12Z" })).toBe("Worked for 12s");
   expect(footerOf({ ...base, status: "interrupted" })).toBe("Paused · waiting for you");
   expect(footerOf({ ...base, status: "finished" })).toBe("Done");
+});
+
+// ---- the conversation as it is drawn ----
+const step = (key: string, toolKind: string, fields: Partial<Item> = {}): Item => ({ id: `tool:${key}`, kind: "tool", key, seq: 1, status: "completed", toolKind, ...fields });
+const said = (key: string, text: string): Item => ({ id: `text:${key}`, kind: "text", key, seq: 1, text });
+const you = (key: string, text: string): Item => ({ id: `user:${key}`, kind: "user", key, seq: 1, text });
+
+test("steps between words fold into one block, and a turn's changed files come after its answer", () => {
+  const edit = step("t3", "edit", { diffs: [{ path: "a.js", oldText: "one\ntwo\n", newText: "one\nthree\nfour\n" }] });
+  const items = [you("u1", "Fix it"), said("a1", "Looking."), step("t1", "execute", { status: "failed", args: { command: "npm test" } }), step("t2", "read"), edit, said("a2", "Fixed."), you("u2", "Thanks")];
+  const drawn = blocks(items, false);
+  expect(drawn.map((b) => (b.kind === "item" ? b.item.kind : b.kind))).toEqual(["user", "text", "steps", "text", "changed", "user"]);
+  const steps = drawn[2];
+  expect(steps.kind === "steps" ? stepsLine(steps.items) : "").toBe("3 steps: 1 command, 1 file read, 1 change, 1 failed");
+  const changed = drawn[4];
+  expect(changed.kind === "changed" ? changed.files.map((f) => [f.path, f.added, f.removed]) : []).toEqual([["a.js", 2, 1]]);
+});
+
+test("the step going on now, and an open question, are not in the conversation: they have their own places", () => {
+  const open_: Item = { id: "interrupt:i", kind: "interrupt", key: "i", seq: 1, title: "npm install", outcome: null };
+  const items = [you("u1", "Go"), step("t1", "read"), open_, step("t2", "execute", { status: "in_progress", args: { command: "npm test" } })];
+  const kinds = (live: boolean) => blocks(items, live).map((b) => (b.kind === "steps" ? `steps ${b.items.length}` : b.kind === "item" ? b.item.kind : b.kind));
+  expect(kinds(true)).toEqual(["user", "steps 1"]);
+  expect(kinds(false)).toEqual(["user", "steps 2"]);
+});
+
+test("answers read as whole sentences, and an agent's own longer words are kept", () => {
+  const options = [option("a", "Allow", "allow_once"), option("b", "Always Allow", "allow_always"), option("c", "Reject", "reject_once")];
+  expect(options.map((o) => choiceOf(o, options))).toEqual(["Yes, this once", "Yes, and don't ask again", "No"]);
+  const own = [option("a", "Yes, and don't ask again for npm install", "allow_always"), option("b", "Postgres", "allow_once"), option("c", "SQLite", "allow_once")];
+  expect(own.map((o) => choiceOf(o, own))).toEqual(["Yes, and don't ask again for npm install", "Postgres", "SQLite"]);
+});
+
+test("a failure says what happened in plain words", () => {
+  expect(failureOf({ message: "authentication_error: OAuth token has expired (401)" }, "Claude Code")).toMatchObject({ title: "Claude Code isn't signed in any more", signin: true });
+  expect(failureOf({ message: "429 rate limit" }, "Teumi").title).toBe("The plan's limit is used up for now");
+  expect(failureOf({ message: "boom" }, "Teumi")).toMatchObject({ title: "It stopped with an error", signin: false });
 });

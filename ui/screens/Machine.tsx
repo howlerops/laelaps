@@ -1,12 +1,12 @@
 // A machine (standard §7 Machines): its header (letter tile, name, presence) with "Add a computer"
-// (a secondary pill that opens Approve a computer), its sessions in state order, and what it runs.
+// (a secondary pill that opens Approve a computer), its tasks in state order, and what it runs.
 // On wide screens the sidebar's machine sections lead here; on phones the home's Machines list.
 
 import { Text, View } from "nsh";
 import { Button, LetterTile, ListGroup, ListRow, Note, PaneBody, PaneHeader, StatusDot } from "../components";
 import { layout, settings } from "../config/ui";
 import { age, groupThreads, machinePresence, rowTime, STATUS, statusLine, threadStatus } from "../status";
-import { go, loaded, machineOf, threads, titleOf } from "../store";
+import { go, loaded, machineName, machineOf, threads, titleOf } from "../store";
 
 function Fact(props: { label: string; value: string }) {
   return (
@@ -31,7 +31,7 @@ export function Machine(props: { id: string }) {
   return (
     <View testID={`machine-page-${props.id}`} class="flex-1">
       <PaneHeader
-        title={machine()?.name ?? (loaded() ? "Unknown machine" : "Loading…")}
+        title={machine() ? machineName(props.id) : (loaded() ? "Unknown machine" : "Loading…")}
         subtitle={`${presence().label}${since()}`}
         badge={<StatusDot testID={`machine-presence-${props.id}`} status={presence().status} label={presence().label} />}
         onBack={() => go({ name: "home" })}
@@ -39,13 +39,13 @@ export function Machine(props: { id: string }) {
       />
       <PaneBody measure="list">
         <View class="flex-row items-center gap-3 px-4">
-          <LetterTile name={machine()?.name ?? "?"} size="lg" dim={!presence().online} />
-          <Note>{presence().online ? "Connected. Sessions here run on this computer." : "Not connected. Its sessions wait until it is back."}</Note>
+          <LetterTile name={machine() ? machineName(props.id) : "?"} size="lg" dim={!presence().online} />
+          <Note class="flex-1">{presence().online ? "Connected. Tasks here run on this computer." : "Not connected. Its tasks wait until it is back."}</Note>
         </View>
-        <ListGroup label="Sessions" count={sessions().length} testID="machine-sessions">
+        <ListGroup label="Tasks" count={sessions().length} testID="machine-sessions">
           <If when={sessions().length === 0}>
             <View class="px-4 py-3">
-              <Note>No sessions on this computer yet.</Note>
+              <Note>No tasks on this computer yet.</Note>
             </View>
           </If>
           <Each of={sessions()} key={(t) => t.thread_id}>

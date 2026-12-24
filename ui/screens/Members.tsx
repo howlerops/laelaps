@@ -18,10 +18,10 @@ const rank = (role: string | undefined) => ROLES.indexOf((role ?? "") as (typeof
 type Member = { user_id: string; display_name?: string; email?: string | null; github_login?: string | null; role: string };
 
 export function membersFailure(error: unknown): string {
-  if (!(error instanceof ApiError)) return "Could not reach the hub. Try again.";
+  if (!(error instanceof ApiError)) return "Can't reach Laelaps right now. Try again.";
   if (error.status === 403) return "Your role does not allow that.";
   if (error.status === 404) return "That member is gone. The list was refreshed.";
-  return "The hub refused that. Try again.";
+  return "That didn't go through. Try again.";
 }
 
 const ITEM = "h-9 flex-row items-center rounded-md px-3 text-body text-popover-foreground hover:bg-accent focus:bg-accent";
@@ -108,7 +108,7 @@ export function Members() {
                           </View>
                         )}
                         trigger={
-                          <View class="h-8 flex-row items-center gap-1 rounded-full border border-border bg-raised pl-3 pr-2 hover:border-border-strong max-wide:h-11">
+                          <View class="h-8 flex-row items-center gap-1 rounded-md bg-raised pl-3 pr-2 hover:bg-accent max-wide:h-11">
                             <Text class="text-meta font-medium text-foreground">{ROLE_TITLE[m().role] ?? m().role}</Text>
                             <If when={platform.idiom !== "terminal"}>
                               <Icon name="chevron-down" tone="muted-foreground" class="size-3" />

@@ -17,13 +17,13 @@ import { go } from "../store";
 
 /** What a failed sign-in call means to the person. */
 export function signInFailure(error: unknown): string {
-  if (!(error instanceof ApiError)) return "Could not reach the hub. Check your connection and try again.";
+  if (!(error instanceof ApiError)) return "Can't reach Laelaps. Check your connection and try again.";
   if (error.status === 400) return "Enter your email address.";
   if (error.status === 403) return "This email address has no account on this hub.";
   if (error.status === 410) return "This sign-in link is used or expired. Ask for a new one.";
   if (error.status === 429) return "Too many tries. Wait a minute, then try again.";
   if (error.status === 503) return "Email sign-in is not set up on this hub.";
-  return "The hub refused that. Try again.";
+  return "That didn't go through. Try again.";
 }
 
 /** Trades a sign-in token for a session and stores it. Resolves to an error to show, or "". */
@@ -164,8 +164,19 @@ export function SignIn() {
         <View testID="signin-email" class="gap-6">
           <View class="gap-2">
             <Display>Sign in to Laelaps</Display>
-            <Note>We'll email you a link.</Note>
+            <Note>{github() ? "Give a coding agent a task. It works in the cloud and sends you a pull request." : "We'll email you a link."}</Note>
           </View>
+          <If when={github()}>
+            <View class="gap-3">
+              <Button testID="github-signin" variant="primary" size="lg" block label="Continue with GitHub" disabled={busy()} onPress={() => void continueGithub()} />
+              <Meta class="text-center">Your repos come with it.</Meta>
+              <View class="flex-row items-center gap-3">
+                <View class="h-px flex-1 bg-border" />
+                <Meta>or</Meta>
+                <View class="h-px flex-1 bg-border" />
+              </View>
+            </View>
+          </If>
           <View class="gap-3">
             <Field
               testID="email"
@@ -176,18 +187,8 @@ export function SignIn() {
               placeholder="you@example.com"
               keyboardType="email-address"
             />
-            <Button testID="email-send" variant="primary" size="lg" block label="Email me a link" busy={busy()} disabled={busy()} onPress={() => void send()} />
+            <Button testID="email-send" variant={github() ? "secondary" : "primary"} size="lg" block label="Email me a link" busy={busy()} disabled={busy()} onPress={() => void send()} />
           </View>
-          <If when={github()}>
-            <View class="gap-3">
-              <View class="flex-row items-center gap-3">
-                <View class="h-px flex-1 bg-border" />
-                <Meta>or</Meta>
-                <View class="h-px flex-1 bg-border" />
-              </View>
-              <Button testID="github-signin" variant="secondary" size="lg" block label="Continue with GitHub" disabled={busy()} onPress={() => void continueGithub()} />
-            </View>
-          </If>
           <If when={githubOff()}>
             <View class="gap-2">
               <Meta testID="github-off">{githubOff()}</Meta>
@@ -279,9 +280,9 @@ export function GithubLanding(props: { params: string }) {
         go({ name: "home" });
         return;
       }
-      if (done.back === "new-workspace") {
+      if (done.back !== "settings") {
         githubNote.set(`GitHub account connected: @${done.linked}.`);
-        go({ name: "new-workspace" });
+        go({ name: done.back });
         return;
       }
       githubNote.set(`GitHub linked: @${done.linked}. You can sign in with GitHub now.`);

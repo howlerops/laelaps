@@ -3,31 +3,36 @@
 
 import type { Machine, ThreadRow, Workspace } from "./hub";
 
-export type Status = "needs_you" | "working" | "idle" | "done" | "failed" | "offline";
+export type Status = "needs_you" | "working" | "idle" | "done" | "failed" | "stopped" | "online" | "offline";
 
 /** The order lists group by. */
 export const STATUS_ORDER: Status[] = ["needs_you", "working", "idle", "done", "failed", "offline"];
 
+/** The marks, one meaning each, the same as Teumi's: ✓ done, ✗ failed, ■ stopped, ◐ working, ? waiting
+ * for you. Machines are not work, so they only have a dot: filled when online, hollow when not. */
+
 export type StatusInfo = {
-  /** What a person reads ("Needs you"); also the group heading. */
+  /** What a person reads ("Waiting for you"); also the group heading. */
   label: string;
-  /** How the dot is drawn. */
-  dot: "filled" | "pulse" | "hollow" | "check";
-  /** The colour token of the dot. */
-  tone: "attention" | "working" | "muted-foreground" | "destructive" | "subtle";
-  /** The pill shown beside the row, if any ("Needs you"). */
+  /** How the mark is drawn: its glyph, a turning half circle, or a dot. */
+  mark: "glyph" | "half" | "filled" | "hollow";
+  /** The colour token of the mark. */
+  tone: "attention" | "working" | "done" | "muted-foreground" | "destructive" | "subtle";
+  /** The words shown beside the row, if any ("Waiting for you"). */
   pill: string | null;
-  /** The terminal's glyph for the dot. */
+  /** The mark as one character: what a terminal draws. */
   glyph: string;
 };
 
 export const STATUS: Record<Status, StatusInfo> = {
-  needs_you: { label: "Needs you", dot: "filled", tone: "attention", pill: "Needs you", glyph: "●" },
-  working: { label: "Working", dot: "pulse", tone: "working", pill: null, glyph: "◐" },
-  idle: { label: "Idle", dot: "hollow", tone: "muted-foreground", pill: null, glyph: "○" },
-  done: { label: "Done", dot: "check", tone: "muted-foreground", pill: null, glyph: "✓" },
-  failed: { label: "Failed", dot: "filled", tone: "destructive", pill: null, glyph: "●" },
-  offline: { label: "Offline", dot: "hollow", tone: "subtle", pill: null, glyph: "○" },
+  needs_you: { label: "Waiting for you", mark: "glyph", tone: "attention", pill: "Waiting for you", glyph: "?" },
+  working: { label: "Working", mark: "half", tone: "working", pill: null, glyph: "◐" },
+  idle: { label: "Idle", mark: "hollow", tone: "muted-foreground", pill: null, glyph: "○" },
+  done: { label: "Done", mark: "glyph", tone: "done", pill: null, glyph: "✓" },
+  failed: { label: "Failed", mark: "glyph", tone: "destructive", pill: null, glyph: "✗" },
+  stopped: { label: "Stopped", mark: "glyph", tone: "muted-foreground", pill: null, glyph: "■" },
+  online: { label: "Online", mark: "filled", tone: "muted-foreground", pill: null, glyph: "●" },
+  offline: { label: "Offline", mark: "hollow", tone: "subtle", pill: null, glyph: "○" },
 };
 
 /** A thread's state: an open approval always means it needs you. */
@@ -43,8 +48,9 @@ export function threadStatus(thread: Pick<ThreadRow, "status" | "pending_interru
     case "done":
     case "completed":
       return "done";
-    case "failed":
     case "cancelled":
+      return "stopped";
+    case "failed":
     case "error":
       return "failed";
     default:
@@ -52,22 +58,22 @@ export function threadStatus(thread: Pick<ThreadRow, "status" | "pending_interru
   }
 }
 
-/** A machine's presence in the same words: online is a working dot labelled "Online". */
+/** A machine's presence: its dot and its word. */
 export type Presence = { status: Status; label: string; online: boolean };
 
 export function machinePresence(machine: Pick<Machine, "presence"> | undefined): Presence {
   const state = machine?.presence?.state ?? "unknown";
-  if (state === "online") return { status: "working", label: "Online", online: true };
+  if (state === "online") return { status: "online", label: "Online", online: true };
   if (state === "asleep") return { status: "idle", label: "Asleep", online: false };
   return { status: "offline", label: "Offline", online: false };
 }
 
-/** A cloud workspace's run state in the same words: running works, queued waits, stopped is off. */
+/** A cloud workspace's run state: awake, waiting for room, or asleep. */
 export function workspacePresence(workspace: Pick<Workspace, "run_state"> | undefined): Presence {
   const state = workspace?.run_state ?? "";
-  if (state === "running") return { status: "working", label: "Running", online: true };
-  if (state === "queued") return { status: "idle", label: "Queued", online: false };
-  if (state === "stopped") return { status: "offline", label: "Stopped", online: false };
+  if (state === "running") return { status: "online", label: "Awake", online: true };
+  if (state === "queued") return { status: "idle", label: "Waiting for room", online: false };
+  if (state === "stopped") return { status: "offline", label: "Asleep", online: false };
   return { status: "offline", label: "Unknown", online: false };
 }
 
@@ -78,7 +84,6 @@ export function statusLine(thread: ThreadRow): string {
     const first = (thread.pending_interrupts ?? [])[0];
     return first?.title ? first.title : "Waiting for you";
   }
-  if (thread.status === "cancelled") return "Cancelled";
   return STATUS[status].label;
 }
 
@@ -108,11 +113,13 @@ export function rowTime(iso: string | undefined | null, times: "relative" | "abs
   return today ? `${pad(then.getHours())}:${pad(then.getMinutes())}` : `${then.getFullYear()}-${pad(then.getMonth() + 1)}-${pad(then.getDate())}`;
 }
 
-/** Groups threads by state, in STATUS_ORDER, leaving out empty groups. */
+/** Groups threads by state, in STATUS_ORDER, leaving out empty groups. Stopped ones sit with the
+ * failed: both ended before they were done. */
 export function groupThreads(threads: ThreadRow[]): { status: Status; threads: ThreadRow[] }[] {
   const groups = new Map<Status, ThreadRow[]>();
   for (const thread of threads) {
-    const status = threadStatus(thread);
+    const own = threadStatus(thread);
+    const status = own === "stopped" ? "failed" : own;
     groups.set(status, [...(groups.get(status) ?? []), thread]);
   }
   return STATUS_ORDER.filter((s) => groups.has(s)).map((status) => ({ status, threads: groups.get(status)! }));

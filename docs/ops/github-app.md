@@ -2,7 +2,7 @@
 
 One GitHub App does three things: it gives cloud workspaces their repo tokens (below), it is
 the "Continue with GitHub" sign-in beside email sign-in ([Sign in with GitHub](#sign-in-with-github)),
-and it lets each person connect their own GitHub accounts so New workspace can list the repos
+and it lets each person connect their own GitHub accounts so New task can list the repos
 they can reach and the hub can check, at creation, that they can push to the repos they chose
 ([Connected GitHub accounts](#connected-github-accounts-and-the-repo-picker)).
 
@@ -74,7 +74,7 @@ installed on, or a repo it cannot reach, is `409 conflict`.
      primary email once, to link your GitHub account the first time). Every other account
      permission: No access.
 7. **Where can this GitHub App be installed?**: **Any account**, so people can install it on their
-   own account and their other orgs (New workspace's **Install on another account or org**).
+   own account and their other orgs (New task's **Install on another account or org**).
    **Only on this account** works for the howlerops org's repos alone.
 8. **Create GitHub App**.
 
@@ -200,9 +200,9 @@ crates/a2a-worker/wrangler.toml --env production`.
 
 ## Connected GitHub accounts and the repo picker
 
-New workspace lists the repos a person can use, through the GitHub accounts they connected
+New task lists the repos a person can use, through the GitHub accounts they connected
 (`GET /v1/github/repos`, client-api.md §5.19). A person connects an account when they link GitHub
-(**Connect GitHub** on New workspace, or **Link GitHub** in Settings), and **Use another account**
+(**Connect GitHub** on New task, or **Link GitHub** in Settings), and **Use another account**
 asks GitHub for its account picker (`prompt=select_account`) to connect a second one: a personal
 account and a work account, say, each with its orgs. Signing in with GitHub connects that account
 too. Connecting works for someone who signed in by email; like the sign-in, it only works on the
@@ -249,7 +249,7 @@ App settings this needs (on the app's **General** page):
   the **Install on another account or org** address directly; without it the A2A Worker reads the
   slug once from `GET /app` with the app's JWT.
 
-When an org has the app but not on the repo someone wants, New workspace offers **Add <org> repos
+When an org has the app but not on the repo someone wants, New task offers **Add <org> repos
 on GitHub** (the installation's settings page: an org owner picks the repos there).
 
 ## Rotate the key

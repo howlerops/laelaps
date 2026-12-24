@@ -1,50 +1,55 @@
-// One open approval (standard §6 ApprovalCard): what the agent wants, the command or file in a mono
-// block, a risk line, then Deny (secondary) and Allow (primary). With the focus inside the card, A
-// allows and D denies. On phones the session shows it as a bottom sheet with full-width 48 px pills
-// (`layout="sheet"`); the home lists use the compact layout (title and the two pills).
+// One open question (standard §6 Question): what the agent wants to do, the command or file, what it
+// means, then the answers as whole sentences, in the app's only gold frame. In a task it stands where
+// a message is typed, so typing something else instead is part of it. With the focus inside, A says
+// yes once and D says no.
 
-import type { JSX } from "nsh";
-import { signal, Text, View } from "nsh";
-import { Button, ButtonRow } from "../components/Button";
+import { platform, Scroll, signal, Text, View } from "nsh";
+import { Button as BaseButton, Input } from "nsh/base";
 import { DiffBlock } from "../components/Transcript";
-import { Pill } from "../components/Status";
 import { bindKey, keyLabel } from "../config/ui";
 import { answer, type InterruptOption } from "../hub";
 import { answered, refresh } from "../store";
-import { commandOf, type Diff, type Item } from "../transcript";
+import { allows, choiceOf, commandOf, type Diff, type Item, rank } from "../transcript";
 
 const join = (...parts: (string | undefined | false | null)[]) => parts.filter(Boolean).join(" ");
 
-const allows = (o: InterruptOption) => /^allow|^approve|^accept/i.test(o.kind ?? "") || /^(allow|approve|yes|accept)/i.test(o.name);
-/** Deny first, "Allow always" next, plain Allow last: the primary action ends the row (§5 sketch). */
-const rank = (o: InterruptOption) => (!allows(o) ? 0 : /always/i.test(o.kind ?? "") || /always/i.test(o.name) ? 1 : 2);
+const isLong = (command: string) => command.length > 300 || command.split("\n").length > 6;
 
-/** What the card shows about the request: the tool call's command or diff and a risk line. */
-export type ApprovalDetail = { command?: string | null; diff?: Diff | null; risk?: string; danger?: boolean; message?: string };
+/** What the frame shows about the request: its question, the tool call's command or diff, and what
+ * a yes means. */
+export type ApprovalDetail = { ask?: string; command?: string | null; diff?: Diff | null; risk?: string; danger?: boolean; message?: string };
 
-/** The risk line (standard §6): what saying yes lets the agent do, from the tool call's kind. */
-export function detailOf(interrupt: Item, tool: Item | undefined, machine: string): ApprovalDetail {
+/** What a yes lets the agent do, from the tool call's kind; `where` is where it works, in words
+ * ("in this task's own copy", "on macbook"). */
+export function detailOf(interrupt: Item, tool: Item | undefined, where: string): ApprovalDetail {
   const command = tool ? commandOf(tool) : null;
   const diff = tool?.diffs?.[0] ?? null;
-  const where = machine ? ` on ${machine}` : "";
+  const at = where ? ` ${where}` : "";
   const files = tool?.paths?.length ?? tool?.diffs?.length ?? 0;
+  const them = files > 1 ? `these ${files} files` : "this file";
   const kind = tool?.toolKind ?? (command ? "execute" : interrupt.interruptKind === "approval" ? "" : interrupt.interruptKind);
-  let risk = "The agent waits until someone answers.";
+  let ask: string | undefined;
+  let risk = "It waits here until you answer.";
   let danger = false;
   if (kind === "execute") {
     danger = /\b(rm|sudo|chmod|chown|dd|mkfs|drop|truncate|deploy|push|reset)\b/i.test(command ?? "");
-    risk = danger ? `Runs a command${where} that can delete or change data.` : `Runs a command${where}.`;
+    ask = "Run this command?";
+    risk = danger ? `This can delete or change things${at}.` : `It runs${at}.`;
   } else if (kind === "edit" || diff) {
-    risk = `Changes ${files > 1 ? `${files} files` : "a file"}${where}.`;
+    ask = `Change ${them}?`;
+    risk = `The change is made${at}.`;
   } else if (kind === "delete") {
     danger = true;
-    risk = `Deletes ${files > 1 ? `${files} files` : "a file"}${where}.`;
+    ask = `Delete ${them}?`;
+    risk = `Deleted${at}.`;
   } else if (kind === "move") {
-    risk = `Moves files${where}.`;
+    ask = "Move these files?";
+    risk = `Moved${at}.`;
   } else if (kind === "fetch") {
-    risk = "Reaches the network.";
+    ask = "Open this web page?";
+    risk = "It reaches the internet.";
   }
-  return { command, diff, risk, danger, message: interrupt.message };
+  return { ask, command, diff, risk, danger, message: interrupt.message };
 }
 
 export function Approval(props: {
@@ -53,30 +58,34 @@ export function Approval(props: {
   title: string;
   options: InterruptOption[];
   detail?: ApprovalDetail;
-  layout?: "card" | "sheet" | "compact";
-  /** The sheet closes once an answer went through. */
-  onAnswered?: () => void;
+  /** Says no, then sends what was typed instead; without it there is nothing to type. */
+  onInstead?: (text: string) => void;
   class?: string;
 }) {
   const note = signal("");
   const busy = signal(false);
   const done = signal(false);
-  const layout = () => props.layout ?? "card";
+  const instead = signal("");
   const ordered = () => [...props.options].sort((a, b) => rank(a) - rank(b));
-  const primary = () => ordered().filter(allows).at(-1);
+  const primary = () => ordered().find(allows);
   const deny = () => ordered().find((o) => !allows(o));
-  const choose = async (option: InterruptOption | undefined) => {
-    if (!option || busy() || done()) return;
+  const choose = async (option: InterruptOption | undefined): Promise<boolean> => {
+    if (!option || busy() || done()) return false;
     busy.set(true);
     note.set("Sending…");
-    const said = await answer(props.threadId, props.interruptId, option);
+    const said = (await answer(props.threadId, props.interruptId, option)).replace(/^Sent: .*$/, `Sent: ${choiceOf(option, props.options)}`);
     note.set(said);
     answered.set(said);
     const ok = !said.startsWith("Could not") && !said.startsWith("No connection");
     done.set(ok);
     busy.set(false);
-    if (ok) props.onAnswered?.();
     void refresh();
+    return ok;
+  };
+  const sendInstead = async () => {
+    const text = instead().trim();
+    if (!text || !props.onInstead) return;
+    if (await choose(deny())) props.onInstead(text);
   };
   // A / D while the focus is inside the card (keymap: "allow", "deny"); never while typing.
   let unbind: (() => void)[] = [];
@@ -93,90 +102,75 @@ export function Approval(props: {
   };
   const hintOf = (o: InterruptOption) => (o === primary() ? keyLabel("session.approve").toUpperCase() : o === deny() ? keyLabel("session.deny").toUpperCase() : undefined);
 
-  const buttons = (): JSX.Element =>
-    layout() === "sheet" ? (
-      <View class="gap-2 pt-1">
-        <Each of={ordered()}>
-          {(option) => (
-            <Button
-              testID={`answer-${props.interruptId}-${option().option_id}`}
-              label={option().name}
-              size="lg"
-              block
-              class="h-12 text-input"
-              variant={option() === primary() ? "primary" : "secondary"}
-              disabled={busy() || done()}
-              onPress={() => void choose(option())}
-            />
-          )}
-        </Each>
-      </View>
-    ) : (
-      <ButtonRow class={layout() === "card" ? "justify-end" : undefined}>
-        <Each of={ordered()}>
-          {(option) => (
-            <Button
-              testID={`answer-${props.interruptId}-${option().option_id}`}
-              label={option().name}
-              size="sm"
-              hint={layout() === "card" ? hintOf(option()) : undefined}
-              variant={option() === primary() ? "primary" : "secondary"}
-              disabled={busy() || done()}
-              onPress={() => void choose(option())}
-            />
-          )}
-        </Each>
-      </ButtonRow>
-    );
-
   return (
     <View
       testID={`approval-${props.interruptId}`}
       onFocusIn={focusIn}
       onFocusOut={focusOut}
-      accessibilityLabel={layout() === "compact" ? undefined : `Approval: ${props.title}`}
-      class={join(
-        layout() === "card" && "gap-3 rounded-lg border border-border bg-card p-4",
-        layout() === "sheet" && "gap-3",
-        layout() === "compact" && "gap-2",
-        props.class,
-      )}
+      accessibilityLabel={`Question: ${props.detail?.ask ?? props.title}`}
+      class={join("gap-3 rounded-md border-2 border-attention bg-background p-4", props.class)}
     >
-      <If when={layout() !== "compact"}>
-        <View class="flex-row items-center gap-2">
-          <Pill label="Needs you" />
-          <Text class="text-meta text-muted-foreground">The agent asks</Text>
-        </View>
+      <Text role="header" class="text-input font-semibold leading-[1.3] text-foreground">
+        {props.detail?.ask ?? props.title}
+      </Text>
+      <If when={props.detail?.message && props.detail.message !== props.title}>
+        <Text class="text-body leading-[1.45] text-muted-foreground">{props.detail!.message}</Text>
       </If>
-      <If when={props.title}>
-        <Text
-          class={join(
-            "text-foreground",
-            layout() === "compact" ? "text-body" : "text-input font-semibold leading-[1.3] tracking-[-0.01em]",
-          )}
-        >
-          {props.title}
-        </Text>
-      </If>
-      <If when={layout() !== "compact" && props.detail?.message && props.detail.message !== props.title}>
-        <Text class="text-body text-muted-foreground">{props.detail!.message}</Text>
-      </If>
-      <If when={layout() !== "compact" && props.detail?.command}>
-        <View class="rounded-md border border-border bg-background px-3 py-2">
-          <Text testID={`command-${props.interruptId}`} class="font-mono text-row leading-[1.5] text-foreground">
-            {`$ ${props.detail!.command}`}
+      <If when={props.detail?.command}>
+        {/* A long command scrolls in its own box, so the answers stay in reach. */}
+        <Scroll class={join("rounded-sm bg-card", isLong(props.detail!.command!) && "h-40")}>
+          <Text testID={`command-${props.interruptId}`} class="px-3 py-2 font-mono text-row leading-[1.5] text-foreground">
+            {props.detail!.command}
           </Text>
-        </View>
+        </Scroll>
       </If>
-      <If when={layout() !== "compact" && !props.detail?.command && props.detail?.diff}>
-        <DiffBlock diff={props.detail!.diff!} max={12} />
+      <If when={!!props.detail?.ask && !props.detail?.command && !props.detail?.diff}>
+        <Text class="font-mono text-row leading-[1.5] text-foreground">{props.title}</Text>
       </If>
-      <If when={layout() !== "compact" && props.detail?.risk}>
-        <Text testID={`risk-${props.interruptId}`} class={join("text-meta", props.detail?.danger ? "text-destructive" : "text-muted-foreground")}>
+      <If when={!props.detail?.command && props.detail?.diff}>
+        <DiffBlock diff={props.detail!.diff!} max={8} />
+      </If>
+      <If when={props.detail?.risk}>
+        <Text testID={`risk-${props.interruptId}`} class={join("text-row", props.detail?.danger ? "text-destructive" : "text-muted-foreground")}>
           {props.detail!.risk}
         </Text>
       </If>
-      {buttons()}
+      <View class="-mx-2">
+        <Each of={ordered()} key={(o) => o.option_id}>
+          {(option) => (
+            <BaseButton
+              testID={`answer-${props.interruptId}-${option().option_id}`}
+              accessibilityLabel={choiceOf(option(), props.options)}
+              disabled={busy() || done()}
+              onPress={() => void choose(option())}
+              class={join(
+                "min-h-9 flex-row items-center gap-2 rounded-sm px-2 py-1 hover:bg-accent active:bg-accent disabled:opacity-40 max-wide:min-h-12",
+                "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
+                option() === primary() && "bg-accent",
+              )}
+            >
+              <Text class="w-4 font-mono text-body text-attention">{option() === primary() ? "❯" : ""}</Text>
+              <Text class={join("flex-1 text-body text-foreground max-wide:text-input", option() === primary() && "font-semibold")}>{choiceOf(option(), props.options)}</Text>
+              <If when={platform.desktop && !!hintOf(option())}>
+                <Text class="font-mono text-meta text-muted-foreground">{hintOf(option())}</Text>
+              </If>
+            </BaseButton>
+          )}
+        </Each>
+      </View>
+      <If when={!!props.onInstead && !!deny()}>
+        <View class="border-t border-border pt-2">
+          <Input
+            testID={`instead-${props.interruptId}`}
+            value={instead()}
+            onChange={(e: { value: string }) => instead.set(e.value)}
+            onSubmit={() => void sendInstead()}
+            placeholder="Or type what to do instead"
+            accessibilityLabel="What to do instead"
+            class="h-9 text-body text-foreground placeholder:text-muted-foreground max-wide:h-11 max-wide:text-input"
+          />
+        </View>
+      </If>
       <If when={note()}>
         <Text class="text-meta text-muted-foreground">{note()}</Text>
       </If>

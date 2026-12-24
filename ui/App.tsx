@@ -10,7 +10,7 @@
 //                with its sessions, Settings and the account) beside the main pane; on phones the
 //                grouped home lists and one page at a time. Pages: a session (screens/Session), a
 //                machine (screens/Machine), Settings and its Members sub-page, cloud workspaces
-//                (screens/Workspaces: the list, New workspace, a workspace) and a workspace's
+//                (screens/NewTask, Setup: the first visit and Your computer, Workspaces: the copies) and a copy's
 //                terminal for Claude Code's sign-in (screens/Terminal); Approve a computer
 //                is a dialog (a sheet on phones) over the page behind it (screens/Device).
 //                Cmd/Ctrl+K opens the palette: every action and every session.
@@ -26,21 +26,24 @@ import { cleanup, computed, effect, lifecycle, mount, platform, signal, UrlSchem
 import { Window } from "nsh/desktop";
 import { AppShell, CommandPalette, isWide, Meta, type PaletteCommand } from "./components";
 import { forgetProfile, loadUi, paletteCommands, runCommand, safeMode, setAppearance, startProfileSync } from "./config/profile";
-import { bindKey, keyOf, sidebarHidden } from "./config/ui";
+import { bindKey, keyOf, loadSidePanel, setSidePanel, sidebarHidden, sidePanel } from "./config/ui";
 import { clearSession, hub, load, notice, pageOrigin, session, signOut } from "./hub";
 import { addressTarget } from "./address";
 import { clearOutbox, startOutbox } from "./outbox";
 import { disablePush, refreshPush } from "./push";
 import { STATUS, threadStatus } from "./status";
-import { go, machines, machineName, refresh, route, threads, titleOf } from "./store";
+import { computerUnread, go, listError, loadComputer, loaded, machines, machineName, refresh, route, setupNeeded, threads, titleOf } from "./store";
 import { ApproveDevice } from "./screens/Device";
-import { HomeSidebar, MainHome, PhoneHome } from "./screens/Home";
+import { loadLastTask, openTask } from "./screens/draft";
+import { HomeSidebar, homeUndecided, MainHome, PhoneHome } from "./screens/Home";
 import { Machine } from "./screens/Machine";
 import { Members } from "./screens/Members";
 import { Session } from "./screens/Session";
 import { Settings } from "./screens/Settings";
 import { Terminal } from "./screens/Terminal";
-import { NewWorkspace, WorkspacePage, Workspaces } from "./screens/Workspaces";
+import { NewTask } from "./screens/NewTask";
+import { Computer, Setup } from "./screens/Setup";
+import { WorkspacePage, Workspaces } from "./screens/Workspaces";
 import { ResetDialog, SafeBanner } from "./screens/Customize";
 import { modPaletteCommands } from "./screens/Mods";
 import { setPaletteRunner } from "./config/mods";
@@ -93,6 +96,15 @@ function openAddress(): void {
 
 // ---- the signed-in shell ----------------------------------------------------------------------
 
+/** What the home shows. Its own value, so that a poll with the same answer keeps the page as it is:
+ * an open menu, the typed words and the scroll stay. A first visit, with nothing signed in for cloud
+ * work yet, shows the steps to it. */
+const homeShows = computed((): "setup" | "loading" | "wide" | "phone" => {
+  if (setupNeeded()) return "setup";
+  if ((!loaded() && !listError()) || homeUndecided(computerUnread())) return "loading";
+  return isWide() ? "wide" : "phone";
+});
+
 /** The page for the route: the main pane on wide screens, the whole screen on phones. Approve a
  * computer is a dialog over the home. */
 function Page() {
@@ -102,10 +114,15 @@ function Page() {
   if (r.name === "members") return <Members />;
   if (r.name === "settings") return <Settings onSignOut={signOutNow} />;
   if (r.name === "workspaces") return <Workspaces />;
-  if (r.name === "new-workspace") return <NewWorkspace />;
+  if (r.name === "new-workspace") return <NewTask />;
+  if (r.name === "setup") return <Setup />;
+  if (r.name === "computer") return <Computer />;
   if (r.name === "workspace") return <WorkspacePage id={r.id} />;
   if (r.name === "terminal") return <Terminal id={r.id} program={r.program} back={r.back} />;
-  return isWide() ? <MainHome /> : <PhoneHome onSignOut={signOutNow} />;
+  const home = homeShows();
+  if (home === "setup") return <Setup />;
+  if (home === "loading") return <Meta class="p-5">Loading…</Meta>;
+  return home === "wide" ? <MainHome /> : <PhoneHome onSignOut={signOutNow} />;
 }
 
 /** Where a swipe back (and the back chevron) goes from each page on phones. */
@@ -113,10 +130,12 @@ function backOf(): (() => void) | undefined {
   const r = route();
   if (r.name === "home" || r.name === "device") return undefined;
   if (r.name === "members") return () => go({ name: "settings" });
-  if (r.name === "workspace" || r.name === "new-workspace") return () => go({ name: "workspaces" });
+  if (r.name === "workspace") return () => go({ name: "workspaces" });
+  if (r.name === "workspaces") return () => go({ name: "computer" });
   if (r.name === "terminal") {
     const id = r.id;
-    if (r.back === "new-workspace") return () => go({ name: "new-workspace" });
+    const back = r.back;
+    if (back) return () => go({ name: back });
     return () => go({ name: "workspace", id });
   }
   return () => go({ name: "home" });
@@ -134,6 +153,7 @@ function nextNeedingYou(step: 1 | -1): void {
 
 function SignedIn() {
   void refresh();
+  void loadComputer();
   void refreshPush();
   const timer = setInterval(() => void refresh(), POLL_MS);
   cleanup(() => clearInterval(timer));
@@ -160,14 +180,14 @@ function SignedIn() {
       label: titleOf(t),
       detail: `${machineName(t.machine_id)} · ${STATUS[threadStatus(t)].label}`,
       keywords: [machineName(t.machine_id), t.workspace ?? "", threadStatus(t) === "needs_you" ? "needs you" : ""].filter(Boolean),
-      group: "Sessions",
+      group: "Tasks",
       run: () => go({ name: "thread", id: t.thread_id }),
     })),
     ...machines().map((m) => ({
       id: `machine:${m.machine_id}`,
-      label: m.name,
+      label: machineName(m.machine_id),
       keywords: ["machine", "computer"],
-      group: "Machines",
+      group: "Computers",
       run: () => go({ name: "machine", id: m.machine_id }),
     })),
     // The profile's commands (a prompt to a session; `sm` ones only where `sm` runs).
@@ -181,16 +201,18 @@ function SignedIn() {
     })),
     // Mods' entries (`palette.commands`, local hosts only).
     ...modPaletteCommands(route().name === "thread" ? (route() as { id: string }).id : null),
-    { id: "needs-you.next", label: "Next that needs you", group: "Actions", shortcut: keyOf("needs-you.next") || undefined, run: () => nextNeedingYou(1) },
-    { id: "needs-you.prev", label: "Previous that needs you", group: "Actions", shortcut: keyOf("needs-you.prev") || undefined, run: () => nextNeedingYou(-1) },
+    { id: "needs-you.next", label: "Next waiting for you", group: "Actions", shortcut: keyOf("needs-you.next") || undefined, run: () => nextNeedingYou(1) },
+    { id: "needs-you.prev", label: "Previous waiting for you", group: "Actions", shortcut: keyOf("needs-you.prev") || undefined, run: () => nextNeedingYou(-1) },
     { id: "home", label: "Go home", group: "Actions", run: () => go({ name: "home" }) },
     { id: "device", label: "Add a computer", group: "Actions", keywords: ["approve", "laelaps login", "sm login", "code"], run: () => go({ name: "device", code: "" }) },
-    { id: "workspaces", label: "Workspaces", group: "Actions", keywords: ["cloud", "sandbox"], run: () => go({ name: "workspaces" }) },
-    { id: "new-workspace", label: "New workspace", group: "Actions", keywords: ["cloud", "sandbox", "task", "repo"], run: () => go({ name: "new-workspace" }) },
+    { id: "new-workspace", label: "New task", group: "Actions", keywords: ["cloud", "workspace", "repo", "start"], run: () => openTask("") },
+    { id: "computer", label: "Your computer", group: "Actions", keywords: ["cloud", "sign in", "claude", "chatgpt", "github"], run: () => go({ name: "computer" }) },
+    { id: "workspaces", label: "Task copies", group: "Actions", keywords: ["cloud", "sandbox", "workspaces"], run: () => go({ name: "workspaces" }) },
     { id: "members", label: "Members", group: "Actions", run: () => go({ name: "members" }) },
     { id: "settings", label: "Settings", group: "Actions", run: () => go({ name: "settings" }) },
     { id: "notifications", label: "Notifications", group: "Actions", keywords: ["push"], run: () => go({ name: "settings" }) },
     { id: "sidebar.toggle", label: "Show or hide the sidebar", group: "Actions", shortcut: keyOf("sidebar.toggle") || undefined, run: () => sidebarHidden.set(!sidebarHidden()) },
+    { id: "side-panel.toggle", label: sidePanel() ? "Hide the side panel" : "Show the side panel", group: "Actions", keywords: ["steps", "files"], run: () => setSidePanel(!sidePanel()) },
     { id: "appearance-dark", label: "Appearance: dark", group: "Actions", keywords: ["theme"], run: () => void setAppearance("dark") },
     { id: "appearance-light", label: "Appearance: light", group: "Actions", keywords: ["theme"], run: () => void setAppearance("light") },
     { id: "appearance-system", label: "Appearance: system", group: "Actions", keywords: ["theme"], run: () => void setAppearance("system") },
@@ -225,7 +247,8 @@ function SignedIn() {
 
 function App() {
   // The UI profile (cached, or the local folder) applies before the hub answers anything.
-  void Promise.all([loadUi(), load()]).then(() => {
+  void loadSidePanel();
+  void Promise.all([loadUi(), load(), loadLastTask()]).then(() => {
     openAddress();
     ready.set(true);
   });

@@ -1039,7 +1039,7 @@ oh-my-pi and Teumi run Claude models on (M4-009d, below), and so never the Claud
   1-200 characters (trimmed); `agent` a harness id of 1-128 `[A-Za-z0-9_:.-]`, default `teumi`
   (M4-009f, with or without `login_from`; `POST /v1/threads` has no default). The image's agents are
   `claude-code`, `omp`, `codex` (`codex-acp`) and `teumi` (`teumi acp`, M4-009a); the app's
-  New workspace offers these four; `permission_mode` one of
+  New task offers these four; `permission_mode` one of
   `plan`, `default`, `acceptEdits`, `bypassPermissions` (default `default`, capped by the runner's
   own mode as for any thread). Anything else is `400` and nothing is written. A `teumi` task (the
   default) runs on the copied Claude token (`login_from`), a borrowed ChatGPT sign-in (M4-009b) or
@@ -1293,7 +1293,7 @@ backup: {id, size}, created_at, restored_at}`; a named one has `thread_id`, `tas
 > tokens are kept: docs/ops/github-app.md "Connected GitHub accounts".
 
 A person connects GitHub accounts with the link of §5.7 (several, each a row: a personal account
-and a work account, say). The New workspace screen lists the repos those accounts reach through
+and a work account, say). The New task screen lists the repos those accounts reach through
 the Laelaps GitHub App, and workspace creation checks the creator's own access (§5.18 `github`).
 Every route takes any member's session and answers for the caller's own accounts only.
 

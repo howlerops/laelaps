@@ -2,6 +2,7 @@
 // sign-in offered first, what a create or start came to, and the terminal's text (escape
 // sequences applied and dropped, URLs found, what a typed line sends).
 import { expect, test } from "nsh/test";
+import { nameFrom } from "../screens/draft";
 import {
   AGENT_SIGN_INS,
   AGENTS,
@@ -35,7 +36,7 @@ import {
   writeDraft,
 } from "../hub";
 import { workspacePresence } from "../status";
-import { blankScreen, exitCode, feed, inputFrames, keyFrame, plainText, screenLinks, segments, shortUrl } from "../terminal";
+import { blankScreen, deviceCode, exitCode, feed, inputFrames, keyFrame, plainText, screenLinks, segments, shortUrl } from "../terminal";
 
 const form = (extra: Partial<Parameters<typeof workspaceBody>[0]> = {}) => ({
   name: "footer",
@@ -162,7 +163,7 @@ test("the form kept for a GitHub trip comes back once, and only while fresh", ()
 });
 
 test("what to fix first, before any request", () => {
-  expect(workspaceBody(form({ name: "  " }))).toEqual({ error: "Give the workspace a name." });
+  expect(workspaceBody(form({ name: "  " }))).toEqual({ error: "Give it a name." });
   const bad = workspaceBody(form({ repos: [{ repo: "not a repo", branch: "", issue: "" }] }));
   expect("error" in bad && bad.error).toBe('Write each repo as owner/name ("not a repo").');
   const branchOnly = workspaceBody(form({ repos: [{ repo: "", branch: "main", issue: "" }] }));
@@ -193,14 +194,14 @@ test("what a create or a start came to", () => {
 
 test("a refusal is shown in the hub's own words", () => {
   const refused = new ApiError(403, { error: "forbidden", message: "only the workspace's owner may start it" });
-  expect(workspaceFailure(refused)).toBe("The hub refused it (403): only the workspace's owner may start it.");
-  expect(workspaceFailure(new ApiError(500, null))).toBe("The hub refused it (500).");
-  expect(workspaceFailure(new Error("offline"))).toBe("Could not reach the hub. Try again.");
+  expect(workspaceFailure(refused)).toBe("That didn't go through (403): only the workspace's owner may start it.");
+  expect(workspaceFailure(new ApiError(500, null))).toBe("That didn't go through (500).");
+  expect(workspaceFailure(new Error("offline"))).toBe("Can't reach Laelaps right now. Try again.");
 });
 
 test("a workspace's run state in the status words", () => {
-  expect(workspacePresence({ run_state: "running" })).toEqual({ status: "working", label: "Running", online: true });
-  expect(workspacePresence({ run_state: "queued" }).label).toBe("Queued");
+  expect(workspacePresence({ run_state: "running" })).toEqual({ status: "online", label: "Awake", online: true });
+  expect(workspacePresence({ run_state: "queued" }).label).toBe("Waiting for room");
   expect(workspacePresence({ run_state: "stopped" }).status).toBe("offline");
   expect(workspacePresence(undefined).label).toBe("Unknown");
 });
@@ -306,7 +307,7 @@ test("a typed Claude API key is checked before it is saved; a Claude plan token 
 test("what New workspace says of the saved Claude API key: its last four characters at most", () => {
   expect(claudeKeyLine("idle")).toBe("Checking your saved Claude API key…");
   expect(claudeKeyLine("checking")).toBe("Checking your saved Claude API key…");
-  expect(claudeKeyLine("unknown")).toBe("Couldn't check your saved Claude API key; the hub checks it when you create.");
+  expect(claudeKeyLine("unknown")).toBe("Couldn't check your saved Claude API key; it is checked when you start.");
   expect(claudeKeyLine({ saved: null })).toBe("No Claude API key saved yet. Paste one below; it is saved once and never shown again.");
   expect(claudeKeyLine({ saved: { name: "anthropic-key", kind: "agent_api_key", hint: "WXYZ" } })).toBe("Your Claude API key is saved (ends in WXYZ).");
   expect(claudeKeyLine({ saved: { name: "anthropic-key", kind: "agent_api_key", hint: "" } })).toBe("Your Claude API key is saved.");
@@ -318,4 +319,17 @@ test("a form on the Claude API key is kept across a GitHub trip; anything else i
   expect(readDraft(writeDraft(kept, now), now + 1000)).toEqual(kept);
   const odd = JSON.stringify({ v: 1, at: now, form: { name: "x", agent: "omp", claudeKey: "yes" } });
   expect(readDraft(odd, now)?.claudeKey).toBe(undefined);
+});
+
+test("a task's name comes from its words, short enough for the hub", () => {
+  expect(nameFrom("Fix the rate limit reset test. The window slides.")).toBe("fix-the-rate-limit-reset-test");
+  expect(nameFrom("Why don't totals round?")).toBe("why-dont-totals-round");
+  expect(nameFrom("Add a page that lists every invoice with its status")).toBe("add-a-page-that-lists-every");
+  expect(nameFrom("???")).toBe("task");
+});
+
+test("the one-time code a device sign-in prints is found, and nothing else is taken for one", () => {
+  const screen = feed(blankScreen(), "Open https://auth.openai.com/codex/device\r\nand enter\r\n   \x1b[94mABCD-12345\x1b[0m\r\n");
+  expect(deviceCode(screen)).toBe("ABCD-12345");
+  expect(deviceCode(feed(blankScreen(), "gpt-5 is ready"))).toBe("");
 });

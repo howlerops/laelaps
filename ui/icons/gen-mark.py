@@ -35,7 +35,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 SOURCE = HERE / "laelaps-mark.json"
 # The app's dark `background` token (ui/theme.json cssVars.dark.background).
-BACKGROUND = "#0b0c0e"
+BACKGROUND = "#16181d"
 # Icon size -> integer scale of the 16 x 16. Padding is (size - 16 * scale) / 2 on every side;
 # kept near an eighth so iOS's rounded corners and launchers' masks never cut the ears.
 ICONS = {180: 10, 192: 10, 512: 28, 1024: 56}

@@ -135,6 +135,8 @@ export function Sidebar(props: { header?: JSX.Element; children?: JSX.Element; f
  * `onPress` makes that header a row of its own that opens the machine. */
 export function SidebarSection(props: {
   label: string;
+  /** What waits for the person: a gold label. */
+  attention?: boolean;
   testID?: string;
   accessibilityLabel?: string;
   tile?: string;
@@ -159,7 +161,7 @@ export function SidebarSection(props: {
       {props.tile ? (
         <Text class={join("flex-1 text-row font-medium truncate", props.dim ? "text-muted-foreground" : "text-foreground")}>{props.label}</Text>
       ) : (
-        <SectionLabel class="flex-1">{props.label}</SectionLabel>
+        <SectionLabel class={props.attention ? "flex-1 text-attention" : "flex-1"}>{props.label}</SectionLabel>
       )}
       <If when={props.status}>
         <StatusDot testID={props.statusTestID} status={props.status!} label={props.statusLabel} />
@@ -181,7 +183,7 @@ export function SidebarSection(props: {
             {inner()}
           </BaseButton>
         ) : (
-          <View accessibilityLabel={props.accessibilityLabel} class="h-8 flex-1 flex-row items-center gap-2 pl-3">
+          <View accessibilityLabel={props.accessibilityLabel} class="h-8 flex-1 flex-row items-center gap-2 pl-4">
             {inner()}
           </View>
         )}
@@ -204,6 +206,8 @@ export function SidebarRow(props: {
   navId?: string;
   /** After the row's own marks: what mods add (`sidebar.row.trailing`, UX-005). */
   trailing?: JSX.Element;
+  /** It waits for the person: a soft band with the gold bar. */
+  you?: boolean;
 }) {
   return (
     <View onFocusIn={props.nav && props.navId ? props.nav.focused(props.navId) : undefined}>
@@ -213,7 +217,7 @@ export function SidebarRow(props: {
       selected={props.selected}
       accessibilityLabel={props.accessibilityLabel}
       onPress={props.onPress}
-      class={join("mx-2 flex-row items-center gap-2 rounded-md px-2 hover:bg-accent/60 active:bg-accent selected:bg-sidebar-accent", roomy() ? "min-h-10 py-2" : "min-h-8 py-1", FOCUS)}
+      class={join("flex-row items-center gap-2 pr-4 hover:bg-accent/60 active:bg-accent selected:bg-sidebar-accent", props.you ? "border-l-4 border-attention bg-raised pl-3" : "pl-4", roomy() ? "min-h-10 py-2" : "min-h-8 py-1", FOCUS)}
     >
       <Marks row={props.row} fields={props.fields} size="sm" where="before" />
       <View class="flex-1 gap-px">
@@ -249,26 +253,27 @@ export function SidebarAction(props: { label: string; icon: IconName; testID?: s
 
 // ---- phone lists ------------------------------------------------------------------------------
 
-/** A labelled group of 44 px rows on a `panel` card (radius 12). */
-export function ListGroup(props: { label?: string; count?: number; attention?: boolean; testID?: string; footer?: JSX.Element; children?: JSX.Element }) {
+/** A labelled group of 44 px rows on a soft `card` (radius 8), or `flat` on the page itself. */
+export function ListGroup(props: { label?: string; count?: number; attention?: boolean; flat?: boolean; testID?: string; footer?: JSX.Element; children?: JSX.Element }) {
   return (
-    <View testID={props.testID} class="gap-2">
+    <View testID={props.testID} class={props.flat ? "gap-1" : "gap-2"}>
       <If when={props.label}>
-        <View class="flex-row items-center gap-2 px-4">
+        <View class={join("flex-row items-center gap-2", !props.flat && "px-4")}>
           <SectionLabel class={props.attention ? "text-attention" : undefined}>{props.label}</SectionLabel>
           <If when={props.count !== undefined}>
             <Text class={join("text-label font-medium", props.attention ? "text-attention" : "text-muted-foreground")}>{String(props.count)}</Text>
           </If>
         </View>
       </If>
-      <View class="overflow-hidden rounded-lg bg-card">{props.children}</View>
+      <View class={props.flat ? undefined : "overflow-hidden rounded-lg bg-card"}>{props.children}</View>
       {props.footer}
     </View>
   );
 }
 
 /** A 44 px row: dot or tile, title over a muted status line, age right-aligned, then a chevron.
- * Rows after the first have a hairline inset 16 px. */
+ * Rows after the first have a hairline inset 16 px. `task` draws it on the page itself, with no line and no
+ * chevron; `you` is the row that waits for the person: a soft band with the gold bar. */
 export function ListRow(props: {
   row: RowData;
   fields: RowField[];
@@ -276,6 +281,8 @@ export function ListRow(props: {
   accessibilityLabel?: string;
   dim?: boolean;
   chevron?: boolean;
+  task?: boolean;
+  you?: boolean;
   onPress?: () => void;
   children?: JSX.Element;
 }) {
@@ -284,12 +291,12 @@ export function ListRow(props: {
       .filter(Boolean)
       .join(" · ");
   return (
-    <View class="ml-4 border-t border-border first:border-t-0">
+    <View class={props.task ? undefined : "ml-4 border-t border-border first:border-t-0"}>
       <BaseButton
         testID={props.testID}
         accessibilityLabel={props.accessibilityLabel}
         onPress={props.onPress}
-        class={join("-ml-4 flex-row items-center gap-3 px-4 active:bg-accent", roomy() ? "min-h-14 py-3" : "min-h-11 py-2", props.dim && "opacity-60", FOCUS)}
+        class={join("flex-row items-center gap-3 active:bg-accent", props.task ? "-mx-4 pr-4" : "-ml-4 px-4", props.task && (props.you ? "border-l-4 border-attention bg-raised pl-3" : "pl-4"), roomy() ? "min-h-14 py-3" : "min-h-11 py-2", props.dim && "opacity-60", FOCUS)}
       >
         <Marks row={props.row} fields={props.fields} size="lg" where="before" />
         <View class="flex-1 gap-0.5">
@@ -303,7 +310,7 @@ export function ListRow(props: {
           </If>
         </View>
         <Marks row={props.row} fields={props.fields} size="sm" where="after" />
-        <If when={props.chevron !== false}>
+        <If when={props.chevron ?? !props.task}>
           <Icon name="chevron" tone="subtle" />
         </If>
       </BaseButton>

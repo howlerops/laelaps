@@ -119,7 +119,7 @@ export function layoutOf(raw: unknown): Partial<Layout> {
         const entry = objectOf(e, "a sidebar section");
         return { id: oneOf(entry.id, SECTION_IDS, "a sidebar section's id"), visible: entry.visible !== false };
       });
-      if (!sections.some((e) => e.id === "needs-you" && e.visible)) fail("sidebar.sections must list Needs you, visible");
+      if (!sections.some((e) => e.id === "needs-you" && e.visible)) fail("sidebar.sections must list what waits for you, visible");
       // Sections not listed are hidden, as the schema says.
       sidebar.sections = sections.filter((e): e is { id: SidebarSectionId; visible: boolean } => (DRAWN_SECTIONS as string[]).includes(e.id));
     }
@@ -136,7 +136,7 @@ export function layoutOf(raw: unknown): Partial<Layout> {
         const entry = objectOf(e, "a home group");
         return { id: oneOf(entry.id, HOME_GROUPS, "a home group's id"), visible: entry.visible !== false };
       });
-      if (!home.groups.some((e) => e.id === "needs_you" && e.visible)) fail("home.groups must list Needs you, visible");
+      if (!home.groups.some((e) => e.id === "needs_you" && e.visible)) fail("home.groups must list what waits for you, visible");
     }
     out.home = home as Layout["home"];
   }
@@ -598,5 +598,5 @@ export async function runCommand(command: UserCommand): Promise<void> {
   const outcome = (await flushOutbox()).values().next().value;
   const thread = threads().find((t) => t.thread_id === target);
   const name = thread ? titleOf(thread) : target;
-  toast(outcome?.state === "failed" ? `The hub refused it (${outcome.status}).` : `Sent to ${name}.`);
+  toast(outcome?.state === "failed" ? `That didn't go through (${outcome.status}).` : `Sent to ${name}.`);
 }

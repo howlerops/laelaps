@@ -1,5 +1,5 @@
-// Buttons (standard §6): pills, as Rex draws them. `primary` is ink on light and paper on dark;
-// amber is never a button colour (§2.2). Icons are template images tinted by token, and a glyph in
+// Buttons (standard §6): 8 px corners. `primary` is ink on light and paper on dark; gold is never a
+// button colour (§2.2). Icons are template images tinted by token, and a glyph in
 // a terminal.
 
 import type { JSX } from "nsh";
@@ -61,7 +61,7 @@ export type Size = "sm" | "md" | "lg";
 
 const VARIANT: Record<Variant, string> = {
   primary: "bg-primary text-primary-foreground hover:bg-primary/90 active:bg-primary/80",
-  secondary: "border border-border bg-raised text-foreground hover:border-border-strong active:bg-accent",
+  secondary: "bg-raised text-foreground hover:bg-accent active:bg-accent",
   ghost: "text-foreground hover:bg-accent active:bg-accent",
   destructive: "bg-destructive text-primary-foreground hover:bg-destructive/90 active:bg-destructive/80",
 };
@@ -103,7 +103,7 @@ export function Button(props: ButtonProps) {
       accessibilityLabel={props.accessibilityLabel}
       onPress={props.onPress}
       class={join(
-        "flex-row items-center justify-center gap-2 rounded-full font-medium transition-colors disabled:opacity-40",
+        "flex-row items-center justify-center gap-2 rounded-md font-medium transition-colors disabled:opacity-40",
         FOCUS,
         VARIANT[variant()],
         SIZE[props.size ?? "md"],
@@ -144,7 +144,7 @@ export function IconButton(props: {
       onPress={props.onPress}
       hitSlop={props.large ? 0 : 8}
       class={join(
-        props.large ? "size-11 rounded-full" : "size-7 rounded-sm",
+        props.large ? "size-11 rounded-md" : "size-7 rounded-sm",
         "items-center justify-center text-muted-foreground hover:bg-accent active:bg-accent disabled:opacity-40",
         FOCUS,
         props.class,
@@ -166,14 +166,14 @@ export function IconButton(props: {
  * icons/laelaps-mark.json (`gen-mark.py` writes the SVGs). Untinted and on no tile: its own dark
  * outline carries it. An art pixel is always a whole number of screen pixels, so it stays crisp:
  * the 16 × 16 at 1x in a 20 px box in the sidebar's header ("sm"), at 2x (32 px) on the sign-in
- * card ("lg"), and the 8 × 8 at 1x in a 12 px box wherever the mark is 12 px or less ("xs").
+ * card ("lg"), at 4x (64 px) on welcome and empty screens ("xl"), and the 8 × 8 at 1x in a 12 px box wherever the mark is 12 px or less ("xs").
  * Decorative: "Laelaps" is written beside or under it, so screen readers skip it (a11y.md). In a
  * terminal, the 6 × 2 badge. */
-export function AppMark(props: { size?: "xs" | "sm" | "lg" }) {
+export function AppMark(props: { size?: "xs" | "sm" | "lg" | "xl" }) {
   if (platform.idiom === "terminal") return <TerminalBadge />;
   const size = props.size ?? "sm";
-  const box = size === "lg" ? "size-8" : size === "xs" ? "size-3" : "size-5";
-  const art = size === "lg" ? "size-8" : size === "xs" ? "size-2" : "size-4";
+  const box = size === "xl" ? "size-16" : size === "lg" ? "size-8" : size === "xs" ? "size-3" : "size-5";
+  const art = size === "xl" ? "size-16" : size === "lg" ? "size-8" : size === "xs" ? "size-2" : "size-4";
   return (
     <View testID="app-mark" accessibilityElementsHidden class={join("items-center justify-center", box)}>
       <Image src={size === "xs" ? mark8 : mark16} class={art} />
@@ -221,6 +221,24 @@ function TerminalBadge() {
           );
         }}
       />
+    </View>
+  );
+}
+
+/** The hound's strip: the 6 x 2 badge, 6 px to an art pixel, on a page's bottom line where Teumi has
+ * its own. Decorative; in a terminal, the same badge as one row of Cells. */
+export function MarkStrip() {
+  if (platform.idiom === "terminal") return <TerminalBadge />;
+  const palette: Record<string, string> = MARK.palette;
+  return (
+    <View accessibilityElementsHidden class="shrink-0">
+      {MARK.badge.map((row) => (
+        <View class="flex-row">
+          {[...row].map((letter) => (
+            <View class="size-1.5" style={{ backgroundColor: palette[letter] ?? "transparent" }} />
+          ))}
+        </View>
+      ))}
     </View>
   );
 }

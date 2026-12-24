@@ -113,7 +113,7 @@ mod tests {
         assert!(has("settings.json: /density: "), "{found:#?}");
         assert!(
             has(
-                "themes/pale.json: /cssVars/light/muted-foreground: light: muted-foreground (#aaaaaa) on background (#ffffff) is 2.32:1"
+                "themes/pale.json: /cssVars/light/muted-foreground: light: muted-foreground (#aaaaaa) on background (#fbfaf7) is 2.22:1"
             ),
             "{found:#?}"
         );

@@ -1,12 +1,30 @@
-// The transcript (standard §6 Transcript): agent output in Geist Mono 13. Each turn reads as Claude
-// Code's does: the prompt after a `❯`, then a `⏺` bullet per reply and tool call (its command, its
-// diff on `diff-add` / `diff-del`, its output under a `⎿`), then a muted "Worked for 85s" footer.
-// Open approvals are drawn by the screen (`approval`), so the session decides inline card or sheet.
+// The transcript (standard §6 Transcript): one conversation, in the reading typeface. Your message
+// stands on a soft band with the gold bar; the agent's words are plain text; the steps between them
+// fold into one line that opens; the step going on now is spelled out at the end; the files a turn
+// changed come after its answer. Commands, files and output are Geist Mono. A question is asked where
+// a message is typed (the screen's), not here.
 
 import type { JSX } from "nsh";
-import { computed, Text, untracked, View } from "nsh";
-import { TextView } from "nsh/base";
-import { commandOf, type Diff, diffLines, footerOf, type Item, lineOf, outcomeOf } from "../transcript";
+import { computed, signal, Text, View } from "nsh";
+import { Button as BaseButton, TextView } from "nsh/base";
+import {
+  type Block,
+  blocks,
+  type Changed,
+  commandOf,
+  countLines,
+  currentStep,
+  type Diff,
+  diffLines,
+  failureOf,
+  footerOf,
+  type Item,
+  lineOf,
+  outcomeOf,
+  isGoing, stepsLine,
+  stepWords,
+} from "../transcript";
+import { Icon } from "./Button";
 import { StatusDot } from "./Status";
 
 const join = (...parts: (string | undefined | false | null)[]) => parts.filter(Boolean).join(" ");
@@ -16,30 +34,34 @@ const MAX_DIFF = 40;
 const MAX_OUTPUT = 8;
 
 const MONO = "font-mono text-row leading-[1.5]";
+const PROSE = "text-body leading-[1.5] text-foreground max-wide:text-input";
+const FOCUS = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 
-/** The left column of a line: a glyph in a fixed-width gutter, so the text after it aligns. */
-function Gutter(props: { glyph: string; tone?: string }) {
+/** The left column of a line: a mark in a fixed-width gutter, so the text after it aligns. */
+function Mark(props: { glyph: string; tone?: string }) {
   return <Text class={join(MONO, "w-5 shrink-0", props.tone ?? "text-muted-foreground")}>{props.glyph}</Text>;
 }
 
-/** A tool call's bullet colour: green once done, red when it failed, muted while it waits. */
-const toolTone = (status: string | undefined) =>
-  status === "completed" ? "text-working" : status === "failed" ? "text-destructive" : status === "in_progress" ? "text-foreground" : "text-muted-foreground";
+/** A step's mark: ✓ green once done, ✗ red when it failed, • while it goes on. */
+const stepGlyph = (status: string | undefined) => (status === "failed" || status === "error" ? "✗" : status === "completed" || status === "finished" ? "✓" : "•");
+const stepTone = (status: string | undefined) =>
+  status === "failed" || status === "error" ? "text-destructive" : status === "completed" || status === "finished" ? "text-done" : "text-muted-foreground";
 
 function UserLine(props: { item: Item }) {
   return (
-    <View testID={`msg-${props.item.key}`} accessibilityLabel={lineOf(props.item) ?? undefined} class="gap-1.5 rounded-md bg-card px-3 py-2">
+    <View
+      testID={`msg-${props.item.key}`}
+      accessibilityLabel={lineOf(props.item) ?? undefined}
+      class="gap-1.5 border-l-4 border-attention bg-raised py-3 pl-3 pr-4 max-wide:-mx-4"
+    >
       <If when={props.item.text}>
-        <View class="flex-row">
-          <Gutter glyph="❯" />
-          <Text class={join(MONO, "flex-1 text-foreground")}>{props.item.text}</Text>
-        </View>
+        <Text class={join(PROSE, "font-medium")}>{props.item.text}</Text>
       </If>
       <If when={(props.item.files ?? []).length > 0}>
-        <View class="flex-row flex-wrap gap-1.5 pl-5">
+        <View class="flex-row flex-wrap gap-1.5">
           <Each of={props.item.files ?? []}>
             {(name) => (
-              <View class="h-6 flex-row items-center rounded-sm border border-border bg-raised px-2">
+              <View class="h-6 flex-row items-center rounded-sm bg-accent px-2">
                 <Text class="font-mono text-meta text-muted-foreground">{name()}</Text>
               </View>
             )}
@@ -52,32 +74,20 @@ function UserLine(props: { item: Item }) {
 
 function AgentText(props: { item: Item }) {
   return (
-    <View testID={`msg-${props.item.key}`} accessibilityLabel={lineOf(props.item) ?? undefined} class="flex-row">
-      <Gutter glyph="⏺" tone="text-foreground" />
+    <View testID={`msg-${props.item.key}`} accessibilityLabel={lineOf(props.item) ?? undefined}>
       <TextView
         markdown={props.item.text ?? ""}
-        class={join(MONO, "flex-1 gap-2 text-foreground")}
+        class={join(PROSE, "gap-3")}
         classes={{
-          paragraph: "font-mono text-row leading-[1.5]",
-          heading: "font-mono text-row font-semibold text-foreground",
+          paragraph: PROSE,
+          heading: join(PROSE, "font-semibold"),
           code: "rounded-sm bg-card px-1 font-mono text-row",
-          codeBlock: "rounded-md border border-border bg-card",
+          codeBlock: "rounded-md bg-card",
           codeBlockCode: "p-3 font-mono text-row",
-          listItem: "font-mono text-row",
-          link: "text-foreground underline",
+          listItem: PROSE,
+          link: "text-link underline",
         }}
       />
-    </View>
-  );
-}
-
-function Reasoning(props: { item: Item }) {
-  return (
-    <View class="flex-row">
-      <Gutter glyph="✻" />
-      <Text class={join(MONO, "flex-1 italic text-muted-foreground")}>
-        {props.item.text || "Thinking…"}
-      </Text>
     </View>
   );
 }
@@ -85,16 +95,15 @@ function Reasoning(props: { item: Item }) {
 /** A diff (standard §6): the path, then the changed lines on `diff-add` / `diff-del`. */
 export function DiffBlock(props: { diff: Diff; max?: number }) {
   const lines = () => diffLines(props.diff.oldText, props.diff.newText);
+  const count = () => countLines(props.diff);
   const max = () => props.max ?? MAX_DIFF;
   const shown = () => lines().slice(0, max());
-  const added = () => lines().filter((l) => l.op === "+").length;
-  const removed = () => lines().filter((l) => l.op === "-").length;
   return (
-    <View testID={`diff-${props.diff.path}`} class="overflow-hidden rounded-md border border-border">
-      <View class="flex-row items-center gap-2 border-b border-border bg-card px-3 py-1">
+    <View testID={`diff-${props.diff.path}`} class="overflow-hidden rounded-md bg-card">
+      <View class="flex-row items-center gap-2 px-3 py-1.5">
         <Text class="flex-1 font-mono text-meta text-muted-foreground truncate">{props.diff.path}</Text>
-        <Text class="font-mono text-meta text-working">{`+${added()}`}</Text>
-        <Text class="font-mono text-meta text-destructive">{`-${removed()}`}</Text>
+        <Text class="font-mono text-meta text-done">{`+${count().added}`}</Text>
+        <Text class="font-mono text-meta text-destructive">{`−${count().removed}`}</Text>
       </View>
       <Each of={shown()}>
         {(line) => (
@@ -104,7 +113,7 @@ export function DiffBlock(props: { diff: Diff; max?: number }) {
               line().op === "+" ? "bg-diff-add" : line().op === "-" ? "bg-diff-del" : undefined,
             )}
           >
-            <Text class={join(MONO, "w-4 shrink-0", line().op === "+" ? "text-working" : line().op === "-" ? "text-destructive" : "text-muted-foreground")}>
+            <Text class={join(MONO, "w-4 shrink-0", line().op === "+" ? "text-done" : line().op === "-" ? "text-destructive" : "text-muted-foreground")}>
               {line().op === " " ? "" : line().op}
             </Text>
             <Text class={join(MONO, "flex-1", line().op === " " ? "text-muted-foreground" : "text-foreground")}>{line().text || " "}</Text>
@@ -112,7 +121,7 @@ export function DiffBlock(props: { diff: Diff; max?: number }) {
         )}
       </Each>
       <If when={lines().length > max()}>
-        <Text class="border-t border-border px-3 py-1 font-mono text-meta text-muted-foreground">{`${lines().length - max()} more lines`}</Text>
+        <Text class="px-3 py-1 font-mono text-meta text-muted-foreground">{`${lines().length - max()} more lines`}</Text>
       </If>
     </View>
   );
@@ -132,117 +141,200 @@ function Tail(props: { text: string; max?: number }) {
   );
 }
 
-function ToolCall(props: { item: Item }) {
-  const command = () => commandOf(props.item);
-  return (
-    <View testID={`tool-${props.item.key}`} accessibilityLabel={lineOf(props.item) ?? undefined} class="gap-1">
+/** One step of an opened fold: what it did, then its diff or the end of its output. */
+function StepRow(props: { item: Item }) {
+  const words = () => stepWords(props.item);
+  const title = () => (props.item.kind === "subagent" ? { verb: "Helper", what: props.item.name ?? props.item.key } : words());
+  if (props.item.kind === "reasoning") {
+    return (
       <View class="flex-row">
-        <Gutter glyph="⏺" tone={toolTone(props.item.status)} />
-        <Text class={join(MONO, "flex-1 font-medium text-foreground")}>{props.item.title ?? props.item.key}</Text>
-        <If when={props.item.status === "failed"}>
-          <Text class={join(MONO, "text-destructive")}>Failed</Text>
-        </If>
+        <Mark glyph="•" />
+        <Text class="flex-1 text-row leading-[1.5] text-muted-foreground">{props.item.text || "Thinking…"}</Text>
+      </View>
+    );
+  }
+  return (
+    <View testID={`tool-${props.item.key}`} accessibilityLabel={lineOf(props.item) ?? undefined} class="gap-1.5">
+      <View class="flex-row">
+        <Mark glyph={stepGlyph(props.item.status)} tone={stepTone(props.item.status)} />
+        <Text class="flex-1 text-row leading-[1.5] text-foreground">
+          {title().verb ? `${title().verb} ` : ""}
+          <Text class={title().verb ? "font-mono" : undefined}>{title().what}</Text>
+        </Text>
       </View>
       <View class="gap-1.5 pl-5">
-        <If when={command() && command() !== props.item.title}>
-          <View class="flex-row">
-            <Gutter glyph="⎿" />
-            <Text class={join(MONO, "flex-1 text-muted-foreground")}>{`$ ${command()}`}</Text>
-          </View>
+        <If when={!!commandOf(props.item) && !words().verb}>
+          <Text class={join(MONO, "text-muted-foreground")}>{`$ ${commandOf(props.item)}`}</Text>
         </If>
         <Each of={props.item.diffs ?? []} key={(d) => d.path}>
           {(diff) => <DiffBlock diff={diff()} />}
         </Each>
         <If when={props.item.output}>
-          <View class="flex-row">
-            <Gutter glyph="⎿" />
-            <View class="flex-1">
-              <Tail text={props.item.output!} />
-            </View>
-          </View>
+          <Tail text={props.item.output!} />
         </If>
         <If when={props.item.result && !props.item.output && (props.item.diffs ?? []).length === 0}>
-          <View class="flex-row">
-            <Gutter glyph="⎿" />
-            <View class="flex-1">
-              <Tail text={props.item.result!} max={3} />
-            </View>
-          </View>
+          <Tail text={props.item.result!} max={3} />
         </If>
       </View>
     </View>
   );
 }
 
-/** An approval that was answered: a muted line with what was chosen. */
+/** A line that opens and closes what is under it. */
+function Fold(props: { testID: string; label: string; open: boolean; onPress: () => void; line: JSX.Element; children?: JSX.Element }) {
+  return (
+    <View class="gap-3">
+      <BaseButton
+        testID={props.testID}
+        accessibilityLabel={`${props.label}. ${props.open ? "Close" : "Open"}`}
+        onPress={props.onPress}
+        hitSlop={6}
+        class={join("min-h-7 flex-row items-center rounded-sm max-wide:min-h-9", FOCUS)}
+      >
+        {props.line}
+        <Icon name={props.open ? "chevron-down" : "chevron"} tone="muted-foreground" />
+      </BaseButton>
+      <If when={props.open}>
+        <View class="gap-3 pb-1">{props.children}</View>
+      </If>
+    </View>
+  );
+}
+
+function Steps(props: { id: string; items: Item[]; live: boolean; open: boolean; onPress: () => void }) {
+  const failed = () => props.items.filter((item) => item.kind === "tool").at(-1)?.status === "failed";
+  /** Not over yet: more may come, or its last step waits for an answer. */
+  const live = () => props.live || props.items.some(isGoing);
+  const glyph = () => (live() ? "•" : failed() ? "✗" : "✓");
+  return (
+    <Fold
+      testID={props.id}
+      label={stepsLine(props.items)}
+      open={props.open}
+      onPress={props.onPress}
+      line={
+        <>
+          <Mark glyph={glyph()} tone={live() ? undefined : failed() ? "text-destructive" : "text-done"} />
+          <Text class="flex-1 text-body leading-[1.5] text-muted-foreground">{stepsLine(props.items)}</Text>
+        </>
+      }
+    >
+      <Each of={props.items} key={(item) => item.id}>
+        {(item) => <StepRow item={item()} />}
+      </Each>
+    </Fold>
+  );
+}
+
+/** The files a turn changed: one line each, opening to its diff. */
+function ChangedFiles(props: { files: Changed[]; isOpen: (id: string) => boolean; onPress: (id: string) => void; id: string }) {
+  return (
+    <View class="gap-1">
+      <Each of={props.files} key={(f) => f.path}>
+        {(file) => {
+          const id = () => `${props.id}:${file().path}`;
+          return (
+            <Fold
+              testID={`changed-${file().path}`}
+              label={`Changed ${file().path}: ${file().added} added, ${file().removed} removed`}
+              open={props.isOpen(id())}
+              onPress={() => props.onPress(id())}
+              line={
+                <View class="flex-1 flex-row items-center gap-2">
+                  <Text class="text-body text-muted-foreground">Changed</Text>
+                  <Text class="shrink font-mono text-row text-foreground truncate">{file().path}</Text>
+                  <Text class="font-mono text-row text-done">{`+${file().added}`}</Text>
+                  <Text class="font-mono text-row text-destructive">{`−${file().removed}`}</Text>
+                </View>
+              }
+            >
+              <Each of={file().diffs}>{(diff) => <DiffBlock diff={diff()} />}</Each>
+            </Fold>
+          );
+        }}
+      </Each>
+    </View>
+  );
+}
+
+/** A question that was answered: what was said, and to what. */
 function Answered(props: { item: Item }) {
   return (
     <View testID={`answered-${props.item.key}`} class="flex-row">
-      <Gutter glyph="⏺" />
-      <Text class={join(MONO, "flex-1 text-muted-foreground")}>{props.item.title ?? "Approval"}</Text>
-      <Text class={join(MONO, "text-foreground")}>{outcomeOf(props.item)}</Text>
+      <Mark glyph="❯" tone="text-attention" />
+      <Text class="flex-1 text-body leading-[1.5] text-muted-foreground">
+        {`${outcomeOf(props.item)}: `}
+        <Text class="font-mono text-row">{props.item.title ?? "a question"}</Text>
+      </Text>
     </View>
   );
 }
 
-function Footer(props: { item: Item }) {
-  const tone = () =>
-    props.item.status === "interrupted" ? "text-attention" : props.item.status === "error" ? "text-destructive" : "text-muted-foreground";
+/** A run's end: how long it took, or what went wrong in plain words with the agent's own under it. */
+function RunEnd(props: { item: Item; agent: string }) {
+  if (props.item.status !== "error") return <Text class="text-meta text-muted-foreground">{footerOf(props.item)}</Text>;
+  const failure = () => failureOf(props.item, props.agent);
   return (
-    <View class="flex-row items-center gap-2 pb-2 pl-5">
-      <Text class={join("font-mono text-meta", tone())}>{footerOf(props.item)}</Text>
+    <View testID="run-failed" class="gap-1">
+      <View class="flex-row">
+        <Mark glyph="✗" tone="text-destructive" />
+        <Text class={join(PROSE, "flex-1 font-semibold")}>{failure().title}</Text>
+      </View>
+      <Text class={join(PROSE, "pl-5")}>{failure().meaning}</Text>
+      <If when={props.item.message}>
+        <Text class={join(MONO, "pl-5 pt-1 text-muted-foreground")}>{props.item.message}</Text>
+      </If>
     </View>
   );
 }
 
-function Subagent(props: { item: Item }) {
+/** The conversation, in order. `agent` is the agent's name ("Claude Code"), for what went wrong. */
+export function Transcript(props: { items: Item[]; running: boolean; agent: string; testID?: string }) {
+  /** The folds that are open, by block id. */
+  const open = signal<Record<string, boolean>>({});
+  const isOpen = (id: string) => open()[id] === true;
+  const toggle = (id: string) => open.set({ ...open(), [id]: !open()[id] });
+  const drawn = computed<Block[]>(() => blocks(props.items, props.running));
+  const now = () => (props.running ? currentStep(props.items) : null);
+  /** Steps still to come may join the last fold, so it has no ✓ yet. */
+  const isLive = (id: string) => props.running && drawn().filter((b) => b.kind !== "changed").at(-1)?.id === id;
   return (
-    <View class="flex-row">
-      <Gutter glyph="⏺" tone={props.item.status === "error" ? "text-destructive" : "text-muted-foreground"} />
-      <Text class={join(MONO, "flex-1 text-foreground")}>{`Subagent ${props.item.name ?? props.item.key}`}</Text>
-      <Text class={join(MONO, "text-muted-foreground")}>{props.item.status === "running" ? "working" : props.item.status ?? ""}</Text>
-    </View>
-  );
-}
-
-/** The items of a session, in order; `approval` draws each open approval. */
-export function Transcript(props: { items: Item[]; running: boolean; approval: (item: Item) => JSX.Element; testID?: string }) {
-  return (
-    <View testID={props.testID} class="gap-3">
-      <Each of={props.items} key={(item) => item.id}>
-        {(item) => {
-          const it = item();
-          switch (it.kind) {
+    <View testID={props.testID} class="gap-4">
+      <Each of={drawn()} key={(b) => b.id}>
+        {(block) => {
+          const b = block();
+          if (b.kind === "steps") {
+            const items = () => (block() as Extract<Block, { kind: "steps" }>).items;
+            return <Steps id={b.id} items={items()} live={isLive(b.id)} open={isOpen(b.id)} onPress={() => toggle(b.id)} />;
+          }
+          if (b.kind === "changed") {
+            const files = () => (block() as Extract<Block, { kind: "changed" }>).files;
+            return <ChangedFiles id={b.id} files={files()} isOpen={isOpen} onPress={toggle} />;
+          }
+          const item = () => (block() as Extract<Block, { kind: "item" }>).item;
+          switch (b.item.kind) {
             case "user":
               return <UserLine item={item()} />;
             case "text":
               return <AgentText item={item()} />;
-            case "reasoning":
-              return <Reasoning item={item()} />;
-            case "tool":
-              return <ToolCall item={item()} />;
-            case "interrupt": {
-              // Drawn again only when it is answered, so a card's buttons stay put under a press.
-              const done = computed(() => !!item().outcome);
-              return <>{() => (done() ? untracked(() => <Answered item={item()} />) : untracked(() => props.approval(item())))}</>;
-            }
-            case "run": {
-              const going = computed(() => item().status === "running");
-              return <>{() => (going() ? null : <Footer item={item()} />)}</>;
-            }
-            case "subagent":
-              return <Subagent item={item()} />;
+            case "interrupt":
+              return <Answered item={item()} />;
+            case "run":
+              return <RunEnd item={item()} agent={props.agent} />;
             default:
               return null;
           }
         }}
       </Each>
       <If when={props.running}>
-        <View testID="working" class="flex-row items-center gap-1">
-          <View class="w-5">
+        <View testID="working" class="flex-row items-start">
+          <View class="h-5 w-5 justify-center">
             <StatusDot status="working" label="Working" />
           </View>
-          <Text class={join(MONO, "text-muted-foreground")}>Working…</Text>
+          <Text testID={now() ? `tool-${now()!.key}` : undefined} class="flex-1 text-body leading-[1.5] text-foreground">
+            {now() ? (stepWords(now()!).verb ? `${stepWords(now()!).verb} ` : "") : "Thinking…"}
+            <Text class="font-mono text-row">{now() ? stepWords(now()!).what : ""}</Text>
+          </Text>
         </View>
       </If>
     </View>

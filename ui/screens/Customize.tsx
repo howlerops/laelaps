@@ -31,7 +31,7 @@ export function ResetDialog(props: { open: boolean; onClose: () => void }) {
   return (
     <Dialog open={props.open} onClose={props.onClose} title="Reset your UI to the defaults?" testID="reset-ui-dialog">
       <Text class="text-body text-muted-foreground">
-        Your theme, layout, keys and commands on the hub are deleted, here and on your other devices. The files on your computers stay; `laelaps ui push` puts them back.
+        Your theme, layout, keys and commands saved with Laelaps are deleted, here and on your other devices. The files on your computers stay; `laelaps ui push` puts them back.
       </Text>
       <ButtonRow class="justify-end">
         <Button testID="reset-ui-cancel" label="Cancel" onPress={props.onClose} />

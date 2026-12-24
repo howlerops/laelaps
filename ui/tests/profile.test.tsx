@@ -117,7 +117,7 @@ test("a theme nsh cannot read is skipped with a toast; the theme shown and the o
   const app = await open("../App.tsx", { storage: storage(), network: { ...base, [`GET ${HUB}/v1/ui/profile`]: stored(bad) }, ...wide });
   await app.waitFor("id:needs-th_wait");
   await app.waitFor("text:/^Skipped themes\\/warm.json/");
-  expect(sidebarColour(app).startsWith("#111215")).toBe(true);
+  expect(sidebarColour(app).startsWith("#16181d")).toBe(true);
   // The layout still applied.
   await app.waitUntil(() => above(app, "id:machine-m_1", "id:needs-th_wait"));
 });
@@ -128,7 +128,7 @@ test("a theme that hides the focus ring is refused, whatever its source", async 
   const app = await open("../App.tsx", { storage: storage(), network: { ...base, [`GET ${HUB}/v1/ui/profile`]: stored(hidden) }, ...wide });
   await app.waitFor("id:needs-th_wait");
   await app.waitFor("text:/^Skipped themes\\/warm.json: the focus ring \\(ring\\) on background/");
-  expect(sidebarColour(app).startsWith("#111215")).toBe(true);
+  expect(sidebarColour(app).startsWith("#16181d")).toBe(true);
 });
 
 test("a 404 means the defaults", async () => {
@@ -138,7 +138,7 @@ test("a 404 means the defaults", async () => {
     ...wide,
   });
   await app.waitFor("id:needs-th_wait");
-  await app.waitUntil(() => sidebarColour(app).startsWith("#111215"));
+  await app.waitUntil(() => sidebarColour(app).startsWith("#16181d"));
   expect(above(app, "id:needs-th_wait", "id:machine-m_1")).toBe(true);
   expect(app.storage()["sm.uiProfile"]).toBeUndefined();
 });
@@ -166,7 +166,7 @@ test("Reset to defaults deletes the hub's copy after a confirm", async () => {
   await app.press("id:reset-ui-confirm");
   await app.waitUntil(() => deleted === 1);
   await app.waitFor("text:The built-in look and layout.");
-  await app.waitUntil(() => sidebarColour(app).startsWith("#111215"));
+  await app.waitUntil(() => sidebarColour(app).startsWith("#16181d"));
 });
 
 test("an appearance chosen in the app wins until the next profile version", async () => {
@@ -215,7 +215,7 @@ test("safe mode: ?safe starts with the built-in UI, says so, and can be left", a
   await app.waitFor("id:safe-banner");
   await app.waitFor("text:Safe mode · Your UI profile is off");
   await app.waitFor("id:needs-th_wait");
-  expect(sidebarColour(app).startsWith("#111215")).toBe(true);
+  expect(sidebarColour(app).startsWith("#16181d")).toBe(true);
   expect(asked).toBe(0);
   await app.press("id:safe-leave");
   await app.waitFor("id:safe-banner", { state: "gone" });

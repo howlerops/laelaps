@@ -1,7 +1,7 @@
 // The repo picker's data (M6-001c; client-api.md §5.19, the hub's side in
 // crates/hub/src/github/accounts.rs): the GitHub accounts the person connected, the repos those
 // accounts reach through the Laelaps GitHub App, a repo's branches, and the plain-words lines the
-// New workspace screen shows. The hub enforces who may use which repo; this only helps choose.
+// New task screen shows. The hub enforces who may use which repo; this only helps choose.
 
 import { ApiError, request } from "./hub";
 
