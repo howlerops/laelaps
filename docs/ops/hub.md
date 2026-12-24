@@ -100,7 +100,7 @@ The agent registry (client-api.md §5.16, M2-004) also runs there. It is the onl
 that fetches URLs an admin gives: outside agents' cards and key sets, after asking
 `cloudflare-dns.com` (DNS-over-HTTPS) where each name points. Nothing to configure.
 
-## Workspace image versions (M4-001, M4-001c)
+## Workspace image versions (M4-001, M4-001c, M4-001e)
 
 How a new version of the workspace image becomes startable:
 
@@ -125,8 +125,34 @@ How a new version of the workspace image becomes startable:
    registry. Both kinds of run share the concurrency group `deploy-workspace-refs/heads/main`, are
    never cancelled half way, and deploy the head of `main` (so a later run never rolls the Worker
    back); a dispatched run that waits replaces a waiting push run.
-3. **Register it in the hub, from your Mac.** `SM_HUB_TOKEN` is deliberately not stored in GitHub,
-   so the "Register the version in the hub" step only leaves a notice. Run
+3. **Registered by CI** (M4-001e). Right after the push, the "Register the version in the hub"
+   step runs `workers/workspace/scripts/register-image-ci.sh <sha> images/workspace/sbom.spdx.json`:
+   it reads the digest (pull credentials and the pinned crane, as above), uploads the SBOM to R2
+   at `sm-workspace-backups/sboms/<tag>.spdx.json` (the repo variable `SM_SBOM_BUCKET` overrides
+   the bucket), and records the version for **every org** in the hub's D1 with
+   `INSERT OR IGNORE INTO image_versions (org_id, tag, digest, sbom_r2_key) SELECT id, ... FROM
+   orgs`, plus an `image.register` audit row per org that did not have it (actor: none, detail
+   `by: "workspace-image"`). The tag is `YYYY.MM.DD-<sha12>` (UTC, the day of the step), as
+   `register-image.sh` makes it. It **never touches `is_default`**, and it needs no hub session:
+   only `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, which must allow R2 object writes on
+   the bucket and D1 writes on `sm-hub` (the same token deploy-hub uses for migrations).
+   `wrangler d1 execute` has no bind parameters, so the SQL is built only from the tag, the digest
+   and the key after each matched a fixed pattern (`^[0-9]{4}\.[0-9]{2}\.[0-9]{2}-[0-9a-f]{12}$`,
+   `^sha256:[0-9a-f]{64}$`, `sboms/<tag>.spdx.json`). **Fail safe**: any error is a warning and the
+   push still counts; a tag already registered with another digest (a re-run that rebuilt the same
+   commit) keeps its first digest and the step warns. `workers/workspace/scripts/
+   test-register-image-ci.sh` tests it with fakes and the real schema in SQLite (run by both
+   workflows). Unlike `POST /v1/images`, it does not make an org's first version its default, and
+   does not enforce the 1,000-versions-per-org cap.
+4. **Make it the default, in the app.** Settings > Organization > **Workspace image** (owners and
+   admins) shows the default tag and, when a newer version is registered (`GET /v1/images`,
+   newest first), **Make newest the default** (`POST /v1/images/{tag}/default`). New workspaces
+   start it; running ones keep theirs. It can start once the deploy-workspace run that the push
+   dispatched has finished (a few minutes): the image map holds the last 10 main commits' images
+   and every org's default.
+
+**Manual fallback, from your Mac**: for a run whose registration warned, or to set the default from
+a terminal:
 
    ```sh
    scripts/register-image.sh            # the latest main commit with a successful image run
@@ -144,9 +170,11 @@ How a new version of the workspace image becomes startable:
    Needs `gh`, `jq`, `crane`, `cargo` and wrangler signed in to the account (`npm ci` in
    `workers/workspace` if it is missing). Registering again is harmless (200, already registered).
 
-A version older than the last 10 main commits stays startable only while its digest is in
-`WORKSPACE_IMAGE_DIGESTS` (space-separated); add it there and run `deploy-workspace` before
-registering or using it; do that for the org default and for any version workspaces still run. `register-image.sh` prints the `gh variable set` command. Check a version with `IMAGE=<tag> scripts/live-hub-check.sh`.
+Every org's default stays startable however old (deploy-workspace reads the defaults from D1,
+M4-001d), so there is nothing to pin for it. A version older than the last 10 main commits that
+is not a default stays startable only while its digest is in `WORKSPACE_IMAGE_DIGESTS`
+(space-separated): only for a non-default version that workspaces still run. Check a version with
+`IMAGE=<tag> scripts/live-hub-check.sh`.
 
 ## Hostname and email sign-in
 

@@ -512,15 +512,15 @@ test("a new task here asks for the picked agent on the workspace's machine, and 
   await toCopies(app);
   await app.press("id:workspace-ws_codex");
   await app.waitFor("id:workspace-new-task");
-  // No Claude Code hosts here: oh-my-pi until another is picked.
-  await app.waitUntil(() => app.accessibility("id:task-agent-omp")?.selected === true);
-  await app.press("id:task-agent-teumi");
+  // Teumi until another is picked (M4-009f).
+  await app.waitUntil(() => app.accessibility("id:task-agent-teumi")?.selected === true);
+  await app.press("id:task-agent-codex");
   await app.type("id:task-prompt", "Fix the build");
   await app.press("id:task-start");
   await app.waitUntil(() => posts(app, "/v1/threads").length === 1);
   expect(JSON.parse(posts(app, "/v1/threads")[0].body ?? "{}")).toEqual({
     machine_id: "mch_ws_codex",
-    agent: "teumi",
+    agent: "codex",
     workspace: { path: "/workspace", spawn: "same_dir" },
     prompt: { parts: [{ type: "text", text: "Fix the build" }] },
   });

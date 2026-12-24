@@ -1,5 +1,6 @@
 // Settings (standard §7): grouped rows on `panel` cards, as the phone's lists. Notifications (a
-// Switch), Appearance (System / Dark / Light), Organization (Members, a sub-page) and Account (Sign
+// Switch), Appearance (System / Dark / Light), Organization (Members, a sub-page, and for owners
+// and admins the Workspace image row, M4-001e) and Account (Sign
 // out, and Link GitHub where GitHub sign-in is on, M2-003i), and Your UI: where the look and layout come from (the hub's UI profile, the local folder, or
 // the defaults), with Reset to defaults and How to customize (standard §11).
 
@@ -11,7 +12,7 @@ import type { Appearance } from "../config/defaults";
 import { profileInfo, setAppearance } from "../config/profile";
 import { settings, setSidePanel, sidePanel } from "../config/ui";
 import { githubFailure, githubHere, githubNote, signInOptions, startGithub } from "../github";
-import { hub, session } from "../hub";
+import { hub, imageLine, type ImagesRead, listImages, makeDefaultImage, newerImage, session, withDefault } from "../hub";
 import { disablePush, enablePush, push, pushNote } from "../push";
 import { go } from "../store";
 import { openCustomizing, profileLine, ResetDialog } from "./Customize";
@@ -75,7 +76,52 @@ function AppearancePicker() {
   );
 }
 
+/** Organization › Workspace image (M4-001e), owners and admins only: the default image new
+ * workspaces start, and Make newest the default when CI registered a newer one. */
+function ImageRow() {
+  const read = signal<ImagesRead>("checking");
+  const busy = signal(false);
+  const note = signal("");
+  void listImages()
+    .then((list) => read.set(list))
+    .catch(() => read.set("unknown"));
+  const newer = () => {
+    const r = read();
+    return typeof r === "object" ? newerImage(r) : null;
+  };
+  const promote = async () => {
+    const r = read();
+    const next = newer();
+    if (busy() || typeof r !== "object" || !next) return;
+    busy.set(true);
+    note.set("");
+    try {
+      const made = await makeDefaultImage(next.tag);
+      read.set(withDefault(r, made.tag));
+      note.set(`New workspaces now start ${made.tag}. Running ones keep theirs.`);
+    } catch {
+      note.set("Couldn't change the default. Try again.");
+    }
+    busy.set(false);
+  };
+  return (
+    <View>
+      <Row title="Workspace image" detail={imageLine(read())} testID="settings-image">
+        <If when={!!newer()}>
+          <Button testID="settings-image-default" size="sm" label="Make newest the default" busy={busy()} disabled={busy()} onPress={() => void promote()} />
+        </If>
+      </Row>
+      <If when={note() || newer()}>
+        <Text testID="settings-image-note" class="px-4 pb-2 text-meta text-muted-foreground">
+          {note() || `Newest: ${newer()?.tag ?? ""}. It can start once its deploy has run, a few minutes after it is built.`}
+        </Text>
+      </If>
+    </View>
+  );
+}
+
 export function Settings(props: { onSignOut: () => void }) {
+  const admin = () => ["admin", "owner"].includes(session()?.role ?? "");
   const on = () => push().permission === "granted" && !!push().subscription;
   const who = () => session()?.user?.display_name ?? "You";
   const resetting = signal(false);
@@ -168,6 +214,9 @@ export function Settings(props: { onSignOut: () => void }) {
               <Icon name="chevron" tone="muted-foreground" />
             </Row>
           </BaseButton>
+          <If when={admin()}>
+            <ImageRow />
+          </If>
         </Section>
         <Section label="Account">
           <View class="ml-4 min-h-14 flex-row items-center gap-3 py-2 pr-4">

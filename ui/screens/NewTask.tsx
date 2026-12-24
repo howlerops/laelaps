@@ -265,7 +265,7 @@ export function NewTask() {
       message.set(
         needs().length === 1
           ? `${agentLabel(agent())} needs your ${KIND_NAME[kind]} sign-in first: press ${KIND_ACTION[kind]}.`
-          : `${agentLabel(agent())} needs your Claude or ChatGPT sign-in first.`,
+          : `${agentLabel(agent())} needs your Claude or ChatGPT sign-in first: press ${KIND_ACTION.claude} or ${KIND_ACTION.chatgpt}.`,
       );
       return;
     }

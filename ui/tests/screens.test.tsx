@@ -1,6 +1,6 @@
 // Phase 2 screens (docs/ux/standard.md §5–§7) against a stub hub: a machine's page, Approve a
 // computer (OtpInput, the origin panel, the link's code only shown), Members (role Select, Remove
-// behind a confirm dialog, no invites), Settings (Members entry), the keyboard (sidebar arrows, the
+// behind a confirm dialog, no invites), Settings (Members entry, the workspace image row), the keyboard (sidebar arrows, the
 // next "needs you" shortcut, the palette's shortcut) and the transcript's diff.
 import { expect, open, test } from "nsh/test";
 import { blocks, choiceOf, diffLines, failureOf, footerOf, type Item, stepsLine } from "../transcript";
@@ -93,6 +93,47 @@ test("Members: the role is a Select, Remove asks in a dialog, and there is no in
   expect((app.requests() as Req[]).some((r) => r.method === "DELETE")).toBe(false);
   await app.press("id:confirm-remove-u2");
   await app.waitUntil(() => (app.requests() as Req[]).some((r) => r.method === "DELETE" && r.url.endsWith("/v1/members/u2")));
+});
+
+// M4-001e: owners and admins see the default workspace image, and can make a newer one CI
+// registered the default; members see no such row.
+const images = {
+  versions: [
+    { tag: "2026.12.24-a111ccaea438", digest: `sha256:${"1".repeat(64)}`, created_at: "2026-12-24T15:40:00Z", is_default: false },
+    { tag: "2026.12.24-b74a8e1330c3", digest: `sha256:${"2".repeat(64)}`, created_at: "2026-12-24T02:20:00Z", is_default: true },
+  ],
+  default: "2026.12.24-b74a8e1330c3",
+};
+test("Settings: the workspace image row makes the newest version the default", async () => {
+  const app = await open("../App.tsx", {
+    ...wide,
+    network: {
+      ...network,
+      [`GET ${HUB}/v1/images`]: { body: images },
+      [`POST ${HUB}/v1/images/2026.12.24-a111ccaea438/default`]: { body: { version: { ...images.versions[0], is_default: true } } },
+    },
+  });
+  await app.press("id:settings");
+  await app.waitFor("text:Default: 2026.12.24-b74a8e1330c3");
+  await app.waitFor("text:Newest: 2026.12.24-a111ccaea438. It can start once its deploy has run, a few minutes after it is built.");
+  await app.press("id:settings-image-default");
+  await app.waitUntil(() => (app.requests() as Req[]).some((r) => r.method === "POST" && r.url.endsWith("/v1/images/2026.12.24-a111ccaea438/default")));
+  await app.waitFor("text:Default: 2026.12.24-a111ccaea438");
+  await app.waitFor("text:New workspaces now start 2026.12.24-a111ccaea438. Running ones keep theirs.");
+  expect(app.shows("id:settings-image-default")).toBe(false);
+});
+
+test("Settings: no image button when the newest is the default, and no row for a member", async () => {
+  const current = { versions: [images.versions[1]], default: images.default };
+  const owner = await open("../App.tsx", { ...wide, network: { ...network, [`GET ${HUB}/v1/images`]: { body: current } } });
+  await owner.press("id:settings");
+  await owner.waitFor("text:Default: 2026.12.24-b74a8e1330c3");
+  expect(owner.shows("id:settings-image-default")).toBe(false);
+  const member = JSON.stringify({ token: "t", user: { id: "u2", display_name: "Sam" }, org: { id: "o", name: "Lab" }, role: "member" });
+  const app = await open("../App.tsx", { ...wide, storage: { ...storage, "sm.session": member }, network: { ...network, [`GET ${HUB}/v1/images`]: { body: images } } });
+  await app.press("id:settings");
+  await app.waitFor("id:settings-members");
+  expect(app.shows("id:settings-image")).toBe(false);
 });
 
 test("the sidebar's rows take Up and Down, and Return opens one", async () => {

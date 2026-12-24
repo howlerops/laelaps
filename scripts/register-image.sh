@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Registers a workspace image version in the hub from the owner's Mac, in one command (M4-001c;
-# docs/ops/hub.md, "Workspace image versions"):
+# docs/ops/hub.md, "Workspace image versions"). Since M4-001e workspace-image.yml registers each
+# pushed version itself (workers/workspace/scripts/register-image-ci.sh) and the app's Settings
+# makes the newest one the default, so this is the manual fallback: for a run whose registration
+# warned, or for --default from a terminal:
 #
 #   scripts/register-image.sh [<commit sha>] [--default] [--dry-run]
 #
@@ -130,7 +133,6 @@ fi
 T=""
 
 # 7. Next steps.
-pinned="$(gh variable get WORKSPACE_IMAGE_DIGESTS 2>/dev/null || true)"
 deployed="$(gh run list --workflow deploy-workspace.yml --branch main --status success --limit 20 \
   --json createdAt -q "[.[] | select(.createdAt > \"$run_date\")] | length" 2>/dev/null || echo "?")"
 cat <<EOF
@@ -138,17 +140,9 @@ cat <<EOF
 Registered $tag ($digest).
 Next:
 - It starts once the Workspace Worker is deployed with it. deploy-workspace does that for the
-  images of the last 10 main commits (workspace-image dispatches it after each push);
-  successful deploy-workspace runs on main since this image run: $deployed.
-  For an older version, add the digest to the repo variable WORKSPACE_IMAGE_DIGESTS
-  (space-separated) and run deploy-workspace: gh workflow run deploy-workspace.yml --ref main
+  images of the last 10 main commits and for every org's default image, however old
+  (workspace-image dispatches it after each push); successful deploy-workspace runs on main
+  since this image run: $deployed.
 - Check it: IMAGE=$tag scripts/live-hub-check.sh
 EOF
-if [[ " $pinned " == *" $digest "* ]]; then
-  echo "- Its digest is pinned in WORKSPACE_IMAGE_DIGESTS: it stays startable."
-else
-  echo "- Only main's last 10 commits' images are deployed automatically. To keep this version"
-  echo "  startable after that (always for the default, and while workspaces use it), pin it:"
-  echo "  gh variable set WORKSPACE_IMAGE_DIGESTS --body \"$(echo "$pinned $digest" | xargs)\""
-fi
-[ "$make_default" = 1 ] || echo "- Make it the default for new workspaces: scripts/register-image.sh $sha --default"
+[ "$make_default" = 1 ] || echo "- Make it the default for new workspaces: in the app, Settings > Workspace image, or scripts/register-image.sh $sha --default"

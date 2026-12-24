@@ -12,6 +12,9 @@ import {
   HARNESS_TOKEN_FILE,
   LOGIN_EXPORT_DIR,
   LOGIN_IMPORT_DIR,
+  SETUP_EXPORT_DIR,
+  SETUP_IMPORT_DIR,
+  type SetupCopied,
   OBJECT_NAME,
   BORROW_BODY_LIMIT,
   BORROW_MIN_LEFT_MS,
@@ -404,6 +407,31 @@ export const BORROW_EXPORT_SCRIPT = `set -e; rm -rf ${LOGIN_EXPORT_DIR}; install
  */
 export const BORROW_IMPORT_SCRIPT = `trap 'rm -rf ${LOGIN_IMPORT_DIR}' EXIT; f=${LOGIN_IMPORT_DIR}/oauth-token; if [ -s "$f" ]; then install -d -o harness -g harness -m 0700 ${HARNESS_CLAUDE_DIR} ${HARNESS_CLAUDE_DIR}/laelaps && install -o harness -g harness -m 0600 "$f" ${HARNESS_TOKEN_FILE} || exit 4; fi; sm openai-borrow import ${LOGIN_IMPORT_DIR}/openai`;
 
+/**
+ * Copy my setup (M4-008d): the runner stages, and installs, the source's settings files by its
+ * own allowlist and filter (`sm setup-copy`, crates/runner/src/setup_copy.rs); this object only
+ * names the fixed directories. Never a credential: the runner leaves sign-ins, tokens and keys
+ * out, and the copy filters again on its side.
+ */
+export const SETUP_EXPORT_CMD: readonly string[] = ["sm", "setup-copy", "export", SETUP_EXPORT_DIR];
+/** Installs a staged export's settings files for harness (from the restored login export). */
+export const SETUP_IMPORT_CMD: readonly string[] = ["sm", "setup-copy", "import", SETUP_IMPORT_DIR];
+/** Installs Claude Code's settings files from an asleep source's sleep backup of `~/.claude`. */
+export const SETUP_IMPORT_CLAUDE_CMD: readonly string[] = ["sm", "setup-copy", "import-claude", LOGIN_IMPORT_DIR];
+
+/** What `sm setup-copy import` printed: `{"files":N,"skipped":M}`, counts only. */
+function setupCounts(stdout: string): SetupCopied {
+  try {
+    const v = JSON.parse(stdout.trim()) as { files?: unknown; skipped?: unknown };
+    const count = (n: unknown) => (typeof n === "number" && Number.isInteger(n) && n >= 0 ? n : undefined);
+    const files = count(v.files);
+    const skipped = count(v.skipped);
+    return { copied: true, ...(files !== undefined ? { files } : {}), ...(skipped !== undefined ? { skipped } : {}) };
+  } catch {
+    return { copied: true };
+  }
+}
+
 /** The terminal programs a borrowing copy refuses (M4-009b): a second sign-in there would be another session. */
 export const BORROWER_REFUSED_PROGRAMS: ReadonlySet<string> = new Set(["codex-login", "omp-login", "teumi-login"]);
 
@@ -510,6 +538,10 @@ export class WorkspaceCore {
       const borrow = borrowChatgpt === true;
       if (borrow && from === undefined) bad("borrowChatgpt goes with loginFrom");
       if (borrow && this.logins?.self === undefined) bad("this workspace cannot borrow a ChatGPT sign-in");
+      const copySetup = o["copySetup"];
+      if (copySetup !== undefined && typeof copySetup !== "boolean") bad("copySetup must be a boolean");
+      const setupWanted = copySetup === true;
+      if (setupWanted && from === undefined) bad("copySetup goes with loginFrom");
       if (this.port.running) state("workspace is already running");
       const before = await this.load();
       if (before.sleptAt != null) state("workspace is asleep; call wake, or stop to forget the sleep");
@@ -517,10 +549,10 @@ export class WorkspaceCore {
       // runs. Borrowing its ChatGPT session too (M4-009b), the Claude token is optional.
       let copy: ExportLoginResponse | undefined;
       if (from !== undefined && this.logins) {
-        const exported = await this.logins.exportFrom(
-          from,
-          borrow ? { chatgpt: true, copy: this.logins.self as string } : {},
-        );
+        const exported = await this.logins.exportFrom(from, {
+          ...(borrow ? { chatgpt: true, copy: this.logins.self as string } : {}),
+          ...(setupWanted ? { setup: true } : {}),
+        });
         if (!exported.ok) {
           throw new ArgError(
             exported.error.code === "internal" ? "internal" : "invalid_state",
@@ -538,9 +570,10 @@ export class WorkspaceCore {
       // The env (with the machine credential) goes to the container and nowhere else; the
       // credentials go to the outbound handler's props and nowhere else (never stored).
       const outbound = outboundOf(allow ?? before.egress, rules, refresh, borrow ? from : undefined);
+      let setup: SetupCopied | undefined;
       try {
         await this.port.start({ image, instance: inst, mode: m, ...(e ? { env: e } : {}), ...(outbound ? { outbound } : {}) });
-        if (copy) await this.importLogin(copy.handle, borrow);
+        if (copy) setup = await this.importLogin(copy, borrow, setupWanted);
       } catch (err) {
         if (copy && this.port.running) await this.port.stop().catch(() => undefined);
         throw err;
@@ -558,7 +591,7 @@ export class WorkspaceCore {
         ...(copy ? { login: { present: copy.claude !== false, at: this.now(), chatgpt: false } } : {}),
         borrow: borrow ? { source: from as string } : null,
       });
-      return { state: "running", image, instance: inst } as const;
+      return { state: "running", image, instance: inst, ...(setupWanted ? { setup: setup ?? { copied: false } } : {}) } as const;
     });
   }
 
@@ -811,15 +844,40 @@ export class WorkspaceCore {
 
   /**
    * Restores a copied login into this container and moves only the token into place; borrowing
-   * (M4-009b), also installs the borrowed ChatGPT session's files.
+   * (M4-009b), also installs the borrowed ChatGPT session's files; with `setup` (M4-008d), first
+   * installs the source's settings files from the same restore (best effort: a failure there
+   * leaves the start as it was, and the answer says it was not copied). The login's import script
+   * then deletes everything that was restored.
    */
-  private async importLogin(h: BackupHandle, borrow = false): Promise<void> {
-    await this.port.restoreBackup(h, LOGIN_IMPORT_DIR);
+  private async importLogin(copy: ExportLoginResponse, borrow: boolean, setup: boolean): Promise<SetupCopied | undefined> {
+    await this.port.restoreBackup(copy.handle, LOGIN_IMPORT_DIR);
+    let copied: SetupCopied | undefined;
+    if (setup) {
+      const cmd = copy.setup === "staged" ? SETUP_IMPORT_CMD : copy.setup === "claude" ? SETUP_IMPORT_CLAUDE_CMD : null;
+      copied = { copied: false };
+      if (cmd) {
+        const r = await this.port.exec([...cmd], {}).catch(() => null);
+        if (r && r.exitCode === 0) copied = setupCounts(r.stdout);
+      }
+    }
     const r = await this.port.exec(["sh", "-c", borrow ? BORROW_IMPORT_SCRIPT : IMPORT_SCRIPT], {});
     if (r.exitCode !== 0) {
       // The script prints nothing of the token; its exit code says which step failed.
       throw new SandboxPortError("sandbox_error", `moving the copied login into place exited ${r.exitCode}`);
     }
+    return copied;
+  }
+
+  /**
+   * Stages the settings files for a copy into the export dir (M4-008d), after the login's own
+   * staging. Best effort: an image without `sm setup-copy`, or a failure, stages none (and leaves
+   * no half-made dir behind). Nothing of the files is read here.
+   */
+  private async stageSetup(): Promise<boolean> {
+    const r = await this.port.exec([...SETUP_EXPORT_CMD], {}).catch(() => null);
+    if (r && r.exitCode === 0) return true;
+    await this.port.exec(["rm", "-rf", SETUP_EXPORT_DIR], {}).catch(() => undefined);
+    return false;
   }
 
   /** Looks for the token file in the running container and records what it found. */
@@ -883,14 +941,22 @@ export class WorkspaceCore {
       const o = obj(req ?? {}, "request");
       const chatgpt = o["chatgpt"];
       if (chatgpt !== undefined && typeof chatgpt !== "boolean") bad("chatgpt must be a boolean");
-      if (chatgpt === true) return this.lendChatgpt(o["copy"]);
+      const setupAsked = o["setup"];
+      if (setupAsked !== undefined && typeof setupAsked !== "boolean") bad("setup must be a boolean");
+      const setup = setupAsked === true;
+      if (chatgpt === true) return this.lendChatgpt(o["copy"], setup);
       const none = "the source workspace has no Claude token to copy: open its terminal, sign in (program=login), then run program=setup-token";
       if (this.port.running) {
         if (!(await this.lookForLogin())) state(none);
         const staged = await this.port.exec(["sh", "-c", EXPORT_SCRIPT], {});
         if (staged.exitCode !== 0) throw new SandboxPortError("sandbox_error", `staging the login exited ${staged.exitCode}`);
         try {
-          return { handle: await this.port.backup(LOGIN_EXPORT_DIR, "login-copy"), temporary: true } as const;
+          const withSetup = setup && (await this.stageSetup());
+          return {
+            handle: await this.port.backup(LOGIN_EXPORT_DIR, "login-copy"),
+            temporary: true,
+            ...(withSetup ? { setup: "staged" as const } : {}),
+          };
         } finally {
           await this.port.exec(["rm", "-rf", LOGIN_EXPORT_DIR], {}).catch(() => undefined);
         }
@@ -900,7 +966,9 @@ export class WorkspaceCore {
       if (p.login?.present !== true) state(none);
       const handle = (p.sleepBackups ?? []).find((h) => h.dir === HARNESS_CLAUDE_DIR);
       if (!handle) state("the source workspace's sleep backup has no Claude config dir");
-      return { handle: handle as BackupHandle, temporary: false } as const;
+      // Asleep, only Claude Code's settings can come (M4-008d): from this same backup, by the
+      // copier's filter. The other agents' dirs hold sign-ins a copy must never unpack.
+      return { handle: handle as BackupHandle, temporary: false, ...(setup ? { setup: "claude" as const } : {}) };
     });
   }
 
@@ -911,7 +979,7 @@ export class WorkspaceCore {
    * `sm openai-borrow export` writes with the placeholder naming this workspace. Only a backup
    * handle leaves this object.
    */
-  private async lendChatgpt(copyName: unknown): Promise<ExportLoginResponse> {
+  private async lendChatgpt(copyName: unknown, setup = false): Promise<ExportLoginResponse> {
     const self = this.borrowing?.self;
     const id = self === undefined ? null : workspaceIdOf(self);
     if (!this.borrowing || self === undefined || id === null) return state("this workspace cannot lend its ChatGPT sign-in");
@@ -934,7 +1002,14 @@ export class WorkspaceCore {
       if (staged.exitCode !== 0) throw new SandboxPortError("sandbox_error", `staging the login exited ${staged.exitCode}`);
       const made = await this.port.exec(["sm", "openai-borrow", "export", "--source", id, OPENAI_EXPORT_DIR], {});
       if (made.exitCode !== 0) throw new SandboxPortError("sandbox_error", `making the borrowed sign-in exited ${made.exitCode}`);
-      return { handle: await this.port.backup(LOGIN_EXPORT_DIR, "login-copy"), temporary: true, claude, chatgpt: true };
+      const withSetup = setup && (await this.stageSetup());
+      return {
+        handle: await this.port.backup(LOGIN_EXPORT_DIR, "login-copy"),
+        temporary: true,
+        claude,
+        chatgpt: true,
+        ...(withSetup ? { setup: "staged" as const } : {}),
+      };
     } finally {
       await this.port.exec(["rm", "-rf", LOGIN_EXPORT_DIR], {}).catch(() => undefined);
     }

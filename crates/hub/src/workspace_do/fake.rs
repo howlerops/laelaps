@@ -276,10 +276,20 @@ impl WorkspaceControl for FakeWorkspace {
         state.instance = Some(instance);
         let now = Self::tick(&mut state);
         state.started_at = Some(now);
+        // M4-008d: the Workspace Worker installs the source's settings with the login; the fake
+        // says it did, with no files.
+        let setup = (req.copy_setup && req.login_from.is_some()).then_some(
+            crate::workspace_do::SetupCopied {
+                copied: true,
+                files: Some(0),
+                skipped: Some(0),
+            },
+        );
         Ok(StartResponse {
             state: WorkspaceState::Running,
             image: req.image,
             instance,
+            setup,
         })
     }
 

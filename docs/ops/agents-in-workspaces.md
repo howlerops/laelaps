@@ -1,4 +1,4 @@
-# oh-my-pi, Codex and Teumi in a cloud workspace (M4-009a, M4-009b, M4-009d, M4-009e)
+# oh-my-pi, Codex and Teumi in a cloud workspace (M4-009a, M4-009b, M4-009d, M4-009e, M4-009f)
 
 Besides Claude Code (docs/ops/harness-login.md), a cloud workspace runs three more agents as
 first-class harnesses, each signed in once, in that workspace's own terminal, with the
@@ -15,6 +15,31 @@ Every program runs as the `harness` user in a pseudo-terminal in `/workspace`, w
 Claude Code's programs: the hub's `AGENT_PROGRAMS` (crates/hub/src/workspaces/terminal.rs) and
 the Workspace DO's `AGENT_PROGRAMS` (workers/workspace/src/terminal.ts). Only the workspace's owner
 may open the terminal (`403` for anyone else), and the audit log records only the program.
+
+## Teumi is the default agent (M4-009f)
+
+A task that names no agent runs **Teumi** (howlerops/teumi, Laelaps's own agent): the hub's
+`launch::DEFAULT_AGENT` for `POST /v1/workspaces` with a `task` (with or without `login_from`), the
+app's New workspace (Teumi shows picked, first in the list) and a workspace page's new task. Claude
+Code, oh-my-pi and Codex stay choices (`task.agent`, or the picker). Teumi runs on any one of:
+
+- the owner's copied Claude plan token (`login_from` from a workspace with `setup-token`, through
+  `sm claude-plan`, M4-009e);
+- a borrowed ChatGPT sign-in (`login_from` from a workspace with `codex-login`, M4-009b);
+- a Claude API key bound on `api.anthropic.com` (M4-009d).
+
+With none of them the hub refuses the create (`400`) before anything is written, saying what to sign
+in to ("Teumi needs a sign-in to run on ...": Sign in to Claude or Sign in with ChatGPT and
+`login_from`, a Claude API key, or another agent), rather than starting a task that would fail. A
+model key on any other host (OpenAI's API, OpenRouter, Gemini) is not one Teumi uses, so it is
+refused too. With `login_from` from a source holding neither sign-in, the create is `409`
+("Teumi needs your Claude or ChatGPT sign-in, and that workspace has neither"). The New workspace
+page says the same before it sends: "Teumi needs your Claude or ChatGPT sign-in first: press Sign
+in to Claude or Sign in with ChatGPT above."
+
+On a person's own machine the runner (`sm`, `sm rc`, the desktop embed, `sm doctor`) starts Teumi
+when no agent is named and `teumi` is installed there (`harness::default_found`); a machine
+without Teumi keeps the table's order (oh-my-pi first), so `sm` still works with what it has.
 
 ## One sign-in home for every agent (M4-009c)
 
@@ -100,7 +125,7 @@ with `"credentials": {"anthropic": {"host": "api.anthropic.com", "paths": ["/v1/
 "x-api-key", "source": "org_credential:anthropic-key"}}` and no `login_from`. The page says this
 never uses the Claude plan and that Claude Code needs the Claude sign-in instead. A workspace's
 page shows `claude_api_key: true` as "Claude models: On your Claude API key", offers no Claude Code
-program and defaults a new task to oh-my-pi.
+program and defaults a new task to Teumi (M4-009f; oh-my-pi before).
 
 **Residual risks.**
 - Teumi's `anthropic` provider prefers a Claude subscription sign-in saved at
@@ -311,14 +336,16 @@ answer when a terminal program ends there.
 - The terminal (and so every sign-in) is the workspace owner's only, as for Claude Code.
 - Threads that can use a workspace's sign-ins are the owner's only: on a cloud workspace's
   machine, `login::guard_thread` refuses (`403`) anyone but the owner a thread with `agent`
-  `claude-code`, `codex`, `omp` or `teumi`, or with no agent (the runner's default is omp), and
+  `claude-code`, `codex`, `omp` or `teumi`, or with no agent (threads must name one; the
+  default for tasks is Teumi, M4-009f), and
   any thread at all on a workspace that holds a copied login. Another admin can still run an
   agent that only uses a model key, such as `opencode`, on a workspace without a copy.
 - The reading of OpenAI's and Anthropic's terms behind these sign-ins holds only while Laelaps
   is one person's: the owner's own plans, used by that person alone.
 - A launched task (`POST /v1/workspaces` with `task`) needs a model key unless it runs Claude
-  Code on `login_from`'s Claude token, or Codex, omp or Teumi on `login_from`'s borrowed ChatGPT
-  session (M4-009b).
+  Code, omp or Teumi on `login_from`'s Claude token, or Codex, omp or Teumi on `login_from`'s
+  borrowed ChatGPT session (M4-009b). Teumi, the default (M4-009f), takes only those or a Claude
+  API key.
 - OpenAI's terms for running Codex on a ChatGPT plan in a hosted sandbox were not confirmed
   (harness-login.md, "OpenAI Codex CLI"); this is one person's own use of their own account.
 

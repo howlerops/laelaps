@@ -211,9 +211,9 @@ export function WorkspacePage(props: { id: string }) {
   /** On a Claude API key (M4-009d): Claude Code's sign-in is off here, and oh-my-pi and Teumi run
    * Claude models on the key. */
   const onKey = () => workspace()?.claude_api_key === true;
-  /** The agent a new task here runs when none is picked: the default where Claude's hosts are
-   * allowed, or on a Claude API key; else oh-my-pi. */
-  const pickedAgent = (): AgentId => taskAgent() || (reachesClaude(workspace()) || onKey() ? DEFAULT_AGENT : "omp");
+  /** The agent a new task here runs when none is picked: Teumi (M4-009f), which runs on the Claude
+   * plan's sign-in, the ChatGPT one or the Claude API key. */
+  const pickedAgent = (): AgentId => taskAgent() || DEFAULT_AGENT;
   const newTask = async () => {
     const w = workspace();
     if (taskBusy() || !w) return;

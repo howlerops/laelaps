@@ -1,4 +1,4 @@
-# Claude Code in a cloud workspace on your own Claude plan (M4-008b, M4-008c)
+# Claude Code in a cloud workspace on your own Claude plan (M4-008b, M4-008c, M4-008d)
 
 A cloud workspace uses your own Claude subscription the way a Fly.io Sprite does. The unmodified
 Claude Code binary is in the workspace image. You sign in to it with your own Claude account in
@@ -10,10 +10,14 @@ way"):
   signed-in Sprite keeps its login. The hub, the A2A Worker, D1 and the logs never read, store,
   forward or inject it: the Workspace Worker moves one file between the two sandboxes through its
   own R2 bucket.
-- **Tasks run Claude Code.** A task Laelaps launches in such a workspace (M4-007b, then the PR
-  flow M6-001) runs the unmodified `claude` binary headless, on your plan, instead of omp. No
-  model key is needed. A model key binding (M4-004) stays as the fallback, for omp and the other
-  harnesses.
+- **Tasks run on it.** A task Laelaps launches in such a workspace (M4-007b, then the PR flow
+  M6-001) runs Teumi by default since M4-009f (on the copied token through `sm claude-plan`,
+  docs/ops/agents-in-workspaces.md), or the unmodified `claude` binary headless when it names
+  `claude-code`, on your plan. No model key is needed. A model key binding (M4-004) stays as the
+  fallback, for omp and the other harnesses.
+- **Your setup comes along** (M4-008d, "Copy my setup" below): the copy also gets the source's
+  settings files (Claude Code's settings, CLAUDE.md, agents, commands, skills and output styles;
+  git's config; Codex's, oh-my-pi's and Teumi's settings), never a credential.
 
 This holds only while Laelaps is one person's: Jacob's, with his own Claude account, never
 shared. See "The one-person limit" below.
@@ -234,6 +238,61 @@ survives sleep and wake there like the sign-in (not copied again at a wake). Eve
 workspace with `login_from` copies it again from the source, which must then still be yours and
 running or asleep (`409` if the source is gone).
 
+## Copy my setup (M4-008d)
+
+A Sprite spawned from another keeps its dotfiles; a copy made with `login_from` now does too.
+`POST /v1/workspaces` takes `copy_setup` (default `true` with `login_from`; `true` without
+`login_from` is `400`; `false` copies the login alone). It is stored (`workspaces.copies_setup`,
+returned as `copies_setup`) and applied at **every start**, like `login_from`, so it is the
+source owner's alone in the same way (only they may make or start such a copy). The start's
+answer says what came: `runner.setup = {copied, files, skipped}` (counts only), and the audit
+log gets `workspace.setup_copied {from, files, skipped}` when it did.
+
+**The allowlist** (crates/runner/src/setup_copy.rs `ENTRIES`; paths under `/home/harness`):
+
+| Tool | Copied | Filter |
+| --- | --- | --- |
+| Claude Code | `.claude/settings.json`, `.claude/keybindings.json`, `.claude/CLAUDE.md`, `.claude/agents/`, `.claude/commands/`, `.claude/skills/`, `.claude/output-styles/` | `settings.json` loses `env`, `apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport`, `gcpAuthRefresh`, `otelHeadersHelper`, `forceLoginMethod`, `forceLoginOrgUUID`; then it and `keybindings.json` are skipped if any key left looks like a credential |
+| git | `.gitconfig`, `.config/git/config`, `.config/git/ignore` | `[credential]` sections and credential-like keys (`extraHeader`, `*token`, `password`, ...) removed |
+| Codex | `.codex/config.toml`, `.codex/AGENTS.md`, `.codex/prompts/` | `config.toml` skipped whole if it names `env`, `*headers`, `*token`, `*api_key`, `*secret`, ... (MCP servers' `env`, `experimental_bearer_token`, `http_headers`) |
+| oh-my-pi | `.omp/agent/config.yml` (or `.yaml`), `AGENTS.md`, `SYSTEM.md`, `RULES.md`, `PERSONALITY.md`, `skills/`, `agents/`, `rules/` under `.omp/agent` | `config.yml` skipped whole on a credential-like key |
+| Teumi | `.config/teumi/config.toml`, `.config/teumi/agents/` | `config.toml` skipped whole on a credential-like key (`mcp.servers.*.env`, `headers`) |
+
+**Never copied**: `.claude/.credentials.json` and `.claude/laelaps/` (the sign-ins: `login_from`
+moves the setup token by itself), `~/.claude.json` (account identity, per-project state, and MCP
+servers whose `env` and `headers` hold tokens: MCP servers configured there do not come along;
+put them in a repo's `.mcp.json` instead), `.claude/plugins/` (marketplace clones, large),
+`.claude/projects/` and other session state, Codex's `auth.json`, oh-my-pi's `agent/agent.db`
+(its tokens) and `agent/models.yml` (provider keys), Teumi's `env` file (keys) and
+`mcp-trust.json` (MCP trust is decided per workspace), and all of `~/.teumi` (sessions, memory,
+pairing and auth; it holds no settings).
+
+**Every file**, on both sides: only regular files and directories (symlinks, sockets and the like
+are skipped, and nothing is written through a symlink); at most 1 MiB a file, 16 MiB and 2,000
+files a copy, 10 directories deep; and a file holding anything shaped like a secret (`sk-ant-...`,
+`sk-proj-...`, `ghp_...`, `github_pat_...`, `glpat-...`, `xox?-...`, `AKIA...`, a private key
+block) is skipped. A skipped file only counts in `skipped`; no path or content is printed.
+
+**How it moves**: the same way as the token. A running source stages the filtered files inside
+its root-only login export (`/run/laelaps-login-export/setup`, `sm setup-copy export`), which is
+backed up to the Worker's R2 bucket with the token and deleted. The copy restores that backup into
+its root-only scratch dir, installs the files for `harness` (`sm setup-copy import`, filtering
+again; 0600, 0700 if executable, in 0700 dirs), and the login's import script then deletes the
+scratch dir. An asleep source cannot run anything, so the copy takes **Claude Code's settings
+only**, from the source's own sleep backup of `~/.claude` that the token copy already restores
+(`sm setup-copy import-claude`); the other tools' dirs are never unpacked in a copy, since they
+hold the source's ChatGPT sign-ins. A source that lends its ChatGPT sign-in is woken for that
+anyway, so its copies get the whole setup. Only handles cross between the DOs, nothing is logged.
+
+**Best effort**: a source or a copy on an image without `sm setup-copy` (before this release),
+or any failure there, starts the workspace with the login alone and says `setup: {copied:
+false}`.
+
+**What survives what**: the files under `.claude`, `.codex`, `.omp` and `.config/teumi` are in
+the copy's sleep dirs, so they survive its sleep and wake. `.gitconfig` and `.config/git` are not
+in any sleep backup (in the source either): they come only from a running source and last until
+the copy's next sleep. Every start copies again.
+
 ## Who can use a login (risk B)
 
 A login is its owner's alone (`owner_user_id`, the person who made the workspace):
@@ -257,8 +316,9 @@ workspace with a login is its owner's alone. Do not run untrusted code in it.
 
 ## Tasks: the `claude-code` harness
 
-A task launched in a workspace made with `login_from` runs `claude-code` (unless it names another
-agent, which then needs a model key). The runner starts `sm claude-acp`
+A task launched in a workspace made with `login_from` runs Teumi when it names no agent (M4-009f,
+docs/ops/agents-in-workspaces.md), and `claude-code` when it names it. For `claude-code` the
+runner starts `sm claude-acp`
 (crates/runner/src/claude_code/adapter.rs) as the `harness` user, which runs, for the thread:
 
 ```
@@ -332,7 +392,7 @@ before keep theirs until they stop; the token stays valid until it expires).
 | Turn checkpoints and their restore (M1A-012) | Not in them: checkpoints back up `/workspace` only. | Not in them. |
 | Exports, previews | Never: neither reads the config dir. | Never. |
 | Stop, then start | Gone (a stop after a wake deletes the sleep backups). Sign in again. | Source: gone; run `setup-token` again. A copy: copied again from the source at the start. |
-| A new workspace | Never carried. | Carried only with `login_from`, only the token file, only for the source's owner. |
+| A new workspace | Never carried. | Carried only with `login_from`, only the token file, only for the source's owner. Settings files come with it (M4-008d, above), never a sign-in. |
 | Its own expiry | Claude Code refreshes it while it can; `program=status` shows the end date. | One year; `program=status` (on the token) shows it. Run `setup-token` again before then. |
 
 ## Starting work from the phone: options

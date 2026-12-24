@@ -76,7 +76,8 @@ test("repos bring the GitHub App; the prompt is the task; the sign-in is login_f
 });
 
 test("the agent (M4-009a, M7-012c): both presets whatever it is, and the task names it", () => {
-  expect(AGENTS.map((a) => a.id)).toEqual(["teumi", "claude-code", "codex", "omp"]);
+  expect(AGENTS.map((a) => a.id)).toEqual(["teumi", "claude-code", "omp", "codex"]);
+  // M4-009f: Teumi is the default, as in the hub.
   expect(DEFAULT_AGENT).toBe("teumi");
   expect(agentSignin("claude-code")).toBe("claude");
   expect(agentSignin("codex")).toBe("chatgpt");
