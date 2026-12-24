@@ -19,10 +19,10 @@ h1,h2,h3{font-family:"JetBrains Mono",ui-monospace,Menlo,monospace;line-height:1
 h1{font-size:clamp(30px,4.6vw,50px);max-width:19ch}h2{font-size:clamp(23px,2.8vw,32px);max-width:32ch;margin-bottom:12px}h3{font-size:18px;line-height:1.3;margin-bottom:6px}
 p{margin:0 0 12px;max-width:68ch}.lead{font-size:18px;max-width:56ch;margin:16px 0 0}
 a{color:var(--link)}code{font:500 .92em "JetBrains Mono",ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
-.links{display:flex;gap:20px;overflow-x:auto;padding-top:20px}.links a{flex:none;color:var(--gold);font-weight:650;padding:10px 0}
+.links{display:flex;flex-wrap:wrap;gap:0 20px;padding-top:20px}.links a{flex:none;color:var(--gold);font-weight:650;padding:10px 0}
 .block{padding-top:40px}
 .duo{display:grid;grid-template-columns:repeat(2,minmax(0,340px));gap:20px;margin-top:16px}
-.duo.wide{grid-template-columns:repeat(2,minmax(0,1fr))}
+.duo.wide{grid-template-columns:minmax(0,1fr)}
 .side{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,700px);gap:32px;align-items:start}.side .duo{margin-top:0}
 .three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;max-width:1040px;margin-top:16px}
 figure{margin:0}figure button{display:block;width:100%;padding:0;border:1px solid var(--line);border-radius:8px;background:#16181d;cursor:zoom-in;overflow:hidden}
@@ -81,7 +81,7 @@ dialog img{display:block;margin:auto;max-width:none}dialog button{position:fixed
 <div class="block side"><div><h3>Sign in</h3><p>GitHub comes first, because it also brings your repos. The email link stays as the second way.</p></div>
 <div class="duo" data-pair="01-signin-phone|new-signin|Email first|GitHub first"></div></div>
 
-<div class="block side"><div><h3>Set up your computer, once</h3><p>Your first visit makes one lasting computer in the cloud and asks for one thing at a time. The gold frame marks the step that waits for you.</p><p>Later tasks run on copies, so you never meet these sign-ins again.</p><p><span class="new">New:</span> today a new workspace gets your Claude and ChatGPT sign-ins, and nothing else from that computer.</p></div>
+<div class="block side"><div><h3>Set up your computer, once</h3><p>Your first visit makes one lasting computer in the cloud and asks for one thing at a time. The gold frame marks the step that waits for you.</p><p>Later tasks run on copies, so you sign in again only when a sign-in expires.</p><p><span class="new">New:</span> today a new workspace gets your Claude and ChatGPT sign-ins, and nothing else from that computer.</p></div>
 <div class="duo" data-pair="09-new-first-phone|new-first|Sign-ins inside a form|One step at a time"></div></div>
 
 <div class="block side"><div><h3>Sign in to Claude</h3><p>Two steps: approve on claude.ai, then paste the code. What Claude Code prints is one tap away for when something goes wrong.</p></div>
@@ -124,13 +124,14 @@ dialog img{display:block;margin:auto;max-width:none}dialog button{position:fixed
 <section class="band" id="sprites"><div class="in">
 <h2>What I took from Fly.io's Sprites</h2>
 <p>A Sprite is a Linux computer that keeps its files and installs, sleeps when idle and wakes when something calls it. You can save its disk, go back to a save, or make many new computers from one. Fly's guides drive it from a terminal. Laelaps can put the same ideas behind buttons.</p>
-<div class="side" style="margin-top:20px"><table class="spr"><thead><tr><th>Idea</th><th>In Laelaps</th><th>Today</th></tr></thead><tbody>
+<table class="spr" style="margin-top:20px"><thead><tr><th>Idea</th><th>In Laelaps</th><th>Today</th></tr></thead><tbody>
 <tr><td>It lasts</td><td>Your computer. What you sign in to or install stays.</td><td>A workspace named <code>home</code> keeps the sign-ins.</td></tr>
 <tr><td>It sleeps</td><td>No Start or Stop. It sleeps when idle and wakes when you write.</td><td>Built for messages. The page still shows Start.</td></tr>
-<tr><td>Save points</td><td>Save now, or go back to an earlier one.</td><td>The server saves the work folder after each turn and can put it back. No screen shows it, and it leaves out sign-ins and installs.</td></tr>
+<tr><td>Save points</td><td>Save now, or go back to an earlier one.</td><td><span class="new">Partly.</span> The server saves the work folder after each turn and can put it back. No screen shows it, and it leaves out sign-ins and installs.</td></tr>
 <tr><td>Copies</td><td>Every task starts as a copy of your computer.</td><td class="new">Only the sign-ins are copied.</td></tr>
 <tr><td>A console</td><td>A real terminal in the browser, with the keys a phone lacks.</td><td class="new">Only the sign-in programs, line by line.</td></tr>
 </tbody></table>
+<div class="side" style="margin-top:32px"><p>Your computer has one page. Its terminal opens in the browser and offers to keep what you install, so new tasks start with it.</p>
 <div class="duo" data-figs="new-computer|<b>Your computer.</b> Sign-ins, save points, and your Mac as an extra;;new-terminal|<b>Its terminal.</b> Offers to keep what you installed"></div></div>
 </div></section>
 
