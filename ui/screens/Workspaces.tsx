@@ -14,7 +14,8 @@
 //                    Then a name, one or more repos (picked from the repos the connected GitHub
 //                    accounts reach, M6-001c, or typed as owner/name; a branch from the repo's list
 //                    or typed; an optional issue), an optional task prompt and the agent (M4-009a:
-//                    Claude Code, the default, sent with the task; oh-my-pi, Codex or Teumi), with
+//                    Teumi, the default since M4-009f, sent with the task; Claude Code, oh-my-pi or
+//                    Codex), with
 //                    whether its sign-in is ready (M4-009d: oh-my-pi and Teumi can instead run Claude
 //                    models on a Claude API key, saved once and never shown again; that workspace
 //                    gets the key's binding and no sign-in copy). The sign-in workspace is `login_from`; "Sign-ins
