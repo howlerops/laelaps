@@ -115,23 +115,33 @@ const SHOTS = [
 ];
 const only = process.env.ONLY ? new RegExp(process.env.ONLY) : null;
 let dumped = false;
+const jobs = [];
 for (const [name, mode, options, steps] of SHOTS) {
   if (only && !only.test(name)) continue;
   for (const size of ["phone", "desk"]) {
     if (name === "29-palette" && size === "phone") continue;
-    for (const scheme of ["dark", "light"]) {
-      const { page, state, context } = await start(size, scheme, mode, options);
-      try {
-        await steps(page, size, state);
-      } catch (e) {
-        problems.push(`${name} ${size} ${scheme}: ${String(e.message).split("\n")[0]}`);
-      }
-      if (!dumped) { fs.writeFileSync(path.join(out, "dom.html"), await page.content()); fs.writeFileSync(path.join(out, "storage.json"), JSON.stringify(await page.evaluate(() => ({ ...localStorage })))); dumped = true; }
-      await page.screenshot({ path: path.join(out, `${name}-${size}-${scheme}.png`) });
-      await context.close();
-    }
+    for (const scheme of ["dark", "light"]) jobs.push({ name, mode, options, steps, size, scheme });
   }
 }
+async function worker() {
+  for (let job = jobs.shift(); job; job = jobs.shift()) {
+    const { name, mode, options, steps, size, scheme } = job;
+    const { page, state, context } = await start(size, scheme, mode, options);
+    try {
+      await steps(page, size, state);
+    } catch (e) {
+      problems.push(`${name} ${size} ${scheme}: ${String(e.message).split("\n")[0]}`);
+    }
+    if (!dumped) {
+      dumped = true;
+      fs.writeFileSync(path.join(out, "dom.html"), await page.content());
+      fs.writeFileSync(path.join(out, "storage.json"), JSON.stringify(await page.evaluate(() => ({ ...localStorage }))));
+    }
+    await page.screenshot({ path: path.join(out, `${name}-${size}-${scheme}.png`) });
+    await context.close();
+  }
+}
+await Promise.all(Array.from({ length: 8 }, worker));
 fs.writeFileSync(path.join(out, "problems.txt"), problems.join("\n"));
 console.log(problems.join("\n") || "no problems");
 await browser.close();
