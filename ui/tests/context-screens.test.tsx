@@ -193,7 +193,8 @@ test("a task shows what it was told first and what its agent suggests", async ()
   await app.press("id:suggestion-dismiss-s2");
   await app.waitUntil(() => !app.shows("id:suggestion-s2"));
   await app.press("id:suggestion-edit-s1");
-  await app.waitFor("id:context-editor");
+  // A sheet on phones.
+  await app.waitFor("id:context-line");
   await app.type("id:context-line", "Invoices read the table");
   await app.press("id:context-save");
   await app.waitUntil(() => !app.shows("id:suggestion-s1"));
