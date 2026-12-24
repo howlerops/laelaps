@@ -532,3 +532,137 @@ test("a hub without the repo list still takes a typed repo", async () => {
   await app.waitFor("id:workspace-page-ws_new");
   expect(JSON.parse(posts(app, "/v1/workspaces")[0].body ?? "{}").repos).toEqual([{ repo: "acme/site" }]);
 });
+
+// ---- M4-009d: oh-my-pi and Teumi on a Claude API key --------------------------------------------
+
+const KEY = "sk-ant-api03-abcdefghijklmnopqrstuvwxyzWXYZ";
+const savedKey = { name: "anthropic-key", kind: "agent_api_key", version: 1, hint: "WXYZ", created_at_ms: 1, updated_at_ms: 1 };
+const keyBinding = { host: "api.anthropic.com", paths: ["/v1/*"], header: "x-api-key", source: "org_credential:anthropic-key" };
+/** A hub with no Claude API key saved until it is PUT, and a create that answers `made`. */
+const keyHub = (savedAtFirst: boolean) => {
+  let saved = savedAtFirst;
+  return {
+    [`GET ${HUB}/v1/secrets`]: () => ({ body: { secrets: saved ? [savedKey] : [] } }),
+    [`PUT ${HUB}/v1/secrets/anthropic-key`]: () => {
+      saved = true;
+      return { status: 201, body: { secret: savedKey } };
+    },
+    [`POST ${HUB}/v1/workspaces`]: { status: 201, body: { workspace: { ...made, login_from: null, claude_api_key: true }, runner: {}, thread_id: "th_new", task_id: "tk_1" } },
+    [`GET ${HUB}/v1/workspaces/ws_new`]: { body: { ...made, login_from: null, claude_api_key: true } },
+  };
+};
+const puts = (app: { requests(): unknown[] }, path: string) => (app.requests() as Req[]).filter((r) => r.method === "PUT" && r.url === `${HUB}${path}`);
+
+for (const [size, at] of [["wide", wide], ["phone", phone]] as const) {
+  test(`oh-my-pi on a Claude API key (${size}): saved once, never shown, and the workspace binds it with no sign-in copy`, async () => {
+    const app = await open("../App.tsx", at(keyHub(false)));
+    await app.press("id:workspaces-open");
+    await app.press("id:workspace-new");
+    await app.waitFor("id:workspace-name");
+    await app.waitUntil(() => signinState(app, "claude") === "Claude: Connected");
+    // Claude Code (the default) has no key choice: it runs on the Claude plan's sign-in.
+    expect(app.shows("id:workspace-models")).toBe(false);
+    await app.press("id:workspace-agent-omp");
+    await app.waitFor("id:workspace-models");
+    expect(app.accessibility("id:models-chatgpt")?.selected).toBe(true);
+    // Nothing is asked of the hub's credentials until the key is chosen.
+    expect((app.requests() as Req[]).some((r) => r.url === `${HUB}/v1/secrets`)).toBe(false);
+    await app.press("id:models-claude-key");
+    await app.waitUntil(() => app.accessibility("id:models-claude-key")?.selected === true);
+    await app.waitFor("text:No Claude API key saved yet. Paste one below; it is saved once and never shown again.");
+    await app.waitFor("text:oh-my-pi runs Claude models on your Claude API key, billed per use by Anthropic. This never uses your Claude plan: Claude Code needs the Claude sign-in instead. A workspace on the key copies and borrows none of your sign-ins, and Claude Code's sign-in is off in it.");
+    // The ChatGPT sign-in line gives way to the key's.
+    expect(app.shows("id:agent-signin")).toBe(false);
+    // An API key is saved, sealed by the hub; the page shows its last four characters only.
+    await app.type("id:claude-key-input", KEY);
+    await app.press("id:claude-key-save");
+    await app.waitFor("text:Your Claude API key is saved (ends in WXYZ).");
+    const put = puts(app, "/v1/secrets/anthropic-key");
+    expect(put.length).toBe(1);
+    expect(JSON.parse(put[0].body ?? "{}")).toEqual({ kind: "agent_api_key", value: KEY });
+    expect(app.shows("id:claude-key-input")).toBe(false);
+    expect(app.texts().some((t) => t.includes("abcdefghijklmnop"))).toBe(false);
+    await app.waitFor("id:claude-key-replace");
+    // The workspace: the key's binding, the task on omp, and no sign-in copied or borrowed.
+    await app.type("id:workspace-name", "footer");
+    await app.type("id:workspace-prompt", "Fix the footer");
+    await app.press("id:workspace-create");
+    await app.waitFor("id:workspace-page-ws_new");
+    const sent = posts(app, "/v1/workspaces");
+    expect(sent.length).toBe(1);
+    expect(JSON.parse(sent[0].body ?? "{}")).toEqual({
+      name: "footer",
+      egress: ["@claude-code", "@openai"],
+      task: { prompt: "Fix the footer", agent: "omp" },
+      credentials: { anthropic: keyBinding },
+    });
+    expect(sent[0].body?.includes("sk-ant")).toBe(false);
+  });
+}
+
+test("Teumi on a Claude API key already saved: no key typed, and back to ChatGPT copies the sign-in again", async () => {
+  const app = await open("../App.tsx", wide(keyHub(true)));
+  await app.press("id:workspaces-open");
+  await app.press("id:workspace-new");
+  await app.waitFor("id:workspace-name");
+  await app.waitUntil(() => signinState(app, "claude") === "Claude: Connected");
+  await app.press("id:workspace-agent-teumi");
+  await app.press("id:models-claude-key");
+  await app.waitFor("text:Your Claude API key is saved (ends in WXYZ).");
+  expect(app.shows("id:claude-key-input")).toBe(false);
+  // Replace offers the field again, and Keep puts it away.
+  await app.press("id:claude-key-replace");
+  await app.waitFor("id:claude-key-input");
+  await app.press("id:claude-key-keep");
+  await app.waitUntil(() => !app.shows("id:claude-key-input"));
+  await app.type("id:workspace-name", "teumi-key");
+  await app.press("id:workspace-create");
+  await app.waitUntil(() => posts(app, "/v1/workspaces").length === 1);
+  expect(JSON.parse(posts(app, "/v1/workspaces")[0].body ?? "{}")).toEqual({
+    name: "teumi-key",
+    egress: ["@claude-code", "@openai"],
+    credentials: { anthropic: keyBinding },
+  });
+  expect(puts(app, "/v1/secrets/anthropic-key").length).toBe(0);
+});
+
+test("on the key with none saved, create says to save it first, a plan token is refused, and nothing is sent", async () => {
+  const app = await open("../App.tsx", phone(keyHub(false)));
+  await app.press("id:workspaces-open");
+  await app.press("id:workspace-new");
+  await app.waitFor("id:workspace-name");
+  await app.press("id:workspace-agent-omp");
+  await app.press("id:models-claude-key");
+  await app.waitFor("text:No Claude API key saved yet. Paste one below; it is saved once and never shown again.");
+  await app.type("id:workspace-name", "footer");
+  await app.press("id:workspace-create");
+  await app.waitFor("text:Save your Claude API key first, or pick ChatGPT for this agent.");
+  expect(posts(app, "/v1/workspaces").length).toBe(0);
+  // A Claude plan token is refused before any request: the plan is Claude Code's only.
+  await app.type("id:claude-key-input", "sk-ant-oat01-abcdefghijklmnopqrstuvwxyz");
+  await app.press("id:claude-key-save");
+  await app.waitFor("text:That is a Claude plan sign-in token, not an API key. Make an API key in the Claude Console.");
+  expect(puts(app, "/v1/secrets/anthropic-key").length).toBe(0);
+  // Switching to Claude Code takes the key choice away: it runs on the Claude plan's sign-in.
+  await app.press("id:workspace-agent-claude-code");
+  await app.waitUntil(() => !app.shows("id:workspace-models"));
+  await app.waitFor("id:agent-signin");
+  expect(app.shows("id:claude-key")).toBe(false);
+});
+
+for (const [size, at] of [["wide", wide], ["phone", phone]] as const) {
+  test(`a workspace on a Claude API key (${size}) offers no Claude Code program and says why`, async () => {
+    const onKey = { ...home, workspace_id: "ws_key", name: "keyed", egress: [...CLAUDE, "api.openai.com", "auth.openai.com", "chatgpt.com"], machine_id: "mch_ws_key", claude_api_key: true };
+    const app = await open("../App.tsx", at({ [`GET ${HUB}/v1/workspaces`]: { body: { workspaces: [onKey, home] } }, [`GET ${HUB}/v1/workspaces/ws_key`]: { body: onKey } }));
+    await app.press("id:workspaces-open");
+    await app.press("id:workspace-ws_key");
+    await app.waitFor("id:workspace-claude-key");
+    await app.waitFor(
+      "text:This workspace runs Claude models on your Claude API key (oh-my-pi and Teumi, billed per use by Anthropic), so Claude Code's sign-in is off here. Claude Code runs on the Claude plan in a workspace without the key.",
+    );
+    for (const program of ["login", "setup-token", "status"]) expect(app.shows(`id:terminal-${program}`)).toBe(false);
+    await app.waitFor("id:workspace-models");
+    // A new task here runs oh-my-pi unless another agent is picked.
+    await app.waitUntil(() => app.accessibility("id:task-agent-omp")?.selected === true);
+  });
+}

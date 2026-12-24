@@ -15,7 +15,9 @@
 //                    accounts reach, M6-001c, or typed as owner/name; a branch from the repo's list
 //                    or typed; an optional issue), an optional task prompt and the agent (M4-009a:
 //                    Claude Code, the default, sent with the task; oh-my-pi, Codex or Teumi), with
-//                    whether its sign-in is ready. The sign-in workspace is `login_from`; "Sign-ins
+//                    whether its sign-in is ready (M4-009d: oh-my-pi and Teumi can instead run Claude
+//                    models on a Claude API key, saved once and never shown again; that workspace
+//                    gets the key's binding and no sign-in copy). The sign-in workspace is `login_from`; "Sign-ins
 //                    from" shows only when there are two to pick from. Repos bring the GitHub App
 //                    (`github: "github_app"`); egress is always both `@claude-code` and `@openai`.
 //                    A 429 is the account's queue: the workspace's page says its place.
@@ -42,19 +44,24 @@ import {
   agentSignin,
   ApiError,
   archiveWorkspace,
+  claudeKeyLine,
+  claudeKeyProblem,
   createWorkspace,
   DEFAULT_AGENT,
+  getClaudeKey,
   getSignins,
   getWorkspace,
   HOME_NAME,
   homeName,
   hub,
+  type KeyRead,
   listWorkspaces,
   ownWorkspaces,
   reaches,
   reachesClaude,
   reachesOpenAI,
   readDraft,
+  saveClaudeKey,
   session,
   SIGNIN_PROGRAM,
   type SigninKind,
@@ -64,10 +71,13 @@ import {
   startedNote,
   startTask,
   startWorkspace,
+  takesClaudeKey,
   type TerminalProgram,
   type ThreadLink,
   threadLinks,
+  usesClaudeKey,
   type Workspace,
+  type WorkspaceBody,
   workspaceBody,
   workspaceFailure,
   type WorkspaceForm,
@@ -242,6 +252,8 @@ const draft = {
   /** The workspace picked under "Sign-ins from", or "" for the page's own choice. */
   loginFrom: signal(""),
   agent: signal<AgentId>(DEFAULT_AGENT),
+  /** oh-my-pi or Teumi on the Claude API key rather than ChatGPT (M4-009d). */
+  claudeKey: signal(false),
 };
 /** Set on the way to the terminal: the next New workspace keeps the form. */
 let keepDraft = false;
@@ -254,6 +266,7 @@ const formOf = (): WorkspaceForm => ({
   prompt: draft.prompt(),
   loginFrom: draft.loginFrom(),
   agent: draft.agent(),
+  claudeKey: draft.claudeKey(),
 });
 function setForm(form: WorkspaceForm): void {
   draft.name.set(form.name);
@@ -268,8 +281,9 @@ function setForm(form: WorkspaceForm): void {
   draft.prompt.set(form.prompt);
   draft.loginFrom.set(form.loginFrom);
   draft.agent.set(form.agent || DEFAULT_AGENT);
+  draft.claudeKey.set(form.claudeKey === true);
 }
-const resetForm = () => setForm({ name: "", repos: [], prompt: "", loginFrom: "", agent: DEFAULT_AGENT });
+const resetForm = () => setForm({ name: "", repos: [], prompt: "", loginFrom: "", agent: DEFAULT_AGENT, claudeKey: false });
 
 /** What a sign-in row shows: connected, not connected, still being read, or unreadable. */
 type SigninState = "on" | "off" | "checking" | "unknown";
@@ -306,7 +320,7 @@ export function NewWorkspace() {
   keepDraft = false;
   const returned = pendingSignin;
   pendingSignin = null;
-  const { name, rows, prompt, loginFrom, agent } = draft;
+  const { name, rows, prompt, loginFrom, agent, claudeKey } = draft;
   const me = session()?.user?.id ?? null;
   /** The org's workspaces, and this device's last sign-in source. */
   const list = signal<Workspace[]>([]);
@@ -329,6 +343,13 @@ export function NewWorkspace() {
   const linkReady = signal(false);
   const linkOff = signal("");
   const linkNote = signal("");
+  /** The saved Claude API key (M4-009d), read once the key is chosen; the key typed (never kept
+   * past its save) and whether it is being replaced. */
+  const keyRead = signal<KeyRead>("idle");
+  const keyText = signal("");
+  const keyReplacing = signal(false);
+  const keySaving = signal(false);
+  const keyMessage = signal("");
   let alive = true;
   cleanup(() => {
     alive = false;
@@ -572,31 +593,59 @@ export function NewWorkspace() {
     />
   );
 
+  // ---- the Claude API key (M4-009d) ----
+  const onKey = () => usesClaudeKey({ agent: agent(), claudeKey: claudeKey() });
+  const readKey = async () => {
+    if (keyRead() === "checking") return;
+    keyRead.set("checking");
+    try {
+      const saved = await getClaudeKey();
+      if (alive) keyRead.set({ saved });
+    } catch {
+      if (alive) keyRead.set("unknown");
+    }
+  };
+  const chooseKey = (on: boolean) => {
+    claudeKey.set(on);
+    message.set("");
+    if (on && keyRead() === "idle") void readKey();
+  };
+  const keySaved = () => {
+    const read = keyRead();
+    return typeof read === "object" && !!read.saved;
+  };
+  const saveKey = async () => {
+    if (keySaving()) return;
+    const problem = claudeKeyProblem(keyText());
+    if (problem) {
+      keyMessage.set(problem);
+      return;
+    }
+    keyMessage.set("");
+    keySaving.set(true);
+    try {
+      const saved = await saveClaudeKey(keyText());
+      if (!alive) return;
+      keyText.set("");
+      keyReplacing.set(false);
+      keyRead.set({ saved });
+    } catch (error) {
+      if (alive) keyMessage.set(failure(error) || "Could not save the key. Try again.");
+    }
+    if (alive) keySaving.set(false);
+  };
+  // A form kept from before (a trip to GitHub) that was on the key reads it again.
+  if (onKey()) void readKey();
+
   // ---- creating ----
   const needs = () => agentSignin(agent());
-  const submit = async () => {
-    if (busy()) return;
-    const hasTask = !!prompt().trim();
-    const from = source();
-    const read = from ? reads()[from] : undefined;
-    const held = typeof read === "object" ? read : null;
-    // Tasks copy the sign-ins from the sign-in workspace: Claude Code needs the Claude one, the
-    // others the ChatGPT one. Unread (the hub could not say): send it, and the hub checks.
-    if (hasTask && (!from || (held && !held[needs()]))) {
-      message.set(`${agentLabel(agent())} needs your ${KIND_NAME[needs()]} sign-in first: press ${KIND_ACTION[needs()]} above.`);
-      return;
-    }
-    const copy = !from ? "" : !held ? from : hasTask ? from : held.claude || held.chatgpt ? from : "";
-    const built = workspaceBody({ ...formOf(), loginFrom: copy, agent: agent() });
-    if ("error" in built) {
-      message.set(built.error);
-      return;
-    }
+  /** Sends the create and opens the workspace (a 429: says its place here). */
+  const create = async (body: WorkspaceBody) => {
     message.set("");
     busy.set(true);
     try {
-      const result = await createWorkspace(built.body);
-      if (built.body.login_from) await Storage.setItem(LAST_LOGIN_KEY, built.body.login_from);
+      const result = await createWorkspace(body);
+      if (body.login_from) await Storage.setItem(LAST_LOGIN_KEY, body.login_from);
       const id = result.workspace?.workspace_id;
       if (id) {
         resetForm();
@@ -609,6 +658,41 @@ export function NewWorkspace() {
       if (alive) message.set(failure(error));
     }
     if (alive) busy.set(false);
+  };
+  const submit = async () => {
+    if (busy()) return;
+    const hasTask = !!prompt().trim();
+    if (onKey()) {
+      // On the key: no sign-in is copied or borrowed. Unread (the hub could not say): send it,
+      // and the hub checks the key is there.
+      const read = keyRead();
+      if (typeof read === "object" && !read.saved) {
+        message.set("Save your Claude API key first, or pick ChatGPT for this agent.");
+        return;
+      }
+      const built = workspaceBody({ ...formOf(), loginFrom: "", agent: agent(), claudeKey: true });
+      if ("error" in built) {
+        message.set(built.error);
+        return;
+      }
+      return create(built.body);
+    }
+    const from = source();
+    const read = from ? reads()[from] : undefined;
+    const held = typeof read === "object" ? read : null;
+    // Tasks copy the sign-ins from the sign-in workspace: Claude Code needs the Claude one, the
+    // others the ChatGPT one. Unread (the hub could not say): send it, and the hub checks.
+    if (hasTask && (!from || (held && !held[needs()]))) {
+      message.set(`${agentLabel(agent())} needs your ${KIND_NAME[needs()]} sign-in first: press ${KIND_ACTION[needs()]} above.`);
+      return;
+    }
+    const copy = !from ? "" : !held ? from : hasTask ? from : held.claude || held.chatgpt ? from : "";
+    const built = workspaceBody({ ...formOf(), loginFrom: copy, agent: agent(), claudeKey: false });
+    if ("error" in built) {
+      message.set(built.error);
+      return;
+    }
+    return create(built.body);
   };
   const removeRow = (key: number) => {
     const left = rows().filter((r) => r.key !== key);
@@ -811,19 +895,99 @@ export function NewWorkspace() {
 
         <View class="gap-2">
           <Text class="text-meta font-medium text-muted-foreground">Agent</Text>
-          <AgentPicker testID="workspace-agent" picked={agent()} onPick={(id) => agent.set(id)} />
-          <View testID="agent-signin" class="gap-2">
-            <Text testID="agent-signin-line" class={stateOf(needs()) === "off" ? "text-meta text-attention" : "text-meta text-muted-foreground"}>
-              {stateOf(needs()) === "on"
-                ? `Ready: ${agentLabel(agent())} runs on your ${needs() === "claude" ? "Claude plan" : "ChatGPT"} sign-in.`
-                : stateOf(needs()) === "off"
-                  ? `${agentLabel(agent())} needs your ${KIND_NAME[needs()]} sign-in.`
-                  : stateOf(needs()) === "unknown"
-                    ? `Could not check your ${KIND_NAME[needs()]} sign-in; the hub checks it when you create.`
-                    : `Checking your ${KIND_NAME[needs()]} sign-in…`}
-            </Text>
-            {() => (stateOf(needs()) === "off" ? signinButton(needs(), "agent-signin-go") : null)}
-          </View>
+          <AgentPicker
+            testID="workspace-agent"
+            picked={agent()}
+            onPick={(id) => {
+              agent.set(id);
+              if (claudeKey() && takesClaudeKey(id) && keyRead() === "idle") void readKey();
+            }}
+          />
+          <If when={takesClaudeKey(agent())}>
+            <View testID="workspace-models" role="radiogroup" accessibilityLabel="Models" class="flex-row flex-wrap gap-2">
+              <Button
+                testID="models-chatgpt"
+                size="sm"
+                label="ChatGPT sign-in"
+                variant={onKey() ? "secondary" : "primary"}
+                selected={!onKey()}
+                onPress={() => chooseKey(false)}
+              />
+              <Button
+                testID="models-claude-key"
+                size="sm"
+                label="Claude models with an API key (billed per use by Anthropic)"
+                variant={onKey() ? "primary" : "secondary"}
+                selected={onKey()}
+                onPress={() => chooseKey(true)}
+              />
+            </View>
+          </If>
+          <If when={onKey()}>
+            <View testID="claude-key" class="gap-2">
+              <Text testID="claude-key-state" class={typeof keyRead() === "object" && !keySaved() ? "text-meta text-attention" : "text-meta text-muted-foreground"}>
+                {claudeKeyLine(keyRead())}
+              </Text>
+              <If when={typeof keyRead() === "object" && (!keySaved() || keyReplacing())}>
+                <View class="gap-2">
+                  <Input
+                    testID="claude-key-input"
+                    value={keyText()}
+                    onChange={(e: { value: string }) => keyText.set(e.value)}
+                    onSubmit={() => void saveKey()}
+                    masked
+                    autoComplete="off"
+                    autoCorrect={false}
+                    autoCapitalize="none"
+                    placeholder="sk-ant-api03-…"
+                    accessibilityLabel="Claude API key"
+                    class="h-9 max-wide:h-11 rounded-md border border-border bg-raised px-3 font-mono text-body max-wide:text-input text-foreground placeholder:text-muted-foreground focus:border-border-strong"
+                  />
+                  <View class="flex-row flex-wrap gap-2">
+                    <Button testID="claude-key-save" size="sm" variant="primary" label="Save key" busy={keySaving()} disabled={keySaving()} onPress={() => void saveKey()} />
+                    <If when={keyReplacing()}>
+                      <Button
+                        testID="claude-key-keep"
+                        size="sm"
+                        variant="ghost"
+                        label="Keep the saved key"
+                        onPress={() => {
+                          keyReplacing.set(false);
+                          keyText.set("");
+                          keyMessage.set("");
+                        }}
+                      />
+                    </If>
+                  </View>
+                </View>
+              </If>
+              <If when={keySaved() && !keyReplacing()}>
+                <Button testID="claude-key-replace" size="sm" variant="ghost" class="self-start" label="Replace the key" onPress={() => keyReplacing.set(true)} />
+              </If>
+              <If when={keyMessage()}>
+                <Text testID="claude-key-message" class="text-meta text-destructive">
+                  {keyMessage()}
+                </Text>
+              </If>
+              <Meta testID="claude-key-note">
+                {`${agentLabel(agent())} runs Claude models on your Claude API key, billed per use by Anthropic. This never uses your Claude plan: Claude Code needs the Claude sign-in instead. A workspace on the key copies and borrows none of your sign-ins, and Claude Code's sign-in is off in it.`}
+              </Meta>
+            </View>
+          </If>
+          <If when={!onKey()}>
+            <View testID="agent-signin" class="gap-2">
+              <Text testID="agent-signin-line" class={stateOf(needs()) === "off" ? "text-meta text-attention" : "text-meta text-muted-foreground"}>
+                {stateOf(needs()) === "on"
+                  ? `Ready: ${agentLabel(agent())} runs on your ${needs() === "claude" ? "Claude plan" : "ChatGPT"} sign-in.`
+                  : stateOf(needs()) === "off"
+                    ? `${agentLabel(agent())} needs your ${KIND_NAME[needs()]} sign-in.`
+                    : stateOf(needs()) === "unknown"
+                      ? `Could not check your ${KIND_NAME[needs()]} sign-in; the hub checks it when you create.`
+                      : `Checking your ${KIND_NAME[needs()]} sign-in…`}
+              </Text>
+              {() => (stateOf(needs()) === "off" ? signinButton(needs(), "agent-signin-go") : null)}
+            </View>
+          </If>
           <Meta>Every new workspace reaches both Claude's and OpenAI's hosts, so either sign-in works there. The agent picks only what runs the task.</Meta>
         </View>
 
@@ -919,8 +1083,12 @@ export function WorkspacePage(props: { id: string }) {
     archiving.set(false);
     busy.set(false);
   };
-  /** The agent a new task here runs when none is picked: Claude Code where its hosts are allowed. */
-  const pickedAgent = (): AgentId => taskAgent() || (reachesClaude(workspace()) ? "claude-code" : "omp");
+  /** On a Claude API key (M4-009d): Claude Code's sign-in is off here, and oh-my-pi and Teumi run
+   * Claude models on the key. */
+  const onKey = () => workspace()?.claude_api_key === true;
+  /** The agent a new task here runs when none is picked: Claude Code where its hosts are allowed
+   * and the workspace is not on a Claude API key, else oh-my-pi. */
+  const pickedAgent = (): AgentId => taskAgent() || (reachesClaude(workspace()) && !onKey() ? "claude-code" : "omp");
   const newTask = async () => {
     const w = workspace();
     if (taskBusy() || !w) return;
@@ -973,17 +1141,24 @@ export function WorkspacePage(props: { id: string }) {
           testID="workspace-claude"
           footer={<Meta class="px-4">Only the person who made this workspace can open these. Sign in first, then save the sign-in for tasks.</Meta>}
         >
-          <If when={!!workspace() && !running()}>
+          <If when={onKey()}>
+            <View class="px-4 py-3">
+              <Note testID="workspace-claude-key">
+                This workspace runs Claude models on your Claude API key (oh-my-pi and Teumi, billed per use by Anthropic), so Claude Code's sign-in is off here. Claude Code runs on the Claude plan in a workspace without the key.
+              </Note>
+            </View>
+          </If>
+          <If when={!onKey() && !!workspace() && !running()}>
             <View class="px-4 py-3">
               <Note>Start the workspace to sign in to Claude Code here.</Note>
             </View>
           </If>
-          <If when={running() && !reachesClaude(workspace())}>
+          <If when={!onKey() && running() && !reachesClaude(workspace())}>
             <View class="px-4 py-3">
               <Note>This workspace can't reach Claude's sign-in. New workspaces reach both; sign in from New workspace.</Note>
             </View>
           </If>
-          <If when={running() && reachesClaude(workspace())}>
+          <If when={!onKey() && running() && reachesClaude(workspace())}>
             <Each of={PROGRAMS}>
               {(p) => (
                 <ListRow
@@ -1093,6 +1268,9 @@ export function WorkspacePage(props: { id: string }) {
           <Fact label="State" value={presence().label} />
           <Fact label="Size" value={workspace()?.instance ?? "—"} />
           <Fact testID="workspace-login-from" label="Sign-in from" value={nameOf(workspace()?.login_from) || "None"} />
+          <If when={onKey()}>
+            <Fact testID="workspace-models" label="Claude models" value="On your Claude API key" />
+          </If>
           <Fact label="Allowed hosts" value={(workspace()?.egress ?? []).join(", ") || "None"} />
           <Fact label="Image" value={workspace()?.image_tag ?? "Default"} />
           <Fact label="Made" value={created() || "—"} />

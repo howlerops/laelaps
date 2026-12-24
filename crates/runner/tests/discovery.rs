@@ -1044,3 +1044,182 @@ fn the_claude_adapter_in_a_workspace_runs_on_the_key_at_the_edge_and_never_on_a_
     let cmd = harness::spawn_command_in(HostMode::Local, &claude, Path::new("/tmp"));
     assert!(env_changes(&cmd).is_empty());
 }
+
+/// The arguments of a sandbox spawn after `sudo`'s own, as strings.
+fn spawn_args(cmd: &Command) -> Vec<String> {
+    cmd.get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect()
+}
+
+#[test]
+fn edge_keys_name_providers_and_never_hold_a_key() {
+    use runner::harness::EdgeKeys;
+    assert_eq!(harness::EDGE_KEYS_ENV, "SM_EDGE_KEYS");
+    assert!(EdgeKeys::parse("anthropic").anthropic);
+    assert!(EdgeKeys::parse(" openai , anthropic ").anthropic);
+    for other in [
+        "",
+        "openai",
+        "anthropic-x",
+        "Anthropic",
+        "sk-ant-api03-xxxx",
+    ] {
+        assert!(!EdgeKeys::parse(other).anthropic, "{other}");
+    }
+    assert_eq!(EdgeKeys::default(), EdgeKeys { anthropic: false });
+}
+
+#[test]
+fn with_a_claude_api_key_at_the_edge_omp_and_teumi_run_claude_models_on_it_and_never_on_the_plan() {
+    use runner::harness::EdgeKeys;
+    use runner::host::HostMode;
+    let key = EdgeKeys { anthropic: true };
+    let placeholder = runner::claude_code::KEY_PLACEHOLDER;
+    // Not shaped like a Claude OAuth token (omp's and Teumi's Claude Code path is `sk-ant-oat`).
+    assert!(!placeholder.contains("sk-ant"));
+    let omp = Found {
+        harness: "omp",
+        program: PathBuf::from("/usr/local/bin/omp"),
+        args: strings(&["acp"]),
+    };
+    let cmd = harness::spawn_command_with(HostMode::Sandbox, &omp, Path::new("/workspace"), key);
+    let args = spawn_args(&cmd);
+    let at = args
+        .iter()
+        .position(|a| a == "/usr/local/bin/omp")
+        .expect("omp in the command");
+    assert_eq!(
+        args[at + 1..],
+        strings(&["acp", "--model", harness::OMP_ANTHROPIC_MODEL])
+    );
+    assert_eq!(harness::OMP_ANTHROPIC_MODEL, "anthropic/claude-opus-5-5");
+    let env = env_changes(&cmd);
+    assert!(
+        env.contains(&("ANTHROPIC_API_KEY".to_owned(), Some(placeholder.to_owned()))),
+        "{env:?}"
+    );
+    let teumi = Found {
+        harness: "teumi",
+        program: PathBuf::from("/usr/local/bin/teumi"),
+        args: strings(&["acp"]),
+    };
+    let cmd = harness::spawn_command_with(HostMode::Sandbox, &teumi, Path::new("/workspace"), key);
+    let args = spawn_args(&cmd);
+    assert_eq!(args.last().map(String::as_str), Some("acp"), "{args:?}");
+    let teumi_env = env_changes(&cmd);
+    assert!(teumi_env.contains(&("ANTHROPIC_API_KEY".to_owned(), Some(placeholder.to_owned()))));
+    // Teumi's anthropic provider, not its chatgpt default.
+    assert!(teumi_env.contains(&(
+        "TEUMI_DEFAULT_PROVIDER".to_owned(),
+        Some("anthropic".to_owned())
+    )));
+    assert!(!teumi_env.contains(&(
+        "TEUMI_DEFAULT_PROVIDER".to_owned(),
+        Some("chatgpt".to_owned())
+    )));
+    for env in [&env, &teumi_env] {
+        // Never the plan: the Claude Code token and any other Anthropic credential or endpoint
+        // are removed, the config dir is the driven one, and no real key is anywhere.
+        for removed in [harness::CLAUDE_TOKEN_ENV]
+            .into_iter()
+            .chain(harness::ANTHROPIC_OVERRIDE_ENV)
+        {
+            assert!(
+                env.contains(&(removed.to_owned(), None)),
+                "{removed}: {env:?}"
+            );
+        }
+        assert!(env.contains(&(
+            "CLAUDE_CONFIG_DIR".to_owned(),
+            Some(harness::DRIVEN_CLAUDE_CONFIG_DIR.to_owned())
+        )));
+        assert!(
+            env.iter()
+                .filter_map(|(_, v)| v.as_deref())
+                .all(|v| !v.contains("sk-ant-") && !v.starts_with("/home/harness/.claude")),
+            "{env:?}"
+        );
+    }
+    // The key changes nothing for the other agents, and Claude Code keeps its own sign-in path.
+    let codex = Found {
+        harness: "codex",
+        program: PathBuf::from("/usr/local/bin/codex-acp"),
+        args: Vec::new(),
+    };
+    let with = env_changes(&harness::spawn_command_with(
+        HostMode::Sandbox,
+        &codex,
+        Path::new("/workspace"),
+        key,
+    ));
+    let without = env_changes(&harness::spawn_command_with(
+        HostMode::Sandbox,
+        &codex,
+        Path::new("/workspace"),
+        EdgeKeys::default(),
+    ));
+    assert_eq!(with, without);
+    let claude_code = Found {
+        harness: harness::CLAUDE_CODE,
+        program: PathBuf::from("/usr/local/bin/claude"),
+        args: Vec::new(),
+    };
+    let cmd = harness::spawn_command_with(
+        HostMode::Sandbox,
+        &claude_code,
+        Path::new("/workspace"),
+        key,
+    );
+    assert!(
+        !env_changes(&cmd)
+            .iter()
+            .any(|(k, _)| k == "ANTHROPIC_API_KEY"),
+        "the claude-code harness sets its own auth"
+    );
+    // On a person's own machine the key changes nothing.
+    let cmd = harness::spawn_command_with(HostMode::Local, &omp, Path::new("/tmp"), key);
+    assert!(env_changes(&cmd).is_empty());
+    assert_eq!(spawn_args(&cmd), strings(&["acp"]));
+}
+
+#[test]
+fn without_a_key_at_the_edge_omp_and_teumi_keep_their_chatgpt_sign_in() {
+    use runner::harness::EdgeKeys;
+    use runner::host::HostMode;
+    let none = EdgeKeys::default();
+    for (name, program, provider) in [
+        ("omp", "/usr/local/bin/omp", None),
+        ("teumi", "/usr/local/bin/teumi", Some("chatgpt")),
+    ] {
+        let found = Found {
+            harness: name,
+            program: PathBuf::from(program),
+            args: strings(&["acp"]),
+        };
+        let cmd =
+            harness::spawn_command_with(HostMode::Sandbox, &found, Path::new("/workspace"), none);
+        assert_eq!(
+            spawn_args(&cmd).last().map(String::as_str),
+            Some("acp"),
+            "{name}: no --model"
+        );
+        let env = env_changes(&cmd);
+        assert!(
+            !env.iter().any(|(k, _)| k == "ANTHROPIC_API_KEY"),
+            "{name}: {env:?}"
+        );
+        assert_eq!(
+            env.iter()
+                .find(|(k, _)| k == "TEUMI_DEFAULT_PROVIDER")
+                .and_then(|(_, v)| v.as_deref()),
+            provider,
+            "{name}"
+        );
+        assert_eq!(
+            harness::sandbox_env_for(name, none),
+            harness::sandbox_env(name)
+        );
+        assert!(harness::sandbox_args(name, none).is_empty());
+    }
+}

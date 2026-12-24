@@ -46,6 +46,9 @@ pub const MAX_SECRETS_PER_ORG: i64 = 200;
 /// Rows one cron run re-wraps during a master key rotation.
 pub const REWRAP_BATCH: i64 = 200;
 
+/// What a Claude plan OAuth token starts with (`sk-ant-oat…`): refused as an `agent_api_key`.
+pub const CLAUDE_PLAN_TOKEN: &str = "sk-ant-oat";
+
 /// The kinds of credential, and whether each is stored as a sealed value.
 pub const KINDS: &[(&str, bool)] = &[
     ("github_token", true),
@@ -319,6 +322,13 @@ async fn put(
             return Err(ApiError::invalid_request(format!(
                 "value is longer than {MAX_VALUE_BYTES} bytes"
             )));
+        }
+        // M4-009d: a Claude plan token (`claude setup-token`'s) is never an agent's API key; the
+        // plan's sign-in is Claude Code's only.
+        if kind == "agent_api_key" && value.contains(CLAUDE_PLAN_TOKEN) {
+            return Err(ApiError::invalid_request(
+                "that is a Claude plan sign-in token, not an API key: agents other than Claude Code never run on the Claude plan; make an API key in the Claude Console",
+            ));
         }
         let keys = need_keys(keys)?;
         let aad = row_aad(&caller.org_id, name, version);

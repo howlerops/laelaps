@@ -22,7 +22,9 @@ use crate::workspace_do::{InstanceType, WorkspaceControl};
 pub const EGRESS_LIMIT: usize = 64;
 const NAME_MAX: usize = 64;
 const COLUMNS: &str = "id, org_id, name, status, instance, egress, run_state, queued_at, \
-    image_tag, created_at, repos, launch_thread_id, owner_user_id, login_from, borrows_chatgpt";
+    image_tag, created_at, repos, launch_thread_id, owner_user_id, login_from, borrows_chatgpt, \
+    EXISTS (SELECT 1 FROM workspace_credentials c WHERE c.org_id = workspaces.org_id \
+    AND c.workspace_id = workspaces.id AND c.host = 'api.anthropic.com') AS claude_api_key";
 
 fn db_failure(error: DbError) -> ApiError {
     if error.to_string().contains("UNIQUE") {
@@ -223,6 +225,9 @@ fn to_json(row: &crate::db::Row) -> Value {
         "login_from": row.get("login_from"),
         // Whether it also borrows that workspace's ChatGPT session (M4-009b).
         "borrows_chatgpt": super::login::flag(row.get("borrows_chatgpt")),
+        // Whether it runs Claude models on a Claude API key bound on api.anthropic.com, and so
+        // never on the Claude plan's sign-in (M4-009d).
+        "claude_api_key": super::login::flag(row.get("claude_api_key")),
     })
 }
 
@@ -410,6 +415,18 @@ where
     // A copy of the caller's Claude login from another of their workspaces (M4-008c): theirs to
     // ask for only. The route checked that the source holds one.
     let login_from = super::login::parse(body.get("login_from"))?;
+    // M4-009d: the Claude plan's sign-in or a Claude API key, never both. Checked before the
+    // source is: a task with no agent here runs omp (or, with login_from, which is refused with a
+    // key anyway, Claude Code).
+    super::claude_key::plan_or_key(
+        login_from.is_some(),
+        body.get("task")
+            .and_then(|task| task.get("agent"))
+            .and_then(Value::as_str),
+        credentials
+            .iter()
+            .any(|(_, binding)| binding.host() == super::claude_key::ANTHROPIC_HOST),
+    )?;
     // M4-009b: a source with a ChatGPT sign-in lends it too.
     let borrows_chatgpt = login_from.is_some() && logins.is_some_and(|k| k.chatgpt);
     let copies_claude = login_from.is_some() && logins.is_none_or(|k| k.claude);

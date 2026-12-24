@@ -549,7 +549,9 @@ pub async fn checked_many(
 
 /// `PUT /v1/workspaces/{id}/credentials/{binding}` `{host, paths, header, format?, source}`:
 /// creates (`201`) or replaces (`200`) a binding. The named org credential must exist. Admin;
-/// audited. Takes effect at the workspace's next start or wake.
+/// audited. Takes effect at the workspace's next start or wake. A binding on `api.anthropic.com`
+/// (a Claude API key) is refused on a workspace that copies a sign-in or waits to launch a
+/// `claude-code` task (M4-009d, `workspaces::claude_key`); the route also asks the workspace's DO.
 #[allow(clippy::too_many_arguments)]
 pub async fn put(
     db: &impl Db,
@@ -562,6 +564,10 @@ pub async fn put(
 ) -> Result<(u16, Value), ApiError> {
     check(db, caller, workspace_id).await?;
     let binding = checked(db, caller, binding_id, body).await?;
+    // M4-009d: a Claude API key never joins the Claude plan's sign-in in one workspace.
+    if binding.host() == crate::workspaces::claude_key::ANTHROPIC_HOST {
+        crate::workspaces::claude_key::check_binding_add(db, &caller.org_id, workspace_id).await?;
+    }
     store(
         db,
         caller,

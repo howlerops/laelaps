@@ -5,9 +5,12 @@
 //! first task of a thread on its sandbox machine ([`launch`], M4-007b). Its owner can sign in to
 //! Claude Code with their own account in its terminal ([`terminal`], M4-008b), and a new workspace can
 //! start with a copy of that login, which tasks then run Claude Code on ([`login`], M4-008c).
+//! oh-my-pi and Teumi can instead run Claude models on a Claude API key, never beside the Claude
+//! plan's sign-in ([`claude_key`], M4-009d).
 //! The routes are served by the A2A Worker (`workspace_do::routes`), for the hub's bundle size.
 
 pub mod admission;
+pub mod claude_key;
 pub mod create;
 pub mod launch;
 pub mod login;

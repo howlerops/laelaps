@@ -297,3 +297,42 @@ fn another_org_cannot_see_or_open_and_a_rotation_rewraps_every_row() {
         (0, 3)
     );
 }
+
+#[test]
+fn a_claude_plan_token_is_never_saved_as_an_agents_api_key() {
+    // M4-009d: oh-my-pi and Teumi run Claude models on an API key; the plan's sign-in is Claude
+    // Code's only, so its token never goes in as one.
+    let db = Fake::new();
+    let owner = seed_org(&db, "org_a", "usr_owner");
+    let admin = session(&db, &owner, "admin");
+    let k = keys(1, None);
+    let plan =
+        json!({ "kind": "agent_api_key", "value": "sk-ant-oat01-abcdefghijklmnopqrstuvwxyz" });
+    let error = call(
+        &db,
+        Some(&k),
+        &admin,
+        "PUT",
+        "/v1/secrets/anthropic-key",
+        plan,
+    )
+    .expect_err("a plan token");
+    assert_eq!((error.status, error.code), (400, "invalid_request"));
+    assert!(error.message.contains("Claude plan"), "{}", error.message);
+    assert!(!error.message.contains("abcdefghij"), "{}", error.message);
+    assert!(dump(&db, "org_secrets").is_empty());
+    // An API key goes in, sealed; its last four characters are all that come back.
+    let key = json!({ "kind": "agent_api_key", "value": "sk-ant-api03-abcdefghijklmnopWXYZ" });
+    let (status, saved) = call(
+        &db,
+        Some(&k),
+        &admin,
+        "PUT",
+        "/v1/secrets/anthropic-key",
+        key,
+    )
+    .expect("an API key");
+    assert_eq!(status, 201);
+    assert_eq!(saved["secret"]["hint"], "WXYZ");
+    assert!(!saved.to_string().contains("abcdefghijklmnop"));
+}

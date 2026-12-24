@@ -1,4 +1,4 @@
-# oh-my-pi, Codex and Teumi in a cloud workspace (M4-009a, M4-009b)
+# oh-my-pi, Codex and Teumi in a cloud workspace (M4-009a, M4-009b, M4-009d)
 
 Besides Claude Code (docs/ops/harness-login.md), a cloud workspace runs three more agents as
 first-class harnesses, each signed in once, in that workspace's own terminal, with the
@@ -28,6 +28,78 @@ New workspace with the form kept. Under the agent picker the page says whether t
 sign-in is ready (Claude Code needs Claude's, the others ChatGPT's) and offers that sign-in there.
 Copies then run Claude Code on the copied Claude token, and Codex, Teumi and oh-my-pi on the
 borrowed ChatGPT sign-in. The Claude plan's sign-in stays Claude Code's only.
+
+## Claude models on a Claude API key (M4-009d)
+
+Jacob's ask (2026-12-23): oh-my-pi and Teumi should run Claude models too. The Claude plan's
+sign-in stays Claude Code's only (harness-login.md, "What the terms allow"), so they run them on a
+Claude API key the owner adds himself, billed per use by Anthropic. Never through omp's or Teumi's
+own Claude Code OAuth paths.
+
+**The rule: a workspace runs on the Claude plan or on a Claude API key, never both.** The outbound
+handler injects a binding by host: on `api.anthropic.com` it drops the request's own
+`authorization` and `x-api-key` and sets the bound key. A key bound there in a workspace that
+also holds or copies the plan's sign-in would turn Claude Code's plan requests into API-key
+requests without a word. The hub enforces it (crates/hub/src/workspaces/claude_key.rs):
+
+| Where | Refused |
+| --- | --- |
+| `POST /v1/workspaces` | a `credentials` binding on `api.anthropic.com` with `login_from` (`400`, before the source's DO is asked), or beside a `claude-code` task (`400`); nothing is written |
+| `PUT /v1/workspaces/{id}/credentials/{binding}` on `api.anthropic.com` | a workspace with `login_from` or a pending `claude-code` task (`400`); one whose own Workspace DO holds a saved `setup-token` sign-in (`409`; `502` when it cannot say) |
+| the terminal of a workspace with such a binding | `login`, `setup-token`, `claude`, `continue` (`400`); the ChatGPT programs and `status`, `logout`, `forget-token` still run |
+| `PUT /v1/secrets/{name}` kind `agent_api_key` | a Claude plan token (`sk-ant-oat…`, `400`); the app refuses it before sending |
+
+**The ChatGPT borrow (M4-009b) in key mode: none.** It rides on `login_from`, and a workspace on
+the key has no `login_from`, so it copies no Claude token and borrows no ChatGPT session. Its
+oh-my-pi and Teumi run on the key. (Its own `codex-login` in its terminal still works for Codex.)
+New workspace says so beside the choice.
+
+**How the runner learns it.** Every start and wake of a workspace with a binding on
+`api.anthropic.com` gives the runner `SM_EDGE_KEYS=anthropic` (crates/hub workspace_do/credential.rs
+`with_repos`, next to `SM_REPOS`; a provider's name, never a key, so the Workspace DO's
+`keyShaped` check passes it). The runner (`harness::EdgeKeys`, `sandbox_env_for`,
+`sandbox_args`, crates/runner/src/harness/mod.rs) then starts:
+
+| Agent | Without the key (as before) | With `SM_EDGE_KEYS=anthropic` |
+| --- | --- | --- |
+| oh-my-pi | `omp acp`, ChatGPT (`openai-codex`) | `omp acp --model anthropic/claude-opus-5-5` with `ANTHROPIC_API_KEY=<placeholder>`; `ANTHROPIC_OAUTH_TOKEN`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL` removed |
+| Teumi | `teumi acp`, `TEUMI_DEFAULT_PROVIDER=chatgpt` | `teumi acp`, `TEUMI_DEFAULT_PROVIDER=anthropic`, `ANTHROPIC_API_KEY=<placeholder>`, the same three removed |
+| Codex, `claude`, `claude-code` | unchanged | unchanged |
+
+The placeholder is `claude_code::KEY_PLACEHOLDER` (`sm-placeholder-injected-by-outbound-handler`),
+which the outbound handler replaces with the bound key. Both agents send an API key as
+`x-api-key`, and neither takes its Claude Code path for it: omp switches to Claude Code's OAuth
+profile only for a key containing `sk-ant-oat` (pi-catalog 19.6.1 utils.ts `isAnthropicOAuthToken`;
+it reads `ANTHROPIC_OAUTH_TOKEN` before `ANTHROPIC_API_KEY`, pi-ai registry/hooks/env.ts, hence the
+removal), Teumi's `AnthropicProvider::new` sends only `x-api-key` (teumi-providers 0.1.8
+anthropic.rs). The model: omp's own default for its `anthropic` provider (`default-model` in
+pi-catalog compat/rules/providers/anthropic.kdl), named with `--model` so an `openai-codex` sign-in
+in the same workspace does not win omp's own pick; Teumi's engine default (`claude-sonnet-5-5`,
+teumi-core `EngineConfig::default`).
+
+**In the app.** New workspace, with oh-my-pi or Teumi picked, offers "ChatGPT sign-in" or
+"Claude models with an API key (billed per use by Anthropic)". The key choice reads the saved key
+(`GET /v1/secrets`: names and last four characters only), lets the owner paste one once in a masked
+field (`PUT /v1/secrets/anthropic-key {kind: "agent_api_key", value}` with an Idempotency-Key;
+admin), never shows it again (only "ends in WXYZ", and "Replace the key"), and makes the workspace
+with `"credentials": {"anthropic": {"host": "api.anthropic.com", "paths": ["/v1/*"], "header":
+"x-api-key", "source": "org_credential:anthropic-key"}}` and no `login_from`. The page says this
+never uses the Claude plan and that Claude Code needs the Claude sign-in instead. A workspace's
+page shows `claude_api_key: true` as "Claude models: On your Claude API key", offers no Claude Code
+program and defaults a new task to oh-my-pi.
+
+**Residual risks.**
+- Teumi's `anthropic` provider prefers a Claude subscription sign-in saved at
+  `~/.teumi/auth/anthropic.json` over the key, and follows that file while it runs
+  (teumi-providers factory.rs `provider_from_env_with`, `following_stored_sign_in`). Laelaps never
+  makes it: `teumi-login` always passes `--provider chatgpt`, and Teumi's app, whose `/auth` would
+  make it, is not in the image. Likewise omp's `anthropic` OAuth in its store: there is no
+  `omp login anthropic` program. If either existed, the edge would still put the key in place of
+  its `authorization`, but the request would carry Claude Code's headers. Not checked at runtime.
+- The key is the org's (`org_secrets`), as every org credential: any admin may bind it.
+- Not run: a real omp or Teumi task on a real key (it needs Jacob's key and his go), so whether
+  omp 19.6.1's ACP `session/new` honours `--model` as the launch path does, and the exact model ids
+  Anthropic serves, are read from source only.
 
 ## How a sign-in goes
 
@@ -67,7 +139,8 @@ stores the same credential under `openai-codex`.
 ## What never happens
 
 - **No Claude plan through another agent.** The Claude plan sign-in runs only through the
-  unmodified Claude Code (harness-login.md). No terminal program signs in to Anthropic with
+  unmodified Claude Code (harness-login.md); omp and Teumi run Claude models only on a Claude
+  API key at the edge, never in a workspace with the plan's sign-in (M4-009d, above). No terminal program signs in to Anthropic with
   omp's `anthropic` or Teumi's default provider: `teumi-login` always passes
   `--provider chatgpt`, and there is no `omp login anthropic` program. The terminal gives the
   other agents' programs an environment with no `CLAUDE_CONFIG_DIR`, no `CLAUDE_CODE_OAUTH_TOKEN`

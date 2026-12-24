@@ -239,7 +239,8 @@ pub const CLAUDE_TOKEN_ENV: &str = "CLAUDE_CODE_OAUTH_TOKEN";
 /// in the workspace terminal landed. Codex takes `CODEX_HOME`; omp keeps `~/.omp` and Teumi
 /// `~/.teumi` and `~/.config/teumi` under `HOME` with nothing set. Teumi defaults to its
 /// Anthropic provider, which in a workspace would mean a Claude login it must never have, so it
-/// is pointed at the ChatGPT sign-in (`TEUMI_DEFAULT_PROVIDER`, teumi-cli config.rs).
+/// is pointed at the ChatGPT sign-in (`TEUMI_DEFAULT_PROVIDER`, teumi-cli config.rs). With a Claude
+/// API key at the edge, omp and Teumi get [`sandbox_env_for`] instead (M4-009d).
 ///
 /// `claude` (the ACP adapter on the Agent SDK, M1A-017a) runs on the workspace's model key at
 /// the edge, never on a sign-in: `ANTHROPIC_API_KEY` is the placeholder
@@ -258,6 +259,80 @@ pub fn sandbox_env(harness: &str) -> &'static [(&'static str, &'static str)] {
     }
 }
 
+/// The variable the hub names, at every start and wake of a cloud workspace, the model keys its
+/// outbound handler injects (M4-009d, `workspaces::claude_key::EDGE_KEYS_ENV` in the hub): a
+/// comma-separated list of providers, `anthropic` for a Claude API key bound on
+/// `api.anthropic.com`. It names a provider, never holds a key.
+pub const EDGE_KEYS_ENV: &str = "SM_EDGE_KEYS";
+
+/// The model keys a cloud workspace's outbound handler injects ([`EDGE_KEYS_ENV`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct EdgeKeys {
+    /// A Claude API key bound on `api.anthropic.com` (M4-009d). The hub refuses it beside the
+    /// Claude plan's sign-in (`login_from`), so a workspace with it runs on the key alone.
+    pub anthropic: bool,
+}
+
+impl EdgeKeys {
+    /// Reads the list: unknown entries and blanks are ignored.
+    pub fn parse(value: &str) -> Self {
+        Self {
+            anthropic: value.split(',').any(|entry| entry.trim() == "anthropic"),
+        }
+    }
+
+    /// [`EdgeKeys::parse`] of this process's [`EDGE_KEYS_ENV`]; none when it is unset.
+    pub fn from_env() -> Self {
+        std::env::var(EDGE_KEYS_ENV)
+            .map(|value| Self::parse(&value))
+            .unwrap_or_default()
+    }
+}
+
+/// The model oh-my-pi runs with a Claude API key at the edge (M4-009d): omp 19.6.1's own default
+/// for its `anthropic` provider (pi-catalog compat/rules/providers/anthropic.kdl `default-model`).
+/// Named on its command line (`--model`), so a ChatGPT sign-in in the same workspace never wins
+/// omp's own pick of a model.
+pub const OMP_ANTHROPIC_MODEL: &str = "anthropic/claude-opus-5-5";
+
+/// Variables that would put another Anthropic credential or endpoint ahead of the placeholder key:
+/// omp reads `ANTHROPIC_OAUTH_TOKEN` before `ANTHROPIC_API_KEY` (pi-ai registry/hooks/env.ts),
+/// and both agents take `ANTHROPIC_BASE_URL`. Removed from omp and Teumi in key mode.
+pub const ANTHROPIC_OVERRIDE_ENV: [&str; 3] = [
+    "ANTHROPIC_OAUTH_TOKEN",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_BASE_URL",
+];
+
+/// [`sandbox_env`] in a workspace whose outbound handler holds `keys` (M4-009d). With a Claude API
+/// key bound on `api.anthropic.com`, oh-my-pi and Teumi run Claude models on it: each gets
+/// `ANTHROPIC_API_KEY` = [`crate::claude_code::KEY_PLACEHOLDER`], which the outbound handler
+/// replaces with the bound key (an API key, sent as `x-api-key`: the placeholder is not shaped
+/// like a Claude OAuth token, `sk-ant-oat`, so neither agent takes its Claude Code sign-in path),
+/// and Teumi is pointed at its `anthropic` provider instead of `chatgpt`. Every other harness, and
+/// every harness without the key, gets [`sandbox_env`] as before.
+pub fn sandbox_env_for(harness: &str, keys: EdgeKeys) -> &'static [(&'static str, &'static str)] {
+    match harness {
+        "omp" if keys.anthropic => &[("ANTHROPIC_API_KEY", crate::claude_code::KEY_PLACEHOLDER)],
+        "teumi" if keys.anthropic => &[
+            ("ANTHROPIC_API_KEY", crate::claude_code::KEY_PLACEHOLDER),
+            ("TEUMI_DEFAULT_PROVIDER", "anthropic"),
+        ],
+        _ => sandbox_env(harness),
+    }
+}
+
+/// The arguments a harness gets after its ACP entry's own in a workspace whose outbound handler
+/// holds `keys` (M4-009d): `omp acp --model` [`OMP_ANTHROPIC_MODEL`] with a Claude API key, else
+/// none. Teumi needs none: its `anthropic` provider's default model is Claude's
+/// (teumi-core `EngineConfig::default`).
+pub fn sandbox_args(harness: &str, keys: EdgeKeys) -> &'static [&'static str] {
+    match harness {
+        "omp" if keys.anthropic => &["--model", OMP_ANTHROPIC_MODEL],
+        _ => &[],
+    }
+}
+
 /// [`spawn_command`] for an explicit host mode. In [`HostMode::Sandbox`] the command is
 /// `sudo -n -E -H -u harness -- <program> <args>`: `-n` never prompts, `-E` keeps the
 /// environment (the sandbox's machine credential was removed from it at start, see
@@ -270,6 +345,14 @@ pub fn sandbox_env(harness: &str) -> &'static [(&'static str, &'static str)] {
 /// ([`crate::claude_code::CONFIG_DIR`]): it is the harness that runs on the owner's sign-in.
 /// Every other harness gets [`sandbox_env`] and has [`CLAUDE_TOKEN_ENV`] removed.
 pub fn spawn_command_in(mode: HostMode, found: &Found, cwd: &Path) -> Command {
+    spawn_command_with(mode, found, cwd, EdgeKeys::from_env())
+}
+
+/// [`spawn_command_in`] with the workspace's model keys at the edge given ([`EdgeKeys`]): in a
+/// sandbox, a harness gets [`sandbox_env_for`] and [`sandbox_args`] for them, and in key mode omp
+/// and Teumi have [`ANTHROPIC_OVERRIDE_ENV`] removed. On a person's own machine `keys` changes
+/// nothing.
+pub fn spawn_command_with(mode: HostMode, found: &Found, cwd: &Path, keys: EdgeKeys) -> Command {
     let (program, args, config_dir): (std::ffi::OsString, Vec<std::ffi::OsString>, &str) =
         if found.harness == CLAUDE_CODE {
             let sm = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("sm"));
@@ -303,8 +386,14 @@ pub fn spawn_command_in(mode: HostMode, found: &Found, cwd: &Path) -> Command {
                 .env_remove(crate::host::MACHINE_CREDENTIAL_ENV)
                 .env("CLAUDE_CONFIG_DIR", config_dir);
             if found.harness != CLAUDE_CODE {
-                cmd.env_remove(CLAUDE_TOKEN_ENV)
-                    .envs(sandbox_env(found.harness).iter().copied());
+                cmd.args(sandbox_args(found.harness, keys));
+                cmd.env_remove(CLAUDE_TOKEN_ENV);
+                if keys.anthropic && matches!(found.harness, "omp" | "teumi") {
+                    for name in ANTHROPIC_OVERRIDE_ENV {
+                        cmd.env_remove(name);
+                    }
+                }
+                cmd.envs(sandbox_env_for(found.harness, keys).iter().copied());
             }
             cmd
         }

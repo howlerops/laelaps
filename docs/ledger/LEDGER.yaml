@@ -6181,6 +6181,44 @@ items:
     verify:
       - 'cargo test -p hub --test workspace_launch'
       - 'cd ui && nsh test tests/workspaces.test.ts tests/workspace-screens.test.tsx'
+  - id: M4-009d
+    title: 'oh-my-pi and Teumi run Claude models on a Claude API key, never beside the Claude plan''s sign-in'
+    milestone: M4
+    phase: P4
+    owner: worker
+    deps: [M4-009b, M4-009c, M4-004, M1A-017a, M7-012c]
+    status: done
+    blocked_on: null
+    evidence: 'Jacob 2026-12-22: "can we also make it work nativaly with oh my pi, our own agent teumi (howlerops/teumi) and codex too?"; 2026-12-23 asked whether omp and Teumi work with Claude logins; the build thread''s reading of "lets fix all these" (2026-12-23) included a Claude API key for omp and Teumi. The Claude plan stays Claude Code''s only. Rule built: a workspace runs on the Claude plan or a Claude API key, never both, since the outbound handler replaces a request''s own authorization/x-api-key with a binding''s header on its host. Hub (crates/hub/src/workspaces/claude_key.rs): POST /v1/workspaces with a credentials binding on api.anthropic.com is 400 with login_from (checked in create_with before the source, and in the A2A route before require_logins asks the source DO) and with a claude-code task; PUT .../credentials/{binding} on api.anthropic.com is 400 on a workspace with login_from or a pending claude-code task (credentials::put) and 409 when its own Workspace DO holds a saved setup-token sign-in (route, 502 when the DO cannot say); the terminal of a workspace with such a binding refuses login, setup-token, claude and continue (400); PUT /v1/secrets kind agent_api_key refuses a Claude plan token (sk-ant-oat, 400); workspaces read back claude_api_key (an EXISTS on workspace_credentials). ChatGPT borrow in key mode: none (it rides on login_from, which key mode never has); the page says so. Runner: every start and wake of a workspace with a binding on api.anthropic.com sets SM_EDGE_KEYS=anthropic beside SM_REPOS (a provider name; keyShaped passes it); harness::EdgeKeys, sandbox_env_for, sandbox_args, spawn_command_with: omp gets acp --model anthropic/claude-opus-5-5 (omp 19.6.1 anthropic.kdl default-model) and ANTHROPIC_API_KEY = claude_code::KEY_PLACEHOLDER, Teumi TEUMI_DEFAULT_PROVIDER=anthropic and the placeholder (engine default model claude-sonnet-5-5), both with ANTHROPIC_OAUTH_TOKEN, ANTHROPIC_AUTH_TOKEN, ANTHROPIC_BASE_URL and CLAUDE_CODE_OAUTH_TOKEN removed; without the key nothing changes. Read from source (read only): omp takes its Claude Code OAuth profile only for keys containing sk-ant-oat (pi-catalog utils.ts) and reads ANTHROPIC_OAUTH_TOKEN first (pi-ai hooks/env.ts); Teumi''s API-key client sends x-api-key only (teumi-providers anthropic.rs). App: New workspace, for oh-my-pi or Teumi, offers ChatGPT sign-in or Claude models with an API key (billed per use by Anthropic); the key choice reads GET /v1/secrets (name and last four only), takes the key once in a masked field (PUT /v1/secrets/anthropic-key {kind: agent_api_key, value}, Idempotency-Key; plan tokens and non-sk-ant- values refused before sending), never shows it again (ends in WXYZ, Replace the key), and creates with credentials.anthropic {api.anthropic.com, [/v1/*], x-api-key, org_credential:anthropic-key} and no login_from; the page says it never uses the Claude plan and Claude Code needs the Claude sign-in. Workspace page on a key: no Claude Code programs, a note, Claude models fact, new task defaults to omp. Tests: hub workspace_launch (omp and teumi on the key with SM_EDGE_KEYS at start and wake, none without or for an OpenAI key; login_from with a key 400 for every agent and the route''s pre-check; claude-code on a key 400; nothing written; the plan alone, the key alone and the claude adapter on a key fine; later PUT refused on a copy and on a pending claude-code task, added on a plain one and named at its next start; the DO check 409/502/ok/403; terminal refusals), secrets lib test (plan token refused, API key sealed, hint only), claude_key unit tests; runner discovery (EdgeKeys parse, omp and Teumi in key mode, nothing changes without it, codex unchanged, claude-code sets its own auth, local unchanged). cargo test -p hub -p runner: hub 661 passed, runner 416 passed (1 ignored, as before); clippy -D warnings clean for hub and runner all targets and hub + a2a-worker on wasm32; cargo fmt. Hub wasm gzip: raw cargo wasm-release build, custom sections stripped, 1,029,222 on main and 1,029,431 here (+209); worker-build was not run (it runs a downloaded wasm-bindgen), so against the last measured 1,025,465 about 1,025,674, under 1,048,576. UI tests written, not run (nsh is not installed here): workspaces.test.ts (the body on the key with no login_from, Claude Code and Codex never take it, claudeKeyProblem, claudeKeyLine, readDraft keeps claudeKey) and workspace-screens.test.tsx (omp on a new key at 1440 and 390, Teumi on a saved key with Replace and Keep, none saved stops the create at 390, a key workspace''s page at both widths); type-checked with tsc --strict against a hand-typed nsh stub only. Not run: the Workspace Worker (unchanged), a live hub, a real omp or Teumi task on a real key (needs Jacob''s key and go), so omp''s ACP session/new honouring --model and the served model ids are from source only. Residual: Teumi prefers a stored ~/.teumi/auth/anthropic.json subscription sign-in and omp a stored anthropic OAuth over the env key; Laelaps never makes either (no such terminal program), not checked at runtime.'
+    paths:
+      - 'crates/hub/src/workspaces/claude_key.rs'
+      - 'crates/hub/src/workspaces/create.rs'
+      - 'crates/hub/src/workspaces/mod.rs'
+      - 'crates/hub/src/credentials/mod.rs'
+      - 'crates/hub/src/secrets/mod.rs'
+      - 'crates/hub/src/secrets/tests.rs'
+      - 'crates/hub/src/workspace_do/credential.rs'
+      - 'crates/hub/src/workspace_do/routes.rs'
+      - 'crates/hub/tests/workspace_launch.rs'
+      - 'crates/runner/src/harness/mod.rs'
+      - 'crates/runner/tests/discovery.rs'
+      - 'ui/hub.ts'
+      - 'ui/screens/Workspaces.tsx'
+      - 'ui/tests/workspaces.test.ts'
+      - 'ui/tests/workspace-screens.test.tsx'
+      - 'docs/specs/client-api.md'
+      - 'docs/ops/harness-login.md'
+      - 'docs/ops/agents-in-workspaces.md'
+    acceptance:
+      - 'A workspace never has both the Claude plan (login_from, a claude-code task, a saved setup-token sign-in) and a credential binding on api.anthropic.com: create, later binding adds and the terminal refuse the mix'
+      - 'With a Claude API key at the edge, omp and Teumi get the placeholder ANTHROPIC_API_KEY and Anthropic as their provider, never a Claude OAuth or Claude Code path; without it they keep ChatGPT'
+      - 'New workspace offers Claude models with an API key for oh-my-pi and Teumi, saves the key once and never shows it, and creates with the binding and no login_from'
+      - 'A Claude plan token is never saved as an agent_api_key'
+    verify:
+      - 'cargo test -p hub --test workspace_launch'
+      - 'cargo test -p hub --lib secrets'
+      - 'cargo test -p runner --test discovery'
+      - 'cd ui && nsh test tests/workspaces.test.ts tests/workspace-screens.test.tsx'
   - id: M4-008
     title: 'Auto-allow presets evaluated in the sidecar'
     milestone: M4
