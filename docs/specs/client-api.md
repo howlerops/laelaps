@@ -1342,8 +1342,9 @@ route takes a person's session. Reading needs `viewer`, the rest `member`.
 
 An entry: `{id, project, kind: "decision"|"plan"|"idea", state:
 "suggested"|"kept"|"replaced"|"retired", title, body, by: {id, name}|null, agent, thread_id,
-task_id, message_id, replaces, replaced_by, version, created_at_ms, updated_at_ms}`. `by` is the
-person who kept it, `agent` the harness that suggested it.
+task_id, message_id, replaces, replaces_title, replaced_by, version, created_at_ms, updated_at_ms}`. `by` is the
+person who kept it, `agent` the harness that suggested it. `replaces_title` is the title of the
+kept entry that keeping this one would replace, for the person to see first.
 
 - `POST /v1/context` takes `{project | thread_id, kind?, title, body?, thread_id?, message_id?,
   replaces?}`. With a `thread_id` and no `project`, the entry goes to the first repo of the
@@ -1357,7 +1358,8 @@ person who kept it, `agent` the harness that suggested it.
   workspace's launch task, gets a plain-text note of the kept decisions and plans of those repos in
   front of its first command. It is not in the transcript: `UserMessage` stays what the person
   wrote. At most 12,000 characters of entries: the newest in whole, then by title, then counted.
-  A client's own `context` field is dropped.
+  A client's own `context` field is dropped. A first message that starts with `/` (a command of the
+  harness) goes alone, and the note goes with the next one.
 - **Suggestions.** The note asks the agent to end its last message with a fenced block
   `laelaps-context`, a JSON array of `{kind, title, body?, replaces?, project?}` (`replaces` is a
   number in the note). When a run ends well the hub stores at most three as `suggested`, with the
@@ -1369,7 +1371,7 @@ person who kept it, `agent` the harness that suggested it.
 
 **knowledge-ops, the permanent home** (CTX-003, `context::home`). Laelaps keeps the working copy
 that notes and searches read; knowledge-ops keeps every version. Each person connects their own
-personal token, which is stored sealed with the hub's master key and never leaves the A2A Worker.
+personal token, which is stored sealed with the hub's master key and sent to knowledge-ops alone.
 
 | Route | Answer |
 | ----- | ------ |
@@ -1387,15 +1389,17 @@ personal token, which is stored sealed with the hub's master key and never leave
 - A change is sent right after its answer, with the token of the person who kept the entry. What
   still waits (knowledge-ops sleeps when idle and can take two minutes to wake) goes with the
   hub's five-minute cron, further apart after each failure, up to 6 hours. With nothing waiting it
-  is left asleep. Changes made there are read after a send, and when someone asks for the list with `?fresh=1` or
-  starts a cloud workspace's task more than ten minutes after the last read.
+  is left asleep. Changes made there are read after a send, and when someone asks for the list with
+  `?fresh=1` or starts a cloud workspace's task more than ten minutes after the last read.
+- The org's entries live in one knowledge-ops workspace, the first one connected. Someone alone can
+  move them by connecting a token of another; while anyone else in the org has one, also one that
+  ran out, they cannot.
 - Entries whose project there is not a GitHub repo stay there only. One erased there is deleted
   here, with the stored notes that held it.
 - `KNOWLEDGE_OPS_URL` on the A2A Worker names its address (default `https://knowledge-ops.fly.dev`).
 
 - Every change is audited (`context.create`, `.edit`, `.keep`, `.dismiss`, `.retire`,
-  `.resolve`, `.home.connect`, `.home.disconnect`), without the
-  words.
+  `.resolve`, `.home.connect`, `.home.disconnect`), without the words.
 
 ## 6. Who emits what
 
