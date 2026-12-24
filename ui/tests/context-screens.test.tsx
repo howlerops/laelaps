@@ -25,7 +25,7 @@ const entry = (id: string, extra: Record<string, unknown> = {}) => ({
   theirs: null,
   ...extra,
 });
-const suggested = (id: string, extra: Record<string, unknown> = {}) => entry(id, { state: "suggested", by: null, agent: "claude", thread_id: "th_1", ...extra });
+const suggested = (id: string, extra: Record<string, unknown> = {}) => entry(id, { state: "suggested", by: null, agent: "claude-code", thread_id: "th_1", ...extra });
 const NONE = { available: true, state: "none", person: null, expires_at_ms: null, workspace: null, waiting: 0, conflicts: 0, refused: 0, retrying: false };
 const OK = { ...NONE, state: "ok", person: "Ada", expires_at_ms: NOW + 80 * 86_400_000, workspace: { slug: "lab", name: "Lab" } };
 

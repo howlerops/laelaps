@@ -5,7 +5,7 @@
 import type { JSX } from "nsh";
 import { cleanup, computed, openUrl, Scroll, signal, Text, View } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
-import { Body, Button, ButtonRow, Count, Dialog, EmptyState, Field, isWide, Meta, Note, PaneBody, PaneHeader, SectionLabel, Sheet, toast } from "../components";
+import { Body, Button, ButtonRow, Count, Dialog, EmptyState, isWide, Meta, Note, PaneBody, PaneHeader, SectionLabel, Sheet, toast } from "../components";
 import {
   connectHome,
   contextFailure,
@@ -61,6 +61,9 @@ function Panel(props: { onClose: () => void; title: string; testID: string; chil
 
 export type Draft = { title: string; action: string; words: Words; save: (words: Words) => Promise<unknown>; done: string };
 
+/** A field on a dialog or a sheet, whose ground is `raised` too: only its border shows it. */
+const BOX = "rounded-md border border-border bg-raised px-3 text-body text-foreground placeholder:text-muted-foreground focus:border-border-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-wide:text-input";
+
 /** Writes or changes an entry: what it is, the line, the details. */
 export function Editor(props: { draft: Draft | null; onClose: () => void; onSaved: () => void }) {
   return <>{() => (props.draft ? <EditorPanel draft={props.draft} onClose={props.onClose} onSaved={props.onSaved} /> : null)}</>;
@@ -105,7 +108,10 @@ function EditorPanel(props: { draft: Draft; onClose: () => void; onSaved: () => 
           )}
         </Each>
       </View>
-      <Field testID="context-line" label="In one line" value={line()} onChange={(v) => line.set(v)} placeholder="Teumi is the default agent" />
+      <View class="gap-1.5">
+        <Text class="text-meta font-medium text-muted-foreground">In one line</Text>
+        <Input testID="context-line" value={line()} onChange={(e: { value: string }) => line.set(e.value)} accessibilityLabel="In one line" placeholder="Teumi is the default agent" class={`h-9 max-wide:h-11 ${BOX}`} />
+      </View>
       <View class="gap-1.5">
         <Text class="text-meta font-medium text-muted-foreground">Details, if a later task needs them</Text>
         <Input
@@ -114,7 +120,7 @@ function EditorPanel(props: { draft: Draft; onClose: () => void; onSaved: () => 
           value={body()}
           onChange={(e: { value: string }) => body.set(e.value)}
           accessibilityLabel="Details"
-          class="min-h-24 rounded-md border border-border bg-raised px-3 py-2 text-body text-foreground placeholder:text-muted-foreground focus:border-border-strong max-wide:text-input"
+          class={`min-h-24 py-2 ${BOX}`}
         />
       </View>
       <If when={problem()}>
@@ -529,8 +535,25 @@ function Connect(props: { onClose: () => void; onDone: (h: Home) => void }) {
   return (
     <Panel onClose={props.onClose} title="Connect knowledge-ops" testID="connect-dialog">
       <Note>In knowledge-ops, open Settings, make a personal token and paste it here. It lasts 90 days, and what you keep is saved there as you.</Note>
-      <Button testID="connect-open" size="sm" class="self-start" label="Open knowledge-ops" onPress={() => void openUrl(KNOWLEDGE_OPS)} />
-      <Field testID="connect-token" label="Personal token" mono value={token()} onChange={(v) => token.set(v)} onSubmit={() => void save()} placeholder="ko_mcp_…" error={problem()} />
+      <Button testID="connect-open" size="sm" variant="ghost" class="-ml-3 self-start" label="Open knowledge-ops" onPress={() => void openUrl(KNOWLEDGE_OPS)} />
+      <View class="gap-1.5">
+        <Text class="text-meta font-medium text-muted-foreground">Personal token</Text>
+        <Input
+          testID="connect-token"
+          value={token()}
+          onChange={(e: { value: string }) => token.set(e.value)}
+          onSubmit={() => void save()}
+          accessibilityLabel="Personal token"
+          autoCapitalize="none"
+          placeholder="ko_mcp_…"
+          class={`h-9 font-mono max-wide:h-11 ${BOX}`}
+        />
+        <If when={problem()}>
+          <Text testID="connect-problem" class="text-meta text-destructive">
+            {problem()}
+          </Text>
+        </If>
+      </View>
       <Meta>Laelaps keeps it encrypted. No agent and no workspace ever gets it.</Meta>
       <ButtonRow class="justify-end">
         <Button testID="connect-cancel" label="Cancel" onPress={props.onClose} />
@@ -561,7 +584,7 @@ export function StartedWith(props: { data: ThreadContext | null }) {
   const open = signal(false);
   return (
     <If when={props.data?.note}>
-      <Button testID="task-note" size="sm" variant="ghost" class="self-start" label="What this task was told first" onPress={() => open.set(true)} />
+      <Button testID="task-note" size="sm" variant="ghost" class="-ml-3 self-start text-muted-foreground" label="What this task was told first" onPress={() => open.set(true)} />
       {() =>
         open() ? (
           <Panel onClose={() => open.set(false)} title="What this task was told first" testID="task-note-panel">

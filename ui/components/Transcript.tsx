@@ -50,7 +50,7 @@ const stepTone = (status: string | undefined) =>
 
 /** A message a person may keep as an entry of the project's context. */
 function KeepButton(props: { item: Item; onKeep: (item: Item) => void }) {
-  return <Button testID={`keep-${props.item.key}`} size="sm" variant="ghost" class="self-start" label="Keep" accessibilityLabel="Keep this for later tasks" onPress={() => props.onKeep(props.item)} />;
+  return <Button testID={`keep-${props.item.key}`} size="sm" variant="ghost" class="-ml-3 self-start" label="Keep" accessibilityLabel="Keep this for later tasks" onPress={() => props.onKeep(props.item)} />;
 }
 
 function UserLine(props: { item: Item }) {
