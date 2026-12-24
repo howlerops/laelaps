@@ -1,3 +1,0 @@
-== terminal
-error no App.tsx in /home/runner/work/laelaps/laelaps/ui/tests: add one, or pass the entry module
-exit 1
