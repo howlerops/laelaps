@@ -100,6 +100,15 @@ function openAddress(): void {
 
 // ---- the signed-in shell ----------------------------------------------------------------------
 
+/** What the home shows. Its own value, so that a poll with the same answer keeps the page as it is:
+ * an open menu, the typed words and the scroll stay. A first visit, with nothing signed in for cloud
+ * work yet, shows the steps to it. */
+const homeShows = computed((): "setup" | "loading" | "wide" | "phone" => {
+  if (setupNeeded()) return "setup";
+  if ((!loaded() && !listError()) || homeUndecided(computerUnread())) return "loading";
+  return isWide() ? "wide" : "phone";
+});
+
 /** The page for the route: the main pane on wide screens, the whole screen on phones. Approve a
  * computer is a dialog over the home. */
 function Page() {
@@ -115,10 +124,10 @@ function Page() {
   if (r.name === "computer") return <Computer />;
   if (r.name === "workspace") return <WorkspacePage id={r.id} />;
   if (r.name === "terminal") return <Terminal id={r.id} program={r.program} back={r.back} />;
-  // A first visit: nothing is signed in for cloud work yet, so the home is the steps to it.
-  if (setupNeeded()) return <Setup />;
-  if ((!loaded() && !listError()) || homeUndecided(computerUnread())) return <Meta class="p-5">Loading…</Meta>;
-  return isWide() ? <MainHome /> : <PhoneHome onSignOut={signOutNow} />;
+  const home = homeShows();
+  if (home === "setup") return <Setup />;
+  if (home === "loading") return <Meta class="p-5">Loading…</Meta>;
+  return home === "wide" ? <MainHome /> : <PhoneHome onSignOut={signOutNow} />;
 }
 
 /** Where a swipe back (and the back chevron) goes from each page on phones. */
