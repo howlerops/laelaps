@@ -307,7 +307,15 @@ a Sprite: `fork_from` on `POST /v1/workspaces` (docs/specs/client-api.md). What 
   an agent's directory. Those move only with `login_from` and `copy_setup`, so a full copy of the
   computer is `fork_from` and `login_from` naming the same workspace.
 - The fork's runner starts with the wake marker, so nothing runs until the files are in place,
-  and its repo clones find the restored repos and skip them.
+  and its repo clones find the restored repos and skip them. A clone that has no branch of the
+  fork's name is put on one (`git checkout -b sm/<fork>`, crates/sidecar/src/repo/mod.rs
+  `own_branch`), from where the source stood and with its uncommitted changes, so the fork's work
+  gets its own draft pull request and never lands on the source's. Commits the source had already
+  pushed are not the fork's: alone they open none.
+- The app sends the source's repos without their issues, and takes the sign-ins from where the
+  source got its own (`login_from` is the source's `login_from`), not from the source: a borrowed
+  ChatGPT session can't be lent on. A full copy of a workspace that keeps its own sign-ins names it
+  in both.
 - Every start copies again, like a copied login: a stop loses a workspace's disk, a fork's too.
 - Only the source's owner may fork it, and only they may start the fork.
 

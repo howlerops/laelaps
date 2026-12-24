@@ -4,9 +4,9 @@
 
 import { signal, Storage } from "nsh";
 import { attachments, MAX_FILES } from "../attachments";
-import { type AgentId, AGENTS, DEFAULT_AGENT, type WorkspaceForm } from "../hub";
+import { type AgentId, AGENTS, DEFAULT_AGENT, ownWorkspaces, session, takesClaudeKey, type Workspace, type WorkspaceForm } from "../hub";
 import type { Branches } from "../repos";
-import { go } from "../store";
+import { cloud, computer, go, isAdmin } from "../store";
 
 let nextRow = 0;
 export const makeRow = () => {
@@ -31,6 +31,8 @@ export const draft = {
   files: attachments(),
   /** No repo on purpose: picked so, or the last task had none. */
   noRepo: signal(false),
+  /** The copy this task starts as a full copy of (M4-013a), or "" for a clean one. */
+  forkFrom: signal(""),
 };
 export const formOf = (): WorkspaceForm => ({
   ...(draft.files.ready().length > 0 ? { files: draft.files.ready() } : {}),
@@ -41,6 +43,7 @@ export const formOf = (): WorkspaceForm => ({
   agent: draft.agent(),
   claudeKey: draft.claudeKey(),
   noCredentialCheck: draft.noCredentialCheck(),
+  ...(draft.forkFrom() ? { forkFrom: draft.forkFrom() } : {}),
 });
 export function setForm(form: WorkspaceForm): void {
   draft.name.set(form.name);
@@ -56,6 +59,7 @@ export function setForm(form: WorkspaceForm): void {
   draft.loginFrom.set(form.loginFrom);
   draft.agent.set(form.agent || DEFAULT_AGENT);
   draft.claudeKey.set(form.claudeKey === true);
+  draft.forkFrom.set(form.forkFrom ?? "");
   draft.noCredentialCheck.set(form.noCredentialCheck === true);
   draft.files.restore(form.files ?? []);
   draft.noRepo.set(false);
@@ -93,6 +97,37 @@ export function openTaskLike(prompt: string, like: { repos: WorkspaceForm["repos
   if (!launching()) {
     resetForm();
     setForm({ ...formOf(), ...like, prompt });
+  }
+  openForm();
+}
+
+// ---- a full copy (M4-013a) ----
+
+/** Whether the person may start a task as a full copy of `w`: an admin, of a copy of their own that
+ * has started. (One that was stopped rather than put to sleep has no files left; the hub says so.) */
+export const mayCopy = (w: Workspace | null | undefined): w is Workspace =>
+  !!w && isAdmin() && w.run_state !== "queued" && ownWorkspaces([w], session()?.user?.id).length > 0;
+/** What a person calls a copy: "Your computer", or its name. */
+export const copyName = (id: string | null | undefined) =>
+  id && id === computer()?.id ? "Your computer" : (cloud().find((w) => w.workspace_id === id)?.name ?? "another copy");
+
+/** Opens New task as a full copy of `w`: its files, changes and installed tools come along. Its repos
+ * go with it (so they get their GitHub access), not its issues: those were its own task's. The
+ * sign-ins come from where `w` got its own, never from `w`: a borrowed ChatGPT sign-in can't be lent
+ * on, and Your computer must stay the place the sign-ins are kept. */
+export function openCopy(w: Workspace, agent: AgentId = lastTask().agent): void {
+  if (!launching()) {
+    resetForm();
+    const repos = (w.repos ?? []).map((r) => ({ repo: r.repo, branch: r.branch ?? "", issue: "" }));
+    const from = cloud().find((x) => x.workspace_id === w.login_from)?.workspace_id ?? "";
+    setForm({
+      ...formOf(),
+      ...(repos.length > 0 ? { repos } : {}),
+      agent,
+      loginFrom: from,
+      claudeKey: w.claude_api_key === true && takesClaudeKey(agent),
+      forkFrom: w.workspace_id,
+    });
   }
   openForm();
 }
@@ -147,4 +182,14 @@ export function misplacedCommand(prompt: string): string {
   if (!found) return "";
   // "/init." at the very end is a command; "/etc/hosts" is a path (the look-ahead stops at "/").
   return found[1]!.toLowerCase();
+}
+
+/** `name`, or `name-2`, `name-3`… when a copy here has it: a task's work branch is made from its
+ * name, so two of one name would push to one branch. */
+export function freeName(name: string, list: Pick<Workspace, "name">[]): string {
+  const names = new Set(list.map((w) => w.name.toLowerCase()));
+  if (!names.has(name.toLowerCase())) return name;
+  let n = 2;
+  while (names.has(`${name.toLowerCase()}-${n}`)) n += 1;
+  return `${name}-${n}`;
 }
