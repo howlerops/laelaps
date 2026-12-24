@@ -77,7 +77,9 @@ test("a link's code is not taken without typing it, and a wrong one is refused",
   const start = await api("POST", "/v1/devices/code", { body: {} });
   expect(start.status).toBe(200);
   const app = await open(APP, { storage: storage(await session()), network: "live" });
-  await app.press("id:device");
+  await app.waitFor("id:computer-open", { timeout: 15000 });
+  await app.press("id:computer-open");
+  await app.press("id:computer-add");
   await app.waitFor("id:device-approve", { state: "gone", timeout: 1000 });
   await app.type("id:device-code", "ZZZZ-ZZZZ");
   await app.press("id:device-check");
@@ -89,7 +91,9 @@ test("a computer's sm login code is approved from the signed-in app", async () =
   const start = await api("POST", "/v1/devices/code", { body: {} });
   expect(start.status).toBe(200);
   const app = await open(APP, { storage: storage(await session()), network: "live" });
-  await app.press("id:device");
+  await app.waitFor("id:computer-open", { timeout: 15000 });
+  await app.press("id:computer-open");
+  await app.press("id:computer-add");
   await app.type("id:device-code", start.body.user_code);
   await app.press("id:device-check");
   // Before Approve, the app shows when the request came (the local hub has no Cloudflare IP).

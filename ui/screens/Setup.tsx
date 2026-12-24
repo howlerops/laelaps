@@ -174,7 +174,7 @@ export function Computer() {
           <ListRow
             task
             chevron
-            testID="device"
+            testID="computer-add"
             row={{ title: own().length > 0 ? "Add another computer" : "Use your own computer too", subtitle: "Optional. Needs a small install" }}
             fields={["title", "subtitle"]}
             onPress={() => go({ name: "device", code: "" })}
