@@ -250,13 +250,13 @@ export type Workspace = {
 /** Which sign-ins a workspace holds (`GET /v1/workspaces/{id}/signins`, M7-012c): `claude`, the
  * saved Claude sign-in tasks and copies use; `chatgpt`, its own ChatGPT sign-in (Codex's). */
 export type Signins = { claude: boolean; chatgpt: boolean; checked_at: number | null };
-/** The two sign-ins the New workspace page makes: Claude's (Claude Code) and ChatGPT's (Codex,
+/** The two sign-ins the New task page makes: Claude's (Claude Code) and ChatGPT's (Codex,
  * oh-my-pi and Teumi). */
 export type SigninKind = "claude" | "chatgpt";
 /** One pull request a task opened (`GET /v1/threads/{id}/links`, §5.2d). */
 export type ThreadLink = { kind: string; url: string; repo?: string; number?: number; task_id?: string; created_at?: string };
 
-/** The body of `POST /v1/workspaces` that the New workspace screen sends. */
+/** The body of `POST /v1/workspaces` that the New task screen sends. */
 export type WorkspaceBody = {
   name: string;
   egress: string[];
@@ -270,7 +270,7 @@ export type WorkspaceBody = {
 /** A credential binding (`PUT /v1/workspaces/{id}/credentials/{binding}`'s body): the host and
  * paths the outbound handler sets `header` on, from `source`. Never a value. */
 export type CredentialBinding = { host: string; paths: string[]; header: string; source: string };
-/** What the New workspace screen holds: one entry per repo row, the prompt, the sign-in and the
+/** What the New task screen holds: one entry per repo row, the prompt, the sign-in and the
  * agent. */
 export type WorkspaceForm = {
   name: string;
@@ -285,9 +285,9 @@ export type WorkspaceForm = {
   claudeKey?: boolean;
 };
 
-/** How long a New workspace form kept for a GitHub connect (a full-page trip) is restored. */
+/** How long a New task form kept for a GitHub connect (a full-page trip) is restored. */
 export const DRAFT_TTL_MS = 30 * 60 * 1000;
-/** The New workspace form as kept in storage while the page goes to GitHub and back (M7-012c). */
+/** The New task form as kept in storage while the page goes to GitHub and back (M7-012c). */
 export function writeDraft(form: WorkspaceForm, at: number): string {
   return JSON.stringify({ v: 1, at, form });
 }
@@ -372,7 +372,7 @@ export function claudeKeyProblem(value: string): string {
 /** The saved Claude API key as read (M4-009d): not yet asked, being read, unreadable, or the
  * answer (null: none saved). */
 export type KeyRead = "idle" | "checking" | "unknown" | { saved: SecretRow | null };
-/** What New workspace says of the saved Claude API key. */
+/** What New task says of the saved Claude API key. */
 export function claudeKeyLine(read: KeyRead): string {
   if (read === "idle" || read === "checking") return "Checking your saved Claude API key…";
   if (read === "unknown") return "Couldn't check your saved Claude API key; it is checked when you start.";
@@ -429,7 +429,7 @@ export function workspaceBody(form: WorkspaceForm): { body: WorkspaceBody } | { 
   return { body };
 }
 
-/** The sign-in the New workspace screen offers first: the one this device used last, else the one
+/** The sign-in the New task screen offers first: the one this device used last, else the one
  * the org's other workspaces copy, else none (""). Only ids still listed count. */
 export function defaultLoginFrom(list: Workspace[], last: string | null): string {
   const listed = (id: string | null | undefined) => !!id && list.some((w) => w.workspace_id === id);
@@ -524,7 +524,7 @@ export type TerminalProgram =
   | "teumi-login"
   | "teumi-status";
 
-/** The terminal program each sign-in on New workspace runs (M7-012c): Claude's `setup-token` (one
+/** The terminal program each sign-in on New task runs (M7-012c): Claude's `setup-token` (one
  * sign-in round makes the one-year sign-in that tasks and copies use) and Codex's ChatGPT sign-in
  * (the one copies borrow, for Codex, oh-my-pi and Teumi). */
 export const SIGNIN_PROGRAM: Record<SigninKind, TerminalProgram> = { claude: "setup-token", chatgpt: "codex-login" };
@@ -563,7 +563,7 @@ export async function getSignins(id: string): Promise<Signins> {
 /** The name of the workspace that keeps the sign-ins (M4-009c): the first-run one is made so. */
 export const HOME_NAME = "home";
 
-/** The workspace the New workspace page keeps the sign-ins in (M7-012c), among the caller's own
+/** The workspace the New task page keeps the sign-ins in (M7-012c), among the caller's own
  * (`me`; a hub that does not say whose a workspace is: any): the one this device copied from
  * last, or that the others copy (defaultLoginFrom), if still listed; else the one named `home`;
  * else the first that holds a sign-in (`signins`, as far as read). "" for none: the page makes

@@ -10,7 +10,7 @@
 //                with its sessions, Settings and the account) beside the main pane; on phones the
 //                grouped home lists and one page at a time. Pages: a session (screens/Session), a
 //                machine (screens/Machine), Settings and its Members sub-page, cloud workspaces
-//                (screens/Workspaces: the list, New workspace, a workspace) and a workspace's
+//                (screens/NewTask, Setup: the first visit and Your computer, Workspaces: the copies) and a copy's
 //                terminal for Claude Code's sign-in (screens/Terminal); Approve a computer
 //                is a dialog (a sheet on phones) over the page behind it (screens/Device).
 //                Cmd/Ctrl+K opens the palette: every action and every session.

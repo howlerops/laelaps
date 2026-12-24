@@ -3,10 +3,10 @@
 //
 //   start:   a fresh verifier and state are kept in the app's storage (one pending sign-in or
 //            link, single use, 10 minutes), then the page goes, in this tab, to the hub's authorize
-//            route; for a link from Settings or New workspace, to the GitHub address
+//            route; for a link from Settings or New task, to the GitHub address
 //            `POST /v1/auth/github/link` answers (with `select_account` for "Use another account",
 //            M6-001c: GitHub's account picker). The page's host module does the going (`nav.go`,
-//            ui/web-host.js). A link from New workspace notes that in the pending record, so the
+//            ui/web-host.js). A link from New task notes that in the pending record, so the
 //            return goes back there.
 //   return:  the hub sends the page back to `/#/auth/github?code=&state=` (`&intent=link` for a
 //            link) or `?error=&state=`.
@@ -22,7 +22,7 @@ const PENDING_KEY = "laelaps.github.pending";
 const PENDING_TTL_MS = 10 * 60 * 1000;
 const CALLBACK_PATH = "/auth/github/callback";
 
-/** Where a link's return goes back to: Settings unless it started on New workspace. */
+/** Where a link's return goes back to: Settings unless it started on New task. */
 export type LinkBack = "settings" | "new-workspace" | "setup" | "computer";
 const BACKS: LinkBack[] = ["new-workspace", "setup", "computer"];
 type Pending = { verifier: string; state: string; redirect_uri: string; hub: string; link: boolean; at: number; back?: LinkBack };

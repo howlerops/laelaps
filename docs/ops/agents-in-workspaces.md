@@ -20,7 +20,7 @@ may open the terminal (`403` for anyone else), and the audit log records only th
 
 A task that names no agent runs **Teumi** (howlerops/teumi, Laelaps's own agent): the hub's
 `launch::DEFAULT_AGENT` for `POST /v1/workspaces` with a `task` (with or without `login_from`), the
-app's New workspace (Teumi shows picked, first in the list) and a workspace page's new task. Claude
+app's New task (Teumi shows picked, first in the list) and a workspace page's new task. Claude
 Code, oh-my-pi and Codex stay choices (`task.agent`, or the picker). Teumi runs on any one of:
 
 - the owner's copied Claude plan token (`login_from` from a workspace with `setup-token`, through
@@ -33,7 +33,7 @@ in to ("Teumi needs a sign-in to run on ...": Sign in to Claude or Sign in with 
 `login_from`, a Claude API key, or another agent), rather than starting a task that would fail. A
 model key on any other host (OpenAI's API, OpenRouter, Gemini) is not one Teumi uses, so it is
 refused too. With `login_from` from a source holding neither sign-in, the create is `409`
-("Teumi needs your Claude or ChatGPT sign-in, and that workspace has neither"). The New workspace
+("Teumi needs your Claude or ChatGPT sign-in, and that workspace has neither"). The New task
 page says the same before it sends: "Teumi needs your Claude or ChatGPT sign-in first: press Sign
 in to Claude or Sign in with ChatGPT above."
 
