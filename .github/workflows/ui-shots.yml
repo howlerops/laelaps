@@ -90,8 +90,8 @@ jobs:
 
   # The pictures go back on this review branch (never merged), so the review can read them. Its own
   # job: only this one can write, and it runs nothing it installed but pngquant.
-  save:
-    needs: [package, check]
+  save-shots:
+    needs: [package]
     if: always()
     runs-on: ubuntu-latest
     permissions:
@@ -104,14 +104,33 @@ jobs:
           name: shots
           path: /tmp/shots
         continue-on-error: true
+      - run: |
+          rm -f design-review/pictures/*.png
+          pngquant --force --ext .png --quality 70-95 --skip-if-larger /tmp/shots/*.png || true
+          mkdir -p design-review/pictures
+          cp /tmp/shots/* design-review/pictures/
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A design-review/pictures
+          git commit -qm 'Design review: pictures [skip ci]' || exit 0
+          for i in 1 2 3; do git push -q origin HEAD:claude/project-thread-17xn0p && exit 0; git pull -q --rebase origin claude/project-thread-17xn0p; done
+          exit 1
+
+  save-report:
+    needs: [check]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: report
           path: /tmp/shots
         continue-on-error: true
       - run: |
-          rm -f design-review/pictures/*.txt
-          pngquant --force --ext .png --quality 70-95 --skip-if-larger /tmp/shots/*.png || true
+          true
           mkdir -p design-review/pictures
           cp /tmp/shots/* design-review/pictures/
           git config user.name 'github-actions[bot]'
