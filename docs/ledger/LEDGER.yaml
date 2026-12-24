@@ -6294,6 +6294,25 @@ items:
       - 'cargo test -p runner --lib setup_copy'
       - 'cd workers/workspace && npx vitest run test/setup.test.ts'
       - 'cargo test -p hub --test workspace_launch'
+  - id: M4-008e
+    title: 'Copy my setup takes Claude Code''s user-scope MCP servers (~/.claude/.claude.json mcpServers) that hold no credential, merged into the new workspace''s file'
+    milestone: M4
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M4-008d]
+    paths:
+      - 'crates/runner/src/setup_copy.rs'
+      - 'docs/ops/harness-login.md'
+    acceptance:
+      - 'ENTRIES has .claude/.claude.json as Kind::ClaudeMcp: only its top-level mcpServers move, from a running source (export) and from an asleep source''s sleep backup of ~/.claude (import-claude) alike'
+      - 'A server is left out (and counted as skipped) if its env or headers is non-empty, any key is credential-like, an argument flag is named like a credential, its url query names one, or it holds a secret-shaped run'
+      - 'Import adds the servers to the destination''s .claude/.claude.json and changes nothing else in it; a server the destination already has keeps its own definition; a destination file that is not a JSON object is left as it is'
+    verify:
+      - 'cargo test -p runner --lib setup_copy'
+    evidence: 'Claude Code keeps user-scope MCP servers (claude mcp add -s user) in $CLAUDE_CONFIG_DIR/.claude.json, and a workspace runs it with CLAUDE_CONFIG_DIR=/home/harness/.claude (terminal.ts claudeEnv, runner claude_code CONFIG_DIR), so that file is also in the ~/.claude sleep backup an asleep source is copied from. Tests: the filter keeps a stdio server with an empty env and an http server, and leaves out eight shapes of credential; export stages mcpServers alone (no oauthAccount, userID); import merges into an existing file, keeps its account and its own definition of a server with the same name; import-claude from a backup does the same; a non-object destination file is untouched.'
   - id: M4-001e
     title: 'CI registers each pushed workspace image for every org; Settings makes the newest the default'
     milestone: M4
