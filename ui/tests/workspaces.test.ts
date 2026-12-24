@@ -200,7 +200,7 @@ test("a refusal is shown in the hub's own words", () => {
 
 test("a workspace's run state in the status words", () => {
   expect(workspacePresence({ run_state: "running" })).toEqual({ status: "online", label: "Awake", online: true });
-  expect(workspacePresence({ run_state: "queued" }).label).toBe("Queued");
+  expect(workspacePresence({ run_state: "queued" }).label).toBe("Waiting for room");
   expect(workspacePresence({ run_state: "stopped" }).status).toBe("offline");
   expect(workspacePresence(undefined).label).toBe("Unknown");
 });

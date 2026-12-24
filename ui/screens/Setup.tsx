@@ -7,7 +7,7 @@ import type { JSX } from "nsh";
 import { safeArea, Scroll, Text, View } from "nsh";
 import { AppMark, Button, Display, ListGroup, ListRow, MarkStrip, Meta, Note, PaneBody, PaneHeader, SectionLabel, StatusDot } from "../components";
 import { machinePresence, workspacePresence } from "../status";
-import { cloud, computer, go, isAdmin, isCloudId, loadComputer, machineName, machines, skipSetup, threads } from "../store";
+import { cloud, computer, computerUnread, go, isAdmin, isCloudId, loadComputer, machineName, machines, skipSetup, threads } from "../store";
 import { GithubActions, SigninButton, SigninNotes, SigninRows, type SigninState, useSignins } from "./signins";
 
 /** One step of the first visit: done, the one that waits (in the gold frame, with its action), or later. */
@@ -102,7 +102,7 @@ export function Setup() {
 /** Your computer's state in a line: "Awake. Signed in to Claude". */
 export function computerLine(): string {
   const mine = computer();
-  if (!mine) return isAdmin() ? "Checking…" : "Kept by an admin";
+  if (!mine) return !isAdmin() ? "Only admins can set up cloud work" : computerUnread() ? "Couldn't check it" : "Checking…";
   const names = [mine.signins.claude ? "Claude" : "", mine.signins.chatgpt ? "ChatGPT" : ""].filter(Boolean);
   if (!mine.id || names.length === 0) return "Not signed in yet";
   const state = workspacePresence(cloud().find((w) => w.workspace_id === mine.id)).label;

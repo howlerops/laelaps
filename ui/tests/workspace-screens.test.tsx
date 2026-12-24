@@ -445,7 +445,7 @@ test("back from GitHub, the form kept before the trip is restored once", async (
     egress: ["@claude-code", "@openai"],
     repos: [{ repo: "acme/site", branch: "main", issue: 7 }],
     github: "github_app",
-    task: { prompt: "Fix the footer", agent: "teumi" },
+    task: { prompt: "Fix the footer", agent: "claude-code" },
     login_from: "ws_home",
   });
 });
@@ -570,6 +570,7 @@ test("New task: a repo picked from the connected accounts' repos, then one of it
   await pressIn(app, "repo-option-1-acme-app");
   // Whose it is and which account reaches it; the default branch chosen, the others offered.
   await app.waitFor("text:Private · via @ann-work");
+  await reveal(app, "repo-branch-1-pick-main");
   await app.waitUntil(() => app.accessibility("id:repo-branch-1-pick-main")?.selected === true);
   await pressIn(app, "repo-branch-1-pick-dev");
   await app.waitUntil(() => app.accessibility("id:repo-branch-1-pick-dev")?.selected === true);

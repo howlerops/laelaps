@@ -209,7 +209,7 @@ function SigninSteps(props: {
                 </View>
               </If>
               <If when={!claude}>
-                <Text testID="signin-code" selectable class="rounded-md bg-raised p-4 text-center font-mono text-title font-medium text-foreground">
+                <Text testID="signin-code" class="rounded-md bg-raised p-4 text-center font-mono text-title font-medium text-foreground">
                   {props.code || "…"}
                 </Text>
               </If>

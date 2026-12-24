@@ -63,7 +63,7 @@ test("a waiting message survives a restart and is sent when the app opens again"
   expect(entry.preview).toBe("after restart");
 
   const second = await open(APP, { storage: storage({ "sm.outbox": kept }), network: hub(() => ({ status: 202, body: { status: "accepted" } })) });
-  await second.waitFor("text:Ada · Lab");
+  await second.waitFor("id:account");
   await openThread(second);
   await second.waitFor("label:Waiting to send: after restart", { state: "gone", timeout: 15000 });
   const sent = promptCalls((await second.requests()) as Req[]);

@@ -43,8 +43,9 @@ test("the sidebar's header shows the mark at 1x in its 20 px slot, beside the na
   await app.waitFor("id:sidebar");
   expect(app.count("text:Laelaps")).toBe(1);
   if (await cells(app)) return;
-  expect(app.layout("id:app-mark")).toMatchObject({ width: 20, height: 20 });
-  expect(app.accessibility("id:app-mark")).toBe(null);
+  // The header's is the first; the home has its own, larger.
+  expect(app.layout("id:app-mark >> nth=0")).toMatchObject({ width: 20, height: 20 });
+  expect(app.accessibility("id:app-mark >> nth=0")).toBe(null);
 });
 
 test("in a terminal the mark is the badge: six ▀ Cells, the top row over the bottom one", async () => {
@@ -52,7 +53,7 @@ test("in a terminal the mark is the badge: six ▀ Cells, the top row over the b
   await app.waitFor("id:sidebar");
   const rows = await cells(app);
   if (!rows) return; // not a terminal
-  const box = app.layout("id:app-mark");
+  const box = app.layout("id:app-mark >> nth=0");
   expect(box).toMatchObject({ width: 48, height: 16 });
   const [x0, y0] = [Math.round((box?.x ?? 0) / 8), Math.round((box?.y ?? 0) / 16)];
   const badge = rows[y0].slice(x0, x0 + 6);
