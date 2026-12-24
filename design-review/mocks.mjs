@@ -5,7 +5,7 @@ import path from "node:path";
 import { chromium } from "playwright-core";
 const out = process.argv[2];
 fs.mkdirSync(out, { recursive: true });
-const types = { ".html": "text/html", ".js": "text/javascript", ".woff2": "font/woff2", ".png": "image/png" };
+const types = { ".html": "text/html", ".js": "text/javascript", ".woff2": "font/woff2", ".png": "image/png", ".jpg": "image/jpeg" };
 const server = http.createServer((req, res) => {
   const p = new URL(req.url, "http://x").pathname;
   const file = p.startsWith("/fonts/") ? path.join("../ui", p) : path.join(".", p.endsWith("/") ? `${p}index.html` : p);
@@ -15,7 +15,7 @@ const server = http.createServer((req, res) => {
 });
 await new Promise((r) => server.listen(4174, "127.0.0.1", r));
 const browser = await chromium.launch({ channel: "chrome", args: ["--no-sandbox"] });
-const names = ["signin", "first", "claude", "home", "empty", "down", "new", "starting", "working", "ask", "done", "failed", "computer", "desk-home", "desk-done", "b-home", "b-ask", "b-done"];
+const names = ["signin", "first", "claude", "home", "empty", "down", "new", "starting", "working", "ask", "done", "failed", "computer", "terminal", "review", "desk-home", "desk-done", "b-home", "b-ask", "b-done"];
 const report = [];
 await Promise.all(names.flatMap((s) => ["dark", "light"].map(async (t) => {
   const desk = s.startsWith("desk");
@@ -28,6 +28,8 @@ await Promise.all(names.flatMap((s) => ["dark", "light"].map(async (t) => {
   await page.screenshot({ path: path.join(out, `new-${s}-${t}.png`) });
   await page.close();
 })));
+fs.mkdirSync("page/img", { recursive: true });
+for (const f of fs.readdirSync(out).filter((f) => f.startsWith("new-"))) fs.copyFileSync(path.join(out, f), path.join("page/img", f));
 // The review page itself, once there is one: phone and pane widths, both themes.
 if (fs.existsSync("page/index.html")) for (const [w, t] of [[390, "light"], [390, "dark"], [1100, "light"], [1100, "dark"]]) {
   const page = await browser.newPage({ viewport: { width: w, height: 900 }, colorScheme: t });

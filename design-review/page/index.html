@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Laelaps redesign</title>
+<meta name="claude:search" content="A redesign plan for the Laelaps web and phone app, with pictures of today's screens next to drawings of the new ones. Covers sign-in, the first visit, starting and following a task, questions, failures, shared rules with the Teumi terminal app, one alternative look and a build order. Dark-sable header with a gold accent and a pixel hound. Also known as a UX review or UI plan.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Inter:wght@400;500;650&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#141318);--ink:light-dark(#1b1626,#ece8f0);--soft:light-dark(#5b5566,#aaa3b5);--top:#2b2632;--gold:#f6d774;--link:light-dark(#7d5400,#f6d774);--zone:light-dark(#f6f3f7,#1e1c25);--line:light-dark(#ddd6e2,#38343f)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:24px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,60px) max(5vw,16px)}.in{max-width:1240px;margin:auto}
+.top{background:var(--top);color:#fff8e7}.top .in{display:grid;grid-template-columns:minmax(0,1fr) clamp(96px,20vw,224px);gap:24px;align-items:center}.top svg{width:100%;height:auto;display:block}
+.zone{background:var(--zone)}
+h1,h2,h3{font-family:"JetBrains Mono",ui-monospace,Menlo,monospace;line-height:1.14;margin:0}
+h1{font-size:clamp(30px,4.6vw,50px);max-width:19ch}h2{font-size:clamp(23px,2.8vw,32px);max-width:32ch;margin-bottom:12px}h3{font-size:18px;line-height:1.3;margin-bottom:6px}
+p{margin:0 0 12px;max-width:68ch}.lead{font-size:18px;max-width:56ch;margin:16px 0 0}
+a{color:var(--link)}code{font:500 .92em "JetBrains Mono",ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
+.links{display:flex;gap:20px;overflow-x:auto;padding-top:20px}.links a{flex:none;color:var(--gold);font-weight:650;padding:10px 0}
+.block{padding-top:40px}
+.duo{display:grid;grid-template-columns:repeat(2,minmax(0,340px));gap:20px;margin-top:16px}
+.duo.wide{grid-template-columns:repeat(2,minmax(0,1fr))}
+.side{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,700px);gap:32px;align-items:start}.side .duo{margin-top:0}
+.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;max-width:1040px;margin-top:16px}
+figure{margin:0}figure button{display:block;width:100%;padding:0;border:1px solid var(--line);border-radius:8px;background:#16181d;cursor:zoom-in;overflow:hidden}
+figure img{display:block;width:100%;height:auto}figcaption{font-size:14px;color:var(--soft);padding-top:6px}figcaption b{color:var(--ink)}
+.d{display:none}@media(prefers-color-scheme:dark){.d{display:block}.l{display:none}}
+:root[data-theme=light] .d{display:none}:root[data-theme=light] .l{display:block}:root[data-theme=dark] .d{display:block}:root[data-theme=dark] .l{display:none}
+.tall{aspect-ratio:390/844}.tall img{object-fit:cover;object-position:top;height:100%}
+:focus-visible{outline:3px solid #d9a520;outline-offset:3px}
+ul,ol{margin:0;padding-left:22px;max-width:72ch}li{margin-bottom:8px}
+.say{color:var(--soft);font-size:15px}.spr td:first-child{font-weight:650}
+.new{color:var(--link);font-weight:650}
+table{width:100%;border-collapse:collapse;margin-top:14px}th,td{text-align:left;vertical-align:top;padding:9px 16px 9px 0;border-bottom:1px solid var(--line)}th{font-weight:650}
+.steps{list-style:none;padding:0;max-width:none;counter-reset:s}.steps li{counter-increment:s;display:grid;grid-template-columns:44px minmax(0,20ch) minmax(0,1fr);gap:8px 18px;border-top:1px solid var(--line);padding:14px 0;margin:0}
+.steps li::before{content:counter(s);font:700 24px/1 "JetBrains Mono",monospace;color:var(--link)}.steps b{font-weight:650}
+.cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px 48px;margin-top:14px}
+dialog{border:0;padding:0;background:#16181d;max-width:none;max-height:none;width:100vw;height:100dvh;overflow:auto}
+dialog img{display:block;margin:auto;max-width:none}dialog button{position:fixed;top:12px;right:12px;min-height:44px;padding:0 18px;border:0;border-radius:8px;background:#f6d774;color:#1b1626;font:650 16px Inter,sans-serif;cursor:pointer}
+@media(max-width:900px){.side{grid-template-columns:minmax(0,1fr);gap:16px}}
+@media(max-width:700px){.duo{gap:10px}.duo.wide,.cols{grid-template-columns:minmax(0,1fr)}.three{gap:8px}}
+@media(max-width:520px){.steps li{grid-template-columns:32px minmax(0,1fr)}.steps li span{grid-column:2}table{font-size:14px}}
+</style>
+</head>
+<body>
+<header class="band top"><div class="in"><div>
+<h1>One computer, copied for every task</h1>
+<p class="lead">You sign in once, in the browser. You say what you want. Laelaps copies your computer, does the work there and hands you a pull request to review. It looks and talks like Teumi, and nothing gets installed.</p>
+<nav class="links" aria-label="Sections"><a href="#fix">What to fix</a><a href="#path">The web path</a><a href="#wide">Wide screens</a><a href="#sprites">From Sprites</a><a href="#pick">Your pick</a><a href="#rules">Shared with Teumi</a><a href="#build">Build order</a></nav>
+</div><div id="hound"></div></div></header>
+
+<section class="band"><div class="in side">
+<div><h2>Home starts with the task</h2><p>Today, home lists work by status and then by machine. Starting something new is two screens away, under Cloud at the bottom.</p><p>In the proposal you type the task right there. Below it is one list: what waits for you, what is working, what is finished. Your computer is one line at the bottom.</p>
+<p class="say">The left pictures are the real app from this morning's code, your login fix included, running on made-up people, repos and tasks. The right ones are drawings. Tap one to enlarge it.</p></div>
+<div class="duo" data-pair="05-home-phone|new-home|Five groups, then machines|The task box, then one list"></div>
+</div></section>
+
+<section class="band zone" id="fix"><div class="in">
+<h2>What to fix, worst first</h2>
+<ol class="steps">
+<li><b>The first visit</b><span>A new person's home opens with "No machines yet. Run <code>laelaps login</code> and <code>laelaps rc</code> on a computer." The way to work with nothing installed comes last.</span></li>
+<li><b>The task comes last</b><span>New workspace asks for three sign-ins, a name, a repo, a branch and an issue first. With your accounts connected, the box for the task still sits below the first phone screen.</span></li>
+<li><b>One job, four names</b><span>It is a workspace, a task, a session and a machine, each with its own page. After Create you land on the workspace, where eight sign-in rows come before "Open the task". The pull request is linked there and not in the task.</span></li>
+<li><b>The answer looks like the log</b><span>Commands, file contents, test output and the reply share one size and one typeface. On a phone your own message is gone by the time the answer arrives.</span></li>
+<li><b>Names nobody chose</b><span>Cloud work shows up as <code>sandbox ws_9d20c6e18f4b…</code> on home, in the header and in the question you have to answer.</span></li>
+<li><b>Failures stop there</b><span>An expired sign-in is one red line that runs off the edge of the phone, with nothing to press.</span></li>
+<li><b>Claude's sign-in is a terminal</b><span>You get raw program output, a button with half a web address on it, and arrow keys.</span></li>
+<li><b>Questions say it twice</b><span><code>npm install ioredis</code> is both the title and the command, and three buttons read Deny, Allow always, Allow. None says for how long.</span></li>
+<li><b>Its signals differ from Teumi's</b><span>Here green means working, and also that a machine is on. In Teumi green means done. Here finished is gray and "needs you" is a pale amber pill.</span></li>
+<li><b>Small breaks</b><span>Step marks came out as orange emoji squares and empty boxes in Chrome. On a machine's page the first sentence is cut off on a phone.</span></li>
+</ol>
+</div></section>
+
+<section class="band" id="path"><div class="in">
+<h2>The web path, from sign-in to a reviewed pull request</h2>
+<p>All of this happens in the browser, on a phone or a computer. <span class="new">New</span> marks what the server can't do yet.</p>
+
+<div class="block side"><div><h3>Sign in</h3><p>GitHub comes first, because it also brings your repos. The email link stays as the second way.</p></div>
+<div class="duo" data-pair="01-signin-phone|new-signin|Email first|GitHub first"></div></div>
+
+<div class="block side"><div><h3>Set up your computer, once</h3><p>Your first visit makes one lasting computer in the cloud and asks for one thing at a time. The gold frame marks the step that waits for you.</p><p>Later tasks run on copies, so you never meet these sign-ins again.</p><p><span class="new">New:</span> today a new workspace gets your Claude and ChatGPT sign-ins, and nothing else from that computer.</p></div>
+<div class="duo" data-pair="09-new-first-phone|new-first|Sign-ins inside a form|One step at a time"></div></div>
+
+<div class="block side"><div><h3>Sign in to Claude</h3><p>Two steps: approve on claude.ai, then paste the code. What Claude Code prints is one tap away for when something goes wrong.</p></div>
+<div class="duo" data-pair="14-claude-signin-phone|new-claude|The program's own output|Two steps"></div></div>
+
+<div class="block side"><div><h3>Start a task</h3><p>The words come first and are the only thing you must fill in. Repo, branch and agent are filled from last time. The task names itself from what you wrote.</p></div>
+<div class="duo" data-pair="11-new-phone|new-new|Connected, and the task is still further down|The task, with the rest filled in"></div></div>
+
+<div class="block side"><div><h3>While it gets ready</h3><p>You land on the task, not on a machine. It says what is happening, and that you can leave.</p><p><span class="new">New:</span> "Copied your computer" as a full copy.</p></div>
+<div class="duo" data-pair="15-workspace-phone|new-starting|The workspace page|The task, getting ready"></div></div>
+
+<div class="block side"><div><h3>While it works</h3><p>Same rules as Teumi's new chat. Your message carries the gold bar, finished steps fold into one line, and only the current step is spelled out.</p></div>
+<div class="duo" data-pair="18-session-working-phone|new-working|Everything it reads and runs|What it's doing now"></div></div>
+
+<div class="block side"><div><h3>When it needs your answer</h3><p>The question takes the place of the typing box, in the only gold frame in the app, with whole sentences as answers. You can also type what to do instead.</p></div>
+<div class="duo" data-pair="19-session-asks-phone|new-ask|A sheet over the task|The question, where you type"></div></div>
+
+<div class="block side"><div><h3>When it's done</h3><p>Your message, the answer, the changed file and the pull request fit on one screen.</p></div>
+<div class="duo" data-pair="20-session-done-phone|new-done|The pull request isn't linked here|The result, ready to review"></div></div>
+
+<div class="block side"><div><h3>Review it here</h3><p>Read the changes, tap a line to ask about it, then approve. Merging stays on GitHub.</p><p><span class="new">New:</span> reading, asking and approving inside Laelaps. Today the review happens on GitHub.</p></div>
+<div class="duo" data-figs="new-review|<b>Proposed.</b> Changes, a question on one line, and your approval"></div></div>
+
+<div class="block"><h3>When something is wrong, or there is nothing yet</h3><p>Each says what happened, what it means for your work and what to do next.</p></div>
+<div class="side" style="margin-top:14px"><p>An expired sign-in asks how to go on. Fixing it once on your computer lets the task continue. The provider's own words stay underneath, uncut.</p>
+<div class="duo" data-pair="22-session-failed-phone|new-failed|A line that runs off the screen|What happened, and three ways on"></div></div>
+<div class="side" style="margin-top:28px"><p>When the connection drops, the page says that your tasks keep running and how old the list is. It no longer says "the hub".</p>
+<div class="duo" data-pair="06-home-down-phone|new-down|Could not reach the hub|Your tasks keep running"></div></div>
+<div class="side" style="margin-top:28px"><p>An empty home shows the box you need, not a command to run elsewhere.</p>
+<div class="duo" data-pair="04-home-first-phone|new-empty|Run this on a computer|Write a task"></div></div>
+</div></section>
+
+<section class="band zone" id="wide"><div class="in">
+<h2>On a wide screen</h2>
+<p>The sidebar lists tasks and not machines. The side panel you chose for Teumi is here too: steps, changed files and the pull request, on by default when there is room, with a setting to turn it off.</p>
+<div class="duo wide" data-pair="05-home-desk|new-desk-home|Grouped by machine, with the question in three places|Start a task, or answer the one that waits"></div>
+<div class="duo wide" data-pair="20-session-done-desk|new-desk-done|The whole log|The answer, with the steps beside it"></div>
+</div></section>
+
+<section class="band" id="sprites"><div class="in">
+<h2>What I took from Fly.io's Sprites</h2>
+<p>A Sprite is a Linux computer that keeps its files and installs, sleeps when idle and wakes when something calls it. You can save its disk, go back to a save, or make many new computers from one. Fly's guides drive it from a terminal. Laelaps can put the same ideas behind buttons.</p>
+<div class="side" style="margin-top:20px"><table class="spr"><thead><tr><th>Idea</th><th>In Laelaps</th><th>Today</th></tr></thead><tbody>
+<tr><td>It lasts</td><td>Your computer. What you sign in to or install stays.</td><td>A workspace named <code>home</code> keeps the sign-ins.</td></tr>
+<tr><td>It sleeps</td><td>No Start or Stop. It sleeps when idle and wakes when you write.</td><td>Built for messages. The page still shows Start.</td></tr>
+<tr><td>Save points</td><td>Save now, or go back to an earlier one.</td><td>The server saves the work folder after each turn and can put it back. No screen shows it, and it leaves out sign-ins and installs.</td></tr>
+<tr><td>Copies</td><td>Every task starts as a copy of your computer.</td><td class="new">Only the sign-ins are copied.</td></tr>
+<tr><td>A console</td><td>A real terminal in the browser, with the keys a phone lacks.</td><td class="new">Only the sign-in programs, line by line.</td></tr>
+</tbody></table>
+<div class="duo" data-figs="new-computer|<b>Your computer.</b> Sign-ins, save points, and your Mac as an extra;;new-terminal|<b>Its terminal.</b> Offers to keep what you installed"></div></div>
+</div></section>
+
+<section class="band zone" id="pick"><div class="in">
+<h2>Your pick: Teumi's family, or Teumi's twin</h2>
+<p>Both follow everything above. They differ in how close the look gets to the terminal.</p>
+<div class="cols"><div><h3>A. Family, which I suggest</h3><p>Teumi's colors, gold, marks and wording, with a reading typeface for sentences and the code typeface for commands and files. It reads faster on a phone, where you use it most, and fits more on a line.</p><div class="three" data-figs="new-home|Home;;new-ask|A question;;new-done|A result"></div></div>
+<div><h3>B. Twin</h3><p>Everything in the code typeface with square corners, as if Teumi's terminal had moved to the web. It is the closest match. Long answers take more room and are slower to read on a phone.</p><div class="three" data-figs="new-b-home|Home;;new-b-ask|A question;;new-b-done|A result"></div></div></div>
+</div></section>
+
+<section class="band" id="rules"><div class="in">
+<h2>What the two apps share</h2>
+<div class="cols">
+<div><h3>The same in both</h3><ul>
+<li><b>Gold means you:</b> your message, the row you're on, and what waits for you.</li>
+<li><b>Green</b> is done or added, <b>red</b> is failed or removed, <b>blue</b> is a file or a link.</li>
+<li><b>Marks:</b> <code>✓</code> done, <code>✗</code> failed, <code>■</code> stopped, a half circle for working, <code>❯</code> you are here.</li>
+<li><b>Ground:</b> the same page colors, dark and light, with soft bands in place of bordered cards.</li>
+<li><b>Mascots:</b> the hound sits where the fox does, large on welcome and empty screens and as the small strip on the bottom line.</li>
+<li><b>Words:</b> "Waiting for you", "Yes, this once", "asks first", "Changed".</li>
+</ul></div>
+<div><h3>Different, because this is a web and phone app</h3><ul>
+<li>Sentences use Geist, which Laelaps already has. That is direction A only.</li>
+<li>Answers and rows are tall enough for a thumb. Key hints show only with a keyboard.</li>
+<li>Main actions are buttons, in the text color. Gold stays for what waits.</li>
+<li>It has a home, because Laelaps follows many tasks and Teumi one chat.</li>
+<li>Pull requests and your computer have pages of their own.</li>
+</ul></div></div>
+<div class="block"><h3>Words that change</h3><table><thead><tr><th>Today</th><th>Proposed</th></tr></thead><tbody>
+<tr><td>New workspace</td><td>New task</td></tr>
+<tr><td>Workspace, session, sandbox</td><td>Task, or your computer</td></tr>
+<tr><td>Needs you</td><td>Waiting for you</td></tr>
+<tr><td>Deny, Allow always, Allow</td><td>Yes, this once. Yes, and always for npm install. No</td></tr>
+<tr><td>Could not reach the hub. Retrying…</td><td>Can't reach Laelaps right now. Trying again</td></tr>
+<tr><td>Failed: authentication_error…</td><td>Claude signed you out</td></tr>
+<tr><td>Running, standard-2, Allowed hosts, Image</td><td>Awake or asleep. The rest moves under Details</td></tr>
+</tbody></table></div>
+<div class="block"><h3>What would change in Teumi</h3><p>Nothing has to. By its own design notes, Teumi's web version still wears the look from before the terminal redesign: a black page, bordered cards and a strip of facts. Giving it the same ground would make all three match. That is a job for Teumi's own channel.</p></div>
+</div></section>
+
+<section class="band zone" id="build"><div class="in">
+<h2>Build order</h2>
+<p>Each step is one small pull request that leaves the app working. The first eight need little or nothing new from the server.</p>
+<ol class="steps">
+<li><b>Ground</b><span>Teumi's colors, marks and status words, real names in place of <code>sandbox ws_…</code>, and the small breaks fixed.</span></li>
+<li><b>Task page</b><span>Your message, folded steps, the answer, changed files and the pull request.</span></li>
+<li><b>Questions</b><span>The gold frame with whole-sentence answers, on phone and wide.</span></li>
+<li><b>Home</b><span>The task box, one list of tasks, and your computer as one line.</span></li>
+<li><b>New task</b><span>Words first, the rest filled in, then straight to the task getting ready.</span></li>
+<li><b>First visit</b><span>Set up your computer, and Claude's sign-in in two steps. This waits for your sign-in test, so the page doesn't move under you.</span></li>
+<li><b>Failures and empty screens</b><span>What happened, what it means, what to do.</span></li>
+<li><b>Wide screens</b><span>The sidebar by task, and the side panel with its setting.</span></li>
+<li><b>Your computer</b><span>Save points on what the server already does, then the full terminal.</span></li>
+<li><b>Review here</b><span>Reading changes, asking on a line and approving. Needs new server work with GitHub.</span></li>
+<li><b>Full copies</b><span>Tools, settings and files as well as sign-ins. The other Laelaps thread is working out what this takes.</span></li>
+</ol>
+<div class="block"><h3>What I couldn't check</h3><ul>
+<li>The live app behind your sign-in. Today's pictures use this morning's code with a stand-in server, in Chrome on Linux, so fonts and symbols on your iPhone may differ.</li>
+<li>Typing, scrolling and the phone keyboard in the new design. The proposals are still drawings.</li>
+<li>Sprites itself. I read Fly's own pages about it and didn't use one.</li>
+</ul></div>
+</div></section>
+<dialog id="big" aria-label="Enlarged picture"><img alt=""><button type="button">Close</button></dialog>
+<script>
+{
+const pic=(src,alt)=>['l','d'].map(c=>`<img class="${c}" src="img/${src}-${c==='l'?'light':'dark'}.png" alt="${c==='l'?alt:''}" loading="lazy">`).join('');
+const fig=(src,cap,alt,tall)=>`<figure><button type="button"${tall?' class="tall"':''} aria-label="Enlarge: ${alt}">${pic(src,alt)}</button><figcaption>${cap}</figcaption></figure>`;
+for(const el of document.querySelectorAll('[data-pair]')){const [a,b,ca,cb]=el.dataset.pair.split('|');const t=!el.classList.contains('wide');
+ el.innerHTML=fig(a,`<b>Today.</b> ${ca}`,'Today: '+ca,t)+fig(b,`<b>Proposed.</b> ${cb}`,'Proposed: '+cb,t)}
+for(const el of document.querySelectorAll('[data-figs]'))el.innerHTML=el.dataset.figs.split(';;').map(s=>{const [f,c]=s.split('|');return fig(f,c,c,!f.includes('desk'))}).join('');
+const P={D:'#2B2632',T:'#B98454',Y:'#F6D774',d:'#5a5264',k:'#1B1626',r:'#E5484D',t:'#8C5F38',w:'#FFF8E7',y:'#D9A520'},G=["..kk......kk....",".kddk....kddk...",".kdTdkkkkdTdk...",".kdDDDDDDDDdk...",".kdTwwDDwwTdk...",".kTwkwwwwkwTk...",".ktwwwkkwwwtkkk.","..ktwwwwwwtkkddk","..kyYyYrYyYkkDdk",".kdwwwwwddddkDtk",".kTTwwwTdDDDkDk.",".kTTTwwTTdDDDDk.",".kTTTkTTtdDDdk..",".kwwTkwwtddddk..","..kkkkkkkkkkk..."];
+document.getElementById('hound').innerHTML='<svg viewBox="0 0 16 15" shape-rendering="crispEdges" role="img" aria-label="Laelaps, a sitting pixel hound">'+G.flatMap((l,y)=>[...l].map((c,x)=>P[c]?`<rect x="${x}" y="${y}" width="1.02" height="1.02" fill="${P[c]}"/>`:'')).join('')+'</svg>';
+const d=document.getElementById('big'),im=d.querySelector('img');
+document.addEventListener('click',e=>{const b=e.target.closest('figure button');if(b){const i=[...b.querySelectorAll('img')].find(x=>getComputedStyle(x).display!=='none');im.src=i.src;im.alt=i.alt;im.style.width=Math.min(i.naturalWidth/(i.naturalWidth>1000?1.5:2),i.naturalWidth>1000?1280:Math.min(innerWidth,460))+'px';d.showModal()}else if(d.open)d.close()});
+}
+</script>
+</body>
+</html>
