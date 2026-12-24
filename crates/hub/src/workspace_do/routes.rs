@@ -337,7 +337,7 @@ async fn workspaces(State(env): State<AppState>, req: Request) -> Response {
             logins,
         )
         .await?;
-        let created = launch_started(&db, &env, &caller, &workspace_id, created, &request_id).await;
+        let created = launch_started(&db, &env, &caller, &workspace_id, created, &headers).await;
         Ok((created.status(), created.to_json()))
     }
     .await;
@@ -383,7 +383,7 @@ async fn workspace(
             )
             .await?;
             let created =
-                launch_started(&db, &env, &caller, &workspace_id, created, &request_id).await;
+                launch_started(&db, &env, &caller, &workspace_id, created, &headers).await;
             return Ok((created.status(), created.to_json()));
         }
         if method == axum::http::Method::DELETE {
@@ -415,16 +415,19 @@ async fn launch_started(
     caller: &crate::auth::Principal,
     workspace_id: &str,
     created: crate::workspaces::Created,
-    request_id: &str,
+    headers: &HeaderMap,
 ) -> crate::workspaces::Created {
     let threads = crate::a2a::routes::ThreadDo(env);
+    let now_ms = i64::try_from(worker::Date::now().as_millis()).unwrap_or(i64::MAX);
+    let dev = dev_fixtures_enabled(header(headers, DEV_FIXTURES_HEADER).as_deref());
     crate::workspaces::launch::launch_started(
         db,
         &threads,
         caller,
         workspace_id,
         created,
-        request_id,
+        &request_id_of(headers),
+        crate::context::on(env, dev).then_some(now_ms),
     )
     .await
 }

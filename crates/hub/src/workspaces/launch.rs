@@ -232,13 +232,16 @@ pub struct Launched {
 
 /// Makes the thread of the workspace's pending task, if it has one, on its sandbox machine (which
 /// a start has just registered), then clears the task. `None`: there was no task. The caller is
-/// the workspace's admin, who becomes the task's author.
+/// the workspace's admin, who becomes the task's author. `context_at` is the time (epoch
+/// milliseconds) when shared context is on (CTX-001): the task then starts with the note of what
+/// is kept for its repos.
 pub async fn launch(
     db: &impl Db,
     threads: &impl Threads,
     caller: &Principal,
     workspace_id: &str,
     request_id: &str,
+    context_at: Option<i64>,
 ) -> Result<Option<Launched>, ApiError> {
     let failed = |error: crate::db::DbError| ApiError::internal(format!("workspaces: {error}"));
     let rows = db
@@ -259,7 +262,7 @@ pub async fn launch(
         .map_err(|error| ApiError::internal(format!("workspaces: stored task: {error}")))?;
     let machine_id = sandbox_machine_id(&caller.org_id, workspace_id);
     let ids = launch_ids(&caller.org_id, workspace_id);
-    let body = thread_body(&task, &machine_id, &ids.task_id);
+    let mut body = thread_body(&task, &machine_id, &ids.task_id);
     crate::dispatch::claim_thread(
         db,
         caller,
@@ -270,6 +273,17 @@ pub async fn launch(
         request_id,
     )
     .await?;
+    // A task never waits on its note: without one it starts as it always did.
+    let _ = crate::context::note::attach(
+        db,
+        &caller.org_id,
+        &ids.thread_id,
+        &machine_id,
+        &mut body,
+        context_at.is_some(),
+        context_at.unwrap_or_default(),
+    )
+    .await;
     threads
         .create(&ids.thread_id, &body, &caller.actor(), &ids.idempotency_key)
         .await?;
@@ -297,11 +311,12 @@ pub async fn launch_started(
     workspace_id: &str,
     created: super::Created,
     request_id: &str,
+    context_at: Option<i64>,
 ) -> super::Created {
     let super::Created::Started(mut out) = created else {
         return created;
     };
-    match launch(db, threads, caller, workspace_id, request_id).await {
+    match launch(db, threads, caller, workspace_id, request_id, context_at).await {
         Ok(Some(launched)) => {
             out["thread_id"] = json!(launched.thread_id);
             out["task_id"] = json!(launched.task_id);

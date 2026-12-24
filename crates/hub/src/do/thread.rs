@@ -138,7 +138,7 @@ impl DurableObject for Thread {
         };
 
         // No await from here to the response: the writes of this request commit together.
-        let (response, appended, purged, cancels, to_parent) =
+        let (response, appended, purged, cancels, to_parent, last_message) =
             match self.with_core(&thread_id, |core| {
                 let response = api::handle(core, &request, now_ms());
                 let appended = core.take_appended();
@@ -152,12 +152,15 @@ impl DurableObject for Thread {
                             let spent = core.spend_for_parent().ok().flatten();
                             (parent, envelopes, spent)
                         });
+                // CTX-001: what the agent's last message suggests keeping.
+                let last_message = core.last_message(&appended).ok().flatten();
                 (
                     response,
                     appended,
                     core.take_purged_attachments(),
                     core.take_child_cancels(),
                     to_parent,
+                    last_message,
                 )
             }) {
                 Ok(done) => done,
@@ -205,6 +208,9 @@ impl DurableObject for Thread {
                     Ok(more) => jobs.extend(more),
                     Err(e) => worker::console_error!("thread {thread_id}: pull request links: {e}"),
                 }
+            }
+            if let Some(last) = last_message {
+                self.record_suggestions(&thread_id, &last).await;
             }
             crate::queues_notify::enqueue(&self.env, &jobs).await;
             // M1A-008: a task whose status changed, for its A2A clients' webhooks.
@@ -288,6 +294,29 @@ const PING: &str = r#"{"type":"ping"}"#;
 const PONG: &str = r#"{"type":"pong"}"#;
 
 impl Thread {
+    /// CTX-001: stores what the agent suggested keeping, for a person to decide on. A failure is
+    /// logged and never fails the run.
+    async fn record_suggestions(
+        &self,
+        thread_id: &str,
+        last: &crate::context::suggest::LastMessage,
+    ) {
+        let done = match self.env.d1("DB") {
+            Ok(db) => crate::context::suggest::record(
+                &crate::db::d1::D1::new(&db),
+                thread_id,
+                last,
+                i64::try_from(now_ms()).unwrap_or(i64::MAX),
+            )
+            .await
+            .map_err(|e| e.message),
+            Err(e) => Err(e.to_string()),
+        };
+        if let Err(e) = done {
+            worker::console_error!("thread {thread_id}: suggestions: {e}");
+        }
+    }
+
     fn dev_fixtures(&self) -> bool {
         let var = self
             .env

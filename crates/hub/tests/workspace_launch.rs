@@ -477,6 +477,8 @@ struct World {
     machines: Machines,
     threads: Threads,
     limits: Limits,
+    /// When shared context is on (CTX-001), the time.
+    context_at: Option<i64>,
 }
 
 fn world(limits: Limits) -> World {
@@ -487,6 +489,7 @@ fn world(limits: Limits) -> World {
         machines: Machines::default(),
         threads: Threads::default(),
         limits,
+        context_at: None,
     }
 }
 
@@ -532,6 +535,7 @@ impl World {
             id,
             created,
             "r",
+            self.context_at,
         ))
     }
 
@@ -678,6 +682,32 @@ fn a_create_with_a_task_starts_it_on_the_sandbox_machine_in_workspace() {
     let got = w.get("ws_a");
     assert_eq!(got["machine_id"], json!(machine));
     assert_eq!(got["launch_thread_id"], json!(ids.thread_id));
+}
+
+/// CTX-001: with shared context on, the task starts with the note of what is kept for its repos,
+/// and the note is stored with the thread.
+#[test]
+fn a_task_on_repos_starts_with_the_note_of_shared_context() {
+    let mut w = world(Limits::default());
+    w.context_at = Some(1_800_000_000_000);
+    let ws = workspace();
+    let mut body = with_task("api", json!({ "prompt": "Fix the flaky test" }));
+    body["repos"] = json!([{ "repo": "Acme/api" }]);
+    let created = w.create(&ws, "ws_a", body).expect("create").to_json();
+    assert!(created.get("launch_error").is_none(), "{created}");
+    let ids = launch_ids("org_acme", "ws_a");
+    let commands = w.threads.commands(&ids.thread_id);
+    let parts = commands[0]["command"]["parts"].as_array().expect("parts");
+    assert_eq!(parts.len(), 2, "{parts:?}");
+    let note = parts[0]["text"].as_str().expect("a note");
+    assert!(note.contains("acme/api"), "{note}");
+    assert_eq!(parts[1]["text"], "Fix the flaky test");
+    let rows = block_on(w.db.query(
+        "SELECT note FROM context_notes WHERE thread_id = ?",
+        &[ids.thread_id.as_str().into()],
+    ))
+    .unwrap();
+    assert_eq!(rows[0]["note"], note);
 }
 
 #[test]

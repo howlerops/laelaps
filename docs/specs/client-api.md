@@ -1306,6 +1306,50 @@ Every route takes any member's session and answers for the caller's own accounts
 - A token within 5 minutes of its expiry is refreshed first. Tokens never appear in an answer,
   a log or the audit log.
 
+### 5.20 Shared context
+
+> CTX-001. Decisions, plans and ideas kept per project, and the note every new cloud task on the
+> project starts with. Served by the A2A Worker (`context`); the hub forwards the paths. Off, and
+> then `404`, unless the var `SHARED_CONTEXT` is `1` on the hub and the A2A Worker.
+
+A project is a GitHub repo, `owner/name` in lower case. **Agents suggest and people keep**: every
+route takes a person's session. Reading needs `viewer`, the rest `member`.
+
+| Route | Answer |
+| ----- | ------ |
+| `GET /v1/context?project=owner/name` | `{entries}`, newest change first, at most 500; without `project`, every project of the org |
+| `POST /v1/context` | 201, the entry, kept at once (below) |
+| `PATCH /v1/context/{id}` | the entry, after `{kind?, title?, body?, version?}` |
+| `POST /v1/context/{id}/keep` | the entry: a suggestion becomes `kept`, with the same optional changes |
+| `POST /v1/context/{id}/dismiss` | `{id, state}`: a suggestion is no longer listed, and is not suggested again under that title |
+| `POST /v1/context/{id}/retire` | `{id, state}`: a kept entry leaves the note |
+| `GET /v1/threads/{id}/context` | `{note, projects, entries}`: the exact note the thread started with (`null`: none) and the entries that came from it |
+
+An entry: `{id, project, kind: "decision"|"plan"|"idea", state:
+"suggested"|"kept"|"replaced"|"retired", title, body, by: {id, name}|null, agent, thread_id,
+task_id, message_id, replaces, replaced_by, version, created_at_ms, updated_at_ms}`. `by` is the
+person who kept it, `agent` the harness that suggested it.
+
+- `POST /v1/context` takes `{project | thread_id, kind?, title, body?, thread_id?, message_id?,
+  replaces?}`. With a `thread_id` and no `project`, the entry goes to the first repo of the
+  thread's workspace. `kind` defaults to `decision`. `replaces` names a kept entry of the same
+  project, which becomes `replaced`.
+- A title is 1 to 200 characters on one line, a body at most 4,000. Text shaped like a key or a
+  token is `400`.
+- `version` in a change must be the entry's (`409 conflict` otherwise). A change that the entry's
+  state does not take is `409` too.
+- **The note.** A thread made on a cloud workspace with repos, by `POST /v1/threads` or by the
+  workspace's launch task, gets a plain-text note of the kept decisions and plans of those repos in
+  front of its first command. It is not in the transcript: `UserMessage` stays what the person
+  wrote. At most 12,000 characters of entries: the newest in whole, then by title, then counted.
+  A client's own `context` field is dropped.
+- **Suggestions.** The note asks the agent to end its last message with a fenced block
+  `laelaps-context`, a JSON array of `{kind, title, body?, replaces?, project?}` (`replaces` is a
+  number in the note). When a run ends well the hub stores at most three as `suggested`, with the
+  thread, task, message and harness it knows itself. A suggestion is gone after 30 days.
+- Every change is audited (`context.create`, `.edit`, `.keep`, `.dismiss`, `.retire`), without the
+  words.
+
 ## 6. Who emits what
 
 | Event                                             | Emitted by | When                                                                                                                  |

@@ -285,7 +285,7 @@ async fn create_inner(env: &Env, req: Request) -> Result<Response, ApiError> {
     let bytes = axum::body::to_bytes(body, MAX_CREATE_BYTES)
         .await
         .map_err(|_| ApiError::invalid_request("request body is too large or unreadable"))?;
-    let value: Value = serde_json::from_slice(&bytes)
+    let mut value: Value = serde_json::from_slice(&bytes)
         .map_err(|error| ApiError::invalid_request(format!("body is not JSON: {error}")))?;
 
     let database = env
@@ -305,9 +305,11 @@ async fn create_inner(env: &Env, req: Request) -> Result<Response, ApiError> {
         .get(REQUEST_ID_HEADER)
         .and_then(|value| value.to_str().ok());
     let request_id = request_id(request_id_header, worker::Date::now().as_millis());
-    let machine_id = value.get("machine_id").and_then(Value::as_str);
-    let machine_id = machine_id
+    let machine_id = value
+        .get("machine_id")
+        .and_then(Value::as_str)
         .filter(|id| is_valid_id(id))
+        .map(str::to_owned)
         .ok_or_else(|| ApiError::invalid_request("machine_id is required"))?;
     // M2B-013: an unknown spawn mode, or one the machine did not advertise, is refused before
     // anything is mapped, audited or created; then the thread is mapped to the caller's org
@@ -316,12 +318,37 @@ async fn create_inner(env: &Env, req: Request) -> Result<Response, ApiError> {
         &db,
         &principal,
         &thread_id,
-        machine_id,
+        &machine_id,
         &value,
         policy.action.unwrap_or("thread.create"),
         &request_id,
     )
     .await?;
+    // CTX-001: a cloud workspace's task starts with what is kept for its repos. A client's own
+    // `context` is dropped, and a failure here never stops the task.
+    let on = crate::context::on(env, dev_fixtures(env));
+    let sent_context = value.get("context").is_some();
+    let now_ms = i64::try_from(worker::Date::now().as_millis()).unwrap_or(i64::MAX);
+    if let Err(error) = crate::context::note::attach(
+        &db,
+        &principal.org_id,
+        &thread_id,
+        &machine_id,
+        &mut value,
+        on,
+        now_ms,
+    )
+    .await
+    {
+        worker::console_error!("thread {thread_id}: context note: {}", error.message);
+    }
+    let bytes = if sent_context || value.get("context").is_some() {
+        serde_json::to_vec(&value)
+            .map_err(|error| ApiError::internal(error.to_string()))?
+            .into()
+    } else {
+        bytes
+    };
 
     let actor_json = serde_json::to_string(&principal.actor())
         .map_err(|error| ApiError::internal(error.to_string()))?;
