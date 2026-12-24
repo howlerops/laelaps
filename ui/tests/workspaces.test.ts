@@ -2,6 +2,7 @@
 // sign-in offered first, what a create or start came to, and the terminal's text (escape
 // sequences applied and dropped, URLs found, what a typed line sends).
 import { expect, test } from "nsh/test";
+import { nameFrom } from "../screens/draft";
 import {
   AGENT_SIGN_INS,
   AGENTS,
@@ -35,7 +36,7 @@ import {
   writeDraft,
 } from "../hub";
 import { workspacePresence } from "../status";
-import { blankScreen, exitCode, feed, inputFrames, keyFrame, plainText, screenLinks, segments, shortUrl } from "../terminal";
+import { blankScreen, deviceCode, exitCode, feed, inputFrames, keyFrame, plainText, screenLinks, segments, shortUrl } from "../terminal";
 
 const form = (extra: Partial<Parameters<typeof workspaceBody>[0]> = {}) => ({
   name: "footer",
@@ -75,8 +76,8 @@ test("repos bring the GitHub App; the prompt is the task; the sign-in is login_f
 });
 
 test("the agent (M4-009a, M7-012c): both presets whatever it is, and the task names it", () => {
-  expect(AGENTS.map((a) => a.id)).toEqual(["claude-code", "omp", "codex", "teumi"]);
-  expect(DEFAULT_AGENT).toBe("claude-code");
+  expect(AGENTS.map((a) => a.id)).toEqual(["teumi", "claude-code", "codex", "omp"]);
+  expect(DEFAULT_AGENT).toBe("teumi");
   expect(agentSignin("claude-code")).toBe("claude");
   expect(agentSignin("codex")).toBe("chatgpt");
   for (const id of ["omp", "teumi"] as const) expect(agentSignins(id)).toEqual(["claude", "chatgpt"]);
@@ -161,7 +162,7 @@ test("the form kept for a GitHub trip comes back once, and only while fresh", ()
 });
 
 test("what to fix first, before any request", () => {
-  expect(workspaceBody(form({ name: "  " }))).toEqual({ error: "Give the workspace a name." });
+  expect(workspaceBody(form({ name: "  " }))).toEqual({ error: "Give it a name." });
   const bad = workspaceBody(form({ repos: [{ repo: "not a repo", branch: "", issue: "" }] }));
   expect("error" in bad && bad.error).toBe('Write each repo as owner/name ("not a repo").');
   const branchOnly = workspaceBody(form({ repos: [{ repo: "", branch: "main", issue: "" }] }));
@@ -317,4 +318,17 @@ test("a form on the Claude API key is kept across a GitHub trip; anything else i
   expect(readDraft(writeDraft(kept, now), now + 1000)).toEqual(kept);
   const odd = JSON.stringify({ v: 1, at: now, form: { name: "x", agent: "omp", claudeKey: "yes" } });
   expect(readDraft(odd, now)?.claudeKey).toBe(undefined);
+});
+
+test("a task's name comes from its words, short enough for the hub", () => {
+  expect(nameFrom("Fix the rate limit reset test. The window slides.")).toBe("fix-the-rate-limit-reset-test");
+  expect(nameFrom("Why don't totals round?")).toBe("why-dont-totals-round");
+  expect(nameFrom("Add a page that lists every invoice with its status")).toBe("add-a-page-that-lists-every");
+  expect(nameFrom("???")).toBe("task");
+});
+
+test("the one-time code a device sign-in prints is found, and nothing else is taken for one", () => {
+  const screen = feed(blankScreen(), "Open https://auth.openai.com/codex/device\r\nand enter\r\n   \x1b[94mABCD-12345\x1b[0m\r\n");
+  expect(deviceCode(screen)).toBe("ABCD-12345");
+  expect(deviceCode(feed(blankScreen(), "gpt-5 is ready"))).toBe("");
 });

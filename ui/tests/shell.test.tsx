@@ -28,7 +28,7 @@ const storage = (extra: Record<string, string> = {}) => ({ "sm.hub": HUB, "sm.se
 type App = Awaited<ReturnType<typeof open>>;
 const label = (app: App, selector: string) => app.accessibility(selector)?.label ?? null;
 
-test("wide: the sidebar has what waits for you, each machine with its sessions, and the account", async () => {
+test("wide: the sidebar has what waits for you, your tasks, your own computers, and the account", async () => {
   const app = await open("../App.tsx", { storage: storage(), network, width: 1440, height: 900 });
   await app.waitFor("id:sidebar");
   await app.waitFor("id:needs-th_wait");
@@ -54,9 +54,9 @@ test("wide: the sidebar has what waits for you, each machine with its sessions, 
   await app.waitFor("id:open-th_wait");
 });
 
-test("narrow: the phone home groups sessions by state, then the machines", async () => {
+test("narrow: the phone home has one list of tasks, then your own computers", async () => {
   const app = await open("../App.tsx", { storage: storage(), network });
-  await app.waitFor("text:Ada · Lab");
+  await app.waitUntil(() => label(app, "id:account") === "Account: Ada");
   expect(app.shows("id:sidebar")).toBe(false);
   await app.waitFor("id:open-th_wait");
   await app.waitFor("id:session-th_run");
@@ -64,8 +64,8 @@ test("narrow: the phone home groups sessions by state, then the machines", async
   const texts = app.texts();
   const at = (t: string) => texts.indexOf(t);
   expect(at("Waiting for you") >= 0 && at("Waiting for you") < at("Working")).toBe(true);
-  expect(at("Working") < at("Idle")).toBe(true);
-  expect(at("Idle") < at("Machines")).toBe(true);
+  expect(at("Working") < at("Earlier")).toBe(true);
+  expect(at("Earlier") < at("Your own computers")).toBe(true);
   // A session is a page of its own with a back chevron.
   await app.press("id:session-th_run");
   await app.waitFor("id:composer");

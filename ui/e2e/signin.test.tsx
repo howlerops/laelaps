@@ -37,8 +37,7 @@ test("a pasted sign-in link signs in as the owner", async () => {
   const link = await signinLink();
   await app.type("id:signin-link", String(link));
   await app.press("id:signin-link-use");
-  await app.waitFor("text:/^UI Owner( · UI Test Org)?$/", { timeout: 15000 });
-  await app.waitFor("id:account");
+  await app.waitUntil(() => app.accessibility("id:account")?.label === "Account: UI Owner", { timeout: 15000 });
 });
 
 test("a used sign-in link says so", async () => {
@@ -64,7 +63,7 @@ test("sign out clears the session and revokes it on the hub", async () => {
   const signedIn = await session();
   expect((await api("GET", "/v1/machines", { token: signedIn.token })).status).toBe(200);
   const app = await open(APP, { storage: storage(signedIn), network: "live" });
-  await app.waitFor("text:/^UI Owner( · UI Test Org)?$/", { timeout: 15000 });
+  await app.waitUntil(() => app.accessibility("id:account")?.label === "Account: UI Owner", { timeout: 15000 });
   await fromAccountMenu(app, "signout");
   await app.waitFor("text:Email me a link");
   for (let i = 0; i < 20; i += 1) {

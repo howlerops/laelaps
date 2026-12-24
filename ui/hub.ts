@@ -319,14 +319,14 @@ export const OPENAI_EGRESS = "@openai";
 /** The agents a workspace's task can run (M4-009a): the runner's harness ids. */
 export type AgentId = "claude-code" | "omp" | "codex" | "teumi";
 export const AGENTS: { id: AgentId; label: string }[] = [
-  { id: "claude-code", label: "Claude Code" },
-  { id: "omp", label: "oh-my-pi" },
-  { id: "codex", label: "Codex" },
   { id: "teumi", label: "Teumi" },
+  { id: "claude-code", label: "Claude Code" },
+  { id: "codex", label: "Codex" },
+  { id: "omp", label: "oh-my-pi" },
 ];
-/** The agent New workspace shows picked, and sends, until another is picked: Claude Code, on
- * the Claude plan's sign-in (M7-012c). */
-export const DEFAULT_AGENT: AgentId = "claude-code";
+/** The agent New task shows picked, and sends, until another is picked: Teumi, our own. After that,
+ * the one the last task ran. */
+export const DEFAULT_AGENT: AgentId = "teumi";
 /** The sign-ins an agent can run on (M4-009e): Claude Code on the Claude plan, Codex on ChatGPT,
  * oh-my-pi and Teumi on either. The Claude plan is used through each agent's own subscription path. */
 export const agentSignins = (agent: AgentId): SigninKind[] =>
@@ -400,7 +400,7 @@ const REPO = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
  * checks everything again (`400` with its reason). */
 export function workspaceBody(form: WorkspaceForm): { body: WorkspaceBody } | { error: string } {
   const name = form.name.trim();
-  if (!name) return { error: "Give the workspace a name." };
+  if (!name) return { error: "Give it a name." };
   const repos: NonNullable<WorkspaceBody["repos"]> = [];
   for (const row of form.repos) {
     const repo = row.repo.trim().replace(/^https:\/\/github\.com\//, "").replace(/\/+$/, "");

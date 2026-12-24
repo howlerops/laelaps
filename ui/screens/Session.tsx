@@ -10,12 +10,13 @@ import { cleanup, computed, effect, openUrl, platform, safeArea, Scroll, signal,
 import { Button as BaseButton, Input, Menu, MenuItem } from "nsh/base";
 import { Button, Icon, IconButton, isWide, MarkStrip, PaneHeader, SectionLabel, StatusDot, Transcript } from "../components";
 import { bindKey, keyLabel, layout, roomForPanel, setSidePanel, sidePanel } from "../config/ui";
-import { agentLabel, ApiError, newId, request, socketUrl, type ThreadLink, threadLinks } from "../hub";
+import { agentLabel, AGENTS, ApiError, newId, request, socketUrl, type ThreadLink, threadLinks } from "../hub";
 import { attachments } from "../attachments";
 import { enqueue, flushOutbox, outbox, removeEntry, retryEntry } from "../outbox";
-import { apply, changedFiles, empty, type Envelope, type Item, pendingTasks, stepWords, type Transcript as Model } from "../transcript";
-import { answered, go, isCloudId, machineName, machineOf, refreshCloud, threads, workspaceOf } from "../store";
+import { apply, changedFiles, empty, type Envelope, failureOf, type Item, pendingTasks, stepWords, type Transcript as Model } from "../transcript";
+import { answered, go, isAdmin, isCloudId, machineName, machineOf, refreshCloud, threads, workspaceOf } from "../store";
 import { Approval, detailOf } from "./Approval";
+import { openTask } from "./draft";
 import { ModFooter, ModHeaderActions } from "./Mods";
 
 const join = (...parts: (string | undefined | false | null)[]) => parts.filter(Boolean).join(" ");
@@ -213,6 +214,18 @@ export function Session(props: { id: string }) {
     return last.status === "error" ? "Failed" : row()?.status === "cancelled" ? "Stopped" : "Done";
   };
 
+  /** The last run ended because the agent's sign-in did: cloud work starts over in a new copy, which
+   * takes the new sign-in along. */
+  const signedOut = () => {
+    const last = lastRun();
+    return live() && !running() && inCloud() && isAdmin() && last?.status === "error" && failureOf(last, agent()).signin;
+  };
+  const startAgain = () => {
+    const words = model().items.find((item) => item.kind === "user")?.text ?? "";
+    const repos = (workspace()?.repos ?? []).map((r) => ({ repo: r.repo, branch: r.branch ?? "", issue: r.issue ? String(r.issue) : "" }));
+    openTask(words, false, { repos, agent: AGENTS.find((a) => a.id === row()?.agent)?.id ?? "teumi" });
+  };
+
   // The question is made once each: later events (a new line of output, a poll) must not make its
   // buttons again under a press, so what it reads is read untracked.
   const questionKey = computed(() => questions()[0]?.key ?? "");
@@ -322,6 +335,18 @@ export function Session(props: { id: string }) {
               <Transcript items={model().items} running={running()} agent={agent()} />
               <If when={gettingReady()}>
                 <GettingReady awake={workspace()?.run_state === "running"} connected={machineOf(row()?.machine_id ?? "")?.presence?.state === "online"} agent={agent()} />
+              </If>
+              <If when={signedOut()}>
+                <View testID="signed-out" class="gap-3 rounded-md border-2 border-attention p-4">
+                  <View class="gap-1">
+                    <Text class="text-body font-semibold text-foreground max-wide:text-input">Sign in again to go on</Text>
+                    <Text class="text-row leading-[1.45] text-muted-foreground">Sign in once on your computer, then start this task again. It gets a new copy with the new sign-in.</Text>
+                  </View>
+                  <View class="flex-row flex-wrap gap-2">
+                    <Button testID="signed-out-signin" variant="primary" label="Sign in again" onPress={() => go({ name: "computer" })} />
+                    <Button testID="signed-out-again" label="Start this task again" onPress={startAgain} />
+                  </View>
+                </View>
               </If>
               <Each of={links()} key={(l) => l.url}>
                 {(l) => (

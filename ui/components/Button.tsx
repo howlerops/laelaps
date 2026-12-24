@@ -166,14 +166,14 @@ export function IconButton(props: {
  * icons/laelaps-mark.json (`gen-mark.py` writes the SVGs). Untinted and on no tile: its own dark
  * outline carries it. An art pixel is always a whole number of screen pixels, so it stays crisp:
  * the 16 × 16 at 1x in a 20 px box in the sidebar's header ("sm"), at 2x (32 px) on the sign-in
- * card ("lg"), and the 8 × 8 at 1x in a 12 px box wherever the mark is 12 px or less ("xs").
+ * card ("lg"), at 4x (64 px) on welcome and empty screens ("xl"), and the 8 × 8 at 1x in a 12 px box wherever the mark is 12 px or less ("xs").
  * Decorative: "Laelaps" is written beside or under it, so screen readers skip it (a11y.md). In a
  * terminal, the 6 × 2 badge. */
-export function AppMark(props: { size?: "xs" | "sm" | "lg" }) {
+export function AppMark(props: { size?: "xs" | "sm" | "lg" | "xl" }) {
   if (platform.idiom === "terminal") return <TerminalBadge />;
   const size = props.size ?? "sm";
-  const box = size === "lg" ? "size-8" : size === "xs" ? "size-3" : "size-5";
-  const art = size === "lg" ? "size-8" : size === "xs" ? "size-2" : "size-4";
+  const box = size === "xl" ? "size-16" : size === "lg" ? "size-8" : size === "xs" ? "size-3" : "size-5";
+  const art = size === "xl" ? "size-16" : size === "lg" ? "size-8" : size === "xs" ? "size-2" : "size-4";
   return (
     <View testID="app-mark" accessibilityElementsHidden class={join("items-center justify-center", box)}>
       <Image src={size === "xs" ? mark8 : mark16} class={art} />

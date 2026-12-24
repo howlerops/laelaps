@@ -78,28 +78,27 @@ const SHOTS = [
   ["01-signin", "first", { signedIn: false }, async () => {}],
   ["02-signin-sent", "first", { signedIn: false }, async (p) => { await type(p, "email", "ada@example.com"); await press(p, "email-send"); }],
   ["03-signin-refused", "first", { signedIn: false }, async (p) => { await type(p, "email", "nobody@example.com"); await press(p, "email-send"); }],
-  ["04-home-first", "first", {}, async () => {}],
+  ["04-first-visit", "first", {}, async () => {}],
   ["05-home", "used", {}, async () => {}],
   ["06-home-down", "down", {}, async (p) => { await p.waitForTimeout(6000); }],
-  ["07-workspaces-first", "first", {}, async (p) => { await press(p, "workspaces-open"); }],
-  ["08-workspaces", "used", {}, async (p) => { await press(p, "workspaces-open"); }],
-  ["09-new-first", "first", {}, async (p) => { await press(p, "workspaces-open"); await press(p, "workspace-new", 1500); }],
-  ["10-new-first-full", "first", { height: 2300 }, async (p) => { await press(p, "workspaces-open"); await press(p, "workspace-new", 1500); }],
-  ["11-new", "used", {}, async (p) => { await press(p, "workspaces-open"); await press(p, "workspace-new", 1500); }],
-  ["12-new-full", "used", { height: 2300 }, async (p) => {
-    await press(p, "workspaces-open"); await press(p, "workspace-new", 1500);
-    await type(p, "workspace-name", "rate-limit"); await type(p, "repo-1", "acme/orders-api"); await p.waitForTimeout(500);
-    await type(p, "workspace-prompt", "Fix the rate limit reset test.");
+  ["07-home-empty", "first", {}, async (p) => { await press(p, "setup-skip", 1200); }],
+  ["08-copies", "used", {}, async (p) => { await press(p, "computer-open"); await press(p, "workspaces-open"); }],
+  ["09-new-first", "first", {}, async (p) => { await press(p, "setup-skip", 1000); await press(p, "task-options", 1500); }],
+  ["10-new-first-full", "first", { height: 1700 }, async (p) => { await press(p, "setup-skip", 1000); await type(p, "home-prompt", "Fix the rate limit reset test."); await press(p, "home-start", 1500); }],
+  ["11-new", "used", {}, async (p) => { await type(p, "home-prompt", "Fix the rate limit reset test."); await press(p, "home-start", 1800); }],
+  ["12-new-repo", "used", { height: 1700 }, async (p) => { await press(p, "task-options", 1500); await type(p, "workspace-prompt", "Fix the rate limit reset test."); await press(p, "repo-option-1-acme-orders-api", 900); }],
+  ["12b-new-agent", "used", { height: 1700 }, async (p) => { await press(p, "task-options", 1500); await press(p, "row-agent"); }],
+  ["12c-new-pays", "used", { height: 1700 }, async (p) => { await press(p, "task-options", 1500); await press(p, "row-pays"); }],
+  ["13-new-failed", "used", { height: 1700 }, async (p) => {
+    await press(p, "task-options", 1500); await type(p, "workspace-prompt", "Fix the rate limit reset test.");
+    await press(p, "repo-option-1-acme-orders-api", 900); await press(p, "row-repo-1"); await press(p, "workspace-create", 1200);
   }],
-  ["13-new-failed", "used", { height: 2300 }, async (p) => {
-    await press(p, "workspaces-open"); await press(p, "workspace-new", 1500);
-    await type(p, "workspace-name", "rate-limit"); await type(p, "repo-1", "acme/orders-api"); await p.waitForTimeout(400);
-    await type(p, "workspace-prompt", "Fix the rate limit reset test."); await press(p, "workspace-create", 1200);
-  }],
-  ["14-claude-signin", "first", {}, async (p) => { await press(p, "workspaces-open"); await press(p, "workspace-new", 1500); await press(p, "signin-claude-go", 2500); }],
-  ["15-workspace", "used", {}, async (p) => { await press(p, "workspaces-open"); await press(p, "workspace-ws_limiter", 1200); }],
-  ["16-workspace-full", "used", { height: 2100 }, async (p) => { await press(p, "workspaces-open"); await press(p, "workspace-ws_limiter", 1200); }],
-  ["17-workspace-stopped", "used", {}, async (p) => { await press(p, "workspaces-open"); await press(p, "workspace-ws_footer", 1200); }],
+  ["14-claude-signin", "first", {}, async (p) => { await press(p, "signin-claude-go", 2500); }],
+  ["14b-claude-raw", "first", {}, async (p) => { await press(p, "signin-claude-go", 2500); await press(p, "terminal-raw"); }],
+  ["15-computer", "used", {}, async (p) => { await press(p, "computer-open", 1200); }],
+  ["15b-computer-full", "used", { height: 1500 }, async (p) => { await press(p, "computer-open", 1200); }],
+  ["16-copy-full", "used", { height: 2100 }, async (p) => { await press(p, "computer-open"); await press(p, "workspaces-open"); await press(p, "workspace-ws_limiter", 1200); }],
+  ["17-copy-asleep", "used", {}, async (p) => { await press(p, "computer-open"); await press(p, "workspaces-open"); await press(p, "workspace-ws_footer", 1200); }],
   ["18-session-working", "used", {}, async (p) => { await press(p, "session-th_run", 1500); }],
   ["19-session-asks", "used", {}, async (p, size) => { await press(p, size === "phone" ? "open-th_ask" : "needs-th_ask", 1500); }],
   ["20-session-done", "used", {}, async (p) => { await press(p, "session-th_done", 1500); }],
@@ -109,7 +108,7 @@ const SHOTS = [
   ["24-session-cut", "used", {}, async (p, size, state) => { state.mode = "cut"; await press(p, "session-th_idle", 1500); }],
   ["25-settings", "used", {}, async (p, size) => { if (size === "phone") { await press(p, "account"); await press(p, "settings-item"); } else await press(p, "settings"); }],
   ["26-members", "used", {}, async (p) => { await press(p, "account"); await press(p, "members"); }],
-  ["27-add-computer", "used", {}, async (p) => { await press(p, "device"); }],
+  ["27-add-computer", "used", {}, async (p, size) => { if (size === "phone") await press(p, "computer-open"); await press(p, "device"); }],
   ["28-machine", "used", {}, async (p, size) => { await press(p, size === "phone" ? "machine-m_1" : "machine-open-m_1"); }],
   ["29-palette", "used", {}, async (p) => { await p.keyboard.press("Control+k"); await p.waitForTimeout(600); }],
 ];
@@ -120,7 +119,7 @@ for (const [name, mode, options, steps] of SHOTS) {
   if (only && !only.test(name)) continue;
   for (const size of ["phone", "desk"]) {
     if (name === "29-palette" && size === "phone") continue;
-    for (const scheme of ["dark", "light"]) jobs.push({ name, mode, options, steps, size, scheme });
+    for (const scheme of size === "phone" || /05|04|19/.test(name) ? ["dark", "light"] : ["dark"]) jobs.push({ name, mode, options, steps, size, scheme });
   }
 }
 async function worker() {

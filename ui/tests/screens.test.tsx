@@ -66,6 +66,7 @@ test("Approve a computer: the code is typed, looked up, and its origin shown bef
 
 test("a phone shows Approve a computer as a sheet", async () => {
   const app = await open("../App.tsx", { storage, network, width: 390, height: 844 });
+  await app.press("id:computer-open");
   await app.waitFor("id:device");
   await app.press("id:device");
   await app.waitFor("text:Approve a computer");
@@ -97,8 +98,8 @@ test("Members: the role is a Select, Remove asks in a dialog, and there is no in
 test("the sidebar's rows take Up and Down, and Return opens one", async () => {
   const app = await open("../App.tsx", { ...wide, platform: "web" });
   await app.waitFor("id:needs-th_a");
-  // Tab past the palette button and the sidebar toggle to the first row, then walk with the arrows.
-  for (let i = 0; i < 3; i += 1) await app.keyboard.press("tab");
+  // Tab past the palette button, the sidebar toggle and New task to the first row, then walk with the arrows.
+  for (let i = 0; i < 4; i += 1) await app.keyboard.press("tab");
   await app.keyboard.press("down");
   await app.keyboard.press("enter");
   await app.waitUntil(() => app.accessibility("id:needs-th_b")?.selected === true);

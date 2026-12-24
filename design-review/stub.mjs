@@ -21,7 +21,7 @@ export const THREADS = [
   thread("th_ask", "Use Redis for the counter", "mch_ws_limiter", "needs_you", 4, { pending_interrupts: [interrupt("int_1", "npm install ioredis")] }),
   thread("th_run", "Fix the rate limit reset test", "mch_ws_limiter", "running", 1),
   thread("th_done", "Rewrite the footer links", "mch_ws_footer", "done", 130),
-  thread("th_fail", "Move the build to Node 22", "m_1", "failed", 60 * 5),
+  thread("th_fail", "Move the build to Node 22", "mch_ws_footer", "failed", 60 * 5),
   thread("th_idle", "Tidy the release notes", "m_1", "idle", 60 * 28),
 ];
 

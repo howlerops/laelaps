@@ -241,3 +241,12 @@ export function exitCode(text: string): number | null {
     return null;
   }
 }
+
+/** The one-time code a device sign-in prints ("ABCD-1234"), or "" until it has. */
+export function deviceCode(screen: Screen): string {
+  for (const line of screen.lines) {
+    const found = /(?:^|\s)([A-Z0-9]{4}-[A-Z0-9]{4,6})(?:\s|$)/.exec(line);
+    if (found) return found[1]!;
+  }
+  return "";
+}

@@ -1,8 +1,8 @@
 // What the signed-in screens share: the route, the machines and threads polled from the hub, and
 // the note about the last answer to an approval.
 
-import { signal } from "nsh";
-import { ApiError, listWorkspaces, type Machine, request, type TerminalProgram, type ThreadRow, type Workspace } from "./hub";
+import { signal, Storage } from "nsh";
+import { ApiError, getSignins, listWorkspaces, type Machine, ownWorkspaces, request, session, signinHome, type Signins, type TerminalProgram, type ThreadRow, type Workspace } from "./hub";
 
 export type Route =
   | { name: "home" }
@@ -14,13 +14,21 @@ export type Route =
   | { name: "members" }
   | { name: "settings" }
   | { name: "workspaces" }
+  // The first visit's steps, and Your computer: the sign-ins every task starts with.
+  | { name: "setup" }
+  | { name: "computer" }
   | { name: "new-workspace" }
   | { name: "workspace"; id: string }
-  // `back`: where the terminal returns to, its workspace's page unless it was opened from New
-  // workspace's sign-ins (M7-012c).
-  | { name: "terminal"; id: string; program: TerminalProgram; back?: "new-workspace" };
+  // `back`: where the terminal returns to, its workspace's page unless it was opened from a page's
+  // sign-ins (M7-012c).
+  | { name: "terminal"; id: string; program: TerminalProgram; back?: SigninBack };
+/** The pages whose sign-ins open the terminal and take the person back. */
+export type SigninBack = "new-workspace" | "setup" | "computer";
 
 export const route = signal<Route>({ name: "home" });
+
+/** Whether the person may make and start cloud work (the hub checks it again). */
+export const isAdmin = () => ["admin", "owner"].includes(session()?.role ?? "");
 
 /** What became of the last answer to an approval; kept after the approval leaves the list. */
 export const answered = signal("");
@@ -41,6 +49,8 @@ export const cloud = signal<Workspace[]>([]);
 export const listError = signal("");
 /** The first poll answered (or failed): lists can say "No sessions yet." rather than flash it. */
 export const loaded = signal(false);
+/** When the lists last came back, for "this list is from 2 minutes ago". */
+export const listedAt = signal(0);
 
 export async function refresh(): Promise<void> {
   try {
@@ -54,12 +64,61 @@ export async function refresh(): Promise<void> {
     threads.set(t?.threads ?? []);
     if (machines().some((x) => isCloud(x) && !workspaceOf(x.machine_id))) void refreshCloud();
     listError.set("");
+    listedAt.set(Date.now());
     loaded.set(true);
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) return;
-    listError.set("Can't reach Laelaps right now. Trying again…");
+    listError.set("Can't reach Laelaps right now. Trying again");
   }
 }
+
+/** The workspace whose sign-in this device last copied, offered first next time. */
+export const LAST_LOGIN_KEY = "laelaps.workspaces.login_from";
+const SKIP_KEY = "laelaps.setup";
+
+/** Your computer: the workspace that keeps your sign-ins ("" while there is none) and which it
+ * holds; null until it has been read. */
+export const computer = signal<{ id: string; signins: Pick<Signins, "claude" | "chatgpt"> } | null>(null);
+/** Reading it failed: the app goes on without it. */
+export const computerUnread = signal(false);
+/** "Skip for now" on the first visit, kept on this device. */
+export const setupSkipped = signal(false);
+export const skipSetup = (): void => {
+  setupSkipped.set(true);
+  void Storage.setItem(SKIP_KEY, "skipped").catch(() => {});
+};
+
+/** Finds your computer and reads its sign-ins; any other workspace of yours that keeps some counts too. */
+export async function loadComputer(): Promise<void> {
+  if (!isAdmin()) return;
+  try {
+    setupSkipped.set((await Storage.getItem(SKIP_KEY)) === "skipped");
+    const [list, last] = await Promise.all([listWorkspaces(), Storage.getItem(LAST_LOGIN_KEY)]);
+    cloud.set(list);
+    const me = session()?.user?.id ?? null;
+    const home = signinHome(list, me, last, {});
+    const ids = [home, ...ownWorkspaces(list, me).map((w) => w.workspace_id)].filter((id, i, all) => id && all.indexOf(id) === i).slice(0, 12);
+    let held: Signins | null = null;
+    let id = home;
+    for (const each of ids) {
+      const read = await getSignins(each);
+      if (each === home) held = read;
+      if (read.claude || read.chatgpt) {
+        id = each;
+        held = read;
+        break;
+      }
+    }
+    computer.set({ id, signins: held ?? { claude: false, chatgpt: false } });
+  } catch {
+    computerUnread.set(true);
+  }
+}
+/** The first visit: nothing is signed in for cloud work, and no computer of the person's own is here. */
+export const setupNeeded = () => {
+  const mine = computer();
+  return isAdmin() && loaded() && !!mine && !mine.signins.claude && !mine.signins.chatgpt && !setupSkipped() && !machines().some((m) => !isCloud(m));
+};
 
 /** Reads the cloud workspaces again; a failure keeps the names there are. */
 export async function refreshCloud(): Promise<void> {
@@ -79,6 +138,11 @@ export const isCloudId = (id: string) => {
   return !!workspaceOf(id) || (!!m && isCloud(m));
 };
 export const workspaceOf = (machineId: string) => cloud().find((w) => w.machine_id === machineId);
+/** Where a task works, for its row: the repo of cloud work, else the computer's name. */
+export const placeOf = (id: string) => {
+  const repo = workspaceOf(id)?.repos?.[0];
+  return repo ? repo.dir || repo.repo.split("/").at(-1)! : machineName(id);
+};
 /** What a person calls a machine: its own name, or its workspace's when it is a cloud one. */
 export const machineName = (id: string) => {
   const m = machineOf(id);
