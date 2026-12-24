@@ -1366,7 +1366,35 @@ person who kept it, `agent` the harness that suggested it.
   `context_search {query?}` while shared context is on: the ten newest kept entries, ideas
   included, of the repos of the calling thread's workspace that hold every word of the query. It
   reads the hub's own copy.
-- Every change is audited (`context.create`, `.edit`, `.keep`, `.dismiss`, `.retire`), without the
+
+**knowledge-ops, the permanent home** (CTX-003, `context::home`). Laelaps keeps the working copy
+that notes and searches read; knowledge-ops keeps every version. Each person connects their own
+personal token, which is stored sealed with the hub's master key and never leaves the A2A Worker.
+
+| Route | Answer |
+| ----- | ------ |
+| `GET /v1/context/home` | `{available, state, person, expires_at_ms, workspace, waiting, conflicts, refused, pulled_at_ms, retrying}` |
+| `PUT /v1/context/home` `{token}` | the same; `state` is `checking` until knowledge-ops first answers |
+| `DELETE /v1/context/home` | the same; the token is forgotten, the entries stay in both places |
+| `POST /v1/context/{id}/resolve` `{use: "mine"\|"theirs"}` | the entry, once a person picked a copy |
+
+- `state` (the caller's own token): `none`, `checking`, `ok`, `refused` (expired or revoked: connect
+  a new one) or `elsewhere` (it opens another knowledge-ops workspace than the org's).
+  `available: false` means the hub has no master key. A token lasts 90 days there; `expires_at_ms`
+  counts from the day it was pasted, so the real end can be sooner.
+- An entry has `home`: `saved`, `waiting`, `refused` (with `home_error`) or `both_changed` (with
+  `theirs`, knowledge-ops's copy). `both_changed` waits for `resolve`; neither copy is overwritten.
+- A change is sent right after its answer, with the token of the person who kept the entry. What
+  still waits (knowledge-ops sleeps when idle and can take two minutes to wake) goes with the
+  hub's five-minute cron, further apart after each failure, up to 6 hours. With nothing waiting it
+  is left asleep. Changes made there are read after a send, and when someone opens the list or
+  starts a cloud workspace's task more than ten minutes after the last read.
+- Entries whose project there is not a GitHub repo stay there only. One erased there is deleted
+  here, with the stored notes that held it.
+- `KNOWLEDGE_OPS_URL` on the A2A Worker names its address (default `https://knowledge-ops.fly.dev`).
+
+- Every change is audited (`context.create`, `.edit`, `.keep`, `.dismiss`, `.retire`,
+  `.resolve`, `.home.connect`, `.home.disconnect`), without the
   words.
 
 ## 6. Who emits what
