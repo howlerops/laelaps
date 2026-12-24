@@ -39,7 +39,7 @@ function failure(error: unknown) {
         ? "Too many tries. Wait a minute, then try again."
         : e?.status === 403
           ? "Your role does not allow that."
-          : "Could not reach the hub. Try again.";
+          : "Can't reach Laelaps right now. Try again.";
 }
 
 /** One line of the origin panel: a muted label and its value. */

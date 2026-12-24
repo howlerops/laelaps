@@ -17,13 +17,13 @@ import { go } from "../store";
 
 /** What a failed sign-in call means to the person. */
 export function signInFailure(error: unknown): string {
-  if (!(error instanceof ApiError)) return "Could not reach the hub. Check your connection and try again.";
+  if (!(error instanceof ApiError)) return "Can't reach Laelaps. Check your connection and try again.";
   if (error.status === 400) return "Enter your email address.";
   if (error.status === 403) return "This email address has no account on this hub.";
   if (error.status === 410) return "This sign-in link is used or expired. Ask for a new one.";
   if (error.status === 429) return "Too many tries. Wait a minute, then try again.";
   if (error.status === 503) return "Email sign-in is not set up on this hub.";
-  return "The hub refused that. Try again.";
+  return "That didn't go through. Try again.";
 }
 
 /** Trades a sign-in token for a session and stores it. Resolves to an error to show, or "". */

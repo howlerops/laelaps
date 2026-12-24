@@ -28,7 +28,7 @@ const storage = (extra: Record<string, string> = {}) => ({ "sm.hub": HUB, "sm.se
 type App = Awaited<ReturnType<typeof open>>;
 const label = (app: App, selector: string) => app.accessibility(selector)?.label ?? null;
 
-test("wide: the sidebar has Needs you, each machine with its sessions, and the account", async () => {
+test("wide: the sidebar has what waits for you, each machine with its sessions, and the account", async () => {
   const app = await open("../App.tsx", { storage: storage(), network, width: 1440, height: 900 });
   await app.waitFor("id:sidebar");
   await app.waitFor("id:needs-th_wait");
@@ -37,13 +37,13 @@ test("wide: the sidebar has Needs you, each machine with its sessions, and the a
   expect(label(app, "id:presence-m_1")).toBe("Online");
   expect(label(app, "id:presence-m_2")).toBe("Offline");
   expect(label(app, "id:status-th_run")).toBe("Working");
-  expect(label(app, "id:status-th_wait")).toBe("Needs you");
-  expect(app.count("text:Needs you")).toBeGreaterThan(0);
+  expect(label(app, "id:status-th_wait")).toBe("Waiting for you");
+  expect(app.count("text:Waiting for you")).toBeGreaterThan(0);
   expect(app.count("text:Laelaps")).toBe(1);
   // Nothing selected: the main pane lists what needs you, with its approval.
   await app.waitFor("id:open-th_wait");
   await app.waitFor("id:answer-int_1-allow");
-  // No old tab row ("[Inbox]"); the terminal's "[Needs you]" pill is the one bracket (standard §5).
+  // No old tab row ("[Inbox]") (standard §5).
   expect(app.texts().some((t) => /^\[(Inbox|Machines|Sessions)/.test(t))).toBe(false);
   expect(app.shows("id:tab-sessions")).toBe(false);
   // A session opens in the main pane beside the sidebar; Close goes home.
@@ -63,7 +63,7 @@ test("narrow: the phone home groups sessions by state, then the machines", async
   await app.waitFor("id:machine-m_2");
   const texts = app.texts();
   const at = (t: string) => texts.indexOf(t);
-  expect(at("Needs you") >= 0 && at("Needs you") < at("Working")).toBe(true);
+  expect(at("Waiting for you") >= 0 && at("Waiting for you") < at("Working")).toBe(true);
   expect(at("Working") < at("Idle")).toBe(true);
   expect(at("Idle") < at("Machines")).toBe(true);
   // A session is a page of its own with a back chevron.

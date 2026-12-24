@@ -443,7 +443,7 @@ test("a new task here asks for the picked agent on the workspace's machine, and 
     workspace: { path: "/workspace", spawn: "same_dir" },
     prompt: { parts: [{ type: "text", text: "Fix the build" }] },
   });
-  await app.waitFor("text:The hub refused it (403): only the workspace's owner may run tasks there.");
+  await app.waitFor("text:That didn't go through (403): only the workspace's owner may run tasks there.");
   expect(app.shows("id:workspace-page-ws_codex")).toBe(true);
 });
 

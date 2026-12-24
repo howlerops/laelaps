@@ -6,7 +6,7 @@ import { Text, View } from "nsh";
 import { Button, LetterTile, ListGroup, ListRow, Note, PaneBody, PaneHeader, StatusDot } from "../components";
 import { layout, settings } from "../config/ui";
 import { age, groupThreads, machinePresence, rowTime, STATUS, statusLine, threadStatus } from "../status";
-import { go, loaded, machineOf, threads, titleOf } from "../store";
+import { go, loaded, machineName, machineOf, threads, titleOf } from "../store";
 
 function Fact(props: { label: string; value: string }) {
   return (
@@ -31,7 +31,7 @@ export function Machine(props: { id: string }) {
   return (
     <View testID={`machine-page-${props.id}`} class="flex-1">
       <PaneHeader
-        title={machine()?.name ?? (loaded() ? "Unknown machine" : "Loading…")}
+        title={machine() ? machineName(props.id) : (loaded() ? "Unknown machine" : "Loading…")}
         subtitle={`${presence().label}${since()}`}
         badge={<StatusDot testID={`machine-presence-${props.id}`} status={presence().status} label={presence().label} />}
         onBack={() => go({ name: "home" })}
@@ -39,8 +39,8 @@ export function Machine(props: { id: string }) {
       />
       <PaneBody measure="list">
         <View class="flex-row items-center gap-3 px-4">
-          <LetterTile name={machine()?.name ?? "?"} size="lg" dim={!presence().online} />
-          <Note>{presence().online ? "Connected. Sessions here run on this computer." : "Not connected. Its sessions wait until it is back."}</Note>
+          <LetterTile name={machine() ? machineName(props.id) : "?"} size="lg" dim={!presence().online} />
+          <Note class="flex-1">{presence().online ? "Connected. Sessions here run on this computer." : "Not connected. Its sessions wait until it is back."}</Note>
         </View>
         <ListGroup label="Sessions" count={sessions().length} testID="machine-sessions">
           <If when={sessions().length === 0}>

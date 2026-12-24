@@ -28,7 +28,7 @@ test("the challenge is the S256 of the verifier (RFC 7636 appendix B)", async ()
 test("a refused account points to email sign-in and linking", () => {
   expect(githubFailure(new GithubError("access_denied"))).toContain("Sign in by email");
   expect(githubFailure(new GithubError("state"))).toContain("Try again");
-  expect(githubFailure(new Error("offline"))).toContain("Could not reach the hub");
+  expect(githubFailure(new Error("offline"))).toContain("Can't reach Laelaps");
 });
 
 test("where GitHub is off, the sign-in page says why", () => {

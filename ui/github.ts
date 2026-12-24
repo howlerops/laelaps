@@ -49,9 +49,9 @@ export function githubFailure(error: unknown): string {
   if (code === "access_denied") return "This GitHub account has no access to this hub. Sign in by email, then link GitHub in Settings.";
   if (code === "already_linked") return "That GitHub account is already linked to another member.";
   if (code === "state") return "That GitHub sign-in was not started here, or it expired. Try again.";
-  if (code === "open") return "GitHub sign-in works only on the hub's own web page.";
+  if (code === "open") return "GitHub sign-in works only on Laelaps's own web page.";
   if (code === "busy") return "Too many tries. Wait a minute, then try again.";
-  if (code === "network") return "Could not reach the hub. Try again.";
+  if (code === "network") return "Can't reach Laelaps right now. Try again.";
   return "The GitHub sign-in did not complete. Try again.";
 }
 

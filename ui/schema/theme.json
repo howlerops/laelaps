@@ -31,7 +31,7 @@
   },
   "$defs": {
     "colourToken": {
-      "description": "shadcn/ui's names (bg is background, fg is foreground, panel is sidebar/card, muted is muted-foreground, danger is destructive) and Laelaps's own (raised, border-strong, subtle, attention, attention-bg, working, diff-add, diff-del, scrim). The same names as the app's theme, ui/theme.json.",
+      "description": "shadcn/ui's names (bg is background, fg is foreground, panel is sidebar/card, muted is muted-foreground, danger is destructive) and Laelaps's own (raised, border-strong, subtle, attention, attention-bg, working, done, link, diff-add, diff-del, scrim). The same names as the app's theme, ui/theme.json.",
       "enum": [
         "background",
         "foreground",
@@ -71,6 +71,8 @@
         "attention",
         "attention-bg",
         "working",
+        "done",
+        "link",
         "diff-add",
         "diff-del",
         "scrim"

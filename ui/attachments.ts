@@ -57,7 +57,7 @@ export function attachments() {
       } catch (error) {
         const message =
           error instanceof ApiError
-            ? `The hub refused it (${error.status}).`
+            ? `That didn't go through (${error.status}).`
             : error instanceof Error && error.name !== "TypeError"
               ? error.message
               : "No connection. Remove it and attach again.";

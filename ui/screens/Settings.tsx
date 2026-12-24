@@ -55,7 +55,7 @@ const APPEARANCES: { id: Appearance; label: string }[] = [
 /** System / Dark / Light as one segmented pill. */
 function AppearancePicker() {
   return (
-    <View role="radiogroup" accessibilityLabel="Appearance" class="flex-row rounded-full border border-border bg-background p-0.5">
+    <View role="radiogroup" accessibilityLabel="Appearance" class="flex-row rounded-md bg-background p-0.5">
       <Each of={APPEARANCES}>
         {(a) => (
           <BaseButton
@@ -63,7 +63,7 @@ function AppearancePicker() {
             selected={settings().appearance === a().id}
             onPress={() => void setAppearance(a().id)}
             class={join(
-              "h-7 items-center justify-center rounded-full px-3 hover:bg-accent selected:bg-raised selected:shadow-sm max-wide:h-9 max-wide:px-4",
+              "h-7 items-center justify-center rounded-sm px-3 hover:bg-accent selected:bg-accent max-wide:h-9 max-wide:px-4",
               FOCUS,
             )}
           >
@@ -106,7 +106,7 @@ export function Settings(props: { onSignOut: () => void }) {
             ) : push().permission === "denied" ? (
               <Row title="Notifications" detail="Blocked in the browser's settings." />
             ) : (
-              <Row title={on() ? "Notifications on" : "Notifications off"} detail="A notification when something needs you.">
+              <Row title={on() ? "Notifications on" : "Notifications off"} detail="A notification when something is waiting for you.">
                 <Switch
                   testID={on() ? "notify-off" : "notify"}
                   checked={on()}

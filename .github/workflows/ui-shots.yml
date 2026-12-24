@@ -52,10 +52,45 @@ jobs:
           path: shots
           retention-days: 7
 
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      NSH_VERSION: v0.9.0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      - name: Install nsh
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.nsh/builds
+          key: nsh-builds-${{ runner.os }}-${{ env.NSH_VERSION }}-${{ hashFiles('ui/nsh.lock', 'ui/ext/**', 'crates/mod-sandbox/**') }}
+          restore-keys: nsh-builds-${{ runner.os }}-${{ env.NSH_VERSION }}-
+      - name: Type check, then the app's own tests (headless and terminal)
+        working-directory: ui
+        run: |
+          mkdir -p ../report
+          { echo "== nsh check"; nsh check; echo "exit $?"; } > ../report/check.txt 2>&1 || true
+          { echo "== tests"; nsh test tests; echo "exit $?"; } > ../report/tests.txt 2>&1 || true
+          { echo "== terminal"; nsh test tests --target tui; echo "exit $?"; } > ../report/tests-tui.txt 2>&1 || true
+          tail -c 20000 ../report/*.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: report
+          path: report
+          retention-days: 7
+
   # The pictures go back on this review branch (never merged), so the review can read them. Its own
   # job: only this one can write, and it runs nothing it installed but pngquant.
   save:
-    needs: package
+    needs: [package, check]
+    if: always()
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -66,13 +101,20 @@ jobs:
         with:
           name: shots
           path: /tmp/shots
+        continue-on-error: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: report
+          path: /tmp/shots
+        continue-on-error: true
       - run: |
+          rm -f design-review/pictures/*.txt
           pngquant --force --ext .png --quality 70-95 --skip-if-larger /tmp/shots/*.png || true
           mkdir -p design-review/pictures
           cp /tmp/shots/* design-review/pictures/
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add design-review/pictures
+          git add -A design-review/pictures
           git commit -qm 'Design review: pictures [skip ci]' || exit 0
           for i in 1 2 3; do git push -q origin HEAD:claude/project-thread-17xn0p && exit 0; git pull -q --rebase origin claude/project-thread-17xn0p; done
           exit 1

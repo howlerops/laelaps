@@ -99,7 +99,7 @@ export async function enablePush(): Promise<void> {
   } catch (error) {
     pushNote.set(
       error instanceof ApiError
-        ? `The hub refused the subscription (${error.status}).`
+        ? `Notifications were refused (${error.status}).`
         : "Could not turn on notifications. Try again.",
     );
   }

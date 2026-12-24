@@ -52,9 +52,11 @@ pub const COLOUR_MEANINGS: &[(&str, &str)] = &[
     ("border-strong", "stronger dividers"),
     ("subtle", "faint icons and rules (not text)"),
     ("raised", "raised surfaces: sheets, dialogs"),
-    ("attention", "Needs you: the dot, the pill text, the label"),
-    ("attention-bg", "the Needs you pill's background"),
+    ("attention", "gold: you, and what waits for you"),
+    ("attention-bg", "a gold wash behind what waits for you"),
     ("working", "Working: the running state"),
+    ("done", "Done: finished work, added lines"),
+    ("link", "links and file names that open"),
     ("diff-add", "added lines in a diff"),
     ("diff-del", "removed lines in a diff"),
     ("scrim", "the shade behind dialogs"),
@@ -326,7 +328,7 @@ mod tests {
         assert!(!text.contains("{{"), "a placeholder is left");
         assert!(text.contains("https://hub.example.com/v1/ui/schema/theme.json"));
         // Every token with both defaults, every settings and layout key.
-        assert!(text.contains("| `attention` | `#e8b46a` | `#8f5200` |"));
+        assert!(text.contains("| `attention` | `#e2b340` | `#855900` |"));
         assert!(text.contains("| `radius` | `8px` |"));
         assert!(text.contains("| `palette` | `mod+k` |"));
         assert!(text.contains("| `theme.toggle` | — |"));

@@ -2,7 +2,7 @@
 // the note about the last answer to an approval.
 
 import { signal } from "nsh";
-import { ApiError, type Machine, request, type TerminalProgram, type ThreadRow } from "./hub";
+import { ApiError, listWorkspaces, type Machine, request, type TerminalProgram, type ThreadRow, type Workspace } from "./hub";
 
 export type Route =
   | { name: "home" }
@@ -36,6 +36,8 @@ export const workspaceNote = signal<{ id: string; text: string } | null>(null);
 
 export const machines = signal<Machine[]>([]);
 export const threads = signal<ThreadRow[]>([]);
+/** The org's cloud workspaces, for their names: read when a machine is one of them. */
+export const cloud = signal<Workspace[]>([]);
 export const listError = signal("");
 /** The first poll answered (or failed): lists can say "No sessions yet." rather than flash it. */
 export const loaded = signal(false);
@@ -50,14 +52,32 @@ export async function refresh(): Promise<void> {
     const rankOf = (x: Machine) => (x.presence?.state === "online" ? 0 : x.presence?.state === "asleep" ? 1 : 2);
     machines.set([...(m?.machines ?? [])].sort((a, b) => rankOf(a) - rankOf(b) || a.name.localeCompare(b.name)));
     threads.set(t?.threads ?? []);
+    if (machines().some((x) => isCloud(x) && !workspaceOf(x.machine_id))) void refreshCloud();
     listError.set("");
     loaded.set(true);
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) return;
-    listError.set("Could not reach the hub. Retrying…");
+    listError.set("Can't reach Laelaps right now. Trying again…");
+  }
+}
+
+/** Reads the cloud workspaces again; a failure keeps the names there are. */
+export async function refreshCloud(): Promise<void> {
+  try {
+    cloud.set(await listWorkspaces());
+  } catch {
+    // The names stay as they were; the next poll asks again.
   }
 }
 
 export const machineOf = (id: string) => machines().find((m) => m.machine_id === id);
-export const machineName = (id: string) => machineOf(id)?.name ?? id;
+/** The hub enrols a workspace's machine as "sandbox ws_…": a name for the hub, not for a person. */
+const isCloud = (m: Pick<Machine, "name">) => /^sandbox ws_/.test(m.name);
+export const workspaceOf = (machineId: string) => cloud().find((w) => w.machine_id === machineId);
+/** What a person calls a machine: its own name, or its workspace's when it is a cloud one. */
+export const machineName = (id: string) => {
+  const m = machineOf(id);
+  if (!m) return id;
+  return isCloud(m) ? (workspaceOf(id)?.name ?? "Cloud") : m.name;
+};
 export const titleOf = (t: ThreadRow) => t.title || t.thread_id;

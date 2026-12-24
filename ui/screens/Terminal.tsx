@@ -239,7 +239,7 @@ export function Terminal(props: { id: string; program: TerminalProgram; back?: "
         status={
           <>
             <Text class="text-meta text-muted-foreground">·</Text>
-            <Text testID="terminal-state" class={open() ? "text-meta text-working" : "text-meta text-muted-foreground"}>
+            <Text testID="terminal-state" class={"text-meta text-muted-foreground"}>
               {state()}
             </Text>
           </>
@@ -285,8 +285,8 @@ export function Terminal(props: { id: string; program: TerminalProgram; back?: "
               </Each>
             </ButtonRow>
           </If>
-          <View class="flex-row items-center gap-2 rounded-lg border border-border bg-raised pl-3 pr-1 focus-within:border-border-strong">
-            <Text class="font-mono text-row text-muted-foreground max-wide:text-input">❯</Text>
+          <View class="flex-row items-center gap-2 rounded-md bg-raised pl-3 pr-1">
+            <Text class="font-mono text-row text-attention max-wide:text-input">❯</Text>
             <Input
               testID="terminal-input"
               value={draft()}

@@ -751,7 +751,7 @@ export function NewWorkspace() {
                   <View class="flex-row flex-wrap items-center gap-2">
                     <Each of={accounts()} key={(a) => a.id}>
                       {(a) => (
-                        <Text testID={`github-account-${a().login}`} class="rounded-full bg-raised px-3 py-1 text-meta text-foreground">
+                        <Text testID={`github-account-${a().login}`} class="rounded-sm bg-raised px-3 py-1 text-meta text-foreground">
                           {a().connected ? `@${a().login}` : `@${a().login} · reconnect`}
                         </Text>
                       )}
@@ -997,7 +997,7 @@ export function NewWorkspace() {
                   : signinReady() === "off"
                     ? `${agentLabel(agent())} needs your ${needs().map((kind) => KIND_NAME[kind]).join(" or ")} sign-in.`
                     : signinReady() === "unknown"
-                      ? `Could not check your ${needs().map((kind) => KIND_NAME[kind]).join(" or ")} sign-in; the hub checks it when you create.`
+                      ? `Could not check your ${needs().map((kind) => KIND_NAME[kind]).join(" or ")} sign-in; it is checked when you start.`
                       : `Checking your ${needs().map((kind) => KIND_NAME[kind]).join(" or ")} sign-in…`}
               </Text>
               {() => (signinReady() === "off" ? signinButton(needs().includes("claude") && needs().length > 1 ? "claude" : needs()[0]!, "agent-signin-go") : null)}

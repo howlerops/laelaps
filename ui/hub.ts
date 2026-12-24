@@ -374,7 +374,7 @@ export type KeyRead = "idle" | "checking" | "unknown" | { saved: SecretRow | nul
 /** What New workspace says of the saved Claude API key. */
 export function claudeKeyLine(read: KeyRead): string {
   if (read === "idle" || read === "checking") return "Checking your saved Claude API key…";
-  if (read === "unknown") return "Couldn't check your saved Claude API key; the hub checks it when you create.";
+  if (read === "unknown") return "Couldn't check your saved Claude API key; it is checked when you start.";
   if (!read.saved) return "No Claude API key saved yet. Paste one below; it is saved once and never shown again.";
   return read.saved.hint ? `Your Claude API key is saved (ends in ${read.saved.hint}).` : "Your Claude API key is saved.";
 }
@@ -625,8 +625,8 @@ export function terminalUrl(id: string, program: TerminalProgram, ticket: string
 
 /** The hub's own words for a refused workspace call, so the person sees why. */
 export function workspaceFailure(error: unknown): string {
-  if (!(error instanceof ApiError)) return "Could not reach the hub. Try again.";
+  if (!(error instanceof ApiError)) return "Can't reach Laelaps right now. Try again.";
   if (error.status === 0) return error.message;
   const why = error.message && error.message !== `HTTP ${error.status}` ? `: ${error.message}` : "";
-  return `The hub refused it (${error.status})${why}.`;
+  return `That didn't go through (${error.status})${why}.`;
 }

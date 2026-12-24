@@ -122,8 +122,8 @@ export function Session(props: { id: string }) {
     if (outcome?.state === "sent") {
       const reply = outcome.reply;
       sendNote.set(reply?.status === "pending" ? `Queued (${reply.position ?? 1} ahead).` : "Sent.");
-    } else if (outcome?.state === "failed") sendNote.set(`The hub refused it (${outcome.status}).`);
-    else sendNote.set("Waiting to send. It goes as soon as the hub is reachable.");
+    } else if (outcome?.state === "failed") sendNote.set(`That didn't go through (${outcome.status}).`);
+    else sendNote.set("Waiting to send. It goes as soon as you are back online.");
   };
   effect(() => bindKey("session.send", () => void send(), { when: "always" }));
   const pick = async (photo: boolean) => {
@@ -202,7 +202,7 @@ export function Session(props: { id: string }) {
       {() =>
         useSheet() ? (
           <View class="flex-row items-center gap-3 rounded-lg border border-border bg-card px-3 py-2">
-            <Pill label="Needs you" />
+            <Pill label="Waiting for you" />
             <Text class="flex-1 text-body text-foreground truncate">{item.title ?? "Approval"}</Text>
             <Button testID={`review-${item.key}`} size="sm" label="Review" onPress={() => sheetFor.set(item.key)} />
           </View>
@@ -231,9 +231,9 @@ export function Session(props: { id: string }) {
         title={title()}
         subtitle={meta()}
         mono
-        badge={needsYou() ? <Pill testID="session-needs-you" label="Needs you" /> : undefined}
+        badge={needsYou() ? <Pill testID="session-needs-you" label="Waiting for you" /> : undefined}
         onBack={() => go({ name: "home" })}
-        status={<><Text class="text-meta text-muted-foreground">·</Text><Text testID="connection" class={connection() === "Live" ? "text-meta text-working" : "text-meta text-muted-foreground"}>{connection()}</Text></>}
+        status={<><Text class="text-meta text-muted-foreground">·</Text><Text testID="connection" class={"text-meta text-muted-foreground"}>{connection()}</Text></>}
         actions={
           <>
             <ModHeaderActions threadId={props.id} />
@@ -327,22 +327,22 @@ export function Session(props: { id: string }) {
                       testID={`attachment-${file().name}`}
                       accessibilityLabel={`${file().name}: ${state()}`}
                       class={join(
-                        "h-7 flex-row items-center gap-1.5 rounded-full border bg-raised pl-3 pr-1",
+                        "h-7 flex-row items-center gap-1.5 rounded-sm border bg-raised pl-3 pr-1",
                         file().status === "error" ? "border-destructive" : "border-border",
                       )}
                     >
                       <Text class="font-mono text-meta text-foreground">{file().name}</Text>
                       <Text class={join("text-meta", file().status === "error" ? "text-destructive" : "text-muted-foreground")}>{state()}</Text>
-                      <IconButton testID={`unattach-${file().name}`} icon="close" label={`Remove ${file().name}`} onPress={() => files.remove(file().id)} class="size-5 rounded-full" />
+                      <IconButton testID={`unattach-${file().name}`} icon="close" label={`Remove ${file().name}`} onPress={() => files.remove(file().id)} class="size-5" />
                     </View>
                   );
                 }}
               </Each>
             </View>
           </If>
-          <View class="gap-1 rounded-lg border border-border bg-raised px-3 py-2 focus-within:border-border-strong">
+          <View class="gap-1 rounded-md bg-raised px-3 py-2">
             <View class="flex-row items-start">
-              <Text class="w-5 pt-px font-mono text-row leading-[1.5] text-muted-foreground max-wide:text-input">❯</Text>
+              <Text class="w-5 pt-px font-mono text-row leading-[1.5] text-attention max-wide:text-input">❯</Text>
               <Input
                 testID="composer"
                 multiline

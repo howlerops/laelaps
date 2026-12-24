@@ -165,7 +165,7 @@ function SignedIn() {
     })),
     ...machines().map((m) => ({
       id: `machine:${m.machine_id}`,
-      label: m.name,
+      label: machineName(m.machine_id),
       keywords: ["machine", "computer"],
       group: "Machines",
       run: () => go({ name: "machine", id: m.machine_id }),
@@ -181,8 +181,8 @@ function SignedIn() {
     })),
     // Mods' entries (`palette.commands`, local hosts only).
     ...modPaletteCommands(route().name === "thread" ? (route() as { id: string }).id : null),
-    { id: "needs-you.next", label: "Next that needs you", group: "Actions", shortcut: keyOf("needs-you.next") || undefined, run: () => nextNeedingYou(1) },
-    { id: "needs-you.prev", label: "Previous that needs you", group: "Actions", shortcut: keyOf("needs-you.prev") || undefined, run: () => nextNeedingYou(-1) },
+    { id: "needs-you.next", label: "Next waiting for you", group: "Actions", shortcut: keyOf("needs-you.next") || undefined, run: () => nextNeedingYou(1) },
+    { id: "needs-you.prev", label: "Previous waiting for you", group: "Actions", shortcut: keyOf("needs-you.prev") || undefined, run: () => nextNeedingYou(-1) },
     { id: "home", label: "Go home", group: "Actions", run: () => go({ name: "home" }) },
     { id: "device", label: "Add a computer", group: "Actions", keywords: ["approve", "laelaps login", "sm login", "code"], run: () => go({ name: "device", code: "" }) },
     { id: "workspaces", label: "Workspaces", group: "Actions", keywords: ["cloud", "sandbox"], run: () => go({ name: "workspaces" }) },

@@ -127,7 +127,7 @@ test("the palette opens with Cmd/Ctrl+K and names its shortcut on the sidebar", 
   expect(app.texts().some((t) => ["⌘K", "⌃K", "Ctrl+K"].includes(t))).toBe(true);
   await app.keyboard.press("mod+k");
   await app.waitFor("id:palette");
-  await app.waitFor("text:Next that needs you");
+  await app.waitFor("text:Next waiting for you");
   await app.waitFor("text:laptop");
 });
 

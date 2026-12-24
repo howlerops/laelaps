@@ -404,7 +404,7 @@ export function lineOf(item: Item): string | null {
     case "tool":
       return `${item.title ?? item.key}: ${item.status ?? ""}`;
     case "interrupt":
-      return item.outcome ? `${item.title ?? "Approval"}: ${outcomeOf(item)}` : `${item.title ?? "Approval"}: needs you`;
+      return item.outcome ? `${item.title ?? "Approval"}: ${outcomeOf(item)}` : `${item.title ?? "Approval"}: waiting for you`;
     case "run":
       return footerOf(item);
     case "subagent":

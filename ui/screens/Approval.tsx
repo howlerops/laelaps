@@ -144,7 +144,7 @@ export function Approval(props: {
     >
       <If when={layout() !== "compact"}>
         <View class="flex-row items-center gap-2">
-          <Pill label="Needs you" />
+          <Pill label="Waiting for you" />
           <Text class="text-meta text-muted-foreground">The agent asks</Text>
         </View>
       </If>

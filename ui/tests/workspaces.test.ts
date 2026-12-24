@@ -192,13 +192,13 @@ test("what a create or a start came to", () => {
 
 test("a refusal is shown in the hub's own words", () => {
   const refused = new ApiError(403, { error: "forbidden", message: "only the workspace's owner may start it" });
-  expect(workspaceFailure(refused)).toBe("The hub refused it (403): only the workspace's owner may start it.");
-  expect(workspaceFailure(new ApiError(500, null))).toBe("The hub refused it (500).");
-  expect(workspaceFailure(new Error("offline"))).toBe("Could not reach the hub. Try again.");
+  expect(workspaceFailure(refused)).toBe("That didn't go through (403): only the workspace's owner may start it.");
+  expect(workspaceFailure(new ApiError(500, null))).toBe("That didn't go through (500).");
+  expect(workspaceFailure(new Error("offline"))).toBe("Can't reach Laelaps right now. Try again.");
 });
 
 test("a workspace's run state in the status words", () => {
-  expect(workspacePresence({ run_state: "running" })).toEqual({ status: "working", label: "Running", online: true });
+  expect(workspacePresence({ run_state: "running" })).toEqual({ status: "online", label: "Awake", online: true });
   expect(workspacePresence({ run_state: "queued" }).label).toBe("Queued");
   expect(workspacePresence({ run_state: "stopped" }).status).toBe("offline");
   expect(workspacePresence(undefined).label).toBe("Unknown");
@@ -305,7 +305,7 @@ test("a typed Claude API key is checked before it is saved; a Claude plan token 
 test("what New workspace says of the saved Claude API key: its last four characters at most", () => {
   expect(claudeKeyLine("idle")).toBe("Checking your saved Claude API key…");
   expect(claudeKeyLine("checking")).toBe("Checking your saved Claude API key…");
-  expect(claudeKeyLine("unknown")).toBe("Couldn't check your saved Claude API key; the hub checks it when you create.");
+  expect(claudeKeyLine("unknown")).toBe("Couldn't check your saved Claude API key; it is checked when you start.");
   expect(claudeKeyLine({ saved: null })).toBe("No Claude API key saved yet. Paste one below; it is saved once and never shown again.");
   expect(claudeKeyLine({ saved: { name: "anthropic-key", kind: "agent_api_key", hint: "WXYZ" } })).toBe("Your Claude API key is saved (ends in WXYZ).");
   expect(claudeKeyLine({ saved: { name: "anthropic-key", kind: "agent_api_key", hint: "" } })).toBe("Your Claude API key is saved.");

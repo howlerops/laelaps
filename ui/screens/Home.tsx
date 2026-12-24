@@ -70,7 +70,7 @@ export function AccountMenu(props: { compact?: boolean; onSignOut: () => void })
       backdropClass="bg-scrim"
       trigger={
         props.compact ? (
-          <View testID="account" accessibilityLabel={`Account: ${who()}`} class="size-11 items-center justify-center rounded-full">
+          <View testID="account" accessibilityLabel={`Account: ${who()}`} class="size-11 items-center justify-center rounded-md">
             <LetterTile name={who()} size="lg" />
           </View>
         ) : (
@@ -139,9 +139,9 @@ function MachineSection(props: { machine: Machine; nav: ListNav }) {
       headerTestID={`machine-open-${props.machine.machine_id}`}
       nav={props.nav}
       navId={`machine-open-${props.machine.machine_id}`}
-      accessibilityLabel={`${props.machine.name}, ${presence().label}`}
-      label={props.machine.name}
-      tile={props.machine.name}
+      accessibilityLabel={`${machineName(props.machine.machine_id)}, ${presence().label}`}
+      label={machineName(props.machine.machine_id)}
+      tile={machineName(props.machine.machine_id)}
       status={presence().status}
       statusLabel={presence().label}
       statusTestID={`presence-${props.machine.machine_id}`}
@@ -206,7 +206,7 @@ export function HomeSidebar(props: { onPalette: () => void; onSignOut: () => voi
           {(id) =>
             id() === "needs-you" ? (
               <If when={visible("needs-you") && waiting().length > 0}>
-                <SidebarSection label="Needs you" trailing={<Count value={waiting().length} attention />}>
+                <SidebarSection label="Waiting for you" trailing={<Count value={waiting().length} attention />}>
                   <Each of={waiting()} key={(t) => t.thread_id}>
                     {(t) => (
                       <SidebarRow
@@ -295,12 +295,12 @@ export function MainHome() {
                 <ModHomeSections />
               </View>
             </If>
-            <EmptyState testID="nothing-needs-you" text={`Nothing needs you. Pick a session, or press ${paletteKey()}.`} />
+            <EmptyState testID="nothing-needs-you" text={`Nothing is waiting for you. Pick a session, or press ${paletteKey()}.`} />
           </View>
         ) : (
           <View class="flex-1 gap-4 p-6">
             <View class="flex-row items-baseline gap-2">
-              <Title>Needs you</Title>
+              <Title>Waiting for you</Title>
               <Count value={waiting().length} attention />
             </View>
             <Notes />
@@ -373,9 +373,9 @@ export function PhoneHome(props: { onSignOut: () => void }) {
                       <ListRow
                         testID={`machine-${m().machine_id}`}
                         row={{
-                          title: m().name,
+                          title: machineName(m().machine_id),
                           subtitle: harnesses() ? `${presence().label} · ${harnesses()}` : presence().label,
-                          tile: m().name,
+                          tile: machineName(m().machine_id),
                           status: presence().status,
                           statusLabel: presence().label,
                           statusTestID: `presence-${m().machine_id}`,
@@ -439,7 +439,7 @@ export function PhoneHome(props: { onSignOut: () => void }) {
           />
         </ListGroup>
         <If when={threads().length === 0 && loaded()}>
-          <EmptyState text="Nothing needs you. No sessions yet." />
+          <EmptyState text="Nothing is waiting for you. No sessions yet." />
         </If>
         <ModHomeSections />
       </View>

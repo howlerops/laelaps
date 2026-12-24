@@ -6,6 +6,6 @@ export { Field } from "./Field";
 export { ListGroup, type ListNav, listNav, ListRow, type RowData, Sidebar, SidebarAction, SidebarRow, SidebarSection } from "./List";
 export { CommandPalette, Dialog, EmptyState, type PaletteCommand, Sheet, toast, Toaster } from "./Overlay";
 export { AppShell, isWide, PaneBody, PaneHeader, paletteKey } from "./Shell";
-export { Count, hueOf, LetterTile, Pill, StatusDot } from "./Status";
+export { Count, LetterTile, Pill, StatusDot } from "./Status";
 export { DiffBlock, Transcript } from "./Transcript";
 export { Body, Display, Meta, Mono, Note, SectionLabel, Title } from "./Type";

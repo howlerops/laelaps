@@ -1,5 +1,5 @@
-// Buttons (standard §6): pills, as Rex draws them. `primary` is ink on light and paper on dark;
-// amber is never a button colour (§2.2). Icons are template images tinted by token, and a glyph in
+// Buttons (standard §6): 8 px corners. `primary` is ink on light and paper on dark; gold is never a
+// button colour (§2.2). Icons are template images tinted by token, and a glyph in
 // a terminal.
 
 import type { JSX } from "nsh";
@@ -61,7 +61,7 @@ export type Size = "sm" | "md" | "lg";
 
 const VARIANT: Record<Variant, string> = {
   primary: "bg-primary text-primary-foreground hover:bg-primary/90 active:bg-primary/80",
-  secondary: "border border-border bg-raised text-foreground hover:border-border-strong active:bg-accent",
+  secondary: "bg-raised text-foreground hover:bg-accent active:bg-accent",
   ghost: "text-foreground hover:bg-accent active:bg-accent",
   destructive: "bg-destructive text-primary-foreground hover:bg-destructive/90 active:bg-destructive/80",
 };
@@ -103,7 +103,7 @@ export function Button(props: ButtonProps) {
       accessibilityLabel={props.accessibilityLabel}
       onPress={props.onPress}
       class={join(
-        "flex-row items-center justify-center gap-2 rounded-full font-medium transition-colors disabled:opacity-40",
+        "flex-row items-center justify-center gap-2 rounded-md font-medium transition-colors disabled:opacity-40",
         FOCUS,
         VARIANT[variant()],
         SIZE[props.size ?? "md"],
@@ -144,7 +144,7 @@ export function IconButton(props: {
       onPress={props.onPress}
       hitSlop={props.large ? 0 : 8}
       class={join(
-        props.large ? "size-11 rounded-full" : "size-7 rounded-sm",
+        props.large ? "size-11 rounded-md" : "size-7 rounded-sm",
         "items-center justify-center text-muted-foreground hover:bg-accent active:bg-accent disabled:opacity-40",
         FOCUS,
         props.class,

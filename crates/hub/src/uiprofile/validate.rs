@@ -98,6 +98,8 @@ pub const COLOUR_TOKENS: &[&str] = &[
     "attention",
     "attention-bg",
     "working",
+    "done",
+    "link",
     "diff-add",
     "diff-del",
     "scrim",
@@ -164,12 +166,14 @@ pub const TEXT_RATIO: f64 = 4.5;
 pub const RING_RATIO: f64 = 3.0;
 
 /// Text tokens that must reach [`TEXT_RATIO`] on each of `background`, `sidebar` and `raised`
-/// (§9: `fg`, `muted`, `attention`, `working` and `danger` on `bg`, `panel` and `raised`).
+/// (§9: `fg`, `muted`, `attention`, `working`, `done`, `link` and `danger` on `bg`, `panel` and `raised`).
 const TEXT_ON_SURFACES: &[&str] = &[
     "foreground",
     "muted-foreground",
     "attention",
     "working",
+    "done",
+    "link",
     "destructive",
 ];
 const SURFACES: &[&str] = &["background", "sidebar", "raised"];
