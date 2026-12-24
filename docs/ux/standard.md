@@ -1,39 +1,37 @@
 # Laelaps UX/UI standard
 
-Status: **draft for review** (2026-12-18). Every screen in `ui/` (the hub's web page, `laelaps ui` in a
+Status: **in use** (2026-12-24: the look and the flows of Teumi's family). Every screen in `ui/` (the hub's web page, `laelaps ui` in a
 terminal, the desktop window) follows this document. A change that adds or alters a screen
 updates this document in the same PR, the way [a11y.md](a11y.md) is kept.
 
 ## 1. Where the look comes from
 
-The app sits next to Herdr: per [PLAN-rev7](../PLAN-rev7-omp-herdr-nsh.md), Herdr is the
-main app and our nsh screens cover what Herdr does not have (the inbox across machines,
-approvals, machines and sandboxes, members, settings). So our screens should feel like they
-belong beside it. Two references, checked 2026-12-18:
+Laelaps belongs with **Teumi**, our coding agent: the hound that never fails to catch, beside the fox
+that is never caught. Someone who works in Teumi's terminal all day should know at a glance what a
+colour or a mark means here. So Laelaps takes Teumi's meanings whole and keeps a typeface that is
+easier to read on a phone:
 
-- **Herdr** (herdr.dev). A dark, dense, quiet workspace:
-  - a left sidebar of spaces and agents, grouped by machine;
-  - each row has a coloured letter tile, a name, a muted branch or age, a status dot, and a
-    small amber "Needs you" pill;
-  - agent output is monospace;
-  - sentences are short, with one idea each.
-- **Rex** (superlogical.com/rex). A calm, bright, Swiss feel:
-  - generous whitespace and soft grey panels with 14 px corners;
-  - pill-shaped primary buttons (near-black, white text) with a quiet grey pill beside them;
-  - large light-weight headings with tight letter spacing;
-  - lists grouped by state ("Blocked", "Working") whose rows carry a title, a project, a
-    status line ("Waiting for permission: Allow kubectl apply…") and an age;
-  - a "Filter or create…" command field.
+- **One gold, and it is always you**: your words (`❯`), and whatever waits for you. Nothing else is gold.
+- **Marks, not badges**: `✓` done, `✗` failed, `■` stopped, `◐` working, `?` waiting for you.
+- **The question takes the place where you type**, in the only gold frame.
+- **Steps fold** into one line ("Ran 3 commands, changed 1 file") and open on a press.
+- **A flat page**: one background, soft bands for what is raised, hairlines, no cards on cards.
+- **The hound is alive only where work is**: at the foot of a task and beside Your computer.
 
-We take Herdr's **structure and density** and Rex's **calm, typography and buttons**. Dark is the
-default (it sits beside Herdr); light is a first-class theme that follows the system.
+The words are Geist and the code is Geist Mono (Teumi is mono throughout; that stays the terminal's).
+Dark is the default; light is a first-class theme that follows the system.
+
+**The computer you never set up.** Like Fly's Sprites, a cloud computer is there when you need it and
+asleep when you do not, and the browser is enough: you sign in once on **Your computer**, and every
+task starts signed in, in a copy of its own. The hub's word is "workspace"; the screens say "Your
+computer" and "copy". "Sandbox", "session", "machine" and "hub" are not words a person reads here.
 
 ## 2. Principles
 
 1. **Who needs you comes first.** The first thing on every home view is the set of items
    waiting on a person. Everything else is quieter.
-2. **One accent, kept for attention.** Amber means "needs you". It is never used for decoration,
-   links or primary buttons. Primary actions are neutral (ink on light, paper on dark).
+2. **One accent, kept for you.** Gold means "you" or "waiting for you". It is never used for
+   decoration, links or primary buttons. Primary actions are neutral (ink on light, paper on dark).
 3. **Lists, not dashboards.** Rows in sidebars and grouped lists, a detail pane beside them. No
    grids of cards, no walls of buttons, no bracketed labels like `[Inbox]`.
 4. **Quiet chrome.** Hairline borders, soft surfaces, no shadows except on overlays (menus,
@@ -42,8 +40,8 @@ default (it sits beside Herdr); light is a first-class theme that follows the sy
 6. **Keyboard first on desktop, thumb first on phones.** Every action is reachable from the
    command palette (Cmd/Ctrl+K); every touch target is at least 44 px. The default keys
    (`ui/config/defaults.ts` `defaultKeys`, the defaults of §11's `keys.json`): Cmd/Ctrl+K palette,
-   Cmd/Ctrl+J / Cmd/Ctrl+Shift+J next / previous session that needs you, Cmd/Ctrl+B the sidebar, Cmd/Ctrl+Enter
-   send, A / D on a focused approval card; Up / Down / Return walk the sidebar's rows. Shortcuts
+   Cmd/Ctrl+J / Cmd/Ctrl+Shift+J next / previous task that waits for you, Cmd/Ctrl+B the sidebar, Cmd/Ctrl+Enter
+   send, A / D on a focused question; Up / Down / Return walk the sidebar's rows. Shortcuts
    are shown as the platform writes them (`keymap.label`: "⌘K" on a Mac, browsers on a Mac too).
 7. **Same model everywhere.** Web, desktop, phone and terminal show the same sections, rows and
    statuses. Only the layout changes (§5).
@@ -54,14 +52,18 @@ default (it sits beside Herdr); light is a first-class theme that follows the sy
 
 One set of states for sessions, tasks and machines. Lists group by state in this order.
 
-| State | Meaning | Dot | Label / pill | Colour token |
+| State | Meaning | Mark | Label | Colour token |
 | --- | --- | --- | --- | --- |
-| Needs you | An approval, a question or a failed step waiting on a person | filled | "Needs you" pill | `attention` |
-| Working | An agent is running | pulsing ring (static in reduced motion and TUI: `◐`) | none | `working` |
-| Idle | Waiting for input, nothing running | hollow | none | `muted` |
-| Done | Finished since you last looked | filled check | none | `muted` |
-| Failed | Errored or cancelled | filled | "Failed" (text, no pill) | `danger` |
-| Offline | Machine not connected | hollow, dimmed row | "Offline" | `muted` (dot in `subtle`) |
+| Waiting for you | An approval or a question waiting on a person | `?`; its row has the gold bar | "Waiting for you" | `attention` |
+| Working | An agent is running | `◐`, turning (still in reduced motion and in a terminal) | none | `working` |
+| Done | Finished | `✓` | none | `done` |
+| Failed | Ended with an error | `✗` | none | `destructive` |
+| Stopped | Someone stopped it | `■` | none | `muted-foreground` |
+| Idle | Nothing running yet | hollow dot | none | `muted-foreground` |
+| Online / Awake | A computer that is there | filled dot | "Online", "Awake" | `muted-foreground` |
+| Offline / Asleep | A computer that is not | hollow dot | "Offline", "Asleep" | `subtle` |
+
+Lists show what waits for you, then what is working, then everything else as **Earlier**, newest first.
 
 The status line under a row says what is happening in plain words: "Waiting for permission:
 Allow pnpm db:migrate", "Editing src/pricing.svelte", "Worked for 85s".
@@ -71,35 +73,36 @@ Allow pnpm db:migrate", "Editing src/pricing.svelte", "Worked for 85s".
 Defined once in the `theme` of `ui/nsh.json` (nsh resolves Tailwind natively; see nsh.dev
 `docs/tailwind.md`) and used only by name. No hex literals in screens. nsh's theme sits over
 shadcn/ui's token names, so ours use those names where one exists (`bg` is `background`, `fg`
-is `foreground`, `panel` is `sidebar`/`card`, `raised` is `input`/`popover`, `muted` is
-`muted-foreground`, `danger` is `destructive`) and add `attention`, `attention-bg`,
-`working`, `diff-add` and `diff-del`. These defaults are also the built-in theme that §11 lets
+is `foreground`, `panel` is `card`, `muted` is `muted-foreground`, `danger` is `destructive`) and add
+`attention`, `attention-bg`, `working`, `done`, `link`, `diff-add` and `diff-del`. These defaults are also the built-in theme that §11 lets
 people override, so every token here is a key a user's theme file can set.
 
 ### Colour
 
 | Token | Dark (default) | Light | Use |
 | --- | --- | --- | --- |
-| `bg` | `#0b0c0e` | `#ffffff` | window background |
-| `panel` | `#111215` | `#f4f4f2` | sidebar, grouped panels |
-| `raised` | `#18191c` | `#ffffff` | inputs, cards, selected row |
-| `border` | `#1f2125` | `#e6e6e3` | hairlines, input borders |
-| `border-strong` | `#2c2f34` | `#d4d4d0` | hover/focus borders |
-| `fg` | `#f3f3f4` | `#181d16` | primary text |
-| `muted` | `#8a8e96` | `#5f635c` | secondary text, meta, section labels |
-| `subtle` | `#5c6068` | `#a3a6a0` | disabled and decorative only (below AA: never for text people must read) |
-| `primary` | `#f3f3f4` | `#181d16` | primary button background |
-| `primary-fg` | `#0b0c0e` | `#ffffff` | primary button text |
-| `attention` | `#e8b46a` | `#8f5200` | Needs you dot/pill text |
-| `attention-bg` | `#e8b46a1f` | `#fff3df` | Needs you pill background |
-| `working` | `#5ec2a0` | `#0d6b54` | working dot |
-| `danger` | `#ef5f5f` | `#c0211c` | failed, destructive |
-| `diff-add` | `#1f3a2a` | `#e7f6ec` | added lines |
-| `diff-del` | `#4a2226` | `#fdecec` | removed lines |
-| `ring` | `#8a8e96` | `#181d16` | focus ring (2 px, offset 2 px) |
+| `bg` | `#16181d` | `#fbfaf7` | the page, and the sidebar |
+| `panel` | `#202227` | `#f0efed` | a soft group, an open step's output |
+| `raised` | `#282a2e` | `#e8e7e5` | where you type, your own words, a row that waits for you |
+| `accent` | `#34353a` | `#dbdad8` | hover, chips |
+| `border` | `#323338` | `#dddcda` | hairlines |
+| `border-strong` | `#494b4f` | `#c3c3c2` | hover and focus borders |
+| `fg` | `#dcdcde` | `#24262b` | primary text |
+| `muted` | `#9d9da0` | `#5a5b5e` | secondary text, meta, section labels |
+| `subtle` | `#696a6e` | `#a1a1a1` | disabled and decorative only (below AA: never for text people must read) |
+| `primary` | `#dcdcde` | `#24262b` | primary button background |
+| `primary-fg` | `#16181d` | `#fbfaf7` | primary button text |
+| `attention` | `#e2b340` | `#855900` | you: `❯`, what waits for you, the question's frame |
+| `attention-bg` | `#2e2b21` | `#ede7d9` | a gold wash (toasts) |
+| `working` | `#dcdcde` | `#24262b` | the turning half circle |
+| `done` | `#7bcb7f` | `#256e2e` | `✓` |
+| `link` | `#7fb2ff` | `#1f5fbf` | links in an agent's words |
+| `danger` | `#f27d7d` | `#b32926` | `✗`, destructive |
+| `diff-add` | `#2a3c31` | `#d9e4d7` | added lines |
+| `diff-del` | `#422c30` | `#efd9d6` | removed lines |
+| `ring` | `#e2b340` | `#855900` | focus ring (2 px) |
 
-Letter tiles (spaces, machines) take a stable hue from the name: one of eight muted hues
-(teal, orange, blue, violet, green, rose, amber, slate) at 70% saturation, white letter.
+Letter tiles (people) are neutral: a colour here would look like a state.
 
 ### Type
 
@@ -108,13 +111,13 @@ Letter tiles (spaces, machines) take a stable hue from the name: one of eight mu
 - Scale (px): `11` section labels, `12` meta and pills, `13` mono and dense rows, `14` body
   (desktop), `16` body (phone) and inputs, `20` page titles, `28` sign-in title.
 - Weights: 400 body, 500 rows and buttons, 600 titles. Titles at 20 px and above use
-  -0.02em tracking (Rex/Herdr both tighten large text).
+  -0.02em tracking (large text reads tighter).
 - Line height: 1.45 body, 1.5 mono, 1.2 titles.
 
 ### Shape, space, motion
 
-- Radius: `6` small controls and pills inside rows, `8` inputs and rows, `12` cards and panels,
-  `999` buttons (pills, as Rex).
+- Radius: `6` small controls and chips, `8` everything else (buttons, inputs, bands, frames), `12`
+  overlays.
 - Spacing: 4 px base; use 4, 8, 12, 16, 24, 32, 48.
 - Row height: 32 px desktop, 44 px phone. Sidebar width: 260 px (resizable 220–360).
 - Content measure: detail text at most 760 px wide; forms at most 400 px.
@@ -128,57 +131,51 @@ Letter tiles (spaces, machines) take a stable hue from the name: one of eight mu
 ### Desktop and wide web (≥ 900 px)
 
 ```
-┌──────────────────────┬──────────────────────────────────────────────┐
-│ ◧ Laelaps         ⌘K │  Session title                     ⋯   ✕   │
-│                      │  ~/code/website · macbook                    │
-│ Needs you        2   │ ─────────────────────────────────────────────│
-│  ● pricing page  4m  │  transcript (mono)                           │
-│    Allow pnpm …      │                                              │
-│                      │  ┌ approval card ──────────────────────────┐ │
-│ This computer      + │  │ Allow pnpm db:migrate?    [Deny] (Allow)│ │
-│  W website  main  ●  │  └─────────────────────────────────────────┘ │
-│  C core   master  ◐  │                                              │
-│ macbook            + │ ─────────────────────────────────────────────│
-│  E extensions     ○  │  ❯ Message                        ⌘↵  Send   │
-│                      │                                              │
-│ ⚙ Settings   J jacob │                                              │
-└──────────────────────┴──────────────────────────────────────────────┘
+┌──────────────────────┬──────────────────────────────────┬───────────────┐
+│ ◧ Laelaps         ⌘K │  Fix the rate limit reset test   │ This task     │
+│ ❯ New task           │  orders-api on sm/rate-limit     │ ✓ Read …      │
+│                      │ ─────────────────────────────────│ ◐ Run tests   │
+│ Waiting for you      │  ❯ your words, on a band         │               │
+│ ┃? Use Redis …    4m │  the agent's words               │ Changed files │
+│                      │  › ✓ Ran 3 commands, changed 1 …  │ limiter.js +3 │
+│ Working              │                                  │               │
+│  ◐ Fix the rate … 1m │ ┌ gold frame ──────────────────┐ │ Pull request  │
+│                      │ │ Run npm install ioredis?     │ │               │
+│ Earlier              │ │ 1 Yes, this once             │ │               │
+│  ✓ Rewrite the … 2h  │ │ 2 No                         │ │               │
+│                      │ └──────────────────────────────┘ │               │
+│ Your own computers + │ ▚▞ Waiting for you               │               │
+│ ▚▞ Your computer     │                                  │               │
+│ J Jacob           ⚙  │                                  │               │
+└──────────────────────┴──────────────────────────────────┴───────────────┘
 ```
 
-- **Sidebar** (`panel`):
-  - the top shows the app mark and name and the palette shortcut;
-  - then **Needs you**, with a count, listed only when it has items;
-  - then one section per machine (letter tile, name, online dot, `+` to start a session) with
-    its sessions under it;
-  - then **Workspaces** (letter tile; opens the cloud workspaces, M7-012a);
-  - the bottom holds Settings and the account (avatar letter, name; its menu has Members,
-    Notifications and Sign out).
-- **Main pane**: the selected item. Its header is the title, then a muted line with path ·
-  machine, with actions on the right as icon buttons. The body scrolls; the composer is
-  pinned to the bottom.
-- Nothing selected: one muted line, centred ("Pick a session, or press ⌘K"), not a page of help.
+- **Sidebar**: the mark, the name and the palette shortcut; **New task**; then your tasks, not your
+  machines: Waiting for you (its rows on a soft band with a gold bar), Working, Earlier (the newest 12,
+  then "Show N more"); then Your own computers, for people who use one. The foot has **Your computer**
+  (awake or asleep, what is signed in), the account (its menu has Members, Notifications and Sign out)
+  and Settings.
+- **Main pane**: the selected task or page. Its header is the title, then a muted line saying where it
+  works. The body scrolls; where you type is pinned to the bottom.
+- **Nothing selected**: "What should we work on?" with the task box, then each question that waits, in
+  its frame, answerable there.
+- **Side panel** (from 1200 px, beside a task): its steps, the files it changed, its pull requests. A
+  person can turn it off (Settings, the palette, the task's header).
 
 ### Phone and narrow web (< 900 px)
 
-A stack, as Rex's and Herdr's phone apps:
+A stack:
 
-1. **Home**:
-   - a large title ("Laelaps"), with the account avatar on the right;
-   - grouped lists in status order: Needs you, Working, Idle; then Machines; then Cloud
-     (one row, Workspaces);
-   - row: title, a muted status line, age right-aligned, and a status dot.
-2. **Detail**:
-   - the header has a back chevron and the title, with the machine and path under it;
-   - then the transcript;
-   - the composer sits above the keyboard (safe area aware).
-3. **Approvals** open as a bottom sheet over the detail (title, command in mono, Deny / Allow
-   as full-width pills).
+1. **Home**: the mark, the name and the account; the task box; then one list (Waiting for you, Working,
+   Earlier); then Your own computers when there are some. Pinned to the bottom, one line: Your computer.
+2. **Task**: a back chevron, the title and where it works; the conversation; and at the bottom where you
+   type, or the question that waits, in the same place.
+3. A question is never a sheet over the page: it stands where the person's thumb already is.
 
 ### Terminal (`laelaps ui`)
 
 The same two panes, drawn by nsh's terminal host. Colours map to the 16 ANSI colours (attention
-= yellow, working = green, danger = red, muted = bright black). Dots become `●` `◐` `○` `✓`.
-Pills become `[Needs you]` only here. Borders are single-line box characters.
+= yellow, done = green, danger = red, muted = bright black). Marks are the same characters, dots `●` `○`. Borders are single-line box characters.
 
 ## 6. Components
 
@@ -188,37 +185,38 @@ screen. Screens never set raw colours, sizes or radii.
 | Component | Built on | Notes |
 | --- | --- | --- |
 | `AppShell` | ResizablePanels | sidebar + main on wide; navigation stack on narrow |
-| `Sidebar`, `SidebarSection`, `SidebarRow` | Tree | letter tile, name, meta, trailing dot/age/pill; selected row = `raised` |
-| `ListGroup`, `ListRow` | View, Button | phone lists; 44 px rows, hairline separators inset 16 px |
+| `Sidebar`, `SidebarSection`, `SidebarRow` | Tree | mark, title, meta, trailing age; the selected row is `accent`; `you` is the gold bar on a band |
+| `ListGroup`, `ListRow` | View, Button | 44 px rows; `flat` lists sit on the page, `task` rows have no line and no chevron, `you` as above |
 | `StatusDot`, `Pill` | View, Text | §3 vocabulary only |
-| `LetterTile` | View | 20 px desktop, 28 px phone, radius 6 |
-| `Button` | Button | variants `primary` (pill, `primary` bg), `secondary` (pill, `raised` bg + border), `ghost`, `destructive`; sizes `sm` 28 px, `md` 36 px, `lg` 44 px; never full-width except inside phone sheets and the sign-in card |
+| `AppMark`, `MarkStrip` | View | the hound: 16, 32 and 64 px; the strip is its head in one line, at the foot of a task and beside Your computer |
+| `Button` | Button | radius 8; variants `primary` (ink), `secondary` (`raised`), `ghost`, `destructive`; sizes `sm` 28 px, `md` 36 px, `lg` 44 px; full-width inside a gold frame, on New task and on the sign-in card |
 | `IconButton` | Button + Tooltip | 28 px square, ghost; tooltip on desktop |
-| `Field` | Input | label above (12 px, `muted`), input `raised` + `border`, radius 8, 36 px (44 px phone); help/error text below |
-| `CommandPalette` | Combobox / command palette in nsh/base | "Filter or create…"; every action and every session |
-| `ApprovalCard` | View | what the agent wants, command/file in a mono block, risk line, Deny (secondary) + Allow (primary); keyboard: A / D |
-| `Transcript` | TextView | mono 13 px; tool calls with `⏺` bullets; diffs with `diff-add`/`diff-del` backgrounds; "Worked for 85s" footers in `muted` |
-| `Composer` | Input (multiline) | mono, placeholder "Message", attach icon button, Send primary `sm`; Cmd/Ctrl+Enter |
-| `Sheet`, `Dialog` | Sheet, Dialog | confirmations and approvals on phones |
-| `Toast` | ToastStack | short results ("Approved", "Copied"); never for errors that need action |
-| `EmptyState` | Text | one muted sentence, optional single ghost action |
+| `Field` | Input | label above (12 px, `muted`), input on `raised`, 36 px (44 px phone); help/error text below |
+| `CommandPalette` | Combobox / command palette in nsh/base | every action and every task |
+| `Approval` | View | the question in a gold frame: a title that says what it wants to do, the command or change in mono, where it runs, then whole-sentence answers numbered in a column ("Yes, this once", "Yes, and don't ask again", "No") and "Or tell it what to do instead"; keyboard: A / D |
+| `Transcript` | View | your words on a `raised` band behind a gold `❯`; the agent's words in sans; steps folded to one line with `✓`/`✗`; the current step after `◐`; "Changed N files" with counts and diffs; a failed run in plain words with the agent's own line under it |
+| `Sheet`, `Dialog` | Sheet, Dialog | confirmations |
+| `Toast` | ToastStack | short results ("Copied"); never for errors that need action |
 | `Switch`, `Select` | Switch, Select | settings |
 
 ## 7. Screens
 
 | Screen | Spec |
 | --- | --- |
-| **Sign in** | Centred card (max 380 px, `panel`, radius 12, padding 32): app mark, "Sign in to Laelaps" (28 px), muted "We'll email you a link.", Email field, primary pill "Email me a link" full width. On the hub's own web page, when the hub has GitHub sign-in on (`GET /v1/auth/options`), a muted "or" between two `border` hairlines and a secondary pill "Continue with GitHub" full width under it; GitHub's return lands on the same card ("Finishing with GitHub…", or the reason in muted text and a primary "Back"). Sent state: "Check your email", the address in `fg`, muted "The link works once and expires in 15 minutes.", ghost "Use a different email". No hub address on web; on native a muted "Hub: host · Change" link under the card. |
-| **Home / Needs you** | Desktop: sidebar + empty main or the first item that needs you. Phone: grouped list. Empty: "Nothing needs you." in the main pane, muted. |
-| **Session** | Header: title, the "Needs you" pill while an approval is open, a mono "path · machine · agent" line (layout `session.meta`) with "Live", then Stop (while a run is on) and an overflow menu. Transcript (§6) with inline approval cards on wide screens; on phones an open approval comes up once as a bottom sheet and the transcript keeps a "Review" row (layout `session.approvalSheet`). Composer pinned to the bottom: `❯` mono input, attach and photo icon buttons, the "⌘↵ to send" hint on desktops, Send. Queued tasks and outbox items show as muted rows above it with "Queued", "Sending…" or "Failed · Retry"; attachments as chips. |
-| **Machines** | Sidebar sections on desktop (the machine's header row opens its page); a list on phones. The machine page: title with its presence dot, "Online · 3m ago", its sessions in state order (layout `machine.row`), an About group; header action "Add a computer" (secondary pill) opens the Approve a computer flow. |
+| **Sign in** | Centred card (max 380 px): the mark, "Sign in to Laelaps" (28 px). On the hub's own web page, when the hub has GitHub sign-in on (`GET /v1/auth/options`): what Laelaps does in one sentence, primary "Continue with GitHub" with "Your repos come with it.", a muted "or", then the Email field with a secondary "Email me a link"; without GitHub, the email form alone with a primary button. GitHub's return lands on the same card ("Finishing with GitHub…", or the reason and "Back"). Sent state: "Check your email", the address, "The link works once and expires in 15 minutes.", ghost "Use a different email". On native a muted "Hub: host · Change" link under the card. |
+| **First visit** (`setup`) | The home of an admin with nothing signed in for cloud work and no computer of their own, until they finish or press "Skip for now" (kept on the device). The mark at 64 px, "Set up your computer", one sentence, then three steps: Sign in to Claude, Connect GitHub, Sign in to ChatGPT (only for Codex). Only the step that waits is in the gold frame with its button; done ones have `✓`. "Write your first task" as soon as one sign-in is there. |
+| **Signing in to Claude or ChatGPT** | Two steps in the gold frame, opened by any "Sign in" (`Terminal` with `back`): "Open Claude and approve" (button, once the link is there), then "Paste the code it shows" with "Finish signing in"; for ChatGPT, "Type this code there" with the code large. It goes back by itself when it is done. What the program prints is behind "Show what Claude Code prints", and opens by itself, saying why, when no link comes in 20 s, a code is refused, or the program ends with an error. |
+| **Home** | The task box first (admins): `❯`, "What should we work on?", chips for the repo and the agent (either opens New task with the words kept), Start. With a repo and a sign-in there, Start makes the task and opens it; else New task opens with the words in it and asks for what is missing. Then the tasks (§5). Nothing yet: the hound, "Nothing running yet", one sentence. The hub out of reach: "Can't reach Laelaps right now. Trying again", that tasks keep running, and how old the list is. |
+| **New task** | The words first, in the big box; then one line each, filled in and opened by a press, one at a time: Repo (picked from the connected GitHub accounts, M6-001c, or typed), Start from (branch, issue), Agent (Teumi first; the last one used after that), Pays with (the plan's sign-ins, or for Teumi and oh-my-pi a Claude API key, M4-009d), Name (made from the words). "Add another repo". A missing sign-in stands above Start in the gold frame. "Runs in a cloud copy of its own and ends in a draft pull request." Start opens the task; a full account (429) opens the copy with its place in line; a refusal shows in the hub's own words. Repos send `github: "github_app"`; egress is `@claude-code` and `@openai`. |
+| **Task** | Header: title; "orders-api on sm/rate-limit" for cloud work, "path · computer · agent" for a computer's own (layout `session.meta`); an overflow menu. The conversation (§6 `Transcript`). Cloud work that has not begun shows three steps getting ready. A pull request is a band with "Review on GitHub". A run that ended because the sign-in did offers "Sign in again" and "Start this task again" in the gold frame. At the bottom: the question, or where you type (attach, photo, Send), then the hound with one word for how it stands ("Working", "Waiting for you", "Done", "Reconnecting…") and Stop or the agent's name. Queued and unsent messages show as muted rows above it. |
+| **Your computer** | From the home's bottom line: awake or asleep, "What you sign in to here, every new task starts signed in to.", the three sign-ins with their state and action, the task copies, Details (the copy's own page), and Your own computers with "Use your own computer too". |
+| **Task copies** | One row per copy (the hub's workspaces, M7-012a): "Awake", "Asleep" or "Waiting for room", its name and repos; "New task" in the header (admins). |
+| **A copy** | Its name and state, "Wake" when it is asleep (admins). A note from the start (its place in line, or that the task did not launch); Task (open it, each draft pull request); New task here; Repos; About; then what is rarely needed: each agent's own sign-in for this copy alone, and "Archive this copy" behind a destructive dialog. |
+| **A copy's terminal** | A page per program (`login`, `setup-token`, `status`, …), line by line, not a terminal emulator: a muted line on what to do, the output in Geist Mono with each URL a link, then a bar with the latest links, a `❯` input with Send, and keys ↑ ↓ Return. "Connecting…", "Connected", "Finished", "Closed"; Close, "Open again". |
+| **A computer of your own** | Title with its dot, its tasks in state order (layout `machine.row`), an About group; "Add a computer" opens the flow below. |
 | **Approve a computer** | Dialog (sheet on phones): code field (OtpInput, 8 characters, `ABCD-EFGH`), "Check code" primary; then the request's origin (code, time, country, IP) in a muted panel and Deny / Approve. A code named by the opened link is only shown for comparison, never filled in. |
 | **Members** | Settings sub-page: rows with avatar letter, name, email in `muted` (when the hub sends one), role Select, an overflow menu with Remove (confirm dialog, destructive). No invites: nothing accepts them (GitHub sign-in, back since M2-003i, signs in only linked members and the owner). |
-| **Workspaces** | Cloud workspaces (M7-012a; client-api.md §5.18). A page from the sidebar's Workspaces row (the phone home's Cloud row, the palette): one row per workspace with its run-state dot ("Running", "Queued", "Stopped"), name and repos; header action "New workspace" (secondary pill, admins only; others read "Only admins can make, start or archive workspaces."). |
-| **New workspace** | A form (400 px measure): Name; Repos, one card per repo (Repo `owner/name` in mono, Branch and Issue optional) with "Add a repo" and "Remove this repo"; Task (optional, multiline); "Use my Claude sign-in from", a row of pills (None and each workspace; the one this device used last, or else the one others copy, is chosen first) with a muted line saying what it means; "Create workspace" (primary) and Cancel. Repos send `github: "github_app"`, egress is `@claude-code`. A refusal shows under the form in the hub's own words; a 429 opens the workspace with its place in the queue. |
-| **Workspace** | Header: name with its run-state dot, "Running · standard-2", "Start" (secondary pill, admins, when not running). Body: a note from the create or start (started, the task did not launch, or the queue place); Claude Code (rows Sign in to Claude, Save sign-in for tasks, Sign-in status, while it runs; else "Start the workspace to sign in to Claude Code here."; a muted line that only its maker can open them); Task (Open the task, and each draft pull request, which opens on GitHub); Repos (mono repo, branch or issue, work branch); About (State, Size, Sign-in from, Allowed hosts, Image, Made); "Archive workspace" (ghost) behind a destructive dialog. |
-| **Workspace terminal** | A page per program (`login`, `setup-token`, `status`), line by line, not a terminal emulator: a muted line on what to do, the output in Geist Mono with colours dropped and each URL a link, then a bar pinned to the bottom: "Open claude.ai/…" primary pills for the latest links, a `❯` mono input ("Paste the code here") with Send, and ghost keys ↑ ↓ Return. Header status "Connecting…", "Connected", "Finished", "Closed"; Close while open, "Open again" after (each opening starts the program anew). |
-| **Settings** | Sections: Notifications (Switch), Appearance (System / Dark / Light), Organization (Members), Account (Sign out; a "GitHub" row with "Link GitHub" where GitHub sign-in is on, and what the link came to in muted text under it). |
+| **Settings** | Sections: Notifications (Switch), Appearance (System / Dark / Light), the side panel (Switch), Your UI (§11), Organization (Members), Account (Sign out; "Link GitHub" where GitHub sign-in is on). |
 
 ### The app's name and mark
 
@@ -236,7 +234,7 @@ it sits beside). Laelaps is the watcher that catches everything that needs you, 
     outline carries it, on dark and light): 1x (16 px of art in the 20 px slot) in the sidebar
     header, 2x (32 px) on the sign-in card, the 8 × 8 at 1x wherever the mark is 12 px or less.
     It is decorative: "Laelaps" is written beside or under it, so screen readers skip it.
-  - **Icons:** the 16 × 16 on the dark `background` (#0b0c0e), centred: apple-touch-icon 180
+  - **Icons:** the 16 × 16 on the dark `background` (#16181d), centred: apple-touch-icon 180
     (10x), the manifest's 192 (10x) and 512 (28x) `purpose: any`, maskable 192 and 512 (scaled
     so every pixel is inside the 40% safe circle), and a 32 px favicon (the 16 × 16 at 2x on
     transparency: the tab draws it at 16 px, so every pixel stays one; the 8 × 8 loses the face).
@@ -291,15 +289,19 @@ it sits beside). Laelaps is the watcher that catches everything that needs you, 
 ## 8. Copy
 
 - Sentence case everywhere ("Sign out", not "Sign Out").
-- Buttons say what happens: "Allow", "Deny", "Email me a link", "Add a computer".
-- Errors say what to do next: "That link has expired. Send a new one."
+- A task is a task, wherever it runs. Name a thing by what the person called it (the repo, the task's
+  words), never by an id.
+- Buttons say what happens: "Start", "Finish signing in", "Email me a link". An answer is a whole
+  sentence: "Yes, this once".
+- Errors say what happened, that nothing is lost, and what to do next: "Can't reach Laelaps right now.
+  Your tasks keep running."
 - Times: "now", "4m", "2h", "3d"; absolute dates only in tooltips.
 - No exclamation marks, no "Oops", no brackets around labels.
 
 ## 9. Accessibility
 
 [a11y.md](a11y.md) is the checklist. In short: AA contrast in both themes (body text ≥ 4.5:1,
-including `muted`, `attention`, `working` and `danger` on `bg`, `panel` and `raised`; checked: the lowest is 5.35:1), a visible 2 px focus ring, labels on every control,
+including `muted`, `attention`, `working` and `danger` on `bg`, `panel` and `raised`; checked: the lowest is 4.9:1), a visible 2 px focus ring, labels on every control,
 status changes announced, 44 px touch targets, Dynamic Type / font scale honoured, reduced
 motion honoured.
 
@@ -344,7 +346,7 @@ the default the files start from, not a ceiling. How to use it: [customizing.md]
 - **Schemas are the contract.** Each JSON file has a JSON Schema in `ui/schema/` (shipped with
   `laelaps` and served by the hub at `/v1/ui/schema/<file>.json`). `AGENTS.md` names each one, lists
   every layout key and token with its default, and gives three or four worked examples ("hide
-  Machines", "make Needs you red", "put the age before the title").
+  Machines", "make what waits for you red", "put the age before the title").
 - **`laelaps ui init`** writes the defaults and `AGENTS.md` (never overwriting a file that exists).
   `laelaps ui check` validates every file against its schema and the accessibility floor (§11.5) and
   prints what is wrong in words an agent can act on. `laelaps ui reset [file]` goes back to defaults.
@@ -460,14 +462,14 @@ reads under the folder), never the app's own capabilities.
 
 - **Accessibility floor.** `laelaps ui check` and the hub refuse a theme whose text tokens fall
   below 4.5:1 against the surfaces they sit on (3:1 for large text and the focus ring), and a
-  layout that hides Needs you entirely. The error names the token and the ratio.
+  layout that hides what waits for you entirely. The error names the token and the ratio.
 - **Safe mode.** `laelaps ui --safe` (which sets `LAELAPS_UI_SAFE=1` for the app), or `?safe` on the
   web address, starts with the built-in theme, layout and keys, no profile (neither the
   hub's, its cached copy, nor the folder) and no mods, and shows a banner "Safe mode · Your UI
   profile is off" with "Reset my UI profile" and "Leave safe mode".
 - **A bad file never blanks the app.** A file that fails its schema is skipped with a toast
   naming it; nsh's `setTheme()` already refuses an unreadable theme and keeps the current one.
-- **Status meaning is fixed.** A theme can recolour `attention`, but cannot remove the Needs you
+- **Status meaning is fixed.** A theme can recolour `attention`, but cannot remove the "Waiting for you"
   state, its label or its announcement to screen readers.
 - **No secrets in the profile.** The hub rejects a profile with values shaped like tokens or
   keys, and the schemas have no field for them.

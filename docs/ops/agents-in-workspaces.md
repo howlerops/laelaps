@@ -19,12 +19,12 @@ may open the terminal (`403` for anyone else), and the audit log records only th
 ## One sign-in home for every agent (M4-009c)
 
 Keep one long-lived workspace that holds all your sign-ins, and make every task's workspace with
-`login_from` set to it. In the app (M7-012c), New workspace does this for you: every workspace it
+`login_from` set to it. In the app (M7-012c), New task does this for you: every workspace it
 makes reaches both presets (`@claude-code` and `@openai`), whatever the agent, and its
 "Sign-ins" rows make and use one home (`home`). **Sign in to Claude** opens that home's terminal
 on `setup-token`, **Sign in with ChatGPT** on `codex-login` (the Codex sign-in copies borrow for
 Codex, oh-my-pi and Teumi), each starting the home first when it is stopped and coming back to
-New workspace with the form kept. Under the agent picker the page says whether the picked agent's
+New task with the form kept. Under the agent picker the page says whether the picked agent's
 sign-in is ready (Claude Code needs Claude's, the others ChatGPT's) and offers that sign-in there.
 Copies then run Claude Code, oh-my-pi and Teumi on the copied Claude token when the source holds
 one, and Codex, Teumi and oh-my-pi on the borrowed ChatGPT sign-in. When both are there, oh-my-pi
@@ -66,7 +66,7 @@ requests without a word. The hub enforces it (crates/hub/src/workspaces/claude_k
 **The ChatGPT borrow (M4-009b) in key mode: none.** It rides on `login_from`, and a workspace on
 the key has no `login_from`, so it copies no Claude token and borrows no ChatGPT session. Its
 oh-my-pi and Teumi run on the key. (Its own `codex-login` in its terminal still works for Codex.)
-New workspace says so beside the choice.
+New task says so beside the choice.
 
 **How the runner learns it.** Every start and wake of a workspace with a binding on
 `api.anthropic.com` gives the runner `SM_EDGE_KEYS=anthropic` (crates/hub workspace_do/credential.rs
@@ -91,7 +91,7 @@ pi-catalog compat/rules/providers/anthropic.kdl), named with `--model` so an `op
 in the same workspace does not win omp's own pick; Teumi's engine default (`claude-sonnet-5-5`,
 teumi-core `EngineConfig::default`).
 
-**In the app.** New workspace, with oh-my-pi or Teumi picked, offers "ChatGPT sign-in" or
+**In the app.** New task, with oh-my-pi or Teumi picked, offers "ChatGPT sign-in" or
 "Claude models with an API key (billed per use by Anthropic)". The key choice reads the saved key
 (`GET /v1/secrets`: names and last four characters only), lets the owner paste one once in a masked
 field (`PUT /v1/secrets/anthropic-key {kind: "agent_api_key", value}` with an Idempotency-Key;
@@ -134,7 +134,7 @@ program and defaults a new task to oh-my-pi.
    The browser half of the sign-in (OpenAI's login pages) runs on the phone, not in the sandbox.
    No credential binding may name `auth.openai.com` or `chatgpt.com` (`400`), so the agents' own
    sign-in passes the outbound handler unchanged, like Claude Code's.
-2. On New workspace, press Sign in with ChatGPT (Codex's sign-in, in the sign-in home), or on the
+2. On New task, press Sign in with ChatGPT (Codex's sign-in, in the sign-in home), or on the
    workspace's page (Codex, oh-my-pi and Teumi), press Sign in to Codex, oh-my-pi or Teumi. The agent prints a link and a one-time code. Open the link, sign in with the ChatGPT
    account, and enter the code there. The agent polls OpenAI from inside the sandbox and saves
    its own tokens in its own directory; nothing is typed back into the terminal.

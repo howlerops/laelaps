@@ -288,17 +288,17 @@ docs).
 
 ## Your steps (from the phone or a computer)
 
-In the app (M7-012c), all of this is on New workspace, under "Sign-ins": the Claude row says
+In the app (M7-012c), all of this is on Your computer and New task, (and the first visit): the Claude row says
 Connected or Not connected, and **Sign in to Claude** makes your sign-in workspace (`home`, no
 repos, both `@claude-code` and `@openai`) if there is none, starts it if it is stopped, and opens
 its terminal on `program=setup-token`. One round there is enough for tasks: open the link Claude
-Code prints, sign in with your Claude account and approve, paste the code back and press Send.
-The terminal's back button (and, after a clean finish, the terminal itself) comes back to New
-workspace with the form as it was, and the row reads Connected (`GET /v1/workspaces/{id}/signins`,
+Code prints, sign in with your Claude account and approve, paste the code back and press Finish signing in.
+The app shows it as two steps in words, with what the program prints one press away. Its back button
+(and, after a clean finish, the page itself) comes back to where you were, a New task form as it was, and the row reads Connected (`GET /v1/workspaces/{id}/signins`,
 client-api.md §5.18). New workspaces made there copy that sign-in (`login_from` is set for you;
 "Sign-ins from" appears only when two of your workspaces hold sign-ins). A workspace page offers
 the Claude programs (`login`, `setup-token`, `status`) only where the workspace reaches Claude's
-hosts, and says to sign in from New workspace otherwise: a workspace made for an OpenAI agent
+hosts, and says to sign in from Your computer otherwise: a workspace made for an OpenAI agent
 before Dec 23 could not reach `platform.claude.com`, so the sign-in's token exchange came back
 `403` from our own egress filter.
 
@@ -307,7 +307,7 @@ for copies to come from it):
 
 1. Make it with Claude Code's hosts: `POST /v1/workspaces {"name": "claude-home", "egress":
    ["@claude-code"]}` (plus `repos` if you like).
-2. Open its terminal with `program=login` (in the app: Workspaces › the workspace › Sign in to
+2. Open its terminal with `program=login` (in the app: Your computer › Task copies › the copy › Sign in to
    Claude, M7-012a; or a WebSocket as above) and follow Claude's own flow: open the URL it prints, sign in on Anthropic's pages, and
    paste the code back if the browser shows one. This is your interactive sign-in, for you in
    that terminal.
@@ -341,7 +341,7 @@ before keep theirs until they stop; the token stays valid until it expires).
 | --- | --- | --- |
 | **(a) Sprite-style copies** (M4-008c) | One signed-in workspace with a setup token, kept running or asleep; every task a new workspace with `login_from` and a `task`. | Fully unattended: Claude Code runs, one PR per changed repo, on your plan. Clean disks per task. The source must not be stopped or archived. |
 | (b) One long-lived personal workspace | Work in the signed-in workspace's terminal yourself (`program=claude`). | You drive Claude Code; one disk for everything. |
-| (c) The model key | Bind a model key (M4-004, docs/ops/workspace-credentials.md); omp or another harness runs the task. Since M4-009d New workspace offers it for oh-my-pi and Teumi: "Claude models with an API key", the key saved once (docs/ops/agents-in-workspaces.md). | Billed per token to the key, not to your plan. The fallback, and the only option if Laelaps ever has more than one person. Never in the same workspace as the plan's sign-in (below). |
+| (c) The model key | Bind a model key (M4-004, docs/ops/workspace-credentials.md); omp or another harness runs the task. Since M4-009d New task offers it for oh-my-pi and Teumi: "Claude models with an API key", the key saved once (docs/ops/agents-in-workspaces.md). | Billed per token to the key, not to your plan. The fallback, and the only option if Laelaps ever has more than one person. Never in the same workspace as the plan's sign-in (below). |
 
 **Recommendation: (a)**, with (c) kept as the fallback.
 
@@ -383,7 +383,7 @@ docs/ops/agents-in-workspaces.md. None of them ever signs in to a Claude plan.
   Worker to the Workspace DO, `claude auth login` in the PTY as `harness`, the code pasted from a
   phone, `program=status` after a sleep and wake.
 - The app's screens (M7-012a: Workspaces, a line-by-line terminal that mints a ticket and opens
-  the socket; M7-012c: New workspace's Sign-ins with the sign-in workspace made, started and its
+  the socket; M7-012c: New task's Sign-ins with the sign-in workspace made, started and its
   terminal opened and come back from) are built and tested against a stub hub only; a real
   sign-in through them is still to do.
 
