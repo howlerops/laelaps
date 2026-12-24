@@ -51,3 +51,28 @@ jobs:
           name: shots
           path: shots
           retention-days: 7
+
+  # The pictures go back on this review branch (never merged), so the review can read them. Its own
+  # job: only this one can write, and it runs nothing it installed but pngquant.
+  save:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq pngquant
+      - uses: actions/download-artifact@v4
+        with:
+          name: shots
+          path: /tmp/shots
+      - run: |
+          pngquant --force --ext .png --quality 70-95 --skip-if-larger /tmp/shots/*.png || true
+          mkdir -p design-review/pictures
+          cp /tmp/shots/* design-review/pictures/
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add design-review/pictures
+          git commit -qm 'Design review: pictures [skip ci]' || exit 0
+          for i in 1 2 3; do git push -q origin HEAD:claude/project-thread-17xn0p && exit 0; git pull -q --rebase origin claude/project-thread-17xn0p; done
+          exit 1
