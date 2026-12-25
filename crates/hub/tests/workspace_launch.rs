@@ -647,7 +647,8 @@ fn a_create_with_a_task_starts_it_on_the_sandbox_machine_in_workspace() {
         command["workspace"],
         json!({ "path": "/workspace", "spawn": "same_dir" })
     );
-    assert_eq!(command["permission_mode"], "default");
+    // M4-014a: a cloud task that names no mode asks no questions.
+    assert_eq!(command["permission_mode"], "bypassPermissions");
     assert_eq!(
         command["parts"],
         json!([{ "type": "text", "text": "Fix the flaky test" }])

@@ -9949,3 +9949,31 @@ items:
       - 'python3 ui/icons/gen-mark.py --check'
       - 'cd ui && nsh test tests/mark.test.tsx && nsh test tests/mark.test.tsx --target tui'
     evidence: 'PR ui/laelaps-mark'
+
+  - id: M4-014a
+    title: 'A task in a cloud workspace asks no approval questions unless it picks a mode that asks; a person''s own machine still asks'
+    milestone: M4
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M4-008b]
+    paths:
+      - 'crates/hub/src/threads/core.rs'
+      - 'crates/hub/tests/workspace_launch.rs'
+      - 'crates/runner/src/main.rs'
+      - 'crates/runner/src/server/router.rs'
+      - 'crates/sidecar/src/bridge/mod.rs'
+      - 'crates/sidecar/src/bridge/permission.rs'
+      - 'crates/sidecar/src/bridge/session_config.rs'
+      - 'crates/sidecar/tests/permission.rs'
+      - 'docs/ops/agents-in-workspaces.md'
+    acceptance:
+      - 'The hub gives a thread that names no permission_mode bypassPermissions when its machine is a workspace sandbox (mch_ws_), default otherwise; a named mode is kept'
+      - 'The sandbox runner''s own mode is bypassPermissions, so the cap allows it; a local runner''s mode is unchanged'
+      - 'With bypassPermissions the bridge answers every permission request itself with its allow_once option, else allow_always, and opens no interrupt; a request with no allow option is still asked; an agent that does not offer the mode is not failed for it'
+      - 'Elicitations (forms, sign-in links) are still asked'
+    verify:
+      - 'cargo test -p hub -p runner -p sidecar'
+    evidence: 'Unit tests: the default by machine id, the cloud dispatch carries bypassPermissions, the bridge answers allow_once with no interrupt, a reject-only request is still asked, allow_once is preferred to allow_always. Not run in a live workspace.'

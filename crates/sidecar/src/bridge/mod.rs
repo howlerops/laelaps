@@ -81,6 +81,7 @@ pub use self::io::{
     CommandFailure, CommandFeed, CommandSource, EventSink, IncomingCommand, MemoryCommands,
     MemorySink, Origin, SinkError, SinkItem,
 };
+pub use self::permission::auto_answer;
 use crate::acp::client::{AcpClient, ClientError, Transport};
 use crate::acp::reattach::Reattacher;
 use crate::store::{Store, StoreError};
@@ -136,6 +137,12 @@ pub struct Config {
     /// or `session/load` and before its first prompt. A mode the agent does not advertise, or
     /// that it refuses, fails the task (`RunError`) instead of running in another mode.
     pub initial_mode: Option<String>,
+    /// Answers the agent's permission requests itself, with its allow option (once, else always),
+    /// and asks no one (M4-014a, a cloud workspace's no-questions default): no interrupt is
+    /// opened. A request with no allow option is still asked. With it, an [`Config::initial_mode`]
+    /// the agent does not offer is skipped instead of failing the task, since nothing is left
+    /// for that mode to ask.
+    pub auto_approve: bool,
     /// How user file parts are fetched and stored (see [`files`]). Defaults to the production
     /// policy; only a `test-support` build can construct the loopback one.
     pub file_policy: files::FilePolicy,
@@ -158,6 +165,7 @@ impl Config {
             thread_mcp_servers: HashMap::new(),
             mcp_provider: None,
             initial_mode: None,
+            auto_approve: false,
             file_policy: files::FilePolicy::default(),
         }
     }

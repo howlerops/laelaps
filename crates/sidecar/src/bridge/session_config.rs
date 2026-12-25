@@ -207,6 +207,11 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
                     .iter()
                     .any(|available| &*available.id.0 == mode.as_str())
             });
+        if !known && self.config.auto_approve {
+            // M4-014a: permission requests are answered without asking anyway.
+            self.moded.insert(session.0.to_string());
+            return Ok(());
+        }
         if !known {
             return Err(format!(
                 "the agent does not offer the permission mode `{mode}`"

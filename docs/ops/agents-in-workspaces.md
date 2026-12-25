@@ -41,6 +41,19 @@ On a person's own machine the runner (`sm`, `sm rc`, the desktop embed, `sm doct
 when no agent is named and `teumi` is installed there (`harness::default_found`); a machine
 without Teumi keeps the table's order (oh-my-pi first), so `sm` still works with what it has.
 
+## Cloud tasks ask no questions by default (M4-014a)
+
+A task started in a cloud workspace without a permission mode runs in `bypassPermissions`: the
+agent edits, runs commands and pushes without stopping to ask. The bridge answers each of its
+permission requests with the request's own allow option (once, before always), so this works the
+same for Teumi, Claude Code, omp and Codex. A task can still ask for `default`, `acceptEdits` or
+`plan`, and then asks as before. Forms and sign-in links the agent opens are still asked. A task
+on a person's own machine is unchanged: it asks unless that machine's runner was started looser.
+
+What an agent can reach with no question: the workspace's files (including the copied sign-ins in
+the harness home), the egress allowlist, and the workspace's GitHub App token (contents and pull
+requests on the workspace's repos; admin paths are refused).
+
 ## One sign-in home for every agent (M4-009c)
 
 Keep one long-lived workspace that holds all your sign-ins, and make every task's workspace with
