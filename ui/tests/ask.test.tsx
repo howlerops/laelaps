@@ -10,6 +10,7 @@ import { apply, blocks, empty, stepWords } from "../transcript";
 const HUB = "https://hub.test";
 const SESSION = JSON.stringify({ token: "t", user: { id: "u", display_name: "Ada" }, org: { id: "o", name: "Lab" }, role: "owner" });
 const idea: Idea = { id: "id_1", title: "Inbox", body: "One.\nTwo.", version: 3, version_id: "iv_3", by: { id: "u", name: "Ada", agent: "teumi" }, created_at_ms: 1, updated_at_ms: 1 };
+const call = { id: "it_1", title: "Call", body: "Hello.", chars: 6, by: { id: "u", name: "Ada" }, created_at_ms: 1 };
 const mac = { id: "mch_1", name: "macbook", presence: "online" };
 
 type Req = { method: string; url: string; body?: string | null; headers?: Record<string, string> };
@@ -24,7 +25,9 @@ const network = (ask: Stub | (() => Stub), post: Stub | (() => Stub) = { status:
     [`GET ${HUB}/v1/auth/options`]: { body: { email: true, github: false } },
     [`GET ${HUB}/v1/ideas`]: { body: { ideas: [{ ...idea, body: undefined }], next: null } },
     [`GET ${HUB}/v1/ideas/id_1`]: { body: idea },
-    [`GET ${HUB}/v1/ideas/id_1/talks`]: { body: { talks: [] } },
+    [`GET ${HUB}/v1/ideas/id_1/thoughts`]: { body: { thoughts: [] } },
+    [`GET ${HUB}/v1/ideas/id_1/talks`]: { body: { talks: [{ ...call, body: undefined }] } },
+    [`GET ${HUB}/v1/ideas/id_1/talks/it_1`]: { body: call },
     [`GET ${HUB}/v1/ideas/id_1/ask`]: ask,
     [`POST ${HUB}/v1/ideas/id_1/ask`]: post,
     [`POST ${HUB}/v1/threads/th_1/subscribe-ticket`]: { status: 503, body: {} },
@@ -71,6 +74,21 @@ for (const size of ["wide", "phone"] as const) {
     await app.press("id:ask-send");
     await app.waitUntil(() => asks(app).length === 2);
     expect(JSON.parse(asks(app)[1]!.body!)).toEqual({ text: "Again", fresh: true });
+  });
+}
+
+for (const size of ["wide", "phone"] as const) {
+  test(`${size}: Split into thoughts goes to the conversation`, async () => {
+    const sent = { status: 202, body: { thread_id: "th_1", task_id: "tk_1", computer: mac } };
+    const app = await start(network({ body: { thread_id: null, computer: mac, computers: [mac] } }, sent), size);
+    if (size === "phone") await app.press("id:back");
+    await app.waitFor("id:talk-it_1");
+    await app.press("id:talk-it_1");
+    await app.waitFor("id:talk-split");
+    await app.press("id:talk-split");
+    await app.waitFor("id:ask-sent");
+    expect(app.texts()).toContain("Split this talk into thoughts");
+    expect(JSON.parse(asks(app)[0]!.body!)).toEqual({ split: "it_1" });
   });
 }
 
@@ -193,6 +211,8 @@ test("the idea's tools read in plain words, and a yes says what it does", () => 
   expect(waits('fleet idea_save_page {"base":3,"body":"One.')).toBe("Wants to update the page");
   expect(waits("mcp__fleet__idea_save_page")).toBe("Wants to update the page");
   expect(waits("cat fleet idea_save_page")).toBe("cat fleet idea_save_page");
+  const keep = permission({ ...asked, title: "mcp__fleet__idea_save_thoughts" }, tool("mcp__fleet__idea_save_thoughts", { talk: "it_1", thoughts: [{ from: 1, to: 2 }, { from: 4, to: 4 }] }), idea);
+  expect(keep).toMatchObject({ ask: "Let Teumi keep these thoughts?", message: "2 of them, word for word from the talk." });
   // Anything else is asked as in a task.
   expect(permission({ ...asked, title: "Bash" }, { ...tool("Bash"), toolKind: "execute", args: { command: "rm -rf x" } }, idea)).toMatchObject({ ask: "Run this command?", danger: true });
 });

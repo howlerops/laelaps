@@ -1386,3 +1386,143 @@ fn a_conversation_starts_over_when_its_task_is_gone_or_when_asked() {
     let six = ask(&w, &tasks, &w.ann, "idk_6", hi).expect("six");
     assert_eq!(six["computer"]["id"], "mch_1");
 }
+
+/// A talk of the world's idea, and a task of Ann's about it.
+fn split(w: &World, words: &str) -> String {
+    task(w, &w.ann, "th_1");
+    let talk = said("Call", words);
+    let talk = block_on(writer(&w.db, &w.ann, T0).add_talk(&w.idea, Some("idk_t"), &talk));
+    talk.expect("talk")["id"].as_str().expect("id").to_owned()
+}
+
+fn pick(w: &World, talk: &str, ranges: &[(u64, u64)]) -> Result<String, ApiError> {
+    let picked: Vec<Value> = ranges
+        .iter()
+        .map(|(from, to)| json!({ "from": from, "to": to }))
+        .collect();
+    let args = json!({ "talk": talk, "thoughts": picked });
+    tool(w, "th_1", "idea_save_thoughts", args)
+}
+
+fn thoughts_of(w: &World) -> Vec<Value> {
+    let all = block_on(thoughts::list(&w.db, &w.ben, &w.idea)).expect("thoughts");
+    all["thoughts"].as_array().expect("a list").clone()
+}
+
+const SAID: &str = "Keith: Hi. I talk for an hour,\n  and it's *gone*!  It \"rings\" once.\nJacob: Gone how? Why — once?";
+
+#[test]
+fn a_thought_is_the_speakers_own_words_and_splitting_twice_makes_no_doubles() {
+    let w = World::new();
+    let talk = split(&w, SAID);
+    assert_eq!(
+        pick(&w, &talk, &[(4, 4), (2, 3)]).expect("pick"),
+        "Saved 2 thoughts."
+    );
+    let all = thoughts_of(&w);
+    let words: Vec<&str> = all.iter().filter_map(|t| t["words"].as_str()).collect();
+    // To the letter, line break and all, in the order they were said.
+    assert_eq!(
+        words,
+        [
+            "I talk for an hour,\n  and it's *gone*!",
+            "It \"rings\" once."
+        ]
+    );
+    assert!(words.iter().all(|words| SAID.contains(words)));
+    assert_eq!(all[0]["by"]["agent"], "teumi");
+    assert_eq!(all[0]["talk_title"], "Call");
+
+    // The same again, a part of one, and one that is new.
+    let again = pick(&w, &talk, &[(2, 3), (4, 4)]).expect("again");
+    assert!(
+        again.starts_with("Saved 0 thoughts. 2 more overlap"),
+        "{again}"
+    );
+    let more = pick(&w, &talk, &[(3, 3), (5, 6)]).expect("more");
+    assert!(
+        more.starts_with("Saved 1 thoughts. 1 more overlap"),
+        "{more}"
+    );
+    assert_eq!(thoughts_of(&w).len(), 3);
+    let read = tool(&w, "th_1", "idea_read_talk", json!({ "talk": talk })).expect("read");
+    assert!(read.contains("in thoughts already: 2-3, 4, 5-6."), "{read}");
+    let page = tool(&w, "th_1", "idea_read", json!({})).expect("read");
+    assert!(
+        page.contains("- I talk for an hour, and it's *gone*!"),
+        "{page}"
+    );
+}
+
+#[test]
+fn thoughts_that_make_no_sense_are_refused_whole() {
+    let w = World::new();
+    let talk = split(&w, SAID);
+    for ranges in [
+        &[(1, 1), (0, 2)][..],
+        &[(1, 7)],
+        &[(3, 2)],
+        &[(1, 2), (2, 3)],
+        &[],
+    ] {
+        let error = pick(&w, &talk, ranges).expect_err("refused");
+        assert_eq!(error.status, 400, "{ranges:?}: {error:?}");
+    }
+    assert!(thoughts_of(&w).is_empty());
+    assert_eq!(
+        pick(&w, "idt_other", &[(1, 1)])
+            .expect_err("no such talk")
+            .status,
+        404
+    );
+    // A whole talk is no thought.
+    let long = said("Long", &"And so it goes on and on. ".repeat(400));
+    let long = block_on(writer(&w.db, &w.ann, T0).add_talk(&w.idea, Some("idk_l"), &long));
+    let long = long.expect("talk")["id"].as_str().expect("id").to_owned();
+    assert_eq!(
+        pick(&w, &long, &[(1, 400)]).expect_err("too long").status,
+        400
+    );
+}
+
+#[test]
+fn a_deleted_thought_does_not_come_back_until_the_talk_is_split_afresh() {
+    let w = World::new();
+    let talk = split(&w, SAID);
+    pick(&w, &talk, &[(2, 3), (4, 4)]).expect("pick");
+    let id = thoughts_of(&w)[0]["id"].as_str().expect("id").to_owned();
+    let viewer = join(&w.db, &w.ann, "usr_vic", Role::Viewer);
+    let refused = block_on(writer(&w.db, &viewer, T0).delete_thought(&w.idea, &id));
+    assert_eq!(refused.expect_err("a viewer").status, 403);
+    block_on(writer(&w.db, &w.ben, T0).delete_thought(&w.idea, &id)).expect("delete");
+    assert_eq!(thoughts_of(&w).len(), 1);
+    pick(&w, &talk, &[(2, 3)]).expect("again");
+    assert_eq!(thoughts_of(&w).len(), 1, "it stays deleted");
+
+    block_on(writer(&w.db, &w.ben, T0).clear_thoughts(&w.idea, &talk)).expect("clear");
+    assert!(thoughts_of(&w).is_empty());
+    pick(&w, &talk, &[(2, 3)]).expect("afresh");
+    assert_eq!(thoughts_of(&w).len(), 1);
+    // The words of a thought go with the talk, and nobody rewrites them.
+    let rewrite = "UPDATE idea_thoughts SET words = 'Better words.'";
+    assert!(block_on(w.db.execute(rewrite, &[])).is_err());
+    block_on(writer(&w.db, &w.ben, T0).delete_talk(&w.idea, &talk)).expect("delete");
+    assert!(holds(&w.db, "gone").is_empty());
+}
+
+#[test]
+fn pressing_split_asks_for_the_thoughts_of_that_talk() {
+    let w = World::new();
+    let tasks = Tasks::default();
+    computer(&w, &w.ann, "mch_1", "online", "\"teumi\"");
+    let talk = split(&w, SAID);
+    ask(&w, &tasks, &w.ann, "idk_1", json!({ "split": talk })).expect("ask");
+    let (question, along) = parts(&tasks.take()[0]);
+    assert_eq!(question, "Split this talk into thoughts");
+    assert!(
+        along.contains(&format!("on the talk {talk}, \"Call\".")),
+        "{along}"
+    );
+    let none = ask(&w, &tasks, &w.ann, "idk_2", json!({ "split": "idt_no" }));
+    assert_eq!(none.expect_err("no such talk").status, 404);
+}

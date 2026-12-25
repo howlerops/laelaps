@@ -11,7 +11,7 @@ use axum::{
 };
 use serde_json::{Map, Value};
 
-use super::{BODY_MAX_BYTES, SWITCH_VAR, Saved, Writer, ask, enabled, talks, too_large};
+use super::{BODY_MAX_BYTES, SWITCH_VAR, Saved, Writer, ask, enabled, talks, thoughts, too_large};
 use crate::a2a::forward::DEV_FIXTURES_HEADER;
 use crate::a2a::routes::ThreadDo;
 use crate::auth::{authenticate, dev_fixtures_enabled, github::parse_query};
@@ -132,6 +132,13 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
             }
             ("GET", ["", id, "talks", talk_id]) => talks::talk(&db, &caller, id, talk_id).await,
             ("DELETE", ["", id, "talks", talk_id]) => writer.delete_talk(id, talk_id).await,
+            ("GET", ["", id, "thoughts"]) => thoughts::list(&db, &caller, id).await,
+            ("DELETE", ["", id, "thoughts", thought_id]) => {
+                writer.delete_thought(id, thought_id).await
+            }
+            ("DELETE", ["", id, "talks", talk_id, "thoughts"]) => {
+                writer.clear_thoughts(id, talk_id).await
+            }
             ("DELETE", ["", id]) => writer.delete(id).await,
             ("DELETE", ["", id, "versions", version_id]) => {
                 writer.delete_version(id, version_id).await

@@ -1347,6 +1347,9 @@ has the same rights over every idea of the org. Another org's idea is `404`.
 | `DELETE /v1/ideas/{id}/talks/{talk_id}` | `{id, deleted: true}`: its words are deleted for good |
 | `GET /v1/ideas/{id}/ask` | `{thread_id, computer, computers}`: the caller's conversation about it (IDEA-005) |
 | `POST /v1/ideas/{id}/ask` `{text, machine_id?, fresh?}` or `{split: talk_id}` | 202 `{thread_id, task_id, computer}`: the question is with the agent |
+| `GET /v1/ideas/{id}/thoughts` | `{thoughts}`, the newest talk's first, in the order they were said (IDEA-006) |
+| `DELETE /v1/ideas/{id}/thoughts/{thought_id}` | `{id, deleted: true}` |
+| `DELETE /v1/ideas/{id}/talks/{talk_id}/thoughts` | takes all thoughts of a talk away, to split it afresh |
 
 An idea: `{id, title, body, version, version_id, by: {id, name}, created_by, created_at_ms,
 updated_at_ms}`; `version` is the number of its newest version and `by` who wrote that one. A
@@ -1379,8 +1382,9 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
   created_at_ms}`. A talk is stored to the letter and never changes; it is not a wording of the page.
   At most 512 KB each (`413 too_large`) and 200 per idea (`409 talk_not_added`). Adding one needs an
   `Idempotency-Key`, for good, like an idea's.
-- **An agent on an idea** (IDEA-003, IDEA-004). A task that was started from an idea has three more
-  tools on the fleet MCP server (`/mcp/fleet`): `idea_read`, `idea_read_talk` and `idea_save_page`. A row the hub wrote when the task started (`idea_threads`) says which idea and
+- **An agent on an idea** (IDEA-003, IDEA-004). A task that was started from an idea has four more
+  tools on the fleet MCP server (`/mcp/fleet`): `idea_read`, `idea_read_talk`, `idea_save_page` and
+  `idea_save_thoughts`. A row the hub wrote when the task started (`idea_threads`) says which idea and
   for whom; no tool takes the id of an idea, and a task without a row has none of them. They work
   as that person, for as long as the person is in the org.
   - A version an agent saved has `by.agent` (`"teumi"`) beside the person's `id` and `name`.
@@ -1404,9 +1408,13 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
     beside the idea's page, and whole on the task's own screen.
   - What a task was given stays in that task's log until the task is deleted, also when the wording
     it quotes is deleted from the idea.
+- **Thoughts** (IDEA-006): `{id, talk_id, talk_title, words, by, created_at_ms}`. An agent picks them
+  by the numbers of the talk's sentences, and the hub copies the words, so they are the speaker's to
+  the letter. A stretch of a talk is in one thought at most: splitting again adds only what is new,
+  and a thought that a person deleted does not come back.
 - A list answers at most 200 rows. `next` is the cursor of the rest (`?before=<next>`), or `null`.
 - Audited as `idea.create`, `idea.save`, `idea.save_refused`, `idea.version_delete`, `idea.talk_add`,
-  `idea.talk_delete`, `idea.ask`
+  `idea.talk_delete`, `idea.thoughts_add`, `idea.thought_delete`, `idea.thoughts_clear`, `idea.ask`
   and `idea.delete`, without the words. What an agent did is under its person, with the task as
   the request and no device.
 
