@@ -85,7 +85,7 @@ function Choice(props: { testID: string; label: string; value: string; mono?: bo
 export function NewTask() {
   const opening = takeOpening();
   if (!opening.kept) resetForm();
-  const { name, rows, prompt, agent, claudeKey } = draft;
+  const { name, rows, prompt, agent, claudeKey, noCredentialCheck } = draft;
   /** A start that came back refused says why here, once. */
   const message = signal(untracked(launchError));
   launchError.set("");
@@ -477,6 +477,37 @@ export function NewTask() {
             <If when={!onKey()}>
               <SigninRows of={s} />
             </If>
+          </Choice>
+          <Choice
+            testID="row-checks"
+            label="Key check"
+            value={noCredentialCheck() ? "Off" : "On"}
+            open={opened() === "checks"}
+            onPress={() => toggle("checks")}
+          >
+            <View testID="credential-check" role="radiogroup" accessibilityLabel="Key check" class="gap-2">
+              <Text class="text-meta text-muted-foreground">
+                Laelaps refuses a commit or a push to GitHub that carries a key, a sign-in or a private file like .env. Changes to AGENTS.md and CLAUDE.md still wait for your yes either way.
+              </Text>
+              <View class="flex-row flex-wrap gap-2">
+                <Button
+                  testID="credential-check-on"
+                  size="sm"
+                  label="Check commits and pushes"
+                  variant={noCredentialCheck() ? "secondary" : "primary"}
+                  selected={!noCredentialCheck()}
+                  onPress={() => noCredentialCheck.set(false)}
+                />
+                <Button
+                  testID="credential-check-off"
+                  size="sm"
+                  label="Don't check"
+                  variant={noCredentialCheck() ? "primary" : "secondary"}
+                  selected={noCredentialCheck()}
+                  onPress={() => noCredentialCheck.set(true)}
+                />
+              </View>
+            </View>
           </Choice>
           <Choice testID="row-name" label="Name" value={name() || "From your words"} open={opened() === "name"} onPress={() => toggle("name")}>
             <Field testID="workspace-name" value={name()} onChange={(v) => name.set(v)} placeholder={prompt().trim() ? nameFrom(prompt()) : "pricing-page"} />

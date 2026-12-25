@@ -95,6 +95,13 @@ test("the agent (M4-009a, M7-012c): both presets whatever it is, and the task na
   });
 });
 
+test("the key check is on unless the form turns it off, and then the body says false (M4-014f)", () => {
+  const on = workspaceBody(form());
+  expect("body" in on && on.body.credential_check).toBe(undefined);
+  const off = workspaceBody(form({ noCredentialCheck: true }));
+  expect("body" in off && off.body.credential_check).toBe(false);
+});
+
 test("the other agents' sign-in programs, and which workspaces can reach them", () => {
   expect(AGENT_SIGN_INS.map((p) => p.program)).toEqual(["codex-login", "codex-status", "omp-login", "teumi-login", "teumi-status"]);
   // None of them is Claude's.

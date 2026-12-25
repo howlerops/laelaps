@@ -323,6 +323,12 @@ export interface StartRequest {
    * without it, and the answer's `setup` says so.
    */
   copySetup?: boolean;
+  /**
+   * M4-014f: `false` turns the outbound handler's credential check on pushes off for this start
+   * (the workspace's creator chose it). Never stored: the hub sends it again at every start and
+   * wake. The AGENTS.md check is separate and stays on.
+   */
+  credentialCheck?: boolean;
 }
 /** What a start with `copySetup` did (M4-008d): counts only, never a path or a file's contents. */
 export interface SetupCopied {
@@ -378,6 +384,8 @@ export interface WakeRequest {
   credentials?: CredentialRule[];
   /** As for start. */
   credentialRefresh?: RefreshGrant;
+  /** As for start (M4-014f). */
+  credentialCheck?: boolean;
 }
 export interface WakeResponse {
   state: "running";
@@ -406,6 +414,8 @@ export interface RestoreRequest {
   credentials?: CredentialRule[];
   /** As for start. */
   credentialRefresh?: RefreshGrant;
+  /** As for start (M4-014f). */
+  credentialCheck?: boolean;
 }
 export interface RestoreResponse {
   state: "running";

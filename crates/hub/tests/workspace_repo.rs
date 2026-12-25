@@ -998,3 +998,55 @@ fn the_test_model_is_off_unless_asked_for_and_is_teumi_only() {
     );
     refused(&db, json!({ "name": "x", "test_model": "yes" }));
 }
+
+#[test]
+fn the_credential_check_is_on_unless_its_creator_turns_it_off_at_every_start_and_wake() {
+    let db = seeded();
+    let ws = Recorder::default();
+    let made = created(&db, &ws, "ws_1", json!({ "name": "checked" }));
+    assert_eq!(made["workspace"]["credential_check"], json!(true), "{made}");
+    assert!(!last_env(&ws).contains_key("SM_CREDENTIAL_CHECK"));
+    assert_eq!(
+        ws.starts.borrow().last().expect("a start").credential_check,
+        None
+    );
+    let ws = Recorder::default();
+    let off = created(
+        &db,
+        &ws,
+        "ws_2",
+        json!({ "name": "unchecked", "credential_check": false }),
+    );
+    assert_eq!(off["workspace"]["credential_check"], json!(false), "{off}");
+    assert_eq!(
+        last_env(&ws).get("SM_CREDENTIAL_CHECK").map(String::as_str),
+        Some("off")
+    );
+    assert_eq!(
+        ws.starts.borrow().last().expect("a start").credential_check,
+        Some(false)
+    );
+    ws.inner.sleep();
+    block_on(wake_runner_with(
+        &db,
+        &Machines::default(),
+        &ws,
+        &owner(),
+        "ws_2",
+        Some(&keys()),
+        NOW,
+        "r",
+    ))
+    .expect("wake");
+    let wake = ws.wakes.borrow().last().cloned().expect("a wake");
+    assert_eq!(wake.credential_check, Some(false));
+    assert_eq!(
+        wake.env
+            .unwrap()
+            .0
+            .get("SM_CREDENTIAL_CHECK")
+            .map(String::as_str),
+        Some("off")
+    );
+    refused(&db, json!({ "name": "x", "credential_check": "no" }));
+}

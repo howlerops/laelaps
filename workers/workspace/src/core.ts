@@ -348,6 +348,7 @@ function outboundOf(
   rules: CredentialRule[] | undefined,
   refresh?: RefreshGrant,
   borrow?: string,
+  check = true,
 ): Outbound | undefined {
   // An empty allowlist with no rules allows nothing, as egress-off already does: no intercepts.
   if (!allow?.length && !rules?.length) return undefined;
@@ -361,7 +362,15 @@ function outboundOf(
     rules: rules ?? [],
     ...(refreshable ? { refresh } : {}),
     ...(borrow !== undefined && id !== null ? { borrow: { source: borrow, id } } : {}),
+    ...(check ? {} : { pushCheck: false }),
   };
+}
+
+/** A request's `credentialCheck` (M4-014f): only `false` turns the push check off. */
+function credentialCheck(value: unknown): boolean {
+  if (value === undefined || value === null) return true;
+  if (typeof value !== "boolean") bad("credentialCheck must be a boolean");
+  return value as boolean;
 }
 
 function handle(v: unknown): BackupHandle {
@@ -532,6 +541,7 @@ export class WorkspaceCore {
       const allow = egress(o["egress"]);
       const rules = credentials(o["credentials"]);
       const refresh = credentialRefresh(o["credentialRefresh"]);
+      const check = credentialCheck(o["credentialCheck"]);
       const from = loginFrom(o["loginFrom"], this.logins);
       const borrowChatgpt = o["borrowChatgpt"];
       if (borrowChatgpt !== undefined && typeof borrowChatgpt !== "boolean") bad("borrowChatgpt must be a boolean");
@@ -569,7 +579,7 @@ export class WorkspaceCore {
       }
       // The env (with the machine credential) goes to the container and nowhere else; the
       // credentials go to the outbound handler's props and nowhere else (never stored).
-      const outbound = outboundOf(allow ?? before.egress, rules, refresh, borrow ? from : undefined);
+      const outbound = outboundOf(allow ?? before.egress, rules, refresh, borrow ? from : undefined, check);
       let setup: SetupCopied | undefined;
       try {
         await this.port.start({ image, instance: inst, mode: m, ...(e ? { env: e } : {}), ...(outbound ? { outbound } : {}) });
@@ -654,8 +664,9 @@ export class WorkspaceCore {
       const e = env(o["env"]);
       const rules = credentials(o["credentials"]);
       const refresh = credentialRefresh(o["credentialRefresh"]);
+      const check = credentialCheck(o["credentialCheck"]);
       const p = await this.load();
-      const outbound = outboundOf(p.egress, rules, refresh, p.borrow?.source);
+      const outbound = outboundOf(p.egress, rules, refresh, p.borrow?.source, check);
       await this.port.startFromSnapshot({
         id,
         instance: p.instance ?? DEFAULT_INSTANCE,
@@ -803,6 +814,7 @@ export class WorkspaceCore {
       const e = env(o["env"]);
       const rules = credentials(o["credentials"]);
       const refresh = credentialRefresh(o["credentialRefresh"]);
+      const check = credentialCheck(o["credentialCheck"]);
       let p = await this.load();
       if (this.port.running) state("workspace is already running");
       if (p.sleptAt == null || p.image === null) state("workspace is not asleep");
@@ -810,7 +822,7 @@ export class WorkspaceCore {
       const inst = p.instance ?? DEFAULT_INSTANCE;
       const t0 = this.now();
       const mainEnv = m === "runner" ? { ...(e ?? {}), [WAKE_MARKER_ENV]: WAKE_MARKER } : e;
-      const outbound = outboundOf(p.egress, rules, refresh, p.borrow?.source);
+      const outbound = outboundOf(p.egress, rules, refresh, p.borrow?.source, check);
       await this.port.start({
         image,
         instance: inst,
