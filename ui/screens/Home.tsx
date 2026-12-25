@@ -34,6 +34,7 @@ import { answered, computer, go, isAdmin, isCloudId, listedAt, listError, loaded
 import { Approval } from "./Approval";
 import { lastTask, openTask } from "./draft";
 import { ModHomeSections, ModTrailing } from "./Mods";
+import { IdeasLink } from "./Ideas";
 import { computerLine } from "./Setup";
 
 const who = () => session()?.user?.display_name ?? "You";
@@ -292,6 +293,7 @@ export function HomeSidebar(props: { onPalette: () => void; onSignOut: () => voi
               <Text class="text-row font-medium text-foreground">New task</Text>
             </BaseButton>
           </If>
+          <IdeasLink />
         </View>
       }
       footer={
@@ -461,6 +463,7 @@ export function PhoneHome(props: { onSignOut: () => void }) {
           <If when={isAdmin()}>
             <TaskBox placeholder="What should we work on?" />
           </If>
+          <IdeasLink />
           <Each of={homeGroups()}>
             {(id) =>
               id() === "machines" ? (
