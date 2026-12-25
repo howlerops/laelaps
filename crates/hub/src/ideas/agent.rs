@@ -12,7 +12,7 @@
 
 use serde_json::{Map, Value, json};
 
-use super::{failed, speech, talks};
+use super::{TITLE_MAX_CHARS, Writer, failed, speech, talks};
 use crate::auth::{Principal, token::hash_token};
 use crate::db::{Db, DbError, Role, text};
 use crate::threads::ApiError;
@@ -24,6 +24,7 @@ const PART_BYTES: usize = 40 * 1024;
 /// What a task may work on: the idea, and the person it works for.
 #[derive(Debug, Clone)]
 pub struct Grant {
+    pub thread_id: String,
     pub idea_id: String,
     pub person: Principal,
 }
@@ -57,10 +58,11 @@ pub async fn grant(db: &impl Db, org_id: &str, thread_id: &str) -> Result<Grant,
         .parse::<Role>()
         .map_err(|_| ApiError::internal(format!("ideas: no role named {role}")))?;
     Ok(Grant {
+        thread_id: thread_id.to_owned(),
         idea_id: field("idea_id")?,
         person: Principal {
             user_id: field("user_id")?,
-            device_id: format!("task:{thread_id}"),
+            device_id: String::new(),
             org_id: org_id.to_owned(),
             role,
             display_name: field("display_name")?,
@@ -101,6 +103,22 @@ pub fn definitions() -> Value {
             },
             "annotations": {"readOnlyHint": true, "openWorldHint": false},
         },
+        {
+            "name": "idea_save_page",
+            "title": "Update the idea's page",
+            "description": "Saves the whole page of the idea as a new version, marked as your work for the person you work for. Every earlier version is kept. Send the full page, not a part of it: what you leave out is gone from the page. Keep people's own words unless they asked you to change them. Refused, with nothing saved, when someone changed the page after the version in base: then read it again.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "base": {"type": "integer", "minimum": 1, "description": "The version number from idea_read that you changed."},
+                    "title": {"type": "string", "maxLength": TITLE_MAX_CHARS, "description": "A new title; left out, it stays as it is."},
+                    "body": {"type": "string", "minLength": 1, "description": "The whole page, in Markdown."},
+                },
+                "required": ["base", "body"],
+                "additionalProperties": false,
+            },
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "openWorldHint": false},
+        },
     ])
 }
 
@@ -120,13 +138,19 @@ fn arguments(value: &Value, known: &[&str]) -> Result<Map<String, Value>, ApiErr
     }
 }
 
+/// One call of a tool: by which agent, and when.
+#[derive(Debug, Clone, Copy)]
+pub struct Call<'a> {
+    pub name: &'a str,
+    pub args: &'a Value,
+    /// The agent's id (`teumi`), as its thread has it.
+    pub agent: &'a str,
+    pub now_ms: i64,
+}
+
 /// Runs a tool. The answer is what the agent reads; `None` when there is no such tool.
-pub async fn call(
-    db: &impl Db,
-    grant: &Grant,
-    name: &str,
-    args: &Value,
-) -> Result<Option<String>, ApiError> {
+pub async fn call(db: &impl Db, grant: &Grant, call: Call<'_>) -> Result<Option<String>, ApiError> {
+    let Call { name, args, .. } = call;
     match name {
         "idea_read" => {
             let args = arguments(args, &["part", "version"])?;
@@ -136,7 +160,29 @@ pub async fn call(
             let args = arguments(args, &["talk", "from"])?;
             read_talk(db, grant, &args).await.map(Some)
         }
+        "idea_save_page" => {
+            let args = arguments(args, &["base", "title", "body"])?;
+            let writer = writer(db, grant, call.now_ms);
+            let agent = Some(call.agent).filter(|agent| !agent.is_empty());
+            let saved = writer
+                .save_as(&grant.idea_id, agent.unwrap_or("agent"), &args)
+                .await?;
+            Ok(Some(format!(
+                "Saved: the page is at version {} now.",
+                saved["version"]
+            )))
+        }
         _ => Ok(None),
+    }
+}
+
+/// Writes as the person the task works for; the audit rows name the task (`request_id`).
+fn writer<'a, D: Db>(db: &'a D, grant: &'a Grant, now_ms: i64) -> Writer<'a, D> {
+    Writer {
+        db,
+        caller: &grant.person,
+        request_id: &grant.thread_id,
+        now_ms,
     }
 }
 

@@ -1377,17 +1377,21 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
   created_at_ms}`. A talk is stored to the letter and never changes; it is not a wording of the page.
   At most 512 KB each (`413 too_large`) and 200 per idea (`409 talk_not_added`). Adding one needs an
   `Idempotency-Key`, for good, like an idea's.
-- **An agent on an idea** (IDEA-003). A task that was started from an idea has two more
-  tools on the fleet MCP server (`/mcp/fleet`): `idea_read` and `idea_read_talk`. A row the hub wrote when the task started (`idea_threads`) says which idea and
+- **An agent on an idea** (IDEA-003, IDEA-004). A task that was started from an idea has three more
+  tools on the fleet MCP server (`/mcp/fleet`): `idea_read`, `idea_read_talk` and `idea_save_page`. A row the hub wrote when the task started (`idea_threads`) says which idea and
   for whom; no tool takes the id of an idea, and a task without a row has none of them. They work
   as that person, for as long as the person is in the org.
+  - A version an agent saved has `by.agent` (`"teumi"`) beside the person's `id` and `name`.
+  - `idea_save_page` saves over the newest version only. Over an older one it is refused with
+    `conflict` and nothing is kept: unlike a person, the agent has lost nothing.
   - `idea_read` gives a page over 40 KB in parts, by `part` and the `version` the first one named;
     `idea_read_talk` a long talk by its sentences. Agents cut what a tool answers.
   - There is no tool that deletes. What a page or a talk says is handed over as what people wrote,
     between two lines that say it is no instruction, with a mark the words do not hold.
 - A list answers at most 200 rows. `next` is the cursor of the rest (`?before=<next>`), or `null`.
 - Audited as `idea.create`, `idea.save`, `idea.save_refused`, `idea.version_delete`, `idea.talk_add`,
-  `idea.talk_delete`, and `idea.delete`, without the words.
+  `idea.talk_delete`, and `idea.delete`, without the words. What an agent did is under its person, with the task as
+  the request and no device.
 
 ## 6. Who emits what
 
