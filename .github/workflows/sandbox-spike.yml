@@ -88,7 +88,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           case "$SPIKE" in sandbox-smoke|sandbox-fork|sandbox-lifecycle|image-probe|egress-probe|image-check|wake-probe) ;; *) echo "bad spike"; exit 1;; esac
-          case "$SPIKE" in image-probe|egress-probe|image-check) [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "$SPIKE needs digest sha256:<64 hex>"; exit 1; };; esac
+          case "$SPIKE" in image-probe|egress-probe|image-check|wake-probe) [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "$SPIKE needs digest sha256:<64 hex>"; exit 1; };; esac
           [[ "$SLEEP_AFTER_S" =~ ^[0-9]+$ ]] && (( SLEEP_AFTER_S >= 10 && SLEEP_AFTER_S <= 600 )) || { echo "sleep_after_s must be 10-600"; exit 1; }
           [[ "$SIZE_MB" =~ ^[0-9]+$ ]] && (( SIZE_MB >= 1 && SIZE_MB <= 4096 )) || { echo "size_mb must be 1-4096"; exit 1; }
           [[ "$RUNS" =~ ^[0-9]+$ ]] && (( RUNS >= 1 && RUNS <= 20 )) || { echo "runs must be 1-20"; exit 1; }
@@ -134,7 +134,7 @@ jobs:
           DIGEST: ${{ inputs.digest }}
         run: |
           # image-probe: deploy the digest's image version as the hub's registered versions are.
-          case "$SPIKE" in image-probe|egress-probe|image-check) ./scripts/add-image-digests.sh preview "$DIGEST";; esac
+          case "$SPIKE" in image-probe|egress-probe|image-check|wake-probe) ./scripts/add-image-digests.sh preview "$DIGEST";; esac
           rc=0
           npx --no-install wrangler deploy --env preview >"$RUNNER_TEMP/deploy.log" 2>&1 || rc=$?
           grep -v 'workers.dev' "$RUNNER_TEMP/deploy.log" || true
