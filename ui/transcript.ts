@@ -530,6 +530,7 @@ const IDEA_TOOLS: Record<string, { now: string; done: string; what: string; ask:
   idea_read: { now: "Reading", done: "Read", what: "the page", ask: "Let Teumi read this idea?" },
   idea_read_talk: { now: "Reading", done: "Read", what: "a talk", ask: "Let Teumi read a talk?" },
   idea_save_page: { now: "Updating", done: "Updated", what: "the page", ask: "Let Teumi update the page?", writes: true },
+  idea_save_thoughts: { now: "Keeping", done: "Kept", what: "thoughts from a talk", ask: "Let Teumi keep these thoughts?", writes: true },
 };
 /** Only a step that is one of these tools, never one that names it: a command can have any title. Agents
  * put the tool's name first, as "mcp__fleet__idea_read" (Claude Code, and Teumi up to 0.1.18, which

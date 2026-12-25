@@ -12,7 +12,7 @@
 
 use serde_json::{Map, Value, json};
 
-use super::{TITLE_MAX_CHARS, Writer, ask, failed, speech, talks};
+use super::{TITLE_MAX_CHARS, Writer, ask, failed, speech, talks, thoughts};
 use crate::auth::{Principal, token::hash_token};
 use crate::db::{Db, DbError, Role, text};
 use crate::threads::ApiError;
@@ -119,6 +119,34 @@ pub fn definitions() -> Value {
             },
             "annotations": {"readOnlyHint": false, "destructiveHint": false, "openWorldHint": false},
         },
+        {
+            "name": "idea_save_thoughts",
+            "title": "Save the thoughts of a talk",
+            "description": "Keeps stretches of a talk as thoughts, so that people can pick them up one by one. Point at them by the sentence numbers of idea_read_talk; the words are copied from the talk as they were said. A thought is one point, question, worry or decision, usually 1 to 6 sentences; leave out greetings, filler and repeats. A stretch that is a thought already is left as it is, so sending one again does nothing.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "talk": {"type": "string", "description": "A talk's id from idea_read."},
+                    "thoughts": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": thoughts::THOUGHTS_MAX,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "from": {"type": "integer", "minimum": 1, "description": "Its first sentence."},
+                                "to": {"type": "integer", "minimum": 1, "description": "Its last sentence."},
+                            },
+                            "required": ["from", "to"],
+                            "additionalProperties": false,
+                        },
+                    },
+                },
+                "required": ["talk", "thoughts"],
+                "additionalProperties": false,
+            },
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
+        },
     ])
 }
 
@@ -163,10 +191,8 @@ pub async fn call(db: &impl Db, grant: &Grant, call: Call<'_>) -> Result<Option<
         "idea_save_page" => {
             let args = arguments(args, &["base", "title", "body"])?;
             let read = ask::read_version(db, &grant.thread_id).await?;
-            let writer = writer(db, grant, call.now_ms);
-            let agent = Some(call.agent).filter(|agent| !agent.is_empty());
-            let saved = writer
-                .save_as(&grant.idea_id, agent.unwrap_or("agent"), read, &args)
+            let saved = writer(db, grant, call.now_ms)
+                .save_as(&grant.idea_id, call.agent(), read, &args)
                 .await?;
             if let Some(version) = saved["version"].as_i64() {
                 ask::has_read(db, &grant.thread_id, version).await?;
@@ -176,7 +202,30 @@ pub async fn call(db: &impl Db, grant: &Grant, call: Call<'_>) -> Result<Option<
                 saved["version"]
             )))
         }
+        "idea_save_thoughts" => {
+            let args = arguments(args, &["talk", "thoughts"])?;
+            let (added, left) = writer(db, grant, call.now_ms)
+                .add_thoughts(&grant.idea_id, call.agent(), &args)
+                .await?;
+            Ok(Some(match left {
+                0 => format!("Saved {added} thoughts."),
+                _ => format!(
+                    "Saved {added} thoughts. {left} more overlap one that is there, or one that a \
+                     person deleted, and were left out."
+                ),
+            }))
+        }
         _ => Ok(None),
+    }
+}
+
+impl<'a> Call<'a> {
+    fn agent(&self) -> &'a str {
+        if self.agent.is_empty() {
+            "agent"
+        } else {
+            self.agent
+        }
     }
 }
 
@@ -207,7 +256,7 @@ pub fn named(words: &str) -> Value {
     super::one_line(words).into()
 }
 
-fn str_of<'a>(value: &'a Value, name: &str) -> &'a str {
+pub fn str_of<'a>(value: &'a Value, name: &str) -> &'a str {
     value[name].as_str().unwrap_or_default()
 }
 
@@ -280,7 +329,11 @@ async fn read(db: &impl Db, grant: &Grant, args: &Map<String, Value>) -> Result<
     let mut parts: Vec<String> = page.iter().map(|piece| quoted(piece)).collect();
     let all = talks::list(db, &grant.person, &grant.idea_id).await?;
     let more = talk_lines(&all);
-    for piece in pieces(&more) {
+    let split = thoughts::list(db, &grant.person, &grant.idea_id).await?;
+    let split = thought_lines(&split);
+    // The thoughts whole: a quote in two parts would lose an end.
+    let more = pieces(&more).into_iter().chain([split.trim_start()]);
+    for piece in more.filter(|piece| !piece.is_empty()) {
         match parts.last_mut() {
             Some(last) if last.len() + piece.len() < PART_BYTES + 1024 => {
                 last.push('\n');
@@ -319,6 +372,34 @@ async fn read(db: &impl Db, grant: &Grant, args: &Map<String, Value>) -> Result<
         named(str_of(&idea["by"], "name")),
         named(str_of(&idea, "title")),
     ))
+}
+
+/// The thoughts people have so far, each on a line, up to half of [`PART_BYTES`]: in one part, so that
+/// both ends of the quote are.
+fn thought_lines(all: &Value) -> String {
+    let all = all["thoughts"].as_array().map_or(&[][..], Vec::as_slice);
+    if all.is_empty() {
+        return String::new();
+    }
+    let mut lines = String::new();
+    let mut listed = 0;
+    for thought in all {
+        let words = super::one_line(str_of(thought, "words"));
+        if lines.len() + words.len() > PART_BYTES / 2 {
+            break;
+        }
+        lines.push_str(&format!("- {words}\n"));
+        listed += 1;
+    }
+    let count = all.len();
+    let which = match count - listed {
+        0 => String::new(),
+        left => format!(" ({left} of them are not listed here; they are in the talks)"),
+    };
+    format!(
+        "\nIts {count} thoughts, picked from the talks{which}:\n{}",
+        quoted(lines.trim_end())
+    )
 }
 
 async fn read_talk(
@@ -362,8 +443,14 @@ async fn read_talk(
     } else {
         format!("There is more: read on with from = {next}.")
     };
+    let taken = thoughts::taken(db, id, words).await?;
+    let taken = if taken.is_empty() {
+        String::new()
+    } else {
+        format!("These sentences are in thoughts already: {taken}.\n")
+    };
     Ok(format!(
-        "{}, added by {}: sentences {from} to {} of {}.\n{}\n{more}",
+        "{}, added by {}: sentences {from} to {} of {}.\n{}\n{taken}{more}",
         named(str_of(&talk, "title")),
         named(str_of(&talk["by"], "name")),
         next - 1,
