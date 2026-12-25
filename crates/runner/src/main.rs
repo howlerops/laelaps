@@ -399,7 +399,7 @@ async fn run_sandbox(login: runner::login::Login) -> Result<()> {
     };
     let store = TrustStore::new(&state_dir, &home);
     let audit = Audit::new(&state_dir);
-    trust::grant(&store, &audit, &workspace, "sm --host sandbox")
+    let root = trust::grant(&store, &audit, &workspace, "sm --host sandbox")
         .with_context(|| format!("trust {}", workspace.display()))?;
     tracing::info!(machine = %login.machine_id, "sandbox runner starting");
     // The workspace's repos (M4-003, `SM_REPOS`): cloned as the harness user on a thread of
@@ -430,7 +430,9 @@ async fn run_sandbox(login: runner::login::Login) -> Result<()> {
         idle_timeout: RcArgs::parse(&[])?.idle_timeout,
         timing: Timing::default(),
         signin: None,
-        asker: None,
+        // M4-016a: a one-repo task starts in its repo, a folder under the workspace: trusted like
+        // the workspace itself, and nothing outside it.
+        asker: Some(trust::inside(root)),
         launch: Some(server::SandboxLaunch {
             repos_ready,
             launch_thread: sidecar::repo::launch_thread_from_env(|name| std::env::var(name).ok()),

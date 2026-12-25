@@ -10085,3 +10085,27 @@ items:
     verify:
       - 'cd workers/workspace && npm run typecheck && npx vitest run'
     evidence: 'pushguard.test.ts on real git receive-pack bodies (test/make-packs.sh, a made-up token): a clean push with .gitignore/.github/.claude passes and reaches upstream byte for byte; a token in a new file, in a REF_DELTA of a thin pack and in an OFS_DELTA pack, and a .env file, are refused before anything is sent, the log holding the kind and no value; an API write with a token refused; an unreadable push refused; off lets it through. The hook was run against a scratch repo: clean commit, token refused, .env refused, off, the repo''s own hook still runs.'
+  - id: M4-016a
+    title: 'A one-repo task starts inside its repo, for every agent'
+    milestone: M4
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M4-007b, M7-012a]
+    paths:
+      - 'crates/hub/src/workspaces/launch.rs'
+      - 'crates/runner/src/main.rs'
+      - 'crates/runner/src/trust/mod.rs'
+      - 'ui/hub.ts'
+      - 'ui/tests/workspaces.test.ts'
+    acceptance:
+      - 'The launch thread of a workspace with exactly one repo opens at /workspace/<dir>; none or several repos keep /workspace; a dir that is not one plain folder name is not used'
+      - 'A new task from the workspace page uses the same rule'
+      - 'The cloud runner trusts folders under its workspace (canonical, so no way out through .. or links) and nothing else'
+    verify:
+      - 'cargo test -p hub --lib a_one_repo_task'
+      - 'cargo test -p runner --lib inside_tests'
+      - 'cargo test -p hub --test workspace_launch'
+    evidence: 'Run 3 of the sign-in test (Dec 25): Teumi started in /workspace, one level above the only repo, so it read no AGENTS.md from the repo and talked of laelaps-signin-test/ as a subfolder.'

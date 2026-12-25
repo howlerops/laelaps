@@ -34,6 +34,7 @@ import {
   workspaceBody,
   workspaceFailure,
   writeDraft,
+  taskPath,
 } from "../hub";
 import { workspacePresence } from "../status";
 import { blankScreen, deviceCode, exitCode, feed, inputFrames, keyFrame, plainText, screenLinks, segments, shortUrl } from "../terminal";
@@ -332,4 +333,13 @@ test("the one-time code a device sign-in prints is found, and nothing else is ta
   const screen = feed(blankScreen(), "Open https://auth.openai.com/codex/device\r\nand enter\r\n   \x1b[94mABCD-12345\x1b[0m\r\n");
   expect(deviceCode(screen)).toBe("ABCD-12345");
   expect(deviceCode(feed(blankScreen(), "gpt-5 is ready"))).toBe("");
+});
+
+// M4-016a: a one-repo task starts in its repo.
+test("a task starts in the repo when there is one, else in /workspace", () => {
+  expect(taskPath({ repos: [{ repo: "acme/api", dir: "api" }] })).toBe("/workspace/api");
+  expect(taskPath({ repos: [{ repo: "acme/api", dir: "api" }, { repo: "acme/web", dir: "web" }] })).toBe("/workspace");
+  expect(taskPath({ repos: [] })).toBe("/workspace");
+  expect(taskPath({})).toBe("/workspace");
+  expect(taskPath({ repos: [{ repo: "acme/api", dir: "../etc" }] })).toBe("/workspace");
 });
