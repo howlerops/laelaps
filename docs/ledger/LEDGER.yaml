@@ -10046,6 +10046,30 @@ items:
       - 'bash scripts/hub-test.sh ideas'
     evidence: 'CI of the pull request'
 
+  - id: IDEA-004
+    title: 'An agent saves a new version of the page it was started on, for the person it works for and marked as its work'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-003]
+    paths:
+      - 'crates/hub/src/ideas/**'
+      - 'crates/hub/migrations/0056_idea_agent.sql'
+      - 'crates/hub/src/audit/mod.rs'
+      - 'ui/ideas.ts'
+      - 'ui/screens/Idea.tsx'
+    acceptance:
+      - 'A save over any version but the newest is refused and leaves nothing behind'
+      - 'It can write to the idea it was started on and to no other, delete nothing, and never empty the page'
+      - 'The version says which agent wrote it and for whom, and that never changes'
+    verify:
+      - 'cargo test -p hub ideas'
+      - 'bash scripts/hub-test.sh ideas'
+    evidence: 'CI of the pull request'
+
   - id: M4-014b
     title: 'A task whose agent does not start in time ends with an error that says so, and the task header never shows its raw id'
     milestone: M4

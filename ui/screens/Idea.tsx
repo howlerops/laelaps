@@ -23,6 +23,7 @@ import {
   listTalks,
   listVersions,
   loadIdeas,
+  nameOf,
   newKey,
   PAGE_MAX_BYTES,
   pageDrafts,
@@ -345,7 +346,7 @@ export function Idea(props: { id: string; fresh?: boolean }) {
     const now = idea();
     const mine = draft();
     if (!now || !mine || now.version <= mine.base) return "";
-    return `${whoOf(now.by) === "you" ? "You" : now.by.name} saved this somewhere else since. Both wordings are kept when you save.`;
+    return `${nameOf(now.by)} saved this somewhere else since. Both wordings are kept when you save.`;
   };
 
   const heading = () => {
@@ -517,7 +518,7 @@ function Writer(props: {
 
 /** Someone else saved first: both wordings, and three ways on. */
 function Second(props: { mine: Draft; theirs: IdeaRow; busy: boolean; note: string; onMine: () => void; onTheirs: () => void; onWrite: () => void }) {
-  const name = () => (whoOf(props.theirs.by) === "you" ? "You" : props.theirs.by.name);
+  const name = () => nameOf(props.theirs.by);
   const other = () => (name() === "You" ? "the other one" : `${name()}'s`);
   return (
     <View testID="idea-second" class="gap-4">
