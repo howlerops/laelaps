@@ -28,6 +28,9 @@ use crate::worker::AppState;
 pub const A2A_BINDING: &str = "A2A";
 /// Set by the hub (to `1`) when its dev fixtures are on; read by the A2A Worker only.
 pub const DEV_FIXTURES_HEADER: &str = "x-sm-dev-fixtures";
+/// Set by the hub (to `1`) on the calls its fleet MCP server makes for a task (IDEA-003,
+/// `ideas::agent_routes`), and taken off every request handed on here.
+pub const FLEET_HEADER: &str = "x-sm-fleet";
 
 /// The A2A, agent registry, UI profile, workspace (runner, credentials, checkpoints) and thread
 /// link paths, handed to the A2A Worker.
@@ -99,6 +102,7 @@ async fn forward_signin(State(env): State<AppState>, req: Request) -> Response {
 async fn pass(env: &Env, mut req: Request, signin: bool) -> Response {
     req.headers_mut().remove(DEV_FIXTURES_HEADER);
     req.headers_mut().remove(SIGNIN_EMAIL_HEADER);
+    req.headers_mut().remove(FLEET_HEADER);
     if signin
         && let Ok(email) = env.var("SIGNIN_EMAIL")
         && let Ok(value) = HeaderValue::from_str(email.to_string().trim())
