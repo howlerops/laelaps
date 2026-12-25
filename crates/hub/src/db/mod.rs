@@ -216,6 +216,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../../migrations/0048_workspace_copies_setup.sql"),
     ),
     (
+        "0049_workspace_fork_from.sql",
+        include_str!("../../migrations/0049_workspace_fork_from.sql"),
+    ),
+    (
         "0052_workspace_public_repos.sql",
         include_str!("../../migrations/0052_workspace_public_repos.sql"),
     ),

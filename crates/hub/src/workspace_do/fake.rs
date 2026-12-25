@@ -53,6 +53,8 @@ struct State {
     egress: Option<Vec<String>>,
     /// The credential rules of the last start or wake (the outbound handler's props, M4-004).
     credentials: Option<Vec<super::CredentialRule>>,
+    /// The `fork_from` of the last start (M4-013a).
+    fork_from: Option<String>,
 }
 
 /// One in-memory workspace. Methods take `&self` (interior mutability), as the trait requires.
@@ -80,6 +82,11 @@ impl FakeWorkspace {
     /// The credential rules the last start or wake gave the outbound handler.
     pub fn started_credentials(&self) -> Option<Vec<super::CredentialRule>> {
         self.state.borrow().credentials.clone()
+    }
+
+    /// The DO name the last start forked from (M4-013a; `None`: not a fork).
+    pub fn started_fork_from(&self) -> Option<String> {
+        self.state.borrow().fork_from.clone()
     }
 
     /// How many times the workspace was started.
@@ -285,11 +292,18 @@ impl WorkspaceControl for FakeWorkspace {
                 skipped: Some(0),
             },
         );
+        // M4-013a: the Workspace Worker restores the source's project files and kept tools.
+        let forked = req
+            .fork_from
+            .is_some()
+            .then_some(crate::workspace_do::Forked { dirs: 2 });
+        state.fork_from.clone_from(&req.fork_from);
         Ok(StartResponse {
             state: WorkspaceState::Running,
             image: req.image,
             instance,
             setup,
+            forked,
         })
     }
 
