@@ -1305,3 +1305,43 @@ async fn a_new_session_is_not_retried_on_a_no_history_error() {
     assert_valid_log(&log);
     assert_eq!(calls(&mut seen), ["session/new", "session/prompt(s_new_1)"]);
 }
+
+/// An agent that starts (`initialize`) and then never answers `session/new`.
+async fn silent_after_initialize(
+    reader: tokio::io::ReadHalf<tokio::io::DuplexStream>,
+    mut writer: tokio::io::WriteHalf<tokio::io::DuplexStream>,
+) {
+    let mut lines = BufReader::new(reader).lines();
+    while let Ok(Some(line)) = lines.next_line().await {
+        let message: Value = serde_json::from_str(&line).expect("client sends JSON");
+        if message["method"] == "initialize" {
+            let response = json!({ "jsonrpc": "2.0", "id": message["id"],
+                "result": { "protocolVersion": 1, "agentCapabilities": {} } });
+            writer
+                .write_all(format!("{response}\n").as_bytes())
+                .await
+                .expect("write response");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_start_that_never_gets_a_session_fails_the_task_with_start_timeout() {
+    // M4-014b: a stuck start ends as an error the person can read, not a wait without end.
+    let state = TempDir::new().expect("state dir");
+    let work = TempDir::new().expect("work dir");
+    let (client_io, agent_io) = tokio::io::duplex(1 << 16);
+    let (agent_r, agent_w) = tokio::io::split(agent_io);
+    tokio::spawn(silent_after_initialize(agent_r, agent_w));
+    let (client_r, client_w) = tokio::io::split(client_io);
+    let mut h = Harness::with_state(client_r, client_w, state.path(), work.path(), |config| {
+        config.start_timeout = Duration::from_millis(300);
+    });
+    h.prompt("th_1", "tk_1", "hello");
+    let stream = h.until(ended).await;
+    let Event::RunError(error) = &stream.last().expect("an end").event else {
+        panic!("not a RunError: {stream:#?}");
+    };
+    assert_eq!(error.code.as_deref(), Some("start_timeout"), "{error:?}");
+    assert!(error.message.contains("did not start"), "{error:?}");
+}

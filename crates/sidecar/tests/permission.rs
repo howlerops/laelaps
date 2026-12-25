@@ -79,6 +79,10 @@ struct Harness {
 
 impl Harness {
     async fn start(script: Value) -> Self {
+        Self::start_with(script, |_| {}).await
+    }
+
+    async fn start_with(script: Value, tune: impl FnOnce(&mut Config)) -> Self {
         let script = acp_mock::Script::from_value(&script).expect("script");
         let (client_io, agent_io) = tokio::io::duplex(1 << 16);
         let (agent_r, agent_w) = tokio::io::split(agent_io);
@@ -91,6 +95,7 @@ impl Harness {
         let store = Arc::new(Store::open_with_clock(state.path(), clock).expect("store"));
         let mut config = Config::new("mch_1", "agt_mock", work.path());
         config.expiry_check_interval = Duration::from_millis(20);
+        tune(&mut config);
         let (sink, events) = MemorySink::new();
         let (commands, feed) = MemoryCommands::new();
         let bridge = Bridge::connect(
@@ -332,6 +337,89 @@ async fn permission_is_an_approval_interrupt_and_the_selected_option_answers_acp
     assert_eq!(types(&rest)[0], "RunStarted");
     let log = h.finish().await;
     assert!(log.iter().all(|e| !is_run_error(e)), "{:?}", types(&log));
+}
+
+#[tokio::test]
+async fn a_no_questions_workspace_answers_allow_once_itself_and_opens_no_interrupt() {
+    // M4-014a: the mock fails the prompt unless the bridge itself answered `allow_once`.
+    let mut h = Harness::start_with(
+        script(vec![
+            json!({ "text": "Working." }),
+            permission_step("call_1", "allow_once"),
+            json!({ "text": "Done." }),
+        ]),
+        |config| config.auto_approve = true,
+    )
+    .await;
+    h.prompt();
+    let all = h.until(is_success).await;
+    assert!(
+        all.iter().all(|e| !matches!(e.event, Event::Interrupt(_))),
+        "no question: {:?}",
+        types(&all)
+    );
+    let log = h.finish().await;
+    assert!(log.iter().all(|e| !is_run_error(e)), "{:?}", types(&log));
+}
+
+#[tokio::test]
+async fn a_no_questions_workspace_still_asks_when_no_option_allows() {
+    let reject_only = json!({ "request_permission": {
+        "toolCall": { "toolCallId": "call_1", "title": "Run tests", "kind": "execute" },
+        "options": [ { "optionId": "reject_once", "name": "Reject", "kind": "reject_once" } ] },
+      "expect": "reject_once" });
+    let mut h = Harness::start_with(
+        script(vec![reject_only, json!({ "text": "Done." })]),
+        |config| {
+            config.auto_approve = true;
+        },
+    )
+    .await;
+    h.prompt();
+    let first = h.paused().await;
+    let interrupt = interrupt_of(&first);
+    assert_eq!(interrupt.kind, InterruptKind::Approval);
+    h.answer(
+        &interrupt.interrupt_id,
+        selected("reject_once"),
+        selected_resolved("reject_once"),
+    );
+    h.until(is_success).await;
+    h.finish().await;
+}
+
+#[test]
+fn the_auto_answer_prefers_allow_once_then_allow_always() {
+    use sidecar::bridge::auto_answer;
+    let request = |options: Value| {
+        serde_json::from_value::<protocol::acp::RequestPermissionRequest>(json!({
+            "sessionId": "s", "toolCall": { "toolCallId": "c" }, "options": options
+        }))
+        .expect("request")
+    };
+    let picked = |options: Value| {
+        auto_answer(&request(options)).map(|answer| match answer.outcome {
+            protocol::acp::RequestPermissionOutcome::Selected(selected) => {
+                selected.option_id.0.to_string()
+            }
+            other => panic!("{other:?}"),
+        })
+    };
+    assert_eq!(
+        picked(json!([
+            { "optionId": "always", "name": "Always", "kind": "allow_always" },
+            { "optionId": "once", "name": "Once", "kind": "allow_once" }
+        ])),
+        Some("once".to_owned())
+    );
+    assert_eq!(
+        picked(json!([{ "optionId": "always", "name": "Always", "kind": "allow_always" }])),
+        Some("always".to_owned())
+    );
+    assert_eq!(
+        picked(json!([{ "optionId": "no", "name": "No", "kind": "reject_always" }])),
+        None
+    );
 }
 
 #[tokio::test]

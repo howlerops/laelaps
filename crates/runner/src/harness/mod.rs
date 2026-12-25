@@ -268,10 +268,20 @@ pub fn sandbox_env(harness: &str) -> &'static [(&'static str, &'static str)] {
             ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),
         ],
         "codex" => &[("CODEX_HOME", HARNESS_CODEX_HOME)],
-        "teumi" => &[("TEUMI_DEFAULT_PROVIDER", "chatgpt")],
+        "teumi" => &[
+            ("TEUMI_DEFAULT_PROVIDER", "chatgpt"),
+            ("ANTHROPIC_BASE_URL", TEUMI_ANTHROPIC_BASE_URL),
+        ],
         _ => &[],
     }
 }
+
+/// Where Teumi sends Claude requests in a cloud workspace (M4-014c): plain HTTP to the workspace's
+/// own outbound handler, which sends them on as HTTPS (`UPGRADE_TO_HTTPS` in
+/// workers/workspace/src/outbound.ts). Teumi's TLS client (rustls) does not complete a handshake
+/// with the workspace's HTTPS intercept, while curl, Node and git do; plain HTTP to the handler
+/// stays on the machine.
+pub const TEUMI_ANTHROPIC_BASE_URL: &str = "http://api.anthropic.com";
 
 /// The variable the hub names, at every start and wake of a cloud workspace, the model keys its
 /// outbound handler injects (M4-009d, `workspaces::claude_key::EDGE_KEYS_ENV` in the hub): a
@@ -331,6 +341,7 @@ pub fn sandbox_env_for(harness: &str, keys: EdgeKeys) -> &'static [(&'static str
         "teumi" if keys.anthropic => &[
             ("ANTHROPIC_API_KEY", crate::claude_code::KEY_PLACEHOLDER),
             ("TEUMI_DEFAULT_PROVIDER", "anthropic"),
+            ("ANTHROPIC_BASE_URL", TEUMI_ANTHROPIC_BASE_URL),
         ],
         _ => sandbox_env(harness),
     }

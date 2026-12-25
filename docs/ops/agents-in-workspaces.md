@@ -41,6 +41,59 @@ On a person's own machine the runner (`sm`, `sm rc`, the desktop embed, `sm doct
 when no agent is named and `teumi` is installed there (`harness::default_found`); a machine
 without Teumi keeps the table's order (oh-my-pi first), so `sm` still works with what it has.
 
+## Cloud tasks ask no questions by default (M4-014a)
+
+A task started in a cloud workspace without a permission mode runs in `bypassPermissions` when
+`workspaces::no_questions::ON_PUBLIC_REPOS` is on (every connected repo, public ones too, with
+the credential checks below); off, only workspaces that cannot push to a public repo would. In
+`bypassPermissions` the
+agent edits, runs commands and pushes without stopping to ask. The bridge answers each of its
+permission requests with the request's own allow option (once, before always), so this works the
+same for Teumi, Claude Code, omp and Codex. A task can still ask for `default`, `acceptEdits` or
+`plan`, and then asks as before. Forms and sign-in links the agent opens are still asked. A task
+on a person's own machine is unchanged: it asks unless that machine's runner was started looser.
+
+What an agent can reach with no question: the workspace's files (including the copied sign-ins in
+the harness home), the egress allowlist, and the workspace's GitHub App token (contents and pull
+requests on the workspace's repos; admin paths are refused).
+## Credentials never leave in a commit or a push (M4-014d)
+
+With no approval questions, an agent, or an instruction hidden in a repo, could commit a copied
+sign-in and push it. Two checks stop that, both on by default:
+
+- **At commit, in the workspace.** The image's system git config points `core.hooksPath` at a
+  pre-commit hook that refuses a commit adding an Anthropic, OpenAI, GitHub or AWS key, a JWT, a
+  private key, or a `.env` (`.env.example`, `.env.sample`, `.env.template`, `.env.defaults` and
+  `.env.dist` are fine), `.credentials.json`, `.netrc`, `.git-credentials`, `oauth-token` or SSH
+  private key file, or anything under `.teumi/`. It says what it found, never the value, then runs
+  the repo's own `pre-commit` hook. An agent can skip it with `--no-verify`, and a repo whose own
+  config sets `core.hooksPath` (husky and the like) replaces it; `SM_CREDENTIAL_CHECK=off` turns
+  it off.
+- **At push, outside the workspace.** The outbound handler reads every push to github.com
+  (each object of the pack, deltas included, and every directory's file names) and every write
+  to api.github.com (the text, and base64 file content), and refuses one with the same patterns
+  or names with a 403 that says what was found. The agent cannot reach or switch it off. A push
+  it cannot read is refused too.
+
+What they can't catch: a credential with no known pattern, one split, encoded or encrypted, a
+file name not on the list, and anything sent to another allowed host. A repo that already tracks
+a `.env` file has every push that touches the same folder refused. Ordinary dotfiles
+(`.gitignore`, `.github`, `.claude/settings.json`, `.npmrc`) go through. There is no switch in
+the app yet to turn the checks off.
+
+## Teumi's Claude traffic in a workspace (M4-014c)
+
+A workspace's HTTPS goes through Cloudflare's intercept, re-signed by a CA made for that
+container. curl, Node and git trust it through `SSL_CERT_FILE` and friends, but Teumi's TLS
+client (rustls) fails its handshake with the intercept whatever CA setup it is given. So the
+runner points Teumi's Anthropic provider at `http://api.anthropic.com`: that plain-HTTP leg ends at
+the workspace's own outbound handler, on the same machine, which sends it on as HTTPS
+(`UPGRADE_TO_HTTPS`). Plain HTTP to api.anthropic.com never leaves as plain HTTP.
+
+Still open on Teumi's side: its ChatGPT provider has no such setting, so Teumi on a ChatGPT
+sign-in hits the same handshake failure. `scripts/egress-probe.sh` (sandbox-spike
+`egress-probe`) checks this in a real preview workspace.
+
 ## One sign-in home for every agent (M4-009c)
 
 Keep one long-lived workspace that holds all your sign-ins, and make every task's workspace with

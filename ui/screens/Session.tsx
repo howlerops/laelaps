@@ -36,7 +36,9 @@ export function Session(props: { id: string }) {
   let scroller: { scrollTo?: (o: { y?: number; animated?: boolean }) => void } | null = null;
   const model = signal<Model>(empty());
   const connection = signal("Connecting…");
-  const title = signal(props.id);
+  // The hub's title once read; until then (or when it has none) the header says the task in words,
+  // never its id (M4-014b).
+  const title = signal("");
   const draft = signal("");
   const sendNote = signal("");
   let socket: WebSocket | null = null;
@@ -269,11 +271,17 @@ export function Session(props: { id: string }) {
   const openLink = (l: ThreadLink) => void openUrl(l.url).catch(() => {});
 
   const panel = () => roomForPanel() && sidePanel();
+  const shownTitle = () => {
+    const named = title() || row()?.title;
+    if (named && named !== props.id) return named;
+    const asked = (model().items.find((item) => item.kind === "user")?.text ?? "").trim().split("\n")[0] ?? "";
+    return asked ? (asked.length > 60 ? `${asked.slice(0, 59)}…` : asked) : "New task";
+  };
 
   return (
     <View class="flex-1">
       <PaneHeader
-        title={title()}
+        title={shownTitle()}
         subtitle={meta()}
         onBack={() => go({ name: "home" })}
         actions={

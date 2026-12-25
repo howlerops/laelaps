@@ -1056,7 +1056,8 @@ impl AccountsHttp for UserGithub {
         ready(Ok(match self.repos.get(&repo) {
             Some(push) => GithubResponse {
                 status: 200,
-                body: json!({ "full_name": repo, "permissions": { "push": push, "pull": true } }),
+                // acme's repos are private, every other owner's public (M4-014a).
+                body: json!({ "full_name": repo, "private": repo.starts_with("acme/"), "permissions": { "push": push, "pull": true } }),
             },
             None => GithubResponse {
                 status: 404,
@@ -1158,6 +1159,9 @@ fn repos_the_creators_own_account_can_push_to_are_allowed() {
     create_checked(&db, &ws, Some(&gh_app), Some(&access), three_repos()).expect("created");
     assert_eq!(ws.starts.borrow().len(), 1);
     assert_eq!(user_github.reads.borrow().len(), 3, "one check per repo");
+    // other/tool is public: tasks here ask (M4-014a).
+    let rows = block_on(db.query("SELECT public_repos FROM workspaces", &[])).unwrap();
+    assert_eq!(rows[0]["public_repos"], json!(1));
     // The creator's token is nowhere in D1 but sealed, nor in the start request.
     assert!(!all_of_d1(&db).contains(CREATOR_TOKEN));
     assert!(!format!("{:?}", last_start(&ws)).contains(CREATOR_TOKEN));
@@ -1171,4 +1175,38 @@ fn github_app_access_without_the_check_is_503() {
     let error = create_checked(&db, &ws, Some(&gh_app), None, three_repos()).expect_err("refused");
     assert_eq!((error.status, error.code), (503, "not_configured"));
     assert!(ws.starts.borrow().is_empty());
+}
+
+#[test]
+fn a_workspace_whose_repos_are_all_private_is_marked_so() {
+    let k = keys();
+    let db = seeded();
+    connect_creator(&db, &k);
+    let ws = Recorder::default();
+    let user_github = UserGithub::with(&[("acme/app", true), ("acme/lib", true)]);
+    let access = Linked {
+        db: &db,
+        keys: Some(&k),
+        client: None,
+        http: &user_github,
+    };
+    let gh_app = app(FakeGithub::with(&[("acme", 11)]));
+    let body = json!({ "name": "x", "repos": [{ "repo": "acme/app" }, { "repo": "acme/lib" }], "github": "github_app" });
+    create_checked(&db, &ws, Some(&gh_app), Some(&access), body).expect("created");
+    assert_eq!(
+        user_github.reads.borrow().len(),
+        2,
+        "still one check per repo"
+    );
+    let rows = block_on(db.query("SELECT public_repos FROM workspaces", &[])).unwrap();
+    assert_eq!(rows[0]["public_repos"], json!(0));
+    assert_eq!(
+        hub::workspaces::no_questions::mode_for(false),
+        "bypassPermissions"
+    );
+    // Every connected repo gets no questions (ON_PUBLIC_REPOS), public ones too.
+    assert_eq!(
+        hub::workspaces::no_questions::mode_for(true),
+        "bypassPermissions"
+    );
 }
