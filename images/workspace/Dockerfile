@@ -61,7 +61,7 @@ RUN groupadd --system harness \
  && install -d -o harness -g harness -m 0755 /workspace \
  && install -d -o harness -g harness -m 0700 /home/harness/.claude \
  && install -d -o harness -g harness -m 0700 /home/harness/.codex /home/harness/.omp \
-      /home/harness/.teumi /home/harness/.config /home/harness/.config/teumi \
+      /home/harness/.teumi /home/harness/.config /home/harness/.config/teumi /home/harness/.local \
  && echo 'runner ALL=(harness) NOPASSWD:SETENV: ALL' > /etc/sudoers.d/runner \
  && chmod 0440 /etc/sudoers.d/runner \
  && visudo -cf /etc/sudoers.d/runner
