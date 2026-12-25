@@ -31,6 +31,11 @@ pub(super) struct Opened {
 /// option, once before always (so nothing is remembered past this request). `None` when it has
 /// none: the request is then asked as usual.
 pub fn auto_answer(request: &RequestPermissionRequest) -> Option<RequestPermissionResponse> {
+    // M4-014e: a write to an agent instruction file is always the person's to allow, even with
+    // no questions: it steers every later run in the repo.
+    if instruction_write(request).is_some() {
+        return None;
+    }
     let pick = |kind: PermissionOptionKind| {
         request
             .options
@@ -43,6 +48,55 @@ pub fn auto_answer(request: &RequestPermissionRequest) -> Option<RequestPermissi
     Some(RequestPermissionResponse::new(
         RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(option)),
     ))
+}
+
+/// The file names that steer an agent in a repo (M4-014e): a write to one is asked even in a
+/// no-questions workspace. Compared without case.
+pub const INSTRUCTION_FILES: [&str; 2] = ["AGENTS.md", "CLAUDE.md"];
+
+/// The instruction file `request` would write, if any (M4-014e): a path in the tool call's
+/// locations, or in its input under a path-like key, whose file name is one of
+/// [`INSTRUCTION_FILES`]. A read, search, fetch or think never counts. A shell command that
+/// writes one is not seen here: the agent's own rules are the guard there.
+pub fn instruction_write(request: &RequestPermissionRequest) -> Option<String> {
+    let call = serde_json::to_value(&request.tool_call).ok()?;
+    if matches!(
+        call.get("kind").and_then(Value::as_str),
+        Some("read" | "search" | "fetch" | "think")
+    ) {
+        return None;
+    }
+    let mut paths: Vec<String> = call
+        .get("locations")
+        .and_then(Value::as_array)
+        .map(|locations| {
+            locations
+                .iter()
+                .filter_map(|l| l.get("path").and_then(Value::as_str).map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    if let Some(input) = call.get("rawInput").and_then(Value::as_object) {
+        for key in [
+            "path",
+            "file_path",
+            "filePath",
+            "notebook_path",
+            "target",
+            "destination",
+            "new_path",
+        ] {
+            if let Some(path) = input.get(key).and_then(Value::as_str) {
+                paths.push(path.to_owned());
+            }
+        }
+    }
+    paths.into_iter().find(|path| {
+        let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+        INSTRUCTION_FILES
+            .iter()
+            .any(|file| name.eq_ignore_ascii_case(file))
+    })
 }
 
 /// What `outcome` means to a permission request: `None` when it does not fit.

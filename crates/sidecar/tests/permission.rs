@@ -643,3 +643,54 @@ async fn cancel_while_a_url_interrupt_is_pending_answers_acp_cancel() {
     assert_eq!(h.failure().await.code, CommandErrorCode::UnknownInterrupt);
     h.finish().await;
 }
+
+#[test]
+fn a_write_to_an_instruction_file_is_never_answered_alone() {
+    use sidecar::bridge::{auto_answer, instruction_write};
+    let request = |tool_call: Value| {
+        serde_json::from_value::<protocol::acp::RequestPermissionRequest>(json!({
+            "sessionId": "s",
+            "toolCall": tool_call,
+            "options": [{ "optionId": "once", "name": "Once", "kind": "allow_once" }]
+        }))
+        .expect("request")
+    };
+    let cases = [
+        // Claude Code's Write, Teumi's write, Codex's patch: the path in the input or locations.
+        (
+            json!({ "toolCallId": "c", "kind": "edit", "rawInput": { "file_path": "/workspace/api/CLAUDE.md" } }),
+            Some("/workspace/api/CLAUDE.md"),
+        ),
+        (
+            json!({ "toolCallId": "c", "kind": "edit", "rawInput": { "path": "AGENTS.md" } }),
+            Some("AGENTS.md"),
+        ),
+        (
+            json!({ "toolCallId": "c", "kind": "edit", "locations": [{ "path": "/workspace/agents.md" }] }),
+            Some("/workspace/agents.md"),
+        ),
+        (
+            json!({ "toolCallId": "c", "kind": "move", "rawInput": { "path": "notes.md", "destination": "AGENTS.md" } }),
+            Some("AGENTS.md"),
+        ),
+        // Not an instruction file, or not a write.
+        (
+            json!({ "toolCallId": "c", "kind": "edit", "rawInput": { "path": "README.md" } }),
+            None,
+        ),
+        (
+            json!({ "toolCallId": "c", "kind": "edit", "rawInput": { "path": "docs/AGENTS.md.bak" } }),
+            None,
+        ),
+        (
+            json!({ "toolCallId": "c", "kind": "read", "rawInput": { "path": "AGENTS.md" } }),
+            None,
+        ),
+        (json!({ "toolCallId": "c" }), None),
+    ];
+    for (call, expected) in cases {
+        let asked = request(call.clone());
+        assert_eq!(instruction_write(&asked).as_deref(), expected, "{call}");
+        assert_eq!(auto_answer(&asked).is_none(), expected.is_some(), "{call}");
+    }
+}

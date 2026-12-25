@@ -10117,3 +10117,26 @@ items:
     verify:
       - 'cd workers/workspace && npm run typecheck && npx vitest run'
     evidence: 'pushguard.test.ts on real git receive-pack bodies (test/make-packs.sh, a made-up token): a clean push with .gitignore/.github/.claude passes and reaches upstream byte for byte; a token in a new file, in a REF_DELTA of a thin pack and in an OFS_DELTA pack, and a .env file, are refused before anything is sent, the log holding the kind and no value; an API write with a token refused; an unreadable push refused; off lets it through. The hook was run against a scratch repo: clean commit, token refused, .env refused, off, the repo''s own hook still runs.'
+  - id: M4-014e
+    title: 'No questions, but a write to AGENTS.md or CLAUDE.md is the person''s to allow'
+    milestone: M4
+    phase: P4
+    lane: rust
+    owner: worker
+    status: in_progress
+    blocked_on: 'Teumi: a permission request over ACP for these writes (modron channel)'
+    deps: [M4-014a]
+    paths:
+      - 'crates/sidecar/src/bridge/permission.rs'
+      - 'crates/sidecar/src/bridge/mod.rs'
+      - 'crates/sidecar/tests/permission.rs'
+      - 'crates/runner/src/server/router.rs'
+      - 'crates/runner/tests/server_mode.rs'
+    acceptance:
+      - 'In a no-questions workspace the bridge answers every permission request but one that writes a file named AGENTS.md or CLAUDE.md (any case; tool locations or a path-like input key; not a read, search, fetch or think): that one is an approval on the task, Yes or No; no answer in time means not written'
+      - 'An agent is never told to bypass its own permissions: bypassPermissions stays the bridge''s, so Claude Code asks and the bridge answers'
+      - 'Teumi asks for these writes over ACP (its fix, modron), oh-my-pi and Codex are checked with a model before this is called done'
+    verify:
+      - 'cargo test -p sidecar --test permission'
+      - 'cargo test -p runner --test server_mode'
+    evidence: 'Jacob 2026-12-25 19:21Z: "It should require validation but blocked unless approved by the end user" (relayed by the coordinator).'

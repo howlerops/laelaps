@@ -81,7 +81,7 @@ pub use self::io::{
     CommandFailure, CommandFeed, CommandSource, EventSink, IncomingCommand, MemoryCommands,
     MemorySink, Origin, SinkError, SinkItem,
 };
-pub use self::permission::auto_answer;
+pub use self::permission::{INSTRUCTION_FILES, auto_answer, instruction_write};
 use crate::acp::client::{AcpClient, ClientError, Transport};
 use crate::acp::reattach::Reattacher;
 use crate::store::{Store, StoreError};
