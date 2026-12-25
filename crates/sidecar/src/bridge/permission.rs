@@ -67,8 +67,8 @@ pub fn instruction_write(request: &RequestPermissionRequest) -> Option<String> {
     {
         return Some(
             marked
-                .get("file")
-                .or_else(|| marked.get("path"))
+                .get("path")
+                .or_else(|| marked.get("file"))
                 .and_then(Value::as_str)
                 .unwrap_or("an instruction file")
                 .to_owned(),
@@ -230,8 +230,9 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
                 .map(|o| o.option_id.0.to_string())
                 .collect();
             let path = crate::repo::instructions::absolute(&file, &cwd);
+            let call = request.tool_call.tool_call_id.0.to_string();
             if let Some(pending) = self.approvals.get_mut(&opened.interrupt_id) {
-                pending.instruction = Some((path, allow));
+                pending.instruction = Some((path, allow, call));
             }
         }
         let ts = self.ts();
@@ -301,15 +302,16 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
                 .await;
         };
         self.store.resolve_interrupt(interrupt_id)?;
-        // M4-014e: a yes to an instruction-file write is recorded for the commit and its hook.
-        if let (Some((path, allow)), Outcome::Selected { option_id }, Some(list)) = (
+        // M4-014e: a yes to an instruction-file write is recorded, with the content it gave the
+        // file, once the agent has written it (see `record_allowed_writes`).
+        if let (Some((path, allow, call)), Outcome::Selected { option_id }, Some(_)) = (
             &pending.instruction,
             &outcome,
             &self.config.instruction_approvals,
         ) && allow.contains(option_id)
-            && let Err(error) = crate::repo::instructions::record(list, path)
         {
-            tracing::warn!(%error, "could not record the instruction-file approval");
+            self.allowed_writes
+                .push((thread_id.to_owned(), call.clone(), path.clone()));
         }
         let ts = self.ts();
         let mut events = match self.threads.get_mut(thread_id) {
@@ -405,5 +407,25 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
             self.emit(&thread_id, events).await?;
         }
         Ok(())
+    }
+
+    /// Records the allowed instruction-file writes of `thread_id` that are done: the one for tool
+    /// call `call` when it completed or failed, or all of them (`None`) when the run ended. Each
+    /// goes on the list with the blob id of what the file holds now, so that yes covers this
+    /// content only.
+    pub(super) fn record_allowed_writes(&mut self, thread_id: &str, call: Option<&str>) {
+        let Some(list) = self.config.instruction_approvals.clone() else {
+            return;
+        };
+        let (done, left): (Vec<_>, Vec<_>) = std::mem::take(&mut self.allowed_writes)
+            .into_iter()
+            .partition(|(thread, id, _)| thread == thread_id && call.is_none_or(|c| c == id));
+        self.allowed_writes = left;
+        for (_, _, path) in done {
+            let blob = crate::repo::instructions::blob_on_disk(&path);
+            if let Err(error) = crate::repo::instructions::record(&list, &path, &blob) {
+                tracing::warn!(%error, "could not record the instruction-file approval");
+            }
+        }
     }
 }

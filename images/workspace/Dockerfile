@@ -58,6 +58,7 @@ RUN groupadd --system harness \
  && useradd --create-home --home-dir /home/runner --shell /bin/bash runner \
  && useradd --create-home --home-dir /home/harness --gid harness --shell /bin/bash harness \
  && install -d -o runner -g runner -m 0700 /home/runner/.sm \
+ && install -d -o runner -g runner -m 0755 /var/lib/laelaps \
  && install -d -o harness -g harness -m 0755 /workspace \
  && install -d -o harness -g harness -m 0700 /home/harness/.claude \
  && install -d -o harness -g harness -m 0700 /home/harness/.codex /home/harness/.omp \

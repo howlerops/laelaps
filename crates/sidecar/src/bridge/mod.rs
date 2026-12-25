@@ -234,8 +234,9 @@ struct PendingApproval {
     expires_at_ms: u64,
     /// A permission request (not a form): its reply closes when the agent withdraws it.
     permission: bool,
-    /// For a write to AGENTS.md or CLAUDE.md: the file, absolute, and the options that allow it.
-    instruction: Option<(PathBuf, Vec<String>)>,
+    /// For a write to AGENTS.md or CLAUDE.md: the file, absolute, the options that allow it, and
+    /// the tool call that writes it.
+    instruction: Option<(PathBuf, Vec<String>, String)>,
 }
 
 /// A `prompt` or `dispatch`, normalised.
@@ -279,6 +280,9 @@ pub struct Bridge<S: EventSink, C: CommandSource> {
     /// ACP session id → thread id.
     by_session: HashMap<String, String>,
     approvals: HashMap<String, PendingApproval>,
+    /// M4-014e: instruction-file writes the person allowed, waiting for the agent to make them:
+    /// `(thread_id, tool_call_id, absolute path)`. Recorded with their new content's blob id.
+    allowed_writes: Vec<(String, String, PathBuf)>,
     /// Keys applied by this process and not yet recorded by the store (see [`AppliedKeys`]).
     applied: AppliedKeys,
 }
@@ -424,6 +428,7 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
             threads: HashMap::new(),
             by_session: HashMap::new(),
             approvals: HashMap::new(),
+            allowed_writes: Vec::new(),
             applied: AppliedKeys::default(),
         }
     }

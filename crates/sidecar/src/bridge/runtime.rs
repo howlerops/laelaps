@@ -614,6 +614,17 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
             tracing::warn!(%session, "update for an unknown session dropped");
             return Ok(());
         };
+        // M4-014e: an allowed instruction-file write is recorded once its tool call is done.
+        if let Some(update) = params.get("update")
+            && update.get("sessionUpdate").and_then(Value::as_str) == Some("tool_call_update")
+            && matches!(
+                update.get("status").and_then(Value::as_str),
+                Some("completed" | "failed")
+            )
+            && let Some(call) = update.get("toolCallId").and_then(Value::as_str)
+        {
+            self.record_allowed_writes(&thread_id, Some(call));
+        }
         let ts = self.ts();
         let events = match self.threads.get_mut(&thread_id) {
             Some(thread) => match thread.mapper.on_session_update_json(&params, &ts) {
@@ -714,6 +725,8 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
         task_id: &str,
         result: PromptResult,
     ) -> Result<(), BridgeError> {
+        // M4-014e: before the run's end (and its pull request step), any allowed write left.
+        self.record_allowed_writes(thread_id, None);
         let ts = self.ts();
         let Some(thread) = self.threads.get_mut(thread_id) else {
             return Ok(());

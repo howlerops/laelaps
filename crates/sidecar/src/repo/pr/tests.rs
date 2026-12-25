@@ -79,6 +79,9 @@ impl FakeGit {
             .unwrap_or_default();
         match verb {
             "rev-parse" if rest.last() == Some(&"HEAD") => Ok(format!("{}\n", clone.branch)),
+            "rev-parse" if rest.last().is_some_and(|a| a.starts_with("HEAD:")) => {
+                Ok("1111111111111111111111111111111111111111\n".to_owned())
+            }
             "rev-parse" => clone
                 .origin_head
                 .clone()
@@ -821,7 +824,12 @@ fn an_instruction_file_with_no_yes_stays_out_of_the_commit_and_one_with_a_yes_go
     let plan = vec![entry("acme/api", "api")];
     let dest = s.root.join("api");
     let approvals = s.meta.join("approvals");
-    crate::repo::instructions::record(&approvals, &dest.join("CLAUDE.md")).unwrap();
+    // The yes covered what CLAUDE.md holds now; AGENTS.md was changed with no yes.
+    std::fs::create_dir_all(&dest).unwrap();
+    std::fs::write(dest.join("CLAUDE.md"), "rules\n").unwrap();
+    std::fs::write(dest.join("AGENTS.md"), "other\n").unwrap();
+    let blob = crate::repo::instructions::blob_id(b"rules\n");
+    crate::repo::instructions::record(&approvals, &dest.join("CLAUDE.md"), &blob).unwrap();
     let git = FakeGit::default().with(
         &dest,
         Clone {
@@ -840,6 +848,36 @@ fn an_instruction_file_with_no_yes_stays_out_of_the_commit_and_one_with_a_yes_go
     assert_eq!(git.calls_for("commit").len(), 1);
     // The yes held for that task only.
     assert!(crate::repo::instructions::approved(&approvals).is_empty());
+}
+
+#[test]
+fn a_change_after_the_yes_is_held_like_one_with_no_yes() {
+    // The yes covered "rules"; the file now holds something else, so it stays out.
+    let s = setup();
+    let plan = vec![entry("acme/api", "api")];
+    let dest = s.root.join("api");
+    let approvals = s.meta.join("approvals");
+    let git = FakeGit::default().with(
+        &dest,
+        Clone {
+            dirty: true,
+            status: Some(" M src/lib.rs\n M AGENTS.md\n".to_owned()),
+            ..Clone::default()
+        },
+    );
+    std::fs::write(dest.join("AGENTS.md"), "rules, then more\n").unwrap();
+    let blob = crate::repo::instructions::blob_id(b"rules\n");
+    crate::repo::instructions::record(&approvals, &dest.join("AGENTS.md"), &blob).unwrap();
+    let published = publish(
+        &s.root,
+        &s.meta,
+        &plan,
+        &task(),
+        &git,
+        &FakeGithub::default(),
+        &approvals,
+    );
+    assert_eq!(published.repos[0].held.left_out, ["AGENTS.md"]);
 }
 
 #[test]

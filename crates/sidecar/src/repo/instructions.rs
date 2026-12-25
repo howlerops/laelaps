@@ -1,16 +1,24 @@
-//! M4-014e: which changes to AGENTS.md and CLAUDE.md the person allowed.
+//! M4-014e: which contents of AGENTS.md and CLAUDE.md the person allowed.
 //!
-//! When the person answers yes to an agent's question to write one, the bridge adds the file's
-//! absolute path to [`APPROVALS_FILE`] (one path a line). The task's own commit leaves out any
-//! changed instruction file that is not listed, and the image's commit hook refuses one too.
-//! The list is cleared when the task's pull request step runs, so a yes holds for that task.
-//! The file is the runner's (root); the agent can read it but not write it.
+//! When the person answers yes to an agent's question to write one, the bridge waits for that
+//! write to finish (the tool call completes, or the run ends) and adds the file's absolute path
+//! and the git blob id of what is now in it to [`APPROVALS_FILE`], one `<path> <blob>` a line
+//! (`-` for a file the yes deleted). A yes covers that content only: a later change to the file
+//! has another blob id and needs another yes. The task's own commit leaves out a changed
+//! instruction file whose content is not listed, the image's commit hook refuses one, and the
+//! Workspace Worker refuses a push of one. The list is cleared when the run's pull request step
+//! has run. The file is the runner user's; the agent (the harness user) can read it, not write it.
 
 use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
 
-/// Where the list lives in a cloud workspace.
-pub const APPROVALS_FILE: &str = "/run/laelaps/instruction-approvals";
+use sha1::{Digest, Sha1};
+
+/// Where the list lives in a cloud workspace (a directory the image gives the runner user).
+pub const APPROVALS_FILE: &str = "/var/lib/laelaps/instruction-approvals";
+
+/// The blob of a deleted file on the list.
+pub const DELETED: &str = "-";
 
 /// Whether `path`'s file name is AGENTS.md or CLAUDE.md, in any case.
 pub fn is_instruction_file(path: &str) -> bool {
@@ -40,8 +48,27 @@ pub fn absolute(path: &str, cwd: &Path) -> PathBuf {
     out
 }
 
-/// Adds `path` to the list at `file`. The directory is made if it is missing.
-pub fn record(file: &Path, path: &Path) -> std::io::Result<()> {
+/// git's blob id of `content` (`git hash-object --no-filters`).
+pub fn blob_id(content: &[u8]) -> String {
+    let mut hash = Sha1::new();
+    hash.update(format!("blob {}\0", content.len()).as_bytes());
+    hash.update(content);
+    hash.finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// The blob id of the file at `path` now, or [`DELETED`] when there is none.
+pub fn blob_on_disk(path: &Path) -> String {
+    match std::fs::read(path) {
+        Ok(content) => blob_id(&content),
+        Err(_) => DELETED.to_owned(),
+    }
+}
+
+/// Adds `path` with `blob` to the list at `file`. The directory is made if it is missing.
+pub fn record(file: &Path, path: &Path, blob: &str) -> std::io::Result<()> {
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -49,17 +76,26 @@ pub fn record(file: &Path, path: &Path) -> std::io::Result<()> {
         .create(true)
         .append(true)
         .open(file)?;
-    writeln!(out, "{}", path.display())
+    writeln!(out, "{} {blob}", path.display())
 }
 
-/// The paths on the list at `file`; none when it is missing.
-pub fn approved(file: &Path) -> Vec<PathBuf> {
+/// The `(path, blob)` pairs on the list at `file`; none when it is missing.
+pub fn approved(file: &Path) -> Vec<(PathBuf, String)> {
     std::fs::read_to_string(file)
         .unwrap_or_default()
         .lines()
-        .filter(|line| !line.trim().is_empty())
-        .map(PathBuf::from)
+        .filter_map(|line| {
+            let (path, blob) = line.trim_end().rsplit_once(' ')?;
+            Some((PathBuf::from(path), blob.to_owned()))
+        })
         .collect()
+}
+
+/// Whether the list at `file` allows `blob` at `path`.
+pub fn allows(file: &Path, path: &Path, blob: &str) -> bool {
+    approved(file)
+        .iter()
+        .any(|(listed, listed_blob)| listed == path && listed_blob == blob)
 }
 
 /// Empties the list at `file`, when it exists.
@@ -76,7 +112,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn names_and_paths() {
+    fn names_paths_and_blob_ids() {
         assert!(is_instruction_file("docs/AGENTS.md"));
         assert!(is_instruction_file("claude.md"));
         assert!(!is_instruction_file("AGENTS.md.bak"));
@@ -84,22 +120,22 @@ mod tests {
             absolute("../api/AGENTS.md", Path::new("/workspace/web")),
             PathBuf::from("/workspace/api/AGENTS.md")
         );
+        // `printf 'hello\n' | git hash-object --stdin`
         assert_eq!(
-            absolute("/workspace/AGENTS.md", Path::new("/x")),
-            PathBuf::from("/workspace/AGENTS.md")
+            blob_id(b"hello\n"),
+            "ce013625030ba8dba906f756967f9e9ca394464a"
         );
     }
 
     #[test]
-    fn a_recorded_path_is_listed_until_cleared() {
+    fn a_yes_covers_the_content_it_was_given_until_cleared() {
         let dir = tempfile::tempdir().expect("dir");
         let file = dir.path().join("sub/approvals");
-        record(&file, Path::new("/workspace/repo/AGENTS.md")).expect("record");
-        assert_eq!(
-            approved(&file),
-            vec![PathBuf::from("/workspace/repo/AGENTS.md")]
-        );
+        let path = Path::new("/workspace/repo/AGENTS.md");
+        record(&file, path, &blob_id(b"one\n")).expect("record");
+        assert!(allows(&file, path, &blob_id(b"one\n")));
+        assert!(!allows(&file, path, &blob_id(b"two\n")), "a later change");
         clear(&file);
-        assert!(approved(&file).is_empty());
+        assert!(!allows(&file, path, &blob_id(b"one\n")));
     }
 }

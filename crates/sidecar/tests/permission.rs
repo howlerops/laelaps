@@ -732,12 +732,16 @@ async fn a_question_that_does_not_parse_is_said_on_the_task_not_a_silent_no() {
 
 /// Teumi 0.1.19's question for a write to an instruction file (docs/CONFIG.md there).
 fn instruction_request(timeout_ms: u64) -> Value {
+    instruction_request_at("/workspace/repo/AGENTS.md", timeout_ms)
+}
+
+fn instruction_request_at(path: &str, timeout_ms: u64) -> Value {
     json!({
         "_meta": { "com.howlerops.teumi/instructionWrite": {
-            "path": "/workspace/repo/AGENTS.md", "file": "AGENTS.md", "timeoutMs": timeout_ms } },
+            "path": path, "file": "AGENTS.md", "timeoutMs": timeout_ms } },
         "toolCall": { "toolCallId": "call_md", "title": "Edit AGENTS.md", "kind": "edit",
-            "locations": [{ "path": "/workspace/repo/AGENTS.md" }],
-            "content": [{ "type": "diff", "path": "/workspace/repo/AGENTS.md",
+            "locations": [{ "path": path }],
+            "content": [{ "type": "diff", "path": path,
                 "oldText": "one\n", "newText": "two\n" }] },
         "options": [
             { "kind": "allow_once", "optionId": "allow", "name": "Allow" },
@@ -756,14 +760,24 @@ fn the_runner_promises_teumi_a_person_answers_instruction_writes() {
     );
 }
 
-async fn instruction_answer(option: &str) {
+async fn instruction_answer(option: &str) -> Vec<(std::path::PathBuf, String)> {
     // M4-014e: in a no-questions workspace the marked question is still asked, and the person's
-    // answer is what the agent gets. The mock fails the prompt on any other answer.
-    let mut step = instruction_request(600_000);
+    // answer is what the agent gets. The mock fails the prompt on any other answer. The file
+    // holds what the agent wrote by the end of the run; a yes is recorded with that content.
+    let dir = TempDir::new().expect("dir");
+    let file = dir.path().join("AGENTS.md");
+    std::fs::write(&file, "two\n").expect("write");
+    let list = dir.path().join("approvals");
+    let mut step = instruction_request_at(&file.display().to_string(), 600_000);
     let step = json!({ "request_permission": step.take(), "expect": option });
-    let mut h = Harness::start_with(script(vec![step, json!({ "text": "Done." })]), |config| {
-        config.auto_approve = true;
-    })
+    let recorded = list.clone();
+    let mut h = Harness::start_with(
+        script(vec![step, json!({ "text": "Done." })]),
+        move |config| {
+            config.auto_approve = true;
+            config.instruction_approvals = Some(recorded);
+        },
+    )
     .await;
     h.prompt();
     let first = h.paused().await;
@@ -777,16 +791,25 @@ async fn instruction_answer(option: &str) {
     h.until(is_success).await;
     let log = h.finish().await;
     assert!(log.iter().all(|e| !is_run_error(e)), "{:?}", types(&log));
+    let approved = sidecar::repo::instructions::approved(&list);
+    drop(dir);
+    approved
 }
 
 #[tokio::test]
 async fn an_instruction_write_is_asked_with_no_questions_and_a_yes_goes_to_the_agent() {
-    instruction_answer("allow").await;
+    let approved = instruction_answer("allow").await;
+    assert_eq!(approved.len(), 1);
+    assert!(approved[0].0.ends_with("AGENTS.md"));
+    assert_eq!(
+        approved[0].1,
+        sidecar::repo::instructions::blob_id(b"two\n")
+    );
 }
 
 #[tokio::test]
 async fn an_instruction_write_is_asked_with_no_questions_and_a_no_goes_to_the_agent() {
-    instruction_answer("deny").await;
+    assert!(instruction_answer("deny").await.is_empty());
 }
 
 #[tokio::test]

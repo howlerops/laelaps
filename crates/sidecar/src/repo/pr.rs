@@ -136,13 +136,21 @@ fn status_paths(status: &str) -> Vec<String> {
         .collect()
 }
 
-/// The instruction files among `paths` (relative to `dest`) that are not on the list.
-fn unapproved(paths: &[String], dest: &Path, approvals: &Path) -> Vec<String> {
-    let allowed = super::instructions::approved(approvals);
+/// The instruction files among `paths` (relative to `dest`) whose content is not on the list:
+/// `blob` gives each one's blob id (what is in the tree, or at `HEAD`; `-` when deleted).
+fn unapproved(
+    paths: &[String],
+    dest: &Path,
+    approvals: &Path,
+    blob: impl Fn(&str) -> String,
+) -> Vec<String> {
     paths
         .iter()
         .filter(|path| super::instructions::is_instruction_file(path))
-        .filter(|path| !allowed.contains(&super::instructions::absolute(path, dest)))
+        .filter(|path| {
+            let at = super::instructions::absolute(path, dest);
+            !super::instructions::allows(approvals, &at, &blob(path))
+        })
         .cloned()
         .collect()
 }
@@ -422,7 +430,9 @@ fn one_repo(
     let status = git.read(&dir_args(&dest, &["status", "--porcelain"]))?;
     let changed = status_paths(&status);
     // M4-014e: an instruction file changed with no yes stays out of the commit, in the clone.
-    held.left_out = unapproved(&changed, &dest, approvals);
+    held.left_out = unapproved(&changed, &dest, approvals, |path| {
+        super::instructions::blob_on_disk(&dest.join(path))
+    });
     if changed.iter().any(|path| !held.left_out.contains(path)) {
         git.run(&dir_args(&dest, &["add", "-A"]))?;
         for path in &held.left_out {
@@ -445,7 +455,13 @@ fn one_repo(
         &["diff", "--name-only", &format!("{base_ref}...HEAD")],
     ))?;
     let in_history: Vec<String> = history.lines().map(str::to_owned).collect();
-    held.committed = unapproved(&in_history, &dest, approvals);
+    held.committed = unapproved(&in_history, &dest, approvals, |path| {
+        git.read(&dir_args(&dest, &["rev-parse", &format!("HEAD:{path}")]))
+            .map_or_else(
+                |_| super::instructions::DELETED.to_owned(),
+                |id| id.trim().to_owned(),
+            )
+    });
     let unpushed = count(
         git,
         &dir_args(
