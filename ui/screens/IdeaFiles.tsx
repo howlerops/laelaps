@@ -1,0 +1,206 @@
+// The files on an idea's page (standard §7): a voice memo plays where it is, a photo shows small, and
+// anything opens in the browser. Files are added with the button, or dropped on the section.
+
+import { AudioPlayer, cleanup, Image, openUrl, Picker, platform, signal, Text, untracked, View } from "nsh";
+import { Slider } from "nsh/base";
+import { MAX_BYTES } from "../attachments";
+import { Button, isWide, Meta, Note, SectionLabel } from "../components";
+import { about, clock, type IdeaFile, kindOf, listFiles, thumbnail, type Upload, uploads } from "../ideaFiles";
+import { ago, whoOf } from "../ideas";
+
+const POLL_MS = 5000;
+const ROW = "min-h-11 flex-row items-center gap-3 py-2";
+
+/** A sound that plays here: play, pause, and a line to drag anywhere in it. */
+function Player(props: { file: IdeaFile }) {
+  const playing = signal(false);
+  const where = signal(0);
+  const length = signal(0);
+  const note = signal("");
+  let player: AudioPlayer | null = null;
+  let dragging = false;
+  const stop = () => {
+    player?.dispose();
+    player = null;
+    playing.set(false);
+  };
+  cleanup(stop);
+  const failed = () => {
+    stop();
+    note.set("This can't be played here. Open it instead.");
+  };
+  const start = () => {
+    if (player) return player;
+    // A fresh link each time: the last one may have run out.
+    const made = new AudioPlayer(props.file.url);
+    made.on("load", ({ duration }) => void (Number.isFinite(duration) && length.set(duration)));
+    made.on("progress", ({ currentTime }) => void (!dragging && where.set(currentTime)));
+    made.on("end", () => {
+      playing.set(false);
+      where.set(0);
+      made.seek(0);
+    });
+    made.on("error", failed);
+    player = made;
+    return made;
+  };
+  const press = async () => {
+    note.set("");
+    if (playing()) {
+      player?.pause();
+      return playing.set(false);
+    }
+    playing.set(true);
+    try {
+      await start().play();
+    } catch {
+      failed();
+    }
+  };
+  const moved = (value: unknown) => (typeof value === "number" ? value : 0);
+  return (
+    <View class="gap-1">
+      <View class="flex-row items-center gap-3">
+        <Button testID={`file-play-${props.file.id}`} size={isWide() ? "sm" : "md"} label={playing() ? "Pause" : "Play"} accessibilityLabel={`${playing() ? "Pause" : "Play"} ${props.file.name}`} onPress={() => void press()} />
+        <If when={length() > 0}>
+          <Slider
+            testID={`file-seek-${props.file.id}`}
+            accessibilityLabel={`Where in ${props.file.name}`}
+            class="flex-1"
+            trackClass="h-8 justify-center"
+            indicatorClass="h-1 rounded-full bg-border"
+            rangeClass="rounded-full bg-foreground"
+            thumbClass="size-3.5 rounded-full bg-foreground"
+            min={0}
+            max={length()}
+            step={1}
+            value={where()}
+            onChange={(e: { value: unknown }) => {
+              dragging = true;
+              where.set(moved(e.value));
+            }}
+            onChangeEnd={(e: { value: unknown }) => {
+              dragging = false;
+              player?.seek(moved(e.value));
+            }}
+          />
+          <Meta testID={`file-clock-${props.file.id}`} class="tabular-nums">{`${clock(where())} / ${clock(length())}`}</Meta>
+        </If>
+      </View>
+      <If when={note()}>
+        <Meta testID={`file-note-${props.file.id}`}>{note()}</Meta>
+      </If>
+    </View>
+  );
+}
+
+function FileRow(props: { file: IdeaFile }) {
+  const drawn = signal(true);
+  const small = () => platform.idiom !== "terminal" && drawn() && thumbnail(props.file);
+  return (
+    <View testID={`file-${props.file.id}`} class="gap-1">
+      <View class={ROW}>
+        <If when={small()}>
+          <Image src={props.file.url} class="size-10 rounded-sm bg-card object-cover" onError={() => drawn.set(false)} />
+        </If>
+        <View class="flex-1 gap-0.5">
+          <Text class="text-body font-medium text-foreground truncate max-wide:text-input">{props.file.name}</Text>
+          <Text class="text-meta text-muted-foreground truncate">{`${about(props.file)} · added by ${whoOf(props.file.by)}, ${ago(props.file.created_at_ms)}`}</Text>
+        </View>
+        <Button
+          testID={`file-open-${props.file.id}`}
+          variant="ghost"
+          size={isWide() ? "sm" : "md"}
+          label="Open"
+          accessibilityLabel={`Open ${props.file.name}`}
+          onPress={() => void openUrl(props.file.url).catch(() => {})}
+        />
+      </View>
+      <If when={kindOf(props.file.mime_type) === "sound" && platform.idiom !== "terminal"}>
+        <Player file={props.file} />
+      </If>
+    </View>
+  );
+}
+
+function Sending(props: { upload: Upload; again: boolean; onAgain: () => void; onDrop: () => void }) {
+  return (
+    <View testID={`sending-${props.upload.picked.name}`} class={ROW}>
+      <View class="flex-1 gap-0.5">
+        <Text class="text-body text-foreground truncate max-wide:text-input">{props.upload.picked.name}</Text>
+        <Text class={`text-meta ${props.upload.error ? "text-destructive" : "text-muted-foreground"}`}>{props.upload.error ?? "Adding…"}</Text>
+      </View>
+      <If when={props.again}>
+        <Button testID={`again-${props.upload.picked.name}`} size={isWide() ? "sm" : "md"} label="Try again" onPress={props.onAgain} />
+      </If>
+      <If when={!!props.upload.error}>
+        <Button testID={`drop-${props.upload.picked.name}`} variant="ghost" size={isWide() ? "sm" : "md"} label="Remove" onPress={props.onDrop} />
+      </If>
+    </View>
+  );
+}
+
+export function IdeaFiles(props: { id: string }) {
+  const files = signal<IdeaFile[] | null>(null);
+  const over = signal(false);
+  const note = signal("");
+  let alive = true;
+  const read = async () => {
+    try {
+      const found = await listFiles(props.id);
+      // The same list again draws nothing anew: what plays goes on playing.
+      if (alive && JSON.stringify(found) !== JSON.stringify(untracked(files))) files.set(found);
+    } catch {
+      // What was read stays; the page itself says when the hub is out of reach.
+    }
+  };
+  const sending = uploads(props.id, (file) => {
+    if (alive && !untracked(files)?.some((f) => f.id === file.id)) files.set([file, ...(untracked(files) ?? [])]);
+  });
+  void read();
+  const timer = setInterval(() => void read(), POLL_MS);
+  cleanup(() => {
+    alive = false;
+    clearInterval(timer);
+  });
+  const pick = async () => {
+    note.set("");
+    try {
+      await sending.add(await Picker.pickFiles({ multiple: true, maxSize: MAX_BYTES }));
+    } catch {
+      note.set("Adding files is not available here.");
+    }
+  };
+  return (
+    <View
+      testID="idea-files"
+      class={`gap-1 border-t border-border pt-5 ${over() ? "bg-raised" : ""}`}
+      onFileDragEnter={() => over.set(true)}
+      onFileDragLeave={() => over.set(false)}
+      onFileDrop={(e) => {
+        over.set(false);
+        if (e.files.length > 0) void sending.add(e.files);
+        else if (e.uris.length > 0) note.set("Use Add a file for that here.");
+      }}
+    >
+      <View class="flex-row items-center gap-2">
+        <SectionLabel class="flex-1">Files</SectionLabel>
+        <If when={platform.idiom !== "terminal"}>
+          <Button testID="file-add" size={isWide() ? "sm" : "md"} icon="plus" label="Add a file" onPress={() => void pick()} />
+        </If>
+      </View>
+      <If when={note()}>
+        <Meta testID="files-note">{note()}</Meta>
+      </If>
+      <If when={files()?.length === 0 && sending.list().length === 0}>
+        <Note class="py-2">{platform.desktop ? "A voice memo, a PDF or a photo, up to 20 MB. Drop it here, or press Add a file." : "A voice memo, a PDF or a photo, up to 20 MB."}</Note>
+      </If>
+      <Each of={sending.list()} key={(u) => u.key}>
+        {(u) => <Sending upload={u()} again={sending.again(u())} onAgain={() => void sending.retry(u())} onDrop={() => sending.drop(u().key)} />}
+      </Each>
+      <Each of={files() ?? []} key={(f) => f.id}>
+        {(f) => <FileRow file={f()} />}
+      </Each>
+    </View>
+  );
+}

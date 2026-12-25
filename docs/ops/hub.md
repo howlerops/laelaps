@@ -28,7 +28,7 @@ the D1 `database_id` printed by `d1 create` into `wrangler.toml` under `[env.pro
 | Resource | Name | Id / note |
 | -------- | ---- | --------- |
 | D1 | `sm-hub` | `database_id = "6b65194f-4317-471b-a718-f89d8fdcfbeb"` (region ENAM) |
-| R2 | `sm-hub-blobs` | hub attachments (`BLOBS`) |
+| R2 | `sm-hub-blobs` | hub attachments, and the files of ideas under `orgs/<org>/ideas/` (`BLOBS` on the hub and on sm-hub-a2a); ideas stop at 5 GB, R2 stores 10 GB for free |
 | R2 | `sm-workspace-backups` | Workspace DO backups (`workers/workspace`, `BACKUPS`) |
 | Queue | `sm-hub-notify` | push notifications (`NOTIFY` producer + consumer) |
 

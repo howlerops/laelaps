@@ -28,6 +28,14 @@ pub trait Blobs {
     /// `None` when no object is stored at `key`.
     fn get(&self, key: &str) -> impl Future<Output = Result<Option<Stored>, BlobError>>;
 
+    /// `length` bytes from `offset`, both inside the object; `None` when nothing is stored there.
+    fn get_part(
+        &self,
+        key: &str,
+        offset: u64,
+        length: u64,
+    ) -> impl Future<Output = Result<Option<Stored>, BlobError>>;
+
     /// Removes the object at `key`; nothing stored there is not an error.
     fn delete(&self, key: &str) -> impl Future<Output = Result<(), BlobError>>;
 }
@@ -69,6 +77,25 @@ impl Blobs for MemoryBlobs {
 
     async fn get(&self, key: &str) -> Result<Option<Stored>, BlobError> {
         Ok(self.lock().get(key).cloned())
+    }
+
+    async fn get_part(
+        &self,
+        key: &str,
+        offset: u64,
+        length: u64,
+    ) -> Result<Option<Stored>, BlobError> {
+        let at = |n: u64| usize::try_from(n).unwrap_or(usize::MAX);
+        let Some(whole) = self.lock().get(key).cloned() else {
+            return Ok(None);
+        };
+        let part = whole.bytes.get(at(offset)..at(offset + length));
+        Ok(Some(Stored {
+            bytes: part
+                .ok_or_else(|| BlobError("the range is past the end".to_owned()))?
+                .to_vec(),
+            ..whole
+        }))
     }
 
     async fn delete(&self, key: &str) -> Result<(), BlobError> {

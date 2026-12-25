@@ -1,0 +1,523 @@
+//! IDEA-010: the files of an idea (client-api.md §5.21): a voice memo, a PDF, a photo.
+//!
+//! - A file belongs to its idea, not to a task: `attachments::service::delete_for_thread` never
+//!   sees it, so deleting a task leaves it where it is.
+//! - One authenticated request brings the bytes. The row is written first and shown once the bytes
+//!   are stored, so a listed file always opens. [`sweep`] (the hub's hourly cron) takes away what
+//!   never arrived, and the bytes of what was deleted.
+//! - A player or an `<img>` cannot send a session, so each answer carries a fresh signed link. The
+//!   link is good for at least [`LINK_MS`], and it is the same one for as long, so a page that asks
+//!   every few seconds does not load a photo again each time. A deleted file's link stops at once.
+//! - Links are signed with a key the hub makes from its attachment key ([`link_key`]) and hands to
+//!   the A2A Worker with each request about ideas, as it does its sign-in address.
+//! - Files are served from the app's own address, so only what a browser shows without running
+//!   anything opens there ([`shown`]); the rest is a download.
+//! - All ideas together hold [`TOTAL_MAX_BYTES`]: the bucket stays within what R2 gives for free.
+
+use hmac::{Hmac, Mac};
+use serde_json::{Value, json};
+use sha2::Sha256;
+
+use super::{Writer, derived, failed, get, no_key, one_line};
+use crate::attachments::MAX_BYTES;
+use crate::attachments::service::valid_mime;
+use crate::attachments::sign::{Claims, Op, Signer};
+use crate::attachments::store::{BlobError, Blobs, Stored};
+use crate::auth::Principal;
+use crate::auth::token::hex;
+use crate::db::{Db, DbError, Role, Row, int, text};
+use crate::threads::{ApiError, valid_idempotency_key};
+
+/// Most files on one idea.
+pub const FILES_MAX: i64 = 200;
+/// Most bytes in the files of all ideas of this hub. R2 stores 10 GB for free, and the hub's
+/// attachments and backups need some of that.
+pub const TOTAL_MAX_BYTES: i64 = 5 * 1024 * 1024 * 1024;
+/// Most characters in a file's name.
+const NAME_MAX_CHARS: usize = 255;
+/// A link works for this long at the least, and for twice this long at the most.
+pub const LINK_MS: u64 = 12 * 60 * 60 * 1000;
+/// Bytes that have not arrived after this long are not coming.
+const UNFINISHED_MS: i64 = 24 * 60 * 60 * 1000;
+/// How many files one [`sweep`] handles at most. The cron runs hourly.
+const SWEEP_BATCH: i64 = 200;
+
+const COLUMNS: &str = "f.id, f.idea_id, f.name, f.mime_type, f.size, f.user_id, \
+     u.display_name AS by_name, f.created_at_ms, i.org_id";
+/// Nothing of a deleted file, or of a deleted idea's, is ever read.
+const TABLES: &str = "idea_files f \
+     JOIN ideas i ON i.id = f.idea_id AND i.deleted_at_ms IS NULL \
+     JOIN users u ON u.id = f.user_id \
+     WHERE f.idea_id = ? AND f.deleted_at_ms IS NULL AND f.uploaded_at_ms IS NOT NULL";
+
+/// The key of the links to files, from the hub's attachment key: whoever learns one of the two
+/// links cannot make the other, and the A2A Worker never has the attachment key itself.
+pub fn link_key(attachment_key: &[u8]) -> String {
+    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(attachment_key)
+        .unwrap_or_else(|_| unreachable!("HMAC takes a key of any length"));
+    mac.update(b"idea-files-v1");
+    hex(&mac.finalize().into_bytes())
+}
+
+fn no_such_file() -> ApiError {
+    ApiError::not_found("no such file on this idea")
+}
+
+/// `413` for a file over 20 MB.
+pub fn too_large() -> ApiError {
+    ApiError::new(413, "too_large", "a file on an idea is at most 20 MB")
+}
+
+fn storage(error: BlobError) -> ApiError {
+    ApiError::internal(format!("ideas: storage: {}", error.0))
+}
+
+/// The R2 key of a file's bytes: under the idea, so nothing that deletes a task's files finds it.
+fn object_key(org_id: &str, id: &str, file_id: &str) -> String {
+    format!("orgs/{org_id}/ideas/{id}/{file_id}")
+}
+
+/// Makes and checks the links, for one address of the hub.
+pub struct Links {
+    signer: Signer,
+    /// `https://host`, as the request addressed the hub.
+    origin: String,
+    now_ms: u64,
+}
+
+impl Links {
+    pub fn new(key: &str, origin: String, now_ms: i64) -> Result<Self, ApiError> {
+        let signer = Signer::new(key.as_bytes()).map_err(|_| {
+            ApiError::internal("ideas: there is no key to sign links to files with")
+        })?;
+        Ok(Self {
+            signer,
+            origin,
+            now_ms: u64::try_from(now_ms).unwrap_or_default(),
+        })
+    }
+
+    fn claims<'a>(id: &'a str, file_id: &'a str, expires_ms: u64) -> Claims<'a> {
+        Claims {
+            op: Op::Get,
+            org_id: id,
+            attachment_id: file_id,
+            expires_ms,
+            size: 0,
+            mime: "",
+        }
+    }
+
+    fn link(&self, id: &str, file_id: &str) -> String {
+        let expires_ms = (self.now_ms / LINK_MS + 2) * LINK_MS;
+        let signature = self.signer.sign(&Self::claims(id, file_id, expires_ms));
+        format!(
+            "{}/v1/ideas/{id}/files/{file_id}/content?exp={expires_ms}&sig={signature}",
+            self.origin
+        )
+    }
+
+    /// `403`, the same for every reason, unless `query` is the one a link of this file carries.
+    fn check(&self, id: &str, file_id: &str, query: &str) -> Result<(), ApiError> {
+        let value = |name: &str| {
+            query
+                .split('&')
+                .filter_map(|pair| pair.split_once('='))
+                .find_map(|(key, value)| (key == name).then_some(value))
+                .unwrap_or_default()
+        };
+        let good = value("exp").parse().is_ok_and(|expires_ms| {
+            let claims = Self::claims(id, file_id, expires_ms);
+            self.signer
+                .verify(&claims, value("sig"), self.now_ms)
+                .is_ok()
+        });
+        good.then_some(())
+            .ok_or_else(|| ApiError::new(403, "forbidden", "the link is not valid or has expired"))
+    }
+}
+
+fn file_json(row: &Row, links: &Links) -> Result<Value, DbError> {
+    let (id, file_id) = (text(row, "idea_id")?, text(row, "id")?);
+    Ok(json!({
+        "url": links.link(&id, &file_id),
+        "id": file_id,
+        "idea_id": id,
+        "name": text(row, "name")?,
+        "mime_type": text(row, "mime_type")?,
+        "size": int(row, "size")?,
+        "by": { "id": text(row, "user_id")?, "name": text(row, "by_name")? },
+        "created_at_ms": int(row, "created_at_ms")?,
+    }))
+}
+
+async fn row(db: &impl Db, id: &str, file_id: &str) -> Result<Option<Row>, ApiError> {
+    let sql = format!("SELECT {COLUMNS} FROM {TABLES} AND f.id = ?");
+    let rows = db
+        .query(&sql, &[id.into(), file_id.into()])
+        .await
+        .map_err(failed)?;
+    Ok(rows.into_iter().next())
+}
+
+/// `GET /v1/ideas/{id}/files`: `{files}`, newest first, each with a link that opens it.
+pub async fn list(
+    db: &impl Db,
+    caller: &Principal,
+    links: &Links,
+    id: &str,
+) -> Result<Value, ApiError> {
+    get(db, caller, id).await?;
+    let sql = format!("SELECT {COLUMNS} FROM {TABLES} ORDER BY f.seq DESC LIMIT {FILES_MAX}");
+    let rows = db.query(&sql, &[id.into()]).await.map_err(failed)?;
+    let files: Vec<Value> = rows
+        .iter()
+        .map(|row| file_json(row, links))
+        .collect::<Result<_, _>>()
+        .map_err(failed)?;
+    Ok(json!({ "files": files }))
+}
+
+/// `GET /v1/ideas/{id}/files/{file_id}`: one file, with a link that opens it.
+pub async fn file(
+    db: &impl Db,
+    caller: &Principal,
+    links: &Links,
+    id: &str,
+    file_id: &str,
+) -> Result<Value, ApiError> {
+    get(db, caller, id).await?;
+    let row = row(db, id, file_id).await?.ok_or_else(no_such_file)?;
+    file_json(&row, links).map_err(failed)
+}
+
+/// What a `Range` header asks of a file of `size` bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wanted {
+    Whole,
+    /// `offset`, `length`.
+    Part(u64, u64),
+    /// `416`: past the end.
+    Nothing,
+}
+
+/// Reads one `bytes=` range. Several ranges, another unit or nonsense get the whole file, as RFC
+/// 9110 allows.
+pub fn wanted(range: Option<&str>, size: u64) -> Wanted {
+    let Some((from, to)) = range
+        .and_then(|range| range.trim().strip_prefix("bytes="))
+        .filter(|range| !range.contains(','))
+        .and_then(|range| range.split_once('-'))
+    else {
+        return Wanted::Whole;
+    };
+    let (from, to) = (from.trim(), to.trim());
+    if from.is_empty() {
+        return match to.parse::<u64>() {
+            Ok(0) => Wanted::Nothing,
+            Ok(last) => Wanted::Part(size.saturating_sub(last), last.min(size)),
+            Err(_) => Wanted::Whole,
+        };
+    }
+    let Ok(from) = from.parse::<u64>() else {
+        return Wanted::Whole;
+    };
+    let to = match to {
+        "" => u64::MAX,
+        to => match to.parse::<u64>() {
+            Ok(to) if to >= from => to,
+            _ => return Wanted::Whole,
+        },
+    };
+    if from >= size {
+        return Wanted::Nothing;
+    }
+    Wanted::Part(from, to.min(size - 1) - from + 1)
+}
+
+/// Whether a browser shows a file of this type without running anything in it. An SVG or a page
+/// would run as the app itself.
+pub fn shown(mime: &str) -> bool {
+    mime.starts_with("audio/")
+        || mime.starts_with("video/")
+        || matches!(
+            mime,
+            "application/pdf"
+                | "image/png"
+                | "image/jpeg"
+                | "image/gif"
+                | "image/webp"
+                | "image/avif"
+                | "image/heic"
+                | "image/heif"
+                | "text/plain"
+        )
+}
+
+/// The `content-disposition` of a file: shown or downloaded, under its own name.
+pub fn disposition(name: &str, mime: &str) -> String {
+    let how = if shown(mime) { "inline" } else { "attachment" };
+    let mut out = format!("{how}; filename*=UTF-8''");
+    for byte in name.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_') {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// What [`content`] found: the bytes asked for, out of a file of `size`.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Content {
+    pub name: String,
+    pub mime_type: String,
+    pub size: u64,
+    pub wanted: Wanted,
+    pub bytes: Vec<u8>,
+}
+
+/// `GET /v1/ideas/{id}/files/{file_id}/content?exp&sig`: the bytes. The link is the credential.
+pub async fn content(
+    db: &impl Db,
+    blobs: &impl Blobs,
+    links: &Links,
+    (id, file_id): (&str, &str),
+    query: &str,
+    range: Option<&str>,
+) -> Result<Content, ApiError> {
+    links.check(id, file_id, query)?;
+    let row = row(db, id, file_id).await?.ok_or_else(no_such_file)?;
+    let size = u64::try_from(int(&row, "size").map_err(failed)?).unwrap_or_default();
+    let key = object_key(&text(&row, "org_id").map_err(failed)?, id, file_id);
+    let wanted = wanted(range, size);
+    let stored: Option<Stored> = match wanted {
+        Wanted::Whole => blobs.get(&key).await.map_err(storage)?,
+        Wanted::Part(offset, length) => blobs
+            .get_part(&key, offset, length)
+            .await
+            .map_err(storage)?,
+        Wanted::Nothing => Some(Stored {
+            bytes: Vec::new(),
+            content_type: String::new(),
+        }),
+    };
+    Ok(Content {
+        name: text(&row, "name").map_err(failed)?,
+        mime_type: text(&row, "mime_type").map_err(failed)?,
+        size,
+        wanted,
+        bytes: stored.ok_or_else(no_such_file)?.bytes,
+    })
+}
+
+/// A file as the request sends it: its name and type beside the bytes.
+pub struct Upload<'a> {
+    pub name: &'a str,
+    pub mime_type: &'a str,
+    pub bytes: Vec<u8>,
+}
+
+impl<D: Db> Writer<'_, D> {
+    /// `POST /v1/ideas/{id}/files?name=` with the bytes as the body: adds a file. Its id comes from
+    /// the `Idempotency-Key`, so a retry finishes or finds the first try.
+    pub async fn add_file(
+        &self,
+        blobs: &impl Blobs,
+        links: &Links,
+        id: &str,
+        key: Option<&str>,
+        file: Upload<'_>,
+    ) -> Result<Value, ApiError> {
+        self.caller.require(Role::Member)?;
+        get(self.db, self.caller, id).await?;
+        let key = key
+            .filter(|key| valid_idempotency_key(key))
+            .ok_or_else(no_key)?;
+        let name = one_line(file.name);
+        if name.is_empty()
+            || name.chars().count() > NAME_MAX_CHARS
+            || name.chars().any(char::is_control)
+        {
+            return Err(ApiError::invalid_request(format!(
+                "name must be 1 to {NAME_MAX_CHARS} characters"
+            )));
+        }
+        let mime = file
+            .mime_type
+            .split(';')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase();
+        let mime = if valid_mime(&mime) {
+            mime
+        } else {
+            "application/octet-stream".to_owned()
+        };
+        if file.bytes.is_empty() {
+            return Err(ApiError::invalid_request("this file is empty"));
+        }
+        if file.bytes.len() as u64 > MAX_BYTES {
+            return Err(too_large());
+        }
+        let size = i64::try_from(file.bytes.len()).unwrap_or(i64::MAX);
+        let (org, user) = (&self.caller.org_id, &self.caller.user_id);
+        let file_id = derived("idf", &[org, user, id, key]);
+        self.db
+            .execute(
+                "INSERT INTO idea_files (id, idea_id, name, mime_type, size, user_id, created_at_ms) \
+                 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 \
+                 WHERE EXISTS (SELECT 1 FROM ideas WHERE id = ?2 AND deleted_at_ms IS NULL) \
+                 AND (SELECT COUNT(*) FROM idea_files \
+                      WHERE idea_id = ?2 AND deleted_at_ms IS NULL) < ?8 \
+                 AND (SELECT COALESCE(SUM(size), 0) FROM idea_files \
+                      WHERE bytes_gone_at_ms IS NULL) + ?5 <= ?9 \
+                 ON CONFLICT DO NOTHING",
+                &[
+                    file_id.as_str().into(),
+                    id.into(),
+                    name.as_str().into(),
+                    mime.as_str().into(),
+                    size.into(),
+                    user.as_str().into(),
+                    self.now_ms.into(),
+                    FILES_MAX.into(),
+                    TOTAL_MAX_BYTES.into(),
+                ],
+            )
+            .await
+            .map_err(failed)?;
+        let kept = self
+            .db
+            .query(
+                "SELECT name, mime_type, size, uploaded_at_ms IS NOT NULL AS uploaded, \
+                 deleted_at_ms IS NOT NULL AS deleted FROM idea_files WHERE id = ?",
+                &[file_id.as_str().into()],
+            )
+            .await
+            .map_err(failed)?;
+        let Some(kept) = kept.first() else {
+            get(self.db, self.caller, id).await?;
+            return Err(self.no_room(id).await?);
+        };
+        if int(kept, "deleted").map_err(failed)? != 0 {
+            return Err(ApiError::new(
+                409,
+                "file_not_added",
+                "this file was deleted; add it again as a new one",
+            ));
+        }
+        if text(kept, "name").map_err(failed)? != name
+            || text(kept, "mime_type").map_err(failed)? != mime
+            || int(kept, "size").map_err(failed)? != size
+        {
+            return Err(super::other_words());
+        }
+        if int(kept, "uploaded").map_err(failed)? == 0 {
+            blobs
+                .put(&object_key(org, id, &file_id), file.bytes, &mime)
+                .await
+                .map_err(storage)?;
+            let done = self
+                .db
+                .execute(
+                    "UPDATE idea_files SET uploaded_at_ms = ? \
+                     WHERE id = ? AND uploaded_at_ms IS NULL AND deleted_at_ms IS NULL",
+                    &[self.now_ms.into(), file_id.as_str().into()],
+                )
+                .await
+                .map_err(failed)?;
+            if done > 0 {
+                let detail = json!({ "file_id": file_id, "mime_type": mime, "size": size });
+                self.audit("idea.file_add", id, detail).await?;
+            } else if !self.has_row(&file_id).await? {
+                // The file went while its bytes were on their way, and the sweep may have been past
+                // already: they go here. Another try with this key would find the row.
+                blobs
+                    .delete(&object_key(org, id, &file_id))
+                    .await
+                    .map_err(storage)?;
+            }
+        }
+        self::file(self.db, self.caller, links, id, &file_id).await
+    }
+
+    /// Whether these bytes belong to a file, hidden or not, that can still be opened some day.
+    async fn has_row(&self, file_id: &str) -> Result<bool, ApiError> {
+        let sql = "SELECT 1 AS n FROM idea_files \
+             WHERE id = ? AND uploaded_at_ms IS NOT NULL AND purged_at_ms IS NULL";
+        let rows = self.db.query(sql, &[file_id.into()]).await;
+        Ok(!rows.map_err(failed)?.is_empty())
+    }
+
+    /// Why a file was not added: this idea is full, or all of them together are.
+    async fn no_room(&self, id: &str) -> Result<ApiError, ApiError> {
+        let rows = self
+            .db
+            .query(
+                "SELECT COUNT(*) AS n FROM idea_files WHERE idea_id = ? AND deleted_at_ms IS NULL",
+                &[id.into()],
+            )
+            .await
+            .map_err(failed)?;
+        let full = match rows.first() {
+            Some(row) => int(row, "n").map_err(failed)? >= FILES_MAX,
+            None => false,
+        };
+        let why = if full {
+            format!("an idea holds at most {FILES_MAX} files")
+        } else {
+            "there is no room left for files; all ideas together hold 5 GB".to_owned()
+        };
+        Ok(ApiError::new(409, "no_room", why))
+    }
+}
+
+/// The cron's step: takes away files whose bytes never arrived, and the bytes of deleted ones.
+/// Answers how many. What R2 did not remove is tried again with the next run.
+///
+/// The row changes before the bytes go: whoever finds a file finds its bytes too, and bytes that land
+/// after their row went are taken away by `add_file`.
+pub async fn sweep(db: &impl Db, blobs: &impl Blobs, now_ms: i64) -> Result<usize, ApiError> {
+    let rows = db
+        .query(
+            "SELECT f.id, f.idea_id, i.org_id, f.deleted_at_ms IS NOT NULL AS deleted, \
+             f.purged_at_ms IS NOT NULL AS purged \
+             FROM idea_files f JOIN ideas i ON i.id = f.idea_id \
+             WHERE f.bytes_gone_at_ms IS NULL AND (f.deleted_at_ms IS NOT NULL \
+             OR (f.uploaded_at_ms IS NULL AND f.created_at_ms < ?)) ORDER BY f.seq LIMIT ?",
+            &[(now_ms - UNFINISHED_MS).into(), SWEEP_BATCH.into()],
+        )
+        .await
+        .map_err(failed)?;
+    let mut gone = 0;
+    for row in &rows {
+        let field = |name: &str| text(row, name).map_err(failed);
+        let is = |name: &str| int(row, name).map(|n| n != 0).map_err(failed);
+        let (file_id, id, org) = (field("id")?, field("idea_id")?, field("org_id")?);
+        let deleted = is("deleted")?;
+        let claim = if deleted {
+            "UPDATE idea_files SET purged_at_ms = ?2, name = '' \
+             WHERE id = ?1 AND deleted_at_ms IS NOT NULL AND purged_at_ms IS NULL"
+        } else {
+            "DELETE FROM idea_files WHERE id = ?1 AND uploaded_at_ms IS NULL AND ?2 > 0"
+        };
+        let params = [file_id.as_str().into(), now_ms.into()];
+        if !is("purged")? && db.execute(claim, &params).await.map_err(failed)? == 0 {
+            continue;
+        }
+        blobs
+            .delete(&object_key(&org, &id, &file_id))
+            .await
+            .map_err(storage)?;
+        if deleted {
+            let done = "UPDATE idea_files SET bytes_gone_at_ms = ?2 \
+                 WHERE id = ?1 AND bytes_gone_at_ms IS NULL";
+            db.execute(done, &params).await.map_err(failed)?;
+        }
+        gone += 1;
+    }
+    Ok(gone)
+}

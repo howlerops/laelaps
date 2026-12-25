@@ -21,6 +21,7 @@
   "capabilities": {
     "picker": true,
     "clipboard": true,
+    "audio": true,
     "network": {
       "hosts": [
         "*"

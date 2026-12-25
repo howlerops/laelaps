@@ -1351,6 +1351,10 @@ has the same rights over every idea of the org. Another org's idea is `404`.
 | `POST /v1/ideas/{id}/talks` `{title, body}` | 201, the talk |
 | `GET /v1/ideas/{id}/talks/{talk_id}` | the talk with its words |
 | `DELETE /v1/ideas/{id}/talks/{talk_id}` | `{id, deleted: true}`: its words are deleted for good |
+| `GET /v1/ideas/{id}/files` | `{files}`, newest first, each with a link that opens it (IDEA-010) |
+| `POST /v1/ideas/{id}/files?name=` with the bytes as the body | 201, the file |
+| `GET /v1/ideas/{id}/files/{file_id}` | the file, with a fresh link |
+| `GET /v1/ideas/{id}/files/{file_id}/content?exp&sig` | the bytes, or a part of them (`Range`); the link, no session |
 | `GET /v1/ideas/{id}/ask` | `{thread_id, computer, computers}`: the caller's conversation about it (IDEA-005) |
 | `POST /v1/ideas/{id}/ask` `{text, machine_id?, fresh?}` or `{split: talk_id}` | 202 `{thread_id, task_id, computer}`: the question is with the agent |
 | `GET /v1/ideas/{id}/thoughts` | `{thoughts}`, the newest talk's first, in the order they were said (IDEA-006) |
@@ -1422,6 +1426,16 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
   by the numbers of the talk's sentences, and the hub copies the words, so they are the speaker's to
   the letter. A stretch of a talk is in one thought at most: splitting again adds only what is new,
   and a thought that a person deleted does not come back.
+- **Files** (IDEA-010): `{id, idea_id, name, mime_type, size, by, created_at_ms, url}`. A file belongs to
+  the idea and not to a task, so deleting a task leaves it. At most 20 MB each (`413 too_large`), 200 per
+  idea and 5 GB for all ideas together (`409 no_room`). Adding one needs an `Idempotency-Key`, for good;
+  `Content-Type` is the file's type.
+  - `url` opens the file without a session, for a player or an `<img>`. It works for 12 to 24 hours and
+    is the same one for 12, so a page that asks again gets a fresh link in time and loads nothing
+    twice. Once the file is deleted it answers `404` at once.
+  - Sound, video, PDFs, photos and plain text open in the browser; any other type, such as SVG or
+    HTML, is a download, because it would run at the app's own address.
+  - The bytes of a deleted idea's files leave R2 with the next hourly cron.
 - **Sketches** (IDEA-026, IDEA-027): `{id, title, version, by, updated_at_ms, link, versions: [{number,
   title, by, created_at_ms, url}]}`, web pages an agent builds with `idea_save_sketch` when somebody says
   "show me". Each save is a version that stays; `sketch` and `base` make it the next one of a sketch,
@@ -1441,8 +1455,8 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
 - A list answers at most 200 rows. `next` is the cursor of the rest (`?before=<next>`), or `null`.
 - Audited as `idea.create`, `idea.save`, `idea.save_refused`, `idea.version_delete`, `idea.talk_add`,
   `idea.talk_delete`, `idea.thoughts_add`, `idea.thought_delete`, `idea.thoughts_clear`, `idea.ask`,
-  `idea.sketch_save`, `idea.sketch_link_on`, `idea.sketch_link_off`, `idea.sketch_delete` and
-  `idea.delete`, without the words and without a link's address. What an agent did is under its person, with the task as
+  `idea.sketch_save`, `idea.sketch_link_on`, `idea.sketch_link_off`, `idea.sketch_delete`, `idea.file_add`
+  and `idea.delete`, without the words and without a link's address. What an agent did is under its person, with the task as
   the request and no device.
 
 ## 6. Who emits what
