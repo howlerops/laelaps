@@ -18,6 +18,7 @@ const hub = (start: { title: string; body: string } | null) => {
   let clock = 1_000;
   const wordings: Wording[] = [];
   const talks: { id: string; title: string; body: string; chars: number; by: typeof ADA; created_at_ms: number }[] = [];
+  const thoughts: { id: string; talk_id: string; talk_title: string; words: string; by: typeof ADA; created_at_ms: number }[] = [];
   let exists = false;
   let down = false;
   const add = (by: typeof ADA, title: string, body: string, second = false) => {
@@ -63,6 +64,7 @@ const hub = (start: { title: string; body: string } | null) => {
         return second ? { status: 409, body: { error: "conflict", message: "second", idea: now(), kept: { ...made, body: undefined } } } : { body: now() };
       })(),
     [`GET ${HUB}/v1/ideas/id_1/ask`]: answer(() => ({ body: { thread_id: null, computer: null, computers: [] } })),
+    [`GET ${HUB}/v1/ideas/id_1/thoughts`]: answer(() => ({ body: { thoughts } })),
     [`GET ${HUB}/v1/ideas/id_1/talks`]: answer(() => ({ body: { talks: [...talks].reverse().map((t) => ({ ...t, body: undefined })) } })),
     [`POST ${HUB}/v1/ideas/id_1/talks`]: (r) =>
       answer(() => {
@@ -72,7 +74,15 @@ const hub = (start: { title: string; body: string } | null) => {
         return { status: 201, body: { ...made, body: undefined } };
       })(),
   };
+  network[`DELETE ${HUB}/v1/ideas/id_1/talks/it_1/thoughts`] = answer(() => {
+    thoughts.length = 0;
+    return { body: {} };
+  });
   for (const n of [1, 2, 3, 4]) {
+    network[`DELETE ${HUB}/v1/ideas/id_1/thoughts/ih_${n}`] = answer(() => {
+      thoughts.splice(thoughts.findIndex((t) => t.id === `ih_${n}`), 1);
+      return { body: {} };
+    });
     const one = () => wordings.find((w) => w.id === `iv_${n}`)!;
     network[`GET ${HUB}/v1/ideas/id_1/versions/iv_${n}`] = answer(() => ({ body: one() }));
     network[`DELETE ${HUB}/v1/ideas/id_1/versions/iv_${n}`] = answer(() => {
@@ -85,7 +95,7 @@ const hub = (start: { title: string; body: string } | null) => {
       return { status: 204 };
     });
   }
-  return { network: network as Record<string, Stub>, wordings, talks, other: (title: string, body: string) => add(BO, title, body), down: (is: boolean) => (down = is) };
+  return { network: network as Record<string, Stub>, wordings, talks, thoughts, other: (title: string, body: string) => add(BO, title, body), down: (is: boolean) => (down = is) };
 };
 
 const storage = { "sm.hub": HUB, "sm.session": SESSION };
@@ -282,6 +292,32 @@ test("deleting asks first: a wording, a talk, then the idea", async () => {
   await app.press("id:idea-dialog-yes");
   await app.waitFor("id:ideas-empty");
 });
+
+for (const size of ["wide", "phone"] as const) {
+  test(`${size}: thoughts show in the words they were said in; one is asked about, one deleted, all cleared`, async () => {
+    const at = hub({ title: "Inbox", body: "One." });
+    at.talks.push({ id: "it_1", title: "Call", body: "Hello.", chars: 6, by: BO, created_at_ms: 5 });
+    const thought = (n: number, words: string) => ({ id: `ih_${n}`, talk_id: "it_1", talk_title: "Call", words, by: ADA, created_at_ms: 6 });
+    at.thoughts.push(thought(1, "I talk for an hour, and it's *gone*!"), thought(2, "Once a day."));
+    const app = await start(at.network, size);
+    await toIdea(app);
+    await app.waitFor("id:thought-ih_1");
+    expect(app.texts()).toContain("I talk for an hour, and it's *gone*!");
+    await app.press("id:thought-ask-ih_1");
+    await app.waitFor("id:ask-text");
+    await app.waitUntil(() => app.value("id:ask-text") === "About “I talk for an hour, and it's *gone*!”: ");
+    if (size === "phone") await app.press("id:back");
+    await pressWhenThere(app, "id:thought-delete-ih_1");
+    await pressWhenThere(app, "id:idea-dialog-yes");
+    await app.waitUntil(() => !app.shows("id:thought-ih_1"));
+    await app.press("id:thought-open-ih_2");
+    await says(app, "1 thought so far");
+    await app.press("id:talk-clear");
+    await pressWhenThere(app, "id:idea-dialog-yes");
+    await app.waitUntil(() => !app.shows("id:talk-split-count"));
+    expect(at.thoughts.length).toBe(0);
+  });
+}
 
 test("a hub without ideas shows nothing of them", async () => {
   const at = hub(null);

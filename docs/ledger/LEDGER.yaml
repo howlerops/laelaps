@@ -10101,6 +10101,32 @@ items:
       - 'bash ui/e2e/run.sh'
     evidence: 'CI of the pull request'
 
+  - id: IDEA-006
+    title: 'A pasted talk splits into thoughts in the speakers own words'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-005]
+    paths:
+      - 'crates/hub/src/ideas/thoughts.rs'
+      - 'crates/hub/src/ideas/agent.rs'
+      - 'crates/hub/migrations/0057_idea_thoughts.sql'
+      - 'ui/screens/Idea.tsx'
+      - 'ui/screens/Ask.tsx'
+      - 'ui/e2e/ideas.test.tsx'
+    acceptance:
+      - 'The agent names sentences by number and the hub copies them: a thought reads as it was said, to the letter'
+      - 'Splitting the same talk twice makes no doubles; a thought a person deleted does not come back'
+      - 'Deleting a talk or its idea takes its thoughts along'
+    verify:
+      - 'cargo test -p hub ideas'
+      - 'cd ui && nsh test tests/ideas.test.tsx'
+      - 'bash ui/e2e/run.sh'
+    evidence: 'CI of the pull request'
+
   - id: M4-014b
     title: 'A task whose agent does not start in time ends with an error that says so, and the task header never shows its raw id'
     milestone: M4

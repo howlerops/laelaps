@@ -10,7 +10,7 @@ import { Transcript } from "../components/Transcript";
 import { keyLabel, roomForPanel } from "../config/ui";
 import { followTask } from "../follow";
 import { ApiError } from "../hub";
-import { askFailure, askIdea, type AskState, askState, type Idea, keepQuestion, newKey, typedQuestion } from "../ideas";
+import { askFailure, askIdea, type AskState, askState, type Idea, keepQuestion, newKey, type Question, typedQuestion } from "../ideas";
 import { go } from "../store";
 import { ideaTool, type Item } from "../transcript";
 import { Approval, type ApprovalDetail, detailOf } from "./Approval";
@@ -24,6 +24,11 @@ export const sendQuestion = (): boolean => {
   sendFocused?.();
   return sendFocused !== null;
 };
+
+/** Handed over from the page: words to ask about, or a talk to split. The conversation takes it up as
+ * soon as it is there. */
+export type Handed = { about: string } | { split: string };
+export const handed = signal<Handed | null>(null);
 
 export function Ask(props: { idea: Idea; onChanged: () => void }) {
   const state = signal<AskState | null>(null);
@@ -65,23 +70,27 @@ export function Ask(props: { idea: Idea; onChanged: () => void }) {
   const nowhere = () => !!state() && !thread() && !online();
   const down = () => scroller?.scrollTo?.({ y: 1e7, animated: true });
 
-  const send = async (words = text()) => {
+  const send = (words = text()) => {
     const question = words.trim();
-    if (!question || busy()) return false;
+    return question ? put({ text: question }, question) : undefined;
+  };
+  /** `shown` is how it reads in the conversation. */
+  const put = async (what: Question, shown: string) => {
+    if (busy()) return false;
     // The same question after a lost answer is the same question.
-    const same = JSON.stringify([question, fresh || dead]);
+    const same = JSON.stringify([what, fresh || dead]);
     if (same !== asked) key = newKey();
     asked = same;
     busy.set(true);
     note.set("");
     try {
-      const answer = await askIdea(props.idea.id, question, key, fresh || dead);
+      const answer = await askIdea(props.idea.id, what, key, fresh || dead);
       if (!alive) return true;
       asked = "";
       fresh = false;
       dead = false;
-      sent.set(question);
-      if (text().trim() === question) text.set("");
+      sent.set(shown);
+      if (text().trim() === shown) text.set("");
       const now = state();
       state.set({ thread_id: answer.thread_id, computer: answer.computer, computers: now?.computers ?? [answer.computer] });
       if (answer.computer.presence !== "online") note.set(`${answer.computer.name} is not connected. Teumi answers when it is.`);
@@ -113,6 +122,17 @@ export function Ask(props: { idea: Idea; onChanged: () => void }) {
     note.set("");
     state.set({ ...now, thread_id: null });
   };
+  effect(() => {
+    const now = handed();
+    // A split waits until it is known where it can go.
+    if (!now || ("split" in now && !state())) return;
+    untracked(() => {
+      handed.set(null);
+      if ("about" in now) text.set(`${text().trim() ? `${text().trimEnd()}\n` : ""}About “${now.about}”: `);
+      else if (nowhere()) note.set("Connect your computer first, then press Split into thoughts again.");
+      else void put({ split: now.split }, "Split this talk into thoughts");
+    });
+  });
   const mine = () => void send();
   cleanup(() => {
     if (sendFocused === mine) sendFocused = null;
