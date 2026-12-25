@@ -93,6 +93,11 @@ pub trait ClientHandler: Send + Sync + 'static {
         request: RequestPermissionRequest,
     ) -> impl Future<Output = anyhow::Result<RequestPermissionResponse>> + Send;
 
+    /// The agent sent `method` (a question for the person) that does not parse, so it is
+    /// answered with an error, which the agent takes as a no (M1A-018c). The bridge says so on
+    /// the task. `session` is the request's `sessionId` when it has one.
+    fn unreadable_request(&self, _method: &str, _session: Option<String>, _error: String) {}
+
     /// Answers `elicitation/create`, in form or URL mode.
     fn create_elicitation(
         &self,
@@ -720,7 +725,7 @@ impl<H: ClientHandler> Inner<H> {
     async fn route(&self, method: &str, params: Value) -> Result<Value, Failure> {
         match method {
             "session/request_permission" => {
-                let request: RequestPermissionRequest = parse(params)?;
+                let request: RequestPermissionRequest = self.parse_question(method, params)?;
                 let cancel = self.session_cancel(&request.session_id)?;
                 let answer = tokio::select! {
                     answer = self.handler.request_permission(request) => answer,
@@ -731,7 +736,7 @@ impl<H: ClientHandler> Inner<H> {
                 reply(answer)
             }
             "elicitation/create" => {
-                let request: CreateElicitationRequest = parse(params)?;
+                let request: CreateElicitationRequest = self.parse_question(method, params)?;
                 let cancel = self.elicitation_cancel(&request)?;
                 let answer = tokio::select! {
                     answer = self.handler.create_elicitation(request) => answer,
@@ -774,6 +779,25 @@ impl<H: ClientHandler> Inner<H> {
                 format!("method not found: {other}"),
             )),
         }
+    }
+
+    /// Parses a question for the person; one that does not parse is told to the handler, so the
+    /// task shows it rather than a silent no (M1A-018c).
+    fn parse_question<T: DeserializeOwned>(
+        &self,
+        method: &str,
+        params: Value,
+    ) -> Result<T, Failure> {
+        let session = params
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        serde_json::from_value(params).map_err(|error| {
+            let error = error.to_string();
+            self.handler
+                .unreadable_request(method, session, error.clone());
+            Failure::new(INVALID_PARAMS, error)
+        })
     }
 
     fn session_cancel(&self, session: &SessionId) -> Result<watch::Receiver<bool>, Failure> {

@@ -555,3 +555,38 @@ async fn cancel_while_a_url_interrupt_is_pending_answers_acp_cancel() {
     assert_eq!(h.failure().await.code, CommandErrorCode::UnknownInterrupt);
     h.finish().await;
 }
+
+#[tokio::test]
+async fn a_question_that_does_not_parse_is_said_on_the_task_not_a_silent_no() {
+    // M1A-018c: Teumi 0.1.8 sends its options as `{kind, id, name}`, not ACP's `optionId`. The
+    // bridge cannot read it, answers with an error (the agent's no), and says so on the task.
+    let mut h = Harness::start(script(vec![
+        json!({ "request_permission_raw": {
+            "toolCall": { "toolCallId": "call_1", "title": "write README.md" },
+            "options": [
+                { "kind": "allow_once", "id": "allow", "name": "Allow" },
+                { "kind": "reject_once", "id": "deny", "name": "Deny" }
+            ] } }),
+        json!({ "text": "Done." }),
+    ]))
+    .await;
+    h.prompt();
+    let log = h.until(is_success).await;
+    let note = log
+        .iter()
+        .find_map(|e| match &e.event {
+            Event::Custom(custom) if custom.name == "agent_request_unreadable" => Some(custom),
+            _ => None,
+        })
+        .expect("the task says the question could not be read");
+    assert_eq!(note.value["method"], "session/request_permission");
+    assert!(
+        note.value["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("optionId"),
+        "{:?}",
+        note.value
+    );
+    h.finish().await;
+}

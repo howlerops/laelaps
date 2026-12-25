@@ -8,7 +8,7 @@ owner's own ChatGPT account:
 | --- | --- | --- | --- | --- | --- |
 | Codex | official CLI `@openai/codex` 0.179.0 (npm, lockfile integrity) at `/usr/local/bin/codex`; `codex-acp` (`@zed-industries/codex-acp` 0.16.0) for tasks | `codex` = `codex-acp` with `CODEX_HOME=/home/harness/.codex` | `codex-login` = `codex login --device-auth` | `codex-status` = `codex login status` | `/home/harness/.codex/auth.json` |
 | oh-my-pi | `@oh-my-pi/pi-coding-agent` 19.6.1 (already there) | `omp` = `omp acp` | `omp-login` = `omp login openai-codex-device` | (none: omp's `login` prints the account it saved) | `/home/harness/.omp/agent/agent.db` (provider `openai-codex`) |
-| Teumi | release v0.1.8, the `teumi` binary only (sha256 of the tarball pinned) at `/usr/local/bin/teumi` | `teumi` = `teumi acp` with `TEUMI_DEFAULT_PROVIDER=chatgpt` | `teumi-login` = `teumi auth login --provider chatgpt` | `teumi-status` = `teumi auth status` | `/home/harness/.teumi/auth/openai.json`, `/home/harness/.config/teumi` |
+| Teumi | release v0.1.19, the `teumi` binary only (sha256 of the tarball pinned) at `/usr/local/bin/teumi` | `teumi` = `teumi acp` with `TEUMI_DEFAULT_PROVIDER=chatgpt` | `teumi-login` = `teumi auth login --provider chatgpt` | `teumi-status` = `teumi auth status` | `/home/harness/.teumi/auth/openai.json`, `/home/harness/.config/teumi` |
 
 Every program runs as the `harness` user in a pseudo-terminal in `/workspace`, with
 `HOME=/home/harness` and `CODEX_HOME=/home/harness/.codex`, through the same fixed allowlist as

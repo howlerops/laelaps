@@ -481,6 +481,18 @@ where
                 let response: RequestPermissionResponse = serde_json::from_value(result)?;
                 check_permission(&expect, &typed.options, &response)?;
             }
+            Step::PermissionRaw { request } => {
+                let params = with_session(&request, session);
+                match self
+                    .request("session/request_permission", params, cancel)
+                    .await
+                {
+                    Err(error) if error.to_string().contains("returned an error") => {}
+                    Err(error) => return Err(error),
+                    Ok(None) => return Ok(Some(StopReason::Cancelled)),
+                    Ok(Some(result)) => bail!("a malformed request was answered: {result}"),
+                }
+            }
             Step::Elicitation { request, expect } => {
                 let params = with_session(&request, session);
                 let Some(result) = self.request("elicitation/create", params, cancel).await? else {

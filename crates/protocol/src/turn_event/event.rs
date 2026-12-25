@@ -795,6 +795,9 @@ impl Custom {
     pub const PR_OPENED: &'static str = "pr_opened";
     /// A repo's pull request flow failed: nothing was opened for it (M1A-017a).
     pub const PR_FAILED: &'static str = "pr_failed";
+    /// The agent asked the person something the runner could not read; the agent got an error,
+    /// which it takes as a no (M1A-018c).
+    pub const AGENT_REQUEST_UNREADABLE: &'static str = "agent_request_unreadable";
     /// A turn's checkpoint (shadow commit or backup) failed; the turn itself did not (M1A-012).
     pub const CHECKPOINT_FAILED: &'static str = "checkpoint_failed";
 }

@@ -628,7 +628,47 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
                 task_id,
                 result,
             } => self.on_prompt_done(&thread_id, &task_id, result).await,
+            Internal::Unreadable {
+                session,
+                method,
+                error,
+            } => self.on_unreadable(session, &method, &error).await,
         }
+    }
+
+    /// A question the agent sent that does not parse (M1A-018c): its step was answered with an
+    /// error, which the agent takes as a no. A thread-scoped `Custom{agent_request_unreadable}`
+    /// says so on the task, with the method and the parse error, so it is never a silent no.
+    async fn on_unreadable(
+        &mut self,
+        session: Option<String>,
+        method: &str,
+        error: &str,
+    ) -> Result<(), BridgeError> {
+        let thread_id = session
+            .and_then(|session| self.by_session.get(&session).cloned())
+            .or_else(|| {
+                (self.threads.len() == 1)
+                    .then(|| self.threads.keys().next().cloned())
+                    .flatten()
+            });
+        let Some(thread_id) = thread_id else {
+            tracing::warn!(%method, %error, "the agent sent a question that does not parse");
+            return Ok(());
+        };
+        let clipped: String = error.chars().take(300).collect();
+        let value = serde_json::json!({ "method": method, "error": clipped });
+        let envelope = Envelope::new(
+            thread_id.clone(),
+            None,
+            None,
+            self.ts(),
+            protocol::turn_event::Custom {
+                name: protocol::turn_event::Custom::AGENT_REQUEST_UNREADABLE.to_owned(),
+                value: value.as_object().cloned().unwrap_or_default(),
+            },
+        );
+        self.emit(&thread_id, vec![envelope]).await
     }
 
     async fn on_activity(

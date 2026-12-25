@@ -356,6 +356,17 @@ export function apply(t: Transcript, env: Envelope): boolean {
     case "SubagentError":
       upsert(t, "subagent", str(e.subagent_run_id) ?? `seq${env.seq}`, env, { status: "error" });
       break;
+    case "Custom": {
+      // M1A-018c: the agent asked something Laelaps could not read; its step got a no.
+      if (e.name === "agent_request_unreadable") {
+        const value = (e.value ?? {}) as E;
+        upsert(t, "note", `unreadable:${env.seq}`, env, {
+          text: `The agent asked a question Laelaps couldn't read, so that step was refused: ${str(value.error) ?? "unknown error"}`,
+          status: "error",
+        });
+      }
+      break;
+    }
     case "StateSnapshot":
       t.states = { ...t.states, [String(e.scope)]: clone(e.snapshot) };
       break;
@@ -558,6 +569,8 @@ export function lineOf(item: Item): string | null {
       return footerOf(item);
     case "subagent":
       return `Subagent ${item.name ?? item.key}: ${item.status ?? ""}`;
+    case "note":
+      return item.text ?? null;
     default:
       return null;
   }
