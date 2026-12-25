@@ -1,9 +1,10 @@
 //! A recording into 16 kHz mono samples, which is what whisper.cpp hears.
 //!
-//! `ffmpeg` reads the recording **from disk**. An iPhone writes a voice memo's index after its
-//! sound, so a decoder has to jump to the end and back. knowledge-ops gave `ffmpeg` the bytes
-//! through a pipe, which cannot jump: of files laid out that way, 5 seconds decoded and everything
-//! from 20 seconds to 45 minutes did not. (tests/sound.rs keeps such a file.)
+//! `ffmpeg` reads the recording **from disk**. A recorder doesn't know a memo's length until it
+//! ends, so the file's index is often written after its sound, and a decoder has to jump to the end
+//! and back. knowledge-ops gave `ffmpeg` the bytes through a pipe, which cannot jump: of files laid
+//! out that way, 5 seconds decoded and everything from 20 seconds to 45 minutes did not.
+//! (tests/sound.rs keeps such a file. A real iPhone memo's layout is still to be checked.)
 //!
 //! The samples come back through a pipe as they are asked for, so a talk of any length takes the
 //! memory of one window.

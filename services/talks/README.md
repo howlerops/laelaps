@@ -28,14 +28,33 @@ many cores it takes (all of them by default).
 
 ## How it works
 
-- **From disk.** An iPhone writes a memo's index after its sound, so the decoder has to jump about
-  in the file. It is never given the recording through a pipe.
+- **From disk.** A recorder doesn't know a memo's length until it ends, so the file's index is often
+  written after its sound, and the decoder has to jump about in the file. It is never given the
+  recording through a pipe.
 - **In parts of about two minutes,** cut at the quietest moment of their last 15 seconds, so words
   aren't cut in half. A talk of any length takes the memory of one part.
 - **A stop loses at most one part.** Reading from a part's `end_ms` gives exactly the parts an
   unbroken reading would have given.
 - **A recording is a stranger's file.** `ffmpeg` may open that file only, as one of a list of
   containers, and gets none of the process's environment.
+
+## How fast, and how good
+
+Measured on December 25, 2026, on talks put together from
+[LibriSpeech](https://www.openslr.org/12/)'s test-clean set (CC BY 4.0: audiobook readers, one voice
+at a time, no noise) and encoded as 64 kbit/s AAC by Apple's own encoder. A person thinking aloud
+into a phone will come out worse. The machines are GitHub's.
+
+| Model | Machine | 30 s | 5 min | 45 min | Wrong words in 45 min |
+|---|---|---|---|---|---|
+| base.en-q5_1 | Apple M1, 3 cores | 1.7 s | 12 s | 1 min 55 s | 4.3% of 6,608 |
+| base.en-q5_1 | AMD EPYC 9V74, 4 vCPU | 5.1 s | 35 s | 5 min 8 s | 4.3% |
+| base.en-q5_1 | AMD EPYC 7763, 2 vCPU | 8.7 s | 65 s | 9 min 32 s | 4.3% |
+| small.en-q5_1 | Intel Xeon 6975P-C, 4 vCPU | 14 s | 99 s | 14 min 56 s | 3.5% |
+| small.en-q5_1 | AMD EPYC 9V45, 2 vCPU | 18 s | 134 s | 19 min 38 s | 3.6% |
+
+Reading takes about 390 MB of memory with base and 640 MB with small. Noise without speech gave no
+words. Names are a weak spot: Tintoretto came out as "Tintarat".
 
 ## The service
 
