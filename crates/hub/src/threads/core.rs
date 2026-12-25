@@ -1012,11 +1012,9 @@ impl<S: ThreadStore> ThreadCore<S> {
         info.insert("machine_id".to_owned(), json!(body.machine_id));
         info.insert("agent".to_owned(), json!(body.agent));
         info.insert("workspace".to_owned(), json!(body.workspace));
-        // M4-014a: a task in a cloud workspace asks no questions unless it says otherwise; one on
-        // a person's own machine asks, as before.
-        let permission_mode = body
-            .permission_mode
-            .unwrap_or_else(|| default_permission_mode(&body.machine_id).to_owned());
+        // A thread that names none asks; a cloud workspace's is named by the route or the launch
+        // (`workspaces::no_questions`, M4-014a).
+        let permission_mode = body.permission_mode.unwrap_or_else(|| "default".to_owned());
         info.insert("permission_mode".to_owned(), json!(permission_mode));
         if let Some(title) = body.title {
             info.insert("title".to_owned(), json!(title));
@@ -2429,28 +2427,4 @@ pub fn ndjson_line(envelope: &Envelope) -> String {
     let mut line = serde_json::to_string(envelope).unwrap_or_default();
     line.push('\n');
     line
-}
-
-/// The permission mode of a thread that names none (M4-014a): `bypassPermissions` on a cloud
-/// workspace's sandbox machine (`mch_ws_…`, `workspace_do::credential::sandbox_machine_id`), so
-/// its tasks ask no questions; `default` anywhere else, so a person's own machine still asks.
-pub fn default_permission_mode(machine_id: &str) -> &'static str {
-    if machine_id.starts_with("mch_ws_") {
-        "bypassPermissions"
-    } else {
-        "default"
-    }
-}
-
-#[cfg(test)]
-mod permission_mode_default {
-    use super::default_permission_mode;
-
-    #[test]
-    fn a_cloud_workspace_asks_no_questions_and_a_persons_machine_still_asks() {
-        let sandbox = crate::workspace_do::credential::sandbox_machine_id("org_1", "ws_1");
-        assert_eq!(default_permission_mode(&sandbox), "bypassPermissions");
-        assert_eq!(default_permission_mode("mch_01abc"), "default");
-        assert_eq!(default_permission_mode("mch_wsx"), "default");
-    }
 }

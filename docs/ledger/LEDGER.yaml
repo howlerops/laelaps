@@ -9960,7 +9960,13 @@ items:
     blocked_on: null
     deps: [M4-008b]
     paths:
-      - 'crates/hub/src/threads/core.rs'
+      - 'crates/hub/src/workspaces/no_questions.rs'
+      - 'crates/hub/src/workspaces/create.rs'
+      - 'crates/hub/src/workspaces/launch.rs'
+      - 'crates/hub/src/threads/routes.rs'
+      - 'crates/hub/src/github/accounts.rs'
+      - 'crates/hub/migrations/0052_workspace_public_repos.sql'
+      - 'crates/hub/tests/github_app.rs'
       - 'crates/hub/tests/workspace_launch.rs'
       - 'crates/runner/src/main.rs'
       - 'crates/runner/src/server/router.rs'
@@ -9970,7 +9976,7 @@ items:
       - 'crates/sidecar/tests/permission.rs'
       - 'docs/ops/agents-in-workspaces.md'
     acceptance:
-      - 'The hub gives a thread that names no permission_mode bypassPermissions when its machine is a workspace sandbox (mch_ws_), default otherwise; a named mode is kept'
+      - 'A thread that names no permission_mode on a workspace sandbox (mch_ws_), from the thread route or the workspace launch, gets bypassPermissions when its workspace cannot push to a repo not known to be private (workspaces.public_repos = 0, from the GitHub answer of the push check at create), else default; no_questions::ON_PUBLIC_REPOS (off) gives every cloud workspace bypassPermissions; a named mode is kept; elsewhere the default is unchanged'
       - 'The sandbox runner''s own mode is bypassPermissions, so the cap allows it; a local runner''s mode is unchanged'
       - 'With bypassPermissions the bridge answers every permission request itself with its allow_once option, else allow_always, and opens no interrupt; a request with no allow option is still asked; an agent that does not offer the mode is not failed for it'
       - 'Elicitations (forms, sign-in links) are still asked'

@@ -43,7 +43,11 @@ without Teumi keeps the table's order (oh-my-pi first), so `sm` still works with
 
 ## Cloud tasks ask no questions by default (M4-014a)
 
-A task started in a cloud workspace without a permission mode runs in `bypassPermissions`: the
+A task started in a cloud workspace without a permission mode runs in `bypassPermissions` when
+the workspace cannot push to a public repo (all its repos are private, or it has no GitHub
+credential), and asks as before otherwise: an agent that asks no one could push the copied Claude
+sign-in to a public repo. `workspaces::no_questions::ON_PUBLIC_REPOS` turns that off. In
+`bypassPermissions` the
 agent edits, runs commands and pushes without stopping to ask. The bridge answers each of its
 permission requests with the request's own allow option (once, before always), so this works the
 same for Teumi, Claude Code, omp and Codex. A task can still ask for `default`, `acceptEdits` or
