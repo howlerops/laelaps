@@ -9982,6 +9982,42 @@ items:
       - 'HUB_DEV_FIXTURES=0 bash scripts/hub-test.sh ideas'
     evidence: 'CI of the pull request'
 
+  - id: IDEA-002
+    title: 'The idea''s page in the app: start an idea, write its page, paste in a talk; two people on one idea lose nothing'
+    milestone: M7
+    phase: P4
+    lane: ui
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-001, UX-006c]
+    paths:
+      - 'ui/ideas.ts'
+      - 'ui/screens/Ideas.tsx'
+      - 'ui/screens/Idea.tsx'
+      - 'ui/screens/Home.tsx'
+      - 'ui/App.tsx'
+      - 'ui/store.ts'
+      - 'ui/tests/ideas.test.tsx'
+      - 'crates/hub/src/ideas/**'
+      - 'crates/hub/migrations/0054_idea_talks.sql'
+      - 'crates/hub/src/db/mod.rs'
+      - 'crates/hub/tests/ideas.rs'
+      - 'docs/specs/client-api.md'
+      - 'docs/ux/standard.md'
+      - 'docs/ux/a11y.md'
+    acceptance:
+      - 'On a phone and in a wide window a person starts an idea, writes its page, saves it and pastes a talk; the talk reads back word for word'
+      - 'When someone else saved first, both wordings show and stay on the hub, and mine goes over theirs only on a press'
+      - 'A page closed half written, or a save that did not get through, comes back with its words and the version it began from'
+      - 'Deleting a wording, a talk or an idea asks first; no table holds the text of a deleted talk'
+      - 'A hub without ideas shows nothing of them'
+    verify:
+      - 'cd ui && nsh test tests/ideas.test.tsx'
+      - 'cargo test -p hub ideas'
+      - 'bash scripts/hub-test.sh ideas'
+    evidence: 'CI of the pull request'
+
   - id: M4-014b
     title: 'A task whose agent does not start in time ends with an error that says so, and the task header never shows its raw id'
     milestone: M4

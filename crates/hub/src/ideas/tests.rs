@@ -579,3 +579,181 @@ fn every_write_is_audited_without_the_words() {
         assert!(!detail.contains("words"), "{detail}");
     }
 }
+
+// ---- talks (IDEA-002) ---------------------------------------------------------------------------
+
+fn said(title: &str, words: &str) -> Map<String, Value> {
+    map(json!({ "title": title, "body": words }))
+}
+
+#[test]
+fn a_talk_is_kept_to_the_letter_beside_the_page() {
+    let w = World::new();
+    let words = "  So, um, what if\n\n\tit \"just\" built it? \n";
+    let ben = writer(&w.db, &w.ben, T0 + 5);
+    let made =
+        block_on(ben.add_talk(&w.idea, Some("k"), &said(" Keith,\nMonday ", words))).expect("add");
+    assert_eq!(
+        (&made["title"], &made["body"]),
+        (&json!("Keith, Monday"), &json!(words))
+    );
+    assert_eq!(made["chars"], words.chars().count());
+    assert_eq!(made["by"]["id"], "usr_ben");
+    // The page is as it was.
+    assert_eq!(w.now()["version"], 1);
+
+    // A retry adds nothing; the same key with other words says so.
+    let again = block_on(ben.add_talk(&w.idea, Some("k"), &said("Keith, Monday", words)));
+    assert_eq!(again.expect("again"), made);
+    let other = block_on(ben.add_talk(&w.idea, Some("k"), &said("Keith, Monday", "Else.")));
+    assert_eq!(other.expect_err("other").code, "idempotency_mismatch");
+
+    let untitled = map(json!({ "body": "Second." }));
+    block_on(ben.add_talk(&w.idea, Some("k2"), &untitled)).expect("untitled");
+    let all = block_on(talks::list(&w.db, &w.ann, &w.idea)).expect("list");
+    let titles: Vec<_> = all["talks"]
+        .as_array()
+        .expect("talks")
+        .iter()
+        .map(|talk| (talk["title"].as_str(), talk.get("body")))
+        .collect();
+    assert_eq!(
+        titles,
+        [(Some("Talk"), None), (Some("Keith, Monday"), None)]
+    );
+    let id = made["id"].as_str().expect("id");
+    assert_eq!(
+        block_on(talks::talk(&w.db, &w.ann, &w.idea, id)).expect("talk"),
+        made
+    );
+}
+
+#[test]
+fn a_talk_that_makes_no_sense_is_refused() {
+    let w = World::new();
+    let ann = writer(&w.db, &w.ann, T0);
+    let long = "é".repeat(talks::TALK_MAX_BYTES / 2 + 1);
+    for (body, status) in [
+        (map(json!({ "title": "t" })), 400),
+        (said("t", " \n "), 400),
+        (map(json!({ "title": 1, "body": "b" })), 400),
+        (said(&"t".repeat(TITLE_MAX_CHARS + 1), "b"), 400),
+        (said("t", &long), 413),
+    ] {
+        let error = block_on(ann.add_talk(&w.idea, Some("k"), &body)).expect_err("bad talk");
+        assert_eq!(error.status, status, "{error}");
+    }
+    let keyless = block_on(ann.add_talk(&w.idea, None, &said("t", "b"))).expect_err("no key");
+    assert_eq!(keyless.code, "idempotency_key_required");
+    assert_eq!(w.db.count("SELECT COUNT(*) AS n FROM idea_talks"), 0);
+    let most = "é".repeat(talks::TALK_MAX_BYTES / 2);
+    block_on(ann.add_talk(&w.idea, Some("k"), &said("t", &most))).expect("the longest");
+}
+
+#[test]
+fn an_idea_holds_so_many_talks_and_no_more() {
+    let w = World::new();
+    let ann = writer(&w.db, &w.ann, T0);
+    for n in 0..talks::TALKS_MAX {
+        block_on(ann.add_talk(&w.idea, Some(&format!("k{n}")), &said("t", "b"))).expect("add");
+    }
+    let full = block_on(ann.add_talk(&w.idea, Some("one-more"), &said("t", "b")));
+    assert_eq!(full.expect_err("full").code, "talk_not_added");
+}
+
+#[test]
+fn a_deleted_talk_is_gone_and_does_not_come_back() {
+    let w = World::new();
+    let ann = writer(&w.db, &w.ann, T0 + 1);
+    let slip = said("Oops", "The key is hunter2.");
+    let made = block_on(ann.add_talk(&w.idea, Some("k"), &slip)).expect("add");
+    let id = made["id"].as_str().expect("id");
+    assert_eq!(holds(&w.db, "hunter2"), ["idea_talks"]);
+
+    let ben = writer(&w.db, &w.ben, T0 + 2);
+    let gone = json!({ "id": id, "deleted": true });
+    assert_eq!(
+        block_on(ben.delete_talk(&w.idea, id)).expect("delete"),
+        gone
+    );
+    assert_eq!(block_on(ben.delete_talk(&w.idea, id)).expect("again"), gone);
+    assert!(holds(&w.db, "hunter2").is_empty());
+    assert!(holds(&w.db, "Oops").is_empty());
+    let marks = "SELECT COUNT(*) AS n FROM idea_talks WHERE deleted_by = 'usr_ben'";
+    assert_eq!(w.db.count(marks), 1);
+    let audited = "SELECT COUNT(*) AS n FROM audit_log WHERE action = 'idea.talk_delete'";
+    assert_eq!(w.db.count(audited), 1);
+
+    let read = block_on(talks::talk(&w.db, &w.ann, &w.idea, id)).expect_err("read");
+    assert_eq!(read.status, 404);
+    let all = block_on(talks::list(&w.db, &w.ann, &w.idea)).expect("list");
+    assert_eq!(all["talks"], json!([]));
+    // Its add, tried again late, does not bring it back.
+    let late = block_on(ann.add_talk(&w.idea, Some("k"), &slip)).expect_err("late");
+    assert_eq!(late.code, "talk_not_added");
+    assert!(holds(&w.db, "hunter2").is_empty());
+}
+
+#[test]
+fn a_deleted_idea_takes_its_talks_with_it() {
+    let w = World::new();
+    let ann = writer(&w.db, &w.ann, T0 + 1);
+    let made = block_on(ann.add_talk(&w.idea, Some("k"), &said("Monday", "Some words.")));
+    let id = made.expect("add")["id"].as_str().expect("id").to_owned();
+    block_on(writer(&w.db, &w.ben, T0 + 2).delete(&w.idea)).expect("delete");
+    assert!(holds(&w.db, "Some words.").is_empty());
+    assert!(holds(&w.db, "Monday").is_empty());
+    for refusal in [
+        block_on(talks::list(&w.db, &w.ann, &w.idea)).expect_err("list"),
+        block_on(talks::talk(&w.db, &w.ann, &w.idea, &id)).expect_err("talk"),
+        block_on(ann.add_talk(&w.idea, Some("k3"), &said("t", "b"))).expect_err("add"),
+        block_on(ann.delete_talk(&w.idea, &id)).expect_err("delete"),
+    ] {
+        assert_eq!(refusal.status, 404, "{refusal}");
+    }
+}
+
+#[test]
+fn only_the_org_reaches_a_talk_and_a_viewer_only_reads() {
+    let w = World::new();
+    let made = block_on(writer(&w.db, &w.ann, T0).add_talk(&w.idea, Some("k"), &said("t", "b")));
+    let id = made.expect("add")["id"].as_str().expect("id").to_owned();
+    let eve = seed_org(&w.db, "org_2", "usr_eve");
+    let hers = block_on(writer(&w.db, &eve, T0).create(Some("k"), &page_of("Hers", "h")));
+    let hers = hers.expect("create")["id"].as_str().expect("id").to_owned();
+    let them = writer(&w.db, &eve, T0);
+    for idea in [&w.idea, &hers] {
+        for refusal in [
+            block_on(talks::talk(&w.db, &eve, idea, &id)).expect_err("talk"),
+            block_on(them.delete_talk(idea, &id)).expect_err("delete"),
+        ] {
+            assert_eq!(refusal.status, 404);
+        }
+    }
+    let list = block_on(talks::list(&w.db, &eve, &w.idea)).expect_err("list");
+    let add = block_on(them.add_talk(&w.idea, Some("k"), &said("t", "b"))).expect_err("add");
+    assert_eq!((list.status, add.status), (404, 404));
+
+    let val = join(&w.db, &w.ann, "usr_val", Role::Viewer);
+    block_on(talks::talk(&w.db, &val, &w.idea, &id)).expect("a viewer reads");
+    let viewer = writer(&w.db, &val, T0);
+    let add = block_on(viewer.add_talk(&w.idea, Some("k"), &said("t", "b"))).expect_err("add");
+    let delete = block_on(viewer.delete_talk(&w.idea, &id)).expect_err("delete");
+    assert_eq!((add.status, delete.status), (403, 403));
+}
+
+#[test]
+fn a_talks_row_never_changes_but_to_lose_its_words() {
+    let w = World::new();
+    let ann = writer(&w.db, &w.ann, T0);
+    block_on(ann.add_talk(&w.idea, Some("k"), &said("t", "b"))).expect("add");
+    for sql in [
+        "UPDATE idea_talks SET body = 'other'",
+        "UPDATE idea_talks SET deleted_by = 'usr_ann', deleted_at_ms = 1",
+        "UPDATE idea_talks SET title = '', body = '', deleted_by = 'usr_ann', \
+         deleted_at_ms = 1, idea_id = 'x'",
+        "DELETE FROM idea_talks",
+    ] {
+        block_on(w.db.execute(sql, &[])).expect_err(sql);
+    }
+}
