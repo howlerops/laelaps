@@ -1,4 +1,4 @@
-// M7-013: the step a task is on, worked out in a fixed order from what the page already knows,
+// M7-018: the step a task is on, worked out in a fixed order from what the page already knows,
 // so its page always names what is going on, for every message and not only the first. Each
 // step has a time limit; past it the line says what is wrong and offers what to do.
 //

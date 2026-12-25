@@ -1,4 +1,4 @@
-// M7-013: the task's current step, worked out from what the page knows, in a fixed order, with a
+// M7-018: the task's current step, worked out from what the page knows, in a fixed order, with a
 // limit for each step past which the page says what is wrong.
 import { expect, test } from "nsh/test";
 import { currentStep, lasted, type StepInput } from "../progress";

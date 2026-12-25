@@ -51,7 +51,7 @@ export function Session(props: { id: string }) {
     socket?.close();
   });
   const path = (rest: string) => `/v1/threads/${encodeURIComponent(props.id)}${rest}`;
-  // M7-013: the page opens from the last copy of the task saved on this device, then the
+  // M7-018: the page opens from the last copy of the task saved on this device, then the
   // subscription brings what came since (after its last seq).
   const cacheKey = () => `laelaps.task.${session()?.user?.id ?? "me"}.${props.id}`;
   let savedSeq = 0;
@@ -281,7 +281,7 @@ export function Session(props: { id: string }) {
   }, 4000);
   cleanup(() => clearInterval(readyTimer));
   const lastRun = () => model().items.filter((item) => item.kind === "run").at(-1);
-  // M7-013: the step the task is on, from what the page knows, with a clock while one is open.
+  // M7-018: the step the task is on, from what the page knows, with a clock while one is open.
   const now = signal(Date.now());
   const clock = setInterval(() => now.set(Date.now()), 1000);
   cleanup(() => clearInterval(clock));
@@ -643,7 +643,7 @@ export function Session(props: { id: string }) {
 }
 
 /** Cloud work before its agent begins: what has happened so far, from what the hub says. */
-/** The task's current step (M7-013): what it is, for how long, and past its limit what is wrong. */
+/** The task's current step (M7-018): what it is, for how long, and past its limit what is wrong. */
 export function StepLine(props: { step: Step; now: number; busy: boolean; onRetry: (s: Step) => void }) {
   const label = () => (props.step.retry === "send" ? "Send again" : props.step.retry === "wake" ? "Wake it again" : "Stop the task");
   return (

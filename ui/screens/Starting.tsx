@@ -13,14 +13,14 @@ import { GettingReady } from "./Session";
 
 /** The task being started: its words and agent, for the page, and the reason when it failed. */
 export const launching = signal<{ prompt: string; agent: AgentId; title: string; at?: number } | null>(null);
-/** How long a start may take here before the page says it is slow (M7-013). */
+/** How long a start may take here before the page says it is slow (M7-018). */
 export const START_LIMIT_MS = 45_000;
 /** Why the last start did not go through, for New task to show above Start. */
 export const launchError = signal("");
 
 /** Sends the create and shows the task's page at once; `onFail` reads the hub's refusal. */
 export async function launch(body: WorkspaceBody, onFail: (error: unknown) => string): Promise<void> {
-  // A second tap while one start is on its way makes no second task (M7-013).
+  // A second tap while one start is on its way makes no second task (M7-018).
   if (launching()) return;
   launchError.set("");
   launching.set({ prompt: body.task?.prompt ?? "", agent: (body.task?.agent ?? "teumi") as AgentId, title: body.name, at: Date.now() });

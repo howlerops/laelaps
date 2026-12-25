@@ -16,7 +16,7 @@ export type Item = {
   kind: string;
   key: string;
   seq: number;
-  /** The task it belongs to, and when it first came (M7-013, for the task's current step). */
+  /** The task it belongs to, and when it first came (M7-018, for the task's current step). */
   taskId?: string;
   at?: string;
   text?: string;
@@ -62,7 +62,7 @@ export type Transcript = {
   states: Record<string, unknown>;
   /** The task that is running (Stop cancels it), as web/src/composer.js's TaskTracker keeps it. */
   task: string | null;
-  /** When the newest event came (M7-013). */
+  /** When the newest event came (M7-018). */
   lastAt?: string;
 };
 
