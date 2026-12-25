@@ -19,7 +19,9 @@
 // (`FreshTokens`, per grant, never stored or logged) and injects the fresh one. A token past its
 // expiry is never injected: the request gets 503 until a refresh, a wake or a new start.
 
+import { gunzipSync } from "node:zlib";
 import { placeholderOf, readTokenBody, refusal } from "./borrow";
+import { checkApiBody, checkReceivePack, needsCheck, refusalText, type Finding } from "./pushguard";
 import {
   BORROW_BODY_LIMIT,
   BORROW_PREFIX,
@@ -42,6 +44,11 @@ export interface Outbound {
    * and workspace id. Its placeholder refreshes go to that DO; the placeholder goes nowhere else.
    */
   borrow?: { source: string; id: string };
+  /**
+   * The credential check on pushes and GitHub API bodies (M4-014d, pushguard.ts). On unless the
+   * start said `false`.
+   */
+  pushCheck?: boolean;
 }
 
 /** The props of the `Egress` entrypoint: runtime memory only, never visible to the container. */
@@ -67,7 +74,11 @@ export interface EgressLog {
     | "credential_unavailable"
     | "credential_expired"
     | "refresh_failed"
-    | "borrowed_elsewhere";
+    | "borrowed_elsewhere"
+    | "credential_in_push"
+    | "push_unreadable";
+  /** For `credential_in_push`: what kind of credential or file (never its value). */
+  found?: string;
   /** For `egress_borrow`: the status the source answered (never its body). */
   status?: number;
   binding?: string;
@@ -420,9 +431,48 @@ async function borrowed(
   return new Response(answer.body, { status: answer.status, headers: { "content-type": answer.contentType } });
 }
 
+/**
+ * Hosts whose plain-HTTP requests from the sandbox go on as HTTPS (M4-014c). Teumi's own TLS
+ * client does not complete a handshake with the workspace's HTTPS intercept, so the runner points
+ * it at `http://api.anthropic.com`; that leg ends at this handler, on the same machine, and only
+ * HTTPS leaves it. Plain HTTP to these hosts never goes out as plain HTTP.
+ */
+export const UPGRADE_TO_HTTPS: ReadonlySet<string> = new Set(["api.anthropic.com"]);
+
+/** `request` with its URL moved to `https:` on the default port, everything else kept. */
+function upgraded(request: Request, url: URL): Request {
+  const secure = new URL(url.toString());
+  secure.protocol = "https:";
+  secure.port = "";
+  return new Request(secure.toString(), request);
+}
+
+/** Reads a body to check (M4-014d) and gives back a request that still carries it. */
+async function checkBody(
+  request: Request,
+  kind: "pack" | "api",
+): Promise<{ request: Request; refuse?: string; found?: Finding }> {
+  const bytes = new Uint8Array(await request.arrayBuffer());
+  const again = new Request(request, { body: bytes.length > 0 ? bytes : null });
+  if (bytes.length === 0) return { request: again };
+  let found: Finding | null;
+  try {
+    const encoding = (request.headers.get("content-encoding") ?? "").toLowerCase();
+    const plain = encoding === "gzip" ? new Uint8Array(gunzipSync(bytes)) : bytes;
+    found = kind === "pack" ? checkReceivePack(plain) : checkApiBody(new TextDecoder().decode(plain));
+  } catch (error) {
+    return { request: again, refuse: refusalText(null, error instanceof Error ? error.message : String(error)) };
+  }
+  return found ? { request: again, refuse: refusalText(found), found } : { request: again };
+}
+
 /** Handles one request from the sandbox. */
 export async function handleEgress(request: Request, props: EgressProps, deps: EgressDeps): Promise<Response> {
-  const url = new URL(request.url);
+  let url = new URL(request.url);
+  if (url.protocol === "http:" && UPGRADE_TO_HTTPS.has(url.hostname.toLowerCase())) {
+    request = upgraded(request, url);
+    url = new URL(request.url);
+  }
   const host = url.hostname.toLowerCase();
   const path = url.pathname;
   const base = { workspace: props.workspace, method: request.method, host, path };
@@ -438,6 +488,16 @@ export async function handleEgress(request: Request, props: EgressProps, deps: E
     const handled = await borrowed(request, url, host, { ...props, borrow: props.borrow }, deps, base);
     if (handled instanceof Response) return handled;
     request = handled;
+  }
+  const checking = props.pushCheck !== false ? needsCheck(host, request.method, path) : null;
+  if (checking) {
+    const checked = await checkBody(request, checking);
+    if (checked.refuse !== undefined) {
+      const reason = checked.found ? "credential_in_push" : "push_unreadable";
+      deps.log({ event: "egress_denied", ...base, reason, ...(checked.found ? { found: checked.found.kind } : {}) });
+      return new Response(checked.refuse, { status: 403, headers: { "content-type": "text/plain; charset=utf-8" } });
+    }
+    request = checked.request;
   }
   const hostRules = props.rules.filter((r) => r.host === host);
   const headers = new Headers(request.headers);

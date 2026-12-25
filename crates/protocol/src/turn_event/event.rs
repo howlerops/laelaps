@@ -781,6 +781,8 @@ pub struct Presence {
 ///   `value` `{task_id?, repo, number, url, draft}` (turn-event.md §4.8).
 /// - [`Custom::PR_FAILED`]: a sandbox runner could not push or open a task's pull request for a
 ///   repo (M1A-017a), with `value` `{task_id?, repo, reason}`, the reason one short scrubbed line.
+/// - [`Custom::PR_UNCHANGED`]: a run finished with nothing to review in a repo, so no pull request
+///   (M7-012e), with `value` `{task_id?, repo}`.
 /// - [`Custom::CHECKPOINT_FAILED`]: a sandbox runner could not checkpoint a turn (M1A-012), with
 ///   `value` `{task_id, turn, label, message}`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -795,6 +797,8 @@ impl Custom {
     pub const PR_OPENED: &'static str = "pr_opened";
     /// A repo's pull request flow failed: nothing was opened for it (M1A-017a).
     pub const PR_FAILED: &'static str = "pr_failed";
+    /// A run finished with no change to review in a repo: no pull request (M7-012e).
+    pub const PR_UNCHANGED: &'static str = "pr_unchanged";
     /// A turn's checkpoint (shadow commit or backup) failed; the turn itself did not (M1A-012).
     pub const CHECKPOINT_FAILED: &'static str = "checkpoint_failed";
 }
