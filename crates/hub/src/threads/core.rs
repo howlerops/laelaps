@@ -1012,6 +1012,8 @@ impl<S: ThreadStore> ThreadCore<S> {
         info.insert("machine_id".to_owned(), json!(body.machine_id));
         info.insert("agent".to_owned(), json!(body.agent));
         info.insert("workspace".to_owned(), json!(body.workspace));
+        // A thread that names none asks; a cloud workspace's is named by the route or the launch
+        // (`workspaces::no_questions`, M4-014a).
         let permission_mode = body.permission_mode.unwrap_or_else(|| "default".to_owned());
         info.insert("permission_mode".to_owned(), json!(permission_mode));
         if let Some(title) = body.title {

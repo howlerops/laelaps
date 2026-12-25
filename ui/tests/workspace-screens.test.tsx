@@ -2,7 +2,7 @@
 // (state, Wake, its pull request, the agents' own sign-ins), the first visit (Setup), New task (the
 // request it sends, its lines, the sign-ins with the sign-in workspace made, started and its two
 // steps opened and come back from, M7-012c; the queue on 429; the repo picker, M6-001c), a task
-// started straight from the home, and the terminal's ticket. The terminal's WebSocket is not stubbed: ui/tests/workspaces.test.ts checks
+// opened from the home with its words (M7-012e), and the terminal's ticket. The terminal's WebSocket is not stubbed: ui/tests/workspaces.test.ts checks
 // what it shows and sends.
 import { expect, open, test } from "nsh/test";
 
@@ -276,13 +276,21 @@ test("the first visit can be skipped, and New task then asks for the sign-in in 
   expect(app.accessibility("id:row-repo-1")?.label).toBe("Repo: acme/site");
 });
 
-test("a task starts straight from the home once a repo is known, and opens", async () => {
+test("the home's Start opens New task with the words, and its Start opens the task", async () => {
   const created = { status: 201, body: { workspace: made, runner: {}, thread_id: "th_new", task_id: "tk_1" } };
   const last = JSON.stringify({ repo: "acme/site", branch: "main", agent: "teumi", claudeKey: false });
   const app = await open("../App.tsx", { ...phone({ [`POST ${HUB}/v1/workspaces`]: created }), storage: { ...storage, "laelaps.tasks.last": last } });
   await app.waitUntil(() => app.accessibility("id:task-options")?.label === "Repo: acme/site. Change");
   await app.type("id:home-prompt", "Fix the footer");
   await app.press("id:home-start");
+  // M7-012e: the full page first, with the words, the repo and the agent; nothing is sent yet.
+  await app.waitFor("id:new-workspace-page");
+  await app.waitFor("text:Fix the footer");
+  expect(app.accessibility("id:row-repo-1")?.label).toBe("Repo: acme/site");
+  expect(app.accessibility("id:row-agent")?.label).toBe("Agent: Teumi");
+  await signinSays(app, "claude", "Claude: Connected");
+  expect(posts(app, "/v1/workspaces").length).toBe(0);
+  await app.press("id:workspace-create");
   await app.waitFor("id:standing");
   const sent = posts(app, "/v1/workspaces");
   expect(sent.length).toBe(1);
@@ -303,6 +311,30 @@ test("with no repo known, the home's words wait on New task, and nothing is sent
   await app.waitFor("id:repo-1");
   await signinSays(app, "claude", "Claude: Connected");
   expect(posts(app, "/v1/workspaces").length).toBe(0);
+});
+
+test("a slash command after other words gets a one-line hint; one at the start does not", async () => {
+  const app = await open("../App.tsx", phone());
+  await toNewTask(app);
+  await app.type("id:workspace-prompt", "Just do a simple /init");
+  await app.waitFor("text:Commands like /init only run when the task starts with them.");
+  await app.type("id:workspace-prompt", "/init");
+  await app.waitUntil(() => !app.shows("id:command-hint"));
+});
+
+test("a refused start comes back to the form as it was, with why", async () => {
+  const refused = { status: 400, body: { error: "invalid_request", message: "the repo acme/site is not one this account can reach" } };
+  const app = await open("../App.tsx", phone({ [`POST ${HUB}/v1/workspaces`]: refused }));
+  await toNewTask(app);
+  await signinSays(app, "claude", "Claude: Connected");
+  await typeIn(app, "repo-1", "acme/site");
+  await app.type("id:workspace-prompt", "Fix the footer");
+  await app.press("id:workspace-create");
+  await app.waitFor("id:new-workspace-message");
+  expect(app.shows("id:new-workspace-page")).toBe(true);
+  expect(app.accessibility("id:row-repo-1")?.label).toBe("Repo: acme/site");
+  await app.waitFor("text:Fix the footer");
+  expect(posts(app, "/v1/workspaces").length).toBe(1);
 });
 
 test("Your computer: its sign-ins, the copies and the person's own computers", async () => {

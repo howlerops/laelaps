@@ -155,6 +155,13 @@ RUN test -n "${SM_SHA256}" \
  && /usr/local/bin/sm --version \
  && /usr/local/bin/laelaps --version
 
+# M4-014d: the commit check for every repo in the workspace (system git config, root-owned): it
+# refuses a commit that adds a sign-in, key or private dotfile, then runs the repo's own hook.
+# The outbound handler checks every push to GitHub again, outside the container.
+COPY git-hooks/pre-commit /usr/local/share/laelaps/git-hooks/pre-commit
+RUN chmod 0755 /usr/local/share/laelaps/git-hooks/pre-commit \
+ && git config --system core.hooksPath /usr/local/share/laelaps/git-hooks
+
 ENV HOME=/home/runner SM_STATE_DIR=/home/runner/.sm SM_WORKSPACE=/workspace
 WORKDIR /workspace
 USER runner

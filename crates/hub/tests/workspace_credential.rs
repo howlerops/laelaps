@@ -214,6 +214,8 @@ struct Workspace {
     inner: FakeWorkspace,
     fail_start: bool,
     refuse_image: bool,
+    /// Wakes still to fail before one goes through (M0-011c).
+    wake_failures: std::cell::Cell<u32>,
 }
 
 impl WorkspaceControl for Workspace {
@@ -249,6 +251,13 @@ impl WorkspaceControl for Workspace {
             return Err(hub::workspace_do::WorkspaceError::new(
                 hub::workspace_do::ErrorCode::SandboxError,
                 "no capacity",
+            ));
+        }
+        if self.wake_failures.get() > 0 {
+            self.wake_failures.set(self.wake_failures.get() - 1);
+            return Err(hub::workspace_do::WorkspaceError::new(
+                hub::workspace_do::ErrorCode::SandboxError,
+                "ENOENT restore /home/harness/.config/laelaps/claude-driven",
             ));
         }
         self.inner.wake(req).await
@@ -308,6 +317,7 @@ fn workspace() -> Workspace {
         inner: FakeWorkspace::new(),
         fail_start: false,
         refuse_image: false,
+        wake_failures: std::cell::Cell::new(0),
     }
 }
 
@@ -764,6 +774,53 @@ fn a_failed_wake_revokes_the_new_credential() {
     assert_eq!(error.status, 502);
     let machine_id = sandbox_machine_id("org_acme", "ws_1");
     assert!(!machine_row(&db, &machine_id)["revoked_at"].is_null());
+    assert!(ws.inner.asleep());
+}
+
+#[test]
+fn a_wake_that_fails_once_is_tried_again_and_goes_through() {
+    let db = seeded();
+    let machines = Machines::default();
+    let ws = workspace();
+    start(&db, &machines, &ws, None);
+    ws.inner.sleep();
+    ws.wake_failures.set(1);
+    let woken = wake(&db, &machines, &ws, NOW + 1_000).expect("the second try wakes it");
+    assert_eq!(woken.wake["state"], json!("running"));
+    let machine_id = sandbox_machine_id("org_acme", "ws_1");
+    assert!(machine_row(&db, &machine_id)["revoked_at"].is_null());
+    let failed = block_on(db.query(
+        "SELECT action FROM audit_log WHERE action = 'workspace.wake_failed'",
+        &[],
+    ))
+    .unwrap();
+    assert!(failed.is_empty(), "{failed:?}");
+}
+
+#[test]
+fn a_wake_that_fails_twice_is_recorded_with_its_reason() {
+    let db = seeded();
+    let machines = Machines::default();
+    let ws = workspace();
+    start(&db, &machines, &ws, None);
+    ws.inner.sleep();
+    ws.wake_failures.set(2);
+    let error = wake(&db, &machines, &ws, NOW + 1_000).expect_err("both tries fail");
+    assert_eq!(error.status, 502);
+    let rows = block_on(db.query(
+        "SELECT target_id, detail_json FROM audit_log WHERE action = 'workspace.wake_failed'",
+        &[],
+    ))
+    .unwrap();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let detail: serde_json::Value =
+        serde_json::from_str(rows[0]["detail_json"].as_str().unwrap()).unwrap();
+    assert_eq!(detail["workspace_id"], json!("ws_1"));
+    assert_eq!(detail["attempts"], json!(2));
+    assert_eq!(
+        detail["error"],
+        json!("ENOENT restore /home/harness/.config/laelaps/claude-driven")
+    );
     assert!(ws.inner.asleep());
 }
 
