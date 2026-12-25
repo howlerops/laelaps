@@ -5,7 +5,7 @@
 use serde_json::{Value, json};
 
 use crate::token::{self, TokenError};
-use crate::tools::{self, Backend, Caller, Limits};
+use crate::tools::{self, Backend, BackendError, Caller, Limits};
 
 /// Protocol versions this server speaks, newest first.
 pub const PROTOCOL_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26"];
@@ -196,7 +196,13 @@ impl<B: Backend> FleetServer<B> {
         let result = match method {
             "initialize" => Ok(initialize(&params)),
             "ping" => Ok(json!({})),
-            "tools/list" => Ok(json!({ "tools": tools::definitions() })),
+            "tools/list" => {
+                let mut all = tools::definitions();
+                if let Some(all) = all.as_array_mut() {
+                    all.extend(self.backend.more_tools(caller).await);
+                }
+                Ok(json!({ "tools": all }))
+            }
             "tools/call" => self.tools_call(caller, &params).await,
             other => Err((METHOD_NOT_FOUND, format!("no method {other}"))),
         };
@@ -214,13 +220,17 @@ impl<B: Backend> FleetServer<B> {
         let Some(name) = params.get("name").and_then(Value::as_str) else {
             return Err((INVALID_PARAMS, "params.name is required".into()));
         };
-        if !tools::definitions()
-            .as_array()
-            .is_some_and(|all| all.iter().any(|t| t["name"] == name))
-        {
-            return Err((INVALID_PARAMS, format!("no tool named {name}")));
-        }
         let arguments = params.get("arguments").cloned().unwrap_or(Value::Null);
+        let own = tools::definitions()
+            .as_array()
+            .is_some_and(|all| all.iter().any(|t| t["name"] == name));
+        if !own {
+            return match self.call_more(caller, name, &arguments).await {
+                Ok(Some(result)) => Ok(result),
+                Ok(None) => Err((INVALID_PARAMS, format!("no tool named {name}"))),
+                Err(error) => Ok(tool_error(&error.code, &error.message)),
+            };
+        }
         Ok(
             match tools::call(&mut self.backend, self.limits, caller, name, &arguments).await {
                 Ok(value) => json!({
@@ -228,14 +238,28 @@ impl<B: Backend> FleetServer<B> {
                     "structuredContent": value,
                     "isError": false,
                 }),
-                Err(error) => json!({
-                    "content": [{"type": "text", "text": format!("{}: {}", error.code, error.message)}],
-                    "structuredContent": {"error": {"code": error.code, "message": error.message}},
-                    "isError": true,
-                }),
+                Err(error) => tool_error(&error.code, &error.message),
             },
         )
     }
+
+    async fn call_more(
+        &mut self,
+        caller: &Caller,
+        name: &str,
+        arguments: &Value,
+    ) -> Result<Option<Value>, BackendError> {
+        let caller = self.backend.resolve_caller(caller.clone()).await?;
+        self.backend.call_more(&caller, name, arguments).await
+    }
+}
+
+fn tool_error(code: &str, message: &str) -> Value {
+    json!({
+        "content": [{"type": "text", "text": format!("{code}: {message}")}],
+        "structuredContent": {"error": {"code": code, "message": message}},
+        "isError": true,
+    })
 }
 
 fn initialize(params: &Value) -> Value {

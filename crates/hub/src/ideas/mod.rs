@@ -9,6 +9,8 @@
 //!   written, never trimmed or reworded.
 //! - A person can delete the words of one version, or a whole idea, for good: the text leaves the
 //!   tables, and who deleted it and when stays. No agent can: the routes take a person's session.
+//! - What somebody said about an idea is pasted in beside its page as a talk ([`talks`]).
+//! - A task about an idea has tools of its own to work on that one idea ([`agent`]).
 //! - An idea belongs to an org: `viewer` reads, `member` and up write, each with the same rights
 //!   over every idea. Another org's idea is `404`.
 //!
@@ -24,10 +26,17 @@ use crate::auth::token::{hash_token, new_id};
 use crate::db::{Db, DbError, Param, Role, Row, int, opt_text, text};
 use crate::threads::{ApiError, valid_idempotency_key};
 
+pub mod agent;
+#[cfg(target_arch = "wasm32")]
+pub mod agent_routes;
+pub mod ask;
 #[cfg(target_arch = "wasm32")]
 pub mod routes;
+mod speech;
+pub mod talks;
 #[cfg(test)]
 mod tests;
+pub mod thoughts;
 
 /// The var that turns ideas on (`1`), on the A2A Worker.
 pub const SWITCH_VAR: &str = "IDEAS";
@@ -42,7 +51,7 @@ pub const PAGE: usize = 200;
 const FROM_NEWEST: i64 = 1 << 53;
 
 /// A version's columns but its body, which the lists leave out.
-const COLUMNS: &str = "v.seq, v.id, v.idea_id, v.number, v.base, v.title, v.user_id, \
+const COLUMNS: &str = "v.seq, v.id, v.idea_id, v.number, v.base, v.title, v.user_id, v.agent, \
      u.display_name AS by_name, v.created_at_ms, v.deleted_by, v.deleted_at_ms, \
      d.display_name AS deleted_by_name, i.created_by, i.created_at_ms AS idea_created_at_ms";
 /// Nothing of a deleted idea is ever read.
@@ -62,6 +71,11 @@ fn failed(error: DbError) -> ApiError {
     ApiError::internal(format!("ideas: {error}"))
 }
 
+/// An id that is always the same for the same parts: a retry finds what the first try made.
+fn derived(prefix: &str, parts: &[&str]) -> String {
+    format!("{prefix}_{}", &hash_token(&parts.join("\0"))[..32])
+}
+
 fn no_such_idea() -> ApiError {
     ApiError::not_found("no such idea")
 }
@@ -73,10 +87,12 @@ fn words_json(row: &Row) -> Result<Map<String, Value>, DbError> {
     if row.contains_key("body") {
         out.insert("body".into(), text(row, "body")?.into());
     }
-    out.insert(
-        "by".into(),
-        json!({ "id": text(row, "user_id")?, "name": text(row, "by_name")? }),
-    );
+    let mut by = json!({ "id": text(row, "user_id")?, "name": text(row, "by_name")? });
+    // An agent wrote it, for that person.
+    if let Some(agent) = opt_text(row, "agent")? {
+        by["agent"] = agent.into();
+    }
+    out.insert("by".into(), by);
     Ok(out)
 }
 
@@ -210,6 +226,28 @@ pub async fn version(
     version_json(&row).map_err(failed)
 }
 
+/// A title as one line.
+fn one_line(title: &str) -> String {
+    title.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn no_key() -> ApiError {
+    ApiError::new(
+        400,
+        "idempotency_key_required",
+        "send an Idempotency-Key header (1-128 characters of [A-Za-z0-9_:.-])",
+    )
+}
+
+/// A repeated `Idempotency-Key` with other words than the first time.
+fn other_words() -> ApiError {
+    ApiError::new(
+        422,
+        "idempotency_mismatch",
+        "this Idempotency-Key was already used, with other words",
+    )
+}
+
 /// The title and page a request sends, checked. A title is one line; the page is kept to the letter.
 fn words(body: &Map<String, Value>) -> Result<(String, String), ApiError> {
     let field = |name: &str| match body.get(name) {
@@ -218,10 +256,7 @@ fn words(body: &Map<String, Value>) -> Result<(String, String), ApiError> {
             "{name} must be a string"
         ))),
     };
-    let title = field("title")?
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
+    let title = one_line(field("title")?);
     if title.is_empty() || title.chars().count() > TITLE_MAX_CHARS {
         return Err(ApiError::invalid_request(format!(
             "title must be 1-{TITLE_MAX_CHARS} characters"
@@ -279,16 +314,17 @@ impl<D: Db> Writer<'_, D> {
         base: i64,
         title: &str,
         body: &str,
+        agent: Option<&str>,
     ) -> Result<Option<String>, ApiError> {
         let version_id = new_id("idv")?;
         let added = self
             .db
             .execute(
                 "INSERT INTO idea_versions \
-                 (id, idea_id, number, base, title, body, user_id, created_at_ms) \
+                 (id, idea_id, number, base, title, body, user_id, created_at_ms, agent) \
                  SELECT ?1, ?2, \
                  (SELECT COALESCE(MAX(number), 0) + 1 FROM idea_versions WHERE idea_id = ?2), \
-                 ?3, ?4, ?5, ?6, ?7 WHERE ?3 = \
+                 ?3, ?4, ?5, ?6, ?7, ?8 WHERE ?3 = \
                  (SELECT COALESCE(MAX(number), 0) FROM idea_versions \
                  WHERE idea_id = ?2 AND deleted_at_ms IS NULL) \
                  AND EXISTS (SELECT 1 FROM ideas WHERE id = ?2 AND deleted_at_ms IS NULL) \
@@ -301,6 +337,7 @@ impl<D: Db> Writer<'_, D> {
                     body.into(),
                     self.caller.user_id.as_str().into(),
                     self.now_ms.into(),
+                    Param::opt(agent),
                 ],
             )
             .await
@@ -318,13 +355,7 @@ impl<D: Db> Writer<'_, D> {
         self.caller.require(Role::Member)?;
         let key = key
             .filter(|key| valid_idempotency_key(key))
-            .ok_or_else(|| {
-                ApiError::new(
-                    400,
-                    "idempotency_key_required",
-                    "send an Idempotency-Key header (1-128 characters of [A-Za-z0-9_:.-])",
-                )
-            })?;
+            .ok_or_else(no_key)?;
         let (title, page) = words(body)?;
         let (org, user) = (&self.caller.org_id, &self.caller.user_id);
         let id = format!(
@@ -344,7 +375,7 @@ impl<D: Db> Writer<'_, D> {
             )
             .await
             .map_err(failed)?;
-        if self.add(&id, 0, &title, &page).await?.is_some() {
+        if self.add(&id, 0, &title, &page, None).await?.is_some() {
             self.audit("idea.create", &id, json!({ "version": 1 }))
                 .await?;
         }
@@ -353,11 +384,7 @@ impl<D: Db> Writer<'_, D> {
             .ok_or_else(no_such_idea)?;
         let first = idea_json(&first).map_err(failed)?;
         if !says(&first, &title, &page) {
-            return Err(ApiError::new(
-                422,
-                "idempotency_mismatch",
-                "this Idempotency-Key already made an idea, and these are not its first words",
-            ));
+            return Err(other_words());
         }
         Ok(first)
     }
@@ -382,15 +409,7 @@ impl<D: Db> Writer<'_, D> {
         if says(&now, &title, &page) {
             return Ok(Saved::Kept(now));
         }
-        if let Some(version_id) = self.add(id, base, &title, &page).await? {
-            // Its own words, never what someone saved right after: a client that took their version
-            // number for its own would then save over words it never showed.
-            let saved = one(self.db, "v.id = ?", &[version_id.as_str().into()])
-                .await?
-                .ok_or_else(no_such_idea)?;
-            let saved = idea_json(&saved).map_err(failed)?;
-            self.audit("idea.save", id, json!({ "version": saved["version"] }))
-                .await?;
+        if let Some(saved) = self.next(id, base, &title, &page, None).await? {
             return Ok(Saved::Kept(saved));
         }
         // Read again: the save that came first may be newer than `now`.
@@ -405,6 +424,74 @@ impl<D: Db> Writer<'_, D> {
             "kept": kept,
             "idea": now,
         })))
+    }
+
+    /// [`Self::add`], and the idea as the new version left it.
+    async fn next(
+        &self,
+        id: &str,
+        base: i64,
+        title: &str,
+        page: &str,
+        agent: Option<&str>,
+    ) -> Result<Option<Value>, ApiError> {
+        let Some(version_id) = self.add(id, base, title, page, agent).await? else {
+            return Ok(None);
+        };
+        // Its own words, never what someone saved right after: a client that took their version
+        // number for its own would then save over words it never showed.
+        let saved = one(self.db, "v.id = ?", &[version_id.as_str().into()])
+            .await?
+            .ok_or_else(no_such_idea)?;
+        let saved = idea_json(&saved).map_err(failed)?;
+        let mut detail = json!({ "version": saved["version"] });
+        if let Some(agent) = agent {
+            detail["agent"] = agent.into();
+        }
+        self.audit("idea.save", id, detail).await?;
+        Ok(Some(saved))
+    }
+
+    /// Saves what `agent` wrote for the caller over version `base` (IDEA-004), marked as its work.
+    /// Over any version but the newest it is refused, and nothing is kept: the agent reads the
+    /// page again and has not lost a thing. It never empties a page.
+    pub async fn save_as(
+        &self,
+        id: &str,
+        agent: &str,
+        read: Option<i64>,
+        body: &Map<String, Value>,
+    ) -> Result<Value, ApiError> {
+        self.caller.require(Role::Member)?;
+        let now = get(self.db, self.caller, id).await?;
+        let mut body = body.clone();
+        body.entry("title").or_insert_with(|| now["title"].clone());
+        let base = body.get("base").and_then(Value::as_i64).ok_or_else(|| {
+            ApiError::invalid_request("base is the version of the page you changed, from idea_read")
+        })?;
+        let (title, page) = words(&body)?;
+        if page.trim().is_empty() {
+            return Err(ApiError::invalid_request(
+                "body is the whole page, and it is empty",
+            ));
+        }
+        if says(&now, &title, &page) {
+            return Ok(now);
+        }
+        // Only over words the agent was given: a version it merely knows the number of may hold
+        // what somebody wrote since.
+        let saved = match read == Some(base) {
+            true => self.next(id, base, &title, &page, Some(agent)).await?,
+            false => None,
+        };
+        saved.ok_or_else(|| {
+            ApiError::new(
+                409,
+                "conflict",
+                "the page changed since the version you read, so nothing was saved; read the idea \
+                 again, work your changes into what it says now, and save over that version",
+            )
+        })
     }
 
     /// Keeps the words of a refused save as a version without a number, once however often the

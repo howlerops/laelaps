@@ -306,10 +306,9 @@ web app with `?safe` and resets it, or runs `laelaps ui reset`; from `crates/hub
 same for a user id (`wrangler d1 execute DB --remote --env production --command "DELETE FROM
 ui_profiles WHERE user_id = '…'"`), which sends that person's apps back to the defaults.
 
-Ideas (client-api.md §5.21, migration 0053 `ideas` and `idea_versions`): off until `IDEAS = "1"` is set
-in `[env.production.vars]` of `crates/a2a-worker/wrangler.toml` and deployed; every `/v1/ideas` route is
-a `404` until then. Turning it off again hides the ideas
-and keeps them.
+Ideas (client-api.md §5.21, migrations 0053 to 0057): on while `IDEAS = "1"` in
+`[env.production.vars]` of `crates/a2a-worker/wrangler.toml`. With `"0"`, deployed, every `/v1/ideas`
+route is a `404` and the app shows nothing of them. Turning it off hides the ideas and keeps them.
 A person deletes the words of one version, or a whole idea, with the `DELETE` routes; the row stays with
 who did it and when, and the table refuses any other change (triggers `idea_versions_only_wiped` and
 `idea_versions_no_delete`). D1 Time Travel can still bring deleted words back for 30 days (7 on
