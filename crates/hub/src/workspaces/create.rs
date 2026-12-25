@@ -23,7 +23,7 @@ pub const EGRESS_LIMIT: usize = 64;
 const NAME_MAX: usize = 64;
 const COLUMNS: &str = "id, org_id, name, status, instance, egress, run_state, queued_at, \
     image_tag, created_at, repos, launch_thread_id, owner_user_id, login_from, borrows_chatgpt, \
-    copies_setup, EXISTS (SELECT 1 FROM workspace_credentials c WHERE c.org_id = workspaces.org_id \
+    copies_setup, fork_from, EXISTS (SELECT 1 FROM workspace_credentials c WHERE c.org_id = workspaces.org_id \
     AND c.workspace_id = workspaces.id AND c.host = 'api.anthropic.com') AS claude_api_key";
 
 fn db_failure(error: DbError) -> ApiError {
@@ -227,6 +227,9 @@ fn to_json(row: &crate::db::Row) -> Value {
         "borrows_chatgpt": super::login::flag(row.get("borrows_chatgpt")),
         // Whether each start also copies that workspace's settings files (M4-008d).
         "copies_setup": super::login::flag(row.get("copies_setup")),
+        // The workspace this one is a fork of (M4-013a): each start copies its project files and
+        // kept tools first. Null: not a fork.
+        "fork_from": row.get("fork_from"),
         // Whether it runs Claude models on a Claude API key bound on api.anthropic.com, and so
         // never on the Claude plan's sign-in (M4-009d).
         "claude_api_key": super::login::flag(row.get("claude_api_key")),
@@ -438,6 +441,11 @@ where
             .iter()
             .any(|(_, binding)| binding.host() == super::claude_key::ANTHROPIC_HOST),
     )?;
+    // M4-013a: a fork of another of the caller's workspaces starts with its files.
+    let fork_from = super::login::parse_fork(body.get("fork_from"))?;
+    if let Some(source) = &fork_from {
+        super::login::owned_fork_source(db, caller, source).await?;
+    }
     // M4-009b: a source with a ChatGPT sign-in lends it too.
     let borrows_chatgpt = login_from.is_some() && logins.is_some_and(|k| k.chatgpt);
     let copies_claude = login_from.is_some() && logins.is_none_or(|k| k.claude);
@@ -490,9 +498,9 @@ where
     db.execute(
         "INSERT INTO workspaces (id, org_id, name, kind, owner_user_id, instance, egress, \
          run_state, queued_at, repos, pending_task, login_from, borrows_chatgpt, copies_setup, \
-         public_repos) \
+         public_repos, fork_from) \
          VALUES (?, ?, ?, 'cloud', ?, ?, ?, 'queued', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?, ?, \
-         ?, ?, ?, ?)",
+         ?, ?, ?, ?, ?)",
         &[
             workspace_id.into(),
             caller.org_id.as_str().into(),
@@ -506,6 +514,7 @@ where
             Param::Int(i64::from(borrows_chatgpt)),
             Param::Int(i64::from(copies_setup)),
             Param::Int(i64::from(public_repos)),
+            fork_from.clone().map_or(Param::Null, Param::Text),
         ],
     )
     .await
@@ -546,6 +555,7 @@ where
                 "login_from": login_from,
                 "borrows_chatgpt": borrows_chatgpt,
                 "copies_setup": copies_setup,
+                "fork_from": fork_from,
             }),
         ),
     )
@@ -571,6 +581,7 @@ where
         login_from,
         borrow_chatgpt: borrows_chatgpt,
         copy_setup: copies_setup,
+        fork_from,
     };
     admit_and_start(
         db, machines, workspace, caller, run, limits, sources, now_ms, request_id,
@@ -639,6 +650,20 @@ where
             .await
             .map_err(|error| ApiError::new(409, "invalid_state", error.message))?;
     }
+    // A fork copies its source's files again at each start (M4-013a): the owner's to start too.
+    let fork_from = text("fork_from");
+    if let Some(source) = &fork_from {
+        if text("owner_user_id").as_deref() != Some(caller.user_id.as_str()) {
+            return Err(ApiError::new(
+                403,
+                "forbidden",
+                "only the workspace's owner may start it: it starts with that person's own files",
+            ));
+        }
+        super::login::owned_fork_source(db, caller, source)
+            .await
+            .map_err(|error| ApiError::new(409, "invalid_state", error.message))?;
+    }
     let run = Run {
         workspace_id,
         instance: admission::parse_instance(&text("instance").unwrap_or_default()),
@@ -648,6 +673,7 @@ where
         borrow_chatgpt: login_from.is_some() && super::login::flag(row.get("borrows_chatgpt")),
         copy_setup: login_from.is_some() && super::login::flag(row.get("copies_setup")),
         login_from,
+        fork_from,
     };
     admit_and_start(
         db,
@@ -675,6 +701,8 @@ struct Run<'a> {
     borrow_chatgpt: bool,
     /// Whether the start also copies its settings files (M4-008d).
     copy_setup: bool,
+    /// The workspace whose files the start copies first (M4-013a), checked by the caller.
+    fork_from: Option<String>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -713,6 +741,9 @@ where
         }),
         borrow_chatgpt: run.borrow_chatgpt,
         copy_setup: run.copy_setup,
+        fork_from: run.fork_from.as_deref().map(|source| {
+            crate::workspace_do::credential::workspace_object(&caller.org_id, source)
+        }),
     };
     let started = start_runner_with(
         db, machines, workspace, caller, id, options, now_ms, request_id,
@@ -753,6 +784,21 @@ where
                     )
                     .await?;
                 }
+            }
+            if let (Some(source), Some(forked)) = (&run.fork_from, started.start.forked) {
+                // M4-013a: the fork's files came. Ids and a count only.
+                audit::record(
+                    db,
+                    &Event::by(
+                        caller,
+                        "workspace.forked",
+                        "workspace",
+                        id,
+                        request_id,
+                        json!({ "from": source, "dirs": forked.dirs }),
+                    ),
+                )
+                .await?;
             }
             let row = row(db, &caller.org_id, id).await?;
             let mut out = json!({ "workspace": to_json(&row) });

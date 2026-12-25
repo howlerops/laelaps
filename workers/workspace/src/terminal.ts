@@ -18,7 +18,7 @@
 // `{"t":"resize","cols":N,"rows":N}`. The server sends the terminal's output as binary frames,
 // then `{"t":"exit","code":N}` as text, then closes.
 
-import { CA_ENV, HARNESS_CLAUDE_DIR, HARNESS_CODEX_HOME, HARNESS_TOKEN_FILE } from "./types";
+import { CA_ENV, HARNESS_CLAUDE_DIR, HARNESS_CODEX_HOME, HARNESS_PATH, HARNESS_TOKEN_FILE, HARNESS_TOOLS_ENV } from "./types";
 
 /** The Linux user every terminal program runs as: the user whose home holds Claude Code's login. */
 export const TERMINAL_USER = "harness";
@@ -134,8 +134,9 @@ function baseEnv(outbound: boolean): Record<string, string> {
     SHELL: "/bin/bash",
     TERM: "xterm-256color",
     LANG: "C.UTF-8",
+    PATH: HARNESS_PATH,
     RUSTUP_HOME: "/opt/rustup",
-    CARGO_HOME: "/opt/cargo",
+    ...HARNESS_TOOLS_ENV,
     ...(outbound ? CA_ENV : {}),
   };
 }

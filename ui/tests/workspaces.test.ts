@@ -2,7 +2,7 @@
 // sign-in offered first, what a create or start came to, and the terminal's text (escape
 // sequences applied and dropped, URLs found, what a typed line sends).
 import { expect, test } from "nsh/test";
-import { misplacedCommand, nameFrom } from "../screens/draft";
+import { freeName, misplacedCommand, nameFrom } from "../screens/draft";
 import { blockedWrite } from "../transcript";
 import {
   AGENT_SIGN_INS,
@@ -162,6 +162,21 @@ test("the form kept for a GitHub trip comes back once, and only while fresh", ()
   // Anything odd in it is dropped, not trusted.
   const odd = JSON.stringify({ v: 1, at: now, form: { name: 7, repos: [null, { repo: "a/b", branch: 1 }], prompt: "p", agent: "bash" } });
   expect(readDraft(odd, now)).toEqual({ name: "", repos: [{ repo: "", branch: "", issue: "" }, { repo: "a/b", branch: "", issue: "" }], prompt: "p", loginFrom: "", agent: "" });
+});
+
+test("a full copy names the copy it starts from, on a plan or on a key, and is kept for a GitHub trip", () => {
+  const both = ["@claude-code", "@openai"];
+  expect(workspaceBody(form({ loginFrom: "ws_home", forkFrom: "ws_a" }))).toEqual({ body: { name: "footer", egress: both, login_from: "ws_home", fork_from: "ws_a" } });
+  const onKey = workspaceBody(form({ prompt: "go", agent: "teumi", claudeKey: true, loginFrom: "ws_home", forkFrom: "ws_a" }));
+  expect("body" in onKey && [onKey.body.login_from, onKey.body.fork_from]).toEqual([undefined, "ws_a"]);
+  const kept = { name: "footer", repos: [], prompt: "Fix it", loginFrom: "", agent: "teumi" as const, forkFrom: "ws_a" };
+  expect(readDraft(writeDraft(kept, 1_800_000_000_000), 1_800_000_000_001)).toEqual(kept);
+});
+
+test("a name of its own: the next free one, whatever the case", () => {
+  expect(freeName("footer", [])).toBe("footer");
+  expect(freeName("footer", [{ name: "Footer" }])).toBe("footer-2");
+  expect(freeName("footer", [{ name: "footer" }, { name: "footer-2" }, { name: "footer-4" }])).toBe("footer-3");
 });
 
 test("what to fix first, before any request", () => {

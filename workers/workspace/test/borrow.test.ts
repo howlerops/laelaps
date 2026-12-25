@@ -114,6 +114,7 @@ function world() {
   const asked: { name: string; req: unknown }[] = [];
   const logins: LoginSource = {
     self: COPY,
+    filesFrom: async () => ({ ok: false, error: { code: "invalid_state", message: "no files" } }),
     exportFrom: async (name, req) => {
       asked.push({ name, req });
       return source.exportLogin(req ?? {});

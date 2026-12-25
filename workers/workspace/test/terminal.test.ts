@@ -18,7 +18,7 @@ import {
   type PortTerminal,
   type TerminalSocket,
 } from "../src/terminal";
-import { CA_CERT_PATH, HARNESS_AGENT_DIRS, HARNESS_CLAUDE_DIR, HARNESS_TOKEN_FILE, type Result } from "../src/types";
+import { CA_CERT_PATH, HARNESS_AGENT_DIRS, HARNESS_CLAUDE_DIR, HARNESS_KEPT_TOOLS_DIR, HARNESS_PATH, HARNESS_TOKEN_FILE, type Result } from "../src/types";
 
 declare module "cloudflare:test" {
   // eslint-disable-next-line @typescript-eslint/no-empty-object-type
@@ -101,6 +101,22 @@ describe("parseTerminal", () => {
 });
 
 describe("terminalEnv", () => {
+  it("puts installed tools in the kept tools folder, first on the harness user's PATH (M4-012a)", () => {
+    for (const e of [terminalEnv(false), agentEnv(false)]) {
+      expect(e["PATH"]).toBe(HARNESS_PATH);
+      expect(e["PATH"]!.split(":")[0]).toBe(`${HARNESS_KEPT_TOOLS_DIR}/bin`);
+      expect(e).toMatchObject({
+        NPM_CONFIG_PREFIX: HARNESS_KEPT_TOOLS_DIR,
+        BUN_INSTALL: HARNESS_KEPT_TOOLS_DIR,
+        CARGO_INSTALL_ROOT: HARNESS_KEPT_TOOLS_DIR,
+        CARGO_HOME: "/home/harness/.cargo",
+        RUSTUP_HOME: "/opt/rustup",
+      });
+      // Caches stay out of the kept folder (it is backed up at every sleep).
+      expect(e["BUN_INSTALL_CACHE_DIR"]!.startsWith(`${HARNESS_KEPT_TOOLS_DIR}/`)).toBe(false);
+    }
+  });
+
   it("keeps Claude Code's state in the harness user's config dir, pinned and quiet", () => {
     const e = terminalEnv(false);
     expect(e).toMatchObject({

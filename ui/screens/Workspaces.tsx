@@ -35,7 +35,7 @@ import {
 import { age, workspacePresence } from "../status";
 import { cloud, computer, go, isAdmin, workspaceNote } from "../store";
 import { AgentPicker } from "./NewTask";
-import { openTask } from "./draft";
+import { copyName, mayCopy, openCopy, openTask } from "./draft";
 import { failure } from "./signins";
 
 const POLL_MS = 5000;
@@ -310,6 +310,17 @@ export function WorkspacePage(props: { id: string }) {
           </View>
         </If>
 
+        <If when={mayCopy(workspace())}>
+          <ListGroup>
+            <ListRow
+              testID="workspace-copy"
+              row={{ title: computer()?.id === props.id ? "New task with everything on it" : "New task from this copy", subtitle: "Starts with its files, changes and installed tools" }}
+              fields={["title", "subtitle"]}
+              onPress={() => openCopy(workspace()!)}
+            />
+          </ListGroup>
+        </If>
+
         <If when={(workspace()?.repos ?? []).length > 0}>
           <ListGroup label="Repos" testID="workspace-repos">
             <Each of={workspace()?.repos ?? []} key={(r) => r.repo}>
@@ -331,6 +342,9 @@ export function WorkspacePage(props: { id: string }) {
           <Fact label="State" value={presence().label} />
           <Fact label="Size" value={workspace()?.instance ?? "—"} />
           <Fact testID="workspace-login-from" label="Sign-in from" value={nameOf(workspace()?.login_from) || "None"} />
+          <If when={!!workspace()?.fork_from}>
+            <Fact testID="workspace-fork-from" label="Copy of" value={copyName(workspace()?.fork_from)} />
+          </If>
           <If when={onKey()}>
             <Fact testID="workspace-models" label="Claude models" value="On your Claude API key" />
           </If>

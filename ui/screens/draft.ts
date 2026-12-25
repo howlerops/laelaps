@@ -2,9 +2,9 @@
 // sign-in or to GitHub and back, and the home's task box hands its words over to it.
 
 import { signal, Storage } from "nsh";
-import { type AgentId, AGENTS, DEFAULT_AGENT, type WorkspaceForm } from "../hub";
+import { type AgentId, AGENTS, DEFAULT_AGENT, ownWorkspaces, session, takesClaudeKey, type Workspace, type WorkspaceForm } from "../hub";
 import type { Branches } from "../repos";
-import { go } from "../store";
+import { cloud, computer, go, isAdmin } from "../store";
 
 let nextRow = 0;
 export const makeRow = () => {
@@ -24,6 +24,8 @@ export const draft = {
   agent: signal<AgentId>(DEFAULT_AGENT),
   /** oh-my-pi or Teumi on the Claude API key rather than ChatGPT (M4-009d). */
   claudeKey: signal(false),
+  /** The copy this task starts as a full copy of (M4-013a), or "" for a clean one. */
+  forkFrom: signal(""),
 };
 export const formOf = (): WorkspaceForm => ({
   name: draft.name(),
@@ -32,6 +34,7 @@ export const formOf = (): WorkspaceForm => ({
   loginFrom: draft.loginFrom(),
   agent: draft.agent(),
   claudeKey: draft.claudeKey(),
+  ...(draft.forkFrom() ? { forkFrom: draft.forkFrom() } : {}),
 });
 export function setForm(form: WorkspaceForm): void {
   draft.name.set(form.name);
@@ -47,6 +50,7 @@ export function setForm(form: WorkspaceForm): void {
   draft.loginFrom.set(form.loginFrom);
   draft.agent.set(form.agent || DEFAULT_AGENT);
   draft.claudeKey.set(form.claudeKey === true);
+  draft.forkFrom.set(form.forkFrom ?? "");
 }
 /** An empty form, but for what the last task here was made with. */
 export const resetForm = () => {
@@ -77,6 +81,37 @@ export function openTask(prompt: string, start = false, like?: { repos: Workspac
   draft.prompt.set(prompt);
   kept = true;
   starting = start && !!prompt.trim();
+  go({ name: "new-workspace" });
+}
+
+// ---- a full copy (M4-013a) ----
+
+/** Whether the person may start a task as a full copy of `w`: an admin, of a copy of their own that
+ * has started. (One that was stopped rather than put to sleep has no files left; the hub says so.) */
+export const mayCopy = (w: Workspace | null | undefined): w is Workspace =>
+  !!w && isAdmin() && w.run_state !== "queued" && ownWorkspaces([w], session()?.user?.id).length > 0;
+/** What a person calls a copy: "Your computer", or its name. */
+export const copyName = (id: string | null | undefined) =>
+  id && id === computer()?.id ? "Your computer" : (cloud().find((w) => w.workspace_id === id)?.name ?? "another copy");
+
+/** Opens New task as a full copy of `w`: its files, changes and installed tools come along. Its repos
+ * go with it (so they get their GitHub access), not its issues: those were its own task's. The
+ * sign-ins come from where `w` got its own, never from `w`: a borrowed ChatGPT sign-in can't be lent
+ * on, and Your computer must stay the place the sign-ins are kept. */
+export function openCopy(w: Workspace, agent: AgentId = lastTask().agent): void {
+  resetForm();
+  const repos = (w.repos ?? []).map((r) => ({ repo: r.repo, branch: r.branch ?? "", issue: "" }));
+  const from = cloud().find((x) => x.workspace_id === w.login_from)?.workspace_id ?? "";
+  setForm({
+    ...formOf(),
+    ...(repos.length > 0 ? { repos } : {}),
+    agent,
+    loginFrom: from,
+    claudeKey: w.claude_api_key === true && takesClaudeKey(agent),
+    forkFrom: w.workspace_id,
+  });
+  kept = true;
+  starting = false;
   go({ name: "new-workspace" });
 }
 
@@ -117,6 +152,16 @@ export function nameFrom(prompt: string): string {
     name = next;
   }
   return name || (words[0] ?? "").slice(0, 32) || "task";
+}
+
+/** `name`, or `name-2`, `name-3`… when a copy here has it: a task's work branch is made from its
+ * name, so two of one name would push to one branch. */
+export function freeName(name: string, list: Pick<Workspace, "name">[]): string {
+  const names = new Set(list.map((w) => w.name.toLowerCase()));
+  if (!names.has(name.toLowerCase())) return name;
+  let n = 2;
+  while (names.has(`${name.toLowerCase()}-${n}`)) n += 1;
+  return `${name}-${n}`;
 }
 
 /** A slash command typed after other words ("Just do a simple /init"): agents run one only when the

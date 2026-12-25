@@ -75,6 +75,16 @@ export const HUB_INTERNAL_HOST = "hub.internal";
 export const HUB_INTERNAL_URL = `http://${HUB_INTERNAL_HOST}`;
 
 /**
+ * The harness user's kept tools folder (M4-012a): what an agent or the person installs for
+ * themselves outside the project (`npm i -g`, `bun add -g`, `cargo install`, a binary dropped in
+ * `~/.local/bin`) goes here, and it is in SLEEP_DIRS, so it comes back after sleep and wake like
+ * the project files. Its `bin/` is first on the harness user's PATH (HARNESS_PATH), never on the
+ * runner's. The image ships nothing in it. It holds no credential by design, but it is the
+ * person's own disk like /workspace: never in a checkpoint and never in a copied setup.
+ */
+export const HARNESS_KEPT_TOOLS_DIR = "/home/harness/.local";
+
+/**
  * Sleep / wake (plan §4.3, M0-011). After `sleepAfterMs` with no activity the DO backs up these
  * directories, then stops the container. `wake` starts it again, restores them, and only then
  * lets the runner go on (it waits for WAKE_MARKER), so its tunnel resumes with the resume token
@@ -90,7 +100,27 @@ export const SLEEP_DIRS: readonly string[] = [
   "/home/harness/.teumi",
   "/home/harness/.config/teumi",
   "/home/harness/.config/laelaps/claude-driven",
+  HARNESS_KEPT_TOOLS_DIR,
 ];
+
+/**
+ * The harness user's PATH: the kept tools' `bin/` first, then the image's own
+ * (images/workspace/Dockerfile `ENV PATH`; the runner's `harness::HARNESS_PATH` is the same).
+ */
+export const HARNESS_PATH = `${HARNESS_KEPT_TOOLS_DIR}/bin:/opt/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`;
+/**
+ * Where installers put things for the harness user, so they land in the kept tools folder:
+ * npm's global prefix, Bun's global installs (its cache stays out, in ~/.cache), and
+ * `cargo install`'s root. CARGO_HOME (registry and git caches) is the harness user's own, which it
+ * can write (the image's /opt/cargo is read-only to it); it is not kept.
+ */
+export const HARNESS_TOOLS_ENV: Readonly<Record<string, string>> = {
+  NPM_CONFIG_PREFIX: HARNESS_KEPT_TOOLS_DIR,
+  BUN_INSTALL: HARNESS_KEPT_TOOLS_DIR,
+  BUN_INSTALL_CACHE_DIR: "/home/harness/.cache/bun",
+  CARGO_INSTALL_ROOT: HARNESS_KEPT_TOOLS_DIR,
+  CARGO_HOME: "/home/harness/.cargo",
+};
 
 /**
  * Where the other agents keep their state, their ChatGPT sign-in made in the workspace terminal
@@ -126,7 +156,7 @@ export const HARNESS_CODEX_HOME = "/home/harness/.codex";
  */
 export const SLEEP_PREPARE_SCRIPT = [
   "mkdir -p /workspace /home/runner/.sm",
-  `for d in /home/harness/.claude /home/harness/.config ${HARNESS_AGENT_DIRS.join(" ")} /home/harness/.config/laelaps ${HARNESS_DRIVEN_CLAUDE_DIR}; do [ -d "$d" ] || install -d -o harness -g harness -m 0700 "$d"; done`,
+  `for d in /home/harness/.claude /home/harness/.config ${HARNESS_AGENT_DIRS.join(" ")} /home/harness/.config/laelaps ${HARNESS_DRIVEN_CLAUDE_DIR} ${HARNESS_KEPT_TOOLS_DIR}; do [ -d "$d" ] || install -d -o harness -g harness -m 0700 "$d"; done`,
 ].join("; ");
 
 /**
@@ -323,6 +353,14 @@ export interface StartRequest {
    * without it, and the answer's `setup` says so.
    */
   copySetup?: boolean;
+  /**
+   * The DO name of the workspace this one is a fork of (M4-013a): before the runner starts its
+   * work, the DO asks that workspace's DO for its files (`exportFiles`: FORK_DIRS, the project
+   * files and the kept tools) and restores them into this container. The hub checked that both
+   * are the same person's, in one org. Sign-ins and settings come with `loginFrom` and
+   * `copySetup` as usual, never with the files. A source that is stopped fails the start.
+   */
+  forkFrom?: string;
 }
 /** What a start with `copySetup` did (M4-008d): counts only, never a path or a file's contents. */
 export interface SetupCopied {
@@ -338,6 +376,8 @@ export interface StartResponse {
   instance: InstanceType;
   /** Only with `copySetup`. */
   setup?: SetupCopied;
+  /** Only with `forkFrom`: how many of the source's directories were restored. */
+  forked?: { dirs: number };
 }
 
 export type StopRequest = Record<string, never>;
@@ -487,6 +527,23 @@ export interface ExportLoginRequest {
  * copier deletes once it has restored it; otherwise it is the source's own sleep backup, which
  * the copier must leave alone.
  */
+/**
+ * What a fork copies from its source (M4-013a): the project files and the kept tools folder, the
+ * person's own disk. Never the runner's state (`~/.sm`, the source's threads) and never an
+ * agent's or Claude Code's directory (sign-ins move only with `loginFrom`).
+ */
+export const FORK_DIRS: readonly string[] = ["/workspace", HARNESS_KEPT_TOOLS_DIR];
+/**
+ * A fork's copy of the source's files (M4-013a): backup handles in the shared R2 bucket, one per
+ * directory of FORK_DIRS the source has. `temporary`: backups made for this fork, which the fork
+ * deletes once it has restored them; otherwise they are the source's own sleep backups, which
+ * the fork must leave alone.
+ */
+export interface ExportFilesResponse {
+  handles: BackupHandle[];
+  temporary: boolean;
+}
+
 export interface ExportLoginResponse {
   handle: BackupHandle;
   temporary: boolean;

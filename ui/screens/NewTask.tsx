@@ -17,6 +17,7 @@ import {
   agentLabel,
   AGENTS,
   agentSignins,
+  ApiError,
   claudeKeyLine,
   claudeKeyProblem,
   createWorkspace,
@@ -32,8 +33,8 @@ import {
   workspaceBody,
 } from "../hub";
 import { branchChoices, filterRepos, findRepo, type GithubRepo, listBranches, repoLine, type RepoList } from "../repos";
-import { go } from "../store";
-import { draft, formOf, makeRow, misplacedCommand, nameFrom, type RepoRow, resetForm, setForm, takeOpening } from "./draft";
+import { cloud, go } from "../store";
+import { copyName, draft, formOf, freeName, makeRow, misplacedCommand, nameFrom, type RepoRow, resetForm, setForm, takeOpening } from "./draft";
 import { launch, launchError } from "./Starting";
 import { DRAFT_KEY, failure, GithubActions, KIND_ACTION, KIND_NAME, SigninButton, SigninNotes, SigninRows, type SigninState, useSignins } from "./signins";
 
@@ -85,7 +86,9 @@ function Choice(props: { testID: string; label: string; value: string; mono?: bo
 export function NewTask() {
   const opening = takeOpening();
   if (!opening.kept) resetForm();
-  const { name, rows, prompt, agent, claudeKey } = draft;
+  const { name, rows, prompt, agent, claudeKey, forkFrom } = draft;
+  /** A full copy (M4-013a) of one with repos keeps those: their clones come with its files. */
+  const ownRepos = () => !!forkFrom() && (cloud().find((w) => w.workspace_id === forkFrom())?.repos ?? []).length > 0;
   /** A start that came back refused says why here, once. */
   const message = signal(untracked(launchError));
   launchError.set("");
@@ -211,7 +214,11 @@ export function NewTask() {
   const create = async (body: WorkspaceBody) => {
     message.set("");
     busy.set(true);
-    await launch(body, failure);
+    await launch(body, (error) => {
+      // The copy to start from was stopped, not asleep: its files went with it.
+      const gone = !!body.fork_from && error instanceof ApiError && error.status === 409 && /cannot copy the workspace's files/.test(error.message);
+      return gone ? `Couldn't copy ${copyName(body.fork_from)}'s files. If it was stopped, they are gone: open Copy of and start clean instead.` : failure(error);
+    });
   };
   const submit = async () => {
     if (busy()) return;
@@ -220,7 +227,9 @@ export function NewTask() {
       message.set("Write what you want done.");
       return;
     }
-    if (!name().trim()) name.set(nameFrom(prompt()));
+    // A name of its own: its branch, and so its pull request, are made from it.
+    if (!name().trim()) name.set(freeName(nameFrom(prompt()), cloud()));
+    else if (forkFrom()) name.set(freeName(name().trim(), cloud()));
     if (onKey()) {
       // On the key: no sign-in is copied or borrowed. Unread (the hub could not say): send it,
       // and the hub checks the key is there.
@@ -308,6 +317,12 @@ export function NewTask() {
         </If>
 
         <View>
+          <If when={!!forkFrom()}>
+            <Choice testID="row-copy" label="Copy of" value={copyName(forkFrom())} open={opened() === "copy"} onPress={() => toggle("copy")}>
+              <Meta>Its files, changes and installed tools come along. Its conversation stays there, and nothing in it changes.</Meta>
+              <Button testID="copy-clean" size="sm" label="Start clean instead" class="self-start" onPress={() => forkFrom.set("")} />
+            </Choice>
+          </If>
           <Each of={rows()} key={(r) => r.key}>
             {(r) => {
               // Test ids by place (repo-1, repo-2, …), the same in every run.
@@ -322,41 +337,49 @@ export function NewTask() {
               const id = () => `repo-${r().key}`;
               return (
                 <View>
-                  <Choice testID={`row-repo-${at()}`} label="Repo" value={r().repo() || "Choose one"} mono={!!r().repo()} open={opened() === id()} onPress={() => toggle(id())}>
-                    <Field
-                      testID={`repo-${at()}`}
-                      label={repoList().length > 0 ? "Search your repos, or type owner/name" : "Type owner/name"}
-                      value={r().repo()}
-                      onChange={(v) => typeRepo(r(), v)}
-                      placeholder="owner/name"
-                      keyboardType="url"
-                      mono
-                    />
-                    <If when={!!picked()}>
-                      <Meta testID={`repo-info-${at()}`}>{picked() ? repoLine(picked()!) : ""}</Meta>
-                    </If>
-                    <If when={suggestions().length > 0}>
-                      <ListGroup testID={`repo-options-${at()}`}>
-                        <Each of={suggestions()} key={(s) => s.repo}>
-                          {(s) => (
-                            <ListRow
-                              testID={`repo-option-${at()}-${s().owner}-${s().name}`}
-                              row={{ title: s().repo, subtitle: repoLine(s()) }}
-                              fields={["title", "subtitle"]}
-                              onPress={() => pick(r(), s())}
-                            />
-                          )}
-                        </Each>
-                      </ListGroup>
-                    </If>
-                    <If when={!s.accounts().some((a) => a.connected) || !picked()}>
-                      <GithubActions of={s} />
-                    </If>
-                    <If when={rows().length > 1}>
-                      <Button testID={`repo-remove-${at()}`} variant="ghost" size="sm" label="Remove this repo" class="self-start" onPress={() => removeRow(r().key)} />
-                    </If>
-                  </Choice>
-                  <If when={!!r().repo()}>
+                  <If when={ownRepos()}>
+                    <View testID={`copy-repo-${at()}`} accessibilityLabel={`Repo: ${r().repo()}`} class="min-h-11 flex-row items-center gap-3 border-b border-border py-2">
+                      <Text class="text-body text-foreground max-wide:text-input">Repo</Text>
+                      <Text class="flex-1 text-right font-mono text-row text-foreground truncate">{r().repo()}</Text>
+                    </View>
+                  </If>
+                  <If when={!ownRepos()}>
+                    <Choice testID={`row-repo-${at()}`} label="Repo" value={r().repo() || "Choose one"} mono={!!r().repo()} open={opened() === id()} onPress={() => toggle(id())}>
+                      <Field
+                        testID={`repo-${at()}`}
+                        label={repoList().length > 0 ? "Search your repos, or type owner/name" : "Type owner/name"}
+                        value={r().repo()}
+                        onChange={(v) => typeRepo(r(), v)}
+                        placeholder="owner/name"
+                        keyboardType="url"
+                        mono
+                      />
+                      <If when={!!picked()}>
+                        <Meta testID={`repo-info-${at()}`}>{picked() ? repoLine(picked()!) : ""}</Meta>
+                      </If>
+                      <If when={suggestions().length > 0}>
+                        <ListGroup testID={`repo-options-${at()}`}>
+                          <Each of={suggestions()} key={(s) => s.repo}>
+                            {(s) => (
+                              <ListRow
+                                testID={`repo-option-${at()}-${s().owner}-${s().name}`}
+                                row={{ title: s().repo, subtitle: repoLine(s()) }}
+                                fields={["title", "subtitle"]}
+                                onPress={() => pick(r(), s())}
+                              />
+                            )}
+                          </Each>
+                        </ListGroup>
+                      </If>
+                      <If when={!s.accounts().some((a) => a.connected) || !picked()}>
+                        <GithubActions of={s} />
+                      </If>
+                      <If when={rows().length > 1}>
+                        <Button testID={`repo-remove-${at()}`} variant="ghost" size="sm" label="Remove this repo" class="self-start" onPress={() => removeRow(r().key)} />
+                      </If>
+                    </Choice>
+                  </If>
+                  <If when={!ownRepos() && !!r().repo()}>
                     <Choice
                       testID={`row-branch-${at()}`}
                       label="Start from"
@@ -482,7 +505,7 @@ export function NewTask() {
             <Field testID="workspace-name" value={name()} onChange={(v) => name.set(v)} placeholder={prompt().trim() ? nameFrom(prompt()) : "pricing-page"} />
           </Choice>
         </View>
-        <If when={hasRepo()}>
+        <If when={hasRepo() && !ownRepos()}>
           <Button
             testID="repo-add"
             size="sm"
@@ -518,7 +541,7 @@ export function NewTask() {
           </Text>
         </If>
         <View class="gap-3">
-          <Meta>{hasRepo() ? "Runs in a cloud copy of its own and ends in a draft pull request." : "Runs in a cloud copy of its own. Choose a repo to get a pull request."}</Meta>
+          <Meta testID="new-task-note">{hasRepo() ? "Runs in a cloud copy of its own and ends in a draft pull request." : "Runs in a cloud copy of its own. Choose a repo to get a pull request."}</Meta>
           <Button testID="workspace-create" variant="primary" size="lg" block label={auto() ? "Getting ready…" : "Start"} busy={busy() || auto()} disabled={busy()} onPress={() => void submit()} />
         </View>
       </PaneBody>

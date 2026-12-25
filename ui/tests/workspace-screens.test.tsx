@@ -349,6 +349,123 @@ test("Your computer: its sign-ins, the copies and the person's own computers", a
   await app.waitFor("id:home-prompt");
 });
 
+// ---- full copies (M4-013a) ---------------------------------------------------
+
+const copied = { status: 201, body: { workspace: { ...made, fork_from: "ws_copy" }, runner: { forked: { dirs: 2 } }, thread_id: "th_new", task_id: "tk_1" } };
+
+test("a new task from a copy: its files come along, with its repos and the sign-ins from Your computer", async () => {
+  const app = await open("../App.tsx", phone({ [`POST ${HUB}/v1/workspaces`]: copied }));
+  await app.waitFor("id:computer-open");
+  await toCopies(app);
+  await app.press("id:workspace-ws_copy");
+  await app.waitFor("id:workspace-copy");
+  await app.press("id:workspace-copy");
+  await app.waitFor("id:new-workspace-page");
+  expect(app.accessibility("id:row-copy")?.label).toBe("Copy of: pricing");
+  // Its repo comes with the files, so there is nothing to choose.
+  expect(app.accessibility("id:copy-repo-1")?.label).toBe("Repo: acme/site");
+  expect(app.shows("id:row-repo-1")).toBe(false);
+  expect(app.shows("id:repo-add")).toBe(false);
+  await app.waitUntil(() => app.accessibility("id:row-pays")?.label === "Pays with: Your Claude plan");
+  // The words would name it like the copy it comes from: its branch must be its own.
+  await app.type("id:workspace-prompt", "Pricing");
+  await app.press("id:workspace-create");
+  await app.waitFor("id:standing");
+  const sent = posts(app, "/v1/workspaces");
+  expect(sent.length).toBe(1);
+  expect(JSON.parse(sent[0].body ?? "{}")).toEqual({
+    name: "pricing-2",
+    egress: ["@claude-code", "@openai"],
+    repos: [{ repo: "acme/site" }],
+    github: "github_app",
+    task: { prompt: "Pricing", agent: "teumi" },
+    login_from: "ws_home",
+    fork_from: "ws_copy",
+  });
+});
+
+test("a copy whose files are gone says so, and Start clean instead goes on without them", async () => {
+  let refused = false;
+  const refusal = { status: 409, body: { error: "invalid_state", message: "cannot copy the workspace's files: the workspace to fork is stopped, and its files went with its container: start it first" } };
+  const app = await open(
+    "../App.tsx",
+    wide({
+      [`POST ${HUB}/v1/workspaces`]: () => {
+        const first = !refused;
+        refused = true;
+        return first ? refusal : copied;
+      },
+    }),
+  );
+  await toCopies(app);
+  await app.press("id:workspace-ws_copy");
+  await app.waitFor("id:workspace-copy");
+  await app.press("id:workspace-copy");
+  await app.waitFor("id:new-workspace-page");
+  await app.waitUntil(() => app.accessibility("id:row-pays")?.label === "Pays with: Your Claude plan");
+  await app.type("id:workspace-prompt", "Fix the footer");
+  await app.press("id:workspace-create");
+  await app.waitFor("text:Couldn't copy pricing's files. If it was stopped, they are gone: open Copy of and start clean instead.");
+  await app.press("id:row-copy");
+  await app.waitFor("id:copy-clean");
+  await app.press("id:copy-clean");
+  await app.waitFor("id:row-repo-1");
+  expect(app.accessibility("id:row-repo-1")?.label).toBe("Repo: acme/site");
+  expect(app.shows("id:row-copy")).toBe(false);
+  await app.press("id:workspace-create");
+  await app.waitFor("id:standing");
+  expect(JSON.parse(posts(app, "/v1/workspaces")[1].body ?? "{}").fork_from).toBe(undefined);
+});
+
+test("Your computer: a task with everything on it keeps the choice of repo", async () => {
+  const app = await open("../App.tsx", phone({ [`POST ${HUB}/v1/workspaces`]: copied }));
+  await app.waitFor("id:computer-open");
+  await toComputer(app);
+  await app.waitFor("id:computer-copy");
+  await app.press("id:computer-copy");
+  await app.waitFor("id:new-workspace-page");
+  expect(app.accessibility("id:row-copy")?.label).toBe("Copy of: Your computer");
+  await typeIn(app, "repo-1", "acme/site");
+  await app.waitUntil(() => app.accessibility("id:row-pays")?.label === "Pays with: Your Claude plan");
+  await app.type("id:workspace-prompt", "Fix the footer");
+  await app.press("id:workspace-create");
+  await app.waitFor("id:standing");
+  const body = JSON.parse(posts(app, "/v1/workspaces")[0].body ?? "{}");
+  expect([body.fork_from, body.login_from]).toEqual(["ws_home", "ws_home"]);
+  expect(body.repos).toEqual([{ repo: "acme/site" }]);
+});
+
+test("a task's own menu starts another from where it stands, with its agent", async () => {
+  const at = { ...copy, machine_id: "mch_copy" };
+  const task = { thread_id: "th_launch", title: "Pricing page", machine_id: "mch_copy", status: "finished", agent: "codex", updated_at: "2026-12-24T00:00:00Z" };
+  const app = await open(
+    "../App.tsx",
+    wide({
+      [`GET ${HUB}/v1/threads`]: { body: { threads: [task] } },
+      [`GET ${HUB}/v1/threads/th_launch`]: { body: { ...task, events: [] } },
+      [`GET ${HUB}/v1/workspaces`]: { body: { workspaces: [at, home] } },
+    }),
+  );
+  await app.waitFor("id:session-th_launch");
+  await app.press("id:session-th_launch");
+  await app.waitFor("id:session-more");
+  await app.press("id:session-more");
+  await app.waitFor("id:session-copy");
+  await app.press("id:session-copy");
+  await app.waitFor("id:new-workspace-page");
+  expect(app.accessibility("id:row-copy")?.label).toBe("Copy of: pricing");
+  expect(app.accessibility("id:row-agent")?.label).toBe("Agent: Codex");
+});
+
+test("the first visit on a phone still reaches Settings", async () => {
+  const app = await open("../App.tsx", phone(firstRun(() => false)));
+  await app.waitFor("id:setup-page");
+  await app.press("id:settings");
+  await app.waitFor("text:Settings");
+  await app.press("id:back");
+  await app.waitFor("id:setup-page");
+});
+
 test("back from a sign-in that did not finish says so, and offers it again", async () => {
   const app = await open("../App.tsx", { ...wide(firstRun(() => false)), storage: { ...storage, "laelaps.setup": "skipped" } });
   await toNewTask(app);

@@ -6413,6 +6413,97 @@ items:
       - 'cargo run -p cli -- e2e exfil --env preview'
       - 'test -s docs/security/threat-model.md'
 
+  - id: M4-012a
+    title: 'Tools installed for the harness user outside the project (npm -g, bun -g, cargo install, ~/.local/bin) are kept across sleep and wake: one kept tools folder, first on the harness PATH'
+    milestone: M4
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M4-008b, M4-009a]
+    paths:
+      - 'workers/workspace/src/types.ts'
+      - 'workers/workspace/src/terminal.ts'
+      - 'workers/workspace/test/sleep.test.ts'
+      - 'workers/workspace/test/terminal.test.ts'
+      - 'crates/runner/src/harness/mod.rs'
+      - 'crates/runner/tests/discovery.rs'
+      - 'images/workspace/Dockerfile'
+      - 'docs/ops/agents-in-workspaces.md'
+    acceptance:
+      - 'HARNESS_KEPT_TOOLS_DIR (/home/harness/.local) is in SLEEP_DIRS and SLEEP_PREPARE_SCRIPT (made as harness 0700 where an older image lacks it); the image makes it'
+      - 'The terminal (terminalEnv, agentEnv) and every agent the runner starts in a sandbox get HARNESS_PATH (kept bin first, then the image''s PATH) and HARNESS_TOOLS_ENV (NPM_CONFIG_PREFIX, BUN_INSTALL, CARGO_INSTALL_ROOT to the kept folder; BUN_INSTALL_CACHE_DIR and CARGO_HOME outside it); the runner passes PATH through /usr/bin/env after sudo'
+      - 'The runner''s own PATH and a person''s own machine are unchanged'
+    verify:
+      - 'cd workers/workspace && npm run typecheck && npx vitest run'
+      - 'cargo test -p runner'
+    evidence: 'Unit tests: the kept folder is backed up at sleep and made where missing; terminal and agent environments carry HARNESS_PATH and the installer variables, no cache under the kept folder; the sandbox spawn has /usr/bin/env PATH=<HARNESS_PATH> after sudo''s arguments and the installer variables, the local spawn has none. Not run in a live workspace: whether an `npm i -g` in the terminal, a sleep and a wake bring the tool back is the live check.'
+
+  - id: M4-013a
+    title: 'Fork a workspace (backend): fork_from on POST /v1/workspaces; each start restores the source''s /workspace and kept tools folder before the runner goes on'
+    milestone: M4
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M4-008c, M4-012a]
+    paths:
+      - 'crates/hub/migrations/0049_workspace_fork_from.sql'
+      - 'crates/hub/src/db/mod.rs'
+      - 'crates/hub/src/workspaces/create.rs'
+      - 'crates/hub/src/workspaces/login.rs'
+      - 'crates/hub/src/workspace_do/mod.rs'
+      - 'crates/hub/src/workspace_do/credential.rs'
+      - 'crates/hub/src/workspace_do/fake.rs'
+      - 'crates/hub/tests/workspace_launch.rs'
+      - 'workers/workspace/src/core.ts'
+      - 'workers/workspace/src/index.ts'
+      - 'workers/workspace/src/types.ts'
+      - 'workers/workspace/test/fork.test.ts'
+      - 'docs/specs/client-api.md'
+      - 'docs/ops/harness-login.md'
+    acceptance:
+      - 'fork_from is the id of a live cloud workspace the caller owns (404 unknown or archived, 403 someone else''s, 400 not an id), stored in workspaces.fork_from, shown in the workspace JSON, passed to the DO as forkFrom (a DO name) at every start; only the owner starts a fork'
+      - 'The Workspace DO asks the source''s DO for its files (exportFiles): FORK_DIRS (/workspace, /home/harness/.local); running, fresh backups the fork deletes after restoring; asleep, its own sleep backups, left alone; stopped, invalid_state before anything runs'
+      - 'The fork starts in runner mode with the wake marker, restores the files, then the login if any, then touches the marker; a failed restore stops it and still deletes its temporary backups'
+      - 'Never the runner state (~/.sm) or a sign-in dir; the answer has runner.forked {dirs}; audited workspace.forked {from, dirs}'
+    verify:
+      - 'cargo test -p hub --test workspace_launch'
+      - 'cd workers/workspace && npx vitest run test/fork.test.ts'
+    evidence: 'Hub tests: a fork passes forkFrom (and no login), records and shows fork_from, answers runner.forked, audits ids and a count, forks again at a second start; with login_from too it copies login and setup as before; Bob (an admin, not the owner) gets 403, an unknown or archived source 404, a non-id 400, and nothing is written. Workspace Worker tests: the fork dirs; a running source''s fresh backups restored before the marker and deleted; an asleep source''s sleep backups used and kept; a stopped source refused; a failed restore stops the fork and cleans up; forkFrom''s form and org. The screens are the design thread''s; not run live.'
+
+  - id: M4-013b
+    title: 'Fork a workspace (screens): a new task from a copy, a task or Your computer; the fork''s clones go on a work branch of its own'
+    milestone: M4
+    phase: P4
+    lane: ui
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M4-013a]
+    paths:
+      - 'crates/sidecar/src/repo/mod.rs'
+      - 'crates/sidecar/src/repo/pr.rs'
+      - 'ui/hub.ts'
+      - 'ui/screens/draft.ts'
+      - 'ui/screens/NewTask.tsx'
+      - 'ui/screens/Workspaces.tsx'
+      - 'ui/screens/Session.tsx'
+      - 'ui/screens/Setup.tsx'
+      - 'ui/tests/workspace-screens.test.tsx'
+      - 'docs/ux/standard.md'
+      - 'docs/ops/harness-login.md'
+    acceptance:
+      - 'New task opens as a full copy from a copy''s page, a task''s menu and Your computer: Copy of names it, its repos are fixed (Your computer has none, so the repo is chosen), Start clean instead drops it'
+      - 'The body has fork_from, the source''s repos without issues, and login_from where the source got its sign-ins; the task''s name is one no copy here has'
+      - 'A clone that came with a fork''s files goes on the fork''s work branch with its uncommitted changes; a wake moves nothing; commits already pushed by the source open no pull request'
+    verify:
+      - 'cargo test -p sidecar --lib repo'
+      - 'cd ui && nsh test tests/workspace-screens.test.tsx tests/workspaces.test.ts'
+    evidence: 'Sidecar tests, one with git itself; app tests of the three ways in, the request, a stopped source and Start clean. Not run live.'
+
   - id: M4-011a
     title: 'client: checkpoint timeline UI'
     milestone: M4

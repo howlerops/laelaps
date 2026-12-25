@@ -955,7 +955,7 @@ M4-002 (repos: M4-003; launch with a task: M4-007b; a copied Claude login: M4-00
 
 | Route | Auth | Answer |
 | --- | --- | --- |
-| `POST /v1/workspaces` `{name, image?, instance?, egress?, sleep_after_ms?, credentials?, repos?, github?, task?, login_from?, copy_setup?}` | admin; audited `workspace.create` (and `thread.create` for a task's thread, `workspace.login_copied` for a copied login, `workspace.setup_copied` for copied settings) | `201 {workspace, runner, thread_id?, task_id?, launch_error?}` started, or `429 {error: "queued", position, workspace}` |
+| `POST /v1/workspaces` `{name, image?, instance?, egress?, sleep_after_ms?, credentials?, repos?, github?, task?, login_from?, copy_setup?, fork_from?}` | admin; audited `workspace.create` (and `thread.create` for a task's thread, `workspace.login_copied` for a copied login, `workspace.setup_copied` for copied settings, `workspace.forked` for a fork's files) | `201 {workspace, runner, thread_id?, task_id?, launch_error?}` started, or `429 {error: "queued", position, workspace}` |
 | `GET /v1/workspaces` | viewer | `{workspaces: [...]}`, newest first, archived left out |
 | `GET /v1/workspaces/{id}` | viewer | one workspace |
 | `POST /v1/workspaces/{id}/start` | admin (a workspace with `login_from`: its owner) | as create: `201` (with `thread_id` and `task_id` when it launches the workspace's task) or `429` |
@@ -1109,6 +1109,19 @@ oh-my-pi and Teumi run Claude models on (M4-009d, below), and so never the Claud
   files, skipped}` (counts only) or `{copied: false}` (an image or source that cannot make the
   copy), and a copy is audited `workspace.setup_copied` `{from, files, skipped}`. The answer's
   `runner` has no `setup` without `copy_setup`.
+
+- `fork_from` (M4-013a, docs/ops/harness-login.md "Fork a workspace"): the id of another cloud
+  workspace of the caller's own, in the org and not archived (`404` otherwise, `403` if it is
+  someone else's, `400` if not an id). Every start of the new workspace first copies that
+  workspace's project files (`/workspace`) and kept tools folder (`/home/harness/.local`): from
+  its container if it runs (backups made for the fork and deleted after), from its own sleep
+  backups if it sleeps; a stopped source fails the start (`409`). The runner waits until they are
+  restored. No sign-in, setting or task history comes with the files: give `login_from` (and
+  `copy_setup`) too for a full copy of the computer, and `repos`/`github` as for any workspace so
+  its repos get their GitHub credential (the app sends the source's). Its clones go on the fork's own
+  `work_branch`, uncommitted changes included. The answer's `runner.forked`
+  is `{dirs}`; the workspace's `fork_from` names the source; a fork is audited `workspace.forked`
+  `{from, dirs}`. Only its owner may start it again.
 
 - **The Claude plan or a Claude API key, never both** (M4-009d, docs/ops/agents-in-workspaces.md,
   "Claude models on a Claude API key"). The outbound handler sets a binding's header on its host

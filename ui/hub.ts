@@ -241,6 +241,8 @@ export type Workspace = {
   launch_thread_id?: string | null;
   /** The workspace whose Claude sign-in it copies at each start, or null. */
   login_from?: string | null;
+  /** The workspace whose files and installed tools it starts with (a full copy, M4-013a), or null. */
+  fork_from?: string | null;
   /** Who made it: the only person who may open its terminal or read its sign-ins (M7-012c). */
   owner_user_id?: string | null;
   /** It runs Claude models on a Claude API key bound on api.anthropic.com, never on the Claude
@@ -264,6 +266,8 @@ export type WorkspaceBody = {
   github?: "github_app";
   task?: { prompt: string; agent?: AgentId };
   login_from?: string;
+  /** Another workspace of the caller's: this one starts with its files and kept tools (M4-013a). */
+  fork_from?: string;
   /** Credential bindings for the outbound handler (M4-004): here only the Claude API key's. */
   credentials?: Record<string, CredentialBinding>;
 };
@@ -283,6 +287,8 @@ export type WorkspaceForm = {
   /** oh-my-pi or Teumi run Claude models on the saved Claude API key (M4-009d), not on ChatGPT:
    * the workspace gets the key's binding and no sign-in copy (`login_from`). */
   claudeKey?: boolean;
+  /** The workspace this task starts as a full copy of (`fork_from`), or none. */
+  forkFrom?: string;
 };
 
 /** How long a New task form kept for a GitHub connect (a full-page trip) is restored. */
@@ -304,7 +310,7 @@ export function readDraft(raw: string | null, now: number): WorkspaceForm | null
       return { repo: text(row.repo, 200), branch: text(row.branch, 200), issue: text(row.issue, 20) };
     });
     const agent = AGENTS.find((a) => a.id === f.agent)?.id ?? "";
-    return { name: text(f.name, 200), repos, prompt: text(f.prompt, 40_000), loginFrom: text(f.loginFrom, 100), agent, ...(f.claudeKey === true ? { claudeKey: true } : {}) };
+    return { name: text(f.name, 200), repos, prompt: text(f.prompt, 40_000), loginFrom: text(f.loginFrom, 100), agent, ...(f.claudeKey === true ? { claudeKey: true } : {}), ...(text(f.forkFrom, 100) ? { forkFrom: text(f.forkFrom, 100) } : {}) };
   } catch {
     return null;
   }
@@ -426,6 +432,7 @@ export function workspaceBody(form: WorkspaceForm): { body: WorkspaceBody } | { 
   // copies and borrows no sign-in.
   if (usesClaudeKey(form)) body.credentials = { anthropic: { ...CLAUDE_KEY_BINDING, paths: [...CLAUDE_KEY_BINDING.paths] } };
   else if (form.loginFrom) body.login_from = form.loginFrom;
+  if (form.forkFrom) body.fork_from = form.forkFrom;
   return { body };
 }
 
