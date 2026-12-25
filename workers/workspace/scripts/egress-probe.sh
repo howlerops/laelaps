@@ -54,7 +54,10 @@ if [[ "$startcode" == 200 ]]; then
   run curl 'curl -sS -o /dev/null -w "%{http_code} %{http_version}\n" -X POST https://api.anthropic.com/v1/messages -H "content-type: application/json" -d "{}"'
   run node 'node -e "fetch(\"https://api.anthropic.com/v1/messages\",{method:\"POST\",body:\"{}\",headers:{\"content-type\":\"application/json\"}}).then(r=>console.log(r.status)).catch(e=>{console.log(String(e), e.cause&&String(e.cause));process.exit(1)})"'
   run teumi 'mkdir -p /tmp/probe-home && cd /tmp && timeout 90 teumi --version && timeout 90 teumi "say hi" 2>&1 | tail -40'
-  run teumi_sudo 'mkdir -p /tmp/probe-home && cd /tmp && timeout 90 sudo -n -E -H -u harness -- env | grep -E "^(SSL_CERT_FILE|PATH|HOME)=" ; timeout 90 sudo -n -E -H -u harness -- teumi "say hi" 2>&1 | tail -20'
+  run teumi_verbose 'cd /tmp && RUST_LOG=rustls=trace,reqwest=debug,hyper_util=debug timeout 90 teumi --verbose "say hi" 2>&1 | grep -v "^ *$" | tail -40'
+  run teumi_bin 'command -v teumi; file -L "$(command -v teumi)" 2>&1; ldd "$(command -v teumi)" 2>&1 | head -5; ls -l /etc/ssl/certs/ca-certificates.crt 2>&1'
+  run teumi_bundle 'cd /tmp && cat /etc/ssl/certs/ca-certificates.crt '"$CA"' > /tmp/bundle.pem && SSL_CERT_FILE=/tmp/bundle.pem timeout 90 teumi --verbose "say hi" 2>&1 | tail -8'
+  run teumi_dir 'cd /tmp && mkdir -p /tmp/cadir && cp '"$CA"' /tmp/cadir/ && openssl rehash /tmp/cadir 2>&1; env -u SSL_CERT_FILE SSL_CERT_DIR=/tmp/cadir timeout 90 teumi --verbose "say hi" 2>&1 | tail -8'
   rpc stop '{}' >/dev/null || true
 fi
 printf '{"workspace":"%s","start":%s,"start_status":%s,"cases":[%s]}\n' "$ws" "$startbody" "$startcode" "$(IFS=,; echo "${results[*]}")"
