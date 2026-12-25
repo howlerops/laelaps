@@ -367,6 +367,9 @@ where
             )));
         }
     }
+    // M4-014a: whether a task here could push to a repo that is not known to be private. Only a
+    // GitHub credential lets the workspace push; with the GitHub App each repo is asked about.
+    let mut public_repos = false;
     match body.get("github").filter(|v| !v.is_null()) {
         None => {}
         Some(_) if repos.is_empty() => {
@@ -410,10 +413,14 @@ where
                 })?;
                 let now = i64::try_from(now_ms).unwrap_or(i64::MAX);
                 for repo in &repos {
-                    if !access.can_push(&caller.user_id, &repo.repo, now).await? {
-                        return Err(crate::github::accounts::refused(&repo.repo));
+                    match access.push_check(&caller.user_id, &repo.repo, now).await? {
+                        None => return Err(crate::github::accounts::refused(&repo.repo)),
+                        Some(Some(true)) => {}
+                        Some(_) => public_repos = true,
                     }
                 }
+            } else {
+                public_repos = true;
             }
         }
     }
@@ -491,9 +498,9 @@ where
     db.execute(
         "INSERT INTO workspaces (id, org_id, name, kind, owner_user_id, instance, egress, \
          run_state, queued_at, repos, pending_task, login_from, borrows_chatgpt, copies_setup, \
-         fork_from) \
+         public_repos, fork_from) \
          VALUES (?, ?, ?, 'cloud', ?, ?, ?, 'queued', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?, ?, \
-         ?, ?, ?, ?)",
+         ?, ?, ?, ?, ?)",
         &[
             workspace_id.into(),
             caller.org_id.as_str().into(),
@@ -506,6 +513,7 @@ where
             login_from.clone().map_or(Param::Null, Param::Text),
             Param::Int(i64::from(borrows_chatgpt)),
             Param::Int(i64::from(copies_setup)),
+            Param::Int(i64::from(public_repos)),
             fork_from.clone().map_or(Param::Null, Param::Text),
         ],
     )

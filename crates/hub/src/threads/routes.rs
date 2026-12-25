@@ -308,7 +308,23 @@ async fn create_inner(env: &Env, req: Request) -> Result<Response, ApiError> {
     let machine_id = value.get("machine_id").and_then(Value::as_str);
     let machine_id = machine_id
         .filter(|id| is_valid_id(id))
-        .ok_or_else(|| ApiError::invalid_request("machine_id is required"))?;
+        .ok_or_else(|| ApiError::invalid_request("machine_id is required"))?
+        .to_owned();
+    let machine_id = machine_id.as_str();
+    // M4-014a: a cloud workspace's thread that names no mode gets its workspace's.
+    let mut value = value;
+    let mut bytes = bytes;
+    if value.get("permission_mode").is_none_or(Value::is_null)
+        && let Some(mode) =
+            crate::workspaces::no_questions::default_for_machine(&db, &principal.org_id, machine_id)
+                .await?
+        && let Some(object) = value.as_object_mut()
+    {
+        object.insert("permission_mode".to_owned(), Value::from(mode));
+        bytes = serde_json::to_vec(&value)
+            .map_err(|error| ApiError::internal(error.to_string()))?
+            .into();
+    }
     // M2B-013: an unknown spawn mode, or one the machine did not advertise, is refused before
     // anything is mapped, audited or created; then the thread is mapped to the caller's org
     // (M2-008e) and audited.

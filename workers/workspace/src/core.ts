@@ -830,7 +830,8 @@ export class WorkspaceCore {
 
   /**
    * Wakes a sleeping workspace: starts the same image with `env` (in `runner` mode plus
-   * SM_WAKE_MARKER, so the runner waits), restores every sleep backup, then creates the marker.
+   * SM_WAKE_MARKER, so the runner waits), makes the sleep folders, restores every sleep backup,
+   * then creates the marker.
    * If a restore fails the container is stopped again and the workspace stays asleep.
    */
   wake(req: unknown): Promise<Result<WakeResponse>> {
@@ -858,6 +859,11 @@ export class WorkspaceCore {
       p = this.log(p, { event: "wake_start", at: this.now(), ms: this.now() - t0 });
       const backups = p.sleepBackups ?? [];
       try {
+        // A restore needs its folder's parent: the image may lack one that sleep made, like
+        // /home/harness/.config/laelaps for claude-driven (M4-009e), and the restore then fails
+        // with ENOENT (Dec 25). Make every SLEEP_DIRS folder first, as sleep does.
+        const prep = await this.port.exec(["sh", "-c", SLEEP_PREPARE_SCRIPT], {});
+        if (prep.exitCode !== 0) throw new SandboxPortError("sandbox_error", `making the sleep folders exited ${prep.exitCode}: ${prep.stderr.trim()}`);
         for (const h of backups) {
           const t1 = this.now();
           await this.port.restoreBackup(h);

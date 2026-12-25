@@ -1,0 +1,132 @@
+name: promote-image
+
+# M4-001f: the newest workspace image becomes every org's default by itself. After each
+# successful deploy-workspace run on main (which makes the newly registered image startable) it:
+#
+# 1. picks the newest version registered before the triggering deploy began (image_versions, by
+#    created_at), so production can already start it. Nothing to do when it
+#    is already every org's default, or when an earlier check of it failed (an
+#    `image.check_failed` audit row), so a broken image is checked once, not after every deploy;
+# 2. checks it in a throwaway preview workspace (sandbox-spike.yml, spike `image-check`): it
+#    starts, sm, teumi and claude run, and curl and Teumi reach api.anthropic.com with a
+#    placeholder key (workers/workspace/scripts/image-check.sh);
+# 3. makes it the default for every org in one statement, with an `image.default` audit row by
+#    `promote-image`, as Settings' "Make newest the default" does. A failed check records
+#    `image.check_failed` instead and leaves the default as it is.
+#
+# Running workspaces keep their image; only new workspaces start the new default.
+#
+# The way back: run this workflow by hand with `tag` set to an earlier version (Actions,
+# promote-image, Run workflow). With `tag` it skips the newest-version pick; `check` false skips
+# the check too, for going back to a version that ran before.
+
+on:
+  workflow_run:
+    workflows: [deploy-workspace]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Version to make the default (YYYY.MM.DD-<sha12>); empty for the newest'
+        default: ''
+      check:
+        description: 'Check it in a throwaway workspace first'
+        type: boolean
+        default: true
+
+concurrency:
+  group: promote-image
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  WRANGLER_SEND_METRICS: 'false'
+
+jobs:
+  pick:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.pick.outputs.tag }}
+      digest: ${{ steps.pick.outputs.digest }}
+      check: ${{ steps.pick.outputs.check }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install wrangler (no install scripts)
+        working-directory: workers/workspace
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Pick the version
+        id: pick
+        working-directory: workers/workspace
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WANT: ${{ inputs.tag }}
+          # Only versions registered before the deploy that triggered this run began: their
+          # images were in the registry when it collected digests, so production can start them.
+          DEPLOYED_BY: ${{ github.event.workflow_run.run_started_at }}
+          CHECK: ${{ github.event_name == 'workflow_dispatch' && inputs.check == false && 'false' || 'true' }}
+        run: bash scripts/promote-image.sh pick
+  check:
+    needs: pick
+    if: needs.pick.outputs.tag != '' && needs.pick.outputs.check == 'true'
+    uses: ./.github/workflows/sandbox-spike.yml
+    with:
+      spike: image-check
+      runs: '1'
+      digest: ${{ needs.pick.outputs.digest }}
+    secrets:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+  promote:
+    needs: [pick, check]
+    if: >-
+      always() && needs.pick.outputs.tag != '' &&
+      (needs.check.result == 'success' || (needs.check.result == 'skipped' && needs.pick.outputs.check == 'false'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install wrangler (no install scripts)
+        working-directory: workers/workspace
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Make ${{ needs.pick.outputs.tag }} the default
+        working-directory: workers/workspace
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          TAG: ${{ needs.pick.outputs.tag }}
+        run: bash scripts/promote-image.sh promote
+  failed:
+    needs: [pick, check]
+    if: always() && needs.pick.outputs.tag != '' && needs.check.result == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install wrangler (no install scripts)
+        working-directory: workers/workspace
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Record that ${{ needs.pick.outputs.tag }} failed its check
+        working-directory: workers/workspace
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          TAG: ${{ needs.pick.outputs.tag }}
+        run: |
+          bash scripts/promote-image.sh failed
+          echo "::error title=Not the default::$TAG failed its check; the default is unchanged. See the check job's log."
+          exit 1

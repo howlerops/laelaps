@@ -730,6 +730,9 @@ impl Router {
         if mode != PermissionMode::Default {
             config.initial_mode = Some(mode.as_str().to_owned());
         }
+        // M4-014a: bypassPermissions asks no one, whichever agent runs: the bridge answers its
+        // permission requests with their allow option (an agent with that mode also gets it).
+        config.auto_approve = mode == PermissionMode::BypassPermissions;
         config.file_policy = self.ctx.file_policy.clone();
         // http / sse servers need the agent's `mcp_capabilities`, known after `initialize`.
         let home = self.ctx.home.clone();
