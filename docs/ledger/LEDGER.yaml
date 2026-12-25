@@ -9950,6 +9950,38 @@ items:
       - 'cd ui && nsh test tests/mark.test.tsx && nsh test tests/mark.test.tsx --target tui'
     evidence: 'PR ui/laelaps-mark'
 
+  - id: IDEA-001
+    title: 'Ideas are kept: a page of words per idea, every version saved, of two saves from one version the second refused with both wordings readable, and deleting for good'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M2-004a, M2-016]
+    paths:
+      - 'crates/hub/src/ideas/**'
+      - 'crates/hub/migrations/0053_ideas.sql'
+      - 'crates/hub/src/db/mod.rs'
+      - 'crates/hub/src/a2a/forward.rs'
+      - 'crates/hub/src/worker.rs'
+      - 'crates/hub/tests/ideas.rs'
+      - 'crates/a2a-worker/wrangler.toml'
+      - '.github/workflows/rust.yml'
+      - 'docs/specs/client-api.md'
+      - 'docs/ops/hub.md'
+    acceptance:
+      - 'Of two saves from the same version, also at the same moment, one becomes the next version; the other is 409 and its words are kept as a version without a number; both read back to the letter'
+      - 'Another org''s idea, its versions and a save to it are 404 and store nothing; without a session 401; a viewer reads and does not write; member, admin and owner write the same'
+      - 'The table refuses to change a version; a retried create or save makes nothing twice'
+      - 'A member deletes the words of one version, or an idea with all of them: no table holds the text after, who and when stays, the number is not used again, and no late retry brings it back; the last wording left goes only with its idea'
+      - 'Off, and 404, unless IDEAS is "1" on the A2A Worker (production: "0"); the hub''s bundle only gains the forward'
+    verify:
+      - 'cargo test -p hub ideas'
+      - 'bash scripts/hub-test.sh ideas'
+      - 'HUB_DEV_FIXTURES=0 bash scripts/hub-test.sh ideas'
+    evidence: 'CI of the pull request'
+
   - id: M4-014b
     title: 'A task whose agent does not start in time ends with an error that says so, and the task header never shows its raw id'
     milestone: M4
