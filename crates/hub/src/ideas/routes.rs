@@ -1,0 +1,120 @@
+//! The idea routes (wasm32 only), served by the A2A Worker and forwarded by the hub
+//! (`a2a::forward`); the logic is in `mod.rs`. All of them take a person's session: an agent's
+//! task token and a machine's credential are `401`.
+
+use axum::{
+    Router,
+    extract::{Request, State},
+    http::{HeaderMap, StatusCode, header::AUTHORIZATION},
+    response::Response,
+    routing::any,
+};
+use serde_json::{Map, Value};
+
+use super::{BODY_MAX_BYTES, SWITCH_VAR, Saved, Writer, enabled, too_large};
+use crate::a2a::forward::DEV_FIXTURES_HEADER;
+use crate::auth::{authenticate, dev_fixtures_enabled, github::parse_query};
+use crate::db::d1::D1;
+use crate::machines::routes::{database, request_id_of, respond};
+use crate::threads::ApiError;
+use crate::worker::AppState;
+
+/// A page grows in JSON (`\n`, `\"`), so more than its limit is read before it is refused.
+const READ_LIMIT: usize = 2 * BODY_MAX_BYTES + 16 * 1024;
+
+pub fn idea_routes() -> Router<AppState> {
+    Router::new()
+        .route("/v1/ideas", any(run))
+        .route("/v1/ideas/{*rest}", any(run))
+}
+
+fn header(headers: &HeaderMap, name: &str) -> Option<String> {
+    headers
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned)
+}
+
+async fn body(req: Request) -> Result<Map<String, Value>, ApiError> {
+    let bytes = axum::body::to_bytes(req.into_body(), READ_LIMIT)
+        .await
+        .map_err(|_| too_large())?;
+    match serde_json::from_slice(&bytes) {
+        Ok(Value::Object(map)) => Ok(map),
+        _ => Err(ApiError::invalid_request("the body must be a JSON object")),
+    }
+}
+
+/// `?before=<next>` of the lists.
+fn cursor(query: &str) -> Result<Option<i64>, ApiError> {
+    let query = parse_query(query);
+    let Some((_, before)) = query.iter().find(|(name, _)| name == "before") else {
+        return Ok(None);
+    };
+    before
+        .parse()
+        .map(Some)
+        .map_err(|_| ApiError::invalid_request("before must be the next of an earlier answer"))
+}
+
+/// One handler for every route (one axum handler keeps the bundle small).
+#[worker::send]
+async fn run(State(env): State<AppState>, req: Request) -> Response {
+    let method = req.method().as_str().to_owned();
+    let path = req.uri().path().to_owned();
+    let query = req.uri().query().unwrap_or_default().to_owned();
+    let headers = req.headers().clone();
+    let mut ok = StatusCode::OK;
+    let result = async {
+        let dev = dev_fixtures_enabled(header(&headers, DEV_FIXTURES_HEADER).as_deref());
+        let var = env.var(SWITCH_VAR).ok().map(|var| var.to_string());
+        if !enabled(var.as_deref(), dev) {
+            return Err(ApiError::not_found("no such route"));
+        }
+        let database = database(&env)?;
+        let db = D1::new(&database);
+        let auth = header(&headers, AUTHORIZATION.as_str());
+        let caller = authenticate(&db, auth.as_deref(), dev).await?;
+        let request_id = request_id_of(&headers);
+        let writer = Writer {
+            db: &db,
+            caller: &caller,
+            request_id: &request_id,
+            now_ms: i64::try_from(worker::Date::now().as_millis()).unwrap_or(i64::MAX),
+        };
+        let parts: Vec<&str> = path
+            .strip_prefix("/v1/ideas")
+            .unwrap_or(&path)
+            .split('/')
+            .collect();
+        match (method.as_str(), parts.as_slice()) {
+            ("GET", [""]) => super::list(&db, &caller, cursor(&query)?).await,
+            ("POST", [""]) => {
+                ok = StatusCode::CREATED;
+                let key = header(&headers, "idempotency-key");
+                writer.create(key.as_deref(), &body(req).await?).await
+            }
+            ("GET", ["", id]) => super::get(&db, &caller, id).await,
+            ("GET", ["", id, "versions"]) => {
+                super::versions(&db, &caller, id, cursor(&query)?).await
+            }
+            ("POST", ["", id, "versions"]) => match writer.save(id, &body(req).await?).await? {
+                Saved::Kept(idea) => Ok(idea),
+                Saved::Refused(answer) => {
+                    ok = StatusCode::CONFLICT;
+                    Ok(answer)
+                }
+            },
+            ("GET", ["", id, "versions", version_id]) => {
+                super::version(&db, &caller, id, version_id).await
+            }
+            _ => Err(ApiError::new(
+                405,
+                "method_not_allowed",
+                format!("{path} does not take {method}"),
+            )),
+        }
+    }
+    .await;
+    respond(result, ok)
+}

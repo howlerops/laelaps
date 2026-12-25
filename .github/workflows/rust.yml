@@ -79,6 +79,10 @@ jobs:
         run: cargo run -p cli -- e2e ui
       - name: start on the computer, continue from the phone (e2e rc, M2B-019)
         run: cargo run -p cli -- e2e rc
+      - name: ideas, saves at the same moment through a real hub (IDEA-001)
+        run: bash scripts/hub-test.sh ideas
+      - name: ideas are off without their switch (IDEA-001)
+        run: HUB_DEV_FIXTURES=0 bash scripts/hub-test.sh ideas
 
   ui:
     # M7-009: the nsh app (ui/) against a local hub (wrangler dev --local, DEV_FIXTURES=1, random

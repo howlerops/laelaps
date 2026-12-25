@@ -295,6 +295,12 @@ web app with `?safe` and resets it, or runs `laelaps ui reset`; from `crates/hub
 same for a user id (`wrangler d1 execute DB --remote --env production --command "DELETE FROM
 ui_profiles WHERE user_id = '…'"`), which sends that person's apps back to the defaults.
 
+Ideas (client-api.md §5.21, migration 0053 `ideas` and `idea_versions`): off until `IDEAS = "1"` is set
+in `[env.production.vars]` of `crates/a2a-worker/wrangler.toml` and deployed; every `/v1/ideas` route is
+a `404` until then. Turning it off again hides the ideas and keeps them. The table refuses to change
+or delete a version (triggers `idea_versions_no_update` and `idea_versions_no_delete`), so a key that
+someone pasted into an idea stays in the database: revoke the key itself.
+
 Then set the secrets below. Recovery: [dr.md](dr.md). Alerts: [alerts.md](alerts.md).
 
 ## Secrets (after the first deploy, M2-014a)

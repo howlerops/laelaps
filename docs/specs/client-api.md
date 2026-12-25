@@ -1321,6 +1321,44 @@ Every route takes any member's session and answers for the caller's own accounts
 - A token within 5 minutes of its expiry is refreshed first. Tokens never appear in an answer,
   a log or the audit log.
 
+### 5.21 Ideas
+
+> IDEA-001. An idea is a title and a page of words, and every version of it is kept. Served by the
+> A2A Worker (`ideas`); the hub forwards `/v1/ideas` and `/v1/ideas/*`. Off, and then `404`, unless
+> the var `IDEAS` is `1` on the A2A Worker. Not the entries of kind `idea` that shared context keeps
+> per repo: those are one line each for an agent's note.
+
+Every route takes a person's session. Reading needs `viewer`, writing `member`; every member and up
+has the same rights over every idea of the org. Another org's idea is `404`.
+
+| Route | Answer |
+| ----- | ------ |
+| `GET /v1/ideas` | `{ideas, next}`, newest change first, without `body` |
+| `POST /v1/ideas` `{title, body}` | 201, the idea, at version 1 |
+| `GET /v1/ideas/{id}` | the idea as it reads now |
+| `POST /v1/ideas/{id}/versions` `{base, title, body}` | 200, the idea with these words; or `409` (below) |
+| `GET /v1/ideas/{id}/versions` | `{versions, next}`, newest first, without `body` |
+| `GET /v1/ideas/{id}/versions/{version_id}` | the version with its words |
+
+An idea: `{id, title, body, version, version_id, by: {id, name}, created_by, created_at_ms,
+updated_at_ms}`; `version` is the number of its newest version and `by` who wrote that one. A
+version: `{id, idea_id, number, base, title, body, by, created_at_ms}`.
+
+- **`base`** is the number of the version the person had open. The save becomes version `base + 1`
+  only while `base` is the newest. Of two saves from one version, the second is refused, and its
+  words are kept as a version whose `number` is `null`:
+  `409 {error: "conflict", message, kept, idea}`, where `kept` is that version (without `body`) and
+  `idea` the idea as it reads now. The person can then save over `idea.version`.
+- Nothing changes or deletes a version. There is no route for it, and the table refuses it.
+- A title is 1 to 200 characters; line breaks in it become spaces. A page is at most 256 KB
+  (`413 too_large` over that) and is stored to the letter. Words are not checked for keys or
+  tokens (shared context and UI profiles are), so that a pasted talk is never refused.
+- **Retries.** `POST /v1/ideas` needs an `Idempotency-Key` (§3), for good and not for 24 hours: the
+  idea's id comes from it. A save needs none: words the idea already says change nothing and
+  answer `200`, and a refused save sent again is kept once.
+- A list answers at most 200 rows. `next` is the cursor of the rest (`?before=<next>`), or `null`.
+- Audited as `idea.create`, `idea.save` and `idea.save_refused`, without the words.
+
 ## 6. Who emits what
 
 | Event                                             | Emitted by | When                                                                                                                  |
