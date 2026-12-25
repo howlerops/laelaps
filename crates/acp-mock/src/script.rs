@@ -43,6 +43,10 @@ pub enum Step {
     /// `expect` is what the client must answer: `any`, `cancelled`, `allow`, `reject`,
     /// or an option id.
     Permission { request: Value, expect: String },
+    /// `session/request_permission` sent exactly as given (no schema check here), for an agent
+    /// that sends a malformed one, like Teumi 0.1.8's `{kind, id, name}` options (M1A-018c).
+    /// The client must answer with a JSON-RPC error; the turn goes on, as the agent's no.
+    PermissionRaw { request: Value },
     /// `elicitation/create`. `request` is the ACP payload (`mode`, `message`, ...);
     /// `expect` is `any`, `accept`, `decline` or `cancel`.
     Elicitation { request: Value, expect: String },
@@ -262,6 +266,9 @@ impl Step {
                     expect,
                 })
             }
+            "request_permission_raw" => Ok(Self::PermissionRaw {
+                request: object_payload(payload, key)?.clone().into(),
+            }),
             "elicitation" => {
                 let _typed: CreateElicitationRequest =
                     serde_json::from_value(with_placeholder_session(object_payload(payload, key)?))

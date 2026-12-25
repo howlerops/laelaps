@@ -321,6 +321,12 @@ export function Transcript(props: { items: Item[]; running: boolean; agent: stri
               return <Answered item={item()} />;
             case "run":
               return <RunEnd item={item()} agent={props.agent} />;
+            case "note":
+              return (
+                <Text testID={`note-${item().key}`} class={join("text-meta", item().status === "error" ? "text-destructive" : "text-muted-foreground")}>
+                  {item().text ?? ""}
+                </Text>
+              );
             default:
               return null;
           }

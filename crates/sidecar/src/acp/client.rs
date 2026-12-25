@@ -17,7 +17,7 @@
 //! `current_mode_update` / `config_option_update`), so the bridge can check a `session_config`
 //! command before it reaches the agent ([`AcpClient::advertised`]).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Display;
 use std::future::Future;
 use std::path::PathBuf;
@@ -92,6 +92,11 @@ pub trait ClientHandler: Send + Sync + 'static {
         &self,
         request: RequestPermissionRequest,
     ) -> impl Future<Output = anyhow::Result<RequestPermissionResponse>> + Send;
+
+    /// The agent sent `method` (a question for the person) that does not parse, so it is
+    /// answered with an error, which the agent takes as a no (M1A-018c). The bridge says so on
+    /// the task. `session` is the request's `sessionId` when it has one.
+    fn unreadable_request(&self, _method: &str, _session: Option<String>, _error: String) {}
 
     /// Answers `elicitation/create`, in form or URL mode.
     fn create_elicitation(
@@ -308,6 +313,7 @@ impl<H: ClientHandler> AcpClient<H> {
             calls: Mutex::new(Calls::default()),
             sessions: SessionTable::default(),
             advertised: Mutex::new(HashMap::new()),
+            loading: Mutex::new(HashSet::new()),
             updates: updates.into(),
             closed: watch::channel(false).0,
         });
@@ -442,10 +448,14 @@ impl<H: ClientHandler> AcpClient<H> {
     ) -> Result<LoadSessionResponse, ClientError> {
         let request =
             protocol::acp::LoadSessionRequest::new(session.clone(), cwd).mcp_servers(mcp_servers);
+        let key = session.0.to_string();
+        lock(&self.inner.loading).insert(key.clone());
         let value = self
             .inner
             .call("session/load", serde_json::to_value(request)?)
-            .await?;
+            .await;
+        lock(&self.inner.loading).remove(&key);
+        let value = value?;
         let response = serde_json::from_value::<LoadSessionResponse>(value)
             .unwrap_or_else(|_| LoadSessionResponse::new());
         self.inner.sessions.insert(session);
@@ -579,6 +589,10 @@ struct Inner<H> {
     sessions: SessionTable,
     /// What each session advertises, by session id (see [`AcpClient::advertised`]).
     advertised: Mutex<HashMap<String, Advertised>>,
+    /// Sessions whose `session/load` is in flight. The agent tells the conversation so far as
+    /// `session/update`s before it answers (ACP "Loading Sessions"); those are history the
+    /// thread already shows, so they are not forwarded.
+    loading: Mutex<HashSet<String>>,
     updates: Updates,
     /// `true` once the connection has ended.
     closed: watch::Sender<bool>,
@@ -711,7 +725,7 @@ impl<H: ClientHandler> Inner<H> {
     async fn route(&self, method: &str, params: Value) -> Result<Value, Failure> {
         match method {
             "session/request_permission" => {
-                let request: RequestPermissionRequest = parse(params)?;
+                let request: RequestPermissionRequest = self.parse_question(method, params)?;
                 let cancel = self.session_cancel(&request.session_id)?;
                 let answer = tokio::select! {
                     answer = self.handler.request_permission(request) => answer,
@@ -722,7 +736,7 @@ impl<H: ClientHandler> Inner<H> {
                 reply(answer)
             }
             "elicitation/create" => {
-                let request: CreateElicitationRequest = parse(params)?;
+                let request: CreateElicitationRequest = self.parse_question(method, params)?;
                 let cancel = self.elicitation_cancel(&request)?;
                 let answer = tokio::select! {
                     answer = self.handler.create_elicitation(request) => answer,
@@ -765,6 +779,25 @@ impl<H: ClientHandler> Inner<H> {
                 format!("method not found: {other}"),
             )),
         }
+    }
+
+    /// Parses a question for the person; one that does not parse is told to the handler, so the
+    /// task shows it rather than a silent no (M1A-018c).
+    fn parse_question<T: DeserializeOwned>(
+        &self,
+        method: &str,
+        params: Value,
+    ) -> Result<T, Failure> {
+        let session = params
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        serde_json::from_value(params).map_err(|error| {
+            let error = error.to_string();
+            self.handler
+                .unreadable_request(method, session, error.clone());
+            Failure::new(INVALID_PARAMS, error)
+        })
     }
 
     fn session_cancel(&self, session: &SessionId) -> Result<watch::Receiver<bool>, Failure> {
@@ -860,6 +893,11 @@ fn notification<H: ClientHandler>(inner: &Arc<Inner<H>>, method: &str, params: O
     let parsed = serde_json::from_value::<SessionNotification>(params.clone());
     if let Ok(update) = &parsed {
         inner.observe(update);
+    }
+    let session = params.get("sessionId").and_then(Value::as_str);
+    if session.is_some_and(|id| lock(&inner.loading).contains(id)) {
+        tracing::debug!("dropping a session/update replayed by session/load");
+        return;
     }
     match (&inner.updates, parsed) {
         (Updates::Typed(sender), Ok(update)) => {

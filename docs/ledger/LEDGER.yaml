@@ -1480,6 +1480,29 @@ items:
       - 'cargo test -p protocol --test golden_acp_turn'
     evidence: 'Found by reading Teumi''s source, not run against the real binary: teumi-cli acp.rs (v0.1.8 and v0.1.16) has no session/resume, accepts any id at session/load and binds it lazily, and its prompt then runs teumi-core Engine::run_task_resuming_with_attachments, which fails with -32000 "session <id> has no events — nothing to resume" because the id Laelaps stored is Teumi''s ACP handle, not its own session id. So the second message to a Teumi thread after a restart or cold wake failed. Workaround on the Laelaps side: the matcher is one function (agent_has_no_history) with a phrase list for other agents'' wording; the retry runs inside the same run (one RunStarted) and is never repeated (ActiveTask.fresh_retry is taken when the prompt ends). The earlier conversation is not carried over: the proper fix belongs to Teumi (session/load or resume of its own session, so a thread keeps its history). Tests with a hand-played Teumi-like agent: load accepted and prompt fails with Teumi''s message -> session/new, prompt resent to it, note before the reply, store holds the new session; another prompt error -> no retry; a retry that fails too -> its error, no second retry, neutral "The agent" wording; a new session with the same error -> no retry; mapper test for the note. Checks: cargo test -p sidecar -p protocol 416 passed (2 ignored as before), clippy -p sidecar --all-targets -D warnings clean, cargo fmt.'
 
+  - id: M1A-018b
+    title: 'Teumi v0.1.19 in the image: a restarted Teumi task loads its saved conversation (session/load), the replayed history is not shown twice, and an unsaved session is replaced at load with the M1A-018a note'
+    milestone: M1a
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M1A-018a]
+    paths:
+      - 'images/workspace/Dockerfile'
+      - 'crates/sidecar/src/acp/client.rs'
+      - 'crates/sidecar/src/acp/reattach.rs'
+      - 'crates/sidecar/src/bridge/runtime.rs'
+      - 'crates/sidecar/tests/bridge.rs'
+    acceptance:
+      - 'The image pins Teumi 0.1.19 by its release tarball sha256 (SHA256SUMS of tag v0.1.19, commit 1ead8f0)'
+      - 'While session/load is in flight, session/update notifications for that session are dropped: the agent replays the conversation before it answers (ACP "Loading Sessions"), and the thread already shows it'
+      - 'session/load answered with -32002 (reattach::SESSION_NOT_FOUND: Teumi has no saved session under that id, which includes sessions made on 0.1.16 or earlier) gives a fresh session/new stored in place of the stale one (Attach::Fresh) and the M1A-018a note once, before the prompt; the prompt is sent to the new session only'
+      - 'The M1A-018a fallback on "nothing to resume" stays for an agent that accepts any id at load'
+    verify:
+      - 'cargo test -p sidecar --test bridge'
+    evidence: 'Checked against Teumi''s own source at tag v0.1.19 (commit 1ead8f0, crates/teumi-cli/src/acp.rs): session/new answers the id of a new Teumi session, saved from its first prompt; session/load replays live events as session/update (user_message_chunk, agent_message_chunk, tool calls) before its answer, and answers -32002 for an id with no saved events; session/resume is not offered (method not found), so the resume try falls to load as before. Not run against the real binary or a real model here. Tests with the hand-played agent: a saved session loads, its replay stays out of the thread and the prompt goes on in it (and fails without the drop: left ["old answer", "two"]); an unsaved id at load -> session/new, one note, prompt to the new session only.'
   - id: M1A-review
     title: 'M1a exit review'
     milestone: M1a
@@ -9949,7 +9972,29 @@ items:
       - 'python3 ui/icons/gen-mark.py --check'
       - 'cd ui && nsh test tests/mark.test.tsx && nsh test tests/mark.test.tsx --target tui'
     evidence: 'PR ui/laelaps-mark'
-
+  - id: M1A-018c
+    title: 'A question from the agent that Laelaps cannot read is said on the task, never a silent no'
+    milestone: M1A
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M1A-018b]
+    paths:
+      - 'crates/sidecar/src/acp/client.rs'
+      - 'crates/sidecar/src/bridge/handler.rs'
+      - 'crates/sidecar/src/bridge/runtime.rs'
+      - 'crates/protocol/src/turn_event/event.rs'
+      - 'crates/acp-mock/src/script.rs'
+      - 'crates/acp-mock/src/agent.rs'
+      - 'crates/sidecar/tests/permission.rs'
+      - 'ui/transcript.ts'
+    acceptance:
+      - 'A session/request_permission or elicitation/create that does not parse is answered with an error, as before, and the task gets Custom agent_request_unreadable {method, error}, shown as a line'
+    verify:
+      - 'cargo test -p sidecar --test permission a_question_that_does_not_parse'
+    evidence: 'Jacob''s README task on Dec 25 21:46Z: every Teumi step that asked was denied, even after he answered Approved. Teumi 0.1.8 sends its permission options as {kind, id, name}; ACP and the bridge read optionId, so the request failed to parse before the bridge saw it, and Teumi took the error as a no. 0.1.17 and 0.1.19 send optionId. The mock replays the 0.1.8 request (request_permission_raw).'
   - id: IDEA-001
     title: 'Ideas are kept: a page of words per idea, every version saved, of two saves from one version the second refused with both wordings readable, and deleting for good'
     milestone: M7
