@@ -59,7 +59,11 @@ chmod +x "$tmp/wrangler"
 run() { : > "$tmp/out"; (HUB_WRANGLER_CONFIG="$tmp/wrangler.toml" WRANGLER="$tmp/wrangler" GITHUB_OUTPUT="$tmp/out" "$script" "$@" >/dev/null 2>"$tmp/err"); }
 q() { python3 -I -c 'import sqlite3,sys; print("\n".join("|".join(map(str,r)) for r in sqlite3.connect(sys.argv[1]).execute(sys.argv[2])))' "$db" "$1"; }
 
-run pick
+DEPLOYED_BY=2026-12-25T07:00:00Z run pick
+check "a version registered after the deploy began waits for the next deploy" "" "$(cat "$tmp/out")"
+code=0; DEPLOYED_BY="x'; --" run pick || code=$?
+check "a malformed deploy time never reaches SQL" "1" "$code"
+DEPLOYED_BY=2026-12-25T07:20:00Z run pick
 check "picks the newest, to be checked" "tag=$NEW
 digest=$D1
 check=true" "$(cat "$tmp/out")"

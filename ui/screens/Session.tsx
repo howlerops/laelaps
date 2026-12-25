@@ -8,13 +8,13 @@
 
 import { cleanup, computed, effect, openUrl, platform, safeArea, Scroll, signal, Text, untracked, View } from "nsh";
 import { Button as BaseButton, Input, Menu, MenuItem } from "nsh/base";
-import { Button, Icon, IconButton, isWide, MarkStrip, PaneHeader, SectionLabel, StatusDot, Transcript } from "../components";
+import { Button, ButtonRow, Dialog, Icon, IconButton, isWide, MarkStrip, PaneHeader, SectionLabel, StatusDot, Transcript } from "../components";
 import { bindKey, keyLabel, layout, roomForPanel, setSidePanel, sidePanel } from "../config/ui";
-import { agentLabel, AGENTS, ApiError, newId, request, socketUrl, type ThreadLink, threadLinks } from "../hub";
+import { agentLabel, AGENTS, ApiError, archiveWorkspace, newId, request, socketUrl, type ThreadLink, threadLinks } from "../hub";
 import { attachments } from "../attachments";
 import { enqueue, flushOutbox, outbox, removeEntry, retryEntry } from "../outbox";
 import { apply, changedFiles, empty, type Envelope, failureOf, type Item, pendingTasks, stepWords, type Transcript as Model } from "../transcript";
-import { answered, go, isAdmin, isCloudId, machineName, machineOf, refreshCloud, threads, workspaceOf } from "../store";
+import { answered, cloud, go, isAdmin, isCloudId, machineName, machineOf, refresh, refreshCloud, threads, workspaceOf } from "../store";
 import { Approval, detailOf } from "./Approval";
 import { openTask } from "./draft";
 import { ModFooter, ModHeaderActions } from "./Mods";
@@ -136,6 +136,48 @@ export function Session(props: { id: string }) {
     const problem = await (photo ? files.pickPhoto() : files.pickFiles());
     if (problem) sendNote.set(problem);
   };
+  // ---- delete (M4-015a) -------------------------------------------------------------------------
+  const deleting = signal(false);
+  const deleteBusy = signal(false);
+  const deleteNote = signal("");
+  /** This task's own cloud copy, made for it and used by nothing else: removed with the task. */
+  const ownCopy = () => {
+    const ws = workspace();
+    if (!ws || ws.launch_thread_id !== props.id) return null;
+    const others = threads().filter((t) => t.machine_id === ws.machine_id && t.thread_id !== props.id);
+    const lends = cloud().some((w) => w.login_from === ws.workspace_id && w.status !== "archived");
+    return others.length === 0 && !lends ? ws : null;
+  };
+  const unpushed = () => inCloud() && links().length === 0;
+  const deleteTask = async () => {
+    if (deleteBusy()) return;
+    deleteBusy.set(true);
+    deleteNote.set("");
+    const copy = ownCopy();
+    try {
+      // The hub stops a running agent itself before it deletes the task.
+      await request("DELETE", path(""), { key: true });
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 404)) {
+        deleteNote.set(`Couldn't delete it${error instanceof ApiError ? ` (${error.status})` : ""}. Try again.`);
+        deleteBusy.set(false);
+        return;
+      }
+    }
+    if (copy) {
+      try {
+        await archiveWorkspace(copy.workspace_id);
+      } catch {
+        // The task is gone; its copy can still be removed from Where it runs.
+      }
+    }
+    deleteBusy.set(false);
+    deleting.set(false);
+    void refresh();
+    void refreshCloud();
+    go({ name: "home" });
+  };
+
   const stopping = signal(false);
   const stop = async () => {
     const task = model().task;
@@ -320,6 +362,18 @@ export function Session(props: { id: string }) {
                   <Text>{sidePanel() ? "Hide the side panel" : "Show the side panel"}</Text>
                 </MenuItem>
               </If>
+              <If when={isAdmin()}>
+                <MenuItem
+                  testID="session-delete"
+                  class="h-9 flex-row items-center rounded-md px-3 text-body text-destructive hover:bg-accent focus:bg-accent"
+                  onSelect={() => {
+                    deleteNote.set("");
+                    deleting.set(true);
+                  }}
+                >
+                  <Text>Delete task</Text>
+                </MenuItem>
+              </If>
               <MenuItem
                 testID="session-close"
                 class="h-9 flex-row items-center rounded-md px-3 text-body text-popover-foreground hover:bg-accent focus:bg-accent"
@@ -482,12 +536,30 @@ export function Session(props: { id: string }) {
           <SidePanel items={model().items} links={links()} prName={prName} onOpen={openLink} where={inCloud() ? "Its own copy in the cloud" : machine()} agent={agent()} />
         </If>
       </View>
+      <Dialog open={deleting()} onClose={() => deleting.set(false)} title="Delete this task?" testID="delete-dialog">
+        <Text class="text-body text-muted-foreground">
+          {`Its messages and files sent to it are deleted for everyone${model().task !== null ? ", and its agent is stopped first" : ""}. Branches and pull requests on GitHub stay as they are.`}
+        </Text>
+        <If when={unpushed()}>
+          <Text testID="delete-unpushed" class="text-body text-attention">It has no pull request yet, so work that wasn't pushed is lost.</Text>
+        </If>
+        <If when={!!ownCopy()}>
+          <Text testID="delete-copy" class="text-body text-muted-foreground">Its own cloud copy is stopped and removed too, with the sign-in copied into it.</Text>
+        </If>
+        <If when={deleteNote()}>
+          <Text testID="delete-note" class="text-body text-destructive">{deleteNote()}</Text>
+        </If>
+        <ButtonRow class="justify-end">
+          <Button testID="delete-cancel" label="Cancel" onPress={() => deleting.set(false)} />
+          <Button testID="delete-confirm" variant="destructive" label="Delete" busy={deleteBusy()} disabled={deleteBusy()} onPress={() => void deleteTask()} />
+        </ButtonRow>
+      </Dialog>
     </View>
   );
 }
 
 /** Cloud work before its agent begins: what has happened so far, from what the hub says. */
-function GettingReady(props: { awake: boolean; connected: boolean; agent: string }) {
+export function GettingReady(props: { awake: boolean; connected: boolean; agent: string }) {
   const steps = () => [
     { text: "Making this task's own copy", state: props.awake ? "done" : "now" },
     { text: "Connecting to it", state: props.connected ? "done" : props.awake ? "now" : "next" },

@@ -64,7 +64,7 @@ fn parts_of(command: &mut Command) -> Option<&mut Vec<ContentPart>> {
 
 fn prepend(command: &mut Command, text: String) {
     if let Some(parts) = parts_of(command) {
-        parts.insert(0, ContentPart::Text { text });
+        ContentPart::insert_note(parts, text);
     }
 }
 
