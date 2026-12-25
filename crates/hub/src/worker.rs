@@ -91,6 +91,7 @@ pub fn a2a_router(env: Env) -> Router {
         .merge(crate::github::routes::link_routes())
         .merge(crate::auth::github_routes::github_routes())
         .merge(crate::github::accounts_routes::account_routes())
+        .merge(crate::context::routes::context_routes())
         .fallback(not_found)
         .with_state(SendWrapper::new(env))
 }
@@ -124,6 +125,7 @@ async fn queue(
 async fn scheduled(event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
     crate::triggers::routes::sweep_scheduled(&env).await;
     if event.cron() == crate::triggers::SWEEP_CRON {
+        crate::context::routes::sync_scheduled(&env).await;
         return;
     }
     crate::devices::routes::purge_scheduled(&env).await;

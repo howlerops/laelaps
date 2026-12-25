@@ -24,7 +24,8 @@ import {
   isGoing, stepsLine,
   stepWords,
 } from "../transcript";
-import { Icon } from "./Button";
+import { withoutSuggestions } from "../context";
+import { Button, Icon } from "./Button";
 import { StatusDot } from "./Status";
 
 const join = (...parts: (string | undefined | false | null)[]) => parts.filter(Boolean).join(" ");
@@ -46,6 +47,11 @@ function Mark(props: { glyph: string; tone?: string }) {
 const stepGlyph = (status: string | undefined) => (status === "failed" || status === "error" ? "✗" : status === "completed" || status === "finished" ? "✓" : "•");
 const stepTone = (status: string | undefined) =>
   status === "failed" || status === "error" ? "text-destructive" : status === "completed" || status === "finished" ? "text-done" : "text-muted-foreground";
+
+/** A message a person may keep as an entry of the project's context. */
+function KeepButton(props: { item: Item; onKeep: (item: Item) => void }) {
+  return <Button testID={`keep-${props.item.key}`} size="sm" variant="ghost" class="-ml-3 self-start" label="Keep" accessibilityLabel="Keep this for later tasks" onPress={() => props.onKeep(props.item)} />;
+}
 
 function UserLine(props: { item: Item }) {
   return (
@@ -76,7 +82,7 @@ function AgentText(props: { item: Item }) {
   return (
     <View testID={`msg-${props.item.key}`} accessibilityLabel={lineOf(props.item) ?? undefined}>
       <TextView
-        markdown={props.item.text ?? ""}
+        markdown={withoutSuggestions(props.item.text ?? "")}
         class={join(PROSE, "gap-3")}
         classes={{
           paragraph: PROSE,
@@ -289,12 +295,34 @@ function RunEnd(props: { item: Item; agent: string }) {
 }
 
 /** The conversation, in order. `agent` is the agent's name ("Claude Code"), for what went wrong. */
-export function Transcript(props: { items: Item[]; running: boolean; agent: string; testID?: string }) {
+export function Transcript(props: { items: Item[]; running: boolean; agent: string; testID?: string; /** Offers Keep on what a person wrote and on each turn's last answer. */ onKeep?: (item: Item) => void }) {
   /** The folds that are open, by block id. */
   const open = signal<Record<string, boolean>>({});
   const isOpen = (id: string) => open()[id] === true;
   const toggle = (id: string) => open.set({ ...open(), [id]: !open()[id] });
   const drawn = computed<Block[]>(() => blocks(props.items, props.running));
+  /** The messages that offer Keep: the person's own, and the last text of each finished turn. */
+  const keepable = computed<Set<string>>(() => {
+    const out = new Set<string>();
+    if (!props.onKeep) return out;
+    let over = !props.running;
+    for (const b of [...drawn()].reverse()) {
+      if (b.kind !== "item") continue;
+      if (b.item.kind === "user") {
+        if (b.item.text) out.add(b.id);
+        over = true;
+      } else if (b.item.kind === "text" && over) {
+        out.add(b.id);
+        over = false;
+      }
+    }
+    return out;
+  });
+  const keep = (id: string, item: () => Item) => (
+    <If when={keepable().has(id)}>
+      <KeepButton item={item()} onKeep={(i) => props.onKeep?.(i)} />
+    </If>
+  );
   const now = () => (props.running ? currentStep(props.items) : null);
   /** Steps still to come may join the last fold, so it has no ✓ yet. */
   const isLive = (id: string) => props.running && drawn().filter((b) => b.kind !== "changed").at(-1)?.id === id;
@@ -314,9 +342,19 @@ export function Transcript(props: { items: Item[]; running: boolean; agent: stri
           const item = () => (block() as Extract<Block, { kind: "item" }>).item;
           switch (b.item.kind) {
             case "user":
-              return <UserLine item={item()} />;
+              return (
+                <View class="gap-1">
+                  <UserLine item={item()} />
+                  {keep(b.id, item)}
+                </View>
+              );
             case "text":
-              return <AgentText item={item()} />;
+              return (
+                <View class="gap-1">
+                  <AgentText item={item()} />
+                  {keep(b.id, item)}
+                </View>
+              );
             case "interrupt":
               return <Answered item={item()} />;
             case "run":

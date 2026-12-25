@@ -420,7 +420,16 @@ where
             "Idempotency-Key must be 1-128 characters of [A-Za-z0-9_:.-], not starting with local:",
         ));
     }
-    let hash = request_hash(&request.method, &request.path, &request.body);
+    // The note of shared context is the hub's own addition: a retry without it, or with another,
+    // is the same request.
+    let hash = match request.body.get("context") {
+        Some(_) => {
+            let mut body = request.body.clone();
+            body.as_object_mut().map(|body| body.remove("context"));
+            request_hash(&request.method, &request.path, &body)
+        }
+        None => request_hash(&request.method, &request.path, &request.body),
+    };
     core.idempotent(actor, key, &hash, now_ms, |core| op(core, actor, key))
 }
 

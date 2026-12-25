@@ -53,7 +53,7 @@ job of `.github/workflows/rust.yml`.
 | Path | What |
 | --- | --- |
 | `App.tsx` | the entry: routes, the shell, sign-in |
-| `screens/` | Home, Session, Approval, Machine, Device (Approve a computer), Members, Settings, Customize, Mods, SignIn, NewTask (with `draft` and `signins`), Setup (the first visit, Your computer), Workspaces (the task copies, a copy), Terminal (signing in, a copy's programs) |
+| `screens/` | Home, Session, Approval, Machine, Device (Approve a computer), Members, Settings, Customize, Mods, SignIn, NewTask (with `draft` and `signins`), Setup (the first visit, Your computer), Workspaces (the task copies, a copy), Context (what is kept per repo, its cards and form), Terminal (signing in, a copy's programs) |
 | `components/` | the standard's components: Button, Field, List, Overlay, Shell, Status, Transcript, Type |
 | `hub.ts` | the hub client (client-api.md): requests, the session, the shapes the screens read |
 | `store.ts` | shared state: the route, machines and threads |

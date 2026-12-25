@@ -17,7 +17,13 @@ mod entry {
 
     /// Every request goes through the hub's A2A router.
     #[event(fetch)]
-    pub async fn main(req: HttpRequest, env: Env, _ctx: Context) -> worker::Result<Response<Body>> {
+    pub async fn main(
+        mut req: HttpRequest,
+        env: Env,
+        ctx: Context,
+    ) -> worker::Result<Response<Body>> {
+        // A handler with work to finish after its answer (`waitUntil`) takes the context from here.
+        req.extensions_mut().insert(std::sync::Arc::new(ctx));
         Ok(hub::worker::a2a_router(env).call(req).await?)
     }
 

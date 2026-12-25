@@ -13,6 +13,8 @@ export type Route =
   | { name: "machine"; id: string }
   | { name: "members" }
   | { name: "settings" }
+  // The decisions, plans and ideas kept per project (screens/Context).
+  | { name: "context" }
   | { name: "workspaces" }
   // The first visit's steps, and Your computer: the sign-ins every task starts with.
   | { name: "setup" }

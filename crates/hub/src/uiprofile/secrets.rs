@@ -51,6 +51,7 @@ fn token_kind(token: &str) -> Option<&'static str> {
         "AIza",
         "npm_",
         "hf_",
+        "ko_mcp_",
     ];
     if VENDOR.iter().any(|prefix| token.starts_with(prefix)) {
         return Some("an API key or token");

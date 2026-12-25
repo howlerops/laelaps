@@ -210,3 +210,11 @@ required-features = ["live"]
 [[test]]
 name = "ui_profile"
 required-features = ["live"]
+
+[[test]]
+name = "context_route"
+required-features = ["live"]
+
+[[test]]
+name = "context_teumi"
+required-features = ["live"]

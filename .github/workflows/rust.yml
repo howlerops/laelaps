@@ -79,6 +79,11 @@ jobs:
         run: cargo run -p cli -- e2e ui
       - name: start on the computer, continue from the phone (e2e rc, M2B-019)
         run: cargo run -p cli -- e2e rc
+      - name: the workspace image's Teumi searches shared context through a real hub (CTX-004)
+        # The release the image pins, by its sha256. A stand-in plays its model: no key is used.
+        run: |
+          bash scripts/pinned-teumi.sh "$RUNNER_TEMP/teumi"
+          TEUMI_BIN="$RUNNER_TEMP/teumi/teumi" bash scripts/hub-test.sh context_teumi
 
   ui:
     # M7-009: the nsh app (ui/) against a local hub (wrangler dev --local, DEV_FIXTURES=1, random

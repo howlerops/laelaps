@@ -39,6 +39,8 @@ struct Hub {
     next: u32,
     /// For tokens with no task: the thread's running task, its depth and budget left.
     running: Option<(String, u32, Option<f64>)>,
+    /// What people keep for the project; `None` is a hub without shared context.
+    kept: Option<Vec<Value>>,
 }
 
 impl Hub {
@@ -151,6 +153,21 @@ impl Backend for Hub {
         let task = self.child(caller, &format!("flow:{}", request.flow));
         self.flows.push(request);
         Ok(task)
+    }
+    fn offers_context(&self) -> bool {
+        self.kept.is_some()
+    }
+    async fn search_context(
+        &mut self,
+        _caller: &Caller,
+        query: &str,
+    ) -> Result<Value, BackendError> {
+        let kept = self.kept.clone().unwrap_or_default();
+        let entries: Vec<Value> = kept
+            .into_iter()
+            .filter(|e| e["title"].as_str().unwrap().contains(query))
+            .collect();
+        Ok(json!({ "entries": entries }))
     }
 }
 
@@ -708,4 +725,57 @@ fn a_thread_token_speaks_for_the_running_task_with_its_live_budget() {
         result["structuredContent"]["error"]["code"],
         "budget_exhausted"
     );
+}
+
+#[test]
+fn context_search_is_offered_only_where_the_hub_keeps_context() {
+    let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
+    let call = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+        "params": {"name": "context_search", "arguments": {}}});
+    let mut without = server();
+    let refused = post(&mut without, &top(), call).json_body().unwrap();
+    assert!(refused["error"].is_object(), "{refused}");
+
+    let mut with = server();
+    with.backend_mut().kept = Some(vec![
+        json!({"kind": "decision", "title": "Teumi first", "body": "Faster.", "date": "2026-12-24"}),
+        json!({"kind": "idea", "title": "Save points", "body": "", "date": "2026-12-23"}),
+    ]);
+    let tools = post(&mut with, &top(), list).json_body().unwrap()["result"]["tools"].clone();
+    let tools = tools.as_array().unwrap();
+    assert_eq!(tools.len(), 6);
+    assert_eq!(tools[5]["annotations"]["readOnlyHint"], true);
+
+    let found = tool(
+        &mut with,
+        &top(),
+        "context_search",
+        json!({"query": " Teumi "}),
+    );
+    assert_eq!(
+        found["content"][0]["text"],
+        "Teumi first (decision, 2026-12-24)\nFaster."
+    );
+    let ideas = tool(
+        &mut with,
+        &top(),
+        "context_search",
+        json!({"query": "Save"}),
+    );
+    assert_eq!(
+        ideas["content"][0]["text"],
+        "Save points (idea, not agreed, 2026-12-23)"
+    );
+    let none = tool(&mut with, &top(), "context_search", json!({"query": "zzz"}));
+    assert_eq!(
+        none["content"][0]["text"],
+        "Nothing people kept for this project matches."
+    );
+    let long = tool(
+        &mut with,
+        &top(),
+        "context_search",
+        json!({"query": "x".repeat(201)}),
+    );
+    assert_eq!(long["isError"], true);
 }

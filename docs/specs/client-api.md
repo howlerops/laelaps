@@ -1321,6 +1321,87 @@ Every route takes any member's session and answers for the caller's own accounts
 - A token within 5 minutes of its expiry is refreshed first. Tokens never appear in an answer,
   a log or the audit log.
 
+### 5.20 Shared context
+
+> CTX-001. Decisions, plans and ideas kept per project, and the note every new cloud task on the
+> project starts with. Served by the A2A Worker (`context`); the hub forwards the paths. Off, and
+> then `404`, unless the var `SHARED_CONTEXT` is `1` on the hub and the A2A Worker.
+
+A project is a GitHub repo, `owner/name` in lower case. **Agents suggest and people keep**: every
+route takes a person's session. Reading needs `viewer`, the rest `member`.
+
+| Route | Answer |
+| ----- | ------ |
+| `GET /v1/context?project=owner/name` | `{entries}`, newest change first, at most 500; without `project`, every project of the org |
+| `POST /v1/context` | 201, the entry, kept at once (below) |
+| `PATCH /v1/context/{id}` | the entry, after `{kind?, title?, body?, version?}` |
+| `POST /v1/context/{id}/keep` | the entry: a suggestion becomes `kept`, with the same optional changes |
+| `POST /v1/context/{id}/dismiss` | `{id, state}`: a suggestion is no longer listed, and is not suggested again under that title |
+| `POST /v1/context/{id}/retire` | `{id, state}`: a kept entry leaves the note |
+| `GET /v1/threads/{id}/context` | `{note, projects, entries}`: the exact note the thread started with (`null`: none) and the entries that came from it |
+
+An entry: `{id, project, kind: "decision"|"plan"|"idea", state:
+"suggested"|"kept"|"replaced"|"retired", title, body, by: {id, name}|null, agent, thread_id,
+task_id, message_id, replaces, replaces_title, replaced_by, version, created_at_ms, updated_at_ms}`. `by` is the
+person who kept it, `agent` the harness that suggested it. `replaces_title` is the title of the
+kept entry that keeping this one would replace, for the person to see first.
+
+- `POST /v1/context` takes `{project | thread_id, kind?, title, body?, thread_id?, message_id?,
+  replaces?}`. With a `thread_id` and no `project`, the entry goes to the first repo of the
+  thread's workspace. `kind` defaults to `decision`. `replaces` names a kept entry of the same
+  project, which becomes `replaced`.
+- A title is 1 to 200 characters on one line, a body at most 4,000. Text shaped like a key or a
+  token is `400`.
+- `version` in a change must be the entry's (`409 conflict` otherwise). A change that the entry's
+  state does not take is `409` too.
+- **The note.** A thread made on a cloud workspace with repos, by `POST /v1/threads` or by the
+  workspace's launch task, gets a plain-text note of the kept decisions and plans of those repos in
+  front of its first command. It is not in the transcript: `UserMessage` stays what the person
+  wrote. At most 12,000 characters of entries: the newest in whole, then by title, then counted.
+  A client's own `context` field is dropped. A first message that starts with `/` (a command of the
+  harness) goes alone, and the note goes with the next one.
+- **Suggestions.** The note asks the agent to end its last message with a fenced block
+  `laelaps-context`, a JSON array of `{kind, title, body?, replaces?, project?}` (`replaces` is a
+  number in the note). When a run ends well the hub stores at most three as `suggested`, with the
+  thread, task, message and harness it knows itself. A suggestion is gone after 30 days.
+- **Search during a task.** The fleet MCP server (`POST /mcp/fleet`) offers a read-only tool
+  `context_search {query?}` while shared context is on: the ten newest kept entries, ideas
+  included, of the repos of the calling thread's workspace that hold every word of the query. It
+  reads the hub's own copy.
+
+**knowledge-ops, the permanent home** (CTX-003, `context::home`). Laelaps keeps the working copy
+that notes and searches read; knowledge-ops keeps every version. Each person connects their own
+personal token, which is stored sealed with the hub's master key and sent to knowledge-ops alone.
+
+| Route | Answer |
+| ----- | ------ |
+| `GET /v1/context/home` | `{available, state, person, expires_at_ms, workspace, waiting, conflicts, refused, pulled_at_ms, retrying}` |
+| `PUT /v1/context/home` `{token}` | the same; `state` is `checking` until knowledge-ops first answers |
+| `DELETE /v1/context/home` | the same; the token is forgotten, the entries stay in both places |
+| `POST /v1/context/{id}/resolve` `{use: "mine"\|"theirs"}` | the entry, once a person picked a copy |
+
+- `state` (the caller's own token): `none`, `checking`, `ok`, `refused` (expired or revoked: connect
+  a new one) or `elsewhere` (it opens another knowledge-ops workspace than the org's).
+  `available: false` means that the hub is not set up for it (no `KNOWLEDGE_OPS_URL`, or no master
+  key); the app then shows nothing about it. A token lasts 90 days there; `expires_at_ms`
+  counts from the day it was pasted, so the real end can be sooner.
+- An entry has `home`: `saved`, `waiting`, `refused` (with `home_error`) or `both_changed` (with
+  `theirs`, knowledge-ops's copy). `both_changed` waits for `resolve`; neither copy is overwritten.
+- A change is sent right after its answer, with the token of the person who kept the entry. What
+  still waits (knowledge-ops sleeps when idle and can take two minutes to wake) goes with the
+  hub's five-minute cron, further apart after each failure, up to 6 hours. With nothing waiting it
+  is left asleep. Changes made there are read after a send, and when someone asks for the list with
+  `?fresh=1` or starts a cloud workspace's task more than ten minutes after the last read.
+- The org's entries live in one knowledge-ops workspace, the first one connected. Someone alone can
+  move them by connecting a token of another; while anyone else in the org has one, also one that
+  ran out, they cannot.
+- Entries whose project there is not a GitHub repo stay there only. One erased there is deleted
+  here, with the stored notes that held it.
+- `KNOWLEDGE_OPS_URL` on the A2A Worker names its address. Without it nobody can connect, and
+  entries live in Laelaps alone.
+- Every change is audited (`context.create`, `.edit`, `.keep`, `.dismiss`, `.retire`,
+  `.resolve`, `.home.connect`, `.home.disconnect`), without the words.
+
 ## 6. Who emits what
 
 | Event                                             | Emitted by | When                                                                                                                  |
