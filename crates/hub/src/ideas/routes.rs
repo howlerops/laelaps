@@ -11,8 +11,9 @@ use axum::{
 };
 use serde_json::{Map, Value};
 
-use super::{BODY_MAX_BYTES, SWITCH_VAR, Saved, Writer, enabled, talks, too_large};
+use super::{BODY_MAX_BYTES, SWITCH_VAR, Saved, Writer, ask, enabled, talks, too_large};
 use crate::a2a::forward::DEV_FIXTURES_HEADER;
+use crate::a2a::routes::ThreadDo;
 use crate::auth::{authenticate, dev_fixtures_enabled, github::parse_query};
 use crate::db::d1::D1;
 use crate::machines::routes::{database, request_id_of, respond};
@@ -113,6 +114,14 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
                         Ok(answer)
                     }
                 }
+            }
+            ("GET", ["", id, "ask"]) => ask::state(&db, &caller, id).await,
+            ("POST", ["", id, "ask"]) => {
+                ok = StatusCode::ACCEPTED;
+                let key = header(&headers, "idempotency-key");
+                let question = body(req, READ_LIMIT, too_large).await?;
+                let threads = ThreadDo(&env);
+                writer.ask(&threads, id, key.as_deref(), &question).await
             }
             ("GET", ["", id, "talks"]) => talks::list(&db, &caller, id).await,
             ("POST", ["", id, "talks"]) => {

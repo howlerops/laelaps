@@ -389,6 +389,18 @@ impl Router {
                     format!("workspace {} is not a directory", requested.display()),
                 ));
             }
+            // A task about an idea asks for ".", the folder `laelaps rc` runs in (IDEA-005); agents
+            // take only absolute paths.
+            let requested = if requested.is_absolute() {
+                requested
+            } else {
+                requested.canonicalize().map_err(|error| {
+                    (
+                        CommandErrorCode::Invalid,
+                        format!("workspace {}: {error}", requested.display()),
+                    )
+                })?
+            };
             self.admit(&requested).await?;
             let mode = workspace
                 .spawn
