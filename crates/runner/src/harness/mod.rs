@@ -295,12 +295,12 @@ pub struct EdgeKeys {
     /// A Claude API key bound on `api.anthropic.com` (M4-009d). The hub refuses it beside the
     /// Claude plan's sign-in (`login_from`), so a workspace with it runs on the key alone.
     pub anthropic: bool,
-    /// M7-014: the workspace runs Teumi on its built-in test model (`SM_TEST_MODEL=1`, set by
+    /// M7-017: the workspace runs Teumi on its built-in test model (`SM_TEST_MODEL=1`, set by
     /// the hub for a test-model workspace): no model, no sign-in, nothing paid.
     pub test_model: bool,
 }
 
-/// The variable the hub sets for a test-model workspace (M7-014, `workspaces::repos` there).
+/// The variable the hub sets for a test-model workspace (M7-017, `workspaces::repos` there).
 pub const TEST_MODEL_ENV: &str = "SM_TEST_MODEL";
 
 impl EdgeKeys {
@@ -443,7 +443,7 @@ pub fn spawn_command_with(mode: HostMode, found: &Found, cwd: &Path, keys: EdgeK
                     }
                 }
                 cmd.envs(sandbox_env_for(found.harness, keys).iter().copied());
-                // M7-014: a test-model workspace runs Teumi on its built-in test model.
+                // M7-017: a test-model workspace runs Teumi on its built-in test model.
                 if keys.test_model && found.harness == "teumi" {
                     cmd.env("TEUMI_DEFAULT_PROVIDER", "mock");
                 }

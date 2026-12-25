@@ -953,7 +953,7 @@ fn the_plan_reaches_the_runner_at_every_start_and_wake_with_no_credential() {
     assert!(!text.contains(&fake_gh()));
 }
 
-// ---- M7-014: the test model --------------------------------------------------------------------
+// ---- M7-017: the test model --------------------------------------------------------------------
 
 #[test]
 fn a_test_model_workspace_says_so_and_tells_its_runner_at_every_start_and_wake() {

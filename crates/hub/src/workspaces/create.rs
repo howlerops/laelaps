@@ -230,7 +230,7 @@ fn to_json(row: &crate::db::Row) -> Value {
         // Whether it runs Claude models on a Claude API key bound on api.anthropic.com, and so
         // never on the Claude plan's sign-in (M4-009d).
         "claude_api_key": super::login::flag(row.get("claude_api_key")),
-        // Its Teumi tasks run on Teumi's built-in test model, not a real one (M7-014).
+        // Its Teumi tasks run on Teumi's built-in test model, not a real one (M7-017).
         "test_model": super::login::flag(row.get("test_model")),
     })
 }
@@ -463,7 +463,7 @@ where
     // it runs Teumi (M4-009f), which needs the copied Claude token, a borrowed ChatGPT sign-in or
     // a Claude API key; the other harnesses need theirs (M4-008b).
     let task = super::launch::parse_task_for(body.get("task"), super::launch::DEFAULT_AGENT)?;
-    // M7-014: Teumi's built-in test model, for checking the whole path with no model use. Only
+    // M7-017: Teumi's built-in test model, for checking the whole path with no model use. Only
     // when asked for (off otherwise), and only for Teumi.
     let test_model = match body.get("test_model") {
         None | Some(Value::Null) | Some(Value::Bool(false)) => false,
@@ -486,7 +486,7 @@ where
             ));
         }
     };
-    // A test-model task needs no sign-in or key: it uses no model (M7-014).
+    // A test-model task needs no sign-in or key: it uses no model (M7-017).
     if !test_model {
         super::launch::require_model_key(
             task.as_ref(),

@@ -1109,7 +1109,7 @@ oh-my-pi and Teumi run Claude models on (M4-009d, below), and so never the Claud
   files, skipped}` (counts only) or `{copied: false}` (an image or source that cannot make the
   copy), and a copy is audited `workspace.setup_copied` `{from, files, skipped}`. The answer's
   `runner` has no `setup` without `copy_setup`.
-- `test_model` (M7-014): `true` runs the task's Teumi on Teumi's built-in test model (`mock`): no
+- `test_model` (M7-017): `true` runs the task's Teumi on Teumi's built-in test model (`mock`): no
   model, no sign-in or key, nothing paid. For checking the whole path: start, a file write, the
   commit and draft pull request, sleep and wake. Teumi only (`task.agent` `teumi` or none; else
   `400`); missing, `null` or `false` is off. Kept on the workspace (`test_model` in its JSON) and

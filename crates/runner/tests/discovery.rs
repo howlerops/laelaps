@@ -1250,7 +1250,7 @@ fn without_a_key_at_the_edge_omp_and_teumi_keep_their_chatgpt_sign_in() {
 
 #[test]
 fn a_test_model_workspace_runs_teumi_on_its_test_model_with_no_sign_in_wrapper() {
-    // M7-014: no `sm claude-plan` (no sign-in is read) and TEUMI_DEFAULT_PROVIDER=mock last.
+    // M7-017: no `sm claude-plan` (no sign-in is read) and TEUMI_DEFAULT_PROVIDER=mock last.
     let found = Found {
         harness: "teumi",
         program: PathBuf::from("/usr/local/bin/teumi"),

@@ -322,7 +322,7 @@ pub async fn env_value(
 pub struct RunnerPlan {
     pub repos: Option<String>,
     pub launch_thread: Option<String>,
-    /// M7-014: its Teumi tasks run on Teumi's built-in test model (`SM_TEST_MODEL=1`).
+    /// M7-017: its Teumi tasks run on Teumi's built-in test model (`SM_TEST_MODEL=1`).
     pub test_model: bool,
 }
 

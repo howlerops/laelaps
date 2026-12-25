@@ -10230,7 +10230,7 @@ items:
       - 'cargo test -p runner --lib inside_tests'
       - 'cargo test -p hub --test workspace_launch'
     evidence: 'Run 3 of the sign-in test (Dec 25): Teumi started in /workspace, one level above the only repo, so it read no AGENTS.md from the repo and talked of laelaps-signin-test/ as a subfolder.'
-  - id: M7-014
+  - id: M7-017
     title: 'A test-model task: the whole cloud path (start, write, commit, draft PR, sleep, wake, delete) with no model, marked as a test'
     milestone: M7
     phase: P4
