@@ -411,6 +411,30 @@ pub async fn assign_default(
     find(db, org_id, &recorded).await
 }
 
+/// M4-001h: the org's default image version when `workspace_id` runs another (or none
+/// recorded): `(tag, digest)` to move it to at its next start or wake. `None` when it already
+/// runs the default, or the org has none.
+pub async fn newer_default(
+    db: &impl Db,
+    org_id: &str,
+    workspace_id: &str,
+) -> Result<Option<(String, String)>, ApiError> {
+    let Some(default) = default_version(db, org_id).await? else {
+        return Ok(None);
+    };
+    let tag = default["tag"].as_str().unwrap_or_default();
+    let digest = default["digest"].as_str().unwrap_or_default();
+    if tag.is_empty() || digest.is_empty() {
+        return Ok(None);
+    }
+    let current = match workspace_tag(db, org_id, workspace_id).await {
+        Ok(current) => current,
+        Err(error) if error.status == 404 => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    Ok((current.as_deref() != Some(tag)).then(|| (tag.to_owned(), digest.to_owned())))
+}
+
 /// Records that a workspace now runs `tag` (after M4-005 forked it onto that image).
 pub async fn set_workspace_image(
     db: &impl Db,

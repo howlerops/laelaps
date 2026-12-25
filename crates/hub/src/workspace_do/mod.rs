@@ -348,6 +348,10 @@ pub struct WakeRequest {
         skip_serializing_if = "Option::is_none"
     )]
     pub credential_refresh: Option<crate::github::app::RefreshGrant>,
+    /// M4-001h: wake on this image (the org's newer default, by digest) instead of the one it
+    /// slept on; the DO keeps it once the wake works. `None` wakes on the old one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
 }
 
 /// `WakeResponse`.

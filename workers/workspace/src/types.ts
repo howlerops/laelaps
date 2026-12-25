@@ -378,6 +378,11 @@ export interface WakeRequest {
   credentials?: CredentialRule[];
   /** As for start. */
   credentialRefresh?: RefreshGrant;
+  /**
+   * M4-001h: wake on this image instead of the one it slept on (the org's newer default); the
+   * sleep folders are restored onto it. Kept once the wake works.
+   */
+  image?: string;
 }
 export interface WakeResponse {
   state: "running";

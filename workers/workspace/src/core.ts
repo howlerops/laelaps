@@ -806,7 +806,9 @@ export class WorkspaceCore {
       let p = await this.load();
       if (this.port.running) state("workspace is already running");
       if (p.sleptAt == null || p.image === null) state("workspace is not asleep");
-      const image = p.image as string;
+      // M4-001h: a newer default image the hub moves this workspace to; its sleep folders are
+      // restored onto it. Kept only once the wake works: a failed one leaves the old image.
+      const image = o["image"] === undefined ? (p.image as string) : str(o["image"], "image", 512);
       const inst = p.instance ?? DEFAULT_INSTANCE;
       const t0 = this.now();
       const mainEnv = m === "runner" ? { ...(e ?? {}), [WAKE_MARKER_ENV]: WAKE_MARKER } : e;
@@ -843,7 +845,7 @@ export class WorkspaceCore {
       }
       const wakeMs = this.now() - t0;
       p = this.log(p, { event: "wake_ready", at: this.now(), ms: wakeMs });
-      await this.active({ ...p, sleptAt: null, startedAt: this.now() });
+      await this.active({ ...p, image, sleptAt: null, startedAt: this.now() });
       return { state: "running", restored: backups.length, wakeMs } as const;
     });
   }

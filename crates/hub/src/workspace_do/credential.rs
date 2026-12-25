@@ -579,6 +579,7 @@ async fn wake_asleep(
         )),
         credentials: (!credentials.is_empty()).then_some(credentials),
         credential_refresh,
+        image: None,
     };
     let Issued {
         machine_id,
@@ -586,11 +587,23 @@ async fn wake_asleep(
         expires_ms,
     } = issued;
     drop(credential);
+    // M4-001h: a workspace on an older image wakes on the org's default. If that fails, the
+    // second try is on its old image, so a move never keeps a workspace from waking.
+    let newer = crate::images::newer_default(db, &caller.org_id, workspace_id).await?;
+    let first = WakeRequest {
+        image: newer.as_ref().map(|(_, digest)| digest.clone()),
+        ..request.clone()
+    };
     // A failed wake leaves the workspace asleep with its backups (the DO stops the container
     // again), so one more try is safe (M0-011c); the second failure is recorded with its reason.
-    let mut answer = workspace.wake_json(request.clone()).await;
+    let mut moved = newer.is_some();
+    let mut answer = workspace.wake_json(first).await;
     if answer.is_err() {
+        moved = false;
         answer = workspace.wake_json(request).await;
+    }
+    if let (true, Ok(_), Some((tag, _))) = (moved, &answer, &newer) {
+        moved_image(db, caller, workspace_id, tag).await;
     }
     match answer {
         Ok(wake) => Ok(RunnerWake {
@@ -620,6 +633,32 @@ async fn wake_asleep(
             .await;
             Err(workspace_failure(error))
         }
+    }
+}
+
+/// Records that a workspace now runs `tag` after a start or wake moved it (M4-001h), audited
+/// `workspace.image_moved`. Best effort: the workspace runs either way.
+pub(crate) async fn moved_image(db: &impl Db, caller: &Principal, workspace_id: &str, tag: &str) {
+    let from = crate::images::workspace_image(db, &caller.org_id, workspace_id)
+        .await
+        .ok()
+        .and_then(|image| image["version"]["tag"].as_str().map(str::to_owned));
+    if crate::images::set_workspace_image(db, &caller.org_id, workspace_id, tag)
+        .await
+        .is_ok()
+    {
+        let _ = audit::record(
+            db,
+            &Event::by(
+                caller,
+                "workspace.image_moved",
+                "workspace",
+                workspace_id,
+                "",
+                json!({ "from": from, "to": tag }),
+            ),
+        )
+        .await;
     }
 }
 

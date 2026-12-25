@@ -10201,6 +10201,34 @@ items:
       - 'bash workers/workspace/scripts/test-promote-image.sh'
     evidence: 'test-promote-image.sh against the hub schema in SQLite: pick, skip after a failed check, promote for every org with audit rows, nothing to do after, the way back, a bad tag refused. image-check.sh passes on the 2026.12.25-218e59b8b621 probe output and fails when Teumi cannot connect.'
 
+  - id: M4-001h
+    title: 'Existing workspaces move to the newest default image at their next start or wake'
+    milestone: M4
+    phase: P4
+    lane: rust
+    owner: worker
+    status: in_progress
+    blocked_on: null
+    deps: [M4-001f, M0-011c]
+    paths:
+      - 'crates/hub/src/images/mod.rs'
+      - 'crates/hub/src/workspace_do/credential.rs'
+      - 'crates/hub/src/workspace_do/mod.rs'
+      - 'crates/hub/src/workspaces/create.rs'
+      - 'crates/hub/tests/workspace_credential.rs'
+      - 'workers/workspace/src/core.ts'
+      - 'workers/workspace/src/types.ts'
+      - 'workers/workspace/test/sleep.test.ts'
+    acceptance:
+      - 'A workspace whose image_tag is not the org default wakes on the default digest (WakeRequest.image), its sleep folders restored onto it; the DO keeps the new image only once the wake works'
+      - 'If that wake fails, the second try is on its old image, so a move never keeps a workspace from waking; the tag stays the old one'
+      - 'A stopped or queued workspace starts on the default the same way'
+      - 'A move records image_tag and audits workspace.image_moved {from, to}'
+    verify:
+      - 'cargo test -p hub --test workspace_credential older_image'
+      - 'cd workers/workspace && npx vitest run test/sleep.test.ts'
+    evidence: 'Jacob, Dec 25 16:46Z (relayed): "Hmmm can we just make it always auto upgrade?"; Dec 25 21:48Z: "Fix all these all the new features etc before I test again". Not covered: a running workspace keeps its image until it sleeps or stops.'
+
   - id: M4-014a
     title: 'A task in a cloud workspace asks no approval questions unless it picks a mode that asks; a person''s own machine still asks'
     milestone: M4
