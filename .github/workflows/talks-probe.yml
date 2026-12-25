@@ -1,0 +1,24 @@
+# Temporary, never merged: how Apple's own code lays out a recording made live.
+name: talks-probe
+on: { push: { branches: [claude/talks-probe] } }
+permissions: { contents: read }
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install ffmpeg >/dev/null 2>&1; swiftc -O bench/live.swift -o live 2>&1 | grep error; mkdir o; for s in 5 30 300 2700; do ./live $s o || true; done
+      - run: |
+          cat > b.py <<'P'
+          import sys
+          for f in sys.argv[1:]:
+              b,at,x=open(f,'rb').read(),0,[]
+              while at+8<=len(b):
+                  n=int.from_bytes(b[at:at+4],'big'); x.append((b[at+4:at+8].decode('latin1'),n))
+                  if n==1: n=int.from_bytes(b[at+8:at+16],'big')
+                  at+=max(n,8)
+              print(f,x)
+          P
+          python3 b.py o/*
+          for f in o/*; do echo "$f pipe $(cat $f | ffmpeg -v error -i pipe:0 -f s16le -ac 1 -ar 16000 pipe:1 2>/dev/null | wc -c) disk $(ffmpeg -v error -i $f -f s16le -ac 1 -ar 16000 pipe:1 2>/dev/null | wc -c)"; done
