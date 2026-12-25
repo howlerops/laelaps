@@ -4,18 +4,22 @@
 
 use axum::{
     Router,
+    body::Body,
     extract::{Request, State},
-    http::{HeaderMap, StatusCode, header::AUTHORIZATION},
-    response::Response,
+    http::{HeaderMap, HeaderValue, StatusCode, header},
+    response::{IntoResponse, Response},
     routing::any,
 };
 use serde_json::{Map, Value};
 
 use super::{
-    BODY_MAX_BYTES, SWITCH_VAR, Saved, Writer, ask, enabled, sketches, talks, thoughts, too_large,
+    BODY_MAX_BYTES, SWITCH_VAR, Saved, Writer, ask, enabled, files, sketches, talks, thoughts,
+    too_large,
 };
-use crate::a2a::forward::DEV_FIXTURES_HEADER;
+use crate::a2a::forward::{DEV_FIXTURES_HEADER, FILE_KEY_HEADER};
 use crate::a2a::routes::ThreadDo;
+use crate::attachments::MAX_BYTES;
+use crate::attachments::routes::{bucket, origin_of};
 use crate::auth::{authenticate, dev_fixtures_enabled, github::parse_query};
 use crate::db::d1::D1;
 use crate::machines::routes::{database, request_id_of, respond};
@@ -32,7 +36,7 @@ pub fn idea_routes() -> Router<AppState> {
         .route("/v1/ideas/{*rest}", any(run))
 }
 
-fn header(headers: &HeaderMap, name: &str) -> Option<String> {
+fn header_of(headers: &HeaderMap, name: &str) -> Option<String> {
     headers
         .get(name)
         .and_then(|value| value.to_str().ok())
@@ -65,6 +69,47 @@ fn cursor(query: &str) -> Result<Option<i64>, ApiError> {
         .map_err(|_| ApiError::invalid_request("before must be the next of an earlier answer"))
 }
 
+/// The bytes of a file, or the part of them a player asked for (`206`), or `416` past the end.
+fn answer(found: files::Content) -> Response {
+    let (status, range) = match found.wanted {
+        files::Wanted::Whole => (StatusCode::OK, None),
+        files::Wanted::Part(offset, length) => (
+            StatusCode::PARTIAL_CONTENT,
+            Some(format!(
+                "bytes {offset}-{}/{}",
+                (offset + length).saturating_sub(1),
+                found.size
+            )),
+        ),
+        files::Wanted::Nothing => (
+            StatusCode::RANGE_NOT_SATISFIABLE,
+            Some(format!("bytes */{}", found.size)),
+        ),
+    };
+    let mut response = (status, Body::from(found.bytes)).into_response();
+    let mut set = |name: header::HeaderName, value: &str| {
+        if let Ok(value) = HeaderValue::from_str(value) {
+            response.headers_mut().insert(name, value);
+        }
+    };
+    set(header::CONTENT_TYPE, &found.mime_type);
+    set(header::ACCEPT_RANGES, "bytes");
+    set(header::CACHE_CONTROL, "private, max-age=3600");
+    set(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
+    let disposition = files::disposition(&found.name, &found.mime_type);
+    set(header::CONTENT_DISPOSITION, &disposition);
+    if !files::shown(&found.mime_type) {
+        set(
+            header::CONTENT_SECURITY_POLICY,
+            "sandbox; default-src 'none'",
+        );
+    }
+    if let Some(range) = range {
+        set(header::CONTENT_RANGE, &range);
+    }
+    response
+}
+
 /// One handler for every route (one axum handler keeps the bundle small).
 #[worker::send]
 async fn run(State(env): State<AppState>, req: Request) -> Response {
@@ -72,23 +117,21 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
     let path = req.uri().path().to_owned();
     let query = req.uri().query().unwrap_or_default().to_owned();
     let headers = req.headers().clone();
+    let uri = req.uri().clone();
     let mut ok = StatusCode::OK;
+    let mut content = None;
     let result = async {
-        let dev = dev_fixtures_enabled(header(&headers, DEV_FIXTURES_HEADER).as_deref());
+        let dev = dev_fixtures_enabled(header_of(&headers, DEV_FIXTURES_HEADER).as_deref());
         let var = env.var(SWITCH_VAR).ok().map(|var| var.to_string());
         if !enabled(var.as_deref(), dev) {
             return Err(ApiError::not_found("no such route"));
         }
         let database = database(&env)?;
         let db = D1::new(&database);
-        let auth = header(&headers, AUTHORIZATION.as_str());
-        let caller = authenticate(&db, auth.as_deref(), dev).await?;
-        let request_id = request_id_of(&headers);
-        let writer = Writer {
-            db: &db,
-            caller: &caller,
-            request_id: &request_id,
-            now_ms: i64::try_from(worker::Date::now().as_millis()).unwrap_or(i64::MAX),
+        let now_ms = i64::try_from(worker::Date::now().as_millis()).unwrap_or(i64::MAX);
+        let links = || {
+            let key = header_of(&headers, FILE_KEY_HEADER).unwrap_or_default();
+            files::Links::new(&key, origin_of(&uri)?, now_ms)
         };
         // Where sketches open; without it no link can be turned on.
         let address = || {
@@ -101,11 +144,31 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
             .unwrap_or(&path)
             .split('/')
             .collect();
+        // A player or an `<img>` sends no session: the link itself is the credential.
+        if let ("GET", ["", id, "files", file_id, "content"]) = (method.as_str(), parts.as_slice())
+        {
+            let range = header_of(&headers, header::RANGE.as_str());
+            let blobs = bucket(&env)?;
+            let at = (*id, *file_id);
+            let found =
+                files::content(&db, &blobs, &links()?, at, &query, range.as_deref()).await?;
+            content = Some(answer(found));
+            return Ok(Value::Null);
+        }
+        let auth = header_of(&headers, header::AUTHORIZATION.as_str());
+        let caller = authenticate(&db, auth.as_deref(), dev).await?;
+        let request_id = request_id_of(&headers);
+        let writer = Writer {
+            db: &db,
+            caller: &caller,
+            request_id: &request_id,
+            now_ms,
+        };
         match (method.as_str(), parts.as_slice()) {
             ("GET", [""]) => super::list(&db, &caller, cursor(&query)?).await,
             ("POST", [""]) => {
                 ok = StatusCode::CREATED;
-                let key = header(&headers, "idempotency-key");
+                let key = header_of(&headers, "idempotency-key");
                 let page = body(req, READ_LIMIT, too_large).await?;
                 writer.create(key.as_deref(), &page).await
             }
@@ -126,7 +189,7 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
             ("GET", ["", id, "ask"]) => ask::state(&db, &caller, id).await,
             ("POST", ["", id, "ask"]) => {
                 ok = StatusCode::ACCEPTED;
-                let key = header(&headers, "idempotency-key");
+                let key = header_of(&headers, "idempotency-key");
                 let question = body(req, READ_LIMIT, too_large).await?;
                 let threads = ThreadDo(&env);
                 writer.ask(&threads, id, key.as_deref(), &question).await
@@ -134,12 +197,36 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
             ("GET", ["", id, "talks"]) => talks::list(&db, &caller, id).await,
             ("POST", ["", id, "talks"]) => {
                 ok = StatusCode::CREATED;
-                let key = header(&headers, "idempotency-key");
+                let key = header_of(&headers, "idempotency-key");
                 let talk = body(req, TALK_READ_LIMIT, talks::too_large).await?;
                 writer.add_talk(id, key.as_deref(), &talk).await
             }
             ("GET", ["", id, "talks", talk_id]) => talks::talk(&db, &caller, id, talk_id).await,
             ("DELETE", ["", id, "talks", talk_id]) => writer.delete_talk(id, talk_id).await,
+            ("GET", ["", id, "files"]) => files::list(&db, &caller, &links()?, id).await,
+            ("POST", ["", id, "files"]) => {
+                ok = StatusCode::CREATED;
+                let key = header_of(&headers, "idempotency-key");
+                let mime = header_of(&headers, header::CONTENT_TYPE.as_str()).unwrap_or_default();
+                let fields = parse_query(&query);
+                let name = fields.iter().find(|(field, _)| field == "name");
+                let limit = usize::try_from(MAX_BYTES).unwrap_or(usize::MAX);
+                let bytes = axum::body::to_bytes(req.into_body(), limit)
+                    .await
+                    .map_err(|_| files::too_large())?;
+                let file = files::Upload {
+                    name: name.map(|(_, name)| name.as_str()).unwrap_or_default(),
+                    mime_type: &mime,
+                    bytes: Vec::from(bytes),
+                };
+                let blobs = bucket(&env)?;
+                writer
+                    .add_file(&blobs, &links()?, id, key.as_deref(), file)
+                    .await
+            }
+            ("GET", ["", id, "files", file_id]) => {
+                files::file(&db, &caller, &links()?, id, file_id).await
+            }
             ("GET", ["", id, "thoughts"]) => thoughts::list(&db, &caller, id).await,
             ("DELETE", ["", id, "thoughts", thought_id]) => {
                 writer.delete_thought(id, thought_id).await
@@ -171,5 +258,8 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
         }
     }
     .await;
-    respond(result, ok)
+    match content {
+        Some(content) => content,
+        None => respond(result, ok),
+    }
 }

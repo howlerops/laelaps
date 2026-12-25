@@ -34,7 +34,7 @@ fn join(db: &Fake, owner: &Principal, user_id: &str, role: Role) -> Principal {
     }
 }
 
-fn writer<'a, D: Db>(db: &'a D, caller: &'a Principal, now_ms: i64) -> Writer<'a, D> {
+pub(super) fn writer<'a, D: Db>(db: &'a D, caller: &'a Principal, now_ms: i64) -> Writer<'a, D> {
     Writer {
         db,
         caller,
@@ -44,15 +44,15 @@ fn writer<'a, D: Db>(db: &'a D, caller: &'a Principal, now_ms: i64) -> Writer<'a
 }
 
 /// Two people of one org, and an idea that the first one started.
-struct World {
-    db: Fake,
-    ann: Principal,
-    ben: Principal,
-    idea: String,
+pub(super) struct World {
+    pub(super) db: Fake,
+    pub(super) ann: Principal,
+    pub(super) ben: Principal,
+    pub(super) idea: String,
 }
 
 impl World {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let db = Fake::new();
         let ann = seed_org(&db, "org_1", "usr_ann");
         let ben = join(&db, &ann, "usr_ben", Role::Member);
@@ -68,7 +68,7 @@ impl World {
         block_on(writer(&self.db, by, now_ms).save(&self.idea, &body)).expect("save")
     }
 
-    fn now(&self) -> Value {
+    pub(super) fn now(&self) -> Value {
         block_on(get(&self.db, &self.ben, &self.idea)).expect("get")
     }
 

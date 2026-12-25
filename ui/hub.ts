@@ -132,8 +132,8 @@ export function newId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}${random}${counter.toString(36)}`;
 }
 
-/** `key`: true sends a fresh Idempotency-Key; a string sends that one (the outbox retries with it). */
-type Options = { body?: unknown; token?: string; auth?: boolean; key?: boolean | string };
+/** `file` sends its bytes as they are, in place of `body`. `key`: true sends a fresh Idempotency-Key; a string sends that one (the outbox retries with it). */
+type Options = { body?: unknown; file?: { type: string; data: Blob }; token?: string; auth?: boolean; key?: boolean | string };
 
 /** One call. Resolves to the JSON body (null when empty); rejects with ApiError. */
 export async function request<T = unknown>(method: string, path: string, options: Options = {}): Promise<T> {
@@ -142,13 +142,14 @@ export async function request<T = unknown>(method: string, path: string, options
   const auth = options.auth ?? true;
   const headers: Record<string, string> = {};
   if (options.body !== undefined) headers["content-type"] = "application/json";
+  if (options.file) headers["content-type"] = options.file.type;
   if (options.key) headers["idempotency-key"] = typeof options.key === "string" ? options.key : newId("idk");
   const bearer = options.token ?? (auth ? session()?.token : undefined);
   if (bearer) headers.authorization = `Bearer ${bearer}`;
   const response = await fetch(`${base}${path}`, {
     method,
     headers,
-    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    body: options.file ? options.file.data : options.body === undefined ? undefined : JSON.stringify(options.body),
   });
   const text = await response.text();
   let parsed: unknown = null;

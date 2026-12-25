@@ -10,6 +10,7 @@
 //! - A person can delete the words of one version, or a whole idea, for good: the text leaves the
 //!   tables, and who deleted it and when stays. No agent can: the routes take a person's session.
 //! - What somebody said about an idea is pasted in beside its page as a talk ([`talks`]).
+//! - Files are kept under the idea, in R2 ([`files`]).
 //! - A task about an idea has tools of its own to work on that one idea ([`agent`]).
 //! - An agent shows it as clickable web pages, on an address of their own ([`sketches`]).
 //! - An idea belongs to an org: `viewer` reads, `member` and up write, each with the same rights
@@ -31,6 +32,9 @@ pub mod agent;
 #[cfg(target_arch = "wasm32")]
 pub mod agent_routes;
 pub mod ask;
+pub mod files;
+#[cfg(test)]
+mod files_tests;
 #[cfg(target_arch = "wasm32")]
 pub mod routes;
 #[cfg(target_arch = "wasm32")]

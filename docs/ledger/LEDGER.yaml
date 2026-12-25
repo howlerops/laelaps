@@ -10262,6 +10262,33 @@ items:
       - 'bash ui/e2e/run.sh'
     evidence: 'CI of the pull request'
 
+  - id: IDEA-010
+    title: 'Files on an idea: a voice memo, a PDF or a photo, kept under the idea and not under a task'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-001]
+    paths:
+      - 'crates/hub/src/ideas/files.rs'
+      - 'crates/hub/src/attachments/store.rs'
+      - 'crates/hub/src/a2a/forward.rs'
+      - 'crates/hub/migrations/0061_idea_files.sql'
+      - 'crates/a2a-worker/wrangler.toml'
+      - 'ui/screens/IdeaFiles.tsx'
+    acceptance:
+      - 'A file of up to 20 MB stays with its idea when a task is deleted'
+      - 'A player can jump to the middle: the link answers a Range with 206'
+      - 'Each reading of the page has links that work for at least 12 hours; a file that could run at the app address is a download'
+      - 'All ideas together hold at most 5 GB, inside what R2 stores for free'
+    verify:
+      - 'cargo test -p hub ideas'
+      - 'bash scripts/hub-test.sh ideas'
+      - 'bash ui/e2e/run.sh'
+    evidence: 'CI of the pull request'
+
   - id: M4-014b
     title: 'A task whose agent does not start in time ends with an error that says so, and the task header never shows its raw id'
     milestone: M4

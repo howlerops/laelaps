@@ -4,6 +4,7 @@
 
 mod common;
 
+use std::io::{Read, Write};
 use std::sync::{Barrier, Mutex, MutexGuard, PoisonError};
 
 use base64::Engine as _;
@@ -111,6 +112,7 @@ fn only_a_person_of_the_org_opens_an_idea() {
     let path = format!("/v1/ideas/{id}");
     let versions = format!("{path}/versions");
     let talks = format!("{path}/talks");
+    let files = format!("{path}/files");
     let words = json!({ "base": 1, "title": "Mine", "body": "Mine now." });
 
     // Another org, with an owner of its own.
@@ -135,6 +137,7 @@ fn only_a_person_of_the_org_opens_an_idea() {
         ("DELETE", &path, None),
         ("GET", &talks, None),
         ("POST", &talks, Some(&words)),
+        ("GET", &files, None),
     ] {
         let reply = http_as(method, path, Some(&eve), None, body);
         assert_eq!(reply.status, 404, "{method} {path}: {}", reply.body);
@@ -472,6 +475,111 @@ fn a_talk_stays_word_for_word_until_a_person_deletes_it_for_good() {
     assert_eq!(gone.status, 200, "{}", gone.body);
     assert!(!d1_holds(&secret), "the words are gone after");
     assert_eq!(http("GET", &talk, true, None, None).status, 404);
+}
+
+/// One request with the bytes and headers a browser sends; answers the status, the head and the body.
+fn raw(method: &str, target: &str, headers: &str, body: &[u8]) -> (u16, String, Vec<u8>) {
+    let host = common::authority();
+    let mut stream = common::connect();
+    let head = format!(
+        "{method} {target} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n{headers}\
+         Content-Length: {}\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(head.as_bytes()).expect("send the head");
+    // The hub may refuse, and close, before all of a large body is sent.
+    let _ = stream.write_all(body);
+    let mut all = Vec::new();
+    let _ = stream.read_to_end(&mut all);
+    let end = common::find(&all, b"\r\n\r\n").expect("a head");
+    let head = String::from_utf8_lossy(&all[..end]).to_lowercase();
+    let rest = &all[end + 4..];
+    let bytes = if head.contains("transfer-encoding: chunked") {
+        common::dechunk(rest)
+    } else {
+        rest.to_vec()
+    };
+    let status = head.split(' ').nth(1).and_then(|s| s.parse().ok());
+    (status.expect("a status"), head, bytes)
+}
+
+#[test]
+fn a_file_of_20_mb_plays_from_the_middle_and_goes_with_its_idea() {
+    let _hub = in_turn();
+    if !dev_fixtures() {
+        return;
+    }
+    const MB: usize = 1024 * 1024;
+    let id = idea();
+    let files = format!("/v1/ideas/{id}/files");
+    let bytes: Vec<u8> = (0..20 * MB).map(|n| (n % 251) as u8).collect();
+    let headers = |key: &str| {
+        format!(
+            "Authorization: Bearer dev\r\nIdempotency-Key: {key}\r\nContent-Type: audio/mp4\r\n"
+        )
+    };
+    let key = unique("idk", "file");
+    let target = format!("{files}?name=Walk%20home%20%C3%A9.m4a");
+    let (status, _, made) = raw("POST", &target, &headers(&key), &bytes);
+    let made: Value = serde_json::from_slice(&made).expect("json");
+    assert_eq!(status, 201, "{made}");
+    assert_eq!(made["name"], "Walk home é.m4a");
+    assert_eq!(made["size"], 20 * MB);
+    let over = vec![7; 20 * MB + 1];
+    let (status, ..) = raw("POST", &target, &headers(&unique("idk", "over")), &over);
+    assert_eq!(status, 413);
+
+    let listed = get(&files);
+    assert_eq!(listed["files"], json!([made]), "{listed}");
+    let link = common::target_of(made["url"].as_str().expect("url"));
+    let (status, head, whole) = raw("GET", &link, "", b"");
+    assert_eq!(status, 200, "{head}");
+    assert!(whole == bytes, "every byte is the same");
+    assert!(head.contains("content-type: audio/mp4"), "{head}");
+    assert!(head.contains("accept-ranges: bytes"), "{head}");
+    let (status, head, part) = raw("GET", &link, "Range: bytes=10485760-10485859\r\n", b"");
+    assert_eq!(status, 206, "{head}");
+    assert!(
+        head.contains("content-range: bytes 10485760-10485859/20971520"),
+        "{head}"
+    );
+    assert_eq!(part, bytes[10 * MB..10 * MB + 100]);
+    let (status, head, _) = raw("GET", &link, "Range: bytes=20971520-\r\n", b"");
+    assert_eq!(status, 416, "{head}");
+    assert!(head.contains("content-range: bytes */20971520"), "{head}");
+
+    // Nobody makes a link of their own, with or without the hub's own header.
+    let forged = link.replace("sig=", "sig=0");
+    let own = "x-sm-file-key: 0000000000000000000000000000000000000000000000000000000000000000\r\n";
+    for headers in ["", own] {
+        assert_eq!(raw("GET", &forged, headers, b"").0, 403);
+    }
+    assert_eq!(raw("GET", &link, own, b"").0, 200, "the header is dropped");
+    let bare = raw("GET", &files, "", b"");
+    assert_eq!(bare.0, 401, "the list takes a session");
+
+    let page = unique("idk", "svg");
+    let headers = headers(&page).replace("audio/mp4", "image/svg+xml");
+    let (_, _, svg) = raw("POST", &format!("{files}?name=a.svg"), &headers, b"<svg/>");
+    let svg: Value = serde_json::from_slice(&svg).expect("json");
+    let svg = common::target_of(svg["url"].as_str().expect("url"));
+    let (_, head, _) = raw("GET", &svg, "", b"");
+    assert!(head.contains("content-disposition: attachment"), "{head}");
+    assert!(head.contains("content-security-policy: sandbox"), "{head}");
+
+    let gone = http("DELETE", &format!("/v1/ideas/{id}"), true, None, None);
+    assert_eq!(gone.status, 200, "{}", gone.body);
+    assert_eq!(raw("GET", &link, "", b"").0, 404);
+    let held = "SELECT id FROM idea_files WHERE bytes_gone_at_ms IS NOT NULL";
+    assert!(!d1(held).contains("idf_"), "the bytes are there before");
+    let ran = http("GET", "/__scheduled?cron=17+*+*+*+*", false, None, None);
+    assert_eq!(ran.status, 200, "{}", ran.body);
+    let file = made["id"].as_str().expect("id");
+    let swept = (0..40).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        d1(held).contains(file)
+    });
+    assert!(swept, "the hourly sweep removes the bytes");
 }
 
 #[test]
