@@ -120,14 +120,13 @@ export function AccountMenu(props: { compact?: boolean; onSignOut: () => void })
 
 // ---- the task box -----------------------------------------------------------------------------
 
-/** Where a task starts: its words, and what the last one was made with. The arrow starts it when the
- * repo and the sign-in are there; the chips, or anything missing, open New task with the words in it. */
+/** Where a task starts: its words, and what the last one was made with. Start, the chips and the key
+ * all open New task with the words in it, so the repo, branch, agent and sign-in show before it goes. */
 function TaskBox(props: { placeholder: string; roomy?: boolean }) {
   const words = signal("");
   const last = () => lastTask();
-  const start = () => openTask(words(), true);
   const more = () => openTask(words());
-  effect(() => bindKey("session.send", () => (words().trim() ? start() : undefined), { when: "always" }));
+  effect(() => bindKey("session.send", () => (words().trim() ? more() : undefined), { when: "always" }));
   const chip = "h-8 flex-row items-center gap-1.5 rounded-sm bg-accent px-2.5 hover:opacity-80 focus-visible:outline-2 focus-visible:outline-ring";
   return (
     <View testID="task-box" class="gap-3 rounded-md bg-raised p-3.5">
@@ -156,7 +155,7 @@ function TaskBox(props: { placeholder: string; roomy?: boolean }) {
         <If when={platform.desktop}>
           <Text class="font-mono text-label text-muted-foreground">{keyLabel("session.send")}</Text>
         </If>
-        <Button testID="home-start" variant="primary" size="sm" label="Start" onPress={() => (words().trim() ? start() : more())} />
+        <Button testID="home-start" variant="primary" size="sm" label="Start" onPress={more} />
       </View>
     </View>
   );

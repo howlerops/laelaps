@@ -225,13 +225,39 @@ pub fn launch_ids(org_id: &str, workspace_id: &str) -> LaunchIds {
     }
 }
 
-/// The `POST /v1/threads` body of the launch: the sandbox machine, `/workspace` as it is
-/// (`same_dir`), and the prompt as the first task.
-pub fn thread_body(task: &Task, machine_id: &str, task_id: &str) -> Value {
+/// Where a task's agent starts (M4-016a): inside the repo when the workspace has exactly one, so
+/// the agent reads the repo's own AGENTS.md or CLAUDE.md and writes where the pull request is
+/// made from; `/workspace` with none or several. `repos` is the row's `repos` JSON. A `dir` that
+/// is not one plain folder name is not used.
+pub fn task_path(repos: Option<&str>) -> String {
+    let dirs: Vec<String> = repos
+        .and_then(|text| serde_json::from_str::<Vec<Value>>(text).ok())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|repo| repo.get("dir").and_then(Value::as_str).map(str::to_owned))
+        .collect();
+    match dirs.as_slice() {
+        [dir]
+            if !dir.is_empty()
+                && dir != "."
+                && dir != ".."
+                && dir
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')) =>
+        {
+            format!("{WORKSPACE_PATH}/{dir}")
+        }
+        _ => WORKSPACE_PATH.to_owned(),
+    }
+}
+
+/// The `POST /v1/threads` body of the launch: the sandbox machine, `path` as it is
+/// (`same_dir`, [`task_path`]), and the prompt as the first task.
+pub fn thread_body(task: &Task, machine_id: &str, task_id: &str, path: &str) -> Value {
     let mut body = json!({
         "machine_id": machine_id,
         "agent": task.agent,
-        "workspace": { "path": WORKSPACE_PATH, "spawn": "same_dir" },
+        "workspace": { "path": path, "spawn": "same_dir" },
         "prompt": {
             "task_id": task_id,
             "parts": [{ "type": "text", "text": task.prompt }],
@@ -266,7 +292,7 @@ pub async fn launch(
     let failed = |error: crate::db::DbError| ApiError::internal(format!("workspaces: {error}"));
     let rows = db
         .query(
-            "SELECT pending_task, public_repos FROM workspaces WHERE id = ? AND org_id = ? AND kind = 'cloud'",
+            "SELECT pending_task, public_repos, repos FROM workspaces WHERE id = ? AND org_id = ? AND kind = 'cloud'",
             &[workspace_id.into(), caller.org_id.as_str().into()],
         )
         .await
@@ -282,7 +308,12 @@ pub async fn launch(
         .map_err(|error| ApiError::internal(format!("workspaces: stored task: {error}")))?;
     let machine_id = sandbox_machine_id(&caller.org_id, workspace_id);
     let ids = launch_ids(&caller.org_id, workspace_id);
-    let mut body = thread_body(&task, &machine_id, &ids.task_id);
+    let path = task_path(
+        rows.first()
+            .and_then(|row| row.get("repos"))
+            .and_then(Value::as_str),
+    );
+    let mut body = thread_body(&task, &machine_id, &ids.task_id, &path);
     if task.permission_mode.is_none() {
         let public = rows.first().is_none_or(super::no_questions::public_of);
         body["permission_mode"] = json!(super::no_questions::mode_for(public));
@@ -344,6 +375,22 @@ pub async fn launch_started(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_one_repo_task_starts_in_its_repo_and_others_in_the_workspace() {
+        let one = r#"[{"repo":"acme/api","branch":"main","dir":"api","work_branch":"sm/x"}]"#;
+        assert_eq!(task_path(Some(one)), "/workspace/api");
+        let two = r#"[{"repo":"acme/api","dir":"api"},{"repo":"acme/web","dir":"web"}]"#;
+        assert_eq!(task_path(Some(two)), WORKSPACE_PATH);
+        assert_eq!(task_path(Some("[]")), WORKSPACE_PATH);
+        assert_eq!(task_path(None), WORKSPACE_PATH);
+        assert_eq!(task_path(Some("not json")), WORKSPACE_PATH);
+        for bad in ["..", ".", "", "a/b", "../etc"] {
+            let row = format!(r#"[{{"repo":"acme/api","dir":"{bad}"}}]"#);
+            assert_eq!(task_path(Some(&row)), WORKSPACE_PATH, "{bad}");
+        }
+    }
+
     use super::*;
 
     #[test]

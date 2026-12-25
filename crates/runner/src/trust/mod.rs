@@ -74,6 +74,13 @@ pub fn decide(
     }
 }
 
+/// The answer of a cloud workspace's runner (M4-016a): yes for a folder under `root` (canonical,
+/// as [`grant`] returns it), such as a one-repo task's repo; no for anything else. `decide` gives
+/// it canonical folders, so `..` and links cannot lead out.
+pub fn inside(root: std::path::PathBuf) -> Asker {
+    Arc::new(move |dir: &Path| dir != root && dir.starts_with(&root))
+}
+
 /// `sm trust <dir>`: stores `dir` as trusted. Returns its canonical form. `by` names the caller
 /// in the audit record.
 pub fn grant(
@@ -143,4 +150,23 @@ fn setting_on(state_dir: &Path, key: &str) -> bool {
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
         .and_then(|value| value.get(key)?.as_bool())
         .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod inside_tests {
+    use super::*;
+
+    #[test]
+    fn a_cloud_runner_trusts_folders_under_its_workspace_only() {
+        let answer = inside(std::path::PathBuf::from("/workspace"));
+        assert!(answer(Path::new("/workspace/api")));
+        assert!(answer(Path::new("/workspace/api/sub")));
+        assert!(
+            !answer(Path::new("/workspace")),
+            "the root is granted on its own"
+        );
+        assert!(!answer(Path::new("/workspaces")));
+        assert!(!answer(Path::new("/home/harness")));
+        assert!(!answer(Path::new("/")));
+    }
 }
