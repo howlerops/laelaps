@@ -16,6 +16,9 @@ export type Item = {
   kind: string;
   key: string;
   seq: number;
+  /** The task it belongs to, and when it first came (M7-013, for the task's current step). */
+  taskId?: string;
+  at?: string;
   text?: string;
   role?: string;
   open?: boolean;
@@ -59,6 +62,8 @@ export type Transcript = {
   states: Record<string, unknown>;
   /** The task that is running (Stop cancels it), as web/src/composer.js's TaskTracker keeps it. */
   task: string | null;
+  /** When the newest event came (M7-013). */
+  lastAt?: string;
 };
 
 export const empty = (): Transcript => ({ lastSeq: 0, items: [], states: {}, task: null });
@@ -114,7 +119,7 @@ function upsert(t: Transcript, kind: string, key: string, env: Envelope, fields:
   const id = `${kind}:${key}`;
   let at = t.items.findIndex((item) => item.id === id);
   if (at < 0) {
-    t.items = [...t.items, { id, kind, key, seq: env.seq }];
+    t.items = [...t.items, { id, kind, key, seq: env.seq, ...(env.task_id ? { taskId: env.task_id } : {}), ...(env.ts ? { at: env.ts } : {}) }];
     at = t.items.length - 1;
   }
   const next = { ...t.items[at], ...fields };
@@ -278,6 +283,7 @@ export function apply(t: Transcript, env: Envelope): boolean {
   if (typeof env.seq !== "number" || env.seq <= t.lastSeq) return false;
   t.lastSeq = env.seq;
   track(t, env);
+  if (env.ts) t.lastAt = env.ts;
   const e = env.event as E;
   const run = env.run_id ?? `seq${env.seq}`;
   switch (env.event.type) {

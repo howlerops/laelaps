@@ -6,11 +6,12 @@
 // The transcript comes from the thread's event log over a subscription; a message goes into the
 // outbox first (ui/outbox.ts), so it survives going offline and a restart.
 
-import { cleanup, computed, effect, openUrl, platform, safeArea, Scroll, signal, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, openUrl, platform, safeArea, Scroll, signal, Storage, Text, untracked, View } from "nsh";
 import { Button as BaseButton, Input, Menu, MenuItem } from "nsh/base";
 import { Button, ButtonRow, Dialog, Icon, IconButton, isWide, MarkStrip, PaneHeader, SectionLabel, StatusDot, Transcript } from "../components";
 import { bindKey, keyLabel, layout, roomForPanel, setSidePanel, sidePanel } from "../config/ui";
-import { agentLabel, AGENTS, ApiError, archiveWorkspace, newId, request, socketUrl, type ThreadLink, threadLinks } from "../hub";
+import { agentLabel, AGENTS, ApiError, archiveWorkspace, newId, request, session, socketUrl, startWorkspace, type ThreadLink, threadLinks, workspaceFailure } from "../hub";
+import { currentStep, lasted, type Step } from "../progress";
 import { attachments } from "../attachments";
 import { enqueue, flushOutbox, outbox, removeEntry, retryEntry } from "../outbox";
 import { apply, changedFiles, empty, type Envelope, failureOf, type Item, pendingTasks, stepWords, type Transcript as Model } from "../transcript";
@@ -50,12 +51,45 @@ export function Session(props: { id: string }) {
     socket?.close();
   });
   const path = (rest: string) => `/v1/threads/${encodeURIComponent(props.id)}${rest}`;
+  // M7-013: the page opens from the last copy of the task saved on this device, then the
+  // subscription brings what came since (after its last seq).
+  const cacheKey = () => `laelaps.task.${session()?.user?.id ?? "me"}.${props.id}`;
+  let savedSeq = 0;
+  const save = () => {
+    const m = model();
+    if (m.lastSeq <= savedSeq) return;
+    const text = JSON.stringify(m);
+    // A long task is not kept: it would crowd the app's storage.
+    if (text.length > 400_000) return;
+    savedSeq = m.lastSeq;
+    void Storage.setItem(cacheKey(), text).catch(() => undefined);
+  };
+  const saver = setInterval(save, 3000);
+  cleanup(() => {
+    clearInterval(saver);
+    save();
+  });
+  const restore = async () => {
+    try {
+      const raw = await Storage.getItem(cacheKey());
+      const cached = raw ? (JSON.parse(raw) as Model) : null;
+      if (cached && typeof cached.lastSeq === "number" && Array.isArray(cached.items) && model().lastSeq === 0) {
+        model.set({ ...empty(), ...cached });
+        savedSeq = cached.lastSeq;
+      }
+    } catch {
+      // A copy that does not read is replaced by the next save.
+    }
+  };
   const open = async () => {
     if (stopped) return;
     try {
-      const info = await request<{ title?: string }>("GET", path(""));
+      // The title and the ticket at once: one wait, not two, before the task shows.
+      const [info, { ticket }] = await Promise.all([
+        request<{ title?: string }>("GET", path("")),
+        request<{ ticket: string }>("POST", path("/subscribe-ticket"), { body: {} }),
+      ]);
       if (info?.title) title.set(info.title);
-      const { ticket } = await request<{ ticket: string }>("POST", path("/subscribe-ticket"), { body: {} });
       if (stopped) return;
       const ws = new WebSocket(socketUrl(path(`/subscribe?after=${model().lastSeq}&ticket=${encodeURIComponent(ticket)}`)));
       socket = ws;
@@ -95,7 +129,7 @@ export function Session(props: { id: string }) {
       retry = setTimeout(() => void open(), 2000);
     }
   };
-  void open();
+  void restore().then(() => open());
 
   // ---- sending --------------------------------------------------------------------------------
   const files = attachments();
@@ -247,11 +281,58 @@ export function Session(props: { id: string }) {
   }, 4000);
   cleanup(() => clearInterval(readyTimer));
   const lastRun = () => model().items.filter((item) => item.kind === "run").at(-1);
+  // M7-013: the step the task is on, from what the page knows, with a clock while one is open.
+  const now = signal(Date.now());
+  const clock = setInterval(() => now.set(Date.now()), 1000);
+  cleanup(() => clearInterval(clock));
+  const step = (): Step | null =>
+    currentStep({
+      now: now(),
+      unsent: unsent().map((entry) => ({ at: Date.parse(entry.queued_at) || now(), failed: !!entry.error })),
+      transcript: model(),
+      inCloud: inCloud(),
+      runState: workspace()?.run_state ?? null,
+      online: machineOf(row()?.machine_id ?? "")?.presence?.state === "online",
+      agent: agent(),
+    });
+  // A waking or starting copy: its workspace's state is read again every few seconds.
+  const stepTimer = setInterval(() => {
+    const key = step()?.key;
+    if (key === "waking" || key === "connecting" || key === "starting") void refreshCloud();
+  }, 4000);
+  cleanup(() => clearInterval(stepTimer));
+  const retrying = signal(false);
+  const retryStep = async (s: Step) => {
+    if (retrying()) return;
+    retrying.set(true);
+    sendNote.set("");
+    try {
+      if (s.retry === "send") await flushOutbox();
+      else if (s.retry === "stop") await stop();
+      else if (s.retry === "wake") {
+        const w = workspace();
+        if (w) {
+          try {
+            await startWorkspace(w.workspace_id);
+            sendNote.set("Waking it again…");
+          } catch (error) {
+            // Already up: its runner is what is late, and the next look says so.
+            if (!(error instanceof ApiError && error.status === 409)) sendNote.set(workspaceFailure(error));
+          }
+          void refreshCloud();
+        }
+      }
+    } finally {
+      retrying.set(false);
+    }
+  };
   /** How the task stands, in the bottom line's words. */
   const standing = (): string => {
     if (!live()) return connection();
     if (waiting()) return "Waiting for you";
     if (gettingReady()) return "Getting ready";
+    const s = step();
+    if (s && s.key !== "running" && s.key !== "thinking") return s.text;
     if (running()) return "Working";
     const last = lastRun();
     if (!last) return "Ready";
@@ -397,6 +478,9 @@ export function Session(props: { id: string }) {
               <Transcript items={model().items} running={running()} agent={agent()} />
               <If when={gettingReady()}>
                 <GettingReady awake={workspace()?.run_state === "running"} connected={machineOf(row()?.machine_id ?? "")?.presence?.state === "online"} agent={agent()} />
+              </If>
+              <If when={!gettingReady() && !!step()}>
+                <StepLine step={step()!} now={now()} busy={retrying()} onRetry={(s) => void retryStep(s)} />
               </If>
               <If when={signedOut()}>
                 <View testID="signed-out" class="gap-3 rounded-md border-2 border-attention p-4">
@@ -559,6 +643,34 @@ export function Session(props: { id: string }) {
 }
 
 /** Cloud work before its agent begins: what has happened so far, from what the hub says. */
+/** The task's current step (M7-013): what it is, for how long, and past its limit what is wrong. */
+export function StepLine(props: { step: Step; now: number; busy: boolean; onRetry: (s: Step) => void }) {
+  const label = () => (props.step.retry === "send" ? "Send again" : props.step.retry === "wake" ? "Wake it again" : "Stop the task");
+  return (
+    <View testID={`step-${props.step.key}`} class="gap-2">
+      <View class="flex-row items-center gap-1">
+        <View class="w-5">
+          <StatusDot status={props.step.late || props.step.key === "waiting" ? "needs_you" : "working"} label={props.step.late ? "Late" : "Working"} />
+        </View>
+        <Text class={join("flex-1 text-body", props.step.late ? "text-attention" : "text-foreground")}>
+          {props.step.text}
+          <Text class="text-muted-foreground">{` · ${lasted(props.now - props.step.since)}`}</Text>
+        </Text>
+      </View>
+      <If when={props.step.late}>
+        <View testID="step-late" class="gap-2 pl-6">
+          <Text class="text-row text-muted-foreground">{props.step.lateText ?? ""}</Text>
+          <If when={!!props.step.retry}>
+            <View class="flex-row">
+              <Button testID="step-retry" size="sm" label={label()} disabled={props.busy} onPress={() => props.onRetry(props.step)} />
+            </View>
+          </If>
+        </View>
+      </If>
+    </View>
+  );
+}
+
 export function GettingReady(props: { awake: boolean; connected: boolean; agent: string }) {
   const steps = () => [
     { text: "Making this task's own copy", state: props.awake ? "done" : "now" },

@@ -10230,3 +10230,26 @@ items:
       - 'cargo test -p runner --lib inside_tests'
       - 'cargo test -p hub --test workspace_launch'
     evidence: 'Run 3 of the sign-in test (Dec 25): Teumi started in /workspace, one level above the only repo, so it read no AGENTS.md from the repo and talked of laelaps-signin-test/ as a subfolder.'
+  - id: M7-013
+    title: 'A task''s page always names its step, with a time limit for each and a way to try again'
+    milestone: M7
+    phase: P4
+    lane: ui
+    owner: worker
+    status: in_progress
+    blocked_on: 'Screen tests at phone and desktop sizes with a slow and a dropped hub; the real-speed change (a container started while he types) waits on Jacob'
+    deps: [M7-012e]
+    paths:
+      - 'ui/progress.ts'
+      - 'ui/transcript.ts'
+      - 'ui/screens/Session.tsx'
+      - 'ui/screens/Starting.tsx'
+      - 'ui/tests/progress.test.ts'
+    acceptance:
+      - 'For every message, not only the first, the page names the step from what it already knows, in a fixed order: Sending, Waking this task''s copy, Connecting to it, Starting the agent, Running a step, Thinking, Waiting for you; with how long it has been on it, and the bottom line says the same'
+      - 'Each step has a limit (sending 20 s, waking 60 s, connecting 30 s, starting 90 s, no word from the agent 5 min); past it the line turns amber, says what is wrong and offers Send again, Wake it again or Stop the task'
+      - 'A task page opens from the last copy saved on the device and the subscription brings what came since; its title and subscription ticket are asked at once'
+      - 'A second tap on Start while a start is on its way makes no second task; the Starting page shows how long and, past 45 s, that it is slow'
+    verify:
+      - 'nsh test ui/tests/progress.test.ts'
+    evidence: 'Jacob 2026-12-25 21:47Z: "Still seems like it''s slow. Can we do deterministic rendering or something so it''s never stick ?" Measured that day (hub audit log): Start to task 4.5-5.2 s warm, 17.6-27 s cold (container boot); a follow-up to a sleeping task 25 s, with the page saying Done and nothing named because the starting steps showed only before a task''s first run.'
