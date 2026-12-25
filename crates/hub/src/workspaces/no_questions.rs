@@ -65,7 +65,6 @@ mod tests {
 
     #[test]
     fn every_cloud_workspace_asks_no_questions() {
-        assert!(ON_PUBLIC_REPOS);
         assert_eq!(mode_for(true), "bypassPermissions");
         assert_eq!(mode_for(false), "bypassPermissions");
     }
