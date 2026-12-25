@@ -1496,13 +1496,13 @@ items:
       - 'crates/sidecar/src/bridge/runtime.rs'
       - 'crates/sidecar/tests/bridge.rs'
     acceptance:
-      - 'The image pins Teumi 0.1.19 by its release tarball sha256 (SHA256SUMS of tag v0.1.19, commit 1ead8f0)'
+      - 'The image pins Teumi 0.1.19 by its release tarball sha256 (SHA256SUMS of tag v0.1.19, commit e15d105)'
       - 'While session/load is in flight, session/update notifications for that session are dropped: the agent replays the conversation before it answers (ACP "Loading Sessions"), and the thread already shows it'
       - 'session/load answered with -32002 (reattach::SESSION_NOT_FOUND: Teumi has no saved session under that id, which includes sessions made on 0.1.16 or earlier) gives a fresh session/new stored in place of the stale one (Attach::Fresh) and the M1A-018a note once, before the prompt; the prompt is sent to the new session only'
       - 'The M1A-018a fallback on "nothing to resume" stays for an agent that accepts any id at load'
     verify:
       - 'cargo test -p sidecar --test bridge'
-    evidence: 'Checked against Teumi''s own source at tag v0.1.19 (commit 1ead8f0, crates/teumi-cli/src/acp.rs): session/new answers the id of a new Teumi session, saved from its first prompt; session/load replays live events as session/update (user_message_chunk, agent_message_chunk, tool calls) before its answer, and answers -32002 for an id with no saved events; session/resume is not offered (method not found), so the resume try falls to load as before. Not run against the real binary or a real model here. Tests with the hand-played agent: a saved session loads, its replay stays out of the thread and the prompt goes on in it (and fails without the drop: left ["old answer", "two"]); an unsaved id at load -> session/new, one note, prompt to the new session only.'
+    evidence: 'Checked against Teumi''s own source at tag v0.1.19 (commit e15d105, crates/teumi-cli/src/acp.rs): session/new answers the id of a new Teumi session, saved from its first prompt; session/load replays live events as session/update (user_message_chunk, agent_message_chunk, tool calls) before its answer, and answers -32002 for an id with no saved events; session/resume is not offered (method not found), so the resume try falls to load as before. Not run against the real binary or a real model here. Tests with the hand-played agent: a saved session loads, its replay stays out of the thread and the prompt goes on in it (and fails without the drop: left ["old answer", "two"]); an unsaved id at load -> session/new, one note, prompt to the new session only.'
   - id: M1A-review
     title: 'M1a exit review'
     milestone: M1a
