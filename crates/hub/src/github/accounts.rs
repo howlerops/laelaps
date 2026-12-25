@@ -1112,6 +1112,9 @@ pub async fn push_check<D: Db, H: AccountsHttp>(
 
 /// What workspace creation asks before it gives a workspace GitHub App access to a repo: can the
 /// creator's own GitHub access push to it? Object safe, so `credentials::Sources` can carry it.
+/// What [`RepoAccess::push_check`] answers: see [`push_check`].
+pub type PushCheck<'a> = Pin<Box<dyn Future<Output = Result<Option<Option<bool>>, ApiError>> + 'a>>;
+
 pub trait RepoAccess {
     fn can_push<'a>(
         &'a self,
@@ -1122,12 +1125,7 @@ pub trait RepoAccess {
 
     /// [`push_check`]: `None` when the creator cannot push, else whether the repo is private
     /// (M4-014a; `None` inside, counted as public, when this cannot tell).
-    fn push_check<'a>(
-        &'a self,
-        user_id: &'a str,
-        repo: &'a str,
-        now_ms: i64,
-    ) -> Pin<Box<dyn Future<Output = Result<Option<Option<bool>>, ApiError>> + 'a>> {
+    fn push_check<'a>(&'a self, user_id: &'a str, repo: &'a str, now_ms: i64) -> PushCheck<'a> {
         Box::pin(async move { Ok(self.can_push(user_id, repo, now_ms).await?.then_some(None)) })
     }
 }
@@ -1142,12 +1140,7 @@ impl<D: Db, H: AccountsHttp> RepoAccess for Linked<'_, D, H> {
         Box::pin(can_push(self, user_id, repo, now_ms))
     }
 
-    fn push_check<'a>(
-        &'a self,
-        user_id: &'a str,
-        repo: &'a str,
-        now_ms: i64,
-    ) -> Pin<Box<dyn Future<Output = Result<Option<Option<bool>>, ApiError>> + 'a>> {
+    fn push_check<'a>(&'a self, user_id: &'a str, repo: &'a str, now_ms: i64) -> PushCheck<'a> {
         Box::pin(push_check(self, user_id, repo, now_ms))
     }
 }
