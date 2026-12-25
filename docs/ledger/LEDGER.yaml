@@ -10023,3 +10023,65 @@ items:
     verify:
       - 'bash workers/workspace/scripts/test-promote-image.sh'
     evidence: 'test-promote-image.sh against the hub schema in SQLite: pick, skip after a failed check, promote for every org with audit rows, nothing to do after, the way back, a bad tag refused. image-check.sh passes on the 2026.12.25-218e59b8b621 probe output and fails when Teumi cannot connect.'
+
+  - id: M4-014a
+    title: 'A task in a cloud workspace asks no approval questions unless it picks a mode that asks; a person''s own machine still asks'
+    milestone: M4
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M4-008b]
+    paths:
+      - 'crates/hub/src/workspaces/no_questions.rs'
+      - 'crates/hub/src/workspaces/create.rs'
+      - 'crates/hub/src/workspaces/launch.rs'
+      - 'crates/hub/src/threads/routes.rs'
+      - 'crates/hub/src/github/accounts.rs'
+      - 'crates/hub/migrations/0052_workspace_public_repos.sql'
+      - 'crates/hub/tests/github_app.rs'
+      - 'crates/hub/tests/workspace_launch.rs'
+      - 'crates/runner/src/main.rs'
+      - 'crates/runner/src/server/router.rs'
+      - 'crates/sidecar/src/bridge/mod.rs'
+      - 'crates/sidecar/src/bridge/permission.rs'
+      - 'crates/sidecar/src/bridge/session_config.rs'
+      - 'crates/sidecar/tests/permission.rs'
+      - 'docs/ops/agents-in-workspaces.md'
+    acceptance:
+      - 'A thread that names no permission_mode on a workspace sandbox (mch_ws_), from the thread route or the workspace launch, gets bypassPermissions when its workspace cannot push to a repo not known to be private (workspaces.public_repos = 0, from the GitHub answer of the push check at create), else default; no_questions::ON_PUBLIC_REPOS (off) gives every cloud workspace bypassPermissions; a named mode is kept; elsewhere the default is unchanged'
+      - 'The sandbox runner''s own mode is bypassPermissions, so the cap allows it; a local runner''s mode is unchanged'
+      - 'With bypassPermissions the bridge answers every permission request itself with its allow_once option, else allow_always, and opens no interrupt; a request with no allow option is still asked; an agent that does not offer the mode is not failed for it'
+      - 'Elicitations (forms, sign-in links) are still asked'
+    verify:
+      - 'cargo test -p hub -p runner -p sidecar'
+    evidence: 'Unit tests: the default by machine id, the cloud dispatch carries bypassPermissions, the bridge answers allow_once with no interrupt, a reject-only request is still asked, allow_once is preferred to allow_always. Not run in a live workspace.'
+
+  - id: M4-014d
+    title: 'Sign-ins, keys and private dotfiles are kept out of commits and pushes from a cloud workspace: a commit check in the workspace and a push check outside it'
+    milestone: M4
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M4-014a]
+    paths:
+      - 'workers/workspace/src/pushguard.ts'
+      - 'workers/workspace/src/outbound.ts'
+      - 'workers/workspace/src/node-zlib.d.ts'
+      - 'workers/workspace/test/pushguard.test.ts'
+      - 'workers/workspace/test/fixtures-packs.ts'
+      - 'workers/workspace/test/make-packs.sh'
+      - 'workers/workspace/scripts/egress-probe.sh'
+      - 'images/workspace/git-hooks/pre-commit'
+      - 'images/workspace/Dockerfile'
+      - 'docs/ops/agents-in-workspaces.md'
+    acceptance:
+      - 'The outbound handler reads every receive-pack push to github.com (each pack object inflated: blobs, commits, tags and deltas; tree entry names) and every write to api.github.com (text and base64 content), and refuses with 403 and what it found, never the value, one with an Anthropic, OpenAI, GitHub or AWS key, a JWT, a private key, or a .env (not .env.example and the like), .credentials.json, .netrc, .git-credentials, oauth-token, id_rsa/id_ed25519/... file or a .teumi folder; a push it cannot read is refused too; reads are not checked; Outbound.pushCheck false turns it off'
+      - 'The image sets core.hooksPath (system git config) to a pre-commit hook with the same patterns and names, which refuses such a commit and then runs the repo''s own pre-commit hook; SM_CREDENTIAL_CHECK=off turns that half off'
+      - 'Ordinary dotfiles (.gitignore, .github, .claude/settings.json, .env.example, .npmrc) go through'
+    verify:
+      - 'cd workers/workspace && npm run typecheck && npx vitest run'
+    evidence: 'pushguard.test.ts on real git receive-pack bodies (test/make-packs.sh, a made-up token): a clean push with .gitignore/.github/.claude passes and reaches upstream byte for byte; a token in a new file, in a REF_DELTA of a thin pack and in an OFS_DELTA pack, and a .env file, are refused before anything is sent, the log holding the kind and no value; an API write with a token refused; an unreadable push refused; off lets it through. The hook was run against a scratch repo: clean commit, token refused, .env refused, off, the repo''s own hook still runs.'

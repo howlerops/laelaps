@@ -14,6 +14,7 @@ pub mod claude_key;
 pub mod create;
 pub mod launch;
 pub mod login;
+pub mod no_questions;
 pub mod repos;
 pub mod terminal;
 

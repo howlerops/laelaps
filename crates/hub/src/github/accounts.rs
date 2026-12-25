@@ -1072,8 +1072,19 @@ pub async fn can_push<D: Db, H: AccountsHttp>(
     repo: &str,
     now_ms: i64,
 ) -> Result<bool, ApiError> {
+    Ok(push_check(linked, user_id, repo, now_ms).await?.is_some())
+}
+
+/// [`can_push`], with what the same answer says of the repo (M4-014a): `None` when no account can
+/// push, else whether the repo is private (`None` inside when GitHub did not say).
+pub async fn push_check<D: Db, H: AccountsHttp>(
+    linked: &Linked<'_, D, H>,
+    user_id: &str,
+    repo: &str,
+    now_ms: i64,
+) -> Result<Option<Option<bool>>, ApiError> {
     let Some((owner, name)) = split_repo(repo) else {
-        return Ok(false);
+        return Ok(None);
     };
     let mut unreachable = None;
     for account in accounts_of(linked.db, user_id).await? {
@@ -1085,7 +1096,7 @@ pub async fn can_push<D: Db, H: AccountsHttp>(
                 if answer.status == 200
                     && answer.body.pointer("/permissions/push") == Some(&json!(true)) =>
             {
-                return Ok(true);
+                return Ok(Some(answer.body.get("private").and_then(Value::as_bool)));
             }
             Ok(_) => {}
             Err(error) => unreachable = Some(error),
@@ -1093,7 +1104,7 @@ pub async fn can_push<D: Db, H: AccountsHttp>(
     }
     match unreachable {
         Some(error) => Err(error),
-        None => Ok(false),
+        None => Ok(None),
     }
 }
 
@@ -1101,6 +1112,9 @@ pub async fn can_push<D: Db, H: AccountsHttp>(
 
 /// What workspace creation asks before it gives a workspace GitHub App access to a repo: can the
 /// creator's own GitHub access push to it? Object safe, so `credentials::Sources` can carry it.
+/// What [`RepoAccess::push_check`] answers: see [`push_check`].
+pub type PushCheck<'a> = Pin<Box<dyn Future<Output = Result<Option<Option<bool>>, ApiError>> + 'a>>;
+
 pub trait RepoAccess {
     fn can_push<'a>(
         &'a self,
@@ -1108,6 +1122,12 @@ pub trait RepoAccess {
         repo: &'a str,
         now_ms: i64,
     ) -> Pin<Box<dyn Future<Output = Result<bool, ApiError>> + 'a>>;
+
+    /// [`push_check`]: `None` when the creator cannot push, else whether the repo is private
+    /// (M4-014a; `None` inside, counted as public, when this cannot tell).
+    fn push_check<'a>(&'a self, user_id: &'a str, repo: &'a str, now_ms: i64) -> PushCheck<'a> {
+        Box::pin(async move { Ok(self.can_push(user_id, repo, now_ms).await?.then_some(None)) })
+    }
 }
 
 impl<D: Db, H: AccountsHttp> RepoAccess for Linked<'_, D, H> {
@@ -1118,6 +1138,10 @@ impl<D: Db, H: AccountsHttp> RepoAccess for Linked<'_, D, H> {
         now_ms: i64,
     ) -> Pin<Box<dyn Future<Output = Result<bool, ApiError>> + 'a>> {
         Box::pin(can_push(self, user_id, repo, now_ms))
+    }
+
+    fn push_check<'a>(&'a self, user_id: &'a str, repo: &'a str, now_ms: i64) -> PushCheck<'a> {
+        Box::pin(push_check(self, user_id, repo, now_ms))
     }
 }
 
