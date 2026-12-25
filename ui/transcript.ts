@@ -95,6 +95,14 @@ const textOf = (parts: unknown): string =>
         .join("\n")
     : "";
 
+/** The line for a write the agent's own rules refused, or "" (M7-012e). Teumi refuses AGENTS.md,
+ * CLAUDE.md and its .teumi, .claude and .git folders unless the task started with /init or /learn. */
+export function blockedWrite(result: string): string {
+  const found = /`([^`\n]{1,200})` is write-protected/.exec(result);
+  if (!found) return "";
+  return `The agent's own rules blocked writing ${found[1]}. Only a task that starts with /init may write AGENTS.md or CLAUDE.md.`;
+}
+
 const filesOf = (parts: unknown): string[] =>
   Array.isArray(parts)
     ? parts
@@ -312,9 +320,15 @@ export function apply(t: Transcript, env: Envelope): boolean {
     case "ToolCallEnd":
       upsert(t, "tool", str(e.tool_call_id) ?? `seq${env.seq}`, env, { status: str(e.status) ?? "completed" });
       break;
-    case "ToolCallResult":
-      upsert(t, "tool", str(e.tool_call_id) ?? `seq${env.seq}`, env, { result: textOf(e.content) });
+    case "ToolCallResult": {
+      const result = textOf(e.content);
+      upsert(t, "tool", str(e.tool_call_id) ?? `seq${env.seq}`, env, { result });
+      // A write the agent's own rules refused (Teumi's write-protected files, M7-012e): no question
+      // was asked, so the task would read as Done with nothing said.
+      const blocked = blockedWrite(result);
+      if (blocked) upsert(t, "note", `blocked:${str(e.tool_call_id) ?? env.seq}`, env, { text: blocked, status: "error" });
       break;
+    }
     case "Activity":
       activity(t, e, env);
       break;

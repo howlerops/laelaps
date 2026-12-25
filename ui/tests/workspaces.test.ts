@@ -2,7 +2,8 @@
 // sign-in offered first, what a create or start came to, and the terminal's text (escape
 // sequences applied and dropped, URLs found, what a typed line sends).
 import { expect, test } from "nsh/test";
-import { nameFrom } from "../screens/draft";
+import { misplacedCommand, nameFrom } from "../screens/draft";
+import { blockedWrite } from "../transcript";
 import {
   AGENT_SIGN_INS,
   AGENTS,
@@ -332,4 +333,22 @@ test("the one-time code a device sign-in prints is found, and nothing else is ta
   const screen = feed(blankScreen(), "Open https://auth.openai.com/codex/device\r\nand enter\r\n   \x1b[94mABCD-12345\x1b[0m\r\n");
   expect(deviceCode(screen)).toBe("ABCD-12345");
   expect(deviceCode(feed(blankScreen(), "gpt-5 is ready"))).toBe("");
+});
+
+// M7-012e: a slash command after other words, and a write the agent's own rules refused.
+test("a slash command counts only after other words, and a path is not one", () => {
+  expect(misplacedCommand("Just do a simple /init")).toBe("init");
+  expect(misplacedCommand("run /learn.")).toBe("learn");
+  expect(misplacedCommand("/init")).toBe("");
+  expect(misplacedCommand("  /init please")).toBe("");
+  expect(misplacedCommand("look in /etc/hosts")).toBe("");
+  expect(misplacedCommand("fix src/app.ts and https://x.dev/a")).toBe("");
+  expect(misplacedCommand("")).toBe("");
+});
+
+test("a write-protected refusal becomes one line; other results none", () => {
+  expect(blockedWrite("`AGENTS.md` is write-protected (it steers the agent). Only a run ...")).toBe(
+    "The agent's own rules blocked writing AGENTS.md. Only a task that starts with /init may write AGENTS.md or CLAUDE.md.",
+  );
+  expect(blockedWrite("wrote 12 bytes to README.md")).toBe("");
 });

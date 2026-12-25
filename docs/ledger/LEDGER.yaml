@@ -10105,6 +10105,9 @@ items:
       - 'ui/transcript.ts'
       - 'ui/components/Transcript.tsx'
       - 'ui/tests/workspace-screens.test.tsx'
+      - 'ui/tests/workspaces.test.ts'
+      - 'workers/workspace/scripts/egress-probe.sh'
+      - 'workers/workspace/scripts/image-check.sh'
       - 'crates/protocol/src/tunnel/types.rs'
       - 'crates/protocol/src/turn_event/event.rs'
       - 'crates/runner/src/server/launch.rs'
@@ -10120,6 +10123,8 @@ items:
       - 'A slash command after other words gets one line under the box; one at the start does not'
       - 'A runner note (issue seed, restore note) goes after a leading slash command, so the command stays first'
       - 'A run that leaves a repo with nothing to review sends Custom pr_unchanged; the task page shows it, and pr_failed with its reason, as a line at the end'
+      - 'A write the agent''s own rules refused (Teumi: `X` is write-protected) shows as a line on the task'
+      - 'The image check runs Teumi''s file tools with its built-in test model in a repo folder and requires the file written'
     verify:
       - 'cargo test -p protocol --lib note_tests'
       - 'cargo test -p runner --lib pulls launch sandbox'

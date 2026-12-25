@@ -20,6 +20,7 @@ check() { # check <what> <jq filter that must be true>
 case_out() { printf '.cases[] | select(.case == "%s") | ((.stdout // "") + (.stderr // ""))' "$1"; }
 check "the workspace started on the image" '.start_status == 200'
 check "sm, teumi and claude run" '.cases[] | select(.case == "agents") | .exit == 0'
+check "Teumi writes a file in a repo folder with no question" "$(case_out teumi_writes) | test(\"wrote demo-output.txt\")"
 check "curl reaches Anthropic over HTTPS" "$(case_out curl) | startswith(\"401\")"
 check "plain HTTP to Anthropic leaves as HTTPS" "$(case_out curl_http) | test(\"authentication_error\")"
 check "Teumi reaches Anthropic" "$(case_out teumi_http) | test(\"\\\\(401\\\\)|401 Unauthorized\")"
