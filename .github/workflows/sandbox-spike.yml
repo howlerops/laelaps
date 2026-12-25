@@ -186,7 +186,9 @@ jobs:
           fi
           if [ "$SPIKE" = image-check ]; then
             bash workers/workspace/scripts/egress-probe.sh | tee "$RUNNER_TEMP/spike.json"
-            bash workers/workspace/scripts/image-check.sh < "$RUNNER_TEMP/spike.json"
+            # M0-011c: a workspace on the image sleeps and wakes with its files.
+            bash workers/workspace/scripts/wake-probe.sh | tee "$RUNNER_TEMP/wake.json"
+            WAKE_JSON="$RUNNER_TEMP/wake.json" bash workers/workspace/scripts/image-check.sh < "$RUNNER_TEMP/spike.json"
             exit
           fi
           if [ "$SPIKE" = sandbox-fork ]; then
