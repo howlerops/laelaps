@@ -24,6 +24,14 @@ rpc() {
 }
 answer() { jq -c '.error // .value // .' "$body" 2>/dev/null || head -c 2000 "$body" | jq -Rs .; }
 
+# The preview Worker can answer before its route is up everywhere: wait for five 200s in a row.
+ok=0
+for _ in $(seq 1 90); do
+  if [[ "$(rpc status '{}')" == 200 ]]; then ok=$((ok + 1)); else ok=0; fi
+  [[ $ok -ge 5 ]] && break
+  sleep 1
+done
+
 steps=()
 step() { steps+=("$(jq -nc --arg name "$1" --arg code "$2" --argjson body "$3" '{step:$name,status:($code|tonumber),answer:$body}')"); }
 sh_exec() { jq -nc --arg s "$1" '{cmd:["sh","-c",$s],env:{}}'; }
