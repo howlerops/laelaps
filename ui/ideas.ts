@@ -1,0 +1,301 @@
+// Ideas (client-api.md §5.21): the requests of the ideas screens, whether this hub has ideas on, and
+// the words a person is still writing, kept on the device until they are saved.
+
+import { effect, signal, Storage, untracked } from "nsh";
+import { agentLabel, ApiError, newId, request, session } from "./hub";
+import { age } from "./status";
+
+/** Who wrote something; `agent` when an agent did, for that person. */
+export type Person = { id: string; name: string; agent?: string };
+/** An idea as it reads now; the lists leave out `body`. */
+export type Idea = {
+  id: string;
+  title: string;
+  body?: string;
+  version: number;
+  version_id: string;
+  by: Person;
+  created_at_ms: number;
+  updated_at_ms: number;
+};
+/** One saved wording; `number` is null for one that came second and was set aside. */
+export type Version = {
+  id: string;
+  number: number | null;
+  title: string;
+  body?: string;
+  by: Person;
+  created_at_ms: number;
+  deleted: { by: Person; at_ms: number } | null;
+};
+/** What somebody said, pasted in as text; the list leaves out `body`. */
+export type Talk = { id: string; title: string; body?: string; chars: number; by: Person; created_at_ms: number };
+
+/** A stretch of a talk, in the speaker's own words (IDEA-006). */
+export type Thought = { id: string; talk_id: string; talk_title: string; words: string; by: Person; created_at_ms: number };
+
+/** Most characters in a title, and most bytes in a page and in a talk (the hub refuses more). */
+export const TITLE_MAX = 200;
+export const PAGE_MAX_BYTES = 256 * 1024;
+export const TALK_MAX_BYTES = 512 * 1024;
+
+const at = (id: string, rest = "") => `/v1/ideas/${encodeURIComponent(id)}${rest}`;
+
+/** Whether this hub has ideas on; null until it has answered once. */
+export const ideasOn = signal<boolean | null>(null);
+/** The ideas, newest change first. */
+export const ideas = signal<Idea[]>([]);
+/** There are more ideas than the first answer holds. */
+export const moreIdeas = signal<number | null>(null);
+export const ideasError = signal("");
+
+// Another person on this device, or the same one in another group, never sees the last one's list.
+let whose = "";
+effect(() => {
+  const now = session();
+  const who = `${now?.user?.id ?? ""} ${now?.org?.id ?? ""}`;
+  if (who === whose) return;
+  whose = who;
+  untracked(() => {
+    ideas.set([]);
+    ideasOn.set(null);
+    moreIdeas.set(null);
+    ideasError.set("");
+  });
+});
+
+/** Reads the list; a hub without ideas answers 404, and the app then shows nothing of them. */
+export async function loadIdeas(): Promise<void> {
+  const asked = whose;
+  try {
+    const answer = await request<{ ideas?: Idea[]; next?: number | null }>("GET", "/v1/ideas");
+    if (asked !== whose) return;
+    const first = answer?.ideas ?? [];
+    const last = first[first.length - 1];
+    // Older ones a person asked for ("Show more") stay under the newest.
+    const older = answer?.next != null && last ? ideas().filter((i) => i.updated_at_ms <= last.updated_at_ms && !first.some((f) => f.id === i.id)) : [];
+    ideas.set([...first, ...older]);
+    if (older.length === 0) moreIdeas.set(answer?.next ?? null);
+    ideasOn.set(true);
+    ideasError.set("");
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) ideasOn.set(false);
+    else if (!(error instanceof ApiError && error.status === 401)) ideasError.set("Can't reach your ideas right now. Try again in a moment.");
+  }
+}
+
+export async function loadMoreIdeas(): Promise<void> {
+  const next = moreIdeas();
+  if (next === null) return;
+  const asked = whose;
+  try {
+    const answer = await request<{ ideas?: Idea[]; next?: number | null }>("GET", `/v1/ideas?before=${next}`);
+    if (asked !== whose) return;
+    const known = new Set(ideas().map((i) => i.id));
+    ideas.set([...ideas(), ...(answer?.ideas ?? []).filter((i) => !known.has(i.id))]);
+    moreIdeas.set(answer?.next ?? null);
+  } catch (error) {
+    ideasError.set(ideaFailure(error));
+  }
+}
+
+/** What a refusal means to a person. */
+export function ideaFailure(error: unknown): string {
+  if (!(error instanceof ApiError) || error.status === 0) return "No connection. Your words are kept on this device.";
+  if (error.status === 403) return "You can read this, but not change it.";
+  if (error.status === 404) return "This idea is gone. Someone deleted it.";
+  if (error.status === 413) return "That's too long to save in one go. Split it in parts.";
+  if (error.code === "last_version") return "This is the only wording left. Delete the whole idea instead.";
+  if (error.code === "talk_not_added") return error.message;
+  return `That didn't go through (${error.status}). Your words are kept on this device.`;
+}
+
+export const getIdea = (id: string) => request<Idea>("GET", at(id));
+export const getVersion = (id: string, version: string) => request<Version>("GET", at(id, `/versions/${encodeURIComponent(version)}`));
+export const deleteIdea = (id: string) => request("DELETE", at(id));
+export const deleteVersion = (id: string, version: string) => request<Version>("DELETE", at(id, `/versions/${encodeURIComponent(version)}`));
+export const getTalk = (id: string, talk: string) => request<Talk>("GET", at(id, `/talks/${encodeURIComponent(talk)}`));
+export const deleteTalk = (id: string, talk: string) => request("DELETE", at(id, `/talks/${encodeURIComponent(talk)}`));
+
+export async function listVersions(id: string): Promise<Version[]> {
+  const all: Version[] = [];
+  let next: number | null = null;
+  do {
+    const answer: { versions?: Version[]; next?: number | null } | null = await request("GET", at(id, next === null ? "/versions" : `/versions?before=${next}`));
+    all.push(...(answer?.versions ?? []));
+    next = answer?.next ?? null;
+  } while (next !== null && all.length < 1000);
+  return all;
+}
+
+export async function listTalks(id: string): Promise<Talk[]> {
+  return (await request<{ talks?: Talk[] }>("GET", at(id, "/talks")))?.talks ?? [];
+}
+
+export async function listThoughts(id: string): Promise<Thought[]> {
+  return (await request<{ thoughts?: Thought[] }>("GET", at(id, "/thoughts")))?.thoughts ?? [];
+}
+export const deleteThought = (id: string, thought: string) => request("DELETE", at(id, `/thoughts/${encodeURIComponent(thought)}`));
+/** Takes a talk's thoughts away, so that it can be split afresh. */
+export const clearThoughts = (id: string, talk: string) => request("DELETE", at(id, `/talks/${encodeURIComponent(talk)}/thoughts`));
+
+/** `key` names one press, so that trying it again after a lost answer makes nothing twice. */
+export const createIdea = (title: string, key: string) => request<Idea>("POST", "/v1/ideas", { body: { title, body: "" }, key });
+export const addTalk = (id: string, title: string, body: string, key: string) => request<Talk>("POST", at(id, "/talks"), { body: { title, body }, key });
+
+/** What a save came to: saved, or someone else saved first (`theirs`), and the hub set these words
+ * aside as a wording of their own. */
+export type SaveResult = { state: "saved"; idea: Idea } | { state: "second"; theirs: Idea };
+
+export async function saveIdea(id: string, base: number, title: string, body: string): Promise<SaveResult> {
+  try {
+    return { state: "saved", idea: await request<Idea>("POST", at(id, "/versions"), { body: { base, title, body } }) };
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 409 && error.code === "conflict") return { state: "second", theirs: error.body.idea as Idea };
+    throw error;
+  }
+}
+
+// ---- asking (IDEA-005) --------------------------------------------------------------------------
+
+export type Computer = { id: string; name: string; presence: "online" | "asleep" | "offline" };
+/** The conversation about an idea, if there is one, and the computer it is on or would be on. */
+export type AskState = { thread_id: string | null; computer: Computer | null; computers: Computer[] };
+
+export const askState = (id: string) => request<AskState>("GET", at(id, "/ask"));
+/** What is asked: a question, or the thoughts of a talk. */
+export type Question = { text: string } | { split: string };
+export const askIdea = (id: string, question: Question, key: string, fresh = false) =>
+  request<{ thread_id: string; task_id: string; computer: Computer }>("POST", at(id, "/ask"), { body: { ...question, ...(fresh ? { fresh } : {}) }, key });
+
+export function askFailure(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.code === "no_computer") return "None of your computers is connected.";
+    if (error.code === "no_agent") return `${error.message}. Install it there, then run laelaps rc again.`;
+    if (error.code === "old_runner") return `${error.message}. Update it there, then run laelaps rc again.`;
+    if (error.code === "old_agent") return `${error.message}. Run teumi upgrade there, then laelaps rc again.`;
+    if (error.code === "asked_twice") return "Another window of yours just asked. Ask again.";
+    if (error.status === 413) return "That's too long for one question. Paste it in as a talk.";
+    if (error.status >= 500) return "That didn't go through. Try again in a moment.";
+  }
+  return ideaFailure(error).replace("Your words are kept on this device.", "Try again in a moment.");
+}
+
+/** Questions typed and not asked yet, while the app is open: on a phone the conversation is closed
+ * whenever the page is looked at. */
+const typed = new Map<string, string>();
+const typedKey = (id: string) => `${session()?.user?.id ?? ""} ${id}`;
+export const typedQuestion = (id: string) => typed.get(typedKey(id)) ?? "";
+export const keepQuestion = (id: string, text: string) => void typed.set(typedKey(id), text);
+
+// ---- words not saved yet ------------------------------------------------------------------------
+
+/** The page as a person is writing it, over version `base`. */
+export type Draft = { base: number; title: string; body: string };
+/** A talk that is typed or pasted and not added yet. */
+export type TalkDraft = { title: string; body: string; key: string };
+
+/** This window, among others that may have the same idea open. */
+const WINDOW = newId("win");
+/** Windows that can each keep words of their own for one idea. */
+const PLACES = 8;
+type Kept = { window?: string; kept_at?: number };
+
+/** Unsaved words on this device, per person and idea, and per window: two windows on one idea each
+ * keep their own, and one that saves never clears the other's. */
+function drafts<T extends object>(kind: "page" | "talk", id: string, fits: (v: Record<string, unknown>) => boolean) {
+  const base = `laelaps.idea.${kind}.${session()?.user?.id ?? ""}.${id}`;
+  const place = (n: number) => (n === 0 ? base : `${base}.${n}`);
+  const at = async (n: number): Promise<(T & Kept) | null> => {
+    try {
+      const kept = JSON.parse((await Storage.getItem(place(n))) ?? "null");
+      return kept && typeof kept === "object" && fits(kept) ? (kept as T & Kept) : null;
+    } catch {
+      return null;
+    }
+  };
+  let mine = -1;
+  let last: Promise<unknown> = Promise.resolve();
+  /** One after the other, or an older keystroke could land over a newer one. */
+  const inOrder = <R>(work: () => Promise<R>): Promise<R> => {
+    const next = last.then(work, work);
+    last = next.catch(() => {});
+    return next;
+  };
+  const write = (n: number, draft: T) => Storage.setItem(place(n), JSON.stringify({ ...draft, window: WINDOW, kept_at: Date.now() })).catch(() => {});
+  return {
+    /** The newest words left here, which are this window's from now on. */
+    take: (): Promise<T | null> =>
+      inOrder(async () => {
+        let newest: (T & Kept) | null = null;
+        for (let n = 0; n < PLACES; n += 1) {
+          const kept = await at(n);
+          if (kept && (!newest || (kept.kept_at ?? 0) > (newest.kept_at ?? 0))) {
+            newest = kept;
+            mine = n;
+          }
+        }
+        if (!newest) return null;
+        const { window: _window, kept_at: _at, ...words } = newest;
+        await write(mine, words as unknown as T);
+        return words as unknown as T;
+      }),
+    keep: (draft: T | null): Promise<void> =>
+      inOrder(async () => {
+        // Another window took these up: they are its own now.
+        if (mine >= 0) {
+          const kept = await at(mine);
+          if (kept && kept.window !== WINDOW) mine = -1;
+        }
+        if (!draft) {
+          if (mine >= 0) await Storage.removeItem(place(mine)).catch(() => {});
+          mine = -1;
+          return;
+        }
+        for (let n = 0; mine < 0 && n < PLACES; n += 1) {
+          if (await at(n)) continue;
+          await write(n, draft);
+          // Two windows can pick a place at the same moment; the last one to write has it.
+          if ((await at(n))?.window === WINDOW) mine = n;
+        }
+        if (mine < 0) mine = PLACES - 1;
+        await write(mine, draft);
+      }),
+  };
+}
+const words = (v: Record<string, unknown>) => typeof v.title === "string" && typeof v.body === "string";
+export const pageDrafts = (id: string) => drafts<Draft>("page", id, (v) => words(v) && typeof v.base === "number");
+export const talkDrafts = (id: string) => drafts<TalkDraft>("talk", id, (v) => words(v) && typeof v.key === "string");
+export const newKey = () => newId("idk");
+
+// ---- in words -----------------------------------------------------------------------------------
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** What a talk is called until someone names it: "Talk on Dec 25". */
+export const talkTitle = (now = new Date()) => `Talk on ${MONTHS[now.getMonth()]} ${now.getDate()}`;
+
+/** "just now", "4m ago", "2h ago". */
+export const ago = (ms: number) => {
+  const short = age(new Date(ms).toISOString());
+  return !short || short === "now" ? "just now" : `${short} ago`;
+};
+/** "you" for the person signed in, else the name. */
+const person = (by: Person) => (by.id === session()?.user?.id ? "you" : by.name);
+/** "you", "Bo", or "Teumi, for you" when an agent wrote it. */
+export const whoOf = (by: Person) => (by.agent ? `${agentLabel(by.agent)}, for ${person(by)}` : person(by));
+/** Who to name at the start of a sentence: "You", "Bo", "Teumi". */
+export const nameOf = (by: Person) => (by.agent ? agentLabel(by.agent) : person(by) === "you" ? "You" : by.name);
+export const bytes = (text: string): number => {
+  let n = 0;
+  for (const letter of text) {
+    const code = letter.codePointAt(0)!;
+    n += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+  }
+  return n;
+};
+/** "about 1,200 words", from a talk's length. */
+export const roughWords = (chars: number) => {
+  const n = Math.max(1, Math.round(chars / 5.5));
+  const round = n < 100 ? n : n < 1000 ? Math.round(n / 10) * 10 : Math.round(n / 100) * 100;
+  return `about ${String(round).replace(/\B(?=(\d{3})+$)/g, ",")} ${round === 1 ? "word" : "words"}`;
+};

@@ -10027,6 +10027,151 @@ items:
       - 'HUB_DEV_FIXTURES=0 bash scripts/hub-test.sh ideas'
     evidence: 'CI of the pull request'
 
+  - id: IDEA-002
+    title: 'The idea''s page in the app: start an idea, write its page, paste in a talk; two people on one idea lose nothing'
+    milestone: M7
+    phase: P4
+    lane: ui
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-001, UX-006c]
+    paths:
+      - 'ui/ideas.ts'
+      - 'ui/screens/Ideas.tsx'
+      - 'ui/screens/Idea.tsx'
+      - 'ui/screens/Home.tsx'
+      - 'ui/App.tsx'
+      - 'ui/store.ts'
+      - 'ui/tests/ideas.test.tsx'
+      - 'crates/hub/src/ideas/**'
+      - 'crates/hub/migrations/0054_idea_talks.sql'
+      - 'crates/hub/src/db/mod.rs'
+      - 'crates/hub/tests/ideas.rs'
+      - 'docs/specs/client-api.md'
+      - 'docs/ux/standard.md'
+      - 'docs/ux/a11y.md'
+    acceptance:
+      - 'On a phone and in a wide window a person starts an idea, writes its page, saves it and pastes a talk; the talk reads back word for word'
+      - 'When someone else saved first, both wordings show and stay on the hub, and mine goes over theirs only on a press'
+      - 'A page closed half written, or a save that did not get through, comes back with its words and the version it began from'
+      - 'Deleting a wording, a talk or an idea asks first; no table holds the text of a deleted talk'
+      - 'A hub without ideas shows nothing of them'
+    verify:
+      - 'cd ui && nsh test tests/ideas.test.tsx'
+      - 'cargo test -p hub ideas'
+      - 'bash scripts/hub-test.sh ideas'
+    evidence: 'CI of the pull request'
+
+  - id: IDEA-003
+    title: 'A task about an idea reads that idea and its talks, and no other'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-002, M5-014c]
+    paths:
+      - 'crates/hub/src/ideas/**'
+      - 'crates/hub/migrations/0055_idea_threads.sql'
+      - 'crates/fleet-mcp/**'
+      - 'crates/hub/src/fleet/routes.rs'
+      - 'crates/hub/src/a2a/forward.rs'
+      - 'crates/hub/src/worker.rs'
+      - 'crates/hub/tests/ideas.rs'
+    acceptance:
+      - 'Only a task with a row in idea_threads has the tools; no tool takes the id of an idea, and a talk of another idea is not found'
+      - 'A talk is read as numbered sentences, in parts that miss nothing'
+      - 'The fleets own five tools are listed whether the ideas answer or not'
+      - 'The path between the two Workers cannot be reached from outside'
+    verify:
+      - 'cargo test -p hub ideas'
+      - 'cargo test -p fleet-mcp'
+      - 'bash scripts/hub-test.sh ideas'
+    evidence: 'CI of the pull request'
+
+  - id: IDEA-004
+    title: 'An agent saves a new version of the page it was started on, for the person it works for and marked as its work'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-003]
+    paths:
+      - 'crates/hub/src/ideas/**'
+      - 'crates/hub/migrations/0056_idea_agent.sql'
+      - 'crates/hub/src/audit/mod.rs'
+      - 'ui/ideas.ts'
+      - 'ui/screens/Idea.tsx'
+    acceptance:
+      - 'A save over any version but the newest is refused and leaves nothing behind'
+      - 'It can write to the idea it was started on and to no other, delete nothing, and never empty the page'
+      - 'The version says which agent wrote it and for whom, and that never changes'
+    verify:
+      - 'cargo test -p hub ideas'
+      - 'bash scripts/hub-test.sh ideas'
+    evidence: 'CI of the pull request'
+
+  - id: IDEA-005
+    title: 'Ask about an idea beside its page: Teumi answers from the persons own computer'
+    milestone: M7
+    phase: P4
+    lane: ui
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-004, M4-009f]
+    paths:
+      - 'crates/hub/src/ideas/ask.rs'
+      - 'crates/hub/src/ideas/routes.rs'
+      - 'crates/runner/src/server/router.rs'
+      - 'ui/screens/Ask.tsx'
+      - 'ui/screens/Idea.tsx'
+      - 'ui/follow.ts'
+      - 'ui/ideas.ts'
+      - 'ui/transcript.ts'
+      - 'ui/tests/ask.test.tsx'
+      - 'ui/e2e/**'
+    acceptance:
+      - 'Two questions in a row reach the same task, each with the newest page'
+      - 'Only a computer the person paired themselves is used'
+      - 'It asks before it changes the page; the page shows the change at once'
+      - 'A question whose answer was lost and is sent again is asked once'
+    verify:
+      - 'cargo test -p hub ideas'
+      - 'cd ui && nsh test tests/ask.test.tsx'
+      - 'bash ui/e2e/run.sh'
+    evidence: 'CI of the pull request'
+
+  - id: IDEA-006
+    title: 'A pasted talk splits into thoughts in the speakers own words'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-005]
+    paths:
+      - 'crates/hub/src/ideas/thoughts.rs'
+      - 'crates/hub/src/ideas/agent.rs'
+      - 'crates/hub/migrations/0057_idea_thoughts.sql'
+      - 'ui/screens/Idea.tsx'
+      - 'ui/screens/Ask.tsx'
+      - 'ui/e2e/ideas.test.tsx'
+    acceptance:
+      - 'The agent names sentences by number and the hub copies them: a thought reads as it was said, to the letter'
+      - 'Splitting the same talk twice makes no doubles; a thought a person deleted does not come back'
+      - 'Deleting a talk or its idea takes its thoughts along'
+    verify:
+      - 'cargo test -p hub ideas'
+      - 'cd ui && nsh test tests/ideas.test.tsx'
+      - 'bash ui/e2e/run.sh'
+    evidence: 'CI of the pull request'
+
   - id: M4-014b
     title: 'A task whose agent does not start in time ends with an error that says so, and the task header never shows its raw id'
     milestone: M4

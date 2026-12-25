@@ -394,6 +394,9 @@ async fn run_with(
         "permission_mode:{}",
         options.permission_mode.as_str()
     ));
+    capabilities
+        .features
+        .extend(harness::teumi_feature(&found).await);
     // The saved / chosen mode first: it is the one a dispatch without a preference gets.
     capabilities
         .spawn

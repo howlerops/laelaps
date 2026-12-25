@@ -129,7 +129,15 @@ pub const HARNESSES: &[Harness] = &[
         name: "teumi",
         acp: &[Entry {
             program: "teumi",
-            args: &["acp"],
+            // Its rules otherwise ask before every tool of an MCP server. These two only read the
+            // idea its own task is about, and the hub answers them for no other (IDEA-003).
+            args: &[
+                "acp",
+                "--allow",
+                "mcp__fleet__idea_read",
+                "--allow",
+                "mcp__fleet__idea_read_talk",
+            ],
         }],
     },
     Harness {
@@ -214,9 +222,28 @@ pub fn capabilities(found: &[Found], max_sessions: u32) -> Capabilities {
         harnesses,
         max_sessions,
         spawn: vec!["same_dir".to_owned(), "worktree".to_owned()],
-        features: Vec::new(),
+        // A task may ask for ".", the folder this runs in (IDEA-005; server/router.rs).
+        features: vec!["workspace_here".to_owned()],
         relays: Vec::new(),
     }
+}
+
+/// `teumi:0.1.19`, a feature of the hello: which Teumi this machine has, as `teumi --version` says it.
+/// The hub asks about ideas only from a version whose questions name what they are about (IDEA-005).
+/// None without Teumi, or when it does not say within five seconds.
+pub async fn teumi_feature(found: &[Found]) -> Option<String> {
+    let teumi = found.iter().find(|f| f.harness == "teumi")?;
+    let said = tokio::process::Command::new(&teumi.program)
+        .arg("--version")
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    let said = tokio::time::timeout(std::time::Duration::from_secs(5), said)
+        .await
+        .ok()?
+        .ok()?;
+    let version = crate::claude_code::plan::claude_version(&String::from_utf8_lossy(&said.stdout))?;
+    Some(format!("teumi:{version}"))
 }
 
 /// The command that starts `found` in ACP mode in `cwd`. The environment is inherited as it is:
