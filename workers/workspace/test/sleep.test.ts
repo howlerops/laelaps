@@ -208,7 +208,9 @@ describe("wake", () => {
     const fresh = { ...SECRET, SM_MACHINE_CREDENTIAL: "smm_fresh" };
     const w = ok(await core.wake({ env: fresh }));
     expect(w).toMatchObject({ state: "running", restored: SLEEP_DIRS.length });
-    expect(port.calls).toEqual(["start", ...SLEEP_DIRS.map(() => "restoreBackup"), "exec"]);
+    expect(port.calls).toEqual(["start", "exec", ...SLEEP_DIRS.map(() => "restoreBackup"), "exec"]);
+    // Every folder is made before its backup comes back (a missing parent failed the restore).
+    expect(port.scripts.at(-1)).toBe(SLEEP_PREPARE_SCRIPT);
     expect(port.image).toBe(IMG);
     expect(port.instance).toBe("standard-1");
     expect(port.mode).toBe("runner");
@@ -226,7 +228,7 @@ describe("wake", () => {
   it("idle mode gets no marker", async () => {
     const { core, port } = await asleep();
     ok(await core.wake({ mode: "idle" }));
-    expect(port.calls).toEqual(["start", ...SLEEP_DIRS.map(() => "restoreBackup")]);
+    expect(port.calls).toEqual(["start", "exec", ...SLEEP_DIRS.map(() => "restoreBackup")]);
     expect(port.env).toBeUndefined();
   });
 
@@ -235,6 +237,24 @@ describe("wake", () => {
     port.failNext("restoreBackup", "corrupt");
     const r = await core.wake({ env: SECRET });
     expect(r.ok ? null : r.error.code).toBe("sandbox_error");
+    expect(port.running).toBe(false);
+    expect(ok(await core.status()).asleep).toBe(true);
+    ok(await core.wake({ env: SECRET }));
+  });
+
+  it("a nested sleep folder the image lacks is made before its restore", async () => {
+    const { core, port } = await asleep();
+    ok(await core.wake({ env: SECRET }));
+    expect(SLEEP_PREPARE_SCRIPT).toContain(HARNESS_DRIVEN_CLAUDE_DIR);
+    expect(SLEEP_PREPARE_SCRIPT).toContain("/home/harness/.config/laelaps");
+    expect(port.calls.indexOf("exec")).toBeLessThan(port.calls.indexOf("restoreBackup"));
+  });
+
+  it("a failed folder step stops the container again and stays asleep", async () => {
+    const { core, port } = await asleep();
+    port.shExit = 1;
+    const r = await core.wake({ env: SECRET });
+    expect(r.ok ? null : r.error.message).toContain("making the sleep folders exited 1");
     expect(port.running).toBe(false);
     expect(ok(await core.status()).asleep).toBe(true);
     ok(await core.wake({ env: SECRET }));
