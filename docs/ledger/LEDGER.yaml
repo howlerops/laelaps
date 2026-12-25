@@ -9950,6 +9950,53 @@ items:
       - 'cd ui && nsh test tests/mark.test.tsx && nsh test tests/mark.test.tsx --target tui'
     evidence: 'PR ui/laelaps-mark'
 
+  - id: M4-014b
+    title: 'A task whose agent does not start in time ends with an error that says so, and the task header never shows its raw id'
+    milestone: M4
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M4-007b]
+    paths:
+      - 'crates/sidecar/src/bridge/mod.rs'
+      - 'crates/sidecar/src/bridge/runtime.rs'
+      - 'crates/sidecar/tests/bridge.rs'
+      - 'ui/screens/Session.tsx'
+    acceptance:
+      - 'Config.start_timeout (default 3 minutes) covers starting the agent and session/new, resume or load; past it the task ends with a RunError coded start_timeout whose message says the agent did not start and what to check'
+      - 'The task header shows the hub title, else the thread row title, else the first line of the first message (60 characters), else "New task"; never the thread id'
+    verify:
+      - 'cargo test -p sidecar'
+    evidence: 'Unit test: an agent that answers initialize and never session/new ends the task with start_timeout. The header change is checked by the UI job. Not run in a live workspace.'
+
+  - id: M4-014c
+    title: 'Teumi reaches Claude from a cloud workspace: its Anthropic requests go as plain HTTP to the outbound handler, which sends them on as HTTPS'
+    milestone: M4
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M4-009e]
+    paths:
+      - 'crates/runner/src/harness/mod.rs'
+      - 'crates/runner/tests/discovery.rs'
+      - 'workers/workspace/src/outbound.ts'
+      - 'workers/workspace/test/outbound.test.ts'
+      - 'workers/workspace/scripts/egress-probe.sh'
+      - '.github/workflows/sandbox-spike.yml'
+      - 'docs/ops/agents-in-workspaces.md'
+    acceptance:
+      - 'In a sandbox Teumi gets ANTHROPIC_BASE_URL=http://api.anthropic.com, on the Claude plan, on a Claude API key at the edge and with neither; omp and the others get no endpoint'
+      - 'The outbound handler sends plain HTTP to a host in UPGRADE_TO_HTTPS (api.anthropic.com) on as HTTPS on the default port, headers and body kept, before the allowlist, borrow and credential rules; a host not allowed is still refused; plain HTTP to other hosts is unchanged'
+      - 'The egress-probe spike checks it in a real preview workspace: curl and Teumi over the plain-HTTP leg get Anthropic''s HTTPS answer, not its refusal of plain HTTP'
+    verify:
+      - 'cargo test -p runner'
+      - 'cd workers/workspace && npm run typecheck && npx vitest run'
+    evidence: 'Probe runs 51731690147, 51734004279, 51735416491 (image 2026.12.24-01045439d779): curl and Node reach api.anthropic.com over the intercept; Teumi fails right after TCP connect with every CA setup (SSL_CERT_FILE, a full bundle, SSL_CERT_DIR); openssl with every TLS 1.2/1.3 hello variant verifies; Teumi over plain HTTP reaches Anthropic. Unit tests for the env and the upgrade.'
+
   - id: M4-014a
     title: 'A task in a cloud workspace asks no approval questions unless it picks a mode that asks; a person''s own machine still asks'
     milestone: M4

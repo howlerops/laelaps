@@ -57,6 +57,18 @@ on a person's own machine is unchanged: it asks unless that machine's runner was
 What an agent can reach with no question: the workspace's files (including the copied sign-ins in
 the harness home), the egress allowlist, and the workspace's GitHub App token (contents and pull
 requests on the workspace's repos; admin paths are refused).
+## Teumi's Claude traffic in a workspace (M4-014c)
+
+A workspace's HTTPS goes through Cloudflare's intercept, re-signed by a CA made for that
+container. curl, Node and git trust it through `SSL_CERT_FILE` and friends, but Teumi's TLS
+client (rustls) fails its handshake with the intercept whatever CA setup it is given. So the
+runner points Teumi's Anthropic provider at `http://api.anthropic.com`: that plain-HTTP leg ends at
+the workspace's own outbound handler, on the same machine, which sends it on as HTTPS
+(`UPGRADE_TO_HTTPS`). Plain HTTP to api.anthropic.com never leaves as plain HTTP.
+
+Still open on Teumi's side: its ChatGPT provider has no such setting, so Teumi on a ChatGPT
+sign-in hits the same handshake failure. `scripts/egress-probe.sh` (sandbox-spike
+`egress-probe`) checks this in a real preview workspace.
 
 ## One sign-in home for every agent (M4-009c)
 

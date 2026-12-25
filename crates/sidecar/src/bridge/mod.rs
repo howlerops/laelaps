@@ -88,6 +88,9 @@ use crate::store::{Store, StoreError};
 
 /// Default approval TTL (PLAN-v2 §4.1): 10 minutes.
 pub const DEFAULT_APPROVAL_TTL: Duration = Duration::from_secs(10 * 60);
+/// How long a task waits for its agent to start and give it a session before it fails with
+/// `start_timeout` (M4-014b): a stuck start shows as an error, not a spinner that never ends.
+pub const DEFAULT_START_TIMEOUT: Duration = Duration::from_secs(3 * 60);
 
 type McpFn = dyn Fn(&str, &McpCapabilities) -> Vec<McpServer> + Send + Sync;
 
@@ -121,6 +124,9 @@ pub struct Config {
     pub cwd: PathBuf,
     /// How long an interrupt waits for its answer.
     pub approval_ttl: Duration,
+    /// See [`DEFAULT_START_TIMEOUT`]: covers starting the agent and `session/new`, `resume` or
+    /// `load`, not the prompt itself.
+    pub start_timeout: Duration,
     /// How often overdue interrupts are looked for.
     pub expiry_check_interval: Duration,
     /// Most tasks (running or paused) at once; a `prompt` past it fails with `capacity`.
@@ -159,6 +165,7 @@ impl Config {
             agent_id: agent_id.into(),
             cwd: cwd.into(),
             approval_ttl: DEFAULT_APPROVAL_TTL,
+            start_timeout: DEFAULT_START_TIMEOUT,
             expiry_check_interval: Duration::from_secs(5),
             max_running_tasks: 32,
             mcp_servers: Vec::new(),
