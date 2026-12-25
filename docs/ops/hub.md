@@ -100,7 +100,7 @@ The agent registry (client-api.md §5.16, M2-004) also runs there. It is the onl
 that fetches URLs an admin gives: outside agents' cards and key sets, after asking
 `cloudflare-dns.com` (DNS-over-HTTPS) where each name points. Nothing to configure.
 
-## Workspace image versions (M4-001, M4-001c, M4-001e)
+## Workspace image versions (M4-001, M4-001c, M4-001e, M4-001f)
 
 How a new version of the workspace image becomes startable:
 
@@ -144,7 +144,18 @@ How a new version of the workspace image becomes startable:
    test-register-image-ci.sh` tests it with fakes and the real schema in SQLite (run by both
    workflows). Unlike `POST /v1/images`, it does not make an org's first version its default, and
    does not enforce the 1,000-versions-per-org cap.
-4. **Make it the default, in the app.** Settings > Organization > **Workspace image** (owners and
+4. **Made the default by itself** (M4-001f). When a deploy-workspace run on `main` succeeds,
+   [`promote-image.yml`](../../.github/workflows/promote-image.yml) picks the newest registered
+   version (`workers/workspace/scripts/promote-image.sh pick`). If it is not yet every org's
+   default and has not failed a check before, it checks it in a throwaway preview workspace
+   (sandbox-spike `image-check`: the workspace starts, `sm`, `teumi` and `claude` run, curl and
+   Teumi reach api.anthropic.com with a placeholder key) and then makes it the default for every
+   org in one statement with an `image.default` audit row (`by: "promote-image"`). A failed check
+   records `image.check_failed` and leaves the default alone; that version is not checked again
+   unless a hand run names it. **The way back:** run promote-image by hand (Actions, Run
+   workflow) with `tag` set to an earlier version and `check` off. Running workspaces keep their
+   image either way. `test-promote-image.sh` tests the SQL against the real schema in SQLite.
+5. **Make it the default, in the app.** Settings > Organization > **Workspace image** (owners and
    admins) shows the default tag and, when a newer version is registered (`GET /v1/images`,
    newest first), **Make newest the default** (`POST /v1/images/{tag}/default`). New workspaces
    start it; running ones keep theirs. It can start once the deploy-workspace run that the push
