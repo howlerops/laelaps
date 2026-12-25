@@ -422,7 +422,9 @@ async fn run_sandbox(login: runner::login::Login) -> Result<()> {
         path_env: std::env::var_os("PATH").unwrap_or_default(),
         spawn: Some(server::SpawnMode::SameDir),
         capacity: RcArgs::parse(&[])?.capacity,
-        permission_mode: RcArgs::parse(&[])?.permission_mode,
+        // M4-014a: a cloud workspace's own mode lets a task ask no questions (the hub's default
+        // for one); a task that asks for `default`, `acceptEdits` or `plan` still gets it.
+        permission_mode: server::PermissionMode::BypassPermissions,
         name_prefix: "sandbox".to_owned(),
         continue_last: false,
         idle_timeout: RcArgs::parse(&[])?.idle_timeout,
