@@ -5,8 +5,10 @@
 //!   a version without a number, so both wordings can still be read.
 //! - One `INSERT` decides which of two saves at once is first: D1 has no transaction across our
 //!   statements, so nothing here reads the newest version and then trusts it.
-//! - Versions are append-only (the triggers of migration 0053). Words are stored as they were
+//! - A version never changes (the triggers of migration 0053). Words are stored as they were
 //!   written, never trimmed or reworded.
+//! - A person can delete the words of one version, or a whole idea, for good: the text leaves the
+//!   tables, and who deleted it and when stays. No agent can: the routes take a person's session.
 //! - An idea belongs to an org: `viewer` reads, `member` and up write, each with the same rights
 //!   over every idea. Another org's idea is `404`.
 //!
@@ -19,7 +21,7 @@ use serde_json::{Map, Value, json};
 use crate::audit::{self, Event};
 use crate::auth::Principal;
 use crate::auth::token::{hash_token, new_id};
-use crate::db::{Db, DbError, Param, Role, Row, int, text};
+use crate::db::{Db, DbError, Param, Role, Row, int, opt_text, text};
 use crate::threads::{ApiError, valid_idempotency_key};
 
 #[cfg(target_arch = "wasm32")]
@@ -41,12 +43,15 @@ const FROM_NEWEST: i64 = 1 << 53;
 
 /// A version's columns but its body, which the lists leave out.
 const COLUMNS: &str = "v.seq, v.id, v.idea_id, v.number, v.base, v.title, v.user_id, \
-     u.display_name AS by_name, v.created_at_ms, i.created_by, \
-     i.created_at_ms AS idea_created_at_ms";
-const TABLES: &str = "idea_versions v JOIN ideas i ON i.id = v.idea_id \
-     JOIN users u ON u.id = v.user_id";
-/// Only the newest numbered version of each idea.
-const NEWEST: &str = "v.number = (SELECT MAX(number) FROM idea_versions WHERE idea_id = i.id)";
+     u.display_name AS by_name, v.created_at_ms, v.deleted_by, v.deleted_at_ms, \
+     d.display_name AS deleted_by_name, i.created_by, i.created_at_ms AS idea_created_at_ms";
+/// Nothing of a deleted idea is ever read.
+const TABLES: &str = "idea_versions v \
+     JOIN ideas i ON i.id = v.idea_id AND i.deleted_at_ms IS NULL \
+     JOIN users u ON u.id = v.user_id LEFT JOIN users d ON d.id = v.deleted_by";
+/// Only the version each idea reads as: the newest numbered one that nobody deleted.
+const NEWEST: &str = "v.number = (SELECT MAX(number) FROM idea_versions \
+     WHERE idea_id = i.id AND deleted_at_ms IS NULL)";
 
 /// Whether ideas are on, from the value of [`SWITCH_VAR`] and the dev fixtures.
 pub fn enabled(var: Option<&str>, dev_fixtures: bool) -> bool {
@@ -90,7 +95,8 @@ fn idea_json(row: &Row) -> Result<Value, DbError> {
     Ok(Value::Object(out))
 }
 
-/// A version. `number` is `null` for a save that was refused.
+/// A version. `number` is `null` for a save that was refused; `deleted` says who deleted its words
+/// and when, and `title` and `body` are then empty.
 fn version_json(row: &Row) -> Result<Value, DbError> {
     let number = match row.get("number") {
         None | Some(Value::Null) => Value::Null,
@@ -102,6 +108,14 @@ fn version_json(row: &Row) -> Result<Value, DbError> {
     out.insert("number".into(), number);
     out.insert("base".into(), int(row, "base")?.into());
     out.insert("created_at_ms".into(), int(row, "created_at_ms")?.into());
+    let deleted = match opt_text(row, "deleted_by")? {
+        Some(id) => json!({
+            "by": { "id": id, "name": opt_text(row, "deleted_by_name")? },
+            "at_ms": int(row, "deleted_at_ms")?,
+        }),
+        None => Value::Null,
+    };
+    out.insert("deleted".into(), deleted);
     Ok(Value::Object(out))
 }
 
@@ -257,32 +271,30 @@ impl<D: Db> Writer<'_, D> {
         .await
     }
 
-    /// The idea as version `number` left it. A write answers with its own words, never with what
-    /// someone saved right after: a client that took their version number for its own would then
-    /// save over words it never showed.
-    async fn at(&self, id: &str, number: i64) -> Result<Row, ApiError> {
-        one(
-            self.db,
-            "i.id = ? AND i.org_id = ? AND v.number = ?",
-            &[id.into(), self.caller.org_id.as_str().into(), number.into()],
-        )
-        .await?
-        .ok_or_else(no_such_idea)
-    }
-
-    /// Adds version `base + 1` if `base` is the newest (0: none yet); `false` when it is not.
-    /// One statement, so of two saves at once one gets the number.
-    async fn add(&self, id: &str, base: i64, title: &str, body: &str) -> Result<bool, ApiError> {
+    /// Adds the next version if `base` is the newest one left (0: none yet) and nobody deleted the
+    /// idea; answers its id, or `None`. One statement, so of two saves at once one gets the number.
+    async fn add(
+        &self,
+        id: &str,
+        base: i64,
+        title: &str,
+        body: &str,
+    ) -> Result<Option<String>, ApiError> {
+        let version_id = new_id("idv")?;
         let added = self
             .db
             .execute(
                 "INSERT INTO idea_versions \
                  (id, idea_id, number, base, title, body, user_id, created_at_ms) \
-                 SELECT ?1, ?2, ?3 + 1, ?3, ?4, ?5, ?6, ?7 WHERE ?3 = \
-                 (SELECT COALESCE(MAX(number), 0) FROM idea_versions WHERE idea_id = ?2) \
+                 SELECT ?1, ?2, \
+                 (SELECT COALESCE(MAX(number), 0) + 1 FROM idea_versions WHERE idea_id = ?2), \
+                 ?3, ?4, ?5, ?6, ?7 WHERE ?3 = \
+                 (SELECT COALESCE(MAX(number), 0) FROM idea_versions \
+                 WHERE idea_id = ?2 AND deleted_at_ms IS NULL) \
+                 AND EXISTS (SELECT 1 FROM ideas WHERE id = ?2 AND deleted_at_ms IS NULL) \
                  ON CONFLICT DO NOTHING",
                 &[
-                    new_id("idv")?.into(),
+                    version_id.as_str().into(),
                     id.into(),
                     base.into(),
                     title.into(),
@@ -293,7 +305,7 @@ impl<D: Db> Writer<'_, D> {
             )
             .await
             .map_err(failed)?;
-        Ok(added > 0)
+        Ok((added > 0).then_some(version_id))
     }
 
     /// `POST /v1/ideas` (`{title, body}`): a new idea, at version 1. Its id comes from the
@@ -332,16 +344,19 @@ impl<D: Db> Writer<'_, D> {
             )
             .await
             .map_err(failed)?;
-        if self.add(&id, 0, &title, &page).await? {
+        if self.add(&id, 0, &title, &page).await?.is_some() {
             self.audit("idea.create", &id, json!({ "version": 1 }))
                 .await?;
         }
-        let first = idea_json(&self.at(&id, 1).await?).map_err(failed)?;
+        let first = numbered(self.db, self.caller, &id, 1)
+            .await?
+            .ok_or_else(no_such_idea)?;
+        let first = idea_json(&first).map_err(failed)?;
         if !says(&first, &title, &page) {
             return Err(ApiError::new(
                 422,
                 "idempotency_mismatch",
-                "this Idempotency-Key already made an idea with other words",
+                "this Idempotency-Key already made an idea, and these are not its first words",
             ));
         }
         Ok(first)
@@ -353,21 +368,29 @@ impl<D: Db> Writer<'_, D> {
     pub async fn save(&self, id: &str, body: &Map<String, Value>) -> Result<Saved, ApiError> {
         self.caller.require(Role::Member)?;
         let now = get(self.db, self.caller, id).await?;
+        let no_base =
+            || ApiError::invalid_request("base must be the number of the version you changed");
         let base = body
             .get("base")
             .and_then(Value::as_i64)
-            .filter(|base| (1..=now["version"].as_i64().unwrap_or(0)).contains(base))
-            .ok_or_else(|| {
-                ApiError::invalid_request("base must be the number of the version you changed")
-            })?;
+            .ok_or_else(no_base)?;
+        // A deleted version counts: someone may still have had it open.
+        if now["version"] != base && numbered(self.db, self.caller, id, base).await?.is_none() {
+            return Err(no_base());
+        }
         let (title, page) = words(body)?;
         if says(&now, &title, &page) {
             return Ok(Saved::Kept(now));
         }
-        if self.add(id, base, &title, &page).await? {
-            self.audit("idea.save", id, json!({ "version": base + 1 }))
+        if let Some(version_id) = self.add(id, base, &title, &page).await? {
+            // Its own words, never what someone saved right after: a client that took their version
+            // number for its own would then save over words it never showed.
+            let saved = one(self.db, "v.id = ?", &[version_id.as_str().into()])
+                .await?
+                .ok_or_else(no_such_idea)?;
+            let saved = idea_json(&saved).map_err(failed)?;
+            self.audit("idea.save", id, json!({ "version": saved["version"] }))
                 .await?;
-            let saved = idea_json(&self.at(id, base + 1).await?).map_err(failed)?;
             return Ok(Saved::Kept(saved));
         }
         // Read again: the save that came first may be newer than `now`.
@@ -378,7 +401,7 @@ impl<D: Db> Writer<'_, D> {
         let kept = self.set_aside(id, base, &title, &page).await?;
         Ok(Saved::Refused(json!({
             "error": "conflict",
-            "message": "someone saved this idea after you opened it; your words are kept as a version of their own",
+            "message": "this idea changed after you opened it; your words are kept as a version of their own",
             "kept": kept,
             "idea": now,
         })))
@@ -402,7 +425,8 @@ impl<D: Db> Writer<'_, D> {
                  (id, idea_id, number, base, title, body, user_id, created_at_ms) \
                  SELECT ?1, ?2, NULL, ?3, ?4, ?5, ?6, ?7 WHERE NOT EXISTS \
                  (SELECT 1 FROM idea_versions WHERE idea_id = ?2 AND base = ?3 AND user_id = ?6 \
-                 AND title = ?4 AND body = ?5)",
+                 AND title = ?4 AND body = ?5) \
+                 AND EXISTS (SELECT 1 FROM ideas WHERE id = ?2 AND deleted_at_ms IS NULL)",
                 &[
                     version_id.as_str().into(),
                     id.into(),
@@ -431,13 +455,104 @@ impl<D: Db> Writer<'_, D> {
             ],
         )
         .await?
-        .ok_or_else(|| ApiError::internal("ideas: a refused save was not kept"))?;
+        .ok_or_else(no_such_idea)?;
         let mut kept = version_json(&row).map_err(failed)?;
         if let Some(kept) = kept.as_object_mut() {
             kept.remove("body");
         }
         Ok(kept)
     }
+
+    /// `DELETE /v1/ideas/{id}/versions/{version_id}`: deletes the words of one version for good.
+    /// Answers what is left of it. An idea never loses its last wording this way (`409`): deleting
+    /// the idea says so. Deleting a deleted version again changes nothing.
+    pub async fn delete_version(&self, id: &str, version_id: &str) -> Result<Value, ApiError> {
+        self.caller.require(Role::Member)?;
+        // `404` for one of another org or another idea.
+        version(self.db, self.caller, id, version_id).await?;
+        let wiped = self
+            .db
+            .execute(
+                "UPDATE idea_versions SET title = '', body = '', deleted_by = ?2, \
+                 deleted_at_ms = ?3 WHERE id = ?1 AND deleted_at_ms IS NULL \
+                 AND (number IS NULL OR EXISTS (SELECT 1 FROM idea_versions o \
+                 WHERE o.idea_id = idea_versions.idea_id AND o.number IS NOT NULL \
+                 AND o.id <> ?1 AND o.deleted_at_ms IS NULL))",
+                &[
+                    version_id.into(),
+                    self.caller.user_id.as_str().into(),
+                    self.now_ms.into(),
+                ],
+            )
+            .await
+            .map_err(failed)?;
+        let left = version(self.db, self.caller, id, version_id).await?;
+        if left["deleted"].is_null() {
+            return Err(ApiError::new(
+                409,
+                "last_version",
+                "this is the only wording the idea has left; delete the idea instead",
+            ));
+        }
+        if wiped > 0 {
+            let detail = json!({ "version_id": version_id, "version": left["number"] });
+            self.audit("idea.version_delete", id, detail).await?;
+        }
+        Ok(left)
+    }
+
+    /// `DELETE /v1/ideas/{id}`: deletes the idea and the words of every version for good
+    /// (`{id, deleted}`). Deleting a deleted idea again changes nothing.
+    pub async fn delete(&self, id: &str) -> Result<Value, ApiError> {
+        self.caller.require(Role::Member)?;
+        let org = self.caller.org_id.as_str();
+        // The trigger `ideas_wiped` wipes the versions in the same statement. The rows it changes
+        // may count too, so only "none" says something.
+        let wiped = self
+            .db
+            .execute(
+                "UPDATE ideas SET deleted_by = ?3, deleted_at_ms = ?4 \
+                 WHERE id = ?1 AND org_id = ?2 AND deleted_at_ms IS NULL",
+                &[
+                    id.into(),
+                    org.into(),
+                    self.caller.user_id.as_str().into(),
+                    self.now_ms.into(),
+                ],
+            )
+            .await
+            .map_err(failed)?;
+        let rows = self
+            .db
+            .query(
+                "SELECT 1 AS n FROM ideas WHERE id = ? AND org_id = ?",
+                &[id.into(), org.into()],
+            )
+            .await
+            .map_err(failed)?;
+        if rows.is_empty() {
+            return Err(no_such_idea());
+        }
+        if wiped > 0 {
+            self.audit("idea.delete", id, json!({})).await?;
+        }
+        Ok(json!({ "id": id, "deleted": true }))
+    }
+}
+
+/// Version `number` of an idea of the caller's org, deleted or not.
+async fn numbered(
+    db: &impl Db,
+    caller: &Principal,
+    id: &str,
+    number: i64,
+) -> Result<Option<Row>, ApiError> {
+    one(
+        db,
+        "i.id = ? AND i.org_id = ? AND v.number = ?",
+        &[id.into(), caller.org_id.as_str().into(), number.into()],
+    )
+    .await
 }
 
 /// Whether `idea` has exactly these words.

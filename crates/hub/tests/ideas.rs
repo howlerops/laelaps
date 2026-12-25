@@ -119,6 +119,7 @@ fn only_a_person_of_the_org_opens_an_idea() {
         ("GET", &path, None),
         ("GET", &versions, None),
         ("POST", &versions, Some(&words)),
+        ("DELETE", &path, None),
     ] {
         let reply = http_as(method, path, Some(&eve), None, body);
         assert_eq!(reply.status, 404, "{method} {path}: {}", reply.body);
@@ -128,6 +129,73 @@ fn only_a_person_of_the_org_opens_an_idea() {
     let hers = http_as("GET", "/v1/ideas", Some(&eve), None, None);
     assert_eq!(hers.json()["ideas"], json!([]), "{}", hers.body);
     assert_eq!(get(&path)["body"], "It makes apps.");
+}
+
+/// Whether `words` are in any version or audit row of the hub's local D1 database.
+fn d1_holds(words: &str) -> bool {
+    let out = std::process::Command::new("wrangler")
+        .args(["d1", "execute", "DB", "--local", "--json", "--persist-to"])
+        .arg(std::env::var("HUB_PERSIST").expect("run it with scripts/hub-test.sh"))
+        .args([
+            "--command",
+            "SELECT title, body FROM idea_versions; SELECT detail_json FROM audit_log",
+        ])
+        .current_dir(std::env::var("HUB_DIR").expect("run it with scripts/hub-test.sh"))
+        .output()
+        .expect("run wrangler");
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(out.status.success(), "{text}");
+    text.contains(words)
+}
+
+#[test]
+fn a_person_deletes_a_wording_and_then_the_idea_for_good() {
+    if !dev_fixtures() {
+        return;
+    }
+    let id = idea();
+    let path = format!("/v1/ideas/{id}");
+    let secret = unique("slip", "words");
+    let oops = save(&id, 1, &format!("Pasted by mistake: {secret}"));
+    assert_eq!(oops.status, 200, "{}", oops.body);
+    let oops = format!(
+        "{path}/versions/{}",
+        oops.json()["version_id"].as_str().expect("id")
+    );
+    assert!(d1_holds(&secret), "the words are there before");
+
+    let delete = |path: &str| http("DELETE", path, true, None, None);
+    let left = delete(&oops);
+    assert_eq!(left.status, 200, "{}", left.body);
+    assert_eq!(
+        left.json()["deleted"]["by"]["id"],
+        "usr_dev",
+        "{}",
+        left.body
+    );
+    assert_eq!(get(&oops)["body"], "");
+    assert_eq!(get(&path)["body"], "It makes apps.");
+    assert!(!d1_holds(&secret), "the words are gone after");
+    let next = save(&id, 1, "It ships apps.");
+    assert_eq!(next.json()["version"], 3, "{}", next.body);
+
+    let first = &get(&format!("{path}/versions"))["versions"][2]["id"];
+    let first = format!("{path}/versions/{}", first.as_str().expect("id"));
+    assert_eq!(delete(&first).status, 200);
+    let newest = get(&path)["version_id"].as_str().expect("id").to_owned();
+    let last = delete(&format!("{path}/versions/{newest}"));
+    assert_eq!(
+        (last.status, &last.json()["error"]),
+        (409, &json!("last_version"))
+    );
+
+    let gone = delete(&path);
+    assert_eq!(gone.status, 200, "{}", gone.body);
+    for path in [&path, &format!("{path}/versions"), &first] {
+        let reply = http("GET", path, true, None, None);
+        assert_eq!(reply.status, 404, "{path}: {}", reply.body);
+    }
+    assert_eq!(save(&id, 3, "Back?").status, 404);
 }
 
 #[test]

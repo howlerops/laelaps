@@ -266,7 +266,7 @@ pub async fn launch(
     let failed = |error: crate::db::DbError| ApiError::internal(format!("workspaces: {error}"));
     let rows = db
         .query(
-            "SELECT pending_task FROM workspaces WHERE id = ? AND org_id = ? AND kind = 'cloud'",
+            "SELECT pending_task, public_repos FROM workspaces WHERE id = ? AND org_id = ? AND kind = 'cloud'",
             &[workspace_id.into(), caller.org_id.as_str().into()],
         )
         .await
@@ -282,7 +282,11 @@ pub async fn launch(
         .map_err(|error| ApiError::internal(format!("workspaces: stored task: {error}")))?;
     let machine_id = sandbox_machine_id(&caller.org_id, workspace_id);
     let ids = launch_ids(&caller.org_id, workspace_id);
-    let body = thread_body(&task, &machine_id, &ids.task_id);
+    let mut body = thread_body(&task, &machine_id, &ids.task_id);
+    if task.permission_mode.is_none() {
+        let public = rows.first().is_none_or(super::no_questions::public_of);
+        body["permission_mode"] = json!(super::no_questions::mode_for(public));
+    }
     crate::dispatch::claim_thread(
         db,
         caller,

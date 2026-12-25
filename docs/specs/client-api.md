@@ -1339,17 +1339,30 @@ has the same rights over every idea of the org. Another org's idea is `404`.
 | `POST /v1/ideas/{id}/versions` `{base, title, body}` | 200, the idea with these words; or `409` (below) |
 | `GET /v1/ideas/{id}/versions` | `{versions, next}`, newest first, without `body` |
 | `GET /v1/ideas/{id}/versions/{version_id}` | the version with its words |
+| `DELETE /v1/ideas/{id}/versions/{version_id}` | what is left of the version: its words are deleted for good |
+| `DELETE /v1/ideas/{id}` | `{id, deleted: true}`: the idea and the words of every version are deleted for good |
 
 An idea: `{id, title, body, version, version_id, by: {id, name}, created_by, created_at_ms,
 updated_at_ms}`; `version` is the number of its newest version and `by` who wrote that one. A
-version: `{id, idea_id, number, base, title, body, by, created_at_ms}`.
+version: `{id, idea_id, number, base, title, body, by, created_at_ms, deleted}`; `deleted` is `null`,
+or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` are then empty).
 
-- **`base`** is the number of the version the person had open. The save becomes version `base + 1`
-  only while `base` is the newest. Of two saves from one version, the second is refused, and its
+- **`base`** is the number of the version the person had open. The save becomes the next version
+  only while `base` is the newest that is left. Of two saves from one version, the second is refused, and its
   words are kept as a version whose `number` is `null`:
   `409 {error: "conflict", message, kept, idea}`, where `kept` is that version (without `body`) and
   `idea` the idea as it reads now. The person can then save over `idea.version`.
-- Nothing changes or deletes a version. There is no route for it, and the table refuses it.
+- Nothing changes a version, and the table refuses it. **Deleting** is the one exception, and only a
+  person does it: there is no agent's tool for it, and the app asks first.
+  - Deleting one version empties its title and page. Its number, author and time stay, with who
+    deleted it and when; the number is not given out again. An idea whose newest version is deleted
+    reads as the one before it. The last numbered version left cannot be deleted this way
+    (`409 last_version`): the idea has to be.
+  - Deleting an idea does the same to all its versions, and every route then answers `404` for it. A late
+    retry of its create or of a save does not bring it back.
+  - Each version holds its own copy of the words, so a sentence that later versions still have must be
+    deleted there too. Cloudflare can restore the whole database to any minute of the last 30 days
+    (docs/ops/dr.md), so a key that slipped in must still be revoked where it came from.
 - A title is 1 to 200 characters; line breaks in it become spaces. A page is at most 256 KB
   (`413 too_large` over that) and is stored to the letter. Words are not checked for keys or
   tokens (shared context and UI profiles are), so that a pasted talk is never refused.
@@ -1357,7 +1370,8 @@ version: `{id, idea_id, number, base, title, body, by, created_at_ms}`.
   idea's id comes from it. A save needs none: words the idea already says change nothing and
   answer `200`, and a refused save sent again is kept once.
 - A list answers at most 200 rows. `next` is the cursor of the rest (`?before=<next>`), or `null`.
-- Audited as `idea.create`, `idea.save` and `idea.save_refused`, without the words.
+- Audited as `idea.create`, `idea.save`, `idea.save_refused`, `idea.version_delete` and `idea.delete`,
+  without the words.
 
 ## 6. Who emits what
 

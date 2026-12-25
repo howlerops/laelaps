@@ -204,10 +204,14 @@ fn a_save_that_lands_while_another_is_under_way_wins_and_nothing_is_lost() {
 fn a_save_answers_its_own_words_even_when_another_follows_at_once() {
     let w = World::new();
     let ann = writer(&w.db, &w.ann, T0 + 1);
-    assert!(block_on(ann.add(&w.idea, 1, "A factory", "Ann's words.")).expect("add"));
+    assert!(
+        block_on(ann.add(&w.idea, 1, "A factory", "Ann's words."))
+            .expect("add")
+            .is_some()
+    );
     kept(w.save(&w.ben, T0 + 2, over(2, "A factory", "Ben's words.")));
-    let row = block_on(ann.at(&w.idea, 2)).expect("at");
-    let answer = idea_json(&row).expect("json");
+    let row = block_on(numbered(&w.db, &w.ann, &w.idea, 2)).expect("numbered");
+    let answer = idea_json(&row.expect("a row")).expect("json");
     assert_eq!(
         (&answer["version"], &answer["body"]),
         (&json!(2), &json!("Ann's words."))
@@ -255,7 +259,11 @@ fn a_create_that_stopped_half_way_is_not_listed_and_its_retry_finishes_it() {
     let all = block_on(list(&w.db, &w.ann, None)).expect("list");
     assert_eq!(all["ideas"].as_array().map(Vec::len), Some(1));
     let ann = writer(&w.db, &w.ann, T0);
-    assert!(block_on(ann.add("idea_half", 0, "Half", "")).expect("add"));
+    assert!(
+        block_on(ann.add("idea_half", 0, "Half", ""))
+            .expect("add")
+            .is_some()
+    );
     let whole = block_on(get(&w.db, &w.ann, "idea_half")).expect("get");
     assert_eq!(whole["version"], 1);
 }
@@ -310,16 +318,178 @@ fn a_viewer_reads_and_everyone_else_writes_the_same() {
 }
 
 #[test]
-fn a_version_is_never_changed_or_deleted() {
+fn a_row_never_changes_but_to_lose_its_words() {
     let w = World::new();
     for sql in [
         "UPDATE idea_versions SET body = ''",
+        "UPDATE idea_versions SET deleted_by = 'usr_ann', deleted_at_ms = 1",
+        "UPDATE idea_versions SET title = '', body = '', deleted_by = 'usr_ann', \
+         deleted_at_ms = 1, number = 9",
         "DELETE FROM idea_versions",
         "DELETE FROM ideas",
     ] {
         block_on(w.db.execute(sql, &[])).expect_err(sql);
     }
     assert_eq!(w.now()["body"], "It makes apps.");
+}
+
+/// Every text column of every table, so a copy of deleted words anywhere is found.
+fn holds(db: &Fake, words: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for table in db.rows("SELECT name FROM sqlite_master WHERE type = 'table'") {
+        let table = table["name"].as_str().expect("name");
+        for row in db.rows(&format!("SELECT * FROM \"{table}\"")) {
+            if Value::Object(row).to_string().contains(words) {
+                found.push(table.to_owned());
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn a_deleted_wording_is_gone_and_the_rest_of_the_idea_stays() {
+    let w = World::new();
+    kept(w.save(&w.ann, T0 + 1, over(1, "Oops", "The key is hunter2.")));
+    kept(w.save(&w.ann, T0 + 2, over(2, "A factory", "It ships apps.")));
+    let all = w.versions();
+    assert_eq!(holds(&w.db, "hunter2"), ["idea_versions"]);
+
+    // Ben deletes what Ann wrote: everyone has the same rights.
+    let id = all[1]["id"].as_str().expect("id");
+    let ben = writer(&w.db, &w.ben, T0 + 3);
+    let left = block_on(ben.delete_version(&w.idea, id)).expect("delete");
+    let mark = json!({ "by": { "id": "usr_ben", "name": "Name usr_ben" }, "at_ms": T0 + 3 });
+    assert_eq!(left["deleted"], mark);
+    assert_eq!((&left["title"], &left["body"]), (&json!(""), &json!("")));
+    assert_eq!(
+        (&left["number"], &left["by"]["id"]),
+        (&json!(2), &json!("usr_ann"))
+    );
+    assert!(holds(&w.db, "hunter2").is_empty());
+    assert!(holds(&w.db, "Oops").is_empty());
+    assert_eq!(
+        block_on(version(&w.db, &w.ann, &w.idea, id)).expect("get"),
+        left
+    );
+    assert_eq!(w.versions()[1]["deleted"], mark);
+    assert_eq!(w.now()["body"], "It ships apps.");
+
+    // Again changes nothing, not even who and when.
+    let again = block_on(writer(&w.db, &w.ann, T0 + 4).delete_version(&w.idea, id));
+    assert_eq!(again.expect("again"), left);
+    let audited = "SELECT COUNT(*) AS n FROM audit_log WHERE action = 'idea.version_delete'";
+    assert_eq!(w.db.count(audited), 1);
+}
+
+#[test]
+fn an_idea_whose_newest_wording_is_deleted_reads_as_the_one_before() {
+    let w = World::new();
+    let oops = kept(w.save(&w.ann, T0 + 1, over(1, "A factory", "The key is hunter2.")));
+    let id = oops["version_id"].as_str().expect("id");
+    let ann = writer(&w.db, &w.ann, T0 + 2);
+    block_on(ann.delete_version(&w.idea, id)).expect("delete");
+    assert_eq!(
+        (&w.now()["version"], &w.now()["body"]),
+        (&json!(1), &json!("It makes apps."))
+    );
+
+    // Ben still had version 2 open: his save is not taken for one over version 1.
+    let answer = refused(w.save(&w.ben, T0 + 3, over(2, "A factory", "Ben's words.")));
+    assert_eq!(answer["idea"]["version"], 1);
+    // A save over version 1 gets a number of its own, never the deleted one's.
+    let next = kept(w.save(&w.ben, T0 + 4, over(1, "A factory", "Ben's words.")));
+    assert_eq!(next["version"], 3);
+}
+
+#[test]
+fn a_refused_wording_can_be_deleted_and_the_last_one_cannot() {
+    let w = World::new();
+    let only = w.now()["version_id"].as_str().expect("id").to_owned();
+    let ann = writer(&w.db, &w.ann, T0 + 9);
+    let last = block_on(ann.delete_version(&w.idea, &only)).expect_err("the last");
+    assert_eq!((last.status, last.code), (409, "last_version"));
+    assert_eq!(w.now()["body"], "It makes apps.");
+
+    kept(w.save(&w.ann, T0 + 1, over(1, "A factory", "Ann's words.")));
+    let aside = refused(w.save(&w.ben, T0 + 2, over(1, "A factory", "Ben's words.")));
+    let aside = aside["kept"]["id"].as_str().expect("id").to_owned();
+    block_on(ann.delete_version(&w.idea, &aside)).expect("delete the refused one");
+    assert!(holds(&w.db, "Ben's words.").is_empty());
+    // Of the two that are left one goes, then the other is the last.
+    block_on(ann.delete_version(&w.idea, &only)).expect("delete the first");
+    let newest = w.now()["version_id"].as_str().expect("id").to_owned();
+    let last = block_on(ann.delete_version(&w.idea, &newest)).expect_err("the last");
+    assert_eq!(last.code, "last_version");
+}
+
+#[test]
+fn a_deleted_idea_takes_every_wording_with_it_and_does_not_come_back() {
+    let w = World::new();
+    kept(w.save(&w.ann, T0 + 1, over(1, "A factory", "It ships apps.")));
+    refused(w.save(&w.ben, T0 + 2, over(1, "A factory", "It sells apps.")));
+    let version_id = w.now()["version_id"].as_str().expect("id").to_owned();
+    let other = block_on(
+        writer(&w.db, &w.ben, T0).create(Some("idk_2"), &page_of("Another", "Other words.")),
+    )
+    .expect("create");
+
+    let ben = writer(&w.db, &w.ben, T0 + 3);
+    let gone = json!({ "id": w.idea, "deleted": true });
+    assert_eq!(block_on(ben.delete(&w.idea)).expect("delete"), gone);
+    assert_eq!(block_on(ben.delete(&w.idea)).expect("again"), gone);
+    assert!(holds(&w.db, "apps.").is_empty());
+    assert!(holds(&w.db, "A factory").is_empty());
+    let marks = "SELECT COUNT(*) AS n FROM idea_versions WHERE deleted_by = 'usr_ben'";
+    assert_eq!(w.db.count(marks), 3);
+    let audited = "SELECT COUNT(*) AS n FROM audit_log WHERE action = 'idea.delete'";
+    assert_eq!(w.db.count(audited), 1);
+
+    let ann = writer(&w.db, &w.ann, T0 + 4);
+    for refusal in [
+        block_on(get(&w.db, &w.ann, &w.idea)).expect_err("get"),
+        block_on(versions(&w.db, &w.ann, &w.idea, None)).expect_err("versions"),
+        block_on(version(&w.db, &w.ann, &w.idea, &version_id)).expect_err("version"),
+        block_on(ann.save(&w.idea, &over(2, "A factory", "Back?"))).expect_err("save"),
+        block_on(ann.delete_version(&w.idea, &version_id)).expect_err("delete version"),
+        // The create's late retry does not bring it back.
+        block_on(ann.create(Some("idk_1"), &page_of("A factory", "It makes apps.")))
+            .expect_err("create"),
+    ] {
+        assert_eq!(refusal.status, 404, "{refusal}");
+    }
+    // Nor does a save that was under way when it went.
+    assert_eq!(
+        block_on(ann.add(&w.idea, 2, "A", "Back?")).expect("add"),
+        None
+    );
+    block_on(ann.set_aside(&w.idea, 1, "A", "Back?")).expect_err("set aside");
+    assert!(holds(&w.db, "Back?").is_empty());
+
+    let left = block_on(list(&w.db, &w.ann, None)).expect("list");
+    assert_eq!(left["ideas"].as_array().map(Vec::len), Some(1));
+    assert_eq!(left["ideas"][0]["id"], other["id"]);
+}
+
+#[test]
+fn only_a_member_of_the_org_deletes() {
+    let w = World::new();
+    kept(w.save(&w.ann, T0 + 1, over(1, "A factory", "It ships apps.")));
+    let version_id = w.now()["version_id"].as_str().expect("id").to_owned();
+    let eve = seed_org(&w.db, "org_2", "usr_eve");
+    let val = join(&w.db, &w.ann, "usr_val", Role::Viewer);
+    for (who, status) in [(&eve, 404), (&val, 403)] {
+        let them = writer(&w.db, who, T0 + 2);
+        let one = block_on(them.delete_version(&w.idea, &version_id)).expect_err("version");
+        let all = block_on(them.delete(&w.idea)).expect_err("idea");
+        assert_eq!((one.status, all.status), (status, status));
+    }
+    // Nor through an idea of her own.
+    let hers = block_on(writer(&w.db, &eve, T0).create(Some("k"), &page_of("Hers", "h")));
+    let hers = hers.expect("create")["id"].as_str().expect("id").to_owned();
+    let through = block_on(writer(&w.db, &eve, T0).delete_version(&hers, &version_id));
+    assert_eq!(through.expect_err("through").status, 404);
+    assert_eq!(w.now()["body"], "It ships apps.");
 }
 
 #[test]
@@ -352,7 +522,11 @@ fn the_lists_go_on_past_one_answer() {
     let w = World::new();
     let ann = writer(&w.db, &w.ann, T0);
     for base in 1..=PAGE as i64 {
-        assert!(block_on(ann.add(&w.idea, base, "t", "b")).expect("add"));
+        assert!(
+            block_on(ann.add(&w.idea, base, "t", "b"))
+                .expect("add")
+                .is_some()
+        );
     }
     let first = block_on(versions(&w.db, &w.ann, &w.idea, None)).expect("versions");
     assert_eq!(first["versions"].as_array().map(Vec::len), Some(PAGE));

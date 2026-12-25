@@ -105,6 +105,10 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
                     Ok(answer)
                 }
             },
+            ("DELETE", ["", id]) => writer.delete(id).await,
+            ("DELETE", ["", id, "versions", version_id]) => {
+                writer.delete_version(id, version_id).await
+            }
             ("GET", ["", id, "versions", version_id]) => {
                 super::version(&db, &caller, id, version_id).await
             }
