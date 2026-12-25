@@ -51,25 +51,37 @@ test(
 
     await app.press("id:talk-paste");
     await app.waitFor("id:talk-text");
-    await app.type("id:talk-text", "Keith: I talk for an hour and then it's gone.\nJacob: Gone how?");
+    await app.type("id:talk-text", "Keith: I talk for an hour and then it's gone.\nJacob: Gone how?\nKeith: Gone. It should keep my words.");
     await app.press("id:talk-add");
     await app.waitFor("id:talk-words", { timeout: 30000 });
+    // Its thoughts, picked by Teumi and copied by the hub: the speaker's words, and no doubles.
+    await app.press("id:talk-split");
+    await app.waitFor("text:Let Teumi keep these thoughts?", { timeout: 60000 });
+    await app.press("text:/^Yes, this once$/");
+    await says(app, "Saved 2 thoughts. Again: Saved 0 thoughts. 2 more overlap");
+    await says(app, "2 thoughts so far");
+    const { thoughts } = await read(`/v1/ideas/${idea.id}/thoughts`);
+    expect(thoughts.map((t: any) => t.words)).toEqual(["Keith: I talk for an hour and then it's gone.", "It should keep my words."]);
     await app.press("id:back");
+    await app.waitFor(`id:thought-${thoughts[1].id}`);
+    await app.press(`id:thought-delete-${thoughts[1].id}`);
+    await pressWhenThere(app, "id:idea-dialog-yes");
+    await until("the thoughts", () => read(`/v1/ideas/${idea.id}/thoughts`), (all) => all.thoughts.length === 1);
 
-    // Two questions in a row are one conversation; the first brings the page along.
+    // Questions in a row are one conversation; the first thing asked brought the page along.
     const ask = async (words: string) => {
       await app.type("id:ask-text", words);
       await app.press("id:ask-send");
     };
     await ask("Who is it for?");
-    await says(app, "Question 1, version 2, with the page. Tools: idea_read, idea_read_talk, idea_save_page", 60000);
+    await says(app, "Question 2, version 2, no change. Tools: idea_read, idea_read_talk, idea_save_page, idea_save_thoughts", 60000);
     await ask("And what then?");
-    await says(app, "Question 2, version 2, no change.");
+    await says(app, "Question 3, version 2, no change.");
     // Somebody changes the page meanwhile: the next question has the newest words.
     const theirs = await owner("POST", `/v1/ideas/${idea.id}/versions`, { base: 2, title, body: "You say it out loud. It listens." });
     expect(theirs.status).toBe(200);
     await ask("Still the same?");
-    await says(app, "Question 3, version 3, with the page.");
+    await says(app, "Question 4, version 3, with the page.");
 
     // It asks before it changes the page, and nothing changes until the yes.
     await ask("Add a line: It keeps your words.");

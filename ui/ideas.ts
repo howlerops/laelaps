@@ -31,6 +31,9 @@ export type Version = {
 /** What somebody said, pasted in as text; the list leaves out `body`. */
 export type Talk = { id: string; title: string; body?: string; chars: number; by: Person; created_at_ms: number };
 
+/** A stretch of a talk, in the speaker's own words (IDEA-006). */
+export type Thought = { id: string; talk_id: string; talk_title: string; words: string; by: Person; created_at_ms: number };
+
 /** Most characters in a title, and most bytes in a page and in a talk (the hub refuses more). */
 export const TITLE_MAX = 200;
 export const PAGE_MAX_BYTES = 256 * 1024;
@@ -129,6 +132,13 @@ export async function listTalks(id: string): Promise<Talk[]> {
   return (await request<{ talks?: Talk[] }>("GET", at(id, "/talks")))?.talks ?? [];
 }
 
+export async function listThoughts(id: string): Promise<Thought[]> {
+  return (await request<{ thoughts?: Thought[] }>("GET", at(id, "/thoughts")))?.thoughts ?? [];
+}
+export const deleteThought = (id: string, thought: string) => request("DELETE", at(id, `/thoughts/${encodeURIComponent(thought)}`));
+/** Takes a talk's thoughts away, so that it can be split afresh. */
+export const clearThoughts = (id: string, talk: string) => request("DELETE", at(id, `/talks/${encodeURIComponent(talk)}/thoughts`));
+
 /** `key` names one press, so that trying it again after a lost answer makes nothing twice. */
 export const createIdea = (title: string, key: string) => request<Idea>("POST", "/v1/ideas", { body: { title, body: "" }, key });
 export const addTalk = (id: string, title: string, body: string, key: string) => request<Talk>("POST", at(id, "/talks"), { body: { title, body }, key });
@@ -153,8 +163,10 @@ export type Computer = { id: string; name: string; presence: "online" | "asleep"
 export type AskState = { thread_id: string | null; computer: Computer | null; computers: Computer[] };
 
 export const askState = (id: string) => request<AskState>("GET", at(id, "/ask"));
-export const askIdea = (id: string, text: string, key: string, fresh = false) =>
-  request<{ thread_id: string; task_id: string; computer: Computer }>("POST", at(id, "/ask"), { body: { text, ...(fresh ? { fresh } : {}) }, key });
+/** What is asked: a question, or the thoughts of a talk. */
+export type Question = { text: string } | { split: string };
+export const askIdea = (id: string, question: Question, key: string, fresh = false) =>
+  request<{ thread_id: string; task_id: string; computer: Computer }>("POST", at(id, "/ask"), { body: { ...question, ...(fresh ? { fresh } : {}) }, key });
 
 export function askFailure(error: unknown): string {
   if (error instanceof ApiError) {

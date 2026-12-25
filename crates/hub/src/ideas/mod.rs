@@ -36,6 +36,7 @@ mod speech;
 pub mod talks;
 #[cfg(test)]
 mod tests;
+pub mod thoughts;
 
 /// The var that turns ideas on (`1`), on the A2A Worker.
 pub const SWITCH_VAR: &str = "IDEAS";

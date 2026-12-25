@@ -10,7 +10,7 @@
 
 use serde_json::{Map, Value, json};
 
-use super::agent::{named, quoted, talk_lines};
+use super::agent::{named, quoted, str_of, talk_lines};
 use super::{Writer, derived, failed, get, no_key, talks};
 use crate::a2a::Threads;
 use crate::auth::Principal;
@@ -27,6 +27,8 @@ const PAGE_ALONG_BYTES: usize = 16 * 1024;
 /// The feature a runner names in its hello when it takes `.` for the folder it runs in
 /// (`crates/runner/src/harness`); an older one would refuse the task.
 const HERE: &str = "workspace_here";
+/// What pressing "Split into thoughts" says in the conversation; which talk is in the hub's part.
+const SPLIT: &str = "Split this talk into thoughts";
 /// How the part that the hub adds to a question begins; `ui/transcript.ts` folds it by this.
 pub const MARK: &str = "[Added by Laelaps: ";
 
@@ -144,8 +146,8 @@ fn no_computer(message: &str) -> ApiError {
 }
 
 impl<D: Db> Writer<'_, D> {
-    /// `POST /v1/ideas/{id}/ask` `{text, machine_id?, fresh?}`: sends a question to the person's
-    /// task about this idea, and starts that task when there is none, or `fresh` asks for a new
+    /// `POST /v1/ideas/{id}/ask` `{text, machine_id?, fresh?}`, or `{split: talk_id}` for its
+    /// thoughts: sends a question to the person's task about this idea, and starts that task when there is none, or `fresh` asks for a new
     /// one. Sent again with the same key, a question is asked once.
     pub async fn ask(
         &self,
@@ -159,9 +161,14 @@ impl<D: Db> Writer<'_, D> {
         let key = key
             .filter(|key| valid_idempotency_key(key))
             .ok_or_else(no_key)?;
-        let question = body
-            .get("text")
-            .and_then(Value::as_str)
+        let split = match body.get("split").and_then(Value::as_str) {
+            Some(talk_id) => Some(talks::talk(self.db, self.caller, id, talk_id).await?),
+            None => None,
+        };
+        let question = split
+            .as_ref()
+            .map(|_| SPLIT)
+            .or_else(|| body.get("text").and_then(Value::as_str))
             .map(str::trim)
             .filter(|text| !text.is_empty())
             .ok_or_else(|| ApiError::invalid_request("text is the question"))?;
@@ -179,7 +186,10 @@ impl<D: Db> Writer<'_, D> {
         let task_id = derived("tk", &["idea-ask", org, user, id, key]);
         let all = talks::list(self.db, self.caller, id).await?;
         let prompt = |told: Option<i64>, first: bool| {
-            let (along, page) = context(&idea, &all, &self.caller.display_name, told, first);
+            let (mut along, page) = context(&idea, &all, &self.caller.display_name, told, first);
+            if let Some(talk) = &split {
+                along.push_str(&split_task(str_of(talk, "id"), str_of(talk, "title")));
+            }
             let prompt = json!({
                 "task_id": task_id,
                 "message_id": derived("msg", &["idea-ask", org, user, id, key]),
@@ -324,6 +334,16 @@ impl<D: Db> Writer<'_, D> {
             .await?;
         Ok(json!({ "thread_id": thread_id, "task_id": task_id, "computer": computer.json() }))
     }
+}
+
+/// What pressing "Split into thoughts" asks of the agent.
+fn split_task(talk_id: &str, title: &str) -> String {
+    let title = named(title);
+    format!(
+        "\nThey pressed Split into thoughts on the talk {talk_id}, {title}. Read all of it with \
+         idea_read_talk, then keep its thoughts with idea_save_thoughts, in one call if you can. \
+         Do not change the page. Then say in one line how many there are and what they are about."
+    )
 }
 
 /// The version of the page the task last read or saved itself. What was sent along with a question
