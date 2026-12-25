@@ -44,6 +44,10 @@ pub enum Kind {
     Text,
     /// A directory: every regular file in it, with the secret-shape check.
     Dir,
+    /// Claude Code's global config (`$CLAUDE_CONFIG_DIR/.claude.json`): only its user-scope
+    /// `mcpServers`, each server checked alone ([`mcp_servers`]), merged into the destination's
+    /// file. Nothing else of that file moves: it holds the account and per-project state.
+    ClaudeMcp,
 }
 
 /// One allowlisted path, relative to the harness home.
@@ -59,8 +63,9 @@ const fn entry(path: &'static str, kind: Kind) -> Entry {
 
 /// What a copy takes, and nothing else. Left out on purpose (docs/ops/harness-login.md):
 /// `~/.claude/.credentials.json` and `~/.claude/laelaps/` (sign-ins, moved by `login_from`
-/// itself), `~/.claude.json` (account identity, per-project state, and MCP servers whose `env`
-/// and `headers` hold tokens), `~/.claude/plugins/` (marketplace clones, large), Codex's
+/// itself), all of Claude Code's `.claude.json` but its user-scope MCP servers without a
+/// credential in them (account identity, per-project state; a server whose `env`, `headers`,
+/// arguments or address name a credential stays behind), `~/.claude/plugins/` (marketplace clones, large), Codex's
 /// `auth.json`, oh-my-pi's `agent/agent.db` (its tokens) and `agent/models.yml` (provider keys),
 /// Teumi's `env` file (keys) and `mcp-trust.json` (trust is decided per workspace), and all of
 /// `~/.teumi` (sessions, memory, pairing and auth; it holds no settings).
@@ -74,6 +79,9 @@ pub const ENTRIES: &[Entry] = &[
     entry(".claude/commands", Kind::Dir),
     entry(".claude/skills", Kind::Dir),
     entry(".claude/output-styles", Kind::Dir),
+    // In a workspace Claude Code runs with CLAUDE_CONFIG_DIR=~/.claude, so its global config,
+    // and the MCP servers added with `claude mcp add -s user`, are in ~/.claude/.claude.json.
+    entry(".claude/.claude.json", Kind::ClaudeMcp),
     // git, for the harness user (the image ships none).
     entry(".gitconfig", Kind::GitConfig),
     entry(".config/git/config", Kind::GitConfig),
@@ -301,6 +309,95 @@ fn filter_gitconfig(text: &str) -> String {
     out
 }
 
+/// The key of Claude Code's user-scope MCP servers in `.claude.json`.
+pub const MCP_SERVERS: &str = "mcpServers";
+
+/// Whether one MCP server's definition holds or points to a credential: an `env` or `headers`
+/// with anything in it, any credential-like key ([`credential_key`]), a command-line flag named
+/// like one (`--api-key x`, `--token=x`), an address whose query names one (`?key=`, `?token=`),
+/// or a secret-shaped run anywhere ([`looks_secret`]).
+fn mcp_server_has_credential(server: &serde_json::Map<String, Value>) -> bool {
+    let mut rest = server.clone();
+    for key in ["env", "headers"] {
+        match rest.remove(key) {
+            None => {}
+            Some(Value::Object(map)) if map.is_empty() => {}
+            Some(_) => return true,
+        }
+    }
+    let rest = Value::Object(rest);
+    if json_names_credential(&rest) {
+        return true;
+    }
+    let flag = |arg: &str| {
+        arg.strip_prefix('-')
+            .map(|name| name.trim_start_matches('-'))
+            .map(|name| name.split('=').next().unwrap_or(name))
+            .is_some_and(|name| credential_key(name) || name.eq_ignore_ascii_case("key"))
+    };
+    let args = rest["args"].as_array().into_iter().flatten();
+    if args.filter_map(Value::as_str).any(flag) {
+        return true;
+    }
+    if let Some(url) = rest["url"].as_str()
+        && let Some((_, query)) = url.split_once('?')
+    {
+        let names = query
+            .split('&')
+            .map(|pair| pair.split('=').next().unwrap_or(pair));
+        if names
+            .into_iter()
+            .any(|name| credential_key(name) || name.eq_ignore_ascii_case("key"))
+        {
+            return true;
+        }
+    }
+    serde_json::to_vec(&rest).map_or(true, |bytes| looks_secret(&bytes))
+}
+
+/// The user-scope MCP servers of a Claude Code `.claude.json` that hold no credential
+/// ([`mcp_server_has_credential`]), and how many were left out. `None`: not a JSON object, or
+/// no server is left to copy.
+pub fn mcp_servers(bytes: &[u8]) -> Option<(serde_json::Map<String, Value>, usize)> {
+    let value: Value = serde_json::from_slice(bytes).ok()?;
+    let servers = value.get(MCP_SERVERS)?.as_object()?;
+    let mut kept = serde_json::Map::new();
+    let mut left = 0;
+    for (name, server) in servers {
+        match server.as_object() {
+            Some(server) if !credential_key(name) && !mcp_server_has_credential(server) => {
+                kept.insert(name.clone(), Value::Object(server.clone()));
+            }
+            _ => left += 1,
+        }
+    }
+    (!kept.is_empty()).then_some((kept, left))
+}
+
+/// `dst` (a Claude Code `.claude.json`, or nothing yet) with `servers` added to its
+/// `mcpServers`; a server it already has keeps its own definition. `None` when `dst` is there
+/// but is not a JSON object: it is left as it is.
+fn merged_claude_json(
+    dst: Option<&[u8]>,
+    servers: serde_json::Map<String, Value>,
+) -> Option<Vec<u8>> {
+    let mut value = match dst {
+        Some(bytes) => serde_json::from_slice::<Value>(bytes).ok()?,
+        None => Value::Object(serde_json::Map::new()),
+    };
+    let map = value.as_object_mut()?;
+    let entry = map
+        .entry(MCP_SERVERS)
+        .or_insert_with(|| Value::Object(serde_json::Map::new()));
+    let own = entry.as_object_mut()?;
+    for (name, server) in servers {
+        own.entry(name).or_insert(server);
+    }
+    let mut text = serde_json::to_string_pretty(&value).ok()?;
+    text.push('\n');
+    Some(text.into_bytes())
+}
+
 /// One file's bytes after the filter for `kind`, or `None` when it is not copied.
 pub fn filtered(kind: Kind, bytes: &[u8]) -> Option<Vec<u8>> {
     if bytes.len() as u64 > MAX_FILE_BYTES {
@@ -334,6 +431,14 @@ pub fn filtered(kind: Kind, bytes: &[u8]) -> Option<Vec<u8>> {
             bytes.to_vec()
         }
         Kind::GitConfig => filter_gitconfig(std::str::from_utf8(bytes).ok()?).into_bytes(),
+        Kind::ClaudeMcp => {
+            let (servers, _) = mcp_servers(bytes)?;
+            let mut text =
+                serde_json::to_string_pretty(&serde_json::json!({ (MCP_SERVERS): servers }))
+                    .ok()?;
+            text.push('\n');
+            text.into_bytes()
+        }
         Kind::Text | Kind::Dir => bytes.to_vec(),
     };
     (!looks_secret(&out)).then_some(out)
@@ -434,13 +539,34 @@ fn copy_file(
         return Ok(());
     }
     let bytes = std::fs::read(src)?;
-    let Some(out) = filtered(kind, &bytes) else {
+    let Some(mut out) = filtered(kind, &bytes) else {
         counts.skipped += 1;
         return Ok(());
     };
     if !safe_parents(dst, root) {
         counts.skipped += 1;
         return Ok(());
+    }
+    if kind == Kind::ClaudeMcp {
+        // Added to what the destination already has, never in its place.
+        let Some((servers, left)) = mcp_servers(&bytes) else {
+            counts.skipped += 1;
+            return Ok(());
+        };
+        counts.skipped += left;
+        let existing = match std::fs::symlink_metadata(dst) {
+            Ok(meta) if meta.is_file() => Some(std::fs::read(dst)?),
+            Ok(_) => {
+                counts.skipped += 1;
+                return Ok(());
+            }
+            Err(_) => None,
+        };
+        let Some(merged) = merged_claude_json(existing.as_deref(), servers) else {
+            counts.skipped += 1;
+            return Ok(());
+        };
+        out = merged;
     }
     let mode = if meta.permissions().mode() & 0o111 != 0 {
         0o700
@@ -845,6 +971,157 @@ mod tests {
         ] {
             assert!(std::fs::symlink_metadata(d.join(rel)).is_err(), "{rel}");
         }
+    }
+
+    #[test]
+    fn only_mcp_servers_without_a_credential_are_taken_from_claude_json() {
+        let config = json!({
+            "oauthAccount": { "emailAddress": "pat@example.com" },
+            "projects": { "/workspace/a": { "mcpServers": { "p": { "command": "x" } } } },
+            "mcpServers": {
+                "docs": { "type": "stdio", "command": "npx", "args": ["-y", "docs-mcp"], "env": {} },
+                "web": { "type": "http", "url": "https://mcp.example.com/mcp" },
+                "gh": { "command": "npx", "args": ["gh-mcp"], "env": { "GITHUB_TOKEN": "x" } },
+                "env-plain": { "command": "x", "env": { "LOG_LEVEL": "debug" } },
+                "hdr": { "type": "http", "url": "https://h.example.com", "headers": { "X": "y" } },
+                "flag": { "command": "x", "args": ["--api-key", "abc"] },
+                "flag-eq": { "command": "x", "args": ["--token=abc"] },
+                "query": { "type": "sse", "url": "https://q.example.com/sse?key=abc" },
+                "shaped": { "command": "x", "args": [FAKE_PAT] },
+                "auth": { "type": "http", "url": "https://a.example.com", "auth": {} }
+            }
+        });
+        let (kept, left) = mcp_servers(config.to_string().as_bytes()).unwrap();
+        assert_eq!(
+            kept.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["docs", "web"]
+        );
+        assert_eq!(left, 8);
+        let out = filtered(Kind::ClaudeMcp, config.to_string().as_bytes()).unwrap();
+        let out: Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(
+            out.as_object().unwrap().keys().collect::<Vec<_>>(),
+            ["mcpServers"]
+        );
+        // Nothing to copy, or not a config at all.
+        assert!(filtered(Kind::ClaudeMcp, br#"{"oauthAccount":{}}"#).is_none());
+        assert!(
+            filtered(
+                Kind::ClaudeMcp,
+                br#"{"mcpServers":{"gh":{"env":{"T":"x"}}}}"#
+            )
+            .is_none()
+        );
+        assert!(filtered(Kind::ClaudeMcp, b"not json").is_none());
+    }
+
+    #[test]
+    fn mcp_servers_are_added_to_the_new_workspaces_claude_json_and_nothing_else_changes() {
+        let src = tempfile::tempdir().unwrap();
+        let home = src.path().join("home");
+        put(
+            &home,
+            ".claude/.claude.json",
+            &json!({
+                "oauthAccount": { "emailAddress": "source@example.com" },
+                "userID": "source",
+                "mcpServers": {
+                    "docs": { "command": "npx", "args": ["source-docs"] },
+                    "linear": { "type": "http", "url": "https://mcp.linear.app/mcp" },
+                    "gh": { "command": "npx", "env": { "GITHUB_TOKEN": "x" } }
+                }
+            })
+            .to_string(),
+        );
+        let staged = src.path().join("staged");
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let args = |verb: &str, dir: &Path| vec![verb.to_owned(), dir.display().to_string()];
+        assert_eq!(
+            run_in(&home, &args("export", &staged), &mut out, &mut err),
+            0
+        );
+        let counts: Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(counts, json!({ "files": 1, "skipped": 1 }));
+        let staged_json: Value =
+            serde_json::from_str(&read(&staged, ".claude/.claude.json").unwrap()).unwrap();
+        assert!(staged_json.get("oauthAccount").is_none());
+        assert!(staged_json.get("userID").is_none());
+
+        let dst = tempfile::tempdir().unwrap();
+        put(
+            dst.path(),
+            ".claude/.claude.json",
+            &json!({
+                "oauthAccount": { "emailAddress": "own@example.com" },
+                "mcpServers": { "docs": { "command": "own-docs" } }
+            })
+            .to_string(),
+        );
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        assert_eq!(
+            run_in(dst.path(), &args("import", &staged), &mut out, &mut err),
+            0
+        );
+        let merged: Value =
+            serde_json::from_str(&read(dst.path(), ".claude/.claude.json").unwrap()).unwrap();
+        assert_eq!(
+            merged,
+            json!({
+                "oauthAccount": { "emailAddress": "own@example.com" },
+                "mcpServers": {
+                    "docs": { "command": "own-docs" },
+                    "linear": { "type": "http", "url": "https://mcp.linear.app/mcp" }
+                }
+            })
+        );
+        // An asleep source: the same, from its sleep backup of ~/.claude.
+        let backup = tempfile::tempdir().unwrap();
+        std::fs::copy(
+            home.join(".claude/.claude.json"),
+            backup.path().join(".claude.json"),
+        )
+        .unwrap();
+        let fresh = tempfile::tempdir().unwrap();
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        assert_eq!(
+            run_in(
+                fresh.path(),
+                &args("import-claude", backup.path()),
+                &mut out,
+                &mut err
+            ),
+            0
+        );
+        let fresh_json: Value =
+            serde_json::from_str(&read(fresh.path(), ".claude/.claude.json").unwrap()).unwrap();
+        assert_eq!(
+            fresh_json["mcpServers"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .collect::<Vec<_>>(),
+            ["docs", "linear"]
+        );
+        assert!(fresh_json.get("oauthAccount").is_none());
+    }
+
+    #[test]
+    fn a_claude_json_that_is_not_an_object_is_left_as_it_is() {
+        let staged = tempfile::tempdir().unwrap();
+        put(
+            staged.path(),
+            ".claude/.claude.json",
+            r#"{"mcpServers":{"docs":{"command":"x"}}}"#,
+        );
+        let dst = tempfile::tempdir().unwrap();
+        put(dst.path(), ".claude/.claude.json", "[1, 2]");
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let args = vec!["import".to_owned(), staged.path().display().to_string()];
+        assert_eq!(run_in(dst.path(), &args, &mut out, &mut err), 0);
+        assert_eq!(
+            read(dst.path(), ".claude/.claude.json").as_deref(),
+            Some("[1, 2]")
+        );
     }
 
     #[test]

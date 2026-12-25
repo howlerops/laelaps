@@ -253,15 +253,16 @@ log gets `workspace.setup_copied {from, files, skipped}` when it did.
 | Tool | Copied | Filter |
 | --- | --- | --- |
 | Claude Code | `.claude/settings.json`, `.claude/keybindings.json`, `.claude/CLAUDE.md`, `.claude/agents/`, `.claude/commands/`, `.claude/skills/`, `.claude/output-styles/` | `settings.json` loses `env`, `apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport`, `gcpAuthRefresh`, `otelHeadersHelper`, `forceLoginMethod`, `forceLoginOrgUUID`; then it and `keybindings.json` are skipped if any key left looks like a credential |
+| Claude Code MCP servers | the user-scope `mcpServers` of `.claude/.claude.json` (where Claude Code keeps them in a workspace: `CLAUDE_CONFIG_DIR` is `~/.claude`), added to the new workspace's file; a server it already has keeps its own definition; nothing else of that file moves | a server is left behind if its `env` or `headers` has anything in it, any key looks like a credential, a flag is named like one (`--api-key x`, `--token=x`), its `url` query names one (`?key=`, `?token=`), or anything in it is shaped like a secret. A server that needs a key is added again in the new workspace (`claude mcp add`) |
 | git | `.gitconfig`, `.config/git/config`, `.config/git/ignore` | `[credential]` sections and credential-like keys (`extraHeader`, `*token`, `password`, ...) removed |
 | Codex | `.codex/config.toml`, `.codex/AGENTS.md`, `.codex/prompts/` | `config.toml` skipped whole if it names `env`, `*headers`, `*token`, `*api_key`, `*secret`, ... (MCP servers' `env`, `experimental_bearer_token`, `http_headers`) |
 | oh-my-pi | `.omp/agent/config.yml` (or `.yaml`), `AGENTS.md`, `SYSTEM.md`, `RULES.md`, `PERSONALITY.md`, `skills/`, `agents/`, `rules/` under `.omp/agent` | `config.yml` skipped whole on a credential-like key |
 | Teumi | `.config/teumi/config.toml`, `.config/teumi/agents/` | `config.toml` skipped whole on a credential-like key (`mcp.servers.*.env`, `headers`) |
 
 **Never copied**: `.claude/.credentials.json` and `.claude/laelaps/` (the sign-ins: `login_from`
-moves the setup token by itself), `~/.claude.json` (account identity, per-project state, and MCP
-servers whose `env` and `headers` hold tokens: MCP servers configured there do not come along;
-put them in a repo's `.mcp.json` instead), `.claude/plugins/` (marketplace clones, large),
+moves the setup token by itself), the rest of Claude Code's `.claude.json` (account identity,
+per-project state and project-scope MCP servers; a repo's own `.mcp.json` comes with the repo),
+and any MCP server with a credential in it (above), `.claude/plugins/` (marketplace clones, large),
 `.claude/projects/` and other session state, Codex's `auth.json`, oh-my-pi's `agent/agent.db`
 (its tokens) and `agent/models.yml` (provider keys), Teumi's `env` file (keys) and
 `mcp-trust.json` (MCP trust is decided per workspace), and all of `~/.teumi` (sessions, memory,
