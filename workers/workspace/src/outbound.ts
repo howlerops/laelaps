@@ -21,6 +21,7 @@
 
 import { gunzipSync } from "node:zlib";
 import { placeholderOf, readTokenBody, refusal } from "./borrow";
+import { checkInstructionPush, instructionApiWrite } from "./instructionguard";
 import { checkApiBody, checkReceivePack, needsCheck, refusalText, type Finding } from "./pushguard";
 import {
   BORROW_BODY_LIMIT,
@@ -76,6 +77,7 @@ export interface EgressLog {
     | "refresh_failed"
     | "borrowed_elsewhere"
     | "credential_in_push"
+    | "instruction_unapproved"
     | "push_unreadable";
   /** For `credential_in_push`: what kind of credential or file (never its value). */
   found?: string;
@@ -87,6 +89,11 @@ export interface EgressLog {
 export interface EgressDeps {
   /** Sends the request on (the Worker's `fetch`, redirects not followed). */
   fetch(request: Request): Promise<Response>;
+  /**
+   * M4-014e: what a pushed commit holds of AGENTS.md and CLAUDE.md, from the workspace's DO
+   * (instructionguard.ts). Without it, pushes are not checked for those files.
+   */
+  instructionTree?(sha: string): Promise<string>;
   /** Reads a Secrets Store secret by name; `null` when its binding is missing or empty. */
   secret(name: string): Promise<string | null>;
   log(entry: EgressLog): void;
@@ -451,19 +458,38 @@ function upgraded(request: Request, url: URL): Request {
 async function checkBody(
   request: Request,
   kind: "pack" | "api",
-): Promise<{ request: Request; refuse?: string; found?: Finding }> {
+  credentials = true,
+): Promise<{ request: Request; refuse?: string; found?: Finding; plain?: Uint8Array }> {
   const bytes = new Uint8Array(await request.arrayBuffer());
   const again = new Request(request, { body: bytes.length > 0 ? bytes : null });
   if (bytes.length === 0) return { request: again };
-  let found: Finding | null;
+  let found: Finding | null = null;
+  let plain: Uint8Array;
   try {
     const encoding = (request.headers.get("content-encoding") ?? "").toLowerCase();
-    const plain = encoding === "gzip" ? new Uint8Array(gunzipSync(bytes)) : bytes;
-    found = kind === "pack" ? checkReceivePack(plain) : checkApiBody(new TextDecoder().decode(plain));
+    plain = encoding === "gzip" ? new Uint8Array(gunzipSync(bytes)) : bytes;
+    if (credentials) found = kind === "pack" ? checkReceivePack(plain) : checkApiBody(new TextDecoder().decode(plain));
   } catch (error) {
     return { request: again, refuse: refusalText(null, error instanceof Error ? error.message : String(error)) };
   }
-  return found ? { request: again, refuse: refusalText(found), found } : { request: again };
+  return found ? { request: again, refuse: refusalText(found), found } : { request: again, plain };
+}
+
+/** A GitHub API GET with the workspace's own credential rules (M4-014e): JSON, or null on 404. */
+async function githubGet(path: string, props: EgressProps, deps: EgressDeps): Promise<unknown> {
+  const request = new Request(`https://api.github.com${path}`, {
+    headers: { accept: "application/vnd.github+json", "user-agent": "laelaps-push-check" },
+  });
+  const response = await handleEgress(request, props, { ...deps, instructionTree: undefined });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
+  return response.json();
+}
+
+/** The refusal of a push whose AGENTS.md or CLAUDE.md change could not be checked. */
+function instructionUnchecked(error: unknown): string {
+  const why = error instanceof Error ? error.message : String(error);
+  return `Laelaps refused this push to GitHub: it could not check its AGENTS.md and CLAUDE.md files (${why}). Try the push again.\n`;
 }
 
 /** Handles one request from the sandbox. */
@@ -489,13 +515,30 @@ export async function handleEgress(request: Request, props: EgressProps, deps: E
     if (handled instanceof Response) return handled;
     request = handled;
   }
-  const checking = props.pushCheck !== false ? needsCheck(host, request.method, path) : null;
-  if (checking) {
-    const checked = await checkBody(request, checking);
-    if (checked.refuse !== undefined) {
-      const reason = checked.found ? "credential_in_push" : "push_unreadable";
-      deps.log({ event: "egress_denied", ...base, reason, ...(checked.found ? { found: checked.found.kind } : {}) });
-      return new Response(checked.refuse, { status: 403, headers: { "content-type": "text/plain; charset=utf-8" } });
+  // The credential check has an off switch (pushCheck); the AGENTS.md check (M4-014e) has none.
+  const kind = needsCheck(host, request.method, path);
+  const credentials = props.pushCheck !== false && kind !== null;
+  const instructions = (kind === "pack" && deps.instructionTree !== undefined) || kind === "api";
+  if (kind && (credentials || instructions)) {
+    const checked = await checkBody(request, kind, credentials);
+    const refused = (text: string, reason: EgressLog["reason"], found?: string) => {
+      deps.log({ event: "egress_denied", ...base, reason, ...(found ? { found } : {}) });
+      return new Response(text, { status: 403, headers: { "content-type": "text/plain; charset=utf-8" } });
+    };
+    if (checked.refuse !== undefined) return refused(checked.refuse, checked.found ? "credential_in_push" : "push_unreadable", checked.found?.kind);
+    if (kind === "pack" && deps.instructionTree !== undefined && checked.plain) {
+      const tree = deps.instructionTree!;
+      let refusal: string | null;
+      try {
+        refusal = await checkInstructionPush(path, checked.plain, { tree, github: (p) => githubGet(p, props, deps) });
+      } catch (error) {
+        return refused(instructionUnchecked(error), "push_unreadable");
+      }
+      if (refusal) return refused(refusal, "instruction_unapproved");
+    }
+    if (kind === "api" && checked.plain) {
+      const refusal = instructionApiWrite(request.method, path, new TextDecoder().decode(checked.plain));
+      if (refusal) return refused(refusal, "instruction_unapproved");
     }
     request = checked.request;
   }
