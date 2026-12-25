@@ -46,6 +46,7 @@ start=$(jq -nc --arg image "$DIGEST" --arg inst "$INSTANCE" '{image:$image,insta
 startcode=$(rpc start "$start")
 startbody=$(jq -c '.error // .value' "$body")
 if [[ "$startcode" == 200 ]]; then
+  run agents 'sm --version && teumi --version && claude --version'
   # M4-014d: the commit check, and the push check outside the container (github.com allowed, no
   # credential: a push the handler lets through gets GitHub's own refusal, one it stops gets ours).
   run commit_check 'export HOME=/tmp/probe-home; d=/tmp/cc && rm -rf $d && git init -q $d && cd $d && git config user.email p@p && git config user.name p && printf "k=%s\n" "sk-""ant-oat01-$(printf FAKE%.0s $(seq 1 12))" > leak.txt && git add leak.txt && (git commit -qm leak 2>&1 | head -1; true)'
