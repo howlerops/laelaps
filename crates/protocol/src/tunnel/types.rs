@@ -55,6 +55,33 @@ impl ContentPart {
     }
 }
 
+/// The answer to an interrupt, carried by an `approval` command (§3.5, SPEC-002a): the
+/// `InterruptResolved.outcome` union of turn-event.md §4.5 minus `expired` (expiry is decided
+/// by the runner and never sent down).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Outcome {
+    /// An option the user picked (ACP `RequestPermissionOutcome::Selected`).
+    Selected { option_id: String },
+    /// A filled form (elicitation `accept`).
+    Submitted { data: serde_json::Value },
+    /// A form or auth interrupt that was declined (elicitation `decline`).
+    Declined,
+    /// Cancelled (ACP `Cancelled` / elicitation `cancel`).
+    Cancelled,
+}
+
+/// Workspace reference. `thread_open` carries `branch`; `dispatch` carries `spawn`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Workspace {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spawn: Option<String>,
+}
+
 #[cfg(test)]
 mod note_tests {
     use super::ContentPart;
@@ -93,31 +120,4 @@ mod note_tests {
         ContentPart::insert_note(&mut empty, "note".into());
         assert_eq!(texts(&empty), ["note"]);
     }
-}
-
-/// The answer to an interrupt, carried by an `approval` command (§3.5, SPEC-002a): the
-/// `InterruptResolved.outcome` union of turn-event.md §4.5 minus `expired` (expiry is decided
-/// by the runner and never sent down).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Outcome {
-    /// An option the user picked (ACP `RequestPermissionOutcome::Selected`).
-    Selected { option_id: String },
-    /// A filled form (elicitation `accept`).
-    Submitted { data: serde_json::Value },
-    /// A form or auth interrupt that was declined (elicitation `decline`).
-    Declined,
-    /// Cancelled (ACP `Cancelled` / elicitation `cancel`).
-    Cancelled,
-}
-
-/// Workspace reference. `thread_open` carries `branch`; `dispatch` carries `spawn`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Workspace {
-    pub path: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub branch: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub spawn: Option<String>,
 }
