@@ -246,6 +246,11 @@ export type Workspace = {
   /** It runs Claude models on a Claude API key bound on api.anthropic.com, never on the Claude
    * plan's sign-in (M4-009d). */
   claude_api_key?: boolean;
+  /** Its Teumi tasks run on Teumi's built-in test model, not a real one (M7-017). */
+  test_model?: boolean;
+  /** Its commits and pushes are checked for keys and sign-ins (M4-014f): on unless its creator
+   * turned it off. */
+  credential_check?: boolean;
 };
 /** Which sign-ins a workspace holds (`GET /v1/workspaces/{id}/signins`, M7-012c): `claude`, the
  * saved Claude sign-in tasks and copies use; `chatgpt`, its own ChatGPT sign-in (Codex's). */
@@ -266,6 +271,8 @@ export type WorkspaceBody = {
   login_from?: string;
   /** Credential bindings for the outbound handler (M4-004): here only the Claude API key's. */
   credentials?: Record<string, CredentialBinding>;
+  /** M4-014f: `false` turns the credential check off for this workspace; left out, it is on. */
+  credential_check?: false;
 };
 /** A credential binding (`PUT /v1/workspaces/{id}/credentials/{binding}`'s body): the host and
  * paths the outbound handler sets `header` on, from `source`. Never a value. */
@@ -283,6 +290,8 @@ export type WorkspaceForm = {
   /** oh-my-pi or Teumi run Claude models on the saved Claude API key (M4-009d), not on ChatGPT:
    * the workspace gets the key's binding and no sign-in copy (`login_from`). */
   claudeKey?: boolean;
+  /** M4-014f: don't check this workspace's commits and pushes for keys and sign-ins. */
+  noCredentialCheck?: boolean;
 };
 
 /** How long a New task form kept for a GitHub connect (a full-page trip) is restored. */
@@ -426,6 +435,7 @@ export function workspaceBody(form: WorkspaceForm): { body: WorkspaceBody } | { 
   // copies and borrows no sign-in.
   if (usesClaudeKey(form)) body.credentials = { anthropic: { ...CLAUDE_KEY_BINDING, paths: [...CLAUDE_KEY_BINDING.paths] } };
   else if (form.loginFrom) body.login_from = form.loginFrom;
+  if (form.noCredentialCheck) body.credential_check = false;
   return { body };
 }
 

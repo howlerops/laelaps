@@ -1088,14 +1088,23 @@ fn edge_keys_name_providers_and_never_hold_a_key() {
     ] {
         assert!(!EdgeKeys::parse(other).anthropic, "{other}");
     }
-    assert_eq!(EdgeKeys::default(), EdgeKeys { anthropic: false });
+    assert_eq!(
+        EdgeKeys::default(),
+        EdgeKeys {
+            anthropic: false,
+            test_model: false
+        }
+    );
 }
 
 #[test]
 fn with_a_claude_api_key_at_the_edge_omp_and_teumi_run_claude_models_on_it_and_never_on_the_plan() {
     use runner::harness::EdgeKeys;
     use runner::host::HostMode;
-    let key = EdgeKeys { anthropic: true };
+    let key = EdgeKeys {
+        anthropic: true,
+        test_model: false,
+    };
     let placeholder = runner::claude_code::KEY_PLACEHOLDER;
     // Not shaped like a Claude OAuth token (omp's and Teumi's Claude Code path is `sk-ant-oat`).
     assert!(!placeholder.contains("sk-ant"));
@@ -1262,4 +1271,35 @@ fn without_a_key_at_the_edge_omp_and_teumi_keep_their_chatgpt_sign_in() {
         );
         assert!(harness::sandbox_args(name, none).is_empty());
     }
+}
+
+#[test]
+fn a_test_model_workspace_runs_teumi_on_its_test_model_with_no_sign_in_wrapper() {
+    // M7-017: no `sm claude-plan` (no sign-in is read) and TEUMI_DEFAULT_PROVIDER=mock last.
+    let found = Found {
+        harness: "teumi",
+        program: PathBuf::from("/usr/local/bin/teumi"),
+        args: strings(&["acp"]),
+    };
+    let keys = runner::harness::EdgeKeys {
+        anthropic: false,
+        test_model: true,
+    };
+    let cmd = harness::spawn_command_with(
+        runner::host::HostMode::Sandbox,
+        &found,
+        Path::new("/workspace"),
+        keys,
+    );
+    let args: Vec<String> = cmd
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    assert!(!args.iter().any(|a| a == "claude-plan"), "{args:?}");
+    let provider = cmd
+        .get_envs()
+        .filter(|(k, _)| *k == "TEUMI_DEFAULT_PROVIDER")
+        .last()
+        .and_then(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()));
+    assert_eq!(provider.as_deref(), Some("mock"));
 }
