@@ -12,7 +12,7 @@
 
 use serde_json::{Map, Value, json};
 
-use super::{TITLE_MAX_CHARS, Writer, failed, speech, talks};
+use super::{TITLE_MAX_CHARS, Writer, ask, failed, speech, talks};
 use crate::auth::{Principal, token::hash_token};
 use crate::db::{Db, DbError, Role, text};
 use crate::threads::ApiError;
@@ -110,7 +110,7 @@ pub fn definitions() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "base": {"type": "integer", "minimum": 1, "description": "The version number from idea_read that you changed."},
+                    "base": {"type": "integer", "minimum": 1, "description": "The version you read with idea_read and changed."},
                     "title": {"type": "string", "maxLength": TITLE_MAX_CHARS, "description": "A new title; left out, it stays as it is."},
                     "body": {"type": "string", "minLength": 1, "description": "The whole page, in Markdown."},
                 },
@@ -162,11 +162,15 @@ pub async fn call(db: &impl Db, grant: &Grant, call: Call<'_>) -> Result<Option<
         }
         "idea_save_page" => {
             let args = arguments(args, &["base", "title", "body"])?;
+            let read = ask::read_version(db, &grant.thread_id).await?;
             let writer = writer(db, grant, call.now_ms);
             let agent = Some(call.agent).filter(|agent| !agent.is_empty());
             let saved = writer
-                .save_as(&grant.idea_id, agent.unwrap_or("agent"), &args)
+                .save_as(&grant.idea_id, agent.unwrap_or("agent"), read, &args)
                 .await?;
+            if let Some(version) = saved["version"].as_i64() {
+                ask::has_read(db, &grant.thread_id, version).await?;
+            }
             Ok(Some(format!(
                 "Saved: the page is at version {} now.",
                 saved["version"]
@@ -304,6 +308,12 @@ async fn read(db: &impl Db, grant: &Grant, args: &Map<String, Value>) -> Result<
     } else {
         String::new()
     };
+    // It may save over these words once it has all of them.
+    if let Some(version) = idea["version"].as_i64()
+        && part <= page.len()
+    {
+        ask::reads(db, &grant.thread_id, version, part, part == page.len()).await?;
+    }
     Ok(format!(
         "Version {version} of the idea, saved by {}.{of}\nTitle: {}\n{said}{after}",
         named(str_of(&idea["by"], "name")),
