@@ -218,7 +218,7 @@ fn capabilities_match_the_hello_in_tunnel_spec() {
 
     let caps = serde_json::to_value(harness::capabilities(&found, 32)).unwrap();
 
-    // tunnel.md §3.1 hello, with `features` empty: the runner advertises nothing it does not
+    // tunnel.md §3.1 hello: the runner advertises nothing it does not
     // ship yet.
     assert_eq!(
         caps,
@@ -227,7 +227,7 @@ fn capabilities_match_the_hello_in_tunnel_spec() {
             "harnesses": ["claude", "opencode"],
             "max_sessions": 32,
             "spawn": ["same_dir", "worktree"],
-            "features": []
+            "features": ["workspace_here"]
         })
     );
 }

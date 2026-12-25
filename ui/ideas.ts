@@ -146,6 +146,35 @@ export async function saveIdea(id: string, base: number, title: string, body: st
   }
 }
 
+// ---- asking (IDEA-005) --------------------------------------------------------------------------
+
+export type Computer = { id: string; name: string; presence: "online" | "asleep" | "offline" };
+/** The conversation about an idea, if there is one, and the computer it is on or would be on. */
+export type AskState = { thread_id: string | null; computer: Computer | null; computers: Computer[] };
+
+export const askState = (id: string) => request<AskState>("GET", at(id, "/ask"));
+export const askIdea = (id: string, text: string, key: string, fresh = false) =>
+  request<{ thread_id: string; task_id: string; computer: Computer }>("POST", at(id, "/ask"), { body: { text, ...(fresh ? { fresh } : {}) }, key });
+
+export function askFailure(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.code === "no_computer") return "None of your computers is connected.";
+    if (error.code === "no_agent") return `${error.message}. Install it there, then run laelaps rc again.`;
+    if (error.code === "old_runner") return `${error.message}. Update it there, then run laelaps rc again.`;
+    if (error.code === "asked_twice") return "Another window of yours just asked. Ask again.";
+    if (error.status === 413) return "That's too long for one question. Paste it in as a talk.";
+    if (error.status >= 500) return "That didn't go through. Try again in a moment.";
+  }
+  return ideaFailure(error).replace("Your words are kept on this device.", "Try again in a moment.");
+}
+
+/** Questions typed and not asked yet, while the app is open: on a phone the conversation is closed
+ * whenever the page is looked at. */
+const typed = new Map<string, string>();
+const typedKey = (id: string) => `${session()?.user?.id ?? ""} ${id}`;
+export const typedQuestion = (id: string) => typed.get(typedKey(id)) ?? "";
+export const keepQuestion = (id: string, text: string) => void typed.set(typedKey(id), text);
+
 // ---- words not saved yet ------------------------------------------------------------------------
 
 /** The page as a person is writing it, over version `base`. */

@@ -214,7 +214,8 @@ pub fn capabilities(found: &[Found], max_sessions: u32) -> Capabilities {
         harnesses,
         max_sessions,
         spawn: vec!["same_dir".to_owned(), "worktree".to_owned()],
-        features: Vec::new(),
+        // A task may ask for ".", the folder this runs in (IDEA-005; server/router.rs).
+        features: vec!["workspace_here".to_owned()],
         relays: Vec::new(),
     }
 }
