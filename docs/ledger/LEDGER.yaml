@@ -9950,6 +9950,37 @@ items:
       - 'cd ui && nsh test tests/mark.test.tsx && nsh test tests/mark.test.tsx --target tui'
     evidence: 'PR ui/laelaps-mark'
 
+  - id: IDEA-001
+    title: 'Ideas are kept: a page of words per idea, every version saved, and of two saves from one version the second is refused with both wordings readable'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M2-004a, M2-016]
+    paths:
+      - 'crates/hub/src/ideas/**'
+      - 'crates/hub/migrations/0053_ideas.sql'
+      - 'crates/hub/src/db/mod.rs'
+      - 'crates/hub/src/a2a/forward.rs'
+      - 'crates/hub/src/worker.rs'
+      - 'crates/hub/tests/ideas.rs'
+      - 'crates/a2a-worker/wrangler.toml'
+      - '.github/workflows/rust.yml'
+      - 'docs/specs/client-api.md'
+      - 'docs/ops/hub.md'
+    acceptance:
+      - 'Of two saves from the same version, also at the same moment, one becomes the next version; the other is 409 and its words are kept as a version without a number; both read back to the letter'
+      - 'Another org''s idea, its versions and a save to it are 404 and store nothing; without a session 401; a viewer reads and does not write; member, admin and owner write the same'
+      - 'The table refuses to change or delete a version; a retried create or save makes nothing twice'
+      - 'Off, and 404, unless IDEAS is "1" on the A2A Worker (production: "0"); the hub''s bundle only gains the forward'
+    verify:
+      - 'cargo test -p hub ideas'
+      - 'bash scripts/hub-test.sh ideas'
+      - 'HUB_DEV_FIXTURES=0 bash scripts/hub-test.sh ideas'
+    evidence: 'CI of the pull request'
+
   - id: M4-014b
     title: 'A task whose agent does not start in time ends with an error that says so, and the task header never shows its raw id'
     milestone: M4
@@ -9997,33 +10028,29 @@ items:
       - 'cd workers/workspace && npm run typecheck && npx vitest run'
     evidence: 'Probe runs 51731690147, 51734004279, 51735416491 (image 2026.12.24-01045439d779): curl and Node reach api.anthropic.com over the intercept; Teumi fails right after TCP connect with every CA setup (SSL_CERT_FILE, a full bundle, SSL_CERT_DIR); openssl with every TLS 1.2/1.3 hello variant verifies; Teumi over plain HTTP reaches Anthropic. Unit tests for the env and the upgrade.'
 
-  - id: IDEA-001
-    title: 'Ideas are kept: a page of words per idea, every version saved, and of two saves from one version the second is refused with both wordings readable'
-    milestone: M7
+  - id: M4-001f
+    title: 'The newest workspace image becomes the default by itself once deployed and checked in a throwaway workspace, with a way back to an earlier one'
+    milestone: M4
     phase: P4
     lane: rust
     owner: worker
     status: done
     blocked_on: null
-    deps: [M2-004a, M2-016]
+    deps: [M4-001e, M4-014c]
     paths:
-      - 'crates/hub/src/ideas/**'
-      - 'crates/hub/migrations/0053_ideas.sql'
-      - 'crates/hub/src/db/mod.rs'
-      - 'crates/hub/src/a2a/forward.rs'
-      - 'crates/hub/src/worker.rs'
-      - 'crates/hub/tests/ideas.rs'
-      - 'crates/a2a-worker/wrangler.toml'
-      - '.github/workflows/rust.yml'
-      - 'docs/specs/client-api.md'
+      - '.github/workflows/promote-image.yml'
+      - '.github/workflows/sandbox-spike.yml'
+      - '.github/workflows/workspace-image.yml'
+      - 'workers/workspace/scripts/promote-image.sh'
+      - 'workers/workspace/scripts/test-promote-image.sh'
+      - 'workers/workspace/scripts/image-check.sh'
+      - 'workers/workspace/scripts/egress-probe.sh'
       - 'docs/ops/hub.md'
     acceptance:
-      - 'Of two saves from the same version, also at the same moment, one becomes the next version; the other is 409 and its words are kept as a version without a number; both read back to the letter'
-      - 'Another org''s idea, its versions and a save to it are 404 and store nothing; without a session 401; a viewer reads and does not write; member, admin and owner write the same'
-      - 'The table refuses to change or delete a version; a retried create or save makes nothing twice'
-      - 'Off, and 404, unless IDEAS is "1" on the A2A Worker (production: "0"); the hub''s bundle only gains the forward'
+      - 'After a successful deploy-workspace run on main, promote-image picks the newest registered version; nothing happens when it is already every org''s default or failed a check before'
+      - 'It is checked in a preview workspace (sandbox-spike image-check, called as a reusable workflow): start, sm/teumi/claude --version, curl over HTTPS and the plain-HTTP leg, Teumi over the leg; only then does every org get it as the default in one UPDATE with an image.default audit row'
+      - 'A failed check records image.check_failed and leaves the default; a hand run with tag (and check off) sets an earlier version back'
+      - 'Tags reach SQL only after matching YYYY.MM.DD-<12 hex>'
     verify:
-      - 'cargo test -p hub ideas'
-      - 'bash scripts/hub-test.sh ideas'
-      - 'HUB_DEV_FIXTURES=0 bash scripts/hub-test.sh ideas'
-    evidence: 'CI of the pull request'
+      - 'bash workers/workspace/scripts/test-promote-image.sh'
+    evidence: 'test-promote-image.sh against the hub schema in SQLite: pick, skip after a failed check, promote for every org with audit rows, nothing to do after, the way back, a bad tag refused. image-check.sh passes on the 2026.12.25-218e59b8b621 probe output and fails when Teumi cannot connect.'
