@@ -586,7 +586,13 @@ async fn wake_asleep(
         expires_ms,
     } = issued;
     drop(credential);
-    match workspace.wake_json(request).await {
+    // A failed wake leaves the workspace asleep with its backups (the DO stops the container
+    // again), so one more try is safe (M0-011c); the second failure is recorded with its reason.
+    let mut answer = workspace.wake_json(request.clone()).await;
+    if answer.is_err() {
+        answer = workspace.wake_json(request).await;
+    }
+    match answer {
         Ok(wake) => Ok(RunnerWake {
             machine_id,
             expires_ms,
@@ -594,8 +600,35 @@ async fn wake_asleep(
         }),
         Err(error) => {
             revoke_quietly(db, machines, &caller.org_id, &machine_id).await;
+            // Best effort: the wake's own error is what the caller gets either way.
+            let _ = audit::record(
+                db,
+                &Event::by(
+                    caller,
+                    "workspace.wake_failed",
+                    "machine",
+                    &machine_id,
+                    "",
+                    json!({
+                        "workspace_id": workspace_id,
+                        "code": error.code.as_str(),
+                        "error": clip_reason(&error.message),
+                        "attempts": 2,
+                    }),
+                ),
+            )
+            .await;
             Err(workspace_failure(error))
         }
+    }
+}
+
+/// A wake's failure as kept in the audit log: one line of at most 300 characters.
+fn clip_reason(message: &str) -> String {
+    let line = message.lines().next().unwrap_or_default();
+    match line.char_indices().nth(300) {
+        Some((at, _)) => format!("{}…", &line[..at]),
+        None => line.to_owned(),
     }
 }
 
