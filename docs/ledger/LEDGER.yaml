@@ -10230,3 +10230,20 @@ items:
       - 'cargo test -p runner --lib inside_tests'
       - 'cargo test -p hub --test workspace_launch'
     evidence: 'Run 3 of the sign-in test (Dec 25): Teumi started in /workspace, one level above the only repo, so it read no AGENTS.md from the repo and talked of laelaps-signin-test/ as a subfolder.'
+  - id: M4-001g
+    title: 'The deploy that can start a push''s new image also makes it the default'
+    milestone: M4
+    phase: P4
+    lane: ops
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M4-001f]
+    paths:
+      - '.github/workflows/deploy-workspace.yml'
+      - '.github/workflows/promote-image.yml'
+    acceptance:
+      - 'A deploy-workspace run that workspace-image dispatched on main dispatches promote-image with its own start time (deployed_by), so the image it can start is made the default'
+    verify:
+      - 'After a push on main that builds an image: promote-image runs after the dispatched deploy and the new tag is the default'
+    evidence: 'Dec 25 22:13Z (PR 153): the push deploy started before the new image was registered, so its promote kept the old default; the dispatched deploy at 22:24Z started no promote, since GitHub starts no workflow_run on an event its own token made.'
