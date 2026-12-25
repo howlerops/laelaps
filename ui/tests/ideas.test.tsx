@@ -62,6 +62,7 @@ const hub = (start: { title: string; body: string } | null) => {
         const made = add(ADA, title, body, second);
         return second ? { status: 409, body: { error: "conflict", message: "second", idea: now(), kept: { ...made, body: undefined } } } : { body: now() };
       })(),
+    [`GET ${HUB}/v1/ideas/id_1/ask`]: answer(() => ({ body: { thread_id: null, computer: null, computers: [] } })),
     [`GET ${HUB}/v1/ideas/id_1/talks`]: answer(() => ({ body: { talks: [...talks].reverse().map((t) => ({ ...t, body: undefined })) } })),
     [`POST ${HUB}/v1/ideas/id_1/talks`]: (r) =>
       answer(() => {

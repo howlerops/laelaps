@@ -2,10 +2,10 @@
 // that were pasted in. Nothing a person types is lost: what is not saved yet is kept on the device,
 // and when someone else saved first, both wordings stay and the person picks.
 
-import { cleanup, computed, effect, openUrl, signal, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, openUrl, safeArea, signal, Text, untracked, View } from "nsh";
 import { Button as BaseButton, Input, Menu, MenuItem, TextView, type TextViewDocument } from "nsh/base";
 import { Button, ButtonRow, Dialog, Field, Icon, isWide, Meta, Note, PaneBody, PaneHeader, SectionLabel, toast } from "../components";
-import { bindKey } from "../config/ui";
+import { bindKey, roomForPanel } from "../config/ui";
 import { ApiError } from "../hub";
 import {
   addTalk,
@@ -39,6 +39,7 @@ import {
   whoOf,
 } from "../ideas";
 import { go } from "../store";
+import { Ask, sendQuestion } from "./Ask";
 
 const POLL_MS = 5000;
 const PROSE = "text-input leading-[1.55] text-foreground";
@@ -47,7 +48,7 @@ const ITEM = "h-9 flex-row items-center rounded-md px-3 text-body text-popover-f
 const POPUP = "min-w-52 rounded-lg border border-border bg-popover p-1 shadow-[0_8px_24px_rgb(0_0_0/0.35)]";
 
 /** What the page shows: the idea, a talk being read or pasted, the earlier wordings, or one of them. */
-type At = { name: "page" } | { name: "paste" } | { name: "talk"; id: string } | { name: "wordings" } | { name: "wording"; id: string };
+type At = { name: "page" } | { name: "paste" } | { name: "talk"; id: string } | { name: "wordings" } | { name: "wording"; id: string } | { name: "ask" };
 /** What a dialog asks before it deletes for good. */
 type Asking = { title: string; text: string; run: () => Promise<unknown>; then: () => void };
 
@@ -243,7 +244,7 @@ export function Idea(props: { id: string; fresh?: boolean }) {
     if (newest) change({ base: newest.version });
     theirs.set(null);
   };
-  effect(() => bindKey("session.send", () => void (at().name === "paste" ? add() : draft() ? save() : undefined), { when: "always" }));
+  effect(() => bindKey("session.send", () => void (sendQuestion() || (at().name === "paste" ? add() : draft() ? save() : undefined)), { when: "always" }));
 
   // ---- talks ------------------------------------------------------------------------------------
   const pasted = signal<TalkDraft>({ title: talkTitle(), body: "", key: newKey() });
@@ -311,7 +312,7 @@ export function Idea(props: { id: string; fresh?: boolean }) {
   const askIdea = () =>
     asking.set({
       title: "Delete this idea?",
-      text: "Its page, every earlier wording and its talks are deleted for everyone. This can't be undone.",
+      text: "Its page, every earlier wording and its talks are deleted for everyone. This can't be undone. Conversations with Teumi about it keep what they quoted.",
       run: () => deleteIdea(props.id),
       then: () => {
         void pages.keep(null);
@@ -339,6 +340,8 @@ export function Idea(props: { id: string; fresh?: boolean }) {
     const here = at();
     return "id" in here ? here.id : "";
   };
+  /** The conversation is beside the page where there is room, and then never in its place. */
+  const view = () => (at().name === "ask" && roomForPanel() ? "page" : at().name);
   /** How the page stands: read, being written, or two wordings to pick from. */
   const mode = computed(() => (theirs() && draft() ? "second" : draft() ? "write" : "read"));
   /** Said while a person writes over a version that is not the newest any more. */
@@ -355,6 +358,7 @@ export function Idea(props: { id: string; fresh?: boolean }) {
     if (here.name === "talk") return talks().find((t) => t.id === here.id)?.title ?? "Talk";
     if (here.name === "wordings") return "Earlier wordings";
     if (here.name === "wording") return "An earlier wording";
+    if (here.name === "ask") return "Ask Teumi";
     return idea()?.title ?? (gone() ? "Idea" : "Loading…");
   };
   const under = () => {
@@ -393,44 +397,70 @@ export function Idea(props: { id: string; fresh?: boolean }) {
           </If>
         }
       />
-      <If when={!!gone() && !idea()}>
-        <PaneBody>
-          <Note testID="idea-gone">{gone()}</Note>
-          <If when={!!draft()}>
-            <SectionLabel>What you were writing</SectionLabel>
-            <Reading testID="idea-left" text={`# ${draft()?.title ?? ""}\n\n${draft()?.body ?? ""}`} />
+      <View class="flex-1 flex-row">
+        <View class="flex-1">
+          <If when={!!gone() && !idea()}>
+            <PaneBody>
+              <Note testID="idea-gone">{gone()}</Note>
+              <If when={!!draft()}>
+                <SectionLabel>What you were writing</SectionLabel>
+                <Reading testID="idea-left" text={`# ${draft()?.title ?? ""}\n\n${draft()?.body ?? ""}`} />
+              </If>
+            </PaneBody>
           </If>
-        </PaneBody>
-      </If>
-      <If when={!!idea() && at().name === "paste"}>
-        <Paste talk={pasted()} note={note()} busy={busy()} onType={typeTalk} onAdd={() => void add()} />
-      </If>
-      <If when={!!idea() && at().name === "talk"}>
-        <TalkText idea={props.id} id={shown()} onDelete={askTalk} />
-      </If>
-      <If when={!!idea() && at().name === "wordings"}>
-        <Wordings idea={props.id} onOpen={(id) => open({ name: "wording", id })} />
-      </If>
-      <If when={!!idea() && at().name === "wording"}>
-        <Wording idea={props.id} id={shown()} ask={(a) => asking.set(a)} onDeleted={wordingGone} />
-      </If>
-      <If when={!!idea() && at().name === "page"}>
-        <PaneBody testID="idea-body">
-          <If when={!!gone()}>
-            <Note testID="idea-gone">{gone()}</Note>
+          <If when={!!idea() && view() === "paste"}>
+            <Paste talk={pasted()} note={note()} busy={busy()} onType={typeTalk} onAdd={() => void add()} />
           </If>
-          <If when={mode() === "second"}>
-            <Second mine={draft()!} theirs={theirs()!} busy={busy()} onMine={keepMine} note={note()} onTheirs={() => void keepTheirs()} onWrite={writeOn} />
+          <If when={!!idea() && view() === "talk"}>
+            <TalkText idea={props.id} id={shown()} onDelete={askTalk} />
           </If>
-          <If when={mode() === "write"}>
-            <Writer draft={draft()!} newer={newer()} note={note()} busy={busy()} onChange={change} onSave={() => void save()} onCancel={cancel} />
+          <If when={!!idea() && view() === "wordings"}>
+            <Wordings idea={props.id} onOpen={(id) => open({ name: "wording", id })} />
           </If>
-          <If when={mode() === "read"}>
-            <Page idea={idea()!} note={note()} onWrite={write} />
+          <If when={!!idea() && view() === "wording"}>
+            <Wording idea={props.id} id={shown()} ask={(a) => asking.set(a)} onDeleted={wordingGone} />
           </If>
-          <Talks talks={talks()} onOpen={(id) => open({ name: "talk", id })} onPaste={() => open({ name: "paste" })} />
-        </PaneBody>
-      </If>
+          <If when={!!idea() && view() === "page"}>
+            <PaneBody testID="idea-body">
+              <If when={!!gone()}>
+                <Note testID="idea-gone">{gone()}</Note>
+              </If>
+              <If when={mode() === "second"}>
+                <Second mine={draft()!} theirs={theirs()!} busy={busy()} onMine={keepMine} note={note()} onTheirs={() => void keepTheirs()} onWrite={writeOn} />
+              </If>
+              <If when={mode() === "write"}>
+                <Writer draft={draft()!} newer={newer()} note={note()} busy={busy()} onChange={change} onSave={() => void save()} onCancel={cancel} />
+              </If>
+              <If when={mode() === "read"}>
+                <Page idea={idea()!} note={note()} onWrite={write} />
+              </If>
+              <Talks talks={talks()} onOpen={(id) => open({ name: "talk", id })} onPaste={() => open({ name: "paste" })} />
+            </PaneBody>
+          </If>
+          <If when={!!idea() && view() === "ask"}>
+            <Ask idea={idea()!} onChanged={() => void look()} />
+          </If>
+          {/* With no room beside the page, the conversation is a screen of its own, one press away. */}
+          <If when={!!idea() && view() === "page" && !roomForPanel() && mode() === "read"}>
+            <View class="px-3 pt-2" style={{ paddingBottom: 10 + (isWide() ? 0 : safeArea().bottom) }}>
+              <BaseButton
+                testID="ask-open"
+                accessibilityLabel="Ask Teumi about this idea"
+                onPress={() => open({ name: "ask" })}
+                class="min-h-11 flex-row items-center rounded-md bg-raised px-3 active:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
+              >
+                <Text class="w-5 font-mono text-row text-attention max-wide:text-input">❯</Text>
+                <Text class="flex-1 text-body text-muted-foreground max-wide:text-input">Ask Teumi about this idea</Text>
+              </BaseButton>
+            </View>
+          </If>
+        </View>
+        <If when={!!idea() && roomForPanel()}>
+          <View class="w-96 shrink-0 border-l border-border">
+            <Ask idea={idea()!} onChanged={() => void look()} />
+          </View>
+        </If>
+      </View>
       <Dialog open={!!asking()} onClose={() => asking.set(null)} title={asking()?.title ?? ""} testID="idea-dialog">
         <Text class="text-body leading-[1.45] text-muted-foreground max-wide:text-input">{asking()?.text ?? ""}</Text>
         <ButtonRow class="justify-end">

@@ -29,6 +29,7 @@ use crate::threads::{ApiError, valid_idempotency_key};
 pub mod agent;
 #[cfg(target_arch = "wasm32")]
 pub mod agent_routes;
+pub mod ask;
 #[cfg(target_arch = "wasm32")]
 pub mod routes;
 mod speech;
@@ -67,6 +68,11 @@ pub fn enabled(var: Option<&str>, dev_fixtures: bool) -> bool {
 
 fn failed(error: DbError) -> ApiError {
     ApiError::internal(format!("ideas: {error}"))
+}
+
+/// An id that is always the same for the same parts: a retry finds what the first try made.
+fn derived(prefix: &str, parts: &[&str]) -> String {
+    format!("{prefix}_{}", &hash_token(&parts.join("\0"))[..32])
 }
 
 fn no_such_idea() -> ApiError {
@@ -452,6 +458,7 @@ impl<D: Db> Writer<'_, D> {
         &self,
         id: &str,
         agent: &str,
+        read: Option<i64>,
         body: &Map<String, Value>,
     ) -> Result<Value, ApiError> {
         self.caller.require(Role::Member)?;
@@ -470,15 +477,20 @@ impl<D: Db> Writer<'_, D> {
         if says(&now, &title, &page) {
             return Ok(now);
         }
-        match self.next(id, base, &title, &page, Some(agent)).await? {
-            Some(saved) => Ok(saved),
-            None => Err(ApiError::new(
+        // Only over words the agent was given: a version it merely knows the number of may hold
+        // what somebody wrote since.
+        let saved = match read == Some(base) {
+            true => self.next(id, base, &title, &page, Some(agent)).await?,
+            false => None,
+        };
+        saved.ok_or_else(|| {
+            ApiError::new(
                 409,
                 "conflict",
-                "the page changed since that version, so nothing was saved; read the idea again, \
-                 work your changes into what it says now, and save over that version",
-            )),
-        }
+                "the page changed since the version you read, so nothing was saved; read the idea \
+                 again, work your changes into what it says now, and save over that version",
+            )
+        })
     }
 
     /// Keeps the words of a refused save as a version without a number, once however often the
