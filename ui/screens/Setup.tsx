@@ -5,9 +5,10 @@
 
 import type { JSX } from "nsh";
 import { safeArea, Scroll, Text, View } from "nsh";
-import { AppMark, Button, Display, ListGroup, ListRow, MarkStrip, Meta, Note, PaneBody, PaneHeader, SectionLabel, StatusDot } from "../components";
+import { AppMark, Button, Display, isWide, ListGroup, ListRow, MarkStrip, Meta, Note, PaneBody, PaneHeader, SectionLabel, StatusDot } from "../components";
 import { machinePresence, workspacePresence } from "../status";
 import { cloud, computer, computerUnread, go, isAdmin, isCloudId, loadComputer, machineName, machines, skipSetup, threads } from "../store";
+import { IdeasLink } from "./Ideas";
 import { GithubActions, SigninButton, SigninNotes, SigninRows, type SigninState, useSignins } from "./signins";
 
 /** One step of the first visit: done, the one that waits (in the gold frame, with its action), or later. */
@@ -69,6 +70,12 @@ export function Setup() {
           <If when={now() !== "claude"}>
             <View class="px-4">
               <SigninNotes of={s} />
+            </View>
+          </If>
+          {/* Ideas need none of these sign-ins; a wide window has them in the sidebar. */}
+          <If when={!isWide()}>
+            <View class="px-4">
+              <IdeasLink />
             </View>
           </If>
           <If when={ready()}>

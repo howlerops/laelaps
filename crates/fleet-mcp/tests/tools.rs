@@ -39,6 +39,9 @@ struct Hub {
     next: u32,
     /// For tokens with no task: the thread's running task, its depth and budget left.
     running: Option<(String, u32, Option<f64>)>,
+    /// A tool that only this thread has (IDEA-003), and what it was called with.
+    more: Option<&'static str>,
+    more_calls: Vec<(String, Value)>,
 }
 
 impl Hub {
@@ -61,6 +64,25 @@ impl Hub {
 }
 
 impl Backend for Hub {
+    async fn more_tools(&mut self, _caller: &Caller) -> Vec<Value> {
+        let tool = |name| json!({"name": name, "inputSchema": {"type": "object"}});
+        self.more.into_iter().map(tool).collect()
+    }
+
+    async fn call_more(
+        &mut self,
+        caller: &Caller,
+        name: &str,
+        arguments: &Value,
+    ) -> Result<Option<Value>, BackendError> {
+        if self.more != Some(name) {
+            return Ok(None);
+        }
+        self.more_calls
+            .push((caller.task_id.clone(), arguments.clone()));
+        Ok(Some(json!({"content": [], "isError": false})))
+    }
+
     async fn resolve_caller(&mut self, mut caller: Caller) -> Result<Caller, BackendError> {
         if caller.task_id.is_empty() {
             let Some((task, depth, budget)) = self.running.clone() else {
@@ -707,5 +729,42 @@ fn a_thread_token_speaks_for_the_running_task_with_its_live_budget() {
     assert_eq!(
         result["structuredContent"]["error"]["code"],
         "budget_exhausted"
+    );
+}
+
+#[test]
+fn a_thread_can_have_tools_of_its_own() {
+    let mut server = server();
+    let token = token::mint(KEY, &claims("", 0, None)).unwrap();
+    let call = |name: &str| {
+        json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+               "params": {"name": name, "arguments": {"a": 1}}})
+    };
+    server.backend_mut().running = Some(("tk_now".into(), 0, None));
+    let none = post(&mut server, &token, call("idea_read"));
+    assert_eq!(none.json_body().unwrap()["error"]["code"], -32602);
+
+    server.backend_mut().more = Some("idea_read");
+    let list = post(
+        &mut server,
+        &token,
+        json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
+    );
+    let list = list.json_body().unwrap()["result"]["tools"].clone();
+    // After the fleet's own five, which are always there.
+    assert_eq!(list[5]["name"], "idea_read");
+    let done = post(&mut server, &token, call("idea_read"));
+    assert_eq!(done.json_body().unwrap()["result"]["isError"], false);
+    // It speaks for the task running now, like the fleet's own tools.
+    assert_eq!(
+        server.backend().more_calls,
+        [("tk_now".to_owned(), json!({"a": 1}))]
+    );
+    server.backend_mut().running = None;
+    let idle = post(&mut server, &token, call("idea_read"));
+    let idle = idle.json_body().unwrap()["result"].clone();
+    assert_eq!(
+        idle["structuredContent"]["error"]["code"],
+        "no_running_task"
     );
 }

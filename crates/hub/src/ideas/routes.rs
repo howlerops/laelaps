@@ -11,8 +11,9 @@ use axum::{
 };
 use serde_json::{Map, Value};
 
-use super::{BODY_MAX_BYTES, SWITCH_VAR, Saved, Writer, enabled, too_large};
+use super::{BODY_MAX_BYTES, SWITCH_VAR, Saved, Writer, ask, enabled, talks, thoughts, too_large};
 use crate::a2a::forward::DEV_FIXTURES_HEADER;
+use crate::a2a::routes::ThreadDo;
 use crate::auth::{authenticate, dev_fixtures_enabled, github::parse_query};
 use crate::db::d1::D1;
 use crate::machines::routes::{database, request_id_of, respond};
@@ -21,6 +22,7 @@ use crate::worker::AppState;
 
 /// A page grows in JSON (`\n`, `\"`), so more than its limit is read before it is refused.
 const READ_LIMIT: usize = 2 * BODY_MAX_BYTES + 16 * 1024;
+const TALK_READ_LIMIT: usize = 2 * talks::TALK_MAX_BYTES + 16 * 1024;
 
 pub fn idea_routes() -> Router<AppState> {
     Router::new()
@@ -35,10 +37,14 @@ fn header(headers: &HeaderMap, name: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-async fn body(req: Request) -> Result<Map<String, Value>, ApiError> {
-    let bytes = axum::body::to_bytes(req.into_body(), READ_LIMIT)
+async fn body(
+    req: Request,
+    limit: usize,
+    over: fn() -> ApiError,
+) -> Result<Map<String, Value>, ApiError> {
+    let bytes = axum::body::to_bytes(req.into_body(), limit)
         .await
-        .map_err(|_| too_large())?;
+        .map_err(|_| over())?;
     match serde_json::from_slice(&bytes) {
         Ok(Value::Object(map)) => Ok(map),
         _ => Err(ApiError::invalid_request("the body must be a JSON object")),
@@ -92,19 +98,47 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
             ("POST", [""]) => {
                 ok = StatusCode::CREATED;
                 let key = header(&headers, "idempotency-key");
-                writer.create(key.as_deref(), &body(req).await?).await
+                let page = body(req, READ_LIMIT, too_large).await?;
+                writer.create(key.as_deref(), &page).await
             }
             ("GET", ["", id]) => super::get(&db, &caller, id).await,
             ("GET", ["", id, "versions"]) => {
                 super::versions(&db, &caller, id, cursor(&query)?).await
             }
-            ("POST", ["", id, "versions"]) => match writer.save(id, &body(req).await?).await? {
-                Saved::Kept(idea) => Ok(idea),
-                Saved::Refused(answer) => {
-                    ok = StatusCode::CONFLICT;
-                    Ok(answer)
+            ("POST", ["", id, "versions"]) => {
+                let page = body(req, READ_LIMIT, too_large).await?;
+                match writer.save(id, &page).await? {
+                    Saved::Kept(idea) => Ok(idea),
+                    Saved::Refused(answer) => {
+                        ok = StatusCode::CONFLICT;
+                        Ok(answer)
+                    }
                 }
-            },
+            }
+            ("GET", ["", id, "ask"]) => ask::state(&db, &caller, id).await,
+            ("POST", ["", id, "ask"]) => {
+                ok = StatusCode::ACCEPTED;
+                let key = header(&headers, "idempotency-key");
+                let question = body(req, READ_LIMIT, too_large).await?;
+                let threads = ThreadDo(&env);
+                writer.ask(&threads, id, key.as_deref(), &question).await
+            }
+            ("GET", ["", id, "talks"]) => talks::list(&db, &caller, id).await,
+            ("POST", ["", id, "talks"]) => {
+                ok = StatusCode::CREATED;
+                let key = header(&headers, "idempotency-key");
+                let talk = body(req, TALK_READ_LIMIT, talks::too_large).await?;
+                writer.add_talk(id, key.as_deref(), &talk).await
+            }
+            ("GET", ["", id, "talks", talk_id]) => talks::talk(&db, &caller, id, talk_id).await,
+            ("DELETE", ["", id, "talks", talk_id]) => writer.delete_talk(id, talk_id).await,
+            ("GET", ["", id, "thoughts"]) => thoughts::list(&db, &caller, id).await,
+            ("DELETE", ["", id, "thoughts", thought_id]) => {
+                writer.delete_thought(id, thought_id).await
+            }
+            ("DELETE", ["", id, "talks", talk_id, "thoughts"]) => {
+                writer.clear_thoughts(id, talk_id).await
+            }
             ("DELETE", ["", id]) => writer.delete(id).await,
             ("DELETE", ["", id, "versions", version_id]) => {
                 writer.delete_version(id, version_id).await
