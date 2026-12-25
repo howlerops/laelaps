@@ -9,6 +9,7 @@
 //!   written, never trimmed or reworded.
 //! - A person can delete the words of one version, or a whole idea, for good: the text leaves the
 //!   tables, and who deleted it and when stays. No agent can: the routes take a person's session.
+//! - What somebody said about an idea is pasted in beside its page as a talk ([`talks`]).
 //! - An idea belongs to an org: `viewer` reads, `member` and up write, each with the same rights
 //!   over every idea. Another org's idea is `404`.
 //!
@@ -26,6 +27,7 @@ use crate::threads::{ApiError, valid_idempotency_key};
 
 #[cfg(target_arch = "wasm32")]
 pub mod routes;
+pub mod talks;
 #[cfg(test)]
 mod tests;
 
@@ -210,6 +212,28 @@ pub async fn version(
     version_json(&row).map_err(failed)
 }
 
+/// A title as one line.
+fn one_line(title: &str) -> String {
+    title.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn no_key() -> ApiError {
+    ApiError::new(
+        400,
+        "idempotency_key_required",
+        "send an Idempotency-Key header (1-128 characters of [A-Za-z0-9_:.-])",
+    )
+}
+
+/// A repeated `Idempotency-Key` with other words than the first time.
+fn other_words() -> ApiError {
+    ApiError::new(
+        422,
+        "idempotency_mismatch",
+        "this Idempotency-Key was already used, with other words",
+    )
+}
+
 /// The title and page a request sends, checked. A title is one line; the page is kept to the letter.
 fn words(body: &Map<String, Value>) -> Result<(String, String), ApiError> {
     let field = |name: &str| match body.get(name) {
@@ -218,10 +242,7 @@ fn words(body: &Map<String, Value>) -> Result<(String, String), ApiError> {
             "{name} must be a string"
         ))),
     };
-    let title = field("title")?
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
+    let title = one_line(field("title")?);
     if title.is_empty() || title.chars().count() > TITLE_MAX_CHARS {
         return Err(ApiError::invalid_request(format!(
             "title must be 1-{TITLE_MAX_CHARS} characters"
@@ -318,13 +339,7 @@ impl<D: Db> Writer<'_, D> {
         self.caller.require(Role::Member)?;
         let key = key
             .filter(|key| valid_idempotency_key(key))
-            .ok_or_else(|| {
-                ApiError::new(
-                    400,
-                    "idempotency_key_required",
-                    "send an Idempotency-Key header (1-128 characters of [A-Za-z0-9_:.-])",
-                )
-            })?;
+            .ok_or_else(no_key)?;
         let (title, page) = words(body)?;
         let (org, user) = (&self.caller.org_id, &self.caller.user_id);
         let id = format!(
@@ -353,11 +368,7 @@ impl<D: Db> Writer<'_, D> {
             .ok_or_else(no_such_idea)?;
         let first = idea_json(&first).map_err(failed)?;
         if !says(&first, &title, &page) {
-            return Err(ApiError::new(
-                422,
-                "idempotency_mismatch",
-                "this Idempotency-Key already made an idea, and these are not its first words",
-            ));
+            return Err(other_words());
         }
         Ok(first)
     }

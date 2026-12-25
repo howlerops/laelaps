@@ -4,10 +4,17 @@
 
 mod common;
 
-use std::sync::Barrier;
+use std::sync::{Barrier, Mutex, MutexGuard, PoisonError};
 
 use common::{Reply, http, http_as, unique};
 use serde_json::{Value, json};
+
+/// Holds the hub for one test: some look into its database with wrangler, and SQLite answers whoever
+/// writes in that moment with "database is locked".
+fn in_turn() -> MutexGuard<'static, ()> {
+    static HUB: Mutex<()> = Mutex::new(());
+    HUB.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 fn dev_fixtures() -> bool {
     std::env::var("HUB_DEV_FIXTURES").map_or(true, |v| v.trim() != "0")
@@ -38,6 +45,7 @@ fn get(path: &str) -> Value {
 
 #[test]
 fn of_saves_at_the_same_moment_one_wins_and_every_wording_stays() {
+    let _hub = in_turn();
     if !dev_fixtures() {
         return;
     }
@@ -92,12 +100,14 @@ fn of_saves_at_the_same_moment_one_wins_and_every_wording_stays() {
 
 #[test]
 fn only_a_person_of_the_org_opens_an_idea() {
+    let _hub = in_turn();
     if !dev_fixtures() {
         return;
     }
     let id = idea();
     let path = format!("/v1/ideas/{id}");
     let versions = format!("{path}/versions");
+    let talks = format!("{path}/talks");
     let words = json!({ "base": 1, "title": "Mine", "body": "Mine now." });
 
     // Another org, with an owner of its own.
@@ -120,6 +130,8 @@ fn only_a_person_of_the_org_opens_an_idea() {
         ("GET", &versions, None),
         ("POST", &versions, Some(&words)),
         ("DELETE", &path, None),
+        ("GET", &talks, None),
+        ("POST", &talks, Some(&words)),
     ] {
         let reply = http_as(method, path, Some(&eve), None, body);
         assert_eq!(reply.status, 404, "{method} {path}: {}", reply.body);
@@ -138,7 +150,8 @@ fn d1_holds(words: &str) -> bool {
         .arg(std::env::var("HUB_PERSIST").expect("run it with scripts/hub-test.sh"))
         .args([
             "--command",
-            "SELECT title, body FROM idea_versions; SELECT detail_json FROM audit_log",
+            "SELECT title, body FROM idea_versions; SELECT title, body FROM idea_talks; \
+             SELECT detail_json FROM audit_log",
         ])
         .current_dir(std::env::var("HUB_DIR").expect("run it with scripts/hub-test.sh"))
         .output()
@@ -150,6 +163,7 @@ fn d1_holds(words: &str) -> bool {
 
 #[test]
 fn a_person_deletes_a_wording_and_then_the_idea_for_good() {
+    let _hub = in_turn();
     if !dev_fixtures() {
         return;
     }
@@ -199,7 +213,40 @@ fn a_person_deletes_a_wording_and_then_the_idea_for_good() {
 }
 
 #[test]
+fn a_talk_stays_word_for_word_until_a_person_deletes_it_for_good() {
+    let _hub = in_turn();
+    if !dev_fixtures() {
+        return;
+    }
+    let id = idea();
+    let talks = format!("/v1/ideas/{id}/talks");
+    let secret = unique("said", "words");
+    let words = json!({ "title": "Call", "body": format!("Ada: \"é\"\n\n  Bo: {secret}\n") });
+    let key = unique("idk", "talk");
+    let made = http("POST", &talks, true, Some(&key), Some(&words));
+    assert_eq!(made.status, 201, "{}", made.body);
+    let again = http("POST", &talks, true, Some(&key), Some(&words));
+    assert_eq!(again.json()["id"], made.json()["id"], "a retry");
+    let talk = format!("{talks}/{}", made.json()["id"].as_str().expect("id"));
+    assert_eq!(get(&talk)["body"], words["body"]);
+    let listed = get(&talks);
+    assert_eq!(
+        listed["talks"].as_array().map(Vec::len),
+        Some(1),
+        "{listed}"
+    );
+    // Adding a talk is no wording of the page.
+    assert_eq!(get(&format!("/v1/ideas/{id}"))["version"], 1);
+    assert!(d1_holds(&secret), "the words are there before");
+    let gone = http("DELETE", &talk, true, None, None);
+    assert_eq!(gone.status, 200, "{}", gone.body);
+    assert!(!d1_holds(&secret), "the words are gone after");
+    assert_eq!(http("GET", &talk, true, None, None).status, 404);
+}
+
+#[test]
 fn ideas_are_off_until_the_var_is_set() {
+    let _hub = in_turn();
     let reply = http("GET", "/v1/ideas", true, None, None);
     let on = if dev_fixtures() { 200 } else { 404 };
     assert_eq!(reply.status, on, "{}", reply.body);

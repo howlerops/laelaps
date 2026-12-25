@@ -13,6 +13,9 @@ export type Route =
   | { name: "machine"; id: string }
   | { name: "members" }
   | { name: "settings" }
+  // The ideas and one of them (screens/Ideas, Idea); `fresh`: just started, so its page opens for writing.
+  | { name: "ideas" }
+  | { name: "idea"; id: string; fresh?: boolean }
   | { name: "workspaces" }
   // The first visit's steps, and Your computer: the sign-ins every task starts with.
   | { name: "setup" }
