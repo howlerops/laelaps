@@ -356,6 +356,14 @@ export function apply(t: Transcript, env: Envelope): boolean {
     case "SubagentError":
       upsert(t, "subagent", str(e.subagent_run_id) ?? `seq${env.seq}`, env, { status: "error" });
       break;
+    case "Custom": {
+      // Why a run ended with no pull request for a repo (M7-012e, M1A-017a): a line at its end.
+      const value = (e.value ?? {}) as E;
+      const repo = str(value.repo) ?? "the repo";
+      if (e.name === "pr_unchanged") upsert(t, "note", `pr:${repo}:${env.seq}`, env, { text: `No files changed in ${repo}, so there's no pull request.` });
+      if (e.name === "pr_failed") upsert(t, "note", `pr:${repo}:${env.seq}`, env, { text: `Couldn't open a pull request for ${repo}: ${str(value.reason) ?? "unknown error"}`, status: "error" });
+      break;
+    }
     case "StateSnapshot":
       t.states = { ...t.states, [String(e.scope)]: clone(e.snapshot) };
       break;
@@ -558,6 +566,8 @@ export function lineOf(item: Item): string | null {
       return footerOf(item);
     case "subagent":
       return `Subagent ${item.name ?? item.key}: ${item.status ?? ""}`;
+    case "note":
+      return item.text ?? null;
     default:
       return null;
   }

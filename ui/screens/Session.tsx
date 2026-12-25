@@ -487,7 +487,7 @@ export function Session(props: { id: string }) {
 }
 
 /** Cloud work before its agent begins: what has happened so far, from what the hub says. */
-function GettingReady(props: { awake: boolean; connected: boolean; agent: string }) {
+export function GettingReady(props: { awake: boolean; connected: boolean; agent: string }) {
   const steps = () => [
     { text: "Making this task's own copy", state: props.awake ? "done" : "now" },
     { text: "Connecting to it", state: props.connected ? "done" : props.awake ? "now" : "next" },

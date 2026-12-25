@@ -42,6 +42,53 @@ pub enum ContentPart {
     },
 }
 
+impl ContentPart {
+    /// Puts a note of the runner's (an issue's text, a restore note) before the person's words, but
+    /// after a leading slash command: agents run `/init` only when the prompt starts with it, so the
+    /// command stays first and the note follows it (M7-012e).
+    pub fn insert_note(parts: &mut Vec<ContentPart>, text: String) {
+        let command_first = matches!(
+            parts.first(),
+            Some(ContentPart::Text { text }) if text.trim_start().starts_with('/')
+        );
+        parts.insert(usize::from(command_first), ContentPart::Text { text });
+    }
+}
+
+#[cfg(test)]
+mod note_tests {
+    use super::ContentPart;
+
+    fn texts(parts: &[ContentPart]) -> Vec<&str> {
+        parts
+            .iter()
+            .map(|p| match p {
+                ContentPart::Text { text } => text.as_str(),
+                ContentPart::File { name, .. } => name.as_str(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_note_goes_first_unless_the_words_start_with_a_command() {
+        let mut plain = vec![ContentPart::Text { text: "Fix it".into() }];
+        ContentPart::insert_note(&mut plain, "note".into());
+        assert_eq!(texts(&plain), ["note", "Fix it"]);
+
+        let mut command = vec![ContentPart::Text { text: " /init".into() }];
+        ContentPart::insert_note(&mut command, "note".into());
+        assert_eq!(texts(&command), [" /init", "note"]);
+
+        let mut later = vec![ContentPart::Text { text: "Just do a simple /init".into() }];
+        ContentPart::insert_note(&mut later, "note".into());
+        assert_eq!(texts(&later), ["note", "Just do a simple /init"]);
+
+        let mut empty = Vec::new();
+        ContentPart::insert_note(&mut empty, "note".into());
+        assert_eq!(texts(&empty), ["note"]);
+    }
+}
+
 /// The answer to an interrupt, carried by an `approval` command (§3.5, SPEC-002a): the
 /// `InterruptResolved.outcome` union of turn-event.md §4.5 minus `expired` (expiry is decided
 /// by the runner and never sent down).

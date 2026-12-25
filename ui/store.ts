@@ -18,6 +18,7 @@ export type Route =
   | { name: "setup" }
   | { name: "computer" }
   | { name: "new-workspace" }
+  | { name: "starting" }
   | { name: "workspace"; id: string }
   // `back`: where the terminal returns to, its workspace's page unless it was opened from a page's
   // sign-ins (M7-012c).
