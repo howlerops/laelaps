@@ -185,6 +185,21 @@ pub trait Backend {
         caller: &Caller,
         request: FlowRequest,
     ) -> Result<ChildTask, BackendError>;
+    /// The `tools/list` entries this thread has beyond [`definitions`] (IDEA-003). A backend that
+    /// cannot tell answers none: the fleet's own tools never depend on them.
+    async fn more_tools(&mut self, _caller: &Caller) -> Vec<Value> {
+        Vec::new()
+    }
+    /// Runs a tool that is not one of [`definitions`], for a caller already filled in
+    /// ([`Backend::resolve_caller`]): the MCP result, or `None` when this thread has no such tool.
+    async fn call_more(
+        &mut self,
+        _caller: &Caller,
+        _name: &str,
+        _arguments: &Value,
+    ) -> Result<Option<Value>, BackendError> {
+        Ok(None)
+    }
 }
 
 /// The `tools/list` entries.
