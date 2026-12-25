@@ -10206,3 +10206,27 @@ items:
       - 'cargo test -p runner --lib pulls launch sandbox'
       - 'ui tests (CI ui job): workspace-screens'
     evidence: 'Run 3 of the sign-in test (Dec 25 18:59Z) waited about 6 s on a greyed Start: workspace row, GitHub access and runner start 2 s, sign-in and setup copy 3 s, thread 0.6 s (audit_log). It ended done with no change, and the page said nothing about the missing pull request.'
+  - id: M4-016a
+    title: 'A one-repo task starts inside its repo, for every agent'
+    milestone: M4
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M4-007b, M7-012a]
+    paths:
+      - 'crates/hub/src/workspaces/launch.rs'
+      - 'crates/runner/src/main.rs'
+      - 'crates/runner/src/trust/mod.rs'
+      - 'ui/hub.ts'
+      - 'ui/tests/workspaces.test.ts'
+    acceptance:
+      - 'The launch thread of a workspace with exactly one repo opens at /workspace/<dir>; none or several repos keep /workspace; a dir that is not one plain folder name is not used'
+      - 'A new task from the workspace page uses the same rule'
+      - 'The cloud runner trusts folders under its workspace (canonical, so no way out through .. or links) and nothing else'
+    verify:
+      - 'cargo test -p hub --lib a_one_repo_task'
+      - 'cargo test -p runner --lib inside_tests'
+      - 'cargo test -p hub --test workspace_launch'
+    evidence: 'Run 3 of the sign-in test (Dec 25): Teumi started in /workspace, one level above the only repo, so it read no AGENTS.md from the repo and talked of laelaps-signin-test/ as a subfolder.'

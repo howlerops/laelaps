@@ -35,6 +35,7 @@ import {
   workspaceBody,
   workspaceFailure,
   writeDraft,
+  taskPath,
 } from "../hub";
 import { workspacePresence } from "../status";
 import { blankScreen, deviceCode, exitCode, feed, inputFrames, keyFrame, plainText, screenLinks, segments, shortUrl } from "../terminal";
@@ -351,4 +352,13 @@ test("a write-protected refusal becomes one line; other results none", () => {
     "The agent's own rules blocked writing AGENTS.md. Only a task that starts with /init may write AGENTS.md or CLAUDE.md.",
   );
   expect(blockedWrite("wrote 12 bytes to README.md")).toBe("");
+});
+
+// M4-016a: a one-repo task starts in its repo.
+test("a task starts in the repo when there is one, else in /workspace", () => {
+  expect(taskPath({ repos: [{ repo: "acme/api", dir: "api" }] })).toBe("/workspace/api");
+  expect(taskPath({ repos: [{ repo: "acme/api", dir: "api" }, { repo: "acme/web", dir: "web" }] })).toBe("/workspace");
+  expect(taskPath({ repos: [] })).toBe("/workspace");
+  expect(taskPath({})).toBe("/workspace");
+  expect(taskPath({ repos: [{ repo: "acme/api", dir: "../etc" }] })).toBe("/workspace");
 });
