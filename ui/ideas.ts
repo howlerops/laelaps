@@ -2,10 +2,11 @@
 // the words a person is still writing, kept on the device until they are saved.
 
 import { effect, signal, Storage, untracked } from "nsh";
-import { ApiError, newId, request, session } from "./hub";
+import { agentLabel, ApiError, newId, request, session } from "./hub";
 import { age } from "./status";
 
-export type Person = { id: string; name: string };
+/** Who wrote something; `agent` when an agent did, for that person. */
+export type Person = { id: string; name: string; agent?: string };
 /** An idea as it reads now; the lists leave out `body`. */
 export type Idea = {
   id: string;
@@ -237,7 +238,11 @@ export const ago = (ms: number) => {
   return !short || short === "now" ? "just now" : `${short} ago`;
 };
 /** "you" for the person signed in, else the name. */
-export const whoOf = (by: Person) => (by.id === session()?.user?.id ? "you" : by.name);
+const person = (by: Person) => (by.id === session()?.user?.id ? "you" : by.name);
+/** "you", "Bo", or "Teumi, for you" when an agent wrote it. */
+export const whoOf = (by: Person) => (by.agent ? `${agentLabel(by.agent)}, for ${person(by)}` : person(by));
+/** Who to name at the start of a sentence: "You", "Bo", "Teumi". */
+export const nameOf = (by: Person) => (by.agent ? agentLabel(by.agent) : person(by) === "you" ? "You" : by.name);
 export const bytes = (text: string): number => {
   let n = 0;
   for (const letter of text) {
