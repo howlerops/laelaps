@@ -77,7 +77,12 @@ pub fn pr_failed_event(
 }
 
 /// The `pr_unchanged` event for one repo with nothing to review after a run (M7-012e).
-pub fn pr_unchanged_event(thread_id: &str, task_id: Option<&str>, plan: &RepoPlan, now_ms: u64) -> Envelope {
+pub fn pr_unchanged_event(
+    thread_id: &str,
+    task_id: Option<&str>,
+    plan: &RepoPlan,
+    now_ms: u64,
+) -> Envelope {
     let value = json!({ "task_id": task_id, "repo": plan.repo });
     Envelope::new(
         thread_id,
@@ -402,7 +407,9 @@ mod tests {
         let value = serde_json::to_value(&events[0]).unwrap();
         assert_eq!(value["event"]["type"], "Custom");
         assert_eq!(value["event"]["name"], "pr_unchanged");
-        assert_eq!(value["event"]["value"], json!({"task_id": "tk_1", "repo": "acme/api"}));
+        assert_eq!(
+            value["event"]["value"],
+            json!({"task_id": "tk_1", "repo": "acme/api"})
+        );
     }
-
 }

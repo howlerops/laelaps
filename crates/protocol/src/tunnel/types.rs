@@ -71,15 +71,21 @@ mod note_tests {
 
     #[test]
     fn a_note_goes_first_unless_the_words_start_with_a_command() {
-        let mut plain = vec![ContentPart::Text { text: "Fix it".into() }];
+        let mut plain = vec![ContentPart::Text {
+            text: "Fix it".into(),
+        }];
         ContentPart::insert_note(&mut plain, "note".into());
         assert_eq!(texts(&plain), ["note", "Fix it"]);
 
-        let mut command = vec![ContentPart::Text { text: " /init".into() }];
+        let mut command = vec![ContentPart::Text {
+            text: " /init".into(),
+        }];
         ContentPart::insert_note(&mut command, "note".into());
         assert_eq!(texts(&command), [" /init", "note"]);
 
-        let mut later = vec![ContentPart::Text { text: "Just do a simple /init".into() }];
+        let mut later = vec![ContentPart::Text {
+            text: "Just do a simple /init".into(),
+        }];
         ContentPart::insert_note(&mut later, "note".into());
         assert_eq!(texts(&later), ["note", "Just do a simple /init"]);
 
