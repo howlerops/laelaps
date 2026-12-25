@@ -153,4 +153,5 @@ export const machineName = (id: string) => {
   if (!m) return id;
   return isCloud(m) ? (workspaceOf(id)?.name ?? "Cloud") : m.name;
 };
-export const titleOf = (t: ThreadRow) => t.title || t.thread_id;
+/** A task on the test model (M7-014) says so in its title wherever it is listed. */
+export const titleOf = (t: ThreadRow) => `${workspaceOf(t.machine_id)?.test_model ? "Test model · " : ""}${t.title || t.thread_id}`;

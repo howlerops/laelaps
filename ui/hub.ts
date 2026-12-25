@@ -246,6 +246,8 @@ export type Workspace = {
   /** It runs Claude models on a Claude API key bound on api.anthropic.com, never on the Claude
    * plan's sign-in (M4-009d). */
   claude_api_key?: boolean;
+  /** Its Teumi tasks run on Teumi's built-in test model, not a real one (M7-014). */
+  test_model?: boolean;
 };
 /** Which sign-ins a workspace holds (`GET /v1/workspaces/{id}/signins`, M7-012c): `claude`, the
  * saved Claude sign-in tasks and copies use; `chatgpt`, its own ChatGPT sign-in (Codex's). */

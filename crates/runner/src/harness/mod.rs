@@ -295,21 +295,30 @@ pub struct EdgeKeys {
     /// A Claude API key bound on `api.anthropic.com` (M4-009d). The hub refuses it beside the
     /// Claude plan's sign-in (`login_from`), so a workspace with it runs on the key alone.
     pub anthropic: bool,
+    /// M7-014: the workspace runs Teumi on its built-in test model (`SM_TEST_MODEL=1`, set by
+    /// the hub for a test-model workspace): no model, no sign-in, nothing paid.
+    pub test_model: bool,
 }
+
+/// The variable the hub sets for a test-model workspace (M7-014, `workspaces::repos` there).
+pub const TEST_MODEL_ENV: &str = "SM_TEST_MODEL";
 
 impl EdgeKeys {
     /// Reads the list: unknown entries and blanks are ignored.
     pub fn parse(value: &str) -> Self {
         Self {
             anthropic: value.split(',').any(|entry| entry.trim() == "anthropic"),
+            test_model: false,
         }
     }
 
     /// [`EdgeKeys::parse`] of this process's [`EDGE_KEYS_ENV`]; none when it is unset.
     pub fn from_env() -> Self {
-        std::env::var(EDGE_KEYS_ENV)
+        let mut keys: Self = std::env::var(EDGE_KEYS_ENV)
             .map(|value| Self::parse(&value))
-            .unwrap_or_default()
+            .unwrap_or_default();
+        keys.test_model = std::env::var(TEST_MODEL_ENV).is_ok_and(|value| value == "1");
+        keys
     }
 }
 
@@ -392,6 +401,7 @@ pub fn spawn_command_with(mode: HostMode, found: &Found, cwd: &Path, keys: EdgeK
             )
         } else if mode == HostMode::Sandbox
             && !keys.anthropic
+            && !(keys.test_model && found.harness == "teumi")
             && matches!(found.harness, "omp" | "teumi")
         {
             // The setup token, when the workspace holds one, is read by `sm claude-plan` as the
@@ -433,6 +443,10 @@ pub fn spawn_command_with(mode: HostMode, found: &Found, cwd: &Path, keys: EdgeK
                     }
                 }
                 cmd.envs(sandbox_env_for(found.harness, keys).iter().copied());
+                // M7-014: a test-model workspace runs Teumi on its built-in test model.
+                if keys.test_model && found.harness == "teumi" {
+                    cmd.env("TEUMI_DEFAULT_PROVIDER", "mock");
+                }
             }
             cmd
         }
