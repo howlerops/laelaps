@@ -10018,6 +10018,34 @@ items:
       - 'bash scripts/hub-test.sh ideas'
     evidence: 'CI of the pull request'
 
+  - id: IDEA-003
+    title: 'A task about an idea reads that idea and its talks, and no other'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-002, M5-014c]
+    paths:
+      - 'crates/hub/src/ideas/**'
+      - 'crates/hub/migrations/0055_idea_threads.sql'
+      - 'crates/fleet-mcp/**'
+      - 'crates/hub/src/fleet/routes.rs'
+      - 'crates/hub/src/a2a/forward.rs'
+      - 'crates/hub/src/worker.rs'
+      - 'crates/hub/tests/ideas.rs'
+    acceptance:
+      - 'Only a task with a row in idea_threads has the tools; no tool takes the id of an idea, and a talk of another idea is not found'
+      - 'A talk is read as numbered sentences, in parts that miss nothing'
+      - 'The fleets own five tools are listed whether the ideas answer or not'
+      - 'The path between the two Workers cannot be reached from outside'
+    verify:
+      - 'cargo test -p hub ideas'
+      - 'cargo test -p fleet-mcp'
+      - 'bash scripts/hub-test.sh ideas'
+    evidence: 'CI of the pull request'
+
   - id: M4-014b
     title: 'A task whose agent does not start in time ends with an error that says so, and the task header never shows its raw id'
     milestone: M4
