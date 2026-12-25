@@ -47,6 +47,10 @@ pub enum Step {
     /// that sends a malformed one, like Teumi 0.1.8's `{kind, id, name}` options (M1A-018c).
     /// The client must answer with a JSON-RPC error; the turn goes on, as the agent's no.
     PermissionRaw { request: Value },
+    /// `session/request_permission` that the agent withdraws with `$/cancel_request` after
+    /// `after_ms`, as Teumi does when nobody answers an instruction-file question in time
+    /// (M4-014e). The client must then answer `cancelled`.
+    PermissionWithdrawn { request: Value, after_ms: u64 },
     /// `elicitation/create`. `request` is the ACP payload (`mode`, `message`, ...);
     /// `expect` is `any`, `accept`, `decline` or `cancel`.
     Elicitation { request: Value, expect: String },
@@ -265,6 +269,22 @@ impl Step {
                     request: payload.clone(),
                     expect,
                 })
+            }
+            "request_permission_withdrawn" => {
+                let object = object_payload(payload, key)?;
+                let after_ms = object
+                    .get("after_ms")
+                    .and_then(Value::as_u64)
+                    .ok_or_else(|| anyhow!("request_permission_withdrawn needs after_ms"))?;
+                let request = object
+                    .get("request")
+                    .cloned()
+                    .ok_or_else(|| anyhow!("request_permission_withdrawn needs request"))?;
+                let _typed: RequestPermissionRequest = serde_json::from_value(
+                    with_placeholder_session(object_payload(&request, key)?),
+                )
+                .context("invalid request_permission_withdrawn request")?;
+                Ok(Self::PermissionWithdrawn { request, after_ms })
             }
             "request_permission_raw" => Ok(Self::PermissionRaw {
                 request: object_payload(payload, key)?.clone().into(),

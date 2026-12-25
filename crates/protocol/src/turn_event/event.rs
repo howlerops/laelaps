@@ -798,6 +798,13 @@ impl Custom {
     /// The agent asked the person something the runner could not read; the agent got an error,
     /// which it takes as a no (M1A-018c).
     pub const AGENT_REQUEST_UNREADABLE: &'static str = "agent_request_unreadable";
+    /// The agent withdrew a question nobody answered in time (`$/cancel_request`); it took that
+    /// as a no and goes on (M4-014e). `value`: `{interrupt_id}`.
+    pub const QUESTION_WITHDRAWN: &'static str = "question_withdrawn";
+    /// AGENTS.md or CLAUDE.md changed in a repo with no yes from the person (M4-014e). `value`:
+    /// `{task_id, repo, left_out: [path], committed: [path]}`: `left_out` stayed out of the
+    /// task's commit; `committed` the agent committed itself, flagged in the pull request.
+    pub const INSTRUCTION_CHANGE_HELD: &'static str = "instruction_change_held";
     /// A turn's checkpoint (shadow commit or backup) failed; the turn itself did not (M1A-012).
     pub const CHECKPOINT_FAILED: &'static str = "checkpoint_failed";
 }

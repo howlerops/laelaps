@@ -152,6 +152,10 @@ pub struct Config {
     /// How user file parts are fetched and stored (see [`files`]). Defaults to the production
     /// policy; only a `test-support` build can construct the loopback one.
     pub file_policy: files::FilePolicy,
+    /// Where a yes to an AGENTS.md or CLAUDE.md write is recorded (M4-014e), for the task's
+    /// commit and the image's commit hook: [`crate::repo::instructions::APPROVALS_FILE`] in a
+    /// cloud workspace, none elsewhere.
+    pub instruction_approvals: Option<PathBuf>,
 }
 
 impl Config {
@@ -174,6 +178,7 @@ impl Config {
             initial_mode: None,
             auto_approve: false,
             file_policy: files::FilePolicy::default(),
+            instruction_approvals: None,
         }
     }
 
@@ -227,6 +232,10 @@ struct PendingApproval {
     task_id: String,
     reply: oneshot::Sender<RequestPermissionResponse>,
     expires_at_ms: u64,
+    /// A permission request (not a form): its reply closes when the agent withdraws it.
+    permission: bool,
+    /// For a write to AGENTS.md or CLAUDE.md: the file, absolute, and the options that allow it.
+    instruction: Option<(PathBuf, Vec<String>)>,
 }
 
 /// A `prompt` or `dispatch`, normalised.

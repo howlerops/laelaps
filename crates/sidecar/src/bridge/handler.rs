@@ -51,6 +51,8 @@ pub(crate) enum Internal {
         method: String,
         error: String,
     },
+    /// The agent withdrew a question (M4-014e).
+    Withdrawn,
     /// The prompt of `task_id` ended.
     PromptDone {
         thread_id: String,
@@ -148,6 +150,10 @@ impl ClientHandler for BridgeHandler {
         Ok(answer.await.unwrap_or_else(|_| {
             RequestPermissionResponse::new(RequestPermissionOutcome::Cancelled)
         }))
+    }
+
+    fn question_withdrawn(&self) {
+        let _ = self.tx.send(Internal::Withdrawn);
     }
 
     fn unreadable_request(&self, method: &str, session: Option<String>, error: String) {

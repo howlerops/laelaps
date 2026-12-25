@@ -35,6 +35,24 @@ if [ "${SM_CREDENTIAL_CHECK:-on}" != off ]; then
     exit 1
   fi
 fi
+# M4-014e: AGENTS.md and CLAUDE.md steer every later task in the repo. A change to one is
+# committed only when the person said yes to it in Laelaps (the runner lists those files, one
+# absolute path a line). Like the check above, an agent can skip this (--no-verify): the task's
+# own commit leaves such a change out, and one already committed is flagged in the pull request.
+approvals="${SM_INSTRUCTION_APPROVALS:-/run/laelaps/instruction-approvals}"
+top="$(git rev-parse --show-toplevel 2>/dev/null)"
+while IFS= read -r path; do
+  name="${path##*/}"
+  case "$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')" in
+    agents.md|claude.md)
+      if ! { [ -f "$approvals" ] && grep -Fxq -- "$top/$path" "$approvals"; }; then
+        echo "Laelaps refused this commit: it changes $path, and its owner hasn't approved that" >&2
+        echo "change. Ask before writing $name (a file edit asks them in Laelaps); until then," >&2
+        echo "leave it out: git restore --staged -- $path" >&2
+        exit 1
+      fi ;;
+  esac
+done < <(git diff --cached --name-only --diff-filter=ACMRD)
 # The repo's own hook, which core.hooksPath would otherwise hide.
 # (Not `git rev-parse --git-path hooks`, which names core.hooksPath, this hook, again.)
 common="$(git rev-parse --git-common-dir 2>/dev/null)"

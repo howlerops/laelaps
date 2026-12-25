@@ -10189,25 +10189,40 @@ items:
       - 'sandbox-spike wake-probe on the branch'
     evidence: 'Jacob''s follow-up on Dec 25 19:12Z woke the workspace just-di-a-simple-init and the wake failed 34 s later; the machine credential was revoked and the task stayed Working. wake-probe on the preview Worker with image 2026.12.25-72383781e9ea reproduced it: every backup was made, the wake restored seven folders and failed on the eighth with ENOENT restore /home/harness/.config/laelaps/claude-driven, a folder whose parent the image does not have (claude-driven joined SLEEP_DIRS on Dec 24, M4-009e). So every workspace that has slept since then fails to wake; its backups are intact.'
   - id: M4-014e
-    title: 'No questions, but a write to AGENTS.md or CLAUDE.md is the person''s to allow'
+    title: 'No questions, but a write to AGENTS.md or CLAUDE.md is the person''s to allow, and an unapproved change stays out of the task''s commit'
     milestone: M4
     phase: P4
     lane: rust
     owner: worker
     status: in_progress
-    blocked_on: 'Teumi: a permission request over ACP for these writes (modron channel)'
-    deps: [M4-014a]
+    blocked_on: 'A run with a model on a throwaway workspace (yes, no, no answer); oh-my-pi and Codex checked'
+    deps: [M4-014a, M1A-018b]
     paths:
       - 'crates/sidecar/src/bridge/permission.rs'
       - 'crates/sidecar/src/bridge/mod.rs'
+      - 'crates/sidecar/src/bridge/handler.rs'
+      - 'crates/sidecar/src/bridge/runtime.rs'
+      - 'crates/sidecar/src/acp/client.rs'
+      - 'crates/sidecar/src/repo/instructions.rs'
+      - 'crates/sidecar/src/repo/pr.rs'
       - 'crates/sidecar/tests/permission.rs'
+      - 'crates/acp-mock/src/script.rs'
+      - 'crates/acp-mock/src/agent.rs'
+      - 'crates/runner/src/pulls.rs'
       - 'crates/runner/src/server/router.rs'
-      - 'crates/runner/tests/server_mode.rs'
+      - 'images/workspace/git-hooks/pre-commit'
+      - 'ui/screens/Approval.tsx'
+      - 'ui/transcript.ts'
     acceptance:
-      - 'In a no-questions workspace the bridge answers every permission request but one that writes a file named AGENTS.md or CLAUDE.md (any case; tool locations or a path-like input key; not a read, search, fetch or think): that one is an approval on the task, Yes or No; no answer in time means not written'
-      - 'An agent is never told to bypass its own permissions: bypassPermissions stays the bridge''s, so Claude Code asks and the bridge answers'
-      - 'Teumi asks for these writes over ACP (its fix, modron), oh-my-pi and Codex are checked with a model before this is called done'
+      - 'The runner advertises clientCapabilities._meta["com.howlerops.teumi/instructionWrite"] = true, so Teumi 0.1.19+ asks for these writes'
+      - 'In a no-questions workspace the bridge answers every permission request but a write to AGENTS.md or CLAUDE.md (Teumi''s marker in params._meta, or the file in tool locations or a path-like input key, any case; not a read, search, fetch or think): that one is an approval on the task, worded for the file, with the diff'
+      - 'A question the agent withdraws ($/cancel_request, Teumi after timeoutMs) closes on the task as expired with a "took it as a no" line, and the task goes on; the bridge''s own expiry of a marked question waits a minute past timeoutMs'
+      - 'A yes is recorded at /run/laelaps/instruction-approvals in a cloud workspace and holds until the run''s pull request step; that step leaves an unapproved change out of its commit (Custom instruction_change_held), and flags one the agent committed itself in the new pull request''s body'
+      - 'The image''s commit hook refuses a commit that changes either file without a recorded yes'
+      - 'An agent is never told to bypass its own permissions: bypassPermissions stays the bridge''s'
     verify:
       - 'cargo test -p sidecar --test permission'
+      - 'cargo test -p sidecar --lib repo'
       - 'cargo test -p runner --test server_mode'
-    evidence: 'Jacob 2026-12-25 19:21Z: "It should require validation but blocked unless approved by the end user" (relayed by the coordinator).'
+      - 'image-check: a commit that changes AGENTS.md without a yes is refused'
+    evidence: 'Jacob 2026-12-25 19:21Z: "It should require validation but blocked unless approved by the end user" (relayed by the coordinator). Teumi v0.1.19 (tag e15d105, docs/CONFIG.md "Instruction files over ACP"). Not covered: a shell command or MCP tool that writes the file in yolo (Teumi PR 129, unreleased) is not asked; an agent can skip the hook (--no-verify), and then its commit goes up flagged rather than held; a yes to a file covers later writes to it until the run ends.'

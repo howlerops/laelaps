@@ -738,6 +738,11 @@ impl Router {
         // permission requests with their allow option.
         config.auto_approve = mode == PermissionMode::BypassPermissions;
         config.file_policy = self.ctx.file_policy.clone();
+        // M4-014e: in a cloud workspace a yes to an AGENTS.md or CLAUDE.md write is recorded,
+        // for the task's commit and the image's commit hook.
+        if crate::host::mode() == crate::host::HostMode::Sandbox {
+            config.instruction_approvals = Some(sidecar::repo::instructions::APPROVALS_FILE.into());
+        }
         // http / sse servers need the agent's `mcp_capabilities`, known after `initialize`.
         let home = self.ctx.home.clone();
         let mcp_cwd = cwd.clone();

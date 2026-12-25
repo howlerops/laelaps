@@ -693,6 +693,8 @@ fn a_write_to_an_instruction_file_is_never_answered_alone() {
         assert_eq!(instruction_write(&asked).as_deref(), expected, "{call}");
         assert_eq!(auto_answer(&asked).is_none(), expected.is_some(), "{call}");
     }
+}
+
 #[tokio::test]
 async fn a_question_that_does_not_parse_is_said_on_the_task_not_a_silent_no() {
     // M1A-018c: Teumi 0.1.8 sends its options as `{kind, id, name}`, not ACP's `optionId`. The
@@ -726,4 +728,91 @@ async fn a_question_that_does_not_parse_is_said_on_the_task_not_a_silent_no() {
         note.value
     );
     h.finish().await;
+}
+
+/// Teumi 0.1.19's question for a write to an instruction file (docs/CONFIG.md there).
+fn instruction_request(timeout_ms: u64) -> Value {
+    json!({
+        "_meta": { "com.howlerops.teumi/instructionWrite": {
+            "path": "/workspace/repo/AGENTS.md", "file": "AGENTS.md", "timeoutMs": timeout_ms } },
+        "toolCall": { "toolCallId": "call_md", "title": "Edit AGENTS.md", "kind": "edit",
+            "locations": [{ "path": "/workspace/repo/AGENTS.md" }],
+            "content": [{ "type": "diff", "path": "/workspace/repo/AGENTS.md",
+                "oldText": "one\n", "newText": "two\n" }] },
+        "options": [
+            { "kind": "allow_once", "optionId": "allow", "name": "Allow" },
+            { "kind": "reject_once", "optionId": "deny", "name": "Deny" }
+        ]
+    })
+}
+
+#[test]
+fn the_runner_promises_teumi_a_person_answers_instruction_writes() {
+    let capabilities =
+        serde_json::to_value(sidecar::acp::client::client_capabilities()).expect("json");
+    assert_eq!(
+        capabilities["_meta"]["com.howlerops.teumi/instructionWrite"],
+        json!(true)
+    );
+}
+
+async fn instruction_answer(option: &str) {
+    // M4-014e: in a no-questions workspace the marked question is still asked, and the person's
+    // answer is what the agent gets. The mock fails the prompt on any other answer.
+    let mut step = instruction_request(600_000);
+    let step = json!({ "request_permission": step.take(), "expect": option });
+    let mut h = Harness::start_with(script(vec![step, json!({ "text": "Done." })]), |config| {
+        config.auto_approve = true;
+    })
+    .await;
+    h.prompt();
+    let first = h.paused().await;
+    let interrupt = interrupt_of(&first);
+    assert_eq!(interrupt.kind, InterruptKind::Approval);
+    h.answer(
+        &interrupt.interrupt_id,
+        selected(option),
+        selected_resolved(option),
+    );
+    h.until(is_success).await;
+    let log = h.finish().await;
+    assert!(log.iter().all(|e| !is_run_error(e)), "{:?}", types(&log));
+}
+
+#[tokio::test]
+async fn an_instruction_write_is_asked_with_no_questions_and_a_yes_goes_to_the_agent() {
+    instruction_answer("allow").await;
+}
+
+#[tokio::test]
+async fn an_instruction_write_is_asked_with_no_questions_and_a_no_goes_to_the_agent() {
+    instruction_answer("deny").await;
+}
+
+#[tokio::test]
+async fn an_unanswered_instruction_write_is_withdrawn_and_the_task_goes_on() {
+    // Teumi takes no answer in time as a no and withdraws the question; the task is not ended.
+    let step = json!({ "request_permission_withdrawn": {
+        "request": instruction_request(100), "after_ms": 100 } });
+    let mut h = Harness::start_with(script(vec![step, json!({ "text": "Done." })]), |config| {
+        config.auto_approve = true;
+    })
+    .await;
+    h.prompt();
+    let first = h.paused().await;
+    let interrupt = interrupt_of(&first);
+    let rest = h.until(is_success).await;
+    let withdrawn = rest
+        .iter()
+        .find_map(|e| match &e.event {
+            Event::Custom(custom) if custom.name == "question_withdrawn" => Some(custom),
+            _ => None,
+        })
+        .expect("the task says the question was withdrawn");
+    assert_eq!(
+        withdrawn.value["interrupt_id"],
+        json!(interrupt.interrupt_id)
+    );
+    let log = h.finish().await;
+    assert!(log.iter().all(|e| !is_run_error(e)), "{:?}", types(&log));
 }

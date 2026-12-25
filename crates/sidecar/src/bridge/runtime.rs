@@ -646,6 +646,7 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
                 method,
                 error,
             } => self.on_unreadable(session, &method, &error).await,
+            Internal::Withdrawn => self.close_withdrawn().await,
         }
     }
 
@@ -844,6 +845,7 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
         for (_, interrupt_id) in overdue {
             self.expire_live(&interrupt_id).await?;
         }
+        self.close_withdrawn().await?;
         self.expire_stale().await
     }
 

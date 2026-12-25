@@ -98,6 +98,10 @@ pub trait ClientHandler: Send + Sync + 'static {
     /// the task. `session` is the request's `sessionId` when it has one.
     fn unreadable_request(&self, _method: &str, _session: Option<String>, _error: String) {}
 
+    /// The agent withdrew a question it asked (`$/cancel_request`, M4-014e); it was answered
+    /// `cancelled` and its handler future dropped. The bridge closes it on the task.
+    fn question_withdrawn(&self) {}
+
     /// Answers `elicitation/create`, in form or URL mode.
     fn create_elicitation(
         &self,
@@ -150,6 +154,10 @@ pub trait ClientHandler: Send + Sync + 'static {
 /// The client capabilities the runner advertises in `initialize`: text file read and
 /// write, terminals, and elicitation in form and URL modes.
 pub fn client_capabilities() -> ClientCapabilities {
+    let mut meta = serde_json::Map::new();
+    // Teumi 0.1.19+: AGENTS.md and CLAUDE.md writes come as questions that a person answers
+    // (M4-014e). The bridge never answers one by itself, in no-questions mode too.
+    meta.insert(INSTRUCTION_WRITE_KEY.to_owned(), Value::Bool(true));
     ClientCapabilities::new()
         .fs(FileSystemCapabilities::new()
             .read_text_file(true)
@@ -160,7 +168,12 @@ pub fn client_capabilities() -> ClientCapabilities {
                 .form(ElicitationFormCapabilities::new())
                 .url(ElicitationUrlCapabilities::new()),
         )
+        .meta(meta)
 }
+
+/// Teumi's `_meta` key: in `clientCapabilities`, the promise that a person answers instruction
+/// file writes; in a `session/request_permission`'s params, that this question is one.
+pub const INSTRUCTION_WRITE_KEY: &str = "com.howlerops.teumi/instructionWrite";
 
 /// The modes and config options a session advertises. `None` means the agent did not advertise
 /// that part of the session state.
@@ -316,6 +329,7 @@ impl<H: ClientHandler> AcpClient<H> {
             loading: Mutex::new(HashSet::new()),
             updates: updates.into(),
             closed: watch::channel(false).0,
+            withdrawn: Mutex::new(HashMap::new()),
         });
         let reader = tokio::spawn(read_loop(Arc::clone(&inner), reader));
         Self {
@@ -596,6 +610,9 @@ struct Inner<H> {
     updates: Updates,
     /// `true` once the connection has ended.
     closed: watch::Sender<bool>,
+    /// The agent's open questions by JSON-RPC id: set when the agent withdraws one with
+    /// `$/cancel_request` (Teumi does after its own wait for an answer runs out).
+    withdrawn: Mutex<HashMap<String, watch::Sender<bool>>>,
 }
 
 impl<H> Inner<H> {
@@ -722,17 +739,29 @@ impl<H: ClientHandler> Inner<H> {
     }
 
     /// Answers a request the agent sent us.
-    async fn route(&self, method: &str, params: Value) -> Result<Value, Failure> {
+    async fn route(
+        &self,
+        method: &str,
+        params: Value,
+        withdrawn: watch::Receiver<bool>,
+    ) -> Result<Value, Failure> {
         match method {
             "session/request_permission" => {
                 let request: RequestPermissionRequest = self.parse_question(method, params)?;
                 let cancel = self.session_cancel(&request.session_id)?;
-                let answer = tokio::select! {
-                    answer = self.handler.request_permission(request) => answer,
-                    () = cancelled(cancel) => Ok(RequestPermissionResponse::new(
+                let (answer, gone) = tokio::select! {
+                    answer = self.handler.request_permission(request) => (answer, false),
+                    () = cancelled(cancel) => (Ok(RequestPermissionResponse::new(
                         RequestPermissionOutcome::Cancelled,
-                    )),
+                    )), false),
+                    () = cancelled(withdrawn) => (Ok(RequestPermissionResponse::new(
+                        RequestPermissionOutcome::Cancelled,
+                    )), true),
                 };
+                // After the select, the handler's future is dropped: its reply reads as closed.
+                if gone {
+                    self.handler.question_withdrawn();
+                }
                 reply(answer)
             }
             "elicitation/create" => {
@@ -741,6 +770,9 @@ impl<H: ClientHandler> Inner<H> {
                 let answer = tokio::select! {
                     answer = self.handler.create_elicitation(request) => answer,
                     () = cancelled(cancel) => Ok(CreateElicitationResponse::new(
+                        ElicitationAction::Cancel,
+                    )),
+                    () = cancelled(withdrawn) => Ok(CreateElicitationResponse::new(
                         ElicitationAction::Cancel,
                     )),
                 };
@@ -881,7 +913,26 @@ fn dispatch<H: ClientHandler>(inner: &Arc<Inner<H>>, message: Value) {
     }
 }
 
+/// A JSON-RPC id as a map key: `7` and `"7"` are one request.
+fn request_key(id: &Value) -> String {
+    match id {
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    }
+}
+
 fn notification<H: ClientHandler>(inner: &Arc<Inner<H>>, method: &str, params: Option<&Value>) {
+    if method == "$/cancel_request" {
+        // Teumi sends `requestId`; LSP's form is `id`.
+        let id = params.and_then(|p| p.get("requestId").or_else(|| p.get("id")));
+        match id.and_then(|id| lock(&inner.withdrawn).get(&request_key(id)).cloned()) {
+            Some(signal) => {
+                let _ = signal.send(true);
+            }
+            None => tracing::debug!("$/cancel_request for a request that is not open"),
+        }
+        return;
+    }
     if method != "session/update" {
         tracing::debug!(method, "ignoring an agent notification");
         return;
@@ -945,7 +996,12 @@ fn response<H: ClientHandler>(inner: &Arc<Inner<H>>, id: &Value, message: &Value
 
 /// Answers one request from the agent and writes the response.
 async fn answer<H: ClientHandler>(inner: &Inner<H>, id: Value, method: &str, params: Value) {
-    let message = match inner.route(method, params).await {
+    let key = request_key(&id);
+    let (signal, withdrawn) = watch::channel(false);
+    lock(&inner.withdrawn).insert(key.clone(), signal);
+    let routed = inner.route(method, params, withdrawn).await;
+    lock(&inner.withdrawn).remove(&key);
+    let message = match routed {
         Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
         Err(failure) => json!({
             "jsonrpc": "2.0",

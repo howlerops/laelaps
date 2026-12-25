@@ -76,6 +76,7 @@ pub fn pr_failed_event(
 
 /// Runs the flow for one finished run and returns the events to send up: one `pr_opened` per
 /// pull request opened now, then one `pr_failed` per repo whose flow failed.
+#[allow(clippy::too_many_arguments)]
 pub fn settle(
     root: &Path,
     meta: &Path,
@@ -83,9 +84,10 @@ pub fn settle(
     task: &TaskRef,
     git: &impl Git,
     api: &impl GithubApi,
+    approvals: &Path,
     now_ms: u64,
 ) -> Vec<Envelope> {
-    let published = publish(root, meta, plan, task, git, api);
+    let published = publish(root, meta, plan, task, git, api, approvals);
     for repo in &published.repos {
         tracing::info!(repo = %repo.plan.repo, outcome = ?repo.outcome, "pull request flow");
     }
@@ -98,7 +100,42 @@ pub fn settle(
                 pr_failed_event(&task.thread_id, task_id, plan, reason, now_ms)
             }),
         )
+        .chain(
+            published
+                .repos
+                .iter()
+                .filter(|r| !r.held.is_empty())
+                .map(|r| held_event(&task.thread_id, task_id, &r.plan, &r.held, now_ms)),
+        )
         .collect()
+}
+
+/// `instruction_change_held` (thread-scoped, M4-014e): AGENTS.md or CLAUDE.md changed with no
+/// yes from the person: `left_out` stayed out of the commit, `committed` the agent committed
+/// itself and went up with a note in the pull request.
+pub fn held_event(
+    thread_id: &str,
+    task_id: Option<&str>,
+    plan: &RepoPlan,
+    held: &sidecar::repo::pr::Held,
+    now_ms: u64,
+) -> Envelope {
+    let value = json!({
+        "task_id": task_id,
+        "repo": plan.repo,
+        "left_out": held.left_out,
+        "committed": held.committed,
+    });
+    Envelope::new(
+        thread_id,
+        None,
+        None,
+        format_timestamp(now_ms),
+        Custom {
+            name: Custom::INSTRUCTION_CHANGE_HELD.to_owned(),
+            value: value.as_object().cloned().unwrap_or_default(),
+        },
+    )
 }
 
 fn unix_ms() -> u64 {
@@ -144,7 +181,8 @@ pub fn install(sink: &TunnelSink, root: PathBuf, meta: PathBuf, run_as: Option<S
                     }
                 };
                 let git = CommandGit { run_as };
-                let events = settle(&root, &meta, &plan, &task, &git, &api, unix_ms());
+                let approvals = Path::new(sidecar::repo::instructions::APPROVALS_FILE);
+                let events = settle(&root, &meta, &plan, &task, &git, &api, approvals, unix_ms());
                 if !events.is_empty()
                     && let Err(error) = up.send_events(&events)
                 {
@@ -239,6 +277,7 @@ mod tests {
             &task,
             &ChangedGit,
             &Github::default(),
+            &dir.path().join("approvals"),
             1_800_000_000_000,
         );
         assert_eq!(events.len(), 2);
@@ -303,6 +342,7 @@ mod tests {
             &task,
             &ChangedGit,
             &RefusingGithub,
+            &dir.path().join("approvals"),
             1_800_000_000_000,
         );
         assert_eq!(events.len(), 1);

@@ -358,6 +358,11 @@ export function apply(t: Transcript, env: Envelope): boolean {
       break;
     case "Custom": {
       // M1A-018c: the agent asked something Laelaps could not read; its step got a no.
+      if (e.name === "question_withdrawn") {
+        upsert(t, "note", `withdrawn:${env.seq}`, env, {
+          text: "Nobody answered in time, so the agent took it as a no and went on.",
+        });
+      }
       if (e.name === "agent_request_unreadable") {
         const value = (e.value ?? {}) as E;
         upsert(t, "note", `unreadable:${env.seq}`, env, {

@@ -59,6 +59,21 @@ pub const INSTRUCTION_FILES: [&str; 2] = ["AGENTS.md", "CLAUDE.md"];
 /// [`INSTRUCTION_FILES`]. A read, search, fetch or think never counts. A shell command that
 /// writes one is not seen here: the agent's own rules are the guard there.
 pub fn instruction_write(request: &RequestPermissionRequest) -> Option<String> {
+    // Teumi 0.1.19+ marks its question itself, with the file it would write.
+    if let Some(marked) = request
+        .meta
+        .as_ref()
+        .and_then(|meta| meta.get(crate::acp::client::INSTRUCTION_WRITE_KEY))
+    {
+        return Some(
+            marked
+                .get("file")
+                .or_else(|| marked.get("path"))
+                .and_then(Value::as_str)
+                .unwrap_or("an instruction file")
+                .to_owned(),
+        );
+    }
     let call = serde_json::to_value(&request.tool_call).ok()?;
     if matches!(
         call.get("kind").and_then(Value::as_str),
@@ -99,6 +114,21 @@ pub fn instruction_write(request: &RequestPermissionRequest) -> Option<String> {
     })
 }
 
+/// How long past its own deadline an agent's question stays open here: Teumi withdraws an
+/// unanswered instruction-file question after `timeoutMs` (its no), and the run goes on. The
+/// bridge's own expiry, which ends the task, waits a minute longer so that withdrawal comes first.
+const AFTER_AGENT_WAIT_MS: u64 = 60_000;
+
+/// The agent's own wait for an answer, plus [`AFTER_AGENT_WAIT_MS`], from Teumi's marker.
+fn agent_wait_ms(request: &Value) -> Option<u64> {
+    request
+        .get("_meta")?
+        .get(crate::acp::client::INSTRUCTION_WRITE_KEY)?
+        .get("timeoutMs")?
+        .as_u64()
+        .map(|wait| wait.saturating_add(AFTER_AGENT_WAIT_MS))
+}
+
 /// What `outcome` means to a permission request: `None` when it does not fit.
 fn permission_response(outcome: &Outcome) -> Option<RequestPermissionResponse> {
     let outcome = match outcome {
@@ -132,9 +162,10 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
             return Ok(None);
         };
         let interrupt_id = self.ids.next_id("int_");
-        let expires_at_ms = self.now_ms().saturating_add(
-            u64::try_from(self.config.approval_ttl.as_millis()).unwrap_or(u64::MAX),
-        );
+        let ttl = u64::try_from(self.config.approval_ttl.as_millis()).unwrap_or(u64::MAX);
+        let expires_at_ms = self
+            .now_ms()
+            .saturating_add(ttl.max(agent_wait_ms(&request).unwrap_or(0)));
         self.store.save_interrupt(&PendingInterrupt {
             interrupt_id: interrupt_id.clone(),
             thread_id: thread_id.clone(),
@@ -150,6 +181,8 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
                 task_id,
                 reply,
                 expires_at_ms,
+                permission: kind == InterruptKind::Approval,
+                instruction: None,
             },
         );
         Ok(Some(Opened {
@@ -180,6 +213,27 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
         else {
             return Ok(());
         };
+        if let Some(file) = instruction_write(&request) {
+            let cwd = self
+                .threads
+                .get(&opened.thread_id)
+                .map_or_else(|| self.config.cwd.clone(), |thread| thread.cwd.clone());
+            let allow = request
+                .options
+                .iter()
+                .filter(|o| {
+                    matches!(
+                        o.kind,
+                        PermissionOptionKind::AllowOnce | PermissionOptionKind::AllowAlways
+                    )
+                })
+                .map(|o| o.option_id.0.to_string())
+                .collect();
+            let path = crate::repo::instructions::absolute(&file, &cwd);
+            if let Some(pending) = self.approvals.get_mut(&opened.interrupt_id) {
+                pending.instruction = Some((path, allow));
+            }
+        }
         let ts = self.ts();
         let events = match self.threads.get_mut(&opened.thread_id) {
             Some(thread) => thread.mapper.on_request_permission(
@@ -247,6 +301,16 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
                 .await;
         };
         self.store.resolve_interrupt(interrupt_id)?;
+        // M4-014e: a yes to an instruction-file write is recorded for the commit and its hook.
+        if let (Some((path, allow)), Outcome::Selected { option_id }, Some(list)) = (
+            &pending.instruction,
+            &outcome,
+            &self.config.instruction_approvals,
+        ) && allow.contains(option_id)
+            && let Err(error) = crate::repo::instructions::record(list, path)
+        {
+            tracing::warn!(%error, "could not record the instruction-file approval");
+        }
         let ts = self.ts();
         let mut events = match self.threads.get_mut(thread_id) {
             Some(thread) => thread.mapper.resume(&ts),
@@ -290,5 +354,56 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
             ),
         )
         .await
+    }
+
+    /// Closes the open permission questions the agent withdrew (`$/cancel_request`, M4-014e):
+    /// Teumi does when nobody answered an instruction-file question in time, and takes it as a
+    /// no. The task is not ended: the question goes, a line says why, and the run carries on.
+    pub(super) async fn close_withdrawn(&mut self) -> Result<(), BridgeError> {
+        let withdrawn: Vec<String> = self
+            .approvals
+            .iter()
+            .filter(|(_, pending)| pending.permission && pending.reply.is_closed())
+            .map(|(id, _)| id.clone())
+            .collect();
+        for interrupt_id in withdrawn {
+            let Some(pending) = self.approvals.remove(&interrupt_id) else {
+                continue;
+            };
+            self.store.resolve_interrupt(&interrupt_id)?;
+            let ts = self.ts();
+            let thread_id = pending.thread_id.clone();
+            let mut events = match self.threads.get_mut(&thread_id) {
+                Some(thread) => {
+                    // The agent's own wait ran out: `expired`, by the runner, then the resume.
+                    let mut events = thread.mapper.on_interrupt_resolved(
+                        &interrupt_id,
+                        protocol::turn_event::ResolvedOutcome::Expired,
+                        protocol::mapping::acp_turn::runner_actor(),
+                        &ts,
+                    );
+                    if events.is_empty() {
+                        continue;
+                    }
+                    events.extend(thread.mapper.resume(&ts));
+                    let value = serde_json::json!({ "interrupt_id": interrupt_id });
+                    events.push(protocol::turn_event::Envelope::new(
+                        thread_id.clone(),
+                        None,
+                        None,
+                        ts.clone(),
+                        protocol::turn_event::Custom {
+                            name: protocol::turn_event::Custom::QUESTION_WITHDRAWN.to_owned(),
+                            value: value.as_object().cloned().unwrap_or_default(),
+                        },
+                    ));
+                    events
+                }
+                None => continue,
+            };
+            events.extend(self.release_held(&thread_id));
+            self.emit(&thread_id, events).await?;
+        }
+        Ok(())
     }
 }

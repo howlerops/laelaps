@@ -68,7 +68,7 @@ Goal **cloud-only** (docs/goals/cloud-only.md): M4-002 ✓ → M1A-010 ✓ → M
 | UX-006b | worker | rust | review | Rename to Laelaps, stage 2: laelaps.howlerops.com as an extra custom domain on the hub, and a Laelaps sending address |
 | UX-006c | worker | rust | review | Rename to Laelaps, stage 3: the internal names a person meets (Keychain service, credential and session files, the UI folder, LAELAPS_UI_* variables, palette key, usage text), each with a migration |
 | UX-006e | worker | client | review | The final Laelaps mark: the owner's sitting wolfhound sprite (16 × 16, 8 × 8, 6 × 2 badge) in the sidebar, on the sign-in card, as the web icons and as the terminal badge |
-| M4-014e | worker | rust | in_progress | No questions, but a write to AGENTS.md or CLAUDE.md is the person's to allow |
+| M4-014e | worker | rust | in_progress | No questions, but a write to AGENTS.md or CLAUDE.md is the person's to allow, and an unapproved change stays out of the task's commit |
 
 ## P5 open items
 

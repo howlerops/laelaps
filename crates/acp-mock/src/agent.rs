@@ -481,6 +481,30 @@ where
                 let response: RequestPermissionResponse = serde_json::from_value(result)?;
                 check_permission(&expect, &typed.options, &response)?;
             }
+            Step::PermissionWithdrawn { request, after_ms } => {
+                let params = with_session(&request, session);
+                let id = self.next_request_id.fetch_add(1, Ordering::Relaxed);
+                let (waiter, reply) = oneshot::channel();
+                self.pending.lock().await.insert(id, waiter);
+                self.send(&json!({ "jsonrpc": "2.0", "id": id,
+                    "method": "session/request_permission", "params": params }))
+                    .await?;
+                tokio::time::sleep(std::time::Duration::from_millis(after_ms)).await;
+                self.send(&json!({ "jsonrpc": "2.0", "method": "$/cancel_request",
+                    "params": { "requestId": id } }))
+                    .await?;
+                let message = reply
+                    .await
+                    .map_err(|_| anyhow!("client never answered the withdrawn question"))?;
+                let outcome = message
+                    .pointer("/result/outcome/outcome")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
+                if outcome != "cancelled" {
+                    bail!("a withdrawn question was answered {message}");
+                }
+            }
             Step::PermissionRaw { request } => {
                 let params = with_session(&request, session);
                 match self
