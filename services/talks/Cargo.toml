@@ -21,7 +21,7 @@ unwrap_used = "warn"
 [features]
 # whisper.cpp is compiled only with this feature (it needs cmake and libclang). Without it the
 # crate and its tests still build, with a stand-in for the model.
-whisper = ["dep:whisper-rs", "dep:anyhow", "dep:serde_json"]
+whisper = ["dep:whisper-rs", "dep:anyhow"]
 
 [[bin]]
 name = "talks"
@@ -30,14 +30,16 @@ required-features = ["whisper"]
 [dependencies]
 # For the `talks` command only.
 anyhow = { version = "1", optional = true }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+hmac = "0.12"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", optional = true }
-thiserror = "2"
-tokio = { version = "1", features = ["io-util", "macros", "process", "rt-multi-thread", "time"] }
-whisper-rs = { version = "0.16.0", optional = true }
-
-[dev-dependencies]
+serde_json = "1"
+sha2 = "0.10"
 tempfile = "3"
+thiserror = "2"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+whisper-rs = { version = "0.16.0", optional = true }
 
 # Reading is all arithmetic: a plain debug build is many times slower.
 [profile.dev]

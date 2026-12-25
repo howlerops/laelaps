@@ -37,6 +37,60 @@ many cores it takes (all of them by default).
 - **A recording is a stranger's file.** `ffmpeg` may open that file only, as one of a list of
   containers, and gets none of the process's environment.
 
+## The service
+
+`talks serve` is the same reader for the hub's recordings. The hub sends a signed job, the reader
+fetches the recording, and it sends each part back as soon as it has been read.
+
+| Setting | What |
+|---|---|
+| `TALKS_KEY` | the key it shares with the hub, 32 characters or more |
+| `TALKS_HUB` | the hub's address. Recordings come from there, reports go there, and nowhere else |
+| `TALKS_MODEL` | the model file |
+| `TALKS_IDLE_SECONDS` | it ends after this long without a job (120) |
+| `TALKS_LISTEN` | the address it listens on (`0.0.0.0:8080`) |
+
+`POST /v1/jobs`:
+
+```json
+{"id": "t1", "recording": "https://<hub>/...", "report_to": "https://<hub>/...", "from_ms": 0}
+```
+
+| Answer | Meaning |
+|---|---|
+| 202 `{"state":"waiting"}` | taken, and it will be read |
+| 200 `reading`, `waiting` or `done` | it has this job already; nothing starts twice |
+| 401 | not signed with the key, or more than 5 minutes ago |
+| 400 | not a job, or an address that isn't the hub's |
+| 503 with `Retry-After` | it is going to sleep, or 20 talks are waiting. Send it again |
+
+The reports, each a `POST` to `report_to`:
+
+```json
+{"kind": "part", "job": "t1", "total_ms": 2700000, "start_ms": 0, "end_ms": 118240,
+ "segments": [{"start_ms": 2000, "end_ms": 10400, "text": "And so my fellow Americans, ..."}]}
+{"kind": "done", "job": "t1", "end_ms": 2699980, "total_ms": 2700000}
+{"kind": "failed", "job": "t1", "why": "unreadable", "again": false}
+```
+
+- `why` is `unreadable`, `too_long`, `too_big`, `not_fetched`, `stopped` or `reader`. `again` says
+  whether the same job could work on another try.
+- The hub answers 2xx once it has kept the report. On a 5xx or no answer the reader tries again for
+  about a minute, so a part can arrive twice: a part is known by its job and `start_ms`. On 410,
+  or any other 4xx, the reader drops the talk.
+- To go on after a stop, send the job again with `from_ms` set to the last kept part's `end_ms`.
+- No report for several minutes means the reader is gone without a word. Send the job again.
+
+Both directions carry `x-talks-time` (Unix seconds) and `x-talks-signature`: the HMAC-SHA256, in
+hex, of `talks-job-v1` (or `talks-report-v1`), a newline, the time, a newline and the exact body.
+With the key `an example key, 32 bytes or more`, the time `1798000000` and the body `{"id":"t1"}`,
+a job's signature is `9b170f8c8a9b1044b85f5555d26047b00d25dfb341b53a53d68b393b0b0d132c`.
+
+**Going to sleep.** The process ends by itself, and whatever runs it has to start it again when a
+request comes. A job that arrives at that moment is refused with 503 or can't connect, and is never
+taken and then lost, so the hub only has to send it again. The platform must not stop the process
+because no connection is open: a talk is read long after its job was answered.
+
 ## Where it comes from
 
 | What | License | In this repo |

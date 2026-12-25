@@ -78,3 +78,47 @@ async fn a_voice_memo_becomes_timed_text() {
     let end = part.segments.last().unwrap().end_ms;
     assert!((11_000..=13_100).contains(&end), "{:?}", part.segments);
 }
+
+/// The real command starts, answers, and ends on its own when it has nothing to do.
+#[tokio::test]
+async fn the_service_wakes_and_goes_to_sleep() {
+    let Some(model) = std::env::var_os("TALKS_MODEL") else {
+        println!("SKIPPED: set TALKS_MODEL");
+        return;
+    };
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = port.local_addr().unwrap().to_string();
+    drop(port);
+    let serve = |key: &str, idle: &str| {
+        Command::new(env!("CARGO_BIN_EXE_talks"))
+            .arg("serve")
+            .env("TALKS_MODEL", &model)
+            .env("TALKS_HUB", "https://hub.example")
+            .env("TALKS_KEY", key)
+            .env("TALKS_LISTEN", &address)
+            .env("TALKS_IDLE_SECONDS", idle)
+            .spawn()
+            .unwrap()
+    };
+    assert!(!serve("too short", "1").wait().unwrap().success());
+
+    let key = "a key for tests, 32 bytes or more";
+    let started = std::time::Instant::now();
+    let mut service = serve(key, "60");
+    while reqwest::get(format!("http://{address}/healthz"))
+        .await
+        .is_err()
+    {
+        assert!(started.elapsed().as_secs() < 20, "it answers");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    println!("answers after {} ms", started.elapsed().as_millis());
+    let asked = Command::new("kill").arg(service.id().to_string()).status();
+    assert!(asked.unwrap().success());
+    assert!(service.wait().unwrap().success(), "it ends when asked");
+
+    assert!(
+        serve(key, "1").wait().unwrap().success(),
+        "it ends when idle"
+    );
+}
