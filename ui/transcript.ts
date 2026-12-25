@@ -95,6 +95,14 @@ const textOf = (parts: unknown): string =>
         .join("\n")
     : "";
 
+/** The line for a write the agent's own rules refused, or "" (M7-012e). Teumi refuses AGENTS.md,
+ * CLAUDE.md and its .teumi, .claude and .git folders unless the task started with /init or /learn. */
+export function blockedWrite(result: string): string {
+  const found = /`([^`\n]{1,200})` is write-protected/.exec(result);
+  if (!found) return "";
+  return `The agent's own rules blocked writing ${found[1]}. Only a task that starts with /init may write AGENTS.md or CLAUDE.md.`;
+}
+
 const filesOf = (parts: unknown): string[] =>
   Array.isArray(parts)
     ? parts
@@ -312,9 +320,15 @@ export function apply(t: Transcript, env: Envelope): boolean {
     case "ToolCallEnd":
       upsert(t, "tool", str(e.tool_call_id) ?? `seq${env.seq}`, env, { status: str(e.status) ?? "completed" });
       break;
-    case "ToolCallResult":
-      upsert(t, "tool", str(e.tool_call_id) ?? `seq${env.seq}`, env, { result: textOf(e.content) });
+    case "ToolCallResult": {
+      const result = textOf(e.content);
+      upsert(t, "tool", str(e.tool_call_id) ?? `seq${env.seq}`, env, { result });
+      // A write the agent's own rules refused (Teumi's write-protected files, M7-012e): no question
+      // was asked, so the task would read as Done with nothing said.
+      const blocked = blockedWrite(result);
+      if (blocked) upsert(t, "note", `blocked:${str(e.tool_call_id) ?? env.seq}`, env, { text: blocked, status: "error" });
       break;
+    }
     case "Activity":
       activity(t, e, env);
       break;
@@ -357,6 +371,11 @@ export function apply(t: Transcript, env: Envelope): boolean {
       upsert(t, "subagent", str(e.subagent_run_id) ?? `seq${env.seq}`, env, { status: "error" });
       break;
     case "Custom": {
+      // Why a run ended with no pull request for a repo (M7-012e, M1A-017a): a line at its end.
+      const value = (e.value ?? {}) as E;
+      const repo = str(value.repo) ?? "the repo";
+      if (e.name === "pr_unchanged") upsert(t, "note", `pr:${repo}:${env.seq}`, env, { text: `No files changed in ${repo}, so there's no pull request.` });
+      if (e.name === "pr_failed") upsert(t, "note", `pr:${repo}:${env.seq}`, env, { text: `Couldn't open a pull request for ${repo}: ${str(value.reason) ?? "unknown error"}`, status: "error" });
       // M1A-018c: the agent asked something Laelaps could not read; its step got a no.
       if (e.name === "question_withdrawn") {
         upsert(t, "note", `withdrawn:${env.seq}`, env, {
@@ -364,7 +383,6 @@ export function apply(t: Transcript, env: Envelope): boolean {
         });
       }
       if (e.name === "agent_request_unreadable") {
-        const value = (e.value ?? {}) as E;
         upsert(t, "note", `unreadable:${env.seq}`, env, {
           text: `The agent asked a question Laelaps couldn't read, so that step was refused: ${str(value.error) ?? "unknown error"}`,
           status: "error",

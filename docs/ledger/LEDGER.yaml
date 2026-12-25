@@ -1496,13 +1496,13 @@ items:
       - 'crates/sidecar/src/bridge/runtime.rs'
       - 'crates/sidecar/tests/bridge.rs'
     acceptance:
-      - 'The image pins Teumi 0.1.19 by its release tarball sha256 (SHA256SUMS of tag v0.1.19, commit 1ead8f0)'
+      - 'The image pins Teumi 0.1.19 by its release tarball sha256 (SHA256SUMS of tag v0.1.19, commit e15d105)'
       - 'While session/load is in flight, session/update notifications for that session are dropped: the agent replays the conversation before it answers (ACP "Loading Sessions"), and the thread already shows it'
       - 'session/load answered with -32002 (reattach::SESSION_NOT_FOUND: Teumi has no saved session under that id, which includes sessions made on 0.1.16 or earlier) gives a fresh session/new stored in place of the stale one (Attach::Fresh) and the M1A-018a note once, before the prompt; the prompt is sent to the new session only'
       - 'The M1A-018a fallback on "nothing to resume" stays for an agent that accepts any id at load'
     verify:
       - 'cargo test -p sidecar --test bridge'
-    evidence: 'Checked against Teumi''s own source at tag v0.1.19 (commit 1ead8f0, crates/teumi-cli/src/acp.rs): session/new answers the id of a new Teumi session, saved from its first prompt; session/load replays live events as session/update (user_message_chunk, agent_message_chunk, tool calls) before its answer, and answers -32002 for an id with no saved events; session/resume is not offered (method not found), so the resume try falls to load as before. Not run against the real binary or a real model here. Tests with the hand-played agent: a saved session loads, its replay stays out of the thread and the prompt goes on in it (and fails without the drop: left ["old answer", "two"]); an unsaved id at load -> session/new, one note, prompt to the new session only.'
+    evidence: 'Checked against Teumi''s own source at tag v0.1.19 (commit e15d105, crates/teumi-cli/src/acp.rs): session/new answers the id of a new Teumi session, saved from its first prompt; session/load replays live events as session/update (user_message_chunk, agent_message_chunk, tool calls) before its answer, and answers -32002 for an id with no saved events; session/resume is not offered (method not found), so the resume try falls to load as before. Not run against the real binary or a real model here. Tests with the hand-played agent: a saved session loads, its replay stays out of the thread and the prompt goes on in it (and fails without the drop: left ["old answer", "two"]); an unsaved id at load -> session/new, one note, prompt to the new session only.'
   - id: M1A-review
     title: 'M1a exit review'
     milestone: M1a
@@ -10235,3 +10235,90 @@ items:
       - 'image-check: a commit that changes AGENTS.md without a yes is refused'
       - 'cd workers/workspace && npx vitest run test/instructionguard.test.ts'
     evidence: 'Jacob 2026-12-25 19:21Z: "It should require validation but blocked unless approved by the end user" (relayed by the coordinator). Teumi v0.1.19 (tag e15d105, docs/CONFIG.md "Instruction files over ACP"). Not covered: a shell command or MCP tool that writes the file in yolo is not asked first (Teumi PR 129, unreleased), but its change is held at commit and refused at push; an agent that forges git objects; a file given the exact words of another file already in the repo; the delete of a file on a new branch at push (held in the workspace only).'
+  - id: M4-015a
+    title: 'Delete a task from its own screen: confirm first, its agent stopped, and its own cloud copy removed with it when nothing else uses that copy'
+    milestone: M4
+    phase: P4
+    lane: ui
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M2-012b]
+    paths:
+      - 'ui/screens/Session.tsx'
+    acceptance:
+      - 'Admins get Delete task in the task''s menu; a dialog says what goes (messages and files, the agent stopped first when one runs), that GitHub branches and pull requests stay, warns when a cloud task has no pull request yet, and says when its own cloud copy goes too'
+      - 'Delete calls DELETE /v1/threads/{id} (which cancels a running task before it deletes); a 404 counts as gone'
+      - 'The workspace is archived (DELETE /v1/workspaces/{id}: stopped, its machine credential revoked) only when it was made for this task (launch_thread_id), no other task runs on its machine and no workspace copies its sign-in; never a workspace others use'
+    verify:
+      - 'cd ui && nsh check'
+    evidence: 'UI change only; the hub routes exist (M2-012b, M4-002). Not run on a real task.'
+  - id: M7-012e
+    title: 'A faster-feeling task start: home Start opens New task, Start opens the task at once, slash command hint, no-PR reasons on the task'
+    milestone: M7
+    phase: P7
+    lane: ui
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M7-012c, M6-001, M1A-017a]
+    paths:
+      - 'ui/screens/Home.tsx'
+      - 'ui/screens/NewTask.tsx'
+      - 'ui/screens/Starting.tsx'
+      - 'ui/screens/draft.ts'
+      - 'ui/screens/Session.tsx'
+      - 'ui/store.ts'
+      - 'ui/App.tsx'
+      - 'ui/transcript.ts'
+      - 'ui/components/Transcript.tsx'
+      - 'ui/tests/workspace-screens.test.tsx'
+      - 'ui/tests/workspaces.test.ts'
+      - 'workers/workspace/scripts/egress-probe.sh'
+      - 'workers/workspace/scripts/image-check.sh'
+      - 'crates/protocol/src/tunnel/types.rs'
+      - 'crates/protocol/src/turn_event/event.rs'
+      - 'crates/runner/src/server/launch.rs'
+      - 'crates/runner/src/checkpoint/sandbox.rs'
+      - 'crates/runner/src/pulls.rs'
+      - 'crates/sidecar/src/repo/pr.rs'
+      - 'docs/specs/turn-event.md'
+      - 'docs/specs/client-api.md'
+      - 'docs/ux/standard.md'
+    acceptance:
+      - 'The home task box''s Start, its key and its chips open New task with the words in it; nothing is sent until New task''s Start'
+      - 'New task''s Start opens the task''s own page at once (the words and the getting-ready steps) and turns into the task when the hub answers; a refusal goes back to the form as it was, with why'
+      - 'A slash command after other words gets one line under the box; one at the start does not'
+      - 'A runner note (issue seed, restore note) goes after a leading slash command, so the command stays first'
+      - 'A run that leaves a repo with nothing to review sends Custom pr_unchanged; the task page shows it, and pr_failed with its reason, as a line at the end'
+      - 'A write the agent''s own rules refused (Teumi: `X` is write-protected) shows as a line on the task'
+      - 'The image check runs Teumi''s file tools with its built-in test model in a repo folder and requires the file written'
+    verify:
+      - 'cargo test -p protocol --lib note_tests'
+      - 'cargo test -p runner --lib pulls launch sandbox'
+      - 'ui tests (CI ui job): workspace-screens'
+    evidence: 'Run 3 of the sign-in test (Dec 25 18:59Z) waited about 6 s on a greyed Start: workspace row, GitHub access and runner start 2 s, sign-in and setup copy 3 s, thread 0.6 s (audit_log). It ended done with no change, and the page said nothing about the missing pull request.'
+  - id: M4-016a
+    title: 'A one-repo task starts inside its repo, for every agent'
+    milestone: M4
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M4-007b, M7-012a]
+    paths:
+      - 'crates/hub/src/workspaces/launch.rs'
+      - 'crates/runner/src/main.rs'
+      - 'crates/runner/src/trust/mod.rs'
+      - 'ui/hub.ts'
+      - 'ui/tests/workspaces.test.ts'
+    acceptance:
+      - 'The launch thread of a workspace with exactly one repo opens at /workspace/<dir>; none or several repos keep /workspace; a dir that is not one plain folder name is not used'
+      - 'A new task from the workspace page uses the same rule'
+      - 'The cloud runner trusts folders under its workspace (canonical, so no way out through .. or links) and nothing else'
+    verify:
+      - 'cargo test -p hub --lib a_one_repo_task'
+      - 'cargo test -p runner --lib inside_tests'
+      - 'cargo test -p hub --test workspace_launch'
+    evidence: 'Run 3 of the sign-in test (Dec 25): Teumi started in /workspace, one level above the only repo, so it read no AGENTS.md from the repo and talked of laelaps-signin-test/ as a subfolder.'

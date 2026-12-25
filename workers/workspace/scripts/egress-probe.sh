@@ -47,6 +47,9 @@ startcode=$(rpc start "$start")
 startbody=$(jq -c '.error // .value' "$body")
 if [[ "$startcode" == 200 ]]; then
   run agents 'sm --version && teumi --version && claude --version'
+  # M7-012e: Teumi's own file tools write in a repo folder with no question (its built-in test
+  # model, no sign-in, no network): the same write a no-questions task makes.
+  run teumi_writes 'export HOME=$(mktemp -d); d=/tmp/tw/repo && rm -rf /tmp/tw && mkdir -p $d && git init -q $d && cd $d && (timeout 60 teumi --provider mock --yolo "run the demo" > /tmp/tw/out 2>&1; echo "exit $?" >> /tmp/tw/out; true) && if test -s demo-output.txt; then echo "wrote demo-output.txt"; else echo "no file written"; ls -A; tail -c 1500 /tmp/tw/out; fi'
   # M4-014d: the commit check, and the push check outside the container (github.com allowed, no
   # credential: a push the handler lets through gets GitHub's own refusal, one it stops gets ours).
   run commit_check 'export HOME=/tmp/probe-home; d=/tmp/cc && rm -rf $d && git init -q $d && cd $d && git config user.email p@p && git config user.name p && printf "k=%s\n" "sk-""ant-oat01-$(printf FAKE%.0s $(seq 1 12))" > leak.txt && git add leak.txt && (git commit -qm leak 2>&1 | head -1; true)'

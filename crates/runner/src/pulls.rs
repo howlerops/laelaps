@@ -2,7 +2,9 @@
 //! tree changed and open one draft pull request per repo (`sidecar::repo::pr`), then tell the
 //! hub of each new one with a `Custom{name: "pr_opened"}` event on the thread (turn-event.md
 //! §4.8). The hub records it as the task's link and notifies once per pull request. A repo whose
-//! flow failed gets a `Custom{name: "pr_failed"}` with a short scrubbed reason instead (M1A-017a).
+//! flow failed gets a `Custom{name: "pr_failed"}` with a short scrubbed reason instead (M1A-017a),
+//! and one with nothing to review a `Custom{name: "pr_unchanged"}`, so the task's page can say why
+//! no pull request came (M7-012e).
 //!
 //! The work runs on a thread of its own, one run at a time, so neither the tunnel nor the next
 //! turn waits for git or GitHub. Git runs as the harness user with no credential; the outbound
@@ -74,8 +76,30 @@ pub fn pr_failed_event(
     )
 }
 
+/// The `pr_unchanged` event for one repo with nothing to review after a run (M7-012e).
+pub fn pr_unchanged_event(
+    thread_id: &str,
+    task_id: Option<&str>,
+    plan: &RepoPlan,
+    now_ms: u64,
+) -> Envelope {
+    let value = json!({ "task_id": task_id, "repo": plan.repo });
+    Envelope::new(
+        thread_id,
+        None,
+        None,
+        format_timestamp(now_ms),
+        Custom {
+            name: Custom::PR_UNCHANGED.to_owned(),
+            value: value.as_object().cloned().unwrap_or_default(),
+        },
+    )
+}
+
 /// Runs the flow for one finished run and returns the events to send up: one `pr_opened` per
-/// pull request opened now, then one `pr_failed` per repo whose flow failed.
+/// pull request opened now, then one `pr_failed` per repo whose flow failed, then one
+/// `pr_unchanged` per repo with nothing to review, then one `instruction_change_held` per repo
+/// with an AGENTS.md or CLAUDE.md change nobody approved.
 #[allow(clippy::too_many_arguments)]
 pub fn settle(
     root: &Path,
@@ -99,6 +123,11 @@ pub fn settle(
             published.failed().map(|(plan, reason)| {
                 pr_failed_event(&task.thread_id, task_id, plan, reason, now_ms)
             }),
+        )
+        .chain(
+            published
+                .unchanged()
+                .map(|plan| pr_unchanged_event(&task.thread_id, task_id, plan, now_ms)),
         )
         .chain(
             published
@@ -365,5 +394,64 @@ mod tests {
         assert!(!text.contains("body: details"), "{text}");
         let back: Envelope = serde_json::from_value(value).unwrap();
         assert!(matches!(back.event, Event::Custom(_)));
+    }
+
+    /// A clone on its work branch with a clean tree and nothing ahead of its base.
+    struct UnchangedGit;
+
+    impl Git for UnchangedGit {
+        fn run(&self, _args: &[String]) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn read(&self, args: &[String]) -> Result<String, String> {
+            Ok(match args.get(2).map(String::as_str) {
+                Some("rev-parse") if args.last().is_some_and(|a| a == "HEAD") => {
+                    "sm/fix\n".to_owned()
+                }
+                Some("rev-parse") => "origin/main\n".to_owned(),
+                Some("status") => String::new(),
+                _ => "0\n".to_owned(),
+            })
+        }
+    }
+
+    #[test]
+    fn a_repo_with_nothing_to_review_becomes_one_pr_unchanged_event() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let root = dir.path().join("w");
+        std::fs::create_dir_all(root.join("api").join(".git")).unwrap();
+        let plan = vec![RepoPlan {
+            repo: "acme/api".to_owned(),
+            branch: None,
+            issue: None,
+            dir: "api".to_owned(),
+            work_branch: "sm/fix".to_owned(),
+        }];
+        let task = TaskRef {
+            thread_id: "th_1".to_owned(),
+            task_id: Some("tk_1".to_owned()),
+            title: None,
+        };
+        let github = Github::default();
+        let events = settle(
+            &root,
+            &dir.path().join("meta"),
+            &plan,
+            &task,
+            &UnchangedGit,
+            &github,
+            &dir.path().join("approvals"),
+            1_800_000_000_000,
+        );
+        assert_eq!(*github.created.borrow(), 0);
+        assert_eq!(events.len(), 1);
+        let value = serde_json::to_value(&events[0]).unwrap();
+        assert_eq!(value["event"]["type"], "Custom");
+        assert_eq!(value["event"]["name"], "pr_unchanged");
+        assert_eq!(
+            value["event"]["value"],
+            json!({"task_id": "tk_1", "repo": "acme/api"})
+        );
     }
 }

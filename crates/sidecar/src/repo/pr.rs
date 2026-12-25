@@ -190,6 +190,14 @@ impl Published {
         })
     }
 
+    /// The repos with nothing ahead of their base after this run: no push, no pull request.
+    pub fn unchanged(&self) -> impl Iterator<Item = &RepoPlan> {
+        self.repos
+            .iter()
+            .filter(|r| matches!(r.outcome, PrOutcome::Unchanged))
+            .map(|r| &r.plan)
+    }
+
     /// `prs.json`: the task and each repo with `status` (`opened`, `existing`, `unchanged`,
     /// `absent` or `failed`) and, for a pull request, `number`, `url` and `state`.
     pub fn report(&self) -> Value {
