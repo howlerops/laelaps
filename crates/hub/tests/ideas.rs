@@ -6,7 +6,8 @@ mod common;
 
 use std::sync::{Barrier, Mutex, MutexGuard, PoisonError};
 
-use common::{Reply, http, http_as, unique};
+use common::{Reply, http, http_as, init_thread, prompt, serial, unique};
+use protocol::turn_event::format_timestamp;
 use serde_json::{Value, json};
 
 /// Holds the hub for one test: some look into its database with wrangler, and SQLite answers whoever
@@ -143,22 +144,136 @@ fn only_a_person_of_the_org_opens_an_idea() {
     assert_eq!(get(&path)["body"], "It makes apps.");
 }
 
-/// Whether `words` are in any version or audit row of the hub's local D1 database.
-fn d1_holds(words: &str) -> bool {
+/// Runs `sql` on the hub's local D1 database and answers what wrangler prints.
+fn d1(sql: &str) -> String {
     let out = std::process::Command::new("wrangler")
         .args(["d1", "execute", "DB", "--local", "--json", "--persist-to"])
         .arg(std::env::var("HUB_PERSIST").expect("run it with scripts/hub-test.sh"))
-        .args([
-            "--command",
-            "SELECT title, body FROM idea_versions; SELECT title, body FROM idea_talks; \
-             SELECT detail_json FROM audit_log",
-        ])
+        .args(["--command", sql])
         .current_dir(std::env::var("HUB_DIR").expect("run it with scripts/hub-test.sh"))
         .output()
         .expect("run wrangler");
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
     assert!(out.status.success(), "{text}");
-    text.contains(words)
+    text
+}
+
+/// Whether `words` are in any version, talk or audit row.
+fn d1_holds(words: &str) -> bool {
+    d1(
+        "SELECT title, body FROM idea_versions; SELECT title, body FROM idea_talks; \
+        SELECT detail_json FROM audit_log",
+    )
+    .contains(words)
+}
+
+/// A thread with a task running now, and the token its agent has.
+fn running_task(name: &str) -> (String, String) {
+    let thread = unique("th", name);
+    init_thread(&thread, &unique("mch", name));
+    let started = prompt(&thread, "tk_1", &unique("idk", name));
+    assert_eq!(started.status, 202, "prompt: {}", started.body);
+    let event = json!({
+        "v": 1, "seq": 0, "thread_id": thread, "task_id": "tk_1", "run_id": "run_1",
+        "ts": format_timestamp(common::now_ms()),
+        "event": { "type": "RunStarted", "reason": "prompt" },
+    });
+    let path = format!("/v1/dev/threads/{thread}/events");
+    let sent = http("POST", &path, true, None, Some(&event));
+    assert_eq!(sent.status, 200, "{}", sent.body);
+    let ask = json!({ "thread_id": thread, "task_id": "tk_1" });
+    let token = http("POST", "/v1/dev/fleet/tokens", true, None, Some(&ask));
+    assert_eq!(token.status, 201, "{}", token.body);
+    let token = token.json()["token"].as_str().expect("token").to_owned();
+    (thread, token)
+}
+
+/// One MCP request to the fleet server, the way an agent's harness sends it.
+fn mcp(token: &str, method: &str, params: Value) -> Value {
+    let ask = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
+    let reply = http_as("POST", "/mcp/fleet", Some(token), None, Some(&ask));
+    assert_eq!(reply.status, 200, "{method}: {}", reply.body);
+    reply.json()
+}
+
+/// What a tool says, and whether it is an error.
+fn tool(token: &str, name: &str, args: Value) -> (String, bool) {
+    let answer = mcp(
+        token,
+        "tools/call",
+        json!({ "name": name, "arguments": args }),
+    );
+    let result = &answer["result"];
+    let words = result["content"][0]["text"].as_str().unwrap_or_default();
+    (words.to_owned(), result["isError"] == true)
+}
+
+fn tool_names(token: &str) -> Vec<String> {
+    let list = mcp(token, "tools/list", json!({}));
+    let list = list["result"]["tools"].as_array().expect("tools").clone();
+    list.iter()
+        .filter_map(|tool| tool["name"].as_str().map(str::to_owned))
+        .collect()
+}
+
+#[test]
+fn an_agent_reads_the_idea_its_task_is_about_and_no_other() {
+    let _hub = in_turn();
+    if !dev_fixtures() {
+        return;
+    }
+    let _guard = serial();
+    let (mine, other) = (idea(), idea());
+    let add = |id: &str, words: &str| {
+        let words = json!({ "title": "Call", "body": words });
+        let path = format!("/v1/ideas/{id}/talks");
+        let made = http("POST", &path, true, Some(&unique("idk", "t")), Some(&words));
+        made.json()["id"].as_str().expect("id").to_owned()
+    };
+    let (said, elsewhere) = (add(&mine, "Once a day. No more."), add(&other, "Not this."));
+
+    let (thread, token) = running_task("idea");
+    let before = tool_names(&token);
+    assert!(
+        !before.iter().any(|name| name.starts_with("idea_")),
+        "{before:?}"
+    );
+    let none = mcp(
+        &token,
+        "tools/call",
+        json!({ "name": "idea_read", "arguments": {} }),
+    );
+    assert_eq!(none["error"]["code"], -32602, "{none}");
+
+    d1(&format!(
+        "INSERT INTO idea_threads (thread_id, idea_id, user_id, created_at_ms) \
+         VALUES ('{thread}', '{mine}', 'usr_dev', 1)"
+    ));
+    let names = tool_names(&token);
+    // The fleet's own tools come first, whatever the ideas add.
+    assert_eq!(names[..before.len()], before[..]);
+    let more = &names[before.len()..];
+    assert!(
+        more.iter().all(|name| name.starts_with("idea_")),
+        "{more:?}"
+    );
+    assert!(more.contains(&"idea_read".to_owned()), "{more:?}");
+    let (page, error) = tool(&token, "idea_read", json!({}));
+    assert!(
+        !error && page.contains("It makes apps.") && page.contains(&said),
+        "{page}"
+    );
+    let (words, error) = tool(&token, "idea_read_talk", json!({ "talk": said }));
+    assert!(!error && words.contains("2\tNo more."), "{words}");
+    let (refused, error) = tool(&token, "idea_read_talk", json!({ "talk": elsewhere }));
+    assert!(error && !refused.contains("Not this."), "{refused}");
+    let (refused, error) = tool(&token, "idea_read", json!({ "id": other }));
+    assert!(error, "{refused}");
+
+    // The path between the two Workers is not one a person or an agent can reach.
+    let ask = json!({ "org_id": "org_dev", "thread_id": thread });
+    let direct = http("POST", "/internal/ideas/tools", true, None, Some(&ask));
+    assert_eq!(direct.status, 404, "{}", direct.body);
 }
 
 #[test]

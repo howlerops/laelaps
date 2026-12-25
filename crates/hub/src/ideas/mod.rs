@@ -10,6 +10,7 @@
 //! - A person can delete the words of one version, or a whole idea, for good: the text leaves the
 //!   tables, and who deleted it and when stays. No agent can: the routes take a person's session.
 //! - What somebody said about an idea is pasted in beside its page as a talk ([`talks`]).
+//! - A task about an idea has tools of its own to work on that one idea ([`agent`]).
 //! - An idea belongs to an org: `viewer` reads, `member` and up write, each with the same rights
 //!   over every idea. Another org's idea is `404`.
 //!
@@ -25,8 +26,12 @@ use crate::auth::token::{hash_token, new_id};
 use crate::db::{Db, DbError, Param, Role, Row, int, opt_text, text};
 use crate::threads::{ApiError, valid_idempotency_key};
 
+pub mod agent;
+#[cfg(target_arch = "wasm32")]
+pub mod agent_routes;
 #[cfg(target_arch = "wasm32")]
 pub mod routes;
+mod speech;
 pub mod talks;
 #[cfg(test)]
 mod tests;
