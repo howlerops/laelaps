@@ -9949,3 +9949,24 @@ items:
       - 'python3 ui/icons/gen-mark.py --check'
       - 'cd ui && nsh test tests/mark.test.tsx && nsh test tests/mark.test.tsx --target tui'
     evidence: 'PR ui/laelaps-mark'
+
+  - id: M4-014b
+    title: 'A task whose agent does not start in time ends with an error that says so, and the task header never shows its raw id'
+    milestone: M4
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M4-007b]
+    paths:
+      - 'crates/sidecar/src/bridge/mod.rs'
+      - 'crates/sidecar/src/bridge/runtime.rs'
+      - 'crates/sidecar/tests/bridge.rs'
+      - 'ui/screens/Session.tsx'
+    acceptance:
+      - 'Config.start_timeout (default 3 minutes) covers starting the agent and session/new, resume or load; past it the task ends with a RunError coded start_timeout whose message says the agent did not start and what to check'
+      - 'The task header shows the hub title, else the thread row title, else the first line of the first message (60 characters), else "New task"; never the thread id'
+    verify:
+      - 'cargo test -p sidecar'
+    evidence: 'Unit test: an agent that answers initialize and never session/new ends the task with start_timeout. The header change is checked by the UI job. Not run in a live workspace.'
