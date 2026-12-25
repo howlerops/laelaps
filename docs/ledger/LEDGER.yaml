@@ -9996,3 +9996,22 @@ items:
       - 'cargo test -p runner'
       - 'cd workers/workspace && npm run typecheck && npx vitest run'
     evidence: 'Probe runs 51731690147, 51734004279, 51735416491 (image 2026.12.24-01045439d779): curl and Node reach api.anthropic.com over the intercept; Teumi fails right after TCP connect with every CA setup (SSL_CERT_FILE, a full bundle, SSL_CERT_DIR); openssl with every TLS 1.2/1.3 hello variant verifies; Teumi over plain HTTP reaches Anthropic. Unit tests for the env and the upgrade.'
+
+  - id: M4-015a
+    title: 'Delete a task from its own screen: confirm first, its agent stopped, and its own cloud copy removed with it when nothing else uses that copy'
+    milestone: M4
+    phase: P4
+    lane: ui
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M2-012b]
+    paths:
+      - 'ui/screens/Session.tsx'
+    acceptance:
+      - 'Admins get Delete task in the task''s menu; a dialog says what goes (messages and files, the agent stopped first when one runs), that GitHub branches and pull requests stay, warns when a cloud task has no pull request yet, and says when its own cloud copy goes too'
+      - 'Delete calls DELETE /v1/threads/{id} (which cancels a running task before it deletes); a 404 counts as gone'
+      - 'The workspace is archived (DELETE /v1/workspaces/{id}: stopped, its machine credential revoked) only when it was made for this task (launch_thread_id), no other task runs on its machine and no workspace copies its sign-in; never a workspace others use'
+    verify:
+      - 'cd ui && nsh check'
+    evidence: 'UI change only; the hub routes exist (M2-012b, M4-002). Not run on a real task.'
