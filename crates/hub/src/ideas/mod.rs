@@ -49,7 +49,7 @@ pub const PAGE: usize = 200;
 const FROM_NEWEST: i64 = 1 << 53;
 
 /// A version's columns but its body, which the lists leave out.
-const COLUMNS: &str = "v.seq, v.id, v.idea_id, v.number, v.base, v.title, v.user_id, \
+const COLUMNS: &str = "v.seq, v.id, v.idea_id, v.number, v.base, v.title, v.user_id, v.agent, \
      u.display_name AS by_name, v.created_at_ms, v.deleted_by, v.deleted_at_ms, \
      d.display_name AS deleted_by_name, i.created_by, i.created_at_ms AS idea_created_at_ms";
 /// Nothing of a deleted idea is ever read.
@@ -80,10 +80,12 @@ fn words_json(row: &Row) -> Result<Map<String, Value>, DbError> {
     if row.contains_key("body") {
         out.insert("body".into(), text(row, "body")?.into());
     }
-    out.insert(
-        "by".into(),
-        json!({ "id": text(row, "user_id")?, "name": text(row, "by_name")? }),
-    );
+    let mut by = json!({ "id": text(row, "user_id")?, "name": text(row, "by_name")? });
+    // An agent wrote it, for that person.
+    if let Some(agent) = opt_text(row, "agent")? {
+        by["agent"] = agent.into();
+    }
+    out.insert("by".into(), by);
     Ok(out)
 }
 
@@ -305,16 +307,17 @@ impl<D: Db> Writer<'_, D> {
         base: i64,
         title: &str,
         body: &str,
+        agent: Option<&str>,
     ) -> Result<Option<String>, ApiError> {
         let version_id = new_id("idv")?;
         let added = self
             .db
             .execute(
                 "INSERT INTO idea_versions \
-                 (id, idea_id, number, base, title, body, user_id, created_at_ms) \
+                 (id, idea_id, number, base, title, body, user_id, created_at_ms, agent) \
                  SELECT ?1, ?2, \
                  (SELECT COALESCE(MAX(number), 0) + 1 FROM idea_versions WHERE idea_id = ?2), \
-                 ?3, ?4, ?5, ?6, ?7 WHERE ?3 = \
+                 ?3, ?4, ?5, ?6, ?7, ?8 WHERE ?3 = \
                  (SELECT COALESCE(MAX(number), 0) FROM idea_versions \
                  WHERE idea_id = ?2 AND deleted_at_ms IS NULL) \
                  AND EXISTS (SELECT 1 FROM ideas WHERE id = ?2 AND deleted_at_ms IS NULL) \
@@ -327,6 +330,7 @@ impl<D: Db> Writer<'_, D> {
                     body.into(),
                     self.caller.user_id.as_str().into(),
                     self.now_ms.into(),
+                    Param::opt(agent),
                 ],
             )
             .await
@@ -364,7 +368,7 @@ impl<D: Db> Writer<'_, D> {
             )
             .await
             .map_err(failed)?;
-        if self.add(&id, 0, &title, &page).await?.is_some() {
+        if self.add(&id, 0, &title, &page, None).await?.is_some() {
             self.audit("idea.create", &id, json!({ "version": 1 }))
                 .await?;
         }
@@ -398,15 +402,7 @@ impl<D: Db> Writer<'_, D> {
         if says(&now, &title, &page) {
             return Ok(Saved::Kept(now));
         }
-        if let Some(version_id) = self.add(id, base, &title, &page).await? {
-            // Its own words, never what someone saved right after: a client that took their version
-            // number for its own would then save over words it never showed.
-            let saved = one(self.db, "v.id = ?", &[version_id.as_str().into()])
-                .await?
-                .ok_or_else(no_such_idea)?;
-            let saved = idea_json(&saved).map_err(failed)?;
-            self.audit("idea.save", id, json!({ "version": saved["version"] }))
-                .await?;
+        if let Some(saved) = self.next(id, base, &title, &page, None).await? {
             return Ok(Saved::Kept(saved));
         }
         // Read again: the save that came first may be newer than `now`.
@@ -421,6 +417,68 @@ impl<D: Db> Writer<'_, D> {
             "kept": kept,
             "idea": now,
         })))
+    }
+
+    /// [`Self::add`], and the idea as the new version left it.
+    async fn next(
+        &self,
+        id: &str,
+        base: i64,
+        title: &str,
+        page: &str,
+        agent: Option<&str>,
+    ) -> Result<Option<Value>, ApiError> {
+        let Some(version_id) = self.add(id, base, title, page, agent).await? else {
+            return Ok(None);
+        };
+        // Its own words, never what someone saved right after: a client that took their version
+        // number for its own would then save over words it never showed.
+        let saved = one(self.db, "v.id = ?", &[version_id.as_str().into()])
+            .await?
+            .ok_or_else(no_such_idea)?;
+        let saved = idea_json(&saved).map_err(failed)?;
+        let mut detail = json!({ "version": saved["version"] });
+        if let Some(agent) = agent {
+            detail["agent"] = agent.into();
+        }
+        self.audit("idea.save", id, detail).await?;
+        Ok(Some(saved))
+    }
+
+    /// Saves what `agent` wrote for the caller over version `base` (IDEA-004), marked as its work.
+    /// Over any version but the newest it is refused, and nothing is kept: the agent reads the
+    /// page again and has not lost a thing. It never empties a page.
+    pub async fn save_as(
+        &self,
+        id: &str,
+        agent: &str,
+        body: &Map<String, Value>,
+    ) -> Result<Value, ApiError> {
+        self.caller.require(Role::Member)?;
+        let now = get(self.db, self.caller, id).await?;
+        let mut body = body.clone();
+        body.entry("title").or_insert_with(|| now["title"].clone());
+        let base = body.get("base").and_then(Value::as_i64).ok_or_else(|| {
+            ApiError::invalid_request("base is the version of the page you changed, from idea_read")
+        })?;
+        let (title, page) = words(&body)?;
+        if page.trim().is_empty() {
+            return Err(ApiError::invalid_request(
+                "body is the whole page, and it is empty",
+            ));
+        }
+        if says(&now, &title, &page) {
+            return Ok(now);
+        }
+        match self.next(id, base, &title, &page, Some(agent)).await? {
+            Some(saved) => Ok(saved),
+            None => Err(ApiError::new(
+                409,
+                "conflict",
+                "the page changed since that version, so nothing was saved; read the idea again, \
+                 work your changes into what it says now, and save over that version",
+            )),
+        }
     }
 
     /// Keeps the words of a refused save as a version without a number, once however often the

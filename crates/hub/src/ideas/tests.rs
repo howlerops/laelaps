@@ -205,7 +205,7 @@ fn a_save_answers_its_own_words_even_when_another_follows_at_once() {
     let w = World::new();
     let ann = writer(&w.db, &w.ann, T0 + 1);
     assert!(
-        block_on(ann.add(&w.idea, 1, "A factory", "Ann's words."))
+        block_on(ann.add(&w.idea, 1, "A factory", "Ann's words.", None))
             .expect("add")
             .is_some()
     );
@@ -260,7 +260,7 @@ fn a_create_that_stopped_half_way_is_not_listed_and_its_retry_finishes_it() {
     assert_eq!(all["ideas"].as_array().map(Vec::len), Some(1));
     let ann = writer(&w.db, &w.ann, T0);
     assert!(
-        block_on(ann.add("idea_half", 0, "Half", ""))
+        block_on(ann.add("idea_half", 0, "Half", "", None))
             .expect("add")
             .is_some()
     );
@@ -460,7 +460,7 @@ fn a_deleted_idea_takes_every_wording_with_it_and_does_not_come_back() {
     }
     // Nor does a save that was under way when it went.
     assert_eq!(
-        block_on(ann.add(&w.idea, 2, "A", "Back?")).expect("add"),
+        block_on(ann.add(&w.idea, 2, "A", "Back?", None)).expect("add"),
         None
     );
     block_on(ann.set_aside(&w.idea, 1, "A", "Back?")).expect_err("set aside");
@@ -523,7 +523,7 @@ fn the_lists_go_on_past_one_answer() {
     let ann = writer(&w.db, &w.ann, T0);
     for base in 1..=PAGE as i64 {
         assert!(
-            block_on(ann.add(&w.idea, base, "t", "b"))
+            block_on(ann.add(&w.idea, base, "t", "b", None))
                 .expect("add")
                 .is_some()
         );
@@ -770,7 +770,13 @@ fn task(w: &World, by: &Principal, thread_id: &str) {
 /// What a tool of a task answers the agent.
 fn tool(w: &World, thread_id: &str, name: &str, args: Value) -> Result<String, ApiError> {
     let grant = block_on(agent::grant(&w.db, "org_1", thread_id))?;
-    block_on(agent::call(&w.db, &grant, name, &args)).map(|answer| answer.expect("a tool"))
+    let call = agent::Call {
+        name,
+        args: &args,
+        agent: "teumi",
+        now_ms: T0 + 9,
+    };
+    block_on(agent::call(&w.db, &grant, call)).map(|answer| answer.expect("a tool"))
 }
 
 #[test]
@@ -936,4 +942,72 @@ fn a_task_loses_the_idea_when_it_is_deleted_or_its_person_leaves() {
     block_on(writer(&w.db, &w.ann, T0).delete(&w.idea)).expect("delete");
     let gone = tool(&w, "th_1", "idea_read", json!({}));
     assert_eq!(gone.expect_err("deleted").status, 404);
+}
+
+#[test]
+fn an_agent_saves_over_the_newest_page_only_and_the_page_says_it_did() {
+    let w = World::new();
+    task(&w, &w.ann, "th_1");
+    let save = |args: Value| tool(&w, "th_1", "idea_save_page", args);
+    let said = save(json!({ "base": 1, "body": "It ships apps." })).expect("save");
+    assert_eq!(said, "Saved: the page is at version 2 now.");
+    let now = w.now();
+    assert_eq!(
+        (&now["title"], &now["body"]),
+        (&json!("A factory"), &json!("It ships apps."))
+    );
+    let by = json!({ "id": "usr_ann", "name": "Name usr_ann", "agent": "teumi" });
+    assert_eq!(now["by"]["agent"], by["agent"]);
+    assert_eq!(now["by"]["id"], by["id"]);
+    let audited = "SELECT COUNT(*) AS n FROM audit_log WHERE action = 'idea.save' \
+         AND actor_user_id = 'usr_ann' AND request_id = 'th_1' AND actor_device_id IS NULL";
+    assert_eq!(w.db.count(audited), 1);
+    // Every wording is there still, and the person's own has no agent on it.
+    let all = w.versions();
+    assert_eq!(all.len(), 2);
+    assert_eq!(all[1]["by"].get("agent"), None);
+
+    // Ben saves; the agent still has version 2 open.
+    kept(w.save(&w.ben, T0 + 1, over(2, "A factory", "Ben's words.")));
+    let old = save(json!({ "base": 2, "body": "Over Ben's words." })).expect_err("old");
+    assert_eq!((old.status, old.code), (409, "conflict"));
+    let ahead = save(json!({ "base": 4, "body": "Over nothing." })).expect_err("ahead");
+    assert_eq!(ahead.status, 409);
+    assert_eq!(w.now()["body"], "Ben's words.");
+    assert_eq!(
+        w.versions().len(),
+        3,
+        "a refused save of an agent leaves nothing"
+    );
+    // The same words again change nothing, whatever the base.
+    save(json!({ "base": 1, "body": "Ben's words." })).expect("the same");
+    assert_eq!(w.versions().len(), 3);
+    assert_eq!(w.now()["by"].get("agent"), None);
+}
+
+#[test]
+fn an_agent_never_empties_a_page_or_names_another() {
+    let w = World::new();
+    task(&w, &w.ann, "th_1");
+    let refuse = |args: Value| {
+        let error = tool(&w, "th_1", "idea_save_page", args).expect_err("refused");
+        assert_eq!(error.status, 400, "{error:?}");
+    };
+    refuse(json!({ "base": 1, "body": "  \n" }));
+    refuse(json!({ "base": 1 }));
+    refuse(json!({ "body": "No base." }));
+    refuse(json!({ "base": 1, "body": "x", "idea_id": "idea_other" }));
+    refuse(json!({ "base": 1, "body": "x", "title": "y".repeat(TITLE_MAX_CHARS + 1) }));
+    assert_eq!(w.versions().len(), 1);
+    // Nor for a person who may only read, and it can delete nothing.
+    let viewer = join(&w.db, &w.ann, "usr_vic", Role::Viewer);
+    task(&w, &viewer, "th_2");
+    let args = json!({ "base": 1, "body": "x" });
+    let error = tool(&w, "th_2", "idea_save_page", args).expect_err("a viewer's");
+    assert_eq!(error.status, 403);
+    let names = agent::definitions().to_string();
+    assert!(!names.contains("delete"), "{names}");
+    // Who wrote a version never changes.
+    let signed = block_on(w.db.execute("UPDATE idea_versions SET agent = 'teumi'", &[]));
+    assert!(signed.is_err());
 }

@@ -99,7 +99,15 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
             return grant.map(|_| json!({ "tools": agent::definitions() }));
         };
         let answer = match &grant {
-            Ok(grant) => agent::call(&db, grant, name, &ask["arguments"]).await,
+            Ok(grant) => {
+                let call = agent::Call {
+                    name,
+                    args: &ask["arguments"],
+                    agent: field("agent"),
+                    now_ms: i64::try_from(worker::Date::now().as_millis()).unwrap_or(i64::MAX),
+                };
+                agent::call(&db, grant, call).await
+            }
             Err(error) => Err(error.clone()),
         };
         // What went wrong is for the agent to read, like a tool's answer.
