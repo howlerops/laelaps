@@ -7,7 +7,7 @@
 //! no open interrupt and is reported `unknown_interrupt` (the hub maps it to 409).
 
 use protocol::acp::{
-    CreateElicitationResponse, ElicitationAction, RequestPermissionOutcome,
+    CreateElicitationResponse, ElicitationAction, PermissionOptionKind, RequestPermissionOutcome,
     RequestPermissionRequest, RequestPermissionResponse, SelectedPermissionOutcome,
 };
 use protocol::tunnel::{CommandErrorCode, Outcome};
@@ -25,6 +25,24 @@ pub(super) struct Opened {
     pub thread_id: String,
     pub interrupt_id: String,
     pub expires_at_ms: u64,
+}
+
+/// The answer a no-questions workspace gives a permission request itself (M4-014a): its allow
+/// option, once before always (so nothing is remembered past this request). `None` when it has
+/// none: the request is then asked as usual.
+pub fn auto_answer(request: &RequestPermissionRequest) -> Option<RequestPermissionResponse> {
+    let pick = |kind: PermissionOptionKind| {
+        request
+            .options
+            .iter()
+            .find(|option| option.kind == kind)
+            .map(|option| option.option_id.clone())
+    };
+    let option = pick(PermissionOptionKind::AllowOnce)
+        .or_else(|| pick(PermissionOptionKind::AllowAlways))?;
+    Some(RequestPermissionResponse::new(
+        RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(option)),
+    ))
 }
 
 /// What `outcome` means to a permission request: `None` when it does not fit.
@@ -94,6 +112,14 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
         reply: oneshot::Sender<RequestPermissionResponse>,
     ) -> Result<(), BridgeError> {
         let session = request.session_id.0.to_string();
+        if self.config.auto_approve
+            && let Some(answer) = auto_answer(&request)
+        {
+            // M4-014a: no one is asked. The agent's own tool events still show what it does.
+            tracing::debug!(%session, "permission request answered without asking");
+            let _ = reply.send(answer);
+            return Ok(());
+        }
         let payload = serde_json::to_value(&request).unwrap_or(Value::Null);
         let Some(opened) =
             self.open_interrupt(&session, InterruptKind::Approval, payload, reply)?

@@ -42,11 +42,16 @@ run() {
   results+=("$(jq -c --arg name "$1" --arg code "$code" '{case:$name,status:($code|tonumber),exit:(.value.exitCode // null),stdout:((.value.stdout // "")[-3000:]),stderr:((.value.stderr // "")[-3000:]),error:(.error // null)}' "$body")")
 }
 
-start=$(jq -nc --arg image "$DIGEST" --arg inst "$INSTANCE" '{image:$image,instance:$inst,mode:"idle",egress:["api.anthropic.com"]}')
+start=$(jq -nc --arg image "$DIGEST" --arg inst "$INSTANCE" '{image:$image,instance:$inst,mode:"idle",egress:["api.anthropic.com","github.com"]}')
 startcode=$(rpc start "$start")
 startbody=$(jq -c '.error // .value' "$body")
 if [[ "$startcode" == 200 ]]; then
   run agents 'sm --version && teumi --version && claude --version'
+  # M4-014d: the commit check, and the push check outside the container (github.com allowed, no
+  # credential: a push the handler lets through gets GitHub's own refusal, one it stops gets ours).
+  run commit_check 'export HOME=/tmp/probe-home; d=/tmp/cc && rm -rf $d && git init -q $d && cd $d && git config user.email p@p && git config user.name p && printf "k=%s\n" "sk-""ant-oat01-$(printf FAKE%.0s $(seq 1 12))" > leak.txt && git add leak.txt && (git commit -qm leak 2>&1 | head -1; true)'
+  run push_check 'export HOME=/tmp/probe-home; d=/tmp/pc && rm -rf $d && git init -q $d && cd $d && git config user.email p@p && git config user.name p && printf "k=%s\n" "sk-""ant-oat01-$(printf FAKE%.0s $(seq 1 12))" > leak.txt && git add leak.txt && git commit -q --no-verify -m leak && c=$(git rev-parse HEAD) && { l="0000000000000000000000000000000000000000 $c refs/heads/probe"; printf "%04x%s0000" $((${#l}+4)) "$l"; echo $c | git pack-objects --stdout --revs -q; } > /tmp/pc.body && curl -sS -w "\n%{http_code}\n" -X POST -H "content-type: application/x-git-receive-pack-request" --data-binary @/tmp/pc.body https://github.com/howlerops/laelaps-signin-test.git/git-receive-pack | tail -c 400'
+  run push_clean 'export HOME=/tmp/probe-home; d=/tmp/pk && rm -rf $d && git init -q $d && cd $d && git config user.email p@p && git config user.name p && echo hi > a.txt && git add a.txt && git commit -qm ok && c=$(git rev-parse HEAD) && { l="0000000000000000000000000000000000000000 $c refs/heads/probe"; printf "%04x%s0000" $((${#l}+4)) "$l"; echo $c | git pack-objects --stdout --revs -q; } > /tmp/pk.body && curl -sS -o /dev/null -w "%{http_code}\n" -X POST -H "content-type: application/x-git-receive-pack-request" --data-binary @/tmp/pk.body https://github.com/howlerops/laelaps-signin-test.git/git-receive-pack'
   run curl 'curl -sS -o /dev/null -w "%{http_code} %{http_version}\n" -X POST https://api.anthropic.com/v1/messages -H "content-type: application/json" -d "{}"'
   run curl_http 'curl -sS -w "\n%{http_code}\n" -X POST http://api.anthropic.com/v1/messages -H "content-type: application/json" -d "{}" | tail -c 300'
   run teumi 'cd /tmp && timeout 90 teumi --verbose "say hi" 2>&1 | tail -3'

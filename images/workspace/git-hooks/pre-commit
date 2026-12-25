@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Laelaps' commit check (M4-014d), every repo in a cloud workspace (/etc/gitconfig core.hooksPath):
+# refuses a commit that adds a sign-in, key or private dotfile, with what it found (never the
+# value), then runs the repo's own pre-commit hook if it has one. It is the early, friendly half:
+# an agent can skip it (git commit --no-verify), so the outbound handler checks every push to
+# GitHub again outside the container (workers/workspace/src/pushguard.ts, same patterns).
+# SM_CREDENTIAL_CHECK=off turns this half off.
+set -uo pipefail
+if [ "${SM_CREDENTIAL_CHECK:-on}" != off ]; then
+  found=""
+  # Names: .env files (examples allowed), credential files, private keys, Teumi's folder.
+  while IFS= read -r path; do
+    name="${path##*/}"
+    case "$name" in
+      .env.example|.env.sample|.env.template|.env.defaults|.env.dist) ;;
+      .env|.env.*|.credentials.json|.netrc|.git-credentials|oauth-token|id_rsa|id_dsa|id_ecdsa|id_ed25519)
+        found="a $name file ($path)"; break ;;
+    esac
+    case "/$path/" in */.teumi/*) found="the .teumi folder ($path)"; break ;; esac
+  done < <(git diff --cached --name-only --diff-filter=ACMR)
+  if [ -z "$found" ]; then
+    added=$(git diff --cached --no-color --unified=0 --diff-filter=ACMR | grep -E '^\+' | grep -vE '^\+\+\+ ' || true)
+    check() { if [ -z "$found" ] && printf '%s' "$added" | grep -Eq -- "$2"; then found="$1"; fi; }
+    check "an Anthropic key or Claude sign-in" 'sk-ant-[a-z]{2,8}[0-9]{0,3}-[A-Za-z0-9_-]{20,}'
+    check "an OpenAI key" '(^|[^A-Za-z0-9_])sk-(proj-|svcacct-|admin-)?[A-Za-z0-9_-]{40,}'
+    check "a GitHub token" '(^|[^A-Za-z0-9_])(gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})'
+    check "a sign-in token (JWT)" 'eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}'
+    check "a private key" '-----BEGIN ([A-Z]+ )?PRIVATE KEY-----'
+    check "an AWS access key" '(^|[^A-Za-z0-9])(AKIA|ASIA)[0-9A-Z]{16}([^A-Za-z0-9]|$)'
+  fi
+  if [ -n "$found" ]; then
+    echo "Laelaps refused this commit: it adds $found. Remove it (for a file: git rm --cached," >&2
+    echo "then add it to .gitignore) and commit again. Sign-ins, keys and private dotfiles are" >&2
+    echo "never committed from a Laelaps workspace, and a push with one is refused too." >&2
+    exit 1
+  fi
+fi
+# The repo's own hook, which core.hooksPath would otherwise hide.
+# (Not `git rev-parse --git-path hooks`, which names core.hooksPath, this hook, again.)
+common="$(git rev-parse --git-common-dir 2>/dev/null)"
+own="${common:+$common/hooks/pre-commit}"
+here="$(readlink -f "$0")"
+if [ -n "$own" ] && [ -x "$own" ] && [ "$(readlink -f "$own")" != "$here" ]; then exec "$own" "$@"; fi
+exit 0
