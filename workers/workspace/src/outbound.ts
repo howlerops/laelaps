@@ -420,9 +420,29 @@ async function borrowed(
   return new Response(answer.body, { status: answer.status, headers: { "content-type": answer.contentType } });
 }
 
+/**
+ * Hosts whose plain-HTTP requests from the sandbox go on as HTTPS (M4-014c). Teumi's own TLS
+ * client does not complete a handshake with the workspace's HTTPS intercept, so the runner points
+ * it at `http://api.anthropic.com`; that leg ends at this handler, on the same machine, and only
+ * HTTPS leaves it. Plain HTTP to these hosts never goes out as plain HTTP.
+ */
+export const UPGRADE_TO_HTTPS: ReadonlySet<string> = new Set(["api.anthropic.com"]);
+
+/** `request` with its URL moved to `https:` on the default port, everything else kept. */
+function upgraded(request: Request, url: URL): Request {
+  const secure = new URL(url.toString());
+  secure.protocol = "https:";
+  secure.port = "";
+  return new Request(secure.toString(), request);
+}
+
 /** Handles one request from the sandbox. */
 export async function handleEgress(request: Request, props: EgressProps, deps: EgressDeps): Promise<Response> {
-  const url = new URL(request.url);
+  let url = new URL(request.url);
+  if (url.protocol === "http:" && UPGRADE_TO_HTTPS.has(url.hostname.toLowerCase())) {
+    request = upgraded(request, url);
+    url = new URL(request.url);
+  }
   const host = url.hostname.toLowerCase();
   const path = url.pathname;
   const base = { workspace: props.workspace, method: request.method, host, path };
