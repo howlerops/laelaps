@@ -6,18 +6,22 @@
 // things the test cannot do through a fetch: upload a photo's bytes for the targets where nsh
 // answers no file picker, and read the hub's log of a thread over its WebSocket.
 //
-//   node ui/e2e/rcctl.mjs <port-file>   (SM_RC_BIN: the cli binary; SM_BASE_URL: the hub)
+//   node ui/e2e/rcctl.mjs <port-file>   (SM_RC_BIN: the cli binary; SM_BIN: `sm`; SM_BASE_URL: the hub)
 //
 // POST /start {machine_id, credential, title} -> {thread_id}
 // POST /ask   {line}                          -> {value} | {error}
 // POST /photo {token, thread, text}           -> {status}   (a PNG, then a prompt with it)
 // POST /log   {token, thread}                 -> {events}
+// POST /serve {machine_id, credential}        -> {}         (`sm rc` with a scripted Teumi, IDEA-005)
 // Loopback only, and only for the tests: never part of the app or the hub.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
 
 const BIN = process.env.SM_RC_BIN;
 const BASE = process.env.SM_BASE_URL;
@@ -69,6 +73,31 @@ function ask(line) {
   });
 }
 
+let served = null;
+
+/** Somebody's computer with Teumi on it: `sm rc` itself, in a folder of its own that it trusts, where
+ * the only agent on PATH is ui/e2e/teumi-mock.mjs. */
+function serve({ machine_id, credential }) {
+  if (served) throw new Error("the computer is already running");
+  const home = mkdtempSync(join(tmpdir(), "teumi-"));
+  const [bin, ideas] = [join(home, "bin"), join(home, "ideas")];
+  mkdirSync(bin);
+  mkdirSync(ideas);
+  symlinkSync(fileURLToPath(new URL("teumi-mock.mjs", import.meta.url)), join(bin, "teumi"));
+  symlinkSync(process.execPath, join(bin, "node"));
+  const login = join(home, "credential.json");
+  writeFileSync(login, JSON.stringify({ hub: BASE, machine_id, credential }), { mode: 0o600 });
+  const env = { PATH: `${bin}:/usr/bin:/bin`, HOME: home, SM_CREDENTIAL_FILE: login, SM_STATE_DIR: join(home, "state") };
+  const trusted = spawnSync(process.env.SM_BIN, ["trust", ideas], { env });
+  if (trusted.status !== 0) throw new Error(`sm trust: ${trusted.stderr}`);
+  served = spawn(process.env.SM_BIN, ["rc"], { env, cwd: ideas, stdio: ["ignore", "inherit", "inherit"] });
+  served.on("exit", () => {
+    served = null;
+    rmSync(home, { recursive: true, force: true });
+  });
+  return {};
+}
+
 async function call(method, path, token, body, key) {
   const headers = { authorization: `Bearer ${token}` };
   if (body !== undefined) headers["content-type"] = "application/json";
@@ -115,7 +144,7 @@ async function log({ token, thread }) {
   return { events };
 }
 
-const routes = { "/start": start, "/ask": ({ line }) => ask(line), "/photo": photo, "/log": log };
+const routes = { "/start": start, "/ask": ({ line }) => ask(line), "/photo": photo, "/log": log, "/serve": serve };
 
 const server = createServer(async (req, res) => {
   // The browser run's page is on nsh's dev server, another loopback origin.
@@ -141,6 +170,7 @@ function stop() {
     const running = child;
     setTimeout(() => running.kill("SIGKILL"), 5000).unref();
   }
+  served?.kill("SIGTERM");
   server.close();
 }
 process.on("SIGTERM", () => {

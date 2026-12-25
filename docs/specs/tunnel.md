@@ -94,6 +94,9 @@ Sequenced frames (`event`, `thread_open`, `thread_close`, `command_result`, `int
 - `resume_token`: the token from the last `welcome`, or `null` on first connect / after the
   runner lost its state.
 - `last_down_seq`: the highest command `seq` the runner has **durably processed** (0 if none).
+- `capabilities.features` carries `workspace_here` when a dispatch may name `.` as its workspace: the
+  folder the runner was started in (IDEA-005). `sm rc` adds `teumi:<x.y.z>`, the version its Teumi says
+  it is, when it has one.
 - `capabilities.features` carries `permission_mode:<mode>` (`plan`, `default`, `acceptEdits` or
   `bypassPermissions`): the machine's **local** permission mode (`sm rc --permission-mode`),
   the loosest mode a remote request can get (see `dispatch`). Absent means the runner did not say.

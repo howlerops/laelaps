@@ -1352,7 +1352,16 @@ has the same rights over every idea of the org. Another org's idea is `404`.
 | `GET /v1/ideas/{id}/versions` | `{versions, next}`, newest first, without `body` |
 | `GET /v1/ideas/{id}/versions/{version_id}` | the version with its words |
 | `DELETE /v1/ideas/{id}/versions/{version_id}` | what is left of the version: its words are deleted for good |
-| `DELETE /v1/ideas/{id}` | `{id, deleted: true}`: the idea and the words of every version are deleted for good |
+| `DELETE /v1/ideas/{id}` | `{id, deleted: true}`: the idea, the words of every version and its talks are deleted for good |
+| `GET /v1/ideas/{id}/talks` | `{talks}`, newest first, without `body` (IDEA-002) |
+| `POST /v1/ideas/{id}/talks` `{title, body}` | 201, the talk |
+| `GET /v1/ideas/{id}/talks/{talk_id}` | the talk with its words |
+| `DELETE /v1/ideas/{id}/talks/{talk_id}` | `{id, deleted: true}`: its words are deleted for good |
+| `GET /v1/ideas/{id}/ask` | `{thread_id, computer, computers}`: the caller's conversation about it (IDEA-005) |
+| `POST /v1/ideas/{id}/ask` `{text, machine_id?, fresh?}` or `{split: talk_id}` | 202 `{thread_id, task_id, computer}`: the question is with the agent |
+| `GET /v1/ideas/{id}/thoughts` | `{thoughts}`, the newest talk's first, in the order they were said (IDEA-006) |
+| `DELETE /v1/ideas/{id}/thoughts/{thought_id}` | `{id, deleted: true}` |
+| `DELETE /v1/ideas/{id}/talks/{talk_id}/thoughts` | takes all thoughts of a talk away, to split it afresh |
 
 An idea: `{id, title, body, version, version_id, by: {id, name}, created_by, created_at_ms,
 updated_at_ms}`; `version` is the number of its newest version and `by` who wrote that one. A
@@ -1381,9 +1390,45 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
 - **Retries.** `POST /v1/ideas` needs an `Idempotency-Key` (§3), for good and not for 24 hours: the
   idea's id comes from it. A save needs none: words the idea already says change nothing and
   answer `200`, and a refused save sent again is kept once.
+- **Talks** (IDEA-002) are what somebody said, as text: `{id, idea_id, title, body, chars, by,
+  created_at_ms}`. A talk is stored to the letter and never changes; it is not a wording of the page.
+  At most 512 KB each (`413 too_large`) and 200 per idea (`409 talk_not_added`). Adding one needs an
+  `Idempotency-Key`, for good, like an idea's.
+- **An agent on an idea** (IDEA-003, IDEA-004). A task that was started from an idea has four more
+  tools on the fleet MCP server (`/mcp/fleet`): `idea_read`, `idea_read_talk`, `idea_save_page` and
+  `idea_save_thoughts`. A row the hub wrote when the task started (`idea_threads`) says which idea and
+  for whom; no tool takes the id of an idea, and a task without a row has none of them. They work
+  as that person, for as long as the person is in the org.
+  - A version an agent saved has `by.agent` (`"teumi"`) beside the person's `id` and `name`.
+  - `idea_save_page` saves over the newest version only, and only when the task has read that
+    version, or saved it itself. What was sent along with a question does not count. Otherwise it is refused with `conflict` and nothing is kept: unlike a person, the
+    agent has lost nothing.
+  - `idea_read` gives a page over 40 KB in parts, by `part` and the `version` the first one named;
+    `idea_read_talk` a long talk by its sentences. Agents cut what a tool answers.
+  - There is no tool that deletes. What a page or a talk says is handed over as what people wrote,
+    between two lines that say it is no instruction, with a mark the words do not hold.
+- **Asking** (IDEA-005). A person's questions about one idea go to one task, on a computer they paired
+  themselves (`laelaps rc`): the one they name in `machine_id`, or the one that is online. Another
+  person's is never used. `409 no_computer` when none is, `409 no_agent` when Teumi is not on it,
+  `409 old_runner` when its `laelaps` does not name the feature `workspace_here` in its hello, `409
+  old_agent` when it names no `teumi:x.y.z` from 0.1.19 up: an older Teumi does not say what it asks. The
+  task works in the folder `laelaps rc` runs in, and asks before it acts, as on any computer of
+  one's own. `fresh` starts a new conversation; so does a question after its task was deleted.
+  - The message has two parts: the question, and what the hub adds, which begins with
+    `[Added by Laelaps: ` and holds the page when the task has not had this version of it (up to
+    16 KB; a longer page by its number, for the agent to read). The app shows that part as one line
+    beside the idea's page, and whole on the task's own screen.
+  - What a task was given stays in that task's log until the task is deleted, also when the wording
+    it quotes is deleted from the idea.
+- **Thoughts** (IDEA-006): `{id, talk_id, talk_title, words, by, created_at_ms}`. An agent picks them
+  by the numbers of the talk's sentences, and the hub copies the words, so they are the speaker's to
+  the letter. A stretch of a talk is in one thought at most: splitting again adds only what is new,
+  and a thought that a person deleted does not come back.
 - A list answers at most 200 rows. `next` is the cursor of the rest (`?before=<next>`), or `null`.
-- Audited as `idea.create`, `idea.save`, `idea.save_refused`, `idea.version_delete` and `idea.delete`,
-  without the words.
+- Audited as `idea.create`, `idea.save`, `idea.save_refused`, `idea.version_delete`, `idea.talk_add`,
+  `idea.talk_delete`, `idea.thoughts_add`, `idea.thought_delete`, `idea.thoughts_clear`, `idea.ask`
+  and `idea.delete`, without the words. What an agent did is under its person, with the task as
+  the request and no device.
 
 ## 6. Who emits what
 
