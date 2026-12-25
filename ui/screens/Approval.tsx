@@ -17,7 +17,7 @@ const isLong = (command: string) => command.length > 300 || command.split("\n").
 
 /** What the frame shows about the request: its question, the tool call's command or diff, and what
  * a yes means. */
-export type ApprovalDetail = { ask?: string; command?: string | null; diff?: Diff | null; risk?: string; danger?: boolean; message?: string };
+export type ApprovalDetail = { ask?: string; command?: string | null; diff?: Diff | null; risk?: string; danger?: boolean; message?: string; /** The question says it all: the agent's own name for the step stays out. */ plain?: boolean };
 
 /** What a yes lets the agent do, from the tool call's kind; `where` is where it works, in words
  * ("in this task's own copy", "on macbook"). */
@@ -124,7 +124,7 @@ export function Approval(props: {
           </Text>
         </Scroll>
       </If>
-      <If when={!!props.detail?.ask && !props.detail?.command && !props.detail?.diff}>
+      <If when={!!props.detail?.ask && !props.detail?.command && !props.detail?.diff && !props.detail?.plain}>
         <Text class="font-mono text-row leading-[1.5] text-foreground">{props.title}</Text>
       </If>
       <If when={!props.detail?.command && props.detail?.diff}>

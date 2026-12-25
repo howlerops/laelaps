@@ -46,6 +46,8 @@ export type Item = {
   output?: string;
   /** An interrupt's tool call, and its message. */
   toolCallId?: string;
+  /** A tool call's task: the question it belongs to. */
+  task?: string;
   /** A run's first and last event times, for "Worked for 85s". */
   startedAt?: string;
   endedAt?: string;
@@ -57,6 +59,8 @@ export type Diff = { path: string; oldText: string | null; newText: string };
 export type DiffLine = { op: " " | "+" | "-"; text: string };
 
 export type Transcript = {
+  /** The conversation beside an idea's page: only there is what the hub adds to a question folded. */
+  idea?: boolean;
   lastSeq: number;
   items: Item[];
   states: Record<string, unknown>;
@@ -66,7 +70,7 @@ export type Transcript = {
   lastAt?: string;
 };
 
-export const empty = (): Transcript => ({ lastSeq: 0, items: [], states: {}, task: null });
+export const empty = (idea = false): Transcript => ({ idea, lastSeq: 0, items: [], states: {}, task: null });
 
 /** A task waiting behind the running one (`thread.pending_tasks`, turn-event.md §5). */
 export type PendingTask = { task_id: string; preview?: string };
@@ -92,10 +96,20 @@ type E = Record<string, unknown>;
 const clone = <T,>(v: T): T => (v === undefined ? v : (JSON.parse(JSON.stringify(v)) as T));
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
 
-const textOf = (parts: unknown): string =>
+/** What the hub adds after a question about an idea (`crates/hub/src/ideas/ask.rs`, MARK): the page
+ * and how to work on it. Beside the page it shows as one line, the way a file does; in any other
+ * task, and in what a tool answers, every word shows. */
+const ADDED = /^\[Added by Laelaps: ([^\n]*)\]\n/;
+const addedOf = (part: unknown, at: number): string | null => {
+  const text = at > 0 && part && typeof part === "object" && (part as E).type === "text" ? (part as E).text : null;
+  const found = typeof text === "string" ? ADDED.exec(text) : null;
+  return found ? found[1]!.charAt(0).toUpperCase() + found[1]!.slice(1) : null;
+};
+
+const textOf = (parts: unknown, fold = false): string =>
   Array.isArray(parts)
     ? parts
-        .filter((p) => p && typeof p === "object" && (p as E).type === "text")
+        .filter((p, at) => p && typeof p === "object" && (p as E).type === "text" && !(fold && addedOf(p, at) !== null))
         .map((p) => String((p as E).text ?? ""))
         .join("\n")
     : "";
@@ -108,11 +122,11 @@ export function blockedWrite(result: string): string {
   return `The agent's own rules blocked writing ${found[1]}. Only a task that starts with /init may write AGENTS.md or CLAUDE.md.`;
 }
 
-const filesOf = (parts: unknown): string[] =>
+const filesOf = (parts: unknown, fold = false): string[] =>
   Array.isArray(parts)
     ? parts
-        .filter((p) => p && typeof p === "object" && (p as E).type === "file")
-        .map((p) => String((p as E).name ?? "file"))
+        .map((p, at) => (p && typeof p === "object" && (p as E).type === "file" ? String((p as E).name ?? "file") : fold ? addedOf(p, at) : null))
+        .filter((name): name is string => name !== null)
     : [];
 
 function upsert(t: Transcript, kind: string, key: string, env: Envelope, fields: Partial<Item>): Item {
@@ -170,6 +184,15 @@ function message(t: Transcript, kind: string, e: E, env: Envelope, phase: "start
     const at = t.items.find((item) => item.id === `${kind}:${key}`);
     upsert(t, kind, key, env, { text: (at?.text ?? "") + (str(e.delta) ?? ""), open: at?.open ?? true });
   } else upsert(t, kind, key, env, { open: false });
+}
+
+/** An agent may number its steps from one again for every question (Teumi does): the step of an earlier
+ * question that has this id keeps what it did under a name of its own, and the new one starts clean. */
+function retire(t: Transcript, key: string | undefined, task: string | undefined) {
+  const old = key && t.items.find((item) => item.id === `tool:${key}`);
+  if (!old || old.task === task) return;
+  const name = `${key}@${old.task ?? old.seq}`;
+  t.items = t.items.map((item) => (item === old ? { ...item, id: `tool:${name}`, key: name } : item));
 }
 
 /** A run that ended: its footer ("Worked for 85s") moves to the end of what the run did. */
@@ -288,7 +311,7 @@ export function apply(t: Transcript, env: Envelope): boolean {
   const run = env.run_id ?? `seq${env.seq}`;
   switch (env.event.type) {
     case "UserMessage":
-      upsert(t, "user", str(e.message_id) ?? `seq${env.seq}`, env, { text: textOf(e.parts), files: filesOf(e.parts) });
+      upsert(t, "user", str(e.message_id) ?? `seq${env.seq}`, env, { text: textOf(e.parts, t.idea), files: filesOf(e.parts, t.idea) });
       break;
     case "TextMessageStart":
       message(t, "text", e, env, "start");
@@ -309,12 +332,14 @@ export function apply(t: Transcript, env: Envelope): boolean {
       message(t, "reasoning", e, env, "end");
       break;
     case "ToolCallStart": {
+      retire(t, str(e.tool_call_id), env.task_id ?? undefined);
       const locations = Array.isArray(e.locations) ? (e.locations as E[]).map((l) => str(l.path)).filter((p): p is string => !!p) : [];
       upsert(t, "tool", str(e.tool_call_id) ?? `seq${env.seq}`, env, {
         title: str(e.title) ?? str(e.tool_call_id),
         status: str(e.status) ?? "pending",
         toolKind: str(e.kind),
         paths: locations,
+        task: env.task_id ?? undefined,
       });
       break;
     }
@@ -338,16 +363,19 @@ export function apply(t: Transcript, env: Envelope): boolean {
     case "Activity":
       activity(t, e, env);
       break;
-    case "Interrupt":
+    case "Interrupt": {
+      const step = t.items.find((item) => item.id === `tool:${str(e.tool_call_id)}`);
       upsert(t, "interrupt", str(e.interrupt_id) ?? `seq${env.seq}`, env, {
         title: str(e.title),
         message: str(e.message),
         interruptKind: str(e.kind),
         toolCallId: str(e.tool_call_id),
+        toolKind: step?.toolKind,
         options: Array.isArray(e.options) ? (e.options as Item["options"]) : [],
         outcome: null,
       });
       break;
+    }
     case "InterruptResolved":
       upsert(t, "interrupt", str(e.interrupt_id) ?? `seq${env.seq}`, env, {
         outcome: (e.outcome as Item["outcome"]) ?? { type: "resolved" },
@@ -503,9 +531,39 @@ export function stepsLine(items: Item[]): string {
   return `${plural(tools.length, "step")}${said.length > 0 ? `: ${said.join(", ")}` : ""}`;
 }
 
+/** The tools of a task about an idea (IDEA-003), in words. */
+const IDEA_TOOLS: Record<string, { now: string; done: string; what: string; ask: string; writes?: boolean }> = {
+  idea_read: { now: "Reading", done: "Read", what: "the page", ask: "Let Teumi read this idea?" },
+  idea_read_talk: { now: "Reading", done: "Read", what: "a talk", ask: "Let Teumi read a talk?" },
+  idea_save_page: { now: "Updating", done: "Updated", what: "the page", ask: "Let Teumi update the page?", writes: true },
+  idea_save_thoughts: { now: "Keeping", done: "Kept", what: "thoughts from a talk", ask: "Let Teumi keep these thoughts?", writes: true },
+};
+/** Only a step that is one of these tools, never one that names it: a command can have any title. Agents
+ * put the tool's name first, as "mcp__fleet__idea_read" (Claude Code, and Teumi up to 0.1.18, which
+ * says no more of a step than that) or as "fleet idea_read" with the kind "other" (Teumi since). */
+export function ideaTool(item: Pick<Item, "title" | "toolKind" | "args">) {
+  if (commandOf(item as Item)) return undefined;
+  const [, before, name] = /^(mcp__fleet__|fleet )(idea_(?:read_talk|read|save_page|save_thoughts))(?=$| \{)/.exec(item.title ?? "") ?? [];
+  const kind = item.toolKind ?? "";
+  if (!name || (before === "fleet " ? kind !== "other" : !["", "other", "read"].includes(kind))) return undefined;
+  return IDEA_TOOLS[name];
+}
+/** What an idea's task waits for, for a list ("Wants to update the page"), or null. A list has only the
+ * title, and a command can have any title, so a yes is never given there: only beside the step. */
+export function ideaWaits(title: string | undefined): string | null {
+  const [, name] = /^(?:mcp__fleet__|fleet )(idea_(?:read_talk|read|save_page|save_thoughts))(?=$| \{)/.exec(title ?? "") ?? [];
+  const tool = name ? IDEA_TOOLS[name] : undefined;
+  return tool ? tool.ask.replace(/^Let Teumi (.*)\?$/, "Wants to $1") : null;
+}
+
+/** "update the page": what a yes was to, in the line that stays of an answered question. */
+export const askedFor = (item: Item): string | null => ideaTool(item)?.ask.replace(/^Let Teumi (.*)\?$/, "$1") ?? null;
+
 /** One step in words: what it does ("Running", "Reading") or did ("Ran", "Read"), and to what. */
 export function stepWords(item: Item): { verb: string; what: string } {
   const now = going(item.status);
+  const idea = ideaTool(item);
+  if (idea) return { verb: now ? idea.now : idea.done, what: idea.what };
   const command = commandOf(item);
   const path = item.paths?.[0] ?? item.diffs?.[0]?.path;
   const kind = item.toolKind ?? (command ? "execute" : "");

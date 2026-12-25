@@ -29,6 +29,7 @@ import { forgetProfile, loadUi, paletteCommands, runCommand, safeMode, setAppear
 import { bindKey, keyOf, loadSidePanel, setSidePanel, sidebarHidden, sidePanel } from "./config/ui";
 import { clearSession, hub, load, notice, pageOrigin, session, signOut } from "./hub";
 import { addressTarget } from "./address";
+import { ideasOn, loadIdeas } from "./ideas";
 import { clearOutbox, startOutbox } from "./outbox";
 import { disablePush, refreshPush } from "./push";
 import { STATUS, threadStatus } from "./status";
@@ -36,6 +37,8 @@ import { computerUnread, go, listError, loadComputer, loaded, machines, machineN
 import { ApproveDevice } from "./screens/Device";
 import { loadLastTask, openTask } from "./screens/draft";
 import { HomeSidebar, homeUndecided, MainHome, PhoneHome } from "./screens/Home";
+import { Idea } from "./screens/Idea";
+import { Ideas } from "./screens/Ideas";
 import { Machine } from "./screens/Machine";
 import { Members } from "./screens/Members";
 import { Session } from "./screens/Session";
@@ -114,6 +117,8 @@ function Page() {
   if (r.name === "machine") return <Machine id={r.id} />;
   if (r.name === "members") return <Members />;
   if (r.name === "settings") return <Settings onSignOut={signOutNow} />;
+  if (r.name === "ideas") return <Ideas />;
+  if (r.name === "idea") return <Idea id={r.id} fresh={r.fresh} />;
   if (r.name === "workspaces") return <Workspaces />;
   if (r.name === "new-workspace") return <NewTask />;
   if (r.name === "starting") return <Starting />;
@@ -132,6 +137,7 @@ function backOf(): (() => void) | undefined {
   const r = route();
   if (r.name === "home" || r.name === "device") return undefined;
   if (r.name === "members") return () => go({ name: "settings" });
+  if (r.name === "idea") return () => go({ name: "ideas" });
   if (r.name === "workspace") return () => go({ name: "workspaces" });
   if (r.name === "workspaces") return () => go({ name: "computer" });
   if (r.name === "terminal") {
@@ -157,6 +163,7 @@ function SignedIn() {
   void refresh();
   void loadComputer();
   void refreshPush();
+  void loadIdeas();
   const timer = setInterval(() => void refresh(), POLL_MS);
   cleanup(() => clearInterval(timer));
   const palette = signal(false);
@@ -210,6 +217,7 @@ function SignedIn() {
     { id: "new-workspace", label: "New task", group: "Actions", keywords: ["cloud", "workspace", "repo", "start"], run: () => openTask("") },
     { id: "computer", label: "Your computer", group: "Actions", keywords: ["cloud", "sign in", "claude", "chatgpt", "github"], run: () => go({ name: "computer" }) },
     { id: "workspaces", label: "Task copies", group: "Actions", keywords: ["cloud", "sandbox", "workspaces"], run: () => go({ name: "workspaces" }) },
+    ...(ideasOn() ? [{ id: "ideas", label: "Ideas", group: "Actions", keywords: ["page", "talk", "think"], run: () => go({ name: "ideas" }) }] : []),
     { id: "members", label: "Members", group: "Actions", run: () => go({ name: "members" }) },
     { id: "settings", label: "Settings", group: "Actions", run: () => go({ name: "settings" }) },
     { id: "notifications", label: "Notifications", group: "Actions", keywords: ["push"], run: () => go({ name: "settings" }) },
