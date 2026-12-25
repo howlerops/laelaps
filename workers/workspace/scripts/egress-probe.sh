@@ -46,17 +46,10 @@ start=$(jq -nc --arg image "$DIGEST" --arg inst "$INSTANCE" '{image:$image,insta
 startcode=$(rpc start "$start")
 startbody=$(jq -c '.error // .value' "$body")
 if [[ "$startcode" == 200 ]]; then
-  run whoami 'id; echo PATH=$PATH; ls -l /etc/cloudflare/certs/'
-  run resolve 'getent ahosts api.anthropic.com | head -5'
-  run ca 'openssl x509 -in '"$CA"' -noout -text 2>&1 | sed -n "1,60p"'
-  run leaf 'openssl s_client -connect api.anthropic.com:443 -servername api.anthropic.com -showcerts </dev/null 2>&1 | openssl x509 -noout -text 2>&1 | sed -n "1,60p"'
-  run alpn 'openssl s_client -connect api.anthropic.com:443 -servername api.anthropic.com -alpn h2,http/1.1 </dev/null 2>&1 | grep -iE "ALPN|Verify return|Protocol|Cipher" | head'
   run curl 'curl -sS -o /dev/null -w "%{http_code} %{http_version}\n" -X POST https://api.anthropic.com/v1/messages -H "content-type: application/json" -d "{}"'
-  run node 'node -e "fetch(\"https://api.anthropic.com/v1/messages\",{method:\"POST\",body:\"{}\",headers:{\"content-type\":\"application/json\"}}).then(r=>console.log(r.status)).catch(e=>{console.log(String(e), e.cause&&String(e.cause));process.exit(1)})"'
-  run teumi 'mkdir -p /tmp/probe-home && cd /tmp && timeout 90 teumi --version && timeout 90 teumi "say hi" 2>&1 | tail -40'
-  run tls_variants 'S="openssl s_client -connect api.anthropic.com:443 -servername api.anthropic.com"; for v in "-alpn http/1.1" "-tls1_3 -groups X25519" "-tls1_3 -groups P-256" "-tls1_2" "-tls1_3 -no_ticket -alpn http/1.1 -groups X25519:P-256:P-384"; do echo "== $v"; $S $v </dev/null 2>&1 | grep -iE "Verify return code|ALPN|Protocol  :|error|alert" | head -4; done'
-  run curl_variants 'for f in "--http1.1" "--tlsv1.3" "--tlsv1.2 --tls-max 1.2" "-6 --http1.1" "-4 --http1.1"; do echo "== $f: $(curl -sS $f -o /dev/null -w "%{http_code} %{remote_ip}" -X POST https://api.anthropic.com/v1/messages -H "content-type: application/json" -d "{}" 2>&1)"; done'
-  run teumi_http 'cd /tmp && ANTHROPIC_BASE_URL=http://api.anthropic.com timeout 90 teumi --verbose "say hi" 2>&1 | tail -6'
+  run curl_http 'curl -sS -w "\n%{http_code}\n" -X POST http://api.anthropic.com/v1/messages -H "content-type: application/json" -d "{}" | tail -c 300'
+  run teumi 'cd /tmp && timeout 90 teumi --verbose "say hi" 2>&1 | tail -3'
+  run teumi_http 'cd /tmp && ANTHROPIC_BASE_URL=http://api.anthropic.com timeout 90 teumi --verbose "say hi" 2>&1 | tail -3'
   rpc stop '{}' >/dev/null || true
 fi
 printf '{"workspace":"%s","start":%s,"start_status":%s,"cases":[%s]}\n' "$ws" "$startbody" "$startcode" "$(IFS=,; echo "${results[*]}")"
