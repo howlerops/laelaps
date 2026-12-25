@@ -210,3 +210,7 @@ required-features = ["live"]
 [[test]]
 name = "ui_profile"
 required-features = ["live"]
+
+[[test]]
+name = "ideas"
+required-features = ["live"]

@@ -101,6 +101,8 @@ build = { cwd = "../a2a-worker", command = "env ${HUB_WASM_TARGET_DIR:+CARGO_TAR
 # the forwarded request's Host).
 [env.production.vars]
 HUB_PUBLIC_URL = "https://laelaps.howlerops.com"
+# Ideas (IDEA-001, crates/hub/src/ideas): "1" turns them on. Off, every /v1/ideas route is a 404.
+IDEAS = "0"
 
 [[env.production.durable_objects.bindings]]
 name = "THREAD"
