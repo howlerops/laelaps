@@ -46,6 +46,7 @@ start=$(jq -nc --arg image "$DIGEST" --arg inst "$INSTANCE" '{image:$image,insta
 startcode=$(rpc start "$start")
 startbody=$(jq -c '.error // .value' "$body")
 if [[ "$startcode" == 200 ]]; then
+  run agents 'sm --version && teumi --version && claude --version'
   run curl 'curl -sS -o /dev/null -w "%{http_code} %{http_version}\n" -X POST https://api.anthropic.com/v1/messages -H "content-type: application/json" -d "{}"'
   run curl_http 'curl -sS -w "\n%{http_code}\n" -X POST http://api.anthropic.com/v1/messages -H "content-type: application/json" -d "{}" | tail -c 300'
   run teumi 'cd /tmp && timeout 90 teumi --verbose "say hi" 2>&1 | tail -3'

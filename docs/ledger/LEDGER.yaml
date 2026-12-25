@@ -9997,6 +9997,33 @@ items:
       - 'cd workers/workspace && npm run typecheck && npx vitest run'
     evidence: 'Probe runs 51731690147, 51734004279, 51735416491 (image 2026.12.24-01045439d779): curl and Node reach api.anthropic.com over the intercept; Teumi fails right after TCP connect with every CA setup (SSL_CERT_FILE, a full bundle, SSL_CERT_DIR); openssl with every TLS 1.2/1.3 hello variant verifies; Teumi over plain HTTP reaches Anthropic. Unit tests for the env and the upgrade.'
 
+  - id: M4-001f
+    title: 'The newest workspace image becomes the default by itself once deployed and checked in a throwaway workspace, with a way back to an earlier one'
+    milestone: M4
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M4-001e, M4-014c]
+    paths:
+      - '.github/workflows/promote-image.yml'
+      - '.github/workflows/sandbox-spike.yml'
+      - '.github/workflows/workspace-image.yml'
+      - 'workers/workspace/scripts/promote-image.sh'
+      - 'workers/workspace/scripts/test-promote-image.sh'
+      - 'workers/workspace/scripts/image-check.sh'
+      - 'workers/workspace/scripts/egress-probe.sh'
+      - 'docs/ops/hub.md'
+    acceptance:
+      - 'After a successful deploy-workspace run on main, promote-image picks the newest registered version; nothing happens when it is already every org''s default or failed a check before'
+      - 'It is checked in a preview workspace (sandbox-spike image-check, called as a reusable workflow): start, sm/teumi/claude --version, curl over HTTPS and the plain-HTTP leg, Teumi over the leg; only then does every org get it as the default in one UPDATE with an image.default audit row'
+      - 'A failed check records image.check_failed and leaves the default; a hand run with tag (and check off) sets an earlier version back'
+      - 'Tags reach SQL only after matching YYYY.MM.DD-<12 hex>'
+    verify:
+      - 'bash workers/workspace/scripts/test-promote-image.sh'
+    evidence: 'test-promote-image.sh against the hub schema in SQLite: pick, skip after a failed check, promote for every org with audit rows, nothing to do after, the way back, a bad tag refused. image-check.sh passes on the 2026.12.25-218e59b8b621 probe output and fails when Teumi cannot connect.'
+
   - id: M4-015a
     title: 'Delete a task from its own screen: confirm first, its agent stopped, and its own cloud copy removed with it when nothing else uses that copy'
     milestone: M4
