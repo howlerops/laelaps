@@ -11,9 +11,10 @@ use crate::threads::ApiError;
 use crate::workspace_do::credential::sandbox_machine_id;
 
 /// Whether tasks in a workspace that can push to a public (or unknown) repo also run without
-/// questions. Off: only workspaces whose repos are all private, or that have no GitHub
-/// credential, do.
-pub const ON_PUBLIC_REPOS: bool = false;
+/// questions. On (Jacob, Dec 25: "All repos", "Really whatever is connected"), with the
+/// credential check on commits and pushes (M4-014d). Off: only workspaces whose repos are all
+/// private, or that have no GitHub credential, do.
+pub const ON_PUBLIC_REPOS: bool = true;
 
 /// The mode a cloud workspace's task gets when it names none.
 pub fn mode_for(public_repos: bool) -> &'static str {
@@ -63,8 +64,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_workspace_that_can_push_to_a_public_repo_asks_and_a_private_one_does_not() {
-        assert_eq!(mode_for(true), "default");
+    fn every_cloud_workspace_asks_no_questions() {
+        assert!(ON_PUBLIC_REPOS);
+        assert_eq!(mode_for(true), "bypassPermissions");
         assert_eq!(mode_for(false), "bypassPermissions");
     }
 }

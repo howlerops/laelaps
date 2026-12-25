@@ -1204,5 +1204,9 @@ fn a_workspace_whose_repos_are_all_private_is_marked_so() {
         hub::workspaces::no_questions::mode_for(false),
         "bypassPermissions"
     );
-    assert_eq!(hub::workspaces::no_questions::mode_for(true), "default");
+    // Every connected repo gets no questions (ON_PUBLIC_REPOS), public ones too.
+    assert_eq!(
+        hub::workspaces::no_questions::mode_for(true),
+        "bypassPermissions"
+    );
 }
