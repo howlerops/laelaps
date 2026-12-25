@@ -3,7 +3,8 @@ name: promote-image
 # M4-001f: the newest workspace image becomes every org's default by itself. After each
 # successful deploy-workspace run on main (which makes the newly registered image startable) it:
 #
-# 1. picks the newest registered version (image_versions, by created_at). Nothing to do when it
+# 1. picks the newest version registered before the triggering deploy began (image_versions, by
+#    created_at), so production can already start it. Nothing to do when it
 #    is already every org's default, or when an earlier check of it failed (an
 #    `image.check_failed` audit row), so a broken image is checked once, not after every deploy;
 # 2. checks it in a throwaway preview workspace (sandbox-spike.yml, spike `image-check`): it
@@ -68,6 +69,9 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           WANT: ${{ inputs.tag }}
+          # Only versions registered before the deploy that triggered this run began: their
+          # images were in the registry when it collected digests, so production can start them.
+          DEPLOYED_BY: ${{ github.event.workflow_run.run_started_at }}
           CHECK: ${{ github.event_name == 'workflow_dispatch' && inputs.check == false && 'false' || 'true' }}
         run: bash scripts/promote-image.sh pick
   check:

@@ -10048,7 +10048,7 @@ items:
       - 'workers/workspace/scripts/egress-probe.sh'
       - 'docs/ops/hub.md'
     acceptance:
-      - 'After a successful deploy-workspace run on main, promote-image picks the newest registered version; nothing happens when it is already every org''s default or failed a check before'
+      - 'After a successful deploy-workspace run on main, promote-image picks the newest version registered before that deploy began (so production can start it); nothing happens when it is already every org''s default or failed a check before'
       - 'It is checked in a preview workspace (sandbox-spike image-check, called as a reusable workflow): start, sm/teumi/claude --version, curl over HTTPS and the plain-HTTP leg, Teumi over the leg; only then does every org get it as the default in one UPDATE with an image.default audit row'
       - 'A failed check records image.check_failed and leaves the default; a hand run with tag (and check off) sets an earlier version back'
       - 'Tags reach SQL only after matching YYYY.MM.DD-<12 hex>'
