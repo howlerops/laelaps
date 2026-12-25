@@ -34,7 +34,9 @@ import { answered, computer, go, isAdmin, isCloudId, listedAt, listError, loaded
 import { Approval } from "./Approval";
 import { lastTask, openTask } from "./draft";
 import { ModHomeSections, ModTrailing } from "./Mods";
+import { IdeasLink } from "./Ideas";
 import { computerLine } from "./Setup";
+import { ideaWaits } from "../transcript";
 
 const who = () => session()?.user?.display_name ?? "You";
 const org = () => session()?.org?.name ?? "";
@@ -292,6 +294,7 @@ export function HomeSidebar(props: { onPalette: () => void; onSignOut: () => voi
               <Text class="text-row font-medium text-foreground">New task</Text>
             </BaseButton>
           </If>
+          <IdeasLink />
         </View>
       }
       footer={
@@ -380,9 +383,16 @@ function WaitingCard(props: { thread: ThreadRow }) {
         <Meta>{[placeOf(props.thread.machine_id), age(props.thread.updated_at)].filter(Boolean).join(" · ")}</Meta>
       </View>
       <Each of={props.thread.pending_interrupts ?? []} key={(i) => i.interrupt_id}>
-        {(interrupt) => (
-          <Approval threadId={props.thread.thread_id} interruptId={interrupt().interrupt_id} title={interrupt().title ?? "The agent asks"} options={interrupt().options} />
-        )}
+        {(interrupt) =>
+          ideaWaits(interrupt().title) ? (
+            <View class="flex-row items-center gap-3">
+              <Text class="flex-1 text-body text-foreground">{ideaWaits(interrupt().title)}</Text>
+              <Button size="sm" label="Look and answer" onPress={() => go({ name: "thread", id: props.thread.thread_id })} />
+            </View>
+          ) : (
+            <Approval threadId={props.thread.thread_id} interruptId={interrupt().interrupt_id} title={interrupt().title ?? "The agent asks"} options={interrupt().options} />
+          )
+        }
       </Each>
     </View>
   );
@@ -461,6 +471,7 @@ export function PhoneHome(props: { onSignOut: () => void }) {
           <If when={isAdmin()}>
             <TaskBox placeholder="What should we work on?" />
           </If>
+          <IdeasLink />
           <Each of={homeGroups()}>
             {(id) =>
               id() === "machines" ? (
