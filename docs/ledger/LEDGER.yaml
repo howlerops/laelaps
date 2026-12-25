@@ -9991,6 +9991,38 @@ items:
       - 'cd ui && nsh test tests/mark.test.tsx && nsh test tests/mark.test.tsx --target tui'
     evidence: 'PR ui/laelaps-mark'
 
+  - id: IDEA-001
+    title: 'Ideas are kept: a page of words per idea, every version saved, of two saves from one version the second refused with both wordings readable, and deleting for good'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M2-004a, M2-016]
+    paths:
+      - 'crates/hub/src/ideas/**'
+      - 'crates/hub/migrations/0053_ideas.sql'
+      - 'crates/hub/src/db/mod.rs'
+      - 'crates/hub/src/a2a/forward.rs'
+      - 'crates/hub/src/worker.rs'
+      - 'crates/hub/tests/ideas.rs'
+      - 'crates/a2a-worker/wrangler.toml'
+      - '.github/workflows/rust.yml'
+      - 'docs/specs/client-api.md'
+      - 'docs/ops/hub.md'
+    acceptance:
+      - 'Of two saves from the same version, also at the same moment, one becomes the next version; the other is 409 and its words are kept as a version without a number; both read back to the letter'
+      - 'Another org''s idea, its versions and a save to it are 404 and store nothing; without a session 401; a viewer reads and does not write; member, admin and owner write the same'
+      - 'The table refuses to change a version; a retried create or save makes nothing twice'
+      - 'A member deletes the words of one version, or an idea with all of them: no table holds the text after, who and when stays, the number is not used again, and no late retry brings it back; the last wording left goes only with its idea'
+      - 'Off, and 404, unless IDEAS is "1" on the A2A Worker (production: "0"); the hub''s bundle only gains the forward'
+    verify:
+      - 'cargo test -p hub ideas'
+      - 'bash scripts/hub-test.sh ideas'
+      - 'HUB_DEV_FIXTURES=0 bash scripts/hub-test.sh ideas'
+    evidence: 'CI of the pull request'
+
   - id: M4-014b
     title: 'A task whose agent does not start in time ends with an error that says so, and the task header never shows its raw id'
     milestone: M4
@@ -10126,3 +10158,29 @@ items:
     verify:
       - 'cd workers/workspace && npm run typecheck && npx vitest run'
     evidence: 'pushguard.test.ts on real git receive-pack bodies (test/make-packs.sh, a made-up token): a clean push with .gitignore/.github/.claude passes and reaches upstream byte for byte; a token in a new file, in a REF_DELTA of a thin pack and in an OFS_DELTA pack, and a .env file, are refused before anything is sent, the log holding the kind and no value; an API write with a token refused; an unreadable push refused; off lets it through. The hook was run against a scratch repo: clean commit, token refused, .env refused, off, the repo''s own hook still runs.'
+  - id: M0-011c
+    title: 'A sleeping workspace wakes again: sleep folders made before restores, one retry, the reason recorded, and a sleep-and-wake step in the image check'
+    milestone: M0
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M0-011, M1A-010b, M4-001f]
+    paths:
+      - 'workers/workspace/src/core.ts'
+      - 'workers/workspace/test/sleep.test.ts'
+      - 'workers/workspace/scripts/wake-probe.sh'
+      - 'workers/workspace/scripts/image-check.sh'
+      - '.github/workflows/sandbox-spike.yml'
+      - 'crates/hub/src/workspace_do/credential.rs'
+      - 'crates/hub/tests/workspace_credential.rs'
+    acceptance:
+      - 'Wake makes every SLEEP_DIRS folder (SLEEP_PREPARE_SCRIPT) after the start and before the first restore; a failure there stops the container again and leaves the workspace asleep with its backups'
+      - 'The hub tries a failed wake once more; a second failure revokes the new credential and records workspace.wake_failed with the code, one line of the reason and attempts 2'
+      - 'The image check runs wake-probe.sh (sleep after 5 s idle, a runner-mode wake, the files back) and fails the image if it does not wake'
+    verify:
+      - 'cd workers/workspace && npm run typecheck && npx vitest run'
+      - 'cargo test -p hub --test workspace_credential'
+      - 'sandbox-spike wake-probe on the branch'
+    evidence: 'Jacob''s follow-up on Dec 25 19:12Z woke the workspace just-di-a-simple-init and the wake failed 34 s later; the machine credential was revoked and the task stayed Working. wake-probe on the preview Worker with image 2026.12.25-72383781e9ea reproduced it: every backup was made, the wake restored seven folders and failed on the eighth with ENOENT restore /home/harness/.config/laelaps/claude-driven, a folder whose parent the image does not have (claude-driven joined SLEEP_DIRS on Dec 24, M4-009e). So every workspace that has slept since then fails to wake; its backups are intact.'
