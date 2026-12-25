@@ -1384,6 +1384,7 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
 | `Presence`                                        | hub        | Machine DO presence change                                                                                            |
 | `Custom{pr_opened}`                               | runner     | a cloud workspace's runner opened a pull request (M6-001, §5.2d)                                                      |
 | `Custom{pr_failed}`                               | runner     | a cloud workspace's runner could not push or open a repo's pull request (M1A-017a, turn-event.md §4.8)                |
+| `Custom{pr_unchanged}`                            | runner     | a cloud workspace's run left a repo with nothing to review, so no pull request (M7-012e, turn-event.md §4.8)          |
 | everything else                                   | runner     | mapped from ACP (turn-event.md §4)                                                                                    |
 
 The runner therefore does **not** emit `UserMessage` for a `prompt` or `dispatch` command; it

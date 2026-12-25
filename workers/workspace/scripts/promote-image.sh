@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # promote-image.yml's steps (M4-001f), against the hub's D1 with wrangler:
 #
-#   promote-image.sh pick      # WANT (a tag, or empty for the newest), CHECK (true|false):
+#   promote-image.sh pick      # WANT (a tag, or empty for the newest), CHECK (true|false),
+#                              # DEPLOYED_BY (ISO time: only versions registered before it):
 #                              # writes tag, digest and check to $GITHUB_OUTPUT, or nothing
 #   promote-image.sh promote   # TAG: every org's default, with an image.default audit row
 #   promote-image.sh failed    # TAG: an image.check_failed audit row, default unchanged
@@ -33,7 +34,14 @@ case "${1:-}" in
       tag_ok "$want" || fail "tag must be YYYY.MM.DD-<12 hex>"
       rows=$(query "SELECT tag, digest FROM image_versions WHERE tag = '$want' LIMIT 1")
     else
-      rows=$(query "SELECT tag, digest FROM image_versions ORDER BY created_at DESC, tag DESC LIMIT 1")
+      before="${DEPLOYED_BY:-}"
+      where=""
+      if [ -n "$before" ]; then
+        [[ "$before" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z$ ]] ||
+          fail "DEPLOYED_BY must be an ISO UTC time"
+        where="WHERE created_at <= '$before' "
+      fi
+      rows=$(query "SELECT tag, digest FROM image_versions ${where}ORDER BY created_at DESC, tag DESC LIMIT 1")
     fi
     tag=$(printf '%s' "$rows" | jq -r '.[0].tag // empty')
     digest=$(printf '%s' "$rows" | jq -r '.[0].digest // empty')
