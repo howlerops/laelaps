@@ -1,5 +1,7 @@
 //! The bridge loop: commands in, ACP traffic in, TurnEvents out.
 
+use std::time::Duration;
+
 use std::path::PathBuf;
 use std::sync::{Arc, PoisonError};
 
@@ -295,7 +297,13 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
         self.store.upsert_task(&task_id, &thread_id, "running")?;
         self.emit(&thread_id, events).await?;
 
-        if let Some(error) = self.ensure_agent().await? {
+        let limit = self.config.start_timeout;
+        let deadline = tokio::time::Instant::now() + limit;
+        let started = match tokio::time::timeout_at(deadline, self.ensure_agent()).await {
+            Ok(started) => started?,
+            Err(_) => return self.start_timed_out(&thread_id, limit).await,
+        };
+        if let Some(error) = started {
             return self
                 .fail_task(
                     &thread_id,
@@ -305,11 +313,16 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
                 .await;
         }
         let mcp_servers = self.mcp_servers_for(&thread_id);
-        let attached = match self
-            .reattacher
-            .attach(&self.client, &thread_id, &harness, &cwd, &mcp_servers)
-            .await
-        {
+        let attaching = tokio::time::timeout_at(
+            deadline,
+            self.reattacher
+                .attach(&self.client, &thread_id, &harness, &cwd, &mcp_servers),
+        )
+        .await;
+        let Ok(attaching) = attaching else {
+            return self.start_timed_out(&thread_id, limit).await;
+        };
+        let attached = match attaching {
             Ok(attached) => attached,
             Err(error) => {
                 let code = match &error {
@@ -675,6 +688,24 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
             }
         };
         self.emit(thread_id, events).await
+    }
+
+    /// The agent did not start or give the task a session within `limit` (M4-014b).
+    async fn start_timed_out(
+        &mut self,
+        thread_id: &str,
+        limit: Duration,
+    ) -> Result<(), BridgeError> {
+        tracing::warn!(%thread_id, "the agent did not start in time");
+        self.fail_task(
+            thread_id,
+            "start_timeout",
+            &format!(
+                "the agent did not start within {} seconds; check its sign-in and network, then try again",
+                limit.as_secs()
+            ),
+        )
+        .await
     }
 
     async fn fail_task(
