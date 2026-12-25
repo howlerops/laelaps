@@ -100,7 +100,7 @@ The agent registry (client-api.md §5.16, M2-004) also runs there. It is the onl
 that fetches URLs an admin gives: outside agents' cards and key sets, after asking
 `cloudflare-dns.com` (DNS-over-HTTPS) where each name points. Nothing to configure.
 
-## Workspace image versions (M4-001, M4-001c, M4-001e)
+## Workspace image versions (M4-001, M4-001c, M4-001e, M4-001f)
 
 How a new version of the workspace image becomes startable:
 
@@ -144,7 +144,18 @@ How a new version of the workspace image becomes startable:
    test-register-image-ci.sh` tests it with fakes and the real schema in SQLite (run by both
    workflows). Unlike `POST /v1/images`, it does not make an org's first version its default, and
    does not enforce the 1,000-versions-per-org cap.
-4. **Make it the default, in the app.** Settings > Organization > **Workspace image** (owners and
+4. **Made the default by itself** (M4-001f). When a deploy-workspace run on `main` succeeds,
+   [`promote-image.yml`](../../.github/workflows/promote-image.yml) picks the newest registered
+   version (`workers/workspace/scripts/promote-image.sh pick`). If it is not yet every org's
+   default and has not failed a check before, it checks it in a throwaway preview workspace
+   (sandbox-spike `image-check`: the workspace starts, `sm`, `teumi` and `claude` run, curl and
+   Teumi reach api.anthropic.com with a placeholder key) and then makes it the default for every
+   org in one statement with an `image.default` audit row (`by: "promote-image"`). A failed check
+   records `image.check_failed` and leaves the default alone; that version is not checked again
+   unless a hand run names it. **The way back:** run promote-image by hand (Actions, Run
+   workflow) with `tag` set to an earlier version and `check` off. Running workspaces keep their
+   image either way. `test-promote-image.sh` tests the SQL against the real schema in SQLite.
+5. **Make it the default, in the app.** Settings > Organization > **Workspace image** (owners and
    admins) shows the default tag and, when a newer version is registered (`GET /v1/images`,
    newest first), **Make newest the default** (`POST /v1/images/{tag}/default`). New workspaces
    start it; running ones keep theirs. It can start once the deploy-workspace run that the push
@@ -294,6 +305,16 @@ excludes that path). Someone whose profile makes the app unusable opens the
 web app with `?safe` and resets it, or runs `laelaps ui reset`; from `crates/hub` an operator can do the
 same for a user id (`wrangler d1 execute DB --remote --env production --command "DELETE FROM
 ui_profiles WHERE user_id = '…'"`), which sends that person's apps back to the defaults.
+
+Ideas (client-api.md §5.21, migration 0053 `ideas` and `idea_versions`): off until `IDEAS = "1"` is set
+in `[env.production.vars]` of `crates/a2a-worker/wrangler.toml` and deployed; every `/v1/ideas` route is
+a `404` until then. Turning it off again hides the ideas
+and keeps them.
+A person deletes the words of one version, or a whole idea, with the `DELETE` routes; the row stays with
+who did it and when, and the table refuses any other change (triggers `idea_versions_only_wiped` and
+`idea_versions_no_delete`). D1 Time Travel can still bring deleted words back for 30 days (7 on
+the free plan), and an export to R2 ([dr.md](dr.md)) for as long as it is kept. A restore from either
+undoes the deletion, so delete them again after one.
 
 Then set the secrets below. Recovery: [dr.md](dr.md). Alerts: [alerts.md](alerts.md).
 

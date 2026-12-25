@@ -960,7 +960,10 @@ fn agents_signed_in_in_a_workspace_keep_their_state_in_the_harness_home_and_neve
         (
             "teumi",
             "/usr/local/bin/teumi",
-            vec![("TEUMI_DEFAULT_PROVIDER", "chatgpt")],
+            vec![
+                ("TEUMI_DEFAULT_PROVIDER", "chatgpt"),
+                ("ANTHROPIC_BASE_URL", harness::TEUMI_ANTHROPIC_BASE_URL),
+            ],
         ),
     ] {
         let found = Found {
@@ -1160,10 +1163,25 @@ fn with_a_claude_api_key_at_the_edge_omp_and_teumi_run_claude_models_on_it_and_n
             .into_iter()
             .chain(harness::ANTHROPIC_OVERRIDE_ENV)
         {
+            if removed == "ANTHROPIC_BASE_URL" && std::ptr::eq(env, &teumi_env) {
+                continue;
+            }
             assert!(
                 env.contains(&(removed.to_owned(), None)),
                 "{removed}: {env:?}"
             );
+        }
+        // The only endpoint left is the runner's own: Teumi's plain-HTTP leg to the outbound
+        // handler (M4-014c); omp keeps none.
+        let base = env
+            .iter()
+            .filter(|(k, v)| k == "ANTHROPIC_BASE_URL" && v.is_some())
+            .map(|(_, v)| v.clone())
+            .collect::<Vec<_>>();
+        if std::ptr::eq(env, &teumi_env) {
+            assert_eq!(base, [Some(harness::TEUMI_ANTHROPIC_BASE_URL.to_owned())]);
+        } else {
+            assert!(base.is_empty(), "{env:?}");
         }
         assert!(env.contains(&(
             "CLAUDE_CONFIG_DIR".to_owned(),

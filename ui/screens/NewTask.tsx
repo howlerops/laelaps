@@ -9,7 +9,7 @@
 // page says its place. The hub enforces every rule; the page shows its refusals in its own words.
 
 import type { JSX } from "nsh";
-import { computed, effect, signal, Storage, Text, View } from "nsh";
+import { computed, effect, signal, Storage, Text, untracked, View } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import { Button, Field, Icon, ListGroup, ListRow, Meta, PaneBody, PaneHeader } from "../components";
 import {
@@ -27,15 +27,15 @@ import {
   saveClaudeKey,
   type SigninKind,
   type Signins,
-  startedNote,
   takesClaudeKey,
   usesClaudeKey,
   type WorkspaceBody,
   workspaceBody,
 } from "../hub";
 import { branchChoices, filterRepos, findRepo, type GithubRepo, listBranches, repoLine, type RepoList } from "../repos";
-import { cloud, go, LAST_LOGIN_KEY, refresh, refreshCloud, workspaceNote } from "../store";
-import { copyName, draft, formOf, freeName, keepLastTask, makeRow, nameFrom, type RepoRow, resetForm, setForm, takeOpening } from "./draft";
+import { cloud, go } from "../store";
+import { copyName, draft, formOf, freeName, makeRow, misplacedCommand, nameFrom, type RepoRow, resetForm, setForm, takeOpening } from "./draft";
+import { launch, launchError } from "./Starting";
 import { DRAFT_KEY, failure, GithubActions, KIND_ACTION, KIND_NAME, SigninButton, SigninNotes, SigninRows, type SigninState, useSignins } from "./signins";
 
 /** Repos offered while what is typed is not one of them, and branches offered. */
@@ -89,7 +89,9 @@ export function NewTask() {
   const { name, rows, prompt, agent, claudeKey, forkFrom } = draft;
   /** A full copy (M4-013a) of one with repos keeps those: their clones come with its files. */
   const ownRepos = () => !!forkFrom() && (cloud().find((w) => w.workspace_id === forkFrom())?.repos ?? []).length > 0;
-  const message = signal("");
+  /** A start that came back refused says why here, once. */
+  const message = signal(untracked(launchError));
+  launchError.set("");
   const busy = signal(false);
   /** Started from the home's box: begins by itself once the sign-ins and the repo are known. */
   const auto = signal(opening.start);
@@ -207,35 +209,16 @@ export function NewTask() {
     if (states.some(([, state]) => state === "unknown")) return "unknown";
     return "off";
   };
-  /** Sends the create and opens the workspace (a 429: says its place here). */
+  /** Opens the task's page at once and sends the create from there (Starting.tsx); a refusal or a
+   * 429 comes back here, with the form as it was. */
   const create = async (body: WorkspaceBody) => {
     message.set("");
     busy.set(true);
-    try {
-      const result = await createWorkspace(body);
-      if (body.login_from) await Storage.setItem(LAST_LOGIN_KEY, body.login_from);
-      const id = result.workspace?.workspace_id;
-      if (id) {
-        keepLastTask(formOf());
-        resetForm();
-        // Its task, once there is one; else the copy's own page says where it stands.
-        const thread = result.kind === "started" && !result.launch_error ? (result.thread_id ?? "") : "";
-        if (thread) {
-          await Promise.all([refresh(), refreshCloud()]);
-          go({ name: "thread", id: thread });
-          return;
-        }
-        workspaceNote.set({ id, text: startedNote(result) });
-        go({ name: "workspace", id });
-        return;
-      }
-      message.set(startedNote(result));
-    } catch (error) {
+    await launch(body, (error) => {
       // The copy to start from was stopped, not asleep: its files went with it.
       const gone = !!body.fork_from && error instanceof ApiError && error.status === 409 && /cannot copy the workspace's files/.test(error.message);
-      if (s.isAlive()) message.set(gone ? `Couldn't copy ${copyName(body.fork_from)}'s files. If it was stopped, they are gone: open Copy of and start clean instead.` : failure(error));
-    }
-    if (s.isAlive()) busy.set(false);
+      return gone ? `Couldn't copy ${copyName(body.fork_from)}'s files. If it was stopped, they are gone: open Copy of and start clean instead.` : failure(error);
+    });
   };
   const submit = async () => {
     if (busy()) return;
@@ -329,6 +312,9 @@ export function NewTask() {
             class="min-h-24 flex-1 text-body leading-[1.5] text-foreground placeholder:text-muted-foreground max-wide:text-input"
           />
         </View>
+        <If when={misplacedCommand(prompt())}>
+          <Meta testID="command-hint">{`Commands like /${misplacedCommand(prompt())} only run when the task starts with them.`}</Meta>
+        </If>
 
         <View>
           <If when={!!forkFrom()}>

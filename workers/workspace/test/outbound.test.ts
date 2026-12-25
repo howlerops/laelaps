@@ -119,6 +119,48 @@ describe("handleEgress: hosts", () => {
   });
 });
 
+describe("handleEgress: plain HTTP to an upgraded host (M4-014c)", () => {
+  it("sends plain HTTP to api.anthropic.com on as HTTPS, headers and body kept", async () => {
+    const auth = "Bearer " + "sk-" + "ant-" + "oat01-" + "FAKE".repeat(4);
+    const { response, forwarded } = await run(
+      new Request("http://api.anthropic.com/v1/messages?beta=true", {
+        method: "POST",
+        headers: { authorization: auth, "content-type": "application/json" },
+        body: '{"model":"m"}',
+      }),
+      props([]),
+    );
+    expect(response.status).toBe(200);
+    expect(forwarded?.url).toBe("https://api.anthropic.com/v1/messages?beta=true");
+    expect(forwarded?.method).toBe("POST");
+    expect(forwarded?.headers.get("authorization")).toBe(auth);
+    expect(await forwarded?.text()).toBe('{"model":"m"}');
+  });
+
+  it("drops a port the sandbox named", async () => {
+    const { forwarded } = await run(new Request("http://api.anthropic.com:8080/v1/models"), props([]));
+    expect(forwarded?.url).toBe("https://api.anthropic.com/v1/models");
+  });
+
+  it("puts a workspace's Claude API key on the upgraded request", async () => {
+    const { forwarded } = await run(new Request("http://api.anthropic.com/v1/messages", { method: "POST", body: "{}" }));
+    expect(forwarded?.url).toBe("https://api.anthropic.com/v1/messages");
+    expect(forwarded?.headers.get("x-api-key")).toBe(FAKE_ANT);
+  });
+
+  it("leaves plain HTTP to other allowed hosts as it is", async () => {
+    const { forwarded } = await run(new Request("http://registry.npmjs.org/left-pad"));
+    expect(forwarded?.url).toBe("http://registry.npmjs.org/left-pad");
+  });
+
+  it("still refuses a host that is not allowed", async () => {
+    const p = { ...props(), allow: ["registry.npmjs.org"] };
+    const { response, sent } = await run(new Request("http://api.anthropic.com/v1/messages"), p);
+    expect(response.status).toBe(403);
+    expect(sent).toHaveLength(0);
+  });
+});
+
 describe("handleEgress: credentials", () => {
   it("injects the header for a matching host and path and drops the client's own", async () => {
     const { forwarded, logs } = await run(

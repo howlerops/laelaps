@@ -163,3 +163,15 @@ export function freeName(name: string, list: Pick<Workspace, "name">[]): string 
   while (names.has(`${name.toLowerCase()}-${n}`)) n += 1;
   return `${name}-${n}`;
 }
+
+/** A slash command typed after other words ("Just do a simple /init"): agents run one only when the
+ * task starts with it, so the page says so. "" when there is none, or the task starts with one. A
+ * path ("/usr/bin", "src/app") is not one. */
+export function misplacedCommand(prompt: string): string {
+  const text = prompt.trim();
+  if (!text || text.startsWith("/")) return "";
+  const found = /(?:^|\s)\/([a-z][a-z0-9-]{1,30})(?=$|[\s,.!?;:)])/i.exec(text);
+  if (!found) return "";
+  // "/init." at the very end is a command; "/etc/hosts" is a path (the look-ahead stops at "/").
+  return found[1]!.toLowerCase();
+}

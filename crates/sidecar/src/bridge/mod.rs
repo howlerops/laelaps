@@ -81,12 +81,16 @@ pub use self::io::{
     CommandFailure, CommandFeed, CommandSource, EventSink, IncomingCommand, MemoryCommands,
     MemorySink, Origin, SinkError, SinkItem,
 };
+pub use self::permission::auto_answer;
 use crate::acp::client::{AcpClient, ClientError, Transport};
 use crate::acp::reattach::Reattacher;
 use crate::store::{Store, StoreError};
 
 /// Default approval TTL (PLAN-v2 §4.1): 10 minutes.
 pub const DEFAULT_APPROVAL_TTL: Duration = Duration::from_secs(10 * 60);
+/// How long a task waits for its agent to start and give it a session before it fails with
+/// `start_timeout` (M4-014b): a stuck start shows as an error, not a spinner that never ends.
+pub const DEFAULT_START_TIMEOUT: Duration = Duration::from_secs(3 * 60);
 
 type McpFn = dyn Fn(&str, &McpCapabilities) -> Vec<McpServer> + Send + Sync;
 
@@ -120,6 +124,9 @@ pub struct Config {
     pub cwd: PathBuf,
     /// How long an interrupt waits for its answer.
     pub approval_ttl: Duration,
+    /// See [`DEFAULT_START_TIMEOUT`]: covers starting the agent and `session/new`, `resume` or
+    /// `load`, not the prompt itself.
+    pub start_timeout: Duration,
     /// How often overdue interrupts are looked for.
     pub expiry_check_interval: Duration,
     /// Most tasks (running or paused) at once; a `prompt` past it fails with `capacity`.
@@ -136,6 +143,12 @@ pub struct Config {
     /// or `session/load` and before its first prompt. A mode the agent does not advertise, or
     /// that it refuses, fails the task (`RunError`) instead of running in another mode.
     pub initial_mode: Option<String>,
+    /// Answers the agent's permission requests itself, with its allow option (once, else always),
+    /// and asks no one (M4-014a, a cloud workspace's no-questions default): no interrupt is
+    /// opened. A request with no allow option is still asked. With it, an [`Config::initial_mode`]
+    /// the agent does not offer is skipped instead of failing the task, since nothing is left
+    /// for that mode to ask.
+    pub auto_approve: bool,
     /// How user file parts are fetched and stored (see [`files`]). Defaults to the production
     /// policy; only a `test-support` build can construct the loopback one.
     pub file_policy: files::FilePolicy,
@@ -152,12 +165,14 @@ impl Config {
             agent_id: agent_id.into(),
             cwd: cwd.into(),
             approval_ttl: DEFAULT_APPROVAL_TTL,
+            start_timeout: DEFAULT_START_TIMEOUT,
             expiry_check_interval: Duration::from_secs(5),
             max_running_tasks: 32,
             mcp_servers: Vec::new(),
             thread_mcp_servers: HashMap::new(),
             mcp_provider: None,
             initial_mode: None,
+            auto_approve: false,
             file_policy: files::FilePolicy::default(),
         }
     }

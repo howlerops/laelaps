@@ -600,8 +600,16 @@ export function homeName(list: Workspace[]): string {
   return `${HOME_NAME}-${n}`;
 }
 
-/** `POST /v1/threads`: a new task in a running workspace, on its sandbox machine, in /workspace,
- * with `agent` (signed in there, or with a model key). Resolves to the thread's id. */
+/** Where a task in `w` starts (M4-016a, the hub's `task_path`): inside the repo when there is
+ * exactly one, else /workspace. */
+export function taskPath(w: Pick<Workspace, "repos">): string {
+  const dirs = (w.repos ?? []).map((r) => r.dir ?? "");
+  const dir = dirs.length === 1 ? dirs[0]! : "";
+  return dir && dir !== "." && dir !== ".." && /^[A-Za-z0-9._-]+$/.test(dir) ? `/workspace/${dir}` : "/workspace";
+}
+
+/** `POST /v1/threads`: a new task in a running workspace, on its sandbox machine, in its repo (one
+ * repo) or /workspace, with `agent` (signed in there, or with a model key). Resolves to the thread's id. */
 export async function startTask(w: Workspace, agent: AgentId, prompt: string): Promise<string> {
   const text = prompt.trim();
   if (!w.machine_id) throw new ApiError(0, { error: "no_machine", message: "This workspace has no sandbox machine yet." });
@@ -610,7 +618,7 @@ export async function startTask(w: Workspace, agent: AgentId, prompt: string): P
     body: {
       machine_id: w.machine_id,
       agent,
-      workspace: { path: "/workspace", spawn: "same_dir" },
+      workspace: { path: taskPath(w), spawn: "same_dir" },
       prompt: { parts: [{ type: "text", text }] },
     },
     key: true,

@@ -165,7 +165,7 @@ pub fn add_note(resync: &Resync, command: &mut IncomingCommand) {
         _ => return,
     };
     if let Some(note) = resync.note_for(thread_id) {
-        parts.insert(0, ContentPart::Text { text: note });
+        ContentPart::insert_note(parts, note);
     }
 }
 

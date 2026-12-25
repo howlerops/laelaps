@@ -302,6 +302,9 @@ event. Known names:
   scheme and host and every token- or key-shaped word replaced by `[redacted]`
   (`sidecar::repo::pr::failure_reason`). Never a token, a credentialed URL or a stderr dump. The
   hub stores it like any event; it records no link and sends no notification for it.
+- `pr_unchanged` (M7-012e): a sandbox runner's run finished with nothing ahead of the base in one
+  repo (`PrOutcome::Unchanged`), so no pull request: the task's page says so. Thread-scoped like
+  `pr_opened`. `value`: `{task_id, repo: "owner/name"}`. Stored like any event.
 - `checkpoint_failed` (M1A-012): a sandbox runner could not checkpoint a settled turn (the
   shadow commit, the hub's backup, or both). `value`: `{task_id, turn, label, message}`. The
   turn itself is unaffected.

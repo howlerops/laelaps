@@ -42,6 +42,7 @@ import { Session } from "./screens/Session";
 import { Settings } from "./screens/Settings";
 import { Terminal } from "./screens/Terminal";
 import { NewTask } from "./screens/NewTask";
+import { Starting } from "./screens/Starting";
 import { Computer, Setup } from "./screens/Setup";
 import { WorkspacePage, Workspaces } from "./screens/Workspaces";
 import { ResetDialog, SafeBanner } from "./screens/Customize";
@@ -115,6 +116,7 @@ function Page() {
   if (r.name === "settings") return <Settings onSignOut={signOutNow} />;
   if (r.name === "workspaces") return <Workspaces />;
   if (r.name === "new-workspace") return <NewTask />;
+  if (r.name === "starting") return <Starting />;
   if (r.name === "setup") return <Setup />;
   if (r.name === "computer") return <Computer />;
   if (r.name === "workspace") return <WorkspacePage id={r.id} />;
