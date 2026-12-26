@@ -13,7 +13,7 @@ const here = (id: string) => recording()?.idea === id;
 export function RecordButton(props: { id: string }) {
   void askRecorder();
   return (
-    <If when={!!records() && !recording() && !unsaved()}>
+    <If when={!!records() && !recording() && unsaved()?.idea !== props.id}>
       <Button testID="record" size={isWide() ? "sm" : "md"} label="Record" accessibilityLabel="Record a talk" onPress={() => void startRecording(props.id)} />
     </If>
   );
@@ -21,10 +21,11 @@ export function RecordButton(props: { id: string }) {
 
 /** What went wrong with the last recording, if anything did. */
 export function RecordNote(props: { id: string }) {
+  const text = () => (unsaved()?.idea === props.id ? unsaved()!.text : recorderNote().idea === props.id ? recorderNote().text : "");
   return (
-    <If when={recorderNote().idea === props.id && !!recorderNote().text}>
+    <If when={!!text()}>
       <View class="gap-2 py-1">
-        <Meta testID="record-note">{recorderNote().text}</Meta>
+        <Meta testID="record-note">{text()}</Meta>
         <If when={unsaved()?.idea === props.id}>
           <View class="flex-row flex-wrap items-center gap-2">
             <Button testID="record-again" variant="primary" size={isWide() ? "sm" : "md"} label="Try again" onPress={() => void saveAgain()} />
