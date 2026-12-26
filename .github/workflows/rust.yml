@@ -22,6 +22,19 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Teumi for the scripted AGENTS.md test (the image's pinned release, tests/teumi_scripted.rs)
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^ARG TEUMI_VERSION=//p' images/workspace/Dockerfile)
+          sha=$(sed -n 's/^ARG TEUMI_SHA256=//p' images/workspace/Dockerfile)
+          dir="$RUNNER_TEMP/teumi"
+          mkdir -p "$dir"
+          curl -fsSLo "$dir/teumi.tar.gz" "https://github.com/howlerops/teumi/releases/download/v${version}/teumi-x86_64-unknown-linux-gnu.tar.gz"
+          echo "${sha}  $dir/teumi.tar.gz" | sha256sum -c -
+          tar -xzf "$dir/teumi.tar.gz" -C "$dir" teumi
+          bin="$dir/teumi"
+          "$bin" --version
+          echo "TEUMI_BIN=$bin" >> "$GITHUB_ENV"
       - run: cargo test --workspace
       - name: Hub and Flow DO Workers build for wasm32
         run: cargo build -p hub -p flows-worker --target wasm32-unknown-unknown

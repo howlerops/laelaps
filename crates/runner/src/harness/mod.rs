@@ -55,7 +55,7 @@ pub struct Harness {
 ///   checked 2026-12-15 (M7-001): `protocolVersion: 1`, loadSession, session list/fork/resume/
 ///   close, MCP http+sse. It is first in the table, so `sm` picks it by default where it is
 ///   installed and Teumi is not (plan rev 7, D1; Teumi first since M4-009f, [`default_found`]).
-/// - teumi (M4-009a): native `teumi acp` (Teumi 0.1.19, the `teumi` binary of the release's
+/// - teumi (M4-009a): native `teumi acp` (Teumi 0.1.20, the `teumi` binary of the release's
 ///   `teumi-x86_64-unknown-linux-gnu.tar.gz`; howlerops/teumi crates/teumi-cli `Command::Acp`,
 ///   "Agent Client Protocol server for editors: JSON-RPC over stdio"). Found from its source, not
 ///   yet checked against a running binary.
