@@ -1,16 +1,27 @@
-# Temporary, never merged: the recorder in a real Chrome.
+# Temporary, never merged: jumping in long recordings in a real Chrome.
 name: ideas-shots
 on: { push: { branches: [claude/ideas-shots] } }
 permissions: { contents: read }
 jobs:
   record:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - working-directory: shots-rec
         run: |
           npm init -y >/dev/null && npm i --no-audit --no-fund puppeteer-core >/dev/null
-          CHROME="$(command -v google-chrome)" node run.mjs
-          sudo apt-get install -y -qq ffmpeg >/dev/null 2>&1 || true
-          for f in out/*; do echo "== $f"; ffprobe -v error -show_entries format=format_name,duration:stream=codec_name,sample_rate,channels -of compact "$f" || true; done
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null 2>&1
+          mkdir -p long; D=2700
+          ffmpeg -v error -f lavfi -i "aevalsrc=0.4*sin(2*PI*(300*t+0.5*t*t)):s=48000:d=$D" -ar 48000 -ac 1 long/plain.wav
+          ff() { ffmpeg -v error -i long/plain.wav "$@"; }
+          ff -c:a libopus -b:a 48k -live 1 long/live.webm
+          ff -c:a libopus -b:a 48k long/cues.webm
+          ff -c:a libopus -b:a 48k -movflags +frag_keyframe+empty_moov+default_base_moof -frag_duration 3000000 -strict -2 long/fragments-opus.mp4
+          ff -c:a aac -b:a 64k -movflags +frag_keyframe+empty_moov+default_base_moof -frag_duration 3000000 long/fragments-aac.mp4
+          ff -c:a aac -b:a 64k long/memo-moov-last.m4a
+          ff -c:a libmp3lame -b:a 64k long/cbr.mp3
+          ff -c:a libmp3lame -q:a 6 -write_xing 0 long/vbr-bare.mp3
+          ff -c:a libmp3lame -q:a 6 long/vbr.mp3
+          ff -c:a libopus -b:a 48k long/plain.ogg
+          CHROME="$(command -v google-chrome)" node seek.mjs
