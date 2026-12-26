@@ -5,9 +5,12 @@
 //!
 //! - an image (`image/png`, `image/jpeg`, `image/gif`, `image/webp`) becomes an ACP `image`
 //!   block with the bytes base64-encoded, once its magic bytes match the declared type
-//!   ([`AttachmentError::ImageMismatch`] otherwise);
+//!   ([`AttachmentError::ImageMismatch`] otherwise), and made smaller when agents take none so
+//!   large ([`readable::fit`]);
 //! - any other file is written to `<workspace>/.sm/attachments/<sanitized name>` and the
-//!   prompt carries an `@.sm/attachments/<name>` reference, relative to the workspace.
+//!   prompt carries an `@.sm/attachments/<name>` reference, relative to the workspace. A PDF gets
+//!   `<name>.txt` beside it, with its words page by page, and the prompt says what is missing
+//!   ([`readable`]).
 //!
 //! Fetching is guarded:
 //!
@@ -44,6 +47,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 
+use super::readable;
 use crate::acp::fs::{FsError, Workspace};
 
 /// Default cap on one attachment (client-api.md §5.6: ≤ 20 MB).
@@ -242,6 +246,7 @@ async fn file_block(
                 name: name.to_owned(),
             });
         }
+        let (image, bytes) = readable::fit(image, bytes).await;
         return Ok(json!({
             "type": "image",
             "data": STANDARD.encode(&bytes),
@@ -249,7 +254,24 @@ async fn file_block(
         }));
     }
     let relative = store(name, &bytes, workspace).await?;
+    if is_pdf(mime_type, &bytes) {
+        let pdf = readable::pdf(bytes).await;
+        let beside = match readable::words(&pdf) {
+            Some(words) => {
+                Some(store(&format!("{relative}.txt"), words.as_bytes(), workspace).await?)
+            }
+            None => None,
+        };
+        let about = readable::about(&pdf, &relative, beside.as_deref());
+        return Ok(json!({ "type": "text", "text": about }));
+    }
     Ok(json!({ "type": "text", "text": format!("@{relative}") }))
+}
+
+/// Whether a file is a PDF, or says it is one.
+fn is_pdf(mime_type: &str, bytes: &[u8]) -> bool {
+    let mime = mime_type.split(';').next().unwrap_or_default().trim();
+    mime.eq_ignore_ascii_case("application/pdf") || bytes.starts_with(b"%PDF-")
 }
 
 /// The canonical image MIME type, if `mime_type` names one of the four image types ACP

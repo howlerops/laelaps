@@ -1361,7 +1361,7 @@ has the same rights over every idea of the org. Another org's idea is `404`.
 | `DELETE /v1/ideas/{id}/files/{file_id}` | `{id, deleted: true}`: hidden for 30 days; after that, or with `?for_good=1` once it is deleted, its bytes are gone (`409 not_deleted` before) |
 | `POST /v1/ideas/{id}/files/{file_id}/restore` | the file, back; `409 no_room` if the idea has 200 others |
 | `GET /v1/ideas/{id}/ask` | `{thread_id, computer, computers}`: the caller's conversation about it (IDEA-005) |
-| `POST /v1/ideas/{id}/ask` `{text, machine_id?, fresh?}` or `{split: talk_id}` | 202 `{thread_id, task_id, computer}`: the question is with the agent |
+| `POST /v1/ideas/{id}/ask` `{text, files?, machine_id?, fresh?}` or `{split: talk_id}` | 202 `{thread_id, task_id, computer}`: the question is with the agent |
 | `GET /v1/ideas/{id}/thoughts` | `{thoughts}`, the newest talk's first, in the order they were said (IDEA-006) |
 | `DELETE /v1/ideas/{id}/thoughts/{thought_id}` | `{id, deleted: true}` |
 | `DELETE /v1/ideas/{id}/talks/{talk_id}/thoughts` | takes all thoughts of a talk away, to split it afresh |
@@ -1431,6 +1431,12 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
     beside the idea's page, and whole on the task's own screen.
   - What a task was given stays in that task's log until the task is deleted, also when the wording
     it quotes is deleted from the idea.
+- **`files`** are the ids of up to three files on the idea, given to the agent with the question
+  (IDEA-021): PDFs, PNG, JPEG, GIF and WebP pictures, text and JSON; another kind is `400`, a file that
+  is gone `404`. They go as `file` parts behind the question, by their signed links, and the person's
+  computer gives the agent the words of a PDF page by page, saying which pages have none, and a picture
+  in a size it takes. `409 old_runner` when that computer's `laelaps` does not name the feature
+  `reads_files`. The agent is told the names of the idea's files, and opens none by itself.
 - **Thoughts** (IDEA-006): `{id, talk_id, talk_title, words, by, created_at_ms}`. An agent picks them
   by the numbers of the talk's sentences, and the hub copies the words, so they are the speaker's to
   the letter. A stretch of a talk is in one thought at most: splitting again adds only what is new,

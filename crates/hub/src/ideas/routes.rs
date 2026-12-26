@@ -211,7 +211,9 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
                 let key = header_of(&headers, "idempotency-key");
                 let question = body(req, READ_LIMIT, too_large).await?;
                 let threads = ThreadDo(&env);
-                writer.ask(&threads, id, key.as_deref(), &question).await
+                writer
+                    .ask(&threads, links, id, key.as_deref(), &question)
+                    .await
             }
             ("GET", ["", id, "talks"]) => talks::list(&db, &caller, id).await,
             ("POST", ["", id, "talks"]) => {

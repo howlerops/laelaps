@@ -1118,6 +1118,11 @@ fn computer(w: &World, owner: &Principal, id: &str, presence: &str, agents: &str
     ));
 }
 
+fn links() -> Result<files::Links, ApiError> {
+    let key = files::link_key(b"an attachment key of 32 bytes or more");
+    files::Links::new(&key, "https://hub.test".to_owned(), T0)
+}
+
 fn ask(
     w: &World,
     tasks: &Tasks,
@@ -1125,7 +1130,7 @@ fn ask(
     key: &str,
     body: Value,
 ) -> Result<Value, ApiError> {
-    block_on(writer(&w.db, by, T0 + 5).ask(tasks, &w.idea, Some(key), &map(body)))
+    block_on(writer(&w.db, by, T0 + 5).ask(tasks, links, &w.idea, Some(key), &map(body)))
 }
 
 /// The two parts of what was sent: the question, and what the hub added.
@@ -1141,9 +1146,98 @@ fn parts(sent: &(&'static str, String, Value)) -> (String, String) {
             .expect("text")
             .to_owned()
     };
-    assert_eq!(prompt["parts"].as_array().map(Vec::len), Some(2));
+    let others = prompt["parts"].as_array().expect("parts").iter().skip(2);
+    assert!(others.clone().all(|part| part["type"] == "file"));
     assert!(part(1).starts_with(ask::MARK));
     (part(0), part(1))
+}
+
+#[test]
+fn a_question_takes_the_files_that_were_picked_and_no_others() {
+    let w = World::new();
+    let tasks = Tasks::default();
+    let blobs = crate::attachments::store::MemoryBlobs::new();
+    let add = |name: &str, mime: &str| {
+        let file = files::Upload {
+            name,
+            mime_type: mime,
+            bytes: b"bytes".to_vec(),
+        };
+        let writer = writer(&w.db, &w.ann, T0);
+        let links = links().expect("links");
+        let made = block_on(writer.add_file(
+            &blobs,
+            &links,
+            &w.idea,
+            Some(&crate::auth::token::hash_token(name)),
+            file,
+        ));
+        made.expect("add")["id"].as_str().expect("id").to_owned()
+    };
+    let (plan, memo) = (
+        add("plan.pdf", "application/pdf"),
+        add("memo.m4a", "audio/mp4"),
+    );
+    let photo = add("Our \"shed\".jpg", "image/jpeg");
+    computer(&w, &w.ann, "mch_1", "online", "\"teumi\"");
+    let read = json!({ "text": "What does it say?", "files": [photo, plan] });
+
+    // A computer whose Laelaps would hand over a PDF that nobody can read.
+    let old = ask(&w, &tasks, &w.ann, "idk_1", read.clone()).expect_err("old");
+    assert_eq!((old.status, old.code), (409, "old_runner"));
+    assert!(tasks.take().is_empty());
+    let features = "UPDATE machines SET capabilities = \
+         json_insert(capabilities, '$.features[#]', 'reads_files')";
+    let was = "UPDATE machines SET capabilities = json_remove(capabilities, '$.features[#-1]')";
+    w.db.exec(features);
+
+    ask(&w, &tasks, &w.ann, "idk_1", read.clone()).expect("ask");
+    let sent = tasks.take();
+    let sent_parts = &sent[0].2["prompt"]["parts"];
+    assert_eq!(sent_parts.as_array().map(Vec::len), Some(4));
+    assert_eq!(sent_parts[2]["name"], "Our \"shed\".jpg");
+    assert_eq!(sent_parts[3]["mime_type"], "application/pdf");
+    assert_eq!(sent_parts[3]["size"], 5);
+    let url = sent_parts[3]["url"].as_str().expect("url");
+    assert!(url.starts_with(&format!(
+        "https://hub.test/v1/ideas/{}/files/{plan}/content?",
+        w.idea
+    )));
+    // The parts are what a thread takes.
+    serde_json::from_value::<Vec<protocol::tunnel::ContentPart>>(sent_parts.clone())
+        .expect("parts");
+    let (_, added) = parts(&sent[0]);
+    assert!(added.contains(
+        "Files on the idea, the newest first: \"Our \\\"shed\\\".jpg\", \"memo.m4a\", \"plan.pdf\"."
+    ));
+    assert!(added.contains("with this question: \"Our \\\"shed\\\".jpg\", \"plan.pdf\"."));
+
+    // The next question goes without them, and the agent knows how to ask for one.
+    ask(&w, &tasks, &w.ann, "idk_2", json!({ "text": "Why?" })).expect("ask");
+    let sent = tasks.take();
+    assert_eq!(sent[0].2["parts"].as_array().map(Vec::len), Some(2));
+    assert!(
+        parts(&sent[0])
+            .1
+            .contains("None of them came with this question.")
+    );
+
+    for (files, status) in [
+        (json!([memo]), 400),
+        (json!(["idf_nothing"]), 404),
+        (json!([plan, plan, plan, plan]), 400),
+        (json!([1]), 400),
+        (json!("all"), 400),
+    ] {
+        let body = json!({ "text": "And this?", "files": files });
+        let error = ask(&w, &tasks, &w.ann, "idk_3", body).expect_err("refused");
+        assert_eq!(error.status, status, "{files}");
+    }
+    // The same computer after somebody put an older Laelaps on it.
+    w.db.exec(was);
+    let old = ask(&w, &tasks, &w.ann, "idk_4", read).expect_err("old");
+    assert_eq!(old.code, "old_runner");
+    assert!(tasks.take().is_empty());
 }
 
 #[test]

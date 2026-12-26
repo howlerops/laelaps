@@ -105,6 +105,43 @@ for (const size of ["wide", "phone"] as const) {
   });
 }
 
+const filed = (n: number, name: string, mime_type: string) => ({ id: `idf_${n}`, name, mime_type, size: 1200, by: { id: "u", name: "Ada" }, created_at_ms: 1, url: `${HUB}/v1/ideas/id_1/files/idf_${n}/content?exp=1&sig=a` });
+for (const size of ["wide", "phone"] as const) {
+  test(`${size}: files go with the question they were picked for, three at most`, async () => {
+    const files = [filed(1, "plan.pdf", "application/pdf"), filed(2, "shed.jpg", "image/jpeg"), filed(3, "memo.m4a", "audio/mp4"), filed(4, "IMG_1.HEIC", "image/heic"), filed(5, "a.txt", "text/plain"), filed(6, "b.csv", "text/csv")];
+    let answer: Stub = { status: 409, body: { error: "old_runner", message: "Laelaps on macbook is too old for this" } };
+    const net = { ...network({ body: { thread_id: null, computer: mac, computers: [mac] } }, () => answer), [`GET ${HUB}/v1/ideas/id_1/files`]: { body: { files, deleted: [] } } };
+    const app = await start(net, size);
+    const pick = async (n: number) => {
+      if (size === "phone") await app.press("id:back");
+      await app.waitFor(`id:file-ask-idf_${n}`);
+      await app.press(`id:file-ask-idf_${n}`);
+      await app.waitFor("id:ask-text");
+    };
+    // Teumi hears nothing yet, and that kind of photo is not one it can open.
+    if (size === "phone") await app.press("id:back");
+    await app.waitFor("id:file-idf_3");
+    expect([1, 2, 3, 4, 5, 6].map((n) => app.shows(`id:file-ask-idf_${n}`))).toEqual([true, true, false, false, true, true]);
+    if (size === "phone") await app.press("id:ask-open");
+    for (const n of [1, 2, 5]) await pick(n);
+    // On a phone they are still there each time the conversation is opened.
+    expect([1, 2, 5].map((n) => app.shows(`id:ask-file-idf_${n}`))).toEqual([true, true, true]);
+    await pick(6);
+    await app.waitFor("text:3 files at most go with one question.");
+    await app.press("id:ask-file-drop-idf_5");
+    await app.type("id:ask-text", "What do they say?");
+    await app.press("id:ask-send");
+    // A refused question keeps its words and its files.
+    await app.waitFor("text:Laelaps on macbook is too old for this. Update it there, then run laelaps rc again.");
+    expect(app.shows("id:ask-file-idf_1")).toBe(true);
+    answer = { status: 202, body: { thread_id: "th_1", task_id: "tk_1", computer: mac } };
+    await app.press("id:ask-send");
+    await app.waitFor("id:ask-sent");
+    expect(asks(app).map((r) => JSON.parse(r.body!))).toEqual([1, 2].map(() => ({ text: "What do they say?", files: ["idf_1", "idf_2"] })));
+    expect(app.shows("id:ask-file-idf_1")).toBe(false);
+  });
+}
+
 test("a question whose answer was lost is sent again as the same one, and its words stay", async () => {
   let down = true;
   const app = await start(

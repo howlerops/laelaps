@@ -43,7 +43,7 @@ import {
   whoOf,
 } from "../ideas";
 import { go } from "../store";
-import { Ask, handed, sendQuestion } from "./Ask";
+import { Ask, type Hand, handed, sendQuestion } from "./Ask";
 import { IdeaFiles } from "./IdeaFiles";
 import { Sketches } from "./Sketches";
 import { LastChange, Wording, Wordings } from "./Wordings";
@@ -123,7 +123,7 @@ export function Idea(props: { id: string; fresh?: boolean }) {
     void readTalks().catch(() => {});
   };
   /** Hands something to the conversation, beside the page or on its own screen. */
-  const hand = (what: { about: string } | { say: string } | { split: string }) => {
+  const hand = (what: Hand) => {
     handed.set({ ...what, idea: props.id });
     if (!roomForPanel()) open({ name: "ask" });
   };
@@ -506,7 +506,7 @@ export function Idea(props: { id: string; fresh?: boolean }) {
               <Sketches idea={props.id} sketches={sketches()} onShow={() => hand({ say: "Show me" })} onChanged={() => void readTalks().catch(() => {})} onDelete={askSketch} />
               <Thoughts thoughts={thoughts()} onAsk={(t) => hand({ about: t.words.replace(/\s+/g, " ") })} onOpen={(t) => open({ name: "talk", id: t.talk_id })} onDelete={askThought} />
               <Talks talks={talks()} onOpen={(id) => open({ name: "talk", id })} onPaste={() => open({ name: "paste" })} />
-              <IdeaFiles id={props.id} />
+              <IdeaFiles id={props.id} onAsk={({ id, name }) => hand({ file: { id, name } })} />
             </PaneBody>
           </If>
           <If when={!!idea() && view() === "ask"}>

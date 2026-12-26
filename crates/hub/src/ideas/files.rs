@@ -36,6 +36,10 @@ pub const FILES_MAX: i64 = 200;
 /// Most bytes in the files of all ideas of this hub. R2 stores 10 GB for free, and the hub's
 /// attachments and backups need some of that.
 pub const TOTAL_MAX_BYTES: i64 = 5 * 1024 * 1024 * 1024;
+/// Most files that go with one question: what the agent takes in one prompt, were each a large photo.
+const ASKED_MAX: usize = 3;
+/// Most names the agent is told.
+const NAMED_MAX: i64 = 20;
 /// Most characters in a file's name.
 const NAME_MAX_CHARS: usize = 255;
 /// A link works for this long at the least, and for twice this long at the most.
@@ -206,6 +210,66 @@ pub async fn file(
     get(db, caller, id).await?;
     let row = row(db, id, file_id).await?.ok_or_else(no_such_file)?;
     file_json(&row, links).map_err(failed)
+}
+
+/// Whether an agent can open a file of this type: it reads words and looks at pictures, the four kinds
+/// that models take. It hears and watches nothing.
+pub fn agent_reads(mime: &str) -> bool {
+    mime.starts_with("text/")
+        || matches!(
+            mime,
+            "application/pdf"
+                | "application/json"
+                | "image/png"
+                | "image/jpeg"
+                | "image/gif"
+                | "image/webp"
+        )
+}
+
+/// The files a person gives the agent with a question (IDEA-021), as parts of the prompt, in the order
+/// they were picked. Their computer fetches each one by its link.
+pub async fn prompt_parts(
+    db: &impl Db,
+    links: &Links,
+    id: &str,
+    file_ids: &[&str],
+) -> Result<Vec<Value>, ApiError> {
+    if file_ids.len() > ASKED_MAX {
+        return Err(ApiError::invalid_request(format!(
+            "at most {ASKED_MAX} files go with one question"
+        )));
+    }
+    let mut parts = Vec::new();
+    for file_id in file_ids {
+        let row = row(db, id, file_id).await?.ok_or_else(no_such_file)?;
+        let field = |name: &str| text(&row, name).map_err(failed);
+        let mime = field("mime_type")?;
+        if !agent_reads(&mime) {
+            return Err(ApiError::invalid_request(
+                "Teumi reads PDFs, photos and text files only",
+            ));
+        }
+        parts.push(json!({
+            "type": "file",
+            "name": field("name")?,
+            "mime_type": mime,
+            "url": links.link(id, file_id),
+            "size": int(&row, "size").map_err(failed)?,
+        }));
+    }
+    Ok(parts)
+}
+
+/// The names of the newest files, for what the hub tells the agent.
+pub async fn names(db: &impl Db, id: &str) -> Result<Vec<String>, ApiError> {
+    let sql = format!(
+        "SELECT f.name FROM {TABLES} AND f.deleted_at_ms IS NULL ORDER BY f.seq DESC LIMIT {NAMED_MAX}"
+    );
+    let rows = db.query(&sql, &[id.into()]).await.map_err(failed)?;
+    rows.iter()
+        .map(|row| text(row, "name").map_err(failed))
+        .collect()
 }
 
 /// What a `Range` header asks of a file of `size` bytes.
