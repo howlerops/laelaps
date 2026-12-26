@@ -110,7 +110,8 @@ fn thread_of(command: &Command) -> &str {
         | Command::Approval { thread_id, .. }
         | Command::Dispatch { thread_id, .. }
         | Command::Cancel { thread_id, .. }
-        | Command::SessionConfig { thread_id, .. } => thread_id,
+        | Command::SessionConfig { thread_id, .. }
+        | Command::Steer { thread_id, .. } => thread_id,
     }
 }
 
@@ -294,6 +295,11 @@ impl Router {
                     .await;
                 Ok(())
             }
+            // A steer is for a task that runs now: it never opens a session again.
+            Command::Steer { .. } if !self.sessions.contains_key(&thread_id) => Err((
+                CommandErrorCode::UnknownThread,
+                format!("nothing is running in thread {thread_id}"),
+            )),
             _ => self.forward_existing(&incoming, &thread_id).await,
         };
         match outcome {

@@ -19,15 +19,21 @@ use protocol::acp::{
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
-use tokio::sync::{Mutex, oneshot, watch};
+use tokio::sync::{Mutex, mpsc, oneshot, watch};
 use tokio::task::JoinSet;
 
-use crate::script::{Script, Step, typed_update};
+use crate::script::{Script, Steered, Step, typed_update};
 
 const PARSE_ERROR: i64 = -32700;
 const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
 const INTERNAL_ERROR: i64 = -32603;
+
+/// Teumi's extension for a message to a prompt that runs, and how an agent says it has it.
+const STEER_METHOD: &str = "_com.howlerops.teumi/steer";
+const STEER_CAPABILITY: &str = "com.howlerops.teumi/steer";
+/// How long after the prompt's own answer a `late` steer is answered.
+const LATE: std::time::Duration = std::time::Duration::from_millis(50);
 
 /// Every message the agent received, in order. Clones share one log, so a test keeps a clone
 /// and reads it while the agent runs.
@@ -115,6 +121,11 @@ where
             (Some("session/prompt"), Some(id)) => {
                 Mock::start_prompt(&mock, id.clone(), params, &mut turns).await?;
             }
+            (Some(STEER_METHOD), Some(id)) if mock.script.steer() => {
+                if let Some(response) = mock.take_steer(id, &params).await {
+                    mock.send(&response).await?;
+                }
+            }
             (Some(method), Some(id)) => {
                 let response = match mock.handle(method, params).await {
                     Ok(result) => ok_response(id.clone(), result),
@@ -147,7 +158,12 @@ struct Mock<W> {
     next_session: AtomicU64,
 }
 
+/// A steer that waits for its answer: the request's id and the message.
+type Steer = (Value, String);
+
 struct SessionState {
+    /// Where the prompt that runs now gets its steers; closed when none runs.
+    steers: mpsc::UnboundedSender<Steer>,
     /// Number of prompts started in this session; selects the next turn.
     prompts: usize,
     /// `true` after `session/cancel`; reset when the next prompt starts.
@@ -164,6 +180,7 @@ impl SessionState {
     fn new(script: &Script) -> Self {
         let (cancel, _) = watch::channel(false);
         Self {
+            steers: mpsc::unbounded_channel().0,
             prompts: 0,
             cancel,
             current_mode: script
@@ -207,6 +224,10 @@ fn ok_response(id: Value, result: Value) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "result": result })
 }
 
+fn steer_answer(id: Value, outcome: &str) -> Value {
+    ok_response(id, json!({ "outcome": outcome }))
+}
+
 fn error_response(id: Value, code: i64, message: impl ToString) -> Value {
     json!({
         "jsonrpc": "2.0",
@@ -243,9 +264,12 @@ where
         match method {
             "initialize" => {
                 let _: InitializeRequest = parse(params)?;
-                let capabilities = AgentCapabilities::new()
+                let mut capabilities = AgentCapabilities::new()
                     .load_session(true)
                     .mcp_capabilities(self.script.mcp_capabilities());
+                if self.script.steer() {
+                    capabilities.meta = json!({ STEER_CAPABILITY: true }).as_object().cloned();
+                }
                 // ACP v1 is `1`. The version type is not re-exported by `protocol::acp`,
                 // so it is inferred from the constructor.
                 let version = serde_json::from_value(json!(1))
@@ -402,7 +426,7 @@ where
                 return mock.send(&response).await;
             }
         };
-        let (turn_index, cancel) = {
+        let (turn_index, cancel, mut steers) = {
             let mut sessions = mock.sessions.lock().await;
             let Some(session) = sessions.get_mut(&session_key(&request.session_id)) else {
                 let message = format!("unknown session {}", session_key(&request.session_id));
@@ -414,7 +438,9 @@ where
             let index = session.prompts;
             session.prompts += 1;
             session.cancel.send_replace(false);
-            (index, session.cancel.subscribe())
+            let (tx, steers) = mpsc::unbounded_channel();
+            session.steers = tx;
+            (index, session.cancel.subscribe(), steers)
         };
         let Some(turn) = mock.script.turns().get(turn_index) else {
             let message = format!(
@@ -428,7 +454,16 @@ where
         let steps = turn.steps().to_vec();
         let mock = Arc::clone(mock);
         turns.spawn(async move {
-            let response = match mock.run_turn(&request.session_id, steps, cancel).await {
+            let mut late = Vec::new();
+            let ran = mock
+                .run_turn(&request.session_id, steps, cancel, &mut steers, &mut late)
+                .await;
+            // Nobody takes a steer any more: what still waits was not read.
+            steers.close();
+            while let Ok((steer, _)) = steers.try_recv() {
+                let _ = mock.send(&steer_answer(steer, "dropped")).await;
+            }
+            let response = match ran {
                 Ok(stop) => match to_value(PromptResponse::new(stop)) {
                     Ok(result) => ok_response(id, result),
                     Err(error) => error_response(id, error.code, error.message),
@@ -437,6 +472,10 @@ where
             };
             // The client may have gone away; there is nobody left to tell.
             let _ = mock.send(&response).await;
+            for steer in late {
+                tokio::time::sleep(LATE).await;
+                let _ = mock.send(&steer_answer(steer, "delivered")).await;
+            }
         });
         Ok(())
     }
@@ -447,16 +486,77 @@ where
         session: &SessionId,
         steps: Vec<Step>,
         mut cancel: watch::Receiver<bool>,
+        steers: &mut mpsc::UnboundedReceiver<Steer>,
+        late: &mut Vec<Value>,
     ) -> Result<StopReason> {
         for step in steps {
             if *cancel.borrow() {
                 return Ok(StopReason::Cancelled);
             }
-            if let Some(stop) = self.run_step(session, step, &mut cancel).await? {
+            let stop = match step {
+                Step::Steer(how) => {
+                    self.run_steer(session, how, &mut cancel, steers, late)
+                        .await?
+                }
+                step => self.run_step(session, step, &mut cancel).await?,
+            };
+            if let Some(stop) = stop {
                 return Ok(stop);
             }
         }
         Ok(StopReason::EndTurn)
+    }
+
+    /// Hands a steer to the prompt that runs. Returns the answer when nothing runs.
+    async fn take_steer(&self, id: &Value, params: &Value) -> Option<Value> {
+        let session = params["sessionId"].as_str().unwrap_or_default();
+        let text = params["prompt"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|block| block["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let sessions = self.sessions.lock().await;
+        let Some(session) = sessions.get(session) else {
+            let message = format!("unknown session {session}");
+            return Some(error_response(id.clone(), INVALID_PARAMS, message));
+        };
+        match session.steers.send((id.clone(), text)) {
+            Ok(()) => None,
+            Err(_) => Some(steer_answer(id.clone(), "idle")),
+        }
+    }
+
+    /// Runs a `steer` step: waits for a message and does with it what `how` says.
+    async fn run_steer(
+        &self,
+        session: &SessionId,
+        how: Steered,
+        cancel: &mut watch::Receiver<bool>,
+        steers: &mut mpsc::UnboundedReceiver<Steer>,
+        late: &mut Vec<Value>,
+    ) -> Result<Option<StopReason>> {
+        let (id, text) = tokio::select! {
+            Ok(_) = cancel.wait_for(|cancelled| *cancelled) => {
+                return Ok(Some(StopReason::Cancelled));
+            }
+            Some(steer) = steers.recv() => steer,
+            else => bail!("the client went away before it steered"),
+        };
+        if how != Steered::Dropped {
+            let content =
+                json!({ "content": { "type": "text", "text": format!("Heard: {text}") } });
+            self.notify_update(session, typed_update("agent_message_chunk", content)?)
+                .await?;
+        }
+        match how {
+            Steered::Delivered => self.send(&steer_answer(id, "delivered")).await?,
+            Steered::Dropped => self.send(&steer_answer(id, "dropped")).await?,
+            Steered::Late => late.push(id),
+            Steered::Silent => {}
+        }
+        Ok(None)
     }
 
     /// Runs one step. Returns `Some(stop)` when the step ends the turn.
@@ -469,6 +569,8 @@ where
         match step {
             Step::Update(update) => self.notify_update(session, *update).await?,
             Step::Stop(reason) => return Ok(Some(reason)),
+            // `run_turn` runs it: it needs the turn's steers.
+            Step::Steer(_) => {}
             Step::Permission { request, expect } => {
                 let params = with_session(&request, session);
                 let Some(result) = self

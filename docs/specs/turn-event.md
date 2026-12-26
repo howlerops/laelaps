@@ -308,6 +308,10 @@ event. Known names:
 - `checkpoint_failed` (M1A-012): a sandbox runner could not checkpoint a settled turn (the
   shadow commit, the hub's backup, or both). `value`: `{task_id, turn, label, message}`. The
   turn itself is unaffected.
+- `steer_delivered` (STEER-001): the agent has a message that a `steer` command gave it while it
+  worked (tunnel.md §3.5). `value`: `{task_id, message_id, parts, author}`, as the command had
+  them, so the message can be shown about where the agent took it (what the agent said since may
+  come first). Said once per message, before the end of the task.
 
 ### 4.9 Mapper decisions (settled by M1A-006a, SPEC-001a)
 

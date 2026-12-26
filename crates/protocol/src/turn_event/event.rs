@@ -785,6 +785,8 @@ pub struct Presence {
 ///   (M7-012e), with `value` `{task_id?, repo}`.
 /// - [`Custom::CHECKPOINT_FAILED`]: a sandbox runner could not checkpoint a turn (M1A-012), with
 ///   `value` `{task_id, turn, label, message}`.
+/// - [`Custom::STEER_DELIVERED`]: the agent took a message in the middle of a task, with `value`
+///   `{task_id, message_id, parts, author}`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Custom {
     pub name: String,
@@ -811,6 +813,9 @@ impl Custom {
     pub const PR_UNCHANGED: &'static str = "pr_unchanged";
     /// A turn's checkpoint (shadow commit or backup) failed; the turn itself did not (M1A-012).
     pub const CHECKPOINT_FAILED: &'static str = "checkpoint_failed";
+    /// The agent has a message that a `steer` command carried to it while it worked (tunnel.md
+    /// §3.5). Said once, before the end of the task, and never with a `command_result`.
+    pub const STEER_DELIVERED: &'static str = "steer_delivered";
 }
 
 /// Machine presence as clients see it.

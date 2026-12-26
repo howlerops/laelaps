@@ -9536,6 +9536,36 @@ items:
       - 'cd ui && nsh test tests/recordings.test.tsx'
     evidence: 'CI of the pull request'
 
+  - id: STEER-001
+    title: 'Carry one more message to an agent while it works: the steer command, in the runner and the sidecar'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M4-009f]
+    paths:
+      - 'crates/protocol/src/tunnel/command.rs'
+      - 'crates/sidecar/src/acp/steer.rs'
+      - 'crates/sidecar/src/bridge/steer.rs'
+      - 'crates/sidecar/tests/steer.rs'
+      - 'crates/runner/src/server/router.rs'
+      - 'crates/runner/src/tui/session.rs'
+      - 'crates/acp-mock/**'
+      - 'docs/specs/tunnel.md'
+    acceptance:
+      - 'Every steer gets exactly one answer, steer_delivered or command_result, also when the task ends, is cancelled or its agent dies as the message comes; steer_delivered never comes after the end of the task'
+      - 'Messages reach the agent after the prompt and in the order they were sent'
+      - 'A terminal session tells the hub when a steer is refused'
+      - 'An older runner, an agent without the ability and an omp terminal session answer unsupported, and the task goes on'
+      - 'A steer never starts an agent or a task'
+      - 'Nothing sends a steer yet: the hub and the app do in the next item'
+    verify:
+      - 'cargo test -p sidecar --test steer'
+      - 'cargo test -p runner --test server_mode steer'
+    evidence: 'CI of the pull request'
+
   - id: UX-005
     title: 'UI mods on the local hosts: mods/<slot>/<name>.js in a QuickJS sandbox of their own (an nshm in ui/ext), five slots, local only'
     milestone: M7

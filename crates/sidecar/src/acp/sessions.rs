@@ -75,6 +75,9 @@ struct Entry {
     /// Set to `true` by `session/cancel`; reset when the next prompt starts. Permission
     /// and elicitation requests wait on it.
     cancel: watch::Sender<bool>,
+    /// `false` from when a prompt is queued on an idle session, or taken from the queue, until it
+    /// is with the agent.
+    sent: watch::Sender<bool>,
 }
 
 impl Entry {
@@ -85,6 +88,7 @@ impl Entry {
             driving: false,
             queue: VecDeque::new(),
             cancel,
+            sent: watch::channel(true).0,
         }
     }
 }
@@ -130,6 +134,9 @@ impl SessionTable {
         let (done, reply) = oneshot::channel();
         let start_driver = !entry.driving;
         entry.driving = true;
+        if start_driver {
+            entry.sent.send_replace(false);
+        }
         entry.queue.push_back(Queued { id, prompt, done });
         Ok(Enqueued {
             task: id,
@@ -147,6 +154,7 @@ impl SessionTable {
         match entry.queue.pop_front() {
             Some(task) => {
                 entry.running = Some(task.id);
+                entry.sent.send_replace(false);
                 entry.cancel.send_replace(false);
                 Some(Started {
                     prompt: task.prompt,
@@ -155,6 +163,7 @@ impl SessionTable {
             }
             None => {
                 entry.driving = false;
+                entry.sent.send_replace(true);
                 None
             }
         }
@@ -164,7 +173,23 @@ impl SessionTable {
     pub(crate) fn finish(&self, session: &SessionId) {
         if let Some(entry) = lock(&self.state).sessions.get_mut(key(session)) {
             entry.running = None;
+            entry.sent.send_replace(true);
         }
+    }
+
+    /// The prompt in flight is with the agent now.
+    pub(crate) fn prompt_sent(&self, session: &SessionId) {
+        if let Some(entry) = lock(&self.state).sessions.get(key(session)) {
+            entry.sent.send_replace(true);
+        }
+    }
+
+    /// Whether the newest prompt of `session` is with the agent, as it changes.
+    pub(crate) fn sent_signal(&self, session: &SessionId) -> Option<watch::Receiver<bool>> {
+        lock(&self.state)
+            .sessions
+            .get(key(session))
+            .map(|entry| entry.sent.subscribe())
     }
 
     /// Removes a pending task. Its result is `Err(ClientError::Removed)`. Returns the
