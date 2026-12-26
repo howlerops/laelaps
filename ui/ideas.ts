@@ -22,6 +22,8 @@ export type Idea = {
 export type Version = {
   id: string;
   number: number | null;
+  /** The number of the version it was written over; 0 for the first. */
+  base: number;
   title: string;
   body?: string;
   by: Person;

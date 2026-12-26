@@ -10313,6 +10313,28 @@ items:
       - 'bash ui/e2e/run.sh'
     evidence: 'CI of the pull request'
 
+  - id: IDEA-012
+    title: 'What changed between two wordings of an idea, going back to an old one, and undoing the last change'
+    milestone: M7
+    phase: P4
+    lane: client
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-004]
+    paths:
+      - 'ui/screens/Wordings.tsx'
+      - 'ui/undo.ts'
+      - 'ui/wordDiff.ts'
+    acceptance:
+      - 'Undo puts the words back that the newest version was written over, and undoing that brings the change back'
+      - 'Words somebody saved since are never gone over: the older wording is offered instead'
+      - 'What changed reads as sentences, with what went struck through'
+    verify:
+      - 'cd ui && nsh test tests/wordings.test.tsx tests/word-diff.test.ts'
+      - 'bash ui/e2e/run.sh'
+    evidence: 'CI of the pull request'
+
   - id: M4-014b
     title: 'A task whose agent does not start in time ends with an error that says so, and the task header never shows its raw id'
     milestone: M4
