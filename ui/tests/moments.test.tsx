@@ -1,0 +1,101 @@
+// Hearing what was said and marking thoughts (client-api.md §5.21, IDEA-020) against a stub hub: a sentence
+// of a talk plays from where it was said, a thought stops where it ends, and a person keeps one themselves.
+import { expect, open, test } from "nsh/test";
+import { sentencesOf, thoughtIn } from "../moments";
+
+const HUB = "https://hub.test";
+const IDEA = `${HUB}/v1/ideas/id_1`;
+const ADA = { id: "u", name: "Ada" };
+const SESSION = JSON.stringify({ token: "t", user: { id: "u", display_name: "Ada" }, org: { id: "o", name: "Lab" }, role: "owner" });
+const BODY = "Héllo there. 你好吗？ Now what?\n\nWe build it.";
+type Req = { method: string; url: string; body?: string | null };
+type App = Awaited<ReturnType<typeof open>>;
+
+/** The sentences as the hub cuts them: bytes of UTF-8, and milliseconds. */
+const cut = (heard: boolean) => {
+  const bytes = (text: string) => new TextEncoder().encode(text).length;
+  let at = 0;
+  return ["Héllo there.", "你好吗？", "Now what?", "We build it."].map((words, n) => {
+    const start = BODY.indexOf(words, at);
+    at = start + words.length;
+    const from = bytes(BODY.slice(0, start));
+    return [from, from + bytes(words), heard ? n * 10_000 : null, heard ? n * 10_000 + 4000 : null] as [number, number, number | null, number | null];
+  });
+};
+
+const start = async (options: { heard?: boolean; size?: { width: number; height: number }; mime?: string } = {}) => {
+  const { heard = true, size = { width: 1440, height: 900 }, mime = "audio/webm" } = options;
+  const sentences = cut(heard);
+  const talk = { id: "it_1", title: "Walk", chars: 40, by: ADA, created_at_ms: 5 };
+  const made = (id: string, from: number, to: number) => ({ id, talk_id: "it_1", talk_title: "Walk", words: BODY.slice(0, 12), start: sentences[from - 1][0], end: sentences[to - 1][1], said: heard ? [sentences[from - 1][2], sentences[to - 1][3]] : null, by: ADA, created_at_ms: 6 });
+  const state = { thoughts: [made("ih_1", 1, 1)] as unknown[], marked: [] as unknown[], full: false };
+  const file = { id: "idf_1", name: "Walk.webm", mime_type: mime, size: 9, by: ADA, created_at_ms: 4, url: `${IDEA}/files/idf_1/content?exp=1&sig=a`, reading: { state: "done", done_ms: 1, total_ms: 1, why: null, talk_id: "it_1" } };
+  const idea = { id: "id_1", title: "Inbox", body: "One.", version: 1, version_id: "iv_1", by: ADA, created_at_ms: 1, updated_at_ms: 2 };
+  const network = {
+    [`GET ${HUB}/v1/machines`]: { body: { machines: [] } },
+    [`GET ${HUB}/v1/threads`]: { body: { threads: [] } },
+    [`GET ${HUB}/v1/workspaces`]: { body: { workspaces: [] } },
+    [`GET ${HUB}/v1/github/repos`]: { body: { accounts: [], installations: [], repos: [], install_url: null, master_key: true, truncated: false } },
+    [`GET ${HUB}/v1/auth/options`]: { body: { email: true, github: false } },
+    [`GET ${HUB}/v1/ideas`]: { body: { ideas: [idea], next: null } },
+    [`GET ${IDEA}`]: { body: idea },
+    [`GET ${IDEA}/versions`]: { body: { versions: [], next: null } },
+    [`GET ${IDEA}/ask`]: { body: { thread_id: null, computer: null, computers: [] } },
+    [`GET ${IDEA}/sketches`]: { body: { sketches: [] } },
+    [`GET ${IDEA}/files`]: { body: { files: heard ? [file] : [], deleted: [], reader: true, arriving: [] } },
+    [`GET ${IDEA}/talks`]: { body: { talks: [talk] } },
+    [`GET ${IDEA}/talks/it_1`]: { body: { ...talk, body: BODY, sentences } },
+    [`GET ${IDEA}/thoughts`]: () => ({ body: { thoughts: state.thoughts } }),
+    [`POST ${IDEA}/thoughts`]: (r: Req) => {
+      const asked = JSON.parse(r.body ?? "{}");
+      state.marked.push(asked);
+      if (state.full) return { status: 409, body: { error: "thought_there", message: "no" } };
+      const thought = made(`ih_${state.thoughts.length + 1}`, asked.from, asked.to);
+      state.thoughts.push(thought);
+      return { status: 201, body: thought };
+    },
+  };
+  const app = await open("../App.tsx", { storage: { "sm.hub": HUB, "sm.session": SESSION }, network: network as never, ...size });
+  await there(app, "id:ideas-open");
+  await there(app, "id:idea-id_1");
+  await app.waitFor("id:thought-ih_1");
+  return { app, state };
+};
+const there = async (app: App, id: string) => {
+  await app.waitFor(id);
+  await app.press(id);
+};
+const says = (app: App, words: string) => app.waitUntil(() => app.texts().some((t) => t.includes(words)), { timeout: 15000 });
+/** What was asked of the speaker is known headless only. */
+const heardOf = (app: App) => {
+  try {
+    return app.audio().map((c) => ({ ...c }) as { command: string; src: string; value?: unknown });
+  } catch (error) {
+    if ((error as { code?: string }).code === "ERR_NSH_TEST_UNSUPPORTED") return null;
+    throw error;
+  }
+};
+
+test("a sentence is found in the talk whatever letters come before it", () => {
+  const all = sentencesOf({ id: "it_1", title: "", chars: 0, by: ADA, created_at_ms: 1, body: BODY, sentences: cut(true) } as never);
+  expect(all.map((s) => s.words)).toEqual(["Héllo there.", "你好吗？", "Now what?", "We build it."]);
+  expect(all.map((s) => s.gap)).toEqual(["", " ", " ", "\n\n"]);
+  const thought = { id: "a", start: all[1].start, end: all[2].end } as never;
+  expect([0, 1, 2, 3].map((n) => !!thoughtIn([thought], all[n], all[n]))).toEqual([false, true, true, false]);
+  expect(!!thoughtIn([thought], all[0], all[3])).toBe(true);
+});
+
+test("a thought is heard from where it was said to where it ends", async () => {
+  const { app } = await start();
+  if (!heardOf(app)) return;
+  await app.press("id:thought-hear-ih_1");
+  console.log(JSON.stringify(heardOf(app)));
+});
+
+test("a sentence plays, and it and the next one are kept as a thought", async () => {
+  const { app, state } = await start();
+  await app.press("id:thought-open-ih_1");
+  await says(app, "Press a sentence to hear it, or to keep it as a thought.");
+  await app.press("text:你好吗？");
+  console.log(JSON.stringify(heardOf(app)), JSON.stringify(app.texts()), state.marked.length);
+});

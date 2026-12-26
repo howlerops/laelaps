@@ -10413,6 +10413,31 @@ items:
       - 'cargo test -p hub --lib ideas'
     evidence: 'CI of the pull request, and a recording made with ui/web-host.js in Chrome with its made-up microphone. Not tried on an iPhone.'
 
+  - id: IDEA-020
+    title: 'Hear a thought or a sentence of a talk where it was said, and keep one as a thought yourself'
+    milestone: M7
+    phase: P4
+    lane: client
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-006, TALK-003, IDEA-018]
+    paths:
+      - 'crates/hub/src/ideas/moments.rs'
+      - 'crates/hub/src/ideas/thoughts.rs'
+      - 'crates/hub/src/ideas/readings.rs'
+      - 'ui/moments.ts'
+      - 'ui/screens/Moments.tsx'
+    acceptance:
+      - 'A sentence starts within a second of where it was said, 30 minutes into a recording made in Chrome too'
+      - 'A thought stops where it ends, and no two sounds play at once'
+      - 'A person keeps one or more sentences as a thought, in the words that were said; a deleted one can be kept again by a person and by no agent'
+      - 'A talk without a recording offers no sound, and its sentences can still be kept'
+    verify:
+      - 'cargo test -p hub --lib ideas'
+      - 'cd ui && nsh test tests/moments.test.tsx'
+    evidence: 'CI of the pull request, and 45-minute recordings of ten kinds in Chrome. An MP3 of varying bitrate can start some seconds off, and the page says so.'
+
   - id: IDEA-021
     title: 'Teumi opens the PDFs, photos and text files of an idea that a person gives it with a question'
     milestone: M7

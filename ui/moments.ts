@@ -35,7 +35,7 @@ export function stopHearing() {
 /** The recording a talk came of, while it is there. */
 export const recordingOf = (idea: string, talk: string) => (uploadsOf(idea).files() ?? []).find((f) => f.reading?.talk_id === talk && !!f.url) ?? null;
 
-export const canHear = (idea: string, talk: string, said: Thought["said"]) => !!said && platform.idiom !== "terminal" && !!recordingOf(idea, talk);
+export const canHear = (idea: string, talk: string, said: readonly [number, number] | null) => !!said && platform.idiom !== "terminal" && !!recordingOf(idea, talk);
 
 /** The files of an idea, for a page that opens on a talk without having shown them. */
 export const findRecordings = async (idea: string) => {

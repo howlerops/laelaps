@@ -44,7 +44,7 @@ export type Talk = {
 
 /** A stretch of a talk, in the speaker's own words (IDEA-006): `start` to `end` in bytes, and `said` when
  * that was in the talk's recording, in milliseconds. */
-export type Thought = { id: string; talk_id: string; talk_title: string; words: string; start: number; end: number; said: [number, number] | null; by: Person; created_at_ms: number };
+export type Thought = { id: string; talk_id: string; talk_title: string; words: string; start: number; end: number; said: readonly [number, number] | null; by: Person; created_at_ms: number };
 
 /** Most characters in a title, and most bytes in a page and in a talk (the hub refuses more). */
 export const TITLE_MAX = 200;
@@ -148,7 +148,7 @@ export async function listThoughts(id: string): Promise<Thought[]> {
   return (await request<{ thoughts?: Thought[] }>("GET", at(id, "/thoughts")))?.thoughts ?? [];
 }
 /** Keeps sentences `from` to `to` of a talk as a thought. */
-export const markThought = (id: string, talk: string, from: number, to: number) => request<Thought>("POST", at(id, "/thoughts"), { talk, from, to });
+export const markThought = (id: string, talk: string, from: number, to: number) => request<Thought>("POST", at(id, "/thoughts"), { body: { talk, from, to } });
 export const deleteThought = (id: string, thought: string) => request("DELETE", at(id, `/thoughts/${encodeURIComponent(thought)}`));
 /** Takes a talk's thoughts away, so that it can be split afresh. */
 export const clearThoughts = (id: string, talk: string) => request("DELETE", at(id, `/talks/${encodeURIComponent(talk)}/thoughts`));
