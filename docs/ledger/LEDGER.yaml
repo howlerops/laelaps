@@ -9467,6 +9467,47 @@ items:
       - 'bash ui/e2e/run.sh'
       - 'cargo test -p hub --lib -- uiprofile'
 
+  - id: TALK-001
+    title: 'The reader: a recording on your own computer into timed text, iPhone voice memos included'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: []
+    paths:
+      - 'services/talks/**'
+      - '.github/workflows/talks.yml'
+    acceptance:
+      - 'A memo whose index comes after its sound is read whole at any length'
+      - 'A long talk comes in parts cut at pauses, and reading on from a part''s end gives the parts an unbroken reading gives'
+      - 'A file that is not a recording, or that names other files or addresses, is refused'
+      - 'The main workspace, its lock file and the Workers'' builds are unchanged'
+    verify:
+      - 'cd services/talks && cargo test'
+    evidence: 'CI of the pull request (talks.yml, with the real model)'
+
+  - id: TALK-002
+    title: 'The reader as a service: a signed job in, signed parts out, asleep when idle'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [TALK-001]
+    paths:
+      - 'services/talks/**'
+    acceptance:
+      - 'A job with a bad, old or missing signature, or about an address that is not the hub''s, is refused and nothing is fetched'
+      - 'A job sent again is read once; a hub that is away for a moment misses nothing; a talk nobody wants any more is dropped'
+      - 'A talk stopped halfway is reported, and goes on from its last kept part'
+      - 'A job that arrives as the service goes to sleep is read or refused, never taken and lost'
+    verify:
+      - 'cd services/talks && cargo test --test service'
+    evidence: 'CI of the pull request (talks.yml), against a stand-in for the hub'
+
   - id: UX-005
     title: 'UI mods on the local hosts: mods/<slot>/<name>.js in a QuickJS sandbox of their own (an nshm in ui/ext), five slots, local only'
     milestone: M7
