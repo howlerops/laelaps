@@ -7,7 +7,7 @@ import { Slider } from "nsh/base";
 import { Button, isWide, Meta, Note, SectionLabel } from "../components";
 import { about, clock, fileFailure, type IdeaFile, isRecording, kindOf, listFiles, readTalk, sendingText, soFar, teumiReads, thumbnail, type Upload, uploadsOf } from "../ideaFiles";
 import { ago, whoOf } from "../ideas";
-import { recording } from "../recorder";
+import { recording, unsaved } from "../recorder";
 import { deleteFile, deleteFileForGood, type Gone, restoreFile, trashFailure } from "../trash";
 import { type Arriving, dropUpload, pickFiles } from "../uploads";
 import { LostRecording, RecordButton, RecordNote } from "./Recorder";
@@ -161,8 +161,8 @@ export function Sending(props: { upload: Upload; again: boolean; onAgain: () => 
 }
 
 /** A file of this person's that stopped half way, or is on its way from another page or device. */
-function Stopped(props: { file: Arriving; onDrop: () => void }) {
-  const fresh = () => Date.now() - props.file.heard_at_ms < 3 * 60_000;
+function Stopped(props: { file: Arriving; now: number; onDrop: () => void }) {
+  const fresh = () => props.now - props.file.heard_at_ms < 3 * 60_000;
   const far = () => soFar(props.file.at, props.file.size ?? 0);
   return (
     <View testID={`arriving-${props.file.id}`} class={ROW}>
@@ -182,10 +182,13 @@ export function IdeaFiles(props: { id: string; onAsk?: (file: IdeaFile) => void 
   const { files, reader } = sending;
   const gone = signal<Gone[]>([]);
   const arriving = signal<Arriving[]>([]);
+  /** What says how long ago something was heard of goes on with this. */
+  const now = signal(Date.now());
   const over = signal(false);
   const note = signal("");
   let alive = true;
   const read = async () => {
+    now.set(Date.now());
     try {
       const found = await listFiles(props.id);
       if (!alive) return;
@@ -200,8 +203,8 @@ export function IdeaFiles(props: { id: string; onAsk?: (file: IdeaFile) => void 
   };
   sending.onAdded((file) => {
     if (!alive) return;
-    const now = untracked(files) ?? [];
-    files.set(now.some((f) => f.id === file.id) ? now.map((f) => (f.id === file.id ? file : f)) : [file, ...now]);
+    const all = untracked(files) ?? [];
+    files.set(all.some((f) => f.id === file.id) ? all.map((f) => (f.id === file.id ? file : f)) : [file, ...all]);
   });
   void read();
   const timer = setInterval(() => void read(), POLL_MS);
@@ -240,8 +243,9 @@ export function IdeaFiles(props: { id: string; onAsk?: (file: IdeaFile) => void 
   /** The recordings that go up for their words are shown with the talks (Recordings.tsx). */
   const list = () => sending.list().filter((u) => !u.talk);
   /** Those that this page is not sending itself. A recording has no size yet. */
-  const lost = () => arriving().filter((a) => a.size === null && recording()?.idea !== props.id);
-  const elsewhere = () => arriving().filter((a) => a.size !== null && !files()?.some((f) => f.id === a.id) && !sending.list().some((u) => u.id === a.id || (!u.id && u.picked.name === a.name)));
+  const unknown = () => arriving().filter((a) => !files()?.some((f) => f.id === a.id));
+  const lost = () => unknown().filter((a) => a.size === null && recording()?.idea !== props.id && unsaved()?.idea !== props.id);
+  const elsewhere = () => unknown().filter((a) => a.size !== null && !sending.list().some((u) => u.id === a.id || (!u.id && u.picked.name === a.name)));
   return (
     <View
       testID="idea-files"
@@ -275,10 +279,10 @@ export function IdeaFiles(props: { id: string; onAsk?: (file: IdeaFile) => void 
         {(u) => <Sending upload={u()} again={sending.again(u())} onAgain={() => void sending.retry(u())} onDrop={() => void sending.remove(u())} />}
       </Each>
       <Each of={lost()} key={(a) => a.id}>
-        {(a) => <LostRecording id={props.id} file={a()} onChanged={() => void read()} />}
+        {(a) => <LostRecording id={props.id} file={a()} now={now()} onChanged={() => void read()} />}
       </Each>
       <Each of={elsewhere()} key={(a) => a.id}>
-        {(a) => <Stopped file={a()} onDrop={() => void dropUpload(props.id, a().id).catch(() => {}).then(read)} />}
+        {(a) => <Stopped file={a()} now={now()} onDrop={() => void dropUpload(props.id, a().id).catch(() => {}).then(read)} />}
       </Each>
       <Each of={files() ?? []} key={(f) => f.id}>
         {(f) => <FileRow file={f()} onAsk={props.onAsk && (() => props.onAsk!(f()))} onText={reader() ? () => void text(f()) : undefined} onDelete={() => void remove(f())} />}

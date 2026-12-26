@@ -4,7 +4,7 @@
 import { cleanup, signal, Text, View } from "nsh";
 import { Button, isWide, Meta } from "../components";
 import { clock } from "../ideaFiles";
-import { askRecorder, keepRecording, recorderNote, recording, records, startRecording, stopRecording } from "../recorder";
+import { askRecorder, downloadUnsaved, dropUnsaved, keepRecording, recorderHidden, recorderNote, recorderShown, recording, records, saveAgain, startRecording, unsaved, stopRecording } from "../recorder";
 import { type Arriving, dropUpload } from "../uploads";
 
 /** Whether this page is recording for the idea. */
@@ -13,7 +13,7 @@ const here = (id: string) => recording()?.idea === id;
 export function RecordButton(props: { id: string }) {
   void askRecorder();
   return (
-    <If when={!!records() && !recording()}>
+    <If when={!!records() && !recording() && !unsaved()}>
       <Button testID="record" size={isWide() ? "sm" : "md"} label="Record" accessibilityLabel="Record a talk" onPress={() => void startRecording(props.id)} />
     </If>
   );
@@ -23,7 +23,16 @@ export function RecordButton(props: { id: string }) {
 export function RecordNote(props: { id: string }) {
   return (
     <If when={recorderNote().idea === props.id && !!recorderNote().text}>
-      <Meta testID="record-note">{recorderNote().text}</Meta>
+      <View class="gap-2 py-1">
+        <Meta testID="record-note">{recorderNote().text}</Meta>
+        <If when={unsaved()?.idea === props.id}>
+          <View class="flex-row flex-wrap items-center gap-2">
+            <Button testID="record-again" variant="primary" size={isWide() ? "sm" : "md"} label="Try again" onPress={() => void saveAgain()} />
+            <Button testID="record-download" size={isWide() ? "sm" : "md"} label="Download it" onPress={() => void downloadUnsaved().catch(() => {})} />
+            <Button testID="record-drop" variant="ghost" size={isWide() ? "sm" : "md"} label="Remove it" onPress={() => void dropUnsaved()} />
+          </View>
+        </If>
+      </View>
     </If>
   );
 }
@@ -42,7 +51,8 @@ function Level(props: { level: number }) {
 
 export function RecordBar(props: { id: string }) {
   // Whoever leaves the idea stops talking to it. What was said is saved.
-  cleanup(() => here(props.id) && stopRecording());
+  recorderShown(props.id);
+  cleanup(() => recorderHidden(props.id));
   const now = () => recording()!;
   const says = () => {
     if (now().state === "saving") return now().waiting ? "No connection. Keep this page open: the end of it is still here." : "Saving…";
@@ -72,9 +82,9 @@ export function RecordBar(props: { id: string }) {
 }
 
 /** A recording whose page was closed, or that goes on elsewhere. */
-export function LostRecording(props: { id: string; file: Arriving; onChanged: () => void }) {
+export function LostRecording(props: { id: string; file: Arriving; now: number; onChanged: () => void }) {
   const busy = signal(false);
-  const fresh = () => Date.now() - props.file.heard_at_ms < 60_000;
+  const fresh = () => props.now - props.file.heard_at_ms < 3 * 60_000;
   const run = (what: () => Promise<unknown>) => async () => {
     if (busy()) return;
     busy.set(true);

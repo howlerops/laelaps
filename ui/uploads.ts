@@ -63,13 +63,29 @@ const WAITS = [1000, 2000, 5000, 10_000, 20_000, ...Array<number>(20).fill(30_00
 const PATIENCE_MS = 120_000;
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** Whether another try can help: no answer at all, or a hub that is out of order. */
-const passing = (error: unknown) => !(error instanceof ApiError) || error.status >= 500 || error.status === 408 || error.status === 429;
+const passing = (error: unknown) => !(error instanceof Unreadable) && (!(error instanceof ApiError) || error.status >= 500 || error.status === 408 || error.status === 429);
 
-/** Tries `call` until it is answered. `stopped` ends the wait, and so does the last of `WAITS`, but for `ever`. */
-export async function patient<T>(call: (signal: AbortSignal) => Promise<T>, waiting: (yes: boolean) => void, stopped: () => boolean, ever = false): Promise<T> {
+/** How much to send at once, in bytes: less on a line that needs too long for it, and more again after. */
+export function pace(most: number) {
+  let now = most;
+  return {
+    /** Where bytes from `at` on end: at a part's end at most, for the hub to keep them as they are. */
+    end: (at: number, all: number) => Math.min(at + now, at + most - (at % most), all),
+    slower: () => void (now = Math.max(LEAST, Math.floor(now / 4))),
+    took: (ms: number) => void (ms < PATIENCE_MS / 10 && (now = Math.min(most, now * 2))),
+  };
+}
+const LEAST = 64 * 1024;
+
+/** Tries `call` until it is answered. `stopped` ends the wait, and so does the last of `WAITS`, but for `ever`.
+ * `slow` hears of a try that was given up for taking too long. */
+export async function patient<T>(call: (signal: AbortSignal) => Promise<T>, waiting: (yes: boolean) => void, stopped: () => boolean, { ever = false, slow = () => {} } = {}): Promise<T> {
   for (let n = 0; ; n++) {
     const control = new AbortController();
-    const timer = setTimeout(() => control.abort(), PATIENCE_MS);
+    const timer = setTimeout(() => {
+      slow();
+      control.abort();
+    }, PATIENCE_MS);
     try {
       const answer = await call(control.signal);
       if (n > 0) waiting(false);
@@ -94,22 +110,40 @@ export class Unreadable extends Error {}
 export async function carry(idea: string, picked: Picked, type: string, key: string, on: { begun: (id: string) => void; progress: (now: Progress) => void; stopped: () => boolean }): Promise<IdeaFile> {
   let reached = 0;
   const wait = (waiting: boolean) => on.progress({ at: reached, waiting });
-  const ask = <T>(call: (signal: AbortSignal) => Promise<T>) => patient(call, wait, on.stopped);
-  const start = (key: string) => ask((signal) => request<Begun>("POST", uploadAt(idea), { body: { name: picked.name, mime_type: type, size: picked.size }, key, signal }));
-  // Under this key the same file was here and was deleted: it is a new one now.
-  let begun = await start(key).catch((error) => {
-    if (error instanceof ApiError && error.code === "file_not_added") return start(newKey());
-    throw error;
-  });
-  const { id, part_size } = begun;
+  const ask = <T>(call: (signal: AbortSignal) => Promise<T>, slow?: () => void) => patient(call, wait, on.stopped, { slow });
+  const from = (key: string) => ask((signal) => request<Begun>("POST", uploadAt(idea), { body: { name: picked.name, mime_type: type, size: picked.size }, key, signal }));
+  const start = () =>
+    from(key).catch((error) => {
+      // Under this key the same file was here and was deleted: it is a new one now.
+      if (!(error instanceof ApiError) || error.code !== "file_not_added") throw error;
+      key = newKey();
+      return from(key);
+    });
+  let begun = await start();
+  let { id } = begun;
+  const speed = pace(begun.part_size);
   on.begun(id);
+  let lost = 0;
   while (!begun.file && begun.at < picked.size) {
     if (on.stopped()) throw new Stopped();
     reached = begun.at;
     wait(false);
     const from = begun.at;
-    const data = await partOf(picked, from, Math.min(from + part_size - (from % part_size), picked.size));
-    begun = await ask((signal) => request<Begun>("PUT", `${uploadAt(idea, id)}?at=${from}`, { file: { type: "application/octet-stream", data }, signal }));
+    const began = Date.now();
+    try {
+      begun = await ask(async (signal) => {
+        const data = await partOf(picked, from, speed.end(from, picked.size));
+        return request<Begun>("PUT", `${uploadAt(idea, id)}?at=${from}`, { file: { type: "application/octet-stream", data }, signal });
+      }, speed.slower);
+      speed.took(Date.now() - began);
+      if (begun.at > from) lost = 0;
+    } catch (error) {
+      // It ended on the hub: too old, or done from another page. Asking anew says which.
+      if (!(error instanceof ApiError) || error.status !== 404 || ++lost > 2) throw error;
+      begun = await start();
+      id = begun.id;
+      on.begun(id);
+    }
   }
   return begun.file ?? ask((signal) => request<IdeaFile>("POST", `${uploadAt(idea, id)}/finish`, { signal }));
 }

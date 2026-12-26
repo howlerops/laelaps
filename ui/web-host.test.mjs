@@ -222,7 +222,7 @@ test("a picked file stays the browser's, and is read a part at a time", async ()
 });
 
 /** A browser with a microphone the test speaks into. */
-function fakeMicrophone({ refuse = null } = {}) {
+function fakeMicrophone({ refuse = null, broken = false } = {}) {
   const events = (target) => {
     const on = {};
     target.addEventListener = (name, run) => (on[name] ??= new Set()).add(run);
@@ -234,7 +234,7 @@ function fakeMicrophone({ refuse = null } = {}) {
   const seen = { locks: 0, asked: null, recorders: [] };
   const urls = [];
   const env = events({
-    document: events({ visibilityState: "visible", body: {} }),
+    document: events({ visibilityState: "visible", body: {}, createElement: () => (seen.link = { click: () => (seen.link.clicked = true) }) }),
     navigator: {
       mediaDevices: {
         async getUserMedia(what) {
@@ -254,6 +254,7 @@ function fakeMicrophone({ refuse = null } = {}) {
         seen.recorders.push(this);
       }
       start() {
+        if (broken) throw new Error("NotSupportedError");
         this.state = "recording";
       }
       say(words) {
@@ -273,7 +274,7 @@ function fakeMicrophone({ refuse = null } = {}) {
     },
     performance: { now: () => seen.now ?? 0 },
     URL: { createObjectURL: (blob) => (urls.push(blob), `blob:${urls.length - 1}`), revokeObjectURL: () => {} },
-    setTimeout: () => 0,
+    setTimeout: (run, ms) => (ms < 5000 ? setTimeout(run, ms / 100) : 0),
     setInterval: () => 0,
     clearInterval: () => {},
   });
@@ -309,9 +310,14 @@ test("a talk is recorded a piece at a time, and its last bytes come before stop 
   assert.equal(await heard(all.url), "one.two.flushed.end");
   assert.deepEqual([all.ended, all.why, track.stopped], [true, null, true]);
   env.fire("beforeunload", { preventDefault: () => warned++ });
-  assert.equal(warned, 1, "nothing holds the page after it");
+  assert.equal(warned, 2, "its end may not be saved yet");
   assert.equal(await host.call("record.stop", { id }), true, "again changes nothing");
+  assert.deepEqual(await host.call("record.start", {}), { error: "busy" }, "no other one takes its place");
+  assert.equal(await host.call("record.keep", { id, name: "Talk.webm" }), true);
+  assert.deepEqual([seen.link.download, seen.link.clicked, await heard(seen.link.href)], ["Talk.webm", true, "one.two.flushed.end"]);
   assert.equal(await host.call("record.close", { id }), true);
+  env.fire("beforeunload", { preventDefault: () => warned++ });
+  assert.equal(warned, 2, "nothing holds the page after it");
   await assert.rejects(host.call("record.look", { id, from: 0, to: 1 }), /not here any more/);
   assert.ok((await host.call("record.start", {})).id, "and another one can begin");
 });
@@ -332,6 +338,35 @@ test("a microphone that is refused or taken away says so", async () => {
   const all = await host.call("record.look", { id, from: 0, to: 99 });
   assert.deepEqual([all.ended, all.why, await heard(all.url)], [true, "interrupted", "one.end"]);
   assert.deepEqual(await (await createHost({}, {})).call("record.state", {}), { supported: false });
+});
+
+test("two presses at once are one recording, and what cannot start leaves no microphone on", async () => {
+  const { env, seen } = fakeMicrophone();
+  const host = await createHost({}, env);
+  const [one, two] = await Promise.all([host.call("record.start", {}), host.call("record.start", {})]);
+  assert.ok(one.id);
+  assert.deepEqual([two, seen.recorders.length], [{ error: "busy" }, 1]);
+
+  const broken = fakeMicrophone({ broken: true });
+  const other = await createHost({}, broken.env);
+  assert.deepEqual(await other.call("record.start", {}), { error: "failed" });
+  assert.equal(broken.track.stopped, true);
+});
+
+test("a microphone that goes away brings its last sound", async () => {
+  const { env, track, seen, heard } = fakeMicrophone();
+  const host = await createHost({}, env);
+  const { id } = await host.call("record.start", {});
+  const [recorder] = seen.recorders;
+  recorder.say("one.");
+  // The browser ended the recorder with the track, and its last bytes are still on their way.
+  recorder.state = "inactive";
+  track.fire("ended");
+  recorder.say("end");
+  recorder.fire("stop");
+  await host.call("record.stop", { id });
+  const all = await host.call("record.look", { id, from: 0, to: 99 });
+  assert.deepEqual([all.ended, all.why, await heard(all.url)], [true, "interrupted", "one.end"]);
 });
 
 test("a WebM recording gets its length and its places at the end, and one that was cut off still plays", () => {

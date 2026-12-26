@@ -196,6 +196,11 @@ impl<D: Db> Writer<'_, D> {
         if upload.state == "dropped" {
             return Err(files::not_added());
         }
+        // Somebody goes on with it, so the clock leaves it alone.
+        let sql = "UPDATE idea_uploads SET heard_at_ms = ?2 \
+             WHERE id = ?1 AND state = 'open' AND heard_at_ms < ?2";
+        let params = [file_id.as_str().into(), self.now_ms.into()];
+        self.db.execute(sql, &params).await.map_err(failed)?;
         if (&upload.name, &upload.mime_type, upload.size) != (&name, &mime, size) {
             return Err(other_words());
         }
@@ -332,6 +337,9 @@ impl<D: Db> Writer<'_, D> {
         match find(self.db, upload_id).await? {
             Some(now) if now.state == "open" => {
                 if now.received == at {
+                    let parts = now.keys();
+                    written.retain(|key| !parts.contains(key));
+                    blobs.delete_all(written).await.map_err(storage)?;
                     return Err(self.no_room(id).await?);
                 }
                 // The same bytes came twice. What this request stored may be what the other one
@@ -411,7 +419,7 @@ impl<D: Db> Writer<'_, D> {
         upload_id: &str,
     ) -> Result<Value, ApiError> {
         let upload = self.mine(id, upload_id).await?;
-        discard(self.db, blobs, &upload).await?;
+        discard(self.db, blobs, &upload, i64::MAX).await?;
         Ok(json!({ "id": upload_id, "deleted": true }))
     }
 }
@@ -457,6 +465,14 @@ async fn close(
     if db.execute(sql, &params).await.map_err(failed)? == 0 {
         return Err(ApiError::new(409, "unfinished", "more of this file came"));
     }
+    let parts = upload.keys();
+    let strays = blobs.keys_under(&format!("{}/", upload.key())).await;
+    let mut strays = strays.map_err(storage)?;
+    if parts.iter().any(|part| !strays.contains(part)) {
+        // It cannot become whole any more: better no file than one with a hole.
+        discard(db, blobs, upload, i64::MAX).await?;
+        return Err(no_such_upload());
+    }
     // An idea that is deleted but can be brought back gets it too.
     let sql = "INSERT INTO idea_files (id, idea_id, name, mime_type, size, part_size, user_id, \
          created_at_ms, uploaded_at_ms) \
@@ -481,9 +497,6 @@ async fn close(
         audit::record(db, &event).await?;
     }
     // Earlier states of the last part, that a request left behind.
-    let parts = upload.keys();
-    let strays = blobs.keys_under(&format!("{}/", upload.key())).await;
-    let mut strays = strays.map_err(storage)?;
     strays.retain(|key| !parts.contains(key));
     if !strays.is_empty() {
         blobs.delete_all(strays).await.map_err(storage)?;
@@ -494,16 +507,22 @@ async fn close(
     Ok(())
 }
 
-/// The bytes go, and then the row that says where they are.
-async fn discard(db: &impl Db, blobs: &impl Blobs, upload: &Upload) -> Result<(), ApiError> {
+/// The bytes go, and then the row that says where they are. One that was heard of after `heard_ms` stays.
+async fn discard(
+    db: &impl Db,
+    blobs: &impl Blobs,
+    upload: &Upload,
+    heard_ms: i64,
+) -> Result<(), ApiError> {
     let id = upload.id.as_str();
     // It became a file: the bytes are that one's.
     let sql = "DELETE FROM idea_uploads WHERE id = ?1 \
          AND EXISTS (SELECT 1 FROM idea_files WHERE id = ?1)";
     db.execute(sql, &[id.into()]).await.map_err(failed)?;
-    let sql = "UPDATE idea_uploads SET state = 'dropped' WHERE id = ?1 \
+    let sql = "UPDATE idea_uploads SET state = 'dropped' WHERE id = ?1 AND heard_at_ms <= ?2 \
          AND NOT EXISTS (SELECT 1 FROM idea_files WHERE id = ?1)";
-    db.execute(sql, &[id.into()]).await.map_err(failed)?;
+    let params = [id.into(), heard_ms.into()];
+    db.execute(sql, &params).await.map_err(failed)?;
     if find(db, id).await?.is_none_or(|now| now.state != "dropped") {
         return Ok(());
     }
@@ -527,18 +546,29 @@ pub async fn tend(db: &impl Db, blobs: &impl Blobs, now_ms: i64) -> Result<usize
     );
     let params = [(now_ms - SILENT_MS).into(), (now_ms - UNFINISHED_MS).into()];
     let rows = db.query(&sql, &params).await.map_err(failed)?;
+    let mut wrong = None;
     for row in &rows {
-        let upload = Upload::from(row)?;
-        let whole = upload.size.is_none() && upload.received > 0;
-        if !upload.purged && (upload.state == "closing" || (upload.state == "open" && whole)) {
-            match close(db, blobs, &upload, "", now_ms).await {
-                // It goes on after all.
-                Err(error) if error.status == 409 => {}
-                done => done?,
-            }
-        } else {
-            discard(db, blobs, &upload).await?;
+        // One that goes wrong does not hold up the ones behind it.
+        if let Err(error) = tend_one(db, blobs, &Upload::from(row)?, now_ms).await {
+            wrong.get_or_insert(error);
         }
     }
-    Ok(rows.len())
+    wrong.map_or(Ok(rows.len()), Err)
+}
+
+async fn tend_one(
+    db: &impl Db,
+    blobs: &impl Blobs,
+    upload: &Upload,
+    now_ms: i64,
+) -> Result<(), ApiError> {
+    let whole = upload.size.is_none() && upload.received > 0;
+    if !upload.purged && (upload.state == "closing" || (upload.state == "open" && whole)) {
+        return match close(db, blobs, upload, "", now_ms).await {
+            // It goes on after all, or some of it is gone.
+            Err(error) if matches!(error.status, 404 | 409) => Ok(()),
+            done => done,
+        };
+    }
+    discard(db, blobs, upload, upload.heard_at_ms).await
 }

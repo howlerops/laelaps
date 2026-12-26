@@ -6,7 +6,7 @@ import { host, signal, untracked } from "nsh";
 import { ApiError, request } from "./hub";
 import { fileFailure, type IdeaFile, uploadsOf } from "./ideaFiles";
 import { newKey, talkTitle } from "./ideas";
-import { type Begun, patient, uploadAt } from "./uploads";
+import { type Begun, pace, patient, uploadAt } from "./uploads";
 
 /** What the page shows of the recording. `level` is how loud it is, 0 to 1; `quiet`: the browser gets no
  * sound; `waiting`: no connection, and the sound is kept here meanwhile. */
@@ -47,35 +47,81 @@ const show = (next: Partial<Recording>) => {
   if (now) recording.set({ ...now, ...next });
 };
 
+/** Whose page is open, with the bar that shows a recording and stops it. */
+let open: string | null = null;
+export const recorderShown = (idea: string) => void (open = idea);
+export function recorderHidden(idea: string) {
+  if (open === idea) open = null;
+  if (untracked(recording)?.idea === idea) stopRecording();
+}
+
+/** A recording that ended and could not be saved. All of it is still on this page. */
+export type Unsaved = { idea: string; id: string; name: string; type: string; key: string };
+export const unsaved = signal<Unsaved | null>(null);
+let asking = false;
+
 /** Asks for the microphone and records until [`stopRecording`]. */
 export async function startRecording(idea: string): Promise<void> {
-  if (untracked(recording)) return;
+  if (asking || untracked(recording) || untracked(unsaved)) return;
+  asking = true;
   recorderNote.set({ idea, text: "" });
   const got = (await host.call("record.start", {}, { timeout: 0 }).catch(() => ({ error: "failed" }))) as { id: string; type: string; error?: undefined } | { error: string };
+  asking = false;
   if (got.error !== undefined) return recorderNote.set({ idea, text: REFUSED[got.error] ?? "This browser could not start recording." });
+  // The person went elsewhere while the browser asked them: nothing there would show that it listens.
+  if (open !== idea) return void (await close(got.id));
   recording.set({ idea, state: "on", seconds: 0, level: 0, quiet: false, waiting: false });
   stop = async () => {
     show({ state: "saving" });
     await host.call("record.stop", { id: got.id }, { timeout: 0 });
   };
+  await bring({ idea, id: got.id, name: nameOfTalk(got.type), type: got.type.split(";")[0], key: newKey() });
+}
+
+/** Saves a recording, while it goes on and after. */
+async function bring(what: Unsaved): Promise<void> {
+  const { idea, id } = what;
   const watch = setInterval(async () => {
-    const now = await look(got.id, Number.MAX_SAFE_INTEGER).catch(() => null);
+    const now = await look(id, Number.MAX_SAFE_INTEGER).catch(() => null);
     if (now) show({ seconds: now.seconds, level: now.level, quiet: now.quiet, ...(now.ended && { state: "saving" as const }) });
   }, LOOK_MS);
   let text = "";
   try {
-    const { file, why } = await save(idea, got.id, nameOfTalk(got.type), got.type.split(";")[0]);
+    const { file, why } = await save(what);
     text = CUT[why ?? ""] ?? "";
     if (file) await uploadsOf(idea).arrived(file);
     else text = "Nothing was recorded.";
+    await close(id);
   } catch (error) {
-    await stop().catch(() => {});
-    text = `The recording stopped. ${fileFailure(error)} What was said until then is kept.`;
+    await host.call("record.stop", { id }, { timeout: 0 }).catch(() => {});
+    text = `The recording could not be saved. ${fileFailure(error)} All of it is still on this page: try again, or download it.`;
+    unsaved.set(what);
   }
   clearInterval(watch);
   recording.set(null);
   recorderNote.set({ idea, text });
-  await host.call("record.close", { id: got.id }, { timeout: 0 }).catch(() => {});
+}
+
+const close = (id: string) => host.call("record.close", { id }, { timeout: 0 }).catch(() => {});
+
+export async function saveAgain(): Promise<void> {
+  const what = untracked(unsaved);
+  if (!what) return;
+  unsaved.set(null);
+  recorderNote.set({ idea: what.idea, text: "" });
+  recording.set({ idea: what.idea, state: "saving", seconds: 0, level: null, quiet: false, waiting: false });
+  await bring(what);
+}
+
+export const downloadUnsaved = () => host.call("record.keep", { id: untracked(unsaved)?.id, name: untracked(unsaved)?.name }, { timeout: 0 });
+
+/** Lets go of it. What the hub has of it is a file on the idea. */
+export async function dropUnsaved(): Promise<void> {
+  const what = untracked(unsaved);
+  if (!what) return;
+  unsaved.set(null);
+  recorderNote.set({ idea: what.idea, text: "" });
+  await close(what.id);
 }
 
 let stop: () => Promise<void> = async () => {};
@@ -85,48 +131,56 @@ export const stopRecording = () => void (untracked(recording)?.state === "on" &&
 const look = (id: string, from: number, to = from) => host.call("record.look", { id, from, to }) as Promise<Look>;
 
 /** Sends what there is, and then what comes, until the recording ended and all of it is there. */
-async function save(idea: string, id: string, name: string, type: string): Promise<{ file: IdeaFile | null; why: string | null }> {
+async function save({ idea, id, name, type, key }: Unsaved): Promise<{ file: IdeaFile | null; why: string | null }> {
   // As long as the page is open somebody may be talking: it tries for ever.
-  const ask = <T>(call: (signal: AbortSignal) => Promise<T>) => patient(call, (waiting) => show({ waiting }), () => false, true);
-  const begin = () => {
-    const key = newKey();
-    return ask((signal) => request<Begun>("POST", uploadAt(idea), { body: { name, mime_type: type }, key, signal }));
+  const ask = <T>(call: (signal: AbortSignal) => Promise<T>, slow?: () => void) => patient(call, (waiting) => show({ waiting }), () => false, { ever: true, slow });
+  const begin = async (): Promise<Begun> => {
+    const begun = await ask((signal) => request<Begun>("POST", uploadAt(idea), { body: { name, mime_type: type }, key, signal })).catch((error) => {
+      if (error instanceof ApiError && error.code === "file_not_added") return null;
+      throw error;
+    });
+    if (begun && !begun.file) return begun;
+    // It lay so long without a connection that the hub ended it: this is another one, with all of it.
+    key = newKey();
+    return begin();
   };
   let upload = await begin();
+  const speed = pace(upload.part_size);
+  let lost = 0;
   for (;;) {
-    const now = await look(id, upload.at, upload.at + upload.part_size - (upload.at % upload.part_size));
+    const { id: there, at } = upload;
+    const now = await look(id, at, speed.end(at, Number.MAX_SAFE_INTEGER));
     if (now.url) {
       const data = await (await fetch(now.url)).blob();
-      const { id: there, at } = upload;
+      const began = Date.now();
       try {
-        upload = await ask((signal) => request<Begun>("PUT", `${uploadAt(idea, there)}?at=${at}`, { file: { type: "application/octet-stream", data }, signal }));
+        upload = await ask((signal) => request<Begun>("PUT", `${uploadAt(idea, there)}?at=${at}`, { file: { type: "application/octet-stream", data: data.slice(0, speed.end(at, at + data.size) - at) }, signal }), speed.slower);
+        speed.took(Date.now() - began);
+        if (upload.at > at) lost = 0;
       } catch (error) {
-        // It lay so long without a connection that the hub ended it. All of it is still here.
-        if (error instanceof ApiError && error.status === 404 && at > 0) upload = await begin();
-        else throw await kept(idea, upload, error);
+        // All of it is still here, so it can begin again; where the idea is gone, that says so.
+        if (!(error instanceof ApiError) || error.status !== 404 || ++lost > 2) throw error;
+        upload = await begin();
       }
       continue;
     }
     if (now.ended) {
       if (now.size === 0) {
-        await request("DELETE", uploadAt(idea, upload.id)).catch(() => {});
+        await request("DELETE", uploadAt(idea, there)).catch(() => {});
         return { file: null, why: now.why };
       }
-      const done = upload.id;
       // How long it is and where to jump in it: the browser knows only now, and it belongs at the front.
       const body = now.head ? { head: now.head } : undefined;
-      return { file: await ask((signal) => request<IdeaFile>("POST", `${uploadAt(idea, done)}/finish`, { body, signal })), why: now.why };
+      try {
+        return { file: await ask((signal) => request<IdeaFile>("POST", `${uploadAt(idea, there)}/finish`, { body, signal })), why: now.why };
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.status !== 404 || ++lost > 2) throw error;
+        upload = await begin();
+        continue;
+      }
     }
     await pause(LOOK_MS);
   }
-}
-
-/** The hub takes no more of it: what it has becomes the file. */
-async function kept(idea: string, upload: Begun, error: unknown): Promise<unknown> {
-  await request<IdeaFile>("POST", `${uploadAt(idea, upload.id)}/finish`)
-    .then((file) => uploadsOf(idea).arrived(file))
-    .catch(() => {});
-  return error;
 }
 
 /** Makes a file of a recording whose page was closed. */

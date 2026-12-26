@@ -2,7 +2,7 @@
 // up a part at a time, goes on after a dropped connection, and after the page was closed.
 import { expect, open, test } from "nsh/test";
 import { sendingText, sizeProblem, teumiReads } from "../ideaFiles";
-import { type Arriving, FILE_MAX, keyOf } from "../uploads";
+import { type Arriving, FILE_MAX, keyOf, pace } from "../uploads";
 
 const HUB = "https://hub.test";
 const IDEA = `${HUB}/v1/ideas/id_1`;
@@ -134,6 +134,29 @@ test("what the hub refuses says why and waits for a person", async () => {
   await app.waitFor("id:file-idf_1", LATER);
   expect(state.calls).toEqual(["begin", "bytes 0", "begin", "bytes 0", "bytes 4", "bytes 8", "finish"]);
   expect(new Set(state.keys).size).toBe(1);
+});
+
+test("a page that opens right after another closed says after a while that it can go on", async () => {
+  // The hub's answer stays the same; only time passes.
+  const heard_at_ms = Date.now() - 3 * 60_000 + 3000;
+  const { app } = await start(6 * MB, 4 * MB, [], [{ id: "idf_1", name: "Walk.mov", size: 6 * MB, at: 4 * MB, heard_at_ms }]);
+  await says(app, "On its way from another page");
+  await says(app, "Add the same file again and it goes on from there.");
+  expect(app.shows("id:arriving-drop-idf_1")).toBe(true);
+});
+
+test("a slow line gets smaller pieces, and larger ones again", () => {
+  const speed = pace(PART);
+  expect(speed.end(0, 9 * MB)).toBe(PART);
+  expect(speed.end(5 * MB, 9 * MB)).toBe(8 * MB);
+  speed.slower();
+  expect(speed.end(0, 9 * MB)).toBe(MB);
+  for (let n = 0; n < 9; n++) speed.slower();
+  expect(speed.end(0, 9 * MB)).toBe(64 * 1024);
+  speed.took(60_000);
+  expect(speed.end(0, 9 * MB)).toBe(64 * 1024);
+  for (let n = 0; n < 9; n++) speed.took(100);
+  expect(speed.end(0, 3 * MB)).toBe(3 * MB);
 });
 
 test("the same file has the same key, and another one another", () => {
