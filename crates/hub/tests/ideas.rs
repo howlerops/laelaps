@@ -5,13 +5,16 @@
 mod common;
 
 use std::io::{Read, Write};
+use std::net::TcpListener;
 use std::sync::{Barrier, Mutex, MutexGuard, PoisonError};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use common::{Reply, http, http_as, init_thread, prompt, serial, unique};
+use hmac::{Hmac, Mac};
 use protocol::turn_event::format_timestamp;
 use serde_json::{Value, json};
+use sha2::Sha256;
 
 /// Holds the hub for one test: some look into its database with wrangler, and SQLite answers whoever
 /// writes in that moment with "database is locked".
@@ -623,6 +626,151 @@ fn a_file_of_20_mb_plays_from_the_middle_and_goes_with_its_idea() {
         d1(held).contains(file)
     });
     assert!(swept, "the hourly sweep removes the bytes");
+}
+
+/// What the reader (services/talks) signs a message with.
+fn signed(purpose: &str, seconds: u64, body: &str) -> String {
+    let key = std::env::var("TALKS_TEST_KEY").expect("TALKS_TEST_KEY");
+    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(key.as_bytes()).expect("a key");
+    mac.update(format!("{purpose}\n{seconds}\n{body}").as_bytes());
+    let bytes = mac.finalize().into_bytes();
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Takes one job in the reader's place, and answers it as the reader does.
+fn take_job(listener: &TcpListener) -> Value {
+    let (mut stream, _) = listener.accept().expect("the hub asks");
+    let mut all = Vec::new();
+    let (head, body) = loop {
+        let mut some = [0; 4096];
+        let n = stream.read(&mut some).expect("read");
+        assert!(n > 0, "the job breaks off");
+        all.extend_from_slice(&some[..n]);
+        let Some(end) = common::find(&all, b"\r\n\r\n") else {
+            continue;
+        };
+        let head = String::from_utf8_lossy(&all[..end]).to_lowercase();
+        let length = head
+            .split_once("content-length: ")
+            .and_then(|(_, rest)| rest.split_whitespace().next()?.parse::<usize>().ok())
+            .expect("a length");
+        if all.len() >= end + 4 + length {
+            let body = String::from_utf8(all[end + 4..end + 4 + length].to_vec());
+            break (head, body.expect("text"));
+        }
+    };
+    let header = |name: &str| {
+        let line = head.lines().find_map(|line| line.strip_prefix(name));
+        line.expect("a header").trim().to_owned()
+    };
+    assert!(head.starts_with("post /v1/jobs "), "{head}");
+    let time = header("x-talks-time:").parse().expect("seconds");
+    assert_eq!(
+        header("x-talks-signature:"),
+        signed("talks-job-v1", time, &body)
+    );
+    let answer = "{\"state\":\"waiting\"}";
+    let length = answer.len();
+    write!(
+        stream,
+        "HTTP/1.1 202 Accepted\r\ncontent-type: application/json\r\ncontent-length: {length}\r\n\
+         connection: close\r\n\r\n{answer}"
+    )
+    .expect("answer");
+    serde_json::from_str(&body).expect("a job")
+}
+
+#[test]
+fn a_recording_is_read_part_by_part_and_becomes_a_talk() {
+    let _hub = in_turn();
+    if !dev_fixtures() {
+        return;
+    }
+    let port = std::env::var("TALKS_TEST_PORT").expect("TALKS_TEST_PORT");
+    let listener = TcpListener::bind(format!("127.0.0.1:{port}")).expect("listen");
+    let id = idea();
+    let files = format!("/v1/ideas/{id}/files");
+    let headers = format!(
+        "Authorization: Bearer dev\r\nIdempotency-Key: {}\r\nContent-Type: audio/mp4\r\n",
+        unique("idk", "talk")
+    );
+    let bytes: Vec<u8> = (0..300_000).map(|n| (n % 251) as u8).collect();
+    let (_, _, made) = raw("POST", &format!("{files}?name=Walk.m4a"), &headers, &bytes);
+    let made: Value = serde_json::from_slice(&made).expect("json");
+    let file = made["id"].as_str().expect("id").to_owned();
+    assert_eq!(get(&files)["reader"], true);
+
+    let read = format!("{files}/{file}/read");
+    let job = std::thread::scope(|all| {
+        let job = all.spawn(|| take_job(&listener));
+        let asked = http("POST", &read, true, None, None);
+        assert_eq!(asked.status, 202, "{}", asked.body);
+        assert_eq!(asked.json()["reading"]["state"], "reading");
+        job.join().expect("a job")
+    });
+    assert_eq!(job["from_ms"], 0);
+    // The reader sends no session: its link opens the recording, and no other address does.
+    let recording = common::target_of(job["recording"].as_str().expect("a link"));
+    let (status, _, heard) = raw("GET", &recording, "", b"");
+    assert_eq!((status, heard == bytes), (200, true));
+    let forged = recording.replace("sig=", "sig=0");
+    assert_eq!(raw("GET", &forged, "", b"").0, 403);
+
+    let to = common::target_of(job["report_to"].as_str().expect("an address"));
+    let say = |body: Value, purpose: &str| {
+        let body = body.to_string();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("now")
+            .as_secs();
+        let signature = signed(purpose, now, &body);
+        let headers = format!(
+            "x-talks-time: {now}\r\nx-talks-signature: {signature}\r\n\
+             Content-Type: application/json\r\n"
+        );
+        raw("POST", &to, &headers, body.as_bytes()).0
+    };
+    let word = "Kaleidoscope";
+    let part = json!({
+        "kind": "part", "job": job["id"], "total_ms": 200_000, "start_ms": 0, "end_ms": 120_000,
+        "segments": [{ "start_ms": 500, "end_ms": 2000, "text": format!("{word} é first.") }],
+    });
+    assert_eq!(say(part.clone(), "talks-job-v1"), 401, "not a report");
+    assert_eq!(raw("POST", &to, "", part.to_string().as_bytes()).0, 401);
+    let now = &get(&files)["files"][0]["reading"];
+    assert_eq!(now["done_ms"], 0, "{now}");
+    for _ in 0..2 {
+        assert_eq!(say(part.clone(), "talks-report-v1"), 200);
+        let now = &get(&files)["files"][0]["reading"];
+        assert_eq!(
+            (&now["done_ms"], &now["total_ms"]),
+            (&json!(120_000), &json!(200_000))
+        );
+    }
+    let done = |end_ms: i64| json!({ "kind": "done", "job": job["id"], "end_ms": end_ms, "total_ms": null });
+    assert_eq!(
+        say(done(200_000), "talks-report-v1"),
+        409,
+        "a part is missing"
+    );
+    assert_eq!(say(done(120_000), "talks-report-v1"), 200);
+    let now = get(&files)["files"][0]["reading"].clone();
+    assert_eq!(now["state"], "done");
+    let talk = format!(
+        "/v1/ideas/{id}/talks/{}",
+        now["talk_id"].as_str().expect("a talk")
+    );
+    let whole = get(&talk);
+    assert_eq!(
+        (&whole["title"], &whole["body"]),
+        (&json!("Walk"), &json!(format!("{word} é first.")))
+    );
+    assert_eq!(raw("GET", &recording, "", b"").0, 410, "it has been read");
+    assert!(!d1("SELECT words FROM idea_reading_parts").contains(word));
+
+    // Deleting the talk leaves no word of it, and its text can be asked for again.
+    assert_eq!(http("DELETE", &talk, true, None, None).status, 200);
+    assert_eq!(get(&files)["files"][0]["reading"], Value::Null);
 }
 
 #[test]

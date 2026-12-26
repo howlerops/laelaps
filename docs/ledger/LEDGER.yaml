@@ -9508,6 +9508,34 @@ items:
       - 'cd services/talks && cargo test --test service'
     evidence: 'CI of the pull request (talks.yml), against a stand-in for the hub'
 
+  - id: TALK-003
+    title: 'A recording on an idea becomes a talk: how far it is, why it failed, and Try again'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [TALK-002, IDEA-010, IDEA-002]
+    paths:
+      - 'crates/hub/src/ideas/readings.rs'
+      - 'crates/hub/src/ideas/readings_net.rs'
+      - 'crates/hub/migrations/0063_idea_readings.sql'
+      - 'crates/a2a-worker/**'
+      - 'ui/screens/Recordings.tsx'
+      - 'ui/ideaFiles.ts'
+    acceptance:
+      - 'A reader that is stopped halfway goes on from the last kept part, and no word is there twice or missing'
+      - 'The page says "12 of 40 minutes", and a reading that failed says why and offers Try again'
+      - 'Only the reader opens a recording by its link or sends words, and only while somebody waits for them'
+      - 'Deleting the talk, the recording or the idea for good leaves no copy of the words'
+      - 'Without a reader the app says that recordings can''t be turned into text yet, and offers no button for it'
+    verify:
+      - 'cargo test -p hub ideas'
+      - 'bash scripts/hub-test.sh ideas'
+      - 'cd ui && nsh test tests/recordings.test.tsx'
+    evidence: 'CI of the pull request'
+
   - id: UX-005
     title: 'UI mods on the local hosts: mods/<slot>/<name>.js in a QuickJS sandbox of their own (an nshm in ui/ext), five slots, local only'
     milestone: M7

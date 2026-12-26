@@ -1354,12 +1354,13 @@ has the same rights over every idea of the org. Another org's idea is `404`.
 | `POST /v1/ideas/{id}/talks` `{title, body}` | 201, the talk |
 | `GET /v1/ideas/{id}/talks/{talk_id}` | the talk with its words |
 | `DELETE /v1/ideas/{id}/talks/{talk_id}` | `{id, deleted: true}`: its words are deleted for good |
-| `GET /v1/ideas/{id}/files` | `{files, deleted}`: newest first, each with a link that opens it (IDEA-010), and those that can be brought back |
+| `GET /v1/ideas/{id}/files` | `{files, deleted, reader}`: newest first, each with a link that opens it (IDEA-010), those that can be brought back, and whether this hub turns recordings into text |
 | `POST /v1/ideas/{id}/files?name=` with the bytes as the body | 201, the file |
 | `GET /v1/ideas/{id}/files/{file_id}` | the file, with a fresh link |
 | `GET /v1/ideas/{id}/files/{file_id}/content?exp&sig` | the bytes, or a part of them (`Range`); the link, no session |
 | `DELETE /v1/ideas/{id}/files/{file_id}` | `{id, deleted: true}`: hidden for 30 days; after that, or with `?for_good=1` once it is deleted, its bytes are gone (`409 not_deleted` before) |
 | `POST /v1/ideas/{id}/files/{file_id}/restore` | the file, back; `409 no_room` if the idea has 200 others |
+| `POST /v1/ideas/{id}/files/{file_id}/read` | 202, the file: its recording is being turned into a talk, or is tried again (TALK-003); `409 no_reader` where nothing does that |
 | `GET /v1/ideas/{id}/ask` | `{thread_id, computer, computers}`: the caller's conversation about it (IDEA-005) |
 | `POST /v1/ideas/{id}/ask` `{text, files?, machine_id?, fresh?}` or `{split: talk_id}` | 202 `{thread_id, task_id, computer}`: the question is with the agent |
 | `GET /v1/ideas/{id}/thoughts` | `{thoughts}`, the newest talk's first, in the order they were said (IDEA-006) |
@@ -1405,6 +1406,20 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
   created_at_ms}`. A talk is stored to the letter and never changes; it is not a wording of the page.
   At most 512 KB each (`413 too_large`) and 200 per idea (`409 talk_not_added`). Adding one needs an
   `Idempotency-Key`, for good, like an idea's.
+- **A recording becomes a talk** (TALK-003). `reading` of a file is `null`, or `{state, done_ms, total_ms,
+  why, talk_id}`: `state` is `reading`, `failed` or `done`. `done_ms` is how far it is read, `total_ms` how
+  long the recording says it is, or `null`. `talk_id` is the talk it became, by the person who asked, named
+  after the file; deleting that talk makes `reading` `null` again.
+  - `why` is `unreadable`, `too_long` (4 hours), `too_big`, `no_words`, `too_many` (200 talks), `no_answer`,
+    `refused` (the reader's key), or `not_fetched` or `reader` for anything else. `read` again goes on
+    after the last part that was read.
+  - The reader is a server of its own (services/talks, whose README has the protocol). The A2A Worker sends
+    it a job signed with `TALKS_KEY`. It fetches `GET /v1/ideas/readings/{id}/recording?exp&sig`, good for an
+    hour, and sends each part to `POST /v1/ideas/readings/{id}/report`, signed in the same way
+    (`x-talks-time`, `x-talks-signature`; `401` otherwise). These two take no session. `410` says that nobody
+    waits for the talk any more: the recording or its idea was deleted, or somebody tried again.
+  - After five minutes without a word from the reader it is asked again, and after five times without a new
+    part the reading has failed. A deleted recording that is brought back goes on where it was.
 - **An agent on an idea** (IDEA-003, IDEA-004). A task that was started from an idea has six more
   tools on the fleet MCP server (`/mcp/fleet`): `idea_read`, `idea_read_talk`, `idea_save_page`,
   `idea_save_thoughts`, `idea_save_sketch` and `idea_read_sketch`. A row the hub wrote when the task started (`idea_threads`) says which idea and

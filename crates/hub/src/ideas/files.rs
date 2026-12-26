@@ -20,6 +20,7 @@ use hmac::{Hmac, Mac};
 use serde_json::{Value, json};
 use sha2::Sha256;
 
+use super::readings::reading_json;
 use super::trash::{KEEP_MS, deleted_json, not_deleted};
 use super::{Writer, derived, failed, get, no_key, one_line};
 use crate::attachments::MAX_BYTES;
@@ -51,11 +52,14 @@ const SWEEP_BATCH: i64 = 200;
 
 const COLUMNS: &str = "f.id, f.idea_id, f.name, f.mime_type, f.size, f.user_id, \
      u.display_name AS by_name, f.created_at_ms, f.deleted_by, f.deleted_at_ms, \
-     d.display_name AS deleted_by_name, i.org_id";
+     d.display_name AS deleted_by_name, i.org_id, r.state AS reading_state, \
+     r.end_ms AS reading_end_ms, r.total_ms AS reading_total_ms, r.why AS reading_why, \
+     r.talk_id AS reading_talk_id";
 /// Nothing of a deleted idea's files is ever read.
 const TABLES: &str = "idea_files f \
      JOIN ideas i ON i.id = f.idea_id AND i.deleted_at_ms IS NULL \
      JOIN users u ON u.id = f.user_id LEFT JOIN users d ON d.id = f.deleted_by \
+     LEFT JOIN idea_readings r ON r.file_id = f.id \
      WHERE f.idea_id = ? AND f.uploaded_at_ms IS NOT NULL AND f.purged_at_ms IS NULL";
 
 /// The key of the links to files, from the hub's attachment key: whoever learns one of the two
@@ -127,22 +131,28 @@ impl Links {
 
     /// `403`, the same for every reason, unless `query` is the one a link of this file carries.
     fn check(&self, id: &str, file_id: &str, query: &str) -> Result<(), ApiError> {
-        let value = |name: &str| {
-            query
-                .split('&')
-                .filter_map(|pair| pair.split_once('='))
-                .find_map(|(key, value)| (key == name).then_some(value))
-                .unwrap_or_default()
-        };
+        let value = |name: &str| query_value(query, name);
         let good = value("exp").parse().is_ok_and(|expires_ms| {
             let claims = Self::claims(id, file_id, expires_ms);
             self.signer
                 .verify(&claims, value("sig"), self.now_ms)
                 .is_ok()
         });
-        good.then_some(())
-            .ok_or_else(|| ApiError::new(403, "forbidden", "the link is not valid or has expired"))
+        good.then_some(()).ok_or_else(bad_link)
     }
+}
+
+/// What `name` is in the query of a link, as it stands there.
+pub(super) fn query_value<'a>(query: &'a str, name: &str) -> &'a str {
+    query
+        .split('&')
+        .filter_map(|pair| pair.split_once('='))
+        .find_map(|(key, value)| (key == name).then_some(value))
+        .unwrap_or_default()
+}
+
+pub(super) fn bad_link() -> ApiError {
+    ApiError::new(403, "forbidden", "the link is not valid or has expired")
 }
 
 /// A file, with a link that opens it; a deleted one has `deleted` instead (`trash::deleted_json`).
@@ -161,6 +171,7 @@ fn file_json(row: &Row, links: &Links) -> Result<Value, DbError> {
         "size": int(row, "size")?,
         "by": { "id": text(row, "user_id")?, "name": text(row, "by_name")? },
         "created_at_ms": int(row, "created_at_ms")?,
+        "reading": reading_json(row)?,
     }))
 }
 
@@ -375,6 +386,17 @@ pub async fn content(
     known: Option<&str>,
 ) -> Result<Content, ApiError> {
     links.check(id, file_id, query)?;
+    bytes(db, blobs, (id, file_id), range, known).await
+}
+
+/// The bytes of a file, for whoever was found to hold a link to it.
+pub async fn bytes(
+    db: &impl Db,
+    blobs: &impl Blobs,
+    (id, file_id): (&str, &str),
+    range: Option<&str>,
+    known: Option<&str>,
+) -> Result<Content, ApiError> {
     let row = row(db, id, file_id).await?.ok_or_else(no_such_file)?;
     let size = u64::try_from(int(&row, "size").map_err(failed)?).unwrap_or_default();
     let key = object_key(&text(&row, "org_id").map_err(failed)?, id, file_id);
