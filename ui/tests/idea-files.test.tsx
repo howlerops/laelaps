@@ -41,10 +41,21 @@ const start = async (files: ReturnType<typeof file>[], answers: Stub[] = []) => 
   return { app, sent };
 };
 const says = (app: Awaited<ReturnType<typeof open>>, words: string) => app.waitUntil(() => app.texts().some((t) => t.includes(words)));
+/** Files are picked and sounds play headless only: with `--target tui` or `web` a test ends here. */
+const headless = (app: Awaited<ReturnType<typeof open>>): boolean => {
+  try {
+    app.audio();
+    return true;
+  } catch (error) {
+    if ((error as { code?: string }).code === "ERR_NSH_TEST_UNSUPPORTED") return false;
+    throw error;
+  }
+};
 
 test("files are added with their own type, one after the other", async () => {
   const { app, sent } = await start([]);
   await says(app, "A voice memo, a PDF or a photo");
+  if (!headless(app)) return;
   app.onPick(() => [
     { name: "New Recording 12.m4a", type: "audio/x-m4a", data: new Uint8Array([1, 2, 3]) },
     { name: "plan é.pdf", type: "application/pdf", data: new Uint8Array([4]) },
@@ -60,6 +71,7 @@ test("files are added with their own type, one after the other", async () => {
 
 test("one that did not get there says why, and is sent again under the same key", async () => {
   const { app, sent } = await start([], [{ status: 503, body: { error: "down", message: "down" } }, { status: 409, body: { error: "no_room", message: "there is no room left for files; all ideas together hold 5 GB" } }]);
+  if (!headless(app)) return;
   app.onPick(() => [{ name: "a.pdf", type: "application/pdf", data: new Uint8Array([1]) }]);
   await app.press("id:file-add");
   await says(app, "That didn't go through (503).");
@@ -73,6 +85,7 @@ test("one that did not get there says why, and is sent again under the same key"
 
 test("a name is cut between letters, and one that came too late is sent as a new file", async () => {
   const { app, sent } = await start([], [{ status: 409, body: { error: "file_not_added", message: "too late" } }]);
+  if (!headless(app)) return;
   app.onPick(() => [{ name: `${"a".repeat(254)}😀.txt`, type: "text/plain", data: new Uint8Array([1]) }]);
   await app.press("id:file-add");
   await says(app, "That took too long.");
@@ -85,6 +98,7 @@ test("a name is cut between letters, and one that came too late is sent as a new
 
 test("a file over 20 MB is never sent, and can be taken away", async () => {
   const { app, sent } = await start([]);
+  if (!headless(app)) return;
   app.onPick(() => [{ name: "talk.wav", type: "audio/wav", data: new Uint8Array(20 * 1024 * 1024 + 1) }]);
   await app.press("id:file-add");
   await says(app, "This file is over 20 MB.");
@@ -96,6 +110,9 @@ test("a file over 20 MB is never sent, and can be taken away", async () => {
 
 test("a voice memo plays where it is, and anything opens by its link", async () => {
   const { app } = await start([file(1, "Walk.m4a", "audio/mp4"), file(2, "plan.pdf", "application/pdf")]);
+  await app.press("id:file-open-idf_2");
+  expect(app.openedUrls()).toEqual([`${FILES}/idf_2/content?exp=1&sig=a`]);
+  if (!headless(app)) return;
   await app.waitFor("id:file-play-idf_1");
   expect(app.shows("id:file-play-idf_2")).toBe(false);
   expect(app.shows("id:file-seek-idf_1")).toBe(false);
@@ -108,8 +125,6 @@ test("a voice memo plays where it is, and anything opens by its link", async () 
   await app.press("id:file-play-idf_1");
   await app.endAudio();
   await says(app, "Play");
-  await app.press("id:file-open-idf_2");
-  expect(app.openedUrls()).toEqual([`${FILES}/idf_2/content?exp=1&sig=a`]);
 });
 
 test("types, sizes and times read well", () => {
