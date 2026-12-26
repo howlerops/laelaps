@@ -1358,7 +1358,7 @@ has the same rights over every idea of the org. Another org's idea is `404`.
 | `POST /v1/ideas/{id}/files?name=` with the bytes as the body, up to 20 MB | 201, the file |
 | `POST /v1/ideas/{id}/uploads` `{name, mime_type, size?}` | 201, an upload: a file of up to 500 MB, sent in parts (IDEA-017) |
 | `PUT /v1/ideas/{id}/uploads/{upload_id}?at=` with the bytes from there on as the body | the upload, with these bytes in it |
-| `POST /v1/ideas/{id}/uploads/{upload_id}/finish` | the file; `409 unfinished` while bytes are missing |
+| `POST /v1/ideas/{id}/uploads/{upload_id}/finish` | the file; `409 unfinished` while bytes are missing. `{head?}`, base64, takes the place of the first bytes of a recording |
 | `DELETE /v1/ideas/{id}/uploads/{upload_id}` | `{id, deleted: true}`: the rest does not come, and what is there goes |
 | `GET /v1/ideas/{id}/files/{file_id}` | the file, with a fresh link |
 | `GET /v1/ideas/{id}/files/{file_id}/content?exp&sig` | the bytes, or a part of them (`Range`); the link, no session |
@@ -1477,7 +1477,8 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
   a dropped connection send on from there; after more than that, `POST` the upload again with the same
   `Idempotency-Key`. `file` is `null` until the file is there, and then the file.
   - Without a `size` it is a recording that is still being made: `finish` ends it. When nothing came for an
-    hour, what is there becomes the file by itself.
+    hour, what is there becomes the file by itself. Only at its end does a browser know how long a recording
+    is and where to jump in it: `head` writes that at its front, over at most 4 KB it kept free there.
   - An upload of a known size waits a day for its rest, and then goes. Only the person who began one sees
     it, adds to it or takes it away. It counts for the limits from the start, with its whole `size`.
   - `404` to bytes: the upload ended, or went. Begin again with the same key, and the answer says which.

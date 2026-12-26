@@ -1,3 +1,5 @@
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 
 use super::files::{self, FILE_MAX_BYTES, Links, Wanted};
@@ -31,7 +33,13 @@ fn put(w: &World, blobs: &impl Blobs, id: &str, at: i64, bytes: &[u8], now_ms: i
 }
 
 fn finish(w: &World, blobs: &impl Blobs, id: &str) -> Result<Value, ApiError> {
-    block_on(writer(&w.db, &w.ann, T0 + 9).finish_upload(blobs, &links(), &w.idea, id))
+    finish_with(w, blobs, id, json!({}))
+}
+
+fn finish_with(w: &World, blobs: &impl Blobs, id: &str, last: Value) -> Result<Value, ApiError> {
+    let ann = writer(&w.db, &w.ann, T0 + 9);
+    let last = last.as_object().expect("an object");
+    block_on(ann.finish_upload(blobs, &links(), &w.idea, id, last))
 }
 
 fn id_of(made: &Value) -> String {
@@ -173,6 +181,46 @@ impl Blobs for Keeps {
     async fn delete_all(&self, keys: Vec<String>) -> Result<(), BlobError> {
         self.0.delete_all(keys).await
     }
+}
+
+#[test]
+fn a_recording_gets_its_front_when_it_ends() {
+    let (w, blobs) = (World::new(), MemoryBlobs::new());
+    let id = id_of(&start(&w, "k1", None, T0).expect("start"));
+    let all = bytes(PART + 1000);
+    put(&w, &blobs, &id, 0, &all[..PART], T0);
+    put(&w, &blobs, &id, PART as i64, &all[PART..], T0);
+    let head = |bytes: &[u8]| json!({ "head": STANDARD.encode(bytes) });
+    for wrong in [json!({ "head": "no!" }), head(&[7; 4097])] {
+        let error = finish_with(&w, &blobs, &id, wrong).expect_err("no");
+        assert_eq!((error.status, error.code), (400, "invalid_request"));
+    }
+    let file = finish_with(&w, &blobs, &id, head(&[7; 50])).expect("finish");
+    assert_eq!(file["size"], PART + 1000);
+    assert_eq!(
+        finish_with(&w, &blobs, &id, head(&[8; 50])).expect("late"),
+        file
+    );
+    let whole = read(&w, &blobs, &id, None).1;
+    assert!(whole[..50] == [7; 50] && whole[50..] == all[50..]);
+
+    // Shorter than its new front, and a file that nobody recorded.
+    let id = id_of(&start(&w, "k2", None, T0).expect("start"));
+    put(&w, &blobs, &id, 0, b"short", T0);
+    assert_eq!(
+        finish_with(&w, &blobs, &id, head(&[7; 6]))
+            .expect_err("no")
+            .status,
+        400
+    );
+    let id = id_of(&start(&w, "k3", Some(5), T0).expect("start"));
+    put(&w, &blobs, &id, 0, b"whole", T0);
+    assert_eq!(
+        finish_with(&w, &blobs, &id, head(&[7; 2]))
+            .expect_err("no")
+            .status,
+        400
+    );
 }
 
 #[test]
