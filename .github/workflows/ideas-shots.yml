@@ -1,0 +1,34 @@
+# Temporary, never merged: pictures of the idea screens in Chrome, put back on this branch.
+name: ideas-shots
+on: { push: { branches: [claude/ideas-shots], paths-ignore: ['ui/shots/out/**'] } }
+permissions: { contents: write }
+jobs:
+  shots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq lld libssl-dev pkg-config
+      - run: rustup show active-toolchain || rustup toolchain install
+      - name: Install nsh
+        env: { NSH_VERSION: v0.9.0 }
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.nsh/builds
+          key: nsh-shots-${{ hashFiles('ui/nsh.lock', 'ui/ext/**', 'crates/mod-sandbox/**') }}
+          restore-keys: nsh-builds-${{ runner.os }}-v0.9.0-
+      - working-directory: ui
+        run: |
+          mkdir -p shots/out
+          B="$(command -v google-chrome)"
+          fail=0
+          nsh test shots/ideas.test.tsx --target web --browser "$B" || fail=1
+          for f in idea-files trash wordings word-diff idea-care ask ideas screens; do nsh test "$(ls tests/$f.test.ts*)" --target web --browser "$B" || fail=1; done
+          exit $fail
+      - if: always()
+        run: |
+          git config user.name github-actions; git config user.email github-actions@users.noreply.github.com
+          git add -f ui/shots/out && git commit -qm "pictures [skip ci]" && git pull -q --rebase origin claude/ideas-shots; git push origin HEAD:claude/ideas-shots
