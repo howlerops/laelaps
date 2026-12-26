@@ -1,6 +1,6 @@
 // The packaged app in Chrome against a stub hub: a 200 MB file whose connection is cut, and the recorder.
 import http from "node:http"; import fs from "node:fs"; import crypto from "node:crypto"; import path from "node:path"; import puppeteer from "puppeteer-core";
-const PORT = 8130, HUB = `http://localhost:${PORT}`, DIST = "dist", PART = 4 * 1024 * 1024;
+const PORT = 8130, HUB = `http://localhost:${PORT}`, DIST = "site", PART = 4 * 1024 * 1024;
 const me = { id: "u", name: "Jacob" }, now = Date.now(), M = 60000;
 const idea = { id: "id_1", title: "Talk it, then build it", body: "A place where an idea starts as a talk.", version: 1, version_id: "v1", by: me, created_at_ms: now - 90 * M, updated_at_ms: now - 12 * M };
 const TALK = "Keith: So the thing I keep coming back to is, I talk for an hour and then it's gone. Gone how? I mean, it's in my head, but nobody can build it.\n\nWhat if it just kept everything, and I could walk back through it? Then we'd need it to pull out the pieces for us.";

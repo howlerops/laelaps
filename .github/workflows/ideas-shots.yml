@@ -12,7 +12,7 @@ jobs:
         env: { HEAR: "${{ vars.NONE }}" }
         run: |
           [ -f hear ] && export HEAR=1
-          npm init -y >/dev/null && npm i --no-audit --no-fund puppeteer-core >/dev/null
+          npm i --no-audit --no-fund puppeteer-core >/dev/null
           CHROME="$(command -v google-chrome)" node run.mjs || fail=1
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null 2>&1
           for f in out/idf_2 out/closed; do echo "== $f"; ffprobe -v error -show_entries format=format_name,duration -of compact "$f" || true; ffmpeg -v error -i "$f" -f null - || true; done
