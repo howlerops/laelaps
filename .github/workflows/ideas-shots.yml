@@ -10,14 +10,14 @@ jobs:
       - uses: actions/checkout@v4
       - working-directory: shots-rec
         run: |
-          npm init -y >/dev/null && npm i --no-audit --no-fund puppeteer-core >/dev/null
+          npm init -y >/dev/null && cp web-host.js web-host.mjs && npm i --no-audit --no-fund puppeteer-core >/dev/null
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null 2>&1
           mkdir -p long; D=2700
           ffmpeg -v error -f lavfi -i "aevalsrc=0.4*sin(2*PI*(300*t+0.5*t*t)):s=48000:d=$D" -ar 48000 -ac 1 long/plain.wav
           ff() { ffmpeg -v error -i long/plain.wav "$@"; }
           ff -c:a libopus -b:a 48k -live 1 long/live.webm
           cat > index.mjs <<'X'
-          import fs from "node:fs"; import { webmIndex } from "./web-host.js";
+          import fs from "node:fs"; import { webmIndex } from "./web-host.mjs";
           const b = new Uint8Array(fs.readFileSync("long/live.webm")); const ix = webmIndex(); const parts = [];
           for (let i = 0; i < b.length; i += 18000) parts.push(Buffer.from(ix.add(b.subarray(i, i + 18000))));
           const e = ix.end(); const all = Buffer.concat([...parts, e.tail]); Buffer.from(e.head).copy(all); fs.writeFileSync("long/indexed.webm", all);
