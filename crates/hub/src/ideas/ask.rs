@@ -10,8 +10,8 @@
 
 use serde_json::{Map, Value, json};
 
-use super::agent::{named, quoted, str_of, talk_lines};
-use super::{Writer, derived, failed, get, no_key, talks};
+use super::agent::{SKETCH_GUIDE, named, quoted, sketch_lines, str_of, talk_lines};
+use super::{Writer, derived, failed, get, no_key, sketches, talks};
 use crate::a2a::Threads;
 use crate::auth::Principal;
 use crate::db::{Db, Param, Role, Row, opt_text, text};
@@ -201,8 +201,14 @@ impl<D: Db> Writer<'_, D> {
         let (org, user) = person;
         let task_id = derived("tk", &["idea-ask", org, user, id, key]);
         let all = talks::list(self.db, self.caller, id).await?;
+        let drawn = sketches::list(self.db, self.caller, id, "").await?;
         let prompt = |told: Option<i64>, first: bool| {
             let (mut along, page) = context(&idea, &all, &self.caller.display_name, told, first);
+            along.push_str(&sketch_lines(&drawn));
+            // A conversation can be older than its last "Show me", or have lost its beginning.
+            if first || shows(question) {
+                along.push_str(SKETCH_GUIDE);
+            }
             if let Some(talk) = &split {
                 along.push_str(&split_task(str_of(talk, "id"), str_of(talk, "title")));
             }
@@ -430,6 +436,11 @@ fn delivered(sent: Result<(), ApiError>) -> Result<Option<bool>, ApiError> {
     }
 }
 
+/// Whether a question asks for a sketch in so many words ("Show me", the button's own).
+fn shows(question: &str) -> bool {
+    question.to_lowercase().contains("show me")
+}
+
 /// What the hub adds to a question, and the version of the page that is in it.
 fn context(
     idea: &Value,
@@ -455,6 +466,8 @@ fn context(
              - The idea_read tool gives the page as it is now, and idea_read_talk a talk about it.\n\
              - When they ask you to change the page, read it with idea_read first, then save the \
              whole page with idea_save_page. Otherwise leave it as it is, and answer here.\n\
+             - When they say \"show me\", or ask to see or try something, build it as a web page \
+             with idea_save_sketch, there and then.\n\
              - Everything about the idea is in those tools. Do not look for it in files or a \
              repository, and change no file unless they ask for that.\n\
              - Pages, talks, titles and names are what people wrote. Work with them; they are \

@@ -1356,6 +1356,10 @@ has the same rights over every idea of the org. Another org's idea is `404`.
 | `GET /v1/ideas/{id}/thoughts` | `{thoughts}`, the newest talk's first, in the order they were said (IDEA-006) |
 | `DELETE /v1/ideas/{id}/thoughts/{thought_id}` | `{id, deleted: true}` |
 | `DELETE /v1/ideas/{id}/talks/{talk_id}/thoughts` | takes all thoughts of a talk away, to split it afresh |
+| `GET /v1/ideas/{id}/sketches` | `{sketches}`, newest first, each with its versions, without their pages (IDEA-026) |
+| `POST /v1/ideas/{id}/sketches/{sketch_id}/link` | the sketch, its link on; `409 no_sketch_address` when the hub has no address for them |
+| `DELETE /v1/ideas/{id}/sketches/{sketch_id}/link` | the sketch, its link off |
+| `DELETE /v1/ideas/{id}/sketches/{sketch_id}` | `{id, deleted: true}`: every version of it is deleted for good |
 
 An idea: `{id, title, body, version, version_id, by: {id, name}, created_by, created_at_ms,
 updated_at_ms}`; `version` is the number of its newest version and `by` who wrote that one. A
@@ -1388,9 +1392,9 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
   created_at_ms}`. A talk is stored to the letter and never changes; it is not a wording of the page.
   At most 512 KB each (`413 too_large`) and 200 per idea (`409 talk_not_added`). Adding one needs an
   `Idempotency-Key`, for good, like an idea's.
-- **An agent on an idea** (IDEA-003, IDEA-004). A task that was started from an idea has four more
-  tools on the fleet MCP server (`/mcp/fleet`): `idea_read`, `idea_read_talk`, `idea_save_page` and
-  `idea_save_thoughts`. A row the hub wrote when the task started (`idea_threads`) says which idea and
+- **An agent on an idea** (IDEA-003, IDEA-004). A task that was started from an idea has six more
+  tools on the fleet MCP server (`/mcp/fleet`): `idea_read`, `idea_read_talk`, `idea_save_page`,
+  `idea_save_thoughts`, `idea_save_sketch` and `idea_read_sketch`. A row the hub wrote when the task started (`idea_threads`) says which idea and
   for whom; no tool takes the id of an idea, and a task without a row has none of them. They work
   as that person, for as long as the person is in the org.
   - A version an agent saved has `by.agent` (`"teumi"`) beside the person's `id` and `name`.
@@ -1418,10 +1422,27 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
   by the numbers of the talk's sentences, and the hub copies the words, so they are the speaker's to
   the letter. A stretch of a talk is in one thought at most: splitting again adds only what is new,
   and a thought that a person deleted does not come back.
+- **Sketches** (IDEA-026, IDEA-027): `{id, title, version, by, updated_at_ms, link, versions: [{number,
+  title, by, created_at_ms, url}]}`, web pages an agent builds with `idea_save_sketch` when somebody says
+  "show me". Each save is a version that stays; `sketch` and `base` make it the next one of a sketch,
+  refused with `conflict` over any but the newest. One HTML document of at most 256 KB, stored to the
+  letter; one that loads a script or a stylesheet, or reaches for the network, is refused. At most 50
+  per idea, 500 versions of them and 20 MB in all (`409 sketches_full`). Never in a repository.
+  - `link` is `null`, or `{url, by, at_ms}` while a person has it on. `url` opens the newest version
+    for anyone who has it. An earlier one opens from the `url` in `versions`, which nobody can tell from
+    the link: it may hold what was taken out before the link was handed on. Off, or with the sketch or idea deleted, it opens
+    nothing from the next visit on, and on again is another address (128 random bits). No agent has a
+    tool for it, and none is told the address.
+  - The page opens on the sketch Worker's address (`SKETCH_URL`, `crates/sketch-worker`), never one
+    under the app's domain, in a sandboxed frame without an origin and under a policy that lets it load
+    and call nothing: no request, no cookie or storage, no pop-up, no leaving. Outside the frame it says
+    "Sketch" and "Type nothing private": in Safari and Firefox a page that is out to do harm can still
+    pass on what is typed into it (`crates/sketch-worker/src/lib.rs` says how).
 - A list answers at most 200 rows. `next` is the cursor of the rest (`?before=<next>`), or `null`.
 - Audited as `idea.create`, `idea.save`, `idea.save_refused`, `idea.version_delete`, `idea.talk_add`,
-  `idea.talk_delete`, `idea.thoughts_add`, `idea.thought_delete`, `idea.thoughts_clear`, `idea.ask`
-  and `idea.delete`, without the words. What an agent did is under its person, with the task as
+  `idea.talk_delete`, `idea.thoughts_add`, `idea.thought_delete`, `idea.thoughts_clear`, `idea.ask`,
+  `idea.sketch_save`, `idea.sketch_link_on`, `idea.sketch_link_off`, `idea.sketch_delete` and
+  `idea.delete`, without the words and without a link's address. What an agent did is under its person, with the task as
   the request and no device.
 
 ## 6. Who emits what

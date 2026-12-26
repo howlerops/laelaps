@@ -1,0 +1,20 @@
+[package]
+name = "sketch-worker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "The laelaps-sketch Cloudflare Worker (wasm32): opens the sketches of ideas on an address of their own (IDEA-026)."
+
+# cdylib for worker-build (wasm32); rlib so `cargo test -p sketch-worker` builds natively.
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+base64 = "0.22"
+serde_json.workspace = true
+
+# Workers glue, pinned like the hub (spike M0-017). wasm32 only, so native tests stay plain Rust.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+worker = { version = "=0.8.7" }
+worker-macros = { version = "=0.8.7" }

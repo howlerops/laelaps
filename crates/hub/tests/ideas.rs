@@ -6,6 +6,8 @@ mod common;
 
 use std::sync::{Barrier, Mutex, MutexGuard, PoisonError};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use common::{Reply, http, http_as, init_thread, prompt, serial, unique};
 use protocol::turn_event::format_timestamp;
 use serde_json::{Value, json};
@@ -274,6 +276,119 @@ fn an_agent_reads_the_idea_its_task_is_about_and_no_other() {
     let ask = json!({ "org_id": "org_dev", "thread_id": thread });
     let direct = http("POST", "/internal/ideas/tools", true, None, Some(&ask));
     assert_eq!(direct.status, 404, "{}", direct.body);
+}
+
+struct Visit {
+    status: u16,
+    head: String,
+    body: String,
+}
+
+/// What the sketch Worker, on its own address, answers whoever has `path` (IDEA-026).
+fn visit(path: &str) -> Visit {
+    let base = std::env::var("SKETCH_TEST_URL").expect("SKETCH_TEST_URL");
+    let out = std::process::Command::new("curl")
+        .args([
+            "-sS",
+            "--max-time",
+            "20",
+            "-D",
+            "-",
+            &format!("{base}{path}"),
+        ])
+        .output()
+        .expect("curl");
+    let text = String::from_utf8(out.stdout)
+        .expect("text")
+        .replace("\r\n", "\n");
+    let (head, body) = text.split_once("\n\n").unwrap_or((&text, ""));
+    let status = head
+        .split(' ')
+        .nth(1)
+        .and_then(|status| status.parse().ok());
+    Visit {
+        status: status.unwrap_or_default(),
+        head: head.to_owned(),
+        body: body.to_owned(),
+    }
+}
+
+#[test]
+fn a_sketch_opens_from_its_link_alone_and_only_while_it_is_on() {
+    let _hub = in_turn();
+    if !dev_fixtures() {
+        return;
+    }
+    let _guard = serial();
+    let id = idea();
+    let (thread, token) = running_task("sketch");
+    d1(&format!(
+        "INSERT INTO idea_threads (thread_id, idea_id, user_id, created_at_ms) \
+         VALUES ('{thread}', '{id}', 'usr_dev', 1)"
+    ));
+    let html = "<!doctype html><body><h1 title=\"x\">Ring & ring</h1></body>";
+    let (said, error) = tool(
+        &token,
+        "idea_save_sketch",
+        json!({ "title": "The bell", "html": html }),
+    );
+    assert!(!error, "{said}");
+    let all = get(&format!("/v1/ideas/{id}/sketches"));
+    let sketch = &all["sketches"][0];
+    assert_eq!(sketch["link"], Value::Null, "{all}");
+    let link = format!(
+        "/v1/ideas/{id}/sketches/{}/link",
+        sketch["id"].as_str().expect("id")
+    );
+    let on = http("POST", &link, true, None, None);
+    assert_eq!(on.status, 200, "{}", on.body);
+    let url = on.json()["link"]["url"].as_str().expect("url").to_owned();
+    let secret = url.rsplit('/').next().expect("a secret").to_owned();
+
+    let open = visit(&format!("/{secret}"));
+    assert_eq!(open.status, 200, "{}", open.body);
+    // The page is in its frame, to the letter.
+    let framed = open.body.split_once(";base64,").expect("a frame").1;
+    let framed = framed.split('"').next().unwrap_or_default();
+    let framed = STANDARD.decode(framed).expect("base64");
+    let framed = String::from_utf8(framed).expect("text");
+    assert!(framed.contains("<h1 title=\"x\">Ring & ring"), "{framed}");
+    assert!(!open.body.contains(&secret), "the page is told its link");
+    let head = open.head.to_ascii_lowercase();
+    for rule in [
+        "default-src 'none'",
+        "sandbox allow-scripts allow-forms",
+        "cache-control: no-store",
+    ] {
+        assert!(head.contains(rule), "{rule}: {head}");
+    }
+    assert!(!head.contains("set-cookie"), "{head}");
+    // A version's own address, which only the group is shown.
+    let first = on.json()["versions"][0]["url"]
+        .as_str()
+        .expect("url")
+        .to_owned();
+    let at = first.find(&secret).expect("the link in it");
+    assert_eq!(visit(&format!("/{}", &first[at..])).status, 200);
+    // Nothing else is there, and the hub knows nothing of the path.
+    for path in [
+        format!("/{secret}/1"),
+        "/".to_owned(),
+        "/v1/ideas".to_owned(),
+        "/internal/ideas/tools".to_owned(),
+    ] {
+        assert_eq!(visit(&path).status, 404, "{path}");
+    }
+    let inside = format!("/internal/ideas/sketches/{secret}/0/0");
+    assert_eq!(http("GET", &inside, true, None, None).status, 404);
+
+    let off = http("DELETE", &link, true, None, None);
+    assert_eq!(off.status, 200, "{}", off.body);
+    let shut = visit(&format!("/{secret}"));
+    assert_eq!(shut.status, 404);
+    assert!(!shut.body.contains("Ring"), "{}", shut.body);
+    // The links are a person's to turn on.
+    assert_eq!(http_as("POST", &link, Some(&token), None, None).status, 401);
 }
 
 #[test]

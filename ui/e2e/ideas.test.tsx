@@ -98,6 +98,20 @@ const story = async (machine: { machine_id: string; credential: string }) => {
   expect(now.body).toBe("You say it out loud. It listens.\n\nIt keeps your words.");
   expect(now.by.agent).toBe("teumi");
 
+  // "Show me" has it build a web page, which opens from a link that a person turns on.
+  await app.press("id:sketch-show");
+  await app.waitFor("text:Let Teumi add this sketch?", { timeout: 30000 });
+  await app.press("text:/^Yes, this once$/");
+  await until("the first version", () => read(`/v1/ideas/${idea.id}/sketches`), (all) => all.sketches.length === 1);
+  await app.waitFor("text:Let Teumi change this sketch?", { timeout: 30000 });
+  await app.press("text:/^Yes, this once$/");
+  await says(app, "Two versions: true. Read back: true.");
+  const drawn = (await read(`/v1/ideas/${idea.id}/sketches`)).sketches[0];
+  expect([drawn.title, drawn.version, drawn.versions.length, drawn.link, drawn.by.agent]).toEqual(["The bell", 2, 2, null, "teumi"]);
+  await pressWhenThere(app, `id:sketch-on-${drawn.id}`);
+  await app.waitFor(`id:sketch-open-${drawn.id}`, { timeout: 30000 });
+  expect((await read(`/v1/ideas/${idea.id}/sketches`)).sketches[0].link.url).toMatch(/\/[0-9a-f]{32}$/);
+
   // From an old version it is refused, and nothing is kept of it.
   await ask("Save over version 2");
   await pressWhenThere(app, "text:/^Yes, this once$/");
