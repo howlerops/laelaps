@@ -88,9 +88,8 @@ function uploads(id: string) {
       if (talk) added(await readTalk(id, file.id).catch(() => file));
     } catch (error) {
       if (error instanceof Stopped) return;
-      // Too late for this key: the next try is a new file. A large one that lay for a day begins again.
+      // Too late for this key: the next try is a new file.
       if (error instanceof ApiError && error.code === "file_not_added") change(key, { key: newKey(), error: "That took too long." });
-      else if (error instanceof ApiError && error.status === 404 && picked.size > WHOLE_MAX) change(key, { error: "That took too long." });
       else change(key, { error: fileFailure(error) });
     }
   };

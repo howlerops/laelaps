@@ -6,30 +6,37 @@ import type { Arriving } from "../uploads";
 
 const HUB = "https://hub.test";
 const IDEA = `${HUB}/v1/ideas/id_1`;
-type Req = { method: string; url: string; body?: string | null };
+type Req = { method: string; url: string; body?: string | null; headers?: Record<string, string> };
 type Answer = { status?: number; body?: unknown; error?: string };
 type App = Awaited<ReturnType<typeof open>>;
-type Mic = { sound: string; ended: boolean; why: string | null; quiet: boolean };
+type Mic = { sound: string; ended: boolean; why: string | null; quiet: boolean; allow: () => void };
 
 /** `cut` answers in the hub's place, in order, to what brings sound. */
-const start = async (options: { supported?: boolean; refused?: string; cut?: (Answer | null)[]; arriving?: Arriving[]; reader?: boolean } = {}) => {
+const start = async (options: { supported?: boolean; refused?: string; cut?: (Answer | null)[]; arriving?: Arriving[]; reader?: boolean; asks?: boolean } = {}) => {
   const { supported = true, refused, cut = [], reader = false } = options;
-  const mic: Mic = { sound: "", ended: false, why: null, quiet: false };
-  const state = { kept: {} as Record<string, string>, files: [] as unknown[], calls: [] as string[], head: null as unknown, arriving: options.arriving ?? [] };
+  const mic: Mic = { sound: "", ended: false, why: null, quiet: false, allow: () => {} };
+  const state = { kept: {} as Record<string, string>, files: [] as unknown[], calls: [] as string[], head: null as unknown, starts: 0,  arriving: options.arriving ?? [] };
   let uploads = 0;
+  const keys: Record<string, string> = {};
+  const dead = new Set<string>();
   const about = (id: string) => ({ id, name: "Talk", size: null, part_size: 4 * 1024 * 1024, at: state.kept[id].length, heard_at_ms: Date.now(), file: null });
   const idOf = (r: Req) => r.url.match(/uploads\/(idf_\d+)/)![1];
   const file = (id: string) => ({ id, idea_id: "id_1", name: `Talk ${id}.m4a`, mime_type: "audio/mp4", size: state.kept[id]?.length ?? 9, by: { id: "u", name: "Ada" }, created_at_ms: Date.now(), url: `${IDEA}/files/${id}/content?exp=1&sig=a`, reading: null });
   const network = {
     [`GET ${IDEA}/files`]: () => ({ body: { files: state.files, deleted: [], reader, arriving: state.arriving } }),
     [`POST ${IDEA}/uploads`]: (r: Req): Answer => {
+      const key = r.headers?.["idempotency-key"] ?? "";
+      const known = keys[key];
+      if (known && !dead.has(known)) return { status: 201, body: about(known) };
       const id = `idf_${++uploads}`;
+      keys[key] = id;
       state.calls.push(`begin ${JSON.parse(r.body ?? "{}").mime_type}`);
       state.kept[id] = "";
       return { status: 201, body: about(id) };
     },
     [`PUT ${IDEA}/uploads/*`]: (r: Req): Answer => {
       const next = cut.shift();
+      if (next?.status === 404) dead.add(idOf(r));
       if (next) return next;
       const [id, at] = [idOf(r), Number(r.url.split("at=")[1])];
       if (state.kept[id].length === at) state.kept[id] += r.body ?? "";
@@ -55,10 +62,18 @@ const start = async (options: { supported?: boolean; refused?: string; cut?: (An
   };
   const handlers = {
     "record.state": () => ({ supported }),
-    "record.start": () => (refused ? { error: refused } : { id: "r1", type: "audio/mp4;codecs=mp4a.40.2" }),
+    "record.start": async () => {
+      state.starts++;
+      if (options.asks) await new Promise<void>((resolve) => (mic.allow = resolve));
+      return refused ? { error: refused } : { id: "r1", type: "audio/mp4;codecs=mp4a.40.2" };
+    },
+    "record.keep": () => {
+      state.calls.push("download");
+      return true;
+    },
     "record.look": (({ from, to }: { from: number; to: number }) => ({ size: mic.sound.length, seconds: 65, level: 0.3, quiet: mic.quiet, ended: mic.ended, why: mic.why, head: mic.ended ? "aGVhZA==" : null, url: mic.sound.length > from && to > from ? `${HUB}/sound/${mic.sound.slice(from, to)}` : null })) as never,
     "record.stop": () => {
-      mic.sound += "end";
+      if (!mic.ended) mic.sound += "end";
       mic.ended = true;
       return true;
     },
@@ -98,7 +113,7 @@ test("what is said is saved as it is said, and becomes a file", async () => {
   await app.press("id:record-stop");
   await app.waitFor("id:file-idf_1", LATER);
   expect(state.kept.idf_1).toBe("one.two.end");
-  expect(app.shows("id:record-bar")).toBe(false);
+  await app.waitFor("id:record-bar", { state: "gone", ...LATER });
   await app.waitUntil(() => state.calls.includes("close"), LATER);
   expect(state.calls).toEqual(["begin audio/mp4", "finish", "close"]);
   expect(state.head).toBe("aGVhZA==");
@@ -134,17 +149,58 @@ test("a hub that ended it meanwhile gets all of it again", async () => {
   await app.waitFor("id:file-idf_2", LATER);
 });
 
-test("a full hub ends it and keeps what it has", async () => {
-  const got = await here({ cut: [null, { status: 409, body: { error: "no_room", message: "there is no room left for files" } }] });
+test("one that cannot be saved stays on the page, to try again, download or let go", async () => {
+  const full = { status: 409, body: { error: "no_room", message: "there is no room left for files" } };
+  const got = await here({ cut: [null, full, full] });
   if (!got) return;
   const { app, mic, state } = got;
   await app.press("id:record");
   mic.sound = "one.";
   await app.waitUntil(() => state.kept.idf_1 === "one.", LATER);
   mic.sound += "two.";
-  await says(app, "The recording stopped. There is no room left for files. What was said until then is kept.");
-  expect(app.shows("id:file-idf_1")).toBe(true);
+  await says(app, "The recording could not be saved. There is no room left for files. All of it is still on this page: try again, or download it.");
   expect(mic.ended).toBe(true);
+  expect(state.calls.includes("close")).toBe(false);
+  expect(app.shows("id:record")).toBe(false);
+  await app.press("id:record-download");
+  await app.waitUntil(() => state.calls.includes("download"), LATER);
+  // Still full, and then not: it goes on from what the hub has.
+  await app.press("id:record-again");
+  await app.waitFor("id:record-again", LATER);
+  await app.press("id:record-again");
+  await app.waitFor("id:file-idf_1", LATER);
+  expect(state.kept).toEqual({ idf_1: "one.two.end" });
+  expect(app.shows("id:record-again")).toBe(false);
+  await app.waitFor("id:record", LATER);
+});
+
+test("a hub that ended it before the first sound came gets all of it", async () => {
+  const got = await here({ cut: [{ status: 404, body: { error: "not_found", message: "start again" } }] });
+  if (!got) return;
+  const { app, mic, state } = got;
+  await app.press("id:record");
+  mic.sound = "one.";
+  await app.waitUntil(() => state.kept.idf_2 === "one.", LATER);
+  await app.press("id:record-stop");
+  await app.waitFor("id:file-idf_2", LATER);
+});
+
+test("one press records once, and nothing records for a page that was left meanwhile", async () => {
+  const got = await here({ asks: true });
+  if (!got) return;
+  const { app, mic, state } = got;
+  // The browser asks the person meanwhile, so no press here waits for what it starts.
+  void app.press("id:record");
+  void app.press("id:record");
+  await app.waitUntil(() => state.starts > 0, LATER);
+  await app.press("id:leave");
+  expect(state.starts).toBe(1);
+  mic.allow();
+  await app.waitUntil(() => state.calls.includes("close"), LATER);
+  expect(state.calls).toEqual(["close"]);
+  await app.press("id:leave");
+  await app.waitFor("id:record", LATER);
+  expect(app.shows("id:record-bar")).toBe(false);
 });
 
 test("leaving the idea ends it, and what was said is saved", async () => {

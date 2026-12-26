@@ -17,6 +17,7 @@
 //   record.state {}                    -> { supported }: whether this browser records sound (IDEA-018)
 //   record.start {}                    -> asks for the microphone: { id, type }, or { error }: "denied",
 //                                         "none", "busy" or "failed"
+//   record.keep  { id, name }          -> true: an ended one goes to the device's downloads
 //   record.look  { id, from, to }      -> { size, seconds, level, quiet, ended, why, url, head }: how far it is,
 //                                         and a blob: URL of the bytes `from` to `to`, if any are there
 //   record.stop  { id }                -> true, once its last bytes are there
@@ -230,8 +231,18 @@ export async function createHost(player, env = globalThis) {
   let mic = null;
   let mics = 0;
   const leaving = (event) => event.preventDefault();
+  let asking = false;
   const listen = async () => {
-    if (mic && !mic.ended) return { error: "busy" };
+    // One whose sound is not all saved is still here, also after it ended.
+    if (mic || asking) return { error: "busy" };
+    asking = true;
+    try {
+      return await begin();
+    } finally {
+      asking = false;
+    }
+  };
+  const begin = async () => {
     let stream;
     try {
       stream = await nav.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
@@ -239,7 +250,14 @@ export async function createHost(player, env = globalThis) {
       return { error: { NotAllowedError: "denied", SecurityError: "denied", NotFoundError: "none", NotReadableError: "busy" }[error?.name] ?? "failed" };
     }
     const type = SOUND.find((t) => env.MediaRecorder.isTypeSupported?.(t));
-    const recorder = new env.MediaRecorder(stream, { ...(type && { mimeType: type }), audioBitsPerSecond: 48_000 });
+    let recorder;
+    try {
+      recorder = new env.MediaRecorder(stream, { ...(type && { mimeType: type }), audioBitsPerSecond: 48_000 });
+      recorder.start(SLICE_MS);
+    } catch {
+      for (const t of stream.getTracks()) t.stop();
+      return { error: "failed" };
+    }
     const [track] = stream.getAudioTracks();
     const now = { id: `r${++mics}`, chunks: [], size: 0, head: null, level: 0, quiet: track.muted, ended: false, why: null, began: env.performance.now(), seconds: 0 };
     const passed = () => (env.performance.now() - now.began) / 1000;
@@ -261,7 +279,7 @@ export async function createHost(player, env = globalThis) {
     // A phone that locks its screen stops the page, and the recording with it.
     let lock = null;
     const awake = async () => {
-      if (now.ended || env.document.visibilityState !== "visible") return;
+      if (now.closed || env.document.visibilityState !== "visible") return;
       lock = await nav.wakeLock?.request("screen").catch(() => null);
     };
     const turned = () => {
@@ -290,13 +308,18 @@ export async function createHost(player, env = globalThis) {
       env.clearInterval(meter);
       context?.close().catch(() => {});
       for (const t of stream.getTracks()) t.stop();
+      now.done();
+    };
+    // Until its last sound is saved, the page is held and the screen stays on.
+    now.close = () => {
+      now.closed = true;
       void lock?.release().catch(() => {});
       env.document.removeEventListener("visibilitychange", turned);
       env.removeEventListener("beforeunload", leaving);
-      now.done();
     };
     now.over = new Promise((resolve) => (now.done = resolve));
-    now.stop = () => (recorder.state === "inactive" ? over() : recorder.stop());
+    // One that stopped by itself still brings its last sound, and says when that was all.
+    now.stop = () => (recorder.state === "inactive" ? void env.setTimeout(over, 1000) : recorder.stop());
     now.passed = passed;
     // What came in is there, and once it stopped, all of it.
     now.settled = () => (left ? now.over : work);
@@ -316,7 +339,6 @@ export async function createHost(player, env = globalThis) {
     });
     track.addEventListener("mute", () => (now.quiet = true));
     track.addEventListener("unmute", () => (now.quiet = false));
-    recorder.start(SLICE_MS);
     mic = now;
     env.document.addEventListener("visibilitychange", turned);
     env.addEventListener("beforeunload", leaving);
@@ -398,7 +420,21 @@ export async function createHost(player, env = globalThis) {
         if (name === "record.stop" || name === "record.close") {
           mic.stop();
           await mic.over;
-          if (name === "record.close") mic = null;
+          if (name === "record.close") {
+            mic?.close();
+            mic = null;
+          }
+          return true;
+        }
+        if (name === "record.keep") {
+          await mic.over;
+          const all = new Blob(mic.chunks);
+          const front = mic.head ? Uint8Array.from(atob(mic.head), (c) => c.charCodeAt(0)) : new Uint8Array(0);
+          const link = env.document.createElement("a");
+          link.href = env.URL.createObjectURL(new Blob([front, all.slice(front.length)], { type: "application/octet-stream" }));
+          link.download = a.name;
+          link.click();
+          env.setTimeout(() => env.URL.revokeObjectURL(link.href), 60_000);
           return true;
         }
       }

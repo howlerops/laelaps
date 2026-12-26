@@ -309,6 +309,38 @@ fn the_clock_ends_what_nobody_goes_on_with() {
 }
 
 #[test]
+fn one_that_is_gone_on_with_at_the_last_moment_stays() {
+    let (w, blobs) = (World::new(), MemoryBlobs::new());
+    let id = id_of(&start(&w, "k1", Some(8), T0).expect("start"));
+    put(&w, &blobs, &id, 0, b"half", T0);
+    let late = T0 + 24 * HOUR - 1000;
+    assert_eq!(start(&w, "k1", Some(8), late).expect("again")["at"], 4);
+    block_on(tend(&w.db, &blobs, late + 2000)).expect("the clock");
+    assert_eq!(put(&w, &blobs, &id, 4, b"more", late + 3000)["at"], 8);
+    finish(&w, &blobs, &id).expect("finish");
+}
+
+#[test]
+fn a_file_with_a_hole_is_no_file_and_holds_up_no_other() {
+    let (w, blobs) = (World::new(), MemoryBlobs::new());
+    let holed = id_of(&start(&w, "k1", None, T0).expect("start"));
+    put(&w, &blobs, &holed, 0, b"gone", T0);
+    let keys = blobs.keys();
+    block_on(blobs.delete(&keys[0])).expect("lost");
+    let good = id_of(&start(&w, "k2", None, T0 + 1).expect("start"));
+    put(&w, &blobs, &good, 0, b"kept", T0 + 1);
+    assert_eq!(
+        block_on(tend(&w.db, &blobs, T0 + 2 * HOUR)).expect("the clock"),
+        2
+    );
+    let list = block_on(files::list(&w.db, &w.ann, &links(), &w.idea)).expect("list");
+    let files = list["files"].as_array().expect("files");
+    assert_eq!((files.len(), &files[0]["id"]), (1, &json!(good)));
+    assert_eq!(count(&w, UPLOADS), 0);
+    assert_eq!(finish(&w, &blobs, &holed).expect_err("a hole").status, 404);
+}
+
+#[test]
 fn a_deleted_idea_keeps_a_recording_only_while_it_can_come_back() {
     let (w, blobs) = (World::new(), MemoryBlobs::new());
     let one = id_of(&start(&w, "one", None, T0).expect("start"));
@@ -443,6 +475,7 @@ fn a_recording_stops_where_the_hub_is_full() {
     let ann = writer(&w.db, &w.ann, T0);
     let more = block_on(ann.add_bytes(&blobs, &w.idea, &id, 4, b"more".to_vec()));
     assert_eq!(more.expect_err("full").code, "no_room");
+    assert_eq!(blobs.keys().len(), 1, "what was refused is not stored");
     finish(&w, &blobs, &id).expect("what was said is kept");
     assert_eq!(read(&w, &blobs, &id, None).1, b"said");
 }
