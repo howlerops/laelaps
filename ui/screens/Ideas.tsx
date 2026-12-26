@@ -6,13 +6,13 @@ import { Button as BaseButton, Input } from "nsh/base";
 import { Button, isWide, ListRow, Meta, Note, PaneBody, PaneHeader } from "../components";
 import { bindKey } from "../config/ui";
 import { ago, createIdea, ideaFailure, ideas, ideasError, ideasOn, loadIdeas, loadMoreIdeas, moreIdeas, newKey, TITLE_MAX, whoOf } from "../ideas";
-import { go, route } from "../store";
+import { go, page } from "../store";
 
 const LIST_MS = 10_000;
 
 /** The home's one line to the ideas: in the sidebar under New task, and on the phone's home. */
 export function IdeasLink() {
-  const here = () => ["ideas", "idea"].includes(route().name);
+  const here = () => ["ideas", "idea"].includes(page().name);
   return (
     <If when={ideasOn() === true}>
       <BaseButton

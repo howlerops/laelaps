@@ -30,7 +30,7 @@ import { modsIn } from "../config/mods";
 import { bindKey, keyLabel, layout, settings, sidebarHidden } from "../config/ui";
 import { agentLabel, type Machine, session, type ThreadRow } from "../hub";
 import { age, machinePresence, rowTime, STATUS, statusLine, threadStatus } from "../status";
-import { answered, computer, go, isAdmin, isCloudId, listedAt, listError, loaded, machineName, machines, placeOf, route, threads, titleOf } from "../store";
+import { answered, computer, go, isAdmin, isCloudId, listedAt, listError, loaded, machineName, machines, page, placeOf, threads, titleOf } from "../store";
 import { Approval } from "./Approval";
 import { lastTask, openTask } from "./draft";
 import { ModHomeSections, ModTrailing } from "./Mods";
@@ -51,7 +51,7 @@ const own = () => machines().filter((m) => !isCloudId(m.machine_id));
 /** Earlier tasks shown before "Show more". */
 const EARLIER = 12;
 const selectedThread = () => {
-  const r = route();
+  const r = page();
   return r.name === "thread" ? r.id : "";
 };
 
@@ -204,10 +204,10 @@ function NothingYet() {
 // ---- wide: the sidebar ------------------------------------------------------------------------
 
 const selectedMachine = () => {
-  const r = route();
+  const r = page();
   return r.name === "machine" ? r.id : "";
 };
-const onComputer = () => ["computer", "workspaces", "workspace", "terminal", "setup"].includes(route().name);
+const onComputer = () => ["computer", "workspaces", "workspace", "terminal", "setup"].includes(page().name);
 const showAll = signal(false);
 const shownEarlier = () => (showAll() ? earlier() : earlier().slice(0, EARLIER));
 
