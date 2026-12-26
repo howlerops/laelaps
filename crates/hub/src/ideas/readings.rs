@@ -578,7 +578,8 @@ fn title(name: &str) -> String {
     stem.trim().chars().take(TITLE_MAX_CHARS).collect()
 }
 
-/// The words as paragraphs, and `[ms, byte]` of where each stretch was said and stands.
+/// The words as paragraphs, and `[start_ms, end_ms, start_byte, end_byte]` of when each stretch was said
+/// and where it stands (`moments.rs`).
 fn written(said: &[(i64, i64, String)]) -> (String, Vec<Value>) {
     let mut out = String::new();
     let mut marks = Vec::new();
@@ -596,8 +597,9 @@ fn written(said: &[(i64, i64, String)]) -> (String, Vec<Value>) {
                 out.push(' ');
             }
         }
-        marks.push(json!([start_ms, out.len()]));
+        let from = out.len();
         out.push_str(words);
+        marks.push(json!([start_ms, end_ms, from, out.len()]));
         before = *end_ms;
     }
     (out, marks)

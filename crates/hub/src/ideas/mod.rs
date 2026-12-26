@@ -12,7 +12,8 @@
 //!   deletes: the routes take a person's session.
 //! - What somebody said about an idea is pasted in beside its page as a talk ([`talks`]).
 //! - Files are kept under the idea, in R2 ([`files`]). A large one arrives in pieces ([`uploads`]).
-//! - A recording among them is turned into a talk by a reader of its own ([`readings`]).
+//! - A recording among them is turned into a talk by a reader of its own ([`readings`]), and what was
+//!   said in it can be heard again ([`moments`]).
 //! - A task about an idea has tools of its own to work on that one idea ([`agent`]).
 //! - An agent shows it as clickable web pages, on an address of their own ([`sketches`]).
 //! - An idea belongs to an org: `viewer` reads, `member` and up write, each with the same rights
@@ -37,6 +38,7 @@ pub mod ask;
 pub mod files;
 #[cfg(test)]
 mod files_tests;
+pub mod moments;
 pub mod readings;
 #[cfg(target_arch = "wasm32")]
 pub mod readings_net;

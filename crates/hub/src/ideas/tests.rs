@@ -1609,6 +1609,46 @@ fn a_deleted_thought_does_not_come_back_until_the_talk_is_split_afresh() {
 }
 
 #[test]
+fn a_person_marks_a_thought_themselves() {
+    let w = World::new();
+    let talk = split(&w, "One. Two. Three. Four. Five.");
+    let mark = |by: &Principal, from: u64, to: u64| {
+        let picked = json!({ "talk": talk, "from": from, "to": to });
+        block_on(writer(&w.db, by, T0).mark_thought(&w.idea, picked.as_object().expect("fields")))
+    };
+    let made = mark(&w.ben, 2, 3).expect("mark");
+    assert_eq!(made["words"], "Two. Three.");
+    assert_eq!((&made["start"], &made["end"]), (&json!(5), &json!(16)));
+    assert_eq!(
+        made["by"],
+        json!({ "id": "usr_ben", "name": "Name usr_ben" })
+    );
+    // Pasted text has no sound.
+    assert_eq!(made["said"], Value::Null);
+    assert_eq!(mark(&w.ben, 2, 3).expect("again"), made);
+    for (from, to, status, why) in [
+        (3, 4, 409, "thought_there"),
+        (0, 1, 400, "invalid_request"),
+        (4, 6, 400, "invalid_request"),
+        (2, 1, 400, "invalid_request"),
+    ] {
+        let error = mark(&w.ann, from, to).expect_err("no");
+        assert_eq!((error.status, error.code.as_ref()), (status, why));
+    }
+    // One that was deleted can be marked again by a person, and by no agent.
+    let id = made["id"].as_str().expect("id");
+    block_on(writer(&w.db, &w.ben, T0).delete_thought(&w.idea, id)).expect("delete");
+    let said = pick(&w, &talk, &[(2, 3)]).expect("split again");
+    assert!(said.starts_with("Saved 0 thoughts."), "{said}");
+    assert_eq!(
+        mark(&w.ann, 3, 4).expect("across it")["words"],
+        "Three. Four."
+    );
+    assert_eq!(mark(&w.ann, 2, 2).expect("its start")["words"], "Two.");
+    assert_eq!(thoughts_of(&w).len(), 2);
+}
+
+#[test]
 fn pressing_split_asks_for_the_thoughts_of_that_talk() {
     let w = World::new();
     let tasks = Tasks::default();

@@ -14,8 +14,8 @@ use futures_util::StreamExt;
 use serde_json::{Map, Value};
 
 use super::{
-    BODY_MAX_BYTES, SWITCH_VAR, Saved, Writer, ask, enabled, files, readings, readings_net,
-    sketches, talks, thoughts, too_large, trash, uploads,
+    BODY_MAX_BYTES, SWITCH_VAR, Saved, Writer, ask, enabled, files, moments, readings,
+    readings_net, sketches, talks, thoughts, too_large, trash, uploads,
 };
 use crate::a2a::forward::{DEV_FIXTURES_HEADER, FILE_KEY_HEADER};
 use crate::a2a::routes::ThreadDo;
@@ -269,7 +269,7 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
                 let talk = body(req, TALK_READ_LIMIT, talks::too_large).await?;
                 writer.add_talk(id, key.as_deref(), &talk).await
             }
-            ("GET", ["", id, "talks", talk_id]) => talks::talk(&db, &caller, id, talk_id).await,
+            ("GET", ["", id, "talks", talk_id]) => moments::talk(&db, &caller, id, talk_id).await,
             ("DELETE", ["", id, "talks", talk_id]) => writer.delete_talk(id, talk_id).await,
             ("GET", ["", id, "files"]) => {
                 let mut all = files::list(&db, &caller, &links()?, id).await?;
@@ -349,6 +349,11 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
                 writer.restore_file(&links()?, id, file_id).await
             }
             ("GET", ["", id, "thoughts"]) => thoughts::list(&db, &caller, id).await,
+            ("POST", ["", id, "thoughts"]) => {
+                ok = StatusCode::CREATED;
+                let picked = body(req, READ_LIMIT, too_large).await?;
+                writer.mark_thought(id, &picked).await
+            }
             ("DELETE", ["", id, "thoughts", thought_id]) => {
                 writer.delete_thought(id, thought_id).await
             }

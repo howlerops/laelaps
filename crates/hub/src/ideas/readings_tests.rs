@@ -199,8 +199,12 @@ fn a_recording_becomes_a_talk_in_the_words_it_was_said_in() {
         (&now["state"], &now["talk_id"]),
         (&json!("done"), &json!(id))
     );
-    let marks = block_on(t.w.db.query("SELECT marks FROM idea_readings", &[])).expect("query");
-    assert_eq!(marks[0]["marks"], "[[0,0],[2100,14],[240010,22]]");
+    // When each sentence was said, over the pause between two parts too.
+    let whole = block_on(moments::talk(&t.w.db, &t.w.ann, &t.w.idea, id)).expect("talk");
+    assert_eq!(
+        whole["sentences"],
+        json!([[0, 20, 0, 4000], [22, 34, 240_010, 240_900]])
+    );
     assert_eq!(
         t.count("idea_reading_parts"),
         0,
