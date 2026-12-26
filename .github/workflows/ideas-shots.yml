@@ -1,29 +1,23 @@
-# Temporary, never merged: jumping in long recordings in a real Chrome.
+# Temporary, never merged: the packaged app in a real Chrome against a stub hub, with pictures.
 name: ideas-shots
-on: { push: { branches: [claude/ideas-shots] } }
-permissions: { contents: read }
+on: { push: { branches: [claude/ideas-shots], paths-ignore: ['shots-app/out/**'] } }
+permissions: { contents: write }
 jobs:
-  record:
+  app:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - working-directory: shots-rec
+      - working-directory: shots-app
+        env: { HEAR: "${{ vars.NONE }}" }
         run: |
-          npm init -y >/dev/null && cp web-host.js web-host.mjs && npm i --no-audit --no-fund puppeteer-core >/dev/null
+          [ -f hear ] && export HEAR=1
+          npm init -y >/dev/null && npm i --no-audit --no-fund puppeteer-core >/dev/null
+          CHROME="$(command -v google-chrome)" node run.mjs || fail=1
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null 2>&1
-          mkdir -p long; D=2700
-          ffmpeg -v error -f lavfi -i "aevalsrc=0.4*sin(2*PI*(300*t+0.5*t*t)):s=48000:d=$D" -ar 48000 -ac 1 long/plain.wav
-          ff() { ffmpeg -v error -i long/plain.wav "$@"; }
-          ff -c:a libopus -b:a 48k -live 1 long/live.webm
-          cat > index.mjs <<'X'
-          import fs from "node:fs"; import { webmIndex } from "./web-host.mjs";
-          const b = new Uint8Array(fs.readFileSync("long/live.webm")); const ix = webmIndex(); const parts = [];
-          for (let i = 0; i < b.length; i += 18000) parts.push(Buffer.from(ix.add(b.subarray(i, i + 18000))));
-          const e = ix.end(); const all = Buffer.concat([...parts, e.tail]); Buffer.from(e.head).copy(all); fs.writeFileSync("long/indexed.webm", all);
-          X
-          node index.mjs
-          CHROME="$(command -v google-chrome)" node run.mjs
-          for f in out/*; do echo "== $f"; ffprobe -v error -show_entries format=format_name,duration -of compact "$f" || true; ffmpeg -v error -i "$f" -f null - || true; done
-          rm long/plain.wav
-          CHROME="$(command -v google-chrome)" node seek.mjs
+          for f in out/idf_2 out/closed; do echo "== $f"; ffprobe -v error -show_entries format=format_name,duration -of compact "$f" || true; ffmpeg -v error -i "$f" -f null - || true; done
+          rm -f out/idf_* out/closed; exit ${fail:-0}
+      - if: always()
+        run: |
+          git config user.name github-actions; git config user.email github-actions@users.noreply.github.com
+          rm -rf shots-app/node_modules; git add -f shots-app/out && git commit -qm "pictures [skip ci]" && git pull -q --rebase origin claude/ideas-shots; git push origin HEAD:claude/ideas-shots
