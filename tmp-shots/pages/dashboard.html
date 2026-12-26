@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tool library overview</title>
+<style>
+:root{
+  color-scheme:light;
+  --ink:#15233a; --soft:#55637a; --line:#d8dfe9; --ground:#fff; --wash:#eef3fa;
+  --blue:#1f5fa8; --blue-pale:#b9cfe8; --band:#143a68; --late:#b23a08; --late-lit:#ff9d4a;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--ground);color:var(--ink);
+  font:16px/1.4 "Avenir Next","Segoe UI",system-ui,-apple-system,Roboto,"Helvetica Neue",Arial,sans-serif}
+h1,h2,h3,p,ul{margin:0;padding:0}
+ul{list-style:none}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;margin:0;cursor:pointer;text-align:left}
+button:focus-visible{outline:3px solid var(--blue);outline-offset:2px;border-radius:4px}
+.num{font-variant-numeric:tabular-nums}
+
+.band{background:var(--band);color:#fff}
+.band-in{max-width:1320px;margin:0 auto;padding:20px 16px 22px;display:grid;gap:18px}
+.where{font-size:15px;color:#cfdef0}
+h1{font-size:clamp(28px,7.4vw,42px);line-height:1.1;font-weight:700;letter-spacing:-.015em;margin-top:6px;text-wrap:balance}
+.pegs{display:grid;grid-template-columns:repeat(15,1fr);gap:5px;max-width:390px}
+.pegs i{display:block;height:15px;border-radius:3px;border:1.5px solid #5d82ad}
+.pegs i.out{background:#fff;border-color:#fff}
+.pegs i.late{background:var(--late-lit);border-color:var(--late-lit)}
+.key{display:flex;flex-wrap:wrap;gap:4px 18px;margin-top:10px;font-size:15px}
+.key span{display:inline-flex;align-items:center;gap:7px}
+.key i{width:12px;height:12px;border-radius:3px;border:1.5px solid #5d82ad}
+.key .out{background:#fff;border-color:#fff}
+.key .late{background:var(--late-lit);border-color:var(--late-lit)}
+
+main{max-width:1320px;margin:0 auto;padding:22px 16px 40px;display:grid;gap:34px}
+main>*{min-width:0}
+h2{font-size:19px;line-height:1.25;font-weight:700}
+h3{font-size:16px;font-weight:700}
+.sub{color:var(--soft);font-size:15px;margin-top:2px}
+section+section{margin-top:26px}
+.list{margin-top:8px;border-top:1px solid var(--line)}
+.list li{border-bottom:1px solid var(--line)}
+.row{width:100%;min-height:44px;padding:8px 4px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.row:hover,.pair button:hover{background:var(--wash)}
+.row b{font-weight:600}
+.row .end{white-space:nowrap;color:var(--soft)}
+.late-list .end{color:var(--late);font-weight:700}
+
+.months{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;margin-top:12px}
+.month{display:flex;flex-direction:column;justify-content:flex-end;align-items:stretch;text-align:center;height:176px;border-radius:4px}
+.month .bar{display:block;background:var(--blue);border-radius:4px 4px 0 0;margin-top:3px}
+.month .name{border-top:1px solid var(--ink);padding:5px 0 3px;font-size:15px}
+.month .val{font-weight:600}
+.months.one .month .bar{background:var(--blue-pale)}
+.months.one .month .val,.months.one .month .name{color:var(--soft)}
+.months.one .month[aria-pressed=true] .bar{background:var(--blue)}
+.months.one .month[aria-pressed=true] .val,.months.one .month[aria-pressed=true] .name{color:var(--ink);font-weight:700}
+.month:hover{background:var(--wash)}
+.top-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:18px}
+.all{min-height:44px;padding:0 14px;border:1px solid var(--blue);border-radius:6px;color:var(--blue);font-weight:600;white-space:nowrap}
+.all[aria-pressed=true]{background:var(--blue);color:#fff}
+.use{display:grid;grid-template-columns:minmax(0,9.5em) minmax(0,1fr) 2em;justify-content:stretch}
+.use .track{display:block;height:14px}
+.use .track i{display:block;height:100%;background:var(--blue);border-radius:0 4px 4px 0}
+.use .end{text-align:right;color:var(--ink);font-weight:600}
+
+.quiet h3{margin-top:18px}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:16px;margin-top:8px;border-top:1px solid var(--line)}
+.pair li{border-bottom:1px solid var(--line)}
+.pair button{width:100%;min-height:44px;padding:6px 4px;font-weight:600}
+
+dialog{width:min(440px,calc(100vw - 32px));border:0;border-radius:10px;padding:20px;color:var(--ink);background:#fff;box-shadow:0 18px 60px rgba(10,28,54,.35)}
+dialog::backdrop{background:rgba(12,30,56,.55)}
+dialog h2{font-size:24px}
+dialog .state{margin-top:4px;font-weight:600}
+dialog .state.is-late{color:var(--late)}
+dialog .months{margin-top:16px}
+dialog .month{height:130px}
+dialog .month:hover{background:none}
+dialog .fact{margin-top:14px}
+.close{margin-top:18px;width:100%;min-height:46px;border-radius:6px;background:var(--blue);color:#fff;font-weight:600;text-align:center}
+
+@media (min-width:680px){
+  .band-in{grid-template-columns:minmax(0,1fr) minmax(0,390px);align-items:center;padding:20px 28px 22px;gap:32px}
+  main{padding:24px 28px 40px;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:34px 40px}
+  .quiet{grid-column:1/-1}
+}
+@media (min-width:1020px){
+  main{grid-template-columns:minmax(0,1fr) minmax(0,1.35fr) minmax(0,1.05fr);gap:44px}
+  .quiet{grid-column:auto}
+}
+</style>
+</head>
+<body>
+<header class="band">
+  <div class="band-in">
+    <div>
+      <p class="where" id="where"></p>
+      <h1 id="headline"></h1>
+    </div>
+    <div>
+      <div class="pegs" id="pegs" role="img"></div>
+      <div class="key num" id="key"></div>
+    </div>
+  </div>
+</header>
+
+<main>
+  <div>
+    <section>
+      <h2>Late</h2>
+      <ul class="list late-list num" id="late"></ul>
+    </section>
+    <section>
+      <h2>Out, not due yet</h2>
+      <ul class="list num" id="out"></ul>
+    </section>
+  </div>
+
+  <section>
+    <h2>Loans by month</h2>
+    <p class="sub num" id="monthsub"></p>
+    <div class="months num" id="months"></div>
+    <div class="top-head">
+      <h3 id="tophead" aria-live="polite"></h3>
+      <button class="all" id="all" type="button" aria-pressed="true">All six months</button>
+    </div>
+    <ul class="list num" id="top"></ul>
+  </section>
+
+  <section class="quiet">
+    <h2>Hardly ever borrowed</h2>
+    <p class="sub num" id="quietsub"></p>
+    <ul class="list num" id="few"></ul>
+    <h3>Never left the shed</h3>
+    <ul class="pair" id="never"></ul>
+  </section>
+</main>
+
+<dialog id="card" aria-labelledby="cname">
+  <h2 id="cname"></h2>
+  <p class="state" id="cstate"></p>
+  <div class="months num" id="cmonths"></div>
+  <p class="fact num" id="cfact"></p>
+  <button class="close" id="close" type="button">Close</button>
+</dialog>
+
+<script>
+(function(){
+  // Sample data: each digit is the loans in one of the last six full months, oldest first.
+  var raw = "Pressure washer:678798|Cordless drill:567677|Extension ladder:455665|Hedge trimmer:565443|Carpet cleaner:344556|Circular saw:334454|Wheelbarrow:443443|Orbital sander:233445|Leaf blower:112457|Step ladder:333434|Wet and dry vacuum:233344|Jigsaw:223333|Lawn mower:544321|Stud finder:222332|Hammer drill:122332|Socket set:222222|Pole saw:211223|Post hole digger:232111|String trimmer:443211|Staple gun:121222|Paint sprayer:221121|Bow saw:111221|Loppers:211122|Hand truck:212212|Bolt cutters:101111|Laser level:111212|Drain snake:111121|Pipe wrench:101120|Nail gun:112111|Air compressor:111111|Caulking gun:110111|Heat gun:010111|Router:101011|Bench grinder:011010|Sawhorses:111211|Clamps, set of six:110121|Garden fork:121010|Spade:121110|Edger:111000|Seed spreader:110010|Tree pruner:101011|Work light:011122|Multimeter:010110|Crowbar:100110|Sledgehammer:101100|Rotary tool:010101|Tile saw:010010|Tin snips:010010|Wood chisels:100010|Rivet gun:010000|Soldering iron:000100|Chalk line:001000|Floor nailer:000000|Tile nippers:000000|Wallpaper steamer:000000|Concrete mixer:000000|Glass cutter:000000|Tap and die set:000000|Hand plane:000000|Pickaxe:000000";
+  // Days until due back. Below zero is late.
+  var due = {"Extension ladder":-9,"Carpet cleaner":-4,"Pressure washer":-2,"Socket set":-1,
+             "Cordless drill":1,"Hedge trimmer":2,"Wheelbarrow":2,"Stud finder":5,"Orbital sander":8};
+
+  var tools = raw.split("|").map(function(t,i){
+    var p = t.split(":"), m = p[1].split("").map(Number);
+    return {id:i, name:p[0], m:m, total:m.reduce(function(a,b){return a+b},0), due:due[p[0]]};
+  });
+  var $ = function(id){return document.getElementById(id)};
+  var now = new Date();
+  var today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  function plus(n){return new Date(today.getFullYear(), today.getMonth(), today.getDate()+n)}
+  function day(d,long){return d.toLocaleDateString("en-US",{weekday:long?"long":"short",month:"short",day:"numeric"})}
+  function times(n){return n===1?"once":n===2?"twice":n+" times"}
+  function days(n){return n+(n===1?" day":" days")}
+
+  var months = [];
+  for(var i=6;i>=1;i--){
+    var d = new Date(today.getFullYear(), today.getMonth()-i, 1);
+    months.push({short:d.toLocaleDateString("en-US",{month:"short"}), long:d.toLocaleDateString("en-US",{month:"long"})});
+  }
+  var sums = months.map(function(_,k){return tools.reduce(function(a,t){return a+t.m[k]},0)});
+
+  var late = tools.filter(function(t){return t.due<0}).sort(function(a,b){return a.due-b.due});
+  var out = tools.filter(function(t){return t.due>=0}).sort(function(a,b){return a.due-b.due});
+  var away = late.length+out.length, inShed = tools.length-away;
+
+  // Top band
+  $("where").textContent = "Tool library, for the meeting on "+day(plus((7-today.getDay())%7),true);
+  $("headline").textContent = away+" tools are out, "+late.length+" of them late";
+  var pegs = "";
+  tools.forEach(function(_,k){pegs += '<i class="'+(k<late.length?"late":k<away?"out":"")+'"></i>'});
+  $("pegs").innerHTML = pegs;
+  $("pegs").setAttribute("aria-label", tools.length+" tools: "+late.length+" late, "+out.length+" out, "+inShed+" in the shed");
+  $("key").innerHTML = '<span><i class="late"></i>'+late.length+' late</span><span><i class="out"></i>'+out.length+' out, not due</span><span><i></i>'+inShed+' in the shed</span>';
+
+  // Lists
+  function row(t,end){
+    return '<li><button type="button" class="row" data-tool="'+t.id+'"><b>'+t.name+'</b><span class="end">'+end+'</span></button></li>';
+  }
+  $("late").innerHTML = late.map(function(t){return row(t,days(-t.due)+" late")}).join("");
+  $("out").innerHTML = out.map(function(t){return row(t,"back "+day(plus(t.due)))}).join("");
+
+  var few = tools.filter(function(t){return t.total>0&&t.total<=2}).sort(function(a,b){return b.total-a.total});
+  var never = tools.filter(function(t){return t.total===0});
+  $("quietsub").textContent = (few.length+never.length)+" of "+tools.length+" tools went out twice or less in six months";
+  $("few").innerHTML = few.map(function(t){return row(t,"out "+times(t.total))}).join("");
+  $("never").innerHTML = never.map(function(t){return '<li><button type="button" data-tool="'+t.id+'">'+t.name+'</button></li>'}).join("");
+
+  // Months
+  function column(tag,k,val,max,room){
+    var h = val ? Math.max(4,Math.round(val/max*room)) : 0;
+    var attrs = tag==="button" ? ' type="button" aria-pressed="false" data-month="'+k+'" aria-label="'+months[k].long+", "+val+' loans"' : '';
+    return '<'+tag+' class="month"'+attrs+'><span class="val">'+val+'</span><span class="bar" style="height:'+h+'px"></span><span class="name">'+months[k].short+'</span></'+tag+'>';
+  }
+  var most = Math.max.apply(null,sums);
+  $("months").innerHTML = sums.map(function(v,k){return column("button",k,v,most,116)}).join("");
+  var busiest = months.filter(function(_,k){return sums[k]===most}).map(function(m){return m.long}).join(" and ");
+  $("monthsub").textContent = sums.reduce(function(a,b){return a+b},0)+" loans, "+months[0].long+" to "+months[5].long+". Busiest: "+busiest+".";
+
+  var picked = null;
+  function showTop(){
+    var get = function(t){return picked===null?t.total:t.m[picked]};
+    var best = tools.slice().sort(function(a,b){return get(b)-get(a)||b.total-a.total}).slice(0,5);
+    var max = get(best[0]);
+    $("tophead").textContent = picked===null ? "Most borrowed" : "Most borrowed in "+months[picked].long;
+    $("top").innerHTML = best.map(function(t){
+      return '<li><button type="button" class="row use" data-tool="'+t.id+'"><b>'+t.name+'</b><span class="track"><i style="width:'+(get(t)/max*100)+'%"></i></span><span class="end">'+get(t)+'</span></button></li>';
+    }).join("");
+    $("months").classList.toggle("one",picked!==null);
+    $("all").setAttribute("aria-pressed",String(picked===null));
+    Array.prototype.forEach.call($("months").children,function(b,k){b.setAttribute("aria-pressed",String(k===picked))});
+  }
+  $("months").addEventListener("click",function(e){
+    var b = e.target.closest("[data-month]"); if(!b) return;
+    var k = Number(b.dataset.month);
+    picked = picked===k ? null : k;
+    showTop();
+  });
+  $("all").addEventListener("click",function(){picked=null;showTop()});
+  showTop();
+
+  // One tool
+  var card = $("card");
+  document.addEventListener("click",function(e){
+    var b = e.target.closest("[data-tool]"); if(!b) return;
+    var t = tools[Number(b.dataset.tool)], isLate = t.due<0;
+    $("cname").textContent = t.name;
+    $("cstate").className = "state"+(isLate?" is-late":"");
+    $("cstate").textContent = t.due===undefined ? "In the shed now"
+      : isLate ? days(-t.due)+" late, was due "+day(plus(t.due))
+      : "Out now, back "+day(plus(t.due));
+    var max = Math.max.apply(null,t.m)||1;
+    $("cmonths").innerHTML = t.m.map(function(v,k){return column("div",k,v,Math.max(max,3),70)}).join("");
+    var rank = tools.filter(function(o){return o.total>t.total}).length+1;
+    $("cfact").textContent = t.total===0 ? "Not borrowed once from "+months[0].long+" to "+months[5].long+"."
+      : "Borrowed "+times(t.total)+" from "+months[0].long+" to "+months[5].long+". Number "+rank+" of "+tools.length+" by use.";
+    card.showModal();
+  });
+  $("close").addEventListener("click",function(){card.close()});
+  card.addEventListener("click",function(e){
+    if(e.target!==card) return;
+    var r = card.getBoundingClientRect();
+    if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom) card.close();
+  });
+})();
+</script>
+</body>
+</html>

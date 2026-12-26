@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tool library: book a tool</title>
+<style>
+:root{
+  color-scheme:light;
+  --ground:#e9eeec; --card:#fff; --ink:#15251f; --soft:#4a5b54; --line:#c6d1cc;
+  --green:#0b5d3b; --greenpale:#d9ecdf; --amber:#854600; --amberpale:#fdeed3;
+  --shadow:#b9c6c0; --hole:#c3cfca; --red:#a3271b;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--ground);color:var(--ink);font:16px/1.45 "Avenir Next","Segoe UI",system-ui,-apple-system,Roboto,sans-serif;-webkit-text-size-adjust:100%}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;touch-action:manipulation}
+h1,h2,h3,p{margin:0}
+h1{font-size:1.6rem;line-height:1.15;letter-spacing:-.02em}
+h2{font-size:1.4rem;line-height:1.2;letter-spacing:-.01em;outline:none}
+h3{font-size:1rem}
+:focus-visible{outline:3px solid #1d6fd1;outline-offset:2px}
+.wrap{max-width:1140px;margin:0 auto;padding:16px 12px 40px}
+.sub{color:var(--soft);margin-top:4px}
+
+/* find a tool */
+.find{display:flex;gap:8px;margin:16px 0 12px}
+.find input{flex:1;min-width:0}
+input{width:100%;height:48px;padding:0 14px;border:1.5px solid #7d8f87;border-radius:10px;background:var(--card);font-size:16px}
+input[aria-invalid=true]{border-color:var(--red);border-width:2px}
+.toggle{flex:none;height:48px;padding:0 14px;border:1.5px solid #7d8f87;border-radius:10px;background:var(--card);font-weight:600}
+.toggle[aria-pressed=true]{background:var(--green);border-color:var(--green);color:#fff}
+.said{background:var(--greenpale);border-radius:10px;padding:10px 14px;margin-bottom:12px}
+
+.yours{background:var(--card);border-radius:12px;padding:12px 14px;margin-bottom:12px}
+.yours ul{list-style:none;margin:4px 0 0;padding:0}
+.yours li{display:flex;align-items:center;gap:10px;justify-content:space-between}
+.yours li+li{border-top:1px solid var(--line)}
+.yours li span{min-width:0;padding:6px 0}
+
+.tools{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.tool{display:flex;flex-direction:column;padding:0;border:0;border-radius:12px;overflow:hidden;background:var(--card);text-align:left;box-shadow:0 0 0 1px var(--line)}
+.tool[aria-current=true]{box-shadow:0 0 0 3px var(--green)}
+.peg{display:grid;place-items:center;width:100%;height:96px;background:radial-gradient(circle,var(--hole) 2px,transparent 2.5px) 0 0/16px 16px #f4f7f5}
+.peg svg{width:62px;height:62px;fill:var(--ink)}
+.out .peg svg{fill:var(--shadow)}
+.label{display:block;padding:10px 12px 12px}
+.label b{display:block;line-height:1.25}
+.state{display:block;font-size:.9rem;margin-top:3px;color:var(--green);font-weight:600}
+.out .state{color:var(--amber)}
+.none{background:var(--card);border-radius:12px;padding:20px 16px}
+
+/* one tool */
+.panel{background:var(--card);border-radius:14px;padding:12px}
+.head{display:flex;align-items:center;gap:12px;margin:4px 0 12px}
+.head svg{flex:none;width:46px;height:46px;fill:var(--ink)}
+.banner{background:var(--amberpale);color:#5a2f00;border-radius:10px;padding:12px 14px;margin-bottom:14px}
+.banner b{display:block;font-size:1.1rem}
+.days{display:grid;grid-template-columns:repeat(7,1fr);gap:2px;margin-top:8px}
+.dow{text-align:center;font-size:.8rem;color:var(--soft);padding-bottom:2px}
+.day{height:48px;padding:0;border:0;border-radius:8px;background:#eff4f1;font-weight:600;line-height:1.1}
+.day small{display:block;font-size:.68rem;font-weight:600}
+.day:disabled{background:none;color:#8a9892;font-weight:400;cursor:default}
+.day.taken{background:repeating-linear-gradient(135deg,#ecdcc2 0 4px,#f8efe0 4px 9px);color:#6b4a1e;font-weight:400}
+.day.taken i{font-style:normal;text-decoration:line-through}
+.day.on{background:var(--green);color:#fff}
+.key{display:flex;gap:16px;font-size:.85rem;color:var(--soft);margin-top:8px}
+.key span::before{content:"";display:inline-block;width:14px;height:14px;border-radius:4px;margin-right:6px;vertical-align:-2px;background:#dfe8e3}
+.key .k2::before{background:repeating-linear-gradient(135deg,#dfc79f 0 3px,#f8efe0 3px 6px)}
+.pick{margin:12px 0 16px;min-height:3em}
+.bad{color:var(--red);font-weight:600}
+.field{margin-bottom:12px}
+.field label{display:block;font-weight:600;margin-bottom:4px}
+.field .bad{font-size:.92rem;margin-top:4px}
+.main{width:100%;min-height:54px;padding:8px 16px;border:0;border-radius:12px;background:var(--green);color:#fff;font-weight:700;font-size:1.05rem}
+.plain{min-height:44px;padding:0 4px;border:0;background:none;color:var(--green);font-weight:600;text-decoration:underline;text-underline-offset:3px;flex:none}
+.second{width:100%;min-height:48px;margin-top:10px;border:1.5px solid #7d8f87;border-radius:12px;background:none;font-weight:600}
+.done{text-align:center;padding:16px 4px 4px}
+.done>svg{width:96px;height:96px;fill:var(--green)}
+.done dl{text-align:left;margin:16px 0;border-top:1px solid var(--line)}
+.done dl div{display:flex;justify-content:space-between;gap:16px;padding:10px 0;border-bottom:1px solid var(--line)}
+.done dt{color:var(--soft)}
+.done dd{margin:0;font-weight:600;text-align:right;overflow-wrap:anywhere;min-width:0}
+.empty{color:var(--soft);padding:36px 16px;text-align:center}
+
+@media (max-width:899px){
+  body[data-view=list] .panel,body[data-view=book] .board{display:none}
+}
+@media (min-width:900px){
+  .wrap{padding:28px 24px 48px;display:grid;grid-template-columns:minmax(0,1fr) 400px;gap:24px;align-items:start}
+  .panel{position:sticky;top:24px;padding:20px}
+  .phone{display:none}
+  .tools{grid-template-columns:repeat(auto-fill,minmax(165px,1fr))}
+}
+</style>
+</head>
+<body data-view="list">
+<div class="wrap">
+  <main class="board">
+    <h1>Tool library</h1>
+    <p class="sub">Pick a tool, say which days, leave your name.</p>
+    <div class="find">
+      <input id="q" type="search" placeholder="Find a tool" aria-label="Find a tool" autocomplete="off">
+      <button type="button" class="toggle" id="free" aria-pressed="false">Free today</button>
+    </div>
+    <p class="said" id="said" role="status" hidden></p>
+    <section class="yours" id="yours" hidden></section>
+    <div class="tools" id="tools"></div>
+    <div class="none" id="none" hidden></div>
+  </main>
+  <section class="panel" id="panel" aria-label="Book a tool"></section>
+</div>
+
+<script>
+(function(){
+"use strict";
+var $=function(id){return document.getElementById(id)};
+var esc=function(s){return String(s).replace(/[&<>"']/g,function(c){return "&#"+c.charCodeAt(0)+";"})};
+
+/* Days are counted from today: 0 is today, 1 is tomorrow. b = days already booked. */
+var tools=[
+ {n:"Pressure washer",b:[{s:-2,e:3},{s:9,e:10}],d:'<path d="M18 16V6h11v10h-3V9h-5v7z"/><rect x="14" y="15" width="19" height="23" rx="3"/><circle cx="17" cy="40" r="5"/><circle cx="31" cy="40" r="5"/><path d="M32 21h5l5-14 3 1-6 16h-7z"/>'},
+ {n:"Cordless drill",b:[{s:5,e:6}],d:'<rect x="4" y="12" width="27" height="11" rx="3"/><path d="M31 14h5v7h-5zM36 16h9v3h-9zM10 22h10l-3 14H8z"/><rect x="5" y="35" width="16" height="7" rx="2"/>'},
+ {n:"Tile saw",b:[],d:'<path d="M4 26h40v5H4zM8 31h4v13H8zM36 31h4v13h-4zM13 26a11 11 0 0 1 22 0zM22 7h18v5H27v5h-5z"/>'},
+ {n:"Extension ladder",b:[],d:'<path d="M13 3h4v42h-4zM31 3h4v42h-4zM17 9h14v3H17zM17 17h14v3H17zM17 25h14v3H17zM17 33h14v3H17z"/>'},
+ {n:"Hedge trimmer",late:2,b:[],d:'<path d="M6 19v-8h12v8h-3v-5H9v5z"/><rect x="3" y="18" width="17" height="13" rx="4"/><path d="M20 22h25v5H20zM23 18h3v4h-3zM30 18h3v4h-3zM37 18h3v4h-3zM23 27h3v4h-3zM30 27h3v4h-3zM37 27h3v4h-3z"/>'},
+ {n:"Circular saw",b:[{s:-1,e:0}],d:'<path d="M5 30h38v4H5zM11 30a13 13 0 0 1 26 0zM15 34a9.5 9.5 0 0 0 18 0zM29 16l10-8 5 6-9 9z"/>'},
+ {n:"Wheelbarrow",b:[{s:2,e:3}],d:'<path d="M7 13h30l-8 17H15zM35 13l11-3v4l-12 5zM26 29h4l4 14h-4zM10 34l8-7 3 3-9 7z"/><circle cx="10" cy="37" r="6"/>'},
+ {n:"Post hole digger",b:[],d:'<path d="M17 3h4l3 27h-4zM27 3h4l-3 27h-4zM15 29h8v16c-6-2-8-8-8-16zM25 29h8c0 8-2 14-8 16z"/>'},
+ {n:"Leaf blower",b:[{s:-3,e:1}],d:'<path d="M8 18V8h15v10h-4v-6h-7v6z"/><circle cx="15" cy="27" r="11"/><path d="M15 17h10l20 6v7l-20 4H15z"/>'},
+ {n:"Orbital sander",b:[{s:7,e:9}],d:'<path d="M12 23a12 11 0 0 1 24 0v8H12zM35 20h9v6h-9z"/><rect x="8" y="33" width="32" height="5" rx="1"/>'},
+ {n:"Garden spade",b:[],d:'<path d="M16 3h16v4H16zM22 6h4v21h-4zM14 25h20v9c0 6-6 9-10 11-4-2-10-5-10-11z"/>'},
+ {n:"Socket set",b:[],d:'<path d="M17 15V8h14v7h-4v-3h-6v3z"/><rect x="5" y="14" width="38" height="26" rx="3"/>'}
+];
+var mine=[];               /* what was booked on this phone: {t,k,name} */
+var cur=null,a=null,z=null,lastTile=null;
+var me={name:"",phone:""};
+
+var DAY=["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
+var MON=["January","February","March","April","May","June","July","August","September","October","November","December"];
+var now=new Date();
+function date(o){return new Date(now.getFullYear(),now.getMonth(),now.getDate()+o)}
+function full(o){var d=date(o);return DAY[d.getDay()]+", "+MON[d.getMonth()].slice(0,3)+" "+d.getDate()}
+function when(o){return o===0?"today":o===1?"tomorrow":full(o)}
+function brief(o){if(o===0)return "today";if(o===1)return "tomorrow";var d=date(o);return o<7?DAY[d.getDay()]:MON[d.getMonth()].slice(0,3)+" "+d.getDate()}
+function span(s,e){return s===e?full(s):full(s)+" to "+full(e)}
+function many(s,e){var n=e-s+1;return n===1?"one day":n+" days"}
+
+function on(t,o){for(var i=0;i<t.b.length;i++)if(t.b[i].s<=o&&o<=t.b[i].e)return t.b[i];return null}
+function nextFree(t){var o=0;while(on(t,o))o++;return o}
+function pic(t){return '<svg viewBox="0 0 48 48" aria-hidden="true">'+t.d+'</svg>'}
+function state(t){
+  if(t.late)return {out:true,s:"Late, not back yet"};
+  var k=on(t,0);
+  if(k)return k.mine?{out:true,s:"Yours until "+brief(k.e)}:{out:true,s:"Out, back "+brief(k.e)};
+  var n=null;
+  t.b.forEach(function(x){if(x.s>0&&(!n||x.s<n.s))n=x});
+  if(!n)return {out:false,s:"Free"};
+  return {out:false,s:n.s===1?"Free today only":"Free until "+brief(n.s)};
+}
+function wide(){return window.matchMedia("(min-width:900px)").matches}
+function view(v){document.body.setAttribute("data-view",v);if(!wide())window.scrollTo(0,0)}
+function say(s){$("said").textContent=s||"";$("said").hidden=!s}
+
+/* ---- the board ---- */
+function board(){
+  var q=$("q").value.trim().toLowerCase(),only=$("free").getAttribute("aria-pressed")==="true",shown=0,html="";
+  tools.forEach(function(t,i){
+    var st=state(t);
+    if(q&&t.n.toLowerCase().indexOf(q)<0)return;
+    if(only&&st.out)return;
+    shown++;
+    html+='<button type="button" class="tool'+(st.out?" out":"")+'" data-t="'+i+'"'+(t===cur?' aria-current="true"':"")+'><span class="peg">'+pic(t)+'</span><span class="label"><b>'+esc(t.n)+'</b><span class="state">'+esc(st.s)+'</span></span></button>';
+  });
+  $("tools").innerHTML=html;
+  $("none").hidden=shown>0;
+  if(!shown)$("none").innerHTML='<p>'+(q?"No tool like “"+esc($("q").value.trim())+"”"+(only?" is free today.":" in the shed."):"Nothing is free today.")+'</p><button type="button" class="plain" id="clear">Show all tools</button>';
+  var y=$("yours");
+  y.hidden=!mine.length;
+  y.innerHTML=mine.length?'<h3>Booked by you</h3><ul>'+mine.map(function(m,i){
+    return '<li><span><b>'+esc(m.t.n)+'</b><br>'+esc(span(m.k.s,m.k.e))+'</span><button type="button" class="plain" data-x="'+i+'" aria-label="Cancel '+esc(m.t.n)+'">Cancel</button></li>'}).join("")+'</ul>':"";
+}
+
+/* ---- one tool ---- */
+function empty(){$("panel").innerHTML='<p class="empty">Tap a tool on the board to book it.</p>'}
+function open(t){
+  cur=t;a=z=null;say("");
+  var h='<button type="button" class="plain phone" data-do="back">‹ All tools</button><div class="head">'+pic(t)+'<h2 tabindex="-1" id="top">'+esc(t.n)+'</h2></div>';
+  if(t.late){
+    h+='<div class="banner"><b>Not back yet</b>It was due back '+esc(full(-t.late))+', '+t.late+' days ago. You can book it as soon as it’s in the shed again.</div><button type="button" class="main" data-do="free">See what’s free today</button>';
+  }else{
+    var k=on(t,0);
+    if(k){
+      h+='<div class="banner"><b>'+(k.mine?"You have it":"Taken right now")+'</b>'+(k.mine?"Bring it back ":"It’s back ")+esc(when(k.e))+'. The first day you can book is '+esc(when(nextFree(t)))+'.</div>';
+    }
+    h+='<h3>Which days?</h3><div class="days" id="days"></div><div class="key"><span>Free</span><span class="k2">Taken</span></div>'+
+      '<p class="pick" id="pick" role="status"></p>'+
+      '<div class="field"><label for="name">Your name</label><input id="name" autocomplete="name" autocapitalize="words" enterkeyhint="next" aria-describedby="ename"><p class="bad" id="ename" hidden>Add your name so we know who has it.</p></div>'+
+      '<div class="field"><label for="phone">Phone number</label><input id="phone" type="tel" inputmode="tel" autocomplete="tel" enterkeyhint="done" aria-describedby="ephone"><p class="bad" id="ephone" hidden>Add a phone number we can reach you on.</p></div>'+
+      '<button type="button" class="main" data-do="book" id="go">Book it</button>';
+  }
+  $("panel").innerHTML=h;
+  if(!t.late){$("name").value=me.name;$("phone").value=me.phone;days();told()}
+  board();view("book");
+  $("top").focus({preventScroll:true});
+}
+function days(){
+  var h="",first=-now.getDay(),i;
+  DAY.forEach(function(d){h+='<span class="dow" aria-hidden="true">'+d.slice(0,2)+'</span>'});
+  for(i=first;i<first+35;i++){
+    var d=date(i),k=i>=0&&on(cur,i),sel=a!==null&&i>=a&&i<=z;
+    var small=i===0?"today":d.getDate()===1?MON[d.getMonth()].slice(0,3):"";
+    h+='<button type="button" class="day'+(k?" taken":"")+(sel?" on":"")+'" data-d="'+i+'"'+(i<0?" disabled":"")+(i>=0&&!k?' aria-pressed="'+sel+'"':"")+' aria-label="'+full(i)+(k?", taken":"")+'"><i>'+d.getDate()+'</i>'+(small?"<small>"+small+"</small>":"")+'</button>';
+  }
+  $("days").innerHTML=h;
+}
+function told(msg,bad){
+  var p=$("pick");
+  p.className="pick"+(bad?" bad":"");
+  if(msg)p.textContent=msg;
+  else if(a===null)p.textContent="Tap the day you pick it up, then the day you bring it back.";
+  else if(a===z)p.textContent=full(a)+", one day. Keeping it longer? Tap the day you bring it back.";
+  else p.textContent=span(a,z)+", "+many(a,z)+". Tap any day to start over.";
+  $("go").textContent=a===null?"Book it":"Book it for "+many(a,z);
+}
+function tap(o){
+  var k=on(cur,o),i;
+  if(k){told((k.mine?"You already have it that day":"Taken that day")+". It’s back "+when(k.e)+".",true);return}
+  if(a===null||a!==z||o<=a){a=z=o}
+  else{
+    for(i=a;i<=o;i++)if(on(cur,i)){
+      told("Someone else has it from "+full(i)+". Bring it back by "+full(i-1)+", or pick days after that.",true);return}
+    z=o;
+  }
+  days();told();
+  var b=$("days").querySelector('[data-d="'+o+'"]');if(b)b.focus({preventScroll:true});
+}
+function wrong(id,is){$(id).setAttribute("aria-invalid",is?"true":"false");$("e"+id).hidden=!is}
+function book(){
+  me.name=$("name").value.trim();me.phone=$("phone").value.trim();
+  var noName=!me.name,noPhone=me.phone.replace(/\D/g,"").length<7;
+  wrong("name",noName);wrong("phone",noPhone);
+  if(a===null){
+    told("Pick your days first.",true);
+    var f=$("days").querySelector(".day:not(:disabled):not(.taken)");
+    if(f)f.focus();
+    return;
+  }
+  if(noName){$("name").focus();return}
+  if(noPhone){$("phone").focus();return}
+  var m={t:cur,k:{s:a,e:z,mine:true},name:me.name};
+  cur.b.push(m.k);mine.push(m);
+  board();done(m);
+}
+function done(m){
+  $("panel").innerHTML='<div class="done">'+pic(m.t)+'<h2 tabindex="-1" id="top">The '+esc(m.t.n.toLowerCase())+' is yours</h2><dl>'+
+    '<div><dt>Pick it up</dt><dd>'+esc(full(m.k.s))+'</dd></div><div><dt>Bring it back</dt><dd>'+esc(full(m.k.e))+'</dd></div><div><dt>Booked for</dt><dd>'+esc(m.name)+'</dd></div></dl>'+
+    '<button type="button" class="main" data-do="back">Back to the tools</button><button type="button" class="second" data-do="undo">Cancel this booking</button></div>';
+  view("book");
+  $("top").focus({preventScroll:true});
+  $("panel").lastBooking=m;
+}
+function drop(m){
+  m.t.b.splice(m.t.b.indexOf(m.k),1);
+  mine.splice(mine.indexOf(m),1);
+  close();
+  say("Cancelled. Those days are free again for the "+m.t.n.toLowerCase()+".");
+}
+function close(){cur=null;empty();board();view("list");
+  if(lastTile!==null){var b=$("tools").querySelector('[data-t="'+lastTile+'"]');if(b)b.focus({preventScroll:wide()})}}
+
+/* ---- taps ---- */
+$("tools").addEventListener("click",function(e){
+  var b=e.target.closest("[data-t]");if(!b)return;
+  lastTile=+b.getAttribute("data-t");open(tools[lastTile]);
+});
+$("yours").addEventListener("click",function(e){
+  var b=e.target.closest("[data-x]");if(b)drop(mine[+b.getAttribute("data-x")]);
+});
+$("none").addEventListener("click",function(e){
+  if(e.target.id!=="clear")return;
+  $("q").value="";$("free").setAttribute("aria-pressed","false");board();
+});
+$("q").addEventListener("input",board);
+$("free").addEventListener("click",function(){
+  this.setAttribute("aria-pressed",this.getAttribute("aria-pressed")==="true"?"false":"true");board();
+});
+$("panel").addEventListener("click",function(e){
+  var d=e.target.closest("[data-d]"),x=e.target.closest("[data-do]");
+  if(d&&!d.disabled){tap(+d.getAttribute("data-d"));return}
+  if(!x)return;
+  var w=x.getAttribute("data-do");
+  if(w==="back")close();
+  if(w==="book")book();
+  if(w==="undo")drop(this.lastBooking);
+  if(w==="free"){$("q").value="";$("free").setAttribute("aria-pressed","true");lastTile=null;close()}
+});
+$("panel").addEventListener("input",function(e){
+  var id=e.target.id;
+  if(id==="name"||id==="phone"){me[id]=e.target.value;if(!$("e"+id).hidden)wrong(id,false)}
+});
+$("panel").addEventListener("keydown",function(e){
+  if(e.key!=="Enter")return;
+  if(e.target.id==="name"){e.preventDefault();$("phone").focus()}
+  else if(e.target.id==="phone"){e.preventDefault();book()}
+});
+
+empty();board();
+})();
+</script>
+</body>
+</html>

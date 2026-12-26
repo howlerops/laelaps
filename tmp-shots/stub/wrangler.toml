@@ -1,0 +1,6 @@
+name = "sm-hub-a2a"
+main = "index.mjs"
+compatibility_date = "2026-10-01"
+[[rules]]
+type = "Text"
+globs = ["**/*.html", "**/*.title"]

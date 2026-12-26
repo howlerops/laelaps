@@ -1,0 +1,56 @@
+# Temporary, never merged: sketches and a hostile page in three real browsers, put back on this branch.
+name: sketch-shots
+on: { push: { branches: [claude/sketch-shots], paths-ignore: ['tmp-shots/out/**', 'ui/shots/out/**'] } }
+permissions: { contents: write }
+concurrency: { group: sketch-shots, cancel-in-progress: true }
+jobs:
+  browsers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with: { tool: worker-build@0.8.7 }
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - run: npm install -g wrangler@4.154.0
+      - working-directory: tmp-shots
+        run: npm init -y >/dev/null && npm i playwright && npx playwright install --with-deps chromium firefox webkit
+      - name: The real sketch Worker, over a stand-in for the A2A Worker
+        env: { WRANGLER_SEND_METRICS: 'false', CARGO_PROFILE_RELEASE_STRIP: 'false' }
+        run: |
+          cargo build -q -p cli
+          node tmp-shots/gen.mjs
+          (cd crates/sketch-worker && nohup wrangler dev -c wrangler.toml -c ../../tmp-shots/stub/wrangler.toml --local --port 8799 --ip 127.0.0.1 --show-interactive-dev-session=false > /tmp/wrangler.log 2>&1 &)
+          for i in $(seq 1 240); do [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8799/00000000000000000000000000000000)" = 200 ] && break; sleep 1; done
+          curl -sSI http://127.0.0.1:8799/00000000000000000000000000000000 || { tail -50 /tmp/wrangler.log; exit 1; }
+      - run: SKETCH=http://127.0.0.1:8799 OUT=$PWD/tmp-shots/out node tmp-shots/pages.mjs
+      - run: SKETCH=http://127.0.0.1:8799 OUT=$PWD/tmp-shots/out node tmp-shots/attack.mjs
+      - if: always()
+        run: |
+          git config user.name github-actions; git config user.email github-actions@users.noreply.github.com
+          git add -f tmp-shots/out && git commit -qm "pictures [skip ci]" && git pull -q --rebase origin claude/sketch-shots && git push origin HEAD:claude/sketch-shots
+  screens:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq lld libssl-dev pkg-config
+      - run: rustup show active-toolchain || rustup toolchain install
+      - env: { NSH_VERSION: v0.9.0 }
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.nsh/builds
+          key: nsh-shots-${{ hashFiles('ui/nsh.lock', 'ui/ext/**', 'crates/mod-sandbox/**') }}
+          restore-keys: nsh-builds-${{ runner.os }}-v0.9.0-
+      - working-directory: ui
+        run: mkdir -p shots/out && nsh test shots/sketches.test.tsx --target web --browser "$(command -v google-chrome)"
+      - if: always()
+        run: |
+          git config user.name github-actions; git config user.email github-actions@users.noreply.github.com
+          git add -f ui/shots/out && git commit -qm "screens [skip ci]" && git pull -q --rebase origin claude/sketch-shots && git push origin HEAD:claude/sketch-shots
