@@ -1,12 +1,15 @@
 // The files on an idea's page (standard §7): a voice memo plays where it is, a photo shows small, and
-// anything opens in the browser. Files are added with the button, or dropped on the section.
+// anything opens in the browser. Files are added with the button, or dropped on the section. A deleted
+// one goes under "Recently deleted" at the foot, and comes back from there.
 
 import { AudioPlayer, cleanup, Image, openUrl, Picker, platform, signal, Text, untracked, View } from "nsh";
 import { Slider } from "nsh/base";
 import { MAX_BYTES } from "../attachments";
 import { Button, isWide, Meta, Note, SectionLabel } from "../components";
-import { about, clock, type IdeaFile, kindOf, listFiles, thumbnail, type Upload, uploads } from "../ideaFiles";
+import { about, clock, type IdeaFile, kindOf, listFiles, thumbnail, type Upload, uploadsOf } from "../ideaFiles";
 import { ago, whoOf } from "../ideas";
+import { deleteFile, deleteFileForGood, type Gone, restoreFile, trashFailure } from "../trash";
+import { Trash } from "./Trash";
 
 const POLL_MS = 5000;
 const ROW = "min-h-11 flex-row items-center gap-3 py-2";
@@ -94,7 +97,7 @@ function Player(props: { file: IdeaFile }) {
   );
 }
 
-function FileRow(props: { file: IdeaFile }) {
+function FileRow(props: { file: IdeaFile; onDelete: () => void }) {
   const drawn = signal(true);
   const small = () => platform.idiom !== "terminal" && drawn() && thumbnail(props.file);
   return (
@@ -115,6 +118,7 @@ function FileRow(props: { file: IdeaFile }) {
           accessibilityLabel={`Open ${props.file.name}`}
           onPress={() => void openUrl(props.file.url).catch(() => {})}
         />
+        <Button testID={`file-delete-${props.file.id}`} variant="ghost" size={isWide() ? "sm" : "md"} label="Delete" accessibilityLabel={`Delete ${props.file.name}`} onPress={props.onDelete} />
       </View>
       <If when={kindOf(props.file.mime_type) === "sound" && platform.idiom !== "terminal"}>
         <Player file={props.file} />
@@ -142,19 +146,23 @@ function Sending(props: { upload: Upload; again: boolean; onAgain: () => void; o
 
 export function IdeaFiles(props: { id: string }) {
   const files = signal<IdeaFile[] | null>(null);
+  const gone = signal<Gone[]>([]);
   const over = signal(false);
   const note = signal("");
   let alive = true;
   const read = async () => {
     try {
       const found = await listFiles(props.id);
+      if (!alive) return;
       // The same list again draws nothing anew: what plays goes on playing.
-      if (alive && JSON.stringify(found) !== JSON.stringify(untracked(files))) files.set(found);
+      if (JSON.stringify(found.files) !== JSON.stringify(untracked(files))) files.set(found.files);
+      if (JSON.stringify(found.deleted) !== JSON.stringify(untracked(gone))) gone.set(found.deleted);
     } catch {
       // What was read stays; the page itself says when the hub is out of reach.
     }
   };
-  const sending = uploads(props.id, (file) => {
+  const sending = uploadsOf(props.id);
+  sending.onAdded((file) => {
     if (alive && !untracked(files)?.some((f) => f.id === file.id)) files.set([file, ...(untracked(files) ?? [])]);
   });
   void read();
@@ -163,6 +171,16 @@ export function IdeaFiles(props: { id: string }) {
     alive = false;
     clearInterval(timer);
   });
+  const remove = async (file: IdeaFile) => {
+    note.set("");
+    try {
+      await deleteFile(props.id, file.id);
+      note.set(`${file.name} is deleted. You can bring it back for 30 days, under Recently deleted.`);
+    } catch (error) {
+      note.set(trashFailure(error));
+    }
+    await read();
+  };
   const pick = async () => {
     note.set("");
     try {
@@ -199,8 +217,9 @@ export function IdeaFiles(props: { id: string }) {
         {(u) => <Sending upload={u()} again={sending.again(u())} onAgain={() => void sending.retry(u())} onDrop={() => sending.drop(u().key)} />}
       </Each>
       <Each of={files() ?? []} key={(f) => f.id}>
-        {(f) => <FileRow file={f()} />}
+        {(f) => <FileRow file={f()} onDelete={() => void remove(f())} />}
       </Each>
+      <Trash what="file" gone={gone()} onRestore={(file) => restoreFile(props.id, file)} onDelete={(file) => deleteFileForGood(props.id, file)} onChanged={read} />
     </View>
   );
 }

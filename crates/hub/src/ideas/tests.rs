@@ -424,7 +424,7 @@ fn a_refused_wording_can_be_deleted_and_the_last_one_cannot() {
 }
 
 #[test]
-fn a_deleted_idea_takes_every_wording_with_it_and_does_not_come_back() {
+fn an_idea_deleted_for_good_takes_every_wording_with_it_and_does_not_come_back() {
     let w = World::new();
     kept(w.save(&w.ann, T0 + 1, over(1, "A factory", "It ships apps.")));
     refused(w.save(&w.ben, T0 + 2, over(1, "A factory", "It sells apps.")));
@@ -436,13 +436,15 @@ fn a_deleted_idea_takes_every_wording_with_it_and_does_not_come_back() {
 
     let ben = writer(&w.db, &w.ben, T0 + 3);
     let gone = json!({ "id": w.idea, "deleted": true });
-    assert_eq!(block_on(ben.delete(&w.idea)).expect("delete"), gone);
-    assert_eq!(block_on(ben.delete(&w.idea)).expect("again"), gone);
+    block_on(ben.delete(&w.idea)).expect("delete");
+    let now = block_on(ben.delete_for_good(&w.idea));
+    assert_eq!(now.expect("for good"), gone);
+    assert_eq!(block_on(ben.delete_for_good(&w.idea)).expect("again"), gone);
     assert!(holds(&w.db, "apps.").is_empty());
     assert!(holds(&w.db, "A factory").is_empty());
     let marks = "SELECT COUNT(*) AS n FROM idea_versions WHERE deleted_by = 'usr_ben'";
     assert_eq!(w.db.count(marks), 3);
-    let audited = "SELECT COUNT(*) AS n FROM audit_log WHERE action = 'idea.delete'";
+    let audited = "SELECT COUNT(*) AS n FROM audit_log WHERE action = 'idea.purge'";
     assert_eq!(w.db.count(audited), 1);
 
     let ann = writer(&w.db, &w.ann, T0 + 4);
@@ -695,12 +697,14 @@ fn a_deleted_talk_is_gone_and_does_not_come_back() {
 }
 
 #[test]
-fn a_deleted_idea_takes_its_talks_with_it() {
+fn an_idea_deleted_for_good_takes_its_talks_with_it() {
     let w = World::new();
     let ann = writer(&w.db, &w.ann, T0 + 1);
     let made = block_on(ann.add_talk(&w.idea, Some("k"), &said("Monday", "Some words.")));
     let id = made.expect("add")["id"].as_str().expect("id").to_owned();
-    block_on(writer(&w.db, &w.ben, T0 + 2).delete(&w.idea)).expect("delete");
+    let ben = writer(&w.db, &w.ben, T0 + 2);
+    block_on(ben.delete(&w.idea)).expect("delete");
+    block_on(ben.delete_for_good(&w.idea)).expect("for good");
     assert!(holds(&w.db, "Some words.").is_empty());
     assert!(holds(&w.db, "Monday").is_empty());
     for refusal in [
@@ -1735,8 +1739,17 @@ fn a_link_opens_while_it_is_on_and_never_again_after() {
     assert_eq!(opened(&w, &url), None);
     let (id, _) = save(json!({ "title": "The bell", "html": DRAWN }));
     let on = block_on(writer(&w.db, &w.ann, T0).sketch_link(&w.idea, &id, true, AT)).expect("on");
-    block_on(writer(&w.db, &w.ann, T0).delete(&w.idea)).expect("delete the idea");
+    let ann = writer(&w.db, &w.ann, T0);
+    block_on(ann.delete(&w.idea)).expect("delete the idea");
     assert_eq!(opened(&w, &on["link"]["url"]), None);
+    // The idea comes back with its sketch, but nobody asked for the link again.
+    block_on(ann.restore(&w.idea)).expect("restore");
+    assert_eq!(opened(&w, &on["link"]["url"]), None);
+    let there = &drawn(&w, &w.ann)[0];
+    assert_eq!(
+        (&there["title"], &there["link"]),
+        (&json!("The bell"), &Value::Null)
+    );
 }
 
 #[test]
@@ -1768,7 +1781,10 @@ fn a_deleted_sketch_is_gone_for_good() {
     ] {
         block_on(w.db.execute(sql, &[])).expect_err(sql);
     }
-    block_on(writer(&w.db, &w.ann, T0).delete(&w.idea)).expect("delete the idea");
+    let ann = writer(&w.db, &w.ann, T0);
+    block_on(ann.delete(&w.idea)).expect("delete the idea");
+    assert_eq!(holds(), 1, "it can be brought back");
+    block_on(ann.delete_for_good(&w.idea)).expect("for good");
     assert_eq!(holds(), 0);
     let _ = two;
 }
@@ -1940,7 +1956,8 @@ fn a_deleted_idea_takes_no_late_sketch_and_no_slot_is_lost() {
     assert_eq!(count(), before);
     assert_eq!(
         w.db.count("SELECT COUNT(*) AS n FROM idea_sketch_versions WHERE wiped = 0"),
-        0
+        sketches::SKETCHES_MAX,
+        "nothing late among those that can be brought back"
     );
 }
 

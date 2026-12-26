@@ -198,15 +198,19 @@ async fn stored(object: Option<worker::Object>) -> Result<Option<Stored>, BlobEr
 }
 
 /// The cron trigger's sweep of attachments never uploaded a day after creation (M2-009a), and of
-/// ideas' files that never arrived or were deleted (IDEA-010).
+/// the ideas and files of ideas whose time to be brought back is up (IDEA-010, IDEA-011).
 pub async fn sweep_scheduled(env: &Env) {
     let result = async {
         let database = database(env)?;
         let blobs = bucket(env)?;
         let db = D1::new(&database);
-        let files = crate::ideas::files::sweep(&db, &blobs, now_ms() as i64).await;
+        let ideas = async {
+            crate::ideas::trash::sweep(&db, now_ms() as i64).await?;
+            crate::ideas::files::sweep(&db, &blobs, now_ms() as i64).await
+        }
+        .await;
         let attachments = super::service::sweep(&db, &blobs, now_ms()).await?;
-        Ok::<_, ApiError>((attachments, files?))
+        Ok::<_, ApiError>((attachments, ideas?))
     }
     .await;
     match result {

@@ -1,10 +1,11 @@
 // The files of an idea (client-api.md §5.21, IDEA-010): adding them, and what a person reads about
-// them. They belong to the idea, not to a task, so nothing here goes through ui/attachments.ts.
+// them (trash.ts deletes them and brings them back). They belong to the idea, not to a task, so nothing here goes through ui/attachments.ts.
 
 import { signal } from "nsh";
 import { mimeOf, sizeProblem } from "./attachments";
-import { ApiError, request } from "./hub";
+import { ApiError, request, session } from "./hub";
 import { ideaFailure, newKey, type Person } from "./ideas";
+import type { Gone } from "./trash";
 
 /** A file; `url` opens it without a session, for 12 hours at the least. */
 export type IdeaFile = { id: string; name: string; mime_type: string; size: number; by: Person; created_at_ms: number; url: string };
@@ -15,7 +16,12 @@ export type Upload = { key: string; picked: Picked; error?: string };
 
 const at = (id: string) => `/v1/ideas/${encodeURIComponent(id)}/files`;
 
-export const listFiles = async (id: string): Promise<IdeaFile[]> => (await request<{ files?: IdeaFile[] }>("GET", at(id)))?.files ?? [];
+/** The files that are there, and those that can still be brought back. */
+export type FileList = { files: IdeaFile[]; deleted: Gone[] };
+export async function listFiles(id: string): Promise<FileList> {
+  const answer = await request<Partial<FileList>>("GET", at(id));
+  return { files: answer?.files ?? [], deleted: (answer?.deleted ?? []).map(({ id, name, deleted }) => ({ id, name, deleted })) };
+}
 
 /** Phones and older systems name some files by no type at all: what the name says counts then. */
 const BY_NAME: Record<string, string> = { m4a: "audio/mp4", mp3: "audio/mpeg", wav: "audio/wav", mov: "video/quicktime", mp4: "video/mp4", pdf: "application/pdf", heic: "image/heic", txt: "text/plain", md: "text/plain" };
@@ -37,8 +43,18 @@ function failure(error: unknown): string {
   return "No connection.";
 }
 
-/** The files one idea's page is sending. `added` is called as each one arrives. */
-export function uploads(id: string, added: (file: IdeaFile) => void) {
+/** What each idea's page is sending: a file goes on, and one that failed is still there to be sent again,
+ * when the person looks at a talk meanwhile. */
+const under = new Map<string, ReturnType<typeof uploads>>();
+export function uploadsOf(id: string): ReturnType<typeof uploads> {
+  const key = `${session()?.user?.id ?? ""} ${id}`;
+  if (!under.has(key)) under.set(key, uploads(id));
+  return under.get(key)!;
+}
+
+function uploads(id: string) {
+  /** Called as each file arrives, while the page is there to show it. */
+  let added: (file: IdeaFile) => void = () => {};
   const list = signal<Upload[]>([]);
   const drop = (key: string) => list.set(list().filter((u) => u.key !== key));
   const change = (key: string, error?: string) => list.set(list().map((u) => (u.key === key ? { ...u, error } : u)));
@@ -49,14 +65,17 @@ export function uploads(id: string, added: (file: IdeaFile) => void) {
       added(file);
       drop(key);
     } catch (error) {
-      change(key, failure(error));
+      // Too late for this key: the next try is a new file.
+      if (error instanceof ApiError && error.code === "file_not_added") list.set(list().map((u) => (u.key === key ? { ...u, key: newKey(), error: "That took too long." } : u)));
+      else change(key, failure(error));
     }
   };
   return {
     list,
+    onAdded: (then: (file: IdeaFile) => void) => void (added = then),
     async add(picked: Picked[]): Promise<void> {
       const next = picked.map((p): Upload => {
-        const named = { ...p, name: (p.name || "file").slice(0, 255) };
+        const named = { ...p, name: [...(p.name || "file")].slice(0, 255).join("") };
         return { key: newKey(), picked: named, error: sizeProblem(p.size) ?? (p.file ? undefined : "This file could not be read.") };
       });
       list.set([...list(), ...next]);

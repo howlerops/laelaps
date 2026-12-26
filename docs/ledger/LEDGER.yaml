@@ -10289,6 +10289,30 @@ items:
       - 'bash ui/e2e/run.sh'
     evidence: 'CI of the pull request'
 
+  - id: IDEA-011
+    title: 'A deleted idea or file can be brought back for 30 days, and then it is gone for good'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-010]
+    paths:
+      - 'crates/hub/src/ideas/trash.rs'
+      - 'crates/hub/src/ideas/files.rs'
+      - 'crates/hub/migrations/0062_idea_trash.sql'
+      - 'ui/screens/Trash.tsx'
+    acceptance:
+      - 'An idea comes back with every version, talk, thought and file it had'
+      - 'After 30 days, or at once when a person says so, its words leave the tables and its bytes leave R2'
+      - 'No agent reads a deleted idea or file, and none can delete or restore'
+    verify:
+      - 'cargo test -p hub ideas'
+      - 'bash scripts/hub-test.sh ideas'
+      - 'bash ui/e2e/run.sh'
+    evidence: 'CI of the pull request'
+
   - id: M4-014b
     title: 'A task whose agent does not start in time ends with an error that says so, and the task header never shows its raw id'
     milestone: M4

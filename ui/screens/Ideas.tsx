@@ -1,12 +1,15 @@
 // Ideas (standard §7): every idea the group has, newest change first, with the box that starts one on
-// top. The link to it sits on the home, and only where the hub has ideas on.
+// top, and at the foot the deleted ones that can still come back. The link to it sits on the home, and
+// only where the hub has ideas on.
 
-import { cleanup, effect, signal, Text, View } from "nsh";
+import { cleanup, effect, signal, Text, untracked, View } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import { Button, isWide, ListRow, Meta, Note, PaneBody, PaneHeader } from "../components";
 import { bindKey } from "../config/ui";
 import { ago, createIdea, ideaFailure, ideas, ideasError, ideasOn, loadIdeas, loadMoreIdeas, moreIdeas, newKey, TITLE_MAX, whoOf } from "../ideas";
 import { go, page } from "../store";
+import { deletedIdeas, deleteIdeaForGood, type Gone, restoreIdea } from "../trash";
+import { Trash } from "./Trash";
 
 const LIST_MS = 10_000;
 
@@ -43,8 +46,19 @@ export function Ideas() {
   // One key per idea typed: a press that is tried again never starts two.
   let key = newKey();
   let started = "";
-  void loadIdeas();
-  const timer = setInterval(() => void loadIdeas(), LIST_MS);
+  const gone = signal<Gone[]>([]);
+  const read = async () => {
+    await Promise.all([
+      loadIdeas(),
+      deletedIdeas().then(
+        (found) => void (JSON.stringify(found) !== JSON.stringify(untracked(gone)) && gone.set(found)),
+        // The list above says when the hub is out of reach.
+        () => {},
+      ),
+    ]);
+  };
+  void read();
+  const timer = setInterval(() => void read(), LIST_MS);
   cleanup(() => clearInterval(timer));
   const start = async () => {
     const words = title().trim().replace(/\s+/g, " ");
@@ -116,6 +130,7 @@ export function Ideas() {
         <If when={ideasOn() === true && ideas().length === 0 && !ideasError()}>
           <Note testID="ideas-empty">No ideas yet. Start one above.</Note>
         </If>
+        <Trash what="idea" gone={gone()} onRestore={restoreIdea} onDelete={deleteIdeaForGood} onChanged={read} />
       </PaneBody>
     </View>
   );

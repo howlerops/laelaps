@@ -423,7 +423,8 @@ fn a_person_deletes_a_wording_and_then_the_idea_for_good() {
     assert_eq!(get(&oops)["body"], "");
     assert_eq!(get(&path)["body"], "It makes apps.");
     assert!(!d1_holds(&secret), "the words are gone after");
-    let next = save(&id, 1, "It ships apps.");
+    let ships = unique("it", "ships apps");
+    let next = save(&id, 1, &ships);
     assert_eq!(next.json()["version"], 3, "{}", next.body);
 
     let first = &get(&format!("{path}/versions"))["versions"][2]["id"];
@@ -436,8 +437,26 @@ fn a_person_deletes_a_wording_and_then_the_idea_for_good() {
         (409, &json!("last_version"))
     );
 
-    let gone = delete(&path);
+    // Deleted, and brought back as it was.
+    let whole = get(&path);
+    assert_eq!(delete(&path).status, 200);
+    assert_eq!(http("GET", &path, true, None, None).status, 404);
+    let there = get("/v1/ideas?deleted=1");
+    let there = there["ideas"].as_array().expect("ideas");
+    assert!(there.iter().any(|idea| idea["id"] == id), "{there:?}");
+    let back = http("POST", &format!("{path}/restore"), true, None, None);
+    assert_eq!((back.status, back.json()), (200, whole));
+
+    let for_good = format!("{path}?for_good=1");
+    assert_eq!(delete(&for_good).status, 409, "not while it is there");
+    assert_eq!(delete(&path).status, 200);
+    let gone = delete(&for_good);
     assert_eq!(gone.status, 200, "{}", gone.body);
+    assert_eq!(
+        http("POST", &format!("{path}/restore"), true, None, None).status,
+        404
+    );
+    assert!(!d1_holds(&ships), "every wording is gone");
     for path in [&path, &format!("{path}/versions"), &first] {
         let reply = http("GET", path, true, None, None);
         assert_eq!(reply.status, 404, "{path}: {}", reply.body);
@@ -537,6 +556,9 @@ fn a_file_of_20_mb_plays_from_the_middle_and_goes_with_its_idea() {
     assert!(whole == bytes, "every byte is the same");
     assert!(head.contains("content-type: audio/mp4"), "{head}");
     assert!(head.contains("accept-ranges: bytes"), "{head}");
+    let tag = made["id"].as_str().expect("id");
+    let tag = format!("If-None-Match: \"{tag}\"\r\n");
+    assert_eq!(raw("GET", &link, &tag, b"").0, 304, "the browser has it");
     let (status, head, part) = raw("GET", &link, "Range: bytes=10485760-10485859\r\n", b"");
     assert_eq!(status, 206, "{head}");
     assert!(
@@ -567,14 +589,35 @@ fn a_file_of_20_mb_plays_from_the_middle_and_goes_with_its_idea() {
     assert!(head.contains("content-disposition: attachment"), "{head}");
     assert!(head.contains("content-security-policy: sandbox"), "{head}");
 
-    let gone = http("DELETE", &format!("/v1/ideas/{id}"), true, None, None);
-    assert_eq!(gone.status, 200, "{}", gone.body);
+    // Its file, or the whole idea: gone from sight, and back as it was.
+    let file = made["id"].as_str().expect("id");
+    let one = format!("{files}/{file}");
+    for at in [&one, &format!("/v1/ideas/{id}")] {
+        let gone = http("DELETE", at, true, None, None);
+        assert_eq!(gone.status, 200, "{}", gone.body);
+        assert_eq!(raw("GET", &link, "", b"").0, 404);
+        if at == &one {
+            assert_eq!(get(&files)["deleted"][0]["id"], file);
+        }
+        let back = http("POST", &format!("{at}/restore"), true, None, None);
+        assert_eq!(back.status, 200, "{}", back.body);
+        assert_eq!(raw("GET", &link, "Range: bytes=0-9\r\n", b"").0, 206);
+    }
+    for query in ["", "?for_good=1"] {
+        let gone = http(
+            "DELETE",
+            &format!("/v1/ideas/{id}{query}"),
+            true,
+            None,
+            None,
+        );
+        assert_eq!(gone.status, 200, "{}", gone.body);
+    }
     assert_eq!(raw("GET", &link, "", b"").0, 404);
     let held = "SELECT id FROM idea_files WHERE bytes_gone_at_ms IS NOT NULL";
-    assert!(!d1(held).contains("idf_"), "the bytes are there before");
+    assert!(!d1(held).contains(file), "the bytes are there before");
     let ran = http("GET", "/__scheduled?cron=17+*+*+*+*", false, None, None);
     assert_eq!(ran.status, 200, "{}", ran.body);
-    let file = made["id"].as_str().expect("id");
     let swept = (0..40).any(|_| {
         std::thread::sleep(std::time::Duration::from_millis(500));
         d1(held).contains(file)
