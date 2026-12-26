@@ -13,6 +13,11 @@ const server = http.createServer((req, res) => {
     req.on("data", (c) => chunks.push(c)).on("end", () => (files.set(url.pathname, Buffer.concat([files.get(url.pathname) ?? Buffer.alloc(0), ...chunks])), res.end("ok")));
     return;
   }
+  if (req.method === "PATCH") {
+    const chunks = [];
+    req.on("data", (c) => chunks.push(c)).on("end", () => { const b = Buffer.concat(chunks); console.log("head", b.length, b.toString("hex")); b.copy(files.get(url.pathname)); res.end("ok"); });
+    return;
+  }
   const body = files.get(url.pathname);
   if (!body) return (res.statusCode = 404), res.end();
   const range = /bytes=(\d+)-(\d*)/.exec(req.headers.range ?? "");
@@ -33,7 +38,7 @@ console.log(await browser.version());
 const page = await browser.newPage();
 page.on("console", (m) => console.log("page:", m.text()));
 await page.goto("http://localhost:8123/");
-const seconds = Number(process.env.SECONDS_ ?? 40);
+const seconds = Number(process.env.SECONDS_ ?? 45);
 for (const force of [null, "audio/webm;codecs=opus", "audio/mp4;codecs=opus", "audio/mp4;codecs=mp4a.40.2"]) {
   const out = await page.evaluate(async (force, seconds) => {
     const known = ["audio/mp4;codecs=mp4a.40.2", "audio/webm;codecs=opus", "audio/mp4", "audio/mp4;codecs=opus"].map((t) => [t, MediaRecorder.isTypeSupported(t)]);
@@ -55,6 +60,7 @@ for (const force of [null, "audio/webm;codecs=opus", "audio/mp4;codecs=opus", "a
     while (performance.now() - t0 < seconds * 1000) { await pull(); await new Promise((r) => setTimeout(r, 400)); }
     await host.call("record.stop", { id: got.id });
     const end = await pull();
+    if (end.head) { const raw = Uint8Array.from(atob(end.head), (c) => c.charCodeAt(0)); await fetch(name, { method: "PATCH", body: raw }); }
     await host.call("record.close", { id: got.id });
     const src = `${name}?type=${encodeURIComponent(got.type.split(";")[0])}`;
     const tried = [];

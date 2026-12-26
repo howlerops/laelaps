@@ -16,12 +16,14 @@ jobs:
           ffmpeg -v error -f lavfi -i "aevalsrc=0.4*sin(2*PI*(300*t+0.5*t*t)):s=48000:d=$D" -ar 48000 -ac 1 long/plain.wav
           ff() { ffmpeg -v error -i long/plain.wav "$@"; }
           ff -c:a libopus -b:a 48k -live 1 long/live.webm
-          ff -c:a libopus -b:a 48k long/cues.webm
-          ff -c:a libopus -b:a 48k -movflags +frag_keyframe+empty_moov+default_base_moof -frag_duration 3000000 -strict -2 long/fragments-opus.mp4
-          ff -c:a aac -b:a 64k -movflags +frag_keyframe+empty_moov+default_base_moof -frag_duration 3000000 long/fragments-aac.mp4
-          ff -c:a aac -b:a 64k long/memo-moov-last.m4a
-          ff -c:a libmp3lame -b:a 64k long/cbr.mp3
-          ff -c:a libmp3lame -q:a 6 -write_xing 0 long/vbr-bare.mp3
-          ff -c:a libmp3lame -q:a 6 long/vbr.mp3
-          ff -c:a libopus -b:a 48k long/plain.ogg
+          cat > index.mjs <<'X'
+          import fs from "node:fs"; import { webmIndex } from "./web-host.js";
+          const b = new Uint8Array(fs.readFileSync("long/live.webm")); const ix = webmIndex(); const parts = [];
+          for (let i = 0; i < b.length; i += 18000) parts.push(Buffer.from(ix.add(b.subarray(i, i + 18000))));
+          const e = ix.end(); const all = Buffer.concat([...parts, e.tail]); Buffer.from(e.head).copy(all); fs.writeFileSync("long/indexed.webm", all);
+          X
+          node index.mjs
+          CHROME="$(command -v google-chrome)" node run.mjs
+          for f in out/*; do echo "== $f"; ffprobe -v error -show_entries format=format_name,duration -of compact "$f" || true; ffmpeg -v error -i "$f" -f null - || true; done
+          rm long/plain.wav
           CHROME="$(command -v google-chrome)" node seek.mjs
