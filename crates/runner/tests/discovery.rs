@@ -227,7 +227,7 @@ fn capabilities_match_the_hello_in_tunnel_spec() {
             "harnesses": ["claude", "opencode"],
             "max_sessions": 32,
             "spawn": ["same_dir", "worktree"],
-            "features": ["workspace_here", "reads_files"]
+            "features": ["workspace_here", "reads_files", "steers"]
         })
     );
 }

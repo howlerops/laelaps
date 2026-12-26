@@ -1477,6 +1477,7 @@ fn command_thread(command: &Command) -> &str {
         | Command::Approval { thread_id, .. }
         | Command::Dispatch { thread_id, .. }
         | Command::Cancel { thread_id, .. }
-        | Command::SessionConfig { thread_id, .. } => thread_id,
+        | Command::SessionConfig { thread_id, .. }
+        | Command::Steer { thread_id, .. } => thread_id,
     }
 }

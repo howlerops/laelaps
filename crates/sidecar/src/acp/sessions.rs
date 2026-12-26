@@ -42,6 +42,7 @@ struct Queued {
     id: TaskId,
     prompt: Vec<ContentBlock>,
     done: oneshot::Sender<PromptResult>,
+    sent: watch::Sender<bool>,
 }
 
 /// What [`SessionTable::enqueue`] did with a new prompt.
@@ -63,6 +64,18 @@ pub(crate) struct Started {
     pub prompt: Vec<ContentBlock>,
     /// Where to send the result.
     pub done: oneshot::Sender<PromptResult>,
+    /// Set once the prompt is with the agent.
+    pub sent: watch::Sender<bool>,
+}
+
+/// The place of a steer among what goes to the agent.
+pub(crate) struct SteerTurn {
+    /// Turns `true` once the newest prompt is with the agent, and ends when it never will be.
+    pub prompt: Option<watch::Receiver<bool>>,
+    /// Ends once the steer before is with the agent.
+    pub before: Option<oneshot::Receiver<()>>,
+    /// Dropped once this steer is with the agent.
+    pub sent: oneshot::Sender<()>,
 }
 
 struct Entry {
@@ -75,6 +88,10 @@ struct Entry {
     /// Set to `true` by `session/cancel`; reset when the next prompt starts. Permission
     /// and elicitation requests wait on it.
     cancel: watch::Sender<bool>,
+    /// Whether the newest prompt is with the agent, as it changes.
+    newest_sent: Option<watch::Receiver<bool>>,
+    /// Ends once the newest steer is with the agent.
+    last_steer: Option<oneshot::Receiver<()>>,
 }
 
 impl Entry {
@@ -85,6 +102,8 @@ impl Entry {
             driving: false,
             queue: VecDeque::new(),
             cancel,
+            newest_sent: None,
+            last_steer: None,
         }
     }
 }
@@ -130,7 +149,14 @@ impl SessionTable {
         let (done, reply) = oneshot::channel();
         let start_driver = !entry.driving;
         entry.driving = true;
-        entry.queue.push_back(Queued { id, prompt, done });
+        let (sent, newest) = watch::channel(false);
+        entry.newest_sent = Some(newest);
+        entry.queue.push_back(Queued {
+            id,
+            prompt,
+            done,
+            sent,
+        });
         Ok(Enqueued {
             task: id,
             queued: !start_driver,
@@ -151,6 +177,7 @@ impl SessionTable {
                 Some(Started {
                     prompt: task.prompt,
                     done: task.done,
+                    sent: task.sent,
                 })
             }
             None => {
@@ -165,6 +192,19 @@ impl SessionTable {
         if let Some(entry) = lock(&self.state).sessions.get_mut(key(session)) {
             entry.running = None;
         }
+    }
+
+    /// The next place for a steer of `session`: after its newest prompt, even when that one waits
+    /// behind another, and after the steers before. `None` for an unknown session.
+    pub(crate) fn steer_turn(&self, session: &SessionId) -> Option<SteerTurn> {
+        let mut state = lock(&self.state);
+        let entry = state.sessions.get_mut(key(session))?;
+        let (sent, last) = oneshot::channel();
+        Some(SteerTurn {
+            prompt: entry.newest_sent.clone(),
+            before: entry.last_steer.replace(last),
+            sent,
+        })
     }
 
     /// Removes a pending task. Its result is `Err(ClientError::Removed)`. Returns the

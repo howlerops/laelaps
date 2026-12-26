@@ -99,6 +99,8 @@ Sequenced frames (`event`, `thread_open`, `thread_close`, `command_result`, `int
   it is, when it has one.
 - `capabilities.features` carries `reads_files` when a PDF in a prompt gets a text file beside it with
   its words page by page, and a picture too large for an agent is made smaller (IDEA-021).
+- `capabilities.features` carries `steers` when the runner knows the `steer` command (§3.5). Whether
+  the agent of a task can take one is only known when it is asked.
 - `capabilities.features` carries `permission_mode:<mode>` (`plan`, `default`, `acceptEdits` or
   `bypassPermissions`): the machine's **local** permission mode (`sm rc --permission-mode`),
   the loosest mode a remote request can get (see `dispatch`). Absent means the runner did not say.
@@ -336,11 +338,44 @@ the runner applies it immediately and the change shows up as `StateDelta{session
 
 An unknown `mode_id` or option id → `command_result{ok:false, code:"invalid"}`.
 
+**`steer`**: one more message for the agent while `task_id` runs, instead of after it. `parts` are
+text only.
+
+```json
+{
+  "kind": "steer",
+  "thread_id": "th_1",
+  "task_id": "tk_1",
+  "message_id": "msg_u3",
+  "parts": [{ "type": "text", "text": "Use tabs, not spaces" }],
+  "author": { "kind": "user", "id": "usr_1", "device_id": "dev_phone" }
+}
+```
+
+The runner hands it to an agent whose `initialize` says `com.howlerops.teumi/steer: true` in the
+`_meta` of its `agentCapabilities` (Teumi, docs/CONFIG.md there), as `_com.howlerops.teumi/steer`.
+It starts no agent and no task. Every steer gets one answer:
+
+- `Custom{steer_delivered}` (turn-event.md §4.8), always before the end of its task: the running
+  prompt has the message. It must not be sent again.
+- `command_result{ok:false}`: the agent does not have it, so it waits for its turn like any pending
+  message. The task goes on. `unsupported` is "not yet": the runner, the agent or this kind of
+  session cannot take a message while it works, or the message has files. `invalid`: the task ended
+  first, or the message is empty or too long. `unknown_thread`: nothing runs in the thread here.
+
+The agent may answer long after the command, when it next looks for messages; the runner acks the
+command at once. The agent gets a thread's steers in the order of their commands. A task that ends
+with neither answer (the steer came too late for it, or the runner stopped) did not get the message,
+and it waits for its turn too; a `command_result` may still follow the end. When the agent has not
+said by the end of its prompt, the runner waits 2 s more and then answers `invalid`, as it does when
+the agent dies before it says: only then can an agent have read a message that is given back.
+
 Unknown `kind`: the runner replies `command_result{ok: false, code: "unsupported"}`.
 
 ### 3.6 `command_result` (up)
 
-Sent only when a command **cannot** be applied (success shows up as TurnEvents):
+Sent only when a command **cannot** be applied (success shows up as TurnEvents). It ends the task of
+a `prompt` or `dispatch`, and of no other command:
 
 ```json
 {

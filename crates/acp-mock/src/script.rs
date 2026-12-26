@@ -10,6 +10,7 @@ use protocol::acp::{
     CreateElicitationRequest, McpCapabilities, RequestPermissionRequest, SessionConfigOption,
     SessionModeState, SessionUpdate, StopReason,
 };
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 /// A fake Anthropic-style API key for redaction tests. It is not a credential.
@@ -26,6 +27,7 @@ pub struct Script {
     modes: Option<SessionModeState>,
     config_options: Option<Vec<SessionConfigOption>>,
     mcp_capabilities: Option<McpCapabilities>,
+    steer: bool,
 }
 
 /// One prompt turn: steps executed in order.
@@ -60,8 +62,24 @@ pub enum Step {
         command: String,
         tool_call_id: String,
     },
+    /// Waits for a steer and repeats it as a text chunk, then answers it as [`Steered`] says.
+    Steer(Steered),
     /// Ends the turn with this stop reason. Must be the last step.
     Stop(StopReason),
+}
+
+/// How a `steer` step answers the message it took.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Steered {
+    /// `delivered`, at once.
+    Delivered,
+    /// `delivered`, a moment after the prompt was answered.
+    Late,
+    /// `dropped`, and the message is not repeated: the agent never read it.
+    Dropped,
+    /// Never answered.
+    Silent,
 }
 
 impl Script {
@@ -85,7 +103,13 @@ impl Script {
             .ok_or_else(|| anyhow!("script must be a JSON object"))?;
         reject_unknown_keys(
             object,
-            &["turns", "modes", "config_options", "mcp_capabilities"],
+            &[
+                "turns",
+                "modes",
+                "config_options",
+                "mcp_capabilities",
+                "steer",
+            ],
             "script",
         )?;
         let turns = object
@@ -117,11 +141,18 @@ impl Script {
                     .context("\"mcp_capabilities\" is not an ACP MCP capabilities object")
             })
             .transpose()?;
+        let steer = match object.get("steer") {
+            None => false,
+            Some(steer) => steer
+                .as_bool()
+                .ok_or_else(|| anyhow!("\"steer\" must be true or false"))?,
+        };
         Ok(Self {
             turns,
             modes,
             config_options,
             mcp_capabilities,
+            steer,
         })
     }
 
@@ -146,6 +177,11 @@ impl Script {
     /// the script says none.
     pub fn mcp_capabilities(&self) -> McpCapabilities {
         self.mcp_capabilities.clone().unwrap_or_default()
+    }
+
+    /// Whether the agent takes a message while a prompt runs, and says so in `initialize`.
+    pub fn steer(&self) -> bool {
+        self.steer
     }
 }
 
@@ -315,6 +351,10 @@ impl Step {
                     tool_call_id: tool_call_id.to_owned(),
                 })
             }
+            "steer" => Ok(Self::Steer(
+                serde_json::from_value(payload.clone())
+                    .context("\"steer\" must be delivered, late, dropped or silent")?,
+            )),
             "stop" => {
                 let reason = serde_json::from_value(payload.clone()).context(
                     "\"stop\" must be a stop reason such as \"end_turn\" or \"cancelled\"",

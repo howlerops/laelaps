@@ -916,7 +916,7 @@ fn presence_name(state: MachinePresence) -> &'static str {
     }
 }
 
-/// `prompt`, `approval`, `dispatch`, `cancel` or `session_config`.
+/// `prompt`, `approval`, `dispatch`, `cancel`, `session_config` or `steer`.
 pub fn command_kind(command: &Command) -> &'static str {
     match command {
         Command::Prompt { .. } => "prompt",
@@ -924,6 +924,7 @@ pub fn command_kind(command: &Command) -> &'static str {
         Command::Dispatch { .. } => "dispatch",
         Command::Cancel { .. } => "cancel",
         Command::SessionConfig { .. } => "session_config",
+        Command::Steer { .. } => "steer",
     }
 }
 
@@ -934,7 +935,8 @@ pub fn command_thread(command: &Command) -> &str {
         | Command::Approval { thread_id, .. }
         | Command::Dispatch { thread_id, .. }
         | Command::Cancel { thread_id, .. }
-        | Command::SessionConfig { thread_id, .. } => thread_id,
+        | Command::SessionConfig { thread_id, .. }
+        | Command::Steer { thread_id, .. } => thread_id,
     }
 }
 
@@ -944,7 +946,8 @@ pub fn command_task(command: &Command) -> String {
         Command::Prompt { task_id, .. }
         | Command::Approval { task_id, .. }
         | Command::Dispatch { task_id, .. }
-        | Command::Cancel { task_id, .. } => task_id.clone(),
+        | Command::Cancel { task_id, .. }
+        | Command::Steer { task_id, .. } => task_id.clone(),
         Command::SessionConfig { .. } => String::new(),
     }
 }

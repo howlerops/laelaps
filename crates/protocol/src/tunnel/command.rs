@@ -61,6 +61,15 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         config: Option<SessionConfigChange>,
     },
+    /// Give the agent one more message while `task_id` runs, instead of after it (§3.5). The
+    /// runner says `steer_delivered` once the agent has it, or `command_result` when it does not.
+    Steer {
+        thread_id: String,
+        task_id: String,
+        message_id: String,
+        parts: Vec<ContentPart>,
+        author: Actor,
+    },
 }
 
 /// The `config` of a `session_config` command: the id of a config option and its new value.
@@ -74,8 +83,14 @@ pub struct SessionConfigChange {
 }
 
 /// The `kind` values this build of the protocol understands (§3.5).
-pub const KNOWN_COMMAND_KINDS: [&str; 5] =
-    ["prompt", "approval", "dispatch", "cancel", "session_config"];
+pub const KNOWN_COMMAND_KINDS: [&str; 6] = [
+    "prompt",
+    "approval",
+    "dispatch",
+    "cancel",
+    "session_config",
+    "steer",
+];
 
 /// Result of parsing a `command` frame with [`parse_command_frame`].
 #[derive(Debug, Clone, PartialEq, Eq)]

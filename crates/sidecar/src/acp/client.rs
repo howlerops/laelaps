@@ -287,7 +287,7 @@ pub struct Submitted {
 /// Dropping the client closes the connection, fails the waiting prompts, and kills the
 /// agent process when the client spawned it.
 pub struct AcpClient<H: ClientHandler> {
-    inner: Arc<Inner<H>>,
+    pub(super) inner: Arc<Inner<H>>,
     reader: JoinHandle<()>,
     child: Option<Child>,
 }
@@ -596,11 +596,11 @@ impl<H: ClientHandler> Drop for AcpClient<H> {
 }
 
 /// State shared by the client, its reader task and its driver tasks.
-struct Inner<H> {
+pub(super) struct Inner<H> {
     handler: H,
     writer: tokio::sync::Mutex<Box<dyn AsyncWrite + Send + Unpin>>,
     calls: Mutex<Calls>,
-    sessions: SessionTable,
+    pub(super) sessions: SessionTable,
     /// What each session advertises, by session id (see [`AcpClient::advertised`]).
     advertised: Mutex<HashMap<String, Advertised>>,
     /// Sessions whose `session/load` is in flight. The agent tells the conversation so far as
@@ -659,6 +659,15 @@ struct Calls {
     closed: bool,
 }
 
+/// A request whose response has yet to come.
+pub(super) struct Asked(pub(super) oneshot::Receiver<Result<Value, ClientError>>);
+
+impl Asked {
+    async fn answer(self) -> Result<Value, ClientError> {
+        self.0.await.unwrap_or(Err(ClientError::Closed))
+    }
+}
+
 /// A JSON-RPC error to send back to the agent.
 struct Failure {
     code: i64,
@@ -691,26 +700,43 @@ impl<H: ClientHandler> Inner<H> {
 
     /// Sends a request and waits for its response.
     async fn call(&self, method: &str, params: Value) -> Result<Value, ClientError> {
-        let (id, reply) = {
-            let mut calls = lock(&self.calls);
-            if calls.closed {
-                return Err(ClientError::Closed);
-            }
-            calls.next_id += 1;
-            let id = calls.next_id;
-            let (reply, waiter) = oneshot::channel();
-            calls.waiting.insert(id, reply);
-            (id, waiter)
-        };
+        self.request(method, params).await?.answer().await
+    }
+
+    /// Sends a request. Its response is waited for apart, so that the caller can go on in between.
+    async fn request(&self, method: &str, params: Value) -> Result<Asked, ClientError> {
+        let (id, asked) = self.expect()?;
+        self.write(id, method, params).await?;
+        Ok(asked)
+    }
+
+    /// The id of the next request, and where its response will come.
+    pub(super) fn expect(&self) -> Result<(u64, Asked), ClientError> {
+        let mut calls = lock(&self.calls);
+        if calls.closed {
+            return Err(ClientError::Closed);
+        }
+        calls.next_id += 1;
+        let id = calls.next_id;
+        let (reply, waiter) = oneshot::channel();
+        calls.waiting.insert(id, reply);
+        Ok((id, Asked(waiter)))
+    }
+
+    /// Writes the request that [`Inner::expect`] gave `id`. When that fails, its response ends
+    /// with [`ClientError::Closed`].
+    pub(super) async fn write(
+        &self,
+        id: u64,
+        method: &str,
+        params: Value,
+    ) -> Result<(), ClientError> {
         let request = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
-        if let Err(error) = self.send(&request).await {
+        let written = self.send(&request).await;
+        if written.is_err() {
             lock(&self.calls).waiting.remove(&id);
-            return Err(error);
         }
-        match reply.await {
-            Ok(result) => result,
-            Err(_) => Err(ClientError::Closed),
-        }
+        written
     }
 
     /// Stops accepting calls, fails the waiting ones and the queued prompts.
@@ -731,9 +757,12 @@ impl<H: ClientHandler> Inner<H> {
         &self,
         session: &SessionId,
         prompt: Vec<ContentBlock>,
+        sent: watch::Sender<bool>,
     ) -> Result<StopReason, ClientError> {
         let request = serde_json::to_value(PromptRequest::new(session.clone(), prompt))?;
-        let value = self.call("session/prompt", request).await?;
+        let asked = self.request("session/prompt", request).await?;
+        sent.send_replace(true);
+        let value = asked.answer().await?;
         let response: PromptResponse = serde_json::from_value(value)?;
         Ok(response.stop_reason)
     }
@@ -859,7 +888,9 @@ impl<H: ClientHandler> Inner<H> {
 /// Runs the queued prompts of one session, one at a time, until its queue is empty.
 async fn drive<H: ClientHandler>(inner: Arc<Inner<H>>, session: SessionId) {
     while let Some(started) = inner.sessions.take_next(&session) {
-        let result = inner.run_prompt(&session, started.prompt).await;
+        let result = inner
+            .run_prompt(&session, started.prompt, started.sent)
+            .await;
         inner.sessions.finish(&session);
         // The caller may have stopped waiting for this prompt. Then nobody reads the result.
         let _ = started.done.send(result);

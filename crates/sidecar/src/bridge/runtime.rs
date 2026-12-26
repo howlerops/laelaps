@@ -5,7 +5,7 @@ use std::time::Duration;
 use std::path::PathBuf;
 use std::sync::{Arc, PoisonError};
 
-use protocol::acp::{ContentBlock, SessionId};
+use protocol::acp::{AgentCapabilities, ContentBlock, SessionId};
 use protocol::mapping::acp_turn::{AcpTurnMapper, StartTask, runner_actor};
 use protocol::tunnel::{Command, CommandErrorCode};
 use protocol::turn_event::{Envelope, Event, RunErrorReason, RunOutcome, UserMessage};
@@ -16,6 +16,7 @@ use super::handler::{Internal, Resources};
 use super::ids::SharedIds;
 use super::io::{CommandFailure, CommandSource, EventSink, IncomingCommand, Origin};
 use super::stale::{end_interrupts_of_earlier_process, stale_mapper};
+use super::steer::answered;
 use super::{ActiveTask, Bridge, BridgeError, Start, ThreadState};
 use crate::acp::client::{AcpClient, ClientError};
 use crate::acp::fs::Workspace;
@@ -24,18 +25,15 @@ use crate::acp::reattach::{
     fresh_session_note, harness_display_name, rfc3339,
 };
 use crate::acp::sessions::PromptResult;
+use crate::acp::steer::can_steer;
 use crate::acp::terminal::{ActivitySink, TerminalScope, Terminals};
 
 impl<S: EventSink, C: CommandSource> Bridge<S, C> {
     /// Runs until the command source ends. Fails when the store, the agent connection's
     /// `initialize` or the sink fails.
     pub async fn run(mut self) -> Result<(), BridgeError> {
-        self.agent_mcp = self
-            .client
-            .initialize()
-            .await?
-            .agent_capabilities
-            .mcp_capabilities;
+        let agent = self.client.initialize().await?.agent_capabilities;
+        self.know_agent(agent);
         // The agent process is new: no session survives a restart of the bridge, and the
         // interrupts an earlier process left open wait on requests that died with its agent.
         self.reattacher.connection_lost()?;
@@ -56,12 +54,22 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
                     self.drain_updates().await?;
                     self.on_internal(message).await?;
                 }
+                (steer, answer) = answered(&mut self.steers) => {
+                    self.drain_updates().await?;
+                    self.tell_steer(steer, Some(answer)).await?;
+                }
                 () = self.client.closed(), if !self.harness_down => {
                     self.on_harness_exit().await?;
                 }
                 _ = ticker.tick() => self.on_tick().await?,
             }
         }
+    }
+
+    /// Keeps what the bridge needs of an agent's `initialize` response.
+    fn know_agent(&mut self, capabilities: AgentCapabilities) {
+        self.agent_steers = can_steer(&capabilities);
+        self.agent_mcp = capabilities.mcp_capabilities;
     }
 
     /// The MCP servers a session of `thread_id` is given, for what the agent advertised.
@@ -192,6 +200,16 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
             } => {
                 let config = config.map(|change| (change.id, change.value));
                 self.session_config(key, &thread_id, mode_id, config).await
+            }
+            Command::Steer {
+                thread_id,
+                task_id,
+                message_id,
+                parts,
+                author,
+            } => {
+                self.steer(key, &thread_id, &task_id, &message_id, &parts, &author)
+                    .await
             }
         }
     }
@@ -835,7 +853,7 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
             Err(error) => return Ok(Some(error)),
         };
         match client.initialize().await {
-            Ok(response) => self.agent_mcp = response.agent_capabilities.mcp_capabilities,
+            Ok(response) => self.know_agent(response.agent_capabilities),
             Err(error) => return Ok(Some(error)),
         }
         // The old client is dropped here, which reaps its process.
@@ -945,6 +963,14 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
                 self.store
                     .upsert_task(task_id, &envelope.thread_id, state)?;
             }
+        }
+        // The end of a task comes after what became of the messages it was given meanwhile.
+        let ended = self
+            .threads
+            .get(thread_id)
+            .is_some_and(|thread| thread.mapper.task_id().is_none());
+        if ended {
+            self.settle_steers(thread_id).await?;
         }
         self.sink.send(events).await?;
         self.reconcile(thread_id)
