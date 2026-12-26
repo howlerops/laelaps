@@ -1352,7 +1352,7 @@ has the same rights over every idea of the org. Another org's idea is `404`.
 | `GET /v1/ideas?deleted=1` | `{ideas}` that can be brought back, the last deleted first: `{id, title, deleted}` |
 | `GET /v1/ideas/{id}/talks` | `{talks}`, newest first, without `body` (IDEA-002) |
 | `POST /v1/ideas/{id}/talks` `{title, body}` | 201, the talk |
-| `GET /v1/ideas/{id}/talks/{talk_id}` | the talk with its words |
+| `GET /v1/ideas/{id}/talks/{talk_id}` | the talk with its words and its `sentences` |
 | `DELETE /v1/ideas/{id}/talks/{talk_id}` | `{id, deleted: true}`: its words are deleted for good |
 | `GET /v1/ideas/{id}/files` | `{files, deleted, reader, arriving}`: newest first, each with a link that opens it (IDEA-010), those that can be brought back, whether this hub turns recordings into text, and the caller's own files that are still arriving |
 | `POST /v1/ideas/{id}/files?name=` with the bytes as the body, up to 20 MB | 201, the file |
@@ -1368,6 +1368,7 @@ has the same rights over every idea of the org. Another org's idea is `404`.
 | `GET /v1/ideas/{id}/ask` | `{thread_id, computer, computers}`: the caller's conversation about it (IDEA-005) |
 | `POST /v1/ideas/{id}/ask` `{text, files?, machine_id?, fresh?}` or `{split: talk_id}` | 202 `{thread_id, task_id, computer}`: the question is with the agent |
 | `GET /v1/ideas/{id}/thoughts` | `{thoughts}`, the newest talk's first, in the order they were said (IDEA-006) |
+| `POST /v1/ideas/{id}/thoughts` `{talk, from, to}` | 201, the thought: the caller keeps sentences `from` to `to`, counted from 1; `409 thought_there` where another one has some of them (IDEA-020) |
 | `DELETE /v1/ideas/{id}/thoughts/{thought_id}` | `{id, deleted: true}` |
 | `DELETE /v1/ideas/{id}/talks/{talk_id}/thoughts` | takes all thoughts of a talk away, to split it afresh |
 | `GET /v1/ideas/{id}/sketches` | `{sketches}`, newest first, each with its versions, without their pages (IDEA-026) |
@@ -1410,6 +1411,9 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
   created_at_ms}`. A talk is stored to the letter and never changes; it is not a wording of the page.
   At most 512 KB each (`413 too_large`) and 200 per idea (`409 talk_not_added`). Adding one needs an
   `Idempotency-Key`, for good, like an idea's.
+  - A talk read by its id has `sentences` too, `[[start, end, from_ms, to_ms], ...]` (IDEA-020): the bytes of
+    `body` in UTF-8, and when they were said in the recording it came of (the file whose `reading.talk_id`
+    is this talk), or `null` twice.
 - **A recording becomes a talk** (TALK-003). `reading` of a file is `null`, or `{state, done_ms, total_ms,
   why, talk_id}`: `state` is `reading`, `failed` or `done`. `done_ms` is how far it is read, `total_ms` how
   long the recording says it is, or `null`. `talk_id` is the talk it became, by the person who asked, named
@@ -1456,10 +1460,12 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
   computer gives the agent the words of a PDF page by page, saying which pages have none, and a picture
   in a size it takes. `409 old_runner` when that computer's `laelaps` does not name the feature
   `reads_files`. The agent is told the names of the idea's files, and opens none by itself.
-- **Thoughts** (IDEA-006): `{id, talk_id, talk_title, words, by, created_at_ms}`. An agent picks them
-  by the numbers of the talk's sentences, and the hub copies the words, so they are the speaker's to
-  the letter. A stretch of a talk is in one thought at most: splitting again adds only what is new,
-  and a thought that a person deleted does not come back.
+- **Thoughts** (IDEA-006): `{id, talk_id, talk_title, words, start, end, said, by, created_at_ms}`. An agent
+  picks them by the numbers of the talk's sentences, or a person keeps one (IDEA-020), and the hub copies the
+  words, so they are the speaker's to the letter. `start` and `end` are bytes of the talk, and `said` is
+  `[from_ms, to_ms]` in its recording, or `null`. A stretch of a talk is in one thought at most: splitting
+  again adds only what is new, and a thought that a person deleted comes back only if a person keeps it
+  again.
 - **Files** (IDEA-010): `{id, idea_id, name, mime_type, size, by, created_at_ms, url}`. A file belongs to
   the idea and not to a task, so deleting a task leaves it. At most 500 MB each (`413 too_large`), 200 per
   idea and 5 GB for all ideas together (`409 no_room`). Adding one needs an `Idempotency-Key`, for good;

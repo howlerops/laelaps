@@ -31,10 +31,20 @@ export type Version = {
   deleted: { by: Person; at_ms: number } | null;
 };
 /** What somebody said, pasted in as text; the list leaves out `body`. */
-export type Talk = { id: string; title: string; body?: string; chars: number; by: Person; created_at_ms: number };
+export type Talk = {
+  id: string;
+  title: string;
+  body?: string;
+  /** `[start, end, from_ms, to_ms]`: bytes of `body`, and when they were said (IDEA-020). */
+  sentences?: [number, number, number | null, number | null][];
+  chars: number;
+  by: Person;
+  created_at_ms: number;
+};
 
-/** A stretch of a talk, in the speaker's own words (IDEA-006). */
-export type Thought = { id: string; talk_id: string; talk_title: string; words: string; by: Person; created_at_ms: number };
+/** A stretch of a talk, in the speaker's own words (IDEA-006): `start` to `end` in bytes, and `said` when
+ * that was in the talk's recording, in milliseconds. */
+export type Thought = { id: string; talk_id: string; talk_title: string; words: string; start: number; end: number; said: readonly [number, number] | null; by: Person; created_at_ms: number };
 
 /** Most characters in a title, and most bytes in a page and in a talk (the hub refuses more). */
 export const TITLE_MAX = 200;
@@ -137,6 +147,8 @@ export async function listTalks(id: string): Promise<Talk[]> {
 export async function listThoughts(id: string): Promise<Thought[]> {
   return (await request<{ thoughts?: Thought[] }>("GET", at(id, "/thoughts")))?.thoughts ?? [];
 }
+/** Keeps sentences `from` to `to` of a talk as a thought. */
+export const markThought = (id: string, talk: string, from: number, to: number) => request<Thought>("POST", at(id, "/thoughts"), { body: { talk, from, to } });
 export const deleteThought = (id: string, thought: string) => request("DELETE", at(id, `/thoughts/${encodeURIComponent(thought)}`));
 /** Takes a talk's thoughts away, so that it can be split afresh. */
 export const clearThoughts = (id: string, talk: string) => request("DELETE", at(id, `/talks/${encodeURIComponent(talk)}/thoughts`));

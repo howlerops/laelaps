@@ -2,11 +2,12 @@
 // anything opens in the browser. Files are added with the button, or dropped on the section. A deleted
 // one goes under "Recently deleted" at the foot, and comes back from there.
 
-import { AudioPlayer, cleanup, Image, openUrl, platform, signal, Text, untracked, View } from "nsh";
+import { AudioPlayer, cleanup, effect, Image, openUrl, platform, signal, Text, untracked, View } from "nsh";
 import { Slider } from "nsh/base";
 import { Button, isWide, Meta, Note, SectionLabel } from "../components";
 import { about, clock, fileFailure, type IdeaFile, isRecording, kindOf, listFiles, readTalk, sendingText, soFar, teumiReads, thumbnail, type Upload, uploadsOf } from "../ideaFiles";
 import { ago, whoOf } from "../ideas";
+import { hearing, stopHearing } from "../moments";
 import { recording, unsaved } from "../recorder";
 import { deleteFile, deleteFileForGood, type Gone, restoreFile, trashFailure } from "../trash";
 import { type Arriving, dropUpload, pickFiles } from "../uploads";
@@ -33,6 +34,12 @@ function Player(props: { file: IdeaFile }) {
     playing.set(false);
   };
   cleanup(stop);
+  // One voice at a time, and none while the microphone listens.
+  effect(() => {
+    if ((hearing()?.state !== "loading" && !recording()) || !untracked(playing)) return;
+    player?.pause();
+    playing.set(false);
+  });
   const failed = () => {
     stop();
     note.set("This can't be played here. Open it instead.");
@@ -59,6 +66,7 @@ function Player(props: { file: IdeaFile }) {
       return playing.set(false);
     }
     playing.set(true);
+    stopHearing();
     try {
       await start().play();
     } catch {
@@ -69,7 +77,7 @@ function Player(props: { file: IdeaFile }) {
   return (
     <View class="gap-1">
       <View class="flex-row items-center gap-3">
-        <Button testID={`file-play-${props.file.id}`} size={isWide() ? "sm" : "md"} label={playing() ? "Pause" : "Play"} accessibilityLabel={`${playing() ? "Pause" : "Play"} ${props.file.name}`} onPress={() => void press()} />
+        <Button testID={`file-play-${props.file.id}`} size={isWide() ? "sm" : "md"} label={playing() ? "Pause" : "Play"} accessibilityLabel={`${playing() ? "Pause" : "Play"} ${props.file.name}`} disabled={!!recording()} onPress={() => void press()} />
         <If when={length() > 0}>
           <Slider
             testID={`file-seek-${props.file.id}`}

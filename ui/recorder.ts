@@ -6,6 +6,7 @@ import { host, signal, untracked } from "nsh";
 import { ApiError, request } from "./hub";
 import { fileFailure, type IdeaFile, uploadsOf } from "./ideaFiles";
 import { newKey, talkTitle } from "./ideas";
+import { stopHearing } from "./moments";
 import { type Begun, pace, patient, uploadAt } from "./uploads";
 
 /** What the page shows of the recording. `level` is how loud it is, 0 to 1; `quiet`: the browser gets no
@@ -66,6 +67,7 @@ export async function startRecording(idea: string): Promise<void> {
   if (asking || untracked(recording)) return;
   if (untracked(unsaved)) return recorderNote.set({ idea, text: "Your last recording, on another idea, isn't saved yet. Go back there and save it first." });
   asking = true;
+  stopHearing();
   recorderNote.set({ idea, text: "" });
   const got = (await host.call("record.start", {}, { timeout: 0 }).catch(() => ({ error: "failed" }))) as { id: string; type: string; error?: undefined } | { error: string };
   asking = false;
