@@ -93,6 +93,7 @@ pub fn a2a_router(env: Env) -> Router {
         .merge(crate::github::accounts_routes::account_routes())
         .merge(crate::ideas::routes::idea_routes())
         .merge(crate::ideas::agent_routes::agent_routes())
+        .merge(crate::ideas::sketch_routes::sketch_routes())
         .fallback(not_found)
         .with_state(SendWrapper::new(env))
 }

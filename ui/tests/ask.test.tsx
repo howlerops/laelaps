@@ -26,6 +26,7 @@ const network = (ask: Stub | (() => Stub), post: Stub | (() => Stub) = { status:
     [`GET ${HUB}/v1/ideas`]: { body: { ideas: [{ ...idea, body: undefined }], next: null } },
     [`GET ${HUB}/v1/ideas/id_1`]: { body: idea },
     [`GET ${HUB}/v1/ideas/id_1/thoughts`]: { body: { thoughts: [] } },
+    [`GET ${HUB}/v1/ideas/id_1/sketches`]: { body: { sketches: [] } },
     [`GET ${HUB}/v1/ideas/id_1/talks`]: { body: { talks: [{ ...call, body: undefined }] } },
     [`GET ${HUB}/v1/ideas/id_1/talks/it_1`]: { body: call },
     [`GET ${HUB}/v1/ideas/id_1/ask`]: ask,
@@ -89,6 +90,18 @@ for (const size of ["wide", "phone"] as const) {
     await app.waitFor("id:ask-sent");
     expect(app.texts()).toContain("Split this talk into thoughts");
     expect(JSON.parse(asks(app)[0]!.body!)).toEqual({ split: "it_1" });
+  });
+}
+
+for (const size of ["wide", "phone"] as const) {
+  test(`${size}: Show me goes to the conversation as it is`, async () => {
+    const sent = { status: 202, body: { thread_id: "th_1", task_id: "tk_1", computer: mac } };
+    const app = await start(network({ body: { thread_id: null, computer: mac, computers: [mac] } }, sent), size);
+    if (size === "phone") await app.press("id:back");
+    await app.waitFor("id:sketch-show");
+    await app.press("id:sketch-show");
+    await app.waitFor("id:ask-sent");
+    expect(JSON.parse(asks(app)[0]!.body!)).toEqual({ text: "Show me" });
   });
 }
 
@@ -213,6 +226,13 @@ test("the idea's tools read in plain words, and a yes says what it does", () => 
   expect(waits("cat fleet idea_save_page")).toBe("cat fleet idea_save_page");
   const keep = permission({ ...asked, title: "mcp__fleet__idea_save_thoughts" }, tool("mcp__fleet__idea_save_thoughts", { talk: "it_1", thoughts: [{ from: 1, to: 2 }, { from: 4, to: 4 }] }), idea);
   expect(keep).toMatchObject({ ask: "Let Teumi keep these thoughts?", message: "2 of them, word for word from the talk." });
+  const show = permission({ ...asked, title: 'fleet idea_save_sketch {"title":"The bell"' }, { ...tool('fleet idea_save_sketch {"title":"The bell"', { title: "The bell", html: "<html>" }), toolKind: "other" }, idea);
+  expect(show).toMatchObject({ ask: "Let Teumi add this sketch?", message: "“The bell”, a web page to click through." });
+  expect(show.diff).toBe(undefined);
+  const over = permission({ ...asked, title: "mcp__fleet__idea_save_sketch" }, tool("mcp__fleet__idea_save_sketch", { sketch: "ids_1", base: 1, title: `The\n\u202ebell ${"x".repeat(200)}`, html: "<html>" }), idea);
+  expect(over.ask).toBe("Let Teumi change this sketch?");
+  expect(over.message).toMatch(/^“The bell x{71}…”/);
+  expect(permission({ ...asked, title: "mcp__fleet__idea_read_sketch" }, tool("mcp__fleet__idea_read_sketch"), idea).ask).toBe("Let Teumi read a sketch?");
   // Anything else is asked as in a task.
   expect(permission({ ...asked, title: "Bash" }, { ...tool("Bash"), toolKind: "execute", args: { command: "rm -rf x" } }, idea)).toMatchObject({ ask: "Run this command?", danger: true });
 });

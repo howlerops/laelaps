@@ -53,6 +53,10 @@ flows_scratch_created=0
 A2A_DIR=$(cd "$HUB_DIR/../a2a-worker" && pwd)
 a2a_scratch_created=0
 [[ -e $A2A_DIR/.wrangler ]] || a2a_scratch_created=1
+SKETCH_DIR=$(cd "$HUB_DIR/../sketch-worker" && pwd)
+sketch_scratch_created=0
+[[ -e $SKETCH_DIR/.wrangler ]] || sketch_scratch_created=1
+SKETCH_PID=""
 
 stop_wrangler() {
   local pid=$1
@@ -72,14 +76,17 @@ cleanup() {
   trap - EXIT INT TERM
   if [[ -n ${RESTART_WATCHER:-} ]]; then kill "$RESTART_WATCHER" 2>/dev/null || true; wait "$RESTART_WATCHER" 2>/dev/null || true; fi
   if [[ -f $STATE/wrangler.pid ]]; then WRANGLER_PID=$(cat "$STATE/wrangler.pid"); fi
+  stop_wrangler "$SKETCH_PID"
   stop_wrangler "$WRANGLER_PID"
   if (( status != 0 )) && [[ -f $LOG ]]; then
     echo "---- wrangler log (tail) ----" >&2
     tail -n 60 "$LOG" >&2 || true
+    if [[ -f $STATE/sketch.log ]]; then tail -n 40 "$STATE/sketch.log" >&2 || true; fi
   fi
   if (( scratch_created )); then rm -rf "$HUB_DIR/.wrangler"; fi
   if (( flows_scratch_created )); then rm -rf "$FLOWS_DIR/.wrangler"; fi
   if (( a2a_scratch_created )); then rm -rf "$A2A_DIR/.wrangler"; fi
+  if (( sketch_scratch_created )); then rm -rf "$SKETCH_DIR/.wrangler"; fi
   rm -rf "$STATE"
   exit "$status"
 }
@@ -191,6 +198,26 @@ wait_ready || case $? in
   2) fail "wrangler dev exited early" ;;
   *) fail "wrangler dev not ready after 240s (GET /healthz != 200)" ;;
 esac
+
+# IDEA-026: the sketch Worker, for the ideas test. It has an address of its own, so it is a session of
+# its own; wrangler connects its A2A binding to the A2A Worker of the session above.
+if [[ $name == ideas && $HUB_DEV_FIXTURES == 1 ]]; then
+  SKETCH_PORT=$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
+  export SKETCH_TEST_URL=http://127.0.0.1:$SKETCH_PORT
+  echo "== wrangler dev (the sketch Worker) on port $SKETCH_PORT"
+  (cd "$SKETCH_DIR" && exec env HUB_WASM_TARGET_DIR="$WASM_TARGET_DIR" HUB_STRIP_BIN="$STRIP_BIN" setsid wrangler dev \
+    -c wrangler.toml --local --inspector-port 0 --ip 127.0.0.1 --port "$SKETCH_PORT" --persist-to "$STATE/sketch" \
+    --var DEV_FIXTURES:1 --show-interactive-dev-session=false) >"$STATE/sketch.log" 2>&1 </dev/null &
+  SKETCH_PID=$!
+  # Ready = it answers a link that opens nothing, which it asks the A2A Worker about.
+  for i in $(seq 1 240); do
+    kill -0 "$SKETCH_PID" 2>/dev/null || fail "the sketch Worker exited early"
+    code=$(curl -s --max-time 2 -o /dev/null -w '%{http_code}' "$SKETCH_TEST_URL/00000000000000000000000000000000" || true)
+    [[ $code == 404 ]] && break
+    sleep 1
+  done
+  [[ $code == 404 ]] || fail "the sketch Worker is not ready after 240s (it answered $code)"
+fi
 
 # M5C-002: a test that writes $HUB_RESTART_REQUEST gets wrangler stopped and started again (same
 # port, same persisted state); $HUB_RESTART_DONE appears when /healthz answers again, holding

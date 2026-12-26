@@ -86,6 +86,15 @@ async function prompt({ sessionId, prompt: blocks }) {
     const first = await step("idea_save_thoughts", { talk, thoughts }, true);
     const second = await tool(session, "idea_save_thoughts", { talk, thoughts });
     say(`${first.text} Again: ${second.text}`);
+  } else if (/^show me/i.test(question)) {
+    // A sketch, then the next version of it, read back first.
+    const page = (word) => `<!doctype html><html><body><button>${word}</button></body></html>`;
+    const first = await step("idea_save_sketch", { title: "The bell", html: page("Ring") }, true);
+    const sketch = /of the sketch (\w+),/.exec(first.text)?.[1];
+    const read = await step("idea_read_sketch", { sketch }, false);
+    const base = Number(/^Version (\d+)/.exec(read.text)?.[1]);
+    const second = await step("idea_save_sketch", { sketch, base, title: "The bell", html: page("Ring again") }, true);
+    say(`Two versions: ${!first.refused && !second.refused}. Read back: ${read.text.includes(page("Ring"))}.`);
   } else if (/^save over version/i.test(question)) {
     const base = Number(/\d+/.exec(question)[0]);
     await step("idea_read", {}, false);

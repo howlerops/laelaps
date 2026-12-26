@@ -10172,6 +10172,55 @@ items:
       - 'bash ui/e2e/run.sh'
     evidence: 'CI of the pull request'
 
+  - id: IDEA-026
+    title: 'Teumi builds a clickable page from an idea, on an address of its own'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-005]
+    paths:
+      - 'crates/hub/migrations/0060_idea_sketches.sql'
+      - 'crates/hub/src/ideas/sketches.rs'
+      - 'crates/hub/src/ideas/sketch_routes.rs'
+      - 'crates/hub/src/ideas/agent.rs'
+      - 'crates/hub/src/ideas/ask.rs'
+      - 'crates/sketch-worker/**'
+      - '.github/workflows/deploy-hub.yml'
+    acceptance:
+      - 'A task saves sketches for the idea it was started on and for no other; every version is kept'
+      - 'The page has no cookies, no way to the app and nothing it can load or call, and never learns its own link'
+      - 'A link shows the newest version alone; turned off, it opens nothing from then on'
+    verify:
+      - 'cargo test -p hub ideas && cargo test -p sketch-worker'
+      - 'bash scripts/hub-test.sh ideas'
+    evidence: 'CI of the pull request. A hostile page and three made-up pages in Chromium, Firefox and WebKit, Dec 26: nothing of ours got out; in WebKit a page can still send what a visitor types.'
+
+  - id: IDEA-027
+    title: 'The sketches of an idea show on its page, each with a link people turn on and off'
+    milestone: M7
+    phase: P4
+    lane: ui
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-026]
+    paths:
+      - 'ui/screens/Sketches.tsx'
+      - 'ui/screens/Idea.tsx'
+      - 'ui/screens/Ask.tsx'
+      - 'ui/ideas.ts'
+      - 'ui/transcript.ts'
+    acceptance:
+      - 'Show me asks Teumi for a sketch, and it shows on the page once a person said yes'
+      - 'Only a person turns a link on; on again is a new address'
+    verify:
+      - 'cd ui && nsh test tests/ideas.test.tsx && nsh test tests/ask.test.tsx'
+      - 'bash ui/e2e/run.sh'
+    evidence: 'CI of the pull request'
+
   - id: M4-014b
     title: 'A task whose agent does not start in time ends with an error that says so, and the task header never shows its raw id'
     milestone: M4
