@@ -883,6 +883,20 @@ fn a_recording_is_read_part_by_part_and_becomes_a_talk() {
     assert_eq!(raw("GET", &recording, "", b"").0, 410, "it has been read");
     assert!(!d1("SELECT words FROM idea_reading_parts").contains(word));
 
+    // It can be heard where it was said, and a person keeps it as a thought: two bytes for the é.
+    let end = word.len() + 10;
+    assert_eq!(whole["sentences"], json!([[0, end, 500, 2000]]));
+    let thoughts = format!("/v1/ideas/{id}/thoughts");
+    let pick = json!({ "talk": now["talk_id"], "from": 1, "to": 1 });
+    let kept = http("POST", &thoughts, true, None, Some(&pick));
+    assert_eq!(kept.status, 201, "{}", kept.body);
+    let kept = kept.json();
+    assert_eq!(
+        (&kept["words"], &kept["said"]),
+        (&whole["body"], &json!([500, 2000]))
+    );
+    assert_eq!(get(&thoughts)["thoughts"], json!([kept]));
+
     // Deleting the talk leaves no word of it, and its text can be asked for again.
     assert_eq!(http("DELETE", &talk, true, None, None).status, 200);
     assert_eq!(get(&files)["files"][0]["reading"], Value::Null);
