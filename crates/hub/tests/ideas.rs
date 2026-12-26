@@ -628,6 +628,121 @@ fn a_file_of_20_mb_plays_from_the_middle_and_goes_with_its_idea() {
     assert!(swept, "the hourly sweep removes the bytes");
 }
 
+#[test]
+fn a_file_of_200_mb_goes_on_after_the_connection_was_cut() {
+    let _hub = in_turn();
+    if !dev_fixtures() {
+        return;
+    }
+    const PART: usize = 4 * 1024 * 1024;
+    const SIZE: usize = 50 * PART - 12_345;
+    let bytes: Vec<u8> = (0..SIZE).map(|n| (n * 31 / 7 + n / 251) as u8).collect();
+    let id = idea();
+    let uploads = format!("/v1/ideas/{id}/uploads");
+    let key = unique("idk", "film");
+    let about = json!({ "name": "Walk.mov", "mime_type": "video/quicktime", "size": SIZE });
+    let begin = || {
+        let begun = http("POST", &uploads, true, Some(&key), Some(&about));
+        assert_eq!(begun.status, 201, "{}", begun.body);
+        begun.json()
+    };
+    let begun = begin();
+    assert_eq!(
+        (&begun["at"], &begun["part_size"]),
+        (&json!(0), &json!(PART))
+    );
+    let one = format!("{uploads}/{}", begun["id"].as_str().expect("id"));
+    let session = "Authorization: Bearer dev\r\n";
+    // As an app sends: the answer says what comes next.
+    let send = |mut at: usize, end: usize| {
+        while at < end {
+            let part = &bytes[at..(at + PART).min(SIZE)];
+            let (status, _, said) = raw("PUT", &format!("{one}?at={at}"), session, part);
+            let said: Value = serde_json::from_slice(&said).expect("json");
+            assert_eq!(status, 200, "{said}");
+            let next = usize::try_from(said["at"].as_u64().expect("at")).expect("at");
+            assert!(next > at, "{said}");
+            at = next;
+        }
+        assert_eq!(at, end);
+    };
+    let half = 25 * PART;
+    send(0, half);
+
+    // The line drops in the middle of a part.
+    let mut stream = common::connect();
+    let head = format!(
+        "PUT {one}?at={half} HTTP/1.1\r\nHost: {}\r\n{session}Content-Length: {PART}\r\n\r\n",
+        common::authority()
+    );
+    stream.write_all(head.as_bytes()).expect("head");
+    stream
+        .write_all(&bytes[half..half + PART / 2])
+        .expect("half a part");
+    drop(stream);
+    let early = http("POST", &format!("{one}/finish"), true, None, None);
+    assert_eq!(
+        (early.status, &early.json()["error"]),
+        (409, &json!("unfinished"))
+    );
+    let files = format!("/v1/ideas/{id}/files");
+    // What did arrive may count, also a moment later, and `at` says how much of it does.
+    let there = |at: &Value| {
+        let at = usize::try_from(at.as_u64().expect("at")).expect("at");
+        assert!((half..=half + PART / 2).contains(&at), "{at}");
+        at
+    };
+    there(&get(&files)["arriving"][0]["at"]);
+    there(&begin()["at"]);
+    let twice = raw("PUT", &format!("{one}?at=0"), session, &bytes[..PART]);
+    let twice: Value = serde_json::from_slice(&twice.2).expect("json");
+    // What came already changes nothing.
+    let now = there(&twice["at"]);
+    send(now, SIZE);
+
+    let made = http("POST", &format!("{one}/finish"), true, None, None);
+    assert_eq!(made.status, 200, "{}", made.body);
+    let made = made.json();
+    assert_eq!(made["size"], SIZE);
+    let listed = get(&files);
+    assert_eq!(
+        (&listed["files"], &listed["arriving"]),
+        (&json!([made]), &json!([]))
+    );
+    let link = common::target_of(made["url"].as_str().expect("url"));
+    let (status, head, whole) = raw("GET", &link, "", b"");
+    assert_eq!(status, 200, "{head}");
+    assert_eq!(whole.len(), SIZE);
+    assert!(whole == bytes, "every byte is the same");
+    // As a player asks: from a place in the middle to the end, across parts.
+    let from = 30 * PART - 100;
+    let (status, head, part) = raw("GET", &link, &format!("Range: bytes={from}-\r\n"), b"");
+    assert_eq!(status, 206, "{head}");
+    let range = format!("content-range: bytes {from}-{}/{SIZE}", SIZE - 1);
+    assert!(head.contains(&range), "{head}");
+    assert!(part == bytes[from..], "the same from there on");
+
+    // Taken away on its way: nothing of it stays.
+    let other = http(
+        "POST",
+        &uploads,
+        true,
+        Some(&unique("idk", "no")),
+        Some(&about),
+    );
+    let other = format!("{uploads}/{}", other.json()["id"].as_str().expect("id"));
+    assert_eq!(
+        raw("PUT", &format!("{other}?at=0"), session, &bytes[..PART]).0,
+        200
+    );
+    assert_eq!(http("DELETE", &other, true, None, None).status, 200);
+    assert_eq!(
+        raw("PUT", &format!("{other}?at={PART}"), session, b"x").0,
+        404
+    );
+    assert_eq!(raw("PUT", &format!("{one}?at=0"), "", b"x").0, 401);
+}
+
 /// What the reader (services/talks) signs a message with.
 fn signed(purpose: &str, seconds: u64, body: &str) -> String {
     let key = std::env::var("TALKS_TEST_KEY").expect("TALKS_TEST_KEY");

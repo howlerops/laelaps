@@ -38,6 +38,12 @@ pub trait Blobs {
 
     /// Removes the object at `key`; nothing stored there is not an error.
     fn delete(&self, key: &str) -> impl Future<Output = Result<(), BlobError>>;
+
+    /// The keys that start with `prefix`.
+    fn keys_under(&self, prefix: &str) -> impl Future<Output = Result<Vec<String>, BlobError>>;
+
+    /// Removes the objects at `keys`.
+    fn delete_all(&self, keys: Vec<String>) -> impl Future<Output = Result<(), BlobError>>;
 }
 
 /// The in-memory fake for native tests: the same semantics as the bucket.
@@ -100,6 +106,17 @@ impl Blobs for MemoryBlobs {
 
     async fn delete(&self, key: &str) -> Result<(), BlobError> {
         self.lock().remove(key);
+        Ok(())
+    }
+
+    async fn keys_under(&self, prefix: &str) -> Result<Vec<String>, BlobError> {
+        let mut keys = self.keys();
+        keys.retain(|key| key.starts_with(prefix));
+        Ok(keys)
+    }
+
+    async fn delete_all(&self, keys: Vec<String>) -> Result<(), BlobError> {
+        self.lock().retain(|key, _| !keys.contains(key));
         Ok(())
     }
 }

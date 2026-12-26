@@ -45,6 +45,7 @@ import {
 import { go } from "../store";
 import { Ask, type Hand, handed, sendQuestion } from "./Ask";
 import { IdeaFiles } from "./IdeaFiles";
+import { RecordBar } from "./Recorder";
 import { Recordings, takesRecordings, UploadTalk } from "./Recordings";
 import { Sketches } from "./Sketches";
 import { LastChange, Wording, Wordings } from "./Wordings";
@@ -459,6 +460,7 @@ export function Idea(props: { id: string; fresh?: boolean }) {
           </If>
         }
       />
+      <RecordBar id={props.id} />
       <View class="flex-1 flex-row">
         <View class="flex-1">
           <If when={!!gone() && !idea()}>

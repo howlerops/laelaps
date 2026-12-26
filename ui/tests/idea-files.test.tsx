@@ -96,12 +96,12 @@ test("a name is cut between letters, and one that came too late is sent as a new
   expect(sent[0].headers?.["idempotency-key"] === sent[1].headers?.["idempotency-key"]).toBe(false);
 });
 
-test("a file over 20 MB is never sent, and can be taken away", async () => {
+test("an empty file is never sent, and can be taken away", async () => {
   const { app, sent } = await start([]);
   if (!headless(app)) return;
-  app.onPick(() => [{ name: "talk.wav", type: "audio/wav", data: new Uint8Array(20 * 1024 * 1024 + 1) }]);
+  app.onPick(() => [{ name: "talk.wav", type: "audio/wav", data: new Uint8Array(0) }]);
   await app.press("id:file-add");
-  await says(app, "This file is over 20 MB.");
+  await says(app, "This file is empty.");
   expect(app.shows("id:again-talk.wav")).toBe(false);
   await app.press("id:drop-talk.wav");
   expect(app.shows("id:sending-talk.wav")).toBe(false);

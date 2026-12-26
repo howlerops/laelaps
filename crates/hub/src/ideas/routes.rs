@@ -10,16 +10,17 @@ use axum::{
     response::{IntoResponse, Response},
     routing::any,
 };
+use futures_util::StreamExt;
 use serde_json::{Map, Value};
 
 use super::{
     BODY_MAX_BYTES, SWITCH_VAR, Saved, Writer, ask, enabled, files, readings, readings_net,
-    sketches, talks, thoughts, too_large, trash,
+    sketches, talks, thoughts, too_large, trash, uploads,
 };
 use crate::a2a::forward::{DEV_FIXTURES_HEADER, FILE_KEY_HEADER};
 use crate::a2a::routes::ThreadDo;
 use crate::attachments::MAX_BYTES;
-use crate::attachments::routes::{bucket, origin_of};
+use crate::attachments::routes::{R2, bucket, origin_of};
 use crate::auth::{authenticate, dev_fixtures_enabled, github::parse_query};
 use crate::db::d1::D1;
 use crate::machines::routes::{database, request_id_of, respond};
@@ -48,11 +49,25 @@ async fn body(
     limit: usize,
     over: fn() -> ApiError,
 ) -> Result<Map<String, Value>, ApiError> {
+    body_if_any(req, limit, over)
+        .await?
+        .ok_or_else(|| ApiError::invalid_request("the body must be a JSON object"))
+}
+
+/// `None` for an empty body.
+async fn body_if_any(
+    req: Request,
+    limit: usize,
+    over: fn() -> ApiError,
+) -> Result<Option<Map<String, Value>>, ApiError> {
     let bytes = axum::body::to_bytes(req.into_body(), limit)
         .await
         .map_err(|_| over())?;
+    if bytes.is_empty() {
+        return Ok(None);
+    }
     match serde_json::from_slice(&bytes) {
-        Ok(Value::Object(map)) => Ok(map),
+        Ok(Value::Object(map)) => Ok(Some(map)),
         _ => Err(ApiError::invalid_request("the body must be a JSON object")),
     }
 }
@@ -77,8 +92,21 @@ fn flag(query: &str, name: &str) -> bool {
         .any(|(field, value)| field == name && value == "1")
 }
 
+/// The bytes of a large file, a stretch at a time: the next is read once the last is on its way.
+fn stream(blobs: R2, first: Vec<u8>, rest: Vec<files::Read>) -> Body {
+    let rest = futures_util::stream::iter(rest).then(move |read| {
+        let blobs = blobs.clone();
+        async move { read.bytes(&blobs).await.map_err(|error| error.message) }
+    });
+    let all = futures_util::stream::iter([Ok(first)]).chain(rest);
+    match worker::Body::from_stream(all) {
+        Ok(body) => Body::new(body),
+        Err(_) => Body::empty(),
+    }
+}
+
 /// The bytes of a file, or the part of them a player asked for (`206`), or `416` past the end.
-fn answer(found: files::Content) -> Response {
+fn answer(blobs: R2, found: files::Content) -> Response {
     let (status, range) = match found.wanted {
         files::Wanted::Whole | files::Wanted::Known => (StatusCode::OK, None),
         files::Wanted::Part(offset, length) => (
@@ -98,7 +126,11 @@ fn answer(found: files::Content) -> Response {
         files::Wanted::Known => StatusCode::NOT_MODIFIED,
         _ => status,
     };
-    let mut response = (status, Body::from(found.bytes)).into_response();
+    let body = match found.rest.is_empty() {
+        true => Body::from(found.bytes),
+        false => stream(blobs, found.bytes, found.rest),
+    };
+    let mut response = (status, body).into_response();
     let mut set = |name: header::HeaderName, value: &str| {
         if let Ok(value) = HeaderValue::from_str(value) {
             response.headers_mut().insert(name, value);
@@ -170,7 +202,7 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
             let at = (*id, *file_id);
             let (range, known) = (range.as_deref(), known.as_deref());
             let found = files::content(&db, &blobs, &links()?, at, &query, range, known).await?;
-            content = Some(answer(found));
+            content = Some(answer(blobs, found));
             return Ok(Value::Null);
         }
         let desk = readings_net::desk(&env);
@@ -182,7 +214,8 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
                     let at = readings::recording(&db, &desk, id, &query, now_ms).await?;
                     let blobs = bucket(&env)?;
                     let at = (at.0.as_str(), at.1.as_str());
-                    content = Some(answer(files::bytes(&db, &blobs, at, None, None).await?));
+                    let found = files::bytes(&db, &blobs, at, None, None).await?;
+                    content = Some(answer(blobs, found));
                     return Ok(Value::Null);
                 }
                 ("POST", "report") => {
@@ -255,6 +288,7 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
             ("GET", ["", id, "files"]) => {
                 let mut all = files::list(&db, &caller, &links()?, id).await?;
                 all["reader"] = desk.is_some().into();
+                all["arriving"] = uploads::arriving(&db, &caller, id).await?;
                 Ok(all)
             }
             ("POST", ["", id, "files"]) => {
@@ -276,6 +310,42 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
                 writer
                     .add_file(&blobs, &links()?, id, key.as_deref(), file)
                     .await
+            }
+            ("POST", ["", id, "uploads"]) => {
+                ok = StatusCode::CREATED;
+                let key = header_of(&headers, "idempotency-key");
+                let file = body(req, READ_LIMIT, too_large).await?;
+                writer
+                    .start_upload(&links()?, id, key.as_deref(), &file)
+                    .await
+            }
+            ("PUT", ["", id, "uploads", upload_id]) => {
+                let fields = parse_query(&query);
+                let at = fields.iter().find(|(field, _)| field == "at");
+                let at = at.and_then(|(_, at)| at.parse().ok()).ok_or_else(|| {
+                    ApiError::invalid_request("at must say where in the file these bytes go")
+                })?;
+                let limit = usize::try_from(uploads::PART_BYTES).unwrap_or(usize::MAX);
+                let bytes = axum::body::to_bytes(req.into_body(), limit)
+                    .await
+                    .map_err(|_| ApiError::new(413, "too_large", "send at most part_size bytes"))?;
+                let blobs = bucket(&env)?;
+                writer
+                    .add_bytes(&blobs, id, upload_id, at, Vec::from(bytes))
+                    .await
+            }
+            ("POST", ["", id, "uploads", upload_id, "finish"]) => {
+                let blobs = bucket(&env)?;
+                let last = body_if_any(req, READ_LIMIT, too_large)
+                    .await?
+                    .unwrap_or_default();
+                writer
+                    .finish_upload(&blobs, &links()?, id, upload_id, &last)
+                    .await
+            }
+            ("DELETE", ["", id, "uploads", upload_id]) => {
+                let blobs = bucket(&env)?;
+                writer.drop_upload(&blobs, id, upload_id).await
             }
             ("GET", ["", id, "files", file_id]) => {
                 files::file(&db, &caller, &links()?, id, file_id).await

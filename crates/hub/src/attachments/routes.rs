@@ -131,6 +131,7 @@ pub async fn delete_thread_attachments(
 }
 
 /// The R2 bucket behind the [`Blobs`] trait.
+#[derive(Clone)]
 pub(crate) struct R2(pub(crate) worker::Bucket);
 
 pub(crate) fn bucket(env: &Env) -> Result<R2, ApiError> {
@@ -175,6 +176,31 @@ impl Blobs for R2 {
 
     async fn delete(&self, key: &str) -> Result<(), BlobError> {
         self.0.delete(key).await.map_err(blob_error)
+    }
+
+    async fn keys_under(&self, prefix: &str) -> Result<Vec<String>, BlobError> {
+        let (mut keys, mut cursor) = (Vec::new(), None);
+        loop {
+            let mut list = self.0.list().prefix(prefix);
+            if let Some(cursor) = cursor {
+                list = list.cursor(cursor);
+            }
+            let found = list.execute().await.map_err(blob_error)?;
+            keys.extend(found.objects().iter().map(worker::Object::key));
+            cursor = found.cursor();
+            if cursor.is_none() {
+                return Ok(keys);
+            }
+        }
+    }
+
+    async fn delete_all(&self, keys: Vec<String>) -> Result<(), BlobError> {
+        // R2 takes up to 1,000 in one go.
+        for some in keys.chunks(1000) {
+            let some = some.to_vec();
+            self.0.delete_multiple(some).await.map_err(blob_error)?;
+        }
+        Ok(())
     }
 }
 

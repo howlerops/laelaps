@@ -2,19 +2,21 @@
 // anything opens in the browser. Files are added with the button, or dropped on the section. A deleted
 // one goes under "Recently deleted" at the foot, and comes back from there.
 
-import { AudioPlayer, cleanup, Image, openUrl, Picker, platform, signal, Text, untracked, View } from "nsh";
+import { AudioPlayer, cleanup, Image, openUrl, platform, signal, Text, untracked, View } from "nsh";
 import { Slider } from "nsh/base";
-import { MAX_BYTES } from "../attachments";
 import { Button, isWide, Meta, Note, SectionLabel } from "../components";
-import { about, clock, fileFailure, type IdeaFile, isRecording, kindOf, listFiles, readTalk, teumiReads, thumbnail, type Upload, uploadsOf } from "../ideaFiles";
+import { about, clock, fileFailure, type IdeaFile, isRecording, kindOf, listFiles, readTalk, sendingText, soFar, teumiReads, thumbnail, type Upload, uploadsOf } from "../ideaFiles";
 import { ago, whoOf } from "../ideas";
+import { recording, unsaved } from "../recorder";
 import { deleteFile, deleteFileForGood, type Gone, restoreFile, trashFailure } from "../trash";
+import { type Arriving, dropUpload, pickFiles } from "../uploads";
+import { LostRecording, RecordButton, RecordNote } from "./Recorder";
 import { Trash } from "./Trash";
 
 const POLL_MS = 5000;
 const ROW = "min-h-11 flex-row items-center gap-3 py-2";
 
-const WHAT = "A voice memo, a PDF or a photo, up to 20 MB.";
+const WHAT = "A voice memo, a PDF or a photo, up to 500 MB.";
 const hint = () => (platform.idiom === "terminal" ? `${WHAT} Add one in Laelaps in your browser.` : platform.desktop ? `${WHAT} Drop it here, or press Add a file.` : WHAT);
 
 /** A sound that plays here: play, pause, and a line to drag anywhere in it. */
@@ -105,7 +107,7 @@ function FileRow(props: { file: IdeaFile; onAsk?: () => void; onText?: () => voi
   const size = () => (isWide() ? "sm" : "md");
   const buttons = () => (
     <>
-      <If when={!!props.onAsk && teumiReads(props.file.mime_type)}>
+      <If when={!!props.onAsk && teumiReads(props.file)}>
         <Button testID={`file-ask-${props.file.id}`} variant="ghost" size={size()} label="Ask Teumi" accessibilityLabel={`Ask Teumi about ${props.file.name}`} onPress={() => props.onAsk?.()} />
       </If>
       <If when={!!props.onText && isRecording(props.file.mime_type) && !props.file.reading}>
@@ -146,13 +148,30 @@ export function Sending(props: { upload: Upload; again: boolean; onAgain: () => 
     <View testID={`sending-${props.upload.picked.name}`} class={ROW}>
       <View class="flex-1 gap-0.5">
         <Text class="text-body text-foreground truncate max-wide:text-input">{props.upload.picked.name}</Text>
-        <Text class={`text-meta ${props.upload.error ? "text-destructive" : "text-muted-foreground"}`}>{props.upload.error ?? "Adding…"}</Text>
+        <Text class={`text-meta tabular-nums ${props.upload.error ? "text-destructive" : "text-muted-foreground"}`}>{sendingText(props.upload)}</Text>
       </View>
       <If when={props.again}>
         <Button testID={`again-${props.upload.picked.name}`} size={isWide() ? "sm" : "md"} label="Try again" onPress={props.onAgain} />
       </If>
-      <If when={!!props.upload.error}>
+      <If when={!!props.upload.error || !!props.upload.progress}>
         <Button testID={`drop-${props.upload.picked.name}`} variant="ghost" size={isWide() ? "sm" : "md"} label="Remove" onPress={props.onDrop} />
+      </If>
+    </View>
+  );
+}
+
+/** A file of this person's that stopped half way, or is on its way from another page or device. */
+function Stopped(props: { file: Arriving; now: number; onDrop: () => void }) {
+  const fresh = () => props.now - props.file.heard_at_ms < 3 * 60_000;
+  const far = () => soFar(props.file.at, props.file.size ?? 0);
+  return (
+    <View testID={`arriving-${props.file.id}`} class={ROW}>
+      <View class="flex-1 gap-0.5">
+        <Text class="text-body text-foreground truncate max-wide:text-input">{props.file.name}</Text>
+        <Text class="text-meta text-muted-foreground tabular-nums">{fresh() ? `On its way from another page: ${far()}` : `It stopped at ${far()}. Add the same file again and it goes on from there.`}</Text>
+      </View>
+      <If when={!fresh()}>
+        <Button testID={`arriving-drop-${props.file.id}`} variant="ghost" size={isWide() ? "sm" : "md"} label="Remove" accessibilityLabel={`Remove ${props.file.name}`} onPress={props.onDrop} />
       </If>
     </View>
   );
@@ -162,16 +181,21 @@ export function IdeaFiles(props: { id: string; onAsk?: (file: IdeaFile) => void 
   const sending = uploadsOf(props.id);
   const { files, reader } = sending;
   const gone = signal<Gone[]>([]);
+  const arriving = signal<Arriving[]>([]);
+  /** What says how long ago something was heard of goes on with this. */
+  const now = signal(Date.now());
   const over = signal(false);
   const note = signal("");
   let alive = true;
   const read = async () => {
+    now.set(Date.now());
     try {
       const found = await listFiles(props.id);
       if (!alive) return;
       // The same list again draws nothing anew: what plays goes on playing.
       if (JSON.stringify(found.files) !== JSON.stringify(untracked(files))) files.set(found.files);
       reader.set(found.reader);
+      if (JSON.stringify(found.arriving) !== JSON.stringify(untracked(arriving))) arriving.set(found.arriving);
       if (JSON.stringify(found.deleted) !== JSON.stringify(untracked(gone))) gone.set(found.deleted);
     } catch {
       // What was read stays; the page itself says when the hub is out of reach.
@@ -179,8 +203,8 @@ export function IdeaFiles(props: { id: string; onAsk?: (file: IdeaFile) => void 
   };
   sending.onAdded((file) => {
     if (!alive) return;
-    const now = untracked(files) ?? [];
-    files.set(now.some((f) => f.id === file.id) ? now.map((f) => (f.id === file.id ? file : f)) : [file, ...now]);
+    const all = untracked(files) ?? [];
+    files.set(all.some((f) => f.id === file.id) ? all.map((f) => (f.id === file.id ? file : f)) : [file, ...all]);
   });
   void read();
   const timer = setInterval(() => void read(), POLL_MS);
@@ -211,13 +235,17 @@ export function IdeaFiles(props: { id: string; onAsk?: (file: IdeaFile) => void 
   const pick = async () => {
     note.set("");
     try {
-      await sending.add(await Picker.pickFiles({ multiple: true, maxSize: MAX_BYTES }));
+      await sending.add(await pickFiles());
     } catch {
       note.set("Adding files is not available here.");
     }
   };
   /** The recordings that go up for their words are shown with the talks (Recordings.tsx). */
   const list = () => sending.list().filter((u) => !u.talk);
+  /** Those that this page is not sending itself. A recording has no size yet. */
+  const unknown = () => arriving().filter((a) => !files()?.some((f) => f.id === a.id));
+  const lost = () => unknown().filter((a) => a.size === null && recording()?.idea !== props.id && unsaved()?.idea !== props.id);
+  const elsewhere = () => unknown().filter((a) => a.size !== null && !sending.list().some((u) => u.id === a.id || (!u.id && u.picked.name === a.name)));
   return (
     <View
       testID="idea-files"
@@ -233,20 +261,28 @@ export function IdeaFiles(props: { id: string; onAsk?: (file: IdeaFile) => void 
       <View class="flex-row items-center gap-2">
         <SectionLabel class="flex-1">Files</SectionLabel>
         <If when={platform.idiom !== "terminal"}>
+          <RecordButton id={props.id} />
           <Button testID="file-add" size={isWide() ? "sm" : "md"} icon="plus" label="Add a file" onPress={() => void pick()} />
         </If>
       </View>
       <If when={note()}>
         <Meta testID="files-note">{note()}</Meta>
       </If>
-      <If when={files()?.length === 0 && list().length === 0}>
+      <RecordNote id={props.id} />
+      <If when={files()?.length === 0 && list().length === 0 && arriving().length === 0}>
         <Note class="py-2">{hint()}</Note>
       </If>
       <If when={reader() === false && !!files()?.some((f) => isRecording(f.mime_type))}>
         <Meta testID="files-no-reader">Recordings can't be turned into text yet. Until then, you can paste the text of one under Talks.</Meta>
       </If>
       <Each of={list()} key={(u) => u.key}>
-        {(u) => <Sending upload={u()} again={sending.again(u())} onAgain={() => void sending.retry(u())} onDrop={() => sending.drop(u().key)} />}
+        {(u) => <Sending upload={u()} again={sending.again(u())} onAgain={() => void sending.retry(u())} onDrop={() => void sending.remove(u())} />}
+      </Each>
+      <Each of={lost()} key={(a) => a.id}>
+        {(a) => <LostRecording id={props.id} file={a()} now={now()} onChanged={() => void read()} />}
+      </Each>
+      <Each of={elsewhere()} key={(a) => a.id}>
+        {(a) => <Stopped file={a()} now={now()} onDrop={() => void dropUpload(props.id, a().id).catch(() => {}).then(read)} />}
       </Each>
       <Each of={files() ?? []} key={(f) => f.id}>
         {(f) => <FileRow file={f()} onAsk={props.onAsk && (() => props.onAsk!(f()))} onText={reader() ? () => void text(f()) : undefined} onDelete={() => void remove(f())} />}
