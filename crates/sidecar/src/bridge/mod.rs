@@ -4,8 +4,8 @@
 //! and ACP traffic into producer-side TurnEvent envelopes (`seq: 0`):
 //!
 //! - **Commands** come from a [`CommandSource`]: `prompt` and `dispatch` start a task,
-//!   `approval` answers an open interrupt, `cancel` ends the running task. Each command is
-//!   applied once per idempotency key (the key and the down-stream seq are committed to the
+//!   `approval` answers an open interrupt, `cancel` ends the running task, `steer` gives the
+//!   agent a message while it works (see `steer`). Each command is applied once per idempotency key (the key and the down-stream seq are committed to the
 //!   [`Store`] first). A command that cannot be applied is reported with
 //!   [`EventSink::command_result`] (`capacity`, `unknown_thread`, `unknown_interrupt`,
 //!   `unsupported`, `invalid`).
@@ -58,6 +58,7 @@ pub mod readable;
 mod runtime;
 mod session_config;
 mod stale;
+mod steer;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -275,6 +276,10 @@ pub struct Bridge<S: EventSink, C: CommandSource> {
     harness_down: bool,
     /// What the agent's last `initialize` advertised for MCP.
     agent_mcp: McpCapabilities,
+    /// Whether the agent's last `initialize` said that it takes a message while it works.
+    agent_steers: bool,
+    /// Steers the agent has not answered yet, oldest first.
+    steers: Vec<steer::OpenSteer>,
     /// ACP sessions already put in [`Config::initial_mode`] on this connection.
     moded: std::collections::HashSet<String>,
     threads: HashMap<String, ThreadState>,
@@ -425,6 +430,8 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
             connector,
             harness_down: false,
             agent_mcp: McpCapabilities::default(),
+            agent_steers: false,
+            steers: Vec::new(),
             moded: std::collections::HashSet::new(),
             threads: HashMap::new(),
             by_session: HashMap::new(),

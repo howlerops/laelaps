@@ -88,6 +88,13 @@ pub trait Upstream: Send + Sync {
     /// Sends envelopes (producer side, `seq` 0) in order.
     fn send<'a>(&'a self, envelopes: Vec<Envelope>) -> UpstreamFuture<'a>;
 
+    /// Tells the hub that a command of its own was refused (`command_result`, tunnel.md §3.6),
+    /// after what was sent before. The default does nothing.
+    fn refused<'a>(&'a self, failure: CommandFailure) -> UpstreamFuture<'a> {
+        let _ = failure;
+        Box::pin(async { Ok(()) })
+    }
+
     /// Sends a prompt typed here up (`prompt_submit`, tunnel.md §3.6b). Nothing is applied
     /// here: the hub queues it with the phones' prompts and sends it back as a `prompt` command
     /// in queue order. `Ok` means it is queued for sending, not that it ran.
@@ -177,6 +184,9 @@ struct Inner {
     /// The task of each prompt typed here, by its command key, until the bridge takes it. A
     /// refusal of one of these goes back to the UI as [`Feed::Refused`].
     local_prompts: HashMap<String, String>,
+    /// The keys of the hub's `steer` commands: the hub is told when one is refused, since its
+    /// message still waits there (tunnel.md §3.5).
+    steers: HashSet<String>,
     next_key: u64,
     now_ms: Arc<dyn Fn() -> u64 + Send + Sync>,
     /// Passes the connection's state to the screen while the session is shared.
@@ -327,6 +337,9 @@ impl Handle {
         let mut inner = self.inner.lock().await;
         // A command resent after a reconnect is in the log already.
         let fresh = inner.seen_keys.insert(command.idempotency_key.clone());
+        if fresh && matches!(command.command, Command::Steer { .. }) {
+            inner.steers.insert(command.idempotency_key.clone());
+        }
         if fresh {
             let ts = inner.ts();
             let thread_id = inner.thread_id.clone();
@@ -401,8 +414,8 @@ impl EventSink for LogSink {
     }
 
     async fn command_result(&self, failure: CommandFailure) -> Result<(), SinkError> {
-        // A command the bridge refused is the bridge's to tell the hub. A prompt typed here comes
-        // back to the screen, which queues it again.
+        // A prompt typed here comes back to the screen, which queues it again. A steer comes back
+        // to the hub, where its message waits.
         tracing::warn!(
             code = ?failure.code,
             "command {} refused: {}",
@@ -415,6 +428,11 @@ impl EventSink for LogSink {
                 task_id,
                 message: failure.message,
             });
+        } else if inner.steers.remove(&failure.idempotency_key)
+            && let Some(upstream) = inner.upstream.clone()
+            && let Err(error) = upstream.refused(failure).await
+        {
+            tracing::warn!("could not tell the hub of the refusal: {error}");
         }
         Ok(())
     }
@@ -477,6 +495,7 @@ impl Session {
             opened: false,
             seen_keys: HashSet::new(),
             local_prompts: HashMap::new(),
+            steers: HashSet::new(),
             next_key: 0,
             now_ms,
             link_task: None,
