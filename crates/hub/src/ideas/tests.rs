@@ -1633,7 +1633,7 @@ fn a_person_marks_a_thought_themselves() {
         (2, 1, 400, "invalid_request"),
     ] {
         let error = mark(&w.ann, from, to).expect_err("no");
-        assert_eq!((error.status, error.code.as_ref()), (status, why));
+        assert_eq!((error.status, error.code), (status, why));
     }
     // One that was deleted can be marked again by a person, and by no agent.
     let id = made["id"].as_str().expect("id");
