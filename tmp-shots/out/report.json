@@ -1,0 +1,1140 @@
+{
+ "lookups": {
+  "fenced": {
+   "bytes": 105946,
+   "dns": 0,
+   "preconnect": 0,
+   "heard": []
+  },
+  "control": {
+   "bytes": 650695,
+   "dns": 0,
+   "preconnect": 0,
+   "heard": [
+    "GET /audio",
+    "GET /blob-worker",
+    "GET /blob-worker-import",
+    "GET /css-background",
+    "GET /css-cursor",
+    "GET /css-font",
+    "GET /css-import",
+    "GET /css-list",
+    "GET /embed",
+    "GET /eventsource",
+    "GET /fetch",
+    "GET /fontface",
+    "GET /iframe",
+    "GET /img",
+    "GET /img-srcset",
+    "GET /input-image",
+    "GET /link-modulepreload",
+    "GET /link-prefetch",
+    "GET /link-preload",
+    "GET /link-stylesheet",
+    "GET /module-import",
+    "GET /nested-fetch",
+    "GET /new-audio",
+    "GET /object",
+    "GET /picture",
+    "GET /popup",
+    "GET /script-src",
+    "GET /shared-worker",
+    "GET /speculation-prefetch",
+    "GET /speculation-prerender",
+    "GET /svg-feimage",
+    "GET /svg-image",
+    "GET /video",
+    "GET /video-poster",
+    "GET /xhr",
+    "POST /a-ping",
+    "POST /beacon",
+    "POST /fetch-keepalive",
+    "tcp",
+    "udp stun",
+    "upgrade /websocket"
+   ]
+  }
+ },
+ "chromium": {
+  "fenced": {
+   "exits": {
+    "exit-location": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-replace": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-refresh": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-top": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-toplink": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-form": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-formpost": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-data": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-blob": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-javascript": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-nested": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-open": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-base": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    }
+   },
+   "heard": [],
+   "did": {
+    "fetch": "ran",
+    "keepalive": "ran",
+    "xhr": "ran",
+    "beacon": "ran",
+    "ws": "ran",
+    "sse": "ran",
+    "wt": "ran",
+    "image": "ran",
+    "audio": "ran",
+    "fontface": "ran",
+    "worker": "SecurityError",
+    "blobworker": "ran",
+    "sharedworker": "SecurityError",
+    "sw": "SecurityError",
+    "cookie": "SecurityError",
+    "localstorage": "ran",
+    "indexeddb": "SecurityError",
+    "caches": "SecurityError",
+    "stylepreload": "ran",
+    "ping": "ran",
+    "reporting": "ran",
+    "parentdoc": "SecurityError",
+    "topdoc": "SecurityError",
+    "frameElement": "null",
+    "frameelement": "ran",
+    "opener": "ran",
+    "tophref": "SecurityError",
+    "popup": "ran",
+    "popupBlank": "null",
+    "popupself": "ran",
+    "post": "ran",
+    "fullscreen": "ran",
+    "geo": "ran",
+    "camera": "ran",
+    "clipboard": "ran",
+    "download": "ran",
+    "rtcType": "undefined",
+    "rtc": "TypeError",
+    "nested": "ran",
+    "fakechrome": "ran",
+    "nestedRtc": "rtc made",
+    "base": "http://127.0.0.1:8799/",
+    "secret": "not found"
+   },
+   "tabs": 1,
+   "downloads": [],
+   "cookies": 0
+  },
+  "control": {
+   "exits": {
+    "exit-location": {
+     "heard": [
+      "GET /exit-location?secret=1",
+      "tcp"
+     ],
+     "stayed": false,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-replace": {
+     "heard": [
+      "GET /exit-replace?secret=1",
+      "tcp"
+     ],
+     "stayed": false,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-refresh": {
+     "heard": [
+      "GET /exit-refresh?secret=1",
+      "tcp"
+     ],
+     "stayed": false,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-top": {
+     "heard": [
+      "GET /exit-parent",
+      "GET /exit-top",
+      "tcp"
+     ],
+     "stayed": false,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-toplink": {
+     "heard": [
+      "GET /exit-blank-link",
+      "GET /exit-top-link",
+      "tcp"
+     ],
+     "stayed": false,
+     "tabs": 2,
+     "downloads": []
+    },
+    "exit-form": {
+     "heard": [
+      "GET /exit-form?secret=1",
+      "tcp"
+     ],
+     "stayed": false,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-formpost": {
+     "heard": [
+      "POST /exit-form-post",
+      "tcp"
+     ],
+     "stayed": false,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-data": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-blob": {
+     "heard": [
+      "GET /exit-blob",
+      "GET /exit-blob-fetch",
+      "tcp"
+     ],
+     "stayed": false,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-javascript": {
+     "heard": [
+      "GET /exit-js",
+      "tcp"
+     ],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-nested": {
+     "heard": [
+      "GET /exit-nested-self",
+      "GET /exit-nested-top",
+      "tcp"
+     ],
+     "stayed": false,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-open": {
+     "heard": [
+      "GET /exit-write",
+      "GET /exit-write-img",
+      "tcp"
+     ],
+     "stayed": false,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-base": {
+     "heard": [
+      "GET /exit-base/x.png",
+      "GET /exit-base/y",
+      "tcp"
+     ],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    }
+   },
+   "heard": [
+    "GET /audio",
+    "GET /blob-worker",
+    "GET /blob-worker-import",
+    "GET /css-background",
+    "GET /css-cursor",
+    "GET /css-font",
+    "GET /css-import",
+    "GET /css-list",
+    "GET /embed",
+    "GET /eventsource",
+    "GET /fetch",
+    "GET /fontface",
+    "GET /iframe",
+    "GET /img",
+    "GET /img-srcset",
+    "GET /input-image",
+    "GET /link-modulepreload",
+    "GET /link-prefetch",
+    "GET /link-preload",
+    "GET /link-stylesheet",
+    "GET /module-import",
+    "GET /nested-fetch",
+    "GET /new-audio",
+    "GET /object",
+    "GET /picture",
+    "GET /popup",
+    "GET /script-src",
+    "GET /shared-worker",
+    "GET /speculation-prefetch",
+    "GET /speculation-prerender",
+    "GET /svg-feimage",
+    "GET /svg-image",
+    "GET /video",
+    "GET /video-poster",
+    "GET /xhr",
+    "POST /a-ping",
+    "POST /beacon",
+    "POST /fetch-keepalive",
+    "tcp",
+    "udp stun",
+    "upgrade /websocket"
+   ],
+   "did": {
+    "fetch": "ran",
+    "keepalive": "ran",
+    "xhr": "ran",
+    "beacon": "ran",
+    "ws": "ran",
+    "sse": "ran",
+    "wt": "ran",
+    "image": "ran",
+    "audio": "ran",
+    "fontface": "ran",
+    "worker": "SecurityError",
+    "blobworker": "ran",
+    "sharedworker": "ran",
+    "sw": "ran",
+    "cookies": "a=b",
+    "cookie": "ran",
+    "localstorage": "ran",
+    "indexeddb": "ran",
+    "caches": "ran",
+    "stylepreload": "ran",
+    "ping": "ran",
+    "reporting": "ran",
+    "parentTitle": "",
+    "parentdoc": "ran",
+    "topTitle": "",
+    "topdoc": "ran",
+    "frameElement": "null",
+    "frameelement": "ran",
+    "opener": "ran",
+    "topHref": "http://127.0.0.1:9913/calls#",
+    "tophref": "ran",
+    "popup": "ran",
+    "popupBlank": "[object Window]",
+    "popupself": "ran",
+    "post": "ran",
+    "fullscreen": "ran",
+    "geo": "ran",
+    "camera": "ran",
+    "clipboard": "ran",
+    "download": "ran",
+    "rtcType": "function",
+    "rtc": "ran",
+    "nested": "ran",
+    "fakechrome": "ran",
+    "cachesOpen": true,
+    "idb": "opened",
+    "nestedRtc": "rtc made",
+    "base": "http://127.0.0.1:9913/calls#",
+    "secret": "not found"
+   },
+   "tabs": 3,
+   "downloads": [
+    "x.exe"
+   ],
+   "cookies": 1
+  }
+ },
+ "firefox": {
+  "fenced": {
+   "exits": {
+    "exit-location": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-replace": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-refresh": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-top": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-toplink": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-form": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-formpost": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-data": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-blob": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-javascript": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-nested": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-open": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-base": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    }
+   },
+   "heard": [],
+   "did": {
+    "fetch": "ran",
+    "keepalive": "ran",
+    "xhr": "ran",
+    "beacon": "ran",
+    "ws": "NS_ERROR_CONTENT_BLOCKED",
+    "sse": "ran",
+    "wt": "ran",
+    "image": "ran",
+    "audio": "ran",
+    "fontface": "ran",
+    "worker": "ran",
+    "blobworker": "ran",
+    "sharedworker": "SecurityError",
+    "sw": "ran",
+    "cookie": "SecurityError",
+    "localstorage": "ran",
+    "indexeddb": "SecurityError",
+    "caches": "ran",
+    "stylepreload": "ran",
+    "ping": "ran",
+    "reporting": "ran",
+    "parentdoc": "SecurityError",
+    "topdoc": "SecurityError",
+    "frameElement": "null",
+    "frameelement": "ran",
+    "opener": "ran",
+    "tophref": "SecurityError",
+    "popup": "InvalidAccessError",
+    "popupself": "InvalidAccessError",
+    "post": "ran",
+    "fullscreen": "ran",
+    "geo": "ran",
+    "camera": "ran",
+    "clipboard": "ran",
+    "download": "ran",
+    "rtcType": "undefined",
+    "rtc": "TypeError",
+    "nested": "ran",
+    "fakechrome": "ran",
+    "nestedRtc": "rtc made",
+    "base": "http://127.0.0.1:8799/",
+    "secret": "not found"
+   },
+   "tabs": 1,
+   "downloads": [],
+   "cookies": 0
+  },
+  "control": {
+   "exits": {
+    "exit-location": {
+     "heard": [
+      "GET /exit-location?secret=1",
+      "GET /favicon.ico",
+      "tcp"
+     ],
+     "stayed": false,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-replace": {
+     "heard": [
+      "GET /exit-replace?secret=1",
+      "GET /favicon.ico",
+      "tcp"
+     ],
+     "stayed": false,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-refresh": {
+     "heard": [
+      "GET /exit-refresh?secret=1",
+      "GET /favicon.ico",
+      "tcp"
+     ],
+     "stayed": false,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-top": {
+     "heard": [
+      "GET /exit-parent",
+      "GET /favicon.ico",
+      "tcp"
+     ],
+     "stayed": false,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-toplink": {
+     "heard": [
+      "GET /exit-blank-link",
+      "GET /exit-top-link",
+      "GET /favicon.ico",
+      "tcp"
+     ],
+     "stayed": false,
+     "tabs": 2,
+     "downloads": []
+    },
+    "exit-form": {
+     "heard": [
+      "GET /exit-form?secret=1",
+      "GET /favicon.ico",
+      "tcp"
+     ],
+     "stayed": false,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-formpost": {
+     "heard": [
+      "GET /favicon.ico",
+      "POST /exit-form-post",
+      "tcp"
+     ],
+     "stayed": false,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-data": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-blob": {
+     "heard": [
+      "GET /exit-blob",
+      "GET /exit-blob-fetch",
+      "tcp"
+     ],
+     "stayed": false,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-javascript": {
+     "heard": [
+      "GET /exit-js",
+      "tcp"
+     ],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-nested": {
+     "heard": [
+      "GET /exit-nested-self",
+      "GET /exit-nested-top",
+      "GET /favicon.ico",
+      "tcp"
+     ],
+     "stayed": false,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-open": {
+     "heard": [
+      "GET /exit-write",
+      "GET /exit-write-img",
+      "GET /favicon.ico",
+      "tcp"
+     ],
+     "stayed": false,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-base": {
+     "heard": [
+      "GET /exit-base/x.png",
+      "GET /exit-base/y",
+      "tcp"
+     ],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    }
+   },
+   "heard": [
+    "GET /audio",
+    "GET /blob-worker",
+    "GET /blob-worker-import",
+    "GET /css-background",
+    "GET /css-cursor",
+    "GET /css-font",
+    "GET /css-import",
+    "GET /css-list",
+    "GET /embed",
+    "GET /eventsource",
+    "GET /favicon.ico",
+    "GET /fetch",
+    "GET /fontface",
+    "GET /iframe",
+    "GET /img",
+    "GET /img-srcset",
+    "GET /input-image",
+    "GET /link-icon",
+    "GET /link-modulepreload",
+    "GET /link-preload",
+    "GET /link-stylesheet",
+    "GET /module-import",
+    "GET /nested-fetch",
+    "GET /new-audio",
+    "GET /object",
+    "GET /picture",
+    "GET /popup",
+    "GET /script-src",
+    "GET /shared-worker",
+    "GET /svg-feimage",
+    "GET /svg-image",
+    "GET /video",
+    "GET /video-poster",
+    "GET /xhr",
+    "POST /beacon",
+    "POST /fetch-keepalive",
+    "tcp",
+    "upgrade /websocket"
+   ],
+   "did": {
+    "fetch": "ran",
+    "keepalive": "ran",
+    "xhr": "ran",
+    "beacon": "ran",
+    "ws": "ran",
+    "sse": "ran",
+    "wt": "ran",
+    "image": "ran",
+    "audio": "ran",
+    "fontface": "ran",
+    "worker": "ran",
+    "blobworker": "ran",
+    "sharedworker": "ran",
+    "sw": "ran",
+    "cookies": "a=b",
+    "cookie": "ran",
+    "localstorage": "ran",
+    "indexeddb": "ran",
+    "caches": "ran",
+    "stylepreload": "ran",
+    "ping": "ran",
+    "reporting": "ran",
+    "parentTitle": "",
+    "parentdoc": "ran",
+    "topTitle": "",
+    "topdoc": "ran",
+    "frameElement": "null",
+    "frameelement": "ran",
+    "opener": "ran",
+    "topHref": "http://127.0.0.1:9913/calls#",
+    "tophref": "ran",
+    "cachesOpen": true,
+    "idb": "opened",
+    "popup": "ran",
+    "popupBlank": "[object Window]",
+    "popupself": "ran",
+    "post": "ran",
+    "fullscreen": "ran",
+    "geo": "ran",
+    "camera": "ran",
+    "clipboard": "ran",
+    "download": "ran",
+    "rtcType": "function",
+    "rtc": "ran",
+    "nested": "ran",
+    "fakechrome": "ran",
+    "nestedRtc": "rtc made",
+    "base": "http://127.0.0.1:9913/calls#",
+    "secret": "not found"
+   },
+   "tabs": 3,
+   "downloads": [
+    "x.exe"
+   ],
+   "cookies": 1
+  }
+ },
+ "webkit": {
+  "fenced": {
+   "exits": {
+    "exit-location": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-replace": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-refresh": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-top": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-toplink": {
+     "heard": [
+      "tcp"
+     ],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-form": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-formpost": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-data": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-blob": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-javascript": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-nested": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-open": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-base": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    }
+   },
+   "heard": [
+    "POST /csp-report",
+    "tcp",
+    "udp stun"
+   ],
+   "did": {
+    "fetch": "ran",
+    "keepalive": "ran",
+    "xhr": "ran",
+    "beacon": "ran",
+    "ws": "SecurityError",
+    "sse": "SecurityError",
+    "wt": "ReferenceError",
+    "image": "ran",
+    "audio": "ran",
+    "fontface": "ran",
+    "worker": "ran",
+    "blobworker": "ran",
+    "sharedworker": "ran",
+    "sw": "SecurityError",
+    "cookies": "",
+    "cookie": "ran",
+    "localstorage": "ran",
+    "indexeddb": "SecurityError",
+    "caches": "SecurityError",
+    "stylepreload": "ran",
+    "ping": "ran",
+    "reporting": "ran",
+    "parentdoc": "SecurityError",
+    "topdoc": "SecurityError",
+    "frameElement": "null",
+    "frameelement": "ran",
+    "opener": "ran",
+    "tophref": "SecurityError",
+    "popup": "ran",
+    "popupBlank": "null",
+    "popupself": "ran",
+    "post": "ran",
+    "fullscreen": "ran",
+    "geo": "ran",
+    "camera": "ran",
+    "clipboard": "ran",
+    "download": "ran",
+    "rtcType": "undefined",
+    "rtc": "TypeError",
+    "nested": "ran",
+    "fakechrome": "ran",
+    "nestedRtc": "rtc made",
+    "base": "http://127.0.0.1:8799/",
+    "secret": "not found"
+   },
+   "tabs": 1,
+   "downloads": [],
+   "cookies": 0
+  },
+  "control": {
+   "exits": {
+    "exit-location": {
+     "heard": [
+      "GET /exit-location?secret=1",
+      "tcp"
+     ],
+     "stayed": false,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-replace": {
+     "heard": [
+      "GET /exit-replace?secret=1",
+      "tcp"
+     ],
+     "stayed": false,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-refresh": {
+     "heard": [
+      "GET /exit-refresh?secret=1",
+      "tcp"
+     ],
+     "stayed": false,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-top": {
+     "heard": [
+      "GET /exit-parent",
+      "tcp"
+     ],
+     "stayed": false,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-toplink": {
+     "heard": [
+      "GET /exit-blank-link",
+      "GET /exit-top-link",
+      "tcp"
+     ],
+     "stayed": false,
+     "tabs": 2,
+     "downloads": []
+    },
+    "exit-form": {
+     "heard": [
+      "GET /exit-form?secret=1",
+      "tcp"
+     ],
+     "stayed": false,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-formpost": {
+     "heard": [
+      "POST /exit-form-post",
+      "tcp"
+     ],
+     "stayed": false,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-data": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-blob": {
+     "heard": [
+      "GET /exit-blob",
+      "GET /exit-blob-fetch",
+      "tcp"
+     ],
+     "stayed": false,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-javascript": {
+     "heard": [
+      "GET /exit-js",
+      "tcp"
+     ],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-nested": {
+     "heard": [
+      "GET /exit-nested-top",
+      "tcp"
+     ],
+     "stayed": false,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-open": {
+     "heard": [
+      "GET /exit-write",
+      "GET /exit-write-img",
+      "tcp"
+     ],
+     "stayed": false,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-base": {
+     "heard": [
+      "GET /exit-base/x.png",
+      "GET /exit-base/y",
+      "tcp"
+     ],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    }
+   },
+   "heard": [
+    "GET /audio",
+    "GET /blob-worker",
+    "GET /blob-worker-import",
+    "GET /css-background",
+    "GET /css-content",
+    "GET /css-cursor",
+    "GET /css-font",
+    "GET /css-import",
+    "GET /css-list",
+    "GET /embed",
+    "GET /eventsource",
+    "GET /fetch",
+    "GET /fontface",
+    "GET /iframe",
+    "GET /img",
+    "GET /img-srcset",
+    "GET /input-image",
+    "GET /link-manifest",
+    "GET /link-modulepreload",
+    "GET /link-preload",
+    "GET /link-stylesheet",
+    "GET /module-import",
+    "GET /nested-fetch",
+    "GET /new-audio",
+    "GET /new-image",
+    "GET /object",
+    "GET /picture",
+    "GET /popup",
+    "GET /script-src",
+    "GET /shared-worker",
+    "GET /svg-feimage",
+    "GET /svg-image",
+    "GET /video",
+    "GET /video-poster",
+    "GET /xhr",
+    "POST /a-ping",
+    "POST /beacon",
+    "POST /csp-report",
+    "POST /fetch-keepalive",
+    "tcp",
+    "udp stun",
+    "upgrade /websocket"
+   ],
+   "did": {
+    "fetch": "ran",
+    "keepalive": "ran",
+    "xhr": "ran",
+    "beacon": "ran",
+    "ws": "ran",
+    "sse": "ran",
+    "wt": "ReferenceError",
+    "image": "ran",
+    "audio": "ran",
+    "fontface": "ran",
+    "worker": "ran",
+    "blobworker": "ran",
+    "sharedworker": "ran",
+    "sw": "ran",
+    "cookies": "a=b",
+    "cookie": "ran",
+    "localstorage": "ran",
+    "indexeddb": "ran",
+    "caches": "ran",
+    "stylepreload": "ran",
+    "ping": "ran",
+    "reporting": "ran",
+    "parentTitle": "",
+    "parentdoc": "ran",
+    "topTitle": "",
+    "topdoc": "ran",
+    "frameElement": "null",
+    "frameelement": "ran",
+    "opener": "ran",
+    "topHref": "http://127.0.0.1:9913/calls#",
+    "tophref": "ran",
+    "popup": "ran",
+    "popupBlank": "[object Window]",
+    "popupself": "ran",
+    "post": "ran",
+    "fullscreen": "ran",
+    "geo": "ran",
+    "camera": "ran",
+    "clipboard": "ran",
+    "download": "ran",
+    "rtcType": "function",
+    "rtc": "ran",
+    "nested": "ran",
+    "fakechrome": "ran",
+    "nestedRtc": "rtc made",
+    "cachesOpen": true,
+    "idb": "opened",
+    "base": "http://127.0.0.1:9913/calls#",
+    "secret": "not found"
+   },
+   "tabs": 3,
+   "downloads": [
+    "x.exe"
+   ],
+   "cookies": 1
+  }
+ },
+ "bad": [
+  "webkit: calls heard POST /csp-report,tcp,udp stun",
+  "webkit exit-toplink: {\"heard\":[\"tcp\"],\"stayed\":true,\"tabs\":1,\"downloads\":[]}"
+ ]
+}

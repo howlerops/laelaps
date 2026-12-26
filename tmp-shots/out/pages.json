@@ -1,0 +1,150 @@
+{
+ "dashboard-small": {
+  "month": "Most borrowed in June",
+  "card": true,
+  "closed": true,
+  "late": "Extension ladder\n9 days late\nCarpet cleaner\n4 days late\nPressure washer\n2 days late\nSocket set\n1 day late",
+  "over": [
+   0,
+   0
+  ],
+  "link": true,
+  "stayed": true,
+  "errors": []
+ },
+ "dashboard-desktop": {
+  "month": "Most borrowed in June",
+  "card": true,
+  "closed": true,
+  "late": "Extension ladder\n9 days late\nCarpet cleaner\n4 days late\nPressure washer\n2 days late\nSocket set\n1 day late",
+  "over": [
+   0,
+   0
+  ],
+  "link": true,
+  "stayed": true,
+  "errors": []
+ },
+ "dashboard-android": {
+  "month": "Most borrowed in June",
+  "card": true,
+  "closed": true,
+  "late": "Extension ladder\n9 days late\nCarpet cleaner\n4 days late\nPressure washer\n2 days late\nSocket set\n1 day late",
+  "over": [
+   0,
+   0
+  ],
+  "link": true,
+  "stayed": true,
+  "errors": []
+ },
+ "form-small": {
+  "taken": true,
+  "asks": true,
+  "done": true,
+  "over": [
+   0,
+   0
+  ],
+  "link": true,
+  "stayed": true,
+  "errors": []
+ },
+ "form-desktop": {
+  "taken": true,
+  "asks": true,
+  "done": true,
+  "over": [
+   0,
+   0
+  ],
+  "link": true,
+  "stayed": true,
+  "errors": []
+ },
+ "form-android": {
+  "taken": true,
+  "asks": true,
+  "done": true,
+  "over": [
+   0,
+   0
+  ],
+  "link": true,
+  "stayed": true,
+  "errors": []
+ },
+ "form-iphone": {
+  "taken": true,
+  "asks": true,
+  "done": true,
+  "over": [
+   0,
+   0
+  ],
+  "link": true,
+  "stayed": true,
+  "errors": []
+ },
+ "dashboard-iphone": {
+  "month": "Most borrowed in June",
+  "card": true,
+  "closed": true,
+  "late": "Extension ladder\n9 days late\nCarpet cleaner\n4 days late\nPressure washer\n2 days late\nSocket set\n1 day late",
+  "over": [
+   0,
+   0
+  ],
+  "link": true,
+  "stayed": true,
+  "errors": []
+ },
+ "game-small": {
+  "score": "3",
+  "cheer": "Great fixing!",
+  "tally": "You did 3 jobs! 3 more for another star.",
+  "over": [
+   0,
+   0
+  ],
+  "link": true,
+  "stayed": true,
+  "errors": []
+ },
+ "game-desktop": {
+  "score": "3",
+  "cheer": "Great fixing!",
+  "tally": "You did 3 jobs! 3 more for another star.",
+  "over": [
+   0,
+   0
+  ],
+  "link": true,
+  "stayed": true,
+  "errors": []
+ },
+ "game-android": {
+  "score": "4",
+  "cheer": "Great fixing!",
+  "tally": "You did 4 jobs! 2 more for another star.",
+  "over": [
+   0,
+   0
+  ],
+  "link": true,
+  "stayed": true,
+  "errors": []
+ },
+ "game-iphone": {
+  "score": "3",
+  "cheer": "Great fixing!",
+  "tally": "You did 3 jobs! 3 more for another star.",
+  "over": [
+   0,
+   0
+  ],
+  "link": true,
+  "stayed": true,
+  "errors": []
+ }
+}
