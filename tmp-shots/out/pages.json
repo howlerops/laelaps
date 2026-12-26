@@ -112,9 +112,9 @@
   "errors": []
  },
  "game-desktop": {
-  "score": "4",
+  "score": "3",
   "cheer": "Great fixing!",
-  "tally": "You did 4 jobs! 2 more for another star.",
+  "tally": "You did 3 jobs! 3 more for another star.",
   "over": [
    0,
    0
@@ -124,9 +124,9 @@
   "errors": []
  },
  "game-android": {
-  "score": "4",
+  "score": "3",
   "cheer": "Great fixing!",
-  "tally": "You did 4 jobs! 2 more for another star.",
+  "tally": "You did 3 jobs! 3 more for another star.",
   "over": [
    0,
    0
@@ -136,9 +136,9 @@
   "errors": []
  },
  "game-iphone": {
-  "score": "3",
+  "score": "4",
   "cheer": "Great fixing!",
-  "tally": "You did 3 jobs! 3 more for another star.",
+  "tally": "You did 4 jobs! 2 more for another star.",
   "over": [
    0,
    0

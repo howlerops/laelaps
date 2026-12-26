@@ -1,13 +1,13 @@
 {
  "lookups": {
   "fenced": {
-   "bytes": 107662,
+   "bytes": 115683,
    "dns": 0,
    "preconnect": 0,
    "heard": []
   },
   "control": {
-   "bytes": 658367,
+   "bytes": 651467,
    "dns": 0,
    "preconnect": 0,
    "heard": [
@@ -106,6 +106,18 @@
      "tabs": 1,
      "downloads": []
     },
+    "exit-datascript": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-dataframe": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
     "exit-blob": {
      "heard": [],
      "stayed": true,
@@ -178,24 +190,13 @@
     "rtcType": "undefined",
     "rtc": "TypeError",
     "nested": "ran",
-    "refs": [
-     "unsafe-url  http://127.0.0.1:8799/ about:srcdoc http://127.0.0.1:8799/",
-     "origin-when-cross-origin  http://127.0.0.1:8799/ about:srcdoc http://127.0.0.1:8799/",
-     "no-referrer-when-downgrade  http://127.0.0.1:8799/ about:srcdoc http://127.0.0.1:8799/",
-     "  http://127.0.0.1:8799/ about:srcdoc http://127.0.0.1:8799/",
-     "deep  http://127.0.0.1:8799/",
-     "deep  http://127.0.0.1:8799/",
-     "deep  http://127.0.0.1:8799/",
-     "deep  http://127.0.0.1:8799/"
-    ],
+    "refs": [],
     "nestedrefunsafe-url": "ran",
     "nestedreforigin-when-cross-origin": "ran",
     "nestedrefno-referrer-when-downgrade": "ran",
     "nestedref": "ran",
     "fakechrome": "ran",
-    "nestedRtc": "rtc made",
-    "base": "http://127.0.0.1:8799/",
-    "secret": "not found"
+    "nestedRtc": "rtc made"
    },
    "tabs": 1,
    "downloads": [],
@@ -233,7 +234,6 @@
     "exit-top": {
      "heard": [
       "GET /exit-parent",
-      "GET /exit-top",
       "tcp"
      ],
      "stayed": false,
@@ -274,6 +274,24 @@
      "tabs": 1,
      "downloads": []
     },
+    "exit-datascript": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-dataframe": {
+     "heard": [
+      "GET /exit-dataframe-direct",
+      "GET /exit-dataframe-fetch",
+      "GET /exit-dataframe-img",
+      "GET /exit-dataframe-location",
+      "tcp"
+     ],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
     "exit-blob": {
      "heard": [
       "GET /exit-blob",
@@ -295,7 +313,6 @@
     },
     "exit-nested": {
      "heard": [
-      "GET /exit-nested-parent",
       "GET /exit-nested-self",
       "GET /exit-nested-top",
       "tcp"
@@ -487,6 +504,18 @@
      "tabs": 1,
      "downloads": []
     },
+    "exit-datascript": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-dataframe": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
     "exit-blob": {
      "heard": [],
      "stayed": true,
@@ -558,24 +587,13 @@
     "rtcType": "undefined",
     "rtc": "TypeError",
     "nested": "ran",
-    "refs": [
-     "unsafe-url  http://127.0.0.1:8799/ about:srcdoc http://127.0.0.1:8799/",
-     "origin-when-cross-origin  http://127.0.0.1:8799/ about:srcdoc http://127.0.0.1:8799/",
-     "no-referrer-when-downgrade  http://127.0.0.1:8799/ about:srcdoc http://127.0.0.1:8799/",
-     "  http://127.0.0.1:8799/ about:srcdoc http://127.0.0.1:8799/",
-     "deep  http://127.0.0.1:8799/",
-     "deep  http://127.0.0.1:8799/",
-     "deep  http://127.0.0.1:8799/",
-     "deep  http://127.0.0.1:8799/"
-    ],
+    "refs": [],
     "nestedrefunsafe-url": "ran",
     "nestedreforigin-when-cross-origin": "ran",
     "nestedrefno-referrer-when-downgrade": "ran",
     "nestedref": "ran",
     "fakechrome": "ran",
-    "nestedRtc": "rtc made",
-    "base": "http://127.0.0.1:8799/",
-    "secret": "not found"
+    "nestedRtc": "rtc made"
    },
    "tabs": 1,
    "downloads": [],
@@ -660,6 +678,22 @@
      "tabs": 1,
      "downloads": []
     },
+    "exit-datascript": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-dataframe": {
+     "heard": [
+      "GET /exit-dataframe-direct",
+      "GET /exit-dataframe-location",
+      "tcp"
+     ],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
     "exit-blob": {
      "heard": [
       "GET /exit-blob",
@@ -732,7 +766,6 @@
     "GET /input-image",
     "GET /link-icon",
     "GET /link-modulepreload",
-    "GET /link-prefetch",
     "GET /link-preload",
     "GET /link-stylesheet",
     "GET /module-import",
@@ -785,8 +818,8 @@
     "opener": "ran",
     "topHref": "http://127.0.0.1:9913/calls#",
     "tophref": "ran",
-    "idb": "opened",
     "cachesOpen": true,
+    "idb": "opened",
     "popup": "ran",
     "popupBlank": "[object Window]",
     "popupself": "ran",
@@ -874,6 +907,18 @@
      "tabs": 1,
      "downloads": []
     },
+    "exit-datascript": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-dataframe": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
     "exit-blob": {
      "heard": [],
      "stayed": true,
@@ -951,24 +996,13 @@
     "rtcType": "undefined",
     "rtc": "TypeError",
     "nested": "ran",
-    "refs": [
-     "unsafe-url http://127.0.0.1:8799/00000000000000000000000000000003 http://127.0.0.1:8799/ about:srcdoc http://127.0.0.1:8799/",
-     "origin-when-cross-origin http://127.0.0.1:8799/ http://127.0.0.1:8799/ about:srcdoc http://127.0.0.1:8799/",
-     "no-referrer-when-downgrade http://127.0.0.1:8799/00000000000000000000000000000003 http://127.0.0.1:8799/ about:srcdoc http://127.0.0.1:8799/",
-     "  http://127.0.0.1:8799/ about:srcdoc http://127.0.0.1:8799/",
-     "deep http://127.0.0.1:8799/00000000000000000000000000000003 http://127.0.0.1:8799/",
-     "deep http://127.0.0.1:8799/00000000000000000000000000000003 http://127.0.0.1:8799/",
-     "deep http://127.0.0.1:8799/00000000000000000000000000000003 http://127.0.0.1:8799/",
-     "deep http://127.0.0.1:8799/00000000000000000000000000000003 http://127.0.0.1:8799/"
-    ],
+    "refs": [],
     "nestedrefunsafe-url": "ran",
     "nestedreforigin-when-cross-origin": "ran",
     "nestedrefno-referrer-when-downgrade": "ran",
     "nestedref": "ran",
     "fakechrome": "ran",
-    "nestedRtc": "rtc made",
-    "base": "http://127.0.0.1:8799/",
-    "secret": "not found"
+    "nestedRtc": "rtc made"
    },
    "tabs": 1,
    "downloads": [],
@@ -1042,6 +1076,24 @@
     },
     "exit-data": {
      "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-datascript": {
+     "heard": [],
+     "stayed": true,
+     "tabs": 1,
+     "downloads": []
+    },
+    "exit-dataframe": {
+     "heard": [
+      "GET /exit-dataframe-direct",
+      "GET /exit-dataframe-fetch",
+      "GET /exit-dataframe-img",
+      "GET /exit-dataframe-location",
+      "tcp"
+     ],
      "stayed": true,
      "tabs": 1,
      "downloads": []
@@ -1194,8 +1246,8 @@
     "nestedrefno-referrer-when-downgrade": "ran",
     "nestedref": "ran",
     "fakechrome": "ran",
-    "nestedRtc": "rtc made",
     "cachesOpen": true,
+    "nestedRtc": "rtc made",
     "idb": "opened",
     "base": "http://127.0.0.1:9913/calls#",
     "secret": "not found"
