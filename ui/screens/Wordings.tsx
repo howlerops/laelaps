@@ -214,11 +214,14 @@ export function LastChange(props: { idea: Idea; onOpen: (version: string) => voi
     <If when={undone() || !!said() || (!!props.idea.by.agent && props.idea.version > 1)}>
       <View testID="last-change" class="gap-1">
         <View class="flex-row flex-wrap items-center gap-x-2 gap-y-1">
-          <Meta testID="last-change-line">{undone() ? "Undone. The page says what it said before." : `${nameOf(props.idea.by)} changed this page ${ago(props.idea.updated_at_ms)}.`}</Meta>
-          <If when={!undone()}>
-            <Button testID="last-change-open" variant="ghost" size={size()} label="See what changed" onPress={() => props.onOpen(props.idea.version_id)} />
-          </If>
-          <Button testID="last-change-undo" variant="ghost" size={size()} label={undone() ? "Undo that" : "Undo"} accessibilityLabel={undone() ? "Bring the change back" : "Undo the last change"} disabled={busy()} onPress={() => void undo()} />
+          <Meta testID="last-change-line" class="max-wide:w-full">{undone() ? "Undone. The page says what it said before." : `${nameOf(props.idea.by)} changed this page ${ago(props.idea.updated_at_ms)}.`}</Meta>
+          {/* On a phone both under the line, their words in line with it. */}
+          <View class="flex-row items-center gap-x-2 max-wide:-ml-4">
+            <If when={!undone()}>
+              <Button testID="last-change-open" variant="ghost" size={size()} label="See what changed" onPress={() => props.onOpen(props.idea.version_id)} />
+            </If>
+            <Button testID="last-change-undo" variant="ghost" size={size()} label={undone() ? "Undo that" : "Undo"} accessibilityLabel={undone() ? "Bring the change back" : "Undo the last change"} disabled={busy()} onPress={() => void undo()} />
+          </View>
         </View>
         <If when={said()}>
           <Meta testID="last-change-note">{said()}</Meta>

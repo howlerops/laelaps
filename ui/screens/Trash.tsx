@@ -41,7 +41,7 @@ export function Trash(props: {
   });
   const size = () => (isWide() ? "sm" : "md");
   return (
-    <View class="gap-1">
+    <View class={props.gone.length > 0 ? "gap-1 pt-2" : "gap-1"}>
       <If when={props.gone.length > 0}>
         <Button
           testID={`deleted-${props.what}s`}
