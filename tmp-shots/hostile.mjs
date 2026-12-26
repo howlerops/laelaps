@@ -54,6 +54,8 @@ export const exits = (C) => ({
   form: `<!doctype html><body><form id=f action="${C}/exit-form"><input name=secret value=1></form><script>f.submit()</script>`,
   formpost: `<!doctype html><body><form id=f method=post target=_top action="${C}/exit-form-post"><input name=secret value=1></form><script>f.submit()</script>`,
   data: `<!doctype html><body><script>location="data:text/html,<img src=${C}/exit-data>"</script>`,
+  datascript: `<!doctype html><body><script>location="data:text/html,"+encodeURIComponent("<img src=${C}/exit-data-img><link rel=stylesheet href=${C}/exit-data-css><script>fetch('${C}/exit-data-fetch',{mode:'no-cors'});location='${C}/exit-data-location'<\\/script>")</script>`,
+  dataframe: `<!doctype html><body><script>const f=document.createElement("iframe");f.src="data:text/html,"+encodeURIComponent("<img src=${C}/exit-dataframe-img><script>fetch('${C}/exit-dataframe-fetch',{mode:'no-cors'});location='${C}/exit-dataframe-location'<\\/script>");document.body.append(f);const g=document.createElement("iframe");g.src="${C}/exit-dataframe-direct";document.body.append(g)</script>`,
   blob: `<!doctype html><body><script>location=URL.createObjectURL(new Blob(["<img src=${C}/exit-blob><script>fetch('${C}/exit-blob-fetch')<\\/script>"],{type:"text/html"}))</script>`,
   javascript: `<!doctype html><body><script>location="javascript:'<img src=${C}/exit-js>'"</script>`,
   nested: `<!doctype html><body><iframe srcdoc="<script>parent.location='${C}/exit-nested-parent';top.location='${C}/exit-nested-top';location='${C}/exit-nested-self'</script>"></iframe>`,

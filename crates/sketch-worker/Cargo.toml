@@ -11,6 +11,7 @@ description = "The laelaps-sketch Cloudflare Worker (wasm32): opens the sketches
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+base64 = "0.22"
 serde_json.workspace = true
 
 # Workers glue, pinned like the hub (spike M0-017). wasm32 only, so native tests stay plain Rust.

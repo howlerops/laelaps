@@ -13,8 +13,11 @@
 //!   reach into the document around it, no pop-ups, no downloads, no leaving for another page. This is
 //!   what keeps it from the hub, which answers on the same workers.dev account: never loosen it.
 //! - **It loads nothing and calls nothing.** `default-src 'none'`: no request, picture, font, script or
-//!   form. `frame-src 'none'` keeps the frame itself from being sent elsewhere, which is why the page is
-//!   in a frame at all: a top page can always navigate away, with what it knows in the address.
+//!   form. `frame-src data:` keeps the frame itself from being sent to an address, which is why the page
+//!   is in a frame at all: a top page can always navigate away, with what it knows in the address.
+//! - **It never learns its own link.** The page is a `data:` address of its own. As a `srcdoc` it would
+//!   count as part of the document around it, and in Safari a frame inside it is told that one's address
+//!   as its referrer, secret and all.
 //! - **It cannot pass for the real thing.** The strip that says "Sketch", and to type nothing private,
 //!   is outside the frame, where the page cannot reach or cover it.
 //!
@@ -22,17 +25,25 @@
 //! everywhere. Chrome closes them with `connection-allowlist`; Safari and Firefox do not have it, and
 //! there a call set-up (WebRTC, from a frame inside the page), a name look-up, or in Safari the report of
 //! a policy the page sets itself, gets through. It can carry what a visitor types into the page and
-//! nothing of ours: not the link's secret either ([`document`] hides it), nor a sign-in. The hub
+//! nothing of ours: not the link's secret either, nor a sign-in. The hub
 //! refuses pages that ask for these openly (`ideas/sketches.rs`), and the strip says the rest.
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use serde_json::Value;
 
-/// The policy of the document around the sketch. The sketch, given in `srcdoc`, inherits all of it,
-/// so this is the sketch's own policy too; `script-src` and `style-src` are for the sketch alone.
+/// The policy of the document around the sketch, which the sketch inherits; `script-src` and
+/// `style-src` are for the sketch alone.
 pub const POLICY: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; \
      img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; \
-     frame-src 'none'; child-src 'none'; worker-src 'none'; object-src 'none'; form-action 'none'; \
-     base-uri 'self'; frame-ancestors 'none'; sandbox allow-scripts allow-forms";
+     frame-src data:; worker-src 'none'; object-src 'none'; form-action 'none'; \
+     base-uri 'none'; frame-ancestors 'none'; sandbox allow-scripts allow-forms";
+
+/// The sketch's own policy, the first thing in it: the same again for a browser where a `data:` page
+/// inherits less, and no frames with an address in it.
+const INSIDE: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; \
+     img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; \
+     frame-src 'none'; worker-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'";
 
 /// Every answer's headers.
 pub const HEADERS: [(&str, &str); 11] = [
@@ -97,11 +108,10 @@ fn escaped(text: &str) -> String {
 const STYLE: &str = include_str!("strip.css");
 const SHIM: &str = include_str!("shim.js");
 
-/// A whole document. The page in the frame takes its base address from this one, so `<base>` keeps the
-/// secret out of it; `base-uri 'self'` allows it, and a page's own no more than this.
+/// A whole document.
 fn document(title: &str, body: &str) -> String {
     format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><base href=\"/\">\
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
          <title>{}</title><style>{STYLE}</style></head><body>{body}</body></html>",
         escaped(title)
@@ -119,15 +129,21 @@ pub fn sketch(page: &Value) -> String {
     } else {
         format!("<span class=\"old\">Version {number} of {newest}</span>")
     };
+    let inside = format!(
+        "<!doctype html><meta charset=\"utf-8\">\
+         <meta http-equiv=\"Content-Security-Policy\" content=\"{INSIDE}\">\
+         <script>{SHIM}</script>{html}"
+    );
     document(
         &format!("Sketch: {title}"),
         &format!(
             "<header><b>Sketch</b><span class=\"title\">{}</span>{which}\
              <span class=\"note\">Type nothing private</span></header>\
              <iframe title=\"The sketch\" sandbox=\"allow-scripts allow-forms\" \
-             referrerpolicy=\"no-referrer\" srcdoc=\"{}\"></iframe>",
+             referrerpolicy=\"no-referrer\" \
+             src=\"data:text/html;charset=utf-8;base64,{}\"></iframe>",
             escaped(title),
-            escaped(&format!("<script>{SHIM}</script>{html}")),
+            STANDARD.encode(inside),
         ),
     )
 }
@@ -287,18 +303,24 @@ mod tests {
         assert_eq!(out.matches("<iframe").count(), 1);
         assert_eq!(out.matches("</iframe>").count(), 1);
         assert_eq!(out.matches("<script").count(), 0);
-        assert!(out.contains("&quot;&gt;&lt;/iframe&gt;&lt;script&gt;top.x()"));
-        assert!(out.contains("title='a&amp;quot;b'&gt;&amp;amp;"), "{out}");
-        // The page's base address is the site's, without the link's secret.
-        assert!(out.find("<base href=\"/\">") < out.find("<iframe"));
         assert!(out.contains("<title>Sketch: &lt;/title&gt;&lt;b&gt;&quot;Hi&quot;</title>"));
         assert!(!out.contains("class=\"old\""));
         let (_, frame) = out.split_once("<iframe").expect("a frame");
-        let (rules, _) = frame.split_once("srcdoc").expect("its page");
+        let (rules, inside) = frame
+            .split_once("src=\"data:text/html;charset=utf-8;base64,")
+            .expect("its page");
         assert!(
             rules.contains("sandbox=\"allow-scripts allow-forms\""),
             "{rules}"
         );
+        // Not a `srcdoc`, which would share this document's address with it.
+        assert!(!out.contains("srcdoc"));
+        let (inside, _) = inside.split_once('"').expect("an end");
+        let inside = String::from_utf8(STANDARD.decode(inside).expect("base64")).expect("utf-8");
+        // To the letter, after its policy, and not in the browsers' old mode.
+        assert!(inside.starts_with("<!doctype html>") && inside.ends_with(html));
+        assert!(inside.find(INSIDE) < inside.find("<script>"));
+        assert!(!INSIDE.contains('"'));
     }
 
     #[test]
@@ -313,9 +335,9 @@ mod tests {
         for rule in [
             "default-src 'none'",
             "connect-src 'none'",
-            "frame-src 'none'",
+            "frame-src data:",
             "form-action 'none'",
-            "base-uri 'self'",
+            "base-uri 'none'",
             "frame-ancestors 'none'",
             "sandbox allow-scripts allow-forms",
         ] {
