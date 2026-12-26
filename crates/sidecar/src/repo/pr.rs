@@ -101,6 +101,58 @@ pub struct PrResult {
     pub outcome: PrOutcome,
     /// Why the body that links the others could not be set, if it could not.
     pub link_error: Option<String>,
+    /// M4-014e: instruction files the agent changed with no yes from the person.
+    pub held: Held,
+}
+
+/// M4-014e: the changes to AGENTS.md or CLAUDE.md in one repo that the person did not allow.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Held {
+    /// Changed in the tree and left out of the task's commit (still in the clone).
+    pub left_out: Vec<String>,
+    /// Already in commits the agent made itself, past the commit check: pushed, and flagged.
+    pub committed: Vec<String>,
+}
+
+impl Held {
+    pub fn is_empty(&self) -> bool {
+        self.left_out.is_empty() && self.committed.is_empty()
+    }
+}
+
+/// The paths in `git status --porcelain` output (a rename's new name).
+fn status_paths(status: &str) -> Vec<String> {
+    status
+        .lines()
+        .filter(|line| line.len() > 3)
+        .map(|line| {
+            let path = &line[3..];
+            path.rsplit(" -> ")
+                .next()
+                .unwrap_or(path)
+                .trim_matches('"')
+                .to_owned()
+        })
+        .collect()
+}
+
+/// The instruction files among `paths` (relative to `dest`) whose content is not on the list:
+/// `blob` gives each one's blob id (what is in the tree, or at `HEAD`; `-` when deleted).
+fn unapproved(
+    paths: &[String],
+    dest: &Path,
+    approvals: &Path,
+    blob: impl Fn(&str) -> String,
+) -> Vec<String> {
+    paths
+        .iter()
+        .filter(|path| super::instructions::is_instruction_file(path))
+        .filter(|path| {
+            let at = super::instructions::absolute(path, dest);
+            !super::instructions::allows(approvals, &at, &blob(path))
+        })
+        .cloned()
+        .collect()
 }
 
 impl PrResult {
@@ -364,6 +416,8 @@ fn one_repo(
     task: &TaskRef,
     git: &impl Git,
     api: &impl GithubApi,
+    approvals: &Path,
+    held: &mut Held,
 ) -> Result<PrOutcome, String> {
     if let Some(problem) = entry_problem(plan) {
         return Err(problem.to_owned());
@@ -382,8 +436,16 @@ fn one_repo(
     }
     let title = title(task, plan);
     let status = git.read(&dir_args(&dest, &["status", "--porcelain"]))?;
-    if !status.trim().is_empty() {
+    let changed = status_paths(&status);
+    // M4-014e: an instruction file changed with no yes stays out of the commit, in the clone.
+    held.left_out = unapproved(&changed, &dest, approvals, |path| {
+        super::instructions::blob_on_disk(&dest.join(path))
+    });
+    if changed.iter().any(|path| !held.left_out.contains(path)) {
         git.run(&dir_args(&dest, &["add", "-A"]))?;
+        for path in &held.left_out {
+            git.run(&dir_args(&dest, &["reset", "-q", "--", path]))?;
+        }
         git.run(&commit_args(&dest, &title))?;
     }
     let base = base_branch(plan, &dest, git, api)?;
@@ -395,6 +457,19 @@ fn one_repo(
     if ahead == 0 {
         return Ok(PrOutcome::Unchanged);
     }
+    // The agent's own commits may hold one too (it can skip the commit check): flagged.
+    let history = git.read(&dir_args(
+        &dest,
+        &["diff", "--name-only", &format!("{base_ref}...HEAD")],
+    ))?;
+    let in_history: Vec<String> = history.lines().map(str::to_owned).collect();
+    held.committed = unapproved(&in_history, &dest, approvals, |path| {
+        git.read(&dir_args(&dest, &["rev-parse", &format!("HEAD:{path}")]))
+            .map_or_else(
+                |_| super::instructions::DELETED.to_owned(),
+                |id| id.trim().to_owned(),
+            )
+    });
     let unpushed = count(
         git,
         &dir_args(
@@ -413,7 +488,15 @@ fn one_repo(
             pushed: unpushed > 0,
         });
     }
-    let body = body(task, &[]);
+    let mut body = body(task, &[]);
+    if !held.committed.is_empty() {
+        let _ = write!(
+            body,
+            "\nThis branch changes {} with no yes from its owner in Laelaps. Review that change \
+             before anything else.\n",
+            held.committed.join(", ")
+        );
+    }
     let pull = api.create_pull(
         &plan.repo,
         &NewPull {
@@ -436,16 +519,24 @@ pub fn publish(
     task: &TaskRef,
     git: &impl Git,
     api: &impl GithubApi,
+    approvals: &Path,
 ) -> Published {
     let mut repos: Vec<PrResult> = plan
         .iter()
-        .map(|entry| PrResult {
-            plan: entry.clone(),
-            outcome: one_repo(root, entry, task, git, api)
-                .unwrap_or_else(|reason| PrOutcome::Failed(clip(&reason, 300))),
-            link_error: None,
+        .map(|entry| {
+            let mut held = Held::default();
+            let outcome = one_repo(root, entry, task, git, api, approvals, &mut held)
+                .unwrap_or_else(|reason| PrOutcome::Failed(clip(&reason, 300)));
+            PrResult {
+                plan: entry.clone(),
+                outcome,
+                link_error: None,
+                held,
+            }
         })
         .collect();
+    // A yes holds for the task that asked: the next task's writes are asked again.
+    super::instructions::clear(approvals);
     let opened_now = repos
         .iter()
         .any(|r| matches!(r.outcome, PrOutcome::Opened(_)));

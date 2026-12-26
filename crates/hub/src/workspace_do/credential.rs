@@ -118,6 +118,12 @@ fn with_repos(
         env.0
             .insert(crate::workspaces::repos::REPOS_ENV.to_owned(), repos);
     }
+    if plan.test_model {
+        env.0.insert(
+            crate::workspaces::repos::TEST_MODEL_ENV.to_owned(),
+            "1".to_owned(),
+        );
+    }
     if let Some(thread) = plan.launch_thread {
         env.0.insert(
             crate::workspaces::launch::LAUNCH_THREAD_ENV.to_owned(),
