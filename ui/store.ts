@@ -1,14 +1,15 @@
 // What the signed-in screens share: the route, the machines and threads polled from the hub, and
 // the note about the last answer to an approval.
 
-import { signal, Storage } from "nsh";
+import { computed, signal, Storage } from "nsh";
 import { ApiError, getSignins, listWorkspaces, type Machine, ownWorkspaces, request, session, signinHome, type Signins, type TerminalProgram, type ThreadRow, type Workspace } from "./hub";
 
 export type Route =
   | { name: "home" }
   | { name: "signin"; token: string }
   | { name: "github"; params: string }
-  | { name: "device"; code: string }
+  // `from`: the page it was opened over, which stays behind it and comes back after it.
+  | { name: "device"; code: string; from?: Route }
   | { name: "thread"; id: string }
   | { name: "machine"; id: string }
   | { name: "members" }
@@ -29,7 +30,8 @@ export type Route =
 /** The pages whose sign-ins open the terminal and take the person back. */
 export type SigninBack = "new-workspace" | "setup" | "computer";
 
-export const route = signal<Route>({ name: "home" });
+const HOME: Route = { name: "home" };
+export const route = signal<Route>(HOME);
 
 /** Whether the person may make and start cloud work (the hub checks it again). */
 export const isAdmin = () => ["admin", "owner"].includes(session()?.role ?? "");
@@ -39,8 +41,16 @@ export const answered = signal("");
 
 export const go = (next: Route) => {
   answered.set("");
-  route.set(next);
+  const now = route();
+  if (next.name === "device" && !next.from) route.set({ ...next, from: now.name === "device" ? now.from : now });
+  else route.set(next);
 };
+
+/** The page to show: under Add a computer, the one it was opened over, untouched. */
+export const page = computed((): Route => {
+  const now = route();
+  return now.name === "device" ? (now.from ?? HOME) : now;
+});
 
 /** A note for a workspace's page from the screen that sent the person there ("Queued: next in
  * line."), shown once on that workspace. */

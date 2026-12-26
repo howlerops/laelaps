@@ -7,7 +7,7 @@ These are our own screens: one TSX app built with [nsh](https://nsh.dev) 0.9.0. 
 - a desktop window.
 
 It shows sign-in, the inbox of sessions across machines, a session's transcript and composer,
-approvals, machines (including Approve a computer), cloud workspaces (New task, Your computer, and the
+approvals, machines (including Add a computer), cloud workspaces (New task, Your computer, and the
 terminal for Claude Code's sign-in), members and settings. The look follows
 [docs/ux/standard.md](../docs/ux/standard.md). A change that adds or changes a screen updates
 that document in the same PR.
@@ -53,7 +53,7 @@ job of `.github/workflows/rust.yml`.
 | Path | What |
 | --- | --- |
 | `App.tsx` | the entry: routes, the shell, sign-in |
-| `screens/` | Home, Session, Approval, Machine, Device (Approve a computer), Members, Settings, Customize, Mods, SignIn, NewTask (with `draft` and `signins`), Setup (the first visit, Your computer), Workspaces (the task copies, a copy), Terminal (signing in, a copy's programs), Ideas, Idea, Sketches (the web pages on an idea), Ask (the conversation beside an idea) |
+| `screens/` | Home, Session, Approval, Machine, Device (Add a computer), Members, Settings, Customize, Mods, SignIn, NewTask (with `draft` and `signins`), Setup (the first visit, Your computer), Workspaces (the task copies, a copy), Terminal (signing in, a copy's programs), Ideas, Idea, Sketches (the web pages on an idea), Ask (the conversation beside an idea) |
 | `components/` | the standard's components: Button, Field, List, Overlay, Shell, Status, Transcript, Type |
 | `hub.ts` | the hub client (client-api.md): requests, the session, the shapes the screens read |
 | `ideas.ts` | the ideas: their requests, and the words a person has not saved yet, kept on the device |

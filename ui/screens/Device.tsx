@@ -1,16 +1,20 @@
-// Approve a computer (standard §7): a dialog on wide screens, a bottom sheet on phones. The person
+// Add a computer (standard §7): a dialog on wide screens, a bottom sheet on phones. The person
 // types the 8-character code `sm login` shows (OtpInput, ABCD-EFGH), Check code looks it up
 // (POST /v1/devices/lookup), the request's origin (time, country, IP) shows in a muted panel, and
 // only then Deny or Approve (/v1/devices/deny, /approve).
+//
+// Above the code: what to type on the computer, whole, with this hub's address in it, and how to get
+// Laelaps there. After Approve: what is left to do on the computer. Closing goes back to the page the
+// person came from (an idea, their computer).
 //
 // Anti-phishing (PR #73): the code is never taken from a link alone. A link that names a code
 // (`/device?user_code=…`) only shows it for comparison; the person still types the code their own
 // computer shows, and a looked-up code that differs from the link's is called out.
 
-import { signal, Text, View } from "nsh";
+import { Clipboard, signal, Text, View } from "nsh";
 import { OtpInput } from "nsh/base";
-import { Button, ButtonRow, Dialog, Field, isWide, Sheet } from "../components";
-import { ApiError, request } from "../hub";
+import { Button, ButtonRow, Dialog, Field, isWide, Note, Sheet } from "../components";
+import { ApiError, hub, request } from "../hub";
 import { age } from "../status";
 
 type Pending = { user_code: string; requested_at: string; expires_at: string; ip?: string | null; country?: string | null };
@@ -42,6 +46,28 @@ function failure(error: unknown) {
           : "Can't reach Laelaps right now. Try again.";
 }
 
+/** Puts Laelaps on a computer. There is no package yet: it is built from its source, by Rust. */
+const GET_LAELAPS = "cargo install --locked --git https://github.com/howlerops/laelaps runner";
+
+/** A command to run on the computer, whole: no word of it is cut. Copy is for an app on that computer. */
+export function Command(props: { children: string; testID?: string }) {
+  const copied = signal(false);
+  const copy = () => {
+    void Clipboard.writeText(props.children).then(
+      (is) => copied.set(is !== "failed"),
+      () => {},
+    );
+  };
+  return (
+    <View class="flex-row items-center gap-2 rounded-sm bg-raised py-1 pl-3 pr-1">
+      <Text testID={props.testID} class="flex-1 py-1 font-mono text-row leading-[1.5] text-foreground">
+        {props.children}
+      </Text>
+      <Button testID={props.testID && `${props.testID}-copy`} variant="ghost" size="sm" label={copied() ? "Copied" : "Copy"} onPress={copy} />
+    </View>
+  );
+}
+
 /** One line of the origin panel: a muted label and its value. */
 function Origin(props: { label: string; value: string; mono?: boolean; testID?: string }) {
   return (
@@ -60,6 +86,8 @@ function ApproveForm(props: { code: string; onClose: () => void }) {
   const status = signal("");
   const busy = signal(false);
   const done = signal(false);
+  const approved = signal(false);
+  const getting = signal(false);
   const pending = signal<Pending | null>(null);
   const check = async () => {
     const userCode = plainCode(code());
@@ -90,7 +118,8 @@ function ApproveForm(props: { code: string; onClose: () => void }) {
       pending.set(null);
       code.set("");
       done.set(true);
-      status.set(approve ? `Approved. ${machineName} connects in a few seconds.` : "Denied.");
+      approved.set(approve);
+      status.set(approve ? `Approved. Two steps are left on ${machineName}: answer y to join, then run this and leave it open:` : "Denied.");
     } catch (error) {
       status.set(failure(error));
     }
@@ -103,7 +132,19 @@ function ApproveForm(props: { code: string; onClose: () => void }) {
   const block = () => !isWide();
   return (
     <View testID="device-form" class="gap-4">
-      <Text class="text-body text-muted-foreground">Run `laelaps login` on the computer, then type the code it shows.</Text>
+      <If when={!done()}>
+        <View class="gap-2">
+          <Note>In a terminal on that computer, run this. Then type the code it shows here.</Note>
+          <Command testID="device-login">{`laelaps login --hub ${hub() ?? ""}`}</Command>
+          <If when={!getting()}>
+            <Button testID="device-get" variant="ghost" size="sm" class="self-start" label="Laelaps is not on it yet" onPress={() => getting.set(true)} />
+          </If>
+          <If when={getting()}>
+            <Note>Put Laelaps on it first. This needs Rust (rustup.rs) and takes a few minutes, once:</Note>
+            <Command testID="device-install">{GET_LAELAPS}</Command>
+          </If>
+        </View>
+      </If>
       <If when={props.code}>
         <Text testID="device-linked" class="text-body text-attention">
           {`The link you opened names the code ${props.code}. Only approve it if your own computer shows that code.`}
@@ -156,7 +197,7 @@ function ApproveForm(props: { code: string; onClose: () => void }) {
             </Text>
           </If>
           <Text class="text-meta text-muted-foreground">
-            Approve only if you just ran `laelaps login` and this is where you are. The request is open until{" "}
+            Approve only if you just ran that command and this is where you are. The request is open until{" "}
             {new Date(pending()?.expires_at ?? "").toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}.
           </Text>
           <Field
@@ -186,6 +227,9 @@ function ApproveForm(props: { code: string; onClose: () => void }) {
           {status()}
         </Text>
       </If>
+      <If when={approved()}>
+        <Command testID="device-connect">laelaps rc</Command>
+      </If>
       <If when={done()}>
         <ButtonRow class={block() ? "flex-col flex-nowrap items-stretch" : "justify-end"}>
           <Button testID="device-done" label="Done" block={block()} size={block() ? "lg" : "md"} onPress={props.onClose} />
@@ -195,17 +239,17 @@ function ApproveForm(props: { code: string; onClose: () => void }) {
   );
 }
 
-/** The Approve a computer flow over whatever page is behind it. */
+/** The Add a computer flow over whatever page is behind it. */
 export function ApproveDevice(props: { code: string; onClose: () => void }) {
   return (
     <>
       {() =>
         isWide() ? (
-          <Dialog open onClose={props.onClose} title="Approve a computer" testID="device-dialog">
+          <Dialog open onClose={props.onClose} title="Add a computer" testID="device-dialog">
             <ApproveForm code={props.code} onClose={props.onClose} />
           </Dialog>
         ) : (
-          <Sheet open onClose={props.onClose} title="Approve a computer" testID="device-sheet">
+          <Sheet open onClose={props.onClose} title="Add a computer" testID="device-sheet">
             <ApproveForm code={props.code} onClose={props.onClose} />
           </Sheet>
         )

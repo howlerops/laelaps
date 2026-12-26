@@ -33,6 +33,7 @@ const network = {
   [`PATCH ${HUB}/v1/members/u2`]: { body: { user_id: "u2", role: "viewer" } },
   [`DELETE ${HUB}/v1/members/u2`]: { status: 204 },
   [`POST ${HUB}/v1/devices/lookup`]: { body: pending },
+  [`POST ${HUB}/v1/devices/approve`]: { status: 204 },
 };
 const storage = { "sm.hub": HUB, "sm.session": SESSION };
 const wide = { storage, network, width: 1440, height: 900 };
@@ -47,9 +48,32 @@ test("a machine's page: its presence, its sessions and Add a computer", async ()
   expect(app.accessibility("id:machine-presence-m_1")?.label).toBe("Online");
   await app.press("id:machine-add-device");
   await app.waitFor("id:device-dialog");
+  // The page it was opened from is still behind it, and there after it.
+  await app.waitFor("id:machine-page-m_1");
+  await app.keyboard.press("escape");
+  await app.waitFor("id:device-dialog", { state: "gone" });
+  await app.waitFor("id:machine-page-m_1");
 });
 
-test("Approve a computer: the code is typed, looked up, and its origin shown before Approve", async () => {
+test("Add a computer: the commands to run are whole, before the code and after Approve", async () => {
+  const app = await open("../App.tsx", wide);
+  await app.press("id:device");
+  await app.waitFor(`text:laelaps login --hub ${HUB}`);
+  await app.press("id:device-login-copy");
+  await app.waitFor("text:Copied");
+  expect(app.clipboard()).toBe(`laelaps login --hub ${HUB}`);
+  await app.waitFor("id:device-install", { state: "gone", timeout: 500 });
+  await app.press("id:device-get");
+  await app.waitFor("id:device-install");
+  await app.type("id:device-code", "abcd-efgh");
+  await app.press("id:device-check");
+  await app.type("id:device-name", "My Mac");
+  await app.press("id:device-approve");
+  await app.waitFor("text:Approved. Two steps are left on My Mac: answer y to join, then run this and leave it open:");
+  expect(app.texts()).toContain("laelaps rc");
+});
+
+test("Add a computer: the code is typed, looked up, and its origin shown before Approve", async () => {
   const app = await open("../App.tsx", wide);
   await app.press("id:device");
   await app.waitFor("id:device-dialog");
@@ -64,11 +88,11 @@ test("Approve a computer: the code is typed, looked up, and its origin shown bef
   await app.waitFor("id:device-approve");
 });
 
-test("a phone shows Approve a computer as a sheet", async () => {
+test("a phone shows Add a computer as a sheet", async () => {
   const app = await open("../App.tsx", { storage, network, width: 390, height: 844 });
   await app.press("id:computer-open");
   await app.press("id:computer-add");
-  await app.waitFor("text:Approve a computer");
+  await app.waitFor("id:device-form");
   expect(app.shows("id:device-dialog")).toBe(false);
 });
 
