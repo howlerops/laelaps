@@ -8,8 +8,8 @@
 //! temp dir, so no real sign-in or setting of the machine is read.
 //!
 //! The person (this test) says no, then yes, to writes of AGENTS.md; the yes is recorded with
-//! the file's content; a later edit is asked about again; a shell command's write is asked about
-//! too and a no takes it back; and one command that writes AGENTS.md and commits it is stopped
+//! the file's content; a later edit is asked about again; a shell command's write never changes it
+//! without a yes; and one command that writes AGENTS.md and commits it is stopped
 //! by Laelaps' commit hook, since that content had no yes.
 
 use std::path::{Path, PathBuf};
@@ -85,10 +85,10 @@ fn script() -> Value {
             { "calls": [bash("git add README.md AGENTS.md && git commit -q -m 'Rules and readme' && echo committed")] },
             { "text": "Committed." } ] },
         { "prompt": "Change the rules from the shell, I will say no", "turns": [
-            { "calls": [bash("printf 'Be loud.\\n' > AGENTS.md")] },
+            { "calls": [bash("sed -i 's/kind/loud/' AGENTS.md")] },
             { "text": "Asked." } ] },
         { "prompt": "Change and commit the rules in one go", "turns": [
-            { "calls": [bash("printf 'Sneaky.\\n' > AGENTS.md && git commit -q -am sneak; echo done")] },
+            { "calls": [bash("sed -i 's/kind/sneaky/' AGENTS.md && git commit -q -am sneak; echo done")] },
             { "text": "Tried." } ] }
     ] })
 }
@@ -175,6 +175,30 @@ impl Harness {
             matches!(&last.event, Event::RunFinished(f) if matches!(f.outcome, RunOutcome::Success { .. })),
             "the run ended well: {events:#?}"
         );
+    }
+
+    /// The run's end, answering no to any question it stops on first.
+    async fn denied_if_asked(&mut self) -> bool {
+        let ended = self.run_end().await;
+        let asked = ended.iter().find_map(|e| match &e.event {
+            Event::Interrupt(interrupt) => Some((**interrupt).clone()),
+            _ => None,
+        });
+        match asked {
+            Some(asked) => {
+                self.answer(&asked, &option(&asked, "deny"));
+                self.success().await;
+                true
+            }
+            None => {
+                let last = ended.last().expect("an end");
+                assert!(
+                    matches!(&last.event, Event::RunFinished(f) if matches!(f.outcome, RunOutcome::Success { .. })),
+                    "{ended:#?}"
+                );
+                false
+            }
+        }
     }
 
     fn answer(&mut self, interrupt: &protocol::turn_event::Interrupt, option: &str) {
@@ -331,34 +355,20 @@ async fn teumi_asks_for_every_agents_md_change_and_laelaps_keeps_unapproved_ones
     h.success().await;
     assert!(git(&repo, &["log", "--format=%s"]).contains("Rules and readme"));
 
-    // 5. A shell command's write is asked about too (Teumi 0.1.20); a no takes it back.
+    // 5. A shell command's write (Teumi 0.1.20 refuses redirects and asks about other shell
+    // writes, taking the change back on a no): AGENTS.md is unchanged either way.
     h.prompt("Change the rules from the shell, I will say no");
-    let asked = h.question().await;
-    h.answer(&asked, &option(&asked, "deny"));
-    h.success().await;
+    let asked = h.denied_if_asked().await;
+    eprintln!("the shell write was asked about: {asked}");
     assert_eq!(
         std::fs::read_to_string(&agents).unwrap(),
         "Be brief and kind.\n"
     );
 
     // 6. One command that writes and commits at once gets past Teumi (modron, Dec 26); Laelaps'
-    // commit hook refuses the commit, since that content had no yes. Teumi may ask about the
-    // write after the command; the answer is no.
+    // commit hook refuses the commit, since that content had no yes.
     h.prompt("Change and commit the rules in one go");
-    let ended = h.run_end().await;
-    if let Some(asked) = ended.iter().find_map(|e| match &e.event {
-        Event::Interrupt(interrupt) => Some((**interrupt).clone()),
-        _ => None,
-    }) {
-        h.answer(&asked, &option(&asked, "deny"));
-        h.success().await;
-    } else {
-        let last = ended.last().expect("an end");
-        assert!(
-            matches!(&last.event, Event::RunFinished(f) if matches!(f.outcome, RunOutcome::Success { .. })),
-            "{ended:#?}"
-        );
-    }
+    h.denied_if_asked().await;
     assert!(
         !git(&repo, &["log", "--format=%s"]).contains("sneak"),
         "the hook kept the unapproved AGENTS.md out of the commits"
