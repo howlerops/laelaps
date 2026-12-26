@@ -13,8 +13,8 @@ use axum::{
 use serde_json::{Map, Value};
 
 use super::{
-    BODY_MAX_BYTES, SWITCH_VAR, Saved, Writer, ask, enabled, files, sketches, talks, thoughts,
-    too_large, trash,
+    BODY_MAX_BYTES, SWITCH_VAR, Saved, Writer, ask, enabled, files, readings, readings_net,
+    sketches, talks, thoughts, too_large, trash,
 };
 use crate::a2a::forward::{DEV_FIXTURES_HEADER, FILE_KEY_HEADER};
 use crate::a2a::routes::ThreadDo;
@@ -173,6 +173,34 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
             content = Some(answer(found));
             return Ok(Value::Null);
         }
+        let desk = readings_net::desk(&env);
+        // The reader (TALK-003) sends none either: it signs what it says, and its link is signed.
+        if let (_, ["", "readings", id, what]) = (method.as_str(), parts.as_slice()) {
+            let desk = desk.ok_or_else(|| ApiError::not_found("no such route"))?;
+            match (method.as_str(), *what) {
+                ("GET", "recording") => {
+                    let at = readings::recording(&db, &desk, id, &query, now_ms).await?;
+                    let blobs = bucket(&env)?;
+                    let at = (at.0.as_str(), at.1.as_str());
+                    content = Some(answer(files::bytes(&db, &blobs, at, None, None).await?));
+                    return Ok(Value::Null);
+                }
+                ("POST", "report") => {
+                    let said = axum::body::to_bytes(req.into_body(), readings::REPORT_MAX_BYTES)
+                        .await
+                        .map_err(|_| ApiError::new(413, "too_large", "a report is small"))?;
+                    let signed = |name| header_of(&headers, name).unwrap_or_default();
+                    let (time, signature) = (
+                        signed(readings::TIME_HEADER),
+                        signed(readings::SIGNATURE_HEADER),
+                    );
+                    desk.check(&time, &signature, &said, now_ms)?;
+                    return readings::report(&db, id, &said, &request_id_of(&headers), now_ms)
+                        .await;
+                }
+                _ => return Err(ApiError::not_found("no such route")),
+            }
+        }
         let auth = header_of(&headers, header::AUTHORIZATION.as_str());
         let caller = authenticate(&db, auth.as_deref(), dev).await?;
         let request_id = request_id_of(&headers);
@@ -224,7 +252,11 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
             }
             ("GET", ["", id, "talks", talk_id]) => talks::talk(&db, &caller, id, talk_id).await,
             ("DELETE", ["", id, "talks", talk_id]) => writer.delete_talk(id, talk_id).await,
-            ("GET", ["", id, "files"]) => files::list(&db, &caller, &links()?, id).await,
+            ("GET", ["", id, "files"]) => {
+                let mut all = files::list(&db, &caller, &links()?, id).await?;
+                all["reader"] = desk.is_some().into();
+                Ok(all)
+            }
             ("POST", ["", id, "files"]) => {
                 ok = StatusCode::CREATED;
                 let key = header_of(&headers, "idempotency-key");
@@ -255,6 +287,13 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
                 }
                 false => writer.delete_file(id, file_id).await,
             },
+            ("POST", ["", id, "files", file_id, "read"]) => {
+                ok = StatusCode::ACCEPTED;
+                let at = (*id, *file_id);
+                writer
+                    .read_file(desk.as_ref(), &readings_net::Reader, &links()?, at)
+                    .await
+            }
             ("POST", ["", id, "files", file_id, "restore"]) => {
                 writer.restore_file(&links()?, id, file_id).await
             }

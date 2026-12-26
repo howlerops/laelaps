@@ -119,7 +119,7 @@ impl Signer {
     }
 }
 
-fn decode_hex(text: &str) -> Option<Vec<u8>> {
+pub(crate) fn decode_hex(text: &str) -> Option<Vec<u8>> {
     if text.len() != SIGNATURE_LEN || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }

@@ -22,6 +22,11 @@ preview_urls = false
 # Where the sketch Worker (crates/sketch-worker) opens the sketches of ideas; a local run has its own.
 SKETCH_URL = "http://localhost:8799"
 
+# The clock of the recordings that are being turned into text (TALK-003, crates/hub/src/ideas/readings.rs):
+# it asks the reader again for one that it has gone quiet about. Without a reader it does nothing.
+[triggers]
+crons = ["* * * * *"]
+
 [build]
 # Same steps as the Flow DO Worker's [build] (crates/flows-worker/wrangler.toml); "../a2a-worker"
 # is this directory from crates/hub (scripts/hub-test.sh) and from here (a deploy).
@@ -114,6 +119,13 @@ HUB_PUBLIC_URL = "https://laelaps.howlerops.com"
 IDEAS = "1"
 # Where a sketch opens (IDEA-026): the sketch Worker's own address, never one under the app's domain.
 SKETCH_URL = "https://laelaps-sketch.jacobbeck-dev.workers.dev"
+
+# The reader of recordings (TALK-003, services/talks) is not set up yet: it needs TALKS_URL here, its
+# https address, and the secret TALKS_KEY, the same one the reader has (docs/ops/hub.md). Without
+# them the app offers nothing of it.
+
+[env.production.triggers]
+crons = ["* * * * *"]
 
 [[env.production.durable_objects.bindings]]
 name = "THREAD"

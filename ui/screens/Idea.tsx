@@ -45,6 +45,7 @@ import {
 import { go } from "../store";
 import { Ask, type Hand, handed, sendQuestion } from "./Ask";
 import { IdeaFiles } from "./IdeaFiles";
+import { Recordings, takesRecordings, UploadTalk } from "./Recordings";
 import { Sketches } from "./Sketches";
 import { LastChange, Wording, Wordings } from "./Wordings";
 
@@ -505,7 +506,7 @@ export function Idea(props: { id: string; fresh?: boolean }) {
               </If>
               <Sketches idea={props.id} sketches={sketches()} onShow={() => hand({ say: "Show me" })} onChanged={() => void readTalks().catch(() => {})} onDelete={askSketch} />
               <Thoughts thoughts={thoughts()} onAsk={(t) => hand({ about: t.words.replace(/\s+/g, " ") })} onOpen={(t) => open({ name: "talk", id: t.talk_id })} onDelete={askThought} />
-              <Talks talks={talks()} onOpen={(id) => open({ name: "talk", id })} onPaste={() => open({ name: "paste" })} />
+              <Talks idea={props.id} talks={talks()} onOpen={(id) => open({ name: "talk", id })} onPaste={() => open({ name: "paste" })} />
               <IdeaFiles id={props.id} onAsk={({ id, name }) => hand({ file: { id, name } })} />
             </PaneBody>
           </If>
@@ -656,16 +657,18 @@ function Second(props: { mine: Draft; theirs: IdeaRow; busy: boolean; note: stri
 
 // ---- talks --------------------------------------------------------------------------------------
 
-function Talks(props: { talks: Talk[]; onOpen: (id: string) => void; onPaste: () => void }) {
+function Talks(props: { idea: string; talks: Talk[]; onOpen: (id: string) => void; onPaste: () => void }) {
   return (
     <View testID="idea-talks" class="gap-1 border-t border-border pt-5">
       <View class="flex-row items-center gap-2">
         <SectionLabel class="flex-1">Talks</SectionLabel>
+        <UploadTalk id={props.idea} />
         <Button testID="talk-paste" size={isWide() ? "sm" : "md"} icon="plus" label="Paste a talk" onPress={props.onPaste} />
       </View>
       <If when={props.talks.length === 0}>
-        <Note class="py-2">What people said about it, as text. Paste a transcript or your notes.</Note>
+        <Note class="py-2">{`What people said about it, as text. ${takesRecordings(props.idea) ? "Upload a recording, or paste" : "Paste"} a transcript or your notes.`}</Note>
       </If>
+      <Recordings id={props.idea} />
       <Each of={props.talks} key={(t) => t.id}>
         {(talk) => (
           <BaseButton

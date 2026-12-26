@@ -96,6 +96,14 @@ Since M2B-018 it also binds the hub's Machine DOs (`MACHINE`, `script_name` `sm-
 like `THREAD` left out of `bootstrap`) to reach agents on a runner's own network through its tunnel
 (`laelaps relay add`, tunnel.md §3.9); until the last step of a first deploy those relayed agents fail too.
 
+**Recordings into text (TALK-003).** The A2A Worker sends recordings to the reader (`services/talks`), a
+server of its own, and its cron (every minute) asks again for one the reader has gone quiet about. It is off
+until three things are there: `TALKS_URL` (the reader's `https` address) and `HUB_PUBLIC_URL` in
+`[env.production.vars]` of `crates/a2a-worker/wrangler.toml`, and the secret `TALKS_KEY`, 32 characters or
+more, the same value the reader has:
+`cd crates/a2a-worker && wrangler secret put TALKS_KEY --env production`. Until then the app says that
+recordings can't be turned into text yet.
+
 The agent registry (client-api.md §5.16, M2-004) also runs there. It is the only part of the hub
 that fetches URLs an admin gives: outside agents' cards and key sets, after asking
 `cloudflare-dns.com` (DNS-over-HTTPS) where each name points. Nothing to configure.

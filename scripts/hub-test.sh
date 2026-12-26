@@ -87,6 +87,7 @@ cleanup() {
   if (( flows_scratch_created )); then rm -rf "$FLOWS_DIR/.wrangler"; fi
   if (( a2a_scratch_created )); then rm -rf "$A2A_DIR/.wrangler"; fi
   if (( sketch_scratch_created )); then rm -rf "$SKETCH_DIR/.wrangler"; fi
+  if [[ -n ${A2A_VARS:-} ]]; then rm -f "$A2A_VARS"; fi
   rm -rf "$STATE"
   exit "$status"
 }
@@ -155,6 +156,17 @@ export SIGNIN_EMAIL
 
 PORT=$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
 BASE="http://127.0.0.1:$PORT"
+
+# TALK-003: the ideas test stands in for the reader of recordings, on a port and with a key of this run.
+# --var goes to the hub only, so the A2A Worker reads its own from .dev.vars, which is removed on exit.
+if [[ $name == ideas && $HUB_DEV_FIXTURES == 1 ]]; then
+  [[ ! -e $A2A_DIR/.dev.vars ]] || fail "$A2A_DIR/.dev.vars is there already; move it away for this test"
+  TALKS_TEST_PORT=$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
+  TALKS_TEST_KEY=$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')
+  export TALKS_TEST_PORT TALKS_TEST_KEY
+  A2A_VARS=$A2A_DIR/.dev.vars
+  printf 'TALKS_URL=http://127.0.0.1:%s\nTALKS_KEY=%s\nHUB_PUBLIC_URL=%s\n' "$TALKS_TEST_PORT" "$TALKS_TEST_KEY" "$BASE" >"$A2A_VARS"
+fi
 # M5C-002: wrangler is started by a function so the restart watcher below can start it again on
 # the same port and persist dir. The current pid is kept in $STATE/wrangler.pid. One session runs
 # the three Workers: the hub (first config, on $PORT), sm-hub-flows (the Flow DO the hub binds by

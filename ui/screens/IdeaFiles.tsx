@@ -6,7 +6,7 @@ import { AudioPlayer, cleanup, Image, openUrl, Picker, platform, signal, Text, u
 import { Slider } from "nsh/base";
 import { MAX_BYTES } from "../attachments";
 import { Button, isWide, Meta, Note, SectionLabel } from "../components";
-import { about, clock, type IdeaFile, kindOf, listFiles, teumiReads, thumbnail, type Upload, uploadsOf } from "../ideaFiles";
+import { about, clock, fileFailure, type IdeaFile, isRecording, kindOf, listFiles, readTalk, teumiReads, thumbnail, type Upload, uploadsOf } from "../ideaFiles";
 import { ago, whoOf } from "../ideas";
 import { deleteFile, deleteFileForGood, type Gone, restoreFile, trashFailure } from "../trash";
 import { Trash } from "./Trash";
@@ -100,13 +100,16 @@ function Player(props: { file: IdeaFile }) {
   );
 }
 
-function FileRow(props: { file: IdeaFile; onAsk?: () => void; onDelete: () => void }) {
+function FileRow(props: { file: IdeaFile; onAsk?: () => void; onText?: () => void; onDelete: () => void }) {
   const drawn = signal(true);
   const size = () => (isWide() ? "sm" : "md");
   const buttons = () => (
     <>
       <If when={!!props.onAsk && teumiReads(props.file.mime_type)}>
         <Button testID={`file-ask-${props.file.id}`} variant="ghost" size={size()} label="Ask Teumi" accessibilityLabel={`Ask Teumi about ${props.file.name}`} onPress={() => props.onAsk?.()} />
+      </If>
+      <If when={!!props.onText && isRecording(props.file.mime_type) && !props.file.reading}>
+        <Button testID={`file-text-${props.file.id}`} variant="ghost" size={size()} label="Get its text" accessibilityLabel={`Get the text of ${props.file.name}`} onPress={() => props.onText?.()} />
       </If>
       <Button testID={`file-open-${props.file.id}`} variant="ghost" size={size()} label="Open" accessibilityLabel={`Open ${props.file.name}`} onPress={() => void openUrl(props.file.url).catch(() => {})} />
       <Button testID={`file-delete-${props.file.id}`} variant="ghost" size={size()} label="Delete" accessibilityLabel={`Delete ${props.file.name}`} onPress={props.onDelete} />
@@ -138,7 +141,7 @@ function FileRow(props: { file: IdeaFile; onAsk?: () => void; onDelete: () => vo
   );
 }
 
-function Sending(props: { upload: Upload; again: boolean; onAgain: () => void; onDrop: () => void }) {
+export function Sending(props: { upload: Upload; again: boolean; onAgain: () => void; onDrop: () => void }) {
   return (
     <View testID={`sending-${props.upload.picked.name}`} class={ROW}>
       <View class="flex-1 gap-0.5">
@@ -156,7 +159,8 @@ function Sending(props: { upload: Upload; again: boolean; onAgain: () => void; o
 }
 
 export function IdeaFiles(props: { id: string; onAsk?: (file: IdeaFile) => void }) {
-  const files = signal<IdeaFile[] | null>(null);
+  const sending = uploadsOf(props.id);
+  const { files, reader } = sending;
   const gone = signal<Gone[]>([]);
   const over = signal(false);
   const note = signal("");
@@ -167,14 +171,16 @@ export function IdeaFiles(props: { id: string; onAsk?: (file: IdeaFile) => void 
       if (!alive) return;
       // The same list again draws nothing anew: what plays goes on playing.
       if (JSON.stringify(found.files) !== JSON.stringify(untracked(files))) files.set(found.files);
+      reader.set(found.reader);
       if (JSON.stringify(found.deleted) !== JSON.stringify(untracked(gone))) gone.set(found.deleted);
     } catch {
       // What was read stays; the page itself says when the hub is out of reach.
     }
   };
-  const sending = uploadsOf(props.id);
   sending.onAdded((file) => {
-    if (alive && !untracked(files)?.some((f) => f.id === file.id)) files.set([file, ...(untracked(files) ?? [])]);
+    if (!alive) return;
+    const now = untracked(files) ?? [];
+    files.set(now.some((f) => f.id === file.id) ? now.map((f) => (f.id === file.id ? file : f)) : [file, ...now]);
   });
   void read();
   const timer = setInterval(() => void read(), POLL_MS);
@@ -192,6 +198,16 @@ export function IdeaFiles(props: { id: string; onAsk?: (file: IdeaFile) => void 
     }
     await read();
   };
+  const text = async (file: IdeaFile) => {
+    note.set("");
+    try {
+      await readTalk(props.id, file.id);
+      note.set(`${file.name} is being turned into text. It will be under Talks.`);
+    } catch (error) {
+      note.set(fileFailure(error));
+    }
+    await read();
+  };
   const pick = async () => {
     note.set("");
     try {
@@ -200,6 +216,8 @@ export function IdeaFiles(props: { id: string; onAsk?: (file: IdeaFile) => void 
       note.set("Adding files is not available here.");
     }
   };
+  /** The recordings that go up for their words are shown with the talks (Recordings.tsx). */
+  const list = () => sending.list().filter((u) => !u.talk);
   return (
     <View
       testID="idea-files"
@@ -221,14 +239,17 @@ export function IdeaFiles(props: { id: string; onAsk?: (file: IdeaFile) => void 
       <If when={note()}>
         <Meta testID="files-note">{note()}</Meta>
       </If>
-      <If when={files()?.length === 0 && sending.list().length === 0}>
+      <If when={files()?.length === 0 && list().length === 0}>
         <Note class="py-2">{hint()}</Note>
       </If>
-      <Each of={sending.list()} key={(u) => u.key}>
+      <If when={reader() === false && !!files()?.some((f) => isRecording(f.mime_type))}>
+        <Meta testID="files-no-reader">Recordings can't be turned into text yet. Until then, you can paste the text of one under Talks.</Meta>
+      </If>
+      <Each of={list()} key={(u) => u.key}>
         {(u) => <Sending upload={u()} again={sending.again(u())} onAgain={() => void sending.retry(u())} onDrop={() => sending.drop(u().key)} />}
       </Each>
       <Each of={files() ?? []} key={(f) => f.id}>
-        {(f) => <FileRow file={f()} onAsk={props.onAsk && (() => props.onAsk!(f()))} onDelete={() => void remove(f())} />}
+        {(f) => <FileRow file={f()} onAsk={props.onAsk && (() => props.onAsk!(f()))} onText={reader() ? () => void text(f()) : undefined} onDelete={() => void remove(f())} />}
       </Each>
       <Trash what="file" gone={gone()} onRestore={(file) => restoreFile(props.id, file)} onDelete={(file) => deleteFileForGood(props.id, file)} onChanged={read} />
     </View>
