@@ -10484,3 +10484,33 @@ items:
     verify:
       - 'After a push on main that builds an image: promote-image runs after the dispatched deploy and the new tag is the default'
     evidence: 'Dec 25 22:13Z (PR 153): the push deploy started before the new image was registered, so its promote kept the old default; the dispatched deploy at 22:24Z started no promote, since GitHub starts no workflow_run on an event its own token made.'
+  - id: M7-017
+    title: 'A test-model task: the whole cloud path (start, write, commit, draft PR, sleep, wake, delete) with no model, marked as a test'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: in_progress
+    blocked_on: 'One live run through the hub (from the owner''s Mac session, with his yes); a scriptable test model in Teumi for the AGENTS.md cases (modron)'
+    deps: [M4-014a, M1A-018b]
+    paths:
+      - 'crates/hub/migrations/0058_workspace_test_model.sql'
+      - 'crates/hub/src/db/mod.rs'
+      - 'crates/hub/src/workspaces/create.rs'
+      - 'crates/hub/src/workspaces/repos.rs'
+      - 'crates/hub/src/workspace_do/credential.rs'
+      - 'crates/hub/tests/workspace_repo.rs'
+      - 'crates/runner/src/harness/mod.rs'
+      - 'crates/runner/tests/discovery.rs'
+      - 'ui/hub.ts'
+      - 'ui/store.ts'
+      - 'ui/screens/Session.tsx'
+      - 'docs/specs/client-api.md'
+    acceptance:
+      - 'POST /v1/workspaces (admin) takes test_model true for a Teumi task only (else 400), needs no sign-in or key for it, keeps it on the workspace, and gives SM_TEST_MODEL=1 to its runner at every start and wake; off unless asked'
+      - 'The runner starts Teumi there with TEUMI_DEFAULT_PROVIDER=mock and without sm claude-plan, so no sign-in is read'
+      - 'The app marks such a task "Test model · " in its title wherever it is listed and "(test model)" after its agent'
+    verify:
+      - 'cargo test -p hub --test workspace_repo test_model'
+      - 'cargo test -p runner --test discovery a_test_model_workspace'
+    evidence: 'Coordinator, Dec 25 22:55Z: a test-model switch, off by default, admin only, its tasks clearly marked, to run the built-in demo through the real path. Teumi 0.1.19''s mock provider is its fixed demo (teumi_core::testing::rich_demo_provider: it writes demo-output.txt).'
