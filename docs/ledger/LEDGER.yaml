@@ -10380,28 +10380,6 @@ items:
       - 'image-check: a commit that changes AGENTS.md without a yes is refused'
       - 'cd workers/workspace && npx vitest run test/instructionguard.test.ts'
     evidence: 'Jacob 2026-12-25 19:21Z: "It should require validation but blocked unless approved by the end user" (relayed by the coordinator). Teumi v0.1.19 (tag e15d105, docs/CONFIG.md "Instruction files over ACP"). Not covered: a shell command or MCP tool that writes the file in yolo is not asked first (Teumi PR 129, unreleased), but its change is held at commit and refused at push; an agent that forges git objects; a file given the exact words of another file already in the repo; the delete of a file on a new branch at push (held in the workspace only).'
-  - id: M1A-018d
-    title: 'Teumi 0.1.20 in the image, and the AGENTS.md cases against a real Teumi playing a script'
-    milestone: M1A
-    phase: P4
-    lane: rust
-    owner: worker
-    status: in_progress
-    blocked_on: null
-    deps: [M1A-018c, M4-014e]
-    paths:
-      - 'images/workspace/Dockerfile'
-      - 'crates/sidecar/tests/teumi_scripted.rs'
-      - '.github/workflows/rust.yml'
-      - 'docs/ops/agents-in-workspaces.md'
-      - 'crates/runner/src/harness/mod.rs'
-    acceptance:
-      - 'The image pins Teumi 0.1.20 (tag v0.1.20, commit c1c1e45; tarball sha256 baf61714...)'
-      - 'CI downloads that same pinned release and runs teumi acp --provider mock with TEUMI_MOCK_SCRIPT against the bridge in a no-questions workspace: another file is written with no question; an AGENTS.md write asks, a no writes nothing; a yes writes, the next edit asks again, and the yes is recorded with the final content; the approved content commits through the hook; a shell command''s AGENTS.md write asks and a no takes it back; one command that writes and commits AGENTS.md is stopped by the commit hook'
-    verify:
-      - 'TEUMI_BIN=/path/to/teumi cargo test -p sidecar --test teumi_scripted'
-    evidence: 'Coordinator, Dec 26 01:09Z: Teumi v0.1.20 public, scripted mock provider (docs/MOCK_SCRIPT.md at the tag), shell and MCP writes asked about. Checked at the source: tag v0.1.20 is c1c1e4554e0b594f4f198c3b6a323e7114b18c91; the published .sha256 matches the tarball. Not covered here: a command that also pushes (the Workspace Worker''s push check, M4-014e), hidden or later-started processes, an MCP server writing between its calls.'
-
   - id: M4-015a
     title: 'Delete a task from its own screen: confirm first, its agent stopped, and its own cloud copy removed with it when nothing else uses that copy'
     milestone: M4
@@ -10536,3 +10514,25 @@ items:
       - 'cargo test -p hub --test workspace_repo test_model'
       - 'cargo test -p runner --test discovery a_test_model_workspace'
     evidence: 'Coordinator, Dec 25 22:55Z: a test-model switch, off by default, admin only, its tasks clearly marked, to run the built-in demo through the real path. Teumi 0.1.19''s mock provider is its fixed demo (teumi_core::testing::rich_demo_provider: it writes demo-output.txt).'
+
+  - id: M1A-018d
+    title: 'Teumi 0.1.20 in the image, and the AGENTS.md cases against a real Teumi playing a script'
+    milestone: M1A
+    phase: P4
+    lane: rust
+    owner: worker
+    status: in_progress
+    blocked_on: null
+    deps: [M1A-018c, M4-014e]
+    paths:
+      - 'images/workspace/Dockerfile'
+      - 'crates/sidecar/tests/teumi_scripted.rs'
+      - '.github/workflows/rust.yml'
+      - 'docs/ops/agents-in-workspaces.md'
+      - 'crates/runner/src/harness/mod.rs'
+    acceptance:
+      - 'The image pins Teumi 0.1.20 (tag v0.1.20, commit c1c1e45; tarball sha256 baf61714...)'
+      - 'CI downloads that same pinned release and runs teumi acp --provider mock with TEUMI_MOCK_SCRIPT against the bridge in a no-questions workspace: another file is written with no question; an AGENTS.md write asks, a no writes nothing; a yes writes, the next edit asks again, and the yes is recorded with the final content; the approved content commits through the hook; a shell command''s AGENTS.md write asks and a no takes it back; one command that writes and commits AGENTS.md is stopped by the commit hook'
+    verify:
+      - 'TEUMI_BIN=/path/to/teumi cargo test -p sidecar --test teumi_scripted'
+    evidence: 'Coordinator, Dec 26 01:09Z: Teumi v0.1.20 public, scripted mock provider (docs/MOCK_SCRIPT.md at the tag), shell and MCP writes asked about. Checked at the source: tag v0.1.20 is c1c1e4554e0b594f4f198c3b6a323e7114b18c91; the published .sha256 matches the tarball. Not covered here: a command that also pushes (the Workspace Worker''s push check, M4-014e), hidden or later-started processes, an MCP server writing between its calls.'
