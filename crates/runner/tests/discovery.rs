@@ -218,7 +218,7 @@ fn capabilities_match_the_hello_in_tunnel_spec() {
 
     let caps = serde_json::to_value(harness::capabilities(&found, 32)).unwrap();
 
-    // tunnel.md §3.1 hello, with `features` empty: the runner advertises nothing it does not
+    // tunnel.md §3.1 hello: the runner advertises nothing it does not
     // ship yet.
     assert_eq!(
         caps,
@@ -227,7 +227,7 @@ fn capabilities_match_the_hello_in_tunnel_spec() {
             "harnesses": ["claude", "opencode"],
             "max_sessions": 32,
             "spawn": ["same_dir", "worktree"],
-            "features": []
+            "features": ["workspace_here"]
         })
     );
 }
@@ -874,6 +874,21 @@ fn claude_code_runs_through_the_runner_on_the_owners_config_dir() {
     assert!(!env.iter().any(|(k, _)| k == "ANTHROPIC_API_KEY"));
 }
 
+#[tokio::test]
+async fn the_hello_says_which_teumi_there_is() {
+    let bin = TempDir::new().unwrap();
+    let home = TempDir::new().unwrap();
+    let found = || harness::discover(&path_env(&[bin.path()]), home.path());
+    assert_eq!(harness::teumi_feature(&found()).await, None);
+    stub(bin.path(), "teumi");
+    assert_eq!(harness::teumi_feature(&found()).await, None);
+    write_file(bin.path(), "teumi", "#!/bin/sh\necho teumi 0.1.19\n", 0o755);
+    assert_eq!(
+        harness::teumi_feature(&found()).await.as_deref(),
+        Some("teumi:0.1.19")
+    );
+}
+
 #[test]
 fn teumi_is_found_as_its_native_acp_mode() {
     let bin = TempDir::new().unwrap();
@@ -885,7 +900,17 @@ fn teumi_is_found_as_its_native_acp_mode() {
         summary(&found),
         vec![
             ("codex", "codex-acp".to_owned(), strings(&[])),
-            ("teumi", "teumi".to_owned(), strings(&["acp"])),
+            (
+                "teumi",
+                "teumi".to_owned(),
+                strings(&[
+                    "acp",
+                    "--allow",
+                    "mcp__fleet__idea_read",
+                    "--allow",
+                    "mcp__fleet__idea_read_talk"
+                ])
+            ),
         ]
     );
 }
@@ -1063,14 +1088,23 @@ fn edge_keys_name_providers_and_never_hold_a_key() {
     ] {
         assert!(!EdgeKeys::parse(other).anthropic, "{other}");
     }
-    assert_eq!(EdgeKeys::default(), EdgeKeys { anthropic: false });
+    assert_eq!(
+        EdgeKeys::default(),
+        EdgeKeys {
+            anthropic: false,
+            test_model: false
+        }
+    );
 }
 
 #[test]
 fn with_a_claude_api_key_at_the_edge_omp_and_teumi_run_claude_models_on_it_and_never_on_the_plan() {
     use runner::harness::EdgeKeys;
     use runner::host::HostMode;
-    let key = EdgeKeys { anthropic: true };
+    let key = EdgeKeys {
+        anthropic: true,
+        test_model: false,
+    };
     let placeholder = runner::claude_code::KEY_PLACEHOLDER;
     // Not shaped like a Claude OAuth token (omp's and Teumi's Claude Code path is `sk-ant-oat`).
     assert!(!placeholder.contains("sk-ant"));
@@ -1237,4 +1271,35 @@ fn without_a_key_at_the_edge_omp_and_teumi_keep_their_chatgpt_sign_in() {
         );
         assert!(harness::sandbox_args(name, none).is_empty());
     }
+}
+
+#[test]
+fn a_test_model_workspace_runs_teumi_on_its_test_model_with_no_sign_in_wrapper() {
+    // M7-017: no `sm claude-plan` (no sign-in is read) and TEUMI_DEFAULT_PROVIDER=mock last.
+    let found = Found {
+        harness: "teumi",
+        program: PathBuf::from("/usr/local/bin/teumi"),
+        args: strings(&["acp"]),
+    };
+    let keys = runner::harness::EdgeKeys {
+        anthropic: false,
+        test_model: true,
+    };
+    let cmd = harness::spawn_command_with(
+        runner::host::HostMode::Sandbox,
+        &found,
+        Path::new("/workspace"),
+        keys,
+    );
+    let args: Vec<String> = cmd
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    assert!(!args.iter().any(|a| a == "claude-plan"), "{args:?}");
+    let provider = cmd
+        .get_envs()
+        .filter(|(k, _)| *k == "TEUMI_DEFAULT_PROVIDER")
+        .last()
+        .and_then(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()));
+    assert_eq!(provider.as_deref(), Some("mock"));
 }

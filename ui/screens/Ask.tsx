@@ -1,0 +1,339 @@
+// Ask Teumi (standard §7, IDEA-005): the conversation about an idea, beside its page. The questions
+// go to one task on the person's own computer; its answers, its steps and what it wants to be
+// allowed show here, so nobody has to open the task.
+
+import { cleanup, effect, platform, safeArea, Scroll, signal, Text, untracked, View } from "nsh";
+import { Input } from "nsh/base";
+import { Button, isWide, Meta, Note } from "../components";
+import { StatusDot } from "../components/Status";
+import { Transcript } from "../components/Transcript";
+import { keyLabel, roomForPanel } from "../config/ui";
+import { followTask } from "../follow";
+import { ApiError } from "../hub";
+import { askFailure, askIdea, type AskState, askState, type Idea, keepQuestion, newKey, type Question, typedQuestion } from "../ideas";
+import { go } from "../store";
+import { ideaTool, type Item } from "../transcript";
+import { Approval, type ApprovalDetail, detailOf } from "./Approval";
+
+const POLL_MS = 5000;
+
+/** Sends the question while its box has the focus: the idea's screen owns the Send key, for its own
+ * page and for this. */
+let sendFocused: (() => void) | null = null;
+export const sendQuestion = (): boolean => {
+  sendFocused?.();
+  return sendFocused !== null;
+};
+
+/** Handed over from the page: words to ask about, or a talk to split. The conversation takes it up as
+ * soon as it is there. */
+export type Handed = { about: string } | { split: string };
+export const handed = signal<Handed | null>(null);
+
+export function Ask(props: { idea: Idea; onChanged: () => void }) {
+  const state = signal<AskState | null>(null);
+  const text = signal(typedQuestion(props.idea.id));
+  effect(() => keepQuestion(props.idea.id, text()));
+  const note = signal("");
+  const busy = signal(false);
+  /** What was sent, until it shows in the conversation. */
+  const sent = signal("");
+  let key = newKey();
+  let asked = "";
+  let fresh = false;
+  /** Nothing ever came of the conversation: its computer refused it. The next question starts anew. */
+  let dead = false;
+  let alive = true;
+  let scroller: { scrollTo?: (o: { y?: number; animated?: boolean }) => void } | null = null;
+  cleanup(() => {
+    alive = false;
+  });
+  const look = async () => {
+    try {
+      const now = await askState(props.idea.id);
+      if (!alive) return;
+      const had = untracked(state);
+      // A new conversation waits for its first question.
+      if (fresh) now.thread_id = null;
+      if (JSON.stringify(had) !== JSON.stringify(now)) state.set(now);
+    } catch (error) {
+      if (alive && !untracked(state) && !(error instanceof ApiError && error.status === 401)) note.set(askFailure(error));
+    }
+  };
+  void look();
+  const timer = setInterval(() => void look(), POLL_MS);
+  cleanup(() => clearInterval(timer));
+
+  const online = () => state()?.computer?.presence === "online";
+  const thread = () => state()?.thread_id ?? null;
+  /** Nothing can answer: no conversation yet, and no computer to have one on. */
+  const nowhere = () => !!state() && !thread() && !online();
+  const down = () => scroller?.scrollTo?.({ y: 1e7, animated: true });
+
+  const send = (words = text()) => {
+    const question = words.trim();
+    return question ? put({ text: question }, question) : undefined;
+  };
+  /** `shown` is how it reads in the conversation. */
+  const put = async (what: Question, shown: string) => {
+    if (busy()) return false;
+    // The same question after a lost answer is the same question.
+    const same = JSON.stringify([what, fresh || dead]);
+    if (same !== asked) key = newKey();
+    asked = same;
+    busy.set(true);
+    note.set("");
+    try {
+      const answer = await askIdea(props.idea.id, what, key, fresh || dead);
+      if (!alive) return true;
+      asked = "";
+      fresh = false;
+      dead = false;
+      sent.set(shown);
+      if (text().trim() === shown) text.set("");
+      const now = state();
+      state.set({ thread_id: answer.thread_id, computer: answer.computer, computers: now?.computers ?? [answer.computer] });
+      if (answer.computer.presence !== "online") note.set(`${answer.computer.name} is not connected. Teumi answers when it is.`);
+      down();
+      busy.set(false);
+      return true;
+    } catch (error) {
+      if (alive) note.set(askFailure(error));
+      void look();
+    }
+    busy.set(false);
+    return false;
+  };
+  /** Typed in the frame of a question, which is gone by now: words that don't go through wait in the
+   * box. */
+  const instead = async (words: string) => {
+    if (await send(words)) return;
+    const box = text().trimEnd();
+    if (box === words.trim()) return;
+    text.set(box ? `${box}\n${words}` : words);
+    // The panel may be closed by now.
+    keepQuestion(props.idea.id, text());
+  };
+  const startOver = () => {
+    const now = state();
+    if (!now) return;
+    fresh = true;
+    sent.set("");
+    note.set("");
+    state.set({ ...now, thread_id: null });
+  };
+  effect(() => {
+    const now = handed();
+    // A split waits until it is known where it can go.
+    if (!now || ("split" in now && !state())) return;
+    untracked(() => {
+      handed.set(null);
+      if ("about" in now) text.set(`${text().trim() ? `${text().trimEnd()}\n` : ""}About “${now.about}”: `);
+      else if (nowhere()) note.set("Connect your computer first, then press Split into thoughts again.");
+      else void put({ split: now.split }, "Split this talk into thoughts");
+    });
+  });
+  const mine = () => void send();
+  cleanup(() => {
+    if (sendFocused === mine) sendFocused = null;
+  });
+
+  return (
+    <View testID="ask-panel" class="flex-1">
+      <View class="h-11 flex-row items-center gap-2 px-4">
+        {/* On a screen of its own, the screen's header says it. */}
+        <If when={roomForPanel()}>
+          <Text role="header" class="text-body font-semibold text-foreground">
+            Ask Teumi
+          </Text>
+        </If>
+        <If when={!!state()?.computer}>
+          <View class="flex-1 flex-row items-center gap-1">
+            <StatusDot testID="ask-computer" status={online() ? "online" : "offline"} label={online() ? "Connected" : "Not connected"} />
+            <Meta class="flex-1 truncate">{`on ${state()!.computer!.name}`}</Meta>
+          </View>
+        </If>
+        <If when={!state()?.computer}>
+          <View class="flex-1" />
+        </If>
+        <If when={!!thread()}>
+          <Button testID="ask-fresh" variant="ghost" size="sm" label="Start over" onPress={startOver} />
+        </If>
+      </View>
+      <Scroll testID="ask-scroll" class="flex-1" ref={(r: unknown) => (scroller = r as typeof scroller)}>
+        <View class="gap-4 p-4">
+          <If when={!thread() && !nowhere() && !!state()}>
+            <Note testID="ask-empty">Ask about the page, have it changed, or think out loud. Teumi has the page and its talks. It asks you before it changes anything, unless you told it not to on that computer.</Note>
+          </If>
+          <If when={nowhere()}>
+            <NoComputer known={(state()?.computers.length ?? 0) > 0} />
+          </If>
+          <Each of={thread() ? [thread()!] : []} key={(id) => id}>
+            {(id) => <Conversation id={id()} sent={sent()} idea={props.idea} onChanged={props.onChanged} onSay={(words) => void instead(words)} onNew={down} onDead={(is) => (dead = is)} />}
+          </Each>
+        </View>
+      </Scroll>
+      <View class="gap-1 px-3 pt-2" style={{ paddingBottom: 10 + (isWide() ? 0 : safeArea().bottom) }}>
+        <View
+          onFocusIn={() => (sendFocused = mine)}
+          onFocusOut={() => {
+            if (sendFocused === mine) sendFocused = null;
+          }}
+          class="gap-1 rounded-md bg-raised px-3 py-2"
+        >
+          <View class="flex-row items-start">
+            <Text class="w-5 pt-px font-mono text-row leading-[1.5] text-attention max-wide:text-input">❯</Text>
+            <Input
+              testID="ask-text"
+              multiline
+              value={text()}
+              onChange={(e: { value: string }) => text.set(e.value)}
+              placeholder="Ask about this idea"
+              accessibilityLabel="Ask about this idea"
+              class="max-h-40 min-h-6 flex-1 text-body leading-[1.5] text-foreground placeholder:text-muted-foreground max-wide:text-input"
+            />
+          </View>
+          <View class="flex-row items-center gap-1">
+            <View class="flex-1" />
+            <If when={platform.desktop}>
+              <Text class="font-mono text-label text-muted-foreground">{`${keyLabel("session.send")} to send`}</Text>
+            </If>
+            <Button testID="ask-send" variant="primary" size={isWide() ? "sm" : "md"} label="Ask" disabled={busy() || !text().trim() || nowhere()} onPress={() => void send()} />
+          </View>
+        </View>
+        <If when={note()}>
+          <Meta testID="ask-note" class="px-1">
+            {note()}
+          </Meta>
+        </If>
+      </View>
+    </View>
+  );
+}
+
+/** The two steps to a computer that can answer. */
+function NoComputer(props: { known: boolean }) {
+  return (
+    <View testID="ask-nowhere" class="gap-3 rounded-md border-2 border-attention p-4">
+      <View class="gap-1">
+        <Text class="text-body font-semibold text-foreground max-wide:text-input">Teumi answers from your own computer</Text>
+        <Text class="text-row leading-[1.45] text-muted-foreground">
+          {props.known ? "Yours is not connected right now. In a terminal on it, run this and leave it open:" : "Add yours once. After that, this keeps it connected while it runs:"}
+        </Text>
+      </View>
+      <View class="rounded-sm bg-card px-3 py-2">
+        <Text class="font-mono text-row text-foreground">laelaps rc</Text>
+      </View>
+      <If when={!props.known}>
+        <Button testID="ask-add-computer" class="self-start" label="Add a computer" onPress={() => go({ name: "device", code: "" })} />
+      </If>
+    </View>
+  );
+}
+
+function Conversation(props: { id: string; sent: string; idea: Idea; onChanged: () => void; onSay: (words: string) => void; onNew: () => void; onDead: (is: boolean) => void }) {
+  const task = followTask(props.id);
+  const items = () => task.model().items;
+  const questions = () => items().filter((item) => item.kind === "interrupt" && !item.outcome && (item.options ?? []).length > 0);
+  const toolOf = (interrupt: Item) => items().find((item) => item.kind === "tool" && item.key === interrupt.toolCallId);
+  const started = () => items().some((item) => item.kind === "run");
+  const running = () => task.model().task !== null && questions().length === 0;
+  /** Asked, and not in the conversation yet. */
+  const waiting = () => !!props.sent && !items().some((item) => item.kind === "user" && item.text === props.sent);
+  const note = signal("");
+  const stopping = signal(false);
+
+  // The page is read again the moment the agent has saved it.
+  const saves = () => items().filter((item) => ideaTool(item)?.writes && item.status === "completed").length;
+  let seen = 0;
+  effect(() => {
+    const now = saves();
+    if (now > seen && task.state() === "live") untracked(props.onChanged);
+    seen = now;
+  });
+  effect(() => {
+    items().length;
+    questions().length;
+    untracked(props.onNew);
+  });
+  effect(() => {
+    const ends = items().filter((item) => item.kind === "run");
+    // A question that never got to its computer, which then knows nothing of the conversation: refused
+    // (the hub names that run, machines/driver.rs), or stopped before it was taken (threads/core.rs).
+    const never = (run: Item) => run.key.startsWith("run_failed_") || run.message === "cancelled before the runner started the task";
+    props.onDead(ends.length > 0 && ends.every(never) && items().at(-1)?.kind === "run");
+  });
+  const stop = async () => {
+    const id = task.model().task;
+    if (!id || stopping()) return;
+    stopping.set(true);
+    try {
+      await task.stop(id);
+      note.set("");
+    } catch {
+      note.set("Couldn't stop it. Try again.");
+    }
+    stopping.set(false);
+  };
+  return (
+    <View testID="ask-conversation" class="gap-4">
+      <If when={task.state() === "gone"}>
+        <Note testID="ask-gone">This conversation was deleted. Your next question starts a new one.</Note>
+      </If>
+      <Transcript items={items()} running={running() && started()} agent="Teumi" />
+      <If when={waiting()}>
+        <View testID="ask-sent" class="border-l-4 border-attention bg-raised py-3 pl-3 pr-4 max-wide:-mx-4">
+          <Text class="text-body font-medium leading-[1.5] text-foreground max-wide:text-input">{props.sent}</Text>
+        </View>
+      </If>
+      <If when={task.model().task !== null && !started() && task.state() === "live"}>
+        <Meta testID="ask-starting">Starting Teumi on your computer…</Meta>
+      </If>
+      <Each of={questions().slice(0, 1)} key={(item) => item.key}>
+        {(item) => {
+          const question = untracked(item);
+          return (
+            <Approval
+              threadId={props.id}
+              interruptId={question.key}
+              title={question.title ?? "Teumi asks"}
+              options={question.options ?? []}
+              detail={untracked(() => permission(question, toolOf(question), props.idea))}
+              onInstead={props.onSay}
+            />
+          );
+        }}
+      </Each>
+      <If when={running()}>
+        <Button testID="ask-stop" variant="ghost" size="sm" class="self-start" label="Stop" disabled={stopping()} onPress={() => void stop()} />
+      </If>
+      <If when={note()}>
+        <Meta>{note()}</Meta>
+      </If>
+    </View>
+  );
+}
+
+/** What a yes means, for the tools of an idea in its own words; for anything else as in a task. The
+ * step counts only when it is the one that is asked about: Teumi up to 0.1.18 can give a question the
+ * id of an earlier step. */
+export function permission(interrupt: Item, step: Item | undefined, idea: Idea): ApprovalDetail {
+  const tool = step?.title === interrupt.title ? step : undefined;
+  const ours = tool && ideaTool(tool);
+  if (!ours) return detailOf(interrupt, tool, "on your computer");
+  if (!ours.writes) return { ask: ours.ask, risk: "It only reads. Nothing changes.", plain: true };
+  const { thoughts, body, title } = tool.args ?? {};
+  if (ours.what !== "the page") {
+    const message = Array.isArray(thoughts) ? `${thoughts.length} of them, word for word from the talk.` : undefined;
+    return { ask: ours.ask, message, risk: "You can delete any of them after.", plain: true };
+  }
+  // Teumi cuts a long text, and says so at its end: half a page would read as if the rest was deleted.
+  const whole = typeof body === "string" && !/ \[\+\d+ chars\]$/.test(body);
+  return {
+    ask: ours.ask,
+    plain: true,
+    message: typeof title === "string" && title.trim() !== idea.title ? `And its title, to “${title.trim()}”.` : undefined,
+    diff: whole ? { path: idea.title, oldText: idea.body ?? "", newText: body } : null,
+    risk: `${whole ? "" : "You see the new page once it's saved. "}The page as it was stays in Earlier wordings.`,
+  };
+}

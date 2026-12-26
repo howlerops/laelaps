@@ -81,7 +81,7 @@ pub use self::io::{
     CommandFailure, CommandFeed, CommandSource, EventSink, IncomingCommand, MemoryCommands,
     MemorySink, Origin, SinkError, SinkItem,
 };
-pub use self::permission::auto_answer;
+pub use self::permission::{INSTRUCTION_FILES, auto_answer, instruction_write};
 use crate::acp::client::{AcpClient, ClientError, Transport};
 use crate::acp::reattach::Reattacher;
 use crate::store::{Store, StoreError};
@@ -152,6 +152,10 @@ pub struct Config {
     /// How user file parts are fetched and stored (see [`files`]). Defaults to the production
     /// policy; only a `test-support` build can construct the loopback one.
     pub file_policy: files::FilePolicy,
+    /// Where a yes to an AGENTS.md or CLAUDE.md write is recorded (M4-014e), for the task's
+    /// commit and the image's commit hook: [`crate::repo::instructions::APPROVALS_FILE`] in a
+    /// cloud workspace, none elsewhere.
+    pub instruction_approvals: Option<PathBuf>,
 }
 
 impl Config {
@@ -174,6 +178,7 @@ impl Config {
             initial_mode: None,
             auto_approve: false,
             file_policy: files::FilePolicy::default(),
+            instruction_approvals: None,
         }
     }
 
@@ -227,6 +232,11 @@ struct PendingApproval {
     task_id: String,
     reply: oneshot::Sender<RequestPermissionResponse>,
     expires_at_ms: u64,
+    /// A permission request (not a form): its reply closes when the agent withdraws it.
+    permission: bool,
+    /// For a write to AGENTS.md or CLAUDE.md: the file, absolute, the options that allow it, and
+    /// the tool call that writes it.
+    instruction: Option<(PathBuf, Vec<String>, String)>,
 }
 
 /// A `prompt` or `dispatch`, normalised.
@@ -270,6 +280,9 @@ pub struct Bridge<S: EventSink, C: CommandSource> {
     /// ACP session id → thread id.
     by_session: HashMap<String, String>,
     approvals: HashMap<String, PendingApproval>,
+    /// M4-014e: instruction-file writes the person allowed, waiting for the agent to make them:
+    /// `(thread_id, tool_call_id, absolute path)`. Recorded with their new content's blob id.
+    allowed_writes: Vec<(String, String, PathBuf)>,
     /// Keys applied by this process and not yet recorded by the store (see [`AppliedKeys`]).
     applied: AppliedKeys,
 }
@@ -415,6 +428,7 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
             threads: HashMap::new(),
             by_session: HashMap::new(),
             approvals: HashMap::new(),
+            allowed_writes: Vec::new(),
             applied: AppliedKeys::default(),
         }
     }

@@ -292,7 +292,7 @@ pub async fn env_value(
 ) -> Result<RunnerPlan, ApiError> {
     let rows = db
         .query(
-            "SELECT repos, pending_task, launch_thread_id FROM workspaces \
+            "SELECT repos, pending_task, launch_thread_id, test_model FROM workspaces \
              WHERE id = ? AND org_id = ? AND kind = 'cloud'",
             &[workspace_id.into(), org_id.into()],
         )
@@ -313,6 +313,7 @@ pub async fn env_value(
     Ok(RunnerPlan {
         repos: text("repos").filter(|text| text != "[]"),
         launch_thread,
+        test_model: super::login::flag(row.get("test_model")),
     })
 }
 
@@ -321,4 +322,9 @@ pub async fn env_value(
 pub struct RunnerPlan {
     pub repos: Option<String>,
     pub launch_thread: Option<String>,
+    /// M7-017: its Teumi tasks run on Teumi's built-in test model (`SM_TEST_MODEL=1`).
+    pub test_model: bool,
 }
+
+/// The runner's variable for [`RunnerPlan::test_model`].
+pub const TEST_MODEL_ENV: &str = "SM_TEST_MODEL";

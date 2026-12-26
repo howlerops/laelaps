@@ -389,6 +389,18 @@ impl Router {
                     format!("workspace {} is not a directory", requested.display()),
                 ));
             }
+            // A task about an idea asks for ".", the folder `laelaps rc` runs in (IDEA-005); agents
+            // take only absolute paths.
+            let requested = if requested.is_absolute() {
+                requested
+            } else {
+                requested.canonicalize().map_err(|error| {
+                    (
+                        CommandErrorCode::Invalid,
+                        format!("workspace {}: {error}", requested.display()),
+                    )
+                })?
+            };
             self.admit(&requested).await?;
             let mode = workspace
                 .spawn
@@ -727,13 +739,22 @@ impl Router {
         let mut config = Config::new(self.ctx.machine_id.clone(), found.harness, cwd.clone());
         // The effective mode is in force before the first prompt (the bridge fails the task if
         // the agent does not take it). `default` is what an agent starts in.
-        if mode != PermissionMode::Default {
+        // M4-014e: bypassPermissions stays the bridge's own: the agent stays in its default, so
+        // it asks, and the bridge answers every request but a write to an instruction file
+        // (AGENTS.md, CLAUDE.md), which the person allows. An agent told to bypass would ask
+        // nothing, that write included.
+        if mode != PermissionMode::Default && mode != PermissionMode::BypassPermissions {
             config.initial_mode = Some(mode.as_str().to_owned());
         }
         // M4-014a: bypassPermissions asks no one, whichever agent runs: the bridge answers its
-        // permission requests with their allow option (an agent with that mode also gets it).
+        // permission requests with their allow option.
         config.auto_approve = mode == PermissionMode::BypassPermissions;
         config.file_policy = self.ctx.file_policy.clone();
+        // M4-014e: in a cloud workspace a yes to an AGENTS.md or CLAUDE.md write is recorded,
+        // for the task's commit and the image's commit hook.
+        if crate::host::mode() == crate::host::HostMode::Sandbox {
+            config.instruction_approvals = Some(sidecar::repo::instructions::APPROVALS_FILE.into());
+        }
         // http / sse servers need the agent's `mcp_capabilities`, known after `initialize`.
         let home = self.ctx.home.clone();
         let mcp_cwd = cwd.clone();

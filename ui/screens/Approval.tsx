@@ -17,7 +17,7 @@ const isLong = (command: string) => command.length > 300 || command.split("\n").
 
 /** What the frame shows about the request: its question, the tool call's command or diff, and what
  * a yes means. */
-export type ApprovalDetail = { ask?: string; command?: string | null; diff?: Diff | null; risk?: string; danger?: boolean; message?: string };
+export type ApprovalDetail = { ask?: string; command?: string | null; diff?: Diff | null; risk?: string; danger?: boolean; message?: string; /** The question says it all: the agent's own name for the step stays out. */ plain?: boolean };
 
 /** What a yes lets the agent do, from the tool call's kind; `where` is where it works, in words
  * ("in this task's own copy", "on macbook"). */
@@ -31,6 +31,22 @@ export function detailOf(interrupt: Item, tool: Item | undefined, where: string)
   let ask: string | undefined;
   let risk = "It waits here until you answer.";
   let danger = false;
+  // M4-014e: AGENTS.md and CLAUDE.md steer every later task in the repo; a no-questions
+  // workspace still asks for each change, and no answer is a no.
+  const steering = [...(tool?.paths ?? []), ...(tool?.diffs ?? []).map((d) => d.path)].find((p) =>
+    /(^|[\\/])(agents|claude)\.md$/i.test(p),
+  );
+  if (steering && kind !== "read") {
+    const name = steering.split(/[\\/]/).pop() ?? steering;
+    return {
+      ask: `Let the agent change ${name}?`,
+      command,
+      diff,
+      risk: `${name} guides every later task in this repo. Nothing is written without your yes, and no answer in 10 minutes is a no.`,
+      danger: false,
+      message: interrupt.message,
+    };
+  }
   if (kind === "execute") {
     danger = /\b(rm|sudo|chmod|chown|dd|mkfs|drop|truncate|deploy|push|reset)\b/i.test(command ?? "");
     ask = "Run this command?";
@@ -124,7 +140,7 @@ export function Approval(props: {
           </Text>
         </Scroll>
       </If>
-      <If when={!!props.detail?.ask && !props.detail?.command && !props.detail?.diff}>
+      <If when={!!props.detail?.ask && !props.detail?.command && !props.detail?.diff && !props.detail?.plain}>
         <Text class="font-mono text-row leading-[1.5] text-foreground">{props.title}</Text>
       </If>
       <If when={!props.detail?.command && props.detail?.diff}>

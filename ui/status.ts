@@ -2,6 +2,7 @@
 // here, so the hub's thread and presence states map to the same six words everywhere.
 
 import type { Machine, ThreadRow, Workspace } from "./hub";
+import { ideaWaits } from "./transcript";
 
 export type Status = "needs_you" | "working" | "idle" | "done" | "failed" | "stopped" | "online" | "offline";
 
@@ -82,7 +83,7 @@ export function statusLine(thread: ThreadRow): string {
   const status = threadStatus(thread);
   if (status === "needs_you") {
     const first = (thread.pending_interrupts ?? [])[0];
-    return first?.title ? first.title : "Waiting for you";
+    return ideaWaits(first?.title) ?? (first?.title || "Waiting for you");
   }
   return STATUS[status].label;
 }

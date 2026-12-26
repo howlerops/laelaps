@@ -3,6 +3,7 @@
 // same against FakeSandbox and the real sandbox.
 
 import { answerExpiry, placeholderOf, readTokenBody, refusal, stripTokens, withRefreshToken, workspaceIdOf, type BorrowCheck } from "./borrow";
+import { TREE_SCRIPT } from "./instructionguard";
 import { keyShaped, type Outbound } from "./outbound";
 import { SandboxPortError, type SandboxPort } from "./port";
 import { parseTerminal, TERMINAL_CWD, TERMINAL_USER, terminalEnv, type PortTerminal } from "./terminal";
@@ -918,6 +919,20 @@ export class WorkspaceCore {
     // A new sign-in in the terminal: never lend an answer of the old one again.
     this.borrowCache = undefined;
     if (this.port.running) await this.lookForLogins().catch(() => undefined);
+  }
+
+  /**
+   * M4-014e, for the outbound handler's push check only: the AGENTS.md and CLAUDE.md files in the
+   * tree of pushed commit `sha` (from the clone that has it) and the runner's list of approved
+   * contents, as instructionguard.ts's TREE_SCRIPT prints them. Not on the HTTP surface, and it
+   * does not count as activity.
+   */
+  async instructionTree(sha: string): Promise<string> {
+    if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error("not a commit id");
+    if (!this.port.running) throw new Error("the workspace is not running");
+    const out = await this.port.exec(["sh", "-c", TREE_SCRIPT, "sh", sha], {});
+    if (out.exitCode !== 0) throw new Error(`listing the pushed files exited ${out.exitCode}`);
+    return out.stdout;
   }
 
   /**
