@@ -2,7 +2,7 @@
 
 _Rewritten by `scripts/ledger-status.py` on every ledger commit._
 
-done 338/401 (61 dropped) · in-flight M4-001c, M4-008b, M4-008c, M2-003g, UX-001, UX-002, UX-003, UX-005, M7-016, UX-004, UX-006, UX-006b, UX-006c, UX-006e, M7-018, M4-014e, M7-017 · blocked 7 (human: M0-014, M0-020, M2B-020, M6-002, M2-003h, M7-005a) · attempts 179/400
+done 338/401 (61 dropped) · in-flight M4-001c, M4-008b, M4-008c, M2-003g, UX-001, UX-002, UX-003, UX-005, M7-016, UX-004, UX-006, UX-006b, UX-006c, UX-006e, M4-014e, M7-017, M7-018 · blocked 7 (human: M0-014, M0-020, M2B-020, M6-002, M2-003h, M7-005a) · attempts 179/400
 
 Goal **cloud-only** (docs/goals/cloud-only.md): M4-002 ✓ → M1A-010 ✓ → M4-004 todo → M1A-010b ✓ → M4-003 ✓ → M6-001 ✓ → M6-001b ✓ → M1A-012 ✓ → M1A-011 todo → M4-008b review → M4-008c review → M4-007b ✓ → M7-012a ✓ → M4-009a ✓ → M4-009b ✓ → M4-009c ✓ → M7-012 todo
 
@@ -68,9 +68,9 @@ Goal **cloud-only** (docs/goals/cloud-only.md): M4-002 ✓ → M1A-010 ✓ → M
 | UX-006b | worker | rust | review | Rename to Laelaps, stage 2: laelaps.howlerops.com as an extra custom domain on the hub, and a Laelaps sending address |
 | UX-006c | worker | rust | review | Rename to Laelaps, stage 3: the internal names a person meets (Keychain service, credential and session files, the UI folder, LAELAPS_UI_* variables, palette key, usage text), each with a migration |
 | UX-006e | worker | client | review | The final Laelaps mark: the owner's sitting wolfhound sprite (16 × 16, 8 × 8, 6 × 2 badge) in the sidebar, on the sign-in card, as the web icons and as the terminal badge |
-| M7-018 | worker | ui | in_progress | A task's page always names its step, with a time limit for each and a way to try again |
 | M4-014e | worker | rust | in_progress | No questions, but a write to AGENTS.md or CLAUDE.md is the person's to allow, and an unapproved change stays out of the task's commit |
 | M7-017 | worker | rust | in_progress | A test-model task: the whole cloud path (start, write, commit, draft PR, sleep, wake, delete) with no model, marked as a test |
+| M7-018 | worker | ui | in_progress | A task's page always names its step, with a time limit for each and a way to try again |
 
 ## P5 open items
 
