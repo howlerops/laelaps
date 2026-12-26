@@ -69,7 +69,7 @@ const says = (app: App, words: string) => app.waitUntil(() => app.texts().some((
 /** What was asked of the speaker is known headless only. */
 const heardOf = (app: App) => {
   try {
-    return app.audio().map((c) => ({ ...c }) as { command: string; src: string; value?: unknown });
+    return app.audio().map((c) => ({ ...c }) as { command: string; src: string; position?: number | null });
   } catch (error) {
     if ((error as { code?: string }).code === "ERR_NSH_TEST_UNSUPPORTED") return null;
     throw error;
@@ -85,17 +85,89 @@ test("a sentence is found in the talk whatever letters come before it", () => {
   expect(!!thoughtIn([thought], all[0], all[3])).toBe(true);
 });
 
-test("a thought is heard from where it was said to where it ends", async () => {
+/** Where the sound was sent to, and what it was told last. */
+const sentTo = (app: App) => heardOf(app)!.filter((c) => c.command === "seek").at(-1)?.position;
+const last = (app: App) => heardOf(app)!.at(-1)?.command;
+
+test("a thought is heard from where it was said, one voice at a time", async () => {
   const { app } = await start();
   if (!heardOf(app)) return;
   await app.press("id:thought-hear-ih_1");
-  console.log(JSON.stringify(heardOf(app)));
+  await says(app, "Pause");
+  expect(heardOf(app)!.find((c) => c.command === "open")!.src).toBe(`${IDEA}/files/idf_1/content?exp=1&sig=a`);
+  expect(sentTo(app)).toBe(0);
+  await app.press("id:thought-hear-ih_1");
+  expect(last(app)).toBe("pause");
+  await says(app, "Hear it");
+  await app.press("id:thought-hear-ih_1");
+  await app.waitUntil(() => last(app) === "resume");
+  // The file's own player starts: one voice at a time.
+  await app.press("id:file-play-idf_1");
+  await says(app, "Hear it");
+  expect(heardOf(app)!.some((c) => c.command === "close")).toBe(true);
+  await app.press("id:thought-hear-ih_1");
+  await app.waitUntil(() => app.texts().includes("Play"));
 });
 
-test("a sentence plays, and it and the next one are kept as a thought", async () => {
-  const { app, state } = await start();
+for (const size of [undefined, { width: 390, height: 844 }]) {
+  test(`${size ? "phone" : "wide"}: a sentence plays, and it and the next one are kept as a thought`, async () => {
+    const { app, state } = await start({ size });
+    if (!heardOf(app)) return;
+    await app.press("id:thought-open-ih_1");
+    await says(app, "Press a sentence to hear it, or to keep it as a thought.");
+    await app.press("text:你好吗？");
+    await app.waitFor("id:talk-bar");
+    expect(sentTo(app)).toBe(9.7);
+    await says(app, "0:09 / 1:00");
+    await app.press("id:talk-play");
+    expect(last(app)).toBe("pause");
+    await app.press("id:talk-play");
+    expect(last(app)).toBe("resume");
+    await app.press("id:talk-more");
+    state.full = true;
+    await app.press("id:talk-keep");
+    await says(app, "Some of this is a thought already.");
+    state.full = false;
+    await app.press("id:talk-keep");
+    await says(app, "Kept. It's under Thoughts, on the idea's page.");
+    expect(state.marked).toEqual([{ talk: "it_1", from: 2, to: 3 }, { talk: "it_1", from: 2, to: 3 }]);
+    expect(app.shows("id:talk-keep")).toBe(false);
+    await says(app, "2 thoughts so far");
+    await app.press("text:Héllo there.");
+    await says(app, "This is a thought already.");
+    expect(sentTo(app)).toBe(0);
+    await app.press("id:talk-close");
+    expect(app.shows("id:talk-bar")).toBe(false);
+    expect(last(app)).toBe("close");
+    // Leaving the talk ends its sound too.
+    await app.press("text:We build it.");
+    await app.waitUntil(() => last(app) === "resume");
+    expect(sentTo(app)).toBe(29.7);
+    await app.press("id:back");
+    await app.waitUntil(() => last(app) === "close");
+    await app.waitFor("id:thought-ih_2");
+  });
+}
+
+test("a pasted talk has no sound, and its sentences are kept all the same", async () => {
+  const { app, state } = await start({ heard: false });
+  expect(app.shows("id:thought-hear-ih_1")).toBe(false);
   await app.press("id:thought-open-ih_1");
-  await says(app, "Press a sentence to hear it, or to keep it as a thought.");
-  await app.press("text:你好吗？");
-  console.log(JSON.stringify(heardOf(app)), JSON.stringify(app.texts()), state.marked.length);
+  await says(app, "Press a sentence to keep it as a thought.");
+  if (!heardOf(app)) return;
+  await app.press("text:Now what?");
+  await app.waitFor("id:talk-keep");
+  expect(app.shows("id:talk-play")).toBe(false);
+  await app.press("id:talk-keep");
+  await app.waitUntil(() => state.marked.length === 1);
+  expect(state.marked).toEqual([{ talk: "it_1", from: 3, to: 3 }]);
+});
+
+test("an MP3 says that it may be off", async () => {
+  const { app } = await start({ mime: "audio/mpeg" });
+  if (!heardOf(app)) return;
+  await app.press("id:thought-open-ih_1");
+  await says(app, "Press a sentence to hear it");
+  await app.press("text:Now what?");
+  await says(app, "With an MP3 it may start some seconds off.");
 });
