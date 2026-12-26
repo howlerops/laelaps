@@ -40,9 +40,10 @@ impl Marks {
     }
 }
 
-/// The marks of the talks of an idea that came of a recording, by the talk's id.
+/// The marks of the talks of an idea that came of a recording and have thoughts, by the talk's id.
 pub async fn of_idea(db: &impl Db, id: &str) -> Result<HashMap<String, Marks>, ApiError> {
-    let sql = "SELECT talk_id, marks FROM idea_readings WHERE idea_id = ? AND talk_id IS NOT NULL";
+    let sql = "SELECT r.talk_id, r.marks FROM idea_readings r WHERE r.idea_id = ? AND EXISTS \
+         (SELECT 1 FROM idea_thoughts h WHERE h.talk_id = r.talk_id AND h.deleted_at_ms IS NULL)";
     by_talk(db.query(sql, &[id.into()]).await.map_err(failed)?)
 }
 
@@ -56,6 +57,13 @@ fn by_talk(rows: Vec<crate::db::Row>) -> Result<HashMap<String, Marks>, ApiError
         .collect()
 }
 
+/// The marks of one talk; none if nobody recorded it.
+pub async fn of_talk(db: &impl Db, talk_id: &str) -> Result<Marks, ApiError> {
+    let sql = "SELECT talk_id, marks FROM idea_readings WHERE talk_id = ?";
+    let found = by_talk(db.query(sql, &[talk_id.into()]).await.map_err(failed)?)?;
+    Ok(found.into_values().next().unwrap_or_default())
+}
+
 /// `GET /v1/ideas/{id}/talks/{talk_id}`: a talk with its words, and its `sentences` as `[start, end,
 /// from_ms, to_ms]`: the bytes of its text (UTF-8), and when they were said, or `null` twice.
 pub async fn talk(
@@ -65,9 +73,7 @@ pub async fn talk(
     talk_id: &str,
 ) -> Result<Value, ApiError> {
     let mut talk = talks::talk(db, caller, id, talk_id).await?;
-    let sql = "SELECT talk_id, marks FROM idea_readings WHERE talk_id = ?";
-    let marks = by_talk(db.query(sql, &[talk_id.into()]).await.map_err(failed)?)?;
-    let marks = marks.into_values().next().unwrap_or_default();
+    let marks = of_talk(db, talk_id).await?;
     let at = |byte: usize| i64::try_from(byte).unwrap_or(i64::MAX);
     let sentences: Vec<Value> = speech::sentences(talk["body"].as_str().unwrap_or_default())
         .into_iter()

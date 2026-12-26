@@ -34,9 +34,9 @@ function Player(props: { file: IdeaFile }) {
     playing.set(false);
   };
   cleanup(stop);
-  // One voice at a time.
+  // One voice at a time, and none while the microphone listens.
   effect(() => {
-    if (hearing()?.state !== "loading" || !untracked(playing)) return;
+    if ((hearing()?.state !== "loading" && !recording()) || !untracked(playing)) return;
     player?.pause();
     playing.set(false);
   });
@@ -77,7 +77,7 @@ function Player(props: { file: IdeaFile }) {
   return (
     <View class="gap-1">
       <View class="flex-row items-center gap-3">
-        <Button testID={`file-play-${props.file.id}`} size={isWide() ? "sm" : "md"} label={playing() ? "Pause" : "Play"} accessibilityLabel={`${playing() ? "Pause" : "Play"} ${props.file.name}`} onPress={() => void press()} />
+        <Button testID={`file-play-${props.file.id}`} size={isWide() ? "sm" : "md"} label={playing() ? "Pause" : "Play"} accessibilityLabel={`${playing() ? "Pause" : "Play"} ${props.file.name}`} disabled={!!recording()} onPress={() => void press()} />
         <If when={length() > 0}>
           <Slider
             testID={`file-seek-${props.file.id}`}

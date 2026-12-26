@@ -189,14 +189,33 @@ impl<D: Db> Writer<'_, D> {
             &[json!({ "from": body.get("from"), "to": body.get("to") })],
         )?;
         let (start, end) = picked[0];
-        // A deleted one stays, so that no agent brings it back, but it does not stand in a person's way.
-        // Of one that starts here there can be no second row.
-        let sql = "DELETE FROM idea_thoughts \
-             WHERE talk_id = ? AND start_byte = ? AND deleted_at_ms IS NOT NULL";
-        let at = i64::try_from(start).unwrap_or(i64::MAX);
-        let params = [talk_id.into(), at.into()];
-        self.db.execute(sql, &params).await.map_err(failed)?;
-        self.keep(id, talk_id, words, &picked, None).await?;
+        let at = |byte: usize| i64::try_from(byte).unwrap_or(i64::MAX);
+        // A deleted one stays, so that no agent brings it back, but it does not stand in a person's way:
+        // the new one takes its place, and what it had after that stays deleted.
+        let sql = "SELECT end_byte, deleted_by, deleted_at_ms FROM idea_thoughts \
+             WHERE talk_id = ? AND start_byte = ? AND end_byte > ? AND deleted_at_ms IS NOT NULL";
+        let params = [talk_id.into(), at(start).into(), at(end).into()];
+        let longer = self.db.query(sql, &params).await.map_err(failed)?;
+        let added = self.keep(id, talk_id, words, &picked, None).await?;
+        if let Some(gone) = longer.first().filter(|_| added > 0) {
+            let last = int(gone, "end_byte").map_err(failed)?;
+            let rest = (end, usize::try_from(last).unwrap_or(end));
+            let sql = "INSERT INTO idea_thoughts (id, idea_id, talk_id, start_byte, end_byte, words, \
+                 user_id, created_at_ms, deleted_by, deleted_at_ms) \
+                 VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, ?) ON CONFLICT DO NOTHING";
+            let params = [
+                thought_id(talk_id, rest).into(),
+                id.into(),
+                talk_id.into(),
+                at(end).into(),
+                last.into(),
+                self.caller.user_id.as_str().into(),
+                self.now_ms.into(),
+                text(gone, "deleted_by").map_err(failed)?.into(),
+                int(gone, "deleted_at_ms").map_err(failed)?.into(),
+            ];
+            self.db.execute(sql, &params).await.map_err(failed)?;
+        }
         let sql = format!("SELECT {COLUMNS} FROM {TABLES} AND h.id = ?");
         let params = [
             self.caller.org_id.as_str().into(),
@@ -211,8 +230,8 @@ impl<D: Db> Writer<'_, D> {
                 "some of this is in a thought already",
             ));
         };
-        let marks = moments::of_idea(self.db, id).await?;
-        thought_json(row, marks.get(talk_id)).map_err(failed)
+        let marks = moments::of_talk(self.db, talk_id).await?;
+        thought_json(row, Some(&marks)).map_err(failed)
     }
 
     /// Keeps `picked` stretches of a talk whose words are `words`, those that no thought has a part of,
@@ -232,11 +251,14 @@ impl<D: Db> Writer<'_, D> {
                 json!({ "id": id, "start": start, "end": end, "words": &words[start..end] })
             })
             .collect();
-        // One statement, so two splits at once keep each stretch once.
+        // One statement, so two splits at once keep each stretch once. Only a deleted one can be where a
+        // person's begins, and that one is replaced.
+        let how = agent.map_or("INSERT OR REPLACE", |_| "INSERT");
         let added = self
             .db
             .execute(
-                "INSERT INTO idea_thoughts (id, idea_id, talk_id, start_byte, end_byte, words, \
+                &format!(
+                    "{how} INTO idea_thoughts (id, idea_id, talk_id, start_byte, end_byte, words, \
                  user_id, agent, created_at_ms) \
                  SELECT json_extract(n.value, '$.id'), ?1, ?2, json_extract(n.value, '$.start'), \
                  json_extract(n.value, '$.end'), json_extract(n.value, '$.words'), ?3, ?4, ?5 \
@@ -245,7 +267,8 @@ impl<D: Db> Writer<'_, D> {
                  AND o.end_byte > json_extract(n.value, '$.start') \
                  AND (?4 IS NOT NULL OR o.deleted_at_ms IS NULL)) \
                  AND EXISTS (SELECT 1 FROM idea_talks WHERE id = ?2 AND deleted_at_ms IS NULL) \
-                 ORDER BY n.key",
+                 ORDER BY n.key"
+                ),
                 &[
                     id.into(),
                     talk_id.into(),

@@ -4,6 +4,7 @@
 import { AudioPlayer, platform, signal, untracked } from "nsh";
 import { listFiles, uploadsOf } from "./ideaFiles";
 import type { Talk, Thought } from "./ideas";
+import { recording } from "./recorder";
 
 /** A little before the words, so that the first one is whole. */
 const LEAD_S = 0.3;
@@ -12,10 +13,10 @@ const NEAR_S = 1;
 
 /** A stretch of a talk that can be heard: `key` is whose button it is. */
 export type Moment = { key: string; idea: string; talk: string; said: readonly [number, number] | null; toEnd?: boolean };
-type Hearing = { key: string; idea: string; talk: string; state: "loading" | "playing" | "paused"; at: number; length: number; note: string };
+type Hearing = { key: string; idea: string; talk: string; state: "loading" | "playing" | "paused"; at: number; length: number; over: boolean; note: string };
 
 export const hearing = signal<Hearing | null>(null);
-let player: { file: string; url: string; sound: AudioPlayer } | null = null;
+let player: { file: string; url: string; sound: AudioPlayer; known: boolean } | null = null;
 /** Where the words end, in seconds, for a stretch that stops there. */
 let until: number | null = null;
 /** Where the sound was sent, until it is known to have got there. */
@@ -35,24 +36,28 @@ export function stopHearing() {
 /** The recording a talk came of, while it is there. */
 export const recordingOf = (idea: string, talk: string) => (uploadsOf(idea).files() ?? []).find((f) => f.reading?.talk_id === talk && !!f.url) ?? null;
 
-export const canHear = (idea: string, talk: string, said: readonly [number, number] | null) => !!said && platform.idiom !== "terminal" && !!recordingOf(idea, talk);
+/** Not while this page records: the microphone would hear it too. */
+export const canHear = (idea: string, talk: string, said: readonly [number, number] | null) => !!said && platform.idiom !== "terminal" && !recording() && !!recordingOf(idea, talk);
 
-/** The files of an idea, for a page that opens on a talk without having shown them. */
-export const findRecordings = async (idea: string) => {
-  const { files } = uploadsOf(idea);
-  if (!untracked(files)) files.set((await listFiles(idea)).files);
-};
+/** Reads the files of an idea anew, for a page without the list of them: a recording may have become this
+ * talk just now, and the link to it runs out within a day. */
+export const findRecordings = async (idea: string) => uploadsOf(idea).files.set((await listFiles(idea)).files);
 
 function open(file: string, url: string) {
   if (player?.file === file && player.url === url) return player.sound;
   player?.sound.dispose();
   const sound = new AudioPlayer(url);
   const mine = (what: () => void) => player?.sound === sound && what();
-  sound.on("load", ({ duration }) => mine(() => change({ length: Number.isFinite(duration) ? duration : 0 })));
+  sound.on("load", ({ duration }) =>
+    mine(() => {
+      player!.known = true;
+      change({ length: Number.isFinite(duration) ? duration : 0 });
+    }),
+  );
   sound.on("progress", ({ currentTime }) =>
     mine(() => {
       // Some players forget a jump that came before they knew the recording.
-      if (sent !== null) {
+      if (sent !== null && player!.known && sound.state === "playing") {
         const off = Math.abs(currentTime - sent) > NEAR_S;
         const to = sent;
         sent = null;
@@ -62,16 +67,19 @@ function open(file: string, url: string) {
       if (until !== null && currentTime >= until) pauseHearing();
     }),
   );
-  sound.on("end", () => mine(() => change({ state: "paused" })));
+  sound.on("end", () => mine(() => change({ state: "paused", over: true })));
   sound.on("error", () => mine(failed));
-  player = { file, url, sound };
+  player = { file, url, sound, known: false };
   return sound;
 }
 
 const failed = () => {
   player?.sound.dispose();
   player = null;
-  change({ state: "paused", note: "This recording can't be played here. Open it from the idea's files instead." });
+  change({ state: "paused", note: "This recording didn't play. Press again, or open it under Files on the idea's page." });
+  const now = untracked(hearing);
+  // Its link may have run out.
+  if (now) void findRecordings(now.idea).catch(() => {});
 };
 
 export function pauseHearing() {
@@ -85,7 +93,7 @@ export async function hear({ key, idea, talk, said, toEnd }: Moment) {
   if (!said || !file) return;
   const from = Math.max(0, said[0] / 1000 - LEAD_S);
   until = toEnd ? null : said[1] / 1000 + LEAD_S;
-  hearing.set({ key, idea, talk, state: "loading", at: from, length: untracked(hearing)?.length ?? 0, note: "" });
+  hearing.set({ key, idea, talk, state: "loading", at: from, length: untracked(hearing)?.length ?? 0, over: false, note: "" });
   try {
     const sound = open(file.id, file.url);
     sent = from;

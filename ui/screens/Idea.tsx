@@ -120,7 +120,7 @@ export function Idea(props: { id: string; fresh?: boolean }) {
     if (!alive) return;
     if (JSON.stringify(drawn) !== JSON.stringify(untracked(sketches))) sketches.set(drawn);
     talks.set(found);
-    thoughts.set(split);
+    if (JSON.stringify(split) !== JSON.stringify(untracked(thoughts))) thoughts.set(split);
   };
   const changed = () => {
     void look();

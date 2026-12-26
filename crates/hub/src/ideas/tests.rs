@@ -1644,8 +1644,44 @@ fn a_person_marks_a_thought_themselves() {
         mark(&w.ann, 3, 4).expect("across it")["words"],
         "Three. Four."
     );
+    // It is not lost to one that is refused, either.
+    assert_eq!(
+        mark(&w.ann, 2, 3).expect_err("overlaps").code,
+        "thought_there"
+    );
+    assert!(
+        !pick(&w, &talk, &[(2, 2)])
+            .expect("split")
+            .contains("Saved 1")
+    );
     assert_eq!(mark(&w.ann, 2, 2).expect("its start")["words"], "Two.");
     assert_eq!(thoughts_of(&w).len(), 2);
+    let eve = seed_org(&w.db, "org_2", "usr_eve");
+    let val = join(&w.db, &w.ann, "usr_val", Role::Viewer);
+    assert_eq!(mark(&eve, 5, 5).expect_err("another org").status, 404);
+    assert_eq!(mark(&val, 5, 5).expect_err("a viewer").status, 403);
+}
+
+#[test]
+fn what_a_person_left_deleted_stays_so() {
+    let w = World::new();
+    let talk = split(&w, "One. Two. Three. Four. Five.");
+    let mark = |from: u64, to: u64| {
+        let picked = json!({ "talk": talk, "from": from, "to": to });
+        block_on(writer(&w.db, &w.ben, T0).mark_thought(&w.idea, picked.as_object().expect("it")))
+    };
+    let id = mark(1, 4).expect("mark")["id"]
+        .as_str()
+        .expect("id")
+        .to_owned();
+    block_on(writer(&w.db, &w.ben, T0).delete_thought(&w.idea, &id)).expect("delete");
+    assert_eq!(mark(1, 1).expect("its start only")["words"], "One.");
+    let said = pick(&w, &talk, &[(2, 4), (5, 5)]).expect("split again");
+    assert!(
+        said.starts_with("Saved 1 thoughts. 1 more overlap"),
+        "{said}"
+    );
+    assert_eq!(mark(2, 3).expect("by a person")["words"], "Two. Three.");
 }
 
 #[test]

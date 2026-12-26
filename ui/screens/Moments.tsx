@@ -1,26 +1,33 @@
 // Hearing what was said (IDEA-020): the button beside a thought, and a talk whose sentences can be
 // pressed, to hear one in the recording or to keep it as a thought.
 
-import { cleanup, computed, signal, untracked, View } from "nsh";
+import { cleanup, computed, effect, signal, untracked, View } from "nsh";
 import { TextView, type TextViewDocument } from "nsh/base";
 import { Button, isWide, Meta } from "../components";
 import { ApiError } from "../hub";
 import { clock } from "../ideaFiles";
-import { ideaFailure, markThought, type Talk, type Thought } from "../ideas";
+import { markThought, type Talk, type Thought } from "../ideas";
 import { canHear, findRecordings, hear, hearing, hearOn, pauseHearing, recordingOf, type Sentence, sentencesOf, stopHearing, thoughtIn } from "../moments";
+import { recording } from "../recorder";
 
 const size = () => (isWide() ? "sm" : "md");
 
 export function HearThought(props: { idea: string; thought: Thought }) {
   const key = () => `thought ${props.thought.id}`;
   const on = () => (hearing()?.key === key() ? hearing() : null);
+  const can = () => canHear(props.idea, props.thought.talk_id, props.thought.said);
+  // Without this button nothing would stop it.
+  const mine = untracked(key);
+  const end = () => untracked(hearing)?.key === mine && stopHearing();
+  effect(() => void (!can() && end()));
+  cleanup(() => void end());
   const press = () => {
     if (on() && on()!.state !== "paused") return pauseHearing();
     const { talk_id: talk, said } = props.thought;
     void hear({ key: key(), idea: props.idea, talk, said });
   };
   return (
-    <If when={canHear(props.idea, props.thought.talk_id, props.thought.said)}>
+    <If when={can()}>
       <Button testID={`thought-hear-${props.thought.id}`} variant="ghost" size={size()} label={on() && on()!.state !== "paused" ? "Pause" : "Hear it"} onPress={press} />
     </If>
   );
@@ -45,6 +52,11 @@ const plain = (text: string): TextViewDocument => ({
     .map((line) => ({ type: "paragraph", content: [{ type: "text", text: line }] })),
 });
 
+/** Most sentences in a paragraph: a talk pasted as one line is drawn anew in parts, not as a whole. */
+const PARAGRAPH = 40;
+/** The most a thought holds, in bytes (the hub refuses more). */
+const THOUGHT_MAX = 4 * 1024;
+
 /** The talk as paragraphs, every sentence of it a link that chooses it. */
 function documentOf(all: Sentence[], thoughts: readonly Thought[], chosen: Chosen | null): TextViewDocument {
   type Block = Extract<TextViewDocument["blocks"][number], { type: "paragraph" }>;
@@ -52,16 +64,28 @@ function documentOf(all: Sentence[], thoughts: readonly Thought[], chosen: Chose
   // Both are in order, so one walk finds which sentences are thoughts.
   const taken = [...thoughts].sort((a, b) => a.start - b.start);
   let next = 0;
+  let here = 0;
   for (const one of all) {
-    if (blocks.length === 0 || one.gap.includes("\n")) blocks.push({ type: "paragraph", content: [] });
+    if (blocks.length === 0 || one.gap.includes("\n") || ++here >= PARAGRAPH) {
+      blocks.push({ type: "paragraph", content: [] });
+      here = 0;
+    }
     else if (one.gap) blocks[blocks.length - 1].content.push({ type: "text", text: " " });
     while (next < taken.length && taken[next].end <= one.start) next++;
     const words = { type: "text" as const, text: one.words };
     const kept = next < taken.length && taken[next].start < one.end ? { type: "underline" as const, content: [words] } : words;
-    const here = chosen && one.n >= chosen.from && one.n <= chosen.to;
-    blocks[blocks.length - 1].content.push({ type: "link", url: `#sentence-${one.n}`, content: [here ? { type: "highlight", content: [kept] } : kept] });
+    const picked = chosen && one.n >= chosen.from && one.n <= chosen.to;
+    blocks[blocks.length - 1].content.push({ type: "link", url: `#sentence-${one.n}`, title: "Press to choose this sentence", content: [picked ? { type: "highlight", content: [kept] } : kept] });
   }
   return { blocks };
+}
+
+function keepFailure(error: unknown): string {
+  if (!(error instanceof ApiError)) return "No connection. Try again once it's back.";
+  if (error.code === "thought_there") return "Some of this is a thought already.";
+  if (error.status === 404) return "This talk is gone. Someone deleted it.";
+  if (error.status === 403) return "You can look at this idea, but not change it.";
+  return "That didn't work. Try again.";
 }
 
 /** What a talk's page shows of its sentences. `bar` stays in sight under the words. */
@@ -78,6 +102,7 @@ export function talkWords(props: { idea: string; talk: () => Talk | null; though
   });
   const talkId = () => props.talk()?.id ?? "";
   const heard = () => all().some((s) => canHear(props.idea, talkId(), s.said));
+  effect(() => void (recording() && untracked(hearing) && stopHearing()));
   const press = (n: number) => {
     const one = untracked(all)[n - 1];
     if (!one) return;
@@ -93,19 +118,21 @@ export function talkWords(props: { idea: string; talk: () => Talk | null; though
   const thought = () => thoughtIn(props.thoughts(), ends().from, ends().to);
   const more = () => {
     const now = chosen()!;
-    return now.to < all().length && !thoughtIn(props.thoughts(), all()[now.to], all()[now.to]);
+    return now.to < all().length && all()[now.to].end - ends().from.start <= THOUGHT_MAX && !thoughtIn(props.thoughts(), all()[now.to], all()[now.to]);
   };
   const keep = async () => {
     if (busy()) return;
     busy.set(true);
     note.set("");
-    const { from, to } = chosen()!;
+    const what = chosen()!;
+    let text = "Kept. It's under Thoughts, on the idea's page.";
     try {
-      props.onKept(await markThought(props.idea, talkId(), from, to));
-      if (alive) note.set("Kept. It's under Thoughts, on the idea's page.");
+      props.onKept(await markThought(props.idea, talkId(), what.from, what.to));
     } catch (error) {
-      if (alive) note.set(error instanceof ApiError && error.code === "thought_there" ? "Some of this is a thought already." : ideaFailure(error));
+      text = keepFailure(error);
     }
+    // Another sentence may be chosen by now.
+    if (alive && untracked(chosen) === what) note.set(text);
     busy.set(false);
   };
   const words = () => (
@@ -116,6 +143,7 @@ export function talkWords(props: { idea: string; talk: () => Talk | null; though
       <TextView
         document={all().length > 0 ? documentOf(all(), props.thoughts(), chosen()) : plain(props.talk()?.body ?? "")}
         selectable
+        contextMenu={[{ id: "copy" }]}
         onLinkPress={(e: { url: string }) => press(Number(e.url.replace("#sentence-", "")))}
         class="gap-3 text-input leading-[1.55] text-foreground"
         classes={{
@@ -131,7 +159,7 @@ export function talkWords(props: { idea: string; talk: () => Talk | null; though
   const sound = () => canHear(props.idea, talkId(), ends().from.said);
   const play = () => {
     if (playing()) return pauseHearing();
-    if (hearing()?.key === "talk" && !hearing()!.note) return void hearOn();
+    if (hearing()?.key === "talk" && !hearing()!.note && !hearing()!.over) return void hearOn();
     press(chosen()!.from);
   };
   const says = () => {

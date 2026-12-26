@@ -1,5 +1,6 @@
 // Hearing what was said and marking thoughts (client-api.md §5.21, IDEA-020) against a stub hub: a sentence
-// of a talk plays from where it was said, a thought stops where it ends, and a person keeps one themselves.
+// of a talk plays from where it was said, and a person keeps one themselves. That a thought stops where it
+// ends was seen in a browser: the player here does not move.
 import { expect, open, test } from "nsh/test";
 import { sentencesOf, thoughtIn } from "../moments";
 
