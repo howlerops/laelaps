@@ -58,12 +58,14 @@ export function recorderHidden(idea: string) {
 
 /** A recording that ended and could not be saved. All of it is still on this page. */
 export type Unsaved = { idea: string; id: string; name: string; type: string; key: string };
-export const unsaved = signal<Unsaved | null>(null);
+/** With what to say about it. */
+export const unsaved = signal<(Unsaved & { text: string }) | null>(null);
 let asking = false;
 
 /** Asks for the microphone and records until [`stopRecording`]. */
 export async function startRecording(idea: string): Promise<void> {
-  if (asking || untracked(recording) || untracked(unsaved)) return;
+  if (asking || untracked(recording)) return;
+  if (untracked(unsaved)) return recorderNote.set({ idea, text: "Your last recording, on another idea, isn't saved yet. Go back there and save it first." });
   asking = true;
   stopHearing();
   recorderNote.set({ idea, text: "" });
@@ -96,8 +98,7 @@ async function bring(what: Unsaved): Promise<void> {
     await close(id);
   } catch (error) {
     await host.call("record.stop", { id }, { timeout: 0 }).catch(() => {});
-    text = `The recording could not be saved. ${fileFailure(error)} All of it is still on this page: try again, or download it.`;
-    unsaved.set(what);
+    unsaved.set({ ...what, text: `The recording could not be saved. ${fileFailure(error)} All of it is still on this page: try again, or download it.` });
   }
   clearInterval(watch);
   recording.set(null);
