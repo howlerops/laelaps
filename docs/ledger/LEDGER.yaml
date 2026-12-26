@@ -10407,6 +10407,7 @@ items:
       - 'Closing the page halfway keeps all but the last seconds, and the page offers to keep or remove what is there'
       - 'The page shows that it hears the person, and says so when the microphone gives no sound'
       - 'Without a connection it goes on recording, and saves the rest once the connection is back'
+      - 'A recording made in Chrome says how long it is and can be jumped in, and one whose page was closed still plays'
     verify:
       - 'cd ui && nsh test tests/recorder.test.tsx && node --test web-host.test.mjs'
       - 'cargo test -p hub --lib ideas'

@@ -10,6 +10,8 @@
 //!   when nothing came for [`SILENT_MS`], what is there is the file ([`tend`], the A2A Worker's cron).
 //! - What will be a file counts as one from the start, for the limits of an idea and of the hub.
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use serde_json::{Map, Value, json};
 
 use super::files::{
@@ -29,6 +31,8 @@ pub const PART_BYTES: i64 = 4 * 1024 * 1024;
 const UNFINISHED_MS: i64 = 24 * 60 * 60 * 1000;
 /// A recording that nothing came of for this long has ended.
 const SILENT_MS: i64 = 60 * 60 * 1000;
+/// Most bytes of the front of a recording that can be written again when it ends.
+const HEAD_MAX: usize = 4 * 1024;
 /// Most uploads one [`tend`] handles.
 const BATCH: i64 = 20;
 
@@ -366,13 +370,15 @@ impl<D: Db> Writer<'_, D> {
     }
 
     /// `POST /v1/ideas/{id}/uploads/{upload_id}/finish`: all bytes are there, and it is a file now, which
-    /// is the answer. `409` while some of a file of a known size are missing.
+    /// is the answer. `409` while some of a file of a known size are missing. A browser that recorded
+    /// knows only now how long it was: `head` (base64) takes the place of the first bytes of a recording.
     pub async fn finish_upload(
         &self,
         blobs: &impl Blobs,
         links: &Links,
         id: &str,
         upload_id: &str,
+        body: &Map<String, Value>,
     ) -> Result<Value, ApiError> {
         let upload = match self.mine(id, upload_id).await {
             Ok(upload) => upload,
@@ -389,6 +395,9 @@ impl<D: Db> Writer<'_, D> {
         if upload.size.is_some_and(|size| size != upload.received) {
             let why = format!("{} bytes of this file are there", upload.received);
             return Err(ApiError::new(409, "unfinished", why));
+        }
+        if let Some(head) = body.get("head").and_then(Value::as_str) {
+            new_head(blobs, &upload, head).await?;
         }
         close(self.db, blobs, &upload, self.request_id, self.now_ms).await?;
         files::file(self.db, self.caller, links, id, upload_id).await
@@ -411,6 +420,24 @@ fn answer(upload: &Upload, file: Value) -> Value {
     let mut out = upload.json();
     out["file"] = file;
     out
+}
+
+/// Writes the first bytes of a recording again, as many as `head` has.
+async fn new_head(blobs: &impl Blobs, upload: &Upload, head: &str) -> Result<(), ApiError> {
+    let wrong = || ApiError::invalid_request("head is the first bytes of a recording, in base64");
+    let head = STANDARD.decode(head).map_err(|_| wrong())?;
+    let first = upload.keys().into_iter().next().ok_or_else(wrong)?;
+    if upload.size.is_some() || head.len() > HEAD_MAX {
+        return Err(wrong());
+    }
+    let found = blobs.get(&first).await.map_err(storage)?;
+    let mut bytes = found
+        .ok_or_else(|| ApiError::internal("ideas: a part of a file is missing"))?
+        .bytes;
+    let place = bytes.get_mut(..head.len()).ok_or_else(wrong)?;
+    place.copy_from_slice(&head);
+    let put = blobs.put(&first, bytes, &upload.mime_type).await;
+    put.map_err(storage)
 }
 
 /// What is there becomes the file. Every step can be done again, so whoever comes next (a retry, the

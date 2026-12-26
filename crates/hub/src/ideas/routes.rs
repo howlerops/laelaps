@@ -49,11 +49,25 @@ async fn body(
     limit: usize,
     over: fn() -> ApiError,
 ) -> Result<Map<String, Value>, ApiError> {
+    body_if_any(req, limit, over)
+        .await?
+        .ok_or_else(|| ApiError::invalid_request("the body must be a JSON object"))
+}
+
+/// `None` for an empty body.
+async fn body_if_any(
+    req: Request,
+    limit: usize,
+    over: fn() -> ApiError,
+) -> Result<Option<Map<String, Value>>, ApiError> {
     let bytes = axum::body::to_bytes(req.into_body(), limit)
         .await
         .map_err(|_| over())?;
+    if bytes.is_empty() {
+        return Ok(None);
+    }
     match serde_json::from_slice(&bytes) {
-        Ok(Value::Object(map)) => Ok(map),
+        Ok(Value::Object(map)) => Ok(Some(map)),
         _ => Err(ApiError::invalid_request("the body must be a JSON object")),
     }
 }
@@ -322,7 +336,12 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
             }
             ("POST", ["", id, "uploads", upload_id, "finish"]) => {
                 let blobs = bucket(&env)?;
-                writer.finish_upload(&blobs, &links()?, id, upload_id).await
+                let last = body_if_any(req, READ_LIMIT, too_large)
+                    .await?
+                    .unwrap_or_default();
+                writer
+                    .finish_upload(&blobs, &links()?, id, upload_id, &last)
+                    .await
             }
             ("DELETE", ["", id, "uploads", upload_id]) => {
                 let blobs = bucket(&env)?;

@@ -11,7 +11,7 @@ import { type Begun, patient, uploadAt } from "./uploads";
 /** What the page shows of the recording. `level` is how loud it is, 0 to 1; `quiet`: the browser gets no
  * sound; `waiting`: no connection, and the sound is kept here meanwhile. */
 export type Recording = { idea: string; state: "on" | "saving"; seconds: number; level: number | null; quiet: boolean; waiting: boolean };
-type Look = { size: number; seconds: number; level: number | null; quiet: boolean; ended: boolean; why: string | null; url: string | null };
+type Look = { size: number; seconds: number; level: number | null; quiet: boolean; ended: boolean; why: string | null; url: string | null; head?: string | null };
 
 /** The one recording of this page, or null. */
 export const recording = signal<Recording | null>(null);
@@ -113,7 +113,9 @@ async function save(idea: string, id: string, name: string, type: string): Promi
         return { file: null, why: now.why };
       }
       const done = upload.id;
-      return { file: await ask((signal) => request<IdeaFile>("POST", `${uploadAt(idea, done)}/finish`, { signal })), why: now.why };
+      // How long it is and where to jump in it: the browser knows only now, and it belongs at the front.
+      const body = now.head ? { head: now.head } : undefined;
+      return { file: await ask((signal) => request<IdeaFile>("POST", `${uploadAt(idea, done)}/finish`, { body, signal })), why: now.why };
     }
     await pause(LOOK_MS);
   }

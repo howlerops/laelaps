@@ -3,7 +3,7 @@
 // cannot run headless; the app's half is tested against a live hub in ui/e2e/push.test.tsx.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createHost } from "./web-host.js";
+import { createHost, webmIndex } from "./web-host.js";
 
 const ORIGIN = "https://hub.example";
 const KEY = "BGsX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU";
@@ -332,4 +332,36 @@ test("a microphone that is refused or taken away says so", async () => {
   const all = await host.call("record.look", { id, from: 0, to: 99 });
   assert.deepEqual([all.ended, all.why, await heard(all.url)], [true, "interrupted", "one.end"]);
   assert.deepEqual(await (await createHost({}, {})).call("record.state", {}), { supported: false });
+});
+
+test("a WebM recording gets its length and its places at the end, and one that was cut off still plays", () => {
+  const el = (id, ...body) => [...id, 0x80 | body.flat().length, ...body.flat()];
+  const block = (ms) => el([0xa3], 0x81, ms >> 8, ms & 255, 0x80, 1, 2, 3);
+  // A cluster has no size while it is written.
+  const cluster = (time, ...at) => [0x1f, 0x43, 0xb6, 0x75, 0xff, ...el([0xe7], time >> 8, time & 255), ...at.flatMap(block)];
+  const front = [...el([0x1a, 0x45, 0xdf, 0xa3], 0x42, 0x86, 0x81, 1), 0x18, 0x53, 0x80, 0x67, 1, ...new Array(7).fill(255)];
+  const info = el([0x15, 0x49, 0xa9, 0x66], 0x2a, 0xd7, 0xb1, 0x83, 15, 66, 64);
+  const tracks = el([0x16, 0x54, 0xae, 0x6b], ...el([0xae], 0xd7, 0x81, 1));
+  const bytes = new Uint8Array([...front, ...info, ...tracks, ...cluster(0, 0, 60, 120), ...cluster(1000, 0, 60)]);
+  for (const first of [80, bytes.length]) {
+    const index = webmIndex();
+    const sent = [];
+    for (let at = 0; at < bytes.length; at = at ? at + 7 : first) sent.push(...index.add(bytes.subarray(at, at ? at + 7 : first)));
+    const { head, tail } = index.end();
+    const view = (list, at) => new DataView(new Uint8Array(list).buffer).getFloat64(at);
+    const [whole, before] = [[...head, ...sent.slice(head.length), ...tail], front.length];
+    assert.equal(whole.length, sent.length + tail.length, "the front has the room it needs");
+    const find = (id, from = 0) => whole.findIndex((_, i) => i >= from && id.every((byte, n) => whole[i + n] === byte));
+    assert.equal(view(whole, find([0x44, 0x89, 0x88]) + 3), 1120);
+    const pointer = find([0x53, 0xac, 0x88]) + 3;
+    const place = (at) => whole.slice(at, at + 8).reduce((sum, byte) => sum * 256 + byte, 0) + before;
+    assert.deepEqual(whole.slice(place(pointer), place(pointer) + 4), [0x1c, 0x53, 0xbb, 0x6b], "it says where the list is");
+    const second = find([0xf1, 0x88], find([0xb3, 0x84, 0, 0, 3, 232]));
+    assert.deepEqual(whole.slice(place(second + 2), place(second + 2) + 9), cluster(1000).slice(0, 9), "and the list, where a second in is");
+    assert.deepEqual(sent.slice(-(bytes.length - front.length - info.length)), [...bytes].slice(front.length + info.length), "no sound is touched");
+  }
+  // Something else comes through as it is.
+  const other = webmIndex();
+  assert.deepEqual([...other.add(new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9]))], [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  assert.equal(other.end(), null);
 });

@@ -15,7 +15,7 @@ type Mic = { sound: string; ended: boolean; why: string | null; quiet: boolean }
 const start = async (options: { supported?: boolean; refused?: string; cut?: (Answer | null)[]; arriving?: Arriving[]; reader?: boolean } = {}) => {
   const { supported = true, refused, cut = [], reader = false } = options;
   const mic: Mic = { sound: "", ended: false, why: null, quiet: false };
-  const state = { kept: {} as Record<string, string>, files: [] as unknown[], calls: [] as string[], arriving: options.arriving ?? [] };
+  const state = { kept: {} as Record<string, string>, files: [] as unknown[], calls: [] as string[], head: null as unknown, arriving: options.arriving ?? [] };
   let uploads = 0;
   const about = (id: string) => ({ id, name: "Talk", size: null, part_size: 4 * 1024 * 1024, at: state.kept[id].length, heard_at_ms: Date.now(), file: null });
   const idOf = (r: Req) => r.url.match(/uploads\/(idf_\d+)/)![1];
@@ -37,6 +37,7 @@ const start = async (options: { supported?: boolean; refused?: string; cut?: (An
     },
     [`POST ${IDEA}/uploads/*`]: (r: Req): Answer => {
       state.calls.push("finish");
+      state.head = JSON.parse(r.body || "{}").head;
       state.arriving = [];
       state.files = [file(idOf(r)), ...state.files];
       return { body: state.files[0] };
@@ -55,7 +56,7 @@ const start = async (options: { supported?: boolean; refused?: string; cut?: (An
   const handlers = {
     "record.state": () => ({ supported }),
     "record.start": () => (refused ? { error: refused } : { id: "r1", type: "audio/mp4;codecs=mp4a.40.2" }),
-    "record.look": (({ from, to }: { from: number; to: number }) => ({ size: mic.sound.length, seconds: 65, level: 0.3, quiet: mic.quiet, ended: mic.ended, why: mic.why, url: mic.sound.length > from && to > from ? `${HUB}/sound/${mic.sound.slice(from, to)}` : null })) as never,
+    "record.look": (({ from, to }: { from: number; to: number }) => ({ size: mic.sound.length, seconds: 65, level: 0.3, quiet: mic.quiet, ended: mic.ended, why: mic.why, head: mic.ended ? "aGVhZA==" : null, url: mic.sound.length > from && to > from ? `${HUB}/sound/${mic.sound.slice(from, to)}` : null })) as never,
     "record.stop": () => {
       mic.sound += "end";
       mic.ended = true;
@@ -100,6 +101,7 @@ test("what is said is saved as it is said, and becomes a file", async () => {
   expect(app.shows("id:record-bar")).toBe(false);
   await app.waitUntil(() => state.calls.includes("close"), LATER);
   expect(state.calls).toEqual(["begin audio/mp4", "finish", "close"]);
+  expect(state.head).toBe("aGVhZA==");
   expect(app.shows("id:record")).toBe(true);
 });
 
