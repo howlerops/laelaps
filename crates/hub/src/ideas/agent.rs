@@ -12,7 +12,7 @@
 
 use serde_json::{Map, Value, json};
 
-use super::{TITLE_MAX_CHARS, Writer, ask, failed, speech, talks, thoughts};
+use super::{TITLE_MAX_CHARS, Writer, ask, failed, sketches, speech, talks, thoughts};
 use crate::auth::{Principal, token::hash_token};
 use crate::db::{Db, DbError, Role, text};
 use crate::threads::ApiError;
@@ -147,8 +147,59 @@ pub fn definitions() -> Value {
             },
             "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
         },
+        {
+            "name": "idea_save_sketch",
+            "title": "Show the idea as a web page",
+            "description": SKETCH,
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string", "maxLength": TITLE_MAX_CHARS, "description": "What the page shows, in a few words."},
+                    "html": {"type": "string", "minLength": 1, "description": "The whole page: one HTML document with its CSS and JavaScript in it."},
+                    "sketch": {"type": "string", "description": "The id of the sketch this is a new version of; left out, it is a new sketch."},
+                    "base": {"type": "integer", "minimum": 1, "description": "With sketch: the version you changed."},
+                },
+                "required": ["title", "html"],
+                "additionalProperties": false,
+            },
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
+        },
+        {
+            "name": "idea_read_sketch",
+            "title": "Read a sketch of the idea",
+            "description": "Reads the HTML of a sketch, to change it. A long one comes in parts: the answer ends with how to read on.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "sketch": {"type": "string", "description": "A sketch's id from idea_read."},
+                    "version": {"type": "integer", "minimum": 1, "description": "The version to read; left out, the newest."},
+                    "part": {"type": "integer", "minimum": 1, "default": 1, "description": "The part to read, from the second on with the version."},
+                },
+                "required": ["sketch"],
+                "additionalProperties": false,
+            },
+            "annotations": {"readOnlyHint": true, "openWorldHint": false},
+        },
     ])
 }
+
+/// What an agent is told of a sketch. It is all the say this has over how a sketch turns out.
+const SKETCH: &str = "Builds a sketch of the idea: a clickable web page that people open on their \
+phones and computers. Use it when they say \"show me\", or ask to see, try or mock something up, \
+also when they don't say what: then show the heart of the idea. Do it in this call, and write no \
+file for it. Build the thing itself, as somebody would use it, not a page about it: a form that \
+can be filled in, a list that can be searched, a game that can be played. Make every button do \
+something, and show what comes of it on the page. Make it for a phone first (360 px wide, nothing \
+wider than the screen, things to tap at least 44 px high, text in boxes at least 16 px) and let it \
+use the room on a computer. Take the words from the idea and make up sample data that fits it.\n\
+The page is on its own, with no internet: it can load no library, font, picture or data from \
+anywhere, and call nothing. Write plain CSS and JavaScript into it, and draw with CSS, inline SVG \
+or canvas. Nothing is kept when it is closed, and links to other pages go nowhere, so change what \
+is shown with JavaScript.\n\
+People can hand its link to others, so leave out keys, private details and what was said in \
+confidence. Laelaps marks it as a sketch by itself. Every version is kept: to change one, send the \
+whole page again with sketch and base, and read it with idea_read_sketch first if you don't have \
+it as it is.";
 
 /// The arguments of a call: only the names in `known`, so that a task that tries to name another
 /// idea is told so and does not take this one for it.
@@ -214,6 +265,21 @@ pub async fn call(db: &impl Db, grant: &Grant, call: Call<'_>) -> Result<Option<
                      person deleted, and were left out."
                 ),
             }))
+        }
+        "idea_save_sketch" => {
+            let args = arguments(args, &["title", "html", "sketch", "base"])?;
+            let (sketch, number) = writer(db, grant, call.now_ms)
+                .save_sketch(&grant.idea_id, call.agent(), &args)
+                .await?;
+            Ok(Some(format!(
+                "Saved: it is version {number} of the sketch {sketch}, and it shows on the idea's page \
+                 under Sketches. They open it there; its link is theirs to turn on and off, and you \
+                 have no address to give. Say in a line or two what they can try in it."
+            )))
+        }
+        "idea_read_sketch" => {
+            let args = arguments(args, &["sketch", "version", "part"])?;
+            read_sketch(db, grant, &args).await.map(Some)
         }
         _ => Ok(None),
     }
@@ -283,6 +349,28 @@ pub fn talk_lines(all: &Value) -> String {
     }
 }
 
+/// One line per sketch: its id, title and newest version; nothing when there is none. The links are
+/// not for the agent.
+pub fn sketch_lines(all: &Value) -> String {
+    let lines: Vec<String> = all["sketches"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|sketch| {
+            format!(
+                "\n- {} {}, version {}",
+                str_of(sketch, "id"),
+                named(str_of(sketch, "title")),
+                sketch["version"]
+            )
+        })
+        .collect();
+    match lines.is_empty() {
+        true => String::new(),
+        false => format!("\nIts sketches, newest first:{}", lines.concat()),
+    }
+}
+
 /// `words` in pieces of at most [`PART_BYTES`], cut at a line where there is one. One at least.
 fn pieces(words: &str) -> Vec<&str> {
     let mut out = Vec::new();
@@ -300,15 +388,57 @@ fn pieces(words: &str) -> Vec<&str> {
     out
 }
 
-async fn read(db: &impl Db, grant: &Grant, args: &Map<String, Value>) -> Result<String, ApiError> {
-    let part = match args.get("part") {
-        None | Some(Value::Null) => 1,
+/// Which part of something long is asked for.
+fn part_of(args: &Map<String, Value>) -> Result<usize, ApiError> {
+    match args.get("part") {
+        None | Some(Value::Null) => Ok(1),
         Some(part) => part
             .as_u64()
             .and_then(|part| usize::try_from(part).ok())
             .filter(|part| *part > 0)
-            .ok_or_else(|| ApiError::invalid_request("part is the number of a part"))?,
+            .ok_or_else(|| ApiError::invalid_request("part is the number of a part")),
+    }
+}
+
+async fn read_sketch(
+    db: &impl Db,
+    grant: &Grant,
+    args: &Map<String, Value>,
+) -> Result<String, ApiError> {
+    let part = part_of(args)?;
+    let id = args
+        .get("sketch")
+        .and_then(Value::as_str)
+        .ok_or_else(|| ApiError::invalid_request("sketch is the id of a sketch from idea_read"))?;
+    let version = args.get("version").and_then(Value::as_i64);
+    if part > 1 && version.is_none() {
+        return Err(ApiError::invalid_request(
+            "a part after the first needs the version you began to read",
+        ));
+    }
+    let sketch = sketches::version(db, &grant.person, &grant.idea_id, id, version).await?;
+    let pieces = pieces(str_of(&sketch, "html"));
+    let piece = pieces.get(part - 1).ok_or_else(|| {
+        ApiError::invalid_request(format!("the sketch has {} parts", pieces.len()))
+    })?;
+    let number = &sketch["number"];
+    let more = match part < pieces.len() {
+        true => format!(
+            "\nThere is more: read on with part = {} and version = {number}.",
+            part + 1
+        ),
+        false => String::new(),
     };
+    Ok(format!(
+        "Version {number} of the sketch {}. Part {part} of {}.\n{}{more}",
+        named(str_of(&sketch, "title")),
+        pieces.len(),
+        quoted(piece),
+    ))
+}
+
+async fn read(db: &impl Db, grant: &Grant, args: &Map<String, Value>) -> Result<String, ApiError> {
+    let part = part_of(args)?;
     let idea = super::get(db, &grant.person, &grant.idea_id).await?;
     if part > 1 && args.get("version").and_then(Value::as_i64) != idea["version"].as_i64() {
         return Err(ApiError::new(
@@ -328,7 +458,8 @@ async fn read(db: &impl Db, grant: &Grant, args: &Map<String, Value>) -> Result<
     let page = pieces(page);
     let mut parts: Vec<String> = page.iter().map(|piece| quoted(piece)).collect();
     let all = talks::list(db, &grant.person, &grant.idea_id).await?;
-    let more = talk_lines(&all);
+    let drawn = sketches::list(db, &grant.person, &grant.idea_id, "").await?;
+    let more = talk_lines(&all) + &sketch_lines(&drawn);
     let split = thoughts::list(db, &grant.person, &grant.idea_id).await?;
     let split = thought_lines(&split);
     // The thoughts whole: a quote in two parts would lose an end.

@@ -11,7 +11,9 @@ use axum::{
 };
 use serde_json::{Map, Value};
 
-use super::{BODY_MAX_BYTES, SWITCH_VAR, Saved, Writer, ask, enabled, talks, thoughts, too_large};
+use super::{
+    BODY_MAX_BYTES, SWITCH_VAR, Saved, Writer, ask, enabled, sketches, talks, thoughts, too_large,
+};
 use crate::a2a::forward::DEV_FIXTURES_HEADER;
 use crate::a2a::routes::ThreadDo;
 use crate::auth::{authenticate, dev_fixtures_enabled, github::parse_query};
@@ -88,6 +90,12 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
             request_id: &request_id,
             now_ms: i64::try_from(worker::Date::now().as_millis()).unwrap_or(i64::MAX),
         };
+        // Where sketches open; without it no link can be turned on.
+        let address = || {
+            env.var(sketches::ADDRESS_VAR)
+                .map(|var| var.to_string())
+                .unwrap_or_default()
+        };
         let parts: Vec<&str> = path
             .strip_prefix("/v1/ideas")
             .unwrap_or(&path)
@@ -138,6 +146,15 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
             }
             ("DELETE", ["", id, "talks", talk_id, "thoughts"]) => {
                 writer.clear_thoughts(id, talk_id).await
+            }
+            ("GET", ["", id, "sketches"]) => sketches::list(&db, &caller, id, &address()).await,
+            ("DELETE", ["", id, "sketches", sketch_id]) => {
+                writer.delete_sketch(id, sketch_id).await
+            }
+            (on @ ("POST" | "DELETE"), ["", id, "sketches", sketch_id, "link"]) => {
+                writer
+                    .sketch_link(id, sketch_id, on == "POST", &address())
+                    .await
             }
             ("DELETE", ["", id]) => writer.delete(id).await,
             ("DELETE", ["", id, "versions", version_id]) => {

@@ -20,6 +20,7 @@
   },
   "capabilities": {
     "picker": true,
+    "clipboard": true,
     "network": {
       "hosts": [
         "*"

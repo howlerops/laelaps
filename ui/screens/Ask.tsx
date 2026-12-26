@@ -25,9 +25,9 @@ export const sendQuestion = (): boolean => {
   return sendFocused !== null;
 };
 
-/** Handed over from the page: words to ask about, or a talk to split. The conversation takes it up as
+/** Handed over from the page: words to ask about, words to send as they are, or a talk to split. The conversation takes it up as
  * soon as it is there. */
-export type Handed = { about: string } | { split: string };
+export type Handed = ({ about: string } | { say: string } | { split: string }) & { idea: string };
 export const handed = signal<Handed | null>(null);
 
 export function Ask(props: { idea: Idea; onChanged: () => void }) {
@@ -124,12 +124,13 @@ export function Ask(props: { idea: Idea; onChanged: () => void }) {
   };
   effect(() => {
     const now = handed();
-    // A split waits until it is known where it can go.
-    if (!now || ("split" in now && !state())) return;
+    // What is sent at once waits until it is known where it can go.
+    if (!now || now.idea !== props.idea.id || (!("about" in now) && !state())) return;
     untracked(() => {
       handed.set(null);
       if ("about" in now) text.set(`${text().trim() ? `${text().trimEnd()}\n` : ""}About “${now.about}”: `);
-      else if (nowhere()) note.set("Connect your computer first, then press Split into thoughts again.");
+      else if (nowhere()) note.set(`Connect your computer first, then press ${"say" in now ? now.say : "Split into thoughts"} again.`);
+      else if ("say" in now) void put({ text: now.say }, now.say);
       else void put({ split: now.split }, "Split this talk into thoughts");
     });
   });
@@ -314,6 +315,8 @@ function Conversation(props: { id: string; sent: string; idea: Idea; onChanged: 
   );
 }
 
+const writesOver = (tool: Item) => typeof tool.args?.sketch === "string";
+
 /** What a yes means, for the tools of an idea in its own words; for anything else as in a task. The
  * step counts only when it is the one that is asked about: Teumi up to 0.1.18 can give a question the
  * id of an earlier step. */
@@ -323,6 +326,13 @@ export function permission(interrupt: Item, step: Item | undefined, idea: Idea):
   if (!ours) return detailOf(interrupt, tool, "on your computer");
   if (!ours.writes) return { ask: ours.ask, risk: "It only reads. Nothing changes.", plain: true };
   const { thoughts, body, title } = tool.args ?? {};
+  if (ours.what === "a sketch") {
+    // The title is Teumi's: one line of it, and no more than a line.
+    const said = typeof title === "string" ? title.replace(/[\s\p{C}]+/gu, " ").trim() : "";
+    const message = said ? `“${said.length > 80 ? `${said.slice(0, 80)}…` : said}”, a web page to click through.` : undefined;
+    if (writesOver(tool)) return { ask: "Let Teumi change this sketch?", message, risk: "Its earlier versions stay. If its link is on, whoever has the link sees the new one straight away.", plain: true };
+    return { ask: ours.ask, message, risk: "It changes nothing on the page. Nobody outside can open it until one of you turns on its link.", plain: true };
+  }
   if (ours.what !== "the page") {
     const message = Array.isArray(thoughts) ? `${thoughts.length} of them, word for word from the talk.` : undefined;
     return { ask: ours.ask, message, risk: "You can delete any of them after.", plain: true };

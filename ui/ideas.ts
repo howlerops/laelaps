@@ -139,6 +139,28 @@ export const deleteThought = (id: string, thought: string) => request("DELETE", 
 /** Takes a talk's thoughts away, so that it can be split afresh. */
 export const clearThoughts = (id: string, talk: string) => request("DELETE", at(id, `/talks/${encodeURIComponent(talk)}/thoughts`));
 
+// ---- sketches (IDEA-026) ------------------------------------------------------------------------
+
+/** `url` opens this version, while the link is on; only the group is shown it. */
+export type SketchVersion = { number: number; title: string; by: Person; created_at_ms: number; url: string | null };
+/** A web page Teumi built to show the idea. Whoever has its link can open it, while it is on. */
+export type Sketch = {
+  id: string;
+  title: string;
+  version: number;
+  by: Person;
+  updated_at_ms: number;
+  link: { url: string; by: Person; at_ms: number } | null;
+  versions: SketchVersion[];
+};
+const sketchAt = (id: string, sketch: string, rest = "") => at(id, `/sketches/${encodeURIComponent(sketch)}${rest}`);
+export async function listSketches(id: string): Promise<Sketch[]> {
+  return (await request<{ sketches?: Sketch[] }>("GET", at(id, "/sketches")))?.sketches ?? [];
+}
+/** Turns a sketch's link on or off; on again is a new link. */
+export const linkSketch = (id: string, sketch: string, on: boolean) => request<Sketch>(on ? "POST" : "DELETE", sketchAt(id, sketch, "/link"));
+export const deleteSketch = (id: string, sketch: string) => request("DELETE", sketchAt(id, sketch));
+
 /** `key` names one press, so that trying it again after a lost answer makes nothing twice. */
 export const createIdea = (title: string, key: string) => request<Idea>("POST", "/v1/ideas", { body: { title, body: "" }, key });
 export const addTalk = (id: string, title: string, body: string, key: string) => request<Talk>("POST", at(id, "/talks"), { body: { title, body }, key });

@@ -29,6 +29,8 @@ jobs:
       # feature for it and link the hub's entry points twice.
       - name: A2A Worker builds for wasm32
         run: cargo build -p a2a-worker --target wasm32-unknown-unknown
+      - name: Sketch Worker builds for wasm32 (IDEA-026)
+        run: cargo build -p sketch-worker --target wasm32-unknown-unknown
       - name: No tokio runtime in the hub
         run: bash scripts/check-no-tokio-runtime.sh hub && bash scripts/check-no-tokio-runtime.sh flows-worker && bash scripts/check-no-tokio-runtime.sh a2a-worker
 
