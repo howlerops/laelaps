@@ -97,6 +97,8 @@ Sequenced frames (`event`, `thread_open`, `thread_close`, `command_result`, `int
 - `capabilities.features` carries `workspace_here` when a dispatch may name `.` as its workspace: the
   folder the runner was started in (IDEA-005). `sm rc` adds `teumi:<x.y.z>`, the version its Teumi says
   it is, when it has one.
+- `capabilities.features` carries `reads_files` when a PDF in a prompt gets a text file beside it with
+  its words page by page, and a picture too large for an agent is made smaller (IDEA-021).
 - `capabilities.features` carries `permission_mode:<mode>` (`plan`, `default`, `acceptEdits` or
   `bypassPermissions`): the machine's **local** permission mode (`sm rc --permission-mode`),
   the loosest mode a remote request can get (see `dispatch`). Absent means the runner did not say.

@@ -27,6 +27,10 @@ reqwest.workspace = true
 # Attachments (bridge::files): base64 for image blocks, sha256 for the optional file digest.
 base64 = "=0.22.1"
 sha2 = "0.10"
+# IDEA-021 (bridge::readable): the words of a PDF page by page, and photos made small enough for an
+# agent. Pure Rust, nothing to install on the computer.
+pdf-extract = "=0.12.1"
+image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 # M4-014e: git blob ids of approved AGENTS.md / CLAUDE.md contents.
 sha1 = "0.10"
 # Client terminals (ACP terminal/*) run on a PTY. Sync API; the reader and waiter run on

@@ -187,8 +187,8 @@ export type Computer = { id: string; name: string; presence: "online" | "asleep"
 export type AskState = { thread_id: string | null; computer: Computer | null; computers: Computer[] };
 
 export const askState = (id: string) => request<AskState>("GET", at(id, "/ask"));
-/** What is asked: a question, or the thoughts of a talk. */
-export type Question = { text: string } | { split: string };
+/** What is asked: a question, with files for Teumi to open, or the thoughts of a talk. */
+export type Question = { text: string; files?: string[] } | { split: string };
 export const askIdea = (id: string, question: Question, key: string, fresh = false) =>
   request<{ thread_id: string; task_id: string; computer: Computer }>("POST", at(id, "/ask"), { body: { ...question, ...(fresh ? { fresh } : {}) }, key });
 
@@ -198,6 +198,7 @@ export function askFailure(error: unknown): string {
     if (error.code === "no_agent") return `${error.message}. Install it there, then run laelaps rc again.`;
     if (error.code === "old_runner") return `${error.message}. Update it there, then run laelaps rc again.`;
     if (error.code === "old_agent") return `${error.message}. Run teumi upgrade there, then laelaps rc again.`;
+    if (error.status === 404 && error.message.includes("file")) return "That file was deleted. Take it off, then ask again.";
     if (error.code === "asked_twice") return "Another window of yours just asked. Ask again.";
     if (error.status === 413) return "That's too long for one question. Paste it in as a talk.";
     if (error.status >= 500) return "That didn't go through. Try again in a moment.";
@@ -205,12 +206,19 @@ export function askFailure(error: unknown): string {
   return ideaFailure(error).replace("Your words are kept on this device.", "Try again in a moment.");
 }
 
-/** Questions typed and not asked yet, while the app is open: on a phone the conversation is closed
+/** A file that goes with the next question. */
+export type Given = { id: string; name: string };
+/** How many the hub takes with one question. */
+export const GIVEN_MAX = 3;
+/** Questions typed and not asked yet, and the files that go with them, while the app is open: on a phone the conversation is closed
  * whenever the page is looked at. */
 const typed = new Map<string, string>();
 const typedKey = (id: string) => `${session()?.user?.id ?? ""} ${id}`;
 export const typedQuestion = (id: string) => typed.get(typedKey(id)) ?? "";
 export const keepQuestion = (id: string, text: string) => void typed.set(typedKey(id), text);
+const given = new Map<string, Given[]>();
+export const givenFiles = (id: string) => given.get(typedKey(id)) ?? [];
+export const keepGiven = (id: string, files: Given[]) => void given.set(typedKey(id), files);
 
 // ---- words not saved yet ------------------------------------------------------------------------
 

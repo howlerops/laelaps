@@ -10335,6 +10335,33 @@ items:
       - 'bash ui/e2e/run.sh'
     evidence: 'CI of the pull request'
 
+  - id: IDEA-021
+    title: 'Teumi opens the PDFs, photos and text files of an idea that a person gives it with a question'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-005, IDEA-010]
+    paths:
+      - 'crates/sidecar/src/bridge/readable.rs'
+      - 'crates/sidecar/src/bridge/files.rs'
+      - 'crates/hub/src/ideas/ask.rs'
+      - 'crates/hub/src/ideas/files.rs'
+      - 'ui/screens/Ask.tsx'
+      - 'ui/screens/IdeaFiles.tsx'
+    acceptance:
+      - 'A PDF reaches the agent with its words page by page, and a scan, a locked and a broken one each say what they are'
+      - 'A photo too large for the agent is made smaller, the right way up'
+      - 'Only files a person picked go with a question, and a refused question keeps its words and its files'
+      - 'A computer whose Laelaps cannot do it says so, and is asked nothing'
+    verify:
+      - 'cargo test -p sidecar readable && cargo test -p sidecar --test files'
+      - 'cargo test -p hub --lib ideas'
+      - 'cd ui && nsh test tests/ask.test.tsx'
+    evidence: 'CI of the pull request'
+
   - id: M4-014b
     title: 'A task whose agent does not start in time ends with an error that says so, and the task header never shows its raw id'
     milestone: M4
