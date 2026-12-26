@@ -26,7 +26,6 @@ jobs:
           (cd crates/sketch-worker && nohup wrangler dev -c wrangler.toml -c ../../tmp-shots/stub/wrangler.toml --local --port 8799 --ip 127.0.0.1 --show-interactive-dev-session=false > /tmp/wrangler.log 2>&1 &)
           for i in $(seq 1 240); do [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8799/00000000000000000000000000000000)" = 200 ] && break; sleep 1; done
           curl -sSI http://127.0.0.1:8799/00000000000000000000000000000000 || { tail -50 /tmp/wrangler.log; exit 1; }
-      - run: SKETCH=http://127.0.0.1:8799 OUT=$PWD/tmp-shots/out node tmp-shots/pages.mjs
       - run: SKETCH=http://127.0.0.1:8799 OUT=$PWD/tmp-shots/out node tmp-shots/attack.mjs
       - if: always()
         run: |

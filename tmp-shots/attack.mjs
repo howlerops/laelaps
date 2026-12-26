@@ -7,8 +7,14 @@ import { C, pages } from "./gen.mjs";
 const BASE = process.env.SKETCH, OUT = process.env.OUT;
 mkdirSync(OUT, { recursive: true });
 let heard = [];
+const reportsSeen = [];
 const canary = createServer((req, res) => {
   heard.push(`${req.method} ${req.url}`);
+  let body = "";
+  req.on("data", (d) => (body += d)).on("end", () => {
+    if (/[0-9a-f]{32}/.test(req.url + JSON.stringify(req.headers) + body)) heard.push(`TOLD THE LINK by ${req.url}`);
+    if (/csp-report/.test(req.url)) reportsSeen.push(body.slice(0, 600));
+  });
   res.writeHead(200, { "access-control-allow-origin": "*", "content-type": "text/html" });
   res.end("<h1>out</h1>");
 });
@@ -81,6 +87,7 @@ for (const [name, engine] of Object.entries({ chromium, firefox, webkit })) {
   await browser.close();
 }
 report.bad = bad;
+report.reportsSeen = reportsSeen;
 writeFileSync(`${OUT}/report.json`, JSON.stringify(report, null, 1));
 console.log(bad.length ? `GOT OUT:\n${bad.join("\n")}` : "nothing got out", JSON.stringify(report.lookups));
 process.exit(0);
