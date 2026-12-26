@@ -6,7 +6,7 @@ import { AudioPlayer, cleanup, Image, openUrl, Picker, platform, signal, Text, u
 import { Slider } from "nsh/base";
 import { MAX_BYTES } from "../attachments";
 import { Button, isWide, Meta, Note, SectionLabel } from "../components";
-import { about, clock, type IdeaFile, kindOf, listFiles, thumbnail, type Upload, uploadsOf } from "../ideaFiles";
+import { about, clock, type IdeaFile, kindOf, listFiles, teumiReads, thumbnail, type Upload, uploadsOf } from "../ideaFiles";
 import { ago, whoOf } from "../ideas";
 import { deleteFile, deleteFileForGood, type Gone, restoreFile, trashFailure } from "../trash";
 import { Trash } from "./Trash";
@@ -100,8 +100,18 @@ function Player(props: { file: IdeaFile }) {
   );
 }
 
-function FileRow(props: { file: IdeaFile; onDelete: () => void }) {
+function FileRow(props: { file: IdeaFile; onAsk?: () => void; onDelete: () => void }) {
   const drawn = signal(true);
+  const size = () => (isWide() ? "sm" : "md");
+  const buttons = () => (
+    <>
+      <If when={!!props.onAsk && teumiReads(props.file.mime_type)}>
+        <Button testID={`file-ask-${props.file.id}`} variant="ghost" size={size()} label="Ask Teumi" accessibilityLabel={`Ask Teumi about ${props.file.name}`} onPress={() => props.onAsk?.()} />
+      </If>
+      <Button testID={`file-open-${props.file.id}`} variant="ghost" size={size()} label="Open" accessibilityLabel={`Open ${props.file.name}`} onPress={() => void openUrl(props.file.url).catch(() => {})} />
+      <Button testID={`file-delete-${props.file.id}`} variant="ghost" size={size()} label="Delete" accessibilityLabel={`Delete ${props.file.name}`} onPress={props.onDelete} />
+    </>
+  );
   const small = () => platform.idiom !== "terminal" && drawn() && thumbnail(props.file);
   return (
     <View testID={`file-${props.file.id}`} class="gap-1">
@@ -113,16 +123,14 @@ function FileRow(props: { file: IdeaFile; onDelete: () => void }) {
           <Text class="text-body font-medium text-foreground truncate max-wide:text-input">{props.file.name}</Text>
           <Text class="text-meta text-muted-foreground truncate">{`${about(props.file)} · added by ${whoOf(props.file.by)}, ${ago(props.file.created_at_ms)}`}</Text>
         </View>
-        <Button
-          testID={`file-open-${props.file.id}`}
-          variant="ghost"
-          size={isWide() ? "sm" : "md"}
-          label="Open"
-          accessibilityLabel={`Open ${props.file.name}`}
-          onPress={() => void openUrl(props.file.url).catch(() => {})}
-        />
-        <Button testID={`file-delete-${props.file.id}`} variant="ghost" size={isWide() ? "sm" : "md"} label="Delete" accessibilityLabel={`Delete ${props.file.name}`} onPress={props.onDelete} />
+        <If when={isWide()}>{buttons()}</If>
       </View>
+      <If when={!isWide()}>
+        <View class="flex-row justify-end gap-2">{buttons()}</View>
+      </If>
+      <If when={/^image\/hei[cf]$/.test(props.file.mime_type)}>
+        <Meta>Teumi can't open this kind of photo. Add it as a JPEG to ask about it.</Meta>
+      </If>
       <If when={kindOf(props.file.mime_type) === "sound" && platform.idiom !== "terminal"}>
         <Player file={props.file} />
       </If>
@@ -147,7 +155,7 @@ function Sending(props: { upload: Upload; again: boolean; onAgain: () => void; o
   );
 }
 
-export function IdeaFiles(props: { id: string }) {
+export function IdeaFiles(props: { id: string; onAsk?: (file: IdeaFile) => void }) {
   const files = signal<IdeaFile[] | null>(null);
   const gone = signal<Gone[]>([]);
   const over = signal(false);
@@ -220,7 +228,7 @@ export function IdeaFiles(props: { id: string }) {
         {(u) => <Sending upload={u()} again={sending.again(u())} onAgain={() => void sending.retry(u())} onDrop={() => sending.drop(u().key)} />}
       </Each>
       <Each of={files() ?? []} key={(f) => f.id}>
-        {(f) => <FileRow file={f()} onDelete={() => void remove(f())} />}
+        {(f) => <FileRow file={f()} onAsk={props.onAsk && (() => props.onAsk!(f()))} onDelete={() => void remove(f())} />}
       </Each>
       <Trash what="file" gone={gone()} onRestore={(file) => restoreFile(props.id, file)} onDelete={(file) => deleteFileForGood(props.id, file)} onChanged={read} />
     </View>

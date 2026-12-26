@@ -54,6 +54,7 @@ mod handler;
 mod ids;
 mod io;
 mod permission;
+pub mod readable;
 mod runtime;
 mod session_config;
 mod stale;

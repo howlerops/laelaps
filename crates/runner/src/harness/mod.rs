@@ -222,8 +222,9 @@ pub fn capabilities(found: &[Found], max_sessions: u32) -> Capabilities {
         harnesses,
         max_sessions,
         spawn: vec!["same_dir".to_owned(), "worktree".to_owned()],
-        // A task may ask for ".", the folder this runs in (IDEA-005; server/router.rs).
-        features: vec!["workspace_here".to_owned()],
+        // A task may ask for ".", the folder this runs in (IDEA-005; server/router.rs), and a PDF comes
+        // to its agent with its words (IDEA-021; sidecar's bridge/readable.rs).
+        features: vec!["workspace_here".to_owned(), "reads_files".to_owned()],
         relays: Vec::new(),
     }
 }

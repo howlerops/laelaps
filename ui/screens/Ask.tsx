@@ -4,13 +4,13 @@
 
 import { cleanup, effect, platform, safeArea, Scroll, signal, Text, untracked, View } from "nsh";
 import { Input } from "nsh/base";
-import { Button, isWide, Meta, Note } from "../components";
+import { Button, IconButton, isWide, Meta, Note } from "../components";
 import { StatusDot } from "../components/Status";
 import { Transcript } from "../components/Transcript";
 import { keyLabel, roomForPanel } from "../config/ui";
 import { followTask } from "../follow";
 import { ApiError } from "../hub";
-import { askFailure, askIdea, type AskState, askState, type Idea, keepQuestion, newKey, type Question, typedQuestion } from "../ideas";
+import { askFailure, askIdea, type AskState, askState, type Given, GIVEN_MAX, givenFiles, type Idea, keepGiven, keepQuestion, newKey, type Question, typedQuestion } from "../ideas";
 import { go } from "../store";
 import { ideaTool, type Item } from "../transcript";
 import { Approval, type ApprovalDetail, detailOf } from "./Approval";
@@ -25,15 +25,18 @@ export const sendQuestion = (): boolean => {
   return sendFocused !== null;
 };
 
-/** Handed over from the page: words to ask about, words to send as they are, or a talk to split. The conversation takes it up as
+/** Handed over from the page: words or a file to ask about, words to send as they are, or a talk to split. The conversation takes it up as
  * soon as it is there. */
-export type Handed = ({ about: string } | { say: string } | { split: string }) & { idea: string };
+export type Hand = { about: string } | { file: Given } | { say: string } | { split: string };
+export type Handed = Hand & { idea: string };
 export const handed = signal<Handed | null>(null);
 
 export function Ask(props: { idea: Idea; onChanged: () => void }) {
   const state = signal<AskState | null>(null);
   const text = signal(typedQuestion(props.idea.id));
   effect(() => keepQuestion(props.idea.id, text()));
+  const files = signal(givenFiles(props.idea.id));
+  effect(() => keepGiven(props.idea.id, files()));
   const note = signal("");
   const busy = signal(false);
   /** What was sent, until it shows in the conversation. */
@@ -70,9 +73,10 @@ export function Ask(props: { idea: Idea; onChanged: () => void }) {
   const nowhere = () => !!state() && !thread() && !online();
   const down = () => scroller?.scrollTo?.({ y: 1e7, animated: true });
 
-  const send = (words = text()) => {
-    const question = words.trim();
-    return question ? put({ text: question }, question) : undefined;
+  const send = () => {
+    const question = text().trim();
+    const ids = files().map((f) => f.id);
+    return question ? put({ text: question, ...(ids.length > 0 ? { files: ids } : {}) }, question) : undefined;
   };
   /** `shown` is how it reads in the conversation. */
   const put = async (what: Question, shown: string) => {
@@ -91,6 +95,7 @@ export function Ask(props: { idea: Idea; onChanged: () => void }) {
       dead = false;
       sent.set(shown);
       if (text().trim() === shown) text.set("");
+      if ("text" in what) files.set(files().filter((f) => !what.files?.includes(f.id)));
       const now = state();
       state.set({ thread_id: answer.thread_id, computer: answer.computer, computers: now?.computers ?? [answer.computer] });
       if (answer.computer.presence !== "online") note.set(`${answer.computer.name} is not connected. Teumi answers when it is.`);
@@ -107,12 +112,18 @@ export function Ask(props: { idea: Idea; onChanged: () => void }) {
   /** Typed in the frame of a question, which is gone by now: words that don't go through wait in the
    * box. */
   const instead = async (words: string) => {
-    if (await send(words)) return;
+    if (words.trim() && (await put({ text: words.trim() }, words.trim()))) return;
     const box = text().trimEnd();
     if (box === words.trim()) return;
     text.set(box ? `${box}\n${words}` : words);
     // The panel may be closed by now.
     keepQuestion(props.idea.id, text());
+  };
+  const give = (file: Given) => {
+    note.set("");
+    if (files().some((f) => f.id === file.id)) return;
+    if (files().length >= GIVEN_MAX) return note.set(`${GIVEN_MAX} files at most go with one question.`);
+    files.set([...files(), file]);
   };
   const startOver = () => {
     const now = state();
@@ -125,10 +136,11 @@ export function Ask(props: { idea: Idea; onChanged: () => void }) {
   effect(() => {
     const now = handed();
     // What is sent at once waits until it is known where it can go.
-    if (!now || now.idea !== props.idea.id || (!("about" in now) && !state())) return;
+    if (!now || now.idea !== props.idea.id || (("say" in now || "split" in now) && !state())) return;
     untracked(() => {
       handed.set(null);
       if ("about" in now) text.set(`${text().trim() ? `${text().trimEnd()}\n` : ""}About “${now.about}”: `);
+      else if ("file" in now) give(now.file);
       else if (nowhere()) note.set(`Connect your computer first, then press ${"say" in now ? now.say : "Split into thoughts"} again.`);
       else if ("say" in now) void put({ text: now.say }, now.say);
       else void put({ split: now.split }, "Split this talk into thoughts");
@@ -182,6 +194,14 @@ export function Ask(props: { idea: Idea; onChanged: () => void }) {
           }}
           class="gap-1 rounded-md bg-raised px-3 py-2"
         >
+          <Each of={files()} key={(f) => f.id}>
+            {(f) => (
+              <View testID={`ask-file-${f().id}`} class="flex-row items-center gap-2 pl-5">
+                <Meta class="flex-1 truncate">{f().name}</Meta>
+                <IconButton testID={`ask-file-drop-${f().id}`} icon="close" label={`Ask without ${f().name}`} large={!isWide()} onPress={() => files.set(files().filter((other) => other.id !== f().id))} />
+              </View>
+            )}
+          </Each>
           <View class="flex-row items-start">
             <Text class="w-5 pt-px font-mono text-row leading-[1.5] text-attention max-wide:text-input">❯</Text>
             <Input
@@ -189,7 +209,7 @@ export function Ask(props: { idea: Idea; onChanged: () => void }) {
               multiline
               value={text()}
               onChange={(e: { value: string }) => text.set(e.value)}
-              placeholder="Ask about this idea"
+              placeholder={files().length === 0 ? "Ask about this idea" : files().length === 1 ? "What do you want to know from this file?" : "What do you want to know from these files?"}
               accessibilityLabel="Ask about this idea"
               class="max-h-40 min-h-6 flex-1 text-body leading-[1.5] text-foreground placeholder:text-muted-foreground max-wide:text-input"
             />

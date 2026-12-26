@@ -24,7 +24,7 @@ export async function listFiles(id: string): Promise<FileList> {
 }
 
 /** Phones and older systems name some files by no type at all: what the name says counts then. */
-const BY_NAME: Record<string, string> = { m4a: "audio/mp4", mp3: "audio/mpeg", wav: "audio/wav", mov: "video/quicktime", mp4: "video/mp4", pdf: "application/pdf", heic: "image/heic", txt: "text/plain", md: "text/plain" };
+const BY_NAME: Record<string, string> = { m4a: "audio/mp4", mp3: "audio/mpeg", wav: "audio/wav", mov: "video/quicktime", mp4: "video/mp4", pdf: "application/pdf", heic: "image/heic", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", txt: "text/plain", md: "text/plain" };
 export function typeOf(name: string, type: string): string {
   const mime = mimeOf(type);
   const known = BY_NAME[name.toLowerCase().split(".").pop() ?? ""];
@@ -96,6 +96,9 @@ export type Kind = "sound" | "photo" | "video" | "pdf" | "file";
 export const kindOf = (mime: string): Kind =>
   mime.startsWith("audio/") ? "sound" : mime.startsWith("video/") ? "video" : mime === "application/pdf" ? "pdf" : mime.startsWith("image/") ? "photo" : "file";
 const WORDS: Record<Kind, string> = { sound: "Sound", photo: "Photo", video: "Video", pdf: "PDF", file: "File" };
+
+/** Whether Teumi can open it: words and pictures. The hub refuses the rest (`files.rs`, agent_reads). */
+export const teumiReads = (mime: string) => mime.startsWith("text/") || /^(application\/(pdf|json)|image\/(png|jpeg|gif|webp))$/.test(mime);
 
 /** Whether a browser draws it small in the list: a photo that is not huge. */
 export const thumbnail = (file: IdeaFile) => /^image\/(png|jpeg|gif|webp|avif)$/.test(file.mime_type) && file.size <= 8 * 1024 * 1024;
