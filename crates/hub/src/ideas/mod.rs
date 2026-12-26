@@ -7,8 +7,9 @@
 //!   statements, so nothing here reads the newest version and then trusts it.
 //! - A version never changes (the triggers of migration 0053). Words are stored as they were
 //!   written, never trimmed or reworded.
-//! - A person can delete the words of one version, or a whole idea, for good: the text leaves the
-//!   tables, and who deleted it and when stays. No agent can: the routes take a person's session.
+//! - A person can delete the words of one version for good: the text leaves the tables, and who
+//!   deleted it and when stays. A whole idea can be brought back for a time ([`trash`]). No agent
+//!   deletes: the routes take a person's session.
 //! - What somebody said about an idea is pasted in beside its page as a talk ([`talks`]).
 //! - Files are kept under the idea, in R2 ([`files`]).
 //! - A task about an idea has tools of its own to work on that one idea ([`agent`]).
@@ -45,6 +46,9 @@ pub mod talks;
 #[cfg(test)]
 mod tests;
 pub mod thoughts;
+pub mod trash;
+#[cfg(test)]
+mod trash_tests;
 
 /// The var that turns ideas on (`1`), on the A2A Worker.
 pub const SWITCH_VAR: &str = "IDEAS";
@@ -594,44 +598,6 @@ impl<D: Db> Writer<'_, D> {
             self.audit("idea.version_delete", id, detail).await?;
         }
         Ok(left)
-    }
-
-    /// `DELETE /v1/ideas/{id}`: deletes the idea and the words of every version for good
-    /// (`{id, deleted}`). Deleting a deleted idea again changes nothing.
-    pub async fn delete(&self, id: &str) -> Result<Value, ApiError> {
-        self.caller.require(Role::Member)?;
-        let org = self.caller.org_id.as_str();
-        // The trigger `ideas_wiped` wipes the versions in the same statement. The rows it changes
-        // may count too, so only "none" says something.
-        let wiped = self
-            .db
-            .execute(
-                "UPDATE ideas SET deleted_by = ?3, deleted_at_ms = ?4 \
-                 WHERE id = ?1 AND org_id = ?2 AND deleted_at_ms IS NULL",
-                &[
-                    id.into(),
-                    org.into(),
-                    self.caller.user_id.as_str().into(),
-                    self.now_ms.into(),
-                ],
-            )
-            .await
-            .map_err(failed)?;
-        let rows = self
-            .db
-            .query(
-                "SELECT 1 AS n FROM ideas WHERE id = ? AND org_id = ?",
-                &[id.into(), org.into()],
-            )
-            .await
-            .map_err(failed)?;
-        if rows.is_empty() {
-            return Err(no_such_idea());
-        }
-        if wiped > 0 {
-            self.audit("idea.delete", id, json!({})).await?;
-        }
-        Ok(json!({ "id": id, "deleted": true }))
     }
 }
 

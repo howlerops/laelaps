@@ -4,10 +4,12 @@
 //!   sees it, so deleting a task leaves it where it is.
 //! - One authenticated request brings the bytes. The row is written first and shown once the bytes
 //!   are stored, so a listed file always opens. [`sweep`] (the hub's hourly cron) takes away what
-//!   never arrived, and the bytes of what was deleted.
+//!   never arrived, and the bytes of what is deleted for good.
 //! - A player or an `<img>` cannot send a session, so each answer carries a fresh signed link. The
 //!   link is good for at least [`LINK_MS`], and it is the same one for as long, so a page that asks
 //!   every few seconds does not load a photo again each time. A deleted file's link stops at once.
+//! - A deleted file can be brought back for as long as a deleted idea can ([`super::trash`]). Its bytes
+//!   go when that time is up, or when somebody deletes it for good.
 //! - Links are signed with a key the hub makes from its attachment key ([`link_key`]) and hands to
 //!   the A2A Worker with each request about ideas, as it does its sign-in address.
 //! - Files are served from the app's own address, so only what a browser shows without running
@@ -18,6 +20,7 @@ use hmac::{Hmac, Mac};
 use serde_json::{Value, json};
 use sha2::Sha256;
 
+use super::trash::{KEEP_MS, deleted_json, not_deleted};
 use super::{Writer, derived, failed, get, no_key, one_line};
 use crate::attachments::MAX_BYTES;
 use crate::attachments::service::valid_mime;
@@ -25,7 +28,7 @@ use crate::attachments::sign::{Claims, Op, Signer};
 use crate::attachments::store::{BlobError, Blobs, Stored};
 use crate::auth::Principal;
 use crate::auth::token::hex;
-use crate::db::{Db, DbError, Role, Row, int, text};
+use crate::db::{Db, DbError, Role, Row, int, opt_text, text};
 use crate::threads::{ApiError, valid_idempotency_key};
 
 /// Most files on one idea.
@@ -43,12 +46,13 @@ const UNFINISHED_MS: i64 = 24 * 60 * 60 * 1000;
 const SWEEP_BATCH: i64 = 200;
 
 const COLUMNS: &str = "f.id, f.idea_id, f.name, f.mime_type, f.size, f.user_id, \
-     u.display_name AS by_name, f.created_at_ms, i.org_id";
-/// Nothing of a deleted file, or of a deleted idea's, is ever read.
+     u.display_name AS by_name, f.created_at_ms, f.deleted_by, f.deleted_at_ms, \
+     d.display_name AS deleted_by_name, i.org_id";
+/// Nothing of a deleted idea's files is ever read.
 const TABLES: &str = "idea_files f \
      JOIN ideas i ON i.id = f.idea_id AND i.deleted_at_ms IS NULL \
-     JOIN users u ON u.id = f.user_id \
-     WHERE f.idea_id = ? AND f.deleted_at_ms IS NULL AND f.uploaded_at_ms IS NOT NULL";
+     JOIN users u ON u.id = f.user_id LEFT JOIN users d ON d.id = f.deleted_by \
+     WHERE f.idea_id = ? AND f.uploaded_at_ms IS NOT NULL AND f.purged_at_ms IS NULL";
 
 /// The key of the links to files, from the hub's attachment key: whoever learns one of the two
 /// links cannot make the other, and the A2A Worker never has the attachment key itself.
@@ -137,10 +141,15 @@ impl Links {
     }
 }
 
+/// A file, with a link that opens it; a deleted one has `deleted` instead (`trash::deleted_json`).
 fn file_json(row: &Row, links: &Links) -> Result<Value, DbError> {
     let (id, file_id) = (text(row, "idea_id")?, text(row, "id")?);
+    let (how, what) = match opt_text(row, "deleted_by")? {
+        None => ("url", links.link(&id, &file_id).into()),
+        Some(_) => ("deleted", deleted_json(row)?),
+    };
     Ok(json!({
-        "url": links.link(&id, &file_id),
+        (how): what,
         "id": file_id,
         "idea_id": id,
         "name": text(row, "name")?,
@@ -152,7 +161,7 @@ fn file_json(row: &Row, links: &Links) -> Result<Value, DbError> {
 }
 
 async fn row(db: &impl Db, id: &str, file_id: &str) -> Result<Option<Row>, ApiError> {
-    let sql = format!("SELECT {COLUMNS} FROM {TABLES} AND f.id = ?");
+    let sql = format!("SELECT {COLUMNS} FROM {TABLES} AND f.id = ? AND f.deleted_at_ms IS NULL");
     let rows = db
         .query(&sql, &[id.into(), file_id.into()])
         .await
@@ -160,7 +169,8 @@ async fn row(db: &impl Db, id: &str, file_id: &str) -> Result<Option<Row>, ApiEr
     Ok(rows.into_iter().next())
 }
 
-/// `GET /v1/ideas/{id}/files`: `{files}`, newest first, each with a link that opens it.
+/// `GET /v1/ideas/{id}/files`: `{files, deleted}`: the files, newest first, each with a link that opens
+/// it, and those that can still be brought back, the last deleted first.
 pub async fn list(
     db: &impl Db,
     caller: &Principal,
@@ -168,14 +178,21 @@ pub async fn list(
     id: &str,
 ) -> Result<Value, ApiError> {
     get(db, caller, id).await?;
-    let sql = format!("SELECT {COLUMNS} FROM {TABLES} ORDER BY f.seq DESC LIMIT {FILES_MAX}");
-    let rows = db.query(&sql, &[id.into()]).await.map_err(failed)?;
-    let files: Vec<Value> = rows
-        .iter()
-        .map(|row| file_json(row, links))
-        .collect::<Result<_, _>>()
-        .map_err(failed)?;
-    Ok(json!({ "files": files }))
+    let mut both = Vec::new();
+    for (is, order) in [("IS NULL", "f.seq"), ("IS NOT NULL", "f.deleted_at_ms")] {
+        let sql = format!(
+            "SELECT {COLUMNS} FROM {TABLES} AND f.deleted_at_ms {is} \
+             ORDER BY {order} DESC LIMIT {FILES_MAX}"
+        );
+        let rows = db.query(&sql, &[id.into()]).await.map_err(failed)?;
+        let files: Vec<Value> = rows
+            .iter()
+            .map(|row| file_json(row, links))
+            .collect::<Result<_, _>>()
+            .map_err(failed)?;
+        both.push(files);
+    }
+    Ok(json!({ "files": both[0], "deleted": both[1] }))
 }
 
 /// `GET /v1/ideas/{id}/files/{file_id}`: one file, with a link that opens it.
@@ -199,6 +216,8 @@ pub enum Wanted {
     Part(u64, u64),
     /// `416`: past the end.
     Nothing,
+    /// `304`: the browser has it, and it may still show it.
+    Known,
 }
 
 /// Reads one `bytes=` range. Several ranges, another unit or nonsense get the whole file, as RFC
@@ -271,6 +290,7 @@ pub fn disposition(name: &str, mime: &str) -> String {
 /// What [`content`] found: the bytes asked for, out of a file of `size`.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Content {
+    pub id: String,
     pub name: String,
     pub mime_type: String,
     pub size: u64,
@@ -278,7 +298,9 @@ pub struct Content {
     pub bytes: Vec<u8>,
 }
 
-/// `GET /v1/ideas/{id}/files/{file_id}/content?exp&sig`: the bytes. The link is the credential.
+/// `GET /v1/ideas/{id}/files/{file_id}/content?exp&sig`: the bytes. The link is the credential. `known`
+/// is `If-None-Match`: a file never changes, so its id is its tag, and a browser that has the bytes
+/// only asks whether the file is still there.
 pub async fn content(
     db: &impl Db,
     blobs: &impl Blobs,
@@ -286,24 +308,29 @@ pub async fn content(
     (id, file_id): (&str, &str),
     query: &str,
     range: Option<&str>,
+    known: Option<&str>,
 ) -> Result<Content, ApiError> {
     links.check(id, file_id, query)?;
     let row = row(db, id, file_id).await?.ok_or_else(no_such_file)?;
     let size = u64::try_from(int(&row, "size").map_err(failed)?).unwrap_or_default();
     let key = object_key(&text(&row, "org_id").map_err(failed)?, id, file_id);
-    let wanted = wanted(range, size);
+    let wanted = match known {
+        Some(known) if range.is_none() && known.contains(file_id) => Wanted::Known,
+        _ => wanted(range, size),
+    };
     let stored: Option<Stored> = match wanted {
         Wanted::Whole => blobs.get(&key).await.map_err(storage)?,
         Wanted::Part(offset, length) => blobs
             .get_part(&key, offset, length)
             .await
             .map_err(storage)?,
-        Wanted::Nothing => Some(Stored {
+        Wanted::Nothing | Wanted::Known => Some(Stored {
             bytes: Vec::new(),
             content_type: String::new(),
         }),
     };
     Ok(Content {
+        id: file_id.to_owned(),
         name: text(&row, "name").map_err(failed)?,
         mime_type: text(&row, "mime_type").map_err(failed)?,
         size,
@@ -406,7 +433,7 @@ impl<D: Db> Writer<'_, D> {
             return Err(ApiError::new(
                 409,
                 "file_not_added",
-                "this file was deleted; add it again as a new one",
+                "this file was deleted, or came too late; add it again as a new one",
             ));
         }
         if text(kept, "name").map_err(failed)? != name
@@ -444,6 +471,92 @@ impl<D: Db> Writer<'_, D> {
         self::file(self.db, self.caller, links, id, &file_id).await
     }
 
+    /// The file as a row, deleted or not, but for one whose bytes are gone or an idea of another org.
+    async fn kept(&self, id: &str, file_id: &str) -> Result<Row, ApiError> {
+        self.caller.require(Role::Member)?;
+        get(self.db, self.caller, id).await?;
+        let sql = format!("SELECT {COLUMNS} FROM {TABLES} AND f.id = ?");
+        let params = [id.into(), file_id.into()];
+        let rows = self.db.query(&sql, &params).await.map_err(failed)?;
+        rows.into_iter().next().ok_or_else(no_such_file)
+    }
+
+    /// `DELETE /v1/ideas/{id}/files/{file_id}`: hides a file (`{id, deleted}`), for
+    /// [`trash::KEEP_MS`](super::trash::KEEP_MS). Its links stop at once.
+    pub async fn delete_file(&self, id: &str, file_id: &str) -> Result<Value, ApiError> {
+        self.kept(id, file_id).await?;
+        let sql = "UPDATE idea_files SET deleted_by = ?2, deleted_at_ms = ?3 \
+             WHERE id = ?1 AND deleted_at_ms IS NULL";
+        self.change_file("idea.file_delete", id, file_id, sql)
+            .await?;
+        Ok(json!({ "id": file_id, "deleted": true }))
+    }
+
+    /// `DELETE /v1/ideas/{id}/files/{file_id}?for_good=1`: the name and the bytes of a deleted file are
+    /// gone now; `409` for one that is not deleted (any more).
+    pub async fn delete_file_for_good(
+        &self,
+        blobs: &impl Blobs,
+        id: &str,
+        file_id: &str,
+    ) -> Result<Value, ApiError> {
+        let row = self.kept(id, file_id).await?;
+        let sql = "UPDATE idea_files SET name = '', purged_at_ms = ?3 \
+             WHERE id = ?1 AND deleted_at_ms IS NOT NULL AND purged_at_ms IS NULL AND ?2 <> ''";
+        self.change_file("idea.file_purge", id, file_id, sql)
+            .await?;
+        if file_is_there(self.db, id, file_id).await? {
+            return Err(not_deleted("file"));
+        }
+        // If storage is down, the sweep tries again.
+        let key = object_key(&text(&row, "org_id").map_err(failed)?, id, file_id);
+        drop_bytes(self.db, blobs, &key, file_id, self.now_ms).await?;
+        Ok(json!({ "id": file_id, "deleted": true }))
+    }
+
+    /// `POST /v1/ideas/{id}/files/{file_id}/restore`: brings a deleted file back and answers it.
+    pub async fn restore_file(
+        &self,
+        links: &Links,
+        id: &str,
+        file_id: &str,
+    ) -> Result<Value, ApiError> {
+        self.kept(id, file_id).await?;
+        let sql = format!(
+            "UPDATE idea_files SET deleted_by = NULL, deleted_at_ms = NULL \
+             WHERE id = ?1 AND deleted_at_ms IS NOT NULL AND purged_at_ms IS NULL \
+             AND ?2 <> '' AND ?3 > 0 AND (SELECT COUNT(*) FROM idea_files o \
+             WHERE o.idea_id = idea_files.idea_id AND o.deleted_at_ms IS NULL) < {FILES_MAX}"
+        );
+        self.change_file("idea.file_restore", id, file_id, &sql)
+            .await?;
+        // Still deleted: the idea is full.
+        if !text(&self.kept(id, file_id).await?, "deleted_by")
+            .unwrap_or_default()
+            .is_empty()
+        {
+            return Err(self.no_room(id).await?);
+        }
+        self::file(self.db, self.caller, links, id, file_id).await
+    }
+
+    /// Runs `sql` with the file, the caller and the time as `?1` to `?3`; audits what it changed.
+    async fn change_file(
+        &self,
+        action: &str,
+        id: &str,
+        file_id: &str,
+        sql: &str,
+    ) -> Result<(), ApiError> {
+        let user = self.caller.user_id.as_str();
+        let params = [file_id.into(), user.into(), self.now_ms.into()];
+        if self.db.execute(sql, &params).await.map_err(failed)? > 0 {
+            self.audit(action, id, json!({ "file_id": file_id }))
+                .await?;
+        }
+        Ok(())
+    }
+
     /// Whether these bytes belong to a file, hidden or not, that can still be opened some day.
     async fn has_row(&self, file_id: &str) -> Result<bool, ApiError> {
         let sql = "SELECT 1 AS n FROM idea_files \
@@ -469,54 +582,89 @@ impl<D: Db> Writer<'_, D> {
         let why = if full {
             format!("an idea holds at most {FILES_MAX} files")
         } else {
-            "there is no room left for files; all ideas together hold 5 GB".to_owned()
+            "there is no room left for files: all ideas together hold 5 GB, deleted ones too until \
+             they are gone for good"
+                .to_owned()
         };
         Ok(ApiError::new(409, "no_room", why))
     }
 }
 
-/// The cron's step: takes away files whose bytes never arrived, and the bytes of deleted ones.
-/// Answers how many. What R2 did not remove is tried again with the next run.
+async fn file_is_there(db: &impl Db, id: &str, file_id: &str) -> Result<bool, ApiError> {
+    Ok(row(db, id, file_id).await?.is_some())
+}
+
+/// Takes the bytes of a file that is deleted for good out of storage.
+async fn drop_bytes(
+    db: &impl Db,
+    blobs: &impl Blobs,
+    key: &str,
+    file_id: &str,
+    now_ms: i64,
+) -> Result<(), ApiError> {
+    blobs.delete(key).await.map_err(storage)?;
+    let sql = "UPDATE idea_files SET bytes_gone_at_ms = ?2 \
+         WHERE id = ?1 AND purged_at_ms IS NOT NULL AND bytes_gone_at_ms IS NULL";
+    db.execute(sql, &[file_id.into(), now_ms.into()])
+        .await
+        .map_err(failed)?;
+    Ok(())
+}
+
+/// Files that are to go: their bytes never came (`?1` is the oldest that still may), they were deleted
+/// [`KEEP_MS`] ago (`?2`), or their idea is gone for good.
+const DUE: &str = "((f.uploaded_at_ms IS NULL AND f.created_at_ms < ?1) \
+     OR (f.deleted_at_ms IS NOT NULL AND f.deleted_at_ms <= ?2) OR EXISTS \
+     (SELECT 1 FROM ideas p WHERE p.id = f.idea_id AND p.purged_at_ms IS NOT NULL))";
+
+/// The cron's step, after [`trash::sweep`](super::trash::sweep): takes away files whose bytes never
+/// arrived, and the bytes of those nobody can bring back any more. Answers how many. What R2 did not
+/// remove is tried again with the next run.
 ///
 /// The row changes before the bytes go: whoever finds a file finds its bytes too, and bytes that land
 /// after their row went are taken away by `add_file`.
 pub async fn sweep(db: &impl Db, blobs: &impl Blobs, now_ms: i64) -> Result<usize, ApiError> {
+    let (unfinished, long_ago) = (now_ms - UNFINISHED_MS, now_ms - KEEP_MS);
+    let sql = format!(
+        "SELECT f.id, f.idea_id, i.org_id, f.purged_at_ms IS NOT NULL AS purged \
+         FROM idea_files f JOIN ideas i ON i.id = f.idea_id WHERE f.bytes_gone_at_ms IS NULL \
+         AND (f.purged_at_ms IS NOT NULL OR {DUE}) ORDER BY f.seq LIMIT {SWEEP_BATCH}"
+    );
     let rows = db
-        .query(
-            "SELECT f.id, f.idea_id, i.org_id, f.deleted_at_ms IS NOT NULL AS deleted, \
-             f.purged_at_ms IS NOT NULL AS purged \
-             FROM idea_files f JOIN ideas i ON i.id = f.idea_id \
-             WHERE f.bytes_gone_at_ms IS NULL AND (f.deleted_at_ms IS NOT NULL \
-             OR (f.uploaded_at_ms IS NULL AND f.created_at_ms < ?)) ORDER BY f.seq LIMIT ?",
-            &[(now_ms - UNFINISHED_MS).into(), SWEEP_BATCH.into()],
-        )
+        .query(&sql, &[unfinished.into(), long_ago.into()])
         .await
         .map_err(failed)?;
+    // The row stays, without its name: a late retry of the upload finds that it is too late.
+    let claim = format!(
+        "UPDATE idea_files AS f SET name = '', purged_at_ms = ?4, \
+         deleted_at_ms = COALESCE(deleted_at_ms, ?4), deleted_by = COALESCE(deleted_by, \
+         (SELECT p.deleted_by FROM ideas p WHERE p.id = f.idea_id), user_id) \
+         WHERE f.id = ?3 AND f.purged_at_ms IS NULL AND {DUE}"
+    );
     let mut gone = 0;
     for row in &rows {
         let field = |name: &str| text(row, name).map_err(failed);
-        let is = |name: &str| int(row, name).map(|n| n != 0).map_err(failed);
         let (file_id, id, org) = (field("id")?, field("idea_id")?, field("org_id")?);
-        let deleted = is("deleted")?;
-        let claim = if deleted {
-            "UPDATE idea_files SET purged_at_ms = ?2, name = '' \
-             WHERE id = ?1 AND deleted_at_ms IS NOT NULL AND purged_at_ms IS NULL"
-        } else {
-            "DELETE FROM idea_files WHERE id = ?1 AND uploaded_at_ms IS NULL AND ?2 > 0"
-        };
-        let params = [file_id.as_str().into(), now_ms.into()];
-        if !is("purged")? && db.execute(claim, &params).await.map_err(failed)? == 0 {
+        let params = [
+            unfinished.into(),
+            long_ago.into(),
+            file_id.as_str().into(),
+            now_ms.into(),
+        ];
+        // Nothing changed: it was brought back, or arrived, since it was read.
+        if int(row, "purged").map_err(failed)? == 0
+            && db.execute(&claim, &params).await.map_err(failed)? == 0
+        {
             continue;
         }
-        blobs
-            .delete(&object_key(&org, &id, &file_id))
-            .await
-            .map_err(storage)?;
-        if deleted {
-            let done = "UPDATE idea_files SET bytes_gone_at_ms = ?2 \
-                 WHERE id = ?1 AND bytes_gone_at_ms IS NULL";
-            db.execute(done, &params).await.map_err(failed)?;
-        }
+        drop_bytes(
+            db,
+            blobs,
+            &object_key(&org, &id, &file_id),
+            &file_id,
+            now_ms,
+        )
+        .await?;
         gone += 1;
     }
     Ok(gone)

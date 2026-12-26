@@ -46,6 +46,7 @@ fn open(
         at,
         query,
         range,
+        None,
     ))
     .map_err(|error| error.status)
 }
@@ -69,7 +70,7 @@ fn a_file_is_kept_under_its_idea_and_opens_by_a_link() {
     assert_eq!(made["size"], 10);
     assert_eq!(made["by"]["id"], "usr_ann");
     // Another person of the org sees it, and the page is no other version for it.
-    assert_eq!(listed(&w), [made.clone()]);
+    assert_eq!(listed(&w), std::slice::from_ref(&made));
     assert_eq!(w.now()["version"], 1);
 
     let key = &blobs.keys()[0];
@@ -207,7 +208,12 @@ fn a_file_whose_bytes_never_came_is_not_listed_and_a_retry_finishes_it() {
     let never = Flaky(MemoryBlobs::new(), false.into());
     add(&w, &never, "k2", memo(b"never")).expect_err("down");
     assert_eq!(sweep(T0 + DAY + 1), 1);
-    assert_eq!(count(&w, "SELECT COUNT(*) AS n FROM idea_files"), 1);
+    assert_eq!(listed(&w).len(), 1);
+    assert_eq!(sweep(T0 + DAY + 2), 0, "once");
+    // Its retry is too late: a new file it is, or a sweep under way could take its bytes.
+    let late = add(&w, &blobs, "k2", memo(b"never")).expect_err("too late");
+    assert_eq!((late.status, late.code), (409, "file_not_added"));
+    assert_eq!(blobs.0.keys().len(), 1);
 }
 
 #[test]
@@ -216,6 +222,9 @@ fn deleting_the_idea_stops_its_links_and_then_removes_the_bytes() {
     let made = add(&w, &blobs, "k1", memo(b"words")).expect("add");
     block_on(writer(&w.db, &w.ben, T0 + 1).delete(&w.idea)).expect("delete");
     assert_eq!(open(&w, &blobs, &made["url"], T0, None), Err(404));
+    // While it can be brought back, the bytes stay.
+    assert_eq!(block_on(files::sweep(&w.db, &blobs, T0 + 29 * DAY)), Ok(0));
+    block_on(writer(&w.db, &w.ben, T0 + 1).delete_for_good(&w.idea)).expect("for good");
     let late = add(&w, &blobs, "k2", memo(b"late")).expect_err("gone");
     assert_eq!(late.status, 404);
     assert_eq!(block_on(files::sweep(&w.db, &blobs, T0 + 2)), Ok(1));
@@ -231,10 +240,9 @@ struct Late<'a>(MemoryBlobs, &'a World);
 impl Blobs for Late<'_> {
     async fn put(&self, key: &str, bytes: Vec<u8>, mime: &str) -> Result<(), BlobError> {
         let w = self.1;
-        writer(&w.db, &w.ben, T0 + 1)
-            .delete(&w.idea)
-            .await
-            .expect("delete");
+        let ben = writer(&w.db, &w.ben, T0 + 1);
+        ben.delete(&w.idea).await.expect("delete");
+        ben.delete_for_good(&w.idea).await.expect("for good");
         files::sweep(&w.db, &self.0, T0 + 2).await.expect("sweep");
         self.0.put(key, bytes, mime).await
     }
@@ -368,4 +376,189 @@ fn what_could_run_in_the_app_is_a_download() {
         disposition("Zoë \"a\"\r\n;.svg", "image/svg+xml"),
         "attachment; filename*=UTF-8''Zo%C3%AB%20%22a%22%0D%0A%3B.svg"
     );
+}
+
+/// Storage that is down for the one step a test is about.
+struct Stuck(MemoryBlobs);
+
+impl Blobs for Stuck {
+    async fn put(&self, key: &str, bytes: Vec<u8>, mime: &str) -> Result<(), BlobError> {
+        self.0.put(key, bytes, mime).await
+    }
+    async fn get(&self, key: &str) -> Result<Option<Stored>, BlobError> {
+        self.0.get(key).await
+    }
+    async fn get_part(&self, key: &str, at: u64, n: u64) -> Result<Option<Stored>, BlobError> {
+        self.0.get_part(key, at, n).await
+    }
+    async fn delete(&self, _key: &str) -> Result<(), BlobError> {
+        Err(BlobError("down".to_owned()))
+    }
+}
+
+#[test]
+fn a_deleted_file_is_brought_back_with_its_bytes() {
+    let (w, blobs) = (World::new(), MemoryBlobs::new());
+    let made = add(&w, &blobs, "k1", memo(b"words")).expect("add");
+    let id = made["id"].as_str().expect("id");
+    let ben = writer(&w.db, &w.ben, T0 + 1);
+    let gone = json!({ "id": id, "deleted": true });
+    assert_eq!(block_on(ben.delete_file(&w.idea, id)), Ok(gone.clone()));
+    // Again, later: its time does not start over.
+    let later = writer(&w.db, &w.ann, T0 + 5);
+    assert_eq!(block_on(later.delete_file(&w.idea, id)), Ok(gone));
+
+    assert_eq!(open(&w, &blobs, &made["url"], T0, None), Err(404));
+    let all = block_on(files::list(&w.db, &w.ann, &links(T0), &w.idea)).expect("list");
+    assert_eq!(all["files"], json!([]));
+    let hidden = &all["deleted"][0];
+    assert_eq!(hidden["name"], "Walk home.m4a");
+    assert!(hidden.get("url").is_none(), "{hidden}");
+    let by = json!({ "id": "usr_ben", "name": hidden["deleted"]["by"]["name"] });
+    let until = T0 + 1 + 30 * DAY;
+    assert_eq!(
+        hidden["deleted"],
+        json!({ "by": by, "at_ms": T0 + 1, "gone_at_ms": until })
+    );
+
+    assert_eq!(block_on(files::sweep(&w.db, &blobs, until - 1)), Ok(0));
+    let back = block_on(later.restore_file(&links(T0), &w.idea, id));
+    assert_eq!(back, Ok(made.clone()));
+    let bytes = open(&w, &blobs, &made["url"], T0, None)
+        .expect("open")
+        .bytes;
+    assert_eq!(bytes, b"words");
+    // Restoring what is there changes nothing, and it is not swept for its past.
+    assert_eq!(
+        block_on(later.restore_file(&links(T0), &w.idea, id)),
+        Ok(made)
+    );
+    assert_eq!(block_on(files::sweep(&w.db, &blobs, until + DAY)), Ok(0));
+    let audited = |action: &str| {
+        let sql = format!("SELECT COUNT(*) AS n FROM audit_log WHERE action = '{action}'");
+        count(&w, &sql)
+    };
+    assert_eq!(
+        (audited("idea.file_delete"), audited("idea.file_restore")),
+        (1, 1)
+    );
+}
+
+#[test]
+fn after_its_time_a_deleted_file_is_gone_for_good() {
+    let (w, blobs) = (World::new(), MemoryBlobs::new());
+    let made = add(&w, &blobs, "k1", memo(b"words")).expect("add");
+    let id = made["id"].as_str().expect("id");
+    let ann = writer(&w.db, &w.ann, T0);
+    block_on(ann.delete_file(&w.idea, id)).expect("delete");
+    assert_eq!(block_on(files::sweep(&w.db, &blobs, T0 + 30 * DAY)), Ok(1));
+    assert!(blobs.keys().is_empty());
+    let back = block_on(ann.restore_file(&links(T0), &w.idea, id)).expect_err("gone");
+    assert_eq!(back.status, 404);
+    let late = add(&w, &blobs, "k1", memo(b"words")).expect_err("a late retry");
+    assert_eq!(late.status, 409);
+    let list = block_on(files::list(&w.db, &w.ann, &links(T0), &w.idea)).expect("list");
+    assert_eq!(list["deleted"], json!([]));
+}
+
+#[test]
+fn a_file_deleted_for_good_is_gone_at_once_and_the_sweep_finishes_what_failed() {
+    let (w, blobs) = (World::new(), Stuck(MemoryBlobs::new()));
+    let ann = writer(&w.db, &w.ann, T0);
+    for key in ["k1", "k2"] {
+        let made = add(&w, &blobs, key, memo(b"words")).expect("add");
+        let id = made["id"].as_str().expect("id");
+        // Not one that is there, or was brought back meanwhile.
+        let there = block_on(ann.delete_file_for_good(&blobs.0, &w.idea, id));
+        let there = there.expect_err("it is there");
+        assert_eq!((there.status, there.code), (409, "not_deleted"));
+        assert!(open(&w, &blobs, &made["url"], T0, None).is_ok());
+        block_on(ann.delete_file(&w.idea, id)).expect("delete");
+        let down = block_on(ann.delete_file_for_good(&blobs, &w.idea, id)).expect_err("down");
+        assert_eq!(down.status, 500);
+        let back = block_on(ann.restore_file(&links(T0), &w.idea, id)).expect_err("gone");
+        assert_eq!(back.status, 404);
+    }
+    assert_eq!(
+        count(&w, "SELECT COUNT(*) AS n FROM idea_files WHERE name <> ''"),
+        0
+    );
+    assert_eq!(blobs.0.keys().len(), 2);
+    assert_eq!(block_on(files::sweep(&w.db, &blobs.0, T0 + 1)), Ok(2));
+    assert!(blobs.0.keys().is_empty());
+
+    let made = add(&w, &blobs.0, "k3", memo(b"words")).expect("add");
+    let id = made["id"].as_str().expect("id");
+    block_on(ann.delete_file(&w.idea, id)).expect("delete");
+    block_on(ann.delete_file_for_good(&blobs.0, &w.idea, id)).expect("for good");
+    assert!(blobs.0.keys().is_empty());
+}
+
+#[test]
+fn a_file_comes_back_only_to_its_own_org_and_where_there_is_room() {
+    let (w, blobs) = (World::new(), MemoryBlobs::new());
+    let made = add(&w, &blobs, "k1", memo(b"words")).expect("add");
+    let id = made["id"].as_str().expect("id");
+    let eve = seed_org(&w.db, "org_2", "usr_eve");
+    let (them, here) = (writer(&w.db, &eve, T0), links(T0));
+    let theirs = [
+        block_on(them.delete_file(&w.idea, id)),
+        block_on(them.delete_file_for_good(&blobs, &w.idea, id)),
+        block_on(them.restore_file(&here, &w.idea, id)),
+    ];
+    for refused in theirs {
+        assert_eq!(refused.expect_err("not hers").status, 404);
+    }
+    let reads = Principal {
+        role: Role::Viewer,
+        ..w.ann.clone()
+    };
+    let reads = writer(&w.db, &reads, T0);
+    let refused = block_on(reads.delete_file(&w.idea, id)).expect_err("a viewer");
+    assert_eq!(refused.status, 403);
+
+    let ann = writer(&w.db, &w.ann, T0);
+    block_on(ann.delete_file(&w.idea, id)).expect("delete");
+    w.db.exec(&format!(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200) \
+         INSERT INTO idea_files (id, idea_id, name, mime_type, size, user_id, created_at_ms, \
+         uploaded_at_ms) SELECT 'f' || i, '{}', 'f', 'a/b', 1, 'usr_ann', 1, 1 FROM n",
+        w.idea
+    ));
+    let full = block_on(ann.restore_file(&here, &w.idea, id)).expect_err("full");
+    assert_eq!((full.status, full.code), (409, "no_room"));
+    block_on(ann.delete_file(&w.idea, "f1")).expect("delete");
+    block_on(ann.restore_file(&here, &w.idea, id)).expect("room now");
+}
+
+#[test]
+fn a_browser_that_has_a_file_asks_whether_it_is_still_there() {
+    let (w, blobs) = (World::new(), MemoryBlobs::new());
+    let made = add(&w, &blobs, "k1", memo(b"words")).expect("add");
+    let id = made["id"].as_str().expect("id");
+    let (_, query) = made["url"]
+        .as_str()
+        .expect("url")
+        .split_once('?')
+        .expect("query");
+    let ask = |range, known: &str| {
+        let (here, at) = (links(T0), (w.idea.as_str(), id));
+        block_on(files::content(
+            &w.db,
+            &blobs,
+            &here,
+            at,
+            query,
+            range,
+            Some(known),
+        ))
+        .map(|found| (found.wanted, found.bytes.len()))
+        .map_err(|error| error.status)
+    };
+    let tag = format!("\"{id}\"");
+    assert_eq!(ask(None, &tag), Ok((Wanted::Known, 0)));
+    assert_eq!(ask(None, "\"another\""), Ok((Wanted::Whole, 5)));
+    assert_eq!(ask(Some("bytes=1-2"), &tag), Ok((Wanted::Part(1, 2), 2)));
+    block_on(writer(&w.db, &w.ann, T0).delete_file(&w.idea, id)).expect("delete");
+    assert_eq!(ask(None, &tag), Err(404));
 }

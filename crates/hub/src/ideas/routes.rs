@@ -14,7 +14,7 @@ use serde_json::{Map, Value};
 
 use super::{
     BODY_MAX_BYTES, SWITCH_VAR, Saved, Writer, ask, enabled, files, sketches, talks, thoughts,
-    too_large,
+    too_large, trash,
 };
 use crate::a2a::forward::{DEV_FIXTURES_HEADER, FILE_KEY_HEADER};
 use crate::a2a::routes::ThreadDo;
@@ -69,10 +69,18 @@ fn cursor(query: &str) -> Result<Option<i64>, ApiError> {
         .map_err(|_| ApiError::invalid_request("before must be the next of an earlier answer"))
 }
 
+/// Whether the query sets `name` (`?deleted=1`, `?for_good=1`).
+fn flag(query: &str, name: &str) -> bool {
+    let fields = parse_query(query);
+    fields
+        .iter()
+        .any(|(field, value)| field == name && value == "1")
+}
+
 /// The bytes of a file, or the part of them a player asked for (`206`), or `416` past the end.
 fn answer(found: files::Content) -> Response {
     let (status, range) = match found.wanted {
-        files::Wanted::Whole => (StatusCode::OK, None),
+        files::Wanted::Whole | files::Wanted::Known => (StatusCode::OK, None),
         files::Wanted::Part(offset, length) => (
             StatusCode::PARTIAL_CONTENT,
             Some(format!(
@@ -86,15 +94,24 @@ fn answer(found: files::Content) -> Response {
             Some(format!("bytes */{}", found.size)),
         ),
     };
+    let status = match found.wanted {
+        files::Wanted::Known => StatusCode::NOT_MODIFIED,
+        _ => status,
+    };
     let mut response = (status, Body::from(found.bytes)).into_response();
     let mut set = |name: header::HeaderName, value: &str| {
         if let Ok(value) = HeaderValue::from_str(value) {
             response.headers_mut().insert(name, value);
         }
     };
-    set(header::CONTENT_TYPE, &found.mime_type);
+    // What a phone or an editor writes today is UTF-8; without the word a browser guesses.
+    match found.mime_type.as_str() {
+        "text/plain" => set(header::CONTENT_TYPE, "text/plain; charset=utf-8"),
+        mime => set(header::CONTENT_TYPE, mime),
+    }
+    set(header::ETAG, &format!("\"{}\"", found.id));
     set(header::ACCEPT_RANGES, "bytes");
-    set(header::CACHE_CONTROL, "private, max-age=3600");
+    set(header::CACHE_CONTROL, "private, no-cache");
     set(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
     let disposition = files::disposition(&found.name, &found.mime_type);
     set(header::CONTENT_DISPOSITION, &disposition);
@@ -148,10 +165,11 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
         if let ("GET", ["", id, "files", file_id, "content"]) = (method.as_str(), parts.as_slice())
         {
             let range = header_of(&headers, header::RANGE.as_str());
+            let known = header_of(&headers, header::IF_NONE_MATCH.as_str());
             let blobs = bucket(&env)?;
             let at = (*id, *file_id);
-            let found =
-                files::content(&db, &blobs, &links()?, at, &query, range.as_deref()).await?;
+            let (range, known) = (range.as_deref(), known.as_deref());
+            let found = files::content(&db, &blobs, &links()?, at, &query, range, known).await?;
             content = Some(answer(found));
             return Ok(Value::Null);
         }
@@ -165,6 +183,7 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
             now_ms,
         };
         match (method.as_str(), parts.as_slice()) {
+            ("GET", [""]) if flag(&query, "deleted") => trash::list(&db, &caller).await,
             ("GET", [""]) => super::list(&db, &caller, cursor(&query)?).await,
             ("POST", [""]) => {
                 ok = StatusCode::CREATED;
@@ -227,6 +246,16 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
             ("GET", ["", id, "files", file_id]) => {
                 files::file(&db, &caller, &links()?, id, file_id).await
             }
+            ("DELETE", ["", id, "files", file_id]) => match flag(&query, "for_good") {
+                true => {
+                    let blobs = bucket(&env)?;
+                    writer.delete_file_for_good(&blobs, id, file_id).await
+                }
+                false => writer.delete_file(id, file_id).await,
+            },
+            ("POST", ["", id, "files", file_id, "restore"]) => {
+                writer.restore_file(&links()?, id, file_id).await
+            }
             ("GET", ["", id, "thoughts"]) => thoughts::list(&db, &caller, id).await,
             ("DELETE", ["", id, "thoughts", thought_id]) => {
                 writer.delete_thought(id, thought_id).await
@@ -243,7 +272,9 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
                     .sketch_link(id, sketch_id, on == "POST", &address())
                     .await
             }
+            ("DELETE", ["", id]) if flag(&query, "for_good") => writer.delete_for_good(id).await,
             ("DELETE", ["", id]) => writer.delete(id).await,
+            ("POST", ["", id, "restore"]) => writer.restore(id).await,
             ("DELETE", ["", id, "versions", version_id]) => {
                 writer.delete_version(id, version_id).await
             }
