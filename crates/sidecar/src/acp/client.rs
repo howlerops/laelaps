@@ -325,7 +325,6 @@ impl<H: ClientHandler> AcpClient<H> {
             writer: tokio::sync::Mutex::new(writer),
             calls: Mutex::new(Calls::default()),
             sessions: SessionTable::default(),
-            last_steer: Mutex::new(None),
             advertised: Mutex::new(HashMap::new()),
             loading: Mutex::new(HashSet::new()),
             updates: updates.into(),
@@ -602,9 +601,6 @@ pub(super) struct Inner<H> {
     writer: tokio::sync::Mutex<Box<dyn AsyncWrite + Send + Unpin>>,
     calls: Mutex<Calls>,
     pub(super) sessions: SessionTable,
-    /// Ends once the last message of [`AcpClient::steer`] is with the agent, so that the next one
-    /// comes after it.
-    pub(super) last_steer: Mutex<Option<oneshot::Receiver<()>>>,
     /// What each session advertises, by session id (see [`AcpClient::advertised`]).
     advertised: Mutex<HashMap<String, Advertised>>,
     /// Sessions whose `session/load` is in flight. The agent tells the conversation so far as
@@ -761,10 +757,11 @@ impl<H: ClientHandler> Inner<H> {
         &self,
         session: &SessionId,
         prompt: Vec<ContentBlock>,
+        sent: watch::Sender<bool>,
     ) -> Result<StopReason, ClientError> {
         let request = serde_json::to_value(PromptRequest::new(session.clone(), prompt))?;
         let asked = self.request("session/prompt", request).await?;
-        self.sessions.prompt_sent(session);
+        sent.send_replace(true);
         let value = asked.answer().await?;
         let response: PromptResponse = serde_json::from_value(value)?;
         Ok(response.stop_reason)
@@ -891,7 +888,9 @@ impl<H: ClientHandler> Inner<H> {
 /// Runs the queued prompts of one session, one at a time, until its queue is empty.
 async fn drive<H: ClientHandler>(inner: Arc<Inner<H>>, session: SessionId) {
     while let Some(started) = inner.sessions.take_next(&session) {
-        let result = inner.run_prompt(&session, started.prompt).await;
+        let result = inner
+            .run_prompt(&session, started.prompt, started.sent)
+            .await;
         inner.sessions.finish(&session);
         // The caller may have stopped waiting for this prompt. Then nobody reads the result.
         let _ = started.done.send(result);

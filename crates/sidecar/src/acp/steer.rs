@@ -14,10 +14,8 @@ use std::task::{Context, Poll, ready};
 use protocol::acp::{AgentCapabilities, ContentBlock, SessionId};
 use serde::Deserialize;
 use serde_json::json;
-use tokio::sync::oneshot;
 
 use super::client::{AcpClient, Asked, ClientError, ClientHandler};
-use super::sessions::lock;
 
 const CAPABILITY: &str = "com.howlerops.teumi/steer";
 const METHOD: &str = "_com.howlerops.teumi/steer";
@@ -71,24 +69,25 @@ impl<H: ClientHandler> AcpClient<H> {
         session: &SessionId,
         message: &[ContentBlock],
     ) -> Result<SteerAnswer, ClientError> {
-        let (id, asked) = self.inner.expect()?;
         let inner = Arc::clone(&self.inner);
+        let turn = inner
+            .sessions
+            .steer_turn(session)
+            .ok_or_else(|| ClientError::UnknownSession(session.0.to_string()))?;
+        let (id, asked) = inner.expect()?;
         let params = json!({ "sessionId": session, "prompt": message });
-        let prompt = inner.sessions.sent_signal(session);
-        let (sent, next) = oneshot::channel::<()>();
-        let before = lock(&inner.last_steer).replace(next);
         tokio::spawn(async move {
             // Either wait ends as well when what it waits for is gone.
-            if let Some(before) = before {
+            if let Some(before) = turn.before {
                 let _ = before.await;
             }
-            if let Some(mut prompt) = prompt {
+            if let Some(mut prompt) = turn.prompt {
                 let _ = prompt.wait_for(|sent| *sent).await;
             }
             if let Err(error) = inner.write(id, METHOD, params).await {
                 tracing::warn!(%error, "a message for the running prompt could not be sent");
             }
-            drop(sent);
+            drop(turn.sent);
         });
         Ok(SteerAnswer(asked))
     }

@@ -479,6 +479,47 @@ async fn cancelling_the_task_gives_the_message_back() {
     assert!(matches!(rig.check()[..], [Said::Refused(..)]));
 }
 
+/// The thread is free for the next task as soon as one is cancelled, while the agent still winds
+/// the old prompt down. A message for the next task must not land in the old prompt.
+#[tokio::test]
+async fn a_message_for_the_next_task_waits_until_a_cancelled_prompt_has_wound_down() {
+    let slow = json!({ "request_permission_withdrawn": { "after_ms": 300, "request": {
+        "toolCall": { "toolCallId": "call_1", "title": "Run tests", "kind": "execute" },
+        "options": [{ "optionId": "allow", "name": "Allow", "kind": "allow_once" }] } } });
+    let mut rig = Rig::start(&json!({ "steer": true, "turns": [
+        { "steps": [{ "text": "Working." }, slow] },
+        { "steps": [{ "steer": "delivered" }] }
+    ] }));
+    rig.prompt("tk_1").await;
+    rig.until_event(|event| matches!(event, Event::Interrupt(_)))
+        .await;
+    rig.feed.send(Command::Cancel {
+        thread_id: "th_1".into(),
+        task_id: "tk_1".into(),
+    });
+    rig.until_end().await;
+    rig.submit("tk_2");
+    rig.steer("tk_2", "msg_a", text("use tabs"));
+    rig.until_end().await;
+    assert_eq!(rig.check(), [delivered("tk_2", "msg_a", "use tabs")]);
+    let sent: Vec<String> = rig
+        .recorder
+        .messages()
+        .iter()
+        .filter_map(|message| message["method"].as_str().map(str::to_owned))
+        .filter(|method| method != "initialize" && method != "session/new")
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            "session/prompt",
+            "session/cancel",
+            "session/prompt",
+            "_com.howlerops.teumi/steer"
+        ]
+    );
+}
+
 #[tokio::test]
 async fn an_agent_that_dies_gives_the_message_back() {
     let mut rig = Rig::start(&agent(json!([
