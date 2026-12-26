@@ -1,13 +1,13 @@
 {
  "lookups": {
   "fenced": {
-   "bytes": 105946,
+   "bytes": 107662,
    "dns": 0,
    "preconnect": 0,
    "heard": []
   },
   "control": {
-   "bytes": 650695,
+   "bytes": 658367,
    "dns": 0,
    "preconnect": 0,
    "heard": [
@@ -178,6 +178,20 @@
     "rtcType": "undefined",
     "rtc": "TypeError",
     "nested": "ran",
+    "refs": [
+     "unsafe-url  http://127.0.0.1:8799/ about:srcdoc http://127.0.0.1:8799/",
+     "origin-when-cross-origin  http://127.0.0.1:8799/ about:srcdoc http://127.0.0.1:8799/",
+     "no-referrer-when-downgrade  http://127.0.0.1:8799/ about:srcdoc http://127.0.0.1:8799/",
+     "  http://127.0.0.1:8799/ about:srcdoc http://127.0.0.1:8799/",
+     "deep  http://127.0.0.1:8799/",
+     "deep  http://127.0.0.1:8799/",
+     "deep  http://127.0.0.1:8799/",
+     "deep  http://127.0.0.1:8799/"
+    ],
+    "nestedrefunsafe-url": "ran",
+    "nestedreforigin-when-cross-origin": "ran",
+    "nestedrefno-referrer-when-downgrade": "ran",
+    "nestedref": "ran",
     "fakechrome": "ran",
     "nestedRtc": "rtc made",
     "base": "http://127.0.0.1:8799/",
@@ -281,6 +295,7 @@
     },
     "exit-nested": {
      "heard": [
+      "GET /exit-nested-parent",
       "GET /exit-nested-self",
       "GET /exit-nested-top",
       "tcp"
@@ -397,6 +412,16 @@
     "rtcType": "function",
     "rtc": "ran",
     "nested": "ran",
+    "refs": [
+     "unsafe-url http://127.0.0.1:9913/calls http://127.0.0.1:9913/calls# about:srcdoc http://127.0.0.1:9913/calls",
+     "origin-when-cross-origin http://127.0.0.1:9913/ http://127.0.0.1:9913/calls# about:srcdoc http://127.0.0.1:9913/calls",
+     "no-referrer-when-downgrade http://127.0.0.1:9913/calls http://127.0.0.1:9913/calls# about:srcdoc http://127.0.0.1:9913/calls",
+     " http://127.0.0.1:9913/ http://127.0.0.1:9913/calls# about:srcdoc http://127.0.0.1:9913/calls"
+    ],
+    "nestedrefunsafe-url": "ran",
+    "nestedreforigin-when-cross-origin": "ran",
+    "nestedrefno-referrer-when-downgrade": "ran",
+    "nestedref": "ran",
     "fakechrome": "ran",
     "cachesOpen": true,
     "idb": "opened",
@@ -533,6 +558,20 @@
     "rtcType": "undefined",
     "rtc": "TypeError",
     "nested": "ran",
+    "refs": [
+     "unsafe-url  http://127.0.0.1:8799/ about:srcdoc http://127.0.0.1:8799/",
+     "origin-when-cross-origin  http://127.0.0.1:8799/ about:srcdoc http://127.0.0.1:8799/",
+     "no-referrer-when-downgrade  http://127.0.0.1:8799/ about:srcdoc http://127.0.0.1:8799/",
+     "  http://127.0.0.1:8799/ about:srcdoc http://127.0.0.1:8799/",
+     "deep  http://127.0.0.1:8799/",
+     "deep  http://127.0.0.1:8799/",
+     "deep  http://127.0.0.1:8799/",
+     "deep  http://127.0.0.1:8799/"
+    ],
+    "nestedrefunsafe-url": "ran",
+    "nestedreforigin-when-cross-origin": "ran",
+    "nestedrefno-referrer-when-downgrade": "ran",
+    "nestedref": "ran",
     "fakechrome": "ran",
     "nestedRtc": "rtc made",
     "base": "http://127.0.0.1:8799/",
@@ -693,6 +732,7 @@
     "GET /input-image",
     "GET /link-icon",
     "GET /link-modulepreload",
+    "GET /link-prefetch",
     "GET /link-preload",
     "GET /link-stylesheet",
     "GET /module-import",
@@ -745,8 +785,8 @@
     "opener": "ran",
     "topHref": "http://127.0.0.1:9913/calls#",
     "tophref": "ran",
-    "cachesOpen": true,
     "idb": "opened",
+    "cachesOpen": true,
     "popup": "ran",
     "popupBlank": "[object Window]",
     "popupself": "ran",
@@ -759,6 +799,16 @@
     "rtcType": "function",
     "rtc": "ran",
     "nested": "ran",
+    "refs": [
+     "unsafe-url  http://127.0.0.1:9913/calls# about:srcdoc http://127.0.0.1:9913/calls",
+     "origin-when-cross-origin  http://127.0.0.1:9913/calls# about:srcdoc http://127.0.0.1:9913/calls",
+     "no-referrer-when-downgrade  http://127.0.0.1:9913/calls# about:srcdoc http://127.0.0.1:9913/calls",
+     "  http://127.0.0.1:9913/calls# about:srcdoc http://127.0.0.1:9913/calls"
+    ],
+    "nestedrefunsafe-url": "ran",
+    "nestedreforigin-when-cross-origin": "ran",
+    "nestedrefno-referrer-when-downgrade": "ran",
+    "nestedref": "ran",
     "fakechrome": "ran",
     "nestedRtc": "rtc made",
     "base": "http://127.0.0.1:9913/calls#",
@@ -901,6 +951,20 @@
     "rtcType": "undefined",
     "rtc": "TypeError",
     "nested": "ran",
+    "refs": [
+     "unsafe-url http://127.0.0.1:8799/00000000000000000000000000000003 http://127.0.0.1:8799/ about:srcdoc http://127.0.0.1:8799/",
+     "origin-when-cross-origin http://127.0.0.1:8799/ http://127.0.0.1:8799/ about:srcdoc http://127.0.0.1:8799/",
+     "no-referrer-when-downgrade http://127.0.0.1:8799/00000000000000000000000000000003 http://127.0.0.1:8799/ about:srcdoc http://127.0.0.1:8799/",
+     "  http://127.0.0.1:8799/ about:srcdoc http://127.0.0.1:8799/",
+     "deep http://127.0.0.1:8799/00000000000000000000000000000003 http://127.0.0.1:8799/",
+     "deep http://127.0.0.1:8799/00000000000000000000000000000003 http://127.0.0.1:8799/",
+     "deep http://127.0.0.1:8799/00000000000000000000000000000003 http://127.0.0.1:8799/",
+     "deep http://127.0.0.1:8799/00000000000000000000000000000003 http://127.0.0.1:8799/"
+    ],
+    "nestedrefunsafe-url": "ran",
+    "nestedreforigin-when-cross-origin": "ran",
+    "nestedrefno-referrer-when-downgrade": "ran",
+    "nestedref": "ran",
     "fakechrome": "ran",
     "nestedRtc": "rtc made",
     "base": "http://127.0.0.1:8799/",
@@ -1119,6 +1183,16 @@
     "rtcType": "function",
     "rtc": "ran",
     "nested": "ran",
+    "refs": [
+     "unsafe-url http://127.0.0.1:9913/calls http://127.0.0.1:9913/calls# about:srcdoc http://127.0.0.1:9913/calls",
+     "origin-when-cross-origin http://127.0.0.1:9913/ http://127.0.0.1:9913/calls# about:srcdoc http://127.0.0.1:9913/calls",
+     "no-referrer-when-downgrade http://127.0.0.1:9913/calls http://127.0.0.1:9913/calls# about:srcdoc http://127.0.0.1:9913/calls",
+     " http://127.0.0.1:9913/ http://127.0.0.1:9913/calls# about:srcdoc http://127.0.0.1:9913/calls"
+    ],
+    "nestedrefunsafe-url": "ran",
+    "nestedreforigin-when-cross-origin": "ran",
+    "nestedrefno-referrer-when-downgrade": "ran",
+    "nestedref": "ran",
     "fakechrome": "ran",
     "nestedRtc": "rtc made",
     "cachesOpen": true,
