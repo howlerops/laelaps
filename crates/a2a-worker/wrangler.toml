@@ -18,6 +18,10 @@ compatibility_date = "2026-10-01"
 workers_dev = false
 preview_urls = false
 
+[vars]
+# Where the sketch Worker (crates/sketch-worker) opens the sketches of ideas; a local run has its own.
+SKETCH_URL = "http://localhost:8799"
+
 [build]
 # Same steps as the Flow DO Worker's [build] (crates/flows-worker/wrangler.toml); "../a2a-worker"
 # is this directory from crates/hub (scripts/hub-test.sh) and from here (a deploy).
@@ -103,6 +107,8 @@ build = { cwd = "../a2a-worker", command = "env ${HUB_WASM_TARGET_DIR:+CARGO_TAR
 HUB_PUBLIC_URL = "https://laelaps.howlerops.com"
 # Ideas (IDEA-001, crates/hub/src/ideas): "1" turns them on. Off, every /v1/ideas route is a 404.
 IDEAS = "1"
+# Where a sketch opens (IDEA-026): the sketch Worker's own address, never one under the app's domain.
+SKETCH_URL = "https://laelaps-sketch.jacobbeck-dev.workers.dev"
 
 [[env.production.durable_objects.bindings]]
 name = "THREAD"

@@ -12,6 +12,7 @@ import {
   ago,
   bytes,
   deleteIdea,
+  deleteSketch,
   deleteTalk,
   deleteVersion,
   clearThoughts,
@@ -22,6 +23,7 @@ import {
   getVersion,
   type Idea as IdeaRow,
   ideaFailure,
+  listSketches,
   listTalks,
   listThoughts,
   listVersions,
@@ -32,6 +34,7 @@ import {
   pageDrafts,
   roughWords,
   saveIdea,
+  type Sketch,
   type Talk,
   TALK_MAX_BYTES,
   talkDrafts,
@@ -43,7 +46,8 @@ import {
   whoOf,
 } from "../ideas";
 import { go } from "../store";
-import { Ask, handed, type Handed, sendQuestion } from "./Ask";
+import { Ask, handed, sendQuestion } from "./Ask";
+import { Sketches } from "./Sketches";
 
 const POLL_MS = 5000;
 /** Thoughts shown before "Show all". */
@@ -107,9 +111,11 @@ export function Idea(props: { id: string; fresh?: boolean }) {
   });
 
   const thoughts = signal<Thought[]>([]);
+  const sketches = signal<Sketch[]>([]);
   const readTalks = async () => {
-    const [found, split] = await Promise.all([listTalks(props.id), listThoughts(props.id)]);
+    const [found, split, drawn] = await Promise.all([listTalks(props.id), listThoughts(props.id), listSketches(props.id).catch(() => untracked(sketches))]);
     if (!alive) return;
+    if (JSON.stringify(drawn) !== JSON.stringify(untracked(sketches))) sketches.set(drawn);
     talks.set(found);
     thoughts.set(split);
   };
@@ -118,8 +124,8 @@ export function Idea(props: { id: string; fresh?: boolean }) {
     void readTalks().catch(() => {});
   };
   /** Hands something to the conversation, beside the page or on its own screen. */
-  const hand = (what: Handed) => {
-    handed.set(what);
+  const hand = (what: { about: string } | { say: string } | { split: string }) => {
+    handed.set({ ...what, idea: props.id });
     if (!roomForPanel()) open({ name: "ask" });
   };
   const look = async () => {
@@ -330,7 +336,7 @@ export function Idea(props: { id: string; fresh?: boolean }) {
   const askIdea = () =>
     asking.set({
       title: "Delete this idea?",
-      text: "Its page, every earlier wording and its talks are deleted for everyone. This can't be undone. Conversations with Teumi about it keep what they quoted.",
+      text: "Its page, every earlier wording, its talks and its sketches are deleted for everyone. This can't be undone. Conversations with Teumi about it keep what they quoted.",
       run: () => deleteIdea(props.id),
       then: () => {
         void pages.keep(null);
@@ -355,6 +361,13 @@ export function Idea(props: { id: string; fresh?: boolean }) {
       title: "Delete this thought?",
       text: "It won't come back when the talk is split again. The talk keeps its words.",
       run: () => deleteThought(props.id, thought.id),
+      then: () => void readTalks().catch(() => {}),
+    });
+  const askSketch = (sketch: Sketch) =>
+    asking.set({
+      title: `Delete “${sketch.title}”?`,
+      text: "Every version of this sketch is deleted for everyone, and its link stops working. This can't be undone.",
+      run: () => deleteSketch(props.id, sketch.id),
       then: () => void readTalks().catch(() => {}),
     });
   const askClear = (talk: Pick<Talk, "id" | "title">) =>
@@ -473,6 +486,7 @@ export function Idea(props: { id: string; fresh?: boolean }) {
               <If when={mode() === "read"}>
                 <Page idea={idea()!} note={note()} onWrite={write} />
               </If>
+              <Sketches idea={props.id} sketches={sketches()} onShow={() => hand({ say: "Show me" })} onChanged={() => void readTalks().catch(() => {})} onDelete={askSketch} />
               <Thoughts thoughts={thoughts()} onAsk={(t) => hand({ about: t.words.replace(/\s+/g, " ") })} onOpen={(t) => open({ name: "talk", id: t.talk_id })} onDelete={askThought} />
               <Talks talks={talks()} onOpen={(id) => open({ name: "talk", id })} onPaste={() => open({ name: "paste" })} />
             </PaneBody>

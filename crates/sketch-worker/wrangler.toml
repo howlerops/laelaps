@@ -1,0 +1,47 @@
+# The laelaps-sketch Worker (IDEA-026): opens the sketches of ideas, web pages an agent built, for
+# whoever has a sketch's link. It has a public address of its own, never one under the app's
+# domain (workers.dev, not howlerops.com), because a sketch is code nobody has read (src/lib.rs). It has
+# no database: it asks the A2A Worker (crates/a2a-worker) for the one page a link opens.
+# Its address is SKETCH_URL in crates/a2a-worker/wrangler.toml. docs/ops/hub.md, "Sketches".
+# Local runs: scripts/hub-test.sh ideas starts it beside the hub.
+name = "laelaps-sketch"
+main = "build/index.js"
+compatibility_date = "2026-10-01"
+workers_dev = true
+preview_urls = false
+
+[build]
+# The same steps as the A2A Worker's [build].
+cwd = "../sketch-worker"
+command = "env ${HUB_WASM_TARGET_DIR:+CARGO_TARGET_DIR=$HUB_WASM_TARGET_DIR} worker-build --profile wasm-release && ${HUB_STRIP_BIN:-${CARGO_TARGET_DIR:-../../target}/debug/cli} wasm strip-names build/index_bg.wasm"
+
+[[services]]
+binding = "A2A"
+service = "sm-hub-a2a"
+
+# Visits per address; namespace_id is unique within the account (the hub's and the A2A Worker's are
+# 1001 to 1004).
+[[ratelimits]]
+name = "RATE_LIMIT_SKETCH"
+namespace_id = "1005"
+simple = { limit = 60, period = 60 }
+
+# ---- Production --------------------------------------------------------------------------------
+
+# Deployed by .github/workflows/deploy-hub.yml after the A2A Worker, which it binds.
+[env.production]
+name = "laelaps-sketch"
+workers_dev = true
+preview_urls = false
+build = { cwd = "../sketch-worker", command = "env ${HUB_WASM_TARGET_DIR:+CARGO_TARGET_DIR=$HUB_WASM_TARGET_DIR} worker-build --profile wasm-release && ${HUB_STRIP_BIN:-${CARGO_TARGET_DIR:-../../target}/debug/cli} wasm strip-names build/index_bg.wasm" }
+
+[[env.production.services]]
+binding = "A2A"
+service = "sm-hub-a2a-production"
+
+# Visits per address; namespace_id is unique within the account (the hub's and the A2A Worker's are
+# 1001 to 1004).
+[[env.production.ratelimits]]
+name = "RATE_LIMIT_SKETCH"
+namespace_id = "1005"
+simple = { limit = 60, period = 60 }

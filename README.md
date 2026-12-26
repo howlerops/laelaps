@@ -36,6 +36,8 @@ parts work together is in [docs/how-it-works.md](docs/how-it-works.md).
 - **A2A Worker** (`crates/a2a-worker`): the A2A routes and the UI profile routes. The hub
   forwards these to it.
 - **Flows Worker** (`crates/flows-worker`): the Flow Durable Object, one per flow run.
+- **Sketch Worker** (`crates/sketch-worker`): opens the sketches of ideas, web pages an agent built,
+  on an address of their own.
 - **Workspace Worker** (`workers/workspace`, TypeScript): starts, stops, backs up and wakes
   sandbox containers.
 - **`sm`** (`crates/runner`): pairs a machine with the hub and drives agents over ACP. It
