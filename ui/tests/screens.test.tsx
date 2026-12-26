@@ -224,3 +224,15 @@ test("a failure says what happened in plain words", () => {
   expect(failureOf({ message: "429 rate limit" }, "Teumi").title).toBe("The plan's limit is used up for now");
   expect(failureOf({ message: "boom" }, "Teumi")).toMatchObject({ title: "It stopped with an error", signin: false });
 });
+
+test("a change to AGENTS.md is asked in its own words, and a withdrawn question leaves a line", async () => {
+  const { detailOf } = await import("../screens/Approval");
+  const { apply, empty } = await import("../transcript");
+  const tool = { kind: "tool", key: "call_md", toolKind: "edit", paths: ["/workspace/repo/AGENTS.md"] } as unknown as Item;
+  const ask = detailOf({ kind: "interrupt", key: "int_1", interruptKind: "approval" } as unknown as Item, tool, "");
+  expect(ask.ask).toBe("Let the agent change AGENTS.md?");
+  expect(ask.risk).toContain("no answer in 10 minutes is a no");
+  const t = empty();
+  apply(t, { v: 1, seq: 4, thread_id: "th_1", task_id: null, run_id: null, ts: "2026-12-25T22:00:00Z", event: { type: "Custom", name: "question_withdrawn", value: { interrupt_id: "int_1" } } } as never);
+  expect(t.items.some((i) => i.kind === "note" && (i.text ?? "").includes("took it as a no"))).toBe(true);
+});

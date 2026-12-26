@@ -207,7 +207,8 @@ export function Session(props: { id: string }) {
 
   // ---- what the screen reads --------------------------------------------------------------------
   const row = () => threads().find((t) => t.thread_id === props.id);
-  const agent = () => agentLabel(row()?.agent);
+  // M7-017: a task on Teumi's test model says so wherever its agent is named.
+  const agent = () => `${agentLabel(row()?.agent)}${workspace()?.test_model ? " (test model)" : ""}`;
   /** The cloud workspace it runs in, if it does. */
   const workspace = () => (row() ? workspaceOf(row()!.machine_id) : undefined);
   const machine = () => {
@@ -313,7 +314,8 @@ export function Session(props: { id: string }) {
   const openLink = (l: ThreadLink) => void openUrl(l.url).catch(() => {});
 
   const panel = () => roomForPanel() && sidePanel();
-  const shownTitle = () => {
+  const shownTitle = () => `${workspace()?.test_model ? "Test model · " : ""}${plainTitle()}`;
+  const plainTitle = () => {
     const named = title() || row()?.title;
     if (named && named !== props.id) return named;
     const asked = (model().items.find((item) => item.kind === "user")?.text ?? "").trim().split("\n")[0] ?? "";

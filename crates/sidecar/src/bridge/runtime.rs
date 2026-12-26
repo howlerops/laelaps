@@ -337,12 +337,17 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
             }
         };
         let reattached = matches!(attached.how, Attach::Resumed | Attach::Loaded);
+        let fresh = attached.how == Attach::Fresh;
         let Some(session) = self
             .use_session(&thread_id, &task_id, run_id, &workspace, attached)
             .await?
         else {
             return Ok(());
         };
+        if fresh {
+            // The agent had no saved session to load (M1A-018b): the thread is told once.
+            self.fresh_note(&thread_id, &harness).await?;
+        }
 
         // Files are fetched and stored before the prompt is sent; a failure ends the task
         // without the agent seeing the prompt.
@@ -501,15 +506,21 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
         else {
             return Ok(());
         };
+        self.fresh_note(thread_id, &harness).await?;
+        self.submit_prompt(thread_id.to_owned(), task_id.to_owned(), &session, blocks)
+            .await
+    }
+
+    /// Tells the thread that its message went to a new session of the agent, which does not
+    /// have the conversation so far ([`fresh_session_note`]).
+    async fn fresh_note(&mut self, thread_id: &str, harness: &str) -> Result<(), BridgeError> {
         let ts = self.ts();
-        let note = fresh_session_note(harness_display_name(&harness));
+        let note = fresh_session_note(harness_display_name(harness));
         let events = match self.threads.get_mut(thread_id) {
             Some(thread) => thread.mapper.on_runner_note(&note, &ts),
             None => Vec::new(),
         };
-        self.emit(thread_id, events).await?;
-        self.submit_prompt(thread_id.to_owned(), task_id.to_owned(), &session, blocks)
-            .await
+        self.emit(thread_id, events).await
     }
 
     /// The harness and directory of a thread: the command's, else the stored thread's, else the
@@ -603,6 +614,17 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
             tracing::warn!(%session, "update for an unknown session dropped");
             return Ok(());
         };
+        // M4-014e: an allowed instruction-file write is recorded once its tool call is done.
+        if let Some(update) = params.get("update")
+            && update.get("sessionUpdate").and_then(Value::as_str) == Some("tool_call_update")
+            && matches!(
+                update.get("status").and_then(Value::as_str),
+                Some("completed" | "failed")
+            )
+            && let Some(call) = update.get("toolCallId").and_then(Value::as_str)
+        {
+            self.record_allowed_writes(&thread_id, Some(call));
+        }
         let ts = self.ts();
         let events = match self.threads.get_mut(&thread_id) {
             Some(thread) => match thread.mapper.on_session_update_json(&params, &ts) {
@@ -630,7 +652,48 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
                 task_id,
                 result,
             } => self.on_prompt_done(&thread_id, &task_id, result).await,
+            Internal::Unreadable {
+                session,
+                method,
+                error,
+            } => self.on_unreadable(session, &method, &error).await,
+            Internal::Withdrawn => self.close_withdrawn().await,
         }
+    }
+
+    /// A question the agent sent that does not parse (M1A-018c): its step was answered with an
+    /// error, which the agent takes as a no. A thread-scoped `Custom{agent_request_unreadable}`
+    /// says so on the task, with the method and the parse error, so it is never a silent no.
+    async fn on_unreadable(
+        &mut self,
+        session: Option<String>,
+        method: &str,
+        error: &str,
+    ) -> Result<(), BridgeError> {
+        let thread_id = session
+            .and_then(|session| self.by_session.get(&session).cloned())
+            .or_else(|| {
+                (self.threads.len() == 1)
+                    .then(|| self.threads.keys().next().cloned())
+                    .flatten()
+            });
+        let Some(thread_id) = thread_id else {
+            tracing::warn!(%method, %error, "the agent sent a question that does not parse");
+            return Ok(());
+        };
+        let clipped: String = error.chars().take(300).collect();
+        let value = serde_json::json!({ "method": method, "error": clipped });
+        let envelope = Envelope::new(
+            thread_id.clone(),
+            None,
+            None,
+            self.ts(),
+            protocol::turn_event::Custom {
+                name: protocol::turn_event::Custom::AGENT_REQUEST_UNREADABLE.to_owned(),
+                value: value.as_object().cloned().unwrap_or_default(),
+            },
+        );
+        self.emit(&thread_id, vec![envelope]).await
     }
 
     async fn on_activity(
@@ -662,6 +725,8 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
         task_id: &str,
         result: PromptResult,
     ) -> Result<(), BridgeError> {
+        // M4-014e: before the run's end (and its pull request step), any allowed write left.
+        self.record_allowed_writes(thread_id, None);
         let ts = self.ts();
         let Some(thread) = self.threads.get_mut(thread_id) else {
             return Ok(());
@@ -793,6 +858,7 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
         for (_, interrupt_id) in overdue {
             self.expire_live(&interrupt_id).await?;
         }
+        self.close_withdrawn().await?;
         self.expire_stale().await
     }
 

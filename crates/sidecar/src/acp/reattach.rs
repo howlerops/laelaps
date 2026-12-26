@@ -31,7 +31,17 @@ pub enum Attach {
     Resumed,
     /// `session/resume` was unsupported or failed, and `session/load` succeeded.
     Loaded,
+    /// `session/load` said the agent has no saved session under the stored id
+    /// ([`SESSION_NOT_FOUND`]), so a fresh `session/new` took its place: the conversation so far
+    /// is not in it, and the caller tells the thread so ([`fresh_session_note`]).
+    Fresh,
 }
+
+/// ACP's "resource not found" error code. Teumi (`teumi acp`, v0.1.17 and later) answers
+/// `session/load` with it for an id it has no saved session for, which includes a session made
+/// before v0.1.17 (its id was not the saved session's) and one where nothing was said before the
+/// restart (howlerops/teumi crates/teumi-cli/src/acp.rs `load_session`).
+pub const SESSION_NOT_FOUND: i64 = -32002;
 
 /// A thread's session on one connection.
 #[derive(Debug, Clone)]
@@ -177,6 +187,13 @@ impl Reattacher {
                         response.config_options = loaded.config_options;
                         Attach::Loaded
                     }
+                    Err(ClientError::Rpc { code, .. }) if code == SESSION_NOT_FOUND => {
+                        let mut fresh = self
+                            .start_fresh(client, thread_id, harness, cwd, mcp_servers)
+                            .await?;
+                        fresh.how = Attach::Fresh;
+                        return Ok(fresh);
+                    }
                     Err(ClientError::Rpc { code, message }) => {
                         return Err(ReattachError::Unrecoverable {
                             session_id: row.session_id,
@@ -274,7 +291,8 @@ impl Reattacher {
 /// `session/load` for a session id but hold no history for it. Lower case; matched as
 /// substrings of the lower-cased message.
 ///
-/// - Teumi (`teumi acp`, v0.1.8 to v0.1.16): `session/load` accepts any id and binds it lazily,
+/// - Teumi (`teumi acp`, v0.1.8 to v0.1.16; v0.1.17 answers the load with
+///   [`SESSION_NOT_FOUND`] instead): `session/load` accepts any id and binds it lazily,
 ///   then the first `session/prompt` fails with code -32000 and "session <id> has no events —
 ///   nothing to resume; …" (teumi-core `Engine::run_task_resuming_with_attachments`), because
 ///   the id the client stored is Teumi's ACP handle, not its own session id.

@@ -17,6 +17,10 @@ struct Clone {
     /// Commits on no `origin` ref.
     unpushed: u64,
     origin_head: Option<String>,
+    /// What `git status --porcelain` prints when dirty (else one changed file and one new).
+    status: Option<String>,
+    /// What `git diff --name-only <base>...HEAD` prints.
+    history: String,
 }
 
 impl Default for Clone {
@@ -27,6 +31,8 @@ impl Default for Clone {
             ahead: 0,
             unpushed: 0,
             origin_head: Some("origin/main".to_owned()),
+            status: None,
+            history: String::new(),
         }
     }
 }
@@ -73,17 +79,24 @@ impl FakeGit {
             .unwrap_or_default();
         match verb {
             "rev-parse" if rest.last() == Some(&"HEAD") => Ok(format!("{}\n", clone.branch)),
+            "rev-parse" if rest.last().is_some_and(|a| a.starts_with("HEAD:")) => {
+                Ok("1111111111111111111111111111111111111111\n".to_owned())
+            }
             "rev-parse" => clone
                 .origin_head
                 .clone()
                 .map(|h| format!("{h}\n"))
                 .ok_or_else(|| "fatal: ambiguous argument 'origin/HEAD'".to_owned()),
             "status" => Ok(if clone.dirty {
-                " M src/lib.rs\n?? notes.md\n".to_owned()
+                clone
+                    .status
+                    .clone()
+                    .unwrap_or_else(|| " M src/lib.rs\n?? notes.md\n".to_owned())
             } else {
                 String::new()
             }),
-            "add" => Ok(String::new()),
+            "add" | "reset" => Ok(String::new()),
+            "diff" => Ok(clone.history.clone()),
             "commit" => {
                 clone.dirty = false;
                 clone.ahead += 1;
@@ -244,7 +257,15 @@ fn only_changed_repos_get_a_draft_pull_request() {
         .with(&s.root.join("api"), dirty())
         .with(&s.root.join("web"), Clone::default());
     let github = FakeGithub::default();
-    let published = publish(&s.root, &s.meta, &plan, &task(), &git, &github);
+    let published = publish(
+        &s.root,
+        &s.meta,
+        &plan,
+        &task(),
+        &git,
+        &github,
+        &s.meta.join("approvals"),
+    );
 
     assert_eq!(
         published.repos[0].outcome,
@@ -287,7 +308,15 @@ fn nothing_changed_means_no_push_and_no_pull_request() {
     let plan = vec![entry("acme/api", "api")];
     let git = FakeGit::default().with(&s.root.join("api"), Clone::default());
     let github = FakeGithub::default();
-    let published = publish(&s.root, &s.meta, &plan, &task(), &git, &github);
+    let published = publish(
+        &s.root,
+        &s.meta,
+        &plan,
+        &task(),
+        &git,
+        &github,
+        &s.meta.join("approvals"),
+    );
 
     assert_eq!(published.repos[0].outcome, PrOutcome::Unchanged);
     assert!(git.calls_for("push").is_empty());
@@ -303,7 +332,15 @@ fn a_missing_clone_is_skipped() {
     let plan = vec![entry("acme/api", "api")];
     let git = FakeGit::default();
     let github = FakeGithub::default();
-    let published = publish(&s.root, &s.meta, &plan, &task(), &git, &github);
+    let published = publish(
+        &s.root,
+        &s.meta,
+        &plan,
+        &task(),
+        &git,
+        &github,
+        &s.meta.join("approvals"),
+    );
     assert_eq!(published.repos[0].outcome, PrOutcome::Absent);
     assert!(git.calls().is_empty());
 }
@@ -314,7 +351,15 @@ fn an_open_pull_request_means_push_only() {
     let plan = vec![entry("acme/api", "api")];
     let git = FakeGit::default().with(&s.root.join("api"), dirty());
     let github = FakeGithub::default().with_open("acme/api", 7);
-    let published = publish(&s.root, &s.meta, &plan, &task(), &git, &github);
+    let published = publish(
+        &s.root,
+        &s.meta,
+        &plan,
+        &task(),
+        &git,
+        &github,
+        &s.meta.join("approvals"),
+    );
 
     assert_eq!(
         published.repos[0].outcome,
@@ -347,7 +392,15 @@ fn already_pushed_commits_are_not_pushed_again() {
     };
     let git = FakeGit::default().with(&s.root.join("api"), pushed);
     let github = FakeGithub::default().with_open("acme/api", 7);
-    let published = publish(&s.root, &s.meta, &plan, &task(), &git, &github);
+    let published = publish(
+        &s.root,
+        &s.meta,
+        &plan,
+        &task(),
+        &git,
+        &github,
+        &s.meta.join("approvals"),
+    );
     assert_eq!(
         published.repos[0].outcome,
         PrOutcome::Existing {
@@ -371,7 +424,15 @@ fn pull_requests_of_one_task_link_each_other_and_the_task() {
         .with(&s.root.join("web"), dirty())
         .with(&s.root.join("docs"), Clone::default());
     let github = FakeGithub::default();
-    let published = publish(&s.root, &s.meta, &plan, &task(), &git, &github);
+    let published = publish(
+        &s.root,
+        &s.meta,
+        &plan,
+        &task(),
+        &git,
+        &github,
+        &s.meta.join("approvals"),
+    );
     assert_eq!(published.opened().count(), 2);
 
     let bodies = github.bodies.borrow();
@@ -411,7 +472,15 @@ fn a_new_pull_request_links_one_opened_by_an_earlier_run() {
         .with(&s.root.join("api"), earlier)
         .with(&s.root.join("web"), dirty());
     let github = FakeGithub::default().with_open("acme/api", 7);
-    let published = publish(&s.root, &s.meta, &plan, &task(), &git, &github);
+    let published = publish(
+        &s.root,
+        &s.meta,
+        &plan,
+        &task(),
+        &git,
+        &github,
+        &s.meta.join("approvals"),
+    );
     assert_eq!(published.opened().count(), 1);
     let bodies = github.bodies.borrow();
     assert_eq!(bodies.len(), 2);
@@ -429,7 +498,15 @@ fn later_runs_that_open_nothing_do_not_rewrite_bodies() {
     let github = FakeGithub::default()
         .with_open("acme/api", 7)
         .with_open("acme/web", 8);
-    publish(&s.root, &s.meta, &plan, &task(), &git, &github);
+    publish(
+        &s.root,
+        &s.meta,
+        &plan,
+        &task(),
+        &git,
+        &github,
+        &s.meta.join("approvals"),
+    );
     assert!(github.bodies.borrow().is_empty());
 }
 
@@ -439,7 +516,15 @@ fn no_token_in_any_git_argument_or_api_call() {
     let plan = vec![entry("acme/api", "api")];
     let git = FakeGit::default().with(&s.root.join("api"), dirty());
     let github = FakeGithub::default();
-    publish(&s.root, &s.meta, &plan, &task(), &git, &github);
+    publish(
+        &s.root,
+        &s.meta,
+        &plan,
+        &task(),
+        &git,
+        &github,
+        &s.meta.join("approvals"),
+    );
     let push = &git.calls_for("push")[0];
     assert!(push.contains(&"credential.helper=".to_owned()));
     assert!(
@@ -484,7 +569,15 @@ fn one_repo_failing_does_not_stop_the_others() {
         fail_create: vec!["acme/cli".to_owned()],
         ..FakeGithub::default()
     };
-    let published = publish(&s.root, &s.meta, &plan, &task(), &git, &github);
+    let published = publish(
+        &s.root,
+        &s.meta,
+        &plan,
+        &task(),
+        &git,
+        &github,
+        &s.meta.join("approvals"),
+    );
     assert!(
         matches!(&published.repos[0].outcome, PrOutcome::Failed(r) if r.contains("unable to access"))
     );
@@ -506,7 +599,15 @@ fn a_clone_off_its_work_branch_is_not_pushed() {
     };
     let git = FakeGit::default().with(&s.root.join("api"), elsewhere);
     let github = FakeGithub::default();
-    let published = publish(&s.root, &s.meta, &plan, &task(), &git, &github);
+    let published = publish(
+        &s.root,
+        &s.meta,
+        &plan,
+        &task(),
+        &git,
+        &github,
+        &s.meta.join("approvals"),
+    );
     assert!(
         matches!(&published.repos[0].outcome, PrOutcome::Failed(r) if r.contains("not its work branch"))
     );
@@ -529,7 +630,15 @@ fn the_base_is_the_chosen_branch_else_the_default() {
         .with(&s.root.join("api"), dirty())
         .with(&s.root.join("web"), no_origin_head);
     let github = FakeGithub::default();
-    publish(&s.root, &s.meta, &plan, &task(), &git, &github);
+    publish(
+        &s.root,
+        &s.meta,
+        &plan,
+        &task(),
+        &git,
+        &github,
+        &s.meta.join("approvals"),
+    );
     let created = github.created.borrow();
     assert_eq!(created[0].3, "release/2");
     assert_eq!(
@@ -554,7 +663,15 @@ fn the_task_title_names_the_commit_and_pull_request() {
         title: Some("Fix the login redirect\nmore".to_owned()),
         ..task()
     };
-    publish(&s.root, &s.meta, &plan, &titled, &git, &github);
+    publish(
+        &s.root,
+        &s.meta,
+        &plan,
+        &titled,
+        &git,
+        &github,
+        &s.meta.join("approvals"),
+    );
     assert_eq!(github.created.borrow()[0].1, "Fix the login redirect");
     let commit = &git.calls_for("commit")[0];
     assert_eq!(commit.last().unwrap(), "Fix the login redirect");
@@ -575,7 +692,15 @@ fn prs_json_records_each_repo() {
     .with(&s.root.join("api"), dirty())
     .with(&s.root.join("web"), dirty());
     let github = FakeGithub::default();
-    publish(&s.root, &s.meta, &plan, &task(), &git, &github);
+    publish(
+        &s.root,
+        &s.meta,
+        &plan,
+        &task(),
+        &git,
+        &github,
+        &s.meta.join("approvals"),
+    );
 
     let text = std::fs::read_to_string(s.meta.join(PRS_FILE)).unwrap();
     let report: Value = serde_json::from_str(&text).unwrap();
@@ -600,7 +725,15 @@ fn a_bad_plan_entry_is_refused_before_git_runs() {
     bad.work_branch = "--upload-pack=x".to_owned();
     let git = FakeGit::default().with(&s.root.join("api"), dirty());
     let github = FakeGithub::default();
-    let published = publish(&s.root, &s.meta, &[bad], &task(), &git, &github);
+    let published = publish(
+        &s.root,
+        &s.meta,
+        &[bad],
+        &task(),
+        &git,
+        &github,
+        &s.meta.join("approvals"),
+    );
     assert!(matches!(&published.repos[0].outcome, PrOutcome::Failed(_)));
     assert!(git.calls().is_empty());
 }
@@ -616,7 +749,15 @@ fn failed_repos_are_listed_with_their_reason() {
     .with(&s.root.join("api"), dirty())
     .with(&s.root.join("web"), dirty());
     let github = FakeGithub::default();
-    let published = publish(&s.root, &s.meta, &plan, &task(), &git, &github);
+    let published = publish(
+        &s.root,
+        &s.meta,
+        &plan,
+        &task(),
+        &git,
+        &github,
+        &s.meta.join("approvals"),
+    );
     let failed: Vec<(&str, &str)> = published
         .failed()
         .map(|(plan, reason)| (plan.repo.as_str(), reason))
@@ -672,5 +813,129 @@ fn a_failure_reason_is_one_bounded_line_with_no_credential_or_url_path() {
     assert_eq!(
         failure_reason("GitHub answered 422 Unprocessable Entity"),
         "GitHub answered 422 Unprocessable Entity"
+    );
+}
+
+#[test]
+fn an_instruction_file_with_no_yes_stays_out_of_the_commit_and_one_with_a_yes_goes_in() {
+    // M4-014e: AGENTS.md changed without the person's yes is unstaged before the commit and
+    // reported; CLAUDE.md, which the person allowed, is committed with the rest.
+    let s = setup();
+    let plan = vec![entry("acme/api", "api")];
+    let dest = s.root.join("api");
+    let approvals = s.meta.join("approvals");
+    // The yes covered what CLAUDE.md holds now; AGENTS.md was changed with no yes.
+    std::fs::create_dir_all(&dest).unwrap();
+    std::fs::write(dest.join("CLAUDE.md"), "rules\n").unwrap();
+    std::fs::write(dest.join("AGENTS.md"), "other\n").unwrap();
+    let blob = crate::repo::instructions::blob_id(b"rules\n");
+    crate::repo::instructions::record(&approvals, &dest.join("CLAUDE.md"), &blob).unwrap();
+    let git = FakeGit::default().with(
+        &dest,
+        Clone {
+            dirty: true,
+            status: Some(" M src/lib.rs\n M AGENTS.md\n?? CLAUDE.md\n".to_owned()),
+            ..Clone::default()
+        },
+    );
+    let github = FakeGithub::default();
+    let published = publish(&s.root, &s.meta, &plan, &task(), &git, &github, &approvals);
+    assert_eq!(published.repos[0].held.left_out, ["AGENTS.md"]);
+    assert!(published.repos[0].held.committed.is_empty());
+    let resets = git.calls_for("reset");
+    assert_eq!(resets.len(), 1);
+    assert_eq!(resets[0].last().map(String::as_str), Some("AGENTS.md"));
+    assert_eq!(git.calls_for("commit").len(), 1);
+    // The yes held for that task only.
+    assert!(crate::repo::instructions::approved(&approvals).is_empty());
+}
+
+#[test]
+fn a_change_after_the_yes_is_held_like_one_with_no_yes() {
+    // The yes covered "rules"; the file now holds something else, so it stays out.
+    let s = setup();
+    let plan = vec![entry("acme/api", "api")];
+    let dest = s.root.join("api");
+    let approvals = s.meta.join("approvals");
+    let git = FakeGit::default().with(
+        &dest,
+        Clone {
+            dirty: true,
+            status: Some(" M src/lib.rs\n M AGENTS.md\n".to_owned()),
+            ..Clone::default()
+        },
+    );
+    std::fs::write(dest.join("AGENTS.md"), "rules, then more\n").unwrap();
+    let blob = crate::repo::instructions::blob_id(b"rules\n");
+    crate::repo::instructions::record(&approvals, &dest.join("AGENTS.md"), &blob).unwrap();
+    let published = publish(
+        &s.root,
+        &s.meta,
+        &plan,
+        &task(),
+        &git,
+        &FakeGithub::default(),
+        &approvals,
+    );
+    assert_eq!(published.repos[0].held.left_out, ["AGENTS.md"]);
+}
+
+#[test]
+fn only_an_unapproved_instruction_change_means_no_commit() {
+    let s = setup();
+    let plan = vec![entry("acme/api", "api")];
+    let git = FakeGit::default().with(
+        &s.root.join("api"),
+        Clone {
+            dirty: true,
+            status: Some(" M AGENTS.md\n".to_owned()),
+            ..Clone::default()
+        },
+    );
+    let github = FakeGithub::default();
+    let published = publish(
+        &s.root,
+        &s.meta,
+        &plan,
+        &task(),
+        &git,
+        &github,
+        &s.meta.join("approvals"),
+    );
+    assert!(git.calls_for("commit").is_empty());
+    assert_eq!(published.repos[0].outcome, PrOutcome::Unchanged);
+    assert_eq!(published.repos[0].held.left_out, ["AGENTS.md"]);
+}
+
+#[test]
+fn an_agent_commit_with_an_unapproved_instruction_change_is_flagged_in_the_pull_request() {
+    // The agent committed AGENTS.md itself, past the commit check: it goes up, flagged.
+    let s = setup();
+    let plan = vec![entry("acme/api", "api")];
+    let git = FakeGit::default().with(
+        &s.root.join("api"),
+        Clone {
+            ahead: 1,
+            unpushed: 1,
+            history: "src/lib.rs\ndocs/AGENTS.md\n".to_owned(),
+            ..Clone::default()
+        },
+    );
+    let github = FakeGithub::default();
+    let published = publish(
+        &s.root,
+        &s.meta,
+        &plan,
+        &task(),
+        &git,
+        &github,
+        &s.meta.join("approvals"),
+    );
+    assert_eq!(published.repos[0].held.committed, ["docs/AGENTS.md"]);
+    let created = github.created.borrow();
+    assert!(
+        created[0].4.contains("changes docs/AGENTS.md with no yes"),
+        "{}",
+        created[0].4
     );
 }

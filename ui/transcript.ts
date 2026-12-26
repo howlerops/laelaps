@@ -404,6 +404,18 @@ export function apply(t: Transcript, env: Envelope): boolean {
       const repo = str(value.repo) ?? "the repo";
       if (e.name === "pr_unchanged") upsert(t, "note", `pr:${repo}:${env.seq}`, env, { text: `No files changed in ${repo}, so there's no pull request.` });
       if (e.name === "pr_failed") upsert(t, "note", `pr:${repo}:${env.seq}`, env, { text: `Couldn't open a pull request for ${repo}: ${str(value.reason) ?? "unknown error"}`, status: "error" });
+      // M1A-018c: the agent asked something Laelaps could not read; its step got a no.
+      if (e.name === "question_withdrawn") {
+        upsert(t, "note", `withdrawn:${env.seq}`, env, {
+          text: "Nobody answered in time, so the agent took it as a no and went on.",
+        });
+      }
+      if (e.name === "agent_request_unreadable") {
+        upsert(t, "note", `unreadable:${env.seq}`, env, {
+          text: `The agent asked a question Laelaps couldn't read, so that step was refused: ${str(value.error) ?? "unknown error"}`,
+          status: "error",
+        });
+      }
       break;
     }
     case "StateSnapshot":

@@ -647,6 +647,17 @@ async fn a_remote_bypass_request_on_a_default_machine_runs_in_default() {
 }
 
 #[tokio::test]
+async fn a_bypass_machine_keeps_the_agent_in_default_so_it_asks_the_bridge() {
+    // M4-014e: the bridge answers for it; the agent is never told to bypass, so a write to
+    // AGENTS.md or CLAUDE.md still comes up as a question for the person.
+    let methods = modes_received(PermissionMode::BypassPermissions, "bypassPermissions").await;
+    assert!(
+        !methods.iter().any(|m| m.starts_with("session/set_mode")),
+        "the agent stays in default: {methods:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_remote_plan_request_runs_in_plan() {
     let methods = modes_received(PermissionMode::Default, "plan").await;
     let at = |name: &str| methods.iter().position(|m| m == name).unwrap();

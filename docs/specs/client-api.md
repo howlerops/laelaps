@@ -955,7 +955,7 @@ M4-002 (repos: M4-003; launch with a task: M4-007b; a copied Claude login: M4-00
 
 | Route | Auth | Answer |
 | --- | --- | --- |
-| `POST /v1/workspaces` `{name, image?, instance?, egress?, sleep_after_ms?, credentials?, repos?, github?, task?, login_from?, copy_setup?}` | admin; audited `workspace.create` (and `thread.create` for a task's thread, `workspace.login_copied` for a copied login, `workspace.setup_copied` for copied settings) | `201 {workspace, runner, thread_id?, task_id?, launch_error?}` started, or `429 {error: "queued", position, workspace}` |
+| `POST /v1/workspaces` `{name, image?, instance?, egress?, sleep_after_ms?, credentials?, repos?, github?, task?, login_from?, copy_setup?, test_model?}` | admin; audited `workspace.create` (and `thread.create` for a task's thread, `workspace.login_copied` for a copied login, `workspace.setup_copied` for copied settings) | `201 {workspace, runner, thread_id?, task_id?, launch_error?}` started, or `429 {error: "queued", position, workspace}` |
 | `GET /v1/workspaces` | viewer | `{workspaces: [...]}`, newest first, archived left out |
 | `GET /v1/workspaces/{id}` | viewer | one workspace |
 | `POST /v1/workspaces/{id}/start` | admin (a workspace with `login_from`: its owner) | as create: `201` (with `thread_id` and `task_id` when it launches the workspace's task) or `429` |
@@ -1109,6 +1109,12 @@ oh-my-pi and Teumi run Claude models on (M4-009d, below), and so never the Claud
   files, skipped}` (counts only) or `{copied: false}` (an image or source that cannot make the
   copy), and a copy is audited `workspace.setup_copied` `{from, files, skipped}`. The answer's
   `runner` has no `setup` without `copy_setup`.
+- `test_model` (M7-017): `true` runs the task's Teumi on Teumi's built-in test model (`mock`): no
+  model, no sign-in or key, nothing paid. For checking the whole path: start, a file write, the
+  commit and draft pull request, sleep and wake. Teumi only (`task.agent` `teumi` or none; else
+  `400`); missing, `null` or `false` is off. Kept on the workspace (`test_model` in its JSON) and
+  given to its runner as `SM_TEST_MODEL=1` at every start and wake. The app marks its tasks
+  "Test model".
 
 - **The Claude plan or a Claude API key, never both** (M4-009d, docs/ops/agents-in-workspaces.md,
   "Claude models on a Claude API key"). The outbound handler sets a binding's header on its host
