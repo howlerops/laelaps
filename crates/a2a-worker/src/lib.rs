@@ -7,8 +7,8 @@
 //! hub crate's (`hub::a2a`), built without the hub's entries and Durable Objects. This Worker
 //! reaches the same D1 database and the hub's Thread DOs (by `script_name`). It also consumes the
 //! A2A push Queues: outside agents' updates, checked by the webhook route (M2-006), and push
-//! notifications to A2A clients (M1A-008). Its cron is the clock of the recordings that are being
-//! turned into text (TALK-003).
+//! notifications to A2A clients (M1A-008). Its cron is the clock of the files that are arriving
+//! (IDEA-017) and of the recordings that are being turned into text (TALK-003).
 
 #[cfg(target_arch = "wasm32")]
 mod entry {
@@ -37,7 +37,8 @@ mod entry {
         }
     }
 
-    /// Every minute: asks the reader for the recordings that are due (TALK-003).
+    /// Every minute: ends the files that stopped arriving (IDEA-017), and asks the reader for the
+    /// recordings that are due (TALK-003).
     #[event(scheduled)]
     pub async fn scheduled(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
         hub::ideas::readings_net::clock(&env).await;

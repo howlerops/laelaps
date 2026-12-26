@@ -1354,8 +1354,12 @@ has the same rights over every idea of the org. Another org's idea is `404`.
 | `POST /v1/ideas/{id}/talks` `{title, body}` | 201, the talk |
 | `GET /v1/ideas/{id}/talks/{talk_id}` | the talk with its words |
 | `DELETE /v1/ideas/{id}/talks/{talk_id}` | `{id, deleted: true}`: its words are deleted for good |
-| `GET /v1/ideas/{id}/files` | `{files, deleted, reader}`: newest first, each with a link that opens it (IDEA-010), those that can be brought back, and whether this hub turns recordings into text |
-| `POST /v1/ideas/{id}/files?name=` with the bytes as the body | 201, the file |
+| `GET /v1/ideas/{id}/files` | `{files, deleted, reader, arriving}`: newest first, each with a link that opens it (IDEA-010), those that can be brought back, whether this hub turns recordings into text, and the caller's own files that are still arriving |
+| `POST /v1/ideas/{id}/files?name=` with the bytes as the body, up to 20 MB | 201, the file |
+| `POST /v1/ideas/{id}/uploads` `{name, mime_type, size?}` | 201, an upload: a file of up to 500 MB, sent in parts (IDEA-017) |
+| `PUT /v1/ideas/{id}/uploads/{upload_id}?at=` with the bytes from there on as the body | the upload, with these bytes in it |
+| `POST /v1/ideas/{id}/uploads/{upload_id}/finish` | the file; `409 unfinished` while bytes are missing |
+| `DELETE /v1/ideas/{id}/uploads/{upload_id}` | `{id, deleted: true}`: the rest does not come, and what is there goes |
 | `GET /v1/ideas/{id}/files/{file_id}` | the file, with a fresh link |
 | `GET /v1/ideas/{id}/files/{file_id}/content?exp&sig` | the bytes, or a part of them (`Range`); the link, no session |
 | `DELETE /v1/ideas/{id}/files/{file_id}` | `{id, deleted: true}`: hidden for 30 days; after that, or with `?for_good=1` once it is deleted, its bytes are gone (`409 not_deleted` before) |
@@ -1447,7 +1451,7 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
   - What a task was given stays in that task's log until the task is deleted, also when the wording
     it quotes is deleted from the idea.
 - **`files`** are the ids of up to three files on the idea, given to the agent with the question
-  (IDEA-021): PDFs, PNG, JPEG, GIF and WebP pictures, text and JSON; another kind is `400`, a file that
+  (IDEA-021): PDFs, PNG, JPEG, GIF and WebP pictures, text and JSON, up to 20 MB; another is `400`, a file that
   is gone `404`. They go as `file` parts behind the question, by their signed links, and the person's
   computer gives the agent the words of a PDF page by page, saying which pages have none, and a picture
   in a size it takes. `409 old_runner` when that computer's `laelaps` does not name the feature
@@ -1457,7 +1461,7 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
   the letter. A stretch of a talk is in one thought at most: splitting again adds only what is new,
   and a thought that a person deleted does not come back.
 - **Files** (IDEA-010): `{id, idea_id, name, mime_type, size, by, created_at_ms, url}`. A file belongs to
-  the idea and not to a task, so deleting a task leaves it. At most 20 MB each (`413 too_large`), 200 per
+  the idea and not to a task, so deleting a task leaves it. At most 500 MB each (`413 too_large`), 200 per
   idea and 5 GB for all ideas together (`409 no_room`). Adding one needs an `Idempotency-Key`, for good;
   `Content-Type` is the file's type.
   - `url` opens the file without a session, for a player or an `<img>`. It works for 12 to 24 hours and
@@ -1467,6 +1471,16 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
   - Sound, video, PDFs, photos and plain text open in the browser; any other type, such as SVG or
     HTML, is a download, because it would run at the app's own address.
   - A deleted file has `deleted` in place of `url`. Its bytes count to the 5 GB until they are gone.
+- **Uploads** (IDEA-017): `{id, name, size, part_size, at, heard_at_ms, file}`. `at` is how many bytes the
+  hub has, and so where the next ones go: at most `part_size` in one request, best up to the next
+  multiple of it. An answer always says `at`, also to bytes for another place, which change nothing. After
+  a dropped connection send on from there; after more than that, `POST` the upload again with the same
+  `Idempotency-Key`. `file` is `null` until the file is there, and then the file.
+  - Without a `size` it is a recording that is still being made: `finish` ends it. When nothing came for an
+    hour, what is there becomes the file by itself.
+  - An upload of a known size waits a day for its rest, and then goes. Only the person who began one sees
+    it, adds to it or takes it away. It counts for the limits from the start, with its whole `size`.
+  - `404` to bytes: the upload ended, or went. Begin again with the same key, and the answer says which.
 - **Sketches** (IDEA-026, IDEA-027): `{id, title, version, by, updated_at_ms, link, versions: [{number,
   title, by, created_at_ms, url}]}`, web pages an agent builds with `idea_save_sketch` when somebody says
   "show me". Each save is a version that stays; `sketch` and `base` make it the next one of a sketch,

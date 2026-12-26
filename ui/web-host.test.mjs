@@ -182,3 +182,154 @@ test("nav.go sends the tab only to this hub's GitHub start or GitHub's authorize
   // Without a page (headless), nothing goes anywhere.
   assert.equal(await (await createHost({}, {})).call("nav.go", { url: start }), false);
 });
+
+test("a picked file stays the browser's, and is read a part at a time", async () => {
+  const inputs = [];
+  const document = {
+    body: { append: () => {} },
+    createElement: () => {
+      const on = {};
+      const input = { style: {}, files: [], addEventListener: (name, run) => (on[name] = run), remove: () => (input.gone = true), click: () => inputs.push({ input, on }) };
+      return input;
+    },
+  };
+  const urls = new Map();
+  const URL = {
+    createObjectURL: (blob) => (urls.set(`blob:${urls.size}`, blob), `blob:${urls.size - 1}`),
+    revokeObjectURL: (url) => urls.delete(url),
+  };
+  const later = [];
+  const host = await createHost({}, { document, URL, setTimeout: (run) => later.push(run) });
+  const asked = host.call("files.pick", {});
+  const { input, on } = inputs[0];
+  assert.deepEqual([input.type, input.multiple], ["file", true]);
+  input.files = [new File(["what was said"], "Walk.m4a", { type: "audio/mp4", lastModified: 5 })];
+  on.change();
+  const [{ id, ...about }] = await asked;
+  assert.deepEqual(about, { name: "Walk.m4a", type: "audio/mp4", size: 13, changed: 5 });
+  assert.equal(input.gone, true);
+  const url = await host.call("files.part", { id, from: 5, to: 8 });
+  assert.equal(await urls.get(url).text(), "was");
+  later[0]();
+  assert.equal(urls.size, 0);
+  assert.equal(await host.call("files.close", { id }), true);
+  await assert.rejects(host.call("files.part", { id, from: 0, to: 1 }), /not open any more/);
+  // Nothing picked, and no page at all.
+  const none = host.call("files.pick", {});
+  inputs[1].on.cancel();
+  assert.deepEqual(await none, []);
+  assert.equal(await (await createHost({}, {})).call("files.pick", {}), null);
+});
+
+/** A browser with a microphone the test speaks into. */
+function fakeMicrophone({ refuse = null } = {}) {
+  const events = (target) => {
+    const on = {};
+    target.addEventListener = (name, run) => (on[name] ??= new Set()).add(run);
+    target.removeEventListener = (name, run) => on[name]?.delete(run);
+    target.fire = (name, event = {}) => [...(on[name] ?? [])].forEach((run) => run(event));
+    return target;
+  };
+  const track = events({ muted: false, stopped: false, stop: () => (track.stopped = true) });
+  const seen = { locks: 0, asked: null, recorders: [] };
+  const urls = [];
+  const env = events({
+    document: events({ visibilityState: "visible", body: {} }),
+    navigator: {
+      mediaDevices: {
+        async getUserMedia(what) {
+          seen.asked = what;
+          if (refuse) throw Object.assign(new Error("no"), { name: refuse });
+          return { getAudioTracks: () => [track], getTracks: () => [track] };
+        },
+      },
+      wakeLock: { request: async () => (seen.locks++, { release: async () => {} }) },
+    },
+    MediaRecorder: class {
+      static isTypeSupported = (type) => type.startsWith("audio/webm");
+      constructor(stream, options) {
+        events(this);
+        this.state = "inactive";
+        this.mimeType = options.mimeType;
+        seen.recorders.push(this);
+      }
+      start() {
+        this.state = "recording";
+      }
+      say(words) {
+        this.fire("dataavailable", { data: new Blob([words]) });
+      }
+      requestData() {
+        this.say("flushed.");
+      }
+      stop() {
+        if (this.state === "inactive") throw new Error("stopped twice");
+        this.state = "inactive";
+        queueMicrotask(() => {
+          this.say("end");
+          this.fire("stop");
+        });
+      }
+    },
+    performance: { now: () => seen.now ?? 0 },
+    URL: { createObjectURL: (blob) => (urls.push(blob), `blob:${urls.length - 1}`), revokeObjectURL: () => {} },
+    setTimeout: () => 0,
+    setInterval: () => 0,
+    clearInterval: () => {},
+  });
+  return { env, track, seen, heard: (url) => urls[Number(url.slice(5))].text() };
+}
+
+test("a talk is recorded a piece at a time, and its last bytes come before stop answers", async () => {
+  const { env, track, seen, heard } = fakeMicrophone();
+  const host = await createHost({}, env);
+  assert.deepEqual(await host.call("record.state", {}), { supported: true });
+  const { id, type } = await host.call("record.start", {});
+  assert.equal(type, "audio/webm;codecs=opus");
+  assert.equal(seen.asked.audio.channelCount, 1);
+  assert.deepEqual(await host.call("record.start", {}), { error: "busy" }, "one at a time");
+  const [recorder] = seen.recorders;
+  recorder.say("one.");
+  recorder.say("two.");
+  seen.now = 5000;
+  const some = await host.call("record.look", { id, from: 2, to: 6 });
+  assert.deepEqual([some.size, some.seconds, some.ended, some.level], [8, 5, false, null]);
+  assert.equal(await heard(some.url), "e.tw");
+  assert.equal((await host.call("record.look", { id, from: 8, to: 99 })).url, null);
+  // The page is left for another one: what the browser holds back comes out, and a lock is asked for again.
+  env.document.visibilityState = "hidden";
+  env.document.fire("visibilitychange");
+  env.document.visibilityState = "visible";
+  env.document.fire("visibilitychange");
+  assert.equal(seen.locks, 2);
+  let warned = 0;
+  env.fire("beforeunload", { preventDefault: () => warned++ });
+  assert.equal(await host.call("record.stop", { id }), true);
+  const all = await host.call("record.look", { id, from: 0, to: 99 });
+  assert.equal(await heard(all.url), "one.two.flushed.end");
+  assert.deepEqual([all.ended, all.why, track.stopped], [true, null, true]);
+  env.fire("beforeunload", { preventDefault: () => warned++ });
+  assert.equal(warned, 1, "nothing holds the page after it");
+  assert.equal(await host.call("record.stop", { id }), true, "again changes nothing");
+  assert.equal(await host.call("record.close", { id }), true);
+  await assert.rejects(host.call("record.look", { id, from: 0, to: 1 }), /not here any more/);
+  assert.ok((await host.call("record.start", {})).id, "and another one can begin");
+});
+
+test("a microphone that is refused or taken away says so", async () => {
+  for (const [name, error] of [["NotAllowedError", "denied"], ["NotFoundError", "none"], ["NotReadableError", "busy"], ["AbortError", "failed"]]) {
+    const host = await createHost({}, fakeMicrophone({ refuse: name }).env);
+    assert.deepEqual(await host.call("record.start", {}), { error });
+  }
+  const { env, track, seen, heard } = fakeMicrophone();
+  const host = await createHost({}, env);
+  const { id } = await host.call("record.start", {});
+  seen.recorders[0].say("one.");
+  track.fire("mute");
+  assert.equal((await host.call("record.look", { id, from: 0, to: 0 })).quiet, true);
+  track.fire("ended");
+  await host.call("record.stop", { id });
+  const all = await host.call("record.look", { id, from: 0, to: 99 });
+  assert.deepEqual([all.ended, all.why, await heard(all.url)], [true, "interrupted", "one.end"]);
+  assert.deepEqual(await (await createHost({}, {})).call("record.state", {}), { supported: false });
+});

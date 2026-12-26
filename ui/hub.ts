@@ -132,8 +132,8 @@ export function newId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}${random}${counter.toString(36)}`;
 }
 
-/** `file` sends its bytes as they are, in place of `body`. `key`: true sends a fresh Idempotency-Key; a string sends that one (the outbox retries with it). */
-type Options = { body?: unknown; file?: { type: string; data: Blob }; token?: string; auth?: boolean; key?: boolean | string };
+/** `file` sends its bytes as they are, in place of `body`. `signal` gives up on the call. `key`: true sends a fresh Idempotency-Key; a string sends that one (the outbox retries with it). */
+type Options = { body?: unknown; file?: { type: string; data: Blob }; token?: string; auth?: boolean; key?: boolean | string; signal?: AbortSignal };
 
 /** One call. Resolves to the JSON body (null when empty); rejects with ApiError. */
 export async function request<T = unknown>(method: string, path: string, options: Options = {}): Promise<T> {
@@ -150,6 +150,7 @@ export async function request<T = unknown>(method: string, path: string, options
     method,
     headers,
     body: options.file ? options.file.data : options.body === undefined ? undefined : JSON.stringify(options.body),
+    signal: options.signal,
   });
   const text = await response.text();
   let parsed: unknown = null;

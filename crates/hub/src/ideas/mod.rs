@@ -11,7 +11,7 @@
 //!   deleted it and when stays. A whole idea can be brought back for a time ([`trash`]). No agent
 //!   deletes: the routes take a person's session.
 //! - What somebody said about an idea is pasted in beside its page as a talk ([`talks`]).
-//! - Files are kept under the idea, in R2 ([`files`]).
+//! - Files are kept under the idea, in R2 ([`files`]). A large one arrives in pieces ([`uploads`]).
 //! - A recording among them is turned into a talk by a reader of its own ([`readings`]).
 //! - A task about an idea has tools of its own to work on that one idea ([`agent`]).
 //! - An agent shows it as clickable web pages, on an address of their own ([`sketches`]).
@@ -55,6 +55,9 @@ pub mod thoughts;
 pub mod trash;
 #[cfg(test)]
 mod trash_tests;
+pub mod uploads;
+#[cfg(test)]
+mod uploads_tests;
 
 /// The var that turns ideas on (`1`), on the A2A Worker.
 pub const SWITCH_VAR: &str = "IDEAS";

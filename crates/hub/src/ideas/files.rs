@@ -2,8 +2,9 @@
 //!
 //! - A file belongs to its idea, not to a task: `attachments::service::delete_for_thread` never
 //!   sees it, so deleting a task leaves it where it is.
-//! - One authenticated request brings the bytes. The row is written first and shown once the bytes
-//!   are stored, so a listed file always opens. [`sweep`] (the hub's hourly cron) takes away what
+//! - One authenticated request brings the bytes of a small file; a larger one arrives in pieces and
+//!   stays in them ([`super::uploads`]). The row is written first and shown once the bytes are stored,
+//!   so a listed file always opens. [`sweep`] (the hub's hourly cron) takes away what
 //!   never arrived, and the bytes of what is deleted for good.
 //! - A player or an `<img>` cannot send a session, so each answer carries a fresh signed link. The
 //!   link is good for at least [`LINK_MS`], and it is the same one for as long, so a page that asks
@@ -26,7 +27,7 @@ use super::{Writer, derived, failed, get, no_key, one_line};
 use crate::attachments::MAX_BYTES;
 use crate::attachments::service::valid_mime;
 use crate::attachments::sign::{Claims, Op, Signer};
-use crate::attachments::store::{BlobError, Blobs, Stored};
+use crate::attachments::store::{BlobError, Blobs};
 use crate::auth::Principal;
 use crate::auth::token::hex;
 use crate::db::{Db, DbError, Role, Row, int, opt_text, text};
@@ -37,6 +38,10 @@ pub const FILES_MAX: i64 = 200;
 /// Most bytes in the files of all ideas of this hub. R2 stores 10 GB for free, and the hub's
 /// attachments and backups need some of that.
 pub const TOTAL_MAX_BYTES: i64 = 5 * 1024 * 1024 * 1024;
+/// Most bytes in one file: a talk of many hours, or a short film.
+pub const FILE_MAX_BYTES: i64 = 500 * 1024 * 1024;
+/// How much of a file is held in memory at once while it is sent out: a Worker has 128 MB in all.
+const READ_BYTES: u64 = 4 * 1024 * 1024;
 /// Most files that go with one question: what the agent takes in one prompt, were each a large photo.
 const ASKED_MAX: usize = 3;
 /// Most names the agent is told.
@@ -50,7 +55,7 @@ const UNFINISHED_MS: i64 = 24 * 60 * 60 * 1000;
 /// How many files one [`sweep`] handles at most. The cron runs hourly.
 const SWEEP_BATCH: i64 = 200;
 
-const COLUMNS: &str = "f.id, f.idea_id, f.name, f.mime_type, f.size, f.user_id, \
+const COLUMNS: &str = "f.id, f.idea_id, f.name, f.mime_type, f.size, f.part_size, f.user_id, \
      u.display_name AS by_name, f.created_at_ms, f.deleted_by, f.deleted_at_ms, \
      d.display_name AS deleted_by_name, i.org_id, r.state AS reading_state, \
      r.end_ms AS reading_end_ms, r.total_ms AS reading_total_ms, r.why AS reading_why, \
@@ -71,21 +76,25 @@ pub fn link_key(attachment_key: &[u8]) -> String {
     hex(&mac.finalize().into_bytes())
 }
 
-fn no_such_file() -> ApiError {
+pub(super) fn no_such_file() -> ApiError {
     ApiError::not_found("no such file on this idea")
 }
 
-/// `413` for a file over 20 MB.
+/// `413` for a file over 20 MB in one request.
 pub fn too_large() -> ApiError {
-    ApiError::new(413, "too_large", "a file on an idea is at most 20 MB")
+    ApiError::new(
+        413,
+        "too_large",
+        "one request takes at most 20 MB; send a larger file in pieces, up to 500 MB",
+    )
 }
 
-fn storage(error: BlobError) -> ApiError {
+pub(super) fn storage(error: BlobError) -> ApiError {
     ApiError::internal(format!("ideas: storage: {}", error.0))
 }
 
 /// The R2 key of a file's bytes: under the idea, so nothing that deletes a task's files finds it.
-fn object_key(org_id: &str, id: &str, file_id: &str) -> String {
+pub(super) fn object_key(org_id: &str, id: &str, file_id: &str) -> String {
     format!("orgs/{org_id}/ideas/{id}/{file_id}")
 }
 
@@ -261,12 +270,19 @@ pub async fn prompt_parts(
                 "Teumi reads PDFs, photos and text files only",
             ));
         }
+        let size = int(&row, "size").map_err(failed)?;
+        // What a computer fetches for its agent (`sidecar::bridge::files`).
+        if u64::try_from(size).unwrap_or(u64::MAX) > MAX_BYTES {
+            return Err(ApiError::invalid_request(
+                "Teumi reads files of up to 20 MB",
+            ));
+        }
         parts.push(json!({
             "type": "file",
             "name": field("name")?,
             "mime_type": mime,
             "url": links.link(id, file_id),
-            "size": int(&row, "size").map_err(failed)?,
+            "size": size,
         }));
     }
     Ok(parts)
@@ -362,7 +378,60 @@ pub fn disposition(name: &str, mime: &str) -> String {
     out
 }
 
-/// What [`content`] found: the bytes asked for, out of a file of `size`.
+/// A stretch of one stored object.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Read {
+    pub key: String,
+    pub offset: u64,
+    pub length: u64,
+}
+
+impl Read {
+    pub async fn bytes(&self, blobs: &impl Blobs) -> Result<Vec<u8>, ApiError> {
+        let found = blobs.get_part(&self.key, self.offset, self.length).await;
+        Ok(found.map_err(storage)?.ok_or_else(no_such_file)?.bytes)
+    }
+}
+
+/// The key of the part of a file that begins at `n * part_size` and holds `length` bytes. A part that
+/// grows gets another key each time, so that a late request writes over nothing newer.
+pub(super) fn part_key(key: &str, n: u64, length: u64) -> String {
+    format!("{key}/{n}-{length}")
+}
+
+/// Where `length` bytes from `offset` of a file of `size` are, in reads that each fit in memory.
+pub(super) fn reads(
+    key: &str,
+    part_size: Option<u64>,
+    size: u64,
+    offset: u64,
+    length: u64,
+) -> Vec<Read> {
+    let (step, end) = (part_size.unwrap_or(READ_BYTES).max(1), offset + length);
+    let mut out = Vec::new();
+    let mut at = offset;
+    while at < end {
+        let (n, within) = (at / step, at % step);
+        let length = (step - within).min(end - at);
+        out.push(match part_size {
+            Some(_) => Read {
+                key: part_key(key, n, step.min(size - n * step)),
+                offset: within,
+                length,
+            },
+            None => Read {
+                key: key.to_owned(),
+                offset: at,
+                length,
+            },
+        });
+        at += length;
+    }
+    out
+}
+
+/// What [`content`] found of a file of `size`: the first of the bytes asked for, and where the `rest` of
+/// them are.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Content {
     pub id: String,
@@ -371,6 +440,7 @@ pub struct Content {
     pub size: u64,
     pub wanted: Wanted,
     pub bytes: Vec<u8>,
+    pub rest: Vec<Read>,
 }
 
 /// `GET /v1/ideas/{id}/files/{file_id}/content?exp&sig`: the bytes. The link is the credential. `known`
@@ -404,16 +474,20 @@ pub async fn bytes(
         Some(known) if range.is_none() && known.contains(file_id) => Wanted::Known,
         _ => wanted(range, size),
     };
-    let stored: Option<Stored> = match wanted {
-        Wanted::Whole => blobs.get(&key).await.map_err(storage)?,
-        Wanted::Part(offset, length) => blobs
-            .get_part(&key, offset, length)
-            .await
-            .map_err(storage)?,
-        Wanted::Nothing | Wanted::Known => Some(Stored {
-            bytes: Vec::new(),
-            content_type: String::new(),
-        }),
+    let part_size = match row.get("part_size") {
+        None | Some(Value::Null) => None,
+        Some(_) => u64::try_from(int(&row, "part_size").map_err(failed)?).ok(),
+    };
+    let (offset, length) = match wanted {
+        Wanted::Whole => (0, size),
+        Wanted::Part(offset, length) => (offset, length),
+        Wanted::Nothing | Wanted::Known => (0, 0),
+    };
+    let mut rest = reads(&key, part_size, size, offset, length);
+    // The first is read here, so that a file that is not there says so.
+    let bytes = match rest.is_empty() {
+        true => Vec::new(),
+        false => rest.remove(0).bytes(blobs).await?,
     };
     Ok(Content {
         id: file_id.to_owned(),
@@ -421,8 +495,46 @@ pub async fn bytes(
         mime_type: text(&row, "mime_type").map_err(failed)?,
         size,
         wanted,
-        bytes: stored.ok_or_else(no_such_file)?.bytes,
+        bytes,
+        rest,
     })
+}
+
+/// The name of a file as it is kept: one line.
+pub(super) fn name_of(name: &str) -> Result<String, ApiError> {
+    let name = one_line(name);
+    let long = name.chars().count() > NAME_MAX_CHARS;
+    if name.is_empty() || long || name.chars().any(char::is_control) {
+        let why = format!("name must be 1 to {NAME_MAX_CHARS} characters");
+        return Err(ApiError::invalid_request(why));
+    }
+    Ok(name)
+}
+
+/// The type of a file as it is kept: without parameters, and no nonsense.
+pub(super) fn mime_of(mime: &str) -> String {
+    let mime = mime.split(';').next().unwrap_or_default().trim();
+    let mime = mime.to_ascii_lowercase();
+    match valid_mime(&mime) {
+        true => mime,
+        false => "application/octet-stream".to_owned(),
+    }
+}
+
+/// The files of an idea, with those that are still arriving. `?2` is the idea.
+pub(super) const COUNTED: &str = "((SELECT COUNT(*) FROM idea_files WHERE idea_id = ?2 AND deleted_at_ms IS NULL) \
+     + (SELECT COUNT(*) FROM idea_uploads WHERE idea_id = ?2 AND state <> 'dropped'))";
+/// The bytes that all ideas hold together, or are about to.
+pub(super) const STORED: &str = "((SELECT COALESCE(SUM(size), 0) FROM idea_files WHERE bytes_gone_at_ms IS NULL) \
+     + (SELECT COALESCE(SUM(COALESCE(size, received)), 0) FROM idea_uploads))";
+
+/// `409`: this key made a file that is gone.
+pub(super) fn not_added() -> ApiError {
+    ApiError::new(
+        409,
+        "file_not_added",
+        "this file was deleted, or came too late; add it again as a new one",
+    )
 }
 
 /// A file as the request sends it: its name and type beside the bytes.
@@ -448,27 +560,8 @@ impl<D: Db> Writer<'_, D> {
         let key = key
             .filter(|key| valid_idempotency_key(key))
             .ok_or_else(no_key)?;
-        let name = one_line(file.name);
-        if name.is_empty()
-            || name.chars().count() > NAME_MAX_CHARS
-            || name.chars().any(char::is_control)
-        {
-            return Err(ApiError::invalid_request(format!(
-                "name must be 1 to {NAME_MAX_CHARS} characters"
-            )));
-        }
-        let mime = file
-            .mime_type
-            .split(';')
-            .next()
-            .unwrap_or_default()
-            .trim()
-            .to_ascii_lowercase();
-        let mime = if valid_mime(&mime) {
-            mime
-        } else {
-            "application/octet-stream".to_owned()
-        };
+        let name = name_of(file.name)?;
+        let mime = mime_of(file.mime_type);
         if file.bytes.is_empty() {
             return Err(ApiError::invalid_request("this file is empty"));
         }
@@ -480,14 +573,13 @@ impl<D: Db> Writer<'_, D> {
         let file_id = derived("idf", &[org, user, id, key]);
         self.db
             .execute(
-                "INSERT INTO idea_files (id, idea_id, name, mime_type, size, user_id, created_at_ms) \
-                 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 \
-                 WHERE EXISTS (SELECT 1 FROM ideas WHERE id = ?2 AND deleted_at_ms IS NULL) \
-                 AND (SELECT COUNT(*) FROM idea_files \
-                      WHERE idea_id = ?2 AND deleted_at_ms IS NULL) < ?8 \
-                 AND (SELECT COALESCE(SUM(size), 0) FROM idea_files \
-                      WHERE bytes_gone_at_ms IS NULL) + ?5 <= ?9 \
-                 ON CONFLICT DO NOTHING",
+                &format!(
+                    "INSERT INTO idea_files \
+                     (id, idea_id, name, mime_type, size, user_id, created_at_ms) \
+                     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 \
+                     WHERE EXISTS (SELECT 1 FROM ideas WHERE id = ?2 AND deleted_at_ms IS NULL) \
+                     AND {COUNTED} < ?8 AND {STORED} + ?5 <= ?9 ON CONFLICT DO NOTHING"
+                ),
                 &[
                     file_id.as_str().into(),
                     id.into(),
@@ -516,11 +608,7 @@ impl<D: Db> Writer<'_, D> {
             return Err(self.no_room(id).await?);
         };
         if int(kept, "deleted").map_err(failed)? != 0 {
-            return Err(ApiError::new(
-                409,
-                "file_not_added",
-                "this file was deleted, or came too late; add it again as a new one",
-            ));
+            return Err(not_added());
         }
         if text(kept, "name").map_err(failed)? != name
             || text(kept, "mime_type").map_err(failed)? != mime
@@ -652,12 +740,12 @@ impl<D: Db> Writer<'_, D> {
     }
 
     /// Why a file was not added: this idea is full, or all of them together are.
-    async fn no_room(&self, id: &str) -> Result<ApiError, ApiError> {
+    pub(super) async fn no_room(&self, id: &str) -> Result<ApiError, ApiError> {
         let rows = self
             .db
             .query(
-                "SELECT COUNT(*) AS n FROM idea_files WHERE idea_id = ? AND deleted_at_ms IS NULL",
-                &[id.into()],
+                &format!("SELECT {COUNTED} AS n WHERE ?1 <> ''"),
+                &[id.into(), id.into()],
             )
             .await
             .map_err(failed)?;
@@ -689,6 +777,12 @@ async fn drop_bytes(
     now_ms: i64,
 ) -> Result<(), ApiError> {
     blobs.delete(key).await.map_err(storage)?;
+    // One that came in pieces.
+    let parts = blobs.keys_under(&format!("{key}/")).await;
+    let parts = parts.map_err(storage)?;
+    if !parts.is_empty() {
+        blobs.delete_all(parts).await.map_err(storage)?;
+    }
     let sql = "UPDATE idea_files SET bytes_gone_at_ms = ?2 \
          WHERE id = ?1 AND purged_at_ms IS NOT NULL AND bytes_gone_at_ms IS NULL";
     db.execute(sql, &[file_id.into(), now_ms.into()])

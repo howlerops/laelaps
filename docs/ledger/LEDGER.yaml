@@ -10363,6 +10363,55 @@ items:
       - 'bash ui/e2e/run.sh'
     evidence: 'CI of the pull request'
 
+  - id: IDEA-017
+    title: 'Files of up to 500 MB on an idea, sent in pieces: one that was cut off goes on where it stopped'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-010]
+    paths:
+      - 'crates/hub/src/ideas/uploads.rs'
+      - 'crates/hub/src/ideas/files.rs'
+      - 'crates/hub/migrations/0064_idea_uploads.sql'
+      - 'ui/uploads.ts'
+      - 'ui/ideaFiles.ts'
+      - 'ui/web-host.js'
+    acceptance:
+      - 'A 200 MB file whose connection is cut goes on from the bytes that are there, and is the same to the byte'
+      - 'The page never holds more than one piece of a large file in memory, and neither does the Worker'
+      - 'A closed page loses nothing that arrived: picking the same file again within a day goes on with it'
+      - 'What nobody goes on with is taken away, and counts against the room of the idea and the hub until then'
+    verify:
+      - 'cargo test -p hub --lib ideas'
+      - 'bash scripts/hub-test.sh ideas'
+      - 'cd ui && nsh test tests/uploads.test.tsx && node --test web-host.test.mjs'
+    evidence: 'CI of the pull request'
+
+  - id: IDEA-018
+    title: 'Record a talk on the idea''s page: it is saved as somebody talks'
+    milestone: M7
+    phase: P4
+    lane: client
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-017]
+    paths:
+      - 'ui/recorder.ts'
+      - 'ui/screens/Recorder.tsx'
+      - 'ui/web-host.js'
+    acceptance:
+      - 'Closing the page halfway keeps all but the last seconds, and the page offers to keep or remove what is there'
+      - 'The page shows that it hears the person, and says so when the microphone gives no sound'
+      - 'Without a connection it goes on recording, and saves the rest once the connection is back'
+    verify:
+      - 'cd ui && nsh test tests/recorder.test.tsx && node --test web-host.test.mjs'
+      - 'cargo test -p hub --lib ideas'
+    evidence: 'CI of the pull request, and a recording made with ui/web-host.js in Chrome with its made-up microphone. Not tried on an iPhone.'
+
   - id: IDEA-021
     title: 'Teumi opens the PDFs, photos and text files of an idea that a person gives it with a question'
     milestone: M7

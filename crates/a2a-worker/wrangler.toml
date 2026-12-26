@@ -23,7 +23,8 @@ preview_urls = false
 SKETCH_URL = "http://localhost:8799"
 
 # The clock of the recordings that are being turned into text (TALK-003, crates/hub/src/ideas/readings.rs):
-# it asks the reader again for one that it has gone quiet about. Without a reader it does nothing.
+# it asks the reader again for one that it has gone quiet about, and ends the uploads that nobody goes on
+# with (IDEA-017, uploads.rs).
 [triggers]
 crons = ["* * * * *"]
 

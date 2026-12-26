@@ -191,6 +191,12 @@ impl Blobs for Flaky {
     async fn delete(&self, key: &str) -> Result<(), BlobError> {
         self.0.delete(key).await
     }
+    async fn keys_under(&self, prefix: &str) -> Result<Vec<String>, BlobError> {
+        self.0.keys_under(prefix).await
+    }
+    async fn delete_all(&self, keys: Vec<String>) -> Result<(), BlobError> {
+        self.0.delete_all(keys).await
+    }
 }
 
 #[test]
@@ -254,6 +260,12 @@ impl Blobs for Late<'_> {
     }
     async fn delete(&self, key: &str) -> Result<(), BlobError> {
         self.0.delete(key).await
+    }
+    async fn keys_under(&self, prefix: &str) -> Result<Vec<String>, BlobError> {
+        self.0.keys_under(prefix).await
+    }
+    async fn delete_all(&self, keys: Vec<String>) -> Result<(), BlobError> {
+        self.0.delete_all(keys).await
     }
 }
 
@@ -393,6 +405,12 @@ impl Blobs for Stuck {
     }
     async fn delete(&self, _key: &str) -> Result<(), BlobError> {
         Err(BlobError("down".to_owned()))
+    }
+    async fn keys_under(&self, prefix: &str) -> Result<Vec<String>, BlobError> {
+        self.0.keys_under(prefix).await
+    }
+    async fn delete_all(&self, keys: Vec<String>) -> Result<(), BlobError> {
+        self.0.delete_all(keys).await
     }
 }
 

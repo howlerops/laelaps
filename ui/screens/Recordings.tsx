@@ -2,10 +2,10 @@
 // is read, why one stopped, and Try again. The files themselves are listed by IdeaFiles.tsx, which reads
 // them every few seconds; a recording whose text is there is a talk like any other.
 
-import { Picker, platform, signal, Text, View } from "nsh";
-import { MAX_BYTES } from "../attachments";
+import { platform, signal, Text, View } from "nsh";
 import { Button, isWide } from "../components";
 import { fileFailure, type IdeaFile, readSoFar, readTalk, uploadsOf, whyNot } from "../ideaFiles";
+import { pickFiles } from "../uploads";
 import { Sending } from "./IdeaFiles";
 
 /** Where the hub can read recordings, and there is something to pick one with. */
@@ -14,7 +14,7 @@ export const takesRecordings = (id: string) => uploadsOf(id).reader() === true &
 export function UploadTalk(props: { id: string }) {
   const pick = async () => {
     try {
-      await uploadsOf(props.id).add(await Picker.pickFiles({ multiple: true, maxSize: MAX_BYTES }), true);
+      await uploadsOf(props.id).add(await pickFiles(), true);
     } catch {
       // Nothing was picked.
     }
@@ -66,7 +66,7 @@ export function Recordings(props: { id: string }) {
   return (
     <>
       <Each of={sending.list().filter((u) => u.talk)} key={(u) => u.key}>
-        {(u) => <Sending upload={u()} again={sending.again(u())} onAgain={() => void sending.retry(u())} onDrop={() => sending.drop(u().key)} />}
+        {(u) => <Sending upload={u()} again={sending.again(u())} onAgain={() => void sending.retry(u())} onDrop={() => void sending.remove(u())} />}
       </Each>
       <Each of={recordings(props.id)} key={(f) => f.id}>
         {(f) => <Recording idea={props.id} file={f()} />}
