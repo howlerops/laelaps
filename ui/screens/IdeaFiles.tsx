@@ -14,6 +14,9 @@ import { Trash } from "./Trash";
 const POLL_MS = 5000;
 const ROW = "min-h-11 flex-row items-center gap-3 py-2";
 
+const WHAT = "A voice memo, a PDF or a photo, up to 20 MB.";
+const hint = () => (platform.idiom === "terminal" ? `${WHAT} Add one in Laelaps in your browser.` : platform.desktop ? `${WHAT} Drop it here, or press Add a file.` : WHAT);
+
 /** A sound that plays here: play, pause, and a line to drag anywhere in it. */
 function Player(props: { file: IdeaFile }) {
   const playing = signal(false);
@@ -211,7 +214,7 @@ export function IdeaFiles(props: { id: string }) {
         <Meta testID="files-note">{note()}</Meta>
       </If>
       <If when={files()?.length === 0 && sending.list().length === 0}>
-        <Note class="py-2">{platform.desktop ? "A voice memo, a PDF or a photo, up to 20 MB. Drop it here, or press Add a file." : "A voice memo, a PDF or a photo, up to 20 MB."}</Note>
+        <Note class="py-2">{hint()}</Note>
       </If>
       <Each of={sending.list()} key={(u) => u.key}>
         {(u) => <Sending upload={u()} again={sending.again(u())} onAgain={() => void sending.retry(u())} onDrop={() => sending.drop(u().key)} />}
