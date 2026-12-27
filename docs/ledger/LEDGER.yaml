@@ -10507,7 +10507,7 @@ items:
     paths:
       - 'crates/hub/src/ideas/cloud.rs'
       - 'crates/hub/src/ideas/ask.rs'
-      - 'crates/hub/migrations/0065_idea_clouds.sql'
+      - 'crates/hub/migrations/0066_idea_clouds.sql'
       - 'ui/screens/Ask.tsx'
       - 'ui/screens/CloudSetup.tsx'
     acceptance:
@@ -10909,3 +10909,37 @@ items:
     verify:
       - 'nsh test ui/tests/progress.test.ts'
     evidence: 'Jacob 2026-12-25 21:47Z: "Still seems like it''s slow. Can we do deterministic rendering or something so it''s never stick ?" Measured that day (hub audit log): Start to task 4.5-5.2 s warm, 17.6-27 s cold (container boot); a follow-up to a sleeping task 25 s, with the page saying Done and nothing named because the starting steps showed only before a task''s first run.'
+  - id: M4-014f
+    title: 'The credential check''s off switch: on by default, the workspace creator can turn it off'
+    milestone: M4
+    phase: P4
+    lane: rust
+    owner: worker
+    status: in_progress
+    blocked_on: null
+    deps: [M4-014d]
+    paths:
+      - 'crates/hub/migrations/0065_workspace_credential_check.sql'
+      - 'crates/hub/src/db/mod.rs'
+      - 'crates/hub/src/workspaces/create.rs'
+      - 'crates/hub/src/workspaces/repos.rs'
+      - 'crates/hub/src/workspace_do/credential.rs'
+      - 'crates/hub/src/workspace_do/mod.rs'
+      - 'crates/hub/tests/workspace_repo.rs'
+      - 'workers/workspace/src/core.ts'
+      - 'workers/workspace/src/types.ts'
+      - 'workers/workspace/test/outbound.test.ts'
+      - 'ui/hub.ts'
+      - 'ui/screens/draft.ts'
+      - 'ui/screens/NewTask.tsx'
+      - 'ui/tests/workspaces.test.ts'
+      - 'docs/specs/client-api.md'
+    acceptance:
+      - 'POST /v1/workspaces takes credential_check false (else on; anything not a boolean is 400) and keeps it on the workspace (credential_check in its JSON)'
+      - 'Off, every start and wake gives the runner SM_CREDENTIAL_CHECK=off (the commit hook, through sudo -E to the agents) and the Workspace DO credentialCheck false, so the outbound handler gets pushCheck false; on, neither is sent'
+      - 'The AGENTS.md and CLAUDE.md check (M4-014e) does not depend on it'
+      - 'New task has a Key check row, On by default'
+    verify:
+      - 'cargo test -p hub --test workspace_repo the_credential_check'
+      - 'cd workers/workspace && npx vitest run test/outbound.test.ts'
+    evidence: 'Jacob, Dec 25 16:52Z (relayed): "for those rules, it''s up to the end user ultimately but a git commit rule that checks would make sense". Not covered: the web terminal still runs the commit hook (SM_CREDENTIAL_CHECK=off git commit there); a change after creation needs a new workspace for now.'

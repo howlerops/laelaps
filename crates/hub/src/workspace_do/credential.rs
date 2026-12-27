@@ -118,6 +118,12 @@ fn with_repos(
         env.0
             .insert(crate::workspaces::repos::REPOS_ENV.to_owned(), repos);
     }
+    if plan.credential_check_off {
+        env.0.insert(
+            crate::workspaces::repos::CREDENTIAL_CHECK_ENV.to_owned(),
+            "off".to_owned(),
+        );
+    }
     if plan.test_model {
         env.0.insert(
             crate::workspaces::repos::TEST_MODEL_ENV.to_owned(),
@@ -426,6 +432,7 @@ pub async fn start_runner_with(
     .await?;
     let issued = issue(db, machines, caller, workspace_id, now_ms, false).await?;
     let credential_refresh = refresh_grant(sources, &credentials, caller, workspace_id, &issued);
+    let credential_check = repos.credential_check_off.then_some(false);
     let request = StartRequest {
         image,
         instance,
@@ -442,6 +449,7 @@ pub async fn start_runner_with(
         borrow_chatgpt: borrow_chatgpt && login_from.is_some(),
         copy_setup: copy_setup && login_from.is_some(),
         login_from,
+        credential_check,
     };
     let Issued {
         machine_id,
@@ -576,6 +584,7 @@ async fn wake_asleep(
     let repos = crate::workspaces::repos::env_value(db, &caller.org_id, workspace_id).await?;
     let issued = issue(db, machines, caller, workspace_id, now_ms, true).await?;
     let credential_refresh = refresh_grant(sources, &credentials, caller, workspace_id, &issued);
+    let credential_check = repos.credential_check_off.then_some(false);
     let request = WakeRequest {
         mode: Some(StartMode::Runner),
         env: Some(with_repos(
@@ -585,6 +594,7 @@ async fn wake_asleep(
         )),
         credentials: (!credentials.is_empty()).then_some(credentials),
         credential_refresh,
+        credential_check,
     };
     let Issued {
         machine_id,
