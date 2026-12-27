@@ -10705,11 +10705,15 @@ items:
       - 'crates/sidecar/tests/teumi_restart.rs'
       - 'crates/cli/src/e2e/wake.rs'
       - 'scripts/wake-message-check.sh'
+      - 'workers/workspace/src/core.ts'
+      - 'workers/workspace/src/types.ts'
+      - 'workers/workspace/test/sleep.test.ts'
     acceptance:
       - 'A prompt handed to a session whose bridge ends before reading it gets a command_result (harness_missing, with the reason) and is acked, so the hub ends the task instead of showing it running'
       - 'The bridge bounds the agent''s initialize by start_timeout and ends with the reason when it passes'
       - 'A sandbox runner sends keep_alive while it holds a down command it has not finished, for up to 15 minutes, so a woken workspace does not sleep again under a held message'
-      - 'The runner ships command_held, command_released and session_ended audit rows, so the hub''s trace shows where a held message waits'
+      - 'The runner ships command_held, command_released and session_ended audit rows (session_ended with a code, never the error text), so the hub''s trace shows where a held message waits'
+      - 'On a wake, after the restores and before the runner goes on, the Workspace DO gives every restored entry of the runner''s and the agent''s folders back to its user and logs how many (wake_owners)'
       - 'Live: scripts/wake-message-check.sh passes on the production hub (the second message runs after the wake)'
     verify:
       - 'cargo test -p runner --test server_mode -- dies_before_reading files_copied_while'

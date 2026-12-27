@@ -885,15 +885,14 @@ impl Router {
             .map(|session| session.state.take_unread())
             .unwrap_or_default();
         if error.is_some() || !unread.is_empty() {
-            let reason: String = error
-                .as_deref()
-                .unwrap_or("it stopped")
-                .chars()
-                .take(300)
-                .collect();
+            // A code for the hub's trace, never the error's text (it can quote the agent).
             self.ctx.audit.record(
                 "session_ended",
-                json!({ "thread_id": thread_id, "unread": unread.len(), "error": reason }),
+                json!({
+                    "thread_id": thread_id,
+                    "unread": unread.len(),
+                    "code": session_end_code(error.as_deref()),
+                }),
             );
         }
         for (seq, key) in unread {
@@ -1003,6 +1002,18 @@ impl Router {
 }
 
 /// The commands a sandbox held for its repos, once they may go (pends without a [`Launch`]).
+/// What ended a session, as a code for the trace: the agent never answered its start, the agent
+/// went away or failed it, the session's store failed, or it stopped with no error.
+fn session_end_code(error: Option<&str>) -> &'static str {
+    match error {
+        None => "stopped",
+        Some(text) if text.contains("did not answer initialize") => "start_timeout",
+        Some(text) if text.starts_with("ACP:") => "agent_failed",
+        Some(text) if text.starts_with("store:") => "store_failed",
+        Some(_) => "other",
+    }
+}
+
 async fn released(launch: &mut Option<Launch>) -> Vec<IncomingCommand> {
     match launch {
         Some(launch) => launch.released().await,

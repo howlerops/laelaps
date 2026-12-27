@@ -1936,4 +1936,14 @@ async fn a_prompt_whose_session_dies_before_reading_it_is_answered_not_lost() {
     // The command is acked, so the hub stops waiting for it.
     conn.until(|f| f["t"] == "ack").await;
     running.stop().await;
+    // The trace says why, as a code and with none of the agent's words.
+    let audit = fs::read_to_string(rig.state().join("audit.jsonl")).unwrap();
+    let ended = audit
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .find(|line| line["event"] == "session_ended")
+        .unwrap_or_else(|| panic!("no session_ended in {audit}"));
+    assert_eq!(ended["code"], "agent_failed", "{ended:#}");
+    assert_eq!(ended["unread"], 1, "{ended:#}");
+    assert!(ended.get("error").is_none(), "{ended:#}");
 }
