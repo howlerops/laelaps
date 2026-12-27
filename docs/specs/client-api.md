@@ -1365,8 +1365,8 @@ has the same rights over every idea of the org. Another org's idea is `404`.
 | `DELETE /v1/ideas/{id}/files/{file_id}` | `{id, deleted: true}`: hidden for 30 days; after that, or with `?for_good=1` once it is deleted, its bytes are gone (`409 not_deleted` before) |
 | `POST /v1/ideas/{id}/files/{file_id}/restore` | the file, back; `409 no_room` if the idea has 200 others |
 | `POST /v1/ideas/{id}/files/{file_id}/read` | 202, the file: its recording is being turned into a talk, or is tried again (TALK-003); `409 no_reader` where nothing does that |
-| `GET /v1/ideas/{id}/ask` | `{thread_id, computer, computers}`: the caller's conversation about it (IDEA-005) |
-| `POST /v1/ideas/{id}/ask` `{text, files?, machine_id?, fresh?}` or `{split: talk_id}` | 202 `{thread_id, task_id, computer}`: the question is with the agent |
+| `GET /v1/ideas/{id}/ask` | `{thread_id, computer, computers, cloud}`: the caller's conversation about it (IDEA-005) |
+| `POST /v1/ideas/{id}/ask` `{text, files?, machine_id?, login_from?, replaces?, fresh?}` or `{split: talk_id}` | 202 `{thread_id, task_id, computer}`: the question is with the agent |
 | `GET /v1/ideas/{id}/thoughts` | `{thoughts}`, the newest talk's first, in the order they were said (IDEA-006) |
 | `POST /v1/ideas/{id}/thoughts` `{talk, from, to}` | 201, the thought: the caller keeps sentences `from` to `to`, counted from 1; `409 thought_there` where another one has some of them (IDEA-020) |
 | `DELETE /v1/ideas/{id}/thoughts/{thought_id}` | `{id, deleted: true}` |
@@ -1448,6 +1448,20 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
   old_agent` when it names no `teumi:x.y.z` from 0.1.19 up: an older Teumi does not say what it asks. The
   task works in the folder `laelaps rc` runs in, and asks before it acts, as on any computer of
   one's own. `fresh` starts a new conversation; so does a question after its task was deleted.
+  - **In the cloud** (IDEA-035). With `machine_id: "cloud"` the question goes to the person's cloud
+    workspace for ideas, "Ideas" under Task copies, and what follows goes there too. It is theirs alone,
+    one for all their ideas, holds no repository, and reaches the hosts of Teumi's models and this hub's
+    own, and no other. The first question makes it, which takes as long as any cloud start (admin), with
+    a copy of the sign-in of `login_from`, a workspace of the caller's (§5.18); without one it is
+    `409 no_sign_in`. One that sleeps is woken, one that was archived is replaced. One that was stopped is
+    started, with nothing of the conversations before: the next question about each idea starts a new
+    one, and `computer` is `null` beside the old one. As every cloud task it asks nobody before it acts. `409 cloud_starting` while another
+    question starts it, `429 cloud_full` when the account has no room, `409 invalid_state` when the
+    workspace it copies the sign-in from is gone or signed out, `403` for someone who may not start one,
+    also when it is there. `replaces`, the machine of the one there is, archives that one and makes
+    another, for a sign-in that ended or a Teumi that is too old. `test_model: true` makes it with Teumi's
+    test model, which needs no sign-in (M7-017). Its `computer` has `cloud: true`; it is not among
+    `computers`, and `cloud` of the answer to `GET` is its machine, or `null` when there is none.
   - The message has two parts: the question, and what the hub adds, which begins with
     `[Added by Laelaps: ` and holds the page when the task has not had this version of it (up to
     16 KB; a longer page by its number, for the agent to read). The app shows that part as one line

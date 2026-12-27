@@ -92,11 +92,11 @@ export function Reading(props: { text: string; testID?: string }) {
   );
 }
 
-export function Idea(props: { id: string; fresh?: boolean }) {
+export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
   const idea = signal<IdeaRow | null>(null);
   const talks = signal<Talk[]>([]);
   const gone = signal("");
-  const at = signal<At>({ name: "page" });
+  const at = signal<At>({ name: props.ask && !roomForPanel() ? "ask" : "page" });
   const asking = signal<Asking | null>(null);
   const busy = signal(false);
   const note = signal("");

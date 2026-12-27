@@ -253,7 +253,7 @@ async fn credentials(State(env): State<AppState>, req: Request) -> Response {
 }
 
 /// The account limits for admission, from this Worker's vars (`workspaces::admission`).
-fn limits(env: &AppState) -> crate::workspaces::Limits {
+pub(crate) fn limits(env: &AppState) -> crate::workspaces::Limits {
     let var = |name: &str| env.var(name).ok().map(|v| v.to_string());
     crate::workspaces::Limits::from_vars(
         var("ACCOUNT_VCPU_LIMIT").as_deref(),

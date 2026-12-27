@@ -194,18 +194,29 @@ export async function saveIdea(id: string, base: number, title: string, body: st
 
 // ---- asking (IDEA-005) --------------------------------------------------------------------------
 
-export type Computer = { id: string; name: string; presence: "online" | "asleep" | "offline" };
-/** The conversation about an idea, if there is one, and the computer it is on or would be on. */
-export type AskState = { thread_id: string | null; computer: Computer | null; computers: Computer[] };
+/** `cloud`: the person's cloud computer for ideas (IDEA-035), which wakes when it is asked. */
+export type Computer = { id: string; name: string; presence: "online" | "asleep" | "offline"; cloud?: boolean };
+/** The conversation about an idea, if there is one, and the computer it is on or would be on. `cloud`:
+ * the machine of the person's cloud computer for ideas, if they have one. */
+export type AskState = { thread_id: string | null; computer: Computer | null; computers: Computer[]; cloud?: string | null };
+/** Where a question goes: a computer of the person's own, or the cloud, with the workspace whose
+ * sign-in it copies, and the cloud computer that a new one replaces. Left out, the hub takes the conversation's, or one that is connected. */
+export type AskAt = { machine_id: string; login_from?: string; replaces?: string };
+export const CLOUD = "cloud";
 
 export const askState = (id: string) => request<AskState>("GET", at(id, "/ask"));
 /** What is asked: a question, with files for Teumi to open, or the thoughts of a talk. */
 export type Question = { text: string; files?: string[] } | { split: string };
-export const askIdea = (id: string, question: Question, key: string, fresh = false) =>
-  request<{ thread_id: string; task_id: string; computer: Computer }>("POST", at(id, "/ask"), { body: { ...question, ...(fresh ? { fresh } : {}) }, key });
+export const askIdea = (id: string, question: Question, key: string, fresh = false, where?: AskAt) =>
+  request<{ thread_id: string; task_id: string; computer: Computer }>("POST", at(id, "/ask"), { body: { ...question, ...where, ...(fresh ? { fresh } : {}) }, key });
 
-export function askFailure(error: unknown): string {
+export function askFailure(error: unknown, cloud = false): string {
   if (error instanceof ApiError) {
+    if (error.code === "cloud_starting") return "Your cloud computer is still starting. Ask again in half a minute.";
+    if (error.code === "cloud_full") return "There is no room for another cloud computer right now. Try again later.";
+    if (error.code === "no_sign_in" || error.code === "invalid_state") return "Teumi has no sign-in to use in the cloud any more. Sign in again, then ask.";
+    if (cloud && error.status === 403) return "Only admins can ask in the cloud.";
+    if (cloud && ["no_agent", "old_runner", "old_agent"].includes(error.code)) return "Your cloud computer is out of date. Press Ask again to start a new one.";
     if (error.code === "no_computer") return "None of your computers is connected.";
     if (error.code === "no_agent") return `${error.message}. Install it there, then run laelaps rc again.`;
     if (error.code === "old_runner") return `${error.message}. Update it there, then run laelaps rc again.`;
@@ -228,6 +239,12 @@ const typed = new Map<string, string>();
 const typedKey = (id: string) => `${session()?.user?.id ?? ""} ${id}`;
 export const typedQuestion = (id: string) => typed.get(typedKey(id)) ?? "";
 export const keepQuestion = (id: string, text: string) => void typed.set(typedKey(id), text);
+/** The next conversation as the person has it so far, kept through a trip to a sign-in: where it goes
+ * once they picked, whether it is a new one beside an earlier one, and the cloud computer it replaces. */
+export type Next = { place: string; fresh: boolean; replaces: string };
+const next = new Map<string, Next>();
+export const keptNext = (id: string): Next => next.get(typedKey(id)) ?? { place: "", fresh: false, replaces: "" };
+export const keepNext = (id: string, now: Partial<Next>) => void next.set(typedKey(id), { ...keptNext(id), ...now });
 const given = new Map<string, Given[]>();
 export const givenFiles = (id: string) => given.get(typedKey(id)) ?? [];
 export const keepGiven = (id: string, files: Given[]) => void given.set(typedKey(id), files);

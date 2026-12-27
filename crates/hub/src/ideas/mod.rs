@@ -35,6 +35,9 @@ pub mod agent;
 #[cfg(target_arch = "wasm32")]
 pub mod agent_routes;
 pub mod ask;
+pub mod cloud;
+#[cfg(test)]
+mod cloud_tests;
 pub mod files;
 #[cfg(test)]
 mod files_tests;

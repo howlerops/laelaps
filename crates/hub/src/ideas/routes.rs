@@ -6,7 +6,7 @@ use axum::{
     Router,
     body::Body,
     extract::{Request, State},
-    http::{HeaderMap, HeaderValue, StatusCode, header},
+    http::{HeaderMap, HeaderValue, StatusCode, Uri, header},
     response::{IntoResponse, Response},
     routing::any,
 };
@@ -14,7 +14,7 @@ use futures_util::StreamExt;
 use serde_json::{Map, Value};
 
 use super::{
-    BODY_MAX_BYTES, SWITCH_VAR, Saved, Writer, ask, enabled, files, moments, readings,
+    BODY_MAX_BYTES, SWITCH_VAR, Saved, Writer, ask, cloud, enabled, files, moments, readings,
     readings_net, sketches, talks, thoughts, too_large, trash, uploads,
 };
 use crate::a2a::forward::{DEV_FIXTURES_HEADER, FILE_KEY_HEADER};
@@ -23,9 +23,11 @@ use crate::attachments::MAX_BYTES;
 use crate::attachments::routes::{R2, bucket, origin_of};
 use crate::auth::{authenticate, dev_fixtures_enabled, github::parse_query};
 use crate::db::d1::D1;
+use crate::machines::internal::DoControl;
 use crate::machines::routes::{database, request_id_of, respond};
 use crate::threads::ApiError;
 use crate::worker::AppState;
+use crate::workspace_do::{binding::WorkspaceDoBinding, routes::limits};
 
 /// A page grows in JSON (`\n`, `\"`), so more than its limit is read before it is refused.
 const READ_LIMIT: usize = 2 * BODY_MAX_BYTES + 16 * 1024;
@@ -272,8 +274,33 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
                 let key = header_of(&headers, "idempotency-key");
                 let question = body(req, READ_LIMIT, too_large).await?;
                 let threads = ThreadDo(&env);
+                // Files are fetched where the agent is. A cloud workspace reaches one address of this
+                // hub, written down when it is made, so it is always the same one.
+                let origin = match env.var(readings::HUB_VAR).map(|url| url.to_string()) {
+                    Ok(url) if !url.trim().is_empty() => {
+                        url.trim().trim_end_matches('/').to_owned()
+                    }
+                    _ => origin_of(&uri)?,
+                };
+                let there: Uri = origin.parse().map_err(|_| {
+                    ApiError::internal(format!("{} is not an address", readings::HUB_VAR))
+                })?;
+                let links = || {
+                    let key = header_of(&headers, FILE_KEY_HEADER).unwrap_or_default();
+                    files::Links::new(&key, origin.clone(), now_ms)
+                };
+                let clouds = cloud::Starter {
+                    db: &db,
+                    machines: &DoControl { env: &env },
+                    open: |object: String| WorkspaceDoBinding::new(&env, object),
+                    caller: &caller,
+                    limits: limits(&env),
+                    host: there.host().unwrap_or_default(),
+                    now_ms: u64::try_from(now_ms).unwrap_or_default(),
+                    request_id: &request_id,
+                };
                 writer
-                    .ask(&threads, links, id, key.as_deref(), &question)
+                    .ask(&threads, &clouds, links, id, key.as_deref(), &question)
                     .await
             }
             ("GET", ["", id, "talks"]) => talks::list(&db, &caller, id).await,

@@ -397,6 +397,33 @@ fn a_sketch_opens_from_its_link_alone_and_only_while_it_is_on() {
     assert_eq!(http_as("POST", &link, Some(&token), None, None).status, 401);
 }
 
+/// IDEA-035: what stops a question before anything is made, in the hub's own database. No cloud
+/// computer is started here; `ideas::cloud` runs the rest against a stand-in for one.
+#[test]
+fn a_question_in_the_cloud_needs_a_sign_in_of_ones_own() {
+    let _hub = in_turn();
+    if !dev_fixtures() {
+        return;
+    }
+    let path = format!("/v1/ideas/{}/ask", idea());
+    for (more, code) in [
+        (json!({}), "no_sign_in"),
+        (json!({ "login_from": "ws_someone_elses" }), "not_found"),
+    ] {
+        let mut asked = json!({ "text": "Who is it for?", "machine_id": "cloud" });
+        for (name, value) in more.as_object().expect("an object") {
+            asked[name] = value.clone();
+        }
+        let key = unique("idk", "cloud");
+        let said = http("POST", &path, true, Some(&key), Some(&asked));
+        assert_eq!(said.json()["error"], code, "{}", said.body);
+    }
+    let state = get(&path);
+    assert_eq!(state["cloud"], Value::Null, "{state}");
+    assert_eq!(state["computer"], Value::Null, "{state}");
+    assert_eq!(state["thread_id"], Value::Null, "{state}");
+}
+
 #[test]
 fn a_person_deletes_a_wording_and_then_the_idea_for_good() {
     let _hub = in_turn();
