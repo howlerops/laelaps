@@ -10945,3 +10945,25 @@ items:
       - 'cargo test -p hub --test workspace_repo the_credential_check'
       - 'cd workers/workspace && npx vitest run test/outbound.test.ts'
     evidence: 'Jacob, Dec 25 16:52Z (relayed): "for those rules, it''s up to the end user ultimately but a git commit rule that checks would make sense". Not covered: the web terminal still runs the commit hook (SM_CREDENTIAL_CHECK=off git commit there); a change after creation needs a new workspace for now.'
+
+  - id: WASM-001
+    title: 'Room in the Workers: wasm-opt no longer makes the gzip''d bundles bigger'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [MVP-000f]
+    paths:
+      - 'crates/hub/Cargo.toml'
+      - 'crates/a2a-worker/Cargo.toml'
+      - 'crates/flows-worker/Cargo.toml'
+      - 'crates/sketch-worker/Cargo.toml'
+      - 'docs/spikes/hub-size.md'
+    acceptance:
+      - 'Every Worker bundle is smaller by at least 5% gzip''d, with no change to any code'
+      - 'docs/spikes/hub-size.md says why, and what was tried'
+    verify:
+      - 'cargo run -p cli -- e2e tracer'
+    evidence: 'CI of the pull request'
