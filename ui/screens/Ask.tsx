@@ -4,6 +4,7 @@
 
 import { cleanup, effect, platform, safeArea, Scroll, signal, Text, untracked, View } from "nsh";
 import { Input } from "nsh/base";
+import { offer } from "../actions";
 import { Button, IconButton, isWide, Meta, Note } from "../components";
 import { StatusDot } from "../components/Status";
 import { Transcript } from "../components/Transcript";
@@ -147,6 +148,8 @@ export function Ask(props: { idea: Idea; onChanged: () => void }) {
     });
   });
   const mine = () => void send();
+  let box: { focus?: () => void } | null = null;
+  offer({ id: "ask-teumi", off: nowhere, run: () => box?.focus?.() });
   cleanup(() => {
     if (sendFocused === mine) sendFocused = null;
   });
@@ -170,7 +173,7 @@ export function Ask(props: { idea: Idea; onChanged: () => void }) {
           <View class="flex-1" />
         </If>
         <If when={!!thread()}>
-          <Button testID="ask-fresh" variant="ghost" size="sm" label="Start over" onPress={startOver} />
+          <Button testID="ask-fresh" action="start-over" variant="ghost" size="sm" label="Start over" onPress={startOver} />
         </If>
       </View>
       <Scroll testID="ask-scroll" class="flex-1" ref={(r: unknown) => (scroller = r as typeof scroller)}>
@@ -198,7 +201,7 @@ export function Ask(props: { idea: Idea; onChanged: () => void }) {
             {(f) => (
               <View testID={`ask-file-${f().id}`} class="flex-row items-center gap-2 pl-5">
                 <Meta class="flex-1 truncate">{f().name}</Meta>
-                <IconButton testID={`ask-file-drop-${f().id}`} icon="close" label={`Ask without ${f().name}`} large={!isWide()} onPress={() => files.set(files().filter((other) => other.id !== f().id))} />
+                <IconButton testID={`ask-file-drop-${f().id}`} action="leave-file-out" about={f().name} icon="close" label={`Ask without ${f().name}`} large={!isWide()} onPress={() => files.set(files().filter((other) => other.id !== f().id))} />
               </View>
             )}
           </Each>
@@ -206,6 +209,7 @@ export function Ask(props: { idea: Idea; onChanged: () => void }) {
             <Text class="w-5 pt-px font-mono text-row leading-[1.5] text-attention max-wide:text-input">❯</Text>
             <Input
               testID="ask-text"
+              ref={(r: unknown) => (box = r as typeof box)}
               multiline
               value={text()}
               onChange={(e: { value: string }) => text.set(e.value)}
@@ -219,7 +223,7 @@ export function Ask(props: { idea: Idea; onChanged: () => void }) {
             <If when={platform.desktop}>
               <Text class="font-mono text-label text-muted-foreground">{`${keyLabel("session.send")} to send`}</Text>
             </If>
-            <Button testID="ask-send" variant="primary" size={isWide() ? "sm" : "md"} label="Ask" disabled={busy() || !text().trim() || nowhere()} onPress={() => void send()} />
+            <Button testID="ask-send" action="send-question" variant="primary" size={isWide() ? "sm" : "md"} label="Ask" disabled={busy() || !text().trim() || nowhere()} onPress={() => void send()} />
           </View>
         </View>
         <If when={note()}>
@@ -246,7 +250,7 @@ function NoComputer(props: { known: boolean }) {
         <Text class="font-mono text-row text-foreground">laelaps rc</Text>
       </View>
       <If when={!props.known}>
-        <Button testID="ask-add-computer" class="self-start" label="Add a computer" onPress={() => go({ name: "device", code: "" })} />
+        <Button testID="ask-add-computer" action="add-computer" class="self-start" label="Add a computer" onPress={() => go({ name: "device", code: "" })} />
       </If>
     </View>
   );
@@ -326,7 +330,7 @@ function Conversation(props: { id: string; sent: string; idea: Idea; onChanged: 
         }}
       </Each>
       <If when={running()}>
-        <Button testID="ask-stop" variant="ghost" size="sm" class="self-start" label="Stop" disabled={stopping()} onPress={() => void stop()} />
+        <Button testID="ask-stop" action="stop-teumi" variant="ghost" size="sm" class="self-start" label="Stop" disabled={stopping()} onPress={() => void stop()} />
       </If>
       <If when={note()}>
         <Meta>{note()}</Meta>

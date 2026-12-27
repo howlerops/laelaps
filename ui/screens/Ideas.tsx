@@ -98,7 +98,7 @@ export function Ideas() {
               accessibilityLabel="What's the idea?"
               class="h-9 flex-1 text-body text-foreground placeholder:text-muted-foreground max-wide:h-11 max-wide:text-input"
             />
-            <Button testID="idea-start" variant="primary" size={isWide() ? "sm" : "md"} label="Start" disabled={busy() || !title().trim()} onPress={() => void start()} />
+            <Button testID="idea-start" action="start-idea" variant="primary" size={isWide() ? "sm" : "md"} label="Start" disabled={busy() || !title().trim()} onPress={() => void start()} />
           </View>
           <If when={note()}>
             <Meta testID="ideas-note" class="px-1">
@@ -114,6 +114,7 @@ export function Ideas() {
           <Each of={ideas()} key={(i) => i.id}>
             {(idea) => (
               <ListRow
+                action="open-idea"
                 task
                 testID={`idea-${idea().id}`}
                 accessibilityLabel={`${idea().title}. Changed by ${whoOf(idea().by)}, ${ago(idea().updated_at_ms)}`}
@@ -125,7 +126,7 @@ export function Ideas() {
           </Each>
         </View>
         <If when={moreIdeas() !== null}>
-          <Button testID="ideas-more" variant="ghost" size="sm" class="self-start" label="Show more" onPress={() => void loadMoreIdeas()} />
+          <Button testID="ideas-more" action="more-ideas" variant="ghost" size="sm" class="self-start" label="Show more" onPress={() => void loadMoreIdeas()} />
         </If>
         <If when={ideasOn() === true && ideas().length === 0 && !ideasError()}>
           <Note testID="ideas-empty">No ideas yet. Start one above.</Note>

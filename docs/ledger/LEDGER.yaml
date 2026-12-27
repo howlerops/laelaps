@@ -10495,6 +10495,29 @@ items:
       - 'cd ui && nsh test tests/ask.test.tsx'
     evidence: 'CI of the pull request'
 
+  - id: IDEA-036
+    title: 'One list of actions: a button, a key and the palette do the same thing on the pages of an idea'
+    milestone: M7
+    phase: P4
+    lane: ui
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-004, IDEA-005]
+    paths:
+      - 'ui/actionList.ts'
+      - 'ui/actions.ts'
+      - 'ui/actions.test.mjs'
+      - 'ui/components/Button.tsx'
+    acceptance:
+      - 'The palette offers what the buttons on the screen do, and nothing that cannot be done now'
+      - 'keys.json gives any of them other keys, and the default gives way to a command the person gave the same keys'
+      - 'A test fails when a button names no action, when an action has no button, and when Teumi has a tool that is not on the list'
+    verify:
+      - 'node --test ui/actions.test.mjs'
+      - 'cd ui && nsh test tests/ideas.test.tsx'
+    evidence: 'CI of the pull request'
+
   - id: M4-014b
     title: 'A task whose agent does not start in time ends with an error that says so, and the task header never shows its raw id'
     milestone: M4

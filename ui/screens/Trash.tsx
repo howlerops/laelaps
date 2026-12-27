@@ -45,6 +45,7 @@ export function Trash(props: {
       <If when={props.gone.length > 0}>
         <Button
           testID={`deleted-${props.what}s`}
+          action="recently-deleted"
           variant="ghost"
           size={size()}
           class="self-start"
@@ -65,8 +66,8 @@ export function Trash(props: {
                 <Text class="text-meta leading-[1.45] text-muted-foreground">{`${nameOf(g().deleted.by)} deleted it ${ago(g().deleted.at_ms)}. Kept ${howLong(g().deleted.gone_at_ms)}.`}</Text>
               </View>
               <View class="flex-row gap-2">
-                <Button testID={`restore-${g().id}`} size={size()} label="Bring back" accessibilityLabel={`Bring back ${g().name}`} disabled={busy()} onPress={() => void run(() => props.onRestore(g().id))} />
-                <Button testID={`purge-${g().id}`} variant="ghost" size={size()} label="Delete now" accessibilityLabel={`Delete ${g().name} for good now`} disabled={busy()} onPress={() => asking.set(g())} />
+                <Button testID={`restore-${g().id}`} action="bring-back" about={g().name} size={size()} label="Bring back" accessibilityLabel={`Bring back ${g().name}`} disabled={busy()} onPress={() => void run(() => props.onRestore(g().id))} />
+                <Button testID={`purge-${g().id}`} action="delete-for-good" about={g().name} variant="ghost" size={size()} label="Delete now" accessibilityLabel={`Delete ${g().name} for good now`} disabled={busy()} onPress={() => asking.set(g())} />
               </View>
             </View>
           )}

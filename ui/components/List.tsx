@@ -5,6 +5,8 @@
 import type { JSX } from "nsh";
 import { keymap, Scroll, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
+import type { ActionId } from "../actionList";
+import { offered } from "../actions";
 import type { RowField } from "../config/defaults";
 import type { Status } from "../status";
 import { Icon, type IconName } from "./Button";
@@ -275,6 +277,8 @@ export function ListGroup(props: { label?: string; count?: number; attention?: b
  * Rows after the first have a hairline inset 16 px. `task` draws it on the page itself, with no line and no
  * chevron; `you` is the row that waits for the person: a soft band with the gold bar. */
 export function ListRow(props: {
+  /** What pressing it does, from ui/actionList.ts. */
+  action?: ActionId;
   row: RowData;
   fields: RowField[];
   testID?: string;
@@ -286,6 +290,7 @@ export function ListRow(props: {
   onPress?: () => void;
   children?: JSX.Element;
 }) {
+  offered({ action: props.action, about: props.row.title, onPress: () => props.onPress?.() });
   const subtitle = () =>
     [props.fields.includes("subtitle") ? props.row.subtitle : "", props.fields.includes("machine") ? props.row.machine : ""]
       .filter(Boolean)

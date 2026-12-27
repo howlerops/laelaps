@@ -3,8 +3,8 @@
 // and when someone else saved first, both wordings stay and the person picks.
 
 import { cleanup, computed, effect, openUrl, safeArea, signal, Text, untracked, View } from "nsh";
-import { Button as BaseButton, Input, Menu, MenuItem, TextView } from "nsh/base";
-import { Button, ButtonRow, Dialog, Field, Icon, isWide, Meta, Note, PaneBody, PaneHeader, SectionLabel, toast } from "../components";
+import { Input, Menu, MenuItem, TextView } from "nsh/base";
+import { Button, ButtonRow, Dialog, Field, Icon, isWide, Meta, Note, Offer, PaneBody, PaneHeader, RowButton, SectionLabel, toast } from "../components";
 import { bindKey, roomForPanel } from "../config/ui";
 import { ApiError } from "../hub";
 import {
@@ -440,6 +440,8 @@ export function Idea(props: { id: string; fresh?: boolean }) {
         onBack={back}
         actions={
           <If when={at().name === "page" && !!idea()}>
+            <Offer action="earlier-wordings" run={() => open({ name: "wordings" })} />
+            <Offer action="delete-idea" run={askIdea} />
             <Menu
               placement="bottom"
               align="end"
@@ -521,15 +523,16 @@ export function Idea(props: { id: string; fresh?: boolean }) {
           {/* With no room beside the page, the conversation is a screen of its own, one press away. */}
           <If when={!!idea() && view() === "page" && !roomForPanel() && mode() === "read"}>
             <View class="px-3 pt-2" style={{ paddingBottom: 10 + (isWide() ? 0 : safeArea().bottom) }}>
-              <BaseButton
+              <RowButton
+                action="ask-teumi"
                 testID="ask-open"
                 accessibilityLabel="Ask Teumi about this idea"
                 onPress={() => open({ name: "ask" })}
-                class="min-h-11 flex-row items-center rounded-md bg-raised px-3 active:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
+                class="min-h-11 flex-row items-center rounded-md bg-raised px-3 active:bg-accent"
               >
                 <Text class="w-5 font-mono text-row text-attention max-wide:text-input">❯</Text>
                 <Text class="flex-1 text-body text-muted-foreground max-wide:text-input">Ask Teumi about this idea</Text>
-              </BaseButton>
+              </RowButton>
             </View>
           </If>
         </View>
@@ -563,7 +566,7 @@ function Page(props: { idea: IdeaRow; note: string; onWrite: () => void }) {
       <If when={props.note}>
         <Meta testID="idea-note">{props.note}</Meta>
       </If>
-      <Button testID="idea-write" size={isWide() ? "md" : "lg"} class="self-start" label={props.idea.body?.trim() ? "Edit the page" : "Write the page"} onPress={props.onWrite} />
+      <Button testID="idea-write" action="edit-page" size={isWide() ? "md" : "lg"} class="self-start" label={props.idea.body?.trim() ? "Edit the page" : "Write the page"} onPress={props.onWrite} />
     </View>
   );
 }
@@ -614,8 +617,8 @@ function Writer(props: {
         </Meta>
       </If>
       <View class="flex-row flex-wrap items-center gap-2">
-        <Button testID="idea-save" variant="primary" size={isWide() ? "md" : "lg"} label="Save" disabled={props.busy} onPress={props.onSave} />
-        <Button testID="idea-cancel" variant="ghost" size={isWide() ? "md" : "lg"} label="Cancel" onPress={props.onCancel} />
+        <Button testID="idea-save" action="save-page" variant="primary" size={isWide() ? "md" : "lg"} label="Save" disabled={props.busy} onPress={props.onSave} />
+        <Button testID="idea-cancel" action="stop-editing" variant="ghost" size={isWide() ? "md" : "lg"} label="Cancel" onPress={props.onCancel} />
         <Meta testID="idea-note" class="flex-1">
           {props.note || "Kept on this device until you save."}
         </Meta>
@@ -638,9 +641,9 @@ function Second(props: { mine: Draft; theirs: IdeaRow; busy: boolean; note: stri
           <Text class="text-body leading-[1.45] text-muted-foreground max-wide:text-input">Both wordings are kept, whatever you pick. Which one should the page show?</Text>
         </View>
         <View class="flex-row flex-wrap gap-2">
-          <Button testID="second-mine" variant="primary" size={isWide() ? "md" : "lg"} label="Show mine" disabled={props.busy} onPress={props.onMine} />
-          <Button testID="second-theirs" size={isWide() ? "md" : "lg"} label={`Show ${other()}`} disabled={props.busy} onPress={props.onTheirs} />
-          <Button testID="second-write" variant="ghost" size={isWide() ? "md" : "lg"} label="Keep writing" onPress={props.onWrite} />
+          <Button testID="second-mine" action="show-mine" variant="primary" size={isWide() ? "md" : "lg"} label="Show mine" disabled={props.busy} onPress={props.onMine} />
+          <Button testID="second-theirs" action="show-theirs" size={isWide() ? "md" : "lg"} label={`Show ${other()}`} disabled={props.busy} onPress={props.onTheirs} />
+          <Button testID="second-write" action="keep-writing" variant="ghost" size={isWide() ? "md" : "lg"} label="Keep writing" onPress={props.onWrite} />
         </View>
         <If when={props.note}>
           <Meta testID="idea-note">{props.note}</Meta>
@@ -668,7 +671,7 @@ function Talks(props: { idea: string; talks: Talk[]; onOpen: (id: string) => voi
       <View class="flex-row items-center gap-2">
         <SectionLabel class="flex-1">Talks</SectionLabel>
         <UploadTalk id={props.idea} />
-        <Button testID="talk-paste" size={isWide() ? "sm" : "md"} icon="plus" label="Paste a talk" onPress={props.onPaste} />
+        <Button testID="talk-paste" action="paste-talk" size={isWide() ? "sm" : "md"} icon="plus" label="Paste a talk" onPress={props.onPaste} />
       </View>
       <If when={props.talks.length === 0}>
         <Note class="py-2">{`What people said about it, as text. ${takesRecordings(props.idea) ? "Upload a recording, or paste" : "Paste"} a transcript or your notes.`}</Note>
@@ -676,18 +679,20 @@ function Talks(props: { idea: string; talks: Talk[]; onOpen: (id: string) => voi
       <Recordings id={props.idea} />
       <Each of={props.talks} key={(t) => t.id}>
         {(talk) => (
-          <BaseButton
+          <RowButton
+            action="open-talk"
+            about={talk().title}
             testID={`talk-${talk().id}`}
             accessibilityLabel={`${talk().title}, ${roughWords(talk().chars)}`}
             onPress={() => props.onOpen(talk().id)}
-            class="-mx-3 min-h-11 flex-row items-center gap-3 rounded-md px-3 py-2 hover:bg-accent/60 active:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
+            class="-mx-3 min-h-11 flex-row items-center gap-3 rounded-md px-3 py-2 hover:bg-accent/60 active:bg-accent"
           >
             <View class="flex-1 gap-0.5">
               <Text class="text-body font-medium text-foreground truncate max-wide:text-input">{talk().title}</Text>
               <Text class="text-meta text-muted-foreground truncate">{`${roughWords(talk().chars)} · added by ${whoOf(talk().by)}, ${ago(talk().created_at_ms)}`}</Text>
             </View>
             <Icon name="chevron" tone="subtle" />
-          </BaseButton>
+          </RowButton>
         )}
       </Each>
     </View>
@@ -712,16 +717,16 @@ function Thoughts(props: { idea: string; thoughts: Thought[]; onAsk: (t: Thought
               <View class="flex-row flex-wrap items-center gap-x-1 max-wide:-ml-4 max-wide:gap-x-0">
                 <Meta class="mr-1 max-wide:hidden">{`From ${thought().talk_title}`}</Meta>
                 <HearThought idea={props.idea} thought={thought()} />
-                <Button testID={`thought-ask-${thought().id}`} variant="ghost" size={isWide() ? "sm" : "md"} label="Ask about it" onPress={() => props.onAsk(thought())} />
-                <Button testID={`thought-open-${thought().id}`} variant="ghost" size={isWide() ? "sm" : "md"} label="Open the talk" onPress={() => props.onOpen(thought())} />
-                <Button testID={`thought-delete-${thought().id}`} variant="ghost" size={isWide() ? "sm" : "md"} label="Delete" onPress={() => props.onDelete(thought())} />
+                <Button testID={`thought-ask-${thought().id}`} action="ask-about-thought" about={`“${thought().words}”`} variant="ghost" size={isWide() ? "sm" : "md"} label="Ask about it" onPress={() => props.onAsk(thought())} />
+                <Button testID={`thought-open-${thought().id}`} action="open-thought" about={`“${thought().words}”`} variant="ghost" size={isWide() ? "sm" : "md"} label="Open the talk" onPress={() => props.onOpen(thought())} />
+                <Button testID={`thought-delete-${thought().id}`} action="delete-thought" about={`“${thought().words}”`} variant="ghost" size={isWide() ? "sm" : "md"} label="Delete" onPress={() => props.onDelete(thought())} />
               </View>
               <HearNote thought={thought()} />
             </View>
           )}
         </Each>
         <If when={props.thoughts.length > FEW}>
-          <Button testID="thoughts-all" variant="ghost" size="sm" class="self-start" label={all() ? "Show fewer" : `Show all ${props.thoughts.length}`} onPress={() => all.set(!all())} />
+          <Button testID="thoughts-all" action="all-thoughts" variant="ghost" size="sm" class="self-start" label={all() ? "Show fewer" : `Show all ${props.thoughts.length}`} onPress={() => all.set(!all())} />
         </If>
       </View>
     </If>
@@ -745,7 +750,7 @@ function Paste(props: { talk: TalkDraft; note: string; busy: boolean; onType: (n
         />
       </View>
       <View class="flex-row items-center gap-3">
-        <Button testID="talk-add" variant="primary" size={isWide() ? "md" : "lg"} label="Add it" disabled={props.busy} onPress={props.onAdd} />
+        <Button testID="talk-add" action="add-talk" variant="primary" size={isWide() ? "md" : "lg"} label="Add it" disabled={props.busy} onPress={props.onAdd} />
         <Meta testID="idea-note" class="flex-1">
           {props.note || (props.talk.body.trim() ? roughWords(props.talk.body.length) : "It's kept word for word.")}
         </Meta>
@@ -787,14 +792,14 @@ function TalkText(props: {
         <If when={!!talk()}>
           <Meta>{`${roughWords(talk()!.chars)} · added by ${whoOf(talk()!.by)}, ${ago(talk()!.created_at_ms)}`}</Meta>
           <View class="flex-row flex-wrap items-center gap-2">
-            <Button testID="talk-split" size={isWide() ? "sm" : "md"} label={props.thoughts.length > 0 ? "Look for more thoughts" : "Split into thoughts"} onPress={() => props.onSplit(talk()!)} />
+            <Button testID="talk-split" action="split-talk" size={isWide() ? "sm" : "md"} label={props.thoughts.length > 0 ? "Look for more thoughts" : "Split into thoughts"} onPress={() => props.onSplit(talk()!)} />
             <If when={props.thoughts.length > 0}>
               <Meta testID="talk-split-count">{props.thoughts.length === 1 ? "1 thought so far" : `${props.thoughts.length} thoughts so far`}</Meta>
-              <Button testID="talk-clear" variant="ghost" size={isWide() ? "sm" : "md"} class="max-wide:-ml-4" label="Start afresh" onPress={() => props.onClear(talk()!)} />
+              <Button testID="talk-clear" action="clear-thoughts" variant="ghost" size={isWide() ? "sm" : "md"} class="max-wide:-ml-4" label="Start afresh" onPress={() => props.onClear(talk()!)} />
             </If>
           </View>
           {words()}
-          <Button testID="talk-delete" variant="ghost" size={isWide() ? "sm" : "md"} class="self-start -ml-3 max-wide:-ml-4" label="Delete this talk" onPress={() => props.onDelete(talk()!)} />
+          <Button testID="talk-delete" action="delete-talk" variant="ghost" size={isWide() ? "sm" : "md"} class="self-start -ml-3 max-wide:-ml-4" label="Delete this talk" onPress={() => props.onDelete(talk()!)} />
         </If>
       </PaneBody>
       {bar()}

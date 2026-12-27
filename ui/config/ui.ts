@@ -3,9 +3,9 @@
 // folder on a local host) through these, one layer at a time; ./defaults.ts is what each layer
 // starts from.
 
-import { keymap, setColorScheme, setTheme, signal, Storage, type Theme, windowSize } from "nsh";
+import { keymap, setColorScheme, setTheme, signal, Storage, type Theme, untracked, windowSize } from "nsh";
 import baseTheme from "../theme.json";
-import { type CommandId, defaultKeys, defaultLayout, defaultSettings, type Keys, type Layout, type Settings } from "./defaults";
+import { actionKeys, type CommandId, defaultKeys, defaultLayout, defaultSettings, type Keys, type Layout, type Settings } from "./defaults";
 
 export const layout = signal<Layout>(defaultLayout);
 export const settings = signal<Settings>(defaultSettings);
@@ -31,6 +31,9 @@ export const setSidePanel = (on: boolean): void => {
 };
 /** Room for the sidebar, the conversation and the panel. */
 export const roomForPanel = () => wide() && windowSize().width >= 1200;
+
+/** The ids of the person's own palette commands that work here (profile.ts). Theirs win over an action of that name. */
+export const ownCommands = signal<ReadonlySet<string>>(new Set());
 
 /** A command's keystroke, "" when it has none. */
 export const keyOf = (id: CommandId): string => keys()[id] ?? "";
@@ -122,5 +125,10 @@ export function applyLayout(next: Partial<Layout> | null): void {
 
 /** The person's keys over the defaults (`null` unbinds a command). */
 export function applyKeys(next: Keys | null): void {
-  keys.set({ ...defaultKeys, ...next });
+  const taken = new Set(Object.values(next ?? {}));
+  const own = untracked(ownCommands);
+  // What an action starts with gives way to a command the person gave the same keys, and is not for a
+  // command of theirs with its name.
+  const free = Object.entries(defaultKeys).filter(([id, stroke]) => !(id in actionKeys && (taken.has(stroke) || own.has(id.replace(/^command:/, "")))));
+  keys.set({ ...Object.fromEntries(free), ...next });
 }
