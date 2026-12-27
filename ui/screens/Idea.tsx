@@ -42,7 +42,7 @@ import {
   TITLE_MAX,
   whoOf,
 } from "../ideas";
-import { type Detours as DetoursOf, goOff, ideaOfLink, listDetours, NONE, titleFrom } from "../detours";
+import { backFromIdea, type Detours as DetoursOf, detourFailure, goOff, ideaOfLink, listDetours, NONE, titleFrom } from "../detours";
 import { stopHearing } from "../moments";
 import { go } from "../store";
 import { Ask, type Hand, handed, sendQuestion } from "./Ask";
@@ -330,11 +330,19 @@ export function Idea(props: { id: string; fresh?: boolean }) {
   };
   const back = () => {
     const here = at();
-    const main = untracked(detours).of;
-    // A detour is on the page of its idea, so that is where back goes.
-    if (here.name === "page") go(main && main.state !== "own" ? { name: "idea", id: main.id } : { name: "ideas" });
+    if (here.name === "page") go(untracked(backFromIdea));
     else open(here.name === "wording" ? { name: "wordings" } : { name: "page" });
   };
+  // A detour is on the page of its idea, so that is where back goes.
+  effect(() => {
+    const main = detours().of;
+    backFromIdea.set(main && main.state !== "own" ? { name: "idea", id: main.id } : { name: "ideas" });
+    if (main || untracked(at).name !== "back") return;
+    untracked(() => {
+      open({ name: "page" });
+      note.set("This isn't a detour any more. Somebody just changed that.");
+    });
+  });
   const forGood = async () => {
     const ask = asking();
     if (!ask || busy()) return;
@@ -422,9 +430,9 @@ export function Idea(props: { id: string; fresh?: boolean }) {
     busy.set(true);
     try {
       const made = await goOff(props.id, titleFrom(t.words), offKey.key, { thought: t.id, words: t.words });
-      go({ name: "idea", id: made.id });
+      if (alive) go({ name: "idea", id: made.id });
     } catch (error) {
-      toast(ideaFailure(error).replace(" Your words are kept on this device.", " Try again in a moment."));
+      toast(detourFailure(error));
     }
     busy.set(false);
   };

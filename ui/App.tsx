@@ -27,6 +27,7 @@ import { Window } from "nsh/desktop";
 import { onScreen } from "./actions";
 import { AppShell, CommandPalette, isWide, Meta, type PaletteCommand } from "./components";
 import { forgetProfile, loadUi, paletteCommands, runCommand, safeMode, setAppearance, startProfileSync } from "./config/profile";
+import { backFromIdea } from "./detours";
 import { bindKey, keyOf, loadSidePanel, setSidePanel, sidebarHidden, sidePanel } from "./config/ui";
 import { clearSession, hub, load, notice, pageOrigin, session, signOut } from "./hub";
 import { addressTarget } from "./address";
@@ -138,7 +139,7 @@ function backOf(): (() => void) | undefined {
   const r = route();
   if (r.name === "home" || r.name === "device") return undefined;
   if (r.name === "members") return () => go({ name: "settings" });
-  if (r.name === "idea") return () => go({ name: "ideas" });
+  if (r.name === "idea") return () => go(backFromIdea());
   if (r.name === "workspace") return () => go({ name: "workspaces" });
   if (r.name === "workspaces") return () => go({ name: "computer" });
   if (r.name === "terminal") {
