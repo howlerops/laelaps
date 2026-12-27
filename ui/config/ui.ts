@@ -32,6 +32,9 @@ export const setSidePanel = (on: boolean): void => {
 /** Room for the sidebar, the conversation and the panel. */
 export const roomForPanel = () => wide() && windowSize().width >= 1200;
 
+/** The ids of the person's own palette commands (profile.ts). Theirs win over an action of that name. */
+export const ownCommands = signal<ReadonlySet<string>>(new Set());
+
 /** A command's keystroke, "" when it has none. */
 export const keyOf = (id: CommandId): string => keys()[id] ?? "";
 
