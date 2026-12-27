@@ -272,8 +272,8 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../../migrations/0066_idea_detours.sql"),
     ),
     (
-        "0067_idea_clouds.sql",
-        include_str!("../../migrations/0067_idea_clouds.sql"),
+        "0068_idea_clouds.sql",
+        include_str!("../../migrations/0068_idea_clouds.sql"),
     ),
 ];
 
