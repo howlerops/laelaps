@@ -5,7 +5,7 @@
 import { cleanup, effect, signal, untracked } from "nsh";
 import type { CommandItem } from "nsh/base";
 import { ACTIONS, type Action, type ActionId } from "./actionList";
-import { bindKey, keyOf } from "./config/ui";
+import { bindKey, keyOf, ownCommands } from "./config/ui";
 
 export type Offered = {
   id: ActionId;
@@ -24,6 +24,8 @@ const touch = () => changed.set(untracked(changed) + 1);
 
 /** The keys a person may give it in keys.json. */
 const command = (id: ActionId) => `command:${id}` as const;
+/** `command:<id>` is a command of the person's own profile, which then has the keys. */
+const theirs = (id: ActionId) => ownCommands().has(id);
 
 /** Dialogs that are open over the page: its keys wait until they are gone. */
 const over = new Set<object>();
@@ -49,7 +51,7 @@ export function offer(it: Offered): void {
   // One of several has no keys: they would not say which.
   if (it.about) return;
   const { typing }: Action = ACTIONS[it.id];
-  effect(() => bindKey(command(it.id), () => void (over.size === 0 && press(it)), { when: typing ? "always" : "notEditing" }));
+  effect(() => (theirs(it.id) ? undefined : bindKey(command(it.id), () => void (over.size === 0 && press(it)), { when: typing ? "always" : "notEditing" })));
 }
 
 /** The same for a button, by its props. */
@@ -81,7 +83,7 @@ export function onScreen(each: boolean): (CommandItem & { run: () => void })[] {
         label: labelOf(it),
         keywords: [...(words ?? [])],
         group: each ? "On this page" : "This page",
-        shortcut: (!each && keyOf(command(it.id))) || undefined,
+        shortcut: (!each && !theirs(it.id) && keyOf(command(it.id))) || undefined,
         run: () => press(it),
       };
     });

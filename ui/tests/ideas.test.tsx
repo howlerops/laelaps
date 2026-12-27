@@ -455,3 +455,17 @@ test("a person's keys.json gives an action other keys", async () => {
   await app.keyboard.press("w");
   await app.waitFor("id:idea-writer");
 });
+
+test("a person's own command with the name of an action keeps its keys", async () => {
+  const at = hub({ title: "Inbox", body: "One." });
+  const profile = { version: 1, keys: { palette: "mod+p", "command:edit-page": "w" }, commands: [{ id: "edit-page", title: "Edit with my prompt", run: { prompt: "Edit it." } }] };
+  const app = await start({ ...at.network, [`GET ${HUB}/v1/ui/profile`]: { headers: { etag: '"e1"' }, body: { version: 1, etag: "e1", updated_at_ms: 1, profile } } } as never);
+  await toIdea(app);
+  await app.waitFor("id:idea-write");
+  await app.waitUntil(() => app.texts().some((t) => /^(⌘|⌃|Ctrl\+)P$/.test(t)));
+  await app.keyboard.press("w");
+  expect(app.shows("id:idea-writer")).toBe(false);
+  await app.keyboard.press("mod+p");
+  await app.waitFor("text:Edit with my prompt");
+  expect(shown(app, "Edit the page")).toBe(true);
+});
