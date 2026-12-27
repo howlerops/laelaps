@@ -177,3 +177,83 @@ async fn a_message_after_a_restart_runs_on_teumis_reattached_session() {
     woken.ran("tk_2").await;
     woken.stop().await;
 }
+
+/// Copies `from` into `to` with modes and times kept, as the sleep backup and its restore do.
+fn copy_tree(from: &Path, to: &Path) {
+    let ok = std::process::Command::new("cp")
+        .arg("-a")
+        .arg(from)
+        .arg(to)
+        .status()
+        .expect("cp")
+        .success();
+    assert!(ok, "copy {}", from.display());
+}
+
+/// As a real sleep does it: Teumi's home and the bridge's state are copied while Teumi still
+/// runs (its session open, any lock files it holds included), Teumi is killed, and the wake
+/// starts on the copy. The next message must start soon, not after a minute (Dec 27 live run:
+/// the woken workspace slept again 66 s after the wake with the message never started).
+#[tokio::test]
+async fn a_message_after_a_wake_on_files_copied_while_teumi_ran_starts_at_once() {
+    let Some(bin) = teumi_bin() else {
+        eprintln!("teumi not found (set TEUMI_BIN): skipping");
+        return;
+    };
+    let root = TempDir::new().unwrap();
+    let root = root.path().canonicalize().unwrap();
+    let (home, state, repo) = (root.join("home"), root.join("state"), root.join("repo"));
+    for dir in [&home, &state, &repo] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    std::fs::write(repo.join("README.md"), "# Demo\n").unwrap();
+    let scripts = root.join("scripts");
+    std::fs::create_dir_all(&scripts).unwrap();
+    let (script, again) = (scripts.join("first.json"), scripts.join("again.json"));
+    let runs = |prompt: &str, text: &str| json!({ "runs": [{ "prompt": prompt, "turns": [{ "text": text }] }] });
+    std::fs::write(
+        &script,
+        serde_json::to_vec(&runs("run the demo", "Demo ran.")).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        &again,
+        serde_json::to_vec(&runs("run the demo again", "Demo ran again.")).unwrap(),
+    )
+    .unwrap();
+
+    let mut first = start(&bin, &repo, &state, &home, &script);
+    first.prompt("tk_1", "run the demo");
+    first.ran("tk_1").await;
+    // The backup, while Teumi is still up.
+    let copy = root.join("backup");
+    std::fs::create_dir_all(&copy).unwrap();
+    for dir in [&home, &state, &repo] {
+        copy_tree(dir, &copy);
+    }
+    let listing = std::process::Command::new("find")
+        .arg(copy.join("home"))
+        .args(["-name", "*lock*"])
+        .output()
+        .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+        .unwrap_or_default();
+    eprintln!("lock files in the backup: {listing:?}");
+    first.stop().await;
+    // The wake: a new container, the backup restored in place.
+    for dir in [&home, &state, &repo] {
+        std::fs::remove_dir_all(dir).unwrap();
+        std::fs::rename(copy.join(dir.file_name().unwrap()), dir).unwrap();
+    }
+
+    let began = std::time::Instant::now();
+    let mut woken = start(&bin, &repo, &state, &home, &again);
+    woken.prompt("tk_2", "run the demo again");
+    woken.ran("tk_2").await;
+    let took = began.elapsed();
+    eprintln!("the woken message took {took:?}");
+    assert!(
+        took < Duration::from_secs(20),
+        "the woken message took {took:?}: something waits after a wake"
+    );
+    woken.stop().await;
+}

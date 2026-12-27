@@ -1817,6 +1817,12 @@ fn last_up_seq(frames: &[Value]) -> u64 {
 /// finish a run. `resumed`: the hub resumes the stream, as it does for a woken runner that
 /// kept its resume token; otherwise it starts a fresh one.
 async fn a_prompt_after_a_restart_runs(resumed: bool) {
+    a_prompt_after_a_wake_runs(resumed, false).await;
+}
+
+/// `snapshot`: as a real sleep does, the files are copied while the first runner (and its agent)
+/// still run, the runner dies without winding down, and the second starts on the copy.
+async fn a_prompt_after_a_wake_runs(resumed: bool, snapshot: bool) {
     let rig = Rig::new(&[one("first"), one("second")]).await;
     let running = start(sandbox_options(&rig));
     let (mut conn, _) = rig.hub.accept().await;
@@ -1824,7 +1830,29 @@ async fn a_prompt_after_a_restart_runs(resumed: bool) {
     let frames = conn.until(run_finished("tk_1")).await;
     assert!(has_text(&frames, "first"), "{frames:#?}");
     let up = last_up_seq(&frames);
-    running.stop().await;
+    if snapshot {
+        let copy = rig.root.join("snapshot");
+        fs::create_dir_all(&copy).unwrap();
+        for sub in ["state", "home", "work"] {
+            let ok = Process::new("cp")
+                .arg("-a")
+                .arg(rig.root.join(sub))
+                .arg(copy.join(sub))
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "copy {sub}");
+        }
+        running.task.abort();
+        let _ = running.task.await;
+        drop(running.stop);
+        for sub in ["state", "home", "work"] {
+            fs::remove_dir_all(rig.root.join(sub)).unwrap();
+            fs::rename(copy.join(sub), rig.root.join(sub)).unwrap();
+        }
+    } else {
+        running.stop().await;
+    }
     drop(conn);
 
     let running = start(sandbox_options(&rig));
@@ -1865,6 +1893,47 @@ async fn a_woken_sandbox_runner_runs_a_prompt_for_its_thread_on_a_resumed_stream
 }
 
 #[tokio::test]
+async fn a_sandbox_runner_woken_on_files_copied_while_it_ran_runs_a_prompt_for_its_thread() {
+    a_prompt_after_a_wake_runs(true, true).await;
+}
+
+#[tokio::test]
 async fn a_restarted_sandbox_runner_runs_a_prompt_for_its_thread_on_a_fresh_stream() {
     a_prompt_after_a_restart_runs(false).await;
+}
+
+/// Dec 27 live run: after a wake, the reopened session's agent did not start, its bridge stopped
+/// before it read the prompt, and the prompt was never answered: the hub waited for ever. Now
+/// the router answers a command its session never read, so the hub ends the task with the reason.
+#[tokio::test]
+async fn a_prompt_whose_session_dies_before_reading_it_is_answered_not_lost() {
+    let rig = Rig::new(&[one("first")]).await;
+    let running = start(sandbox_options(&rig));
+    let (mut conn, _) = rig.hub.accept().await;
+    conn.dispatch("th_1", "tk_1", "opencode", &rig.work()).await;
+    conn.until(run_finished("tk_1")).await;
+    running.stop().await;
+    drop(conn);
+
+    // The woken agent cannot start: it exits before it answers `initialize`.
+    let stub = rig.root.join("bin/opencode");
+    fs::write(&stub, "#!/bin/sh\nexit 3\n").unwrap();
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let running = start(sandbox_options(&rig));
+    let (mut conn, _) = rig.hub.accept().await;
+    let key = conn.prompt("th_1", "tk_2").await;
+    let frames = conn.until(|f| is_result(f, &key)).await;
+    let result = frames.last().unwrap();
+    assert_eq!(result["ok"], false, "{result:#}");
+    assert_eq!(result["code"], "harness_missing", "{result:#}");
+    assert!(
+        result["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("ended before it read")),
+        "{result:#}"
+    );
+    // The command is acked, so the hub stops waiting for it.
+    conn.until(|f| f["t"] == "ack").await;
+    running.stop().await;
 }
