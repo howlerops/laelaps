@@ -173,7 +173,7 @@ pub async fn prepare_for(
     let card = opt_text(row, "card_json")
         .map_err(db_error)?
         .and_then(|card| serde_json::from_str::<Value>(&card).ok());
-    let thread_org = crate::db::queries::thread_org(db, &ask.thread_id)
+    let thread_org = crate::db::queries::live_thread_org(db, &ask.thread_id)
         .await
         .map_err(db_error)?;
     if thread_org.as_deref() != Some(org_id) {

@@ -529,6 +529,44 @@ fn thread_routes_are_scoped_to_the_callers_org() {
 }
 
 #[test]
+fn a_deleted_thread_is_unknown_to_the_routes_outside_auth_service() {
+    use crate::db::queries::{claim_thread_host, live_thread_org, thread_org};
+    let (db, owner, _) = bootstrapped();
+    assert!(block_on(claim_thread_host(&db, "th_1", &owner.org_id, "m1")).expect("claim"));
+    assert_eq!(
+        block_on(live_thread_org(&db, "th_1"))
+            .expect("read")
+            .as_deref(),
+        Some(owner.org_id.as_str())
+    );
+    block_on(db.execute(
+        "INSERT INTO task_links (org_id, thread_id, task_id, kind, url, repo, number, created_at) \
+         VALUES (?, 'th_1', 'tk_1', 'pull_request', 'https://github.com/o/r/pull/1', 'o/r', 1, \
+         '2026-12-27T00:46:38Z')",
+        &[owner.org_id.as_str().into()],
+    ))
+    .expect("link");
+    let listed = block_on(crate::github::list(&db, &owner, "th_1")).expect("links");
+    assert_eq!(listed["links"].as_array().map(Vec::len), Some(1));
+
+    // DELETE /v1/threads/{id} marks the index row; the host row stays.
+    block_on(db.execute(
+        "INSERT INTO tasks (id, org_id, thread_id, status, updated_at, deleted_at) \
+         VALUES ('th_1', ?, 'th_1', 'open', '2026-12-27T01:40:26Z', '2026-12-27T01:40:26Z')",
+        &[owner.org_id.as_str().into()],
+    ))
+    .expect("delete");
+    assert_eq!(
+        block_on(thread_org(&db, "th_1")).expect("read").as_deref(),
+        Some(owner.org_id.as_str()),
+        "the host row stays for the index"
+    );
+    assert_eq!(block_on(live_thread_org(&db, "th_1")).expect("read"), None);
+    let error = block_on(crate::github::list(&db, &owner, "th_1")).expect_err("deleted");
+    assert_eq!((error.status, error.code), (404, "not_found"));
+}
+
+#[test]
 fn a_thread_host_is_claimed_once_and_idempotently() {
     use crate::db::queries::{claim_thread_host, thread_org};
     let (db, owner, _) = bootstrapped();

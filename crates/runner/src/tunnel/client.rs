@@ -182,7 +182,16 @@ struct PendingDown {
     key: String,
     /// The bridge finished it (or it needs no bridge).
     done: bool,
+    /// When it came down.
+    since: Instant,
 }
+
+/// How long a sandbox runner keeps its workspace awake for a command it has taken from the hub
+/// and not finished (Dec 27 live run: a woken workspace slept again 66 s after the wake, with
+/// the message held and never started, because only an open run or approval kept it up). Past
+/// the router's longest hold (the repos, 10 minutes) and the agent's start limit (3 minutes);
+/// bounded so a command that never finishes does not keep a workspace up for ever.
+const UNTAKEN_AWAKE: Duration = Duration::from_secs(15 * 60);
 
 /// How one connection ended.
 enum Ended {
@@ -388,6 +397,7 @@ impl<C: CredentialSource> TunnelClient<C> {
                 seq,
                 key,
                 done: true,
+                since: Instant::now(),
             });
         } else if self.in_flight.contains(&key) {
             // The bridge still has it from before the reconnect: wait for its report.
@@ -395,6 +405,7 @@ impl<C: CredentialSource> TunnelClient<C> {
                 seq,
                 key,
                 done: false,
+                since: Instant::now(),
             });
         } else {
             self.in_flight.insert(key.clone());
@@ -402,6 +413,7 @@ impl<C: CredentialSource> TunnelClient<C> {
                 seq,
                 key: key.clone(),
                 done: false,
+                since: Instant::now(),
             });
             let fed = self.commands.send(IncomingCommand {
                 seq,
@@ -435,6 +447,7 @@ impl<C: CredentialSource> TunnelClient<C> {
                 seq,
                 key,
                 done: true,
+                since: Instant::now(),
             });
         }
         self.commit_done()
@@ -624,12 +637,17 @@ impl<C: CredentialSource> TunnelClient<C> {
                     send(&mut sink, serde_json::to_string(&Frame::Ping)?).await?;
                     // A sandbox workspace sleeps when it sees no work (M0-011); `ping` never
                     // reaches the Machine DO's code, so say so while a run or approval is open.
+                    let untaken = self
+                        .pending
+                        .iter()
+                        .any(|entry| !entry.done && entry.since.elapsed() < UNTAKEN_AWAKE);
                     if keep_alive
-                        && self
-                            .shared
-                            .work
-                            .lock()
-                            .is_ok_and(|mut work| work.busy(unix_ms()))
+                        && (untaken
+                            || self
+                                .shared
+                                .work
+                                .lock()
+                                .is_ok_and(|mut work| work.busy(unix_ms())))
                     {
                         send(&mut sink, serde_json::to_string(&Frame::KeepAlive)?).await?;
                     }

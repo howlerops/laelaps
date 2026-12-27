@@ -153,7 +153,7 @@ async fn dev_token_inner(env: &Env, req: Request) -> Result<Value, ApiError> {
         field("thread_id").ok_or_else(|| ApiError::invalid_request("thread_id is required"))?;
     let task_id =
         field("task_id").ok_or_else(|| ApiError::invalid_request("task_id is required"))?;
-    let org = queries::thread_org(&db, &thread_id)
+    let org = queries::live_thread_org(&db, &thread_id)
         .await
         .map_err(|error| ApiError::internal(error.to_string()))?;
     if org.as_deref() != Some(principal.org_id.as_str()) {
@@ -226,7 +226,7 @@ impl HubBackend {
     /// The caller's thread must belong to the caller's org.
     async fn check_org(&self, caller: &Caller) -> Result<(), BackendError> {
         let db = self.db()?;
-        let org = queries::thread_org(&db, &caller.thread_id)
+        let org = queries::live_thread_org(&db, &caller.thread_id)
             .await
             .map_err(|error| backend_error("unavailable", error.to_string()))?;
         if org.as_deref() != Some(caller.org_id.as_str()) {
