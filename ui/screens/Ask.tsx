@@ -265,7 +265,7 @@ export function Ask(props: { idea: Idea; onChanged: () => void }) {
           <If when={lost()}>
             <View testID="ask-lost" class="gap-2">
               <Note>Teumi can't go on with this conversation, because the computer it was on is gone or was started over. You can still read it here. Your next question starts a new one.</Note>
-              <Button testID="ask-lost-new" size="sm" class="self-start" label="Start a new conversation" onPress={() => startOver()} />
+              <Button testID="ask-lost-new" size={isWide() ? "sm" : "md"} class="self-start" label="Start a new conversation" onPress={() => startOver()} />
             </View>
           </If>
           <If when={ended() && inCloud() && isAdmin()}>
@@ -274,13 +274,13 @@ export function Ask(props: { idea: Idea; onChanged: () => void }) {
                 <Text class="text-body font-semibold text-foreground max-wide:text-input">Sign in again to go on</Text>
                 <Text class="text-row leading-[1.45] text-muted-foreground">The sign-in Teumi uses in the cloud has ended. With a new one, your next question starts a new conversation.</Text>
               </View>
-              <Button testID="ask-renew" variant="primary" size="sm" class="self-start" label="Continue" onPress={renew} />
+              <Button testID="ask-renew" variant="primary" size={isWide() ? "sm" : "md"} class="self-start" label="Continue" onPress={renew} />
             </View>
           </If>
           <If when={!!thread() && !!state()?.computer && !online() && isAdmin()}>
             <View testID="ask-off" class="gap-2">
               <Note>{`${state()!.computer!.name} is not connected. Teumi answers there when it is, or in the cloud now, in a new conversation.`}</Note>
-              <Button testID="ask-cloud-instead" size="sm" class="self-start" label="Ask in the cloud" onPress={() => startOver(CLOUD)} />
+              <Button testID="ask-cloud-instead" size={isWide() ? "sm" : "md"} class="self-start" label="Ask in the cloud" onPress={() => startOver(CLOUD)} />
             </View>
           </If>
         </View>
@@ -341,7 +341,7 @@ function Places(props: { computers: { id: string; name: string; presence: string
           {(c) => (
             <Button
               testID={`ask-place-${c().id}`}
-              size="sm"
+              size={isWide() ? "sm" : "md"}
               label={c().presence === "online" ? c().name : `${c().name}, not connected`}
               variant={props.picked === c().id ? "primary" : "secondary"}
               selected={props.picked === c().id}

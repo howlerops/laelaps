@@ -286,7 +286,7 @@ export function useSignins(back: SigninBack, onRepos?: (repos: RepoList) => void
 export type SigninsOf = ReturnType<typeof useSignins>;
 
 /** The button that signs in (or in again) to `kind`. */
-export function SigninButton(props: { of: SigninsOf; kind: SigninKind; testID: string; size?: "sm" | "lg"; block?: boolean }) {
+export function SigninButton(props: { of: SigninsOf; kind: SigninKind; testID: string; size?: "sm" | "md" | "lg"; block?: boolean }) {
   const on = () => props.of.stateOf(props.kind) === "on";
   return (
     <Button

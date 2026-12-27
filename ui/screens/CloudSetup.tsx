@@ -2,7 +2,7 @@
 // sign-in to copy. The computer itself is made by that question.
 
 import { effect, Text, untracked, View } from "nsh";
-import { Button, Meta } from "../components";
+import { Button, isWide, Meta } from "../components";
 import { SigninButton, SigninNotes, useSignins } from "./signins";
 
 /** Says what asking in the cloud means, and signs in when nothing is signed in yet. `again`: a new
@@ -10,6 +10,7 @@ import { SigninButton, SigninNotes, useSignins } from "./signins";
  * gets the workspace whose sign-in is copied, or "" while there is none. */
 export function CloudSetup(props: { idea: string; again: boolean; onReady: (workspace: string) => void }) {
   const s = useSignins({ idea: props.idea });
+  const size = () => (isWide() ? "sm" : "md");
   const on = () => s.stateOf("claude") === "on" || s.stateOf("chatgpt") === "on";
   const unread = () => s.stateOf("claude") === "unknown";
   const checking = () => !on() && (s.stateOf("claude") === "checking" || s.stateOf("chatgpt") === "checking");
@@ -34,12 +35,12 @@ export function CloudSetup(props: { idea: string; again: boolean; onReady: (work
         <Meta testID="ask-cloud-checking">Checking your sign-ins…</Meta>
       </If>
       <If when={on() && props.again}>
-        {() => <SigninButton of={s} kind={s.stateOf("claude") === "on" ? "claude" : "chatgpt"} testID="ask-signin-again" />}
+        {() => <SigninButton of={s} kind={s.stateOf("claude") === "on" ? "claude" : "chatgpt"} testID="ask-signin-again" size={size()} />}
       </If>
       <If when={!on() && !checking()}>
         <View class="gap-2">
-          {() => <SigninButton of={s} kind="claude" testID="ask-signin-claude" />}
-          <Button testID="ask-signin-chatgpt" variant="ghost" size="sm" class="self-start" label="Use ChatGPT instead" disabled={!!s.signinStep()} onPress={() => void s.signIn("chatgpt")} />
+          {() => <SigninButton of={s} kind="claude" testID="ask-signin-claude" size={size()} />}
+          <Button testID="ask-signin-chatgpt" variant="ghost" size={size()} class="self-start" label="Use ChatGPT instead" disabled={!!s.signinStep()} onPress={() => void s.signIn("chatgpt")} />
         </View>
       </If>
       <SigninNotes of={s} />
