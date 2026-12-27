@@ -461,6 +461,28 @@ describe("Workspace DO: credentials go to the outbound handler only", () => {
     });
   });
 
+  it("turns the push check off only for a start or wake that says credentialCheck: false (M4-014f)", async () => {
+    const on = ws();
+    ok(await on.start({ image: IMG, mode: "idle", credentials: [GH_RULE] }));
+    await runInDurableObject(on, (inst: WorkspaceDO) => {
+      expect((inst.port as FakeSandbox).outbound?.pushCheck).toBeUndefined();
+    });
+    const s = ws();
+    ok(await s.start({ image: IMG, mode: "idle", credentials: [GH_RULE], credentialCheck: false, sleepAfterMs: 5_000 }));
+    await runInDurableObject(s, async (inst: WorkspaceDO, state) => {
+      expect((inst.port as FakeSandbox).outbound?.pushCheck).toBe(false);
+      const p = (await state.storage.get("workspace")) as Record<string, unknown>;
+      await state.storage.put("workspace", { ...p, lastActivityAt: 0 });
+      await inst.alarm();
+    });
+    ok(await s.wake({ mode: "idle", credentials: [GH_RULE], credentialCheck: false }));
+    await runInDurableObject(s, (inst: WorkspaceDO) => {
+      expect((inst.port as FakeSandbox).outbound?.pushCheck).toBe(false);
+    });
+    const bad = await ws().start({ image: IMG, mode: "idle", credentials: [GH_RULE], credentialCheck: "off" } as never);
+    expect(bad.ok).toBe(false);
+  });
+
   it("refuses malformed rules without echoing a value", async () => {
     const bad: [string, unknown][] = [
       ["not an array", { ...GH_RULE }],

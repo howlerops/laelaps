@@ -183,6 +183,10 @@ pub struct StartRequest {
     /// Best effort on the DO side: its answer's `setup` says whether they came. A flag.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub copy_setup: bool,
+    /// M4-014f: `Some(false)` turns the outbound handler's credential check on pushes off for
+    /// this start (its creator's choice); `None` keeps it on. Sent again at every start and wake.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential_check: Option<bool>,
 }
 
 /// What a start with `copySetup` did (M4-008d, `SetupCopied` in types.ts): whether the settings
@@ -352,6 +356,13 @@ pub struct WakeRequest {
     /// slept on; the DO keeps it once the wake works. `None` wakes on the old one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<String>,
+    /// As for start (M4-014f).
+    #[serde(
+        rename = "credentialCheck",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub credential_check: Option<bool>,
 }
 
 /// `WakeResponse`.

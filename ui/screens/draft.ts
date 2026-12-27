@@ -24,6 +24,8 @@ export const draft = {
   agent: signal<AgentId>(DEFAULT_AGENT),
   /** oh-my-pi or Teumi on the Claude API key rather than ChatGPT (M4-009d). */
   claudeKey: signal(false),
+  /** M4-014f: the creator turned the credential check off for this workspace. */
+  noCredentialCheck: signal(false),
 };
 export const formOf = (): WorkspaceForm => ({
   name: draft.name(),
@@ -32,6 +34,7 @@ export const formOf = (): WorkspaceForm => ({
   loginFrom: draft.loginFrom(),
   agent: draft.agent(),
   claudeKey: draft.claudeKey(),
+  noCredentialCheck: draft.noCredentialCheck(),
 });
 export function setForm(form: WorkspaceForm): void {
   draft.name.set(form.name);
@@ -47,6 +50,7 @@ export function setForm(form: WorkspaceForm): void {
   draft.loginFrom.set(form.loginFrom);
   draft.agent.set(form.agent || DEFAULT_AGENT);
   draft.claudeKey.set(form.claudeKey === true);
+  draft.noCredentialCheck.set(form.noCredentialCheck === true);
 }
 /** An empty form, but for what the last task here was made with. */
 export const resetForm = () => {
