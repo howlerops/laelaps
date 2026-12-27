@@ -1500,7 +1500,11 @@ fn an_owner_removed_from_a_repo_loses_the_workspace_at_the_next_wake_and_refresh
     ))
     .expect_err("refused");
     assert_eq!((error.status, error.code), (403, "forbidden"));
-    assert!(error.message.to_ascii_lowercase().contains("acme/lib"), "{}", error.message);
+    assert!(
+        error.message.to_ascii_lowercase().contains("acme/lib"),
+        "{}",
+        error.message
+    );
 
     ws.inner.sleep();
     let k = keys();
