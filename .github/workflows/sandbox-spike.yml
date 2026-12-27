@@ -73,7 +73,7 @@ env:
 jobs:
   spike:
     runs-on: ubuntu-latest
-    # The Cloudflare token is a secret of the `production` environment, open to main and v2
+    # The Cloudflare token is a secret of the `production` environment, open to main
     # alone: as a repository secret, a workflow pushed on any branch could read it.
     environment: production
     timeout-minutes: 75

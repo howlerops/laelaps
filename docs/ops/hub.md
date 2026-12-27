@@ -50,7 +50,7 @@ The static assets come from `scripts/hub-assets.sh`, which the `[build]` command
 deploy without the packaged app fails. A local `wrangler dev` without nsh serves a placeholder at `/`.
 
 Set in the repo's **`production` environment** (Settings, Environments, production), which only
-`main` and `v2` may use; names only here. Every job that reads them names that environment, so a
+`main` may use; names only here. Every job that reads them names that environment, so a
 workflow pushed on another branch cannot read them. While a repository secret of the same name
 still exists, a job uses the environment's copy when there is one and the repository's otherwise;
 delete the repository copies once a deploy has worked with the environment's.
