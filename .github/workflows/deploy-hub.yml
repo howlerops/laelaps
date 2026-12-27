@@ -48,6 +48,9 @@ env:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    # The Cloudflare token is a secret of the `production` environment, open to main and v2
+    # alone: as a repository secret, a workflow pushed on any branch could read it.
+    environment: production
     timeout-minutes: 45
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

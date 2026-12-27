@@ -49,7 +49,11 @@ The static assets come from `scripts/hub-assets.sh`, which the `[build]` command
 (M7-009b7; `/app/…` answers 308 to `/`). The workflow installs nsh and sets `SM_REQUIRE_UI=1`, so a
 deploy without the packaged app fails. A local `wrangler dev` without nsh serves a placeholder at `/`.
 
-Set in the repo (Settings, Secrets and variables, Actions); names only here:
+Set in the repo's **`production` environment** (Settings, Environments, production), which only
+`main` and `v2` may use; names only here. Every job that reads them names that environment, so a
+workflow pushed on another branch cannot read them. While a repository secret of the same name
+still exists, a job uses the environment's copy when there is one and the repository's otherwise;
+delete the repository copies once a deploy has worked with the environment's.
 
 - Secrets: `CLOUDFLARE_API_TOKEN` (Workers Scripts, D1, Queues edit on the account),
   `CLOUDFLARE_ACCOUNT_ID`. Without them the job prints a notice and ends green, deploying nothing.

@@ -52,6 +52,9 @@ jobs:
   pick:
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
+    # The Cloudflare token is a secret of the `production` environment, open to main and v2
+    # alone: as a repository secret, a workflow pushed on any branch could read it.
+    environment: production
     timeout-minutes: 10
     outputs:
       tag: ${{ steps.pick.outputs.tag }}
@@ -94,6 +97,9 @@ jobs:
       always() && needs.pick.outputs.tag != '' &&
       (needs.check.result == 'success' || (needs.check.result == 'skipped' && needs.pick.outputs.check == 'false'))
     runs-on: ubuntu-latest
+    # The Cloudflare token is a secret of the `production` environment, open to main and v2
+    # alone: as a repository secret, a workflow pushed on any branch could read it.
+    environment: production
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -114,6 +120,9 @@ jobs:
     needs: [pick, check]
     if: always() && needs.pick.outputs.tag != '' && needs.check.result == 'failure'
     runs-on: ubuntu-latest
+    # The Cloudflare token is a secret of the `production` environment, open to main and v2
+    # alone: as a repository secret, a workflow pushed on any branch could read it.
+    environment: production
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4

@@ -58,6 +58,11 @@ env:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    # The Cloudflare token is a secret of the `production` environment, open to main and v2
+    # alone: as a repository secret, a workflow pushed on any branch could read it.
+    # A pull request runs with no environment, so it gets no token (its steps that deploy are
+    # skipped there anyway).
+    environment: ${{ github.event_name != 'pull_request' && 'production' || '' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
