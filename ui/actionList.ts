@@ -1,0 +1,101 @@
+// Everything a person can do on the pages of an idea, once (the plan's piece 23, IDEA-036). A button
+// names its action here, and the palette (Cmd/Ctrl+K), a shortcut and Teumi's tools go by the same
+// list: none of them can do something the others cannot. ui/actions.test.mjs holds the screens and the
+// hub's tools to it, and reads this file by itself: it imports nothing.
+//
+// An id is also its command in keys.json: `"command:edit-page": "w"` gives it other keys.
+// Not here: answers to a question the page asks ("Keep it", "Delete"), and signing in.
+
+export type Action = {
+  /** What the palette calls it. One word for each state where the button's own words change. */
+  label: string | Record<string, string>;
+  /** More words that find it. */
+  words?: readonly string[];
+  /** The keys it starts with. */
+  keys?: string;
+  /** Its keys work while somebody types, too. */
+  typing?: true;
+  /** What Teumi does the same thing with (crates/hub/src/ideas/agent.rs). */
+  tools?: readonly string[];
+};
+
+export const ACTIONS = {
+  // ideas
+  "start-idea": { label: "Start this idea", words: ["new", "create"] },
+  "open-idea": { label: "Open the idea", tools: ["idea_read"] },
+  "more-ideas": { label: "Show more ideas" },
+  "delete-idea": { label: "Delete this idea", words: ["remove", "trash"] },
+  // its page
+  "edit-page": { label: "Edit the page", words: ["write", "change"], keys: "e", tools: ["idea_save_page"] },
+  "save-page": { label: "Save the page", keys: "mod+s", typing: true, tools: ["idea_save_page"] },
+  "stop-editing": { label: "Stop editing", words: ["cancel", "drop"] },
+  "show-mine": { label: "Show my wording", words: ["mine", "keep"] },
+  "show-theirs": { label: "Show the other wording", words: ["theirs", "keep"] },
+  "keep-writing": { label: "Keep writing", words: ["edit"] },
+  "undo-change": { label: { Undo: "Undo the last change", "Undo that": "Bring the change back" }, words: ["revert", "back"] },
+  "see-change": { label: "See what the last change was", words: ["diff", "difference"] },
+  "open-older": { label: "Open the wording before it" },
+  // earlier wordings
+  "earlier-wordings": { label: "Earlier wordings", words: ["history", "versions"], keys: "h" },
+  "open-wording": { label: "Open the wording" },
+  "use-wording": { label: "Go back to this wording", words: ["restore", "revert"] },
+  "compare-wording": { label: { "See what changed": "See what this wording changed", "Show the page": "Show this wording's page" }, words: ["diff", "difference"] },
+  "delete-wording": { label: "Delete this wording", words: ["remove"] },
+  // Teumi
+  "ask-teumi": { label: "Ask Teumi about this idea", words: ["chat", "question", "agent"], keys: "/" },
+  "send-question": { label: "Send your question", words: ["ask"] },
+  "leave-file-out": { label: "Ask without the file", words: ["remove"] },
+  "start-over": { label: "Start a new conversation", words: ["fresh", "clear"] },
+  "stop-teumi": { label: "Stop Teumi", words: ["cancel", "interrupt"] },
+  "add-computer": { label: "Add a computer that can answer", words: ["connect"] },
+  // sketches
+  "show-me": { label: "Show me: have a sketch made", words: ["mockup", "page", "draw"], tools: ["idea_save_sketch"] },
+  "sketch-link-on": { label: "Turn on the link of", words: ["share", "sketch"] },
+  "sketch-link-off": { label: "Turn off the link of", words: ["share", "sketch"] },
+  "open-sketch": { label: "Open the sketch", tools: ["idea_read_sketch"] },
+  "copy-sketch-link": { label: "Copy the link of", words: ["share", "sketch"] },
+  "older-sketches": { label: { "Earlier versions": "Show earlier versions of", "Hide earlier versions": "Hide earlier versions of" }, words: ["sketch", "history"] },
+  "delete-sketch": { label: "Delete the sketch", words: ["remove"] },
+  // talks
+  "paste-talk": { label: "Paste a talk", words: ["add", "transcript", "notes"] },
+  "add-talk": { label: "Add this talk", words: ["save"] },
+  "upload-talk": { label: "Upload a talk", words: ["recording", "voice memo", "add"] },
+  "open-talk": { label: "Open the talk", tools: ["idea_read_talk"] },
+  "split-talk": { label: { "Split into thoughts": "Split this talk into thoughts", "Look for more thoughts": "Look for more thoughts in this talk" }, tools: ["idea_save_thoughts"] },
+  "clear-thoughts": { label: "Start this talk's thoughts afresh", words: ["remove", "clear"] },
+  "delete-talk": { label: "Delete this talk", words: ["remove"] },
+  "read-again": { label: "Read the recording again", words: ["retry", "text"] },
+  // thoughts
+  "hear-thought": { label: { "Hear it": "Hear", Pause: "Pause" }, words: ["play", "listen", "thought"] },
+  "ask-about-thought": { label: "Ask about", words: ["thought", "teumi"] },
+  "open-thought": { label: "Open the talk of", words: ["thought", "where"] },
+  "delete-thought": { label: "Delete the thought", words: ["remove"] },
+  "all-thoughts": { label: "Show all or fewer thoughts" },
+  // the sentence that is chosen in a talk
+  "hear-sentence": { label: { Play: "Play the chosen sentence", Pause: "Pause the recording" }, words: ["hear", "listen"] },
+  "keep-thought": { label: "Keep the chosen sentence as a thought", tools: ["idea_save_thoughts"] },
+  "longer-thought": { label: "Choose the next sentence too", words: ["add", "more"] },
+  "close-sentence": { label: "Let go of the chosen sentence", words: ["close"] },
+  // files
+  "add-file": { label: "Add a file", words: ["upload", "photo", "pdf", "attach"] },
+  "play-file": { label: { Play: "Play", Pause: "Pause" }, words: ["hear", "listen", "file"] },
+  "ask-about-file": { label: "Ask Teumi about", words: ["file"] },
+  "file-text": { label: "Get the text of", words: ["transcribe", "recording", "talk"] },
+  "open-file": { label: "Open the file", words: ["download"] },
+  "delete-file": { label: "Delete the file", words: ["remove"] },
+  "send-again": { label: "Try again to send", words: ["retry", "upload"] },
+  "stop-sending": { label: "Stop sending", words: ["remove", "upload", "cancel"] },
+  // recording
+  record: { label: "Record a talk", words: ["voice", "microphone", "speak"] },
+  "stop-recording": { label: "Stop recording" },
+  "save-recording": { label: "Try again to save the recording", words: ["retry"] },
+  "download-recording": { label: "Download the recording" },
+  "drop-recording": { label: "Remove the recording", words: ["delete"] },
+  "keep-recording": { label: "Keep the recording" },
+  // what was deleted
+  "recently-deleted": { label: "Show or hide what was recently deleted", words: ["trash", "restore", "undelete"] },
+  "bring-back": { label: "Bring back", words: ["restore", "undelete", "trash"] },
+  "delete-for-good": { label: "Delete for good:", words: ["remove", "purge"] },
+} as const satisfies Record<string, Action>;
+
+export type ActionId = keyof typeof ACTIONS;

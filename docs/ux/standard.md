@@ -41,8 +41,12 @@ computer" and "copy". "Sandbox", "session", "machine" and "hub" are not words a 
    command palette (Cmd/Ctrl+K); every touch target is at least 44 px. The default keys
    (`ui/config/defaults.ts` `defaultKeys`, the defaults of §11's `keys.json`): Cmd/Ctrl+K palette,
    Cmd/Ctrl+J / Cmd/Ctrl+Shift+J next / previous task that waits for you, Cmd/Ctrl+B the sidebar, Cmd/Ctrl+Enter
-   send, A / D on a focused question; Up / Down / Return walk the sidebar's rows. Shortcuts
+   send, A / D on a focused question; Up / Down / Return walk the sidebar's rows. On an idea: E edits
+   the page, Cmd/Ctrl+S saves it, H opens its earlier wordings, / goes to Ask Teumi. Shortcuts
    are shown as the platform writes them (`keymap.label`: "⌘K" on a Mac, browsers on a Mac too).
+   What a person can do on the pages of an idea is one list, `ui/actionList.ts`: a button there names
+   its action, and the palette and its keys do the same press. A new button without one fails
+   `ui/actions.test.mjs`. The other screens' commands are still in `App.tsx`.
 7. **Same model everywhere.** Web, desktop, phone and terminal show the same sections, rows and
    statuses. Only the layout changes (§5).
 8. **Short words.** Sentence case, a verb on every button, relative times ("4m"), one idea per
@@ -403,7 +407,7 @@ computer with `laelaps ui pull`.
 | Theme | any colour, the radius, fonts (from a fixed list on web), density | everywhere |
 | Settings | appearance, font size, density, sounds, relative or absolute times | everywhere |
 | Layout | sidebar sections and order, hiding a group, which fields a row shows, the phone home groups, a second pane | everywhere |
-| Keys and commands | rebinding, palette entries that run `sm` commands or send a fixed prompt | everywhere (commands that run `sm` only where `sm` runs) |
+| Keys and commands | rebinding (an idea's actions too: `"command:edit-page": "w"`, ids in `ui/actionList.ts`), palette entries that run `sm` commands or send a fixed prompt | everywhere (commands that run `sm` only where `sm` runs) |
 | Mods | new row badges, a header action, a custom panel, a timer on each session | local hosts only |
 
 ### 11.4 Mods: code, local only

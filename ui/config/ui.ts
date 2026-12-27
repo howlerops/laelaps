@@ -5,7 +5,7 @@
 
 import { keymap, setColorScheme, setTheme, signal, Storage, type Theme, windowSize } from "nsh";
 import baseTheme from "../theme.json";
-import { type CommandId, defaultKeys, defaultLayout, defaultSettings, type Keys, type Layout, type Settings } from "./defaults";
+import { actionKeys, type CommandId, defaultKeys, defaultLayout, defaultSettings, type Keys, type Layout, type Settings } from "./defaults";
 
 export const layout = signal<Layout>(defaultLayout);
 export const settings = signal<Settings>(defaultSettings);
@@ -122,5 +122,8 @@ export function applyLayout(next: Partial<Layout> | null): void {
 
 /** The person's keys over the defaults (`null` unbinds a command). */
 export function applyKeys(next: Keys | null): void {
-  keys.set({ ...defaultKeys, ...next });
+  const taken = new Set(Object.values(next ?? {}));
+  // What an action starts with gives way to a command the person gave the same keys.
+  const free = Object.entries(defaultKeys).filter(([id, stroke]) => !(id in actionKeys && taken.has(stroke)));
+  keys.set({ ...Object.fromEntries(free), ...next });
 }

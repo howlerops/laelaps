@@ -24,6 +24,7 @@ import "./fonts/GeistMono-Regular.woff2";
 import "./fonts/GeistMono-Medium.woff2";
 import { cleanup, computed, effect, lifecycle, mount, platform, signal, UrlScheme, View } from "nsh";
 import { Window } from "nsh/desktop";
+import { onScreen } from "./actions";
 import { AppShell, CommandPalette, isWide, Meta, type PaletteCommand } from "./components";
 import { forgetProfile, loadUi, paletteCommands, runCommand, safeMode, setAppearance, startProfileSync } from "./config/profile";
 import { bindKey, keyOf, loadSidePanel, setSidePanel, sidebarHidden, sidePanel } from "./config/ui";
@@ -247,7 +248,7 @@ function SignedIn() {
       onSwipeBack={backOf()}
       overlays={
         <>
-          <CommandPalette open={palette()} onClose={() => palette.set(false)} commands={commands()} />
+          <CommandPalette open={palette()} onClose={() => palette.set(false)} commands={palette() ? [...onScreen(false), ...commands(), ...onScreen(true)] : commands()} />
           {() => (device() ? <ApproveDevice code={device()!.code} onClose={() => go(page())} /> : null)}
         </>
       }

@@ -21,7 +21,7 @@ export function UploadTalk(props: { id: string }) {
   };
   return (
     <If when={takesRecordings(props.id)}>
-      <Button testID="talk-upload" size={isWide() ? "sm" : "md"} icon="plus" label="Upload a talk" onPress={() => void pick()} />
+      <Button testID="talk-upload" action="upload-talk" size={isWide() ? "sm" : "md"} icon="plus" label="Upload a talk" onPress={() => void pick()} />
     </If>
   );
 }
@@ -53,7 +53,7 @@ function Recording(props: { idea: string; file: IdeaFile }) {
         </Text>
       </View>
       <If when={stopped()}>
-        <Button testID={`recording-again-${props.file.id}`} size={isWide() ? "sm" : "md"} label="Try again" accessibilityLabel={`Try to read ${props.file.name} again`} disabled={busy()} onPress={() => void again()} />
+        <Button testID={`recording-again-${props.file.id}`} action="read-again" about={props.file.name} size={isWide() ? "sm" : "md"} label="Try again" accessibilityLabel={`Try to read ${props.file.name} again`} disabled={busy()} onPress={() => void again()} />
       </If>
     </View>
   );
