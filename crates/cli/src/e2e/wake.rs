@@ -221,9 +221,8 @@ async fn exercise(base: &str, work: &TempDir) -> Result<()> {
         println!("{machine_id} is online again");
         wait_for_task(&mut subscription, "tk_second").await?;
         println!("tk_second started and finished on the woken runner");
-        // A thread whose task ended reads idle in the list (`tasks::query::api_status`).
-        wait_index(&api, &thread, "idle").await?;
-        println!("the task list reads {thread} as idle, not running");
+        wait_index(&api, &thread, "done").await?;
+        println!("the task list reads {thread} as done");
         Ok::<_, anyhow::Error>(())
     }
     .await;
