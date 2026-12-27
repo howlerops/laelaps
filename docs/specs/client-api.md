@@ -1365,7 +1365,7 @@ has the same rights over every idea of the org. Another org's idea is `404`.
 | `DELETE /v1/ideas/{id}/files/{file_id}` | `{id, deleted: true}`: hidden for 30 days; after that, or with `?for_good=1` once it is deleted, its bytes are gone (`409 not_deleted` before) |
 | `POST /v1/ideas/{id}/files/{file_id}/restore` | the file, back; `409 no_room` if the idea has 200 others |
 | `POST /v1/ideas/{id}/files/{file_id}/read` | 202, the file: its recording is being turned into a talk, or is tried again (TALK-003); `409 no_reader` where nothing does that |
-| `GET /v1/ideas/{id}/ask` | `{thread_id, computer, computers, cloud}`: the caller's conversation about it (IDEA-005) |
+| `GET /v1/ideas/{id}/ask` | `{thread_id, computer, computers, over, cloud}`: the caller's conversation about it (IDEA-005) |
 | `POST /v1/ideas/{id}/ask` `{text, files?, machine_id?, login_from?, replaces?, fresh?}` or `{split: talk_id}` | 202 `{thread_id, task_id, computer}`: the question is with the agent |
 | `GET /v1/ideas/{id}/thoughts` | `{thoughts}`, the newest talk's first, in the order they were said (IDEA-006) |
 | `POST /v1/ideas/{id}/thoughts` `{talk, from, to}` | 201, the thought: the caller keeps sentences `from` to `to`, counted from 1; `409 thought_there` where another one has some of them (IDEA-020) |
@@ -1455,7 +1455,7 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
     a copy of the sign-in of `login_from`, a workspace of the caller's (§5.18); without one it is
     `409 no_sign_in`. One that sleeps is woken, one that was archived is replaced. One that was stopped is
     started, with nothing of the conversations before: the next question about each idea starts a new
-    one, and `computer` is `null` beside the old one. As every cloud task it asks nobody before it acts. `409 cloud_starting` while another
+    one, and `over` is `true` beside the old one until then. As every cloud task it asks nobody before it acts. `409 cloud_starting` while another
     question starts it, `429 cloud_full` when the account has no room, `409 invalid_state` when the
     workspace it copies the sign-in from is gone or signed out, `403` for someone who may not start one,
     also when it is there. `replaces`, the machine of the one there is, archives that one and makes

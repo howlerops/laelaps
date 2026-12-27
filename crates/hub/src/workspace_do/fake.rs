@@ -58,6 +58,8 @@ struct State {
     logins: Option<super::LoginKinds>,
     /// It takes a while to say so once: others get their turn meanwhile.
     slow: bool,
+    /// The sign-in it is to copy cannot be read, so it does not start.
+    no_login: bool,
     /// The workspace whose sign-in the last start copied.
     login_from: Option<String>,
 }
@@ -98,6 +100,11 @@ impl FakeWorkspace {
     /// Takes a while the next time it is asked for its sign-ins.
     pub fn be_slow(&self) {
         self.state.borrow_mut().slow = true;
+    }
+
+    /// Whether a start finds no sign-in to copy where it looks for one.
+    pub fn find_no_login(&self, none: bool) {
+        self.state.borrow_mut().no_login = none;
     }
 
     /// The workspace whose sign-in the last start copied.
@@ -286,6 +293,9 @@ impl WorkspaceControl for FakeWorkspace {
             return Err(invalid_state(
                 "workspace is asleep; call wake, or stop to forget the sleep",
             ));
+        }
+        if state.no_login && req.login_from.is_some() {
+            return Err(invalid_state("the source has no Claude token to copy"));
         }
         state.env = req.env.map(|env| env.0);
         state.credentials = req.credentials;

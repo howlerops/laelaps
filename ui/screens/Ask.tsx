@@ -10,7 +10,7 @@ import { Transcript } from "../components/Transcript";
 import { keyLabel, roomForPanel } from "../config/ui";
 import { followTask } from "../follow";
 import { ApiError } from "../hub";
-import { type AskAt, askFailure, askIdea, type AskState, askState, CLOUD, type Given, GIVEN_MAX, givenFiles, type Idea, keepGiven, keepNext, keepQuestion, keptNext, newKey, type Question, typedQuestion } from "../ideas";
+import { type AskAt, askFailure, askIdea, type AskState, askState, CLOUD, type Given, GIVEN_MAX, givenFiles, goingNow, type Idea, keepGiven, keepNext, keepQuestion, keptNext, newKey, type Question, setGoing, typedQuestion } from "../ideas";
 import { go, isAdmin } from "../store";
 import { failureOf, ideaTool, type Item } from "../transcript";
 import { Approval, type ApprovalDetail, detailOf } from "./Approval";
@@ -42,9 +42,9 @@ export function Ask(props: { idea: Idea; onChanged: () => void }) {
   const busy = signal(false);
   /** What was sent, until it shows in the conversation. */
   const sent = signal("");
-  let key = newKey();
-  let asked = "";
   const kept = keptNext(props.idea.id);
+  let key = kept.key || newKey();
+  let asked = kept.asked;
   let fresh = kept.fresh;
   /** Nothing ever came of the conversation: its computer refused it. The next question starts anew. */
   let dead = false;
@@ -81,27 +81,30 @@ export function Ask(props: { idea: Idea; onChanged: () => void }) {
   const signedOut = signal(false);
   /** The conversation in the cloud stopped because its sign-in ended. */
   const ended = signal(false);
+  /** What was picked counts for a new conversation. */
+  const picked = () => (!thread() || lost() ? place() : "");
   const mineOnline = () => (state()?.computers ?? []).filter((c) => c.presence === "online");
   /** The computer the next question goes to is the one in the cloud. */
   const inCloud = () => {
-    if (place() && (!thread() || lost())) return place() === CLOUD;
+    if (picked()) return place() === CLOUD;
     return state()?.computer ? !!state()!.computer!.cloud : !!state()?.cloud && mineOnline().length === 0;
   };
   /** It has to be made first, which takes a sign-in to copy. */
   const unmade = () => inCloud() && (!state()?.cloud || signedOut() || !!replaces());
-  /** The conversation's computer is not there any more: it can be read, and the next one is new. */
-  const lost = () => !!thread() && !!state() && !state()!.computer;
+  /** The conversation's computer is not there any more, or knows nothing of it: it can be read, and the
+   * next one is new. */
+  const lost = () => !!thread() && !!state() && (!state()!.computer || !!state()!.over);
   /** Nothing can answer: no conversation that goes on, and no computer to have one on. */
   const nowhere = () => {
     if (!state() || (thread() && !lost())) return false;
     if (inCloud()) return unmade() && !loginFrom();
-    return !(thread() || !place() ? online() || (lost() && mineOnline().length > 0) : mineOnline().some((c) => c.id === place()));
+    return !(picked() ? mineOnline().some((c) => c.id === picked()) : online() || mineOnline().length > 0);
   };
   /** Who can be picked: what is connected, and what was picked before it went. */
   const choices = () => (state()?.computers ?? []).filter((c) => c.presence === "online" || c.id === place());
   const where = (): AskAt | undefined => {
     if (inCloud()) return { machine_id: CLOUD, ...(loginFrom() ? { login_from: loginFrom() } : {}), ...(replaces() ? { replaces: replaces() } : {}) };
-    return !thread() && place() ? { machine_id: place() } : undefined;
+    return picked() ? { machine_id: picked() } : undefined;
   };
   // A trip to the sign-in comes back to the same choice. Anywhere else, the conversation there is
   // stands again.
@@ -123,17 +126,26 @@ export function Ask(props: { idea: Idea; onChanged: () => void }) {
     const same = JSON.stringify([what, fresh || dead, place()]);
     if (same !== asked) key = newKey();
     asked = same;
+    keepNext(props.idea.id, { key, asked });
     busy.set(true);
+    let end = (_why: string) => {};
+    setGoing(props.idea.id, { shown, end: new Promise((done) => (end = done)) });
+    const over = (why = "") => {
+      setGoing(props.idea.id, null);
+      end(why);
+    };
     note.set(unmade() ? "Starting your cloud computer. The first time takes about half a minute." : "");
     const cloud = inCloud();
     const before = fresh || dead || lost() ? null : thread();
     try {
       const answer = await askIdea(props.idea.id, what, key, fresh || dead, where());
+      keepNext(props.idea.id, { key: "", asked: "" });
       if (!alive) {
         // It went, and the page was left meanwhile: nothing of it waits for the next visit.
         keepNext(props.idea.id, { fresh: false, replaces: "" });
         if (typedQuestion(props.idea.id).trim() === shown) keepQuestion(props.idea.id, "");
         if ("text" in what) keepGiven(props.idea.id, givenFiles(props.idea.id).filter((f) => !what.files?.includes(f.id)));
+        over();
         return true;
       }
       asked = "";
@@ -142,6 +154,7 @@ export function Ask(props: { idea: Idea; onChanged: () => void }) {
       signedOut.set(false);
       replaces.set("");
       loginFrom.set("");
+      place.set("");
       note.set("");
       sent.set(shown);
       if (text().trim() === shown) text.set("");
@@ -152,8 +165,10 @@ export function Ask(props: { idea: Idea; onChanged: () => void }) {
       if (answer.computer.presence !== "online") note.set(`${answer.computer.name} is not connected. Teumi answers when it is.`);
       down();
       busy.set(false);
+      over();
       return true;
     } catch (error) {
+      over(askFailure(error, cloud));
       if (alive) note.set(askFailure(error, cloud));
       if (cloud && error instanceof ApiError && ["no_sign_in", "invalid_state"].includes(error.code)) {
         signedOut.set(true);
@@ -164,6 +179,29 @@ export function Ask(props: { idea: Idea; onChanged: () => void }) {
     busy.set(false);
     return false;
   };
+  // Asked before this page was closed and opened again, and still on its way.
+  const before = goingNow(props.idea.id);
+  if (before) {
+    busy.set(true);
+    sent.set(before.shown);
+    note.set("Your question is on its way…");
+    void before.end.then((why) => {
+      if (!alive) return;
+      busy.set(false);
+      note.set(why);
+      if (why) sent.set("");
+      else {
+        fresh = false;
+        replaces.set("");
+        place.set("");
+        key = newKey();
+        asked = "";
+        if (text().trim() === before.shown) text.set("");
+        files.set(givenFiles(props.idea.id));
+      }
+      void look();
+    });
+  }
   /** Typed in the frame of a question, which is gone by now: words that don't go through wait in the
    * box. */
   const instead = async (words: string) => {
@@ -213,7 +251,7 @@ export function Ask(props: { idea: Idea; onChanged: () => void }) {
   /** The computer the header names, and whether it can answer. */
   const at = () => {
     if (inCloud()) return { name: "in the cloud", online: !unmade() };
-    const c = (thread() ? null : state()?.computers.find((each) => each.id === place())) ?? state()?.computer;
+    const c = state()?.computers.find((each) => each.id === picked()) ?? state()?.computer ?? (thread() ? undefined : mineOnline()[0]);
     return c ? { name: `on ${c.name}`, online: c.presence === "online" } : null;
   };
   const mine = () => void send();
@@ -251,7 +289,7 @@ export function Ask(props: { idea: Idea; onChanged: () => void }) {
             </Note>
           </If>
           <If when={!thread() && !!state() && isAdmin() && choices().length > 0}>
-            <Places computers={choices()} picked={inCloud() ? CLOUD : place() || (state()?.computer?.id ?? "")} onPick={(id) => place.set(id)} />
+            <Places computers={choices()} picked={inCloud() ? CLOUD : place() || (state()?.computer?.id ?? mineOnline()[0]?.id ?? "")} onPick={(id) => place.set(id)} />
           </If>
           <If when={!!state() && unmade()}>
             <CloudSetup idea={props.idea.id} again={!!replaces() || signedOut()} onReady={(id) => loginFrom.set(id)} />
@@ -406,14 +444,8 @@ function Conversation(props: { id: string; cloud: boolean; sent: string; idea: I
     untracked(props.onNew);
   });
   effect(() => {
-    const ends = items().filter((item) => item.kind === "run");
-    // A question that never got to its computer, which then knows nothing of the conversation: refused
-    // (the hub names that run, machines/driver.rs), or stopped before it was taken (threads/core.rs).
-    const never = (run: Item) => run.key.startsWith("run_failed_") || run.message === "cancelled before the runner started the task";
-    const last = ends.at(-1);
-    // Started over since (server/router.rs), it knows nothing of the conversation any more either.
-    const forgotten = !!last && never(last) && /^unknown thread /.test(last.message ?? "");
-    props.onDead(ends.length > 0 && (ends.every(never) || forgotten) && items().at(-1)?.kind === "run");
+    const last = items().filter((item) => item.kind === "run").at(-1);
+    props.onDead(task.state() === "gone" || unknownThere(items()));
     props.onEnded(props.cloud && task.model().task === null && last?.status === "error" && failureOf(last, "Teumi").signin);
   });
   const stop = async () => {
@@ -465,6 +497,18 @@ function Conversation(props: { id: string; cloud: boolean; sent: string; idea: I
       </If>
     </View>
   );
+}
+
+/** Whether the conversation's computer knows nothing of it, so that no question can go on with it. */
+export function unknownThere(items: Item[]): boolean {
+  const ends = items.filter((item) => item.kind === "run");
+  // A question that never got to its computer: refused (the hub names that run, machines/driver.rs), or
+  // stopped before it was taken (threads/core.rs).
+  const never = (run: Item) => run.key.startsWith("run_failed_") || run.message === "cancelled before the runner started the task";
+  const last = ends.at(-1);
+  // It was started over since, and says so with this code (the runner's server/router.rs).
+  const forgotten = !!last && never(last) && /^unknown_thread\b/.test(last.message ?? "");
+  return !!last && (ends.every(never) || forgotten) && items.at(-1)?.kind === "run";
 }
 
 const writesOver = (tool: Item) => typeof tool.args?.sketch === "string";

@@ -3,7 +3,7 @@
 // tools. The conversation's WebSocket is not stubbed; crates/cli e2e and ui/e2e/ideas drive it live.
 import { expect, open, test } from "nsh/test";
 import { type Idea } from "../ideas";
-import { permission } from "../screens/Ask";
+import { permission, unknownThere } from "../screens/Ask";
 import { statusLine } from "../status";
 import { apply, blocks, empty, stepWords } from "../transcript";
 
@@ -14,7 +14,7 @@ const call = { id: "it_1", title: "Call", body: "Hello.", chars: 6, by: { id: "u
 const mac = { id: "mch_1", name: "macbook", presence: "online" };
 
 type Req = { method: string; url: string; body?: string | null; headers?: Record<string, string> };
-type Stub = { status?: number; body?: unknown };
+type Stub = { status?: number; body?: unknown; delay?: number };
 type App = Awaited<ReturnType<typeof open>>;
 const network = (ask: Stub | (() => Stub), post: Stub | (() => Stub) = { status: 500 }) =>
   ({
@@ -500,4 +500,75 @@ test("a sign-in that the hub refuses can be made again, and the question sent", 
   await app.waitFor("id:ask-signin-again");
   await app.press("id:ask-send");
   await app.waitUntil(() => asks(app).length === 2);
+});
+
+test("a page opened again while its question is on its way asks nothing twice", async () => {
+  let state: Record<string, unknown> = { thread_id: "th_0", computer: inCloud, computers: [], cloud: inCloud.id };
+  const slow = () => {
+    state = { ...state, thread_id: "th_1" };
+    return { status: 202, delay: 3000, body: { thread_id: "th_1", task_id: "tk_1", computer: inCloud } };
+  };
+  const app = await start(signedIn(network(() => ({ body: state }), slow), true), "wide");
+  await app.waitFor("id:ask-fresh");
+  await app.press("id:ask-fresh");
+  await app.type("id:ask-text", "Hi");
+  await app.press("id:ask-send");
+  await app.waitUntil(() => asks(app).length === 1);
+  await app.press("id:back");
+  await app.press("id:idea-id_1");
+  await app.waitFor("text:Your question is on its way…");
+  await app.press("id:ask-send").catch(() => {});
+  expect(asks(app).length).toBe(1);
+  await app.waitUntil(() => app.value("id:ask-text") === "");
+  await app.waitFor("id:ask-fresh");
+});
+
+test("the same question after a lost answer is one question, also from the page opened again", async () => {
+  const app = await start(signedIn(network({ body: { thread_id: null, computer: mac, computers: [mac], cloud: null } }, { status: 502, body: { error: "x", message: "x" } }), true), "wide");
+  await app.waitFor("id:ask-panel");
+  await app.type("id:ask-text", "Hi");
+  await app.press("id:ask-send");
+  await app.waitUntil(() => asks(app).length === 1);
+  await app.waitFor("id:ask-note");
+  await app.press("id:back");
+  await app.press("id:idea-id_1");
+  await app.waitFor("id:ask-panel");
+  await app.waitUntil(() => app.value("id:ask-text") === "Hi");
+  await app.waitFor("text:on macbook");
+  await app.press("id:ask-send");
+  await app.waitUntil(() => asks(app).length === 2);
+  const keys = asks(app).map((r) => Object.entries(r.headers ?? {}).find(([name]) => name.toLowerCase() === "idempotency-key")?.[1]);
+  expect(keys[0]).toBeTruthy();
+  expect(keys[1]).toBe(keys[0]);
+});
+
+test("a conversation from before the cloud computer was started over goes on in the cloud as a new one", async () => {
+  const app = await start(signedIn(network({ body: { thread_id: "th_1", computer: inCloud, computers: [mac], over: true, cloud: inCloud.id } }), true), "wide");
+  await app.waitFor("id:ask-lost");
+  await app.waitFor("text:in the cloud");
+  await app.type("id:ask-text", "Hi");
+  await app.press("id:ask-send");
+  await app.waitUntil(() => asks(app).length === 1);
+  expect(JSON.parse(asks(app)[0]!.body!)).toEqual({ text: "Hi", machine_id: "cloud" });
+});
+
+test("after a computer that is gone, a new conversation goes to the one that is connected", async () => {
+  const app = await start(signedIn(network({ body: { thread_id: "th_1", computer: null, computers: [mac], cloud: null } }), true), "wide");
+  await app.waitFor("id:ask-lost-new");
+  await app.press("id:ask-lost-new");
+  await app.waitFor("text:on macbook");
+  expect(app.shows("id:ask-nowhere")).toBe(false);
+  await app.type("id:ask-text", "Hi");
+  await app.press("id:ask-send");
+  await app.waitUntil(() => asks(app).length === 1);
+  expect(JSON.parse(asks(app)[0]!.body!)).toEqual({ text: "Hi", fresh: true });
+});
+
+test("a computer that knows nothing of the conversation gets a new one", () => {
+  const run = (key: string, message?: string) => ({ id: key, kind: "run", key, status: message ? "error" : "finished", message }) as never;
+  expect(unknownThere([])).toBe(false);
+  expect(unknownThere([run("run_1")])).toBe(false);
+  expect(unknownThere([run("run_failed_tk_1", "harness_missing: no teumi")])).toBe(true);
+  expect(unknownThere([run("run_1"), run("run_failed_tk_2", "capacity: full")])).toBe(false);
+  expect(unknownThere([run("run_1"), run("run_failed_tk_2", "unknown_thread: unknown thread th_1")])).toBe(true);
 });

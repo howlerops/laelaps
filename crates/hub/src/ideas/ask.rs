@@ -16,7 +16,7 @@ use super::cloud::{self, CLOUD, Cloud, Clouds, Wants};
 use super::{Writer, derived, failed, files, get, no_key, sketches, talks};
 use crate::a2a::Threads;
 use crate::auth::Principal;
-use crate::db::{Db, Param, Role, Row, opt_text, text};
+use crate::db::{Db, Param, Role, Row, int, opt_text, text};
 use crate::dispatch::claim_thread;
 use crate::threads::{ApiError, valid_idempotency_key};
 use crate::workspaces::{launch::WORKSPACE_PATH, no_questions};
@@ -188,9 +188,10 @@ fn own(caller: &Principal) -> [Param; 2] {
 struct Conversation {
     thread_id: String,
     told_version: Option<i64>,
-    /// `None` when that computer is not theirs any more, the task never got one, or their cloud one
-    /// was started over since.
+    /// `None` when that computer is not theirs any more, or the task never got one.
     computer: Option<Computer>,
+    /// Their cloud computer was started over since, and knows nothing of it.
+    over: bool,
 }
 
 async fn conversation(
@@ -200,30 +201,26 @@ async fn conversation(
     idea_id: &str,
 ) -> Result<Option<Conversation>, ApiError> {
     let sql = format!(
-        "SELECT t.thread_id, t.told_version, {COMPUTER} FROM idea_threads t \
+        "SELECT t.thread_id, t.told_version, t.created_at_ms, {COMPUTER} FROM idea_threads t \
          LEFT JOIN thread_hosts h ON h.thread_id = t.thread_id \
          LEFT JOIN machines m ON m.id = h.machine_id \
-         AND (({OWN}) OR (m.id = ? AND t.created_at_ms >= ?)) \
+         AND (({OWN}) OR m.id = ?) \
          WHERE t.idea_id = ? AND t.user_id = ? \
          ORDER BY t.created_at_ms DESC, t.rowid DESC LIMIT 1"
     );
     let [org, user] = own(caller);
     let there = cloud.map(|cloud| cloud.machine_id.as_str());
-    let since = cloud.map_or(0, |cloud| cloud.since_ms);
-    let params = [
-        org,
-        user.clone(),
-        Param::opt(there),
-        since.into(),
-        idea_id.into(),
-        user,
-    ];
+    let params = [org, user.clone(), Param::opt(there), idea_id.into(), user];
     let rows = db.query(&sql, &params).await.map_err(failed)?;
     let Some(row) = rows.first() else {
         return Ok(None);
     };
     let machine = opt_text(row, "machine_id").map_err(failed)?;
+    let since = cloud
+        .filter(|cloud| machine.as_ref() == Some(&cloud.machine_id))
+        .map_or(0, |cloud| cloud.since_ms);
     Ok(Some(Conversation {
+        over: int(row, "created_at_ms").map_err(failed)? < since,
         thread_id: text(row, "thread_id").map_err(failed)?,
         told_version: row.get("told_version").and_then(Value::as_i64),
         computer: machine
@@ -252,6 +249,7 @@ pub async fn state(db: &impl Db, caller: &Principal, idea_id: &str) -> Result<Va
         "thread_id": last.as_ref().map(|last| last.thread_id.as_str()),
         "computer": computer.map(Computer::json),
         "computers": all.iter().map(Computer::json).collect::<Vec<_>>(),
+        "over": last.as_ref().is_some_and(|last| last.over),
         "cloud": cloud.as_ref().map(|cloud| cloud.machine_id.as_str()),
     }))
 }
@@ -362,6 +360,7 @@ impl<D: Db> Writer<'_, D> {
         if let Some(last) = &last
             && let Some(computer) = &last.computer
             && !fresh
+            && !last.over
             && if to_cloud {
                 computer.cloud
             } else {
@@ -401,10 +400,14 @@ impl<D: Db> Writer<'_, D> {
             true => derived("th", &["idea-thread", org, user, id, key, CLOUD]),
             false => derived("th", &["idea-thread", org, user, id, key]),
         };
+        // Not before its computer was started, by the clock of whoever asked for that.
+        let since = cloud.as_ref().filter(|_| to_cloud);
+        let at = self.now_ms.max(since.map_or(0, |cloud| cloud.since_ms));
         self.link(
             id,
             &thread_id,
             last.as_ref().map(|last| last.thread_id.as_str()),
+            at,
         )
         .await?;
         let (prompt, page) = prompt(None, true);
@@ -443,12 +446,18 @@ impl<D: Db> Writer<'_, D> {
 
     /// Links a new task to the idea, while `last` is still the person's last one: of two first
     /// questions at once, one starts the task.
-    async fn link(&self, id: &str, thread_id: &str, last: Option<&str>) -> Result<(), ApiError> {
+    async fn link(
+        &self,
+        id: &str,
+        thread_id: &str,
+        last: Option<&str>,
+        at_ms: i64,
+    ) -> Result<(), ApiError> {
         let params = [
             thread_id.into(),
             id.into(),
             self.caller.user_id.as_str().into(),
-            self.now_ms.into(),
+            at_ms.into(),
             Param::opt(last),
         ];
         let sql = "INSERT INTO idea_threads (thread_id, idea_id, user_id, created_at_ms) \

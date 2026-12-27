@@ -101,7 +101,11 @@ export function useSignins(back: SigninBack, onRepos?: (repos: RepoList) => void
   };
   /** Whose sign-ins count here: for ideas no copy, such as the workspace made for them. */
   const originals = () => (typeof back === "object" ? list().filter((w) => !w.login_from) : list());
-  const home = () => signinHome(originals(), me, last(), answered());
+  const home = () => {
+    // What copies were made from says which one it is, so they count for that.
+    const id = signinHome(list(), me, last(), answered());
+    return !id || originals().some((w) => w.workspace_id === id) ? id : signinHome(originals(), me, last(), answered());
+  };
   /** Where this workspace's sign-ins come from: the one picked, if still the caller's, else the home. */
   const source = () => {
     const picked = loginFrom();

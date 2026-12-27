@@ -136,8 +136,16 @@ where
         self.caller.require(Role::Admin)?;
         let mut cut_off = false;
         if let Some(cloud) = mine(self.db, self.caller).await? {
-            cut_off = cloud.busy_until_ms != 0 && cloud.busy_until_ms <= self.now();
+            if cloud.busy_until_ms > self.now() {
+                // It may look started already, and that start can still fail, or have been cut off:
+                // what is sent there now could stay unanswered.
+                return Err(starting());
+            }
+            cut_off = cloud.busy_until_ms != 0;
             if self.ready(&cloud, wants, cut_off).await? {
+                if cut_off {
+                    self.leave(cloud.busy_until_ms).await?;
+                }
                 return Ok(cloud.machine_id);
             }
         }
@@ -255,13 +263,23 @@ where
                 None => Err(ApiError::new(409, "invalid_state", error.message)),
             };
         }
-        self.again(&cloud).await.map_err(|error| {
-            // Somebody started it from its own page meanwhile.
-            match error.code {
-                "invalid_state" => starting(),
-                _ => error,
+        match self.again(&cloud).await {
+            Err(error) if error.code == "invalid_state" => {
+                let now = mine(self.db, self.caller).await?;
+                if now.is_some_and(|now| now.running) {
+                    // Somebody started it from its own page meanwhile.
+                    return Err(starting());
+                }
+                // The workspace its sign-in comes from is there, and is signed out or stopped.
+                match &wants.login_from {
+                    Some(other) if Some(other) != cloud.login_from.as_ref() => {
+                        self.replace(&cloud, wants, until).await
+                    }
+                    _ => Err(error),
+                }
             }
-        })
+            started => started,
+        }
     }
 
     async fn replace(&self, cloud: &Cloud, wants: &Wants, until: i64) -> Result<String, ApiError> {

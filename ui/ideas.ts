@@ -197,8 +197,9 @@ export async function saveIdea(id: string, base: number, title: string, body: st
 /** `cloud`: the person's cloud computer for ideas (IDEA-035), which wakes when it is asked. */
 export type Computer = { id: string; name: string; presence: "online" | "asleep" | "offline"; cloud?: boolean };
 /** The conversation about an idea, if there is one, and the computer it is on or would be on. `cloud`:
- * the machine of the person's cloud computer for ideas, if they have one. */
-export type AskState = { thread_id: string | null; computer: Computer | null; computers: Computer[]; cloud?: string | null };
+ * the machine of the person's cloud computer for ideas, if they have one. `over`: that was started over
+ * since, and the next question starts a new conversation there. */
+export type AskState = { thread_id: string | null; computer: Computer | null; computers: Computer[]; over?: boolean; cloud?: string | null };
 /** Where a question goes: a computer of the person's own, or the cloud, with the workspace whose
  * sign-in it copies, and the cloud computer that a new one replaces. Left out, the hub takes the conversation's, or one that is connected. */
 export type AskAt = { machine_id: string; login_from?: string; replaces?: string };
@@ -240,11 +241,18 @@ const typedKey = (id: string) => `${session()?.user?.id ?? ""} ${id}`;
 export const typedQuestion = (id: string) => typed.get(typedKey(id)) ?? "";
 export const keepQuestion = (id: string, text: string) => void typed.set(typedKey(id), text);
 /** The next conversation as the person has it so far, kept through a trip to a sign-in: where it goes
- * once they picked, whether it is a new one beside an earlier one, and the cloud computer it replaces. */
-export type Next = { place: string; fresh: boolean; replaces: string };
+ * once they picked, whether it is a new one beside an earlier one, and the cloud computer it replaces;
+ * and what was asked last without an answer, with its key, so that asking it again asks it once. */
+export type Next = { place: string; fresh: boolean; replaces: string; key: string; asked: string };
 const next = new Map<string, Next>();
-export const keptNext = (id: string): Next => next.get(typedKey(id)) ?? { place: "", fresh: false, replaces: "" };
+export const keptNext = (id: string): Next => next.get(typedKey(id)) ?? { place: "", fresh: false, replaces: "", key: "", asked: "" };
 export const keepNext = (id: string, now: Partial<Next>) => void next.set(typedKey(id), { ...keptNext(id), ...now });
+/** A question on its way, for a page that is closed and opened meanwhile: how it reads, and in the end
+ * nothing when it went, or why it did not. */
+export type Going = { shown: string; end: Promise<string> };
+const going = new Map<string, Going>();
+export const goingNow = (id: string) => going.get(typedKey(id));
+export const setGoing = (id: string, now: Going | null) => void (now ? going.set(typedKey(id), now) : going.delete(typedKey(id)));
 const given = new Map<string, Given[]>();
 export const givenFiles = (id: string) => given.get(typedKey(id)) ?? [];
 export const keepGiven = (id: string, files: Given[]) => void given.set(typedKey(id), files);

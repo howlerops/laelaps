@@ -379,12 +379,13 @@ fn two_questions_at_once_make_or_start_one_workspace() {
     sky.ask(ann, "idk_2", first()).expect("in its turn");
     assert_eq!(sky.cloud(ann), cloud);
 
-    // One that was stopped: neither archives what the other started, and both go there.
+    // One that was stopped: neither archives what the other started, and nothing is sent there while
+    // that start can still fail.
     sky.stop(&cloud.workspace_id, false);
     sky.machines.slow.set(true);
     let (one, two) = both("idk_3", "idk_4");
-    let (one, two) = (one.expect("the first"), two.expect("the second"));
-    assert_eq!(one["thread_id"], two["thread_id"]);
+    one.expect("the first");
+    assert_eq!(two.expect_err("the second").code, "cloud_starting");
     assert_eq!(sky.cloud(ann).workspace_id, cloud.workspace_id);
     assert_eq!(sky.workspace(&cloud.workspace_id).starts(), 2);
 
@@ -402,12 +403,83 @@ fn two_questions_at_once_make_or_start_one_workspace() {
     block_on(object.stop(StopRequest {})).expect("stop");
     let starts = object.starts();
     sky.w.db.exec(&turn);
+    let early = block_on(sky.asking(ann, "idk_6", first(), until - 1)).expect_err("early");
+    assert_eq!(early.code, "cloud_starting");
     block_on(sky.asking(ann, "idk_6", first(), until + 1)).expect("started over");
     assert_eq!(object.starts(), starts + 1);
     assert_eq!(
         (sky.cloud(ann).workspace_id, sky.active()),
         (cloud.workspace_id, 1)
     );
+
+    // Cut off after it had started: nothing is lost, and the turn is free again.
+    sky.w.db.exec(&turn);
+    block_on(sky.asking(ann, "idk_7", first(), until + 2)).expect("there");
+    assert_eq!(object.starts(), starts + 1);
+    let turns = sky.sql("SELECT busy_until_ms FROM idea_clouds");
+    assert_eq!(turns[0]["busy_until_ms"], 0);
+}
+
+#[test]
+fn one_whose_sign_in_cannot_be_copied_says_so_and_takes_another() {
+    let sky = Sky::new();
+    let ann = &sky.w.ann;
+    sky.ask(ann, "idk_1", first()).expect("ask");
+    let cloud = sky.cloud(ann);
+    sky.stop(&cloud.workspace_id, false);
+    sky.workspace(&cloud.workspace_id).find_no_login(true);
+    let out = sky.ask(ann, "idk_2", first()).expect_err("signed out");
+    assert_eq!((out.status, out.code), (409, "invalid_state"));
+    // Signed in again where it was: it starts.
+    sky.workspace(&cloud.workspace_id).find_no_login(false);
+    sky.ask(ann, "idk_2", first()).expect("signed in again");
+    assert_eq!(sky.cloud(ann).workspace_id, cloud.workspace_id);
+    // Signed in somewhere else: a new one copies that.
+    sky.stop(&cloud.workspace_id, false);
+    sky.workspace(&cloud.workspace_id).find_no_login(true);
+    sky.home(ann, "ws_home2");
+    let other = json!({ "text": "Hi", "machine_id": "cloud", "login_from": "ws_home2" });
+    sky.ask(ann, "idk_3", other).expect("another");
+    assert_ne!(sky.cloud(ann).workspace_id, cloud.workspace_id);
+    assert_eq!(sky.active(), 1);
+}
+
+#[test]
+fn a_conversation_from_before_it_was_started_over_says_so_and_the_next_stays_in_the_cloud() {
+    let sky = Sky::new();
+    let ann = &sky.w.ann;
+    computer(&sky.w, ann, "mch_1", "online", "\"teumi\"");
+    let old = sky.ask(ann, "idk_1", first()).expect("ask");
+    assert_eq!(sky.state(ann)["over"], false);
+    let since = sky.later();
+    sky.w
+        .db
+        .exec(&format!("UPDATE idea_clouds SET since_ms = {since};"));
+    let state = sky.state(ann);
+    assert_eq!(
+        (&state["over"], &state["computer"]["cloud"]),
+        (&json!(true), &json!(true))
+    );
+    assert_eq!(state["thread_id"], old["thread_id"]);
+    let new = sky
+        .ask(ann, "idk_2", json!({ "text": "Why?" }))
+        .expect("a new one");
+    assert_ne!(new["thread_id"], old["thread_id"]);
+    assert_eq!(new["computer"]["cloud"], true);
+    assert_eq!(sky.state(ann)["over"], false);
+}
+
+#[test]
+fn a_question_from_before_the_start_is_not_over_at_once() {
+    let sky = Sky::new();
+    let ann = &sky.w.ann;
+    sky.ask(ann, "idk_1", first()).expect("ask");
+    let since = sky.cloud(ann).since_ms;
+    let fresh = json!({ "text": "Hi", "machine_id": "cloud", "fresh": true });
+    let asked = block_on(sky.asking(ann, "idk_2", fresh, since - 50)).expect("ask");
+    let state = sky.state(ann);
+    assert_eq!(state["over"], false);
+    assert_eq!(state["thread_id"], asked["thread_id"]);
 }
 
 #[test]
