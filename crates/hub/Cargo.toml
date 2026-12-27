@@ -6,6 +6,23 @@ license.workspace = true
 publish = false
 description = "The hub Cloudflare Worker (wasm32, no tokio): routes and Durable Objects (thread, machine), D1, R2, queues."
 
+# worker-build runs wasm-opt, and its default `-O` makes the bundle about 6% bigger once it is gzip'd,
+# which is what the 1 MiB budget is on. These passes only take code away
+# (docs/spikes/hub-size.md, "What wasm-opt does to gzip"; the same list in every Worker crate).
+[package.metadata.wasm-pack.profile.custom]
+wasm-opt = [
+    "--dae-optimizing",
+    "--duplicate-function-elimination",
+    "--remove-unused-brs",
+    "--remove-unused-names",
+    "--merge-blocks",
+    "--optimize-instructions",
+    "--precompute",
+    "--vacuum",
+    "--duplicate-function-elimination",
+    "--remove-unused-module-elements",
+]
+
 # cdylib for worker-build (wasm32); rlib so `cargo test -p hub` builds natively.
 [lib]
 crate-type = ["cdylib", "rlib"]
