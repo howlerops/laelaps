@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { ACTIONS } from "./actionList.ts";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
-const SCREENS = ["Ask", "Idea", "IdeaFiles", "Ideas", "Moments", "Recorder", "Recordings", "Sketches", "Trash", "Wordings"];
+const SCREENS = ["Ask", "Detours", "Idea", "IdeaFiles", "Ideas", "Moments", "Recorder", "Recordings", "Sketches", "Trash", "Wordings"];
 /** Screens from before the list: their commands are in App.tsx, and they move here one at a time. */
 const LATER = ["Approval", "Customize", "Device", "Home", "Machine", "Members", "Mods", "NewTask", "Session", "Settings", "Setup", "SignIn", "Starting", "Terminal", "Workspaces", "signins"];
 /** They answer what the page just asked, and mean nothing without the question. */

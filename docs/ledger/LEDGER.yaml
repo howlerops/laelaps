@@ -10518,6 +10518,32 @@ items:
       - 'cd ui && nsh test tests/ideas.test.tsx'
     evidence: 'CI of the pull request'
 
+  - id: IDEA-037
+    title: 'Detours: a side thought gets a page of its own, and any part of it comes back, or none'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-001, IDEA-036]
+    paths:
+      - 'crates/hub/src/ideas/detours.rs'
+      - 'crates/hub/migrations/0066_idea_detours.sql'
+      - 'ui/detours.ts'
+      - 'ui/screens/Detours.tsx'
+    acceptance:
+      - 'A detour starts from the page or from a thought, and is on the page of its idea instead of in the list'
+      - 'All, some or none of it is brought back, and the page links to where it came from'
+      - 'It can be left, taken up again, swapped with the main idea or made an idea of its own, and no word of it is lost'
+      - 'Somebody who saves the page at the same moment loses nothing'
+      - 'Finished ones fold away'
+    verify:
+      - 'cargo test -p hub --lib detours'
+      - 'bash scripts/hub-test.sh ideas'
+      - 'cd ui && nsh test tests/detours.test.tsx'
+    evidence: 'CI of the pull request'
+
   - id: M4-014b
     title: 'A task whose agent does not start in time ends with an error that says so, and the task header never shows its raw id'
     milestone: M4
