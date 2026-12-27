@@ -140,6 +140,8 @@ struct FakeGithub {
     installations: HashMap<String, u64>,
     /// Answer 422 to token requests (the app cannot reach a repo).
     refuse_tokens: bool,
+    /// Answer 422 to a token request that asks for `workflows` (the app was not given it).
+    no_workflows: bool,
     log: RefCell<Vec<GithubRequest>>,
     minted: Cell<u32>,
 }
@@ -176,7 +178,16 @@ impl GithubHttp for FakeGithub {
                 }
             }
             ("POST", ["app", "installations", id, "access_tokens"]) => {
-                if self.refuse_tokens {
+                let asks_workflows = request
+                    .body
+                    .as_ref()
+                    .is_some_and(|b| b["permissions"].get("workflows").is_some());
+                if self.no_workflows && asks_workflows {
+                    answer(
+                        422,
+                        json!({ "message": "The permissions requested are not granted to this installation." }),
+                    )
+                } else if self.refuse_tokens {
                     answer(
                         422,
                         json!({ "message": "There is at least one repository that does not exist or is not accessible to the parent installation." }),
@@ -658,7 +669,7 @@ fn a_start_mints_one_token_per_owner_for_only_its_repos() {
             ("POST".into(), "/app/installations/22/access_tokens".into()),
         ]
     );
-    let permissions: serde_json::Map<String, Value> = TOKEN_PERMISSIONS
+    let mut permissions: serde_json::Map<String, Value> = TOKEN_PERMISSIONS
         .iter()
         .map(|(k, v)| ((*k).to_owned(), json!(v)))
         .collect();
@@ -669,6 +680,9 @@ fn a_start_mints_one_token_per_owner_for_only_its_repos() {
             .unwrap()
             .clone()
     );
+    // M1A-017e: every repo may have its CI files changed unless turned off, so its token asks
+    // for `workflows` too.
+    permissions.insert("workflows".into(), json!("write"));
     assert_eq!(
         log[1].body,
         Some(json!({ "repositories": ["app", "lib"], "permissions": permissions }))
@@ -850,6 +864,187 @@ fn an_owner_without_the_app_installed_is_a_clear_conflict() {
 
 fn app_with(github: FakeGithub) -> GithubApp<RsaSigner, FakeGithub> {
     app(github)
+}
+
+// ---- the CI-file switch (M1A-017e) ------------------------------------------------------------
+
+fn token_bodies(app: &GithubApp<RsaSigner, FakeGithub>) -> Vec<Value> {
+    app.http
+        .log
+        .borrow()
+        .iter()
+        .filter(|r| r.path.ends_with("/access_tokens"))
+        .map(|r| r.body.clone().unwrap())
+        .collect()
+}
+
+fn rule_value(start: &StartRequest, path: &str) -> Option<String> {
+    start
+        .credentials
+        .as_ref()
+        .unwrap()
+        .iter()
+        .find(|r| r.host == "github.com" && r.paths.iter().any(|p| covers(p, path)))
+        .and_then(|r| r.value.clone())
+}
+
+#[test]
+fn a_repo_turned_off_gets_its_own_token_without_the_ci_file_permission() {
+    let db = seeded();
+    let off = block_on(hub::github::ci_files::put(
+        &db,
+        &owner(),
+        "Acme",
+        "LIB",
+        &json!({ "ci_files": false }),
+        NOW as i64,
+        "r",
+    ))
+    .expect("an owner turns it off");
+    assert_eq!(off, json!({ "repo": "acme/lib", "ci_files": false }));
+    let ws = Recorder::default();
+    let app = app(FakeGithub::with(&[("acme", 11), ("other", 22)]));
+    create_with(&db, &ws, Some(&app), three_repos()).expect("create");
+
+    // acme/app and other/tool keep the switch on; acme/lib is minted apart, without it.
+    let bodies = token_bodies(&app);
+    assert_eq!(bodies.len(), 3, "{bodies:?}");
+    let with = |repos: Value| {
+        bodies
+            .iter()
+            .find(|b| b["repositories"] == repos)
+            .unwrap_or_else(|| panic!("no token for {repos}"))
+            .clone()
+    };
+    assert_eq!(with(json!(["app"]))["permissions"]["workflows"], "write");
+    assert_eq!(with(json!(["tool"]))["permissions"]["workflows"], "write");
+    assert!(
+        with(json!(["lib"]))["permissions"]
+            .get("workflows")
+            .is_none()
+    );
+
+    let start = last_start(&ws);
+    let app_token = rule_value(&start, "/acme/app.git/git-receive-pack").unwrap();
+    let lib_token = rule_value(&start, "/Acme/lib.git/git-receive-pack").unwrap();
+    assert_ne!(
+        app_token, lib_token,
+        "repos turned off never share a token with the rest"
+    );
+
+    // The settings list it, and an admin's change is audited.
+    let listed = block_on(hub::github::ci_files::list(&db, &owner())).unwrap();
+    assert_eq!(listed["ci_files_default"], true);
+    assert_eq!(listed["ci_files_off"], json!(["acme/lib"]));
+    assert_eq!(listed["can_change"], true);
+    let audited = block_on(db.query(
+        "SELECT target_id FROM audit_log WHERE action = 'repo.ci_files'",
+        &[],
+    ))
+    .unwrap();
+    assert_eq!(audited.len(), 1);
+}
+
+#[test]
+fn only_owners_and_admins_change_the_ci_file_switch() {
+    let db = seeded();
+    for role in [Role::Viewer, Role::Member] {
+        let caller = principal("u_bob", role);
+        let error = block_on(hub::github::ci_files::put(
+            &db,
+            &caller,
+            "acme",
+            "app",
+            &json!({ "ci_files": false }),
+            NOW as i64,
+            "r",
+        ))
+        .expect_err("refused");
+        assert_eq!(error.status, 403);
+        let listed = block_on(hub::github::ci_files::list(&db, &caller)).unwrap();
+        assert_eq!(listed["can_change"], false);
+    }
+    let admin = principal("u_ann", Role::Admin);
+    block_on(hub::github::ci_files::put(
+        &db,
+        &admin,
+        "acme",
+        "app",
+        &json!({ "ci_files": false }),
+        NOW as i64,
+        "r",
+    ))
+    .expect("an admin may");
+    for body in [json!({}), json!({ "ci_files": "no" })] {
+        let error = block_on(hub::github::ci_files::put(
+            &db, &admin, "acme", "app", &body, NOW as i64, "r",
+        ))
+        .expect_err("refused");
+        assert_eq!(error.status, 400, "{body}");
+    }
+    let error = block_on(hub::github::ci_files::put(
+        &db,
+        &admin,
+        "acme",
+        "..",
+        &json!({ "ci_files": true }),
+        NOW as i64,
+        "r",
+    ))
+    .expect_err("refused");
+    assert_eq!(error.status, 400);
+}
+
+#[test]
+fn an_app_without_the_ci_file_permission_still_starts_and_the_settings_say_so() {
+    let db = seeded();
+    let ws = Recorder::default();
+    let mut github = FakeGithub::with(&[("acme", 11), ("other", 22)]);
+    github.no_workflows = true;
+    let app = app(github);
+    let created = create_with(&db, &ws, Some(&app), three_repos()).expect("still starts");
+    assert_eq!(created.status(), 201);
+
+    // Each owner is asked with it, refused, and asked again without it.
+    let bodies = token_bodies(&app);
+    assert_eq!(bodies.len(), 4, "{bodies:?}");
+    assert_eq!(bodies[0]["permissions"]["workflows"], "write");
+    assert!(bodies[1]["permissions"].get("workflows").is_none());
+    let start = last_start(&ws);
+    assert!(rule_value(&start, "/acme/app.git/info/refs").is_some());
+    assert!(rule_value(&start, "/other/tool.git/info/refs").is_some());
+
+    let listed = block_on(hub::github::ci_files::list(&db, &owner())).unwrap();
+    let missing: Vec<&str> = listed["app_missing"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["owner"].as_str().unwrap())
+        .collect();
+    assert_eq!(missing, ["acme", "other"]);
+    assert_eq!(listed["app_missing"][0]["permission"], "workflows");
+
+    // Once the app has it, the next tokens (a wake here) clear the note.
+    let granted = app_with(FakeGithub::with(&[("acme", 11), ("other", 22)]));
+    ws.inner.sleep();
+    let k = keys();
+    block_on(wake_runner_with(
+        &db,
+        &Machines::default(),
+        &ws,
+        &owner(),
+        "ws_1",
+        Sources {
+            keys: Some(&k),
+            github: Some(&granted),
+            access: None,
+        },
+        NOW + 60_000,
+        "r",
+    ))
+    .expect("wake");
+    let listed = block_on(hub::github::ci_files::list(&db, &owner())).unwrap();
+    assert_eq!(listed["app_missing"], json!([]));
 }
 
 // ---- validation -------------------------------------------------------------------------------

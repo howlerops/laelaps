@@ -43,6 +43,7 @@ import { Idea } from "./screens/Idea";
 import { Ideas } from "./screens/Ideas";
 import { Machine } from "./screens/Machine";
 import { Members } from "./screens/Members";
+import { Repos } from "./screens/Repos";
 import { Session } from "./screens/Session";
 import { Settings } from "./screens/Settings";
 import { Terminal } from "./screens/Terminal";
@@ -97,6 +98,8 @@ function openAddress(): void {
     go({ name: "thread", id: target.id });
   } else if (target.kind === "members") {
     if (session()) go({ name: "members" });
+  } else if (target.kind === "repos") {
+    if (session()) go({ name: "repos" });
   }
 }
 
@@ -118,6 +121,7 @@ function Page() {
   if (r.name === "thread") return <Session id={r.id} />;
   if (r.name === "machine") return <Machine id={r.id} />;
   if (r.name === "members") return <Members />;
+  if (r.name === "repos") return <Repos />;
   if (r.name === "settings") return <Settings onSignOut={signOutNow} />;
   if (r.name === "ideas") return <Ideas />;
   if (r.name === "idea") return <Idea id={r.id} fresh={r.fresh} />;
@@ -138,7 +142,7 @@ function Page() {
 function backOf(): (() => void) | undefined {
   const r = route();
   if (r.name === "home" || r.name === "device") return undefined;
-  if (r.name === "members") return () => go({ name: "settings" });
+  if (r.name === "members" || r.name === "repos") return () => go({ name: "settings" });
   if (r.name === "idea") return () => go(backFromIdea());
   if (r.name === "workspace") return () => go({ name: "workspaces" });
   if (r.name === "workspaces") return () => go({ name: "computer" });
