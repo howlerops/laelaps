@@ -10,7 +10,7 @@ export function Sketches(props: { idea: string; sketches: Sketch[]; onShow: () =
     <View testID="idea-sketches" class="gap-3 border-t border-border pt-5">
       <View class="flex-row items-center gap-2">
         <SectionLabel class="flex-1">{props.sketches.length > 0 ? `Sketches · ${props.sketches.length}` : "Sketches"}</SectionLabel>
-        <Button testID="sketch-show" size={isWide() ? "sm" : "md"} label="Show me" onPress={props.onShow} />
+        <Button testID="sketch-show" action="show-me" size={isWide() ? "sm" : "md"} label="Show me" onPress={props.onShow} />
       </View>
       <If when={props.sketches.length === 0}>
         <Note>Press Show me, or tell Teumi what you'd like to see. It builds a web page you can click through.</Note>
@@ -64,24 +64,24 @@ function Row(props: { idea: string; sketch: Sketch; onChanged: () => void; onDel
       </Text>
       <View class="flex-row flex-wrap items-center gap-2">
         <If when={!link()}>
-          <Button testID={`sketch-on-${props.sketch.id}`} variant="primary" size={size()} label="Turn on its link" disabled={busy()} onPress={() => void turn(true)} />
+          <Button testID={`sketch-on-${props.sketch.id}`} action="sketch-link-on" about={props.sketch.title} variant="primary" size={size()} label="Turn on its link" disabled={busy()} onPress={() => void turn(true)} />
         </If>
         <If when={!!link()}>
-          <Button testID={`sketch-open-${props.sketch.id}`} variant="primary" size={size()} label="Open" onPress={() => open(link()?.url)} />
-          <Button testID={`sketch-copy-${props.sketch.id}`} size={size()} label="Copy link" onPress={() => void copy()} />
-          <Button testID={`sketch-off-${props.sketch.id}`} size={size()} label="Turn off" disabled={busy()} onPress={() => void turn(false)} />
+          <Button testID={`sketch-open-${props.sketch.id}`} action="open-sketch" about={props.sketch.title} variant="primary" size={size()} label="Open" onPress={() => open(link()?.url)} />
+          <Button testID={`sketch-copy-${props.sketch.id}`} action="copy-sketch-link" about={props.sketch.title} size={size()} label="Copy link" onPress={() => void copy()} />
+          <Button testID={`sketch-off-${props.sketch.id}`} action="sketch-link-off" about={props.sketch.title} size={size()} label="Turn off" disabled={busy()} onPress={() => void turn(false)} />
         </If>
         <If when={!!link() && older().length > 0}>
-          <Button testID={`sketch-earlier-${props.sketch.id}`} variant="ghost" size={size()} label={earlier() ? "Hide earlier versions" : "Earlier versions"} onPress={() => earlier.set(!earlier())} />
+          <Button testID={`sketch-earlier-${props.sketch.id}`} action="older-sketches" about={props.sketch.title} variant="ghost" size={size()} label={earlier() ? "Hide earlier versions" : "Earlier versions"} onPress={() => earlier.set(!earlier())} />
         </If>
-        <Button testID={`sketch-delete-${props.sketch.id}`} variant="ghost" size={size()} label="Delete" onPress={props.onDelete} />
+        <Button testID={`sketch-delete-${props.sketch.id}`} action="delete-sketch" about={props.sketch.title} variant="ghost" size={size()} label="Delete" onPress={props.onDelete} />
       </View>
       <If when={!!link() && earlier()}>
         <Each of={older()} key={(v) => String(v.number)}>
           {(version) => (
             <View class="flex-row items-center gap-2">
               <Meta class="flex-1">{`Version ${version().number} · ${ago(version().created_at_ms)}`}</Meta>
-              <Button testID={`sketch-open-${props.sketch.id}-${version().number}`} size={size()} label="Open" onPress={() => open(version().url)} />
+              <Button testID={`sketch-open-${props.sketch.id}-${version().number}`} action="open-sketch" about={`${props.sketch.title}, version ${version().number}`} size={size()} label="Open" onPress={() => open(version().url)} />
             </View>
           )}
         </Each>

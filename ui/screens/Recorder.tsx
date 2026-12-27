@@ -14,7 +14,7 @@ export function RecordButton(props: { id: string }) {
   void askRecorder();
   return (
     <If when={!!records() && !recording() && unsaved()?.idea !== props.id}>
-      <Button testID="record" size={isWide() ? "sm" : "md"} label="Record" accessibilityLabel="Record a talk" onPress={() => void startRecording(props.id)} />
+      <Button testID="record" action="record" size={isWide() ? "sm" : "md"} label="Record" accessibilityLabel="Record a talk" onPress={() => void startRecording(props.id)} />
     </If>
   );
 }
@@ -28,9 +28,9 @@ export function RecordNote(props: { id: string }) {
         <Meta testID="record-note">{text()}</Meta>
         <If when={unsaved()?.idea === props.id}>
           <View class="flex-row flex-wrap items-center gap-2">
-            <Button testID="record-again" variant="primary" size={isWide() ? "sm" : "md"} label="Try again" onPress={() => void saveAgain()} />
-            <Button testID="record-download" size={isWide() ? "sm" : "md"} label="Download it" onPress={() => void downloadUnsaved().catch(() => {})} />
-            <Button testID="record-drop" variant="ghost" size={isWide() ? "sm" : "md"} label="Remove it" onPress={() => void dropUnsaved()} />
+            <Button testID="record-again" action="save-recording" variant="primary" size={isWide() ? "sm" : "md"} label="Try again" onPress={() => void saveAgain()} />
+            <Button testID="record-download" action="download-recording" size={isWide() ? "sm" : "md"} label="Download it" onPress={() => void downloadUnsaved().catch(() => {})} />
+            <Button testID="record-drop" action="drop-recording" variant="ghost" size={isWide() ? "sm" : "md"} label="Remove it" onPress={() => void dropUnsaved()} />
           </View>
         </If>
       </View>
@@ -75,7 +75,7 @@ export function RecordBar(props: { id: string }) {
           <Meta testID="record-says">{says()}</Meta>
         </View>
         <If when={now().state === "on"}>
-          <Button testID="record-stop" variant="primary" size={isWide() ? "sm" : "md"} label="Stop" accessibilityLabel="Stop recording" onPress={stopRecording} />
+          <Button testID="record-stop" action="stop-recording" variant="primary" size={isWide() ? "sm" : "md"} label="Stop" accessibilityLabel="Stop recording" onPress={stopRecording} />
         </If>
       </View>
     </If>
@@ -102,9 +102,9 @@ export function LostRecording(props: { id: string; file: Arriving; now: number; 
       </View>
       <If when={!fresh()}>
         <If when={props.file.at > 0}>
-          <Button testID={`lost-keep-${props.file.id}`} size={size()} label="Keep it" accessibilityLabel={`Keep ${props.file.name}`} disabled={busy()} onPress={run(() => keepRecording(props.id, props.file.id))} />
+          <Button testID={`lost-keep-${props.file.id}`} action="keep-recording" about={props.file.name} size={size()} label="Keep it" accessibilityLabel={`Keep ${props.file.name}`} disabled={busy()} onPress={run(() => keepRecording(props.id, props.file.id))} />
         </If>
-        <Button testID={`lost-drop-${props.file.id}`} variant="ghost" size={size()} label="Remove" accessibilityLabel={`Remove ${props.file.name}`} disabled={busy()} onPress={run(() => dropUpload(props.id, props.file.id))} />
+        <Button testID={`lost-drop-${props.file.id}`} action="drop-recording" about={props.file.name} variant="ghost" size={size()} label="Remove" accessibilityLabel={`Remove ${props.file.name}`} disabled={busy()} onPress={run(() => dropUpload(props.id, props.file.id))} />
       </If>
     </View>
   );

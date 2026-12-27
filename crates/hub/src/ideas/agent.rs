@@ -2,7 +2,8 @@
 //!
 //! The authority is one row, `idea_threads`: the task's token names its thread, the row names the
 //! idea and the person who started the task, and every tool works on that idea as that person, for
-//! as long as they are in the org. No tool takes the id of an idea, so there is none to get wrong.
+//! as long as they are in the org. The only other ideas a tool can name are the ones on that page: its
+//! detours, and what it went off from.
 //! A task without a row has no tool here at all.
 //!
 //! The tools are entries of the fleet MCP server (`/mcp/fleet`). The hub knows whether a task has a
@@ -12,7 +13,7 @@
 
 use serde_json::{Map, Value, json};
 
-use super::{TITLE_MAX_CHARS, Writer, ask, failed, sketches, speech, talks, thoughts};
+use super::{TITLE_MAX_CHARS, Writer, ask, detours, failed, sketches, speech, talks, thoughts};
 use crate::auth::{Principal, token::hash_token};
 use crate::db::{Db, DbError, Role, text};
 use crate::threads::ApiError;
@@ -77,12 +78,13 @@ pub fn definitions() -> Value {
         {
             "name": "idea_read",
             "title": "Read the idea",
-            "description": "Reads the page of the idea this task is about, as it is now, with its version number and the list of its talks. A long page comes in parts: the answer ends with how to read on. People may change the page while you work, so read it again before you rely on an older copy.",
+            "description": "Reads the page of the idea this task is about, as it is now, with its version number, its talks and its detours. A long page comes in parts: the answer ends with how to read on. People may change the page while you work, so read it again before you rely on an older copy.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "part": {"type": "integer", "minimum": 1, "default": 1, "description": "The part to read, from the second on with the version."},
                     "version": {"type": "integer", "minimum": 1, "description": "The version whose first part you read."},
+                    "other": {"type": "string", "description": "The id of a detour of this idea, or of the idea it went off from, to read that page instead."},
                 },
                 "additionalProperties": false,
             },
@@ -180,8 +182,50 @@ pub fn definitions() -> Value {
             },
             "annotations": {"readOnlyHint": true, "openWorldHint": false},
         },
+        {
+            "name": "idea_detour",
+            "title": "Go off on a detour, or settle one",
+            "description": DETOUR,
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string", "maxLength": TITLE_MAX_CHARS, "description": "To start one: what it is about, in a few words."},
+                    "body": {"type": "string", "description": "To start one: its page, in Markdown, with what they said so far in their own words."},
+                    "detour": {"type": "string", "description": "To settle one: its id from idea_read; left out when this page is the detour."},
+                    "state": {"type": "string", "enum": ["open", "dropped", "own", "main"], "description": "To settle one."},
+                },
+                "additionalProperties": false,
+            },
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
+        },
+        {
+            "name": "idea_bring_back",
+            "title": "Bring something back from a detour",
+            "description": BRING_BACK,
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "detour": {"type": "string", "description": "The detour's id from idea_read; left out when this page is the detour."},
+                    "words": {"type": "string", "minLength": 1, "description": "What goes on the page, in Markdown."},
+                },
+                "required": ["words"],
+                "additionalProperties": false,
+            },
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
+        },
     ])
 }
+
+/// What Teumi's model gets of the two tools for detours: a line of at most 400 characters each, like
+/// [`SKETCH`]. How people say it is up to them, so these name what is meant, not words to listen for.
+const DETOUR: &str = "Gives a side thought a page of its own, when they want to go down another path \
+without losing this one: send title, and in body what they said. Or settles a detour that is there: \
+dropped when they leave it, open when they take it up again, own when it is a separate idea, main when \
+it is the real idea now (the two swap). No word is lost by it.";
+const BRING_BACK: &str = "Puts words of a detour on the page it went off from, at its end, with a link: \
+all of it, one part or one line as they say, or what matters when they leave that to you. Read the \
+detour first with idea_read, and keep their words. To work it into the page instead, use \
+idea_save_page.";
 
 /// What the tool list says of a sketch. Teumi's model gets the first line of a tool's description
 /// and no more than 400 characters of it (its `tool_search`), so the line holds what a page cannot
@@ -242,7 +286,7 @@ pub async fn call(db: &impl Db, grant: &Grant, call: Call<'_>) -> Result<Option<
     let Call { name, args, .. } = call;
     match name {
         "idea_read" => {
-            let args = arguments(args, &["part", "version"])?;
+            let args = arguments(args, &["part", "version", "other"])?;
             read(db, grant, &args).await.map(Some)
         }
         "idea_read_talk" => {
@@ -287,12 +331,128 @@ pub async fn call(db: &impl Db, grant: &Grant, call: Call<'_>) -> Result<Option<
                  have no address to give. Say in a line or two what they can try in it."
             )))
         }
+        "idea_detour" => {
+            let args = arguments(args, &["title", "body", "detour", "state"])?;
+            detour(db, grant, call, args).await.map(Some)
+        }
+        "idea_bring_back" => {
+            let args = arguments(args, &["detour", "words"])?;
+            let id = one_of(db, grant, args.get("detour"), false).await?;
+            let page = writer(db, grant, call.now_ms)
+                .bring_back(&id, Some(call.agent()), &args)
+                .await?;
+            Ok(Some(format!(
+                "Done: it is at the end of the page {} now, version {}, with a link to the detour. They \
+                 can see there what changed, and undo it. Tell them in a line what you brought back.",
+                named(str_of(&page, "title")),
+                page["version"]
+            )))
+        }
         "idea_read_sketch" => {
             let args = arguments(args, &["sketch", "version", "part"])?;
             read_sketch(db, grant, &args).await.map(Some)
         }
         _ => Ok(None),
     }
+}
+
+/// The id of an idea on the page of the task's own, or its own when none is named: a detour of it, and
+/// with `up` what it went off from. Any other idea is `404`.
+async fn one_of(
+    db: &impl Db,
+    grant: &Grant,
+    other: Option<&Value>,
+    up: bool,
+) -> Result<String, ApiError> {
+    let Some(id) = other.and_then(Value::as_str) else {
+        return Ok(grant.idea_id.clone());
+    };
+    let all = detours::list(db, &grant.person, &grant.idea_id).await?;
+    let of = up.then_some(&all["of"]);
+    let mut near = all["detours"].as_array().into_iter().flatten().chain(of);
+    if id == grant.idea_id || near.any(|other| other["id"] == id) {
+        return Ok(id.to_owned());
+    }
+    Err(ApiError::not_found(
+        "that is no detour of this idea; idea_read lists them",
+    ))
+}
+
+async fn detour(
+    db: &impl Db,
+    grant: &Grant,
+    call: Call<'_>,
+    mut args: Map<String, Value>,
+) -> Result<String, ApiError> {
+    let writer = writer(db, grant, call.now_ms);
+    let starts = args.contains_key("title") || args.contains_key("body");
+    if starts == (args.contains_key("state") || args.contains_key("detour")) {
+        return Err(ApiError::invalid_request(
+            "send title and body to start a detour, or state to settle one",
+        ));
+    }
+    if !starts {
+        let id = one_of(db, grant, args.get("detour"), false).await?;
+        writer.settle(&id, &args).await?;
+        return Ok("Done, and the page shows it. They can change it there any time.".to_owned());
+    }
+    args.entry("body").or_insert_with(|| "".into());
+    // The same call again is the same detour.
+    let words = Value::Object(args.clone()).to_string();
+    let key = super::derived("said", &[&grant.thread_id, &words]);
+    let made = writer
+        .go_off(&grant.idea_id, Some(&key), Some(call.agent()), &args)
+        .await?;
+    let id = str_of(&made, "id");
+    let all = detours::list(db, &grant.person, &grant.idea_id).await?;
+    let detours = all["detours"].as_array().into_iter().flatten();
+    match detours.clone().find(|detour| detour["id"] == id) {
+        Some(detour) if detour["state"] == "open" => {}
+        Some(detour) => {
+            return Ok(format!(
+                "It is there already, from before, and nothing was started: the detour {id} is {}. \
+                 To go on with it send its id with state open, or start another one with another title.",
+                str_of(detour, "state")
+            ));
+        }
+        None => {
+            return Ok(format!(
+                "Nothing was started: {id} was a detour of this page before, and somebody moved it since. \
+                 To start another one send another title."
+            ));
+        }
+    }
+    Ok(format!(
+        "Started: the detour {id} has a page of its own now, under Detours on this one. This \
+         conversation stays with this page; on the detour's page they can ask you about that one.",
+    ))
+}
+
+/// One line per detour, and what this idea went off from; nothing when there is neither.
+pub fn detour_lines(all: &Value) -> String {
+    let line = |other: &Value| {
+        let title = named(str_of(other, "title"));
+        format!(
+            "{} {title}, {}",
+            str_of(other, "id"),
+            str_of(other, "state")
+        )
+    };
+    let mut out = String::new();
+    if !all["of"].is_null() {
+        out.push_str(&format!(
+            "\nThis page is itself a detour, of {}.",
+            line(&all["of"])
+        ));
+    }
+    let detours = all["detours"].as_array().map_or(&[][..], Vec::as_slice);
+    if !detours.is_empty() {
+        out.push_str("\nIts detours, newest first (idea_read with other reads one):");
+    }
+    for detour in detours {
+        out.push_str(&format!("\n- {}", line(detour)));
+    }
+    out
 }
 
 impl<'a> Call<'a> {
@@ -449,7 +609,9 @@ async fn read_sketch(
 
 async fn read(db: &impl Db, grant: &Grant, args: &Map<String, Value>) -> Result<String, ApiError> {
     let part = part_of(args)?;
-    let idea = super::get(db, &grant.person, &grant.idea_id).await?;
+    let id = one_of(db, grant, args.get("other"), true).await?;
+    let ours = id == grant.idea_id;
+    let idea = super::get(db, &grant.person, &id).await?;
     if part > 1 && args.get("version").and_then(Value::as_i64) != idea["version"].as_i64() {
         return Err(ApiError::new(
             409,
@@ -467,11 +629,17 @@ async fn read(db: &impl Db, grant: &Grant, args: &Map<String, Value>) -> Result<
     // The page in parts, then what else there is: with the page's last part when it fits.
     let page = pieces(page);
     let mut parts: Vec<String> = page.iter().map(|piece| quoted(piece)).collect();
-    let all = talks::list(db, &grant.person, &grant.idea_id).await?;
-    let drawn = sketches::list(db, &grant.person, &grant.idea_id, "").await?;
-    let more = talk_lines(&all) + &sketch_lines(&drawn);
-    let split = thoughts::list(db, &grant.person, &grant.idea_id).await?;
-    let split = thought_lines(&split);
+    // Of another page only its words: the other tools do not reach the rest of it.
+    let (more, split) = if ours {
+        let all = talks::list(db, &grant.person, &id).await?;
+        let drawn = sketches::list(db, &grant.person, &id, "").await?;
+        let off = detours::list(db, &grant.person, &id).await?;
+        let split = thoughts::list(db, &grant.person, &id).await?;
+        let more = talk_lines(&all) + &sketch_lines(&drawn) + &detour_lines(&off);
+        (more, thought_lines(&split))
+    } else {
+        Default::default()
+    };
     // The thoughts whole: a quote in two parts would lose an end.
     let more = pieces(&more).into_iter().chain([split.trim_start()]);
     for piece in more.filter(|piece| !piece.is_empty()) {
@@ -503,7 +671,8 @@ async fn read(db: &impl Db, grant: &Grant, args: &Map<String, Value>) -> Result<
         String::new()
     };
     // It may save over these words once it has all of them.
-    if let Some(version) = idea["version"].as_i64()
+    if ours
+        && let Some(version) = idea["version"].as_i64()
         && part <= page.len()
     {
         ask::reads(db, &grant.thread_id, version, part, part == page.len()).await?;

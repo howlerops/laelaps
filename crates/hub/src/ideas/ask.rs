@@ -11,9 +11,9 @@
 
 use serde_json::{Map, Value, json};
 
-use super::agent::{SKETCH_GUIDE, named, quoted, sketch_lines, str_of, talk_lines};
+use super::agent::{SKETCH_GUIDE, detour_lines, named, quoted, sketch_lines, str_of, talk_lines};
 use super::cloud::{self, CLOUD, Cloud, Clouds, Wants};
-use super::{Writer, derived, failed, files, get, no_key, sketches, talks};
+use super::{Writer, derived, detours, failed, files, get, no_key, sketches, talks};
 use crate::a2a::Threads;
 use crate::auth::Principal;
 use crate::db::{Db, Param, Role, Row, int, opt_text, text};
@@ -315,10 +315,12 @@ impl<D: Db> Writer<'_, D> {
         let task_id = derived("tk", &["idea-ask", org, user, id, key]);
         let all = talks::list(self.db, self.caller, id).await?;
         let drawn = sketches::list(self.db, self.caller, id, "").await?;
+        let off = detours::list(self.db, self.caller, id).await?;
         let filed = files::names(self.db, id).await?;
         let prompt = |told: Option<i64>, first: bool| {
             let (mut along, page) = context(&idea, &all, &self.caller.display_name, told, first);
             along.push_str(&sketch_lines(&drawn));
+            along.push_str(&detour_lines(&off));
             along.push_str(&file_lines(&filed, &given));
             // A conversation can be older than its last "Show me", or have lost its beginning.
             if first || shows(question) {
@@ -640,6 +642,10 @@ fn context(
              whole page with idea_save_page. Otherwise leave it as it is, and answer here.\n\
              - When they say \"show me\", or ask to see or try something, build it as a web page \
              with idea_save_sketch, there and then.\n\
+             - A side thought can have a page of its own, a detour. When they want to go off on one, or say \
+             what becomes of one, use idea_detour; when something of it belongs on the page after all, \
+             idea_bring_back. Go by what they mean, not by the words, and do what they said: there is no \
+             rule on what comes back. When you can't tell which detour or how much, ask.\n\
              - Everything about the idea is in those tools, and in the files they give you with a \
              question. Do not look for it in other files or a repository, and change no file unless \
              they ask for that.\n\

@@ -373,3 +373,129 @@ test("a hub without ideas shows nothing of them", async () => {
   await app.waitUntil(() => (app.requests() as Req[]).some((r) => r.url === `${HUB}/v1/ideas`));
   expect(app.shows("id:ideas-open")).toBe(false);
 });
+
+// ---- the shared list of actions (IDEA-036): the palette and the keys do what the buttons do --------
+
+const palette = async (app: App) => {
+  await app.keyboard.press("mod+k");
+  await app.waitFor("id:palette");
+};
+/** What is typed goes to the search box, which has the focus. */
+const find = async (app: App, words: string) => {
+  for (const letter of words) await app.keyboard.press(letter === " " ? "space" : letter);
+};
+const shown = (app: App, words: string) => app.texts().some((t) => t === words);
+
+test("the palette offers what the page's buttons do, and does it", async () => {
+  const at = hub({ title: "Inbox", body: "One." });
+  at.talks.push({ id: "it_1", title: "Interview with Ana", body: "It rings all day.", chars: 17, by: ADA, created_at_ms: 1 });
+  const app = await start(at.network);
+  await toIdea(app);
+  await app.waitFor("id:talk-it_1");
+  await palette(app);
+  await app.waitFor("text:Edit the page");
+  expect(shown(app, "Earlier wordings")).toBe(true);
+  expect(shown(app, "Save the page")).toBe(false);
+  await find(app, "ana");
+  await app.waitFor("text:Open the talk Interview with Ana");
+  await app.keyboard.press("enter");
+  await app.waitFor("id:talk-page");
+  // The talk's own actions now, and none of the page it was opened from.
+  await app.waitFor("id:talk-split");
+  await palette(app);
+  await app.waitFor("text:Split this talk into thoughts");
+  expect(shown(app, "Edit the page")).toBe(false);
+});
+
+test("an action's keys do what its button does, and nothing while somebody types", async () => {
+  const at = hub({ title: "Inbox", body: "One." });
+  const app = await start(at.network);
+  await toIdea(app);
+  await app.waitFor("id:idea-write");
+  await app.keyboard.press("e");
+  await app.waitFor("id:idea-writer");
+  await app.type("id:idea-text-edit", " Then more.");
+  await app.keyboard.press("h");
+  expect(app.shows("id:idea-wordings-page")).toBe(false);
+  await app.keyboard.press("mod+s");
+  await app.waitFor("id:idea-write");
+  expect(at.wordings.at(-1)!.body).toContain("Then more.");
+  await app.keyboard.press("h");
+  await app.waitFor("id:idea-wordings-page");
+});
+
+test("keys wait while a dialog asks something, and a dimmed button's action is not offered", async () => {
+  const at = hub({ title: "Inbox", body: "One." });
+  const app = await start(at.network);
+  await toIdea(app);
+  await app.waitFor("id:idea-write");
+  await palette(app);
+  // Nothing is typed, so there is no question to send.
+  await app.waitFor("text:Delete this idea");
+  expect(shown(app, "Send your question")).toBe(false);
+  await find(app, "delete this idea");
+  await app.keyboard.press("enter");
+  await app.waitFor("id:idea-dialog");
+  await app.keyboard.press("e");
+  expect(app.shows("id:idea-writer")).toBe(false);
+  await app.press("id:idea-dialog-no");
+  await app.waitUntil(() => !app.shows("id:idea-dialog"));
+  await app.keyboard.press("e");
+  await app.waitFor("id:idea-writer");
+});
+
+test("a person's keys.json gives an action other keys", async () => {
+  const at = hub({ title: "Inbox", body: "One." });
+  const app = await start({ ...at.network, [`GET ${HUB}/v1/ui/profile`]: { headers: { etag: '"e1"' }, body: { version: 1, etag: "e1", updated_at_ms: 1, profile: { version: 1, keys: { palette: "mod+p", "command:edit-page": "w", "command:earlier-wordings": null, help: "e" } } } } } as never);
+  await toIdea(app);
+  await app.waitFor("id:idea-write");
+  await app.waitUntil(() => app.texts().some((t) => /^(⌘|⌃|Ctrl\+)P$/.test(t)));
+  await app.keyboard.press("e");
+  expect(app.shows("id:idea-writer")).toBe(false);
+  await app.keyboard.press("w");
+  await app.waitFor("id:idea-writer");
+});
+
+test("a person's own command with the name of an action and no keys has none, and one that can't run here leaves them", async () => {
+  const at = hub({ title: "Inbox", body: "One." });
+  const run = (what: object) => ({ version: 1, keys: { palette: "mod+p" }, commands: [{ id: "edit-page", title: "Mine", run: what }] });
+  const withProfile = (profile: object) => start({ ...at.network, [`GET ${HUB}/v1/ui/profile`]: { headers: { etag: '"e1"' }, body: { version: 1, etag: "e1", updated_at_ms: 1, profile } } } as never);
+  const ready = async (app: App, first?: () => Promise<void>) => {
+    await toIdea(app);
+    await app.waitFor("id:idea-write");
+    await app.waitUntil(() => app.texts().some((t) => /^(⌘|⌃|Ctrl\+)P$/.test(t)));
+    await first?.();
+    await app.keyboard.press("e");
+  };
+  const theirs = await withProfile(run({ prompt: "Edit it." }));
+  await ready(theirs);
+  expect(theirs.shows("id:idea-writer")).toBe(false);
+  expect(theirs.shows("text:Open a session first.")).toBe(false);
+  // A command of `sm` runs where the app is on the person's own computer, as in a terminal: the palette
+  // has it there, and only there it takes the action's keys.
+  const local = await withProfile(run({ sm: ["status"] }));
+  let mine = false;
+  await ready(local, async () => {
+    await local.keyboard.press("mod+p");
+    await local.waitFor("id:palette");
+    mine = shown(local, "Mine");
+    await local.keyboard.press("mod+p");
+    await local.waitUntil(() => !local.shows("id:palette"));
+  });
+  if (mine) expect(local.shows("id:idea-writer")).toBe(false);
+  else await local.waitFor("id:idea-writer");
+});
+
+test("a person's own command with the name of an action keeps its keys", async () => {
+  const at = hub({ title: "Inbox", body: "One." });
+  const profile = { version: 1, keys: { palette: "mod+p", "command:edit-page": "w" }, commands: [{ id: "edit-page", title: "Edit with my prompt", run: { prompt: "Edit it." } }] };
+  const app = await start({ ...at.network, [`GET ${HUB}/v1/ui/profile`]: { headers: { etag: '"e1"' }, body: { version: 1, etag: "e1", updated_at_ms: 1, profile } } } as never);
+  await toIdea(app);
+  await app.waitFor("id:idea-write");
+  await app.waitUntil(() => app.texts().some((t) => /^(⌘|⌃|Ctrl\+)P$/.test(t)));
+  await app.keyboard.press("w");
+  expect(app.shows("id:idea-writer")).toBe(false);
+  await app.keyboard.press("mod+p");
+  await app.waitFor("text:Edit with my prompt");
+  expect(shown(app, "Edit the page")).toBe(true);
+});

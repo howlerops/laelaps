@@ -10502,7 +10502,7 @@ items:
     lane: rust
     owner: worker
     status: in_progress
-    blocked_on: 'A real cloud run that answers a second question after its workspace slept (M1A-018)'
+    blocked_on: 'What it may cost, which the owner decides'
     deps: [IDEA-005, M4-007b, M1A-010b]
     paths:
       - 'crates/hub/src/ideas/cloud.rs'
@@ -10518,6 +10518,79 @@ items:
       - 'Without a sign-in the page asks for one in place, and comes back to the idea with the words that were typed'
     verify:
       - 'cargo test -p hub --lib ideas::cloud'
+      - 'cd ui && nsh test tests/ask.test.tsx'
+    evidence: 'CI of the pull request'
+
+  - id: IDEA-036
+    title: 'One list of actions: a button, a key and the palette do the same thing on the pages of an idea'
+    milestone: M7
+    phase: P4
+    lane: ui
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-004, IDEA-005]
+    paths:
+      - 'ui/actionList.ts'
+      - 'ui/actions.ts'
+      - 'ui/actions.test.mjs'
+      - 'ui/components/Button.tsx'
+    acceptance:
+      - 'The palette offers what the buttons on the screen do, and nothing that cannot be done now'
+      - 'keys.json gives any of them other keys, and the default gives way to a command the person gave the same keys'
+      - 'A test fails when a button names no action, when an action has no button, and when Teumi has a tool that is not on the list'
+    verify:
+      - 'node --test ui/actions.test.mjs'
+      - 'cd ui && nsh test tests/ideas.test.tsx'
+    evidence: 'CI of the pull request'
+
+  - id: IDEA-037
+    title: 'Detours: a side thought gets a page of its own, and any part of it comes back, or none'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-001, IDEA-036]
+    paths:
+      - 'crates/hub/src/ideas/detours.rs'
+      - 'crates/hub/migrations/0066_idea_detours.sql'
+      - 'ui/detours.ts'
+      - 'ui/screens/Detours.tsx'
+    acceptance:
+      - 'A detour starts from the page or from a thought, and is on the page of its idea instead of in the list'
+      - 'All, some or none of it is brought back, and the page links to where it came from'
+      - 'It can be left, taken up again, swapped with the main idea or made an idea of its own, and no word of it is lost'
+      - 'Somebody who saves the page at the same moment loses nothing'
+      - 'Finished ones fold away'
+    verify:
+      - 'cargo test -p hub --lib detours'
+      - 'bash scripts/hub-test.sh ideas'
+      - 'cd ui && nsh test tests/detours.test.tsx'
+    evidence: 'CI of the pull request'
+
+  - id: IDEA-038
+    title: 'Detours by speech: Teumi starts one, brings any part of it back or settles it, however it is said'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-005, IDEA-037]
+    paths:
+      - 'crates/hub/src/ideas/agent.rs'
+      - 'crates/hub/src/ideas/ask.rs'
+      - 'crates/hub/src/ideas/detour_phrases.json'
+      - 'ui/screens/Ask.tsx'
+    acceptance:
+      - 'Two tools with free wording: a detour starts, comes back in part or whole, is left, swapped or made one of its own'
+      - 'A list of 20 phrases, and the tools can do what each of them means'
+      - 'What Teumi brought back shows what changed on the page, with Undo'
+      - 'A task reaches the detours of its own idea and what it went off from, and no other idea'
+    verify:
+      - 'cargo test -p hub --lib detours'
       - 'cd ui && nsh test tests/ask.test.tsx'
     evidence: 'CI of the pull request'
 
@@ -10746,6 +10819,27 @@ items:
       - 'cargo test -p runner --test tunnel_client -- keep_alive'
       - 'cargo test -p sidecar --test bridge -- never_answers_initialize'
     evidence: 'Live wake check on Dec 27 05:06Z (Jacob''s Mac, test model): after the wake the hub resumed the stream and sent the message (seq 2); the runner never acked it, never started a run and sent no refusal; the workspace slept again 66 s after the wake. The same command went down again on a second wake at 05:17Z with the same result. Tests show that a session ending before it reads a message dropped it with no answer, and that only an open run kept a workspace awake.'
+  - id: M1A-017c
+    title: 'Photos and files reach the agent in a cloud workspace: the hub''s own attachment links are fetched through hub.internal'
+    milestone: M1A
+    phase: P4
+    lane: rust
+    owner: worker
+    status: in_progress
+    blocked_on: null
+    deps: [M1A-016, M1A-017a]
+    paths:
+      - 'crates/sidecar/src/bridge/files.rs'
+      - 'crates/sidecar/tests/files.rs'
+      - 'crates/runner/src/server/mod.rs'
+    acceptance:
+      - 'In a sandbox whose hub is http://hub.internal, a file part whose URL is the hub''s own attachment link (/v1/attachments/{org}/{id}?exp&sig, https) is fetched from hub.internal with the same size, type and SHA-256 checks; the hub still checks the signature'
+      - 'Every other link, in a sandbox or not, keeps the https and public-address rules'
+      - 'Live: a photo and a file sent in a cloud task, first message and follow-up, reach the agent'
+    verify:
+      - 'cargo test -p sidecar --test files -- sandbox hubs_own'
+      - 'cargo test -p runner --lib -- file_policy'
+    evidence: 'Jacob''s own test on Dec 27 16:49Z: the follow-up with IMG_6002.png ended at once with RunError attachment "host resolves to a non-public address". A cloud workspace has no open internet and its names resolve to a private address (fd00::), so the hub''s public link could never be fetched there; the attachment tests ran only on a computer with a loopback hub.'
   - id: M4-014e
     title: 'No questions, but a write to AGENTS.md or CLAUDE.md is the person''s to allow, and an unapproved change stays out of the task''s commit'
     milestone: M4
@@ -11007,3 +11101,25 @@ items:
       - 'cargo test -p hub --test workspace_repo the_credential_check'
       - 'cd workers/workspace && npx vitest run test/outbound.test.ts'
     evidence: 'Jacob, Dec 25 16:52Z (relayed): "for those rules, it''s up to the end user ultimately but a git commit rule that checks would make sense". Not covered: the web terminal still runs the commit hook (SM_CREDENTIAL_CHECK=off git commit there); a change after creation needs a new workspace for now.'
+
+  - id: WASM-001
+    title: 'Room in the Workers: wasm-opt no longer makes the gzip''d bundles bigger'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [MVP-000f]
+    paths:
+      - 'crates/hub/Cargo.toml'
+      - 'crates/a2a-worker/Cargo.toml'
+      - 'crates/flows-worker/Cargo.toml'
+      - 'crates/sketch-worker/Cargo.toml'
+      - 'docs/spikes/hub-size.md'
+    acceptance:
+      - 'Every Worker bundle is smaller by at least 5% gzip''d, with no change to any code'
+      - 'docs/spikes/hub-size.md says why, and what was tried'
+    verify:
+      - 'cargo run -p cli -- e2e tracer'
+    evidence: 'CI of the pull request'

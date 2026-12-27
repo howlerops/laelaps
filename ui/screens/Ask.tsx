@@ -4,10 +4,12 @@
 
 import { cleanup, effect, platform, safeArea, Scroll, signal, Text, untracked, View } from "nsh";
 import { Input } from "nsh/base";
+import { offer } from "../actions";
 import { Button, IconButton, isWide, Meta, Note } from "../components";
 import { StatusDot } from "../components/Status";
 import { Transcript } from "../components/Transcript";
 import { keyLabel, roomForPanel } from "../config/ui";
+import { type Detours, NONE } from "../detours";
 import { followTask } from "../follow";
 import { ApiError } from "../hub";
 import { type AskAt, askFailure, askIdea, type AskState, askState, CLOUD, type Given, GIVEN_MAX, givenFiles, goingNow, type Idea, keepGiven, keepNext, keepQuestion, keptNext, newKey, type Question, setGoing, typedQuestion } from "../ideas";
@@ -32,7 +34,7 @@ export type Hand = { about: string } | { file: Given } | { say: string } | { spl
 export type Handed = Hand & { idea: string };
 export const handed = signal<Handed | null>(null);
 
-export function Ask(props: { idea: Idea; onChanged: () => void }) {
+export function Ask(props: { idea: Idea; near: Detours; onChanged: () => void }) {
   const state = signal<AskState | null>(null);
   const text = signal(typedQuestion(props.idea.id));
   effect(() => keepQuestion(props.idea.id, text()));
@@ -268,6 +270,8 @@ export function Ask(props: { idea: Idea; onChanged: () => void }) {
     return c ? { name: `on ${c.name}`, online: c.presence === "online" } : null;
   };
   const mine = () => void send();
+  let box: { focus?: () => void } | null = null;
+  offer({ id: "ask-teumi", off: nowhere, run: () => box?.focus?.() });
   cleanup(() => {
     if (sendFocused === mine) sendFocused = null;
   });
@@ -291,7 +295,7 @@ export function Ask(props: { idea: Idea; onChanged: () => void }) {
           <View class="flex-1" />
         </If>
         <If when={!!thread()}>
-          <Button testID="ask-fresh" variant="ghost" size="sm" label="Start over" onPress={() => startOver()} />
+          <Button testID="ask-fresh" action="start-over" variant="ghost" size="sm" label="Start over" onPress={() => startOver()} />
         </If>
       </View>
       <Scroll testID="ask-scroll" class="flex-1" ref={(r: unknown) => (scroller = r as typeof scroller)}>
@@ -311,7 +315,7 @@ export function Ask(props: { idea: Idea; onChanged: () => void }) {
             <NoComputer known={(state()?.computers.length ?? 0) > 0} onCloud={isAdmin() ? () => place.set(CLOUD) : undefined} />
           </If>
           <Each of={thread() ? [thread()!] : []} key={(id) => id}>
-            {(id) => <Conversation id={id()} cloud={inCloud()} sent={sent()} idea={props.idea} onChanged={props.onChanged} onSay={(words) => void instead(words)} onNew={down} onDead={(is) => (dead = is)} onEnded={(is) => ended.set(is)} />}
+            {(id) => <Conversation id={id()} cloud={inCloud()} sent={sent()} idea={props.idea} near={props.near} onChanged={props.onChanged} onSay={(words) => void instead(words)} onNew={down} onDead={(is) => (dead = is)} onEnded={(is) => ended.set(is)} />}
           </Each>
           <If when={lost()}>
             <View testID="ask-lost" class="gap-2">
@@ -325,13 +329,13 @@ export function Ask(props: { idea: Idea; onChanged: () => void }) {
                 <Text class="text-body font-semibold text-foreground max-wide:text-input">Sign in again to go on</Text>
                 <Text class="text-row leading-[1.45] text-muted-foreground">The sign-in Teumi uses in the cloud has ended. With a new one, your next question starts a new conversation.</Text>
               </View>
-              <Button testID="ask-renew" variant="primary" size={isWide() ? "sm" : "md"} class="self-start" label="Continue" onPress={renew} />
+              <Button testID="ask-renew" action="renew-cloud" variant="primary" size={isWide() ? "sm" : "md"} class="self-start" label="Continue" onPress={renew} />
             </View>
           </If>
           <If when={!!thread() && !!state()?.computer && !online() && isAdmin()}>
             <View testID="ask-off" class="gap-2">
               <Note>{`${state()!.computer!.name} is not connected. Teumi answers there when it is, or in the cloud now, in a new conversation.`}</Note>
-              <Button testID="ask-cloud-instead" size={isWide() ? "sm" : "md"} class="self-start" label="Ask in the cloud" onPress={() => startOver(CLOUD)} />
+              <Button testID="ask-cloud-instead" action="ask-in-cloud" size={isWide() ? "sm" : "md"} class="self-start" label="Ask in the cloud" onPress={() => startOver(CLOUD)} />
             </View>
           </If>
         </View>
@@ -348,7 +352,7 @@ export function Ask(props: { idea: Idea; onChanged: () => void }) {
             {(f) => (
               <View testID={`ask-file-${f().id}`} class="flex-row items-center gap-2 pl-5">
                 <Meta class="flex-1 truncate">{f().name}</Meta>
-                <IconButton testID={`ask-file-drop-${f().id}`} icon="close" label={`Ask without ${f().name}`} large={!isWide()} onPress={() => files.set(files().filter((other) => other.id !== f().id))} />
+                <IconButton testID={`ask-file-drop-${f().id}`} action="leave-file-out" about={f().name} icon="close" label={`Ask without ${f().name}`} large={!isWide()} onPress={() => files.set(files().filter((other) => other.id !== f().id))} />
               </View>
             )}
           </Each>
@@ -356,6 +360,7 @@ export function Ask(props: { idea: Idea; onChanged: () => void }) {
             <Text class="w-5 pt-px font-mono text-row leading-[1.5] text-attention max-wide:text-input">❯</Text>
             <Input
               testID="ask-text"
+              ref={(r: unknown) => (box = r as typeof box)}
               multiline
               value={text()}
               onChange={(e: { value: string }) => text.set(e.value)}
@@ -369,7 +374,7 @@ export function Ask(props: { idea: Idea; onChanged: () => void }) {
             <If when={platform.desktop}>
               <Text class="font-mono text-label text-muted-foreground">{`${keyLabel("session.send")} to send`}</Text>
             </If>
-            <Button testID="ask-send" variant="primary" size={isWide() ? "sm" : "md"} label="Ask" disabled={busy() || !text().trim() || nowhere()} onPress={() => void send()} />
+            <Button testID="ask-send" action="send-question" variant="primary" size={isWide() ? "sm" : "md"} label="Ask" disabled={busy() || !text().trim() || nowhere()} onPress={() => void send()} />
           </View>
         </View>
         <If when={note()}>
@@ -392,6 +397,8 @@ function Places(props: { computers: { id: string; name: string; presence: string
           {(c) => (
             <Button
               testID={`ask-place-${c().id}`}
+              action="answer-from"
+              about={c().name}
               size={isWide() ? "sm" : "md"}
               label={c().presence === "online" ? c().name : `${c().name}, not connected`}
               variant={props.picked === c().id ? "primary" : "secondary"}
@@ -419,19 +426,19 @@ function NoComputer(props: { known: boolean; onCloud?: () => void }) {
         <Text class="font-mono text-row text-foreground">laelaps rc</Text>
       </View>
       <If when={!props.known}>
-        <Button testID="ask-add-computer" class="self-start" label="Add a computer" onPress={() => go({ name: "device", code: "" })} />
+        <Button testID="ask-add-computer" action="add-computer" class="self-start" label="Add a computer" onPress={() => go({ name: "device", code: "" })} />
       </If>
       <If when={!!props.onCloud}>
         <View class="gap-2 border-t border-border pt-3">
           <Text class="text-row leading-[1.45] text-muted-foreground">Or with your computer off, from a phone too:</Text>
-          <Button testID="ask-cloud" class="self-start" label="Ask in the cloud" onPress={() => props.onCloud?.()} />
+          <Button testID="ask-cloud" action="ask-in-cloud" class="self-start" label="Ask in the cloud" onPress={() => props.onCloud?.()} />
         </View>
       </If>
     </View>
   );
 }
 
-function Conversation(props: { id: string; cloud: boolean; sent: string; idea: Idea; onChanged: () => void; onSay: (words: string) => void; onNew: () => void; onDead: (is: boolean) => void; onEnded: (is: boolean) => void }) {
+function Conversation(props: { id: string; cloud: boolean; sent: string; idea: Idea; near: Detours; onChanged: () => void; onSay: (words: string) => void; onNew: () => void; onDead: (is: boolean) => void; onEnded: (is: boolean) => void }) {
   const task = followTask(props.id);
   const items = () => task.model().items;
   const questions = () => items().filter((item) => item.kind === "interrupt" && !item.outcome && (item.options ?? []).length > 0);
@@ -496,14 +503,14 @@ function Conversation(props: { id: string; cloud: boolean; sent: string; idea: I
               interruptId={question.key}
               title={question.title ?? "Teumi asks"}
               options={question.options ?? []}
-              detail={untracked(() => permission(question, toolOf(question), props.idea))}
+              detail={untracked(() => permission(question, toolOf(question), props.idea, props.near))}
               onInstead={props.onSay}
             />
           );
         }}
       </Each>
       <If when={running()}>
-        <Button testID="ask-stop" variant="ghost" size="sm" class="self-start" label="Stop" disabled={stopping()} onPress={() => void stop()} />
+        <Button testID="ask-stop" action="stop-teumi" variant="ghost" size="sm" class="self-start" label="Stop" disabled={stopping()} onPress={() => void stop()} />
       </If>
       <If when={note()}>
         <Meta>{note()}</Meta>
@@ -524,23 +531,56 @@ export function unknownThere(items: Item[]): boolean {
   return !!last && (ends.every(never) || forgotten) && items.at(-1)?.kind === "run";
 }
 
+/** A title is Teumi's: one line of it, and no more than a line. */
+const lineOf = (title: unknown): string => {
+  const said = typeof title === "string" ? title.replace(/[\s\p{C}]+/gu, " ").trim() : "";
+  return said.length > 80 ? `${said.slice(0, 80)}…` : said;
+};
+
 const writesOver = (tool: Item) => typeof tool.args?.sketch === "string";
 
 /** What a yes means, for the tools of an idea in its own words; for anything else as in a task. The
  * step counts only when it is the one that is asked about: Teumi up to 0.1.18 can give a question the
  * id of an earlier step. */
-export function permission(interrupt: Item, step: Item | undefined, idea: Idea): ApprovalDetail {
+export function permission(interrupt: Item, step: Item | undefined, idea: Idea, near: Detours = NONE): ApprovalDetail {
   const tool = step?.title === interrupt.title ? step : undefined;
   const ours = tool && ideaTool(tool);
   if (!ours) return detailOf(interrupt, tool, "on your computer");
   if (!ours.writes) return { ask: ours.ask, risk: "It only reads. Nothing changes.", plain: true };
   const { thoughts, body, title } = tool.args ?? {};
   if (ours.what === "a sketch") {
-    // The title is Teumi's: one line of it, and no more than a line.
-    const said = typeof title === "string" ? title.replace(/[\s\p{C}]+/gu, " ").trim() : "";
-    const message = said ? `“${said.length > 80 ? `${said.slice(0, 80)}…` : said}”, a web page to click through.` : undefined;
+    const said = lineOf(title);
+    const message = said ? `“${said}”, a web page to click through.` : undefined;
     if (writesOver(tool)) return { ask: "Let Teumi change this sketch?", message, risk: "Its earlier versions stay. If its link is on, whoever has the link sees the new one straight away.", plain: true };
     return { ask: ours.ask, message, risk: "It changes nothing on the page. Nobody outside can open it until one of you turns on its link.", plain: true };
+  }
+  // Which detour: the one that is named, or this page itself. One that is not on the page yet has no name here.
+  const which = (): string => {
+    const id = tool.args?.detour;
+    const title = typeof id !== "string" || id === idea.id ? idea.title : near.detours.find((d) => d.id === id)?.title;
+    return title ? `“${lineOf(title)}”` : "a detour";
+  };
+  if (ours.what === "the detours") {
+    const state = tool.args?.state;
+    const settles: Record<string, string> = { open: `go on with ${which()}`, dropped: `leave ${which()} as it is`, own: `make ${which()} an idea of its own`, main: `make ${which()} the main idea` };
+    if (typeof state === "string") return { ask: `Let Teumi ${Object.hasOwn(settles, state) ? settles[state] : "change the detours"}?`, risk: "No word of either page changes, and you can change it back.", plain: true };
+    const about = lineOf(title);
+    return { ask: "Let Teumi start a detour?", message: about ? `“${about}”, on a page of its own.` : undefined, risk: "This page stays as it is.", plain: true };
+  }
+  if (ours.what === "part of a detour") {
+    const { words, detour } = tool.args ?? {};
+    const page = (idea.body ?? "").trimEnd();
+    const whole = typeof words === "string" && !/ \[\+\d+ chars\]$/.test(words);
+    // From this page itself it goes to the other one, which is not here to compare with.
+    const up = typeof detour !== "string" || detour === idea.id;
+    const to = up ? near.of?.title : idea.title;
+    return {
+      ask: `Let Teumi bring this back from ${which()}?`,
+      diff: whole && !up ? { path: idea.title, oldText: idea.body ?? "", newText: `${page}${page ? "\n\n" : ""}${words}\n` } : null,
+      message: (up || !whole) && typeof words === "string" ? words : undefined,
+      risk: `It goes to the end of ${to ? `“${lineOf(to)}”` : "the page it went off from"}, with a link to the detour. You can undo it there, and the detour keeps every word.`,
+      plain: true,
+    };
   }
   if (ours.what !== "the page") {
     const message = Array.isArray(thoughts) ? `${thoughts.length} of them, word for word from the talk.` : undefined;

@@ -16,6 +16,7 @@
 //!   said in it can be heard again ([`moments`]).
 //! - A task about an idea has tools of its own to work on that one idea ([`agent`]).
 //! - An agent shows it as clickable web pages, on an address of their own ([`sketches`]).
+//! - A side thought is an idea of its own that belongs to the one it went off from ([`detours`]).
 //! - An idea belongs to an org: `viewer` reads, `member` and up write, each with the same rights
 //!   over every idea. Another org's idea is `404`.
 //!
@@ -38,6 +39,9 @@ pub mod ask;
 pub mod cloud;
 #[cfg(test)]
 mod cloud_tests;
+pub mod detours;
+#[cfg(test)]
+mod detours_tests;
 pub mod files;
 #[cfg(test)]
 mod files_tests;
@@ -195,14 +199,15 @@ async fn one(db: &impl Db, filter: &str, params: &[Param]) -> Result<Option<Row>
     Ok(rows.into_iter().next())
 }
 
-/// `GET /v1/ideas`: the org's ideas, newest change first, without their pages.
+/// `GET /v1/ideas`: the org's ideas, newest change first, without their pages. A detour is on the page
+/// of its idea instead ([`detours::LISTED`]).
 pub async fn list(
     db: &impl Db,
     caller: &Principal,
     before: Option<i64>,
 ) -> Result<Value, ApiError> {
     caller.require(Role::Viewer)?;
-    let filter = format!("i.org_id = ? AND {NEWEST}");
+    let filter = format!("i.org_id = ? AND {NEWEST} AND {}", detours::LISTED);
     let params = vec![caller.org_id.as_str().into()];
     page(db, "ideas", &filter, params, before, idea_json).await
 }
@@ -378,6 +383,16 @@ impl<D: Db> Writer<'_, D> {
         key: Option<&str>,
         body: &Map<String, Value>,
     ) -> Result<Value, ApiError> {
+        self.create_as(key, None, body).await
+    }
+
+    /// [`Self::create`], by `agent` for the caller when one is named.
+    async fn create_as(
+        &self,
+        key: Option<&str>,
+        agent: Option<&str>,
+        body: &Map<String, Value>,
+    ) -> Result<Value, ApiError> {
         self.caller.require(Role::Member)?;
         let key = key
             .filter(|key| valid_idempotency_key(key))
@@ -401,7 +416,7 @@ impl<D: Db> Writer<'_, D> {
             )
             .await
             .map_err(failed)?;
-        if self.add(&id, 0, &title, &page, None).await?.is_some() {
+        if self.add(&id, 0, &title, &page, agent).await?.is_some() {
             self.audit("idea.create", &id, json!({ "version": 1 }))
                 .await?;
         }

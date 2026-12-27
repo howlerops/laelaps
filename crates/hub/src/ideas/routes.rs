@@ -14,7 +14,8 @@ use futures_util::StreamExt;
 use serde_json::{Map, Value};
 
 use super::{
-    BODY_MAX_BYTES, SWITCH_VAR, Saved, Writer, ask, cloud, enabled, files, moments, readings,
+    BODY_MAX_BYTES, SWITCH_VAR, Saved, Writer, ask, cloud, detours, enabled, files, moments,
+    readings,
     readings_net, sketches, talks, thoughts, too_large, trash, uploads,
 };
 use crate::a2a::forward::{DEV_FIXTURES_HEADER, FILE_KEY_HEADER};
@@ -302,6 +303,21 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
                 writer
                     .ask(&threads, &clouds, links, id, key.as_deref(), &question)
                     .await
+            }
+            ("GET", ["", id, "detours"]) => detours::list(&db, &caller, id).await,
+            ("POST", ["", id, "detours"]) => {
+                ok = StatusCode::CREATED;
+                let key = header_of(&headers, "idempotency-key");
+                let page = body(req, READ_LIMIT, too_large).await?;
+                writer.go_off(id, key.as_deref(), None, &page).await
+            }
+            ("POST", ["", id, "detour"]) => {
+                let what = body(req, READ_LIMIT, too_large).await?;
+                writer.settle(id, &what).await
+            }
+            ("POST", ["", id, "detour", "back"]) => {
+                let what = body(req, READ_LIMIT, too_large).await?;
+                writer.bring_back(id, None, &what).await
             }
             ("GET", ["", id, "talks"]) => talks::list(&db, &caller, id).await,
             ("POST", ["", id, "talks"]) => {

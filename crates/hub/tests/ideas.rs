@@ -106,6 +106,49 @@ fn of_saves_at_the_same_moment_one_wins_and_every_wording_stays() {
 }
 
 #[test]
+fn a_detour_brings_words_back_while_others_save() {
+    let _hub = in_turn();
+    if !dev_fixtures() {
+        return;
+    }
+    let id = idea();
+    let detours = format!("/v1/ideas/{id}/detours");
+    let words = json!({ "title": "Prices", "body": "Ten a month?" });
+    let key = unique("idk", "detour");
+    let made = http("POST", &detours, true, Some(&key), Some(&words));
+    assert_eq!(made.status, 201, "{}", made.body);
+    let detour = made.json()["id"].as_str().expect("id").to_owned();
+    let listed = get("/v1/ideas").to_string();
+    assert!(!listed.contains(&detour) && listed.contains(&id));
+    let back = |path: &str, body: Value| {
+        let path = format!("/v1/ideas/{detour}/detour{path}");
+        http("POST", &path, true, None, Some(&body))
+    };
+    // Several parts at the same moment: each one that is answered with 200 is on the page.
+    let replies: Vec<Reply> = std::thread::scope(|scope| {
+        let sent: Vec<_> = (0..3)
+            .map(|n| scope.spawn(move || back("/back", json!({ "words": format!("Part {n}.") }))))
+            .collect();
+        sent.into_iter()
+            .map(|reply| reply.join().expect("back"))
+            .collect()
+    });
+    let page = get(&format!("/v1/ideas/{id}"));
+    let page = page["body"].as_str().expect("body");
+    assert!(page.starts_with("It makes apps.\n\n"), "{page}");
+    assert!(replies.iter().any(|reply| reply.status == 200));
+    for (n, reply) in replies.iter().enumerate() {
+        assert!([200, 409].contains(&reply.status), "{}", reply.body);
+        let there = page.matches(&format!("Part {n}.\n")).count();
+        assert_eq!(there, usize::from(reply.status == 200), "{page}");
+    }
+    let swapped = back("", json!({ "state": "main" }));
+    assert_eq!(swapped.status, 200, "{}", swapped.body);
+    assert_eq!(swapped.json()["detours"][0]["id"], id.as_str());
+    assert_eq!(get(&detours)["of"]["id"], detour.as_str());
+}
+
+#[test]
 fn only_a_person_of_the_org_opens_an_idea() {
     let _hub = in_turn();
     if !dev_fixtures() {

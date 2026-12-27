@@ -268,6 +268,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../../migrations/0065_workspace_credential_check.sql"),
     ),
     (
+        "0066_idea_detours.sql",
+        include_str!("../../migrations/0066_idea_detours.sql"),
+    ),
+    (
         "0067_idea_clouds.sql",
         include_str!("../../migrations/0067_idea_clouds.sql"),
     ),

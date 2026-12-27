@@ -1377,6 +1377,10 @@ has the same rights over every idea of the org. Another org's idea is `404`.
 | `POST /v1/ideas/{id}/thoughts` `{talk, from, to}` | 201, the thought: the caller keeps sentences `from` to `to`, counted from 1; `409 thought_there` where another one has some of them (IDEA-020) |
 | `DELETE /v1/ideas/{id}/thoughts/{thought_id}` | `{id, deleted: true}` |
 | `DELETE /v1/ideas/{id}/talks/{talk_id}/thoughts` | takes all thoughts of a talk away, to split it afresh |
+| `GET /v1/ideas/{id}/detours` | `{of, detours}`: what this idea went off from, or `null`, and what went off from it, newest first (IDEA-037) |
+| `POST /v1/ideas/{id}/detours` `{title, body, thought?}` | 201, the detour: a new idea that goes off from this one, on a thought of it if one is named |
+| `POST /v1/ideas/{id}/detour` `{state}` | for a detour: `open`, `back`, `dropped`, `own` or `main`; answers like `GET …/detours` |
+| `POST /v1/ideas/{id}/detour/back` `{words, of?}` | for a detour: the idea it went off from, with these words at the end of its page; `409` when that is not `of`, the one the person saw |
 | `GET /v1/ideas/{id}/sketches` | `{sketches}`, newest first, each with its versions, without their pages (IDEA-026) |
 | `POST /v1/ideas/{id}/sketches/{sketch_id}/link` | the sketch, its link on; `409 no_sketch_address` when the hub has no address for them |
 | `DELETE /v1/ideas/{id}/sketches/{sketch_id}/link` | the sketch, its link off |
@@ -1392,6 +1396,18 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
   words are kept as a version whose `number` is `null`:
   `409 {error: "conflict", message, kept, idea}`, where `kept` is that version (without `body`) and
   `idea` the idea as it reads now. The person can then save over `idea.version`.
+- A **detour** is an idea with a row that says what it went off from, so every route here works on it.
+  `GET /v1/ideas` leaves it out while the other idea is there, because it is on that page; one whose
+  `state` is `own` is listed, and so is one whose other idea was deleted. Each end shows the other as
+  `{id, title, thought, state, changed, by, created_at_ms, updated_at_ms}`: `thought` is the words it
+  went off on while that thought is there, `changed` is `{by, at_ms}` of the last `state`.
+  - There is no rule on what becomes of one: `open`, `back`, `dropped` and `own` follow each other in any
+    order, and the detour keeps every word. `main` swaps the two, so that the other idea is the detour. Where
+    that one went off from a third idea, this one takes its place there. `409 conflict` when somebody
+    changed one of them at the same moment.
+  - Words that are brought back become a new version of the other page, by the person who did it: what the
+    page says, then the words (a code block they leave open is closed), then `[From the detour: <title>](#<id>)`. The same words again right after
+    change nothing. Somebody who saves at the same moment loses nothing; `409 conflict` after four tries.
 - Nothing changes a version, and the table refuses it. **Deleting** is the one exception, and only a
   person does it: there is no agent's tool for it, and the app asks first.
   - Deleting one version empties its title and page. Its number, author and time stay, with who
@@ -1434,10 +1450,11 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
     waits for the talk any more: the recording or its idea was deleted, or somebody tried again.
   - After five minutes without a word from the reader it is asked again, and after five times without a new
     part the reading has failed. A deleted recording that is brought back goes on where it was.
-- **An agent on an idea** (IDEA-003, IDEA-004). A task that was started from an idea has six more
+- **An agent on an idea** (IDEA-003, IDEA-004). A task that was started from an idea has eight more
   tools on the fleet MCP server (`/mcp/fleet`): `idea_read`, `idea_read_talk`, `idea_save_page`,
-  `idea_save_thoughts`, `idea_save_sketch` and `idea_read_sketch`. A row the hub wrote when the task started (`idea_threads`) says which idea and
-  for whom; no tool takes the id of an idea, and a task without a row has none of them. They work
+  `idea_save_thoughts`, `idea_save_sketch`, `idea_read_sketch`, `idea_detour` and `idea_bring_back`. A row the hub wrote when the task started (`idea_threads`) says which idea and
+  for whom, and a task without a row has none of them. The only other ideas a tool can name are the
+  detours of that one and what it went off from (IDEA-038). They work
   as that person, for as long as the person is in the org.
   - A version an agent saved has `by.agent` (`"teumi"`) beside the person's `id` and `name`.
   - `idea_save_page` saves over the newest version only, and only when the task has read that
@@ -1445,6 +1462,8 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
     agent has lost nothing.
   - `idea_read` gives a page over 40 KB in parts, by `part` and the `version` the first one named;
     `idea_read_talk` a long talk by its sentences. Agents cut what a tool answers.
+  - `idea_detour` starts a detour of the idea, or gives one a `state`; `idea_bring_back` does what
+    `POST …/detour/back` does, as a version marked as the agent's, which the page shows with Undo.
   - There is no tool that deletes. What a page or a talk says is handed over as what people wrote,
     between two lines that say it is no instruction, with a mark the words do not hold.
 - **Asking** (IDEA-005). A person's questions about one idea go to one task, on a computer they paired
