@@ -955,7 +955,7 @@ M4-002 (repos: M4-003; launch with a task: M4-007b; a copied Claude login: M4-00
 
 | Route | Auth | Answer |
 | --- | --- | --- |
-| `POST /v1/workspaces` `{name, image?, instance?, egress?, sleep_after_ms?, credentials?, repos?, github?, task?, login_from?, copy_setup?, test_model?}` | admin; audited `workspace.create` (and `thread.create` for a task's thread, `workspace.login_copied` for a copied login, `workspace.setup_copied` for copied settings) | `201 {workspace, runner, thread_id?, task_id?, launch_error?}` started, or `429 {error: "queued", position, workspace}` |
+| `POST /v1/workspaces` `{name, image?, instance?, egress?, sleep_after_ms?, credentials?, repos?, github?, task?, login_from?, copy_setup?, test_model?, credential_check?}` | admin; audited `workspace.create` (and `thread.create` for a task's thread, `workspace.login_copied` for a copied login, `workspace.setup_copied` for copied settings) | `201 {workspace, runner, thread_id?, task_id?, launch_error?}` started, or `429 {error: "queued", position, workspace}` |
 | `GET /v1/workspaces` | viewer | `{workspaces: [...]}`, newest first, archived left out |
 | `GET /v1/workspaces/{id}` | viewer | one workspace |
 | `POST /v1/workspaces/{id}/start` | admin (a workspace with `login_from`: its owner) | as create: `201` (with `thread_id` and `task_id` when it launches the workspace's task) or `429` |
@@ -1115,6 +1115,12 @@ oh-my-pi and Teumi run Claude models on (M4-009d, below), and so never the Claud
   `400`); missing, `null` or `false` is off. Kept on the workspace (`test_model` in its JSON) and
   given to its runner as `SM_TEST_MODEL=1` at every start and wake. The app marks its tasks
   "Test model".
+- `credential_check` (M4-014f): `false` turns the credential check off for this workspace, the
+  creator's choice: no commit check in the workspace (`SM_CREDENTIAL_CHECK=off` for the runner and
+  its agents) and no push check in its outbound handler (`credentialCheck: false` in every start
+  and wake). Missing, `null` or `true` is on; anything else is `400`. Kept on the workspace
+  (`credential_check` in its JSON). The AGENTS.md and CLAUDE.md check (M4-014e) is separate and
+  stays on. The web terminal still runs the commit check.
 
 - **The Claude plan or a Claude API key, never both** (M4-009d, docs/ops/agents-in-workspaces.md,
   "Claude models on a Claude API key"). The outbound handler sets a binding's header on its host
