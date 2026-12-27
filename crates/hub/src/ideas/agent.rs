@@ -408,11 +408,17 @@ async fn detour(
     let detours = all["detours"].as_array().into_iter().flatten();
     match detours.clone().find(|detour| detour["id"] == id) {
         Some(detour) if detour["state"] == "open" => {}
-        there => {
-            let state = there.map_or("the main idea now", |detour| str_of(detour, "state"));
+        Some(detour) => {
             return Ok(format!(
-                "It is there already, from before, and nothing was started: the detour {id} is {state}. \
-                 To go on with it send its id with state open, or start another one with another title."
+                "It is there already, from before, and nothing was started: the detour {id} is {}. \
+                 To go on with it send its id with state open, or start another one with another title.",
+                str_of(detour, "state")
+            ));
+        }
+        None => {
+            return Ok(format!(
+                "Nothing was started: {id} was a detour of this page before, and somebody moved it since. \
+                 To start another one send another title."
             ));
         }
     }

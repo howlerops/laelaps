@@ -206,7 +206,7 @@ fn words_go_only_to_the_page_that_was_seen() {
     let w = World::new();
     let prices = go_off(&w, "Prices", "");
     let page = map(json!({ "title": "Yearly", "body": "" }));
-    let yearly = block_on(writer(&w.db, &w.ben, T0 + 2).go_off(&prices, Some("y"), &page));
+    let yearly = block_on(writer(&w.db, &w.ben, T0 + 2).go_off(&prices, Some("y"), None, &page));
     let yearly = yearly.expect("a detour")["id"].clone();
     let yearly = yearly.as_str().expect("id");
     settle(&w, yearly, "main").expect("main");
@@ -403,6 +403,25 @@ fn an_agent_starts_a_detour_settles_it_and_brings_words_back() {
     assert!(page(&w, &w.idea).0.contains("\n\nOr free.\n\n"));
     tool(&w, "th_2", "idea_detour", json!({ "state": "dropped" })).expect("left");
     assert_eq!(of(&w, &w.idea)["detours"][0]["state"], "dropped");
+}
+
+#[test]
+fn a_start_said_again_makes_no_ring_and_says_what_became_of_it() {
+    let w = World::new();
+    task(&w, &w.ann, "th_1");
+    let start = json!({ "title": "Prices", "body": "Ten a month?" });
+    tool(&w, "th_1", "idea_detour", start.clone()).expect("start");
+    let prices = of(&w, &w.idea)["detours"][0]["id"].clone();
+    let prices = prices.as_str().expect("id").to_owned();
+    settle(&w, &prices, "main").expect("main");
+    let yearly = go_off(&w, "Yearly", "");
+    settle(&w, &yearly, "main").expect("main");
+    // Yearly is of Prices now, and the first idea of Yearly.
+    let said = tool(&w, "th_1", "idea_detour", start).expect("again");
+    assert!(said.contains("Nothing was started"), "{said}");
+    assert!(!said.contains("state open"), "{said}");
+    assert_eq!(listed(&w), ["Prices"]);
+    assert_eq!(of(&w, &prices)["of"], Value::Null);
 }
 
 #[test]
