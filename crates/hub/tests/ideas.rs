@@ -747,6 +747,7 @@ fn a_file_of_200_mb_goes_on_after_the_connection_was_cut() {
     assert_eq!(status, 206, "{head}");
     let range = format!("content-range: bytes {from}-{}/{SIZE}", SIZE - 1);
     assert!(head.contains(&range), "{head}");
+    assert_eq!(part.len(), SIZE - from, "all of it from there on");
     assert!(part == bytes[from..], "the same from there on");
 
     // Taken away on its way: nothing of it stays.
