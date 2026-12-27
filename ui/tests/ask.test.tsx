@@ -523,6 +523,53 @@ test("a page opened again while its question is on its way asks nothing twice", 
   await app.waitFor("id:ask-fresh");
 });
 
+test("Show me pressed while a question is on its way goes after it", async () => {
+  const reply = { status: 202, delay: 1500, body: { thread_id: "th_1", task_id: "tk_1", computer: inCloud } };
+  const app = await start(signedIn(network({ body: { thread_id: "th_1", computer: inCloud, computers: [], cloud: inCloud.id } }, reply), true), "phone");
+  await app.waitFor("id:ask-fresh");
+  await app.type("id:ask-text", "Hi");
+  await app.press("id:ask-send");
+  await app.waitUntil(() => asks(app).length === 1);
+  await app.press("id:back");
+  await app.waitFor("id:sketch-show");
+  await app.press("id:sketch-show");
+  await app.waitUntil(() => asks(app).length === 2);
+  expect(JSON.parse(asks(app)[1]!.body!).text).toBe("Show me");
+});
+
+test("a page opened again gets the way on when its question fails", async () => {
+  const no = { status: 409, delay: 1500, body: { error: "invalid_state", message: "no" } };
+  const app = await start(signedIn(network({ body: { thread_id: null, computer: null, computers: [], cloud: null } }, no), true), "wide");
+  await app.press("id:ask-cloud");
+  await app.waitFor("text:Ready to answer from the cloud");
+  await app.type("id:ask-text", "Hi");
+  await app.press("id:ask-send");
+  await app.waitUntil(() => asks(app).length === 1);
+  await app.press("id:back");
+  await app.press("id:idea-id_1");
+  await app.waitFor("text:Your question is on its way…");
+  await app.waitFor("id:ask-signin-again");
+});
+
+test("a new conversation whose answer was lost is asked for again as the same one", async () => {
+  const app = await start(signedIn(network({ body: { thread_id: "th_1", computer: mac, computers: [mac], cloud: null } }, { status: 502, body: { error: "x", message: "x" } }), true), "wide");
+  await app.waitFor("id:ask-fresh");
+  await app.press("id:ask-fresh");
+  await app.type("id:ask-text", "Hi");
+  await app.press("id:ask-send");
+  await app.waitUntil(() => asks(app).length === 1);
+  await app.waitFor("id:ask-note");
+  await app.press("id:back");
+  await app.press("id:idea-id_1");
+  await app.waitUntil(() => app.value("id:ask-text") === "Hi");
+  await app.waitFor("id:ask-empty");
+  await app.press("id:ask-send");
+  await app.waitUntil(() => asks(app).length === 2);
+  const keys = asks(app).map((r) => Object.entries(r.headers ?? {}).find(([name]) => name.toLowerCase() === "idempotency-key")?.[1]);
+  expect(keys[1]).toBe(keys[0]);
+  expect(JSON.parse(asks(app)[1]!.body!).fresh).toBe(true);
+});
+
 test("the same question after a lost answer is one question, also from the page opened again", async () => {
   const app = await start(signedIn(network({ body: { thread_id: null, computer: mac, computers: [mac], cloud: null } }, { status: 502, body: { error: "x", message: "x" } }), true), "wide");
   await app.waitFor("id:ask-panel");

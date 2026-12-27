@@ -412,10 +412,19 @@ fn two_questions_at_once_make_or_start_one_workspace() {
         (cloud.workspace_id, 1)
     );
 
+    // The try after a cut-off start fails too: the one after that still looks whether it runs.
+    block_on(object.stop(StopRequest {})).expect("stop");
+    sky.w.db.exec(&turn);
+    let replaces = sky.cloud(ann).machine_id;
+    let bad = json!({ "text": "Hi", "machine_id": "cloud", "replaces": replaces });
+    block_on(sky.asking(ann, "idk_8", bad, until + 1)).expect_err("nothing to copy");
+    block_on(sky.asking(ann, "idk_9", first(), until + 2)).expect("started over");
+    assert_eq!(object.starts(), starts + 2);
+
     // Cut off after it had started: nothing is lost, and the turn is free again.
     sky.w.db.exec(&turn);
-    block_on(sky.asking(ann, "idk_7", first(), until + 2)).expect("there");
-    assert_eq!(object.starts(), starts + 1);
+    block_on(sky.asking(ann, "idk_7", first(), until + 3)).expect("there");
+    assert_eq!(object.starts(), starts + 2);
     let turns = sky.sql("SELECT busy_until_ms FROM idea_clouds");
     assert_eq!(turns[0]["busy_until_ms"], 0);
 }
@@ -428,7 +437,8 @@ fn one_whose_sign_in_cannot_be_copied_says_so_and_takes_another() {
     let cloud = sky.cloud(ann);
     sky.stop(&cloud.workspace_id, false);
     sky.workspace(&cloud.workspace_id).find_no_login(true);
-    let out = sky.ask(ann, "idk_2", first()).expect_err("signed out");
+    let nowhere = json!({ "text": "Hi", "machine_id": "cloud" });
+    let out = sky.ask(ann, "idk_2", nowhere).expect_err("signed out");
     assert_eq!((out.status, out.code), (409, "invalid_state"));
     // Signed in again where it was: it starts.
     sky.workspace(&cloud.workspace_id).find_no_login(false);
@@ -440,7 +450,16 @@ fn one_whose_sign_in_cannot_be_copied_says_so_and_takes_another() {
     sky.home(ann, "ws_home2");
     let other = json!({ "text": "Hi", "machine_id": "cloud", "login_from": "ws_home2" });
     sky.ask(ann, "idk_3", other).expect("another");
-    assert_ne!(sky.cloud(ann).workspace_id, cloud.workspace_id);
+    let next = sky.cloud(ann);
+    assert_ne!(next.workspace_id, cloud.workspace_id);
+    assert_eq!(sky.active(), 1);
+    // The same place, with other kinds of sign-in than the workspace was made with: a new one copies
+    // what is there now, instead of the same refusal for good.
+    sky.stop(&next.workspace_id, false);
+    sky.workspace(&next.workspace_id).find_no_login(true);
+    let same = json!({ "text": "Hi", "machine_id": "cloud", "login_from": "ws_home2" });
+    sky.ask(ann, "idk_4", same).expect("a new one");
+    assert_ne!(sky.cloud(ann).workspace_id, next.workspace_id);
     assert_eq!(sky.active(), 1);
 }
 

@@ -116,6 +116,9 @@ pub struct Starter<'a, D, M, F> {
     pub request_id: &'a str,
 }
 
+/// A turn that is over for everybody, and still says that a start may have been cut off.
+const CUT_OFF: i64 = 1;
+
 fn starting() -> ApiError {
     ApiError::new(
         409,
@@ -144,14 +147,16 @@ where
             cut_off = cloud.busy_until_ms != 0;
             if self.ready(&cloud, wants, cut_off).await? {
                 if cut_off {
-                    self.leave(cloud.busy_until_ms).await?;
+                    self.leave(cloud.busy_until_ms, 0).await?;
                 }
                 return Ok(cloud.machine_id);
             }
         }
         let until = self.take().await?;
         let up = self.bring(wants, cut_off, until).await;
-        self.leave(until).await?;
+        // Whether its machine was ever started is still not known then: the next question looks again.
+        let unsure = cut_off && up.is_err();
+        self.leave(until, if unsure { CUT_OFF } else { 0 }).await?;
         up
     }
 }
@@ -210,10 +215,11 @@ where
         }
     }
 
-    async fn leave(&self, until: i64) -> Result<(), ApiError> {
-        let sql = "UPDATE idea_clouds SET busy_until_ms = 0 \
+    async fn leave(&self, until: i64, now: i64) -> Result<(), ApiError> {
+        let sql = "UPDATE idea_clouds SET busy_until_ms = ? \
              WHERE org_id = ? AND user_id = ? AND busy_until_ms = ?";
         let params = [
+            now.into(),
             self.caller.org_id.as_str().into(),
             self.caller.user_id.as_str().into(),
             until.into(),
@@ -270,12 +276,12 @@ where
                     // Somebody started it from its own page meanwhile.
                     return Err(starting());
                 }
-                // The workspace its sign-in comes from is there, and is signed out or stopped.
-                match &wants.login_from {
-                    Some(other) if Some(other) != cloud.login_from.as_ref() => {
-                        self.replace(&cloud, wants, until).await
-                    }
-                    _ => Err(error),
+                // What it copies is not there any more, or it runs although it is written down as stopped.
+                // Stopped, it holds nothing to lose, so one with the sign-ins there are now takes its
+                // place. Nothing is stopped before those are found.
+                match wants.login_from {
+                    Some(_) => self.replace(&cloud, wants, until).await,
+                    None => Err(error),
                 }
             }
             started => started,

@@ -109,7 +109,8 @@ export function Ask(props: { idea: Idea; onChanged: () => void }) {
   // A trip to the sign-in comes back to the same choice. Anywhere else, the conversation there is
   // stands again.
   cleanup(() => {
-    const away = untracked(unmade);
+    // A question whose answer was lost is asked again as the same one, at the same place.
+    const away = untracked(unmade) || !!keptNext(props.idea.id).asked;
     keepNext(props.idea.id, { place: untracked(place), fresh: away && fresh, replaces: away ? untracked(replaces) : "" });
   });
   const down = () => scroller?.scrollTo?.({ y: 1e7, animated: true });
@@ -128,14 +129,14 @@ export function Ask(props: { idea: Idea; onChanged: () => void }) {
     asked = same;
     keepNext(props.idea.id, { key, asked });
     busy.set(true);
-    let end = (_why: string) => {};
-    setGoing(props.idea.id, { shown, end: new Promise((done) => (end = done)) });
-    const over = (why = "") => {
+    const cloud = inCloud();
+    let end = (_with: { error: unknown } | null) => {};
+    setGoing(props.idea.id, { shown, cloud, end: new Promise((done) => (end = done)) });
+    const over = (failed: { error: unknown } | null = null) => {
       setGoing(props.idea.id, null);
-      end(why);
+      end(failed);
     };
     note.set(unmade() ? "Starting your cloud computer. The first time takes about half a minute." : "");
-    const cloud = inCloud();
     const before = fresh || dead || lost() ? null : thread();
     try {
       const answer = await askIdea(props.idea.id, what, key, fresh || dead, where());
@@ -168,16 +169,19 @@ export function Ask(props: { idea: Idea; onChanged: () => void }) {
       over();
       return true;
     } catch (error) {
-      over(askFailure(error, cloud));
-      if (alive) note.set(askFailure(error, cloud));
-      if (cloud && error instanceof ApiError && ["no_sign_in", "invalid_state"].includes(error.code)) {
-        signedOut.set(true);
-      }
-      if (cloud && alive && error instanceof ApiError && ["no_agent", "old_runner", "old_agent"].includes(error.code)) renew();
+      over({ error });
+      if (alive) refused(error, cloud);
       void look();
     }
     busy.set(false);
     return false;
+  };
+  /** Why a question did not go, and the way on where there is one. */
+  const refused = (error: unknown, cloud: boolean) => {
+    note.set(askFailure(error, cloud));
+    if (!cloud || !(error instanceof ApiError)) return;
+    if (["no_sign_in", "invalid_state"].includes(error.code)) signedOut.set(true);
+    if (["no_agent", "old_runner", "old_agent"].includes(error.code)) renew();
   };
   // Asked before this page was closed and opened again, and still on its way.
   const before = goingNow(props.idea.id);
@@ -185,12 +189,14 @@ export function Ask(props: { idea: Idea; onChanged: () => void }) {
     busy.set(true);
     sent.set(before.shown);
     note.set("Your question is on its way…");
-    void before.end.then((why) => {
+    void before.end.then((failed) => {
       if (!alive) return;
       busy.set(false);
-      note.set(why);
-      if (why) sent.set("");
-      else {
+      note.set("");
+      if (failed) {
+        sent.set("");
+        refused(failed.error, before.cloud);
+      } else {
         fresh = false;
         replaces.set("");
         place.set("");
@@ -237,8 +243,8 @@ export function Ask(props: { idea: Idea; onChanged: () => void }) {
   };
   effect(() => {
     const now = handed();
-    // What is sent at once waits until it is known where it can go.
-    if (!now || now.idea !== props.idea.id || (("say" in now || "split" in now) && !state())) return;
+    // What is sent at once waits until it is known where it can go, and for the question before it.
+    if (!now || now.idea !== props.idea.id || (("say" in now || "split" in now) && (!state() || busy()))) return;
     untracked(() => {
       handed.set(null);
       if ("about" in now) text.set(`${text().trim() ? `${text().trimEnd()}\n` : ""}About “${now.about}”: `);

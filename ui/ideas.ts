@@ -247,9 +247,9 @@ export type Next = { place: string; fresh: boolean; replaces: string; key: strin
 const next = new Map<string, Next>();
 export const keptNext = (id: string): Next => next.get(typedKey(id)) ?? { place: "", fresh: false, replaces: "", key: "", asked: "" };
 export const keepNext = (id: string, now: Partial<Next>) => void next.set(typedKey(id), { ...keptNext(id), ...now });
-/** A question on its way, for a page that is closed and opened meanwhile: how it reads, and in the end
- * nothing when it went, or why it did not. */
-export type Going = { shown: string; end: Promise<string> };
+/** A question on its way, for a page that is closed and opened meanwhile: how it reads, whether it goes to
+ * the cloud, and in the end null when it went, or what went wrong. */
+export type Going = { shown: string; cloud: boolean; end: Promise<{ error: unknown } | null> };
 const going = new Map<string, Going>();
 export const goingNow = (id: string) => going.get(typedKey(id));
 export const setGoing = (id: string, now: Going | null) => void (now ? going.set(typedKey(id), now) : going.delete(typedKey(id)));
