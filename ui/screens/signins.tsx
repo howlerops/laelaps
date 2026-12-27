@@ -35,7 +35,7 @@ import {
 import { githubLine, listGithubRepos, partialInstallations, type RepoList, repoListFailure } from "../repos";
 import type { Status } from "../status";
 import { cloud, computer, go, LAST_LOGIN_KEY, type SigninBack } from "../store";
-import { draft, formOf, keepForm } from "./draft";
+import { draft, formOf } from "./draft";
 
 /** The New task form kept in storage for a GitHub connect (a full-page trip), M7-012c. */
 export const DRAFT_KEY = "laelaps.workspaces.draft";
@@ -166,6 +166,7 @@ export function useSignins(back: SigninBack, onRepos?: (repos: RepoList) => void
     githubNote.set("");
     linkNote.set("");
     void (async () => {
+      if (back === "new-workspace") await draft.files.settled();
       if (back === "new-workspace") await Storage.setItem(DRAFT_KEY, writeDraft(formOf(), Date.now()));
       try {
         await startGithub(hub() ?? "", true, { selectAccount: accounts().length > 0, back });
@@ -268,7 +269,6 @@ export function useSignins(back: SigninBack, onRepos?: (repos: RepoList) => void
       }
       if (!alive) return;
       pendingSignin = { id: target.workspace_id, kind };
-      if (back === "new-workspace") keepForm();
       go({ name: "terminal", id: target.workspace_id, program: SIGNIN_PROGRAM[kind], back });
     } catch (error) {
       stop(failure(error) || "Could not start the sign-in. Try again.");

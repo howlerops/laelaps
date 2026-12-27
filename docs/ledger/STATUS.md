@@ -2,7 +2,7 @@
 
 _Rewritten by `scripts/ledger-status.py` on every ledger commit._
 
-done 355/423 (61 dropped) · in-flight M4-001c, M4-008b, M4-008c, M2-003g, UX-001, UX-002, UX-003, UX-005, M7-016, UX-004, UX-006, UX-006b, UX-006c, UX-006e, M4-001h, M0-011d, M1A-017c, M4-014e, M7-017, M1A-018d, M7-018, M4-014f · blocked 7 (human: M0-014, M0-020, M2B-020, M6-002, M2-003h, M7-005a) · attempts 179/400
+done 355/424 (61 dropped) · in-flight M4-001c, M4-008b, M4-008c, M2-003g, UX-001, UX-002, UX-003, UX-005, M7-016, UX-004, UX-006, UX-006b, UX-006c, UX-006e, M4-001h, M0-011d, M1A-017c, M4-014e, M7-017, M1A-018d, M7-018, M7-019, M4-014f · blocked 7 (human: M0-014, M0-020, M2B-020, M6-002, M2-003h, M7-005a) · attempts 179/400
 
 Goal **cloud-only** (docs/goals/cloud-only.md): M4-002 ✓ → M1A-010 ✓ → M4-004 todo → M1A-010b ✓ → M4-003 ✓ → M6-001 ✓ → M6-001b ✓ → M1A-012 ✓ → M1A-011 todo → M4-008b review → M4-008c review → M4-007b ✓ → M7-012a ✓ → M4-009a ✓ → M4-009b ✓ → M4-009c ✓ → M7-012 todo
 
@@ -14,7 +14,7 @@ Goal **cloud-only** (docs/goals/cloud-only.md): M4-002 ✓ → M1A-010 ✓ → M
 | P1 | 37 | 37 | 0 |
 | P2 | 81 | 78 | 0 |
 | P3 | 69 | 68 | 1 |
-| P4 | 152 | 113 | 21 |
+| P4 | 153 | 113 | 22 |
 | P5 | 36 | 28 | 0 |
 | P6 | 28 | 14 | 0 |
 | P7 | 8 | 5 | 0 |
@@ -75,6 +75,7 @@ Goal **cloud-only** (docs/goals/cloud-only.md): M4-002 ✓ → M1A-010 ✓ → M
 | M7-017 | worker | rust | in_progress | A test-model task: the whole cloud path (start, write, commit, draft PR, sleep, wake, delete) with no model, marked as a test |
 | M1A-018d | worker | rust | in_progress | Teumi 0.1.20 in the image, and the AGENTS.md cases against a real Teumi playing a script |
 | M7-018 | worker | ui | in_progress | A task's page always names its step, with a time limit for each and a way to try again |
+| M7-019 | worker | ui | in_progress | The home's box starts a task by itself, with photos and files; the full form is a button away |
 | M4-014f | worker | rust | in_progress | The credential check's off switch: on by default, the workspace creator can turn it off |
 
 ## P5 open items
