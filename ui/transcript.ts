@@ -182,8 +182,38 @@ function message(t: Transcript, kind: string, e: E, env: Envelope, phase: "start
   if (phase === "start") upsert(t, kind, key, env, { role: str(e.role) ?? kind, text: "", open: true });
   else if (phase === "content") {
     const at = t.items.find((item) => item.id === `${kind}:${key}`);
-    upsert(t, kind, key, env, { text: (at?.text ?? "") + (str(e.delta) ?? ""), open: at?.open ?? true });
+    upsert(t, kind, key, env, { text: joinText(at?.text ?? "", str(e.delta) ?? ""), open: at?.open ?? true });
   } else upsert(t, kind, key, env, { open: false });
+}
+
+/** Adds a streamed piece to a message. An agent that sends two of its messages as one stream
+ * (Teumi does, Dec 27: "…on the Actions page.Not finished: …") starts the second right after the
+ * first's last stop with a capital and no space; a piece of one sentence always brings its own
+ * space. Such a start begins a new paragraph. */
+export function joinText(before: string, piece: string): string {
+  if (/[.!?:]$/.test(before) && /^[A-Z]/.test(piece) && !/\b(?:e\.g|i\.e|etc|vs|Mr|Dr|St)\.$/.test(before)) {
+    return `${before}\n\n${piece}`;
+  }
+  return before + piece;
+}
+
+/** Why a repo's work was not pushed or got no pull request, in plain words. */
+function prFailedText(repo: string, value: E): string {
+  if (str(value.code) === "ci_files") {
+    const branch = str(value.branch);
+    const saved = branch ? `on its branch ${branch}` : "in its branch";
+    return `GitHub didn't let Laelaps change CI files (.github/workflows) in ${repo}, so nothing was pushed. The work is saved in this task's copy ${saved}. To push the rest, ask the agent to take the CI file out of its commit.`;
+  }
+  return `Couldn't push to ${repo} or open its pull request: ${str(value.reason) ?? "unknown error"}`;
+}
+
+/** The repo whose work the last run could not push (a `pr_failed` after it), if any: the task is
+ * not done, and its page says so (Dec 27: a refused push showed "Done"). */
+export function notPushed(t: Transcript): string | undefined {
+  const run = t.items.filter((item) => item.kind === "run").at(-1);
+  if (!run) return undefined;
+  const failed = t.items.find((item) => item.kind === "note" && item.id.startsWith("note:pr:") && item.status === "error" && (item.seq ?? 0) > (run.seq ?? 0));
+  return failed ? (failed.key?.split(":")[1] ?? "the repo") : undefined;
 }
 
 /** An agent may number its steps from one again for every question (Teumi does): the step of an earlier
@@ -409,7 +439,7 @@ export function apply(t: Transcript, env: Envelope): boolean {
       const value = (e.value ?? {}) as E;
       const repo = str(value.repo) ?? "the repo";
       if (e.name === "pr_unchanged") upsert(t, "note", `pr:${repo}:${env.seq}`, env, { text: `No files changed in ${repo}, so there's no pull request.` });
-      if (e.name === "pr_failed") upsert(t, "note", `pr:${repo}:${env.seq}`, env, { text: `Couldn't open a pull request for ${repo}: ${str(value.reason) ?? "unknown error"}`, status: "error" });
+      if (e.name === "pr_failed") upsert(t, "note", `pr:${repo}:${env.seq}`, env, { text: prFailedText(repo, value), status: "error" });
       // M1A-018c: the agent asked something Laelaps could not read; its step got a no.
       if (e.name === "question_withdrawn") {
         upsert(t, "note", `withdrawn:${env.seq}`, env, {
