@@ -16,7 +16,7 @@
 //!    resume token it went to sleep with.
 //!
 //! It passes when the second task starts and finishes on the woken runner and the hub's task
-//! index reads it as done, which is what the phone's task list shows.
+//! index no longer reads it as running, which is what the phone's task list shows.
 
 use super::stack;
 use std::ffi::OsString;
@@ -221,8 +221,9 @@ async fn exercise(base: &str, work: &TempDir) -> Result<()> {
         println!("{machine_id} is online again");
         wait_for_task(&mut subscription, "tk_second").await?;
         println!("tk_second started and finished on the woken runner");
-        wait_index(&api, &thread, "done").await?;
-        println!("the task list reads {thread} as done");
+        // A thread whose task ended reads idle in the list (`tasks::query::api_status`).
+        wait_index(&api, &thread, "idle").await?;
+        println!("the task list reads {thread} as idle, not running");
         Ok::<_, anyhow::Error>(())
     }
     .await;
@@ -293,8 +294,8 @@ async fn wait_presence(api: &str, machine_id: &str, presence: &str) -> Result<()
             .context("machines answer")?;
         let now = body["machines"]
             .as_array()
-            .and_then(|rows| rows.iter().find(|row| row["id"] == machine_id))
-            .map(|row| row["presence"].clone());
+            .and_then(|rows| rows.iter().find(|row| row["machine_id"] == machine_id))
+            .map(|row| row["presence"]["state"].clone());
         if now.as_ref().and_then(Value::as_str) == Some(presence) {
             return Ok(());
         }
