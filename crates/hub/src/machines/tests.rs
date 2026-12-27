@@ -1451,6 +1451,107 @@ fn a_failed_command_fails_its_task() {
     assert_eq!(error["run_id"], appended[appended.len() - 2].2["run_id"]);
 }
 
+/// The wake trace's rows in the fake host: `(action, detail)` of the `machine.*` and `task.*`
+/// entries.
+fn traced(world: &World) -> Vec<(String, Value)> {
+    world
+        .host
+        .audits
+        .borrow()
+        .iter()
+        .filter_map(|a| {
+            let action = a["action"].as_str()?.to_owned();
+            (action.starts_with("machine.") || action.starts_with("task."))
+                .then(|| (action, a["detail"].clone()))
+        })
+        .collect()
+}
+
+#[test]
+fn a_sandbox_machine_traces_a_message_from_its_hello_to_its_run_end_with_ids_only() {
+    let world = new_world();
+    world
+        .core
+        .borrow_mut()
+        .set_workspace(Some("ws_1"))
+        .expect("workspace");
+    let mut runner = Runner::new();
+    // A message while the workspace sleeps, then the wake's hello.
+    world.push(&mut runner, vec![prompt(1)], false, NOW);
+    let conn = world.connect(&mut runner, NOW + 1);
+    world.ack_down(conn, &mut runner, NOW + 2);
+    let run = |event: Value| {
+        json!({
+            "v": 1, "seq": 0, "thread_id": THREAD, "task_id": "tk_1", "run_id": "run_1",
+            "ts": format_timestamp(NOW), "event": event,
+        })
+    };
+    runner.event_value(run(json!({"type": "RunStarted", "reason": "prompt"})));
+    runner.event(THREAD, "the reply's words");
+    runner.event_value(run(
+        json!({"type": "RunFinished", "outcome": {"type": "success"}}),
+    ));
+    world.pump_up(conn, &mut runner, NOW + 3);
+
+    let rows = traced(&world);
+    let actions: Vec<&str> = rows.iter().map(|(a, _)| a.as_str()).collect();
+    assert_eq!(
+        actions,
+        [
+            "machine.hello",
+            "machine.command_sent",
+            "machine.commands_acked",
+            "task.run_started",
+            "task.run_ended"
+        ]
+    );
+    assert_eq!(rows[0].1["resumed"], false);
+    assert_eq!(rows[1].1["task_id"], "tk_1");
+    assert_eq!(rows[1].1["kind"], "prompt");
+    assert_eq!(rows[1].1["seq"], 1);
+    assert_eq!(rows[2].1["count"], 1);
+    assert_eq!(rows[4].1["outcome"], "success");
+    for (_, detail) in &rows {
+        assert_eq!(detail["machine_id"], MACHINE);
+        let text = detail.to_string();
+        assert!(
+            !text.contains("prompt 1") && !text.contains("the reply's words"),
+            "no message or reply in the trace: {text}"
+        );
+    }
+
+    // A refused message: its code, never its message.
+    world.push(&mut runner, vec![prompt(1), prompt(2)], false, NOW + 4);
+    world.ack_down(conn, &mut runner, NOW + 5);
+    let result = Frame::CommandResult {
+        seq: 4,
+        event_id: "evt_cr2".to_owned(),
+        idempotency_key: "idk_2".to_owned(),
+        ok: false,
+        code: CommandErrorCode::UnknownThread,
+        message: "unknown thread /home/runner/.sm/secret-path".to_owned(),
+    };
+    world.frame(conn, &mut runner, &result, NOW + 6);
+    let rows = traced(&world);
+    let refused = rows
+        .iter()
+        .find(|(a, _)| a == "machine.command_refused")
+        .expect("refused");
+    assert_eq!(refused.1["task_id"], "tk_2");
+    assert_eq!(refused.1["code"], "unknown_thread");
+    assert!(!refused.1.to_string().contains("secret-path"));
+}
+
+#[test]
+fn a_machine_that_is_not_a_sandbox_is_not_traced() {
+    let world = new_world();
+    let mut runner = Runner::new();
+    let conn = world.connect(&mut runner, NOW);
+    world.push(&mut runner, vec![prompt(1)], false, NOW);
+    world.ack_down(conn, &mut runner, NOW);
+    assert!(traced(&world).is_empty());
+}
+
 // ---- down stream -------------------------------------------------------------------------
 
 #[test]
