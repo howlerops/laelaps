@@ -1380,7 +1380,7 @@ has the same rights over every idea of the org. Another org's idea is `404`.
 | `GET /v1/ideas/{id}/detours` | `{of, detours}`: what this idea went off from, or `null`, and what went off from it, newest first (IDEA-037) |
 | `POST /v1/ideas/{id}/detours` `{title, body, thought?}` | 201, the detour: a new idea that goes off from this one, on a thought of it if one is named |
 | `POST /v1/ideas/{id}/detour` `{state}` | for a detour: `open`, `back`, `dropped`, `own` or `main`; answers like `GET …/detours` |
-| `POST /v1/ideas/{id}/detour/back` `{words}` | for a detour: the idea it went off from, with these words at the end of its page |
+| `POST /v1/ideas/{id}/detour/back` `{words, of?}` | for a detour: the idea it went off from, with these words at the end of its page; `409` when that is not `of`, the one the person saw |
 | `GET /v1/ideas/{id}/sketches` | `{sketches}`, newest first, each with its versions, without their pages (IDEA-026) |
 | `POST /v1/ideas/{id}/sketches/{sketch_id}/link` | the sketch, its link on; `409 no_sketch_address` when the hub has no address for them |
 | `DELETE /v1/ideas/{id}/sketches/{sketch_id}/link` | the sketch, its link off |

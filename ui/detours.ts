@@ -33,8 +33,8 @@ export const listDetours = async (id: string): Promise<Detours> => {
 export const goOff = (id: string, title: string, key: string, from?: { thought: string; words: string }) =>
   request<Idea>("POST", at(id, "/detours"), { body: { title, body: from ? quote(from.words) : "", ...(from ? { thought: from.thought } : {}) }, key });
 export const settleDetour = (id: string, state: DetourState | "main") => request<Detours>("POST", at(id, "/detour"), { body: { state } });
-/** Answers the page the words went to. */
-export const bringBack = (id: string, words: string) => request<Idea>("POST", at(id, "/detour/back"), { body: { words } });
+/** Answers the page the words went to, which is `of` or none. */
+export const bringBack = (id: string, words: string, of: string) => request<Idea>("POST", at(id, "/detour/back"), { body: { words, of } });
 
 /** Where back goes from the idea on the screen: a detour is on the page of its idea. */
 export const backFromIdea = signal<Route>({ name: "ideas" });
@@ -67,6 +67,7 @@ export function partsOf(body: string): string[] {
   const parts: string[] = [];
   let now: string[] = [];
   let fence = "";
+  let quoted = false;
   const end = () => {
     if (now.some((line) => line.trim())) {
       const words = now.join("\n");
@@ -77,14 +78,17 @@ export function partsOf(body: string): string[] {
     now = [];
   };
   for (const line of body.split(/\r?\n/)) {
+    // A code block in a quote ends with the quote.
+    if (quoted && !/^\s*>/.test(line)) fence = "";
     if (fence) {
       now.push(line);
-      const mark = line.trim();
+      const mark = (quoted ? line.replace(/^\s*(?:>\s*)+/, "") : line).trim();
       if (mark.length >= fence.length && mark === fence[0].repeat(mark.length)) fence = "";
     } else if (!line.trim()) end();
     else {
       now.push(line);
       fence = fenceOf(line);
+      quoted = !!fence && /^\s*>/.test(line);
     }
   }
   end();

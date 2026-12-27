@@ -456,6 +456,25 @@ test("a person's keys.json gives an action other keys", async () => {
   await app.waitFor("id:idea-writer");
 });
 
+test("a person's own command with the name of an action and no keys has none, and one that can't run here leaves them", async () => {
+  const at = hub({ title: "Inbox", body: "One." });
+  const run = (what: object) => ({ version: 1, keys: { palette: "mod+p" }, commands: [{ id: "edit-page", title: "Mine", run: what }] });
+  const withProfile = (profile: object) => start({ ...at.network, [`GET ${HUB}/v1/ui/profile`]: { headers: { etag: '"e1"' }, body: { version: 1, etag: "e1", updated_at_ms: 1, profile } } } as never);
+  const ready = async (app: Awaited<ReturnType<typeof start>>) => {
+    await toIdea(app);
+    await app.waitFor("id:idea-write");
+    await app.waitUntil(() => app.texts().some((t) => /^(⌘|⌃|Ctrl\+)P$/.test(t)));
+    await app.keyboard.press("e");
+  };
+  const theirs = await withProfile(run({ prompt: "Edit it." }));
+  await ready(theirs);
+  expect(theirs.shows("id:idea-writer")).toBe(false);
+  expect(theirs.shows("text:Open a session first.")).toBe(false);
+  const elsewhere = await withProfile(run({ sm: ["status"] }));
+  await ready(elsewhere);
+  await elsewhere.waitFor("id:idea-writer");
+});
+
 test("a person's own command with the name of an action keeps its keys", async () => {
   const at = hub({ title: "Inbox", body: "One." });
   const profile = { version: 1, keys: { palette: "mod+p", "command:edit-page": "w" }, commands: [{ id: "edit-page", title: "Edit with my prompt", run: { prompt: "Edit it." } }] };

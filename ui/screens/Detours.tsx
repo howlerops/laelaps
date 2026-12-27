@@ -190,9 +190,9 @@ export function BringBack(props: { idea: Idea; of: Detour }) {
     busy.set(true);
     note.set("");
     try {
-      await bringBack(props.idea.id, picked().join("\n\n"));
+      const { id } = await bringBack(props.idea.id, picked().join("\n\n"), props.of.id);
       toast("It's on the page");
-      if (here()) go({ name: "idea", id: props.of.id });
+      if (here()) go({ name: "idea", id });
     } catch (error) {
       note.set(detourFailure(error));
     }

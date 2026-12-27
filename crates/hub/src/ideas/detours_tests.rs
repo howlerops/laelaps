@@ -189,6 +189,37 @@ fn a_detour_of_a_detour_takes_its_place() {
 }
 
 #[test]
+fn a_late_retry_of_a_start_makes_no_ring() {
+    let w = World::new();
+    let prices = go_off(&w, "Prices", "");
+    settle(&w, &prices, "main").expect("main");
+    let yearly = go_off(&w, "Yearly", "");
+    settle(&w, &yearly, "main").expect("main");
+    // Yearly is of Prices now, and the first idea of Yearly.
+    assert_eq!(go_off(&w, "Prices", ""), prices);
+    assert_eq!(listed(&w), ["Prices"]);
+    assert_eq!(of(&w, &prices)["of"], Value::Null);
+}
+
+#[test]
+fn words_go_only_to_the_page_that_was_seen() {
+    let w = World::new();
+    let prices = go_off(&w, "Prices", "");
+    let page = map(json!({ "title": "Yearly", "body": "" }));
+    let yearly = block_on(writer(&w.db, &w.ben, T0 + 2).go_off(&prices, Some("y"), &page));
+    let yearly = yearly.expect("a detour")["id"].clone();
+    let yearly = yearly.as_str().expect("id");
+    settle(&w, yearly, "main").expect("main");
+    let bring = |of: &str| {
+        let body = map(json!({ "words": "Two months free.", "of": of }));
+        block_on(writer(&w.db, &w.ann, T0 + 9).bring_back(yearly, None, &body))
+    };
+    let out = bring(&prices).expect_err("it is on another page");
+    assert_eq!((out.status, out.code), (409, "conflict"));
+    assert_eq!(bring(&w.idea).expect("back")["id"], json!(w.idea));
+}
+
+#[test]
 fn an_idea_of_its_own_stays_one_when_something_is_taken_from_it() {
     let w = World::new();
     let id = go_off(&w, "Prices", "Ten a month?");
