@@ -10,7 +10,7 @@ import {
   type StartOpts,
 } from "./port";
 import type { PortTerminal, TerminalOpts } from "./terminal";
-import { CODEX_AUTH_FILE, type BackupHandle, type InstanceType, type StartMode } from "./types";
+import { CODEX_AUTH_FILE, type BackupHandle, type InstanceType, type StartMode, WAKE_OWNERS_SCRIPT } from "./types";
 
 export type FakeOp =
   | "start"
@@ -165,10 +165,12 @@ export class FakeSandbox implements SandboxPort {
       case "test":
         return { exitCode: this.files.has(args.at(-1) ?? "") ? 0 : 1, stdout: "", stderr: "" };
       case "sh": {
-        this.scripts.push(args.at(-1) ?? "");
+        const script = args.at(-1) ?? "";
+        this.scripts.push(script);
         const exitCode = this.shExit;
         this.shExit = 0;
-        return { exitCode, stdout: "", stderr: "" };
+        // The wake's owner check prints how many entries it gave back (none here).
+        return { exitCode, stdout: script === WAKE_OWNERS_SCRIPT ? "0\n" : "", stderr: "" };
       }
       case "sm": {
         if (args[0] === "setup-copy") {
