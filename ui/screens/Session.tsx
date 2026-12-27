@@ -14,7 +14,7 @@ import { agentLabel, AGENTS, ApiError, archiveWorkspace, newId, request, session
 import { currentStep, lasted, type Step } from "../progress";
 import { attachments } from "../attachments";
 import { enqueue, flushOutbox, outbox, removeEntry, retryEntry } from "../outbox";
-import { apply, changedFiles, empty, type Envelope, failureOf, type Item, pendingTasks, stepWords, type Transcript as Model } from "../transcript";
+import { apply, changedFiles, empty, type Envelope, failureOf, type Item, notPushed, pendingTasks, stepWords, type Transcript as Model } from "../transcript";
 import { answered, cloud, go, isAdmin, isCloudId, machineName, machineOf, refresh, refreshCloud, threads, workspaceOf } from "../store";
 import { Approval, detailOf } from "./Approval";
 import { openTaskLike } from "./draft";
@@ -333,7 +333,9 @@ export function Session(props: { id: string }) {
     if (running()) return "Working";
     const last = lastRun();
     if (!last) return "Ready";
-    return last.status === "error" ? "Failed" : row()?.status === "cancelled" ? "Stopped" : "Done";
+    if (last.status === "error") return "Failed";
+    if (row()?.status === "cancelled") return "Stopped";
+    return notPushed(model()) ? "Not pushed" : "Done";
   };
 
   /** The last run ended because the agent's sign-in did: cloud work starts over in a new copy, which

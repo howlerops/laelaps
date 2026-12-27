@@ -382,13 +382,26 @@ impl CommandGit {
             return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
         }
         let stderr = String::from_utf8_lossy(&output.stderr);
-        let line = stderr
-            .lines()
-            .rev()
-            .find(|l| !l.trim().is_empty())
-            .unwrap_or("git failed");
-        Err(clip(line.trim(), REASON_MAX_CHARS))
+        Err(clip(git_failure_line(&stderr), REASON_MAX_CHARS))
     }
+}
+
+/// The line of git's stderr that says why it failed: the remote's refusal of a push
+/// (`! [remote rejected] … (reason)`) when there is one, since the last line is only "failed to
+/// push some refs" (Dec 27: a push GitHub refused for a CI file showed no reason); otherwise the
+/// last line.
+pub fn git_failure_line(stderr: &str) -> &str {
+    let lines: Vec<&str> = stderr
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    lines
+        .iter()
+        .find(|l| l.contains("[remote rejected]") || l.contains("[rejected]"))
+        .or_else(|| lines.last())
+        .copied()
+        .unwrap_or("git failed")
 }
 
 /// Issues from `api.github.com` with the runner's HTTP client, trusting the CA in

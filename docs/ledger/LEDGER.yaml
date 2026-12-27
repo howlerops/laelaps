@@ -10814,6 +10814,32 @@ items:
       - 'cargo test -p sidecar --test files -- sandbox hubs_own'
       - 'cargo test -p runner --lib -- file_policy'
     evidence: 'Jacob''s own test on Dec 27 16:49Z: the follow-up with IMG_6002.png ended at once with RunError attachment "host resolves to a non-public address". A cloud workspace has no open internet and its names resolve to a private address (fd00::), so the hub''s public link could never be fetched there; the attachment tests ran only on a computer with a loopback hub.'
+  - id: M1A-017d
+    title: 'A refused push is plain: GitHub''s reason (a CI file in words), the task shown as Not pushed, and two agent messages not run together'
+    milestone: M1A
+    phase: P4
+    lane: rust
+    owner: worker
+    status: in_progress
+    blocked_on: null
+    deps: [M1A-017a]
+    paths:
+      - 'crates/sidecar/src/repo/mod.rs'
+      - 'crates/sidecar/src/repo/pr.rs'
+      - 'crates/runner/src/pulls.rs'
+      - 'ui/transcript.ts'
+      - 'ui/screens/Session.tsx'
+      - 'ui/tests/push-refused.test.ts'
+    acceptance:
+      - 'A failed git push keeps the remote''s refusal line, not only "failed to push some refs"'
+      - 'A push GitHub refuses for a CI file gives pr_failed code ci_files and the branch; the page says GitHub didn''t let Laelaps change CI files, that nothing was pushed, where the work is saved and what to ask the agent'
+      - 'A task whose last run could not push shows "Not pushed", not Done'
+      - 'A message streamed right after another one''s last stop, with a capital and no space, starts a new paragraph'
+    verify:
+      - 'cargo test -p runner --lib -- pulls'
+      - 'ui/tests/push-refused.test.ts'
+    evidence: 'Jacob''s test on Dec 27 ~16:58Z: Teumi added a CI workflow, GitHub refused the push (the App has no workflows permission); the page showed "error: failed to push some refs to ''https://github.com", the task as Done, and "Actions page.Not finished".'
+
   - id: M4-014e
     title: 'No questions, but a write to AGENTS.md or CLAUDE.md is the person''s to allow, and an unapproved change stays out of the task''s commit'
     milestone: M4
