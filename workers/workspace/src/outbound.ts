@@ -344,6 +344,10 @@ export function isAdminPath(host: string, method: string, path: string): boolean
     const under = REPO_ADMIN_UNDER[fourth];
     if (under && segs[4] !== undefined && under.has(segs[4])) return true;
     if (fourth === "branches" && segs[5] === "protection") return true;
+    // An agent opens pull requests for a person to review; it never merges one, or a branch, into
+    // another (Dec 27): a merge to main would land its CI files there, where the deploy key is.
+    if (method === "PUT" && fourth === "pulls" && segs[5] === "merge") return true;
+    if (method === "POST" && fourth === "merges" && segs.length === 4) return true;
   }
   return false;
 }
