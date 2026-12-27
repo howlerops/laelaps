@@ -10840,6 +10840,42 @@ items:
       - 'ui/tests/push-refused.test.ts'
     evidence: 'Jacob''s test on Dec 27 ~16:58Z: Teumi added a CI workflow, GitHub refused the push (the App has no workflows permission); the page showed "error: failed to push some refs to ''https://github.com", the task as Done, and "Actions page.Not finished".'
 
+  - id: M1A-017e
+    title: 'A switch per repository, on by default, that lets agents change CI files (.github/workflows): tokens with workflows only where it is on'
+    milestone: M1a
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M1A-017a, M6-001]
+    paths:
+      - 'crates/hub/migrations/0067_repo_ci_files.sql'
+      - 'crates/hub/src/db/mod.rs'
+      - 'crates/hub/src/github/ci_files.rs'
+      - 'crates/hub/src/github/mod.rs'
+      - 'crates/hub/src/github/app.rs'
+      - 'crates/hub/src/credentials/mod.rs'
+      - 'crates/hub/src/workspace_do/routes.rs'
+      - 'crates/hub/tests/github_app.rs'
+      - 'ui/screens/Repos.tsx'
+      - 'ui/screens/Settings.tsx'
+      - 'ui/App.tsx'
+      - 'ui/store.ts'
+      - 'ui/address.ts'
+      - 'ui/tests/ci-files.test.tsx'
+      - 'docs/ops/github-app.md'
+    acceptance:
+      - 'Every repository may have its CI files changed unless a row in repo_settings turns it off; only Laelaps owners and admins who are also admins of the repository on GitHub (one of their connected accounts) change it (PUT /v1/github/repo-settings/{owner}/{name}, audited repo.ci_files); viewers read it (GET /v1/github/repo-settings)'
+      - 'A GitHub App token asks for workflows: write only for repositories that are on; repositories turned off get their own token without it, so they never share one'
+      - 'An installation without the Workflows permission still gives a token (asked again without it after GitHub''s 422), the workspace still starts, and the settings name the owner (github_app_gaps) until a token with it is given'
+      - 'Settings > Repositories shows each repository''s switch, says beside it that a CI file can read that repository''s saved keys, and names the owners whose app lacks the permission'
+    verify:
+      - 'cargo test -p hub --test github_app'
+      - 'cargo test -p hub --lib github::ci_files'
+      - 'ui/tests/ci-files.test.tsx (CI)'
+    evidence: 'Jacob 2026-12-27: "Yes, build the switch", then "On by default please". Chosen: Laelaps owners and admins may change it (as the workspace image and credential bindings), and only for a repository they are an admin of on GitHub (Jacob 2026-12-27: "As long as we follow repo admin rules it should be fine"). Not in this item: with the switch off, a CI change the person''s own prompt asked for or approves on a card (next item); the App''s Workflows permission is Jacob''s step (docs/ops/github-app.md#ci-files). Checks: cargo fmt, clippy -D warnings; hub lib 576 and github_app 17 passed; a2a-worker wasm32 check clean.'
+
   - id: M4-014e
     title: 'No questions, but a write to AGENTS.md or CLAUDE.md is the person''s to allow, and an unapproved change stays out of the task''s commit'
     milestone: M4

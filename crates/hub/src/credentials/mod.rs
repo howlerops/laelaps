@@ -719,7 +719,7 @@ pub async fn resolve<'s>(
 ) -> Result<Vec<CredentialRule>, ApiError> {
     let Sources { keys, github, .. } = sources.into();
     let rows = bindings_of(db, org_id, workspace_id).await?;
-    let tokens = github_tokens(&rows, github, now_ms).await?;
+    let (tokens, off) = org_github_tokens(db, org_id, &rows, github, now_ms).await?;
     let mut rules = Vec::with_capacity(rows.len());
     for row in &rows {
         let id = text(row, "id").map_err(db_error)?;
@@ -730,7 +730,7 @@ pub async fn resolve<'s>(
         let (value, secret) = if let Some(name) = source.strip_prefix(SECRETS_STORE) {
             (None, Some(name.to_owned()))
         } else if source == GITHUB_APP {
-            let token = token_for(&tokens, &host, &paths, &id)?;
+            let token = token_for(&tokens, &off, &host, &paths, &id)?;
             expires_ms = Some(token.expires_ms);
             (Some(token.token.clone()), None)
         } else {
@@ -792,13 +792,42 @@ fn paths_of(row: &Row, id: &str) -> Result<Vec<String>, ApiError> {
 
 /// One installation token per repo owner (lowercased), for the repos the `github_app` bindings
 /// in `rows` name, in the order they first appear. No `github_app` binding asks for nothing.
-async fn github_tokens(
+/// A minted token: for the owner (lowercase), and whether it was asked with the `workflows`
+/// permission (the repos' CI-file switch is on, [`crate::github::ci_files`]).
+type GithubTokens = Vec<((String, bool), crate::github::app::AppToken)>;
+
+/// [`github_tokens`] for `org_id`'s switches, noting which owners' installations refused the
+/// `workflows` permission ([`crate::github::ci_files::note_grants`]).
+async fn org_github_tokens(
+    db: &impl Db,
+    org_id: &str,
     rows: &[Row],
     github: Option<&dyn AppTokens>,
     now_ms: u64,
-) -> Result<Vec<(String, crate::github::app::AppToken)>, ApiError> {
-    // owner as first written, lowercased key, repo names
-    let mut wanted: Vec<(String, String, Vec<String>)> = Vec::new();
+) -> Result<(GithubTokens, Vec<String>), ApiError> {
+    if !rows
+        .iter()
+        .any(|row| text(row, "source").is_ok_and(|s| s == GITHUB_APP))
+    {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let off = crate::github::ci_files::off_repos(db, org_id).await?;
+    let (tokens, grants) = github_tokens(rows, github, &off, now_ms).await?;
+    crate::github::ci_files::note_grants(db, org_id, &grants, now_ms).await?;
+    Ok((tokens, off))
+}
+
+/// One token per owner and switch state: the repos whose CI-file switch is on get one with
+/// `workflows` asked for, the rest (in `off`) one without. Also the owners asked for it, and
+/// whether each was given it.
+async fn github_tokens(
+    rows: &[Row],
+    github: Option<&dyn AppTokens>,
+    off: &[String],
+    now_ms: u64,
+) -> Result<(GithubTokens, Vec<(String, bool)>), ApiError> {
+    // owner as first written, (lowercased owner, workflows), repo names
+    let mut wanted: Vec<(String, (String, bool), Vec<String>)> = Vec::new();
     for row in rows {
         if text(row, "source").map_err(db_error)? != GITHUB_APP {
             continue;
@@ -811,7 +840,10 @@ async fn github_tokens(
                     "github_app binding {id} has a path that names no repo"
                 )));
             };
-            let key = owner.to_ascii_lowercase();
+            let key = (
+                owner.to_ascii_lowercase(),
+                crate::github::ci_files::allowed(off, owner, repo),
+            );
             let at = match wanted.iter().position(|(_, k, _)| *k == key) {
                 Some(at) => at,
                 None => {
@@ -826,7 +858,7 @@ async fn github_tokens(
         }
     }
     if wanted.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     }
     let github = github.ok_or_else(|| {
         ApiError::new(
@@ -841,27 +873,46 @@ async fn github_tokens(
         )
     })?;
     let mut tokens = Vec::with_capacity(wanted.len());
+    let mut grants: Vec<(String, bool)> = Vec::new();
     for (owner, key, repos) in &wanted {
-        let token = github.token(owner, repos, now_ms).await?;
+        let token = if key.1 {
+            let (token, granted) = github.token_ci(owner, repos, now_ms, true).await?;
+            match grants
+                .iter_mut()
+                .find(|(o, _)| o.eq_ignore_ascii_case(owner))
+            {
+                Some(seen) => seen.1 &= granted,
+                None => grants.push((owner.clone(), granted)),
+            }
+            token
+        } else {
+            github.token(owner, repos, now_ms).await?
+        };
         tokens.push((key.clone(), token));
     }
-    Ok(tokens)
+    Ok((tokens, grants))
 }
 
 fn token_for<'t>(
-    tokens: &'t [(String, crate::github::app::AppToken)],
+    tokens: &'t [((String, bool), crate::github::app::AppToken)],
+    off: &[String],
     host: &str,
     paths: &[String],
     id: &str,
 ) -> Result<&'t crate::github::app::AppToken, ApiError> {
-    let owner = paths
+    let key = paths
         .first()
         .and_then(|p| github_repo(host, p))
-        .map(|(owner, _)| owner.to_ascii_lowercase())
+        .map(|(owner, repo)| {
+            (
+                owner.to_ascii_lowercase(),
+                crate::github::ci_files::allowed(off, owner, repo),
+            )
+        })
         .unwrap_or_default();
     tokens
         .iter()
-        .find(|(key, _)| *key == owner)
+        .find(|(k, _)| *k == key)
         .map(|(_, token)| token)
         .ok_or_else(|| ApiError::internal(format!("no GitHub App token for binding {id}")))
 }
@@ -967,23 +1018,25 @@ pub async fn refresh(
         .into_iter()
         .filter(|row| text(row, "source").is_ok_and(|s| s == GITHUB_APP))
         .collect();
-    let rules = resolve_rows(&rows, github, now_ms).await?;
+    let rules = resolve_rows(db, org_id, &rows, github, now_ms).await?;
     Ok(json!({ "credentials": rules }))
 }
 
 /// The `github_app` rules of `rows`, freshly minted.
 async fn resolve_rows(
+    db: &impl Db,
+    org_id: &str,
     rows: &[Row],
     github: Option<&dyn AppTokens>,
     now_ms: u64,
 ) -> Result<Vec<CredentialRule>, ApiError> {
-    let tokens = github_tokens(rows, github, now_ms).await?;
+    let (tokens, off) = org_github_tokens(db, org_id, rows, github, now_ms).await?;
     let mut rules = Vec::with_capacity(rows.len());
     for row in rows {
         let id = text(row, "id").map_err(db_error)?;
         let host = text(row, "host").map_err(db_error)?;
         let paths = paths_of(row, &id)?;
-        let token = token_for(&tokens, &host, &paths, &id)?;
+        let token = token_for(&tokens, &off, &host, &paths, &id)?;
         rules.push(CredentialRule {
             value: Some(token.token.clone()),
             expires_ms: Some(token.expires_ms),

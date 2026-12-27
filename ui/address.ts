@@ -12,6 +12,7 @@ export type Target =
   | { kind: "device"; code: string }
   | { kind: "thread"; id: string }
   | { kind: "members" }
+  | { kind: "repos" }
   | { kind: "github"; params: string };
 
 const ID = /^[A-Za-z0-9_.-]{1,128}$/;
@@ -48,6 +49,7 @@ export function addressTarget(address: string | null): Target | null {
   if (path !== "/") return null;
   const hash = url.hash;
   if (hash === "#/members") return { kind: "members" };
+  if (hash === "#/repos") return { kind: "repos" };
   if (hash.startsWith("#/auth/github?")) return { kind: "github", params: hash.slice("#/auth/github?".length) };
   const thread = /^#\/t\/([^/?#]+)$/.exec(hash);
   if (thread) {

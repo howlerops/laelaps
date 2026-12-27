@@ -34,7 +34,7 @@ use axum::{
     extract::{Path, Request, State},
     http::{HeaderMap, StatusCode, header::AUTHORIZATION},
     response::Response,
-    routing::{get, post},
+    routing::{get, post, put},
 };
 use serde_json::Value;
 
@@ -86,6 +86,66 @@ pub fn workspace_routes() -> Router<AppState> {
             "/v1/workspaces/{workspace_id}/credentials/{binding_id}",
             get(credentials).put(credentials).delete(credentials),
         )
+        // The CI-file switch per repository (M1A-017e), forwarded by the hub as `/v1/github/*`.
+        .route("/v1/github/repo-settings", get(repo_settings))
+        .route(
+            "/v1/github/repo-settings/{owner}/{name}",
+            put(repo_settings),
+        )
+}
+
+/// `GET /v1/github/repo-settings` and `PUT .../{owner}/{name}` (`github::ci_files`).
+#[worker::send]
+async fn repo_settings(State(env): State<AppState>, req: Request) -> Response {
+    let method = req.method().clone();
+    let segments: Vec<String> = req
+        .uri()
+        .path()
+        .trim_matches('/')
+        .split('/')
+        .map(str::to_owned)
+        .collect();
+    let result = async {
+        let (headers, body) = if method == axum::http::Method::PUT {
+            read_body(req).await?
+        } else {
+            (req.headers().clone(), Value::Null)
+        };
+        let database = database(&env)?;
+        let db = D1::new(&database);
+        let caller = caller(&db, &headers).await?;
+        match (method.as_str(), segments.as_slice()) {
+            ("GET", [_, _, _]) => crate::github::ci_files::list(&db, &caller)
+                .await
+                .map(|v| (200, v)),
+            ("PUT", [_, _, _, owner, name]) => {
+                let now = i64::try_from(worker::Date::now().as_millis()).unwrap_or(i64::MAX);
+                let keys = keys(&env).await;
+                let client = crate::github::accounts_routes::client(&env);
+                let access = crate::github::accounts::Linked {
+                    db: &db,
+                    keys: keys.as_ref(),
+                    client: client.as_ref(),
+                    http: &crate::github::accounts_routes::FetchAccounts,
+                };
+                crate::github::ci_files::put(
+                    &db,
+                    &access,
+                    &caller,
+                    owner,
+                    name,
+                    &body,
+                    now,
+                    &request_id_of(&headers),
+                )
+                .await
+                .map(|v| (200, v))
+            }
+            _ => Err(ApiError::not_found("no such route")),
+        }
+    }
+    .await;
+    respond_with(result)
 }
 
 /// The master keys, for the org credentials bound to a workspace. A key that does not parse

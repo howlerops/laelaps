@@ -13,6 +13,8 @@ export type Route =
   | { name: "thread"; id: string }
   | { name: "machine"; id: string }
   | { name: "members" }
+  // Settings > Repositories: each repository's CI-file switch (M1A-017e).
+  | { name: "repos" }
   | { name: "settings" }
   // The ideas and one of them (screens/Ideas, Idea); `fresh`: just started, so its page opens for writing.
   | { name: "ideas" }
