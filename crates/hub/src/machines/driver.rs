@@ -178,7 +178,7 @@ pub struct MachineAudit<'a> {
     /// The user who paired the machine, if one was recorded.
     pub actor_user_id: Option<&'a str>,
     pub machine_id: &'a str,
-    /// `runner.<action>`.
+    /// `runner.<action>` for a runner's own entry; `machine.*` and `task.*` for the wake trace.
     pub action: String,
     pub thread_id: Option<&'a str>,
     /// The frame's `event_id`.
@@ -288,7 +288,24 @@ where
             };
             let accepted = !core.borrow().hello_done();
             let capabilities = info.capabilities.clone();
+            let cursor = info.last_down_seq;
             let fx = core.borrow_mut().on_hello(info, now_ms)?;
+            if let Some(resumed) = fx.out.iter().find_map(|out| match out {
+                Out::Send(frame) => match frame.as_ref() {
+                    Frame::Welcome { resumed, .. } => Some(*resumed),
+                    _ => None,
+                },
+                _ => None,
+            }) {
+                trace(
+                    core,
+                    host,
+                    "machine.hello",
+                    None,
+                    json!({ "resumed": resumed, "last_down_seq": cursor }),
+                )
+                .await;
+            }
             apply(core, host, fx, now_ms, emit).await?;
             if core.borrow().hello_done() {
                 if accepted {
@@ -523,7 +540,7 @@ where
                     .append(host_kind, &thread_id, Some(event_id), &envelope)
                     .await
                 {
-                    Ok(()) => {}
+                    Ok(()) => trace_run(core, host, &thread_id, &envelope).await,
                     Err(HostError::Rejected { code, message }) => {
                         refusal = Some(nack(seq, code, message));
                     }
@@ -545,6 +562,72 @@ where
         emit(refusal);
     }
     Ok(())
+}
+
+/// The wake trace (Dec 27 live run: a message to a woken workspace left no sign of where it
+/// stopped): a sandbox machine's task path in the org's audit log, so a later look shows how far a
+/// message got even after its task is deleted. Ids, counts and codes only, never what a message
+/// or a reply says. Other machines are not traced: a laptop reconnects too often. Best effort.
+async fn trace<S, H>(
+    core: &Core<S>,
+    host: &H,
+    action: &str,
+    thread_id: Option<&str>,
+    mut detail: Value,
+) where
+    S: MachineStore,
+    H: ThreadHost,
+{
+    let (org_id, machine_id, paired, sandbox) = {
+        let core = core.borrow();
+        let state = core.state();
+        (
+            state.org_id.clone(),
+            state.machine_id.clone(),
+            state.paired_user_id.clone(),
+            state.workspace_id.is_some(),
+        )
+    };
+    if !sandbox {
+        return;
+    }
+    if let Some(map) = detail.as_object_mut() {
+        map.insert("machine_id".to_owned(), json!(machine_id));
+    }
+    host.record_audit(&MachineAudit {
+        org_id: &org_id,
+        actor_user_id: paired.as_deref(),
+        machine_id: &machine_id,
+        action: action.to_owned(),
+        thread_id,
+        request_id: "",
+        detail,
+    })
+    .await;
+}
+
+/// [`trace`] of a run's start and end as the runner sends them: `task.run_started`, and
+/// `task.run_ended` with its outcome (and the error's code, never its message).
+async fn trace_run<S, H>(core: &Core<S>, host: &H, thread_id: &str, envelope: &Value)
+where
+    S: MachineStore,
+    H: ThreadHost,
+{
+    let event = &envelope["event"];
+    let task_id = envelope["task_id"].as_str().unwrap_or_default();
+    let (action, detail) = match event["type"].as_str() {
+        Some("RunStarted") => ("task.run_started", json!({ "task_id": task_id })),
+        Some("RunFinished") => (
+            "task.run_ended",
+            json!({ "task_id": task_id, "outcome": event["outcome"]["type"].clone() }),
+        ),
+        Some("RunError") => (
+            "task.run_ended",
+            json!({ "task_id": task_id, "outcome": "error", "code": event["code"].clone() }),
+        ),
+        _ => return,
+    };
+    trace(core, host, action, Some(thread_id), detail).await;
 }
 
 /// The fields of an `audit` frame.
@@ -1016,6 +1099,15 @@ where
     if !ok && !core.borrow().event_seen(event_id, now_ms)? {
         let record = core.borrow().sent_command(idempotency_key)?;
         if let Some(record) = record {
+            // The code only: the message can name paths on the machine.
+            trace(
+                core,
+                host,
+                "machine.command_refused",
+                Some(&record.thread_id),
+                json!({ "task_id": record.task_id, "kind": record.kind, "code": code }),
+            )
+            .await;
             let reason = format!("{code}: {message}");
             if let Err(HostError::Unavailable(message)) =
                 fail_task(core, host, &record, code, &reason, now_ms).await
@@ -1104,13 +1196,52 @@ where
     S: MachineStore,
     H: ThreadHost,
 {
+    let sent: Vec<(u64, String, String, &'static str)> = fx
+        .out
+        .iter()
+        .filter_map(|out| match out {
+            Out::Send(frame) => match frame.as_ref() {
+                Frame::Command { seq, command, .. } => {
+                    let kind = super::core::command_kind(command);
+                    matches!(kind, "prompt" | "dispatch").then(|| {
+                        (
+                            *seq,
+                            super::core::command_thread(command).to_owned(),
+                            super::core::command_task(command),
+                            kind,
+                        )
+                    })
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
     for out in fx.out {
         emit(out);
+    }
+    for (seq, thread_id, task_id, kind) in sent {
+        trace(
+            core,
+            host,
+            "machine.command_sent",
+            Some(&thread_id),
+            json!({ "task_id": task_id, "kind": kind, "seq": seq }),
+        )
+        .await;
     }
     if let Some(change) = fx.presence {
         publish_presence(core, host, &change, now_ms).await?;
     }
     for acks in fx.acks {
+        trace(
+            core,
+            host,
+            "machine.commands_acked",
+            Some(&acks.thread_id),
+            json!({ "count": acks.source_ids.len() }),
+        )
+        .await;
         ack_at_host(host, &acks).await;
     }
     for row in fx.expired {
