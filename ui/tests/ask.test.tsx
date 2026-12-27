@@ -270,6 +270,17 @@ test("the idea's tools read in plain words, and a yes says what it does", () => 
   expect(over.ask).toBe("Let Teumi change this sketch?");
   expect(over.message).toMatch(/^“The bell x{71}…”/);
   expect(permission({ ...asked, title: "mcp__fleet__idea_read_sketch" }, tool("mcp__fleet__idea_read_sketch"), idea).ask).toBe("Let Teumi read a sketch?");
+  // Detours (IDEA-038): what a yes does, in the words of the page's own buttons.
+  const off = (args: Record<string, unknown>) => permission({ ...asked, title: "mcp__fleet__idea_detour" }, tool("mcp__fleet__idea_detour", args), idea);
+  expect(off({ title: "Prices", body: "Ten?" })).toMatchObject({ ask: "Let Teumi start a detour?", message: "“Prices”, on a page of its own." });
+  expect(off({ detour: "idea_2", state: "main" }).ask).toBe("Let Teumi swap the main idea with a detour?");
+  expect(off({ state: "toString" }).ask).toBe("Let Teumi change the detours?");
+  const back = permission({ ...asked, title: "fleet idea_bring_back" }, { ...tool("fleet idea_bring_back", { detour: "idea_2", words: "Ten a month." }), toolKind: "other" }, { ...idea, body: "One.\n" });
+  expect(back.ask).toBe("Let Teumi bring this back from a detour?");
+  expect(back.diff).toMatchObject({ oldText: "One.\n", newText: "One.\n\nTen a month.\n" });
+  const up = permission({ ...asked, title: "fleet idea_bring_back" }, { ...tool("fleet idea_bring_back", { words: "Ten a month." }), toolKind: "other" }, idea);
+  expect([up.diff, up.message]).toEqual([null, "Ten a month."]);
+  expect(waits("mcp__fleet__idea_bring_back")).toBe("Wants to bring this back from a detour");
   // Anything else is asked as in a task.
   expect(permission({ ...asked, title: "Bash" }, { ...tool("Bash"), toolKind: "execute", args: { command: "rm -rf x" } }, idea)).toMatchObject({ ask: "Run this command?", danger: true });
 });

@@ -551,13 +551,15 @@ const IDEA_TOOLS: Record<string, { now: string; done: string; what: string; ask:
   idea_save_thoughts: { now: "Keeping", done: "Kept", what: "thoughts from a talk", ask: "Let Teumi keep these thoughts?", writes: true },
   idea_save_sketch: { now: "Building", done: "Built", what: "a sketch", ask: "Let Teumi add this sketch?", writes: true },
   idea_read_sketch: { now: "Reading", done: "Read", what: "a sketch", ask: "Let Teumi read a sketch?" },
+  idea_detour: { now: "Changing", done: "Changed", what: "the detours", ask: "Let Teumi change the detours?", writes: true },
+  idea_bring_back: { now: "Bringing back", done: "Brought back", what: "part of a detour", ask: "Let Teumi bring this back from a detour?", writes: true },
 };
 /** Only a step that is one of these tools, never one that names it: a command can have any title. Agents
  * put the tool's name first, as "mcp__fleet__idea_read" (Claude Code, and Teumi up to 0.1.18, which
  * says no more of a step than that) or as "fleet idea_read" with the kind "other" (Teumi since). */
 export function ideaTool(item: Pick<Item, "title" | "toolKind" | "args">) {
   if (commandOf(item as Item)) return undefined;
-  const [, before, name] = /^(mcp__fleet__|fleet )(idea_(?:read_talk|read_sketch|read|save_page|save_thoughts|save_sketch))(?=$| \{)/.exec(item.title ?? "") ?? [];
+  const [, before, name] = /^(mcp__fleet__|fleet )(idea_(?:read_talk|read_sketch|read|save_page|save_thoughts|save_sketch|detour|bring_back))(?=$| \{)/.exec(item.title ?? "") ?? [];
   const kind = item.toolKind ?? "";
   if (!name || (before === "fleet " ? kind !== "other" : !["", "other", "read"].includes(kind))) return undefined;
   return IDEA_TOOLS[name];
@@ -565,7 +567,7 @@ export function ideaTool(item: Pick<Item, "title" | "toolKind" | "args">) {
 /** What an idea's task waits for, for a list ("Wants to update the page"), or null. A list has only the
  * title, and a command can have any title, so a yes is never given there: only beside the step. */
 export function ideaWaits(title: string | undefined): string | null {
-  const [, name] = /^(?:mcp__fleet__|fleet )(idea_(?:read_talk|read_sketch|read|save_page|save_thoughts|save_sketch))(?=$| \{)/.exec(title ?? "") ?? [];
+  const [, name] = /^(?:mcp__fleet__|fleet )(idea_(?:read_talk|read_sketch|read|save_page|save_thoughts|save_sketch|detour|bring_back))(?=$| \{)/.exec(title ?? "") ?? [];
   const tool = name ? IDEA_TOOLS[name] : undefined;
   return tool ? tool.ask.replace(/^Let Teumi (.*)\?$/, "Wants to $1") : null;
 }

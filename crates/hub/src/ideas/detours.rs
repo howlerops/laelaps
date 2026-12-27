@@ -82,6 +82,7 @@ impl<D: Db> Writer<'_, D> {
         &self,
         id: &str,
         key: Option<&str>,
+        agent: Option<&str>,
         body: &Map<String, Value>,
     ) -> Result<Value, ApiError> {
         get(self.db, self.caller, id).await?;
@@ -97,7 +98,7 @@ impl<D: Db> Writer<'_, D> {
         }
         // The same key under another idea is another detour, and none is ever a plain idea's retry.
         let key = key.map(|key| super::derived("detour", &[id, key]));
-        let made = self.create(key.as_deref(), body).await?;
+        let made = self.create_as(key.as_deref(), agent, body).await?;
         let sql = "INSERT INTO idea_detours (idea_id, of_id, thought_id, user_id, created_at_ms) \
              VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING";
         let params = [

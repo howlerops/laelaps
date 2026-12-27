@@ -281,7 +281,7 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
                 ok = StatusCode::CREATED;
                 let key = header_of(&headers, "idempotency-key");
                 let page = body(req, READ_LIMIT, too_large).await?;
-                writer.go_off(id, key.as_deref(), &page).await
+                writer.go_off(id, key.as_deref(), None, &page).await
             }
             ("POST", ["", id, "detour"]) => {
                 let what = body(req, READ_LIMIT, too_large).await?;

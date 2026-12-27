@@ -339,6 +339,12 @@ function Conversation(props: { id: string; sent: string; idea: Idea; onChanged: 
   );
 }
 
+/** A title is Teumi's: one line of it, and no more than a line. */
+const lineOf = (title: unknown): string => {
+  const said = typeof title === "string" ? title.replace(/[\s\p{C}]+/gu, " ").trim() : "";
+  return said.length > 80 ? `${said.slice(0, 80)}…` : said;
+};
+
 const writesOver = (tool: Item) => typeof tool.args?.sketch === "string";
 
 /** What a yes means, for the tools of an idea in its own words; for anything else as in a task. The
@@ -351,11 +357,30 @@ export function permission(interrupt: Item, step: Item | undefined, idea: Idea):
   if (!ours.writes) return { ask: ours.ask, risk: "It only reads. Nothing changes.", plain: true };
   const { thoughts, body, title } = tool.args ?? {};
   if (ours.what === "a sketch") {
-    // The title is Teumi's: one line of it, and no more than a line.
-    const said = typeof title === "string" ? title.replace(/[\s\p{C}]+/gu, " ").trim() : "";
-    const message = said ? `“${said.length > 80 ? `${said.slice(0, 80)}…` : said}”, a web page to click through.` : undefined;
+    const said = lineOf(title);
+    const message = said ? `“${said}”, a web page to click through.` : undefined;
     if (writesOver(tool)) return { ask: "Let Teumi change this sketch?", message, risk: "Its earlier versions stay. If its link is on, whoever has the link sees the new one straight away.", plain: true };
     return { ask: ours.ask, message, risk: "It changes nothing on the page. Nobody outside can open it until one of you turns on its link.", plain: true };
+  }
+  if (ours.what === "the detours") {
+    const { state } = tool.args ?? {};
+    const settles = { open: "go on with a detour", dropped: "leave a detour as it is", own: "make a detour an idea of its own", main: "swap the main idea with a detour" } as Record<string, string>;
+    if (typeof state === "string") return { ask: `Let Teumi ${Object.hasOwn(settles, state) ? settles[state] : "change the detours"}?`, risk: "No word of either page changes, and you can change it back.", plain: true };
+    const about = lineOf(title);
+    return { ask: "Let Teumi start a detour?", message: about ? `“${about}”, on a page of its own.` : undefined, risk: "This page stays as it is.", plain: true };
+  }
+  if (ours.what === "part of a detour") {
+    const { words } = tool.args ?? {};
+    const page = (idea.body ?? "").trimEnd();
+    // Asked on the detour itself, it goes to the other page, which is not here to compare with.
+    const here = typeof words === "string" && !/ \[\+\d+ chars\]$/.test(words) && typeof tool.args?.detour === "string";
+    return {
+      ask: ours.ask,
+      diff: here ? { path: idea.title, oldText: idea.body ?? "", newText: `${page}${page ? "\n\n" : ""}${words}\n` } : null,
+      message: !here && typeof words === "string" ? words : undefined,
+      risk: "It goes to the end of the page, with a link to the detour. You can undo it, and the detour keeps every word.",
+      plain: true,
+    };
   }
   if (ours.what !== "the page") {
     const message = Array.isArray(thoughts) ? `${thoughts.length} of them, word for word from the talk.` : undefined;

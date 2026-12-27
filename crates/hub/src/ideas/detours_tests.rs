@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use super::detours;
-use super::tests::{World, writer};
+use super::tests::{World, task, tool, writer};
 use super::*;
 use crate::auth::test_db::{T0, block_on, seed_org};
 
@@ -11,7 +11,7 @@ fn map(value: Value) -> Map<String, Value> {
 
 fn go_off(w: &World, title: &str, body: &str) -> String {
     let page = map(json!({ "title": title, "body": body }));
-    let made = block_on(writer(&w.db, &w.ben, T0 + 1).go_off(&w.idea, Some(title), &page));
+    let made = block_on(writer(&w.db, &w.ben, T0 + 1).go_off(&w.idea, Some(title), None, &page));
     made.expect("a detour")["id"]
         .as_str()
         .expect("id")
@@ -125,7 +125,7 @@ fn a_detour_becomes_the_main_idea_and_the_other_stays_with_it() {
     let w = World::new();
     let id = go_off(&w, "Prices", "Ten a month?");
     let deeper = map(json!({ "title": "Yearly", "body": "" }));
-    let deeper = block_on(writer(&w.db, &w.ann, T0 + 2).go_off(&id, Some("k"), &deeper));
+    let deeper = block_on(writer(&w.db, &w.ann, T0 + 2).go_off(&id, Some("k"), None, &deeper));
     let deeper = deeper.expect("a detour of a detour")["id"]
         .as_str()
         .expect("id")
@@ -160,10 +160,10 @@ fn a_detour_shows_the_thought_it_went_off_on_while_that_is_there() {
         .to_owned();
     let page = |thought: &str| map(json!({ "title": "Prices", "body": "", "thought": thought }));
     let w_ann = writer(&w.db, &w.ann, T0 + 1);
-    let made = block_on(w_ann.go_off(&w.idea, Some("a"), &page(&thought))).expect("detour");
+    let made = block_on(w_ann.go_off(&w.idea, Some("a"), None, &page(&thought))).expect("detour");
     let id = made["id"].as_str().expect("id");
     assert_eq!(of(&w, id)["of"]["thought"], "It should cost less.");
-    let none = block_on(w_ann.go_off(&w.idea, Some("b"), &page("ith_none")));
+    let none = block_on(w_ann.go_off(&w.idea, Some("b"), None, &page("ith_none")));
     assert_eq!(none.expect_err("no such thought").status, 404);
     block_on(w_ann.delete_talk(&w.idea, &talk)).expect("delete");
     assert_eq!(of(&w, id)["of"]["thought"], Value::Null);
@@ -190,7 +190,7 @@ fn only_the_org_goes_off_and_a_viewer_only_reads() {
         404
     );
     let page = map(json!({ "title": "x", "body": "" }));
-    let theirs = block_on(stranger.go_off(&w.idea, Some("k"), &page));
+    let theirs = block_on(stranger.go_off(&w.idea, Some("k"), None, &page));
     assert_eq!(theirs.expect_err("theirs").status, 404);
     let viewer = Principal {
         role: Role::Viewer,
@@ -212,7 +212,7 @@ fn only_the_org_goes_off_and_a_viewer_only_reads() {
         403
     );
     assert_eq!(
-        block_on(looks.go_off(&w.idea, Some("k"), &page))
+        block_on(looks.go_off(&w.idea, Some("k"), None, &page))
             .expect_err("a viewer")
             .status,
         403
@@ -221,4 +221,159 @@ fn only_the_org_goes_off_and_a_viewer_only_reads() {
         settle(&w, &id, "gone").expect_err("no such state").status,
         400
     );
+}
+
+/// The version somebody reads now, and by which agent.
+fn page(w: &World, id: &str) -> (String, Value) {
+    let page = block_on(get(&w.db, &w.ann, id)).expect("page");
+    let body = page["body"].as_str().expect("body").to_owned();
+    (body, page["by"]["agent"].clone())
+}
+
+#[test]
+fn an_agent_starts_a_detour_settles_it_and_brings_words_back() {
+    let w = World::new();
+    task(&w, &w.ann, "th_1");
+    let start = json!({ "title": "Prices", "body": "Ten a month?" });
+    let said = tool(&w, "th_1", "idea_detour", start.clone()).expect("start");
+    let all = of(&w, &w.idea);
+    let id = all["detours"][0]["id"].as_str().expect("id").to_owned();
+    assert!(said.contains(&id), "{said}");
+    assert_eq!(page(&w, &id), ("Ten a month?".to_owned(), json!("teumi")));
+    tool(&w, "th_1", "idea_detour", start).expect("again");
+    assert_eq!(of(&w, &w.idea)["detours"].as_array().map(Vec::len), Some(1));
+
+    let read = tool(&w, "th_1", "idea_read", json!({})).expect("read");
+    assert!(
+        read.contains(&format!("\n- {id} \"Prices\", open")),
+        "{read}"
+    );
+    let read = tool(&w, "th_1", "idea_read", json!({ "other": id })).expect("the detour");
+    assert!(read.contains("\nTen a month?\n"), "{read}");
+    let back = json!({ "detour": id, "words": "Ten a month." });
+    let said = tool(&w, "th_1", "idea_bring_back", back).expect("back");
+    assert!(said.contains("version 2"), "{said}");
+    let (body, by) = page(&w, &w.idea);
+    assert!(
+        body.starts_with("It makes apps.\n\nTen a month.\n\n[From the detour"),
+        "{body}"
+    );
+    assert_eq!(by, "teumi");
+    // It read the detour and not this page since, so it cannot save over what is there now.
+    let over = json!({ "base": 2, "body": "Mine." });
+    assert_eq!(
+        tool(&w, "th_1", "idea_save_page", over)
+            .expect_err("not read")
+            .status,
+        409
+    );
+
+    // On the detour's own page nothing has to be named.
+    task(&w, &w.ben, "th_2");
+    w.db.exec("DELETE FROM idea_threads WHERE thread_id = 'th_2'");
+    w.db.exec(&format!(
+        "INSERT INTO idea_threads (thread_id, idea_id, user_id, created_at_ms) \
+         VALUES ('th_2', '{id}', 'usr_ben', {T0});"
+    ));
+    let read = tool(&w, "th_2", "idea_read", json!({})).expect("read");
+    let above = format!(
+        "This page is itself a detour, of {} \"A factory\", back.",
+        w.idea
+    );
+    assert!(read.contains(&above), "{read}");
+    assert!(tool(&w, "th_2", "idea_read", json!({ "other": w.idea })).is_ok());
+    tool(
+        &w,
+        "th_2",
+        "idea_bring_back",
+        json!({ "words": "Or free." }),
+    )
+    .expect("back");
+    assert!(page(&w, &w.idea).0.contains("\n\nOr free.\n\n"));
+    tool(&w, "th_2", "idea_detour", json!({ "state": "dropped" })).expect("left");
+    assert_eq!(of(&w, &w.idea)["detours"][0]["state"], "dropped");
+}
+
+#[test]
+fn an_agent_reaches_only_what_is_on_its_page() {
+    let w = World::new();
+    task(&w, &w.ann, "th_1");
+    let plain = map(json!({ "title": "Another", "body": "Secret." }));
+    let other = block_on(writer(&w.db, &w.ann, T0).create(Some("o"), &plain)).expect("idea");
+    for (name, args) in [
+        ("idea_read", json!({ "other": other["id"] })),
+        (
+            "idea_detour",
+            json!({ "detour": other["id"], "state": "main" }),
+        ),
+        (
+            "idea_bring_back",
+            json!({ "detour": other["id"], "words": "x" }),
+        ),
+        ("idea_bring_back", json!({ "words": "x" })),
+    ] {
+        assert_eq!(tool(&w, "th_1", name, args).expect_err(name).status, 404);
+    }
+    for args in [
+        json!({}),
+        json!({ "title": "x", "state": "own" }),
+        json!({ "detour": other["id"], "body": "x" }),
+        json!({ "body": "x" }),
+    ] {
+        let refused = tool(&w, "th_1", "idea_detour", args.clone()).expect_err("no sense");
+        assert_eq!(refused.status, 400, "{args}");
+    }
+    assert_eq!(of(&w, &w.idea)["detours"], json!([]));
+}
+
+/// Teumi's model gets one line of a tool's description, and 400 characters of it at most.
+#[test]
+fn what_the_tools_say_fits_what_a_model_is_given() {
+    let all = agent::definitions();
+    for tool in all.as_array().expect("tools") {
+        let name = tool["name"].as_str().expect("name");
+        if ["idea_detour", "idea_bring_back"].contains(&name) {
+            let said = tool["description"].as_str().expect("a description");
+            assert!(
+                said.len() <= 400 && !said.contains('\n'),
+                "{name}: {}",
+                said.len()
+            );
+        }
+    }
+}
+
+/// Twenty ways people may say it, with what is meant by each. A model reads them; this holds the list to
+/// what the tools take, so that every one of them can be done.
+#[test]
+fn every_phrase_can_be_done_with_the_tools() {
+    let all: Value = serde_json::from_str(include_str!("detour_phrases.json")).expect("phrases");
+    let phrases = all["phrases"].as_array().expect("phrases");
+    assert_eq!(phrases.len(), 20);
+    let detour = &all["detour"];
+    for phrase in phrases {
+        let w = World::new();
+        task(&w, &w.ann, "th_1");
+        let id = go_off(&w, "Pricing", detour["body"].as_str().expect("body"));
+        let means = &phrase["means"];
+        let args = match (means["tool"].as_str(), means["state"].as_str()) {
+            (Some("idea_detour"), Some(state)) => json!({ "detour": id, "state": state }),
+            (Some("idea_detour"), None) => json!({ "title": "Something else", "body": "x" }),
+            (Some("idea_bring_back"), _) => json!({ "detour": id, "words": "Ten a month?" }),
+            (Some("idea_read"), _) => json!({ "other": id }),
+            _ => continue,
+        };
+        let name = means["tool"].as_str().expect("a tool");
+        tool(&w, "th_1", name, args).unwrap_or_else(|e| panic!("{phrase}: {}", e.message));
+        let now = of(&w, &w.idea);
+        let first = &now["detours"]
+            .as_array()
+            .and_then(|d| d.last().cloned())
+            .unwrap_or_default();
+        match means["state"].as_str() {
+            Some("main") => assert_eq!(now["of"]["id"], id.as_str(), "{phrase}"),
+            Some(state) => assert_eq!(first["state"], state, "{phrase}"),
+            None => {}
+        }
+    }
 }
