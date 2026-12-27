@@ -537,6 +537,72 @@ test("Show me pressed while a question is on its way goes after it", async () =>
   expect(JSON.parse(asks(app)[1]!.body!).text).toBe("Show me");
 });
 
+test("Show me pressed while a new conversation begins goes on in that one", async () => {
+  let state: Record<string, unknown> = { thread_id: "th_0", computer: inCloud, computers: [], cloud: inCloud.id };
+  const slow = () => { state = { ...state, thread_id: "th_1" }; return { status: 202, delay: 1500, body: { thread_id: "th_1", task_id: "tk_1", computer: inCloud } }; };
+  const app = await start(signedIn(network(() => ({ body: state }), slow), true), "phone");
+  await app.waitFor("id:ask-fresh");
+  await app.press("id:ask-fresh");
+  await app.type("id:ask-text", "Hi");
+  await app.press("id:ask-send");
+  await app.waitUntil(() => asks(app).length === 1);
+  await app.press("id:back");
+  await app.waitFor("id:sketch-show");
+  await app.press("id:sketch-show");
+  await app.waitUntil(() => asks(app).length === 2, { timeout: 5000 });
+  expect(asks(app).map((r) => [JSON.parse(r.body!).text, JSON.parse(r.body!).fresh])).toEqual([["Hi", true], ["Show me", undefined]]);
+});
+
+test("Show me pressed while a cloud computer is made for the first question goes there too", async () => {
+  let state: Record<string, unknown> = { thread_id: null, computer: null, computers: [], cloud: null };
+  const slow = () => { state = { thread_id: "th_1", computer: inCloud, computers: [], cloud: inCloud.id }; return { status: 202, delay: 1500, body: { thread_id: "th_1", task_id: "tk_1", computer: inCloud } }; };
+  const net = signedIn(network(() => ({ body: state }), slow), true);
+  const app = await start(net, "phone");
+  await app.press("id:ask-cloud");
+  await app.waitFor("text:Ready to answer from the cloud");
+  await app.type("id:ask-text", "Hi");
+  await app.press("id:ask-send");
+  await app.waitUntil(() => asks(app).length === 1);
+  await app.press("id:back");
+  await app.waitFor("id:sketch-show");
+  await app.press("id:sketch-show");
+  await app.waitUntil(() => asks(app).length === 2, { timeout: 5000 });
+  expect(JSON.parse(asks(app)[1]!.body!)).toEqual({ text: "Show me", machine_id: "cloud" });
+});
+
+test("Show me pressed while a question is on its way goes nowhere when that one fails", async () => {
+  const state = { thread_id: null, computer: null, computers: [], cloud: null };
+  const app = await start(signedIn(network(() => ({ body: state }), { status: 409, delay: 1500, body: { error: "invalid_state", message: "no" } }), true), "phone");
+  await app.press("id:ask-cloud");
+  await app.waitFor("text:Ready to answer from the cloud");
+  await app.type("id:ask-text", "Hi");
+  await app.press("id:ask-send");
+  await app.waitUntil(() => asks(app).length === 1);
+  await app.press("id:back");
+  await app.waitFor("id:sketch-show");
+  await app.press("id:sketch-show");
+  await app.waitFor("id:ask-signin-again");
+  await app.waitFor("text:Ask");
+  expect(asks(app).length).toBe(1);
+});
+
+test("the second of two questions in a row still shows as on its way when the page is opened again", async () => {
+  const reply = { status: 202, delay: 1500, body: { thread_id: "th_1", task_id: "tk_1", computer: inCloud } };
+  const app = await start(signedIn(network({ body: { thread_id: "th_1", computer: inCloud, computers: [], cloud: inCloud.id } }, reply), true), "wide");
+  await app.waitFor("id:ask-fresh");
+  await app.type("id:ask-text", "Hi");
+  await app.press("id:ask-send");
+  await app.waitUntil(() => asks(app).length === 1);
+  await app.press("id:sketch-show");
+  await app.waitUntil(() => asks(app).length === 2);
+  await app.press("id:back");
+  await app.press("id:idea-id_1");
+  await app.waitFor("id:ask-panel");
+  await app.waitFor("text:Your question is on its way…");
+  await app.waitUntil(() => !app.shows("text:Your question is on its way…"));
+  expect(asks(app).length).toBe(2);
+});
+
 test("a page opened again gets the way on when its question fails", async () => {
   const no = { status: 409, delay: 1500, body: { error: "invalid_state", message: "no" } };
   const app = await start(signedIn(network({ body: { thread_id: null, computer: null, computers: [], cloud: null } }, no), true), "wide");

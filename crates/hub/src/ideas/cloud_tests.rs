@@ -453,13 +453,34 @@ fn one_whose_sign_in_cannot_be_copied_says_so_and_takes_another() {
     let next = sky.cloud(ann);
     assert_ne!(next.workspace_id, cloud.workspace_id);
     assert_eq!(sky.active(), 1);
-    // The same place, with other kinds of sign-in than the workspace was made with: a new one copies
-    // what is there now, instead of the same refusal for good.
+    // The same place, which cannot lend its sign-in right now: a new one would fare no better, so none
+    // is made however often somebody asks.
     sky.stop(&next.workspace_id, false);
-    sky.workspace(&next.workspace_id).find_no_login(true);
+    let object = sky.workspace(&next.workspace_id);
+    object.find_no_login(true);
     let same = json!({ "text": "Hi", "machine_id": "cloud", "login_from": "ws_home2" });
-    sky.ask(ann, "idk_4", same).expect("a new one");
-    assert_ne!(sky.cloud(ann).workspace_id, next.workspace_id);
+    for key in ["idk_4", "idk_5"] {
+        let out = sky.ask(ann, key, same.clone()).expect_err("not now");
+        assert_eq!(out.code, "invalid_state");
+        assert_eq!(sky.cloud(ann).workspace_id, next.workspace_id);
+    }
+    // Other kinds of sign-in there than the workspace was made with: a new one copies those, instead of
+    // the same refusal for good.
+    sky.workspace("ws_home2").sign_in(LoginKinds {
+        claude: false,
+        chatgpt: true,
+        ..CLAUDE
+    });
+    sky.ask(ann, "idk_6", same.clone()).expect("a new one");
+    let last = sky.cloud(ann);
+    assert_ne!(last.workspace_id, next.workspace_id);
+    assert_eq!(sky.active(), 1);
+    // Written down as stopped, and it runs: the answer to its start was lost.
+    let stopped = "UPDATE workspaces SET run_state = 'stopped' WHERE id = ";
+    let stopped = format!("{stopped}'{}';", last.workspace_id);
+    sky.w.db.exec(&stopped);
+    sky.ask(ann, "idk_7", same).expect("a new one again");
+    assert_ne!(sky.cloud(ann).workspace_id, last.workspace_id);
     assert_eq!(sky.active(), 1);
 }
 

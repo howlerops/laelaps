@@ -165,8 +165,9 @@ export function Ask(props: { idea: Idea; onChanged: () => void }) {
       if (before && answer.thread_id !== before) note.set("Teumi started over, so this is a new conversation. The earlier one is in your tasks.");
       if (answer.computer.presence !== "online") note.set(`${answer.computer.name} is not connected. Teumi answers when it is.`);
       down();
-      busy.set(false);
+      // Not busy any more, the next one in line goes out at once: all of this one is over before that.
       over();
+      busy.set(false);
       return true;
     } catch (error) {
       over({ error });
@@ -179,6 +180,9 @@ export function Ask(props: { idea: Idea; onChanged: () => void }) {
   /** Why a question did not go, and the way on where there is one. */
   const refused = (error: unknown, cloud: boolean) => {
     note.set(askFailure(error, cloud));
+    // What was pressed meanwhile counted on this one.
+    const next = untracked(handed);
+    if (next && next.idea === props.idea.id && ("say" in next || "split" in next)) handed.set(null);
     if (!cloud || !(error instanceof ApiError)) return;
     if (["no_sign_in", "invalid_state"].includes(error.code)) signedOut.set(true);
     if (["no_agent", "old_runner", "old_agent"].includes(error.code)) renew();
@@ -189,14 +193,9 @@ export function Ask(props: { idea: Idea; onChanged: () => void }) {
     busy.set(true);
     sent.set(before.shown);
     note.set("Your question is on its way…");
-    void before.end.then((failed) => {
+    void before.end.then(async (failed) => {
       if (!alive) return;
-      busy.set(false);
-      note.set("");
-      if (failed) {
-        sent.set("");
-        refused(failed.error, before.cloud);
-      } else {
+      if (!failed) {
         fresh = false;
         replaces.set("");
         place.set("");
@@ -205,7 +204,15 @@ export function Ask(props: { idea: Idea; onChanged: () => void }) {
         if (text().trim() === before.shown) text.set("");
         files.set(givenFiles(props.idea.id));
       }
-      void look();
+      await look();
+      if (!alive) return;
+      note.set("");
+      if (failed) {
+        sent.set("");
+        refused(failed.error, before.cloud);
+      }
+      // Last: the next one in line goes out at once.
+      busy.set(false);
     });
   }
   /** Typed in the frame of a question, which is gone by now: words that don't go through wait in the

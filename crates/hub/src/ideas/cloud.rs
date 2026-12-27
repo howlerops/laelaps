@@ -42,6 +42,8 @@ pub struct Cloud {
     pub since_ms: i64,
     /// Whose sign-in it copies each time it starts.
     login_from: Option<String>,
+    /// It was made with the ChatGPT sign-in there, too.
+    chatgpt: bool,
     /// Some question has the turn to make or start it until then; one that was cut off never gave it
     /// back. 0: nobody has.
     busy_until_ms: i64,
@@ -49,7 +51,7 @@ pub struct Cloud {
 
 /// The caller's workspace for ideas, if they have one.
 pub async fn mine(db: &impl Db, caller: &Principal) -> Result<Option<Cloud>, ApiError> {
-    let sql = "SELECT w.id, w.run_state, w.login_from, c.since_ms, c.busy_until_ms FROM idea_clouds c JOIN workspaces w \
+    let sql = "SELECT w.id, w.run_state, w.login_from, w.borrows_chatgpt, c.since_ms, c.busy_until_ms FROM idea_clouds c JOIN workspaces w \
          ON w.id = c.workspace_id AND w.org_id = c.org_id AND w.owner_user_id = c.user_id \
          AND w.kind = 'cloud' AND w.status = 'active' WHERE c.org_id = ? AND c.user_id = ?";
     let who = [
@@ -66,6 +68,7 @@ pub async fn mine(db: &impl Db, caller: &Principal) -> Result<Option<Cloud>, Api
         running: opt_text(row, "run_state").map_err(failed)?.as_deref() == Some("running"),
         since_ms: int(row, "since_ms").map_err(failed)?,
         login_from: opt_text(row, "login_from").map_err(failed)?,
+        chatgpt: login::flag(row.get("borrows_chatgpt")),
         busy_until_ms: int(row, "busy_until_ms").map_err(failed)?,
         workspace_id,
     }))
@@ -181,20 +184,21 @@ where
         if !cloud.running || wants.replaces.as_ref() == Some(&cloud.machine_id) {
             return Ok(false);
         }
-        if cut_off {
-            // Its machine may be written down and never have been started.
-            let workspace = self.workspace(&cloud.workspace_id);
-            let there = workspace.there().await.map_err(|error| {
-                ApiError::new(error.code.http_status(), error.code.as_str(), error.message)
-            })?;
-            if !there {
-                return Ok(false);
-            }
+        // Its machine may be written down and never have been started.
+        if cut_off && !self.there(cloud).await? {
+            return Ok(false);
         }
         let sql = "SELECT 1 AS n FROM machines WHERE id = ? AND revoked_at IS NULL";
         let machine = [cloud.machine_id.as_str().into()];
         let there = self.db.query(sql, &machine).await.map_err(failed)?;
         Ok(!there.is_empty())
+    }
+
+    async fn there(&self, cloud: &Cloud) -> Result<bool, ApiError> {
+        let workspace = self.workspace(&cloud.workspace_id);
+        workspace.there().await.map_err(|error| {
+            ApiError::new(error.code.http_status(), error.code.as_str(), error.message)
+        })
     }
 
     /// Of a person's questions at the same moment, one makes or starts their workspace.
@@ -276,13 +280,19 @@ where
                     // Somebody started it from its own page meanwhile.
                     return Err(starting());
                 }
-                // What it copies is not there any more, or it runs although it is written down as stopped.
-                // Stopped, it holds nothing to lose, so one with the sign-ins there are now takes its
-                // place. Nothing is stopped before those are found.
-                match wants.login_from {
-                    Some(_) => self.replace(&cloud, wants, until).await,
-                    None => Err(error),
+                if wants.login_from.is_none() {
+                    return Err(error);
                 }
+                // Stopped, it holds nothing to lose. One with the sign-ins there are now takes its place
+                // when those are others than it was made with, or when it runs although it is written
+                // down as stopped. Otherwise a new one would be refused the same way: it waits.
+                let kinds = self.logins(wants).await?;
+                let others = cloud.login_from != wants.login_from
+                    || kinds.is_some_and(|kinds| kinds.chatgpt != cloud.chatgpt);
+                if others || self.there(&cloud).await? {
+                    return self.replace(&cloud, wants, until).await;
+                }
+                Err(error)
             }
             started => started,
         }
@@ -380,6 +390,7 @@ where
         until: i64,
     ) -> Result<String, ApiError> {
         let id = new_id("ws")?;
+        let chatgpt = logins.as_ref().is_some_and(|kinds| kinds.chatgpt);
         // Written down before it is made, so that none is ever made that nobody finds again; and only
         // by who still has the turn.
         let sql = "UPDATE idea_clouds SET workspace_id = ?, since_ms = ? \
@@ -434,6 +445,7 @@ where
             running: true,
             since_ms: self.now(),
             login_from: wants.login_from.clone(),
+            chatgpt,
             busy_until_ms: until,
         };
         self.started(&created, &cloud).await
