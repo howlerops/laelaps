@@ -10529,7 +10529,7 @@ items:
     deps: [IDEA-001, IDEA-036]
     paths:
       - 'crates/hub/src/ideas/detours.rs'
-      - 'crates/hub/migrations/0067_idea_detours.sql'
+      - 'crates/hub/migrations/0066_idea_detours.sql'
       - 'ui/detours.ts'
       - 'ui/screens/Detours.tsx'
     acceptance:
