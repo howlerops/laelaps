@@ -460,19 +460,30 @@ test("a person's own command with the name of an action and no keys has none, an
   const at = hub({ title: "Inbox", body: "One." });
   const run = (what: object) => ({ version: 1, keys: { palette: "mod+p" }, commands: [{ id: "edit-page", title: "Mine", run: what }] });
   const withProfile = (profile: object) => start({ ...at.network, [`GET ${HUB}/v1/ui/profile`]: { headers: { etag: '"e1"' }, body: { version: 1, etag: "e1", updated_at_ms: 1, profile } } } as never);
-  const ready = async (app: Awaited<ReturnType<typeof start>>) => {
+  const ready = async (app: App, first?: () => Promise<void>) => {
     await toIdea(app);
     await app.waitFor("id:idea-write");
     await app.waitUntil(() => app.texts().some((t) => /^(⌘|⌃|Ctrl\+)P$/.test(t)));
+    await first?.();
     await app.keyboard.press("e");
   };
   const theirs = await withProfile(run({ prompt: "Edit it." }));
   await ready(theirs);
   expect(theirs.shows("id:idea-writer")).toBe(false);
   expect(theirs.shows("text:Open a session first.")).toBe(false);
-  const elsewhere = await withProfile(run({ sm: ["status"] }));
-  await ready(elsewhere);
-  await elsewhere.waitFor("id:idea-writer");
+  // A command of `sm` runs where the app is on the person's own computer, as in a terminal: the palette
+  // has it there, and only there it takes the action's keys.
+  const local = await withProfile(run({ sm: ["status"] }));
+  let mine = false;
+  await ready(local, async () => {
+    await local.keyboard.press("mod+p");
+    await local.waitFor("id:palette");
+    mine = shown(local, "Mine");
+    await local.keyboard.press("mod+p");
+    await local.waitUntil(() => !local.shows("id:palette"));
+  });
+  if (mine) expect(local.shows("id:idea-writer")).toBe(false);
+  else await local.waitFor("id:idea-writer");
 });
 
 test("a person's own command with the name of an action keeps its keys", async () => {
