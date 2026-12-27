@@ -10947,6 +10947,41 @@ items:
     verify:
       - 'nsh test ui/tests/progress.test.ts'
     evidence: 'Jacob 2026-12-25 21:47Z: "Still seems like it''s slow. Can we do deterministic rendering or something so it''s never stick ?" Measured that day (hub audit log): Start to task 4.5-5.2 s warm, 17.6-27 s cold (container boot); a follow-up to a sleeping task 25 s, with the page saying Done and nothing named because the starting steps showed only before a task''s first run.'
+  - id: M7-019
+    title: 'The home''s box starts a task by itself, with photos and files; the full form is a button away'
+    milestone: M7
+    phase: P4
+    lane: ui
+    owner: worker
+    status: in_progress
+    blocked_on: 'Live after the runner can fetch attachments in cloud workspaces (the build thread''s fix)'
+    deps: [M7-012e, M4-007b, M2-009]
+    paths:
+      - 'crates/hub/src/workspaces/launch.rs'
+      - 'docs/specs/client-api.md'
+      - 'docs/ux/standard.md'
+      - 'ui/attachments.ts'
+      - 'ui/hub.ts'
+      - 'ui/store.ts'
+      - 'ui/screens/TaskBox.tsx'
+      - 'ui/screens/Files.tsx'
+      - 'ui/screens/Home.tsx'
+      - 'ui/screens/NewTask.tsx'
+      - 'ui/screens/Starting.tsx'
+      - 'ui/screens/draft.ts'
+      - 'ui/screens/Session.tsx'
+      - 'ui/tests/workspace-screens.test.tsx'
+    acceptance:
+      - 'Start in the home''s box starts the task with the repo, branch, agent and sign-in the box shows, and opens the task''s page at once; New task is not shown on the way'
+      - 'The box and New task take photos and files; Start may be pressed while they upload, and the task waits for them on its page; one that failed stops the start and says so'
+      - 'The box''s repo and agent change in place, from the repos used before and those the GitHub accounts reach, or No repo'
+      - 'A button opens New task with everything in the box, and going back keeps it; both are one form'
+      - 'With a repo never chosen, or no sign-in for the agent, Start opens New task on it and sends nothing; a refused start opens it with the words and why'
+      - 'POST /v1/workspaces takes task.files, at most 10 file parts from POST /v1/attachments, sent after the prompt''s text; anything else is 400'
+    verify:
+      - 'cargo test -p hub --lib workspaces::launch'
+      - 'ui tests (CI ui job): workspace-screens'
+    evidence: 'Jacob 2026-12-27 16:48Z: "The mini start input doesn''t have image, etc and it should. Also, the secondary screen it goes to is redundant. If we send a chat from there it should just start. Maybe have a button to open the full thing too". New task had no photos or files either: task took a prompt alone.'
   - id: M4-014f
     title: 'The credential check''s off switch: on by default, the workspace creator can turn it off'
     milestone: M4

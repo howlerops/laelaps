@@ -102,8 +102,22 @@ export const skipSetup = (): void => {
   void Storage.setItem(SKIP_KEY, "skipped").catch(() => {});
 };
 
+let reading: Promise<void> | null = null;
 /** Finds your computer and reads its sign-ins; any other workspace of yours that keeps some counts too. */
-export async function loadComputer(): Promise<void> {
+export function loadComputer(): Promise<void> {
+  const read: Promise<void> = readComputer().finally(() => {
+    if (reading === read) reading = null;
+  });
+  reading = read;
+  return read;
+}
+/** Your computer, waiting for the read on its way (or a new one) while it isn't known; null when it
+ * can't be read. */
+export async function knownComputer() {
+  if (!computer()) await (reading ?? loadComputer());
+  return computer();
+}
+async function readComputer(): Promise<void> {
   // Another person may have signed in here since.
   computer.set(null);
   computerUnread.set(false);

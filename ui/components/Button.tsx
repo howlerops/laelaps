@@ -10,6 +10,7 @@ import back from "../icons/back.svg";
 import chevron from "../icons/chevron.svg";
 import chevronDown from "../icons/chevron-down.svg";
 import close from "../icons/close.svg";
+import expand from "../icons/expand.svg";
 import image from "../icons/image.svg";
 import mark8 from "../icons/laelaps-8.svg";
 import mark16 from "../icons/laelaps-16.svg";
@@ -26,6 +27,7 @@ const ICONS = {
   chevron,
   "chevron-down": chevronDown,
   close,
+  expand,
   image,
   more,
   plus,
@@ -39,6 +41,7 @@ const GLYPHS: Record<IconName, string> = {
   chevron: "›",
   "chevron-down": "▾",
   close: "×",
+  expand: "⤢",
   image: "▣",
   more: "⋯",
   plus: "+",

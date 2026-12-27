@@ -35,7 +35,7 @@ import { disablePush, refreshPush } from "./push";
 import { STATUS, threadStatus } from "./status";
 import { computerUnread, go, listError, loadComputer, loaded, machines, machineName, page, refresh, route, setupNeeded, threads, titleOf } from "./store";
 import { ApproveDevice } from "./screens/Device";
-import { loadLastTask, openTask } from "./screens/draft";
+import { loadLastTask, openForm, resetForm } from "./screens/draft";
 import { HomeSidebar, homeUndecided, MainHome, PhoneHome } from "./screens/Home";
 import { Idea } from "./screens/Idea";
 import { Ideas } from "./screens/Ideas";
@@ -70,7 +70,7 @@ const githubLanding = computed(() => {
 });
 const POLL_MS = 5000;
 
-const signOutNow = () => void clearOutbox().then(() => disablePush()).then(forgetProfile).then(signOut);
+const signOutNow = () => void clearOutbox().then(() => disablePush()).then(forgetProfile).then(resetForm).then(signOut);
 
 /** On the web, the screen the page's address names (address.ts). A sign-in token or GitHub's return
  * is used once, so the address is set back to the page's own at once (it leaves the address bar and
@@ -214,7 +214,7 @@ function SignedIn() {
     { id: "needs-you.prev", label: "Previous waiting for you", group: "Actions", shortcut: keyOf("needs-you.prev") || undefined, run: () => nextNeedingYou(-1) },
     { id: "home", label: "Go home", group: "Actions", run: () => go({ name: "home" }) },
     { id: "device", label: "Add a computer", group: "Actions", keywords: ["approve", "laelaps login", "sm login", "code"], run: () => go({ name: "device", code: "" }) },
-    { id: "new-workspace", label: "New task", group: "Actions", keywords: ["cloud", "workspace", "repo", "start"], run: () => openTask("") },
+    { id: "new-workspace", label: "New task", group: "Actions", keywords: ["cloud", "workspace", "repo", "start"], run: openForm },
     { id: "computer", label: "Your computer", group: "Actions", keywords: ["cloud", "sign in", "claude", "chatgpt", "github"], run: () => go({ name: "computer" }) },
     { id: "workspaces", label: "Task copies", group: "Actions", keywords: ["cloud", "sandbox", "workspaces"], run: () => go({ name: "workspaces" }) },
     ...(ideasOn() ? [{ id: "ideas", label: "Ideas", group: "Actions", keywords: ["page", "talk", "think"], run: () => go({ name: "ideas" }) }] : []),

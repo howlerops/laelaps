@@ -1,5 +1,6 @@
-// New task (standard §7 New task): the words first, then everything else as one line each, filled in from the
-// last task and opened by a press: the repo, where it starts from, the agent, what it runs on. A task
+// New task (standard §7 New task): the full view of the form the home's box starts from. The words and their
+// files first, then everything else as one line each, filled in from the last task and opened by a
+// press: the repo, where it starts from, the agent, what it runs on. A task
 // starts in a cloud copy of its own (a workspace, M7-012a) with your sign-ins copied in, and the page goes
 // straight to it. What is missing is asked for right above Start, in the gold frame.
 //
@@ -9,7 +10,7 @@
 // page says its place. The hub enforces every rule; the page shows its refusals in its own words.
 
 import type { JSX } from "nsh";
-import { computed, effect, signal, Storage, Text, untracked, View } from "nsh";
+import { computed, signal, Storage, Text, untracked, View } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import { Button, Field, Icon, ListGroup, ListRow, Meta, PaneBody, PaneHeader } from "../components";
 import {
@@ -33,8 +34,9 @@ import {
 } from "../hub";
 import { branchChoices, filterRepos, findRepo, type GithubRepo, listBranches, repoLine, type RepoList } from "../repos";
 import { go } from "../store";
-import { draft, formOf, makeRow, misplacedCommand, nameFrom, type RepoRow, resetForm, setForm, takeOpening } from "./draft";
-import { launch, launchError } from "./Starting";
+import { draft, draftProblem, formOf, launchError, makeRow, misplacedCommand, nameFrom, type RepoRow, setForm } from "./draft";
+import { AttachButtons, FileChips } from "./Files";
+import { launch } from "./Starting";
 import { DRAFT_KEY, failure, GithubActions, KIND_ACTION, KIND_NAME, SigninButton, SigninNotes, SigninRows, type SigninState, useSignins } from "./signins";
 
 /** Repos offered while what is typed is not one of them, and branches offered. */
@@ -83,15 +85,11 @@ function Choice(props: { testID: string; label: string; value: string; mono?: bo
 }
 
 export function NewTask() {
-  const opening = takeOpening();
-  if (!opening.kept) resetForm();
-  const { name, rows, prompt, agent, claudeKey, noCredentialCheck } = draft;
+  const { name, rows, prompt, agent, claudeKey, noCredentialCheck, files, noRepo } = draft;
   /** A start that came back refused says why here, once. */
   const message = signal(untracked(launchError));
   launchError.set("");
   const busy = signal(false);
-  /** Started from the home's box: begins by itself once the sign-ins and the repo are known. */
-  const auto = signal(opening.start);
   /** The saved Claude API key (M4-009d), read once the key is chosen; the key typed (never kept
    * past its save) and whether it is being replaced. */
   const keyRead = signal<KeyRead>("idle");
@@ -100,7 +98,7 @@ export function NewTask() {
   const keySaving = signal(false);
   const keyMessage = signal("");
   /** The line that is open ("repo-1", "agent"…): one at a time. */
-  const opened = signal(rows()[0]?.repo() ? "" : `repo-${rows()[0]?.key}`);
+  const opened = signal(rows()[0]?.repo() || noRepo() ? "" : `repo-${rows()[0]?.key}`);
   const toggle = (id: string) => opened.set(opened() === id ? "" : id);
 
   // ---- repos ----
@@ -211,16 +209,22 @@ export function NewTask() {
   const create = async (body: WorkspaceBody) => {
     message.set("");
     busy.set(true);
-    await launch(body, failure);
+    await launch(() => body, failure);
   };
   const submit = async () => {
     if (busy()) return;
+    const problem = draftProblem();
+    if (problem) {
+      message.set(problem);
+      return;
+    }
     const hasTask = !!prompt().trim();
     if (!hasTask && !name().trim()) {
       message.set("Write what you want done.");
       return;
     }
-    if (!name().trim()) name.set(nameFrom(prompt()));
+    // Not kept in the form: the words may change before it goes.
+    const form = { ...formOf(), name: name().trim() || nameFrom(prompt()), agent: agent() };
     if (onKey()) {
       // On the key: no sign-in is copied or borrowed. Unread (the hub could not say): send it,
       // and the hub checks the key is there.
@@ -229,7 +233,7 @@ export function NewTask() {
         message.set("Save your Claude API key first, or pick ChatGPT for this agent.");
         return;
       }
-      const built = workspaceBody({ ...formOf(), loginFrom: "", agent: agent(), claudeKey: true });
+      const built = workspaceBody({ ...form, loginFrom: "", claudeKey: true });
       if ("error" in built) {
         message.set(built.error);
         return;
@@ -251,31 +255,19 @@ export function NewTask() {
       return;
     }
     const copy = !from ? "" : !held ? from : hasTask ? from : held.claude || held.chatgpt ? from : "";
-    const built = workspaceBody({ ...formOf(), loginFrom: copy, agent: agent(), claudeKey: false });
+    const built = workspaceBody({ ...form, loginFrom: copy, claudeKey: false });
     if ("error" in built) {
       message.set(built.error);
       return;
     }
     return create(built.body);
   };
-  // Started from the home: goes as soon as nothing it needs is missing; else the page says what is.
-  effect(() => {
-    if (!auto() || !s.settled()) return;
-    const ready = onKey() ? keyRead() !== "idle" && keyRead() !== "checking" : signinReady() !== "checking";
-    if (!ready) return;
-    auto.set(false);
-    const set = onKey() ? keySaved() : signinReady() === "claude" || signinReady() === "chatgpt";
-    if (set && !!rows()[0]?.repo()) void submit();
-  });
-
   const removeRow = (key: number) => {
     const left = rows().filter((r) => r.key !== key);
     rows.set(left.length > 0 ? left : [makeRow()]);
   };
-  const leave = () => {
-    resetForm();
-    go({ name: "home" });
-  };
+  /** Back to the home: the form is its box's too, so nothing typed or attached is lost. */
+  const leave = () => go({ name: "home" });
   const paysWith = () => {
     if (onKey()) return "Your Claude API key";
     const ready = signinReady();
@@ -290,18 +282,24 @@ export function NewTask() {
     <View testID="new-workspace-page" class="flex-1">
       <PaneHeader title="New task" onBack={leave} />
       <PaneBody measure="list">
-        <View class="min-h-32 flex-row rounded-md bg-raised p-4">
-          <Text class="w-5 pt-px font-mono text-body leading-[1.5] text-attention">❯</Text>
-          <Input
-            testID="workspace-prompt"
-            multiline
-            autoFocus={!prompt()}
-            value={prompt()}
-            onChange={(e: { value: string }) => prompt.set(e.value)}
-            placeholder="What should we work on?"
-            accessibilityLabel="What should we work on?"
-            class="min-h-24 flex-1 text-body leading-[1.5] text-foreground placeholder:text-muted-foreground max-wide:text-input"
-          />
+        <View class="min-h-32 gap-1 rounded-md bg-raised p-4 pb-2">
+          <View class="flex-row">
+            <Text class="w-5 pt-px font-mono text-body leading-[1.5] text-attention">❯</Text>
+            <Input
+              testID="workspace-prompt"
+              multiline
+              autoFocus={!prompt()}
+              value={prompt()}
+              onChange={(e: { value: string }) => prompt.set(e.value)}
+              placeholder="What should we work on?"
+              accessibilityLabel="What should we work on?"
+              class="min-h-24 flex-1 text-body leading-[1.5] text-foreground placeholder:text-muted-foreground max-wide:text-input"
+            />
+          </View>
+          <FileChips of={files} />
+          <View class="-ml-2 flex-row items-center gap-1">
+            <AttachButtons id="task-" of={files} onNote={(text) => message.set(text)} />
+          </View>
         </View>
         <If when={misplacedCommand(prompt())}>
           <Meta testID="command-hint">{`Commands like /${misplacedCommand(prompt())} only run when the task starts with them.`}</Meta>
@@ -322,7 +320,7 @@ export function NewTask() {
               const id = () => `repo-${r().key}`;
               return (
                 <View>
-                  <Choice testID={`row-repo-${at()}`} label="Repo" value={r().repo() || "Choose one"} mono={!!r().repo()} open={opened() === id()} onPress={() => toggle(id())}>
+                  <Choice testID={`row-repo-${at()}`} label="Repo" value={r().repo() || (noRepo() ? "None" : "Choose one")} mono={!!r().repo()} open={opened() === id()} onPress={() => toggle(id())}>
                     <Field
                       testID={`repo-${at()}`}
                       label={repoList().length > 0 ? "Search your repos, or type owner/name" : "Type owner/name"}
@@ -550,7 +548,7 @@ export function NewTask() {
         </If>
         <View class="gap-3">
           <Meta>{hasRepo() ? "Runs in a cloud copy of its own and ends in a draft pull request." : "Runs in a cloud copy of its own. Choose a repo to get a pull request."}</Meta>
-          <Button testID="workspace-create" variant="primary" size="lg" block label={auto() ? "Getting ready…" : "Start"} busy={busy() || auto()} disabled={busy()} onPress={() => void submit()} />
+          <Button testID="workspace-create" variant="primary" size="lg" block label="Start" busy={busy()} disabled={busy()} onPress={() => void submit()} />
         </View>
       </PaneBody>
     </View>

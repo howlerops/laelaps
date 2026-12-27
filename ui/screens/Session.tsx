@@ -8,7 +8,7 @@
 
 import { cleanup, computed, effect, openUrl, platform, safeArea, Scroll, signal, Storage, Text, untracked, View } from "nsh";
 import { Button as BaseButton, Input, Menu, MenuItem } from "nsh/base";
-import { Button, ButtonRow, Dialog, Icon, IconButton, isWide, MarkStrip, PaneHeader, SectionLabel, StatusDot, Transcript } from "../components";
+import { Button, ButtonRow, Dialog, Icon, isWide, MarkStrip, PaneHeader, SectionLabel, StatusDot, Transcript } from "../components";
 import { bindKey, keyLabel, layout, roomForPanel, setSidePanel, sidePanel } from "../config/ui";
 import { agentLabel, AGENTS, ApiError, archiveWorkspace, newId, request, session, socketUrl, startWorkspace, type ThreadLink, threadLinks, workspaceFailure } from "../hub";
 import { currentStep, lasted, type Step } from "../progress";
@@ -17,7 +17,8 @@ import { enqueue, flushOutbox, outbox, removeEntry, retryEntry } from "../outbox
 import { apply, changedFiles, empty, type Envelope, failureOf, type Item, pendingTasks, stepWords, type Transcript as Model } from "../transcript";
 import { answered, cloud, go, isAdmin, isCloudId, machineName, machineOf, refresh, refreshCloud, threads, workspaceOf } from "../store";
 import { Approval, detailOf } from "./Approval";
-import { openTask } from "./draft";
+import { openTaskLike } from "./draft";
+import { AttachButtons, FileChips } from "./Files";
 import { ModFooter, ModHeaderActions } from "./Mods";
 
 const join = (...parts: (string | undefined | false | null)[]) => parts.filter(Boolean).join(" ");
@@ -165,11 +166,6 @@ export function Session(props: { id: string }) {
     await post(parts, preview);
   };
   effect(() => bindKey("session.send", () => void send(), { when: "always" }));
-  const pick = async (photo: boolean) => {
-    sendNote.set("");
-    const problem = await (photo ? files.pickPhoto() : files.pickFiles());
-    if (problem) sendNote.set(problem);
-  };
   // ---- delete (M4-015a) -------------------------------------------------------------------------
   const deleting = signal(false);
   const deleteBusy = signal(false);
@@ -349,7 +345,7 @@ export function Session(props: { id: string }) {
   const startAgain = () => {
     const words = model().items.find((item) => item.kind === "user")?.text ?? "";
     const repos = (workspace()?.repos ?? []).map((r) => ({ repo: r.repo, branch: r.branch ?? "", issue: r.issue ? String(r.issue) : "" }));
-    openTask(words, false, { repos, agent: AGENTS.find((a) => a.id === row()?.agent)?.id ?? "teumi" });
+    openTaskLike(words, { repos, agent: AGENTS.find((a) => a.id === row()?.agent)?.id ?? "teumi" });
   };
 
   // The question is made once each: later events (a new line of output, a poll) must not make its
@@ -541,29 +537,7 @@ export function Session(props: { id: string }) {
               </QueueRow>
             )}
           </Each>
-          <If when={files.list().length > 0}>
-            <View class="flex-row flex-wrap gap-1.5 py-1">
-              <Each of={files.list()} key={(file) => file.id}>
-                {(file) => {
-                  const state = () => (file().status === "uploading" ? "Uploading…" : file().status === "error" ? (file().error ?? "Failed") : "Ready");
-                  return (
-                    <View
-                      testID={`attachment-${file().name}`}
-                      accessibilityLabel={`${file().name}: ${state()}`}
-                      class={join(
-                        "h-7 flex-row items-center gap-1.5 rounded-sm border bg-raised pl-3 pr-1",
-                        file().status === "error" ? "border-destructive" : "border-border",
-                      )}
-                    >
-                      <Text class="font-mono text-meta text-foreground">{file().name}</Text>
-                      <Text class={join("text-meta", file().status === "error" ? "text-destructive" : "text-muted-foreground")}>{state()}</Text>
-                      <IconButton testID={`unattach-${file().name}`} icon="close" label={`Remove ${file().name}`} onPress={() => files.remove(file().id)} class="size-5" />
-                    </View>
-                  );
-                }}
-              </Each>
-            </View>
-          </If>
+          <FileChips of={files} />
           {() => question()}
           <If when={!questionKey()}>
           <View class="gap-1 rounded-md bg-raised px-3 py-2">
@@ -580,11 +554,7 @@ export function Session(props: { id: string }) {
               />
             </View>
             <View class="flex-row items-center gap-1">
-              {/* A terminal has no system picker, so the terminal app offers no Attach or Photo. */}
-              <If when={platform.idiom !== "terminal"}>
-                <IconButton testID="attach" icon="attach" label="Attach a file" large={!isWide()} onPress={() => void pick(false)} />
-                <IconButton testID="photo" icon="image" label="Add a photo" large={!isWide()} onPress={() => void pick(true)} />
-              </If>
+              <AttachButtons of={files} onNote={(text) => sendNote.set(text)} />
               <View class="flex-1" />
               <If when={platform.desktop}>
                 <Text class="font-mono text-label text-muted-foreground">{`${keyLabel("session.send")} to send`}</Text>

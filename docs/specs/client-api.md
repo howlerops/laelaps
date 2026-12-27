@@ -1034,8 +1034,10 @@ oh-my-pi and Teumi run Claude models on (M4-009d, below), and so never the Claud
   forbidden` naming the repo and saying to connect a GitHub account that can push to it or to
   install the app on it. A GitHub failure there is `502 upstream_error`. Other sources are not
   checked this way.
-- `task` (M4-007b): the workspace's first task, `{prompt, title?, agent?, permission_mode?}`;
-  missing or `null` is none. `prompt` is text of 1 to 32 KiB (32,768 bytes), not blank; `title`
+- `task` (M4-007b): the workspace's first task, `{prompt, files?, title?, agent?,
+  permission_mode?}`; missing or `null` is none. `prompt` is text of 1 to 32 KiB (32,768 bytes),
+  not blank; `files` (M7-019) at most 10 file parts as `POST /v1/attachments` (§5.6) answered them,
+  sent after the prompt's text; `title`
   1-200 characters (trimmed); `agent` a harness id of 1-128 `[A-Za-z0-9_:.-]`, default `teumi`
   (M4-009f, with or without `login_from`; `POST /v1/threads` has no default). The image's agents are
   `claude-code`, `omp`, `codex` (`codex-acp`) and `teumi` (`teumi acp`, M4-009a); the app's

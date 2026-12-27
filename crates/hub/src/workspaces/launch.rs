@@ -26,6 +26,8 @@ use crate::workspace_do::credential::sandbox_machine_id;
 
 /// Most bytes in a task's prompt.
 pub const PROMPT_MAX_BYTES: usize = 32 * 1024;
+/// Most files a task starts with.
+pub const FILES_MAX: usize = 10;
 /// The agent a task runs with when it names none (M4-009f): Teumi, Laelaps's own agent
 /// (howlerops/teumi), in the image since M4-009a. It runs on the owner's copied Claude plan token
 /// (`sm claude-plan`, M4-009e), a borrowed ChatGPT sign-in (M4-009b) or a Claude API key bound on
@@ -115,6 +117,10 @@ pub fn require_model_key<'h>(
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Task {
     pub prompt: String,
+    /// The files sent with the prompt (M7-019): the parts `POST /v1/attachments` answered, checked
+    /// by [`is_file_part`] and otherwise as they came.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     pub agent: String,
@@ -122,10 +128,30 @@ pub struct Task {
     pub permission_mode: Option<String>,
 }
 
-/// Reads `task`: `{prompt, title?, agent?, permission_mode?}`; missing or `null` is none. The
-/// prompt is 1 to [`PROMPT_MAX_BYTES`] bytes and not blank, the title 1 to `MAX_TITLE_CHARS`
-/// characters as a thread's, the agent a harness id (default [`DEFAULT_AGENT`]) and the mode one
-/// of [`PERMISSION_MODES`]. `400` otherwise.
+/// Whether `part` is a file part (`ContentPart::File`) as the Thread DO reads it, so that a bad one
+/// is refused here, before a workspace is made for it. By hand, to keep the Worker small.
+fn is_file_part(part: &Value) -> bool {
+    let text = |name: &str| part.get(name).is_some_and(Value::is_string);
+    part.as_object().is_some_and(|fields| {
+        fields.keys().all(|key| {
+            ["type", "name", "mime_type", "url", "size", "sha256"].contains(&key.as_str())
+        })
+    }) && part.get("type").and_then(Value::as_str) == Some("file")
+        && text("name")
+        && text("mime_type")
+        && text("url")
+        && part
+            .get("size")
+            .is_none_or(|size| size.is_u64() || size.is_null())
+        && part
+            .get("sha256")
+            .is_none_or(|hash| hash.is_string() || hash.is_null())
+}
+
+/// Reads `task`: `{prompt, files?, title?, agent?, permission_mode?}`; missing or `null` is none.
+/// The prompt is 1 to [`PROMPT_MAX_BYTES`] bytes and not blank, the files at most [`FILES_MAX`]
+/// file parts, the title 1 to `MAX_TITLE_CHARS` characters as a thread's, the agent a harness id
+/// (default [`DEFAULT_AGENT`]) and the mode one of [`PERMISSION_MODES`]. `400` otherwise.
 pub fn parse_task(value: Option<&Value>) -> Result<Option<Task>, ApiError> {
     parse_task_for(value, DEFAULT_AGENT)
 }
@@ -157,6 +183,18 @@ pub fn parse_task_for(
                 "task.prompt must be 1 to {PROMPT_MAX_BYTES} bytes of text"
             ))
         })?;
+    let files = match task.get("files") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(files) => files
+            .as_array()
+            .filter(|files| files.len() <= FILES_MAX && files.iter().all(is_file_part))
+            .cloned()
+            .ok_or_else(|| {
+                ApiError::invalid_request(format!(
+                    "task.files must be at most {FILES_MAX} file parts from POST /v1/attachments"
+                ))
+            })?,
+    };
     let title = match field("title")?.map(str::trim) {
         None => None,
         Some(title) if !title.is_empty() && title.chars().count() <= MAX_TITLE_CHARS => {
@@ -188,6 +226,7 @@ pub fn parse_task_for(
     };
     Ok(Some(Task {
         prompt: prompt.to_owned(),
+        files,
         title,
         agent: agent.to_owned(),
         permission_mode,
@@ -252,15 +291,17 @@ pub fn task_path(repos: Option<&str>) -> String {
 }
 
 /// The `POST /v1/threads` body of the launch: the sandbox machine, `path` as it is
-/// (`same_dir`, [`task_path`]), and the prompt as the first task.
+/// (`same_dir`, [`task_path`]), and the prompt, then its files, as the first task.
 pub fn thread_body(task: &Task, machine_id: &str, task_id: &str, path: &str) -> Value {
+    let mut parts = vec![json!({ "type": "text", "text": task.prompt })];
+    parts.extend(task.files.iter().cloned());
     let mut body = json!({
         "machine_id": machine_id,
         "agent": task.agent,
         "workspace": { "path": path, "spawn": "same_dir" },
         "prompt": {
             "task_id": task_id,
-            "parts": [{ "type": "text", "text": task.prompt }],
+            "parts": parts,
         },
     });
     if let Some(title) = &task.title {
@@ -409,6 +450,35 @@ mod tests {
         assert_eq!(task.permission_mode, None);
     }
 
+    fn photo() -> Value {
+        json!({ "type": "file", "name": "photo.png", "mime_type": "image/png", "size": 12,
+                "url": "https://hub.test/v1/attachments/att_1/content?sig=x" })
+    }
+
+    #[test]
+    fn the_files_go_after_the_words_and_survive_the_row() {
+        let task = parse_task(Some(&json!({ "prompt": "see", "files": [photo()] })))
+            .unwrap()
+            .unwrap();
+        let kept: Task = serde_json::from_str(&serde_json::to_string(&task).unwrap()).unwrap();
+        assert_eq!(kept, task);
+        let body = thread_body(&kept, "mch_1", "tk_1", WORKSPACE_PATH);
+        assert_eq!(
+            body["prompt"]["parts"],
+            json!([{ "type": "text", "text": "see" }, photo()])
+        );
+        // What passes the check here is a part the Thread DO reads.
+        let mut hashed = photo();
+        hashed["sha256"] = json!("ab");
+        for part in [photo(), hashed] {
+            assert!(is_file_part(&part), "{part}");
+            serde_json::from_value::<protocol::tunnel::ContentPart>(part).unwrap();
+        }
+        // A task stored before there were files still reads.
+        let old: Task = serde_json::from_str(r#"{"prompt":"go","agent":"teumi"}"#).unwrap();
+        assert!(old.files.is_empty());
+    }
+
     #[test]
     fn bad_tasks_are_invalid() {
         let long = "x".repeat(PROMPT_MAX_BYTES + 1);
@@ -419,6 +489,11 @@ mod tests {
             json!({ "prompt": "   " }),
             json!({ "prompt": long }),
             json!({ "prompt": 3 }),
+            json!({ "prompt": "p", "files": "photo.png" }),
+            json!({ "prompt": "p", "files": [{ "type": "text", "text": "x" }] }),
+            json!({ "prompt": "p", "files": [{ "type": "file", "name": "photo.png" }] }),
+            json!({ "prompt": "p", "files": [{ "type": "file", "name": "a", "mime_type": "a/b", "url": "https://x", "size": "1" }] }),
+            json!({ "prompt": "p", "files": vec![photo(); FILES_MAX + 1] }),
             json!({ "prompt": "p", "agent": "" }),
             json!({ "prompt": "p", "agent": "bad agent" }),
             json!({ "prompt": "p", "permission_mode": "yolo" }),
