@@ -1785,3 +1785,86 @@ async fn rc_prints_the_hubs_address_as_a_qr_and_a_url_at_start_and_on_sigusr1() 
     running.stop().await;
     assert_eq!(*hub.http_requests.lock().unwrap(), 0, "no call to the hub");
 }
+
+// ---- a sandbox runner that slept and woke (Dec 27 live run) ---------------------------------
+
+/// Options of a sandbox runner as `sm --host sandbox` sets them: same-dir sessions, bypass mode
+/// and the repos gate, already open (a wake finds the repos restored).
+fn sandbox_options(rig: &Rig) -> Options {
+    let mut options = rig.options();
+    options.spawn = Some(SpawnMode::SameDir);
+    options.permission_mode = PermissionMode::BypassPermissions;
+    options.name_prefix = "sandbox".to_owned();
+    options.launch = Some(server::SandboxLaunch {
+        repos_ready: sidecar::repo::Readiness::ready(),
+        launch_thread: Some("th_1".to_owned()),
+    });
+    options
+}
+
+/// The highest sequenced up frame in `frames` (events and results the hub would ack).
+fn last_up_seq(frames: &[Value]) -> u64 {
+    frames
+        .iter()
+        .filter(|f| f["t"] != "ack")
+        .filter_map(|f| f["seq"].as_u64())
+        .max()
+        .unwrap_or(0)
+}
+
+/// The runner stops (the workspace sleeps), a new runner starts on the same state (the wake
+/// restores it), and the hub's prompt for the thread the first runner ran must start and
+/// finish a run. `resumed`: the hub resumes the stream, as it does for a woken runner that
+/// kept its resume token; otherwise it starts a fresh one.
+async fn a_prompt_after_a_restart_runs(resumed: bool) {
+    let rig = Rig::new(&[one("first"), one("second")]).await;
+    let running = start(sandbox_options(&rig));
+    let (mut conn, _) = rig.hub.accept().await;
+    conn.dispatch("th_1", "tk_1", "opencode", &rig.work()).await;
+    let frames = conn.until(run_finished("tk_1")).await;
+    assert!(has_text(&frames, "first"), "{frames:#?}");
+    let up = last_up_seq(&frames);
+    running.stop().await;
+    drop(conn);
+
+    let running = start(sandbox_options(&rig));
+    let (stream, _) = tokio::time::timeout(WAIT, rig.hub.listener.accept())
+        .await
+        .expect("the woken runner did not connect")
+        .unwrap();
+    let ws = tokio_tungstenite::accept_hdr_async(stream, Echo)
+        .await
+        .unwrap();
+    let mut conn = Conn { ws, seq: 0 };
+    let hello = conn.recv().await;
+    assert_eq!(hello["t"], "hello");
+    if resumed {
+        assert_eq!(hello["resume_token"], "tok", "{hello:#}");
+        assert_eq!(hello["last_down_seq"], 1, "{hello:#}");
+        conn.seq = 1;
+    }
+    conn.send(json!({
+        "t": "welcome", "proto": 1, "resumed": resumed, "resume_token": "tok2",
+        "last_up_seq": if resumed { up } else { 0 }, "heartbeat_ms": 20_000, "max_inflight": 256,
+    }))
+    .await;
+
+    conn.prompt("th_1", "tk_2").await;
+    let frames = conn.until(run_finished("tk_2")).await;
+    assert!(
+        frames.iter().any(|f| is_event(f, "RunStarted", "tk_2")),
+        "{frames:#?}"
+    );
+    assert!(has_text(&frames, "second"), "{frames:#?}");
+    running.stop().await;
+}
+
+#[tokio::test]
+async fn a_woken_sandbox_runner_runs_a_prompt_for_its_thread_on_a_resumed_stream() {
+    a_prompt_after_a_restart_runs(true).await;
+}
+
+#[tokio::test]
+async fn a_restarted_sandbox_runner_runs_a_prompt_for_its_thread_on_a_fresh_stream() {
+    a_prompt_after_a_restart_runs(false).await;
+}
