@@ -1646,6 +1646,39 @@ async fn a_sandbox_runner_sends_keep_alive_while_a_run_is_open() {
     );
 }
 
+/// Dec 27 live run: a woken workspace slept again 66 s after the wake with the message taken
+/// and never started, because only an open run kept it awake. A command the runner has taken and
+/// not finished keeps it awake too, until the bridge reports it processed.
+#[tokio::test]
+async fn a_sandbox_runner_sends_keep_alive_while_it_holds_a_command_it_has_not_finished() {
+    let mut rig = Rig::in_mode("sandbox").await;
+    let mut conn = rig.connect(60).await;
+    assert!(
+        after_pings(&mut conn, 2).await.is_empty(),
+        "idle: pings only"
+    );
+    conn.command(1, "idk_1", cancel("tk_1")).await;
+    let held = rig.commands.next().await.unwrap();
+    let seen = after_pings(&mut conn, 3).await;
+    assert!(
+        seen.iter()
+            .filter(|raw| *raw == r#"{"t":"keep_alive"}"#)
+            .count()
+            >= 2,
+        "keep_alive while the command waits: {seen:?}"
+    );
+    rig.commands
+        .processed(held.seq, &held.idempotency_key)
+        .await;
+    // The ack, and a heartbeat that raced it, may come first; after that, pings only.
+    after_pings(&mut conn, 1).await;
+    let after = after_pings(&mut conn, 3).await;
+    assert!(
+        after.iter().all(|raw| raw != r#"{"t":"keep_alive"}"#),
+        "finished: no keep_alive: {after:?}"
+    );
+}
+
 #[tokio::test]
 async fn a_local_runner_never_sends_keep_alive() {
     let mut rig = Rig::in_mode("local").await;
