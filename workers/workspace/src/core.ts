@@ -39,6 +39,7 @@ import {
   START_MODES,
   WAKE_MARKER,
   WAKE_MARKER_ENV,
+  WAKE_OWNERS_SCRIPT,
   type SleepEvent,
   type TouchResponse,
   type WakeResponse,
@@ -846,6 +847,10 @@ export class WorkspaceCore {
           await this.port.restoreBackup(h);
           p = this.log(p, { event: "wake_restore", at: this.now(), dir: h.dir, ms: this.now() - t1 });
         }
+        // Best effort: a failure here leaves the owners as the restore made them.
+        const owners = await this.port.exec(["sh", "-c", WAKE_OWNERS_SCRIPT], {}).catch(() => null);
+        const fixed = owners?.exitCode === 0 ? Number.parseInt(owners.stdout.trim(), 10) : Number.NaN;
+        p = this.log(p, { event: "wake_owners", at: this.now(), ...(Number.isFinite(fixed) ? { fixed } : { error: "owner check failed" }) });
         if (m === "runner") {
           const r = await this.port.exec(["touch", WAKE_MARKER], {});
           if (r.exitCode !== 0) throw new SandboxPortError("sandbox_error", `touch ${WAKE_MARKER} exited ${r.exitCode}: ${r.stderr.trim()}`);
