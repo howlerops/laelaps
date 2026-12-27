@@ -225,6 +225,24 @@ describe("wake", () => {
     expect(JSON.stringify(st)).not.toContain("smm_fresh");
   });
 
+  it("wakes on a newer image the hub names, restores onto it and keeps it (M4-001h)", async () => {
+    const { core, port } = await asleep();
+    const NEW = `${IMG}-new`;
+    ok(await core.wake({ env: SECRET, image: NEW }));
+    expect(port.image).toBe(NEW);
+    expect(port.calls).toEqual(["start", "exec", ...SLEEP_DIRS.map(() => "restoreBackup"), "exec"]);
+    expect(ok(await core.status()).image).toBe(NEW);
+  });
+
+  it("a failed wake on a newer image keeps the old one for the next try", async () => {
+    const { core, port } = await asleep();
+    port.failNext("restoreBackup", "corrupt");
+    const r = await core.wake({ env: SECRET, image: `${IMG}-new` });
+    expect(r.ok).toBe(false);
+    ok(await core.wake({ env: SECRET }));
+    expect(port.image).toBe(IMG);
+  });
+
   it("idle mode gets no marker", async () => {
     const { core, port } = await asleep();
     ok(await core.wake({ mode: "idle" }));
