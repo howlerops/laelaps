@@ -32,7 +32,22 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
     /// Runs until the command source ends. Fails when the store, the agent connection's
     /// `initialize` or the sink fails.
     pub async fn run(mut self) -> Result<(), BridgeError> {
-        let agent = self.client.initialize().await?.agent_capabilities;
+        // A start that never answers ends the bridge like a failed one (Dec 27): the router then
+        // answers the commands it handed over, so nothing waits on a session that will not come.
+        let limit = self.config.start_timeout;
+        let agent = match tokio::time::timeout(limit, self.client.initialize()).await {
+            Ok(answer) => answer?.agent_capabilities,
+            Err(_) => {
+                return Err(ClientError::Io(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    format!(
+                        "the agent did not answer initialize within {}s",
+                        limit.as_secs()
+                    ),
+                ))
+                .into());
+            }
+        };
         self.know_agent(agent);
         // The agent process is new: no session survives a restart of the bridge, and the
         // interrupts an earlier process left open wait on requests that died with its agent.

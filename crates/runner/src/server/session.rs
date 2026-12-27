@@ -23,6 +23,7 @@ impl Default for SessionState {
                 touched: Instant::now(),
                 tasks: HashSet::new(),
                 key_task: HashMap::new(),
+                unread: Vec::new(),
             }),
         }
     }
@@ -34,6 +35,10 @@ struct Inner {
     tasks: HashSet<String>,
     /// Command key → the task it tried to start.
     key_task: HashMap<String, String>,
+    /// Commands handed to the session that its bridge has not read yet, as `(seq, key, task)`.
+    /// A bridge that stops before it reads them (its agent never started) would drop them with
+    /// no answer: the router answers them instead (Dec 27 live run).
+    unread: Vec<(u64, String, Option<String>)>,
 }
 
 impl SessionState {
@@ -65,6 +70,31 @@ impl SessionState {
         inner.touched = Instant::now();
         inner.tasks.remove(task_id);
         inner.key_task.retain(|_, task| task != task_id);
+    }
+
+    /// A command was handed to the session's bridge, which has not read it yet.
+    pub fn queued(&self, seq: u64, key: &str, task_id: Option<&str>) {
+        self.lock()
+            .unread
+            .push((seq, key.to_owned(), task_id.map(str::to_owned)));
+    }
+
+    /// The bridge read the command with `key`: from here it answers for it.
+    fn taken(&self, key: &str) {
+        self.lock().unread.retain(|(_, unread, _)| unread != key);
+    }
+
+    /// The commands the bridge never read, oldest first; their tasks end here.
+    pub fn take_unread(&self) -> Vec<(u64, String)> {
+        let mut inner = self.lock();
+        let unread = std::mem::take(&mut inner.unread);
+        for (_, _, task) in &unread {
+            if let Some(task) = task {
+                inner.tasks.remove(task);
+                inner.key_task.retain(|_, t| t != task);
+            }
+        }
+        unread.into_iter().map(|(seq, key, _)| (seq, key)).collect()
     }
 
     /// The bridge refused the command with `key`: the task it would have started never runs.
@@ -110,11 +140,13 @@ impl EventSink for SessionSink {
 pub(super) struct SessionCommands {
     pub rx: mpsc::UnboundedReceiver<IncomingCommand>,
     pub processed: mpsc::UnboundedSender<(u64, String)>,
+    pub state: Arc<SessionState>,
 }
 
 impl CommandSource for SessionCommands {
     async fn next(&mut self) -> Option<IncomingCommand> {
         let mut command = self.rx.recv().await?;
+        self.state.taken(&command.idempotency_key);
         // After the hub restored a checkpoint into the sandbox, the harness hears of it with the
         // thread's next prompt (M1A-012; nothing in local mode).
         crate::checkpoint::sandbox::note_restore(&mut command);
