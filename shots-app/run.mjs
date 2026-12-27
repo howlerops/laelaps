@@ -59,7 +59,7 @@ const says = (page, words, ms) => until(words, async () => (await texts(page)).s
 let step = "open";
 try {
   for (const [name, box] of [["desktop", { width: 1280, height: 860 }], ["phone", { width: 390, height: 844, isMobile: true, hasTouch: true }]]) {
-    const see = async (state, signed, does) => { Object.assign(ask, { state, signed }); const p = await visit(box); await press(p, "Ideas").catch(() => {}); await press(p, "Talk it, then build it"); await says(p, "Files"); if (name === "phone") await press(p, "Ask Teumi").catch(() => press(p, "Ask about this idea")); await sleep(1200); await does(p); await p.close(); };
+    const see = async (state, signed, does) => { Object.assign(ask, { state, signed }); const p = await visit(box); await press(p, "Ideas").catch(() => {}); await press(p, "Talk it, then build it"); await says(p, "Files"); if (name === "phone") await press(p, "Ask Teumi about this idea"); await sleep(1200); await does(p); await p.close(); };
     const shot = (p, what) => p.screenshot({ path: `out/c-${what}-${name}.png` });
     step = `nowhere ${name}`; await see({ thread_id: null, computer: null, computers: [], cloud: null }, false, async (p) => { await shot(p, "1-nowhere"); await press(p, "Ask in the cloud"); await sleep(1200); await shot(p, "2-signin"); });
     step = `ready ${name}`; await see({ thread_id: null, computer: null, computers: [], cloud: null }, true, async (p) => { await press(p, "Ask in the cloud"); await says(p, "Ready to answer"); await sleep(500); await shot(p, "3-ready"); });
