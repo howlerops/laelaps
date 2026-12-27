@@ -972,10 +972,15 @@ const TEUMI_NO_HISTORY: &str = "session error: session 0f3c has no events — no
 /// `session/load`, `session/new` answering `s_new_1`, `s_new_2`, …, and each `session/prompt`
 /// answered by the next of `replies`: `Ok(text)` streams `text` and ends the turn, `Err(message)`
 /// is a -32000 error. Every request the client sends goes to `seen`.
+///
+/// With `saved` (`teumi acp` v0.1.17 and later), `session/load` knows only the ids in it: for
+/// one of them it first tells the conversation so far as `session/update`s (a user chunk and an
+/// agent chunk, "old question" and "old answer"), then answers; any other id is a -32002 error.
 async fn teumi_like_agent(
     reader: tokio::io::ReadHalf<tokio::io::DuplexStream>,
     mut writer: tokio::io::WriteHalf<tokio::io::DuplexStream>,
     mut replies: VecDeque<Result<&'static str, &'static str>>,
+    saved: Option<&'static [&'static str]>,
     seen: mpsc::UnboundedSender<Value>,
 ) {
     let mut lines = BufReader::new(reader).lines();
@@ -994,7 +999,26 @@ async fn teumi_like_agent(
                 Ok(json!({ "sessionId": format!("s_new_{sessions}") }))
             }
             "session/resume" => Err((-32601, "Method not found".to_owned())),
-            "session/load" => Ok(json!({})),
+            "session/load" => match saved {
+                None => Ok(json!({})),
+                Some(saved) if saved.contains(&session.as_str().unwrap_or_default()) => {
+                    for (kind, text) in [
+                        ("user_message_chunk", "old question"),
+                        ("agent_message_chunk", "old answer"),
+                    ] {
+                        let update = json!({ "jsonrpc": "2.0", "method": "session/update",
+                            "params": { "sessionId": session, "update": {
+                                "sessionUpdate": kind,
+                                "content": { "type": "text", "text": text } } } });
+                        writer
+                            .write_all(format!("{update}\n").as_bytes())
+                            .await
+                            .expect("write replay");
+                    }
+                    Ok(json!({ "sessionId": session }))
+                }
+                Some(_) => Err((-32002, "no saved session".to_owned())),
+            },
             "session/prompt" => match replies.pop_front().expect("a reply for every prompt") {
                 Ok(text) => {
                     let update = json!({ "jsonrpc": "2.0", "method": "session/update",
@@ -1032,6 +1056,16 @@ fn teumi_bridge(
     stored: bool,
     replies: Vec<Result<&'static str, &'static str>>,
 ) -> (Harness, mpsc::UnboundedReceiver<Value>, TempDir) {
+    teumi_bridge_saved(harness, stored, replies, None)
+}
+
+/// [`teumi_bridge`] with an agent that loads only the `saved` session ids (Teumi v0.1.17).
+fn teumi_bridge_saved(
+    harness: &str,
+    stored: bool,
+    replies: Vec<Result<&'static str, &'static str>>,
+    saved: Option<&'static [&'static str]>,
+) -> (Harness, mpsc::UnboundedReceiver<Value>, TempDir) {
     let state = TempDir::new().expect("state dir");
     let work = TempDir::new().expect("work dir");
     if stored {
@@ -1046,7 +1080,13 @@ fn teumi_bridge(
     let (client_io, agent_io) = tokio::io::duplex(1 << 16);
     let (agent_r, agent_w) = tokio::io::split(agent_io);
     let (seen_tx, seen) = mpsc::unbounded_channel();
-    tokio::spawn(teumi_like_agent(agent_r, agent_w, replies.into(), seen_tx));
+    tokio::spawn(teumi_like_agent(
+        agent_r,
+        agent_w,
+        replies.into(),
+        saved,
+        seen_tx,
+    ));
     let (client_r, client_w) = tokio::io::split(client_io);
     let mut h = Harness::with_state(client_r, client_w, state.path(), work.path(), |_| {});
     h._dirs = vec![work];
@@ -1133,6 +1173,64 @@ async fn a_loaded_session_the_agent_has_no_history_for_is_replaced_and_the_promp
         "s_new_1",
         "the fresh session is stored"
     );
+}
+
+// ---- Teumi v0.1.17: session/load of a saved session (M1A-018b) ---------------------------------
+
+#[tokio::test]
+async fn a_saved_session_loads_and_its_replayed_history_is_not_shown_again() {
+    let (mut h, mut seen, state) =
+        teumi_bridge_saved("teumi", true, vec![Ok("two")], Some(&["s_old"]));
+    h.prompt("th_1", "tk_1", "second message");
+    let stream = h.until(ended).await;
+    assert!(is_success(stream.last().expect("events")), "{stream:#?}");
+    assert_eq!(
+        deltas(&stream),
+        ["two"],
+        "the replayed question and answer stay out, and there is no note"
+    );
+    let log = h.finish().await;
+    assert_valid_log(&log);
+    assert_eq!(
+        calls(&mut seen),
+        [
+            "session/resume(s_old)",
+            "session/load(s_old)",
+            "session/prompt(s_old)",
+        ]
+    );
+    assert_eq!(stored_session(&state), "s_old", "the same session goes on");
+}
+
+#[tokio::test]
+async fn a_session_the_agent_has_not_saved_is_replaced_at_load_with_one_note() {
+    // A session made before v0.1.17, or one where nothing was said before the restart.
+    let (mut h, mut seen, state) =
+        teumi_bridge_saved("teumi", true, vec![Ok("two")], Some(&["s_other"]));
+    h.prompt("th_1", "tk_1", "second message");
+    let stream = h.until(ended).await;
+    assert!(is_success(stream.last().expect("events")), "{stream:#?}");
+    assert_eq!(
+        deltas(&stream),
+        [
+            "Teumi couldn't continue the earlier conversation after the workspace restarted, so \
+             this message started a new session. The workspace's files are unchanged.",
+            "two"
+        ]
+    );
+    let log = h.finish().await;
+    assert_valid_log(&log);
+    assert_eq!(
+        calls(&mut seen),
+        [
+            "session/resume(s_old)",
+            "session/load(s_old)",
+            "session/new",
+            "session/prompt(s_new_1)",
+        ],
+        "the prompt goes to the new session only"
+    );
+    assert_eq!(stored_session(&state), "s_new_1");
 }
 
 #[tokio::test]

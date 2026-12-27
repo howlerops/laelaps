@@ -3,7 +3,7 @@
 // and when someone else saved first, both wordings stay and the person picks.
 
 import { cleanup, computed, effect, openUrl, safeArea, signal, Text, untracked, View } from "nsh";
-import { Button as BaseButton, Input, Menu, MenuItem, TextView, type TextViewDocument } from "nsh/base";
+import { Button as BaseButton, Input, Menu, MenuItem, TextView } from "nsh/base";
 import { Button, ButtonRow, Dialog, Field, Icon, isWide, Meta, Note, PaneBody, PaneHeader, SectionLabel, toast } from "../components";
 import { bindKey, roomForPanel } from "../config/ui";
 import { ApiError } from "../hub";
@@ -12,6 +12,7 @@ import {
   ago,
   bytes,
   deleteIdea,
+  deleteSketch,
   deleteTalk,
   deleteVersion,
   clearThoughts,
@@ -19,12 +20,11 @@ import {
   type Draft,
   getIdea,
   getTalk,
-  getVersion,
   type Idea as IdeaRow,
   ideaFailure,
+  listSketches,
   listTalks,
   listThoughts,
-  listVersions,
   loadIdeas,
   nameOf,
   newKey,
@@ -32,6 +32,7 @@ import {
   pageDrafts,
   roughWords,
   saveIdea,
+  type Sketch,
   type Talk,
   TALK_MAX_BYTES,
   talkDrafts,
@@ -39,11 +40,17 @@ import {
   type Thought,
   talkTitle,
   TITLE_MAX,
-  type Version,
   whoOf,
 } from "../ideas";
+import { stopHearing } from "../moments";
 import { go } from "../store";
-import { Ask, handed, type Handed, sendQuestion } from "./Ask";
+import { Ask, type Hand, handed, sendQuestion } from "./Ask";
+import { IdeaFiles } from "./IdeaFiles";
+import { HearNote, HearThought, talkWords } from "./Moments";
+import { RecordBar } from "./Recorder";
+import { Recordings, takesRecordings, UploadTalk } from "./Recordings";
+import { Sketches } from "./Sketches";
+import { LastChange, Wording, Wordings } from "./Wordings";
 
 const POLL_MS = 5000;
 /** Thoughts shown before "Show all". */
@@ -107,19 +114,21 @@ export function Idea(props: { id: string; fresh?: boolean }) {
   });
 
   const thoughts = signal<Thought[]>([]);
+  const sketches = signal<Sketch[]>([]);
   const readTalks = async () => {
-    const [found, split] = await Promise.all([listTalks(props.id), listThoughts(props.id)]);
+    const [found, split, drawn] = await Promise.all([listTalks(props.id), listThoughts(props.id), listSketches(props.id).catch(() => untracked(sketches))]);
     if (!alive) return;
+    if (JSON.stringify(drawn) !== JSON.stringify(untracked(sketches))) sketches.set(drawn);
     talks.set(found);
-    thoughts.set(split);
+    if (JSON.stringify(split) !== JSON.stringify(untracked(thoughts))) thoughts.set(split);
   };
   const changed = () => {
     void look();
     void readTalks().catch(() => {});
   };
   /** Hands something to the conversation, beside the page or on its own screen. */
-  const hand = (what: Handed) => {
-    handed.set(what);
+  const hand = (what: Hand) => {
+    handed.set({ ...what, idea: props.id });
     if (!roomForPanel()) open({ name: "ask" });
   };
   const look = async () => {
@@ -330,11 +339,10 @@ export function Idea(props: { id: string; fresh?: boolean }) {
   const askIdea = () =>
     asking.set({
       title: "Delete this idea?",
-      text: "Its page, every earlier wording and its talks are deleted for everyone. This can't be undone. Conversations with Teumi about it keep what they quoted.",
+      text: "It goes for everyone, with its earlier wordings, talks, files and sketches, and links to those stop. For 30 days you can bring it back, under Recently deleted on the ideas page. Conversations with Teumi about it keep what they quoted.",
       run: () => deleteIdea(props.id),
+      // What is not saved yet stays on this device, for when the idea is brought back.
       then: () => {
-        void pages.keep(null);
-        void pastes.keep(null);
         void loadIdeas();
         go({ name: "ideas" });
       },
@@ -357,6 +365,13 @@ export function Idea(props: { id: string; fresh?: boolean }) {
       run: () => deleteThought(props.id, thought.id),
       then: () => void readTalks().catch(() => {}),
     });
+  const askSketch = (sketch: Sketch) =>
+    asking.set({
+      title: `Delete “${sketch.title}”?`,
+      text: "Every version of this sketch is deleted for everyone, and its link stops working. This can't be undone.",
+      run: () => deleteSketch(props.id, sketch.id),
+      then: () => void readTalks().catch(() => {}),
+    });
   const askClear = (talk: Pick<Talk, "id" | "title">) =>
     asking.set({
       title: "Take these thoughts away?",
@@ -364,9 +379,27 @@ export function Idea(props: { id: string; fresh?: boolean }) {
       run: () => clearThoughts(props.id, talk.id),
       then: () => void readTalks().catch(() => {}),
     });
-  const wordingGone = () => {
-    open({ name: "wordings" });
-    void look();
+  const askWording = (id: string) =>
+    asking.set({
+      title: "Delete this wording?",
+      text: "Its words are deleted for everyone. This can't be undone. The other wordings stay.",
+      run: () => deleteVersion(props.id, id),
+      then: () => {
+        open({ name: "wordings" });
+        void look();
+      },
+    });
+  /** An old wording is the page again. Somebody may have begun to write while it was on its way: those
+   * words stay, and saving them asks which wording to keep. */
+  const undone = (now: IdeaRow) => {
+    if (!untracked(draft)) return settle(now);
+    idea.set(now);
+    void loadIdeas();
+  };
+  const wentBack = (now: IdeaRow) => {
+    undone(now);
+    open({ name: "page" });
+    note.set("The page is back to those words. What it said until now is under Earlier wordings.");
   };
   const shown = () => {
     const here = at();
@@ -429,6 +462,7 @@ export function Idea(props: { id: string; fresh?: boolean }) {
           </If>
         }
       />
+      <RecordBar id={props.id} />
       <View class="flex-1 flex-row">
         <View class="flex-1">
           <If when={!!gone() && !idea()}>
@@ -451,13 +485,14 @@ export function Idea(props: { id: string; fresh?: boolean }) {
               onSplit={(talk) => hand({ split: talk.id })}
               onClear={askClear}
               onDelete={askTalk}
+              onKept={(kept) => thoughts.set([...thoughts().filter((t) => t.id !== kept.id), kept])}
             />
           </If>
           <If when={!!idea() && view() === "wordings"}>
-            <Wordings idea={props.id} onOpen={(id) => open({ name: "wording", id })} />
+            <Wordings idea={idea()!} onOpen={(id) => open({ name: "wording", id })} />
           </If>
           <If when={!!idea() && view() === "wording"}>
-            <Wording idea={props.id} id={shown()} ask={(a) => asking.set(a)} onDeleted={wordingGone} />
+            <Wording idea={idea()!} id={shown()} writing={!!draft()} onBack={wentBack} onDelete={() => askWording(shown())} />
           </If>
           <If when={!!idea() && view() === "page"}>
             <PaneBody testID="idea-body">
@@ -471,10 +506,13 @@ export function Idea(props: { id: string; fresh?: boolean }) {
                 <Writer draft={draft()!} newer={newer()} note={note()} busy={busy()} onChange={change} onSave={() => void save()} onCancel={cancel} />
               </If>
               <If when={mode() === "read"}>
+                <LastChange idea={idea()!} onOpen={(id) => open({ name: "wording", id })} onBack={undone} />
                 <Page idea={idea()!} note={note()} onWrite={write} />
               </If>
-              <Thoughts thoughts={thoughts()} onAsk={(t) => hand({ about: t.words.replace(/\s+/g, " ") })} onOpen={(t) => open({ name: "talk", id: t.talk_id })} onDelete={askThought} />
-              <Talks talks={talks()} onOpen={(id) => open({ name: "talk", id })} onPaste={() => open({ name: "paste" })} />
+              <Sketches idea={props.id} sketches={sketches()} onShow={() => hand({ say: "Show me" })} onChanged={() => void readTalks().catch(() => {})} onDelete={askSketch} />
+              <Thoughts idea={props.id} thoughts={thoughts()} onAsk={(t) => hand({ about: t.words.replace(/\s+/g, " ") })} onOpen={(t) => open({ name: "talk", id: t.talk_id })} onDelete={askThought} />
+              <Talks idea={props.id} talks={talks()} onOpen={(id) => open({ name: "talk", id })} onPaste={() => open({ name: "paste" })} />
+              <IdeaFiles id={props.id} onAsk={({ id, name }) => hand({ file: { id, name } })} />
             </PaneBody>
           </If>
           <If when={!!idea() && view() === "ask"}>
@@ -624,16 +662,18 @@ function Second(props: { mine: Draft; theirs: IdeaRow; busy: boolean; note: stri
 
 // ---- talks --------------------------------------------------------------------------------------
 
-function Talks(props: { talks: Talk[]; onOpen: (id: string) => void; onPaste: () => void }) {
+function Talks(props: { idea: string; talks: Talk[]; onOpen: (id: string) => void; onPaste: () => void }) {
   return (
     <View testID="idea-talks" class="gap-1 border-t border-border pt-5">
       <View class="flex-row items-center gap-2">
         <SectionLabel class="flex-1">Talks</SectionLabel>
+        <UploadTalk id={props.idea} />
         <Button testID="talk-paste" size={isWide() ? "sm" : "md"} icon="plus" label="Paste a talk" onPress={props.onPaste} />
       </View>
       <If when={props.talks.length === 0}>
-        <Note class="py-2">What people said about it, as text. Paste a transcript or your notes.</Note>
+        <Note class="py-2">{`What people said about it, as text. ${takesRecordings(props.idea) ? "Upload a recording, or paste" : "Paste"} a transcript or your notes.`}</Note>
       </If>
+      <Recordings id={props.idea} />
       <Each of={props.talks} key={(t) => t.id}>
         {(talk) => (
           <BaseButton
@@ -655,8 +695,9 @@ function Talks(props: { talks: Talk[]; onOpen: (id: string) => void; onPaste: ()
 }
 
 /** What was picked out of the talks, in the words it was said in. */
-function Thoughts(props: { thoughts: Thought[]; onAsk: (t: Thought) => void; onOpen: (t: Thought) => void; onDelete: (t: Thought) => void }) {
+function Thoughts(props: { idea: string; thoughts: Thought[]; onAsk: (t: Thought) => void; onOpen: (t: Thought) => void; onDelete: (t: Thought) => void }) {
   const all = signal(false);
+  cleanup(stopHearing);
   const few = () => (all() ? props.thoughts : props.thoughts.slice(0, FEW));
   return (
     <If when={props.thoughts.length > 0}>
@@ -670,10 +711,12 @@ function Thoughts(props: { thoughts: Thought[]; onAsk: (t: Thought) => void; onO
               <Meta class="wide:hidden">{`From ${thought().talk_title}`}</Meta>
               <View class="flex-row flex-wrap items-center gap-x-1 max-wide:-ml-4 max-wide:gap-x-0">
                 <Meta class="mr-1 max-wide:hidden">{`From ${thought().talk_title}`}</Meta>
+                <HearThought idea={props.idea} thought={thought()} />
                 <Button testID={`thought-ask-${thought().id}`} variant="ghost" size={isWide() ? "sm" : "md"} label="Ask about it" onPress={() => props.onAsk(thought())} />
                 <Button testID={`thought-open-${thought().id}`} variant="ghost" size={isWide() ? "sm" : "md"} label="Open the talk" onPress={() => props.onOpen(thought())} />
                 <Button testID={`thought-delete-${thought().id}`} variant="ghost" size={isWide() ? "sm" : "md"} label="Delete" onPress={() => props.onDelete(thought())} />
               </View>
+              <HearNote thought={thought()} />
             </View>
           )}
         </Each>
@@ -711,14 +754,6 @@ function Paste(props: { talk: TalkDraft; note: string; busy: boolean; onType: (n
   );
 }
 
-/** What was said, line by line and as it is: a talk is nobody's Markdown. */
-const spoken = (text: string): TextViewDocument => ({
-  blocks: text
-    .split(/\r?\n/)
-    .filter((line) => line.trim())
-    .map((line) => ({ type: "paragraph", content: [{ type: "text", text: line }] })),
-});
-
 function TalkText(props: {
   idea: string;
   id: string;
@@ -726,6 +761,7 @@ function TalkText(props: {
   onSplit: (talk: Talk) => void;
   onClear: (talk: Talk) => void;
   onDelete: (talk: Talk) => void;
+  onKept: (thought: Thought) => void;
 }) {
   const talk = signal<Talk | null>(null);
   const note = signal("Loading…");
@@ -741,112 +777,27 @@ function TalkText(props: {
       if (alive) note.set(error instanceof ApiError && error.status === 404 ? "This talk is gone. Someone deleted it." : "Can't reach this talk right now. Go back and open it again.");
     },
   );
+  const { words, bar } = talkWords({ idea: props.idea, talk, thoughts: () => props.thoughts, onKept: props.onKept });
   return (
-    <PaneBody testID="talk-page">
-      <If when={!talk()}>
-        <Note testID="talk-note">{note()}</Note>
-      </If>
-      <If when={!!talk()}>
-        <Meta>{`${roughWords(talk()!.chars)} · added by ${whoOf(talk()!.by)}, ${ago(talk()!.created_at_ms)}`}</Meta>
-        <View class="flex-row flex-wrap items-center gap-2">
-          <Button testID="talk-split" size={isWide() ? "sm" : "md"} label={props.thoughts.length > 0 ? "Look for more thoughts" : "Split into thoughts"} onPress={() => props.onSplit(talk()!)} />
-          <If when={props.thoughts.length > 0}>
-            <Meta testID="talk-split-count">{props.thoughts.length === 1 ? "1 thought so far" : `${props.thoughts.length} thoughts so far`}</Meta>
-            <Button testID="talk-clear" variant="ghost" size={isWide() ? "sm" : "md"} class="max-wide:-ml-4" label="Start afresh" onPress={() => props.onClear(talk()!)} />
-          </If>
-        </View>
-        <View testID="talk-words">
-          <TextView document={spoken(talk()!.body ?? "")} selectable class={`${PROSE} gap-3`} classes={{ paragraph: PROSE }} />
-        </View>
-        <Button testID="talk-delete" variant="ghost" size={isWide() ? "sm" : "md"} class="self-start -ml-3 max-wide:-ml-4" label="Delete this talk" onPress={() => props.onDelete(talk()!)} />
-      </If>
-    </PaneBody>
-  );
-}
-
-// ---- earlier wordings ---------------------------------------------------------------------------
-
-/** "Version 3", or what became of a wording that came second. */
-const wordingName = (v: Version) => (v.number === null ? "Set aside" : `Version ${v.number}`);
-const wordingLine = (v: Version) =>
-  v.deleted ? `Deleted by ${whoOf(v.deleted.by)}, ${ago(v.deleted.at_ms)}` : `${v.number === null ? "Came second, by" : "By"} ${whoOf(v.by)}, ${ago(v.created_at_ms)}`;
-
-function Wordings(props: { idea: string; onOpen: (id: string) => void }) {
-  const all = signal<Version[] | null>(null);
-  const note = signal("Loading…");
-  let alive = true;
-  cleanup(() => {
-    alive = false;
-  });
-  void listVersions(props.idea).then(
-    (found) => {
-      if (alive) all.set(found);
-    },
-    (error) => {
-      if (alive) note.set(ideaFailure(error));
-    },
-  );
-  return (
-    <PaneBody testID="idea-wordings-page" measure="list">
-      <If when={!all()}>
-        <Note>{note()}</Note>
-      </If>
-      <Each of={all() ?? []} key={(v) => v.id}>
-        {(v) => (
-          <BaseButton
-            testID={`wording-${v().id}`}
-            disabled={!!v().deleted}
-            onPress={() => props.onOpen(v().id)}
-            class="-mx-3 -my-3 min-h-11 flex-row items-center gap-3 rounded-md px-3 py-2 hover:bg-accent/60 active:bg-accent disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-ring"
-          >
-            <View class="flex-1 gap-0.5">
-              <Text class="text-body font-medium text-foreground max-wide:text-input">{wordingName(v())}</Text>
-              <Text class="text-meta text-muted-foreground">{wordingLine(v())}</Text>
-            </View>
-            <If when={!v().deleted}>
-              <Icon name="chevron" tone="subtle" />
+    <View class="flex-1">
+      <PaneBody testID="talk-page">
+        <If when={!talk()}>
+          <Note testID="talk-note">{note()}</Note>
+        </If>
+        <If when={!!talk()}>
+          <Meta>{`${roughWords(talk()!.chars)} · added by ${whoOf(talk()!.by)}, ${ago(talk()!.created_at_ms)}`}</Meta>
+          <View class="flex-row flex-wrap items-center gap-2">
+            <Button testID="talk-split" size={isWide() ? "sm" : "md"} label={props.thoughts.length > 0 ? "Look for more thoughts" : "Split into thoughts"} onPress={() => props.onSplit(talk()!)} />
+            <If when={props.thoughts.length > 0}>
+              <Meta testID="talk-split-count">{props.thoughts.length === 1 ? "1 thought so far" : `${props.thoughts.length} thoughts so far`}</Meta>
+              <Button testID="talk-clear" variant="ghost" size={isWide() ? "sm" : "md"} class="max-wide:-ml-4" label="Start afresh" onPress={() => props.onClear(talk()!)} />
             </If>
-          </BaseButton>
-        )}
-      </Each>
-    </PaneBody>
-  );
-}
-
-function Wording(props: { idea: string; id: string; ask: (a: Asking) => void; onDeleted: () => void }) {
-  const wording = signal<Version | null>(null);
-  const note = signal("Loading…");
-  let alive = true;
-  cleanup(() => {
-    alive = false;
-  });
-  void getVersion(props.idea, props.id).then(
-    (found) => {
-      if (alive) wording.set(found);
-    },
-    (error) => {
-      if (alive) note.set(ideaFailure(error));
-    },
-  );
-  const ask = () =>
-    props.ask({
-      title: "Delete this wording?",
-      text: "Its words are deleted for everyone. This can't be undone. The other wordings stay.",
-      run: async () => {
-        await deleteVersion(props.idea, props.id);
-      },
-      then: props.onDeleted,
-    });
-  return (
-    <PaneBody testID="wording-page">
-      <If when={!wording()}>
-        <Note>{note()}</Note>
-      </If>
-      <If when={!!wording()}>
-        <Meta>{`${wordingName(wording()!)} · ${wordingLine(wording()!)}`}</Meta>
-        <Reading testID="wording-text" text={`# ${wording()!.title}\n\n${wording()!.body ?? ""}`} />
-        <Button testID="wording-delete" variant="ghost" size={isWide() ? "sm" : "md"} class="self-start -ml-3 max-wide:-ml-4" label="Delete this wording" onPress={ask} />
-      </If>
-    </PaneBody>
+          </View>
+          {words()}
+          <Button testID="talk-delete" variant="ghost" size={isWide() ? "sm" : "md"} class="self-start -ml-3 max-wide:-ml-4" label="Delete this talk" onPress={() => props.onDelete(talk()!)} />
+        </If>
+      </PaneBody>
+      {bar()}
+    </View>
   );
 }

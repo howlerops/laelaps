@@ -52,7 +52,7 @@ code:
 
 1. `sm` shows a user code, a URL (`/device?user_code=…` on the hub's canonical address) and a
    QR code.
-2. A signed-in member opens Machines, chooses Approve a computer and types the code. A link
+2. A signed-in member opens Machines, chooses Add a computer and types the code. A link
    alone never approves a code.
 3. Before Approve, the app shows when the request was made and from which IP and country
    (`POST /v1/devices/lookup`).
@@ -71,7 +71,7 @@ One nsh app (`ui/`, TSX) runs on three hosts:
 - a desktop window, through `laelaps ui --target macos|linux|windows|gpui`.
 
 It shows what Herdr does not: the inbox across machines, sessions and their transcripts,
-approvals, machines (including Approve a computer), members and settings.
+approvals, machines (including Add a computer), members and settings.
 
 **The standard.** [ux/standard.md](ux/standard.md) defines the look: tokens, the status
 vocabulary, the layouts and the components. The built-in theme is `ui/theme.json`, and the

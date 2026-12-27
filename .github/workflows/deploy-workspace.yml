@@ -143,3 +143,24 @@ jobs:
           # shellcheck disable=SC2086
           ./scripts/add-image-digests.sh production $digests
           npx --no-install wrangler deploy --env production
+
+  # A deploy that workspace-image.yml dispatched (the one that can start a push's new image)
+  # starts no workflow_run, because GitHub starts nothing on an event its own token made, except a
+  # dispatch. So this job dispatches promote-image itself, with this run's start time: only images
+  # registered before it, whose digests this deploy collected, can be made the default.
+  promote:
+    needs: deploy
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch promote-image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          started=$(gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID" --jq .run_started_at)
+          gh workflow run promote-image.yml --ref main -f deployed_by="$started"
+          echo "::notice::Dispatched promote-image for images registered by $started"

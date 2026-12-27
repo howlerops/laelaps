@@ -1507,6 +1507,8 @@ mod session {
         answers: Mutex<Vec<(String, Outcome)>>,
         /// What the hub says to the next answer: `Ok(verdict)`, or `Err` for no verdict.
         verdict: Mutex<Option<Result<HubVerdict, String>>>,
+        /// The keys of the hub's commands that it was told were refused.
+        refused: Mutex<Vec<(String, CommandErrorCode)>>,
         /// When set, the hub accepts and sends the `approval` command back, as the Thread DO
         /// does for the winner, with the command's `seq`.
         approve_with: Mutex<Option<(Handle, u64)>>,
@@ -1551,6 +1553,14 @@ mod session {
 
         fn send<'a>(&'a self, envelopes: Vec<Envelope>) -> UpstreamFuture<'a> {
             self.sent.lock().expect("lock").extend(envelopes);
+            Box::pin(async { Ok(()) })
+        }
+
+        fn refused<'a>(&'a self, failure: CommandFailure) -> UpstreamFuture<'a> {
+            self.refused
+                .lock()
+                .expect("lock")
+                .push((failure.idempotency_key, failure.code));
             Box::pin(async { Ok(()) })
         }
 
@@ -1879,6 +1889,45 @@ mod session {
 
     fn open_approval(app: &App) -> bool {
         app.pending_approval().is_some()
+    }
+
+    /// The hub's message for an agent at work comes back to the hub when the agent cannot take it
+    /// (tunnel.md §3.5), and the turn goes on.
+    #[tokio::test]
+    async fn a_steer_the_agent_cannot_take_is_told_to_the_hub() {
+        let mut rig = rig(vec![permission_turn("Running.", "All green.")], true).await;
+        rig.start().await;
+        rig.say_shared("run the tests", 1).await;
+        rig.until("the approval", open_approval).await;
+        let task = rig.app.view().tasks()[0].task_id.clone();
+        let command = Command::Steer {
+            thread_id: THREAD.to_owned(),
+            task_id: task,
+            message_id: "msg_steer".to_owned(),
+            parts: vec![ContentPart::Text {
+                text: "use tabs".to_owned(),
+            }],
+            author: phone_actor(),
+        };
+        rig.handle
+            .hub_command(IncomingCommand {
+                seq: 2,
+                idempotency_key: "idk_steer".to_owned(),
+                command,
+                origin: Origin::Hub,
+            })
+            .await;
+        let told = async {
+            while rig.hub.refused.lock().expect("lock").is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        timeout(STEP, told).await.expect("the hub is told");
+        assert_eq!(
+            *rig.hub.refused.lock().expect("lock"),
+            [("idk_steer".to_owned(), CommandErrorCode::Unsupported)]
+        );
+        assert!(open_approval(&rig.app), "the turn goes on");
     }
 
     /// A prompt typed in the terminal runs through the bridge, the approval is answered with

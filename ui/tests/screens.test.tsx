@@ -33,6 +33,7 @@ const network = {
   [`PATCH ${HUB}/v1/members/u2`]: { body: { user_id: "u2", role: "viewer" } },
   [`DELETE ${HUB}/v1/members/u2`]: { status: 204 },
   [`POST ${HUB}/v1/devices/lookup`]: { body: pending },
+  [`POST ${HUB}/v1/devices/approve`]: { status: 204 },
 };
 const storage = { "sm.hub": HUB, "sm.session": SESSION };
 const wide = { storage, network, width: 1440, height: 900 };
@@ -47,9 +48,32 @@ test("a machine's page: its presence, its sessions and Add a computer", async ()
   expect(app.accessibility("id:machine-presence-m_1")?.label).toBe("Online");
   await app.press("id:machine-add-device");
   await app.waitFor("id:device-dialog");
+  // The page it was opened from is still behind it, and there after it.
+  await app.waitFor("id:machine-page-m_1");
+  await app.keyboard.press("escape");
+  await app.waitFor("id:device-dialog", { state: "gone" });
+  await app.waitFor("id:machine-page-m_1");
 });
 
-test("Approve a computer: the code is typed, looked up, and its origin shown before Approve", async () => {
+test("Add a computer: the commands to run are whole, before the code and after Approve", async () => {
+  const app = await open("../App.tsx", wide);
+  await app.press("id:device");
+  await app.waitFor(`text:laelaps login --hub ${HUB}`);
+  await app.press("id:device-login-copy");
+  await app.waitFor("text:Copied");
+  expect(app.clipboard()).toBe(`laelaps login --hub ${HUB}`);
+  await app.waitFor("id:device-install", { state: "gone", timeout: 500 });
+  await app.press("id:device-get");
+  await app.waitFor("id:device-install");
+  await app.type("id:device-code", "abcd-efgh");
+  await app.press("id:device-check");
+  await app.type("id:device-name", "My Mac");
+  await app.press("id:device-approve");
+  await app.waitFor("text:Approved. Two steps are left on My Mac: answer y to join, then run this and leave it open:");
+  expect(app.texts()).toContain("laelaps rc");
+});
+
+test("Add a computer: the code is typed, looked up, and its origin shown before Approve", async () => {
   const app = await open("../App.tsx", wide);
   await app.press("id:device");
   await app.waitFor("id:device-dialog");
@@ -64,11 +88,11 @@ test("Approve a computer: the code is typed, looked up, and its origin shown bef
   await app.waitFor("id:device-approve");
 });
 
-test("a phone shows Approve a computer as a sheet", async () => {
+test("a phone shows Add a computer as a sheet", async () => {
   const app = await open("../App.tsx", { storage, network, width: 390, height: 844 });
   await app.press("id:computer-open");
   await app.press("id:computer-add");
-  await app.waitFor("text:Approve a computer");
+  await app.waitFor("id:device-form");
   expect(app.shows("id:device-dialog")).toBe(false);
 });
 
@@ -223,4 +247,16 @@ test("a failure says what happened in plain words", () => {
   expect(failureOf({ message: "authentication_error: OAuth token has expired (401)" }, "Claude Code")).toMatchObject({ title: "Claude Code isn't signed in any more", signin: true });
   expect(failureOf({ message: "429 rate limit" }, "Teumi").title).toBe("The plan's limit is used up for now");
   expect(failureOf({ message: "boom" }, "Teumi")).toMatchObject({ title: "It stopped with an error", signin: false });
+});
+
+test("a change to AGENTS.md is asked in its own words, and a withdrawn question leaves a line", async () => {
+  const { detailOf } = await import("../screens/Approval");
+  const { apply, empty } = await import("../transcript");
+  const tool = { kind: "tool", key: "call_md", toolKind: "edit", paths: ["/workspace/repo/AGENTS.md"] } as unknown as Item;
+  const ask = detailOf({ kind: "interrupt", key: "int_1", interruptKind: "approval" } as unknown as Item, tool, "");
+  expect(ask.ask).toBe("Let the agent change AGENTS.md?");
+  expect(ask.risk).toContain("no answer in 10 minutes is a no");
+  const t = empty();
+  apply(t, { v: 1, seq: 4, thread_id: "th_1", task_id: null, run_id: null, ts: "2026-12-25T22:00:00Z", event: { type: "Custom", name: "question_withdrawn", value: { interrupt_id: "int_1" } } } as never);
+  expect(t.items.some((i) => i.kind === "note" && (i.text ?? "").includes("took it as a no"))).toBe(true);
 });

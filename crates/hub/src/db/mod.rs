@@ -244,8 +244,28 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../../migrations/0058_workspace_test_model.sql"),
     ),
     (
-        "0059_workspace_credential_check.sql",
-        include_str!("../../migrations/0059_workspace_credential_check.sql"),
+        "0060_idea_sketches.sql",
+        include_str!("../../migrations/0060_idea_sketches.sql"),
+    ),
+    (
+        "0061_idea_files.sql",
+        include_str!("../../migrations/0061_idea_files.sql"),
+    ),
+    (
+        "0062_idea_trash.sql",
+        include_str!("../../migrations/0062_idea_trash.sql"),
+    ),
+    (
+        "0063_idea_readings.sql",
+        include_str!("../../migrations/0063_idea_readings.sql"),
+    ),
+    (
+        "0064_idea_uploads.sql",
+        include_str!("../../migrations/0064_idea_uploads.sql"),
+    ),
+    (
+        "0065_workspace_credential_check.sql",
+        include_str!("../../migrations/0065_workspace_credential_check.sql"),
     ),
 ];
 

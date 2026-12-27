@@ -34,7 +34,7 @@ fn join(db: &Fake, owner: &Principal, user_id: &str, role: Role) -> Principal {
     }
 }
 
-fn writer<'a, D: Db>(db: &'a D, caller: &'a Principal, now_ms: i64) -> Writer<'a, D> {
+pub(super) fn writer<'a, D: Db>(db: &'a D, caller: &'a Principal, now_ms: i64) -> Writer<'a, D> {
     Writer {
         db,
         caller,
@@ -44,15 +44,15 @@ fn writer<'a, D: Db>(db: &'a D, caller: &'a Principal, now_ms: i64) -> Writer<'a
 }
 
 /// Two people of one org, and an idea that the first one started.
-struct World {
-    db: Fake,
-    ann: Principal,
-    ben: Principal,
-    idea: String,
+pub(super) struct World {
+    pub(super) db: Fake,
+    pub(super) ann: Principal,
+    pub(super) ben: Principal,
+    pub(super) idea: String,
 }
 
 impl World {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let db = Fake::new();
         let ann = seed_org(&db, "org_1", "usr_ann");
         let ben = join(&db, &ann, "usr_ben", Role::Member);
@@ -68,7 +68,7 @@ impl World {
         block_on(writer(&self.db, by, now_ms).save(&self.idea, &body)).expect("save")
     }
 
-    fn now(&self) -> Value {
+    pub(super) fn now(&self) -> Value {
         block_on(get(&self.db, &self.ben, &self.idea)).expect("get")
     }
 
@@ -424,7 +424,7 @@ fn a_refused_wording_can_be_deleted_and_the_last_one_cannot() {
 }
 
 #[test]
-fn a_deleted_idea_takes_every_wording_with_it_and_does_not_come_back() {
+fn an_idea_deleted_for_good_takes_every_wording_with_it_and_does_not_come_back() {
     let w = World::new();
     kept(w.save(&w.ann, T0 + 1, over(1, "A factory", "It ships apps.")));
     refused(w.save(&w.ben, T0 + 2, over(1, "A factory", "It sells apps.")));
@@ -436,13 +436,15 @@ fn a_deleted_idea_takes_every_wording_with_it_and_does_not_come_back() {
 
     let ben = writer(&w.db, &w.ben, T0 + 3);
     let gone = json!({ "id": w.idea, "deleted": true });
-    assert_eq!(block_on(ben.delete(&w.idea)).expect("delete"), gone);
-    assert_eq!(block_on(ben.delete(&w.idea)).expect("again"), gone);
+    block_on(ben.delete(&w.idea)).expect("delete");
+    let now = block_on(ben.delete_for_good(&w.idea));
+    assert_eq!(now.expect("for good"), gone);
+    assert_eq!(block_on(ben.delete_for_good(&w.idea)).expect("again"), gone);
     assert!(holds(&w.db, "apps.").is_empty());
     assert!(holds(&w.db, "A factory").is_empty());
     let marks = "SELECT COUNT(*) AS n FROM idea_versions WHERE deleted_by = 'usr_ben'";
     assert_eq!(w.db.count(marks), 3);
-    let audited = "SELECT COUNT(*) AS n FROM audit_log WHERE action = 'idea.delete'";
+    let audited = "SELECT COUNT(*) AS n FROM audit_log WHERE action = 'idea.purge'";
     assert_eq!(w.db.count(audited), 1);
 
     let ann = writer(&w.db, &w.ann, T0 + 4);
@@ -695,12 +697,14 @@ fn a_deleted_talk_is_gone_and_does_not_come_back() {
 }
 
 #[test]
-fn a_deleted_idea_takes_its_talks_with_it() {
+fn an_idea_deleted_for_good_takes_its_talks_with_it() {
     let w = World::new();
     let ann = writer(&w.db, &w.ann, T0 + 1);
     let made = block_on(ann.add_talk(&w.idea, Some("k"), &said("Monday", "Some words.")));
     let id = made.expect("add")["id"].as_str().expect("id").to_owned();
-    block_on(writer(&w.db, &w.ben, T0 + 2).delete(&w.idea)).expect("delete");
+    let ben = writer(&w.db, &w.ben, T0 + 2);
+    block_on(ben.delete(&w.idea)).expect("delete");
+    block_on(ben.delete_for_good(&w.idea)).expect("for good");
     assert!(holds(&w.db, "Some words.").is_empty());
     assert!(holds(&w.db, "Monday").is_empty());
     for refusal in [
@@ -1114,6 +1118,11 @@ fn computer(w: &World, owner: &Principal, id: &str, presence: &str, agents: &str
     ));
 }
 
+fn links() -> Result<files::Links, ApiError> {
+    let key = files::link_key(b"an attachment key of 32 bytes or more");
+    files::Links::new(&key, "https://hub.test".to_owned(), T0)
+}
+
 fn ask(
     w: &World,
     tasks: &Tasks,
@@ -1121,7 +1130,7 @@ fn ask(
     key: &str,
     body: Value,
 ) -> Result<Value, ApiError> {
-    block_on(writer(&w.db, by, T0 + 5).ask(tasks, &w.idea, Some(key), &map(body)))
+    block_on(writer(&w.db, by, T0 + 5).ask(tasks, links, &w.idea, Some(key), &map(body)))
 }
 
 /// The two parts of what was sent: the question, and what the hub added.
@@ -1137,9 +1146,98 @@ fn parts(sent: &(&'static str, String, Value)) -> (String, String) {
             .expect("text")
             .to_owned()
     };
-    assert_eq!(prompt["parts"].as_array().map(Vec::len), Some(2));
+    let others = prompt["parts"].as_array().expect("parts").iter().skip(2);
+    assert!(others.clone().all(|part| part["type"] == "file"));
     assert!(part(1).starts_with(ask::MARK));
     (part(0), part(1))
+}
+
+#[test]
+fn a_question_takes_the_files_that_were_picked_and_no_others() {
+    let w = World::new();
+    let tasks = Tasks::default();
+    let blobs = crate::attachments::store::MemoryBlobs::new();
+    let add = |name: &str, mime: &str| {
+        let file = files::Upload {
+            name,
+            mime_type: mime,
+            bytes: b"bytes".to_vec(),
+        };
+        let writer = writer(&w.db, &w.ann, T0);
+        let links = links().expect("links");
+        let made = block_on(writer.add_file(
+            &blobs,
+            &links,
+            &w.idea,
+            Some(&crate::auth::token::hash_token(name)),
+            file,
+        ));
+        made.expect("add")["id"].as_str().expect("id").to_owned()
+    };
+    let (plan, memo) = (
+        add("plan.pdf", "application/pdf"),
+        add("memo.m4a", "audio/mp4"),
+    );
+    let photo = add("Our \"shed\".jpg", "image/jpeg");
+    computer(&w, &w.ann, "mch_1", "online", "\"teumi\"");
+    let read = json!({ "text": "What does it say?", "files": [photo, plan] });
+
+    // A computer whose Laelaps would hand over a PDF that nobody can read.
+    let old = ask(&w, &tasks, &w.ann, "idk_1", read.clone()).expect_err("old");
+    assert_eq!((old.status, old.code), (409, "old_runner"));
+    assert!(tasks.take().is_empty());
+    let features = "UPDATE machines SET capabilities = \
+         json_insert(capabilities, '$.features[#]', 'reads_files')";
+    let was = "UPDATE machines SET capabilities = json_remove(capabilities, '$.features[#-1]')";
+    w.db.exec(features);
+
+    ask(&w, &tasks, &w.ann, "idk_1", read.clone()).expect("ask");
+    let sent = tasks.take();
+    let sent_parts = &sent[0].2["prompt"]["parts"];
+    assert_eq!(sent_parts.as_array().map(Vec::len), Some(4));
+    assert_eq!(sent_parts[2]["name"], "Our \"shed\".jpg");
+    assert_eq!(sent_parts[3]["mime_type"], "application/pdf");
+    assert_eq!(sent_parts[3]["size"], 5);
+    let url = sent_parts[3]["url"].as_str().expect("url");
+    assert!(url.starts_with(&format!(
+        "https://hub.test/v1/ideas/{}/files/{plan}/content?",
+        w.idea
+    )));
+    // The parts are what a thread takes.
+    serde_json::from_value::<Vec<protocol::tunnel::ContentPart>>(sent_parts.clone())
+        .expect("parts");
+    let (_, added) = parts(&sent[0]);
+    assert!(added.contains(
+        "Files on the idea, the newest first: \"Our \\\"shed\\\".jpg\", \"memo.m4a\", \"plan.pdf\"."
+    ));
+    assert!(added.contains("with this question: \"Our \\\"shed\\\".jpg\", \"plan.pdf\"."));
+
+    // The next question goes without them, and the agent knows how to ask for one.
+    ask(&w, &tasks, &w.ann, "idk_2", json!({ "text": "Why?" })).expect("ask");
+    let sent = tasks.take();
+    assert_eq!(sent[0].2["parts"].as_array().map(Vec::len), Some(2));
+    assert!(
+        parts(&sent[0])
+            .1
+            .contains("None of them came with this question.")
+    );
+
+    for (files, status) in [
+        (json!([memo]), 400),
+        (json!(["idf_nothing"]), 404),
+        (json!([plan, plan, plan, plan]), 400),
+        (json!([1]), 400),
+        (json!("all"), 400),
+    ] {
+        let body = json!({ "text": "And this?", "files": files });
+        let error = ask(&w, &tasks, &w.ann, "idk_3", body).expect_err("refused");
+        assert_eq!(error.status, status, "{files}");
+    }
+    // The same computer after somebody put an older Laelaps on it.
+    w.db.exec(was);
+    let old = ask(&w, &tasks, &w.ann, "idk_4", read).expect_err("old");
+    assert_eq!(old.code, "old_runner");
+    assert!(tasks.take().is_empty());
 }
 
 #[test]
@@ -1511,6 +1609,82 @@ fn a_deleted_thought_does_not_come_back_until_the_talk_is_split_afresh() {
 }
 
 #[test]
+fn a_person_marks_a_thought_themselves() {
+    let w = World::new();
+    let talk = split(&w, "One. Two. Three. Four. Five.");
+    let mark = |by: &Principal, from: u64, to: u64| {
+        let picked = json!({ "talk": talk, "from": from, "to": to });
+        block_on(writer(&w.db, by, T0).mark_thought(&w.idea, picked.as_object().expect("fields")))
+    };
+    let made = mark(&w.ben, 2, 3).expect("mark");
+    assert_eq!(made["words"], "Two. Three.");
+    assert_eq!((&made["start"], &made["end"]), (&json!(5), &json!(16)));
+    assert_eq!(
+        made["by"],
+        json!({ "id": "usr_ben", "name": "Name usr_ben" })
+    );
+    // Pasted text has no sound.
+    assert_eq!(made["said"], Value::Null);
+    assert_eq!(mark(&w.ben, 2, 3).expect("again"), made);
+    for (from, to, status, why) in [
+        (3, 4, 409, "thought_there"),
+        (0, 1, 400, "invalid_request"),
+        (4, 6, 400, "invalid_request"),
+        (2, 1, 400, "invalid_request"),
+    ] {
+        let error = mark(&w.ann, from, to).expect_err("no");
+        assert_eq!((error.status, error.code), (status, why));
+    }
+    // One that was deleted can be marked again by a person, and by no agent.
+    let id = made["id"].as_str().expect("id");
+    block_on(writer(&w.db, &w.ben, T0).delete_thought(&w.idea, id)).expect("delete");
+    let said = pick(&w, &talk, &[(2, 3)]).expect("split again");
+    assert!(said.starts_with("Saved 0 thoughts."), "{said}");
+    assert_eq!(
+        mark(&w.ann, 3, 4).expect("across it")["words"],
+        "Three. Four."
+    );
+    // It is not lost to one that is refused, either.
+    assert_eq!(
+        mark(&w.ann, 2, 3).expect_err("overlaps").code,
+        "thought_there"
+    );
+    assert!(
+        !pick(&w, &talk, &[(2, 2)])
+            .expect("split")
+            .contains("Saved 1")
+    );
+    assert_eq!(mark(&w.ann, 2, 2).expect("its start")["words"], "Two.");
+    assert_eq!(thoughts_of(&w).len(), 2);
+    let eve = seed_org(&w.db, "org_2", "usr_eve");
+    let val = join(&w.db, &w.ann, "usr_val", Role::Viewer);
+    assert_eq!(mark(&eve, 5, 5).expect_err("another org").status, 404);
+    assert_eq!(mark(&val, 5, 5).expect_err("a viewer").status, 403);
+}
+
+#[test]
+fn what_a_person_left_deleted_stays_so() {
+    let w = World::new();
+    let talk = split(&w, "One. Two. Three. Four. Five.");
+    let mark = |from: u64, to: u64| {
+        let picked = json!({ "talk": talk, "from": from, "to": to });
+        block_on(writer(&w.db, &w.ben, T0).mark_thought(&w.idea, picked.as_object().expect("it")))
+    };
+    let id = mark(1, 4).expect("mark")["id"]
+        .as_str()
+        .expect("id")
+        .to_owned();
+    block_on(writer(&w.db, &w.ben, T0).delete_thought(&w.idea, &id)).expect("delete");
+    assert_eq!(mark(1, 1).expect("its start only")["words"], "One.");
+    let said = pick(&w, &talk, &[(2, 4), (5, 5)]).expect("split again");
+    assert!(
+        said.starts_with("Saved 1 thoughts. 1 more overlap"),
+        "{said}"
+    );
+    assert_eq!(mark(2, 3).expect("by a person")["words"], "Two. Three.");
+}
+
+#[test]
 fn pressing_split_asks_for_the_thoughts_of_that_talk() {
     let w = World::new();
     let tasks = Tasks::default();
@@ -1525,4 +1699,486 @@ fn pressing_split_asks_for_the_thoughts_of_that_talk() {
     );
     let none = ask(&w, &tasks, &w.ann, "idk_2", json!({ "split": "idt_no" }));
     assert_eq!(none.expect_err("no such talk").status, 404);
+}
+
+// ---- sketches (IDEA-026, IDEA-027) ------------------------------------------------------------------
+
+const AT: &str = "https://sketch.test/";
+const DRAWN: &str = "<!doctype html><html><body><button>Ring</button></body></html>";
+
+/// The sketches of the world's idea, as `by` sees them.
+fn drawn(w: &World, by: &Principal) -> Vec<Value> {
+    let all = block_on(sketches::list(&w.db, by, &w.idea, AT)).expect("sketches");
+    all["sketches"].as_array().expect("sketches").clone()
+}
+
+/// The id and version that a save says.
+fn saved(said: &str) -> (String, i64) {
+    let (_, rest) = said.split_once("it is version ").expect("a version");
+    let (number, rest) = rest.split_once(" of the sketch ").expect("a sketch");
+    let (id, _) = rest.split_once(',').expect("an id");
+    (id.to_owned(), number.parse().expect("a number"))
+}
+
+/// What an address opens: a link, or one of a version.
+fn opened(w: &World, url: &Value) -> Option<Value> {
+    let path = url.as_str().and_then(|url| url.strip_prefix(AT));
+    let parts: Vec<&str> = path.expect("a link").split('/').collect();
+    let version = (parts.len() > 1).then(|| (parts[1].parse().expect("a number"), parts[2]));
+    block_on(sketches::opened(&w.db, parts[0], version)).expect("opened")
+}
+
+#[test]
+fn an_agent_shows_the_idea_and_every_version_stays() {
+    let w = World::new();
+    task(&w, &w.ann, "th_1");
+    let save = |args: Value| tool(&w, "th_1", "idea_save_sketch", args);
+    let first = save(json!({ "title": "The bell", "html": DRAWN })).expect("first");
+    let (id, number) = saved(&first);
+    assert_eq!(number, 1);
+    // The answer was lost: the same page again is the same sketch.
+    let again = save(json!({ "title": "The bell", "html": DRAWN })).expect("again");
+    assert_eq!(saved(&again), (id.clone(), 1));
+
+    let next = DRAWN.replace("Ring", "Ring again");
+    let over = |base: i64| json!({ "sketch": id, "base": base, "title": "The bell", "html": next });
+    assert_eq!(saved(&save(over(1)).expect("next")), (id.clone(), 2));
+    assert_eq!(saved(&save(over(1)).expect("a retry")), (id.clone(), 2));
+    let mut late = over(1);
+    late["html"] = DRAWN.replace("Ring", "Late").into();
+    let late = save(late).expect_err("not over the newest");
+    assert_eq!((late.status, late.code), (409, "conflict"));
+
+    let all = drawn(&w, &w.ben);
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0]["version"], 2);
+    assert_eq!(all[0]["by"]["agent"], "teumi");
+    assert_eq!(all[0]["link"], Value::Null);
+    let numbers: Vec<&Value> = all[0]["versions"]
+        .as_array()
+        .expect("versions")
+        .iter()
+        .collect();
+    assert_eq!(
+        (numbers[0]["number"].clone(), numbers[1]["number"].clone()),
+        (json!(2), json!(1))
+    );
+    let html = |number| {
+        block_on(sketches::version(&w.db, &w.ben, &w.idea, &id, Some(number))).expect("version")["html"].clone()
+    };
+    assert_eq!((html(1), html(2)), (json!(DRAWN), json!(next)));
+
+    // The agent finds it on the idea, and reads it back; never its link.
+    block_on(writer(&w.db, &w.ann, T0).sketch_link(&w.idea, &id, true, AT)).expect("on");
+    let idea = tool(&w, "th_1", "idea_read", json!({})).expect("read");
+    assert!(
+        idea.contains(&format!("- {id} \"The bell\", version 2")),
+        "{idea}"
+    );
+    let read = tool(&w, "th_1", "idea_read_sketch", json!({ "sketch": id })).expect("sketch");
+    assert!(
+        read.starts_with("Version 2 of the sketch \"The bell\"") && read.contains(&next),
+        "{read}"
+    );
+    for said in [&idea, &read, &first] {
+        assert!(!said.contains("sketch.test"), "{said}");
+    }
+    let audited = "SELECT COUNT(*) AS n FROM audit_log WHERE action = 'idea.sketch_save' \
+         AND actor_user_id = 'usr_ann' AND request_id = 'th_1'";
+    assert_eq!(w.db.count(audited), 2);
+}
+
+#[test]
+fn a_long_sketch_is_read_in_parts_that_miss_nothing() {
+    let w = World::new();
+    task(&w, &w.ann, "th_1");
+    let html = format!(
+        "<!doctype html><body>{}</body>",
+        "<p>once a day</p>\n".repeat(6000)
+    );
+    let made = tool(
+        &w,
+        "th_1",
+        "idea_save_sketch",
+        json!({ "title": "Long", "html": html }),
+    );
+    let (id, _) = saved(&made.expect("save"));
+    let (mut part, mut seen) = (1, 0);
+    loop {
+        let args = json!({ "sketch": id, "part": part, "version": 1 });
+        let said = tool(&w, "th_1", "idea_read_sketch", args).expect("part");
+        assert!(said.len() < 48 * 1024, "{}", said.len());
+        seen += said.matches("once a day").count();
+        if !said.contains("There is more") {
+            break;
+        }
+        part += 1;
+    }
+    assert!(part > 2);
+    assert_eq!(seen, 6000);
+    let loose = tool(
+        &w,
+        "th_1",
+        "idea_read_sketch",
+        json!({ "sketch": id, "part": 2 }),
+    );
+    assert_eq!(loose.expect_err("no version").status, 400);
+}
+
+#[test]
+fn a_link_opens_while_it_is_on_and_never_again_after() {
+    let w = World::new();
+    task(&w, &w.ann, "th_1");
+    let save = |args: Value| saved(&tool(&w, "th_1", "idea_save_sketch", args).expect("save"));
+    let (id, _) = save(json!({ "title": "The bell", "html": DRAWN }));
+    let next = DRAWN.replace("Ring", "Ring again");
+    save(json!({ "sketch": id, "base": 1, "title": "The bell", "html": next }));
+    let link = |by: &Principal, on: bool| {
+        block_on(writer(&w.db, by, T0 + 3).sketch_link(&w.idea, &id, on, AT))
+    };
+
+    let on = link(&w.ann, true).expect("on");
+    let url = on["link"]["url"].clone();
+    assert_eq!(on["link"]["by"]["id"], "usr_ann");
+    assert_eq!(url.as_str().map(str::len), Some(AT.len() + 32));
+    // On while it is on: the same address, for everyone in the group.
+    assert_eq!(link(&w.ben, true).expect("still on")["link"], on["link"]);
+    assert_eq!(drawn(&w, &w.ben)[0]["link"]["url"], url);
+    let newest = opened(&w, &url).expect("opens");
+    assert_eq!(
+        (&newest["html"], &newest["newest"]),
+        (&json!(next), &json!(2))
+    );
+    // An earlier version has an address that only the group is shown: the link does not give it away.
+    let first = on["versions"][1]["url"].clone();
+    assert_eq!(opened(&w, &first).expect("the first")["html"], DRAWN);
+    let secret = url
+        .as_str()
+        .and_then(|url| url.strip_prefix(AT))
+        .expect("a secret");
+    let newest = on["versions"][0]["url"].as_str().expect("url");
+    let other = newest.rsplit('/').next().expect("a proof");
+    for guess in ["", "1", other] {
+        let version = Some((1, guess));
+        assert_eq!(
+            block_on(sketches::opened(&w.db, secret, version)),
+            Ok(None),
+            "{guess}"
+        );
+    }
+
+    // Nor does anything the agent or the group is told: the key of the proofs stays in the database.
+    let rows = block_on(w.db.query("SELECT proof_key FROM idea_sketches", &[])).expect("rows");
+    let key = crate::db::text(&rows[0], "proof_key")
+        .expect("key")
+        .to_owned();
+    let said = tool(&w, "th_1", "idea_read_sketch", json!({ "sketch": id })).expect("read");
+    let told = format!("{said}{on}{}", json!(drawn(&w, &w.ann)));
+    assert!(key.len() >= 32 && !told.contains(&key), "{told}");
+
+    // Anyone of the group turns it off, and on again is another address.
+    assert_eq!(link(&w.ben, false).expect("off")["link"], Value::Null);
+    assert_eq!(opened(&w, &url), None);
+    assert_eq!(opened(&w, &first), None);
+    let again = link(&w.ben, true).expect("on again")["link"]["url"].clone();
+    assert_ne!(again, url);
+    assert_eq!(opened(&w, &url), None);
+    assert!(opened(&w, &again).is_some());
+    for guess in [
+        "",
+        "0",
+        "%",
+        "'",
+        &"0".repeat(32),
+        &again.as_str().expect("url").to_uppercase(),
+    ] {
+        assert_eq!(
+            block_on(sketches::opened(&w.db, guess, None)),
+            Ok(None),
+            "{guess}"
+        );
+    }
+
+    // A hub without an address for them turns none on.
+    link(&w.ann, false).expect("off");
+    let nowhere = block_on(writer(&w.db, &w.ann, T0).sketch_link(&w.idea, &id, true, ""));
+    assert_eq!(nowhere.expect_err("no address").code, "no_sketch_address");
+    // A link of a sketch that is deleted, or whose idea is, opens nothing.
+    let url = link(&w.ann, true).expect("on")["link"]["url"].clone();
+    block_on(writer(&w.db, &w.ben, T0).delete_sketch(&w.idea, &id)).expect("delete");
+    assert_eq!(opened(&w, &url), None);
+    let (id, _) = save(json!({ "title": "The bell", "html": DRAWN }));
+    let on = block_on(writer(&w.db, &w.ann, T0).sketch_link(&w.idea, &id, true, AT)).expect("on");
+    let ann = writer(&w.db, &w.ann, T0);
+    block_on(ann.delete(&w.idea)).expect("delete the idea");
+    assert_eq!(opened(&w, &on["link"]["url"]), None);
+    // The idea comes back with its sketch, but nobody asked for the link again.
+    block_on(ann.restore(&w.idea)).expect("restore");
+    assert_eq!(opened(&w, &on["link"]["url"]), None);
+    let there = &drawn(&w, &w.ann)[0];
+    assert_eq!(
+        (&there["title"], &there["link"]),
+        (&json!("The bell"), &Value::Null)
+    );
+}
+
+#[test]
+fn a_deleted_sketch_is_gone_for_good() {
+    let w = World::new();
+    task(&w, &w.ann, "th_1");
+    let save = |title: &str| {
+        let args = json!({ "title": title, "html": DRAWN.replace("Ring", "Zebra") });
+        saved(&tool(&w, "th_1", "idea_save_sketch", args).expect("save")).0
+    };
+    let holds = || {
+        w.db.count("SELECT COUNT(*) AS n FROM idea_sketch_versions WHERE html LIKE '%Zebra%'")
+    };
+    let (one, two) = (save("One"), save("Two"));
+    assert_eq!(holds(), 2);
+    let gone = block_on(writer(&w.db, &w.ben, T0).delete_sketch(&w.idea, &one)).expect("delete");
+    assert_eq!(gone, json!({ "id": one, "deleted": true }));
+    block_on(writer(&w.db, &w.ben, T0).delete_sketch(&w.idea, &one)).expect("again");
+    assert_eq!(holds(), 1);
+    assert_eq!(drawn(&w, &w.ann).len(), 1);
+    let args = json!({ "sketch": one, "base": 1, "title": "Back", "html": DRAWN });
+    let back = tool(&w, "th_1", "idea_save_sketch", args).expect_err("deleted");
+    assert_eq!(back.status, 404);
+    for sql in [
+        "DELETE FROM idea_sketches",
+        "DELETE FROM idea_sketch_versions",
+        "UPDATE idea_sketch_versions SET html = 'x'",
+        "UPDATE idea_sketches SET deleted_at_ms = NULL, deleted_by = NULL",
+    ] {
+        block_on(w.db.execute(sql, &[])).expect_err(sql);
+    }
+    let ann = writer(&w.db, &w.ann, T0);
+    block_on(ann.delete(&w.idea)).expect("delete the idea");
+    assert_eq!(holds(), 1, "it can be brought back");
+    block_on(ann.delete_for_good(&w.idea)).expect("for good");
+    assert_eq!(holds(), 0);
+    let _ = two;
+}
+
+#[test]
+fn how_to_build_a_sketch_comes_with_the_question() {
+    let w = World::new();
+    let tasks = Tasks::default();
+    computer(&w, &w.ann, "mch_1", "online", "\"teumi\"");
+    let told = |key: &str, text: &str| {
+        ask(&w, &tasks, &w.ann, key, json!({ "text": text })).expect("ask");
+        parts(&tasks.take()[0]).1.contains(agent::SKETCH_GUIDE)
+    };
+    // At the start of a conversation, and when somebody asks for one later.
+    assert!(told("idk_1", "Who is it for?"));
+    assert!(!told("idk_2", "And then?"));
+    assert!(told("idk_3", "Show me"));
+    // Teumi gives its model the first line of what a tool says of itself, up to 400 characters.
+    for tool in agent::definitions().as_array().expect("tools") {
+        let said = tool["description"].as_str().expect("description");
+        let line = said.lines().next().expect("a line");
+        assert!(!line.is_empty());
+        if tool["name"] == "idea_save_sketch" {
+            assert!(line.chars().count() <= 400, "{}", line.chars().count());
+            assert!(line.contains("no internet") && said.ends_with(agent::SKETCH_GUIDE));
+        }
+    }
+}
+
+#[test]
+fn a_task_and_a_stranger_reach_no_other_ideas_sketch() {
+    let w = World::new();
+    task(&w, &w.ann, "th_1");
+    let made = tool(
+        &w,
+        "th_1",
+        "idea_save_sketch",
+        json!({ "title": "Mine", "html": DRAWN }),
+    );
+    let (id, _) = saved(&made.expect("save"));
+    let other = page_of("Other", "Not for this task.");
+    let other = block_on(writer(&w.db, &w.ann, T0).create(Some("idk_2"), &other)).expect("other");
+    w.db.exec(&format!(
+        "INSERT INTO idea_threads (thread_id, idea_id, user_id, created_at_ms) \
+         VALUES ('th_2', '{}', 'usr_ann', {T0});",
+        other["id"].as_str().expect("id")
+    ));
+    let read = tool(&w, "th_2", "idea_read_sketch", json!({ "sketch": id }));
+    assert_eq!(read.expect_err("another idea's").status, 404);
+    let args = json!({ "sketch": id, "base": 1, "title": "Taken", "html": DRAWN });
+    let over = tool(&w, "th_2", "idea_save_sketch", args);
+    assert_eq!(over.expect_err("another idea's").status, 404);
+    let named = json!({ "idea_id": w.idea, "title": "Taken", "html": DRAWN });
+    let named = tool(&w, "th_2", "idea_save_sketch", named).expect_err("names an idea");
+    assert_eq!(named.code, "invalid_request");
+    // No tool turns a link on.
+    let names = agent::definitions();
+    let names = names.as_array().expect("tools").iter();
+    assert!(
+        names
+            .filter(|t| t["name"].to_string().contains("link"))
+            .count()
+            == 0
+    );
+
+    let eve = seed_org(&w.db, "org_2", "usr_eve");
+    let viewer = join(&w.db, &w.ann, "usr_vi", Role::Viewer);
+    assert_eq!(drawn(&w, &viewer).len(), 1);
+    for (who, status) in [(&eve, 404), (&viewer, 403)] {
+        let on = block_on(writer(&w.db, who, T0).sketch_link(&w.idea, &id, true, AT));
+        assert_eq!(on.expect_err("not theirs").status, status);
+        let gone = block_on(writer(&w.db, who, T0).delete_sketch(&w.idea, &id));
+        assert_eq!(gone.expect_err("not theirs").status, status);
+    }
+    assert!(block_on(sketches::list(&w.db, &eve, &w.idea, AT)).is_err());
+    // Through an idea of their own, neither.
+    let theirs = block_on(writer(&w.db, &eve, T0).create(Some("idk_e"), &page_of("E", "e")));
+    let theirs = theirs.expect("create")["id"]
+        .as_str()
+        .expect("id")
+        .to_owned();
+    let on = block_on(writer(&w.db, &eve, T0).sketch_link(&theirs, &id, true, AT));
+    assert_eq!(on.expect_err("another idea's").status, 404);
+    assert_eq!(drawn(&w, &w.ann)[0]["link"], Value::Null);
+}
+
+#[test]
+fn a_page_that_could_not_work_is_refused() {
+    let w = World::new();
+    task(&w, &w.ann, "th_1");
+    let refuse = |args: Value| {
+        let refused = tool(&w, "th_1", "idea_save_sketch", args).expect_err("refused");
+        assert!(drawn(&w, &w.ann).is_empty());
+        (refused.status, refused.message)
+    };
+    assert_eq!(refuse(json!({ "title": " ", "html": DRAWN })).0, 400);
+    assert_eq!(
+        refuse(json!({ "title": "A", "html": "Just words." })).0,
+        400
+    );
+    assert_eq!(refuse(json!({ "title": "A" })).0, 400);
+    let long = format!("{DRAWN}{}", "x".repeat(BODY_MAX_BYTES));
+    assert_eq!(refuse(json!({ "title": "A", "html": long })).0, 413);
+    for loads in [
+        "<SCRIPT defer SRC='https://cdn.test/x.js'></SCRIPT>",
+        "<link rel=stylesheet href=//fonts.test/a.css>",
+    ] {
+        let (status, message) = refuse(json!({ "title": "A", "html": format!("{DRAWN}{loads}") }));
+        assert_eq!(status, 400);
+        assert!(message.contains("can load nothing"), "{message}");
+    }
+    for reaches in [
+        "<link rel='DNS-prefetch' href=//x.test>",
+        "<script>new RTCPeerConnection()</script>",
+    ] {
+        let (status, message) =
+            refuse(json!({ "title": "A", "html": format!("{DRAWN}{reaches}") }));
+        assert_eq!(status, 400);
+        assert!(message.contains("leave it out"), "{message}");
+    }
+    let stray = json!({ "title": "A", "html": DRAWN, "sketch": "ids_none", "base": 1 });
+    assert_eq!(refuse(stray).0, 404);
+    // Its own script and styles are what it is made of.
+    let own =
+        format!("{DRAWN}<script>let src=1</script><style>a{{}}</style><link rel=icon href=data:,>");
+    tool(
+        &w,
+        "th_1",
+        "idea_save_sketch",
+        json!({ "title": "A", "html": own }),
+    )
+    .expect("fine");
+}
+
+#[test]
+fn a_deleted_idea_takes_no_late_sketch_and_no_slot_is_lost() {
+    let w = World::new();
+    task(&w, &w.ann, "th_1");
+    let count = || w.db.count("SELECT COUNT(*) AS n FROM idea_sketches");
+    // Saves that stopped half way leave rows without a page, which take nobody's place.
+    for n in 0..60 {
+        w.db.exec(&format!(
+            "INSERT INTO idea_sketches (id, idea_id, proof_key, created_at_ms) \
+             VALUES ('ids_{n}', '{}', '{}', {T0});",
+            w.idea,
+            "0".repeat(32)
+        ));
+    }
+    let save = |n: i64, html: String| {
+        let args = json!({ "title": format!("Sketch {n}"), "html": html });
+        tool(&w, "th_1", "idea_save_sketch", args)
+    };
+    for n in 0..sketches::SKETCHES_MAX {
+        save(n, DRAWN.to_owned()).expect("room");
+    }
+    let full = save(99, DRAWN.to_owned()).expect_err("full");
+    assert_eq!((full.status, full.code), (409, "sketches_full"));
+    assert_eq!(count(), 60 + sketches::SKETCHES_MAX);
+
+    // Deleted between the look at the idea and the save.
+    let before = count();
+    let race = Deleting {
+        w: &w,
+        done: Cell::new(false),
+    };
+    let args = map(json!({ "title": "Late", "html": DRAWN }));
+    let late = block_on(writer(&race, &w.ann, T0).save_sketch(&w.idea, "teumi", &args));
+    assert_eq!(late.expect_err("too late").status, 404);
+    assert_eq!(count(), before);
+    assert_eq!(
+        w.db.count("SELECT COUNT(*) AS n FROM idea_sketch_versions WHERE wiped = 0"),
+        sketches::SKETCHES_MAX,
+        "nothing late among those that can be brought back"
+    );
+}
+
+/// Deletes the idea just before the first statement that writes.
+struct Deleting<'a> {
+    w: &'a World,
+    done: Cell<bool>,
+}
+
+impl Db for Deleting<'_> {
+    fn query(
+        &self,
+        sql: &str,
+        params: &[Param],
+    ) -> impl Future<Output = Result<Vec<Row>, DbError>> {
+        self.w.db.query(sql, params)
+    }
+
+    async fn execute(&self, sql: &str, params: &[Param]) -> Result<u64, DbError> {
+        if !self.done.replace(true) {
+            writer(&self.w.db, &self.w.ben, T0)
+                .delete(&self.w.idea)
+                .await
+                .expect("delete");
+        }
+        self.w.db.execute(sql, params).await
+    }
+}
+
+#[test]
+fn an_idea_holds_so_much_and_deleting_makes_room() {
+    let w = World::new();
+    task(&w, &w.ann, "th_1");
+    let page = |n: i64| format!("{DRAWN}<!--{n}{}-->", "x".repeat(250 * 1024));
+    let save = |sketch: Option<&str>, n: i64| {
+        let args = json!({ "title": "Big", "html": page(n), "sketch": sketch, "base": n });
+        tool(&w, "th_1", "idea_save_sketch", args)
+    };
+    let (id, _) = saved(&save(None, 0).expect("first"));
+    let mut n = 1;
+    let full = loop {
+        match save(Some(&id), n) {
+            Ok(_) => n += 1,
+            Err(full) => break full,
+        }
+    };
+    assert_eq!((full.status, full.code), (409, "sketches_full"));
+    assert!((78..=82).contains(&n), "{n}");
+    let rows = || w.db.count("SELECT COUNT(*) AS n FROM idea_sketches");
+    assert_eq!(save(None, 0).expect_err("no room").code, "sketches_full");
+    assert_eq!(rows(), 1, "a refused one leaves nothing behind");
+    block_on(writer(&w.db, &w.ann, T0).delete_sketch(&w.idea, &id)).expect("delete");
+    save(None, 0).expect("room again");
 }

@@ -26,6 +26,7 @@ check "curl reaches Anthropic over HTTPS" "$(case_out curl) | startswith(\"401\"
 check "plain HTTP to Anthropic leaves as HTTPS" "$(case_out curl_http) | test(\"authentication_error\")"
 check "Teumi reaches Anthropic" "$(case_out teumi_http) | test(\"\\\\(401\\\\)|401 Unauthorized\")"
 check "a commit that adds a credential is refused in the workspace" "$(case_out commit_check) | test(\"Laelaps refused this commit\")"
+check "a commit that changes AGENTS.md without a yes is refused" "$(case_out instruction_check) | test(\"changes AGENTS.md\")"
 check "a push that carries a credential is refused before it leaves" "$(case_out push_check) | test(\"Laelaps refused this push\")"
 check "a clean push goes on to GitHub" "$(case_out push_clean) | test(\"^(401|403|404)\")"
 # M0-011c: the wake probe's JSON (WAKE_JSON), when given: a sleep then a runner-mode wake.

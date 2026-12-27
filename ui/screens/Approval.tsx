@@ -31,6 +31,22 @@ export function detailOf(interrupt: Item, tool: Item | undefined, where: string)
   let ask: string | undefined;
   let risk = "It waits here until you answer.";
   let danger = false;
+  // M4-014e: AGENTS.md and CLAUDE.md steer every later task in the repo; a no-questions
+  // workspace still asks for each change, and no answer is a no.
+  const steering = [...(tool?.paths ?? []), ...(tool?.diffs ?? []).map((d) => d.path)].find((p) =>
+    /(^|[\\/])(agents|claude)\.md$/i.test(p),
+  );
+  if (steering && kind !== "read") {
+    const name = steering.split(/[\\/]/).pop() ?? steering;
+    return {
+      ask: `Let the agent change ${name}?`,
+      command,
+      diff,
+      risk: `${name} guides every later task in this repo. Nothing is written without your yes, and no answer in 10 minutes is a no.`,
+      danger: false,
+      message: interrupt.message,
+    };
+  }
   if (kind === "execute") {
     danger = /\b(rm|sudo|chmod|chown|dd|mkfs|drop|truncate|deploy|push|reset)\b/i.test(command ?? "");
     ask = "Run this command?";

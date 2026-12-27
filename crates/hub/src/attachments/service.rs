@@ -177,7 +177,7 @@ pub fn parse_declared(body: &Value) -> Result<Declared, ApiError> {
 
 /// `type/subtype`, each part non-empty with letters, digits, `.`, `+` and `-` only. Such a value
 /// needs no percent-encoding in a URL query.
-fn valid_mime(mime: &str) -> bool {
+pub(crate) fn valid_mime(mime: &str) -> bool {
     let Some((kind, subtype)) = mime.split_once('/') else {
         return false;
     };

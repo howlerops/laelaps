@@ -11,7 +11,7 @@
 //                grouped home lists and one page at a time. Pages: a session (screens/Session), a
 //                machine (screens/Machine), Settings and its Members sub-page, cloud workspaces
 //                (screens/NewTask, Setup: the first visit and Your computer, Workspaces: the copies) and a copy's
-//                terminal for Claude Code's sign-in (screens/Terminal); Approve a computer
+//                terminal for Claude Code's sign-in (screens/Terminal); Add a computer
 //                is a dialog (a sheet on phones) over the page behind it (screens/Device).
 //                Cmd/Ctrl+K opens the palette: every action and every session.
 
@@ -33,7 +33,7 @@ import { ideasOn, loadIdeas } from "./ideas";
 import { clearOutbox, startOutbox } from "./outbox";
 import { disablePush, refreshPush } from "./push";
 import { STATUS, threadStatus } from "./status";
-import { computerUnread, go, listError, loadComputer, loaded, machines, machineName, refresh, route, setupNeeded, threads, titleOf } from "./store";
+import { computerUnread, go, listError, loadComputer, loaded, machines, machineName, page, refresh, route, setupNeeded, threads, titleOf } from "./store";
 import { ApproveDevice } from "./screens/Device";
 import { loadLastTask, openTask } from "./screens/draft";
 import { HomeSidebar, homeUndecided, MainHome, PhoneHome } from "./screens/Home";
@@ -109,10 +109,10 @@ const homeShows = computed((): "setup" | "loading" | "wide" | "phone" => {
   return isWide() ? "wide" : "phone";
 });
 
-/** The page for the route: the main pane on wide screens, the whole screen on phones. Approve a
- * computer is a dialog over the home. */
+/** The page for the route: the main pane on wide screens, the whole screen on phones. Add a computer
+ * is a dialog over the page it was opened from. */
 function Page() {
-  const r = route();
+  const r = page();
   if (r.name === "thread") return <Session id={r.id} />;
   if (r.name === "machine") return <Machine id={r.id} />;
   if (r.name === "members") return <Members />;
@@ -248,7 +248,7 @@ function SignedIn() {
       overlays={
         <>
           <CommandPalette open={palette()} onClose={() => palette.set(false)} commands={commands()} />
-          {() => (device() ? <ApproveDevice code={device()!.code} onClose={() => go({ name: "home" })} /> : null)}
+          {() => (device() ? <ApproveDevice code={device()!.code} onClose={() => go(page())} /> : null)}
         </>
       }
     />

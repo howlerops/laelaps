@@ -28,8 +28,22 @@ pub trait Blobs {
     /// `None` when no object is stored at `key`.
     fn get(&self, key: &str) -> impl Future<Output = Result<Option<Stored>, BlobError>>;
 
+    /// `length` bytes from `offset`, both inside the object; `None` when nothing is stored there.
+    fn get_part(
+        &self,
+        key: &str,
+        offset: u64,
+        length: u64,
+    ) -> impl Future<Output = Result<Option<Stored>, BlobError>>;
+
     /// Removes the object at `key`; nothing stored there is not an error.
     fn delete(&self, key: &str) -> impl Future<Output = Result<(), BlobError>>;
+
+    /// The keys that start with `prefix`.
+    fn keys_under(&self, prefix: &str) -> impl Future<Output = Result<Vec<String>, BlobError>>;
+
+    /// Removes the objects at `keys`.
+    fn delete_all(&self, keys: Vec<String>) -> impl Future<Output = Result<(), BlobError>>;
 }
 
 /// The in-memory fake for native tests: the same semantics as the bucket.
@@ -71,8 +85,38 @@ impl Blobs for MemoryBlobs {
         Ok(self.lock().get(key).cloned())
     }
 
+    async fn get_part(
+        &self,
+        key: &str,
+        offset: u64,
+        length: u64,
+    ) -> Result<Option<Stored>, BlobError> {
+        let at = |n: u64| usize::try_from(n).unwrap_or(usize::MAX);
+        let Some(whole) = self.lock().get(key).cloned() else {
+            return Ok(None);
+        };
+        let part = whole.bytes.get(at(offset)..at(offset + length));
+        Ok(Some(Stored {
+            bytes: part
+                .ok_or_else(|| BlobError("the range is past the end".to_owned()))?
+                .to_vec(),
+            ..whole
+        }))
+    }
+
     async fn delete(&self, key: &str) -> Result<(), BlobError> {
         self.lock().remove(key);
+        Ok(())
+    }
+
+    async fn keys_under(&self, prefix: &str) -> Result<Vec<String>, BlobError> {
+        let mut keys = self.keys();
+        keys.retain(|key| key.starts_with(prefix));
+        Ok(keys)
+    }
+
+    async fn delete_all(&self, keys: Vec<String>) -> Result<(), BlobError> {
+        self.lock().retain(|key, _| !keys.contains(key));
         Ok(())
     }
 }
