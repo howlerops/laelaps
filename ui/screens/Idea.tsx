@@ -42,9 +42,11 @@ import {
   TITLE_MAX,
   whoOf,
 } from "../ideas";
+import { type Detours as DetoursOf, goOff, ideaOfLink, listDetours, NONE, titleFrom } from "../detours";
 import { stopHearing } from "../moments";
 import { go } from "../store";
 import { Ask, type Hand, handed, sendQuestion } from "./Ask";
+import { BringBack, Detours, WentOff } from "./Detours";
 import { IdeaFiles } from "./IdeaFiles";
 import { HearNote, HearThought, talkWords } from "./Moments";
 import { RecordBar } from "./Recorder";
@@ -60,8 +62,8 @@ const EDITOR = "rounded-md border border-raised bg-raised p-4 text-input leading
 const ITEM = "h-9 flex-row items-center rounded-md px-3 text-body text-popover-foreground hover:bg-accent focus:bg-accent max-wide:h-11";
 const POPUP = "min-w-52 rounded-lg border border-border bg-popover p-1 shadow-[0_8px_24px_rgb(0_0_0/0.35)]";
 
-/** What the page shows: the idea, a talk being read or pasted, the earlier wordings, or one of them. */
-type At = { name: "page" } | { name: "paste" } | { name: "talk"; id: string } | { name: "wordings" } | { name: "wording"; id: string } | { name: "ask" };
+/** What the page shows: the idea, a talk being read or pasted, the earlier wordings, one of them, or what of a detour goes back. */
+type At = { name: "page" } | { name: "paste" } | { name: "talk"; id: string } | { name: "wordings" } | { name: "wording"; id: string } | { name: "back" } | { name: "ask" };
 /** What a dialog asks before it deletes for good. */
 type Asking = { title: string; text: string; run: () => Promise<unknown>; then: () => void };
 
@@ -73,7 +75,9 @@ export function Reading(props: { text: string; testID?: string }) {
         markdown={props.text}
         selectable
         onLinkPress={(e: { url: string }) => {
-          if (/^https?:\/\//.test(e.url)) void openUrl(e.url).catch(() => {});
+          const idea = ideaOfLink(e.url);
+          if (idea) go({ name: "idea", id: idea });
+          else if (/^https?:\/\//.test(e.url)) void openUrl(e.url).catch(() => {});
         }}
         class={`${PROSE} gap-3`}
         classes={{
@@ -115,9 +119,16 @@ export function Idea(props: { id: string; fresh?: boolean }) {
 
   const thoughts = signal<Thought[]>([]);
   const sketches = signal<Sketch[]>([]);
+  const detours = signal<DetoursOf>(NONE);
   const readTalks = async () => {
-    const [found, split, drawn] = await Promise.all([listTalks(props.id), listThoughts(props.id), listSketches(props.id).catch(() => untracked(sketches))]);
+    const [found, split, drawn, off] = await Promise.all([
+      listTalks(props.id),
+      listThoughts(props.id),
+      listSketches(props.id).catch(() => untracked(sketches)),
+      listDetours(props.id).catch(() => untracked(detours)),
+    ]);
     if (!alive) return;
+    if (JSON.stringify(off) !== JSON.stringify(untracked(detours))) detours.set(off);
     if (JSON.stringify(drawn) !== JSON.stringify(untracked(sketches))) sketches.set(drawn);
     talks.set(found);
     if (JSON.stringify(split) !== JSON.stringify(untracked(thoughts))) thoughts.set(split);
@@ -319,7 +330,9 @@ export function Idea(props: { id: string; fresh?: boolean }) {
   };
   const back = () => {
     const here = at();
-    if (here.name === "page") go({ name: "ideas" });
+    const main = untracked(detours).of;
+    // A detour is on the page of its idea, so that is where back goes.
+    if (here.name === "page") go(main && main.state !== "own" ? { name: "idea", id: main.id } : { name: "ideas" });
     else open(here.name === "wording" ? { name: "wordings" } : { name: "page" });
   };
   const forGood = async () => {
@@ -401,6 +414,20 @@ export function Idea(props: { id: string; fresh?: boolean }) {
     open({ name: "page" });
     note.set("The page is back to those words. What it said until now is under Earlier wordings.");
   };
+  /** A thought becomes a page of its own, which starts with its words. */
+  let offKey = { thought: "", key: "" };
+  const goOffOn = async (t: Thought) => {
+    if (busy()) return;
+    if (offKey.thought !== t.id) offKey = { thought: t.id, key: newKey() };
+    busy.set(true);
+    try {
+      const made = await goOff(props.id, titleFrom(t.words), offKey.key, { thought: t.id, words: t.words });
+      go({ name: "idea", id: made.id });
+    } catch (error) {
+      toast(ideaFailure(error).replace(" Your words are kept on this device.", " Try again in a moment."));
+    }
+    busy.set(false);
+  };
   const shown = () => {
     const here = at();
     return "id" in here ? here.id : "";
@@ -423,6 +450,7 @@ export function Idea(props: { id: string; fresh?: boolean }) {
     if (here.name === "talk") return talks().find((t) => t.id === here.id)?.title ?? "Talk";
     if (here.name === "wordings") return "Earlier wordings";
     if (here.name === "wording") return "An earlier wording";
+    if (here.name === "back") return "Bring back";
     if (here.name === "ask") return "Ask Teumi";
     return idea()?.title ?? (gone() ? "Idea" : "Loading…");
   };
@@ -496,10 +524,16 @@ export function Idea(props: { id: string; fresh?: boolean }) {
           <If when={!!idea() && view() === "wording"}>
             <Wording idea={idea()!} id={shown()} writing={!!draft()} onBack={wentBack} onDelete={() => askWording(shown())} />
           </If>
+          <If when={!!idea() && view() === "back" && !!detours().of}>
+            <BringBack idea={untracked(idea)!} of={detours().of!} />
+          </If>
           <If when={!!idea() && view() === "page"}>
             <PaneBody testID="idea-body">
               <If when={!!gone()}>
                 <Note testID="idea-gone">{gone()}</Note>
+              </If>
+              <If when={!!detours().of}>
+                <WentOff idea={idea()!} of={detours().of!} writing={!!draft()} onBringBack={() => open({ name: "back" })} onChanged={changed} />
               </If>
               <If when={mode() === "second"}>
                 <Second mine={draft()!} theirs={theirs()!} busy={busy()} onMine={keepMine} note={note()} onTheirs={() => void keepTheirs()} onWrite={writeOn} />
@@ -512,7 +546,8 @@ export function Idea(props: { id: string; fresh?: boolean }) {
                 <Page idea={idea()!} note={note()} onWrite={write} />
               </If>
               <Sketches idea={props.id} sketches={sketches()} onShow={() => hand({ say: "Show me" })} onChanged={() => void readTalks().catch(() => {})} onDelete={askSketch} />
-              <Thoughts idea={props.id} thoughts={thoughts()} onAsk={(t) => hand({ about: t.words.replace(/\s+/g, " ") })} onOpen={(t) => open({ name: "talk", id: t.talk_id })} onDelete={askThought} />
+              <Thoughts idea={props.id} thoughts={thoughts()} onAsk={(t) => hand({ about: t.words.replace(/\s+/g, " ") })} onOff={(t) => void goOffOn(t)} onOpen={(t) => open({ name: "talk", id: t.talk_id })} onDelete={askThought} />
+              <Detours idea={props.id} detours={detours().detours} />
               <Talks idea={props.id} talks={talks()} onOpen={(id) => open({ name: "talk", id })} onPaste={() => open({ name: "paste" })} />
               <IdeaFiles id={props.id} onAsk={({ id, name }) => hand({ file: { id, name } })} />
             </PaneBody>
@@ -700,7 +735,7 @@ function Talks(props: { idea: string; talks: Talk[]; onOpen: (id: string) => voi
 }
 
 /** What was picked out of the talks, in the words it was said in. */
-function Thoughts(props: { idea: string; thoughts: Thought[]; onAsk: (t: Thought) => void; onOpen: (t: Thought) => void; onDelete: (t: Thought) => void }) {
+function Thoughts(props: { idea: string; thoughts: Thought[]; onAsk: (t: Thought) => void; onOff: (t: Thought) => void; onOpen: (t: Thought) => void; onDelete: (t: Thought) => void }) {
   const all = signal(false);
   cleanup(stopHearing);
   const few = () => (all() ? props.thoughts : props.thoughts.slice(0, FEW));
@@ -718,6 +753,7 @@ function Thoughts(props: { idea: string; thoughts: Thought[]; onAsk: (t: Thought
                 <Meta class="mr-1 max-wide:hidden">{`From ${thought().talk_title}`}</Meta>
                 <HearThought idea={props.idea} thought={thought()} />
                 <Button testID={`thought-ask-${thought().id}`} action="ask-about-thought" about={`“${thought().words}”`} variant="ghost" size={isWide() ? "sm" : "md"} label="Ask about it" onPress={() => props.onAsk(thought())} />
+                <Button testID={`thought-off-${thought().id}`} action="go-off-on-thought" about={`“${thought().words}”`} variant="ghost" size={isWide() ? "sm" : "md"} label="Go off on it" onPress={() => props.onOff(thought())} />
                 <Button testID={`thought-open-${thought().id}`} action="open-thought" about={`“${thought().words}”`} variant="ghost" size={isWide() ? "sm" : "md"} label="Open the talk" onPress={() => props.onOpen(thought())} />
                 <Button testID={`thought-delete-${thought().id}`} action="delete-thought" about={`“${thought().words}”`} variant="ghost" size={isWide() ? "sm" : "md"} label="Delete" onPress={() => props.onDelete(thought())} />
               </View>

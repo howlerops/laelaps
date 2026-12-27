@@ -1377,6 +1377,10 @@ has the same rights over every idea of the org. Another org's idea is `404`.
 | `POST /v1/ideas/{id}/thoughts` `{talk, from, to}` | 201, the thought: the caller keeps sentences `from` to `to`, counted from 1; `409 thought_there` where another one has some of them (IDEA-020) |
 | `DELETE /v1/ideas/{id}/thoughts/{thought_id}` | `{id, deleted: true}` |
 | `DELETE /v1/ideas/{id}/talks/{talk_id}/thoughts` | takes all thoughts of a talk away, to split it afresh |
+| `GET /v1/ideas/{id}/detours` | `{of, detours}`: what this idea went off from, or `null`, and what went off from it, newest first (IDEA-037) |
+| `POST /v1/ideas/{id}/detours` `{title, body, thought?}` | 201, the detour: a new idea that goes off from this one, on a thought of it if one is named |
+| `POST /v1/ideas/{id}/detour` `{state}` | for a detour: `open`, `back`, `dropped`, `own` or `main`; answers like `GET …/detours` |
+| `POST /v1/ideas/{id}/detour/back` `{words}` | for a detour: the idea it went off from, with these words at the end of its page |
 | `GET /v1/ideas/{id}/sketches` | `{sketches}`, newest first, each with its versions, without their pages (IDEA-026) |
 | `POST /v1/ideas/{id}/sketches/{sketch_id}/link` | the sketch, its link on; `409 no_sketch_address` when the hub has no address for them |
 | `DELETE /v1/ideas/{id}/sketches/{sketch_id}/link` | the sketch, its link off |
@@ -1392,6 +1396,17 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
   words are kept as a version whose `number` is `null`:
   `409 {error: "conflict", message, kept, idea}`, where `kept` is that version (without `body`) and
   `idea` the idea as it reads now. The person can then save over `idea.version`.
+- A **detour** is an idea with a row that says what it went off from, so every route here works on it.
+  `GET /v1/ideas` leaves it out while the other idea is there, because it is on that page; one whose
+  `state` is `own` is listed, and so is one whose other idea was deleted. Each end shows the other as
+  `{id, title, thought, state, changed, by, created_at_ms, updated_at_ms}`: `thought` is the words it
+  went off on while that thought is there, `changed` is `{by, at_ms}` of the last `state`.
+  - There is no rule on what becomes of one: `open`, `back`, `dropped` and `own` follow each other in any
+    order, and the detour keeps every word. `main` swaps the two, so that the other idea is the detour;
+    `409 detour_of_a_detour` while that one is a detour itself.
+  - Words that are brought back become a new version of the other page, by the person who did it: what the
+    page says, then the words, then `[From the detour: <title>](#<id>)`. The same words again right after
+    change nothing. Somebody who saves at the same moment loses nothing; `409 conflict` after four tries.
 - Nothing changes a version, and the table refuses it. **Deleting** is the one exception, and only a
   person does it: there is no agent's tool for it, and the app asks first.
   - Deleting one version empties its title and page. Its number, author and time stay, with who
