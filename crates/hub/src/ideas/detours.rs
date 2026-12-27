@@ -104,6 +104,7 @@ impl<D: Db> Writer<'_, D> {
         &self,
         id: &str,
         key: Option<&str>,
+        agent: Option<&str>,
         body: &Map<String, Value>,
     ) -> Result<Value, ApiError> {
         get(self.db, self.caller, id).await?;
@@ -121,13 +122,15 @@ impl<D: Db> Writer<'_, D> {
         // retry changes nothing that became of it since: this idea may be a detour of it by now, or of
         // one that is, and a ring of them would be on nobody's page.
         let key = key.map(|key| super::derived("detour", &[id, key]));
-        let made = self
-            .create(key.as_deref(), body)
-            .await
-            .map_err(|error| match error.status {
-                404 => ApiError::not_found("that detour was deleted; start one with another title"),
-                _ => error,
-            })?;
+        let made =
+            self.create_as(key.as_deref(), agent, body)
+                .await
+                .map_err(|error| match error.status {
+                    404 => {
+                        ApiError::not_found("that detour was deleted; start one with another title")
+                    }
+                    _ => error,
+                })?;
         let sql = "INSERT INTO idea_detours (idea_id, of_id, thought_id, user_id, created_at_ms) \
              SELECT ?1, ?2, ?3, ?4, ?5 WHERE NOT EXISTS \
              (WITH RECURSIVE up (id) AS (SELECT ?2 UNION \

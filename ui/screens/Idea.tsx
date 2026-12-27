@@ -561,7 +561,7 @@ export function Idea(props: { id: string; fresh?: boolean }) {
             </PaneBody>
           </If>
           <If when={!!idea() && view() === "ask"}>
-            <Ask idea={idea()!} onChanged={changed} />
+            <Ask idea={idea()!} near={detours()} onChanged={changed} />
           </If>
           {/* With no room beside the page, the conversation is a screen of its own, one press away. */}
           <If when={!!idea() && view() === "page" && !roomForPanel() && mode() === "read"}>
@@ -581,7 +581,7 @@ export function Idea(props: { id: string; fresh?: boolean }) {
         </View>
         <If when={!!idea() && roomForPanel()}>
           <View class="w-96 shrink-0 border-l border-border">
-            <Ask idea={idea()!} onChanged={changed} />
+            <Ask idea={idea()!} near={detours()} onChanged={changed} />
           </View>
         </If>
       </View>
