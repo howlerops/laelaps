@@ -183,6 +183,10 @@ pub struct StartRequest {
     /// Best effort on the DO side: its answer's `setup` says whether they came. A flag.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub copy_setup: bool,
+    /// M4-014f: `Some(false)` turns the outbound handler's credential check on pushes off for
+    /// this start (its creator's choice); `None` keeps it on. Sent again at every start and wake.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential_check: Option<bool>,
 }
 
 /// What a start with `copySetup` did (M4-008d, `SetupCopied` in types.ts): whether the settings
@@ -348,6 +352,13 @@ pub struct WakeRequest {
         skip_serializing_if = "Option::is_none"
     )]
     pub credential_refresh: Option<crate::github::app::RefreshGrant>,
+    /// As for start (M4-014f).
+    #[serde(
+        rename = "credentialCheck",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub credential_check: Option<bool>,
 }
 
 /// `WakeResponse`.
