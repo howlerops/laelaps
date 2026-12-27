@@ -279,8 +279,8 @@ minted still expires within an hour.
 ## CI files
 
 Each repository has a switch, **Settings** → **Repositories** in the app, that lets agents add
-or change its CI files (`.github/workflows/`). It is on for every repository unless an owner or
-admin turns it off (M1A-017e, `crates/hub/src/github/ci_files.rs`). Where it is on, the hub asks
+or change its CI files (`.github/workflows/`). It is on for every repository unless a Laelaps
+owner or admin who is also an admin of the repository on GitHub turns it off (M1A-017e, `crates/hub/src/github/ci_files.rs`). Where it is on, the hub asks
 GitHub for a token with `workflows: write` too; repositories turned off get a token minted apart,
 without it.
 

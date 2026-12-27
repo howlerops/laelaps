@@ -120,8 +120,17 @@ async fn repo_settings(State(env): State<AppState>, req: Request) -> Response {
                 .map(|v| (200, v)),
             ("PUT", [_, _, _, owner, name]) => {
                 let now = i64::try_from(worker::Date::now().as_millis()).unwrap_or(i64::MAX);
+                let keys = keys(&env).await;
+                let client = crate::github::accounts_routes::client(&env);
+                let access = crate::github::accounts::Linked {
+                    db: &db,
+                    keys: keys.as_ref(),
+                    client: client.as_ref(),
+                    http: &crate::github::accounts_routes::FetchAccounts,
+                };
                 crate::github::ci_files::put(
                     &db,
+                    &access,
                     &caller,
                     owner,
                     name,

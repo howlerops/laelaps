@@ -3,7 +3,8 @@
 // .github/workflows/ there; owners and admins can turn it off. A CI file runs on GitHub with the
 // repository's saved keys in reach, which the page says beside the switches. When the Laelaps
 // GitHub App lacks the Workflows permission on an owner, the page says so: the switch can't help
-// there until the app's owner adds it. The hub enforces who may change it
+// there until the app's owner adds it. Changing a switch needs a Laelaps owner or admin who is
+// also an admin of the repository on GitHub. The hub enforces it
 // (crates/hub/src/github/ci_files.rs); the screen only hides what would be refused.
 
 import { cleanup, signal, Text, View } from "nsh";
@@ -54,7 +55,7 @@ export function missingLine(owners: string[]): string {
 
 export function reposFailure(error: unknown): string {
   if (!(error instanceof ApiError)) return "Can't reach Laelaps right now. Try again.";
-  if (error.status === 403) return "Only owners and admins can change this.";
+  if (error.status === 403) return /on GitHub/.test(error.message) ? "Only an admin of that repository on GitHub can change this. Connect a GitHub account that is one." : "Only Laelaps owners and admins can change this.";
   return "That didn't go through. Try again.";
 }
 
@@ -150,8 +151,11 @@ export function Repos() {
         <If when={loaded() && shown().length === 0}>
           <Meta class="px-4">No repositories yet. Connect GitHub on a new task to choose some.</Meta>
         </If>
+        <If when={loaded() && settings().canChange}>
+          <Meta class="px-4">Changing a repository's switch also needs you to be an admin of it on GitHub.</Meta>
+        </If>
         <If when={loaded() && !settings().canChange}>
-          <Meta class="px-4">Only owners and admins can change these switches.</Meta>
+          <Meta class="px-4">Only Laelaps owners and admins can change these switches.</Meta>
         </If>
       </PaneBody>
     </View>

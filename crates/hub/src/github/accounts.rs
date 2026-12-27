@@ -1112,6 +1112,40 @@ pub async fn push_check<D: Db, H: AccountsHttp>(
 
 /// What workspace creation asks before it gives a workspace GitHub App access to a repo: can the
 /// creator's own GitHub access push to it? Object safe, so `credentials::Sources` can carry it.
+/// Whether one of `user_id`'s connected GitHub accounts is an admin of `repo` (M1A-017e: the CI
+/// file switch follows the repository's own admins). An account GitHub can't be reached for is
+/// skipped; the error is returned only when no account answered.
+pub async fn admin_check<D: Db, H: AccountsHttp>(
+    linked: &Linked<'_, D, H>,
+    user_id: &str,
+    repo: &str,
+    now_ms: i64,
+) -> Result<bool, ApiError> {
+    let Some((owner, name)) = split_repo(repo) else {
+        return Ok(false);
+    };
+    let mut unreachable = None;
+    for account in accounts_of(linked.db, user_id).await? {
+        match linked
+            .get(&account, &format!("/repos/{owner}/{name}"), now_ms)
+            .await
+        {
+            Ok(Some(answer))
+                if answer.status == 200
+                    && answer.body.pointer("/permissions/admin") == Some(&json!(true)) =>
+            {
+                return Ok(true);
+            }
+            Ok(_) => {}
+            Err(error) => unreachable = Some(error),
+        }
+    }
+    match unreachable {
+        Some(error) => Err(error),
+        None => Ok(false),
+    }
+}
+
 /// What [`RepoAccess::push_check`] answers: see [`push_check`].
 pub type PushCheck<'a> = Pin<Box<dyn Future<Output = Result<Option<Option<bool>>, ApiError>> + 'a>>;
 
@@ -1128,6 +1162,18 @@ pub trait RepoAccess {
     fn push_check<'a>(&'a self, user_id: &'a str, repo: &'a str, now_ms: i64) -> PushCheck<'a> {
         Box::pin(async move { Ok(self.can_push(user_id, repo, now_ms).await?.then_some(None)) })
     }
+
+    /// [`admin_check`]: whether one of the person's GitHub accounts is an admin of `repo`. None
+    /// is, unless an implementation says otherwise.
+    fn is_admin<'a>(
+        &'a self,
+        user_id: &'a str,
+        repo: &'a str,
+        now_ms: i64,
+    ) -> Pin<Box<dyn Future<Output = Result<bool, ApiError>> + 'a>> {
+        let _ = (user_id, repo, now_ms);
+        Box::pin(std::future::ready(Ok(false)))
+    }
 }
 
 impl<D: Db, H: AccountsHttp> RepoAccess for Linked<'_, D, H> {
@@ -1142,6 +1188,15 @@ impl<D: Db, H: AccountsHttp> RepoAccess for Linked<'_, D, H> {
 
     fn push_check<'a>(&'a self, user_id: &'a str, repo: &'a str, now_ms: i64) -> PushCheck<'a> {
         Box::pin(push_check(self, user_id, repo, now_ms))
+    }
+
+    fn is_admin<'a>(
+        &'a self,
+        user_id: &'a str,
+        repo: &'a str,
+        now_ms: i64,
+    ) -> Pin<Box<dyn Future<Output = Result<bool, ApiError>> + 'a>> {
+        Box::pin(admin_check(self, user_id, repo, now_ms))
     }
 }
 

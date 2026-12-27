@@ -473,6 +473,16 @@ impl RepoAccess for PushAll {
     ) -> Pin<Box<dyn Future<Output = Result<bool, ApiError>> + 'a>> {
         Box::pin(ready(Ok(true)))
     }
+
+    fn is_admin<'a>(
+        &'a self,
+        _user_id: &'a str,
+        repo: &'a str,
+        _now_ms: i64,
+    ) -> Pin<Box<dyn Future<Output = Result<bool, ApiError>> + 'a>> {
+        // An admin of every repo but acme/notmine on GitHub.
+        Box::pin(ready(Ok(repo != "acme/notmine")))
+    }
 }
 
 fn create_with(
@@ -893,6 +903,7 @@ fn a_repo_turned_off_gets_its_own_token_without_the_ci_file_permission() {
     let db = seeded();
     let off = block_on(hub::github::ci_files::put(
         &db,
+        &PushAll,
         &owner(),
         "Acme",
         "LIB",
@@ -952,6 +963,7 @@ fn only_owners_and_admins_change_the_ci_file_switch() {
         let caller = principal("u_bob", role);
         let error = block_on(hub::github::ci_files::put(
             &db,
+            &PushAll,
             &caller,
             "acme",
             "app",
@@ -967,6 +979,7 @@ fn only_owners_and_admins_change_the_ci_file_switch() {
     let admin = principal("u_ann", Role::Admin);
     block_on(hub::github::ci_files::put(
         &db,
+        &PushAll,
         &admin,
         "acme",
         "app",
@@ -977,13 +990,14 @@ fn only_owners_and_admins_change_the_ci_file_switch() {
     .expect("an admin may");
     for body in [json!({}), json!({ "ci_files": "no" })] {
         let error = block_on(hub::github::ci_files::put(
-            &db, &admin, "acme", "app", &body, NOW as i64, "r",
+            &db, &PushAll, &admin, "acme", "app", &body, NOW as i64, "r",
         ))
         .expect_err("refused");
         assert_eq!(error.status, 400, "{body}");
     }
     let error = block_on(hub::github::ci_files::put(
         &db,
+        &PushAll,
         &admin,
         "acme",
         "..",
@@ -993,6 +1007,24 @@ fn only_owners_and_admins_change_the_ci_file_switch() {
     ))
     .expect_err("refused");
     assert_eq!(error.status, 400);
+    // A Laelaps admin who is not an admin of the repository on GitHub can't.
+    let error = block_on(hub::github::ci_files::put(
+        &db,
+        &PushAll,
+        &admin,
+        "acme",
+        "notmine",
+        &json!({ "ci_files": false }),
+        NOW as i64,
+        "r",
+    ))
+    .expect_err("refused");
+    assert_eq!(error.status, 403);
+    assert!(
+        error.message.contains("admin of acme/notmine on GitHub"),
+        "{}",
+        error.message
+    );
 }
 
 #[test]

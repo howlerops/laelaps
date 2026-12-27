@@ -68,7 +68,7 @@ test("Repositories: a member sees the switches but can't change them", async () 
   await app.press("id:settings");
   await app.press("id:settings-repos");
   await app.waitFor("id:repo-acme/app");
-  await app.waitFor("text:Only owners and admins can change these switches.");
+  await app.waitFor("text:Only Laelaps owners and admins can change these switches.");
   await app.press("id:ci-files-acme/app");
   expect((app.requests() as Req[]).some((r) => r.method === "PUT")).toBe(false);
 });

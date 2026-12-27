@@ -14,13 +14,14 @@
 //! | Route                                | Auth                                       |
 //! | ------------------------------------ | ------------------------------------------ |
 //! | `GET /v1/github/repo-settings`       | viewer: the repos turned off, the gaps     |
-//! | `PUT /v1/github/repo-settings/{owner}/{name}` | owner or admin: `{"ci_files": bool}` |
+//! | `PUT /v1/github/repo-settings/{owner}/{name}` | owner or admin, and a GitHub admin of the repo: `{"ci_files": bool}` |
 
 use serde_json::{Value, json};
 
 use crate::audit::{self, Event};
 use crate::auth::Principal;
 use crate::db::{Db, DbError, Param, Role, Row, int, text};
+use crate::github::accounts::RepoAccess;
 use crate::threads::ApiError;
 
 /// The permission a CI file change needs.
@@ -128,14 +129,18 @@ pub async fn list(db: &impl Db, caller: &Principal) -> Result<Value, ApiError> {
         "ci_files_default": true,
         "ci_files_off": off,
         "app_missing": missing,
+        // Also needs GitHub admin of the repository, checked on the change.
         "can_change": caller.role.allows(Role::Admin),
     }))
 }
 
 /// `PUT /v1/github/repo-settings/{owner}/{name}` `{"ci_files": bool}`: turns the switch on or off for
-/// that repository. Owner or admin; audited as `repo.ci_files`.
+/// that repository. A Laelaps owner or admin who is also an admin of the repository on GitHub
+/// (through one of their connected GitHub accounts, `access`); audited as `repo.ci_files`.
+#[allow(clippy::too_many_arguments)]
 pub async fn put(
     db: &impl Db,
+    access: &dyn RepoAccess,
     caller: &Principal,
     owner: &str,
     name: &str,
@@ -149,6 +154,16 @@ pub async fn put(
     let Some(on) = body.get("ci_files").and_then(Value::as_bool) else {
         return Err(ApiError::invalid_request("ci_files must be true or false"));
     };
+    if !access.is_admin(&caller.user_id, &repo, now_ms).await? {
+        return Err(ApiError::new(
+            403,
+            "forbidden",
+            format!(
+                "only an admin of {repo} on GitHub can change this; connect a GitHub account that \
+                 is one"
+            ),
+        ));
+    }
     db.execute(
         "INSERT INTO repo_settings (org_id, repo, ci_files, updated_by, updated_at_ms) \
          VALUES (?, ?, ?, ?, ?) ON CONFLICT (org_id, repo) DO UPDATE SET \
