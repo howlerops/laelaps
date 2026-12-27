@@ -236,7 +236,7 @@ export function BringBack(props: { idea: Idea; of: Detour }) {
           </Each>
         </View>
       </PaneBody>
-      <View class="flex-row flex-wrap items-center gap-3 border-t border-border bg-card px-4 py-3">
+      <View class="flex-row flex-wrap items-center gap-3 border-t border-border bg-card px-4 py-3 wide:px-6">
         <Button testID="bring-back-go" action="bring-these-back" variant="primary" size={size()} label={picked().length === parts.length ? "Bring it all back" : picked().length === 1 ? "Bring back 1 part" : `Bring back ${picked().length} parts`} disabled={busy() || picked().length === 0} onPress={() => void bring()} />
         <If when={note()}>
           <Meta testID="bring-back-note" class="flex-1">{note()}</Meta>
