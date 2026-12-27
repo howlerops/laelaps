@@ -400,7 +400,7 @@ pub async fn check_child(db: &impl Db, org_id: &str, child: &Child) -> Result<()
     if !is_valid_id(&child.thread_id) || !is_valid_id(&child.task_id) {
         return Err(bad("child names a thread and a task"));
     }
-    let owner = crate::db::queries::thread_org(db, &child.thread_id)
+    let owner = crate::db::queries::live_thread_org(db, &child.thread_id)
         .await
         .map_err(db_error)?;
     if owner.as_deref() == Some(org_id) {
