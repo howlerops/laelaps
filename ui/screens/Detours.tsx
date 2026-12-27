@@ -1,16 +1,23 @@
 // Detours on an idea's page (standard §7, IDEA-037): the ones that went off from it, a box to start one,
 // and on a detour itself where it came from and what becomes of it. Nothing here deletes a word.
 
-import { signal, Text, View } from "nsh";
+import { cleanup, signal, Text, View } from "nsh";
 import { Checkbox, Input } from "nsh/base";
 import { Button, isWide, Icon, Meta, Note, PaneBody, RowButton, SectionLabel, toast } from "../components";
-import { bringBack, type Detour, type DetourState, goOff, partsOf, settleDetour } from "../detours";
-import { ago, type Idea, ideaFailure, newKey, TITLE_MAX, whoOf } from "../ideas";
+import { bringBack, type Detour, detourFailure, type DetourState, goOff, partsOf, settleDetour } from "../detours";
+import { ago, type Idea, newKey, TITLE_MAX, whoOf } from "../ideas";
 import { go } from "../store";
 import { Reading } from "./Idea";
 
 const size = () => (isWide() ? "sm" : "md");
-const failure = (error: unknown) => ideaFailure(error).replace(" Your words are kept on this device.", " Try again in a moment.");
+/** Whether the component that calls this is still on the screen: an answer that comes late moves nobody. */
+function mounted(): () => boolean {
+  let here = true;
+  cleanup(() => {
+    here = false;
+  });
+  return () => here;
+}
 
 const SAYS: Record<DetourState, (d: Detour) => string> = {
   open: (d) => `Started by ${whoOf(d.by)}, changed ${ago(d.updated_at_ms)}`,
@@ -26,6 +33,7 @@ export function Detours(props: { idea: string; detours: Detour[] }) {
   const note = signal("");
   const finished = signal(false);
   let key = newKey();
+  const here = mounted();
   const open = () => props.detours.filter((d) => d.state === "open");
   const over = () => props.detours.filter((d) => d.state !== "open");
   const start = async () => {
@@ -36,9 +44,9 @@ export function Detours(props: { idea: string; detours: Detour[] }) {
     note.set("");
     try {
       const made = await goOff(props.idea, words, key);
-      go({ name: "idea", id: made.id, fresh: true });
+      if (here()) go({ name: "idea", id: made.id, fresh: true });
     } catch (error) {
-      note.set(failure(error));
+      note.set(detourFailure(error));
     }
     busy.set(false);
   };
@@ -123,7 +131,9 @@ export function WentOff(props: { idea: Idea; of: Detour; writing: boolean; onBri
       toast(said);
       props.onChanged();
     } catch (error) {
-      note.set(failure(error));
+      note.set(detourFailure(error));
+      // It may have been done already, by somebody else or by a press whose answer was lost.
+      props.onChanged();
     }
     busy.set(false);
   };
@@ -172,6 +182,7 @@ export function BringBack(props: { idea: Idea; of: Detour }) {
   const out = signal<number[]>([]);
   const busy = signal(false);
   const note = signal("");
+  const here = mounted();
   const picked = () => parts.filter((_, n) => !out().includes(n));
   const some = () => picked().length > 0 && out().length > 0;
   const bring = async () => {
@@ -181,9 +192,9 @@ export function BringBack(props: { idea: Idea; of: Detour }) {
     try {
       await bringBack(props.idea.id, picked().join("\n\n"));
       toast("It's on the page");
-      go({ name: "idea", id: props.of.id });
+      if (here()) go({ name: "idea", id: props.of.id });
     } catch (error) {
-      note.set(failure(error));
+      note.set(detourFailure(error));
     }
     busy.set(false);
   };
@@ -225,7 +236,7 @@ export function BringBack(props: { idea: Idea; of: Detour }) {
           </Each>
         </View>
       </PaneBody>
-      <View class="flex-row flex-wrap items-center gap-3 border-t border-border bg-card px-4 py-3">
+      <View class="flex-row flex-wrap items-center gap-3 border-t border-border bg-card px-4 py-3 wide:px-6">
         <Button testID="bring-back-go" action="bring-these-back" variant="primary" size={size()} label={picked().length === parts.length ? "Bring it all back" : picked().length === 1 ? "Bring back 1 part" : `Bring back ${picked().length} parts`} disabled={busy() || picked().length === 0} onPress={() => void bring()} />
         <If when={note()}>
           <Meta testID="bring-back-note" class="flex-1">{note()}</Meta>

@@ -28,7 +28,7 @@ import { route, threads, titleOf } from "../store";
 import { type Appearance, type CommandId, defaultSettings, type HomeGroupId, type Keys, type Layout, type RowField, type SessionMetaField, type Settings, type SidebarSectionId } from "./defaults";
 import { assemble, type Bundle, findFolder, localHost, watchFolder } from "./folder";
 import { startMods, stopMods } from "./mods";
-import { applyKeys, applyLayout, applySettings, applyTheme, type ThemeOverrides, settings } from "./ui";
+import { applyKeys, applyLayout, applySettings, applyTheme, ownCommands, type ThemeOverrides, settings } from "./ui";
 
 // ---- state the screens read --------------------------------------------------------------------
 
@@ -330,6 +330,7 @@ export function applyProfile(raw: unknown, where = "your UI profile"): string[] 
   );
   layer("keys.json", () => applyKeys(p.keys === undefined ? null : keysOf(p.keys)), undefined);
   userCommands.set(layer("commands", () => commandsOf(p.commands), []));
+  ownCommands.set(new Set(untracked(userCommands).map((c) => c.id)));
   return problems;
 }
 

@@ -1402,10 +1402,11 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
   `{id, title, thought, state, changed, by, created_at_ms, updated_at_ms}`: `thought` is the words it
   went off on while that thought is there, `changed` is `{by, at_ms}` of the last `state`.
   - There is no rule on what becomes of one: `open`, `back`, `dropped` and `own` follow each other in any
-    order, and the detour keeps every word. `main` swaps the two, so that the other idea is the detour;
-    `409 detour_of_a_detour` while that one is a detour itself.
+    order, and the detour keeps every word. `main` swaps the two, so that the other idea is the detour. Where
+    that one went off from a third idea, this one takes its place there. `409 conflict` when somebody
+    changed one of them at the same moment.
   - Words that are brought back become a new version of the other page, by the person who did it: what the
-    page says, then the words, then `[From the detour: <title>](#<id>)`. The same words again right after
+    page says, then the words (a code block they leave open is closed), then `[From the detour: <title>](#<id>)`. The same words again right after
     change nothing. Somebody who saves at the same moment loses nothing; `409 conflict` after four tries.
 - Nothing changes a version, and the table refuses it. **Deleting** is the one exception, and only a
   person does it: there is no agent's tool for it, and the app asks first.

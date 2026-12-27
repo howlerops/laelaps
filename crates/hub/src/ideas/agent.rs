@@ -403,10 +403,22 @@ async fn detour(
     let made = writer
         .go_off(&grant.idea_id, Some(&key), Some(call.agent()), &args)
         .await?;
+    let id = str_of(&made, "id");
+    let all = detours::list(db, &grant.person, &grant.idea_id).await?;
+    let detours = all["detours"].as_array().into_iter().flatten();
+    match detours.clone().find(|detour| detour["id"] == id) {
+        Some(detour) if detour["state"] == "open" => {}
+        there => {
+            let state = there.map_or("the main idea now", |detour| str_of(detour, "state"));
+            return Ok(format!(
+                "It is there already, from before, and nothing was started: the detour {id} is {state}. \
+                 To go on with it send its id with state open, or start another one with another title."
+            ));
+        }
+    }
     Ok(format!(
-        "Started: the detour {} has a page of its own now, under Detours on this one. This \
+        "Started: the detour {id} has a page of its own now, under Detours on this one. This \
          conversation stays with this page; on the detour's page they can ask you about that one.",
-        str_of(&made, "id")
     ))
 }
 

@@ -9,6 +9,7 @@ import { Button, IconButton, isWide, Meta, Note } from "../components";
 import { StatusDot } from "../components/Status";
 import { Transcript } from "../components/Transcript";
 import { keyLabel, roomForPanel } from "../config/ui";
+import { type Detours, NONE } from "../detours";
 import { followTask } from "../follow";
 import { ApiError } from "../hub";
 import { askFailure, askIdea, type AskState, askState, type Given, GIVEN_MAX, givenFiles, type Idea, keepGiven, keepQuestion, newKey, type Question, typedQuestion } from "../ideas";
@@ -32,7 +33,7 @@ export type Hand = { about: string } | { file: Given } | { say: string } | { spl
 export type Handed = Hand & { idea: string };
 export const handed = signal<Handed | null>(null);
 
-export function Ask(props: { idea: Idea; onChanged: () => void }) {
+export function Ask(props: { idea: Idea; near: Detours; onChanged: () => void }) {
   const state = signal<AskState | null>(null);
   const text = signal(typedQuestion(props.idea.id));
   effect(() => keepQuestion(props.idea.id, text()));
@@ -185,7 +186,7 @@ export function Ask(props: { idea: Idea; onChanged: () => void }) {
             <NoComputer known={(state()?.computers.length ?? 0) > 0} />
           </If>
           <Each of={thread() ? [thread()!] : []} key={(id) => id}>
-            {(id) => <Conversation id={id()} sent={sent()} idea={props.idea} onChanged={props.onChanged} onSay={(words) => void instead(words)} onNew={down} onDead={(is) => (dead = is)} />}
+            {(id) => <Conversation id={id()} sent={sent()} idea={props.idea} near={props.near} onChanged={props.onChanged} onSay={(words) => void instead(words)} onNew={down} onDead={(is) => (dead = is)} />}
           </Each>
         </View>
       </Scroll>
@@ -256,7 +257,7 @@ function NoComputer(props: { known: boolean }) {
   );
 }
 
-function Conversation(props: { id: string; sent: string; idea: Idea; onChanged: () => void; onSay: (words: string) => void; onNew: () => void; onDead: (is: boolean) => void }) {
+function Conversation(props: { id: string; sent: string; idea: Idea; near: Detours; onChanged: () => void; onSay: (words: string) => void; onNew: () => void; onDead: (is: boolean) => void }) {
   const task = followTask(props.id);
   const items = () => task.model().items;
   const questions = () => items().filter((item) => item.kind === "interrupt" && !item.outcome && (item.options ?? []).length > 0);
@@ -323,7 +324,7 @@ function Conversation(props: { id: string; sent: string; idea: Idea; onChanged: 
               interruptId={question.key}
               title={question.title ?? "Teumi asks"}
               options={question.options ?? []}
-              detail={untracked(() => permission(question, toolOf(question), props.idea))}
+              detail={untracked(() => permission(question, toolOf(question), props.idea, props.near))}
               onInstead={props.onSay}
             />
           );
@@ -350,7 +351,7 @@ const writesOver = (tool: Item) => typeof tool.args?.sketch === "string";
 /** What a yes means, for the tools of an idea in its own words; for anything else as in a task. The
  * step counts only when it is the one that is asked about: Teumi up to 0.1.18 can give a question the
  * id of an earlier step. */
-export function permission(interrupt: Item, step: Item | undefined, idea: Idea): ApprovalDetail {
+export function permission(interrupt: Item, step: Item | undefined, idea: Idea, near: Detours = NONE): ApprovalDetail {
   const tool = step?.title === interrupt.title ? step : undefined;
   const ours = tool && ideaTool(tool);
   if (!ours) return detailOf(interrupt, tool, "on your computer");
@@ -362,23 +363,31 @@ export function permission(interrupt: Item, step: Item | undefined, idea: Idea):
     if (writesOver(tool)) return { ask: "Let Teumi change this sketch?", message, risk: "Its earlier versions stay. If its link is on, whoever has the link sees the new one straight away.", plain: true };
     return { ask: ours.ask, message, risk: "It changes nothing on the page. Nobody outside can open it until one of you turns on its link.", plain: true };
   }
+  // Which detour: the one that is named, or this page itself. One that is not on the page yet has no name here.
+  const which = (): string => {
+    const id = tool.args?.detour;
+    const title = typeof id !== "string" || id === idea.id ? idea.title : near.detours.find((d) => d.id === id)?.title;
+    return title ? `“${lineOf(title)}”` : "a detour";
+  };
   if (ours.what === "the detours") {
-    const { state } = tool.args ?? {};
-    const settles = { open: "go on with a detour", dropped: "leave a detour as it is", own: "make a detour an idea of its own", main: "swap the main idea with a detour" } as Record<string, string>;
+    const state = tool.args?.state;
+    const settles: Record<string, string> = { open: `go on with ${which()}`, dropped: `leave ${which()} as it is`, own: `make ${which()} an idea of its own`, main: `make ${which()} the main idea` };
     if (typeof state === "string") return { ask: `Let Teumi ${Object.hasOwn(settles, state) ? settles[state] : "change the detours"}?`, risk: "No word of either page changes, and you can change it back.", plain: true };
     const about = lineOf(title);
     return { ask: "Let Teumi start a detour?", message: about ? `“${about}”, on a page of its own.` : undefined, risk: "This page stays as it is.", plain: true };
   }
   if (ours.what === "part of a detour") {
-    const { words } = tool.args ?? {};
+    const { words, detour } = tool.args ?? {};
     const page = (idea.body ?? "").trimEnd();
-    // Asked on the detour itself, it goes to the other page, which is not here to compare with.
-    const here = typeof words === "string" && !/ \[\+\d+ chars\]$/.test(words) && typeof tool.args?.detour === "string";
+    const whole = typeof words === "string" && !/ \[\+\d+ chars\]$/.test(words);
+    // From this page itself it goes to the other one, which is not here to compare with.
+    const up = typeof detour !== "string" || detour === idea.id;
+    const to = up ? near.of?.title : idea.title;
     return {
-      ask: ours.ask,
-      diff: here ? { path: idea.title, oldText: idea.body ?? "", newText: `${page}${page ? "\n\n" : ""}${words}\n` } : null,
-      message: !here && typeof words === "string" ? words : undefined,
-      risk: "It goes to the end of the page, with a link to the detour. You can undo it, and the detour keeps every word.",
+      ask: `Let Teumi bring this back from ${which()}?`,
+      diff: whole && !up ? { path: idea.title, oldText: idea.body ?? "", newText: `${page}${page ? "\n\n" : ""}${words}\n` } : null,
+      message: (up || !whole) && typeof words === "string" ? words : undefined,
+      risk: `It goes to the end of ${to ? `“${lineOf(to)}”` : "the page it went off from"}, with a link to the detour. You can undo it there, and the detour keeps every word.`,
       plain: true,
     };
   }

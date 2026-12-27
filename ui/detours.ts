@@ -1,8 +1,10 @@
 // Detours (IDEA-037, client-api.md §5.21): an idea that went off from another one. It is a page like any
 // other; what is here says what it belongs to, and brings any of it back.
 
-import { request } from "./hub";
-import type { Idea } from "./ideas";
+import { signal } from "nsh";
+import { ApiError, request } from "./hub";
+import { type Idea, ideaFailure } from "./ideas";
+import type { Route } from "./store";
 
 type By = { id: string; name: string };
 export type DetourState = "open" | "back" | "dropped" | "own";
@@ -34,6 +36,16 @@ export const settleDetour = (id: string, state: DetourState | "main") => request
 /** Answers the page the words went to. */
 export const bringBack = (id: string, words: string) => request<Idea>("POST", at(id, "/detour/back"), { body: { words } });
 
+/** Where back goes from the idea on the screen: a detour is on the page of its idea. */
+export const backFromIdea = signal<Route>({ name: "ideas" });
+
+/** Why something about a detour did not work, with nothing said of words that are kept. */
+export function detourFailure(error: unknown): string {
+  if (error instanceof ApiError && error.status === 404) return "One of the two pages changed: this is no detour of it any more, or it was deleted.";
+  if (error instanceof ApiError && error.code === "conflict") return "Somebody changed it at the same moment. Look again, then try once more.";
+  return ideaFailure(error).replace(" Your words are kept on this device.", " Try again in a moment.");
+}
+
 const quote = (words: string) => words.split(/\r?\n/).map((line) => `> ${line}`).join("\n") + "\n";
 
 /** A title from what somebody said: its first words. */
@@ -44,26 +56,35 @@ export function titleFrom(words: string): string {
   return `${cut.slice(0, cut.lastIndexOf(" ") > 20 ? cut.lastIndexOf(" ") : 60)}…`;
 }
 
+/** Where a code block begins, also in a list or a quote: its marks, "" for any other line. */
+function fenceOf(line: string): string {
+  const [, mark = "", after = ""] = /^\s*(?:(?:[-*+>]|\d+[.)])\s*)*(`{3,}|~{3,})(.*)$/.exec(line) ?? [];
+  return mark.startsWith("`") && after.includes("`") ? "" : mark;
+}
+
 /** A page in the parts a person picks from: its paragraphs, with a list or a code block as one. */
 export function partsOf(body: string): string[] {
   const parts: string[] = [];
   let now: string[] = [];
   let fence = "";
   const end = () => {
-    if (now.some((line) => line.trim())) parts.push(now.join("\n"));
+    if (now.some((line) => line.trim())) {
+      const words = now.join("\n");
+      // What is set in under an entry of a list belongs to that entry.
+      if (/^(?: {2,}|\t)/.test(words) && /^\s*(?:[-*+]|\d+[.)])\s/.test(parts.at(-1) ?? "")) parts[parts.length - 1] += `\n\n${words}`;
+      else parts.push(words);
+    }
     now = [];
   };
   for (const line of body.split(/\r?\n/)) {
-    const mark = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
     if (fence) {
       now.push(line);
-      if (mark && mark[0] === fence[0] && mark.length >= fence.length && line.trim() === mark) fence = "";
-      continue;
-    }
-    if (!line.trim()) end();
+      const mark = line.trim();
+      if (mark.length >= fence.length && mark === fence[0].repeat(mark.length)) fence = "";
+    } else if (!line.trim()) end();
     else {
       now.push(line);
-      if (mark) fence = mark;
+      fence = fenceOf(line);
     }
   }
   end();

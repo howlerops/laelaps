@@ -75,6 +75,28 @@ fn not_a_detour() -> ApiError {
     ApiError::not_found("this idea is no detour")
 }
 
+/// The fence that ends a code block `words` leave open: the link after them would be part of it.
+fn open_block(words: &str) -> Option<String> {
+    let mut open: Option<(char, usize)> = None;
+    for line in words.lines() {
+        let line =
+            line.trim_start_matches(|c: char| c.is_whitespace() || "-*+>0123456789.)".contains(c));
+        let Some(mark) = line.chars().next().filter(|c| "`~".contains(*c)) else {
+            continue;
+        };
+        let length = line.chars().take_while(|c| *c == mark).count();
+        let after = &line[length..];
+        open = match open {
+            Some((fence, long)) if mark == fence && length >= long && after.trim().is_empty() => {
+                None
+            }
+            None if length >= 3 && (mark == '~' || !after.contains('`')) => Some((mark, length)),
+            _ => open,
+        };
+    }
+    open.map(|(mark, length)| mark.to_string().repeat(length))
+}
+
 impl<D: Db> Writer<'_, D> {
     /// `POST /v1/ideas/{id}/detours` (`{title, body, thought?}`): a new idea that goes off from this one.
     /// Retried like a new idea.
@@ -96,11 +118,21 @@ impl<D: Db> Writer<'_, D> {
                 return Err(ApiError::not_found("no such thought of this idea"));
             }
         }
-        // The same key under another idea is another detour, and none is ever a plain idea's retry.
+        // The same key under another idea is another detour, and none is ever a plain idea's retry. A late
+        // retry changes nothing that became of it since: the two may have been swapped.
         let key = key.map(|key| super::derived("detour", &[id, key]));
-        let made = self.create_as(key.as_deref(), agent, body).await?;
+        let made =
+            self.create_as(key.as_deref(), agent, body)
+                .await
+                .map_err(|error| match error.status {
+                    404 => {
+                        ApiError::not_found("that detour was deleted; start one with another title")
+                    }
+                    _ => error,
+                })?;
         let sql = "INSERT INTO idea_detours (idea_id, of_id, thought_id, user_id, created_at_ms) \
-             VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING";
+             SELECT ?1, ?2, ?3, ?4, ?5 WHERE NOT EXISTS \
+             (SELECT 1 FROM idea_detours WHERE idea_id = ?2 AND of_id = ?1) ON CONFLICT DO NOTHING";
         let params = [
             made["id"].as_str().unwrap_or_default().into(),
             id.into(),
@@ -141,22 +173,12 @@ impl<D: Db> Writer<'_, D> {
                 self.db.execute(sql, &params).await.map_err(failed)?
             }
             "main" => {
-                let sql = "UPDATE idea_detours SET idea_id = ?2, of_id = ?1, thought_id = NULL, \
-                     state = 'open', state_by = ?3, state_at_ms = ?4 \
-                     WHERE idea_id = ?1 AND of_id = ?2 \
-                     AND NOT EXISTS (SELECT 1 FROM idea_detours WHERE idea_id = ?2)";
-                let params = [
-                    id.into(),
-                    of["id"].as_str().unwrap_or_default().into(),
-                    self.caller.user_id.as_str().into(),
-                    self.now_ms.into(),
-                ];
-                let swapped = self.db.execute(sql, &params).await.map_err(failed)?;
+                let swapped = self.swap(id, &of).await?;
                 if swapped == 0 {
                     return Err(ApiError::new(
                         409,
-                        "detour_of_a_detour",
-                        "what this went off from is a detour itself; make that one the main idea first",
+                        "conflict",
+                        "somebody changed one of the two at the same moment; look again",
                     ));
                 }
                 swapped
@@ -174,6 +196,36 @@ impl<D: Db> Writer<'_, D> {
         list(self.db, self.caller, id).await
     }
 
+    /// Makes `id` what the idea `of` was, and `of` a detour of it. Where `of` went off from a third idea,
+    /// `id` takes its place there. One statement either way, and it changes nothing when either row is not
+    /// what was read.
+    async fn swap(&self, id: &str, of: &Value) -> Result<u64, ApiError> {
+        let of = of["id"].as_str().unwrap_or_default();
+        let sql = "SELECT of_id, state FROM idea_detours WHERE idea_id = ?";
+        let above = self.db.query(sql, &[of.into()]).await.map_err(failed)?;
+        let mut params: Vec<Param> = vec![
+            id.into(),
+            of.into(),
+            self.caller.user_id.as_str().into(),
+            self.now_ms.into(),
+        ];
+        let sql = if let Some(above) = above.first() {
+            params.push(text(above, "of_id").map_err(failed)?.into());
+            params.push(text(above, "state").map_err(failed)?.into());
+            "UPDATE idea_detours SET thought_id = NULL, state_by = ?3, state_at_ms = ?4, \
+             of_id = CASE idea_id WHEN ?1 THEN ?5 ELSE ?1 END, \
+             state = CASE idea_id WHEN ?1 THEN ?6 ELSE 'open' END \
+             WHERE idea_id IN (?1, ?2) AND 2 = (SELECT COUNT(*) FROM idea_detours o \
+             WHERE (o.idea_id = ?1 AND o.of_id = ?2) OR (o.idea_id = ?2 AND o.of_id = ?5))"
+        } else {
+            "UPDATE idea_detours SET idea_id = ?2, of_id = ?1, thought_id = NULL, \
+             state = 'open', state_by = ?3, state_at_ms = ?4 \
+             WHERE idea_id = ?1 AND of_id = ?2 \
+             AND NOT EXISTS (SELECT 1 FROM idea_detours o WHERE o.idea_id = ?2)"
+        };
+        self.db.execute(sql, &params).await.map_err(failed)
+    }
+
     /// `POST /v1/ideas/{id}/detour/back` (`{words}`): puts words of the detour at the end of the page it
     /// went off from, with a link to it, and marks it as brought back. Answers that idea. The same words
     /// again right after change nothing, so a retry is safe.
@@ -184,6 +236,8 @@ impl<D: Db> Writer<'_, D> {
         body: &Map<String, Value>,
     ) -> Result<Value, ApiError> {
         let of = self.off_from(id).await?;
+        // An idea of its own stays one, whatever is taken from it.
+        let own = of["state"] == "own";
         let of = of["id"].as_str().unwrap_or_default();
         let back = body.get("words").and_then(Value::as_str).unwrap_or("");
         let back = back.trim_matches(['\n', '\r']);
@@ -196,7 +250,9 @@ impl<D: Db> Writer<'_, D> {
         // Its title is on the link, so nothing in it may end the link.
         let title = detour["title"].as_str().unwrap_or_default();
         let title: String = title.chars().filter(|c| !"[]\\`".contains(*c)).collect();
-        let more = format!("{back}\n\n[From the detour: {title}](#{id})\n");
+        let end = open_block(back).map(|fence| format!("\n{fence}"));
+        let end = end.unwrap_or_default();
+        let more = format!("{back}{end}\n\n[From the detour: {title}](#{id})\n");
         for _ in 0..TRIES {
             let now = get(self.db, self.caller, of).await?;
             let page = now["body"].as_str().unwrap_or_default();
@@ -211,9 +267,11 @@ impl<D: Db> Writer<'_, D> {
                 self.next(of, base, &title, &page, agent).await?
             };
             if let Some(saved) = saved {
-                let state = json!({ "state": "back" });
-                self.settle(id, state.as_object().ok_or_else(no_such_idea)?)
-                    .await?;
+                if !own {
+                    let state = json!({ "state": "back" });
+                    self.settle(id, state.as_object().ok_or_else(no_such_idea)?)
+                        .await?;
+                }
                 return Ok(saved);
             }
         }

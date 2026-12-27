@@ -17,6 +17,7 @@ const hub = (body = "Sell it.") => {
   const links: Link[] = [];
   const thoughts = [{ id: "ih_1", talk_id: "it_1", talk_title: "A call", words: "It should cost less.", start: 0, end: 1, said: null, by: ADA, created_at_ms: 1 }];
   let fail = false;
+  let delay = 0;
   const idea = (p: Page) => ({ ...p, version_id: `iv_${p.id}_${p.version}`, by: ADA, created_at_ms: 1, updated_at_ms: 1 });
   const end = (l: Link, id: string) => ({ id, title: pages[id]!.title, thought: l.thought, state: l.state, changed: l.state === "open" ? null : { by: ADA, at_ms: 1 }, by: ADA, created_at_ms: 1, updated_at_ms: 1 });
   const detours = (id: string) => ({ of: links.filter((l) => l.id === id).map((l) => end(l, l.of))[0] ?? null, detours: links.filter((l) => l.of === id).map((l) => end(l, l.id)) });
@@ -46,7 +47,7 @@ const hub = (body = "Sell it.") => {
       const { title, body: words, thought } = read(r);
       pages.idea_b = { id: "idea_b", title, body: words, version: 1 };
       links.push({ id: "idea_b", of: id, thought: thought ? thoughts.find((t) => t.id === thought)!.words : null, state: "open" });
-      return { status: 201, body: idea(pages.idea_b) };
+      return { status: 201, body: idea(pages.idea_b), ...(delay ? { delay } : {}) };
     };
     network[`POST ${HUB}/v1/ideas/${id}/detour`] = (r: Req) => {
       const link = links.find((l) => l.id === id)!;
@@ -64,7 +65,7 @@ const hub = (body = "Sell it.") => {
       return { body: idea(to) };
     };
   }
-  return { network: network as never, pages, links, fails: (is: boolean) => (fail = is) };
+  return { network: network as never, pages, links, fails: (is: boolean) => (fail = is), slow: (ms: number) => (delay = ms) };
 };
 
 const sizes = { wide: { width: 1440, height: 900 }, phone: { width: 390, height: 844 } };
@@ -179,9 +180,34 @@ test("what could not be brought back is still picked, and says why", async () =>
   await app.waitFor("id:idea-page-idea_a");
 });
 
+test("somebody else swaps the two while parts are picked: the page is there again, and says so", async () => {
+  const at = hub();
+  const app = await start(at);
+  await press(app, "id:thought-off-ih_1");
+  await press(app, "id:detour-back");
+  await app.waitFor("id:bring-back");
+  Object.assign(at.links[0]!, { id: "idea_a", of: "idea_b", thought: null });
+  await app.waitUntil(() => !app.shows("id:bring-back"), { timeout: 9000 });
+  await says(app, "This isn't a detour any more.");
+});
+
+test("leaving while a detour is being made does not pull anybody back", async () => {
+  const at = hub();
+  const app = await start(at);
+  at.slow(400);
+  await app.press("id:thought-off-ih_1");
+  await app.press("id:back");
+  await app.waitFor("id:ideas-page");
+  await app.waitUntil(() => !!at.pages.idea_b);
+  await says(app, "Inbox");
+  expect(app.shows("id:ideas-page")).toBe(true);
+});
+
 test("a page's parts are its paragraphs, with a list and a code block whole", () => {
   expect(partsOf("# One\n\nTwo\nmore\n\n\n- a\n- b\n\n```\nx\n\ny\n```\nend\n")).toEqual(["# One", "Two\nmore", "- a\n- b", "```\nx\n\ny\n```\nend"]);
   expect(partsOf(" \n\n")).toEqual([]);
+  expect(partsOf("1. one\n\n   ```\n   a\n\n   b\n   ```\n\n   more\n\n2. two\n\nend")).toEqual(["1. one\n\n   ```\n   a\n\n   b\n   ```\n\n   more", "2. two", "end"]);
+  expect(partsOf("Say ```x``` here\n\nb")).toEqual(["Say ```x``` here", "b"]);
   expect(partsOf("~~~~\na\n~~~\n\nb")).toEqual(["~~~~\na\n~~~\n\nb"]);
 });
 
