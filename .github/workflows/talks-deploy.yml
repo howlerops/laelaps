@@ -1,0 +1,76 @@
+# Puts the reader of recorded talks (services/talks) live on Fly.io (deploy/fly/talks/README.md). A pull
+# request only builds the image and tries it.
+name: talks-deploy
+
+on:
+  push:
+    branches: [main]
+    paths: ['services/talks/**', 'deploy/fly/talks/**', '.github/workflows/talks-deploy.yml']
+  pull_request:
+    paths: ['services/talks/**', 'deploy/fly/talks/**', '.github/workflows/talks-deploy.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: talks-deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  APP: laelaps-talks
+  IMAGE: registry.fly.io/laelaps-talks:${{ github.sha }}
+
+jobs:
+  reader:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the image
+        run: docker build -f deploy/fly/talks/Dockerfile -t "$IMAGE" . && docker image ls "$IMAGE"
+
+      - name: It hears a real recording
+        run: |
+          curl -fsSL --retry 3 -o jfk.wav https://github.com/ggml-org/whisper.cpp/raw/v1.8.3/samples/jfk.wav
+          echo "59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e  jfk.wav" | sha256sum -c
+          docker run --rm -v "$PWD/jfk.wav:/jfk.wav:ro" "$IMAGE" read /jfk.wav | tee words.txt
+          grep -qi "ask not what your country can do for you" words.txt
+
+      - name: It answers, and goes to sleep by itself
+        run: |
+          id=$(docker run -d -p 127.0.0.1:8080:8080 -e TALKS_KEY=a-key-for-this-check-only-never-a-real-one \
+            -e TALKS_HUB=http://127.0.0.1:1 -e TALKS_IDLE_SECONDS=5 "$IMAGE")
+          curl -fsS --retry 10 --retry-delay 1 --retry-all-errors http://127.0.0.1:8080/healthz
+          code=$(timeout 60 docker wait "$id"); docker logs "$id"
+          [ "$code" = 0 ]
+
+      - name: Is there an app on Fly.io to put it on?
+        id: fly
+        if: github.event_name != 'pull_request'
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: |
+          if [ -n "$FLY_API_TOKEN" ]; then
+            echo "ready=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::FLY_API_TOKEN is not set, so nothing was put live (deploy/fly/talks/README.md)"
+          fi
+
+      - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1 # v1
+        if: steps.fly.outputs.ready == 'yes'
+
+      - uses: actions/setup-node@v4
+        if: steps.fly.outputs.ready == 'yes'
+        with:
+          node-version: '22'
+
+      - name: Put it live, with one key for it and the A2A Worker
+        if: steps.fly.outputs.ready == 'yes'
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: 'false'
+        run: bash deploy/fly/talks/deploy.sh

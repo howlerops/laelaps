@@ -1,0 +1,30 @@
+# The reader on Fly.io (TALK-004): asleep between talks, and paid for by the second while it reads.
+# .github/workflows/talks-deploy.yml puts it live; README.md has the rest.
+app = "laelaps-talks"
+primary_region = "lax"
+# The reader tells the hub about the talk it is reading before it stops.
+kill_signal = "SIGTERM"
+kill_timeout = 10
+
+[env]
+TALKS_HUB = "https://laelaps.howlerops.com"
+# Whoever finds the address can wake it. Without a signed job it is asleep again after this long.
+TALKS_IDLE_SECONDS = "30"
+
+[http_service]
+internal_port = 8080
+force_https = true
+# A request wakes it. It ends by itself, and Fly.io must not end it: a talk is read long after its
+# request was answered, so to Fly.io it looks idle.
+auto_start_machines = true
+auto_stop_machines = "off"
+min_machines_running = 0
+
+# It ends with 0 when there is nothing to do, and then stays asleep.
+[[restart]]
+policy = "on-failure"
+retries = 3
+
+[[vm]]
+size = "performance-2x"
+memory = "4gb"
