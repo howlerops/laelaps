@@ -10876,6 +10876,28 @@ items:
       - 'ui/tests/ci-files.test.tsx (CI)'
     evidence: 'Jacob 2026-12-27: "Yes, build the switch", then "On by default please". Chosen: Laelaps owners and admins may change it (as the workspace image and credential bindings), and only for a repository they are an admin of on GitHub (Jacob 2026-12-27: "As long as we follow repo admin rules it should be fine"). Not in this item: with the switch off, a CI change the person''s own prompt asked for or approves on a card (next item); the App''s Workflows permission is Jacob''s step (docs/ops/github-app.md#ci-files). Checks: cargo fmt, clippy -D warnings; hub lib 576 and github_app 17 passed; a2a-worker wasm32 check clean.'
 
+  - id: M6-001d
+    title: 'Follow the repos'' own GitHub rules after creation: only a cloud workspace''s owner steers its tasks, and the owner''s push access is checked again at every start, wake and token refresh'
+    milestone: M6
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M6-001c, M4-008c]
+    paths:
+      - 'crates/hub/src/workspaces/login.rs'
+      - 'crates/hub/src/auth/service.rs'
+      - 'crates/hub/src/credentials/mod.rs'
+      - 'crates/hub/src/workspace_do/routes.rs'
+      - 'crates/hub/tests/github_app.rs'
+    acceptance:
+      - 'A prompt, run, approval, cancel, session, queued-task removal or rename on a thread whose host is a cloud workspace is refused (403) for anyone but the workspace''s owner, an org admin included; reading, export and an admin''s delete are not refused; threads on a person''s own computer keep the checks they had'
+      - 'At every start, wake (by hand or for a message) and token refresh of a workspace with github_app bindings, the owner''s push access to each repo is checked again with their connected GitHub accounts: a clear no refuses (403) naming the repo; an answer GitHub could not give lets the work go on'
+    verify:
+      - 'cargo test -p hub --test github_app'
+    evidence: 'Jacob 2026-12-27: "As long as we follow repo admin rules it should be fine. E.g. another person not in the laelaps repo won''t be able to edit it right? Only admins and repo editors?" Before: creation checked the creator''s push access (github::accounts::push_check) and guard_thread kept new threads on a signed-in workspace to its owner, but authorize_thread checked only the role and the org on an existing thread, and push access was never checked again. Checks: cargo fmt, clippy -D warnings; hub lib 574 and every non-live hub test passed; hub and a2a-worker wasm32 check clean.'
+
   - id: M4-014e
     title: 'No questions, but a write to AGENTS.md or CLAUDE.md is the person''s to allow, and an unapproved change stays out of the task''s commit'
     milestone: M4

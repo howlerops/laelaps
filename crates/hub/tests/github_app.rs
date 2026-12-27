@@ -485,6 +485,34 @@ impl RepoAccess for PushAll {
     }
 }
 
+/// The owner's GitHub access no longer reaches acme/lib (they were removed from it).
+struct LostLib;
+
+impl RepoAccess for LostLib {
+    fn can_push<'a>(
+        &'a self,
+        _user_id: &'a str,
+        repo: &'a str,
+        _now_ms: i64,
+    ) -> Pin<Box<dyn Future<Output = Result<bool, ApiError>> + 'a>> {
+        Box::pin(ready(Ok(!repo.eq_ignore_ascii_case("acme/lib"))))
+    }
+}
+
+/// GitHub can't be reached for the check.
+struct Unreachable;
+
+impl RepoAccess for Unreachable {
+    fn can_push<'a>(
+        &'a self,
+        _user_id: &'a str,
+        _repo: &'a str,
+        _now_ms: i64,
+    ) -> Pin<Box<dyn Future<Output = Result<bool, ApiError>> + 'a>> {
+        Box::pin(ready(Err(ApiError::new(502, "upstream", "GitHub is down"))))
+    }
+}
+
 fn create_with(
     db: &Fake,
     ws: &Recorder,
@@ -1137,6 +1165,7 @@ fn refresh(
     block_on(hub::credentials::refresh(
         db,
         Some(app),
+        Some(&PushAll),
         &grant.workspace_id,
         grant,
         now_ms,
@@ -1200,6 +1229,7 @@ fn a_refresh_grant_gives_fresh_tokens_only_while_it_holds() {
     let error = block_on(hub::credentials::refresh(
         &db,
         Some(&app),
+        None,
         "ws_2",
         &grant,
         later,
@@ -1436,4 +1466,102 @@ fn a_workspace_whose_repos_are_all_private_is_marked_so() {
         hub::workspaces::no_questions::mode_for(true),
         "bypassPermissions"
     );
+}
+
+// ---- follow the repos' own rules after creation -----------------------------------------------
+
+#[test]
+fn an_owner_removed_from_a_repo_loses_the_workspace_at_the_next_wake_and_refresh() {
+    let db = seeded();
+    let ws = Recorder::default();
+    let app = app(FakeGithub::with(&[("acme", 11), ("other", 22)]));
+    create_with(&db, &ws, Some(&app), three_repos()).expect("create");
+    let grant = last_start(&ws).credential_refresh.clone().expect("grant");
+
+    // While GitHub can't answer, the work goes on.
+    block_on(hub::credentials::refresh(
+        &db,
+        Some(&app),
+        Some(&Unreachable),
+        "ws_1",
+        &grant,
+        NOW + 1_000,
+    ))
+    .expect("an outage does not stop the work");
+
+    // Removed from acme/lib on GitHub: no fresh tokens, and no wake.
+    let error = block_on(hub::credentials::refresh(
+        &db,
+        Some(&app),
+        Some(&LostLib),
+        "ws_1",
+        &grant,
+        NOW + 2_000,
+    ))
+    .expect_err("refused");
+    assert_eq!((error.status, error.code), (403, "forbidden"));
+    assert!(error.message.to_ascii_lowercase().contains("acme/lib"), "{}", error.message);
+
+    ws.inner.sleep();
+    let k = keys();
+    let error = block_on(wake_runner_with(
+        &db,
+        &Machines::default(),
+        &ws,
+        &owner(),
+        "ws_1",
+        Sources {
+            keys: Some(&k),
+            github: Some(&app),
+            access: Some(&LostLib),
+        },
+        NOW + 60_000,
+        "r",
+    ))
+    .expect_err("no wake");
+    assert_eq!(error.status, 403);
+    assert!(ws.wakes.borrow().is_empty(), "nothing woke");
+}
+
+#[test]
+fn only_a_cloud_workspaces_owner_steers_its_tasks() {
+    let db = seeded();
+    let ws = Recorder::default();
+    let app = app(FakeGithub::with(&[("acme", 11), ("other", 22)]));
+    create_with(&db, &ws, Some(&app), three_repos()).expect("create");
+    let machine = hub::workspace_do::credential::sandbox_machine_id("org_acme", "ws_1");
+    block_on(db.execute(
+        "INSERT INTO thread_hosts (thread_id, org_id, machine_id) VALUES ('th_cloud', 'org_acme', ?)",
+        &[machine.as_str().into()],
+    ))
+    .unwrap();
+    block_on(db.execute(
+        "INSERT INTO thread_hosts (thread_id, org_id, machine_id) VALUES ('th_laptop', 'org_acme', 'mch_laptop')",
+        &[],
+    ))
+    .unwrap();
+    let steer = |who: &Principal, thread: &str, action: &str| {
+        block_on(hub::workspaces::login::guard_steer(
+            &db, who, thread, action,
+        ))
+    };
+    // Another member of the org (an admin too) can't steer it: it works with Ann's GitHub access.
+    for other in [
+        principal("u_bob", Role::Member),
+        principal("u_cy", Role::Admin),
+    ] {
+        for action in hub::workspaces::login::STEERING {
+            let error = steer(&other, "th_cloud", action).expect_err(action);
+            assert_eq!((error.status, error.code), (403, "forbidden"), "{action}");
+        }
+        // Reading, exporting and an admin's delete are not steering.
+        for action in ["thread.export", "thread.delete"] {
+            steer(&other, "th_cloud", action).expect(action);
+        }
+        // A thread on a person's own computer keeps the checks it had.
+        steer(&other, "th_laptop", "thread.prompt").expect("not a cloud workspace");
+    }
+    for action in hub::workspaces::login::STEERING {
+        steer(&owner(), "th_cloud", action).expect("the owner steers");
+    }
 }

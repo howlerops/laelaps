@@ -717,8 +717,13 @@ pub async fn resolve<'s>(
     workspace_id: &str,
     now_ms: u64,
 ) -> Result<Vec<CredentialRule>, ApiError> {
-    let Sources { keys, github, .. } = sources.into();
+    let Sources {
+        keys,
+        github,
+        access,
+    } = sources.into();
     let rows = bindings_of(db, org_id, workspace_id).await?;
+    recheck_push(db, access, org_id, workspace_id, &rows, now_ms).await?;
     let (tokens, off) = org_github_tokens(db, org_id, &rows, github, now_ms).await?;
     let mut rules = Vec::with_capacity(rows.len());
     for row in &rows {
@@ -771,6 +776,72 @@ pub async fn resolve<'s>(
         });
     }
     Ok(rules)
+}
+
+/// The workspace owner's GitHub push access to each repo of its `github_app` bindings, asked
+/// again at every start, wake and token refresh (`access`, none in tests that pass none): the
+/// App's token reaches whatever its installation covers, so it follows the repos' own rules
+/// only while the owner can still push. A clear no refuses (`403`, naming the repo); an answer
+/// GitHub could not give lets it go on, so an outage doesn't stop the work.
+async fn recheck_push(
+    db: &impl Db,
+    access: Option<&dyn crate::github::accounts::RepoAccess>,
+    org_id: &str,
+    workspace_id: &str,
+    rows: &[Row],
+    now_ms: u64,
+) -> Result<(), ApiError> {
+    let Some(access) = access else {
+        return Ok(());
+    };
+    let mut repos: Vec<String> = Vec::new();
+    for row in rows {
+        if text(row, "source").map_err(db_error)? != GITHUB_APP {
+            continue;
+        }
+        let id = text(row, "id").map_err(db_error)?;
+        let host = text(row, "host").map_err(db_error)?;
+        for prefix in paths_of(row, &id)? {
+            if let Some((owner, repo)) = github_repo(&host, &prefix) {
+                let full = format!("{owner}/{repo}");
+                if !repos.iter().any(|r| r.eq_ignore_ascii_case(&full)) {
+                    repos.push(full);
+                }
+            }
+        }
+    }
+    if repos.is_empty() {
+        return Ok(());
+    }
+    let owner = db
+        .query(
+            "SELECT owner_user_id FROM workspaces WHERE id = ? AND org_id = ?",
+            &[workspace_id.into(), org_id.into()],
+        )
+        .await
+        .map_err(db_error)?;
+    let Some(owner) = owner
+        .first()
+        .and_then(|row| row.get("owner_user_id"))
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+    else {
+        return Ok(());
+    };
+    let now = i64::try_from(now_ms).unwrap_or(i64::MAX);
+    for repo in &repos {
+        if let Ok(None) = access.push_check(&owner, repo, now).await {
+            return Err(ApiError::new(
+                403,
+                "forbidden",
+                format!(
+                    "the workspace's owner can no longer push to {repo} on GitHub, so the \
+                     workspace no longer gets access to it"
+                ),
+            ));
+        }
+    }
+    Ok(())
 }
 
 async fn bindings_of(db: &impl Db, org_id: &str, workspace_id: &str) -> Result<Vec<Row>, ApiError> {
@@ -959,6 +1030,7 @@ pub fn refresh_grant_for<'s>(
 pub async fn refresh(
     db: &impl Db,
     github: Option<&dyn AppTokens>,
+    access: Option<&dyn crate::github::accounts::RepoAccess>,
     workspace_id: &str,
     grant: &RefreshGrant,
     now_ms: u64,
@@ -1018,6 +1090,7 @@ pub async fn refresh(
         .into_iter()
         .filter(|row| text(row, "source").is_ok_and(|s| s == GITHUB_APP))
         .collect();
+    recheck_push(db, access, org_id, workspace_id, &rows, now_ms).await?;
     let rules = resolve_rows(db, org_id, &rows, github, now_ms).await?;
     Ok(json!({ "credentials": rules }))
 }
