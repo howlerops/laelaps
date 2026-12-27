@@ -18,6 +18,16 @@ compatibility_date = "2026-10-01"
 workers_dev = false
 preview_urls = false
 
+[vars]
+# Where the sketch Worker (crates/sketch-worker) opens the sketches of ideas; a local run has its own.
+SKETCH_URL = "http://localhost:8799"
+
+# The clock of the recordings that are being turned into text (TALK-003, crates/hub/src/ideas/readings.rs):
+# it asks the reader again for one that it has gone quiet about, and ends the uploads that nobody goes on
+# with (IDEA-017, uploads.rs).
+[triggers]
+crons = ["* * * * *"]
+
 [build]
 # Same steps as the Flow DO Worker's [build] (crates/flows-worker/wrangler.toml); "../a2a-worker"
 # is this directory from crates/hub (scripts/hub-test.sh) and from here (a deploy).
@@ -53,6 +63,11 @@ binding = "DB"
 database_name = "sm-hub"
 database_id = "00000000-0000-0000-0000-000000000000"
 migrations_dir = "../hub/migrations"
+
+# The files of ideas (IDEA-010, crates/hub/src/ideas/files.rs), in the hub's attachment bucket.
+[[r2_buckets]]
+binding = "BLOBS"
+bucket_name = "sm-blobs"
 
 # M2-006: outside agents' pushes. The webhook route (POST /a2a/push/{id}) checks the token and
 # queues the push; this Worker's queue entry reads it into its task. A push that comes before the
@@ -103,6 +118,15 @@ build = { cwd = "../a2a-worker", command = "env ${HUB_WASM_TARGET_DIR:+CARGO_TAR
 HUB_PUBLIC_URL = "https://laelaps.howlerops.com"
 # Ideas (IDEA-001, crates/hub/src/ideas): "1" turns them on. Off, every /v1/ideas route is a 404.
 IDEAS = "1"
+# Where a sketch opens (IDEA-026): the sketch Worker's own address, never one under the app's domain.
+SKETCH_URL = "https://laelaps-sketch.jacobbeck-dev.workers.dev"
+
+# The reader of recordings (TALK-003, services/talks) is not set up yet: it needs TALKS_URL here, its
+# https address, and the secret TALKS_KEY, the same one the reader has (docs/ops/hub.md). Without
+# them the app offers nothing of it.
+
+[env.production.triggers]
+crons = ["* * * * *"]
 
 [[env.production.durable_objects.bindings]]
 name = "THREAD"
@@ -129,6 +153,10 @@ binding = "DB"
 database_name = "sm-hub"
 database_id = "6b65194f-4317-471b-a718-f89d8fdcfbeb"
 migrations_dir = "../hub/migrations"
+
+[[env.production.r2_buckets]]
+binding = "BLOBS"
+bucket_name = "sm-hub-blobs"
 
 [[env.production.queues.producers]]
 binding = "A2A_PUSH"

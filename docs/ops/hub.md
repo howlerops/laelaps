@@ -28,7 +28,7 @@ the D1 `database_id` printed by `d1 create` into `wrangler.toml` under `[env.pro
 | Resource | Name | Id / note |
 | -------- | ---- | --------- |
 | D1 | `sm-hub` | `database_id = "6b65194f-4317-471b-a718-f89d8fdcfbeb"` (region ENAM) |
-| R2 | `sm-hub-blobs` | hub attachments (`BLOBS`) |
+| R2 | `sm-hub-blobs` | hub attachments, and the files of ideas under `orgs/<org>/ideas/` (`BLOBS` on the hub and on sm-hub-a2a); ideas stop at 5 GB, R2 stores 10 GB for free |
 | R2 | `sm-workspace-backups` | Workspace DO backups (`workers/workspace`, `BACKUPS`) |
 | Queue | `sm-hub-notify` | push notifications (`NOTIFY` producer + consumer) |
 
@@ -95,6 +95,14 @@ published as A2A agents; the workflow deploys the Flow DO Worker first, so the b
 Since M2B-018 it also binds the hub's Machine DOs (`MACHINE`, `script_name` `sm-hub-production`,
 like `THREAD` left out of `bootstrap`) to reach agents on a runner's own network through its tunnel
 (`laelaps relay add`, tunnel.md §3.9); until the last step of a first deploy those relayed agents fail too.
+
+**Recordings into text (TALK-003).** The A2A Worker sends recordings to the reader (`services/talks`), a
+server of its own, and its cron (every minute) asks again for one the reader has gone quiet about. It is off
+until three things are there: `TALKS_URL` (the reader's `https` address) and `HUB_PUBLIC_URL` in
+`[env.production.vars]` of `crates/a2a-worker/wrangler.toml`, and the secret `TALKS_KEY`, 32 characters or
+more, the same value the reader has:
+`cd crates/a2a-worker && wrangler secret put TALKS_KEY --env production`. Until then the app says that
+recordings can't be turned into text yet.
 
 The agent registry (client-api.md §5.16, M2-004) also runs there. It is the only part of the hub
 that fetches URLs an admin gives: outside agents' cards and key sets, after asking
@@ -306,7 +314,7 @@ web app with `?safe` and resets it, or runs `laelaps ui reset`; from `crates/hub
 same for a user id (`wrangler d1 execute DB --remote --env production --command "DELETE FROM
 ui_profiles WHERE user_id = '…'"`), which sends that person's apps back to the defaults.
 
-Ideas (client-api.md §5.21, migrations 0053 to 0057): on while `IDEAS = "1"` in
+Ideas (client-api.md §5.21, migrations 0053 to 0057 and 0060): on while `IDEAS = "1"` in
 `[env.production.vars]` of `crates/a2a-worker/wrangler.toml`. With `"0"`, deployed, every `/v1/ideas`
 route is a `404` and the app shows nothing of them. Turning it off hides the ideas and keeps them.
 A person deletes the words of one version, or a whole idea, with the `DELETE` routes; the row stays with
@@ -314,6 +322,16 @@ who did it and when, and the table refuses any other change (triggers `idea_vers
 `idea_versions_no_delete`). D1 Time Travel can still bring deleted words back for 30 days (7 on
 the free plan), and an export to R2 ([dr.md](dr.md)) for as long as it is kept. A restore from either
 undoes the deletion, so delete them again after one.
+
+Sketches (IDEA-026) open on the Worker `laelaps-sketch` (`crates/sketch-worker`), deployed after the
+A2A Worker by `deploy-hub.yml`. A sketch is a page an agent wrote, so it is served from an address of
+its own, `https://laelaps-sketch.jacobbeck-dev.workers.dev`: never put a route of the app's domain on
+it, and never loosen its sandbox, since the hub answers on the same workers.dev account. The address is `SKETCH_URL` in `[env.production.vars]` of
+`crates/a2a-worker/wrangler.toml`; without it no link can be turned on. The Worker has no database, no
+secret and no cookie: it asks the A2A Worker for the one page a link opens, on every visit. To close
+every link at once, deploy with `IDEAS = "0"`, or from `crates/hub` run `wrangler d1 execute DB --remote
+--env production --command "UPDATE idea_sketches SET link = NULL, link_by = NULL, link_at_ms = NULL
+WHERE link IS NOT NULL"`.
 
 Then set the secrets below. Recovery: [dr.md](dr.md). Alerts: [alerts.md](alerts.md).
 

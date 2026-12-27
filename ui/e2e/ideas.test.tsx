@@ -3,6 +3,7 @@
 // its PATH (teumi-mock.mjs) that works only through the tools the hub gives it. The first test runs
 // it all; the later ones look at what it left.
 import { expect, open, test } from "nsh/test";
+import { env } from "./env.gen";
 import { computer, owner, pairMachine, session, storage, unique } from "./hubapi";
 
 const APP = "../App.tsx";
@@ -98,6 +99,20 @@ const story = async (machine: { machine_id: string; credential: string }) => {
   expect(now.body).toBe("You say it out loud. It listens.\n\nIt keeps your words.");
   expect(now.by.agent).toBe("teumi");
 
+  // "Show me" has it build a web page, which opens from a link that a person turns on.
+  await app.press("id:sketch-show");
+  await app.waitFor("text:Let Teumi add this sketch?", { timeout: 30000 });
+  await app.press("text:/^Yes, this once$/");
+  await until("the first version", () => read(`/v1/ideas/${idea.id}/sketches`), (all) => all.sketches.length === 1);
+  await app.waitFor("text:Let Teumi change this sketch?", { timeout: 30000 });
+  await app.press("text:/^Yes, this once$/");
+  await says(app, "Two versions: true. Read back: true.");
+  const drawn = (await read(`/v1/ideas/${idea.id}/sketches`)).sketches[0];
+  expect([drawn.title, drawn.version, drawn.versions.length, drawn.link, drawn.by.agent]).toEqual(["The bell", 2, 2, null, "teumi"]);
+  await pressWhenThere(app, `id:sketch-on-${drawn.id}`);
+  await app.waitFor(`id:sketch-open-${drawn.id}`, { timeout: 30000 });
+  expect((await read(`/v1/ideas/${idea.id}/sketches`)).sketches[0].link.url).toMatch(/\/[0-9a-f]{32}$/);
+
   // From an old version it is refused, and nothing is kept of it.
   await ask("Save over version 2");
   await pressWhenThere(app, "text:/^Yes, this once$/");
@@ -114,13 +129,47 @@ const story = async (machine: { machine_id: string; credential: string }) => {
   expect(state.computer.id).toBe(machine.machine_id);
   await app.waitFor("id:ask-conversation");
 
-  // And it can all be deleted.
+  // Teumi's change is undone, and the undo too: nothing is lost on the way (IDEA-012).
+  await app.press("id:last-change-undo");
+  await says(app, "Undone. The page says what it said before.");
+  expect((await read(`/v1/ideas/${idea.id}`)).body).toBe("You say it out loud. It listens.");
+  await app.press("id:last-change-undo");
+  await until("the change is back", () => read(`/v1/ideas/${idea.id}`), (i) => i.version === 6 && i.body === now.body);
+  await app.press("id:idea-more");
+  await pressWhenThere(app, "id:idea-wordings");
+  await pressWhenThere(app, `id:wording-${now.version_id}`);
+  await pressWhenThere(app, "id:wording-changes");
+  await says(app, "It keeps your words.");
+  await says(app, "One paragraph unchanged");
+  await app.press("id:back");
+  await app.press("id:back");
+
+  // A file is added, deleted and brought back (IDEA-010, IDEA-011).
+  if (!env.target) {
+    app.onPick(() => [{ name: "plan.pdf", type: "application/pdf", data: new Uint8Array([37, 80, 68, 70]) }]);
+    await pressWhenThere(app, "id:file-add");
+    const { files } = await until("the file", () => read(`/v1/ideas/${idea.id}/files`), (all) => all.files.length === 1);
+    expect([files[0].name, files[0].mime_type, files[0].size]).toEqual(["plan.pdf", "application/pdf", 4]);
+    await pressWhenThere(app, `id:file-delete-${files[0].id}`);
+    await pressWhenThere(app, "id:deleted-files");
+    await pressWhenThere(app, `id:restore-${files[0].id}`);
+    await app.waitFor(`id:file-${files[0].id}`, { timeout: 30000 });
+  }
+
+  // And it can all be deleted, and brought back as it was.
+  const whole = await read(`/v1/ideas/${idea.id}`);
   await app.press("id:idea-more");
   await pressWhenThere(app, "id:idea-delete");
   await pressWhenThere(app, "id:idea-dialog-yes");
   await app.waitFor("id:ideas-page", { timeout: 30000 });
   expect((await owner("GET", `/v1/ideas/${idea.id}`)).status).toBe(404);
-  expect((await owner("DELETE", `/v1/ideas/${other.id}`)).status).toBe(200);
+  await pressWhenThere(app, "id:deleted-ideas");
+  await pressWhenThere(app, `id:restore-${idea.id}`);
+  await app.waitFor(`id:idea-${idea.id}`, { timeout: 30000 });
+  expect(await read(`/v1/ideas/${idea.id}`)).toEqual(whole);
+  expect((await read(`/v1/ideas/${idea.id}/talks`)).talks.length).toBe(1);
+  // The other files share this hub: nothing of this one stays, not under Recently deleted either.
+  for (const id of [idea.id, other.id]) for (const how of ["", "?for_good=1"]) expect((await owner("DELETE", `/v1/ideas/${id}${how}`)).status).toBe(200);
 };
 
 test(

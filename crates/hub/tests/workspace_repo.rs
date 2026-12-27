@@ -952,3 +952,49 @@ fn the_plan_reaches_the_runner_at_every_start_and_wake_with_no_credential() {
     let text = serde_json::to_string(&env_only).unwrap();
     assert!(!text.contains(&fake_gh()));
 }
+
+// ---- M7-017: the test model --------------------------------------------------------------------
+
+#[test]
+fn a_test_model_workspace_says_so_and_tells_its_runner_at_every_start_and_wake() {
+    let db = seeded();
+    let ws = Recorder::default();
+    let body = json!({ "name": "check the path", "test_model": true, "task": { "prompt": "run the demo", "agent": "teumi" } });
+    let made = created(&db, &ws, "ws_1", body);
+    assert_eq!(made["workspace"]["test_model"], json!(true), "{made}");
+    assert_eq!(
+        last_env(&ws).get("SM_TEST_MODEL").map(String::as_str),
+        Some("1")
+    );
+    ws.inner.sleep();
+    block_on(wake_runner_with(
+        &db,
+        &Machines::default(),
+        &ws,
+        &owner(),
+        "ws_1",
+        Some(&keys()),
+        NOW,
+        "r",
+    ))
+    .expect("wake");
+    let wake = ws.wakes.borrow().last().cloned().expect("a wake");
+    assert_eq!(
+        wake.env.unwrap().0.get("SM_TEST_MODEL").map(String::as_str),
+        Some("1")
+    );
+}
+
+#[test]
+fn the_test_model_is_off_unless_asked_for_and_is_teumi_only() {
+    let db = seeded();
+    let ws = Recorder::default();
+    let made = created(&db, &ws, "ws_1", json!({ "name": "real task" }));
+    assert_eq!(made["workspace"]["test_model"], json!(false), "{made}");
+    assert!(!last_env(&ws).contains_key("SM_TEST_MODEL"));
+    refused(
+        &db,
+        json!({ "name": "x", "test_model": true, "task": { "prompt": "p", "agent": "codex" } }),
+    );
+    refused(&db, json!({ "name": "x", "test_model": "yes" }));
+}

@@ -36,6 +36,8 @@ parts work together is in [docs/how-it-works.md](docs/how-it-works.md).
 - **A2A Worker** (`crates/a2a-worker`): the A2A routes and the UI profile routes. The hub
   forwards these to it.
 - **Flows Worker** (`crates/flows-worker`): the Flow Durable Object, one per flow run.
+- **Sketch Worker** (`crates/sketch-worker`): opens the sketches of ideas, web pages an agent built,
+  on an address of their own.
 - **Workspace Worker** (`workers/workspace`, TypeScript): starts, stops, backs up and wakes
   sandbox containers.
 - **`sm`** (`crates/runner`): pairs a machine with the hub and drives agents over ACP. It
@@ -55,7 +57,7 @@ cargo build --release -p runner --bin sm   # the binary is target/release/sm
    only to the one address the operator set (`SIGNIN_EMAIL`). The link works once, for 15
    minutes.
 2. **Connect a machine.** Run `laelaps login --hub <hub URL>`. It shows a code. In the app, go to
-   Machines, choose Approve a computer and type that code.
+   Machines, choose Add a computer and type that code.
 3. **Install the harness.** `laelaps setup` checks for omp, says how to install it (it needs Bun)
    and runs omp's provider login. `laelaps doctor` reports what is missing.
 4. **Work.** Run `sm` for a local session, or `laelaps rc` to share the machine with the hub.

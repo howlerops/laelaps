@@ -1,0 +1,53 @@
+# The reader: recorded talks into timed text. A workspace of its own, on purpose: it builds a C++
+# library (whisper.cpp), it does not run on Cloudflare, and nothing in the main workspace uses it.
+# So the Workers' builds, the main Cargo.lock and the hub's deploy never see it.
+[workspace]
+
+[package]
+name = "talks"
+version = "0.1.0"
+edition = "2024"
+license = "UNLICENSED"
+rust-version = "1.89"
+publish = false
+description = "Turns a recording into timed text, on this computer: ffmpeg decodes it and whisper.cpp hears it."
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "warn"
+
+[features]
+# whisper.cpp is compiled only with this feature (it needs cmake and libclang). Without it the
+# crate and its tests still build, with a stand-in for the model.
+whisper = ["dep:whisper-rs", "dep:anyhow"]
+
+[[bin]]
+name = "talks"
+required-features = ["whisper"]
+
+[dependencies]
+# For the `talks` command only.
+anyhow = { version = "1", optional = true }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+hmac = "0.12"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+whisper-rs = { version = "0.16.0", optional = true }
+
+# Reading is all arithmetic: a plain debug build is many times slower.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[[test]]
+name = "whisper"
+required-features = ["whisper"]

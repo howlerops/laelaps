@@ -230,6 +230,15 @@ impl Conn {
         }))
         .await
     }
+
+    async fn steer(&mut self, thread: &str, task: &str) -> String {
+        self.command(json!({
+            "kind": "steer", "thread_id": thread, "task_id": task, "message_id": "msg_steer",
+            "parts": [{ "type": "text", "text": "use tabs" }],
+            "author": { "kind": "user", "id": "usr_1", "device_id": "dev_1" },
+        }))
+        .await
+    }
 }
 
 fn event_type(frame: &Value) -> Option<&str> {
@@ -643,6 +652,17 @@ async fn a_remote_bypass_request_on_a_default_machine_runs_in_default() {
     assert!(
         !methods.iter().any(|m| m.starts_with("session/set_mode")),
         "{methods:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_bypass_machine_keeps_the_agent_in_default_so_it_asks_the_bridge() {
+    // M4-014e: the bridge answers for it; the agent is never told to bypass, so a write to
+    // AGENTS.md or CLAUDE.md still comes up as a question for the person.
+    let methods = modes_received(PermissionMode::BypassPermissions, "bypassPermissions").await;
+    assert!(
+        !methods.iter().any(|m| m.starts_with("session/set_mode")),
+        "the agent stays in default: {methods:?}"
     );
 }
 
@@ -1319,6 +1339,69 @@ async fn a_command_for_an_unknown_thread_fails_with_unknown_thread() {
     let key = conn.prompt("th_nope", "tk_1").await;
     let frames = conn.until(|f| is_result(f, &key)).await;
     assert_eq!(frames.last().unwrap()["code"], "unknown_thread");
+    running.stop().await;
+}
+
+#[tokio::test]
+async fn a_steer_reaches_the_running_agent_and_never_starts_one() {
+    let script = json!({ "steer": true, "turns": [{ "steps": [
+        { "text": "one" }, { "steer": "delivered" }
+    ] }] });
+    let rig = Rig::new(&[script]).await;
+    let running = start(rig.options());
+    let (mut conn, hello) = rig.hub.accept().await;
+    let features = hello["capabilities"]["features"].as_array().unwrap();
+    assert!(features.contains(&json!("steers")), "{features:?}");
+
+    // Nothing has run in this thread here, so nothing is started for the steer.
+    let key = conn.steer("th_1", "tk_1").await;
+    let frames = conn.until(|f| is_result(f, &key)).await;
+    assert_eq!(frames.last().unwrap()["code"], "unknown_thread");
+    assert!(rig.pids().is_empty(), "no agent was started");
+
+    conn.dispatch("th_1", "tk_1", "opencode", &rig.work()).await;
+    conn.until(|f| is_event(f, "TextMessageContent", "tk_1"))
+        .await;
+    let key = conn.steer("th_1", "tk_1").await;
+    let frames = conn.until(run_finished("tk_1")).await;
+    let told: Vec<&Value> = frames
+        .iter()
+        .map(|f| &f["envelope"]["event"])
+        .filter(|event| event["name"] == "steer_delivered")
+        .collect();
+    assert_eq!(told.len(), 1, "{frames:#?}");
+    assert_eq!(told[0]["value"]["message_id"], "msg_steer");
+    assert_eq!(told[0]["value"]["parts"][0]["text"], "use tabs");
+    assert!(has_text(&frames, "Heard: use tabs"), "{frames:#?}");
+    assert!(!frames.iter().any(|f| is_result(f, &key)), "{frames:#?}");
+
+    // A session that has ended is not opened again for a steer, as it is for a prompt.
+    server::close_session(&rig.state(), "th_1")
+        .await
+        .expect("the session is closed");
+    let key = conn.steer("th_1", "tk_1").await;
+    let frames = conn.until(|f| is_result(f, &key)).await;
+    assert_eq!(frames.last().unwrap()["code"], "unknown_thread");
+    assert_eq!(rig.pids().len(), 1, "only the dispatch started an agent");
+    running.stop().await;
+}
+
+#[tokio::test]
+async fn an_agent_that_cannot_be_steered_says_so_and_works_on() {
+    let rig = Rig::new(&[pauses()]).await;
+    let running = start(rig.options());
+    let (mut conn, _) = rig.hub.accept().await;
+    conn.dispatch("th_1", "tk_1", "opencode", &rig.work()).await;
+    conn.until(run_finished("tk_1")).await;
+    let key = conn.steer("th_1", "tk_1").await;
+    let frames = conn.until(|f| is_result(f, &key)).await;
+    let result = frames.last().unwrap();
+    assert_eq!(result["code"], "unsupported");
+    assert_eq!(
+        result["message"],
+        "this agent cannot take a message while it works yet"
+    );
+    assert!(!frames.iter().any(|f| is_event(f, "RunError", "tk_1")));
     running.stop().await;
 }
 

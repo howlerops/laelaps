@@ -21,6 +21,7 @@ on:
       - 'crates/hub/**'
       - 'crates/flows-worker/**'
       - 'crates/a2a-worker/**'
+      - 'crates/sketch-worker/**'
       - 'crates/a2a-edge/**'
       - 'crates/flow/**'
       - 'crates/protocol/**'
@@ -216,3 +217,18 @@ jobs:
           done
           echo "::error::/healthz returned $code, expected 200"
           exit 1
+
+      # IDEA-026: the sketches of ideas, on an address of their own (laelaps-sketch, workers.dev). It
+      # binds the A2A Worker, so it goes after it, and last: the hub is up and checked without it.
+      - name: Deploy the sketch Worker
+        if: steps.creds.outputs.enabled == 'true'
+        uses: cloudflare/wrangler-action@v3.14.1
+        env:
+          CARGO_PROFILE_RELEASE_STRIP: 'false'
+          HUB_STRIP_BIN: ${{ github.workspace }}/target/debug/cli
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: '4.154.0'
+          workingDirectory: crates/sketch-worker
+          command: deploy --env production

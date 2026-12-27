@@ -25,6 +25,7 @@ const JPEG: &[u8] = b"\xff\xd8\xff\xe0fake-jpeg-bytes";
 const GIF: &[u8] = b"GIF89afake-gif-bytes";
 const WEBP: &[u8] = b"RIFF\x10\x00\x00\x00WEBPVP8 fake-webp";
 const NOTES: &str = "hello attachments";
+const PLAN: &[u8] = include_bytes!("fixtures/pdf/words.pdf");
 
 // ---- a local HTTP server -----------------------------------------------------------------------
 
@@ -53,6 +54,7 @@ fn reply_for(path: &str) -> Reply {
     match path {
         "/image.png" => ok("image/png", PNG),
         "/notes.txt" => ok("text/plain", NOTES),
+        "/plan.pdf" => ok("application/pdf", PLAN),
         "/image.jpg" => ok("image/jpeg", JPEG),
         "/image.gif" => ok("image/gif", GIF),
         "/image.webp" => ok("image/webp", WEBP),
@@ -289,6 +291,35 @@ async fn text_file_is_stored_under_sm_attachments_and_referenced() {
     let stored = std::fs::read_to_string(attachments_dir(dir.path()).join("notes.txt"))
         .expect("stored file");
     assert_eq!(stored, NOTES);
+}
+
+#[tokio::test]
+async fn a_pdf_gets_its_words_beside_it_and_the_prompt_says_where() {
+    let addr = serve().await;
+    let (dir, ws) = workspace();
+    let parts = [file(
+        "The plan.pdf",
+        "application/pdf",
+        format!("http://{addr}/plan.pdf"),
+    )];
+    // Given twice, the second pair of files gets names of its own.
+    for (pdf, words) in [
+        ("The_plan.pdf", "The_plan.pdf.txt"),
+        ("The_plan-2.pdf", "The_plan-2.pdf.txt"),
+    ] {
+        let blocks = prompt_blocks(&parts, &ws, &test_policy())
+            .await
+            .expect("pdf");
+        let value = serde_json::to_value(&blocks[0]).expect("json");
+        let text = value["text"].as_str().expect("text");
+        assert!(text.starts_with(&format!("@.sm/attachments/{pdf}\n")));
+        let place = format!("(4 pages), are in @.sm/attachments/{words}.");
+        assert!(text.contains(&place), "{text}");
+        let stored = attachments_dir(dir.path());
+        assert_eq!(std::fs::read(stored.join(pdf)).expect("the file"), PLAN);
+        let words = std::fs::read_to_string(stored.join(words)).expect("its words");
+        assert!(words.contains("Pick the apples before the frost."));
+    }
 }
 
 #[tokio::test]

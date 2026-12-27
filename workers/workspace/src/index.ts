@@ -78,6 +78,8 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
       now: Date.now,
       // A borrowing copy's ChatGPT refresh goes to its source's DO (M4-009b): DO to DO, in this Worker.
       borrow: (source, req) => this.env.WORKSPACE.getByName(source).borrowRefresh(req),
+      // M4-014e: the push check asks this workspace's DO what a pushed commit holds.
+      instructionTree: (sha) => this.env.WORKSPACE.getByName(this.ctx.props.workspace).instructionTree(sha),
     });
   }
 }
@@ -240,6 +242,10 @@ export class WorkspaceDO extends DurableObject<Env> {
    */
   borrowRefresh(req: BorrowRefreshRequest): Promise<BorrowRefreshResponse> {
     return this.core.borrowRefresh(req);
+  }
+  /** The push check's look at a pushed commit (M4-014e): only the outbound handler calls it. */
+  instructionTree(sha: string): Promise<string> {
+    return this.core.instructionTree(sha);
   }
 
   /** Sleep: the core backs up and stops an idle workspace (plan §4.3). */

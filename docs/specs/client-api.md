@@ -955,7 +955,7 @@ M4-002 (repos: M4-003; launch with a task: M4-007b; a copied Claude login: M4-00
 
 | Route | Auth | Answer |
 | --- | --- | --- |
-| `POST /v1/workspaces` `{name, image?, instance?, egress?, sleep_after_ms?, credentials?, repos?, github?, task?, login_from?, copy_setup?}` | admin; audited `workspace.create` (and `thread.create` for a task's thread, `workspace.login_copied` for a copied login, `workspace.setup_copied` for copied settings) | `201 {workspace, runner, thread_id?, task_id?, launch_error?}` started, or `429 {error: "queued", position, workspace}` |
+| `POST /v1/workspaces` `{name, image?, instance?, egress?, sleep_after_ms?, credentials?, repos?, github?, task?, login_from?, copy_setup?, test_model?}` | admin; audited `workspace.create` (and `thread.create` for a task's thread, `workspace.login_copied` for a copied login, `workspace.setup_copied` for copied settings) | `201 {workspace, runner, thread_id?, task_id?, launch_error?}` started, or `429 {error: "queued", position, workspace}` |
 | `GET /v1/workspaces` | viewer | `{workspaces: [...]}`, newest first, archived left out |
 | `GET /v1/workspaces/{id}` | viewer | one workspace |
 | `POST /v1/workspaces/{id}/start` | admin (a workspace with `login_from`: its owner) | as create: `201` (with `thread_id` and `task_id` when it launches the workspace's task) or `429` |
@@ -1109,6 +1109,12 @@ oh-my-pi and Teumi run Claude models on (M4-009d, below), and so never the Claud
   files, skipped}` (counts only) or `{copied: false}` (an image or source that cannot make the
   copy), and a copy is audited `workspace.setup_copied` `{from, files, skipped}`. The answer's
   `runner` has no `setup` without `copy_setup`.
+- `test_model` (M7-017): `true` runs the task's Teumi on Teumi's built-in test model (`mock`): no
+  model, no sign-in or key, nothing paid. For checking the whole path: start, a file write, the
+  commit and draft pull request, sleep and wake. Teumi only (`task.agent` `teumi` or none; else
+  `400`); missing, `null` or `false` is off. Kept on the workspace (`test_model` in its JSON) and
+  given to its runner as `SM_TEST_MODEL=1` at every start and wake. The app marks its tasks
+  "Test model".
 
 - **The Claude plan or a Claude API key, never both** (M4-009d, docs/ops/agents-in-workspaces.md,
   "Claude models on a Claude API key"). The outbound handler sets a binding's header on its host
@@ -1340,16 +1346,35 @@ has the same rights over every idea of the org. Another org's idea is `404`.
 | `GET /v1/ideas/{id}/versions` | `{versions, next}`, newest first, without `body` |
 | `GET /v1/ideas/{id}/versions/{version_id}` | the version with its words |
 | `DELETE /v1/ideas/{id}/versions/{version_id}` | what is left of the version: its words are deleted for good |
-| `DELETE /v1/ideas/{id}` | `{id, deleted: true}`: the idea, the words of every version and its talks are deleted for good |
+| `DELETE /v1/ideas/{id}` | `{id, deleted: true}`: the idea is hidden with all that is in it, for 30 days (IDEA-011) |
+| `DELETE /v1/ideas/{id}?for_good=1` | for a deleted idea: the words of every version and its talks are gone at once; `409 not_deleted` for one that is there |
+| `POST /v1/ideas/{id}/restore` | the idea, back as it was; `404` once its words are gone |
+| `GET /v1/ideas?deleted=1` | `{ideas}` that can be brought back, the last deleted first: `{id, title, deleted}` |
 | `GET /v1/ideas/{id}/talks` | `{talks}`, newest first, without `body` (IDEA-002) |
 | `POST /v1/ideas/{id}/talks` `{title, body}` | 201, the talk |
-| `GET /v1/ideas/{id}/talks/{talk_id}` | the talk with its words |
+| `GET /v1/ideas/{id}/talks/{talk_id}` | the talk with its words and its `sentences` |
 | `DELETE /v1/ideas/{id}/talks/{talk_id}` | `{id, deleted: true}`: its words are deleted for good |
+| `GET /v1/ideas/{id}/files` | `{files, deleted, reader, arriving}`: newest first, each with a link that opens it (IDEA-010), those that can be brought back, whether this hub turns recordings into text, and the caller's own files that are still arriving |
+| `POST /v1/ideas/{id}/files?name=` with the bytes as the body, up to 20 MB | 201, the file |
+| `POST /v1/ideas/{id}/uploads` `{name, mime_type, size?}` | 201, an upload: a file of up to 500 MB, sent in parts (IDEA-017) |
+| `PUT /v1/ideas/{id}/uploads/{upload_id}?at=` with the bytes from there on as the body | the upload, with these bytes in it |
+| `POST /v1/ideas/{id}/uploads/{upload_id}/finish` | the file; `409 unfinished` while bytes are missing. `{head?}`, base64, takes the place of the first bytes of a recording |
+| `DELETE /v1/ideas/{id}/uploads/{upload_id}` | `{id, deleted: true}`: the rest does not come, and what is there goes |
+| `GET /v1/ideas/{id}/files/{file_id}` | the file, with a fresh link |
+| `GET /v1/ideas/{id}/files/{file_id}/content?exp&sig` | the bytes, or a part of them (`Range`); the link, no session |
+| `DELETE /v1/ideas/{id}/files/{file_id}` | `{id, deleted: true}`: hidden for 30 days; after that, or with `?for_good=1` once it is deleted, its bytes are gone (`409 not_deleted` before) |
+| `POST /v1/ideas/{id}/files/{file_id}/restore` | the file, back; `409 no_room` if the idea has 200 others |
+| `POST /v1/ideas/{id}/files/{file_id}/read` | 202, the file: its recording is being turned into a talk, or is tried again (TALK-003); `409 no_reader` where nothing does that |
 | `GET /v1/ideas/{id}/ask` | `{thread_id, computer, computers}`: the caller's conversation about it (IDEA-005) |
-| `POST /v1/ideas/{id}/ask` `{text, machine_id?, fresh?}` or `{split: talk_id}` | 202 `{thread_id, task_id, computer}`: the question is with the agent |
+| `POST /v1/ideas/{id}/ask` `{text, files?, machine_id?, fresh?}` or `{split: talk_id}` | 202 `{thread_id, task_id, computer}`: the question is with the agent |
 | `GET /v1/ideas/{id}/thoughts` | `{thoughts}`, the newest talk's first, in the order they were said (IDEA-006) |
+| `POST /v1/ideas/{id}/thoughts` `{talk, from, to}` | 201, the thought: the caller keeps sentences `from` to `to`, counted from 1; `409 thought_there` where another one has some of them (IDEA-020) |
 | `DELETE /v1/ideas/{id}/thoughts/{thought_id}` | `{id, deleted: true}` |
 | `DELETE /v1/ideas/{id}/talks/{talk_id}/thoughts` | takes all thoughts of a talk away, to split it afresh |
+| `GET /v1/ideas/{id}/sketches` | `{sketches}`, newest first, each with its versions, without their pages (IDEA-026) |
+| `POST /v1/ideas/{id}/sketches/{sketch_id}/link` | the sketch, its link on; `409 no_sketch_address` when the hub has no address for them |
+| `DELETE /v1/ideas/{id}/sketches/{sketch_id}/link` | the sketch, its link off |
+| `DELETE /v1/ideas/{id}/sketches/{sketch_id}` | `{id, deleted: true}`: every version of it is deleted for good |
 
 An idea: `{id, title, body, version, version_id, by: {id, name}, created_by, created_at_ms,
 updated_at_ms}`; `version` is the number of its newest version and `by` who wrote that one. A
@@ -1367,8 +1392,12 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
     deleted it and when; the number is not given out again. An idea whose newest version is deleted
     reads as the one before it. The last numbered version left cannot be deleted this way
     (`409 last_version`): the idea has to be.
-  - Deleting an idea does the same to all its versions, and every route then answers `404` for it. A late
-    retry of its create or of a save does not bring it back.
+  - Deleting an **idea** or a **file** hides it: every route answers `404` for it, for an agent too, and a
+    late retry of its create or of a save does not bring it back. For 30 days anybody who may write can
+    restore it, with every version, talk, thought and file as they were. `deleted` is then
+    `{by: {id, name}, at_ms, gone_at_ms}`. After that the hourly cron deletes it for good, and
+    `?for_good=1` does so at once: its words and names are emptied, its bytes leave R2, and nothing
+    brings it back.
   - Each version holds its own copy of the words, so a sentence that later versions still have must be
     deleted there too. Cloudflare can restore the whole database to any minute of the last 30 days
     (docs/ops/dr.md), so a key that slipped in must still be revoked where it came from.
@@ -1382,9 +1411,26 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
   created_at_ms}`. A talk is stored to the letter and never changes; it is not a wording of the page.
   At most 512 KB each (`413 too_large`) and 200 per idea (`409 talk_not_added`). Adding one needs an
   `Idempotency-Key`, for good, like an idea's.
-- **An agent on an idea** (IDEA-003, IDEA-004). A task that was started from an idea has four more
-  tools on the fleet MCP server (`/mcp/fleet`): `idea_read`, `idea_read_talk`, `idea_save_page` and
-  `idea_save_thoughts`. A row the hub wrote when the task started (`idea_threads`) says which idea and
+  - A talk read by its id has `sentences` too, `[[start, end, from_ms, to_ms], ...]` (IDEA-020): the bytes of
+    `body` in UTF-8, and when they were said in the recording it came of (the file whose `reading.talk_id`
+    is this talk), or `null` twice.
+- **A recording becomes a talk** (TALK-003). `reading` of a file is `null`, or `{state, done_ms, total_ms,
+  why, talk_id}`: `state` is `reading`, `failed` or `done`. `done_ms` is how far it is read, `total_ms` how
+  long the recording says it is, or `null`. `talk_id` is the talk it became, by the person who asked, named
+  after the file; deleting that talk makes `reading` `null` again.
+  - `why` is `unreadable`, `too_long` (4 hours), `too_big`, `no_words`, `too_many` (200 talks), `no_answer`,
+    `refused` (the reader's key), or `not_fetched` or `reader` for anything else. `read` again goes on
+    after the last part that was read.
+  - The reader is a server of its own (services/talks, whose README has the protocol). The A2A Worker sends
+    it a job signed with `TALKS_KEY`. It fetches `GET /v1/ideas/readings/{id}/recording?exp&sig`, good for an
+    hour, and sends each part to `POST /v1/ideas/readings/{id}/report`, signed in the same way
+    (`x-talks-time`, `x-talks-signature`; `401` otherwise). These two take no session. `410` says that nobody
+    waits for the talk any more: the recording or its idea was deleted, or somebody tried again.
+  - After five minutes without a word from the reader it is asked again, and after five times without a new
+    part the reading has failed. A deleted recording that is brought back goes on where it was.
+- **An agent on an idea** (IDEA-003, IDEA-004). A task that was started from an idea has six more
+  tools on the fleet MCP server (`/mcp/fleet`): `idea_read`, `idea_read_talk`, `idea_save_page`,
+  `idea_save_thoughts`, `idea_save_sketch` and `idea_read_sketch`. A row the hub wrote when the task started (`idea_threads`) says which idea and
   for whom; no tool takes the id of an idea, and a task without a row has none of them. They work
   as that person, for as long as the person is in the org.
   - A version an agent saved has `by.agent` (`"teumi"`) beside the person's `id` and `name`.
@@ -1408,14 +1454,64 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
     beside the idea's page, and whole on the task's own screen.
   - What a task was given stays in that task's log until the task is deleted, also when the wording
     it quotes is deleted from the idea.
-- **Thoughts** (IDEA-006): `{id, talk_id, talk_title, words, by, created_at_ms}`. An agent picks them
-  by the numbers of the talk's sentences, and the hub copies the words, so they are the speaker's to
-  the letter. A stretch of a talk is in one thought at most: splitting again adds only what is new,
-  and a thought that a person deleted does not come back.
+- **`files`** are the ids of up to three files on the idea, given to the agent with the question
+  (IDEA-021): PDFs, PNG, JPEG, GIF and WebP pictures, text and JSON, up to 20 MB; another is `400`, a file that
+  is gone `404`. They go as `file` parts behind the question, by their signed links, and the person's
+  computer gives the agent the words of a PDF page by page, saying which pages have none, and a picture
+  in a size it takes. `409 old_runner` when that computer's `laelaps` does not name the feature
+  `reads_files`. The agent is told the names of the idea's files, and opens none by itself.
+- **Thoughts** (IDEA-006): `{id, talk_id, talk_title, words, start, end, said, by, created_at_ms}`. An agent
+  picks them by the numbers of the talk's sentences, or a person keeps one (IDEA-020), and the hub copies the
+  words, so they are the speaker's to the letter. `start` and `end` are bytes of the talk, and `said` is
+  `[from_ms, to_ms]` in its recording, or `null`. A stretch of a talk is in one thought at most: splitting
+  again adds only what is new, and a thought that a person deleted comes back only if a person keeps it
+  again.
+- **Files** (IDEA-010): `{id, idea_id, name, mime_type, size, by, created_at_ms, url}`. A file belongs to
+  the idea and not to a task, so deleting a task leaves it. At most 500 MB each (`413 too_large`), 200 per
+  idea and 5 GB for all ideas together (`409 no_room`). Adding one needs an `Idempotency-Key`, for good;
+  `Content-Type` is the file's type.
+  - `url` opens the file without a session, for a player or an `<img>`. It works for 12 to 24 hours and
+    is the same one for 12, so a page that asks again gets a fresh link in time and loads nothing
+    twice. Once the file is deleted it answers `404` at once: a browser keeps the bytes but asks each
+    time (`ETag`, `304`).
+  - Sound, video, PDFs, photos and plain text open in the browser; any other type, such as SVG or
+    HTML, is a download, because it would run at the app's own address.
+  - A deleted file has `deleted` in place of `url`. Its bytes count to the 5 GB until they are gone.
+- **Uploads** (IDEA-017): `{id, name, size, part_size, at, heard_at_ms, file}`. `at` is how many bytes the
+  hub has, and so where the next ones go: at most `part_size` in one request, best up to the next
+  multiple of it. An answer always says `at`, also to bytes for another place, which change nothing. After
+  a dropped connection send on from there; after more than that, `POST` the upload again with the same
+  `Idempotency-Key`. `file` is `null` until the file is there, and then the file.
+  - Without a `size` it is a recording that is still being made: `finish` ends it. When nothing came for an
+    hour, what is there becomes the file by itself. Only at its end does a browser know how long a recording
+    is and where to jump in it: `head` writes that at its front, over at most 4 KB it kept free there.
+  - An upload of a known size waits a day for its rest, and then goes. Only the person who began one sees
+    it, adds to it or takes it away. It counts for the limits from the start, with its whole `size`.
+  - `404` to bytes: the upload ended, or went. Begin again with the same key, and the answer says which.
+- **Sketches** (IDEA-026, IDEA-027): `{id, title, version, by, updated_at_ms, link, versions: [{number,
+  title, by, created_at_ms, url}]}`, web pages an agent builds with `idea_save_sketch` when somebody says
+  "show me". Each save is a version that stays; `sketch` and `base` make it the next one of a sketch,
+  refused with `conflict` over any but the newest. One HTML document of at most 256 KB, stored to the
+  letter; one that loads a script or a stylesheet, or reaches for the network, is refused. At most 50
+  per idea, 500 versions of them and 20 MB in all (`409 sketches_full`). Never in a repository.
+  - `link` is `null`, or `{url, by, at_ms}` while a person has it on. `url` opens the newest version
+    for anyone who has it. An earlier one opens from the `url` in `versions`, which nobody can tell from
+    the link: it may hold what was taken out before the link was handed on. Off, or with the sketch or idea deleted, it opens
+    nothing from the next visit on, and on again is another address (128 random bits). An idea that is
+    brought back has its sketches, with every link off. No agent has a
+    tool for it, and none is told the address.
+  - The page opens on the sketch Worker's address (`SKETCH_URL`, `crates/sketch-worker`), never one
+    under the app's domain, in a sandboxed frame without an origin and under a policy that lets it load
+    and call nothing: no request, no cookie or storage, no pop-up, no leaving. Outside the frame it says
+    "Sketch" and "Type nothing private": in Safari and Firefox a page that is out to do harm can still
+    pass on what is typed into it (`crates/sketch-worker/src/lib.rs` says how).
 - A list answers at most 200 rows. `next` is the cursor of the rest (`?before=<next>`), or `null`.
 - Audited as `idea.create`, `idea.save`, `idea.save_refused`, `idea.version_delete`, `idea.talk_add`,
-  `idea.talk_delete`, `idea.thoughts_add`, `idea.thought_delete`, `idea.thoughts_clear`, `idea.ask`
-  and `idea.delete`, without the words. What an agent did is under its person, with the task as
+  `idea.talk_delete`, `idea.thoughts_add`, `idea.thought_delete`, `idea.thoughts_clear`, `idea.ask`,
+  `idea.sketch_save`, `idea.sketch_link_on`, `idea.sketch_link_off`, `idea.sketch_delete`,
+  `idea.file_add`, `idea.file_delete`, `idea.file_restore`, `idea.file_purge`, `idea.delete`,
+  `idea.restore` and `idea.purge`, without the words and without a link's address; the cron's own step
+  is not audited. What an agent did is under its person, with the task as
   the request and no device.
 
 ## 6. Who emits what

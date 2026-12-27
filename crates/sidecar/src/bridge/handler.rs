@@ -45,6 +45,14 @@ pub(crate) enum Internal {
         thread_id: String,
         envelope: Envelope,
     },
+    /// The agent asked the person something that did not parse (M1A-018c).
+    Unreadable {
+        session: Option<String>,
+        method: String,
+        error: String,
+    },
+    /// The agent withdrew a question (M4-014e).
+    Withdrawn,
     /// The prompt of `task_id` ended.
     PromptDone {
         thread_id: String,
@@ -142,6 +150,18 @@ impl ClientHandler for BridgeHandler {
         Ok(answer.await.unwrap_or_else(|_| {
             RequestPermissionResponse::new(RequestPermissionOutcome::Cancelled)
         }))
+    }
+
+    fn question_withdrawn(&self) {
+        let _ = self.tx.send(Internal::Withdrawn);
+    }
+
+    fn unreadable_request(&self, method: &str, session: Option<String>, error: String) {
+        let _ = self.tx.send(Internal::Unreadable {
+            session,
+            method: method.to_owned(),
+            error,
+        });
     }
 
     async fn create_elicitation(

@@ -19,6 +19,8 @@ const hub = (start: { title: string; body: string } | null) => {
   const wordings: Wording[] = [];
   const talks: { id: string; title: string; body: string; chars: number; by: typeof ADA; created_at_ms: number }[] = [];
   const thoughts: { id: string; talk_id: string; talk_title: string; words: string; by: typeof ADA; created_at_ms: number }[] = [];
+  const sketches: { id: string; title: string; version: number; by: object; updated_at_ms: number; link: object | null; versions: object[] }[] = [];
+  let links = 0;
   let exists = false;
   let down = false;
   const add = (by: typeof ADA, title: string, body: string, second = false) => {
@@ -65,6 +67,21 @@ const hub = (start: { title: string; body: string } | null) => {
       })(),
     [`GET ${HUB}/v1/ideas/id_1/ask`]: answer(() => ({ body: { thread_id: null, computer: null, computers: [] } })),
     [`GET ${HUB}/v1/ideas/id_1/thoughts`]: answer(() => ({ body: { thoughts } })),
+    [`GET ${HUB}/v1/ideas/id_1/sketches`]: answer(() => ({ body: { sketches } })),
+    [`DELETE ${HUB}/v1/ideas/id_1/sketches/ids_1`]: answer(() => {
+      sketches.length = 0;
+      return { body: {} };
+    }),
+    ...Object.fromEntries(
+      [true, false].map((on) => [
+        `${on ? "POST" : "DELETE"} ${HUB}/v1/ideas/id_1/sketches/ids_1/link`,
+        answer(() => {
+          links += on ? 1 : 0;
+          sketches[0]!.link = on ? { url: `https://sketch.test/${links}`, by: ADA, at_ms: ++clock } : null;
+          return { body: sketches[0] };
+        }),
+      ]),
+    ),
     [`GET ${HUB}/v1/ideas/id_1/talks`]: answer(() => ({ body: { talks: [...talks].reverse().map((t) => ({ ...t, body: undefined })) } })),
     [`POST ${HUB}/v1/ideas/id_1/talks`]: (r) =>
       answer(() => {
@@ -95,7 +112,7 @@ const hub = (start: { title: string; body: string } | null) => {
       return { status: 204 };
     });
   }
-  return { network: network as Record<string, Stub>, wordings, talks, thoughts, other: (title: string, body: string) => add(BO, title, body), down: (is: boolean) => (down = is) };
+  return { network: network as Record<string, Stub>, wordings, talks, thoughts, sketches, other: (title: string, body: string) => add(BO, title, body), down: (is: boolean) => (down = is) };
 };
 
 const storage = { "sm.hub": HUB, "sm.session": SESSION };
@@ -262,6 +279,37 @@ test("a save that doesn't get through keeps the words, and says so", async () =>
   await app.press("id:idea-save");
   await app.waitFor("id:idea-text");
   expect(at.wordings.at(-1)!.body).toBe("One. Two.");
+});
+
+test("a sketch opens in the browser while its link is on, and each time it is another link", async () => {
+  const at = hub({ title: "Inbox", body: "One." });
+  const by = { ...ADA, agent: "teumi" };
+  const version = (number: number) => ({ number, title: "The bell", by, created_at_ms: number, url: `https://sketch.test/v${number}` });
+  at.sketches.push({ id: "ids_1", title: "The bell", version: 2, by, updated_at_ms: 2, link: null, versions: [version(2), version(1)] });
+  const app = await start(at.network, "phone");
+  await toIdea(app);
+  await app.waitFor("id:sketch-on-ids_1");
+  await says(app, "Version 2 · by Teumi, for you");
+  // Off, there is nothing to open or to hand on.
+  expect(app.shows("id:sketch-open-ids_1")).toBe(false);
+  await app.press("id:sketch-on-ids_1");
+  await pressWhenThere(app, "id:sketch-open-ids_1");
+  await app.waitUntil(() => app.openedUrls().includes("https://sketch.test/1"));
+  await app.press("id:sketch-earlier-ids_1");
+  await pressWhenThere(app, "id:sketch-open-ids_1-1");
+  await app.waitUntil(() => app.openedUrls().includes("https://sketch.test/v1"));
+  await app.press("id:sketch-copy-ids_1");
+  await says(app, "Copied");
+  await app.press("id:sketch-off-ids_1");
+  await pressWhenThere(app, "id:sketch-on-ids_1");
+  await pressWhenThere(app, "id:sketch-open-ids_1");
+  await app.waitUntil(() => app.openedUrls().includes("https://sketch.test/2"));
+  // Deleting it asks first.
+  await app.press("id:sketch-delete-ids_1");
+  await app.waitFor("id:idea-dialog");
+  expect(at.sketches.length).toBe(1);
+  await app.press("id:idea-dialog-yes");
+  await app.waitUntil(() => !app.shows("id:sketch-ids_1"));
 });
 
 test("deleting asks first: a wording, a talk, then the idea", async () => {

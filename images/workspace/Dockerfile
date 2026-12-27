@@ -58,6 +58,7 @@ RUN groupadd --system harness \
  && useradd --create-home --home-dir /home/runner --shell /bin/bash runner \
  && useradd --create-home --home-dir /home/harness --gid harness --shell /bin/bash harness \
  && install -d -o runner -g runner -m 0700 /home/runner/.sm \
+ && install -d -o runner -g runner -m 0755 /var/lib/laelaps \
  && install -d -o harness -g harness -m 0755 /workspace \
  && install -d -o harness -g harness -m 0700 /home/harness/.claude \
  && install -d -o harness -g harness -m 0700 /home/harness/.codex /home/harness/.omp \
@@ -103,8 +104,8 @@ RUN cd /opt/adapters \
 # tarball's `teumi-app-tui` needs glibc 2.43, newer than this base's, and the terminal app is not
 # used here. `teumi` needs glibc 2.39 (the base is Debian 13). Its ChatGPT sign-in runs in the
 # workspace terminal (`teumi auth login --provider chatgpt`); nothing here signs in.
-ARG TEUMI_VERSION=0.1.8
-ARG TEUMI_SHA256=8a65947c689e107ea232aa803182f3c66bb7e408169364b5dfb2ec4183f89193
+ARG TEUMI_VERSION=0.1.20
+ARG TEUMI_SHA256=baf61714c0bf249144c21e21b919f2127b310412588acb4f8c8f11258658a425
 RUN work="$(mktemp -d)" \
  && curl -fsSLo "$work/teumi.tar.gz" \
       "https://github.com/howlerops/teumi/releases/download/v${TEUMI_VERSION}/teumi-x86_64-unknown-linux-gnu.tar.gz" \

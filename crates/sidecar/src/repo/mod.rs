@@ -596,6 +596,7 @@ impl Issues for Unreadable {
     }
 }
 
+pub mod instructions;
 pub mod pr;
 
 #[cfg(test)]

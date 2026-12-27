@@ -106,7 +106,7 @@ test("a computer's sm login code is approved from the signed-in app", async () =
   const name = unique("approved");
   await app.type("id:device-name", name);
   await app.press("id:device-approve");
-  await app.waitFor(`text:Approved. ${name} connects in a few seconds.`, { timeout: 15000 });
+  await app.waitFor(`text:Approved. Two steps are left on ${name}: answer y to join, then run this and leave it open:`, { timeout: 15000 });
   const granted = await api("POST", "/v1/devices/token", { body: { device_code: start.body.device_code } });
   expect(granted.status).toBe(200);
   expect(typeof granted.body.credential).toBe("string");

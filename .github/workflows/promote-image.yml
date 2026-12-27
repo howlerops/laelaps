@@ -34,6 +34,9 @@ on:
         description: 'Check it in a throwaway workspace first'
         type: boolean
         default: true
+      deployed_by:
+        description: 'Only versions registered by this ISO time (deploy-workspace sets it); empty for any'
+        default: ''
 
 concurrency:
   group: promote-image
@@ -71,7 +74,7 @@ jobs:
           WANT: ${{ inputs.tag }}
           # Only versions registered before the deploy that triggered this run began: their
           # images were in the registry when it collected digests, so production can start them.
-          DEPLOYED_BY: ${{ github.event.workflow_run.run_started_at }}
+          DEPLOYED_BY: ${{ inputs.deployed_by || github.event.workflow_run.run_started_at }}
           CHECK: ${{ github.event_name == 'workflow_dispatch' && inputs.check == false && 'false' || 'true' }}
         run: bash scripts/promote-image.sh pick
   check:
