@@ -118,7 +118,8 @@ impl<D: Db> Writer<'_, D> {
             }
         }
         // The same key under another idea is another detour, and none is ever a plain idea's retry. A late
-        // retry changes nothing that became of it since: the two may have been swapped.
+        // retry changes nothing that became of it since: this idea may be a detour of it by now, or of
+        // one that is, and a ring of them would be on nobody's page.
         let key = key.map(|key| super::derived("detour", &[id, key]));
         let made = self
             .create(key.as_deref(), body)
@@ -129,7 +130,9 @@ impl<D: Db> Writer<'_, D> {
             })?;
         let sql = "INSERT INTO idea_detours (idea_id, of_id, thought_id, user_id, created_at_ms) \
              SELECT ?1, ?2, ?3, ?4, ?5 WHERE NOT EXISTS \
-             (SELECT 1 FROM idea_detours WHERE idea_id = ?2 AND of_id = ?1) ON CONFLICT DO NOTHING";
+             (WITH RECURSIVE up (id) AS (SELECT ?2 UNION \
+             SELECT d.of_id FROM idea_detours d JOIN up ON d.idea_id = up.id) \
+             SELECT 1 FROM up WHERE id = ?1) ON CONFLICT DO NOTHING";
         let params = [
             made["id"].as_str().unwrap_or_default().into(),
             id.into(),
@@ -223,9 +226,10 @@ impl<D: Db> Writer<'_, D> {
         self.db.execute(sql, &params).await.map_err(failed)
     }
 
-    /// `POST /v1/ideas/{id}/detour/back` (`{words}`): puts words of the detour at the end of the page it
-    /// went off from, with a link to it, and marks it as brought back. Answers that idea. The same words
-    /// again right after change nothing, so a retry is safe.
+    /// `POST /v1/ideas/{id}/detour/back` (`{words, of?}`): puts words of the detour at the end of the page
+    /// it went off from, with a link to it, and marks it as brought back. Answers that idea. `of` is the
+    /// one the person saw: `409` when it is another by now. The same words again right after change
+    /// nothing, so a retry is safe.
     pub async fn bring_back(
         &self,
         id: &str,
@@ -233,9 +237,15 @@ impl<D: Db> Writer<'_, D> {
         body: &Map<String, Value>,
     ) -> Result<Value, ApiError> {
         let of = self.off_from(id).await?;
-        // An idea of its own stays one, whatever is taken from it.
-        let own = of["state"] == "own";
         let of = of["id"].as_str().unwrap_or_default();
+        let seen = body.get("of").and_then(Value::as_str);
+        if seen.is_some_and(|seen| seen != of) {
+            return Err(ApiError::new(
+                409,
+                "conflict",
+                "this detour is on another page by now; look again",
+            ));
+        }
         let back = body.get("words").and_then(Value::as_str).unwrap_or("");
         let back = back.trim_matches(['\n', '\r']);
         if back.trim().is_empty() {
@@ -264,11 +274,7 @@ impl<D: Db> Writer<'_, D> {
                 self.next(of, base, &title, &page, agent).await?
             };
             if let Some(saved) = saved {
-                if !own {
-                    let state = json!({ "state": "back" });
-                    self.settle(id, state.as_object().ok_or_else(no_such_idea)?)
-                        .await?;
-                }
+                self.came_back(id, of).await?;
                 return Ok(saved);
             }
         }
@@ -277,5 +283,23 @@ impl<D: Db> Writer<'_, D> {
             "conflict",
             "somebody is saving that page right now; try again",
         ))
+    }
+
+    /// Marks a detour as brought back. One that is an idea of its own by now stays one, whatever is taken
+    /// from it, and one that was moved meanwhile stays as it is.
+    async fn came_back(&self, id: &str, of: &str) -> Result<(), ApiError> {
+        let sql = "UPDATE idea_detours SET state = 'back', state_by = ?3, state_at_ms = ?4 \
+             WHERE idea_id = ?1 AND of_id = ?2 AND state NOT IN ('back', 'own')";
+        let params = [
+            id.into(),
+            of.into(),
+            self.caller.user_id.as_str().into(),
+            self.now_ms.into(),
+        ];
+        if self.db.execute(sql, &params).await.map_err(failed)? > 0 {
+            let detail = json!({ "state": "back", "of": of });
+            self.audit("idea.detour", id, detail).await?;
+        }
+        Ok(())
     }
 }

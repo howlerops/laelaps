@@ -207,6 +207,9 @@ test("a page's parts are its paragraphs, with a list and a code block whole", ()
   expect(partsOf("# One\n\nTwo\nmore\n\n\n- a\n- b\n\n```\nx\n\ny\n```\nend\n")).toEqual(["# One", "Two\nmore", "- a\n- b", "```\nx\n\ny\n```\nend"]);
   expect(partsOf(" \n\n")).toEqual([]);
   expect(partsOf("1. one\n\n   ```\n   a\n\n   b\n   ```\n\n   more\n\n2. two\n\nend")).toEqual(["1. one\n\n   ```\n   a\n\n   b\n   ```\n\n   more", "2. two", "end"]);
+  expect(partsOf("Intro\n\n> ```\n> a\n> ```\n\nTwo\n\nend")).toEqual(["Intro", "> ```\n> a\n> ```", "Two", "end"]);
+  expect(partsOf("> ```\n> a\n\nTwo")).toEqual(["> ```\n> a", "Two"]);
+  expect(partsOf("```\n> ```\n\na\n```\n\nTwo")).toEqual(["```\n> ```\n\na\n```", "Two"]);
   expect(partsOf("Say ```x``` here\n\nb")).toEqual(["Say ```x``` here", "b"]);
   expect(partsOf("~~~~\na\n~~~\n\nb")).toEqual(["~~~~\na\n~~~\n\nb"]);
 });
