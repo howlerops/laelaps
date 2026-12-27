@@ -763,7 +763,7 @@ fn a_talks_row_never_changes_but_to_lose_its_words() {
 }
 
 /// A task of `by`'s about the world's idea.
-fn task(w: &World, by: &Principal, thread_id: &str) {
+pub(super) fn task(w: &World, by: &Principal, thread_id: &str) {
     w.db.exec(&format!(
         "INSERT INTO idea_threads (thread_id, idea_id, user_id, created_at_ms) \
          VALUES ('{thread_id}', '{}', '{}', {T0});",
@@ -772,7 +772,12 @@ fn task(w: &World, by: &Principal, thread_id: &str) {
 }
 
 /// What a tool of a task answers the agent.
-fn tool(w: &World, thread_id: &str, name: &str, args: Value) -> Result<String, ApiError> {
+pub(super) fn tool(
+    w: &World,
+    thread_id: &str,
+    name: &str,
+    args: Value,
+) -> Result<String, ApiError> {
     let grant = block_on(agent::grant(&w.db, "org_1", thread_id))?;
     let call = agent::Call {
         name,

@@ -5,6 +5,8 @@
 import type { JSX } from "nsh";
 import { Canvas, Image, platform, Text, View } from "nsh";
 import { Button as BaseButton, Tooltip } from "nsh/base";
+import { offered } from "../actions";
+import type { ActionId } from "../actionList";
 import attach from "../icons/attach.svg";
 import back from "../icons/back.svg";
 import chevron from "../icons/chevron.svg";
@@ -73,9 +75,14 @@ const SIZE: Record<Size, string> = {
   md: "h-9 px-4 text-body",
   lg: "h-11 px-5 text-body",
 };
+const FOCUS_ROW = "focus-visible:outline-2 focus-visible:outline-ring";
 const FOCUS = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 
 export type ButtonProps = {
+  /** What it does, from the shared list (ui/actionList.ts): the palette and its keys then do it too. */
+  action?: ActionId;
+  /** Which thing it does it to, where the page has several. */
+  about?: string;
   label?: string;
   children?: JSX.Element;
   variant?: Variant;
@@ -95,6 +102,7 @@ export type ButtonProps = {
 };
 
 export function Button(props: ButtonProps) {
+  offered(props);
   const variant = () => props.variant ?? "secondary";
   const onInk = () => variant() === "primary" || variant() === "destructive";
   return (
@@ -128,9 +136,27 @@ export function Button(props: ButtonProps) {
   );
 }
 
+/** A row or a box that is one button: it draws itself, and offers its action like a `Button`. */
+export function RowButton(props: { action: ActionId; about?: string; testID?: string; accessibilityLabel?: string; disabled?: boolean; class?: string; onPress: () => void; children: JSX.Element }) {
+  offered(props);
+  return (
+    <BaseButton testID={props.testID} disabled={props.disabled} accessibilityLabel={props.accessibilityLabel} onPress={props.onPress} class={join(FOCUS_ROW, props.class)}>
+      {props.children}
+    </BaseButton>
+  );
+}
+
+/** An action whose button is not on the screen by itself: an entry of a menu that opens. */
+export function Offer(props: { action: ActionId; about?: string; run: () => void }) {
+  offered({ action: props.action, about: props.about, onPress: () => props.run() });
+  return null;
+}
+
 /** A 28 px square ghost button with one icon (44 px round with `large`); its label is the tooltip on
  * desktops and what screen readers say. */
 export function IconButton(props: {
+  action?: ActionId;
+  about?: string;
   icon: IconName;
   label: string;
   testID?: string;
@@ -139,6 +165,7 @@ export function IconButton(props: {
   class?: string;
   large?: boolean;
 }) {
+  offered(props);
   return (
     <BaseButton
       testID={props.testID}
