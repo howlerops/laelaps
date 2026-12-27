@@ -10743,6 +10743,27 @@ items:
       - 'cargo test -p runner --test tunnel_client -- keep_alive'
       - 'cargo test -p sidecar --test bridge -- never_answers_initialize'
     evidence: 'Live wake check on Dec 27 05:06Z (Jacob''s Mac, test model): after the wake the hub resumed the stream and sent the message (seq 2); the runner never acked it, never started a run and sent no refusal; the workspace slept again 66 s after the wake. The same command went down again on a second wake at 05:17Z with the same result. Tests show that a session ending before it reads a message dropped it with no answer, and that only an open run kept a workspace awake.'
+  - id: M1A-017c
+    title: 'Photos and files reach the agent in a cloud workspace: the hub''s own attachment links are fetched through hub.internal'
+    milestone: M1A
+    phase: P4
+    lane: rust
+    owner: worker
+    status: in_progress
+    blocked_on: null
+    deps: [M1A-016, M1A-017a]
+    paths:
+      - 'crates/sidecar/src/bridge/files.rs'
+      - 'crates/sidecar/tests/files.rs'
+      - 'crates/runner/src/server/mod.rs'
+    acceptance:
+      - 'In a sandbox whose hub is http://hub.internal, a file part whose URL is the hub''s own attachment link (/v1/attachments/{org}/{id}?exp&sig, https) is fetched from hub.internal with the same size, type and SHA-256 checks; the hub still checks the signature'
+      - 'Every other link, in a sandbox or not, keeps the https and public-address rules'
+      - 'Live: a photo and a file sent in a cloud task, first message and follow-up, reach the agent'
+    verify:
+      - 'cargo test -p sidecar --test files -- sandbox hubs_own'
+      - 'cargo test -p runner --lib -- file_policy'
+    evidence: 'Jacob''s own test on Dec 27 16:49Z: the follow-up with IMG_6002.png ended at once with RunError attachment "host resolves to a non-public address". A cloud workspace has no open internet and its names resolve to a private address (fd00::), so the hub''s public link could never be fetched there; the attachment tests ran only on a computer with a loopback hub.'
   - id: M4-014e
     title: 'No questions, but a write to AGENTS.md or CLAUDE.md is the person''s to allow, and an unapproved change stays out of the task''s commit'
     milestone: M4

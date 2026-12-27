@@ -93,6 +93,14 @@ pub struct FilePolicy {
     /// `repo::GithubIssues`). [`FilePolicy::default`] takes it from `SSL_CERT_FILE`; a path that
     /// does not exist adds nothing.
     pub ca_file: Option<PathBuf>,
+    /// A cloud workspace's own way to the hub (`http://hub.internal`, M1A-016). Its sandbox has
+    /// no open internet, and its names resolve to private addresses, so the hub's public
+    /// attachment links can never be fetched there (Dec 27 live test: "host resolves to a
+    /// non-public address"). With this set, a link in the hub's own attachment form
+    /// (`/v1/attachments/{org}/{id}?exp&sig`) is fetched from this base instead: only that path,
+    /// still checked by the hub's signature and by the size and SHA-256 checks here. Every
+    /// other link keeps the https and public-address rules. `None` everywhere but a sandbox.
+    pub hub_attachments: Option<Url>,
 }
 
 impl Default for FilePolicy {
@@ -103,6 +111,7 @@ impl Default for FilePolicy {
             insecure_loopback_for_tests: false,
             resolver: None,
             ca_file: std::env::var_os("SSL_CERT_FILE").map(PathBuf::from),
+            hub_attachments: None,
         }
     }
 }
@@ -118,6 +127,7 @@ impl std::fmt::Debug for FilePolicy {
             )
             .field("resolver", &self.resolver.is_some())
             .field("ca_file", &self.ca_file)
+            .field("hub_attachments", &self.hub_attachments)
             .finish()
     }
 }
@@ -316,6 +326,24 @@ pub async fn fetch(name: &str, url: &str, policy: &FilePolicy) -> Result<Vec<u8>
         name: name.to_owned(),
     };
     let parsed = Url::parse(url).map_err(|_| invalid())?;
+    if let Some(internal) = policy
+        .hub_attachments
+        .as_ref()
+        .and_then(|base| hub_attachment_url(&parsed, base))
+    {
+        // The hub's own link, through the workspace's own way to the hub: no lookup and no
+        // proxy, and no redirect, so it cannot lead anywhere else.
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(policy.timeout)
+            .build()
+            .map_err(|error| AttachmentError::Download {
+                name: name.to_owned(),
+                message: error.without_url().to_string(),
+            })?;
+        return download(name, &client, internal, policy).await;
+    }
     match parsed.scheme() {
         "https" => {}
         "http" if policy.insecure_loopback_for_tests => {}
@@ -383,12 +411,49 @@ pub async fn fetch(name: &str, url: &str, policy: &FilePolicy) -> Result<Vec<u8>
         name: name.to_owned(),
         message: error.without_url().to_string(),
     })?;
+    download(name, &client, parsed, policy).await
+}
 
+/// The hub's own attachment link `url` (`https://<hub>/v1/attachments/{org}/{id}?exp=..&sig=..`,
+/// as `hub::attachments` signs it), moved onto `base`; `None` for any other link.
+pub fn hub_attachment_url(url: &Url, base: &Url) -> Option<Url> {
+    if url.scheme() != "https" || url.fragment().is_some() {
+        return None;
+    }
+    let segments: Vec<&str> = url.path_segments()?.collect();
+    let ["v1", "attachments", org, id] = segments.as_slice() else {
+        return None;
+    };
+    let id_like = |s: &str| {
+        !s.is_empty()
+            && s.len() <= 128
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    };
+    if !id_like(org) || !id_like(id) {
+        return None;
+    }
+    let keys: Vec<String> = url.query_pairs().map(|(key, _)| key.into_owned()).collect();
+    if keys.len() != 2 || !keys.iter().any(|k| k == "exp") || !keys.iter().any(|k| k == "sig") {
+        return None;
+    }
+    let mut moved = base.join(&format!("/v1/attachments/{org}/{id}")).ok()?;
+    moved.set_query(url.query());
+    Some(moved)
+}
+
+/// GETs `url` with `client`: a success status and at most `policy.max_bytes` of body.
+async fn download(
+    name: &str,
+    client: &reqwest::Client,
+    url: Url,
+    policy: &FilePolicy,
+) -> Result<Vec<u8>, AttachmentError> {
     let download = |error: reqwest::Error| AttachmentError::Download {
         name: name.to_owned(),
         message: error.without_url().to_string(),
     };
-    let mut response = client.get(parsed.clone()).send().await.map_err(download)?;
+    let mut response = client.get(url).send().await.map_err(download)?;
     let status = response.status();
     if !status.is_success() {
         return Err(AttachmentError::Status {
