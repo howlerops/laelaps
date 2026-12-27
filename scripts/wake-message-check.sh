@@ -30,12 +30,17 @@ trap 'rm -f "$body"' EXIT
 
 # `api METHOD PATH [JSON]`: the HTTP status on stdout, the answer in $body.
 api() {
-  local data=()
-  [[ $# -ge 3 ]] && data=(--data "$3")
-  printf 'header = "authorization: Bearer %s"\n' "$SM_TOKEN" |
-    curl -sS -K - -o "$body" -w '%{http_code}' --max-time 120 -X "$1" \
-      -H 'content-type: application/json' -H "Idempotency-Key: wake-check-$(date +%s%N)" \
-      "${data[@]}" "$HUB_URL$2"
+  # macOS has bash 3.2, where an empty array under `set -u` is an error: no array here.
+  local key="wake-check-$(date +%s)-$RANDOM$RANDOM"
+  if [[ $# -ge 3 ]]; then
+    printf 'header = "authorization: Bearer %s"\n' "$SM_TOKEN" |
+      curl -sS -K - -o "$body" -w '%{http_code}' --max-time 120 -X "$1" \
+        -H 'content-type: application/json' -H "Idempotency-Key: $key" --data "$3" "$HUB_URL$2"
+  else
+    printf 'header = "authorization: Bearer %s"\n' "$SM_TOKEN" |
+      curl -sS -K - -o "$body" -w '%{http_code}' --max-time 120 -X "$1" \
+        -H 'content-type: application/json' -H "Idempotency-Key: $key" "$HUB_URL$2"
+  fi
 }
 fail() { echo "FAIL: $*"; exit 1; }
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
