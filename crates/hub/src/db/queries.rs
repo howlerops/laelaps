@@ -423,6 +423,32 @@ pub async fn claim_thread_host(
     Ok(thread_org(db, thread_id).await?.as_deref() == Some(org_id))
 }
 
+/// `true` when the org's task index marks the thread soft-deleted (`DELETE /v1/threads/{id}`,
+/// M2-010a).
+pub async fn thread_deleted(db: &impl Db, org_id: &str, thread_id: &str) -> Result<bool, DbError> {
+    let rows = db
+        .query(
+            "SELECT 1 AS found FROM tasks \
+             WHERE org_id = ? AND thread_id = ? AND deleted_at IS NOT NULL",
+            &[org_id.into(), thread_id.into()],
+        )
+        .await?;
+    Ok(!rows.is_empty())
+}
+
+/// The org that owns the thread, as [`thread_org`], but `None` once the thread is soft-deleted:
+/// a deleted task is as good as unknown on every route that names it, not only the routes of
+/// `auth::service` (Dec 27: its pull request was still listed after the delete).
+pub async fn live_thread_org(db: &impl Db, thread_id: &str) -> Result<Option<String>, DbError> {
+    let Some(org_id) = thread_org(db, thread_id).await? else {
+        return Ok(None);
+    };
+    if thread_deleted(db, &org_id, thread_id).await? {
+        return Ok(None);
+    }
+    Ok(Some(org_id))
+}
+
 /// The org that owns the thread, if it has a host row.
 pub async fn thread_org(db: &impl Db, thread_id: &str) -> Result<Option<String>, DbError> {
     let rows = db
