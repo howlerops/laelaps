@@ -10757,6 +10757,42 @@ items:
       - 'cargo test -p hub --test workspace_credential'
       - 'sandbox-spike wake-probe on the branch'
     evidence: 'Jacob''s follow-up on Dec 25 19:12Z woke the workspace just-di-a-simple-init and the wake failed 34 s later; the machine credential was revoked and the task stayed Working. wake-probe on the preview Worker with image 2026.12.25-72383781e9ea reproduced it: every backup was made, the wake restored seven folders and failed on the eighth with ENOENT restore /home/harness/.config/laelaps/claude-driven, a folder whose parent the image does not have (claude-driven joined SLEEP_DIRS on Dec 24, M4-009e). So every workspace that has slept since then fails to wake; its backups are intact.'
+  - id: M0-011d
+    title: 'A message to a woken workspace is never lost silently: the runner answers a message its session never read, an agent start that never answers times out, the workspace stays awake while a message is held, and the hold is traced'
+    milestone: M0
+    phase: P4
+    lane: rust
+    owner: worker
+    status: in_progress
+    blocked_on: null
+    deps: [M0-011, M0-011c, M4-014b]
+    paths:
+      - 'crates/runner/src/server/router.rs'
+      - 'crates/runner/src/server/session.rs'
+      - 'crates/runner/src/tunnel/client.rs'
+      - 'crates/sidecar/src/bridge/runtime.rs'
+      - 'crates/protocol/src/tunnel/frame.rs'
+      - 'crates/runner/tests/server_mode.rs'
+      - 'crates/runner/tests/tunnel_client.rs'
+      - 'crates/sidecar/tests/bridge.rs'
+      - 'crates/sidecar/tests/teumi_restart.rs'
+      - 'crates/cli/src/e2e/wake.rs'
+      - 'scripts/wake-message-check.sh'
+      - 'workers/workspace/src/core.ts'
+      - 'workers/workspace/src/types.ts'
+      - 'workers/workspace/test/sleep.test.ts'
+    acceptance:
+      - 'A prompt handed to a session whose bridge ends before reading it gets a command_result (harness_missing, with the reason) and is acked, so the hub ends the task instead of showing it running'
+      - 'The bridge bounds the agent''s initialize by start_timeout and ends with the reason when it passes'
+      - 'A sandbox runner sends keep_alive while it holds a down command it has not finished, for up to 15 minutes, so a woken workspace does not sleep again under a held message'
+      - 'The runner ships command_held, command_released and session_ended audit rows (session_ended with a code, never the error text), so the hub''s trace shows where a held message waits'
+      - 'On a wake, after the restores and before the runner goes on, the Workspace DO gives every restored entry of the runner''s and the agent''s folders back to its user and logs how many (wake_owners)'
+      - 'Live: scripts/wake-message-check.sh passes on the production hub (the second message runs after the wake)'
+    verify:
+      - 'cargo test -p runner --test server_mode -- dies_before_reading files_copied_while'
+      - 'cargo test -p runner --test tunnel_client -- keep_alive'
+      - 'cargo test -p sidecar --test bridge -- never_answers_initialize'
+    evidence: 'Live wake check on Dec 27 05:06Z (Jacob''s Mac, test model): after the wake the hub resumed the stream and sent the message (seq 2); the runner never acked it, never started a run and sent no refusal; the workspace slept again 66 s after the wake. The same command went down again on a second wake at 05:17Z with the same result. Tests show that a session ending before it reads a message dropped it with no answer, and that only an open run kept a workspace awake.'
   - id: M4-014e
     title: 'No questions, but a write to AGENTS.md or CLAUDE.md is the person''s to allow, and an unapproved change stays out of the task''s commit'
     milestone: M4

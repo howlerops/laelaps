@@ -1345,3 +1345,34 @@ async fn a_start_that_never_gets_a_session_fails_the_task_with_start_timeout() {
     assert_eq!(error.code.as_deref(), Some("start_timeout"), "{error:?}");
     assert!(error.message.contains("did not start"), "{error:?}");
 }
+
+/// Dec 27 live run: a woken agent that never answers `initialize` held its bridge for ever, so
+/// the prompt handed to it was never read. Now the start is bounded: the bridge ends with the
+/// reason, and the runner answers what it never read.
+#[tokio::test]
+async fn a_bridge_whose_agent_never_answers_initialize_ends_with_the_reason() {
+    let state = TempDir::new().expect("state dir");
+    let work = TempDir::new().expect("work dir");
+    let (client_io, agent_io) = tokio::io::duplex(1 << 16);
+    // The agent reads and never answers.
+    let (agent_r, agent_w) = tokio::io::split(agent_io);
+    tokio::spawn(async move {
+        let _open = agent_w;
+        let mut lines = BufReader::new(agent_r).lines();
+        while let Ok(Some(_)) = lines.next_line().await {}
+    });
+    let (client_r, client_w) = tokio::io::split(client_io);
+    let mut h = Harness::with_state(client_r, client_w, state.path(), work.path(), |config| {
+        config.start_timeout = Duration::from_millis(300);
+    });
+    h.prompt("th_1", "tk_1", "hello");
+    let error = timeout(STEP, h.bridge)
+        .await
+        .expect("the bridge ends once the start times out")
+        .expect("bridge task")
+        .expect_err("a start that never answers is an error");
+    assert!(
+        error.to_string().contains("did not answer initialize"),
+        "{error}"
+    );
+}
