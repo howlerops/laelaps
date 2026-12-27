@@ -10507,7 +10507,7 @@ items:
     paths:
       - 'crates/hub/src/ideas/cloud.rs'
       - 'crates/hub/src/ideas/ask.rs'
-      - 'crates/hub/migrations/0066_idea_clouds.sql'
+      - 'crates/hub/migrations/0067_idea_clouds.sql'
       - 'ui/screens/Ask.tsx'
       - 'ui/screens/CloudSetup.tsx'
     acceptance:
