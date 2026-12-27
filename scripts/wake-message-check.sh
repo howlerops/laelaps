@@ -45,7 +45,7 @@ row() { jq -c --arg t "$1" '.threads[]? | select(.thread_id == $t) | {status, up
 wait_status() {
   local deadline=$(( $(date +%s) + WAIT_S )) seen=""
   while (( $(date +%s) < deadline )); do
-    if [[ "$(api GET "/v1/threads?limit=100")" == 200 ]]; then
+    if [[ "$(api GET "/v1/threads?machine_id=$machine")" == 200 ]]; then
       seen=$(row "$1")
       if [[ -n "$seen" ]] && [[ "$(jq -r .status <<<"$seen")" == "$2" ]] &&
         [[ ! "$(jq -r .updated_at <<<"$seen")" < "$3" ]]; then
@@ -82,14 +82,20 @@ code=$(api POST /v1/workspaces "$create")
 ws=$(jq -r '.workspace.workspace_id // empty' "$body")
 machine=$(jq -r '.workspace.machine_id // empty' "$body")
 thread=$(jq -r '.thread_id // .workspace.launch_thread_id // empty' "$body")
+# From here on every exit, a failure or Ctrl-C included, stops and deletes this run's workspace,
+# so a rerun after a failure starts clean (each run makes its own, named wake-check-<time>).
+cleanup() {
+  if [[ -n "$ws" ]]; then
+    api DELETE "/v1/workspaces/$ws/runner" >/dev/null || true
+    api DELETE "/v1/workspaces/$ws" >/dev/null || true
+    echo "workspace $ws stopped and deleted${thread:+; thread $thread kept for its events and trace}"
+  fi
+  rm -f "$body"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
 [[ -n "$ws" && -n "$thread" ]] || fail "create gave no workspace or thread: $(jq -c '{kind, launch_error}' "$body")"
 echo "1. workspace $ws, task thread $thread"
-cleanup() {
-  api DELETE "/v1/workspaces/$ws/runner" >/dev/null || true
-  api DELETE "/v1/workspaces/$ws" >/dev/null || true
-  echo "workspace $ws stopped and deleted; thread $thread kept for its events and trace"
-}
-trap 'cleanup; rm -f "$body"' EXIT
 
 wait_status "$thread" done "$started" || fail "the first task did not end"
 echo "1. the first task ended"
