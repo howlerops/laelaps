@@ -351,6 +351,26 @@ pub async fn run_with_file_policy(
     run_with(options, file_policy, None, shutdown).await
 }
 
+/// In a cloud workspace, the base the hub's own attachment links are fetched from: the
+/// workspace's own way to the hub (`http://hub.internal`), because the sandbox cannot reach the
+/// hub's public address (Dec 27 live test). `None` on any other machine, and for any other hub.
+fn sandbox_hub_attachments(mode: crate::host::HostMode, hub: &str) -> Option<reqwest::Url> {
+    if mode != crate::host::HostMode::Sandbox {
+        return None;
+    }
+    // The tunnel's `ws://` form maps to http, as `signin::http_base` maps it.
+    let hub = hub.trim();
+    let http = match (hub.strip_prefix("ws://"), hub.strip_prefix("wss://")) {
+        (Some(rest), _) => format!("http://{rest}"),
+        (_, Some(rest)) => format!("https://{rest}"),
+        _ => hub.to_owned(),
+    };
+    let base = reqwest::Url::parse(&http).ok()?;
+    base.host_str()
+        .is_some_and(|host| host.eq_ignore_ascii_case(crate::host::SANDBOX_HUB_HOST))
+        .then_some(base)
+}
+
 async fn run_with(
     options: Options,
     file_policy: FilePolicy,
@@ -473,6 +493,9 @@ async fn run_with(
     let trust = TrustStore::new(&options.state_dir, &options.home);
     let audit = Audit::new(&options.state_dir);
 
+    let mut file_policy = file_policy;
+    file_policy.hub_attachments = sandbox_hub_attachments(crate::host::mode(), &login.hub);
+
     let launch = options.launch.map(|plan| {
         launch::Launch::new(
             plan.repos_ready,
@@ -530,6 +553,22 @@ mod file_policy_tests {
     #[test]
     fn the_production_policy_refuses_loopback() {
         assert!(!FilePolicy::default().allows_loopback());
+    }
+
+    /// Dec 27 live test: a photo in a cloud workspace failed with "host resolves to a
+    /// non-public address". Only a sandbox whose hub is `hub.internal` fetches the hub's links
+    /// through it; a computer, or any other hub, keeps the public rules.
+    #[test]
+    fn only_a_sandbox_on_hub_internal_fetches_attachments_through_it() {
+        use crate::host::HostMode;
+        let base = super::sandbox_hub_attachments(HostMode::Sandbox, "ws://hub.internal")
+            .expect("a sandbox on hub.internal");
+        assert_eq!(base.as_str(), "http://hub.internal/");
+        assert!(super::sandbox_hub_attachments(HostMode::Local, "ws://hub.internal").is_none());
+        assert!(
+            super::sandbox_hub_attachments(HostMode::Sandbox, "wss://hub.example.com").is_none()
+        );
+        assert!(FilePolicy::default().hub_attachments.is_none());
     }
 
     /// The loopback policy is built only by the `test-support` constructor, so a build without

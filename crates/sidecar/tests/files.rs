@@ -74,6 +74,11 @@ fn reply_for(path: &str) -> Reply {
             location: Some("/notes.txt"),
             ..ok("text/plain", Vec::new())
         },
+        // The hub's own attachment links, as a cloud workspace fetches them (Dec 27).
+        _ if path.starts_with("/v1/attachments/org_1/att_png?exp=1&sig=") => ok("image/png", PNG),
+        _ if path.starts_with("/v1/attachments/org_1/att_txt?exp=1&sig=") => {
+            ok("text/plain", NOTES)
+        }
         _ => Reply {
             status: 404,
             reason: "Not Found",
@@ -761,4 +766,108 @@ fn the_production_policy_takes_its_ca_from_ssl_cert_file() {
         FilePolicy::default().ca_file,
         std::env::var_os("SSL_CERT_FILE").map(std::path::PathBuf::from)
     );
+}
+
+// ---- the hub's own links in a cloud workspace (Dec 27 live test) ------------------------------
+
+/// The production policy of a cloud workspace whose way to the hub is `base`. Names resolve to
+/// the private address a Cloudflare sandbox gives every host, as they did in the live test.
+fn sandbox_policy(base: &str) -> FilePolicy {
+    let private: sidecar::bridge::files::Resolver =
+        Arc::new(|_host: &str, _port: u16| Ok(vec!["fd00::119:1".parse().expect("ip")]));
+    let mut policy = FilePolicy::default();
+    policy.resolver = Some(private);
+    policy.hub_attachments = Some(base.parse().expect("base"));
+    policy
+}
+
+fn hub_link(id: &str) -> String {
+    format!("https://hub.example.com/v1/attachments/org_1/{id}?exp=1&sig=abc123")
+}
+
+#[tokio::test]
+async fn without_its_hub_base_a_sandbox_cannot_fetch_the_hubs_link() {
+    // What Jacob saw: "attachment IMG_6002.png: host resolves to a non-public address".
+    let mut policy = sandbox_policy("http://127.0.0.1:9");
+    policy.hub_attachments = None;
+    let (_dir, ws) = workspace();
+    let parts = [file("IMG_6002.png", "image/png", hub_link("att_png"))];
+    let error = prompt_blocks(&parts, &ws, &policy)
+        .await
+        .expect_err("refused");
+    assert!(
+        matches!(error, AttachmentError::NonPublicAddress { .. }),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn a_sandbox_fetches_a_photo_and_a_file_from_the_hub_through_its_own_way_to_it() {
+    let addr = serve().await;
+    let policy = sandbox_policy(&format!("http://{addr}"));
+    let (dir, ws) = workspace();
+    let parts = [
+        ContentPart::Text {
+            text: "what is in this image?".to_owned(),
+        },
+        file("IMG_6002.png", "image/png", hub_link("att_png")),
+        file("notes.txt", "text/plain", hub_link("att_txt")),
+    ];
+    let blocks = prompt_blocks(&parts, &ws, &policy).await.expect("fetched");
+    assert_eq!(blocks.len(), 3);
+    let image = serde_json::to_value(&blocks[1]).expect("json");
+    assert_eq!(image["type"], "image");
+    assert_eq!(image["data"], STANDARD.encode(PNG));
+    let stored = std::fs::read(attachments_dir(dir.path()).join("notes.txt")).expect("stored");
+    assert_eq!(stored, NOTES.as_bytes());
+}
+
+#[tokio::test]
+async fn a_sandbox_keeps_the_public_address_rule_for_every_other_link() {
+    let addr = serve().await;
+    let policy = sandbox_policy(&format!("http://{addr}"));
+    let (_dir, ws) = workspace();
+    for url in [
+        // Another path on the hub, another query, plain http, and another site.
+        "https://hub.example.com/v1/attachments/org_1/att_png/upload?exp=1&sig=abc123".to_owned(),
+        "https://hub.example.com/v1/attachments/org_1/att_png?exp=1&sig=abc&x=1".to_owned(),
+        "http://hub.example.com/v1/attachments/org_1/att_png?exp=1&sig=abc123".to_owned(),
+        "https://evil.example.com/image.png".to_owned(),
+    ] {
+        let parts = [file("pic.png", "image/png", url.clone())];
+        let error = prompt_blocks(&parts, &ws, &policy)
+            .await
+            .expect_err("refused");
+        assert!(
+            matches!(
+                error,
+                AttachmentError::NonPublicAddress { .. } | AttachmentError::NotHttps { .. }
+            ),
+            "{url}: {error}"
+        );
+    }
+}
+
+#[test]
+fn only_the_hubs_own_link_form_moves_to_the_base() {
+    let base: reqwest::Url = "http://hub.internal".parse().unwrap();
+    let moved =
+        sidecar::bridge::files::hub_attachment_url(&hub_link("att_1").parse().unwrap(), &base)
+            .expect("moved");
+    assert_eq!(
+        moved.as_str(),
+        "http://hub.internal/v1/attachments/org_1/att_1?exp=1&sig=abc123"
+    );
+    for url in [
+        "https://hub.example.com/v1/attachments/org_1?exp=1&sig=a",
+        "https://hub.example.com/v1/attachments/org_1/a/b?exp=1&sig=a",
+        "https://hub.example.com/v1/attachments/org_1/att_1?sig=a",
+        "https://hub.example.com/v1/attachments/org_1/att_1?exp=1&sig=a#x",
+        "https://hub.example.com/v1/attachments/org%2F1/att_1?exp=1&sig=a",
+    ] {
+        assert!(
+            sidecar::bridge::files::hub_attachment_url(&url.parse().unwrap(), &base).is_none(),
+            "{url}"
+        );
+    }
 }
