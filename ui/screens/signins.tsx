@@ -61,8 +61,9 @@ type Read = Signins | "checking" | "unknown";
 /** A plain-words line for a failed or refused call (none for a 401: the app signs in again). */
 export const failure = (error: unknown) => (error instanceof ApiError && error.status === 401 ? "" : workspaceFailure(error));
 
-/** The sign-ins and how to make them, for the page that shows them; `back` is that page. */
-export function useSignins(back: SigninBack, onRepos?: (repos: RepoList) => void) {
+/** The sign-ins and how to make them, for the page that shows them; `back` is that page. `made` is the
+ * machine of the workspace made for the person's ideas, whose copy is never the one to copy. */
+export function useSignins(back: SigninBack, onRepos?: (repos: RepoList) => void, made?: () => string | null | undefined) {
   const returned = pendingSignin;
   pendingSignin = null;
   const { loginFrom } = draft;
@@ -99,23 +100,34 @@ export function useSignins(back: SigninBack, onRepos?: (repos: RepoList) => void
     for (const [id, read] of Object.entries(reads())) if (typeof read === "object") out[id] = read;
     return out;
   };
-  /** Whose sign-ins count here: for ideas no copy, such as the workspace made for them. */
-  const originals = () => (typeof back === "object" ? list().filter((w) => !w.login_from) : list());
+  const forIdeas = typeof back === "object";
+  /** Whose sign-ins count here: for ideas the originals, and copies only where none of those has one. */
+  const originals = () => (forIdeas ? list().filter((w) => !w.login_from) : list());
+  const holds = (id: string) => !!answered()[id]?.claude || !!answered()[id]?.chatgpt;
+  /** For ideas, another workspace of the caller's that holds a sign-in where `id` holds none: there is no
+   * chooser on that page, and nobody signs in twice. */
+  const holder = (id: string) => {
+    if (!forIdeas || holds(id)) return id;
+    const others = ownWorkspaces(list(), me).filter((w) => holds(w.workspace_id) && (!w.machine_id || w.machine_id !== made?.()));
+    return (others.find((w) => !w.login_from) ?? others[0])?.workspace_id ?? id;
+  };
   const home = () => {
     // What copies were made from says which one it is, so they count for that.
     const id = signinHome(list(), me, last(), answered());
-    return !id || originals().some((w) => w.workspace_id === id) ? id : signinHome(originals(), me, last(), answered());
+    return holder(!id || originals().some((w) => w.workspace_id === id) ? id : signinHome(originals(), me, last(), answered()));
   };
   /** Where this workspace's sign-ins come from: the one picked, if still the caller's, else the home. */
   const source = () => {
     const picked = loginFrom();
-    return picked && ownWorkspaces(originals(), me).some((w) => w.workspace_id === picked) ? picked : home();
+    return picked && ownWorkspaces(originals(), me).some((w) => w.workspace_id === picked) ? holder(picked) : home();
   };
   const sourceOf = () => list().find((w) => w.workspace_id === source()) ?? null;
   const sources = () => signinSources(list(), me, source(), answered());
   const stateOf = (kind: SigninKind): SigninState => {
     if (!loaded()) return "checking";
     const id = source();
+    // For ideas, one that is still being read may be the one that has it.
+    if (forIdeas && !holds(id) && Object.values(reads()).includes("checking")) return "checking";
     if (!id) return "off";
     const read = reads()[id];
     if (read === undefined || read === "checking") return "checking";

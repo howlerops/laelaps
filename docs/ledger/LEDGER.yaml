@@ -10501,8 +10501,8 @@ items:
     phase: P4
     lane: rust
     owner: worker
-    status: in_progress
-    blocked_on: 'What it may cost, which the owner decides'
+    status: done
+    blocked_on: null
     deps: [IDEA-005, M4-007b, M1A-010b]
     paths:
       - 'crates/hub/src/ideas/cloud.rs'
@@ -10591,6 +10591,28 @@ items:
       - 'A task reaches the detours of its own idea and what it went off from, and no other idea'
     verify:
       - 'cargo test -p hub --lib detours'
+      - 'cd ui && nsh test tests/ask.test.tsx'
+    evidence: 'CI of the pull request'
+
+  - id: IDEA-039
+    title: 'Asking about an idea in the cloud never asks for a sign-in the person already has'
+    milestone: M7
+    phase: P4
+    lane: ui
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-035]
+    paths:
+      - 'ui/screens/signins.tsx'
+      - 'ui/screens/CloudSetup.tsx'
+      - 'ui/screens/Ask.tsx'
+      - 'ui/tests/ask.test.tsx'
+    acceptance:
+      - 'A sign-in in any workspace of the person is found, and with the first workspace gone the copy a task holds counts too'
+      - 'Nothing is asked while a workspace is still being read'
+      - 'The copy in the cloud computer made for ideas is never the one to copy'
+    verify:
       - 'cd ui && nsh test tests/ask.test.tsx'
     evidence: 'CI of the pull request'
 
