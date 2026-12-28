@@ -11,8 +11,9 @@ const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const SCREENS = ["Ask", "Detours", "Idea", "IdeaFiles", "Ideas", "Moments", "Recorder", "Recordings", "Sketches", "Trash", "Wordings"];
 /** Screens from before the list: their commands are in App.tsx, and they move here one at a time.
  * TaskBox is a part of Home and Files one of Session (M7-019). Repos is a Settings page (M1A-017e).
- * CloudSetup only signs in, which is not on the list. */
-const LATER = ["Approval", "CloudSetup", "Customize", "Device", "Files", "Home", "Machine", "Members", "Mods", "NewTask", "Repos", "Session", "Settings", "Setup", "SignIn", "Starting", "TaskBox", "Terminal", "Workspaces", "signins"];
+ * CloudSetup only signs in, which is not on the list. Context keeps what was agreed per repo (CTX-005),
+ * and its command is in App.tsx. */
+const LATER = ["Approval", "CloudSetup", "Context", "Customize", "Device", "Files", "Home", "Machine", "Members", "Mods", "NewTask", "Repos", "Session", "Settings", "Setup", "SignIn", "Starting", "TaskBox", "Terminal", "Workspaces", "signins"];
 /** They answer what the page just asked, and mean nothing without the question. */
 const ANSWERS = ["idea-dialog-no", "idea-dialog-yes", "purge-${props.what}-no", "purge-${props.what}-yes"];
 
