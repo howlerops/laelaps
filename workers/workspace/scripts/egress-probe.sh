@@ -23,6 +23,11 @@ rpc() {
       -H 'content-type: application/json' --data "$2" "$SM_SPIKE_URL/w/$ws/rpc/$1"
 }
 
+# The answer as JSON: a body that isn't JSON (a platform error page, "error code: 1101") comes back
+# as its first 2000 characters in a string, so the probe still prints one object that says what it got.
+answer() { jq -c '.error // .value // .' "$body" 2>/dev/null || head -c 2000 "$body" | jq -Rs .; }
+asjson() { jq -e . "$body" >/dev/null 2>&1 && cat "$body" || head -c 2000 "$body" | jq -Rs '{error:{code:"not_json",message:.}}'; }
+
 ok=0
 for _ in $(seq 1 60); do
   if [[ "$(rpc status '{}')" == 200 ]]; then ok=$((ok + 1)); else ok=0; fi
@@ -39,12 +44,12 @@ run() {
   cmd=$(jq -nc --arg s "$2" --argjson env "$CAENV" '{cmd:["sh","-c",$s],env:$env}')
   local code
   code=$(rpc exec "$cmd")
-  results+=("$(jq -c --arg name "$1" --arg code "$code" '{case:$name,status:($code|tonumber),exit:(.value.exitCode // null),stdout:((.value.stdout // "")[-3000:]),stderr:((.value.stderr // "")[-3000:]),error:(.error // null)}' "$body")")
+  results+=("$(asjson | jq -c --arg name "$1" --arg code "$code" '{case:$name,status:($code|tonumber),exit:(.value.exitCode // null),stdout:((.value.stdout // "")[-3000:]),stderr:((.value.stderr // "")[-3000:]),error:(.error // null)}')")
 }
 
 start=$(jq -nc --arg image "$DIGEST" --arg inst "$INSTANCE" '{image:$image,instance:$inst,mode:"idle",egress:["api.anthropic.com","github.com"]}')
 startcode=$(rpc start "$start")
-startbody=$(jq -c '.error // .value' "$body")
+startbody=$(answer)
 if [[ "$startcode" == 200 ]]; then
   run agents 'sm --version && teumi --version && claude --version'
   # M7-012e: Teumi's own file tools write in a repo folder with no question (its built-in test
