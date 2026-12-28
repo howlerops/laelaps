@@ -25,6 +25,7 @@ import {
   SidebarRow,
   SidebarSection,
   Title,
+  Trail,
 } from "../components";
 import { modsIn } from "../config/mods";
 import { keyLabel, layout, settings, sidebarHidden } from "../config/ui";
@@ -136,7 +137,10 @@ function Notes() {
     <>
       <If when={listError()}>
         <View testID="list-error" class="gap-0.5 rounded-md bg-raised px-4 py-3">
-          <Text class="text-body font-medium text-foreground max-wide:text-input">{listError()}</Text>
+          <View class="flex-row items-center gap-2">
+            <Text class="shrink text-body font-medium text-foreground max-wide:text-input">{listError()}</Text>
+            <Trail />
+          </View>
           <Text class="text-row text-muted-foreground">{`Your tasks keep running${since()}.`}</Text>
         </View>
       </If>

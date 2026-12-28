@@ -7,7 +7,7 @@
 
 import type { JSX } from "nsh";
 import { cleanup, openUrl, signal, Storage, Text, View } from "nsh";
-import { Button, Meta, StatusDot } from "../components";
+import { Button, Meta, StatusDot, Trail } from "../components";
 import { githubFailure, githubHere, githubNote, githubOffNote, signInOptions, startGithub } from "../github";
 import {
   ApiError,
@@ -324,9 +324,12 @@ export function SigninNotes(props: { of: SigninsOf }) {
   return (
     <>
       <If when={props.of.signinStep()}>
-        <Text testID="signin-progress" class="text-body text-foreground">
-          {props.of.signinStep()}
-        </Text>
+        <View class="flex-row items-center gap-2">
+          <Text testID="signin-progress" class="shrink text-body text-foreground">
+            {props.of.signinStep()}
+          </Text>
+          <Trail />
+        </View>
       </If>
       <If when={props.of.signinMessage()}>
         <Text testID="signin-message" class="text-body text-destructive">

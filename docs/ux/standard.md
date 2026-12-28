@@ -127,6 +127,13 @@ Letter tiles (people) are neutral: a colour here would look like a state.
 - Content measure: detail text at most 760 px wide; forms at most 400 px.
 - Motion: 150 ms ease-out for hover/press/expand; 200 ms for sheets and dialogs; the working
   pulse is 1.2 s. All of it is off when the system asks for reduced motion.
+- **The trail** (`Trail`): what is connecting, waking or starting has the hound's trail after its
+  words, four of its pixels that dim one after another (1.2 s). It adds to the words and never stands
+  for them; there is one on a page at a time (a task that reconnects has it at the foot, not beside
+  its step). A page with nothing to show yet has the hound over it, trotting on the spot by one pixel
+  of its drawing (`OnTheTrail`, from 0.4 s, so a quick page shows none). All of it is gone the moment
+  the thing is there, and a step past its time limit stands still in gold with what is wrong. Under
+  reduced motion the pixels and the hound stand still; a terminal has the words alone.
 - Shadows: only overlays (menu, popover, dialog, toast): `0 8px 24px rgb(0 0 0 / 0.35)` dark,
   `0 8px 24px rgb(0 0 0 / 0.08)` light.
 
@@ -192,6 +199,7 @@ screen. Screens never set raw colours, sizes or radii.
 | `Sidebar`, `SidebarSection`, `SidebarRow` | Tree | mark, title, meta, trailing age; the selected row is `accent`; `you` is the gold bar on a band |
 | `ListGroup`, `ListRow` | View, Button | 44 px rows; `flat` lists sit on the page, `task` rows have no line and no chevron, `you` as above |
 | `StatusDot`, `Pill` | View, Text | §3 vocabulary only |
+| `Trail`, `OnTheTrail` | View | after the words of what is connecting, waking or starting (§4 Motion); rendered only while that lasts |
 | `AppMark`, `MarkStrip` | View | the hound: 16, 32 and 64 px; the strip is its head in one line, at the foot of a task and beside Your computer |
 | `Button` | Button | radius 8; variants `primary` (ink), `secondary` (`raised`), `ghost`, `destructive`; sizes `sm` 28 px, `md` 36 px, `lg` 44 px; full-width inside a gold frame, on New task and on the sign-in card |
 | `IconButton` | Button + Tooltip | 28 px square, ghost; tooltip on desktop |

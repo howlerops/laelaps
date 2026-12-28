@@ -8,7 +8,7 @@
 import { cleanup, effect, signal, Storage, Text, untracked, View } from "nsh";
 import { titleFrom } from "../detours";
 import { lasted } from "../progress";
-import { Button, isWide, Meta, PaneBody, PaneHeader, Transcript } from "../components";
+import { Button, isWide, Meta, PaneBody, PaneHeader, Trail, Transcript } from "../components";
 import { type AgentId, agentLabel, agentSignins, createWorkspace, DEFAULT_AGENT, type SigninKind, startedNote, type WorkspaceBody } from "../hub";
 import { go, LAST_LOGIN_KEY, page, refresh, refreshCloud, workspaceNote } from "../store";
 import { draft, formOf, keepLastTask, type Launching, launchError, launching, nameFrom, resetForm } from "./draft";
@@ -176,11 +176,17 @@ export function Starting() {
           <If when={!unsent()}>
             <GettingReady awake={false} connected={false} agent={agentLabel(task()?.agent ?? DEFAULT_AGENT)} />
           </If>
-          <Text testID="starting-time" class={took() > START_LIMIT_MS ? "text-row text-attention" : "text-meta text-muted-foreground"}>
-            {took() > START_LIMIT_MS
-              ? `${doing()} is taking longer than usual (${lasted(took())}). It keeps going, and the task opens when it's ready.`
-              : `${doing()} · ${lasted(took())}`}
-          </Text>
+          <View class="flex-row items-center gap-2">
+            <Text testID="starting-time" class={took() > START_LIMIT_MS ? "shrink text-row text-attention" : "shrink text-meta text-muted-foreground"}>
+              {took() > START_LIMIT_MS
+                ? `${doing()} is taking longer than usual (${lasted(took())}). It keeps going, and the task opens when it's ready.`
+                : `${doing()} · ${lasted(took())}`}
+            </Text>
+            {/* Once its copy is being made, the steps above have the trail. */}
+            <If when={unsent() && took() <= START_LIMIT_MS}>
+              <Trail />
+            </If>
+          </View>
           <If when={unsent()}>
             <Button
               testID="starting-change"
