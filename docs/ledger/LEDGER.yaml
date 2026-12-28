@@ -10728,6 +10728,35 @@ items:
       - 'cd ui && nsh test tests/ask.test.tsx'
     evidence: 'CI of the pull request'
 
+  - id: IDEA-040
+    title: 'Starting an idea or a cloud task just goes: the words typed are the first message, and what is missing is asked on the way'
+    milestone: M7
+    phase: P4
+    lane: ui
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-039, M7-019]
+    paths:
+      - 'ui/screens/Ideas.tsx'
+      - 'ui/screens/Idea.tsx'
+      - 'ui/screens/Ask.tsx'
+      - 'ui/screens/CloudSetup.tsx'
+      - 'ui/screens/TaskBox.tsx'
+      - 'ui/screens/Starting.tsx'
+      - 'ui/ideas.ts'
+      - 'crates/hub/src/ideas/ask.rs'
+    acceptance:
+      - 'A new idea opens on the conversation with the words sent once, on the connected computer, the one picked last, or else in the cloud'
+      - 'A missing sign-in is the only thing asked before it goes, and the message then goes by itself'
+      - 'The hub tells Teumi it is the start of the idea: it writes a title and the page, and asks one question at most'
+      - 'An empty page has Draft it for me; opening a page sends nothing and starts no cloud computer'
+      - 'A task started with no repo or sign-in asks for it on its own page and goes on; New task opens the box'
+    verify:
+      - 'cd ui && nsh test tests/ask.test.tsx tests/ideas.test.tsx tests/workspace-screens.test.tsx'
+      - 'cargo test -p hub --lib ideas::'
+    evidence: 'Jacob, Dec 28 21:45Z (relayed): "When I start a session I expect it to just go or ask follow up questions". CI of the pull request'
+
   - id: M4-014b
     title: 'A task whose agent does not start in time ends with an error that says so, and the task header never shows its raw id'
     milestone: M4
