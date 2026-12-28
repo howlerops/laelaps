@@ -197,7 +197,7 @@ impl<B: Backend> FleetServer<B> {
             "initialize" => Ok(initialize(&params)),
             "ping" => Ok(json!({})),
             "tools/list" => {
-                let mut all = tools::definitions();
+                let mut all = tools::offered(self.backend.offers_context());
                 if let Some(all) = all.as_array_mut() {
                     all.extend(self.backend.more_tools(caller).await);
                 }
@@ -221,7 +221,7 @@ impl<B: Backend> FleetServer<B> {
             return Err((INVALID_PARAMS, "params.name is required".into()));
         };
         let arguments = params.get("arguments").cloned().unwrap_or(Value::Null);
-        let own = tools::definitions()
+        let own = tools::offered(self.backend.offers_context())
             .as_array()
             .is_some_and(|all| all.iter().any(|t| t["name"] == name));
         if !own {

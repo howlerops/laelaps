@@ -72,6 +72,10 @@ pub fn routes() -> Router<AppState> {
         )
         // A thread's links, its pull requests (M6-001, `github`).
         .route("/v1/threads/{thread_id}/links", any(forward))
+        // Shared context (CTX-001, `context`).
+        .route("/v1/context", any(forward))
+        .route("/v1/context/{*rest}", any(forward))
+        .route("/v1/threads/{thread_id}/context", any(forward))
         // Ideas (IDEA-001, `ideas`).
         .route("/v1/ideas", any(forward))
         .route("/v1/ideas/{*rest}", any(forward))

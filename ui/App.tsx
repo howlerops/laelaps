@@ -31,6 +31,7 @@ import { backFromIdea } from "./detours";
 import { bindKey, keyOf, loadSidePanel, setSidePanel, sidebarHidden, sidePanel } from "./config/ui";
 import { clearSession, hub, load, notice, pageOrigin, session, signOut } from "./hub";
 import { addressTarget } from "./address";
+import { contextOn } from "./context";
 import { ideasOn, loadIdeas } from "./ideas";
 import { clearOutbox, startOutbox } from "./outbox";
 import { disablePush, refreshPush } from "./push";
@@ -48,6 +49,7 @@ import { Session } from "./screens/Session";
 import { Settings } from "./screens/Settings";
 import { Terminal } from "./screens/Terminal";
 import { NewTask } from "./screens/NewTask";
+import { Context, readAsks } from "./screens/Context";
 import { Starting } from "./screens/Starting";
 import { Computer, Setup } from "./screens/Setup";
 import { WorkspacePage, Workspaces } from "./screens/Workspaces";
@@ -72,6 +74,8 @@ const githubLanding = computed(() => {
   return r.name === "github" ? r.params : "";
 });
 const POLL_MS = 5000;
+/** How often the count of suggestions that wait is read. */
+const ASKS_MS = 60_000;
 
 const signOutNow = () => void clearOutbox().then(() => disablePush()).then(forgetProfile).then(resetForm).then(signOut);
 
@@ -123,6 +127,7 @@ function Page() {
   if (r.name === "members") return <Members />;
   if (r.name === "repos") return <Repos />;
   if (r.name === "settings") return <Settings onSignOut={signOutNow} />;
+  if (r.name === "context") return <Context />;
   if (r.name === "ideas") return <Ideas />;
   if (r.name === "idea") return <Idea id={r.id} fresh={r.fresh} ask={r.ask} />;
   if (r.name === "workspaces") return <Workspaces />;
@@ -172,6 +177,9 @@ function SignedIn() {
   void loadIdeas();
   const timer = setInterval(() => void refresh(), POLL_MS);
   cleanup(() => clearInterval(timer));
+  void readAsks();
+  const asksTimer = setInterval(() => void readAsks(), ASKS_MS);
+  cleanup(() => clearInterval(asksTimer));
   const palette = signal(false);
   cleanup(startProfileSync(lifecycle));
   // Bound again whenever the keys change (a profile arrives, the folder is saved).
@@ -223,6 +231,7 @@ function SignedIn() {
     { id: "new-workspace", label: "New task", group: "Actions", keywords: ["cloud", "workspace", "repo", "start"], run: openForm },
     { id: "computer", label: "Your computer", group: "Actions", keywords: ["cloud", "sign in", "claude", "chatgpt", "github"], run: () => go({ name: "computer" }) },
     { id: "workspaces", label: "Task copies", group: "Actions", keywords: ["cloud", "sandbox", "workspaces"], run: () => go({ name: "workspaces" }) },
+    ...(contextOn() ? [{ id: "context", label: "Context", group: "Actions", keywords: ["decisions", "plans", "ideas", "knowledge"], run: () => go({ name: "context" }) }] : []),
     ...(ideasOn() ? [{ id: "ideas", label: "Ideas", group: "Actions", keywords: ["page", "talk", "think"], run: () => go({ name: "ideas" }) }] : []),
     { id: "members", label: "Members", group: "Actions", run: () => go({ name: "members" }) },
     { id: "settings", label: "Settings", group: "Actions", run: () => go({ name: "settings" }) },

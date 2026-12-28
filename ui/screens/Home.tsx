@@ -34,6 +34,7 @@ import { answered, computer, go, isAdmin, isCloudId, listedAt, listError, loaded
 import { Approval } from "./Approval";
 import { openForm } from "./draft";
 import { ModHomeSections, ModTrailing } from "./Mods";
+import { ContextLink } from "./Context";
 import { IdeasLink } from "./Ideas";
 import { computerLine } from "./Setup";
 import { TaskBox } from "./TaskBox";
@@ -259,6 +260,7 @@ export function HomeSidebar(props: { onPalette: () => void; onSignOut: () => voi
       }
       footer={
         <View class="border-t border-sidebar-border">
+          <ContextLink />
           <BaseButton
             testID="computer-open"
             accessibilityLabel={`Your computer. ${computerLine()}`}
@@ -488,6 +490,7 @@ export function PhoneHome(props: { onSignOut: () => void }) {
           <ModHomeSections />
         </View>
       </Scroll>
+      <ContextLink />
       <BaseButton
         testID="computer-open"
         accessibilityLabel={`Your computer. ${computerLine()}`}

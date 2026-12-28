@@ -57,8 +57,9 @@ pub struct Harness {
 ///   installed and Teumi is not (plan rev 7, D1; Teumi first since M4-009f, [`default_found`]).
 /// - teumi (M4-009a): native `teumi acp` (Teumi 0.1.20, the `teumi` binary of the release's
 ///   `teumi-x86_64-unknown-linux-gnu.tar.gz`; howlerops/teumi crates/teumi-cli `Command::Acp`,
-///   "Agent Client Protocol server for editors: JSON-RPC over stdio"). Found from its source, not
-///   yet checked against a running binary.
+///   "Agent Client Protocol server for editors: JSON-RPC over stdio"), checked against the hub by
+///   crates/hub/tests/context_teumi.rs. It takes the session's MCP servers since 0.1.16, and
+///   `--allow` spares the person a question for each read-only search ([`CONTEXT_SEARCH_TOOL`]).
 /// - claude-code (M4-008c): the unmodified `claude` binary itself, which has no ACP mode; the
 ///   runner drives it through `sm claude-acp` ([`crate::claude_code`]) on the cloud workspace
 ///   owner's own Claude sign-in. Offered in a sandbox only ([`discover_in`]): on a person's own
@@ -129,14 +130,16 @@ pub const HARNESSES: &[Harness] = &[
         name: "teumi",
         acp: &[Entry {
             program: "teumi",
-            // Its rules otherwise ask before every tool of an MCP server. These two only read the
-            // idea its own task is about, and the hub answers them for no other (IDEA-003).
+            // Its rules otherwise ask before every tool of an MCP server. The first two only read
+            // the idea its own task is about, and the hub answers them for no other (IDEA-003).
             args: &[
                 "acp",
                 "--allow",
                 "mcp__fleet__idea_read",
                 "--allow",
                 "mcp__fleet__idea_read_talk",
+                "--allow",
+                CONTEXT_SEARCH_TOOL,
             ],
         }],
     },
@@ -148,6 +151,11 @@ pub const HARNESSES: &[Harness] = &[
         }],
     },
 ];
+
+/// The hub's read-only search of what is kept for the task's repos (CTX-004), as Claude Code and
+/// Teumi name a tool of the [`mcp::FLEET_SERVER`]. It asks nobody: it only reads what every task on
+/// the repo may.
+pub const CONTEXT_SEARCH_TOOL: &str = "mcp__fleet__context_search";
 
 /// The harness that runs the unmodified Claude Code on the workspace owner's sign-in (M4-008c).
 pub const CLAUDE_CODE: &str = "claude-code";
