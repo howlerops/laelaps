@@ -16,6 +16,8 @@ export type Route =
   // Settings > Repositories: each repository's CI-file switch (M1A-017e).
   | { name: "repos" }
   | { name: "settings" }
+  // The decisions, plans and ideas kept per project (screens/Context).
+  | { name: "context" }
   // The ideas and one of them (screens/Ideas, Idea); `fresh`: just started, so its page opens for writing.
   // `ask`: back in the conversation about it.
   | { name: "ideas" }

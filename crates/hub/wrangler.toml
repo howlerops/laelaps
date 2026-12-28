@@ -227,6 +227,8 @@ ANDROID_SHA256_CERT_FINGERPRINTS = ""
 # (verification_uri) use it whichever hostname the request came in on. SIGNIN_EMAIL is a Worker
 # secret (`wrangler secret put SIGNIN_EMAIL --env production`), never here.
 HUB_PUBLIC_URL = "https://laelaps.howlerops.com"
+# Shared context (CTX-001, crates/hub/src/context): "1" turns it on, here and on the A2A Worker.
+SHARED_CONTEXT = "1"
 
 [[env.production.send_email]]
 name = "EMAIL"

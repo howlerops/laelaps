@@ -53,7 +53,7 @@ job of `.github/workflows/rust.yml`.
 | Path | What |
 | --- | --- |
 | `App.tsx` | the entry: routes, the shell, sign-in |
-| `screens/` | Home, Session, Approval, Machine, Device (Add a computer), Members, Settings, Customize, Mods, SignIn, TaskBox (the home's box) and NewTask, two views of one form (`draft`, with `signins`), Starting, Files (picked photos and files), Setup (the first visit, Your computer), Workspaces (the task copies, a copy), Terminal (signing in, a copy's programs), Ideas, Idea, Sketches (the web pages on an idea), Ask (the conversation beside an idea), IdeaFiles, Trash (Recently deleted), Wordings (the earlier ones, what changed, undo) |
+| `screens/` | Home, Session, Approval, Machine, Device (Add a computer), Members, Settings, Customize, Mods, SignIn, TaskBox (the home's box) and NewTask, two views of one form (`draft`, with `signins`), Starting, Files (picked photos and files), Setup (the first visit, Your computer), Workspaces (the task copies, a copy), Context (what is kept per repo, its cards and form), Terminal (signing in, a copy's programs), Ideas, Idea, Sketches (the web pages on an idea), Ask (the conversation beside an idea), IdeaFiles, Trash (Recently deleted), Wordings (the earlier ones, what changed, undo) |
 | `components/` | the standard's components: Button, Field, List, Overlay, Shell, Status, Transcript, Type |
 | `hub.ts` | the hub client (client-api.md): requests, the session, the shapes the screens read |
 | `ideas.ts` | the ideas: their requests, and the words a person has not saved yet, kept on the device |
