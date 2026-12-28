@@ -1,0 +1,29 @@
+# Temporary, never merged: one real 45-minute recording on the real Fly.io machine (TALK-004).
+name: talks-try
+on:
+  push:
+    branches: [claude/talks-try]
+permissions:
+  contents: read
+env:
+  APP: laelaps-talks
+  FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+  IMAGE: registry.fly.io/laelaps-talks:try
+jobs:
+  try:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1 # v1
+      - name: Did both lines work?
+        run: |
+          [ -n "$FLY_API_TOKEN" ] || { echo "::error::FLY_API_TOKEN is not set"; exit 1; }
+          flyctl status -a "$APP"
+      - run: docker build -q -f deploy/fly/talks/Dockerfile -t "$IMAGE" .
+      - run: flyctl auth docker && docker push --quiet "$IMAGE"
+      - run: bash try/run.sh
+      - if: always()
+        run: |
+          flyctl machine list -a "$APP" --json | jq -r '.[] | select(.name == "try-45") | .id' | xargs -r -n1 flyctl machine destroy --force -a "$APP"
+          flyctl machine list -a "$APP" --json | jq -r '.[] | [.id, .name, .state] | @tsv'
