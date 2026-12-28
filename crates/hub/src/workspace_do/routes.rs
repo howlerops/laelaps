@@ -63,6 +63,14 @@ pub fn workspace_routes() -> Router<AppState> {
             post(refresh_credentials),
         )
         .route(
+            "/internal/workspaces/{workspace_id}/credentials/push",
+            post(push_credentials),
+        )
+        .route(
+            "/v1/workspaces/{workspace_id}/ci-files",
+            post(allow_ci_files),
+        )
+        .route(
             "/internal/workspaces/{workspace_id}/borrow",
             post(borrow_check),
         )
@@ -157,6 +165,69 @@ async fn keys(env: &AppState) -> Option<crate::secrets::envelope::Keyring> {
 /// The GitHub App as this Worker has it (M6-001b): configured, or why not.
 fn github(env: &AppState) -> Box<dyn crate::github::app::AppTokens> {
     crate::github::app_worker::from_env(env)
+}
+
+/// `POST /internal/workspaces/{id}/credentials/push` (M1A-017f): the outbound handler's ask, before
+/// a push, for a token that may change CI files (`credentials::push_token`). Body: the refresh
+/// grant and `repo`.
+#[worker::send]
+async fn push_credentials(
+    State(env): State<AppState>,
+    Path(workspace_id): Path<String>,
+    req: Request,
+) -> Response {
+    let result = async {
+        let (_, body) = read_body(req).await?;
+        let repo = body
+            .get("repo")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let grant: crate::github::app::RefreshGrant = serde_json::from_value(body)
+            .map_err(|_| ApiError::invalid_request("body must be a refresh grant and a repo"))?;
+        let database = database(&env)?;
+        let db = D1::new(&database);
+        let github = github(&env);
+        crate::credentials::push_token(
+            &db,
+            Some(github.as_ref()),
+            &workspace_id,
+            &grant,
+            &repo,
+            worker::Date::now().as_millis(),
+        )
+        .await
+    }
+    .await;
+    respond(result, StatusCode::OK)
+}
+
+/// `POST /v1/workspaces/{id}/ci-files` `{repo}` (M1A-017f): the owner's yes to one CI change
+/// (`github::ci_files::allow`).
+#[worker::send]
+async fn allow_ci_files(
+    State(env): State<AppState>,
+    Path(workspace_id): Path<String>,
+    req: Request,
+) -> Response {
+    let result = async {
+        let (headers, body) = read_body(req).await?;
+        let database = database(&env)?;
+        let db = D1::new(&database);
+        let caller = caller(&db, &headers).await?;
+        let now = i64::try_from(worker::Date::now().as_millis()).unwrap_or(i64::MAX);
+        crate::github::ci_files::allow(
+            &db,
+            &caller,
+            &workspace_id,
+            &body,
+            now,
+            &request_id_of(&headers),
+        )
+        .await
+    }
+    .await;
+    respond(result, StatusCode::OK)
 }
 
 /// `POST /internal/workspaces/{id}/credentials/refresh` (M6-001b): the outbound handler's ask for

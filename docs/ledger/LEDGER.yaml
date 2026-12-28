@@ -10898,6 +10898,41 @@ items:
       - 'cargo test -p hub --test github_app'
     evidence: 'Jacob 2026-12-27: "As long as we follow repo admin rules it should be fine. E.g. another person not in the laelaps repo won''t be able to edit it right? Only admins and repo editors?" Before: creation checked the creator''s push access (github::accounts::push_check) and guard_thread kept new threads on a signed-in workspace to its owner, but authorize_thread checked only the role and the org on an existing thread, and push access was never checked again. Checks: cargo fmt, clippy -D warnings; hub lib 574 and every non-live hub test passed; hub and a2a-worker wasm32 check clean.'
 
+  - id: M1A-017f
+    title: 'Where a repository''s CI-file switch is off, the workspace''s owner can allow one CI change from the task page: one workspace, one repository, one hour, that push alone'
+    milestone: M1a
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M1A-017d, M1A-017e]
+    paths:
+      - 'crates/hub/migrations/0068_ci_file_grants.sql'
+      - 'crates/hub/src/db/mod.rs'
+      - 'crates/hub/src/github/ci_files.rs'
+      - 'crates/hub/src/credentials/mod.rs'
+      - 'crates/hub/src/workspace_do/routes.rs'
+      - 'crates/hub/src/a2a/forward.rs'
+      - 'crates/hub/tests/github_app.rs'
+      - 'workers/workspace/src/outbound.ts'
+      - 'workers/workspace/src/index.ts'
+      - 'workers/workspace/test/ci-push.test.ts'
+      - 'ui/transcript.ts'
+      - 'ui/screens/Session.tsx'
+      - 'ui/tests/ci-allow.test.ts'
+      - 'docs/ops/github-app.md'
+    acceptance:
+      - 'A task whose last push GitHub refused for a CI file (pr_failed code ci_files) shows Allow and push; nothing is pushed until it is pressed'
+      - 'POST /v1/workspaces/{id}/ci-files {repo}: only the workspace''s owner, only one of its repos; where the switch is on it answers needed false (the App lacks the permission) and records nothing; otherwise it records a yes for that workspace and repository for an hour (ci_file_grants, source card), audited repo.ci_files_allow'
+      - 'Before a push to github.com the outbound handler asks the hub (/internal/workspaces/{id}/credentials/push, the refresh grant''s check) for a token that may change CI files; the hub gives one, for that one repository, only while such a yes holds; it is used for that push and never kept; with none the push goes with the usual token'
+      - 'After the yes the page runs the task once more with a fixed message, and the pull request step pushes the commit the refusal left in the workspace'
+    verify:
+      - 'cargo test -p hub --test github_app'
+      - 'cd workers/workspace && npx vitest run test/ci-push.test.ts'
+      - 'ui/tests/ci-allow.test.ts (CI)'
+    evidence: 'Jacob 2026-12-27 17:04Z: "I think too if we ask it too or it gets permission we should allow it". The button is the first source of a yes (ci_file_grants.source = card); a second, the person''s own message asking for it, can be added beside it once Jacob says whether the button alone is enough (telling a clear ask from a mention of CI in the text is not reliable).'
+
   - id: M4-014e
     title: 'No questions, but a write to AGENTS.md or CLAUDE.md is the person''s to allow, and an unapproved change stays out of the task''s commit'
     milestone: M4

@@ -15,6 +15,11 @@
 //! | ------------------------------------ | ------------------------------------------ |
 //! | `GET /v1/github/repo-settings`       | viewer: the repos turned off, the gaps     |
 //! | `PUT /v1/github/repo-settings/{owner}/{name}` | owner or admin, and a GitHub admin of the repo: `{"ci_files": bool}` |
+//! | `POST /v1/workspaces/{id}/ci-files`   | the workspace's owner: `{"repo": "o/n"}`, a yes to one CI change |
+//!
+//! Where the switch is off, the workspace's owner can still allow one CI change from the task page
+//! (M1A-017f, [`allow`]): it holds for that workspace and repository, for an hour, and only the
+//! next push gets a token with `workflows` ([`crate::credentials::push_token`]).
 
 use serde_json::{Value, json};
 
@@ -192,6 +197,121 @@ pub async fn put(
     )
     .await?;
     Ok(json!({ "repo": repo, "ci_files": on }))
+}
+
+/// How long a yes to a CI change holds ([`allow`]).
+pub const GRANT_MS: i64 = 60 * 60 * 1000;
+
+/// Where a yes to a CI change came from: the button on the task page. A second source (the
+/// person's own message asking for it) can be added beside it.
+pub const FROM_CARD: &str = "card";
+
+/// `POST /v1/workspaces/{id}/ci-files` `{"repo": "owner/name"}` (M1A-017f): the workspace's owner
+/// allows one CI change in a repository whose switch is off, for this workspace and an hour.
+/// `{repo, needed: false}` when the switch is on (the push failed for the App's missing
+/// permission instead); `{repo, needed: true, expires_at_ms}` otherwise. Audited
+/// `repo.ci_files_allow`.
+pub async fn allow(
+    db: &impl Db,
+    caller: &Principal,
+    workspace_id: &str,
+    body: &Value,
+    now_ms: i64,
+    request_id: &str,
+) -> Result<Value, ApiError> {
+    caller.require(Role::Member)?;
+    let full = body.get("repo").and_then(Value::as_str).unwrap_or_default();
+    let repo = full
+        .split_once('/')
+        .and_then(|(owner, name)| repo_key(owner, name))
+        .ok_or_else(|| ApiError::invalid_request("repo must be owner/name"))?;
+    let org_id = caller.org_id.as_str();
+    let rows = db
+        .query(
+            "SELECT owner_user_id FROM workspaces WHERE id = ? AND org_id = ? AND kind = 'cloud' \
+             AND status != 'archived'",
+            &[workspace_id.into(), org_id.into()],
+        )
+        .await
+        .map_err(db_error)?;
+    let Some(row) = rows.first() else {
+        return Err(ApiError::not_found("no such workspace"));
+    };
+    if row.get("owner_user_id").and_then(Value::as_str) != Some(caller.user_id.as_str()) {
+        return Err(ApiError::new(
+            403,
+            "forbidden",
+            "only the workspace's owner can allow a CI change there",
+        ));
+    }
+    let bound = crate::credentials::workspace_repos(db, org_id, workspace_id).await?;
+    if !bound.iter().any(|r| r.eq_ignore_ascii_case(&repo)) {
+        return Err(ApiError::not_found(format!(
+            "the workspace has no GitHub access to {repo}"
+        )));
+    }
+    let off = off_repos(db, org_id).await?;
+    if off.iter().all(|r| *r != repo) {
+        return Ok(json!({ "repo": repo, "needed": false }));
+    }
+    let expires = now_ms.saturating_add(GRANT_MS);
+    db.execute(
+        "INSERT INTO ci_file_grants (org_id, workspace_id, repo, source, granted_by, \
+         expires_at_ms) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (org_id, workspace_id, repo) \
+         DO UPDATE SET source = excluded.source, granted_by = excluded.granted_by, \
+         expires_at_ms = excluded.expires_at_ms",
+        &[
+            org_id.into(),
+            workspace_id.into(),
+            repo.as_str().into(),
+            FROM_CARD.into(),
+            caller.user_id.as_str().into(),
+            Param::Int(expires),
+        ],
+    )
+    .await
+    .map_err(db_error)?;
+    audit::record(
+        db,
+        &Event::by(
+            caller,
+            "repo.ci_files_allow",
+            "repo",
+            &repo,
+            request_id,
+            json!({ "workspace_id": workspace_id, "source": FROM_CARD, "expires_at_ms": expires }),
+        ),
+    )
+    .await?;
+    Ok(json!({ "repo": repo, "needed": true, "expires_at_ms": expires }))
+}
+
+/// Whether a yes to a CI change in `repo` (`owner/name`) holds for `workspace_id` now.
+pub async fn granted(
+    db: &impl Db,
+    org_id: &str,
+    workspace_id: &str,
+    repo: &str,
+    now_ms: u64,
+) -> Result<bool, ApiError> {
+    let rows = db
+        .query(
+            "SELECT expires_at_ms FROM ci_file_grants WHERE org_id = ? AND workspace_id = ? \
+             AND repo = ?",
+            &[
+                org_id.into(),
+                workspace_id.into(),
+                repo.to_ascii_lowercase().as_str().into(),
+            ],
+        )
+        .await
+        .map_err(db_error)?;
+    let now = i64::try_from(now_ms).unwrap_or(i64::MAX);
+    Ok(rows
+        .first()
+        .and_then(|row| row.get("expires_at_ms"))
+        .and_then(Value::as_i64)
+        .is_some_and(|expires| now < expires))
 }
 
 #[cfg(test)]

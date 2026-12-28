@@ -32,6 +32,8 @@ export type Item = {
   name?: string;
   /** A user message's file names. */
   files?: string[];
+  /** Why a repo's push failed, when it says (`pr_failed` code: `ci_files`). */
+  code?: string;
   /** A tool call's kind (ACP: read, edit, delete, move, search, execute, think, fetch, other). */
   toolKind?: string;
   /** A tool call's arguments (ToolCallArgs.raw_input): the command of an `execute`, an edit's path. */
@@ -202,7 +204,7 @@ function prFailedText(repo: string, value: E): string {
   if (str(value.code) === "ci_files") {
     const branch = str(value.branch);
     const saved = branch ? `on its branch ${branch}` : "in its branch";
-    return `GitHub didn't let Laelaps change CI files (.github/workflows) in ${repo}, so nothing was pushed. The work is saved in this task's copy ${saved}. To push the rest, ask the agent to take the CI file out of its commit.`;
+    return `GitHub didn't let Laelaps change CI files (.github/workflows) in ${repo}, so nothing was pushed. The work is saved in this task's copy ${saved}. You can allow this CI change below, or ask the agent to take the CI file out of its commit.`;
   }
   return `Couldn't push to ${repo} or open its pull request: ${str(value.reason) ?? "unknown error"}`;
 }
@@ -215,6 +217,27 @@ export function notPushed(t: Transcript): string | undefined {
   const failed = t.items.find((item) => item.kind === "note" && item.id.startsWith("note:pr:") && item.status === "error" && (item.seq ?? 0) > (run.seq ?? 0));
   return failed ? (failed.key?.split(":")[1] ?? "the repo") : undefined;
 }
+
+/** The repo whose push the last run's GitHub refused for a CI file (M1A-017f), if any: the page
+ * offers to allow that one change and push again. */
+export function ciRefused(t: Transcript): string | undefined {
+  const run = t.items.filter((item) => item.kind === "run").at(-1);
+  if (!run) return undefined;
+  const failed = t.items.find(
+    (item) => item.kind === "note" && item.id.startsWith("note:pr:") && item.code === "ci_files" && (item.seq ?? 0) > (run.seq ?? 0),
+  );
+  return failed ? failed.key?.split(":")[1] : undefined;
+}
+
+/** What the page says after a press of Allow this CI change (M1A-017f), from the hub's answer. */
+export function ciAllowNote(answer: { needed?: unknown } | null | undefined): string {
+  return answer?.needed === false
+    ? "This repository already lets agents change CI files. GitHub refused because the Laelaps GitHub App doesn't have the Workflows permission yet: see Settings > Repositories."
+    : "Allowed for this repository for an hour. Pushing again…";
+}
+
+/** The message that runs the task again so its work is pushed, once a CI change is allowed. */
+export const PUSH_AGAIN = "The CI change is allowed now. Don't change anything else: your work will be pushed again.";
 
 /** An agent may number its steps from one again for every question (Teumi does): the step of an earlier
  * question that has this id keeps what it did under a name of its own, and the new one starts clean. */
@@ -439,7 +462,7 @@ export function apply(t: Transcript, env: Envelope): boolean {
       const value = (e.value ?? {}) as E;
       const repo = str(value.repo) ?? "the repo";
       if (e.name === "pr_unchanged") upsert(t, "note", `pr:${repo}:${env.seq}`, env, { text: `No files changed in ${repo}, so there's no pull request.` });
-      if (e.name === "pr_failed") upsert(t, "note", `pr:${repo}:${env.seq}`, env, { text: prFailedText(repo, value), status: "error" });
+      if (e.name === "pr_failed") upsert(t, "note", `pr:${repo}:${env.seq}`, env, { text: prFailedText(repo, value), status: "error", ...(str(value.code) ? { code: str(value.code) } : {}) });
       // M1A-018c: the agent asked something Laelaps could not read; its step got a no.
       if (e.name === "question_withdrawn") {
         upsert(t, "note", `withdrawn:${env.seq}`, env, {

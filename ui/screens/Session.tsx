@@ -14,7 +14,7 @@ import { agentLabel, AGENTS, ApiError, archiveWorkspace, newId, request, session
 import { currentStep, lasted, type Step } from "../progress";
 import { attachments } from "../attachments";
 import { enqueue, flushOutbox, outbox, removeEntry, retryEntry } from "../outbox";
-import { apply, changedFiles, empty, type Envelope, failureOf, type Item, notPushed, pendingTasks, stepWords, type Transcript as Model } from "../transcript";
+import { apply, changedFiles, ciAllowNote, ciRefused, empty, type Envelope, failureOf, type Item, notPushed, pendingTasks, PUSH_AGAIN, stepWords, type Transcript as Model } from "../transcript";
 import { answered, cloud, go, isAdmin, isCloudId, machineName, machineOf, refresh, refreshCloud, threads, workspaceOf } from "../store";
 import { Approval, detailOf } from "./Approval";
 import { openTaskLike } from "./draft";
@@ -166,6 +166,24 @@ export function Session(props: { id: string }) {
     await post(parts, preview);
   };
   effect(() => bindKey("session.send", () => void send(), { when: "always" }));
+  // ---- a CI change GitHub refused (M1A-017f) ------------------------------------------------------
+  const ciNote = signal("");
+  const ciBusy = signal(false);
+  const allowCi = async () => {
+    const repo = ciRefused(model());
+    const ws = workspace();
+    if (!repo || !ws) return;
+    ciBusy.set(true);
+    ciNote.set("");
+    try {
+      const answer = await request<{ needed?: unknown }>("POST", `/v1/workspaces/${encodeURIComponent(ws.workspace_id)}/ci-files`, { body: { repo } });
+      ciNote.set(ciAllowNote(answer));
+      if (answer?.needed !== false) await post([{ type: "text", text: PUSH_AGAIN }], PUSH_AGAIN);
+    } catch (error) {
+      ciNote.set(error instanceof ApiError && error.status === 403 ? "Only the workspace's owner can allow this." : "That didn't go through. Try again.");
+    }
+    ciBusy.set(false);
+  };
   // ---- delete (M4-015a) -------------------------------------------------------------------------
   const deleting = signal(false);
   const deleteBusy = signal(false);
@@ -491,6 +509,24 @@ export function Session(props: { id: string }) {
                   <View class="flex-row flex-wrap gap-2">
                     <Button testID="signed-out-signin" variant="primary" label="Sign in again" onPress={() => go({ name: "computer" })} />
                     <Button testID="signed-out-again" label="Start this task again" onPress={startAgain} />
+                  </View>
+                </View>
+              </If>
+              <If when={!!ciRefused(model()) && !!workspace() && !running()}>
+                <View testID="ci-allow" class="gap-3 rounded-md border-2 border-attention p-4">
+                  <View class="gap-1">
+                    <Text class="text-body font-semibold text-foreground max-wide:text-input">{`Allow this CI change in ${ciRefused(model()) ?? ""}?`}</Text>
+                    <Text class="text-row leading-[1.45] text-muted-foreground">
+                      CI files run on GitHub with the repository's saved keys in reach. Allowing it lets this task push its CI change in the next hour, and runs the task once more to push. Nothing is pushed until you allow it.
+                    </Text>
+                  </View>
+                  <If when={ciNote()}>
+                    <Text testID="ci-allow-note" class="text-row text-muted-foreground">
+                      {ciNote()}
+                    </Text>
+                  </If>
+                  <View class="flex-row flex-wrap gap-2">
+                    <Button testID="ci-allow-push" variant="primary" label="Allow and push" disabled={ciBusy()} onPress={() => void allowCi()} />
                   </View>
                 </View>
               </If>

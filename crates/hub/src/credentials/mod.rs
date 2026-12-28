@@ -1019,22 +1019,16 @@ pub fn refresh_grant_for<'s>(
     })
 }
 
-/// `POST /internal/workspaces/{id}/credentials/refresh` `{orgId, workspaceId, expiresMs, grant}`
-/// (M6-001b): fresh GitHub App tokens for the workspace's `github_app` bindings, as
-/// `{credentials: [CredentialRule…]}` with `value` and `expiresMs`. Only the Workspace Worker's
-/// outbound handler reaches it (its `A2A` service binding; this Worker has no public URL and the
-/// hub forwards no `/internal` path), and it holds only for a grant that matches the workspace's
-/// sandbox machine credential now (a start or wake since makes a new one), while that credential
-/// is not revoked (a stop) or expired: `403` otherwise. The answer goes to the outbound handler's
-/// memory only; nothing is stored or logged.
-pub async fn refresh(
+/// Whether `grant` holds for `workspace_id` now (M6-001b): the workspace is one of the org's live
+/// cloud workspaces, and the grant matches its sandbox machine credential, which is not revoked.
+/// `403` otherwise; `503` when the GitHub App is not configured.
+async fn check_grant(
     db: &impl Db,
     github: Option<&dyn AppTokens>,
-    access: Option<&dyn crate::github::accounts::RepoAccess>,
     workspace_id: &str,
     grant: &RefreshGrant,
     now_ms: u64,
-) -> Result<Value, ApiError> {
+) -> Result<(), ApiError> {
     let refused = || ApiError::new(403, "forbidden", "the refresh grant does not hold");
     if grant.workspace_id != workspace_id || now_ms >= grant.expires_ms {
         return Err(refused());
@@ -1085,6 +1079,97 @@ pub async fn refresh(
     ) {
         return Err(refused());
     }
+    Ok(())
+}
+
+/// The repos (`owner/name`) the workspace's `github_app` bindings name.
+pub async fn workspace_repos(
+    db: &impl Db,
+    org_id: &str,
+    workspace_id: &str,
+) -> Result<Vec<String>, ApiError> {
+    let mut repos: Vec<String> = Vec::new();
+    for row in bindings_of(db, org_id, workspace_id).await? {
+        if text(&row, "source").map_err(db_error)? != GITHUB_APP {
+            continue;
+        }
+        let id = text(&row, "id").map_err(db_error)?;
+        let host = text(&row, "host").map_err(db_error)?;
+        for prefix in paths_of(&row, &id)? {
+            if let Some((owner, repo)) = github_repo(&host, &prefix) {
+                let full = format!("{owner}/{repo}");
+                if !repos.iter().any(|r| r.eq_ignore_ascii_case(&full)) {
+                    repos.push(full);
+                }
+            }
+        }
+    }
+    Ok(repos)
+}
+
+/// `POST /internal/workspaces/{id}/credentials/push` `{grant…, repo}` (M1A-017f): the outbound
+/// handler's ask, before a push to `repo` on github.com, for a token with the `workflows`
+/// permission. Given only where the repo's CI-file switch is off and the workspace's owner said
+/// yes to a CI change there within the hour ([`crate::github::ci_files::allow`]): then a token for
+/// that one repo, used for that push and never kept. `{value: null}` otherwise, and the push
+/// goes with the workspace's usual token. The same grant check as [`refresh`].
+pub async fn push_token(
+    db: &impl Db,
+    github: Option<&dyn AppTokens>,
+    workspace_id: &str,
+    grant: &RefreshGrant,
+    repo: &str,
+    now_ms: u64,
+) -> Result<Value, ApiError> {
+    check_grant(db, github, workspace_id, grant, now_ms).await?;
+    let org_id = grant.org_id.as_str();
+    let none = || Ok(json!({ "value": null }));
+    let Some(full) = workspace_repos(db, org_id, workspace_id)
+        .await?
+        .into_iter()
+        .find(|r| r.eq_ignore_ascii_case(repo))
+    else {
+        return none();
+    };
+    let Some((owner, name)) = full.split_once('/') else {
+        return none();
+    };
+    let off = crate::github::ci_files::off_repos(db, org_id).await?;
+    if crate::github::ci_files::allowed(&off, owner, name)
+        || !crate::github::ci_files::granted(db, org_id, workspace_id, &full, now_ms).await?
+    {
+        return none();
+    }
+    let Some(github) = github else {
+        return none();
+    };
+    let repos = [name.to_owned()];
+    let (token, has) = github.token_ci(owner, &repos, now_ms, true).await?;
+    crate::github::ci_files::note_grants(db, org_id, &[(owner.to_owned(), has)], now_ms).await?;
+    if !has {
+        return Ok(json!({ "value": null, "missing": crate::github::ci_files::WORKFLOWS }));
+    }
+    Ok(json!({ "value": token.token, "expiresMs": token.expires_ms }))
+}
+
+/// `POST /internal/workspaces/{id}/credentials/refresh` `{orgId, workspaceId, expiresMs, grant}`
+/// (M6-001b): fresh GitHub App tokens for the workspace's `github_app` bindings, as
+/// `{credentials: [CredentialRule…]}` with `value` and `expiresMs`. Only the Workspace Worker's
+/// outbound handler reaches it (its `A2A` service binding; this Worker has no public URL and the
+/// hub forwards no `/internal` path), and it holds only for a grant that matches the workspace's
+/// sandbox machine credential now (a start or wake since makes a new one), while that credential
+/// is not revoked (a stop) or expired: `403` otherwise. The answer goes to the outbound handler's
+/// memory only; nothing is stored or logged.
+pub async fn refresh(
+    db: &impl Db,
+    github: Option<&dyn AppTokens>,
+    access: Option<&dyn crate::github::accounts::RepoAccess>,
+    workspace_id: &str,
+    grant: &RefreshGrant,
+    now_ms: u64,
+) -> Result<Value, ApiError> {
+    check_grant(db, github, workspace_id, grant, now_ms).await?;
+    let org_id = grant.org_id.as_str();
     let rows: Vec<Row> = bindings_of(db, org_id, workspace_id)
         .await?
         .into_iter()

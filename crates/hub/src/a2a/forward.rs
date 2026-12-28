@@ -77,6 +77,8 @@ pub fn routes() -> Router<AppState> {
         .route("/v1/ideas/{*rest}", any(forward))
         // Connected GitHub accounts, their repos and branches (M6-001c, `github::accounts`).
         .route("/v1/github/{*rest}", any(forward))
+        // A yes to one CI change where a repo's switch is off (M1A-017f, `github::ci_files`).
+        .route("/v1/workspaces/{workspace_id}/ci-files", any(forward))
         // Credential bindings (M4-004, `credentials`).
         .route("/v1/workspaces/{workspace_id}/credentials", any(forward))
         .route(
