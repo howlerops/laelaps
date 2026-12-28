@@ -84,11 +84,18 @@ const task = async (status: number) => {
   return app;
 };
 
-test("a task that can't be reached yet says so at its foot, with the trail; a deleted one stands still", async () => {
+test("a task that can't be reached yet has the hound on its trail; a deleted one stands still", async () => {
   const trying = await task(503);
   await trying.waitFor("text:Reconnecting…");
-  expect(trying.count("id:connecting-trail")).toBe((await start()).drawn);
+  // In a terminal the words at the foot stand alone.
+  if ((await start()).drawn) {
+    await trying.waitFor("id:opening");
+    expect(trying.shows("text:Trying to reach this task again")).toBe(true);
+    expect(trying.count("id:trail")).toBe(1);
+  } else expect(trying.count("id:opening")).toBe(0);
   const gone = await task(404);
   await gone.waitFor("text:This task was not found");
-  expect(gone.count("id:connecting-trail")).toBe(0);
+  await gone.wait(600);
+  expect(gone.count("id:opening")).toBe(0);
+  expect(gone.count("id:trail")).toBe(0);
 });
