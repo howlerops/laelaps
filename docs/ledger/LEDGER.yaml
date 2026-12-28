@@ -10933,6 +10933,27 @@ items:
       - 'ui/tests/ci-allow.test.ts (CI)'
     evidence: 'Jacob 2026-12-27 17:04Z: "I think too if we ask it too or it gets permission we should allow it". The button is the first source of a yes (ci_file_grants.source = card); a second, the person''s own message asking for it, can be added beside it once Jacob says whether the button alone is enough (telling a clear ask from a mention of CI in the text is not reliable).'
 
+  - id: M1A-017g
+    title: 'Agents can read their pull request''s CI results: every GitHub App token asks for read on checks, actions and statuses, each only where the installation has it'
+    milestone: M1a
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M1A-017e]
+    paths:
+      - 'crates/hub/src/github/app.rs'
+      - 'crates/hub/tests/github_app.rs'
+      - 'docs/ops/github-app.md'
+    acceptance:
+      - 'A token request adds checks, actions and statuses: read, and workflows: write where wanted, each only where the installation''s permissions (GET /repos/{o}/{r}/installation) list it'
+      - 'One missing permission never takes the others: an installation with workflows but without checks still gives workflows, and the other way round'
+      - 'Where the installation answer lists no permissions, a 422 is retried without the CI reads, then without workflows (keeping the reads), then with neither'
+    verify:
+      - 'cargo test -p hub --test github_app'
+    evidence: 'Coordinator relay 2026-12-28 01:07Z, after Jacob''s step list promised Checks, Actions and Commit statuses read: build the CI reading so Jacob changes the App once with all four.'
+
   - id: M4-014e
     title: 'No questions, but a write to AGENTS.md or CLAUDE.md is the person''s to allow, and an unapproved change stays out of the task''s commit'
     milestone: M4

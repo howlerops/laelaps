@@ -53,6 +53,10 @@ pub const TOKEN_PERMISSIONS: [(&str, &str); 4] = [
     ("issues", "read"),
     ("metadata", "read"),
 ];
+/// The read permissions that let an agent see its pull request's CI results (check runs,
+/// Actions runs and logs, commit statuses), M1A-017g. Each is asked for only when the
+/// installation has it, so an app without them still gives the rest.
+pub const CI_READ_PERMISSIONS: [&str; 3] = ["checks", "actions", "statuses"];
 /// The app JWT's `iat` is set this far back, for clock drift (GitHub's advice).
 pub const JWT_BACKDATE_SECS: u64 = 60;
 /// The app JWT lives this long (GitHub allows at most 10 minutes).
@@ -365,6 +369,11 @@ pub fn token_request_body(repos: &[String]) -> Value {
 
 /// [`token_request_body`], with `workflows: write` too when `workflows` (CI files may change).
 pub fn token_request_body_ci(repos: &[String], workflows: bool) -> Value {
+    token_request_body_with(repos, workflows, &[])
+}
+
+/// [`token_request_body_ci`], with `read` for each of `ci_read` ([`CI_READ_PERMISSIONS`]).
+pub fn token_request_body_with(repos: &[String], workflows: bool, ci_read: &[&str]) -> Value {
     let mut permissions: serde_json::Map<String, Value> = TOKEN_PERMISSIONS
         .iter()
         .map(|(name, level)| ((*name).to_owned(), json!(level)))
@@ -372,7 +381,26 @@ pub fn token_request_body_ci(repos: &[String], workflows: bool) -> Value {
     if workflows {
         permissions.insert("workflows".to_owned(), json!("write"));
     }
+    for name in ci_read {
+        permissions.insert((*name).to_owned(), json!("read"));
+    }
     json!({ "repositories": repos, "permissions": permissions })
+}
+
+/// The optional permissions to ask for, from the installation's `permissions` (`None` when its
+/// answer had none: then all that are wanted): `workflows` only where it is `write`, each of
+/// [`CI_READ_PERMISSIONS`] where it is `read` or `write`.
+pub fn optional_permissions(
+    installed: Option<&serde_json::Map<String, Value>>,
+    workflows: bool,
+) -> (bool, Vec<&'static str>) {
+    let level = |name: &str| installed.map(|p| p.get(name).and_then(Value::as_str));
+    let workflows = workflows && level("workflows").is_none_or(|l| l == Some("write"));
+    let ci_read = CI_READ_PERMISSIONS
+        .into_iter()
+        .filter(|name| level(name).is_none_or(|l| matches!(l, Some("read" | "write"))))
+        .collect();
+    (workflows, ci_read)
 }
 
 /// `YYYY-MM-DDTHH:MM:SSZ` (GitHub's `expires_at`) as ms since the epoch.
@@ -450,6 +478,17 @@ impl<S: Rs256, H: GithubHttp> GithubApp<S, H> {
 
     /// The app's installation that covers `owner/repo`.
     pub async fn installation(&self, jwt: &str, owner: &str, repo: &str) -> Result<u64, ApiError> {
+        Ok(self.installation_with(jwt, owner, repo).await?.0)
+    }
+
+    /// [`GithubApp::installation`], with the permissions it was given (`None` when the answer
+    /// has none).
+    pub async fn installation_with(
+        &self,
+        jwt: &str,
+        owner: &str,
+        repo: &str,
+    ) -> Result<(u64, Option<serde_json::Map<String, Value>>), ApiError> {
         let answer = self
             .call(
                 "GET",
@@ -459,11 +498,19 @@ impl<S: Rs256, H: GithubHttp> GithubApp<S, H> {
             )
             .await?;
         match answer.status {
-            200 => answer
-                .body
-                .get("id")
-                .and_then(Value::as_u64)
-                .ok_or_else(|| upstream("GitHub's installation answer has no id")),
+            200 => {
+                let id = answer
+                    .body
+                    .get("id")
+                    .and_then(Value::as_u64)
+                    .ok_or_else(|| upstream("GitHub's installation answer has no id"))?;
+                let permissions = answer
+                    .body
+                    .get("permissions")
+                    .and_then(Value::as_object)
+                    .cloned();
+                Ok((id, permissions))
+            }
             404 => Err(ApiError::new(
                 409,
                 "conflict",
@@ -504,9 +551,12 @@ impl<S: Rs256, H: GithubHttp> GithubApp<S, H> {
         Ok(self.mint_ci(owner, repos, now_ms, false).await?.0)
     }
 
-    /// [`GithubApp::mint`], asking for `workflows: write` too when `workflows`. GitHub refuses a
-    /// token for a permission the installation was not given (`422`): then it asks again without
-    /// it, so the workspace still starts, and the answer says the token lacks it.
+    /// [`GithubApp::mint`], asking for `workflows: write` too when `workflows`, and for read on
+    /// CI results ([`CI_READ_PERMISSIONS`]), each only where the installation has it
+    /// ([`optional_permissions`]). GitHub refuses a token for a permission the installation was
+    /// not given (`422`): then it asks again without the CI reads, then without `workflows`
+    /// (keeping the reads), then with neither, so one missing permission never takes the others
+    /// and the workspace still starts. The answer says whether the token has `workflows`.
     pub async fn mint_ci(
         &self,
         owner: &str,
@@ -518,23 +568,38 @@ impl<S: Rs256, H: GithubHttp> GithubApp<S, H> {
             .first()
             .ok_or_else(|| ApiError::internal("a GitHub App token for no repos"))?;
         let jwt = self.jwt(now_ms).await?;
-        let installation = self.installation(&jwt, owner, first).await?;
+        let (installation, installed) = self.installation_with(&jwt, owner, first).await?;
         let path = format!("/app/installations/{installation}/access_tokens");
-        let mut granted = workflows;
-        let mut answer = self
-            .call(
-                "POST",
-                path.clone(),
-                &jwt,
-                Some(token_request_body_ci(repos, workflows)),
-            )
-            .await?;
-        if workflows && answer.status == 422 {
-            granted = false;
-            answer = self
-                .call("POST", path, &jwt, Some(token_request_body(repos)))
-                .await?;
+        let (workflows, ci_read) = optional_permissions(installed.as_ref(), workflows);
+        let mut tries: Vec<(bool, &[&str])> = vec![(workflows, &ci_read)];
+        if !ci_read.is_empty() {
+            tries.push((workflows, &[]));
         }
+        if workflows {
+            if !ci_read.is_empty() {
+                tries.push((false, &ci_read));
+            }
+            tries.push((false, &[]));
+        }
+        let mut granted = false;
+        let mut answer = None;
+        for (with_workflows, reads) in tries {
+            let got = self
+                .call(
+                    "POST",
+                    path.clone(),
+                    &jwt,
+                    Some(token_request_body_with(repos, with_workflows, reads)),
+                )
+                .await?;
+            granted = with_workflows;
+            let refused = got.status == 422;
+            answer = Some(got);
+            if !refused {
+                break;
+            }
+        }
+        let answer = answer.ok_or_else(|| ApiError::internal("no token request was made"))?;
         match answer.status {
             200 | 201 => {}
             404 | 422 => {
