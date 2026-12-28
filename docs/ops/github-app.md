@@ -71,6 +71,8 @@ installed on, or a repo it cannot reach, is `409 conflict`.
    - **Metadata**: Read-only (set by GitHub)
    - **Workflows**: Read and write (agents may change CI files where a repository's switch is
      on, [CI files](#ci-files))
+   - **Checks**, **Actions**, **Commit statuses**: Read-only (agents can read their pull
+     request's CI results, [CI results](#ci-results))
    - everything else: No access. Organization permissions: none.
    - **Account permissions** → **Email addresses**: Read-only (sign-in reads your verified
      primary email once, to link your GitHub account the first time). Every other account
@@ -288,13 +290,14 @@ A CI file runs on GitHub with that repository's saved keys (Actions secrets) in 
 key is in an environment limited to protected branches. The page says so next to the switches.
 
 The app must have the **Workflows** permission for the switch to do anything. Until it does,
-GitHub refuses a token that asks for it (`422`); the hub then asks again without it, so the
-workspace still starts, notes the owner in `github_app_gaps`, and the Repositories page names
-the owners that lack it. To add it:
+the hub asks for a token without it (it reads the installation's permissions first, and on a
+`422` asks again without it), so the workspace still starts, notes the owner in
+`github_app_gaps`, and the Repositories page names the owners that lack it. To add it:
 
 1. On github.com: the **howlerops** org → **Settings** → **Developer settings** → **GitHub
    Apps** → the Laelaps app → **Edit** → **Permissions & events**.
-2. **Repository permissions** → **Workflows**: **Read and write** → **Save changes**.
+2. **Repository permissions** → **Workflows**: **Read and write**; **Checks**, **Actions** and
+   **Commit statuses**: **Read-only** ([CI results](#ci-results)) → **Save changes**.
 3. Each installation then has to accept it: for the howlerops org, org **Settings** → **GitHub
    Apps** → the app → **Review request** → **Accept new permissions**; for an installation on
    a personal account, that account's **Settings** → **Applications** → **Installed GitHub
@@ -309,3 +312,14 @@ holds for that workspace and repository for an hour (`ci_file_grants`); the outb
 then asks the hub for a token with `workflows` for that one push
 (`/internal/workspaces/{id}/credentials/push`) and keeps nothing. It too needs the App's
 Workflows permission.
+
+## CI results
+
+Every token also asks for read on **Checks**, **Actions** and **Commit statuses** (M1A-017g,
+`CI_READ_PERMISSIONS` in `crates/hub/src/github/app.rs`), so an agent can read its own pull
+request's check runs, Actions runs and commit statuses through `api.github.com/repos/<owner>/<repo>/…`
+(the only API paths its token reaches). Each is asked for only where the installation has it,
+and one that is missing never takes the others: an app with Workflows but without Checks still
+gives Workflows. If GitHub's installation answer does not list its permissions, the hub asks
+with all of them and, on a `422`, again without the CI reads, then without Workflows, then with
+neither. The Repositories page names only a missing Workflows permission.

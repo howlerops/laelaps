@@ -142,6 +142,10 @@ struct FakeGithub {
     refuse_tokens: bool,
     /// Answer 422 to a token request that asks for `workflows` (the app was not given it).
     no_workflows: bool,
+    /// The app was not given read on checks, actions and statuses (M1A-017g): 422 when asked.
+    no_ci_read: bool,
+    /// The installation answer leaves out its permissions, so the token flow has to ask.
+    hide_permissions: bool,
     log: RefCell<Vec<GithubRequest>>,
     minted: Cell<u32>,
 }
@@ -173,7 +177,25 @@ impl GithubHttp for FakeGithub {
         let out = match (request.method, segments.as_slice()) {
             ("GET", ["repos", owner, _repo, "installation"]) => {
                 match self.installations.get(&owner.to_ascii_lowercase()) {
-                    Some(id) => answer(200, json!({ "id": id, "account": { "login": owner } })),
+                    Some(id) => {
+                        let mut installed = json!({
+                            "contents": "write", "pull_requests": "write",
+                            "issues": "read", "metadata": "read",
+                        });
+                        if !self.no_workflows {
+                            installed["workflows"] = json!("write");
+                        }
+                        if !self.no_ci_read {
+                            for name in ["checks", "actions", "statuses"] {
+                                installed[name] = json!("read");
+                            }
+                        }
+                        let mut body = json!({ "id": id, "account": { "login": owner } });
+                        if !self.hide_permissions {
+                            body["permissions"] = installed;
+                        }
+                        answer(200, body)
+                    }
                     None => answer(404, json!({ "message": "Not Found" })),
                 }
             }
@@ -182,7 +204,12 @@ impl GithubHttp for FakeGithub {
                     .body
                     .as_ref()
                     .is_some_and(|b| b["permissions"].get("workflows").is_some());
-                if self.no_workflows && asks_workflows {
+                let asks_ci_read = request.body.as_ref().is_some_and(|b| {
+                    ["checks", "actions", "statuses"]
+                        .iter()
+                        .any(|name| b["permissions"].get(*name).is_some())
+                });
+                if (self.no_workflows && asks_workflows) || (self.no_ci_read && asks_ci_read) {
                     answer(
                         422,
                         json!({ "message": "The permissions requested are not granted to this installation." }),
@@ -721,6 +748,10 @@ fn a_start_mints_one_token_per_owner_for_only_its_repos() {
     // M1A-017e: every repo may have its CI files changed unless turned off, so its token asks
     // for `workflows` too.
     permissions.insert("workflows".into(), json!("write"));
+    // M1A-017g: and read on the CI results, so an agent can see its own pull request's checks.
+    for name in hub::github::app::CI_READ_PERMISSIONS {
+        permissions.insert(name.into(), json!("read"));
+    }
     assert_eq!(
         log[1].body,
         Some(json!({ "repositories": ["app", "lib"], "permissions": permissions }))
@@ -1065,11 +1096,12 @@ fn an_app_without_the_ci_file_permission_still_starts_and_the_settings_say_so() 
     let created = create_with(&db, &ws, Some(&app), three_repos()).expect("still starts");
     assert_eq!(created.status(), 201);
 
-    // Each owner is asked with it, refused, and asked again without it.
+    // Each owner's installation shows it lacks it, so it is asked without it, once.
     let bodies = token_bodies(&app);
-    assert_eq!(bodies.len(), 4, "{bodies:?}");
-    assert_eq!(bodies[0]["permissions"]["workflows"], "write");
+    assert_eq!(bodies.len(), 2, "{bodies:?}");
+    assert!(bodies[0]["permissions"].get("workflows").is_none());
     assert!(bodies[1]["permissions"].get("workflows").is_none());
+    assert_eq!(bodies[0]["permissions"]["checks"], "read");
     let start = last_start(&ws);
     assert!(rule_value(&start, "/acme/app.git/info/refs").is_some());
     assert!(rule_value(&start, "/other/tool.git/info/refs").is_some());
@@ -1721,4 +1753,68 @@ fn a_yes_without_the_apps_permission_gives_no_token_and_the_settings_say_why() {
     let answer = push_token(&db, &app, &grant, "acme/lib", NOW + 1);
     assert_eq!(answer["value"], Value::Null);
     assert_eq!(answer["missing"], "workflows");
+}
+
+// ---- M1A-017g: reading CI results ---------------------------------------------------------------
+
+#[test]
+fn an_app_with_workflows_but_no_ci_read_still_gets_workflows() {
+    let db = seeded();
+    let ws = Recorder::default();
+    let mut github = FakeGithub::with(&[("acme", 11), ("other", 22)]);
+    github.no_ci_read = true;
+    let app = app(github);
+    create_with(&db, &ws, Some(&app), three_repos()).expect("starts");
+    let bodies = token_bodies(&app);
+    assert_eq!(bodies.len(), 2, "{bodies:?}");
+    for body in &bodies {
+        assert_eq!(body["permissions"]["workflows"], "write");
+        for name in hub::github::app::CI_READ_PERMISSIONS {
+            assert!(body["permissions"].get(name).is_none(), "{body}");
+        }
+    }
+    // Nothing is noted missing: the app has workflows.
+    let listed = block_on(hub::github::ci_files::list(&db, &owner())).unwrap();
+    assert_eq!(listed["app_missing"], json!([]));
+}
+
+#[test]
+fn when_github_hides_the_installations_permissions_one_refusal_takes_only_its_own() {
+    // No CI reads: refused with them, then given workflows without them.
+    let db = seeded();
+    let ws = Recorder::default();
+    let mut github = FakeGithub::with(&[("acme", 11), ("other", 22)]);
+    github.hide_permissions = true;
+    github.no_ci_read = true;
+    let first = app(github);
+    create_with(&db, &ws, Some(&first), three_repos()).expect("starts");
+    let bodies = token_bodies(&first);
+    assert_eq!(bodies.len(), 4, "{bodies:?}");
+    assert_eq!(bodies[0]["permissions"]["checks"], "read");
+    assert_eq!(bodies[1]["permissions"]["workflows"], "write");
+    assert!(bodies[1]["permissions"].get("checks").is_none());
+    let listed = block_on(hub::github::ci_files::list(&db, &owner())).unwrap();
+    assert_eq!(listed["app_missing"], json!([]));
+
+    // No workflows: refused twice, then given the CI reads without it.
+    let db = seeded();
+    let ws = Recorder::default();
+    let mut github = FakeGithub::with(&[("acme", 11)]);
+    github.hide_permissions = true;
+    github.no_workflows = true;
+    let app = app(github);
+    let repos = json!({
+        "name": "fix login",
+        "repos": [{ "repo": "acme/app" }],
+        "github": "github_app",
+    });
+    create_with(&db, &ws, Some(&app), repos).expect("starts");
+    let bodies = token_bodies(&app);
+    assert_eq!(bodies.len(), 3, "{bodies:?}");
+    assert!(bodies[2]["permissions"].get("workflows").is_none());
+    assert_eq!(bodies[2]["permissions"]["checks"], "read");
+    assert_eq!(bodies[2]["permissions"]["actions"], "read");
+    assert_eq!(bodies[2]["permissions"]["statuses"], "read");
+    let listed = block_on(hub::github::ci_files::list(&db, &owner())).unwrap();
+    assert_eq!(listed["app_missing"][0]["permission"], "workflows");
 }
