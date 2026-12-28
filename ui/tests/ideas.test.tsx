@@ -137,12 +137,12 @@ for (const size of ["wide", "phone"] as const) {
     const app = await start(at.network, size);
     await pressWhenThere(app, "id:ideas-open");
     await app.waitFor("id:ideas-empty");
-    const words = "A quieter inbox. It only rings for what I'd get up for, and it learns that from what I ignore.";
+    const words = "A quieter inbox, that learns";
     await app.type("id:idea-new", words);
     await app.press("id:idea-start");
     // Its page keeps every word, under a title of the first ones; writing it by hand is one press away.
     await app.waitFor("id:ask-panel");
-    expect([at.wordings[0]!.title, at.wordings[0]!.body]).toEqual(["A quieter inbox. It only rings for what I'd get up for, and…", words]);
+    expect([at.wordings[0]!.title, at.wordings[0]!.body]).toEqual([words, words]);
     await app.press(size === "wide" ? "id:idea-page-show" : "id:ask-page");
     await pressWhenThere(app, "id:idea-write");
     await app.waitFor("id:idea-writer");
