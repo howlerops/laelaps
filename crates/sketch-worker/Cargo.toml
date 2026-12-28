@@ -1,0 +1,37 @@
+[package]
+name = "sketch-worker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "The laelaps-sketch Cloudflare Worker (wasm32): opens the sketches of ideas on an address of their own (IDEA-026)."
+
+# worker-build runs wasm-opt, and its default `-O` makes the bundle about 6% bigger once it is gzip'd,
+# which is what the 1 MiB budget is on. These passes only take code away
+# (docs/spikes/hub-size.md, "What wasm-opt does to gzip"; the same list in every Worker crate).
+[package.metadata.wasm-pack.profile.custom]
+wasm-opt = [
+    "--dae-optimizing",
+    "--duplicate-function-elimination",
+    "--remove-unused-brs",
+    "--remove-unused-names",
+    "--merge-blocks",
+    "--optimize-instructions",
+    "--precompute",
+    "--vacuum",
+    "--duplicate-function-elimination",
+    "--remove-unused-module-elements",
+]
+
+# cdylib for worker-build (wasm32); rlib so `cargo test -p sketch-worker` builds natively.
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+base64 = "0.22"
+serde_json.workspace = true
+
+# Workers glue, pinned like the hub (spike M0-017). wasm32 only, so native tests stay plain Rust.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+worker = { version = "=0.8.7" }
+worker-macros = { version = "=0.8.7" }

@@ -89,7 +89,7 @@ fn database(env: &Env) -> Result<worker::D1Database, ApiError> {
 }
 
 /// The hub's own origin, as the request addressed it: the signed URLs are built on it.
-fn origin_of(uri: &Uri) -> Result<String, ApiError> {
+pub(crate) fn origin_of(uri: &Uri) -> Result<String, ApiError> {
     let authority = uri
         .authority()
         .ok_or_else(|| ApiError::internal("attachments: the request has no host"))?;
@@ -99,13 +99,16 @@ fn origin_of(uri: &Uri) -> Result<String, ApiError> {
     ))
 }
 
-fn signer(env: &Env) -> Result<Signer, ApiError> {
-    let configured = env
-        .secret(SIGNING_KEY_VAR)
+/// The configured signing key, if there is one. Never logged.
+pub(crate) fn signing_key(env: &Env) -> Option<String> {
+    env.secret(SIGNING_KEY_VAR)
         .map(|secret| secret.to_string())
         .or_else(|_| env.var(SIGNING_KEY_VAR).map(|var| var.to_string()))
-        .ok();
-    let Some(key) = configured else {
+        .ok()
+}
+
+fn signer(env: &Env) -> Result<Signer, ApiError> {
+    let Some(key) = signing_key(env) else {
         return Err(ApiError::internal(format!("{SIGNING_KEY_VAR} is not set")));
     };
     Signer::new(key.as_bytes()).map_err(|KeyTooShort| {
@@ -128,9 +131,10 @@ pub async fn delete_thread_attachments(
 }
 
 /// The R2 bucket behind the [`Blobs`] trait.
+#[derive(Clone)]
 pub(crate) struct R2(pub(crate) worker::Bucket);
 
-fn bucket(env: &Env) -> Result<R2, ApiError> {
+pub(crate) fn bucket(env: &Env) -> Result<R2, ApiError> {
     env.bucket(BLOBS_BINDING)
         .map(R2)
         .map_err(|error| ApiError::internal(format!("R2 binding {BLOBS_BINDING}: {error}")))
@@ -156,38 +160,89 @@ impl Blobs for R2 {
     }
 
     async fn get(&self, key: &str) -> Result<Option<Stored>, BlobError> {
-        let Some(object) = self.0.get(key).execute().await.map_err(blob_error)? else {
-            return Ok(None);
-        };
-        let content_type = object
-            .http_metadata()
-            .content_type
-            .unwrap_or_else(|| "application/octet-stream".to_owned());
-        let bytes = match object.body() {
-            Some(body) => body.bytes().await.map_err(blob_error)?,
-            None => Vec::new(),
-        };
-        Ok(Some(Stored {
-            bytes,
-            content_type,
-        }))
+        stored(self.0.get(key).execute().await.map_err(blob_error)?).await
+    }
+
+    async fn get_part(
+        &self,
+        key: &str,
+        offset: u64,
+        length: u64,
+    ) -> Result<Option<Stored>, BlobError> {
+        let part = worker::Range::OffsetWithLength { offset, length };
+        let found = self.0.get(key).range(part).execute().await;
+        stored(found.map_err(blob_error)?).await
     }
 
     async fn delete(&self, key: &str) -> Result<(), BlobError> {
         self.0.delete(key).await.map_err(blob_error)
     }
+
+    async fn keys_under(&self, prefix: &str) -> Result<Vec<String>, BlobError> {
+        let (mut keys, mut cursor) = (Vec::new(), None);
+        loop {
+            let mut list = self.0.list().prefix(prefix);
+            if let Some(cursor) = cursor {
+                list = list.cursor(cursor);
+            }
+            let found = list.execute().await.map_err(blob_error)?;
+            keys.extend(found.objects().iter().map(worker::Object::key));
+            cursor = found.cursor();
+            if cursor.is_none() {
+                return Ok(keys);
+            }
+        }
+    }
+
+    async fn delete_all(&self, keys: Vec<String>) -> Result<(), BlobError> {
+        // R2 takes up to 1,000 in one go.
+        for some in keys.chunks(1000) {
+            let some = some.to_vec();
+            self.0.delete_multiple(some).await.map_err(blob_error)?;
+        }
+        Ok(())
+    }
 }
 
-/// The cron trigger's sweep of attachments never uploaded a day after creation (M2-009a).
+/// What R2 answered to a `get`, whole or a part.
+async fn stored(object: Option<worker::Object>) -> Result<Option<Stored>, BlobError> {
+    let Some(object) = object else {
+        return Ok(None);
+    };
+    let content_type = object
+        .http_metadata()
+        .content_type
+        .unwrap_or_else(|| "application/octet-stream".to_owned());
+    let bytes = match object.body() {
+        Some(body) => body.bytes().await.map_err(blob_error)?,
+        None => Vec::new(),
+    };
+    Ok(Some(Stored {
+        bytes,
+        content_type,
+    }))
+}
+
+/// The cron trigger's sweep of attachments never uploaded a day after creation (M2-009a), and of
+/// the ideas and files of ideas whose time to be brought back is up (IDEA-010, IDEA-011).
 pub async fn sweep_scheduled(env: &Env) {
     let result = async {
         let database = database(env)?;
         let blobs = bucket(env)?;
-        super::service::sweep(&D1::new(&database), &blobs, now_ms()).await
+        let db = D1::new(&database);
+        let ideas = async {
+            crate::ideas::trash::sweep(&db, now_ms() as i64).await?;
+            crate::ideas::files::sweep(&db, &blobs, now_ms() as i64).await
+        }
+        .await;
+        let attachments = super::service::sweep(&db, &blobs, now_ms()).await?;
+        Ok::<_, ApiError>((attachments, ideas?))
     }
     .await;
     match result {
-        Ok(removed) => worker::console_log!("attachment sweep: {removed} never uploaded"),
+        Ok((removed, files)) => {
+            worker::console_log!("attachment sweep: {removed} never uploaded, {files} of ideas");
+        }
         Err(error) => worker::console_log!("attachment sweep failed: {}", error.message),
     }
 }

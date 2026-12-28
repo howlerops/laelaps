@@ -18,6 +18,11 @@
 //! `initialize` advertises the script's `mcp_capabilities` (`http` and `sse`, both off when the
 //! script says nothing), so a client can tell which remote MCP servers the agent takes.
 //!
+//! With `"steer": true` the agent takes `_com.howlerops.teumi/steer` (a message for the prompt that
+//! runs) as Teumi does, and says so in the `_meta` of its capabilities. A `steer` step answers
+//! it; one that no step took is answered `dropped` when the prompt ends, and one sent while no
+//! prompt runs is answered `idle`. Without it the method is unknown, as for any other agent.
+//!
 //! [`run_recorded`] keeps every message the agent received in a [`Recorder`], so a test can
 //! check what the client sent (for example `mcpServers` on `session/new`).
 //!
@@ -68,7 +73,7 @@
 //! `modes` and `config_options` are optional. They are the ACP `SessionModeState` and the list of
 //! `SessionConfigOption`, returned by `session/new`, `session/resume` and `session/load`.
 //! `mcp_capabilities` is optional too: the ACP `McpCapabilities` (`http`, `sse`) that `initialize`
-//! returns.
+//! returns. `steer` is optional and off.
 //!
 //! Each step has exactly one step key, plus an optional `expect` on the two client
 //! requests. Payloads are ACP v1 JSON, checked against the `protocol::acp` types when the
@@ -90,6 +95,9 @@
 //!   `terminal/create`, reports the terminal as a tool call, then calls
 //!   `terminal/wait_for_exit`, `terminal/output` and `terminal/release`.
 //! - `leak_secret`: `true` emits a text chunk containing [`FAKE_API_KEY`].
+//! - `steer`: waits for a steer, repeats its text and answers it: `delivered`, `late` (delivered,
+//!   but told only after the prompt's own answer), `dropped` (not repeated) or `silent` (never
+//!   answered).
 //! - `stop`: the stop reason that ends the turn (`end_turn`, `cancelled`, ...). It must
 //!   be the last step. A turn without it ends with `end_turn`.
 //!
@@ -109,7 +117,7 @@ mod agent;
 mod script;
 
 pub use agent::{Recorder, run, run_recorded};
-pub use script::{FAKE_API_KEY, Script, Step, Turn};
+pub use script::{FAKE_API_KEY, Script, Steered, Step, Turn};
 
 /// Crate name, used by the skeleton smoke test.
 pub const CRATE: &str = env!("CARGO_PKG_NAME");

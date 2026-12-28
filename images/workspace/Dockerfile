@@ -58,6 +58,7 @@ RUN groupadd --system harness \
  && useradd --create-home --home-dir /home/runner --shell /bin/bash runner \
  && useradd --create-home --home-dir /home/harness --gid harness --shell /bin/bash harness \
  && install -d -o runner -g runner -m 0700 /home/runner/.sm \
+ && install -d -o runner -g runner -m 0755 /var/lib/laelaps \
  && install -d -o harness -g harness -m 0755 /workspace \
  && install -d -o harness -g harness -m 0700 /home/harness/.claude \
  && install -d -o harness -g harness -m 0700 /home/harness/.codex /home/harness/.omp \
@@ -103,8 +104,8 @@ RUN cd /opt/adapters \
 # tarball's `teumi-app-tui` needs glibc 2.43, newer than this base's, and the terminal app is not
 # used here. `teumi` needs glibc 2.39 (the base is Debian 13). Its ChatGPT sign-in runs in the
 # workspace terminal (`teumi auth login --provider chatgpt`); nothing here signs in.
-ARG TEUMI_VERSION=0.1.16
-ARG TEUMI_SHA256=5d546b6fd1aff1eb550e4480f6da6aba9d04f8cff2617f2df7d292f75afba2b9
+ARG TEUMI_VERSION=0.1.20
+ARG TEUMI_SHA256=baf61714c0bf249144c21e21b919f2127b310412588acb4f8c8f11258658a425
 RUN work="$(mktemp -d)" \
  && curl -fsSLo "$work/teumi.tar.gz" \
       "https://github.com/howlerops/teumi/releases/download/v${TEUMI_VERSION}/teumi-x86_64-unknown-linux-gnu.tar.gz" \
@@ -154,6 +155,13 @@ RUN test -n "${SM_SHA256}" \
  && ln -s sm /usr/local/bin/laelaps \
  && /usr/local/bin/sm --version \
  && /usr/local/bin/laelaps --version
+
+# M4-014d: the commit check for every repo in the workspace (system git config, root-owned): it
+# refuses a commit that adds a sign-in, key or private dotfile, then runs the repo's own hook.
+# The outbound handler checks every push to GitHub again, outside the container.
+COPY git-hooks/pre-commit /usr/local/share/laelaps/git-hooks/pre-commit
+RUN chmod 0755 /usr/local/share/laelaps/git-hooks/pre-commit \
+ && git config --system core.hooksPath /usr/local/share/laelaps/git-hooks
 
 ENV HOME=/home/runner SM_STATE_DIR=/home/runner/.sm SM_WORKSPACE=/workspace
 WORKDIR /workspace

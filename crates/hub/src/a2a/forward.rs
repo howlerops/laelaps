@@ -28,6 +28,13 @@ use crate::worker::AppState;
 pub const A2A_BINDING: &str = "A2A";
 /// Set by the hub (to `1`) when its dev fixtures are on; read by the A2A Worker only.
 pub const DEV_FIXTURES_HEADER: &str = "x-sm-dev-fixtures";
+/// Set by the hub (to `1`) on the calls its fleet MCP server makes for a task (IDEA-003,
+/// `ideas::agent_routes`), and taken off every request handed on here.
+pub const FLEET_HEADER: &str = "x-sm-fleet";
+
+/// The key that links to an idea's files are signed with (IDEA-010, `ideas::files::link_key`), set
+/// by the hub on the requests about them. The name has `key` in it so that logs leave it out.
+pub const FILE_KEY_HEADER: &str = "x-sm-file-key";
 
 /// The A2A, agent registry, UI profile, workspace (runner, credentials, checkpoints) and thread
 /// link paths, handed to the A2A Worker.
@@ -69,8 +76,13 @@ pub fn routes() -> Router<AppState> {
         .route("/v1/context", any(forward))
         .route("/v1/context/{*rest}", any(forward))
         .route("/v1/threads/{thread_id}/context", any(forward))
+        // Ideas (IDEA-001, `ideas`).
+        .route("/v1/ideas", any(forward))
+        .route("/v1/ideas/{*rest}", any(forward))
         // Connected GitHub accounts, their repos and branches (M6-001c, `github::accounts`).
         .route("/v1/github/{*rest}", any(forward))
+        // A yes to one CI change where a repo's switch is off (M1A-017f, `github::ci_files`).
+        .route("/v1/workspaces/{workspace_id}/ci-files", any(forward))
         // Credential bindings (M4-004, `credentials`).
         .route("/v1/workspaces/{workspace_id}/credentials", any(forward))
         .route(
@@ -100,6 +112,14 @@ async fn forward_signin(State(env): State<AppState>, req: Request) -> Response {
 async fn pass(env: &Env, mut req: Request, signin: bool) -> Response {
     req.headers_mut().remove(DEV_FIXTURES_HEADER);
     req.headers_mut().remove(SIGNIN_EMAIL_HEADER);
+    req.headers_mut().remove(FLEET_HEADER);
+    req.headers_mut().remove(FILE_KEY_HEADER);
+    if req.uri().path().starts_with("/v1/ideas/")
+        && let Some(key) = crate::attachments::routes::signing_key(env)
+        && let Ok(value) = HeaderValue::from_str(&crate::ideas::files::link_key(key.as_bytes()))
+    {
+        req.headers_mut().insert(FILE_KEY_HEADER, value);
+    }
     if signin
         && let Ok(email) = env.var("SIGNIN_EMAIL")
         && let Ok(value) = HeaderValue::from_str(email.to_string().trim())

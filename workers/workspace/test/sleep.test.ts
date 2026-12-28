@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { WorkspaceCore, type KvStore } from "../src/core";
 import { FakeSandbox } from "../src/fake";
 import type { WorkspaceDO } from "../src/index";
-import { HARNESS_AGENT_DIRS, HARNESS_CLAUDE_DIR, HARNESS_DRIVEN_CLAUDE_DIR, SLEEP_DIRS, SLEEP_PREPARE_SCRIPT, SLEEP_RETRY_MS, WAKE_MARKER, WAKE_MARKER_ENV, type Result } from "../src/types";
+import { HARNESS_AGENT_DIRS, HARNESS_CLAUDE_DIR, HARNESS_DRIVEN_CLAUDE_DIR, SLEEP_DIRS, SLEEP_PREPARE_SCRIPT, SLEEP_RETRY_MS, WAKE_MARKER, WAKE_MARKER_ENV, WAKE_OWNERS_SCRIPT, type Result } from "../src/types";
 
 function ok<T>(r: Result<T>): T {
   if (!r.ok) throw new Error(`expected ok, got ${r.error.code}: ${r.error.message}`);
@@ -208,25 +208,48 @@ describe("wake", () => {
     const fresh = { ...SECRET, SM_MACHINE_CREDENTIAL: "smm_fresh" };
     const w = ok(await core.wake({ env: fresh }));
     expect(w).toMatchObject({ state: "running", restored: SLEEP_DIRS.length });
-    expect(port.calls).toEqual(["start", ...SLEEP_DIRS.map(() => "restoreBackup"), "exec"]);
+    expect(port.calls).toEqual(["start", "exec", ...SLEEP_DIRS.map(() => "restoreBackup"), "exec", "exec"]);
+    // Every folder is made before its backup comes back (a missing parent failed the restore),
+    // and after the restores each entry goes back to its owner (Dec 27).
+    expect(port.scripts.slice(-2)).toEqual([SLEEP_PREPARE_SCRIPT, WAKE_OWNERS_SCRIPT]);
     expect(port.image).toBe(IMG);
     expect(port.instance).toBe("standard-1");
     expect(port.mode).toBe("runner");
     expect(port.env).toEqual({ ...fresh, [WAKE_MARKER_ENV]: WAKE_MARKER });
     const st = ok(await core.status());
     expect(st).toMatchObject({ state: "running", asleep: false, idleAt: clock.now + 30_000 });
-    expect(st.sleepLog.map((e) => e.event).slice(-(SLEEP_DIRS.length + 2))).toEqual([
+    expect(st.sleepLog.map((e) => e.event).slice(-(SLEEP_DIRS.length + 3))).toEqual([
       "wake_start",
       ...SLEEP_DIRS.map(() => "wake_restore"),
+      "wake_owners",
       "wake_ready",
     ]);
+    expect(st.sleepLog.find((e) => e.event === "wake_owners")).toMatchObject({ fixed: 0 });
     expect(JSON.stringify(st)).not.toContain("smm_fresh");
+  });
+
+  it("wakes on a newer image the hub names, restores onto it and keeps it (M4-001h)", async () => {
+    const { core, port } = await asleep();
+    const NEW = `${IMG}-new`;
+    ok(await core.wake({ env: SECRET, image: NEW }));
+    expect(port.image).toBe(NEW);
+    expect(port.calls).toEqual(["start", "exec", ...SLEEP_DIRS.map(() => "restoreBackup"), "exec", "exec"]);
+    expect(ok(await core.status()).image).toBe(NEW);
+  });
+
+  it("a failed wake on a newer image keeps the old one for the next try", async () => {
+    const { core, port } = await asleep();
+    port.failNext("restoreBackup", "corrupt");
+    const r = await core.wake({ env: SECRET, image: `${IMG}-new` });
+    expect(r.ok).toBe(false);
+    ok(await core.wake({ env: SECRET }));
+    expect(port.image).toBe(IMG);
   });
 
   it("idle mode gets no marker", async () => {
     const { core, port } = await asleep();
     ok(await core.wake({ mode: "idle" }));
-    expect(port.calls).toEqual(["start", ...SLEEP_DIRS.map(() => "restoreBackup")]);
+    expect(port.calls).toEqual(["start", "exec", ...SLEEP_DIRS.map(() => "restoreBackup"), "exec"]);
     expect(port.env).toBeUndefined();
   });
 
@@ -235,6 +258,24 @@ describe("wake", () => {
     port.failNext("restoreBackup", "corrupt");
     const r = await core.wake({ env: SECRET });
     expect(r.ok ? null : r.error.code).toBe("sandbox_error");
+    expect(port.running).toBe(false);
+    expect(ok(await core.status()).asleep).toBe(true);
+    ok(await core.wake({ env: SECRET }));
+  });
+
+  it("a nested sleep folder the image lacks is made before its restore", async () => {
+    const { core, port } = await asleep();
+    ok(await core.wake({ env: SECRET }));
+    expect(SLEEP_PREPARE_SCRIPT).toContain(HARNESS_DRIVEN_CLAUDE_DIR);
+    expect(SLEEP_PREPARE_SCRIPT).toContain("/home/harness/.config/laelaps");
+    expect(port.calls.indexOf("exec")).toBeLessThan(port.calls.indexOf("restoreBackup"));
+  });
+
+  it("a failed folder step stops the container again and stays asleep", async () => {
+    const { core, port } = await asleep();
+    port.shExit = 1;
+    const r = await core.wake({ env: SECRET });
+    expect(r.ok ? null : r.error.message).toContain("making the sleep folders exited 1");
     expect(port.running).toBe(false);
     expect(ok(await core.status()).asleep).toBe(true);
     ok(await core.wake({ env: SECRET }));
@@ -281,5 +322,16 @@ describe("the Durable Object's alarm", () => {
     expect(await runDurableObjectAlarm(s)).toBe(true);
     expect(ok(await s.status()).state).toBe("running");
     ok(await s.touch({}));
+  });
+});
+
+describe("wake owners (Dec 27)", () => {
+  it("gives every restored folder of the runner and the agent back to its user, after the restores", () => {
+    expect(WAKE_OWNERS_SCRIPT).toContain("fix runner /home/runner/.sm");
+    for (const dir of SLEEP_DIRS.filter((d) => d.startsWith("/home/harness/"))) {
+      expect(WAKE_OWNERS_SCRIPT).toContain(` ${dir}`);
+    }
+    expect(WAKE_OWNERS_SCRIPT).toContain("fix harness /workspace");
+    expect(WAKE_OWNERS_SCRIPT).toContain('! -user "$u" -exec chown -h "$u:$u"');
   });
 });

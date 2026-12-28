@@ -216,12 +216,80 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../../migrations/0048_workspace_copies_setup.sql"),
     ),
     (
-        "0050_context.sql",
-        include_str!("../../migrations/0050_context.sql"),
+        "0052_workspace_public_repos.sql",
+        include_str!("../../migrations/0052_workspace_public_repos.sql"),
     ),
     (
-        "0051_context_home.sql",
-        include_str!("../../migrations/0051_context_home.sql"),
+        "0053_ideas.sql",
+        include_str!("../../migrations/0053_ideas.sql"),
+    ),
+    (
+        "0054_idea_talks.sql",
+        include_str!("../../migrations/0054_idea_talks.sql"),
+    ),
+    (
+        "0055_idea_threads.sql",
+        include_str!("../../migrations/0055_idea_threads.sql"),
+    ),
+    (
+        "0056_idea_agent.sql",
+        include_str!("../../migrations/0056_idea_agent.sql"),
+    ),
+    (
+        "0057_idea_thoughts.sql",
+        include_str!("../../migrations/0057_idea_thoughts.sql"),
+    ),
+    (
+        "0058_workspace_test_model.sql",
+        include_str!("../../migrations/0058_workspace_test_model.sql"),
+    ),
+    (
+        "0060_idea_sketches.sql",
+        include_str!("../../migrations/0060_idea_sketches.sql"),
+    ),
+    (
+        "0061_idea_files.sql",
+        include_str!("../../migrations/0061_idea_files.sql"),
+    ),
+    (
+        "0062_idea_trash.sql",
+        include_str!("../../migrations/0062_idea_trash.sql"),
+    ),
+    (
+        "0063_idea_readings.sql",
+        include_str!("../../migrations/0063_idea_readings.sql"),
+    ),
+    (
+        "0064_idea_uploads.sql",
+        include_str!("../../migrations/0064_idea_uploads.sql"),
+    ),
+    (
+        "0065_workspace_credential_check.sql",
+        include_str!("../../migrations/0065_workspace_credential_check.sql"),
+    ),
+    (
+        "0066_idea_detours.sql",
+        include_str!("../../migrations/0066_idea_detours.sql"),
+    ),
+    (
+        "0067_repo_ci_files.sql",
+        include_str!("../../migrations/0067_repo_ci_files.sql"),
+    ),
+    (
+        "0068_ci_file_grants.sql",
+        include_str!("../../migrations/0068_ci_file_grants.sql"),
+    ),
+    (
+        "0069_idea_clouds.sql",
+        include_str!("../../migrations/0069_idea_clouds.sql"),
+    ),
+    (
+        "0070_context.sql",
+        include_str!("../../migrations/0070_context.sql"),
+    ),
+    (
+        "0071_context_home.sql",
+        include_str!("../../migrations/0071_context_home.sql"),
     ),
 ];
 

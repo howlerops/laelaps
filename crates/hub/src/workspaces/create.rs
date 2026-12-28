@@ -23,7 +23,7 @@ pub const EGRESS_LIMIT: usize = 64;
 const NAME_MAX: usize = 64;
 const COLUMNS: &str = "id, org_id, name, status, instance, egress, run_state, queued_at, \
     image_tag, created_at, repos, launch_thread_id, owner_user_id, login_from, borrows_chatgpt, \
-    copies_setup, EXISTS (SELECT 1 FROM workspace_credentials c WHERE c.org_id = workspaces.org_id \
+    copies_setup, test_model, credential_check, EXISTS (SELECT 1 FROM workspace_credentials c WHERE c.org_id = workspaces.org_id \
     AND c.workspace_id = workspaces.id AND c.host = 'api.anthropic.com') AS claude_api_key";
 
 fn db_failure(error: DbError) -> ApiError {
@@ -230,6 +230,11 @@ fn to_json(row: &crate::db::Row) -> Value {
         // Whether it runs Claude models on a Claude API key bound on api.anthropic.com, and so
         // never on the Claude plan's sign-in (M4-009d).
         "claude_api_key": super::login::flag(row.get("claude_api_key")),
+        // Its Teumi tasks run on Teumi's built-in test model, not a real one (M7-017).
+        "test_model": super::login::flag(row.get("test_model")),
+        // M4-014f: whether its commits and pushes are checked for credentials (on unless the
+        // creator turned it off). The AGENTS.md check is separate and always on.
+        "credential_check": row.get("credential_check").and_then(Value::as_i64) != Some(0),
     })
 }
 
@@ -364,6 +369,9 @@ where
             )));
         }
     }
+    // M4-014a: whether a task here could push to a repo that is not known to be private. Only a
+    // GitHub credential lets the workspace push; with the GitHub App each repo is asked about.
+    let mut public_repos = false;
     match body.get("github").filter(|v| !v.is_null()) {
         None => {}
         Some(_) if repos.is_empty() => {
@@ -407,10 +415,14 @@ where
                 })?;
                 let now = i64::try_from(now_ms).unwrap_or(i64::MAX);
                 for repo in &repos {
-                    if !access.can_push(&caller.user_id, &repo.repo, now).await? {
-                        return Err(crate::github::accounts::refused(&repo.repo));
+                    match access.push_check(&caller.user_id, &repo.repo, now).await? {
+                        None => return Err(crate::github::accounts::refused(&repo.repo)),
+                        Some(Some(true)) => {}
+                        Some(_) => public_repos = true,
                     }
                 }
+            } else {
+                public_repos = true;
             }
         }
     }
@@ -454,12 +466,48 @@ where
     // it runs Teumi (M4-009f), which needs the copied Claude token, a borrowed ChatGPT sign-in or
     // a Claude API key; the other harnesses need theirs (M4-008b).
     let task = super::launch::parse_task_for(body.get("task"), super::launch::DEFAULT_AGENT)?;
-    super::launch::require_model_key(
-        task.as_ref(),
-        credentials.iter().map(|(_, binding)| binding.host()),
-        copies_claude,
-        borrows_chatgpt,
-    )?;
+    // M7-017: Teumi's built-in test model, for checking the whole path with no model use. Only
+    // when asked for (off otherwise), and only for Teumi.
+    let test_model = match body.get("test_model") {
+        None | Some(Value::Null) | Some(Value::Bool(false)) => false,
+        Some(Value::Bool(true)) => {
+            let agent = body
+                .get("task")
+                .and_then(|task| task.get("agent"))
+                .and_then(Value::as_str)
+                .unwrap_or(super::launch::DEFAULT_AGENT);
+            if agent != "teumi" {
+                return Err(ApiError::invalid_request(
+                    "test_model runs Teumi's test model: the task's agent must be teumi",
+                ));
+            }
+            true
+        }
+        Some(_) => {
+            return Err(ApiError::invalid_request(
+                "test_model must be true or false",
+            ));
+        }
+    };
+    // M4-014f: the credential check's off switch, on unless the creator says `false`.
+    let credential_check = match body.get("credential_check") {
+        None | Some(Value::Null) | Some(Value::Bool(true)) => true,
+        Some(Value::Bool(false)) => false,
+        Some(_) => {
+            return Err(ApiError::invalid_request(
+                "credential_check must be true or false",
+            ));
+        }
+    };
+    // A test-model task needs no sign-in or key: it uses no model (M7-017).
+    if !test_model {
+        super::launch::require_model_key(
+            task.as_ref(),
+            credentials.iter().map(|(_, binding)| binding.host()),
+            copies_claude,
+            borrows_chatgpt,
+        )?;
+    }
     let task_text = task
         .as_ref()
         .and_then(|task| serde_json::to_string(task).ok());
@@ -482,9 +530,10 @@ where
     let egress_text = serde_json::to_string(&egress).unwrap_or_else(|_| "[]".to_owned());
     db.execute(
         "INSERT INTO workspaces (id, org_id, name, kind, owner_user_id, instance, egress, \
-         run_state, queued_at, repos, pending_task, login_from, borrows_chatgpt, copies_setup) \
+         run_state, queued_at, repos, pending_task, login_from, borrows_chatgpt, copies_setup, \
+         public_repos, test_model, credential_check) \
          VALUES (?, ?, ?, 'cloud', ?, ?, ?, 'queued', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?, ?, \
-         ?, ?, ?)",
+         ?, ?, ?, ?, ?, ?)",
         &[
             workspace_id.into(),
             caller.org_id.as_str().into(),
@@ -497,6 +546,9 @@ where
             login_from.clone().map_or(Param::Null, Param::Text),
             Param::Int(i64::from(borrows_chatgpt)),
             Param::Int(i64::from(copies_setup)),
+            Param::Int(i64::from(public_repos)),
+            Param::Int(i64::from(test_model)),
+            Param::Int(i64::from(credential_check)),
         ],
     )
     .await
@@ -562,6 +614,7 @@ where
         login_from,
         borrow_chatgpt: borrows_chatgpt,
         copy_setup: copies_setup,
+        moved_to: None,
     };
     admit_and_start(
         db, machines, workspace, caller, run, limits, sources, now_ms, request_id,
@@ -630,11 +683,16 @@ where
             .await
             .map_err(|error| ApiError::new(409, "invalid_state", error.message))?;
     }
+    // M4-001h: a workspace on an older image starts on the org's default.
+    let moved_to = crate::images::newer_default(db, &caller.org_id, workspace_id)
+        .await?
+        .map(|(tag, _)| tag);
     let run = Run {
         workspace_id,
         instance: admission::parse_instance(&text("instance").unwrap_or_default()),
         egress,
-        image: text("image_tag"),
+        image: moved_to.clone().or_else(|| text("image_tag")),
+        moved_to,
         sleep_after_ms: None,
         borrow_chatgpt: login_from.is_some() && super::login::flag(row.get("borrows_chatgpt")),
         copy_setup: login_from.is_some() && super::login::flag(row.get("copies_setup")),
@@ -664,6 +722,8 @@ struct Run<'a> {
     login_from: Option<String>,
     /// Whether the start also borrows its ChatGPT session (M4-009b).
     borrow_chatgpt: bool,
+    /// M4-001h: the default image's tag this start moves the workspace to, recorded once it runs.
+    moved_to: Option<String>,
     /// Whether the start also copies its settings files (M4-008d).
     copy_setup: bool,
 }
@@ -744,6 +804,9 @@ where
                     )
                     .await?;
                 }
+            }
+            if let Some(tag) = &run.moved_to {
+                crate::workspace_do::credential::moved_image(db, caller, id, tag).await;
             }
             let row = row(db, &caller.org_id, id).await?;
             let mut out = json!({ "workspace": to_json(&row) });

@@ -3,8 +3,8 @@
 // last. On wide screens the same list is the sidebar, and the main pane holds the box and the questions
 // that wait. What shows, and in what order, comes from the layout (config/defaults.ts).
 
-import { effect, platform, safeArea, Scroll, signal, Text, View } from "nsh";
-import { Button as BaseButton, Input, Menu, MenuItem, MenuSeparator } from "nsh/base";
+import { safeArea, Scroll, signal, Text, View } from "nsh";
+import { Button as BaseButton, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import {
   AppMark,
   Button,
@@ -27,15 +27,18 @@ import {
   Title,
 } from "../components";
 import { modsIn } from "../config/mods";
-import { bindKey, keyLabel, layout, settings, sidebarHidden } from "../config/ui";
-import { agentLabel, type Machine, session, type ThreadRow } from "../hub";
+import { keyLabel, layout, settings, sidebarHidden } from "../config/ui";
+import { type Machine, session, type ThreadRow } from "../hub";
 import { age, machinePresence, rowTime, STATUS, statusLine, threadStatus } from "../status";
-import { answered, computer, go, isAdmin, isCloudId, listedAt, listError, loaded, machineName, machines, placeOf, route, threads, titleOf } from "../store";
+import { answered, computer, go, isAdmin, isCloudId, listedAt, listError, loaded, machineName, machines, page, placeOf, threads, titleOf } from "../store";
 import { Approval } from "./Approval";
-import { lastTask, openTask } from "./draft";
+import { openForm } from "./draft";
 import { ModHomeSections, ModTrailing } from "./Mods";
 import { ContextLink } from "./Context";
+import { IdeasLink } from "./Ideas";
 import { computerLine } from "./Setup";
+import { TaskBox } from "./TaskBox";
+import { ideaWaits } from "../transcript";
 
 const who = () => session()?.user?.display_name ?? "You";
 const org = () => session()?.org?.name ?? "";
@@ -50,7 +53,7 @@ const own = () => machines().filter((m) => !isCloudId(m.machine_id));
 /** Earlier tasks shown before "Show more". */
 const EARLIER = 12;
 const selectedThread = () => {
-  const r = route();
+  const r = page();
   return r.name === "thread" ? r.id : "";
 };
 
@@ -119,49 +122,7 @@ export function AccountMenu(props: { compact?: boolean; onSignOut: () => void })
   );
 }
 
-// ---- the task box -----------------------------------------------------------------------------
-
-/** Where a task starts: its words, and what the last one was made with. The arrow starts it when the
- * repo and the sign-in are there; the chips, or anything missing, open New task with the words in it. */
-function TaskBox(props: { placeholder: string; roomy?: boolean }) {
-  const words = signal("");
-  const last = () => lastTask();
-  const start = () => openTask(words(), true);
-  const more = () => openTask(words());
-  effect(() => bindKey("session.send", () => (words().trim() ? start() : undefined), { when: "always" }));
-  const chip = "h-8 flex-row items-center gap-1.5 rounded-sm bg-accent px-2.5 hover:opacity-80 focus-visible:outline-2 focus-visible:outline-ring";
-  return (
-    <View testID="task-box" class="gap-3 rounded-md bg-raised p-3.5">
-      <View class="flex-row">
-        <Text class="w-6 pt-px font-mono text-body leading-[1.5] text-attention">❯</Text>
-        <Input
-          testID="home-prompt"
-          multiline
-          value={words()}
-          onChange={(e: { value: string }) => words.set(e.value)}
-          placeholder={props.placeholder}
-          accessibilityLabel="What should we work on?"
-          class={`max-h-40 flex-1 text-body leading-[1.5] text-foreground placeholder:text-muted-foreground max-wide:text-input ${props.roomy ? "min-h-16" : "min-h-6"}`}
-        />
-      </View>
-      <View class="flex-row items-center gap-2">
-        <BaseButton testID="task-options" accessibilityLabel={`Repo: ${last().repo || "none chosen"}. Change`} onPress={more} class={`shrink ${chip}`}>
-          <Text class={`shrink text-row text-foreground truncate ${last().repo ? "font-mono" : ""}`}>{last().repo ? last().repo.split("/").at(-1) : "Choose a repo"}</Text>
-          <Icon name="chevron-down" tone="muted-foreground" class="size-3" />
-        </BaseButton>
-        <BaseButton testID="task-agent-chip" accessibilityLabel={`Agent: ${agentLabel(last().agent)}. Change`} onPress={more} class={chip}>
-          <Text class="text-row text-foreground">{agentLabel(last().agent)}</Text>
-          <Icon name="chevron-down" tone="muted-foreground" class="size-3" />
-        </BaseButton>
-        <View class="flex-1" />
-        <If when={platform.desktop}>
-          <Text class="font-mono text-label text-muted-foreground">{keyLabel("session.send")}</Text>
-        </If>
-        <Button testID="home-start" variant="primary" size="sm" label="Start" onPress={() => (words().trim() ? start() : more())} />
-      </View>
-    </View>
-  );
-}
+// ---- what the home says ----------------------------------------------------------------------
 
 /** What went wrong with the lists, in plain words, and what came of the last answer. */
 function Notes() {
@@ -204,10 +165,10 @@ function NothingYet() {
 // ---- wide: the sidebar ------------------------------------------------------------------------
 
 const selectedMachine = () => {
-  const r = route();
+  const r = page();
   return r.name === "machine" ? r.id : "";
 };
-const onComputer = () => ["computer", "workspaces", "workspace", "terminal", "setup"].includes(route().name);
+const onComputer = () => ["computer", "workspaces", "workspace", "terminal", "setup"].includes(page().name);
 const showAll = signal(false);
 const shownEarlier = () => (showAll() ? earlier() : earlier().slice(0, EARLIER));
 
@@ -287,13 +248,14 @@ export function HomeSidebar(props: { onPalette: () => void; onSignOut: () => voi
           <If when={isAdmin()}>
             <BaseButton
               testID="new-task"
-              onPress={() => openTask("")}
+              onPress={openForm}
               class="mx-3 h-9 flex-row items-center gap-2 rounded-md bg-raised px-3 hover:bg-accent active:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
             >
               <Text class="font-mono text-row font-medium text-attention">❯</Text>
               <Text class="text-row font-medium text-foreground">New task</Text>
             </BaseButton>
           </If>
+          <IdeasLink />
         </View>
       }
       footer={
@@ -383,9 +345,16 @@ function WaitingCard(props: { thread: ThreadRow }) {
         <Meta>{[placeOf(props.thread.machine_id), age(props.thread.updated_at)].filter(Boolean).join(" · ")}</Meta>
       </View>
       <Each of={props.thread.pending_interrupts ?? []} key={(i) => i.interrupt_id}>
-        {(interrupt) => (
-          <Approval threadId={props.thread.thread_id} interruptId={interrupt().interrupt_id} title={interrupt().title ?? "The agent asks"} options={interrupt().options} />
-        )}
+        {(interrupt) =>
+          ideaWaits(interrupt().title) ? (
+            <View class="flex-row items-center gap-3">
+              <Text class="flex-1 text-body text-foreground">{ideaWaits(interrupt().title)}</Text>
+              <Button size="sm" label="Look and answer" onPress={() => go({ name: "thread", id: props.thread.thread_id })} />
+            </View>
+          ) : (
+            <Approval threadId={props.thread.thread_id} interruptId={interrupt().interrupt_id} title={interrupt().title ?? "The agent asks"} options={interrupt().options} />
+          )
+        }
       </Each>
     </View>
   );
@@ -464,6 +433,7 @@ export function PhoneHome(props: { onSignOut: () => void }) {
           <If when={isAdmin()}>
             <TaskBox placeholder="What should we work on?" />
           </If>
+          <IdeasLink />
           <Each of={homeGroups()}>
             {(id) =>
               id() === "machines" ? (

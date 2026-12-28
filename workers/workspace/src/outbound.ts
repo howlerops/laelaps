@@ -19,7 +19,10 @@
 // (`FreshTokens`, per grant, never stored or logged) and injects the fresh one. A token past its
 // expiry is never injected: the request gets 503 until a refresh, a wake or a new start.
 
+import { gunzipSync } from "node:zlib";
 import { placeholderOf, readTokenBody, refusal } from "./borrow";
+import { checkInstructionPush, instructionApiWrite } from "./instructionguard";
+import { checkApiBody, checkReceivePack, needsCheck, refusalText, type Finding } from "./pushguard";
 import {
   BORROW_BODY_LIMIT,
   BORROW_PREFIX,
@@ -42,6 +45,11 @@ export interface Outbound {
    * and workspace id. Its placeholder refreshes go to that DO; the placeholder goes nowhere else.
    */
   borrow?: { source: string; id: string };
+  /**
+   * The credential check on pushes and GitHub API bodies (M4-014d, pushguard.ts). On unless the
+   * start said `false`.
+   */
+  pushCheck?: boolean;
 }
 
 /** The props of the `Egress` entrypoint: runtime memory only, never visible to the container. */
@@ -50,7 +58,7 @@ export interface EgressProps extends Outbound {
   workspace: string;
 }
 
-export type EgressEvent = "egress_denied" | "egress_credential" | "egress_refresh" | "egress_borrow";
+export type EgressEvent = "egress_denied" | "egress_credential" | "egress_refresh" | "egress_borrow" | "egress_ci_push";
 
 /** One log line. It never holds a credential, a header value or a query string. */
 export interface EgressLog {
@@ -67,7 +75,12 @@ export interface EgressLog {
     | "credential_unavailable"
     | "credential_expired"
     | "refresh_failed"
-    | "borrowed_elsewhere";
+    | "borrowed_elsewhere"
+    | "credential_in_push"
+    | "instruction_unapproved"
+    | "push_unreadable";
+  /** For `credential_in_push`: what kind of credential or file (never its value). */
+  found?: string;
   /** For `egress_borrow`: the status the source answered (never its body). */
   status?: number;
   binding?: string;
@@ -76,6 +89,11 @@ export interface EgressLog {
 export interface EgressDeps {
   /** Sends the request on (the Worker's `fetch`, redirects not followed). */
   fetch(request: Request): Promise<Response>;
+  /**
+   * M4-014e: what a pushed commit holds of AGENTS.md and CLAUDE.md, from the workspace's DO
+   * (instructionguard.ts). Without it, pushes are not checked for those files.
+   */
+  instructionTree?(sha: string): Promise<string>;
   /** Reads a Secrets Store secret by name; `null` when its binding is missing or empty. */
   secret(name: string): Promise<string | null>;
   log(entry: EgressLog): void;
@@ -86,12 +104,47 @@ export interface EgressDeps {
   refresh?(grant: RefreshGrant): Promise<FreshRule[] | null>;
   /** The fresh tokens this isolate holds (one `FreshTokens` per Worker isolate). */
   fresh?: FreshTokens;
+  /**
+   * Asks the hub, before a push to `repo` (owner/name) on github.com, for a token that may change
+   * CI files (`askForPush`, M1A-017f): a value only when the repo's switch is off and the
+   * workspace's owner said yes to a CI change there within the hour. Used for that push alone,
+   * never kept. Null: the push goes with the usual token.
+   */
+  pushToken?(grant: RefreshGrant, repo: string): Promise<string | null>;
   now?(): number;
   /**
    * Hands a copy's ChatGPT refresh to its source's DO (M4-009b, `borrowRefresh` on the DO named
    * `source`). Without it a borrowing copy's refresh gets 503.
    */
   borrow?(source: string, request: BorrowRefreshRequest): Promise<BorrowRefreshResponse>;
+}
+
+/** The repo (owner/name) of a git push to github.com, from `/owner/name(.git)/git-receive-pack`. */
+export function pushRepo(host: string, path: string): string | null {
+  if (host !== "github.com") return null;
+  const m = /^\/([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?\/git-receive-pack$/.exec(path);
+  return m ? `${m[1]}/${m[2]}` : null;
+}
+
+/**
+ * Asks the hub for a push token (M1A-017f): `POST /internal/workspaces/{id}/credentials/push` with
+ * the grant and the repo. Null on any failure or when the hub gives none; nothing is logged.
+ */
+export async function askForPush(a2a: Pick<Fetcher, "fetch"> | undefined, grant: RefreshGrant, repo: string): Promise<string | null> {
+  if (!a2a) return null;
+  try {
+    const url = `https://a2a.internal/internal/workspaces/${encodeURIComponent(grant.workspaceId)}/credentials/push`;
+    const response = await a2a.fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ...grant, repo }),
+    });
+    if (!response.ok) return null;
+    const value = ((await response.json()) as { value?: unknown } | null)?.value;
+    return typeof value === "string" && FRESH_VALUE.test(value) ? value : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Ask for fresh tokens this long before a token expires. */
@@ -326,6 +379,10 @@ export function isAdminPath(host: string, method: string, path: string): boolean
     const under = REPO_ADMIN_UNDER[fourth];
     if (under && segs[4] !== undefined && under.has(segs[4])) return true;
     if (fourth === "branches" && segs[5] === "protection") return true;
+    // An agent opens pull requests for a person to review; it never merges one, or a branch, into
+    // another (Dec 27): a merge to main would land its CI files there, where the deploy key is.
+    if (method === "PUT" && fourth === "pulls" && segs[5] === "merge") return true;
+    if (method === "POST" && fourth === "merges" && segs.length === 4) return true;
   }
   return false;
 }
@@ -420,9 +477,67 @@ async function borrowed(
   return new Response(answer.body, { status: answer.status, headers: { "content-type": answer.contentType } });
 }
 
+/**
+ * Hosts whose plain-HTTP requests from the sandbox go on as HTTPS (M4-014c). Teumi's own TLS
+ * client does not complete a handshake with the workspace's HTTPS intercept, so the runner points
+ * it at `http://api.anthropic.com`; that leg ends at this handler, on the same machine, and only
+ * HTTPS leaves it. Plain HTTP to these hosts never goes out as plain HTTP.
+ */
+export const UPGRADE_TO_HTTPS: ReadonlySet<string> = new Set(["api.anthropic.com"]);
+
+/** `request` with its URL moved to `https:` on the default port, everything else kept. */
+function upgraded(request: Request, url: URL): Request {
+  const secure = new URL(url.toString());
+  secure.protocol = "https:";
+  secure.port = "";
+  return new Request(secure.toString(), request);
+}
+
+/** Reads a body to check (M4-014d) and gives back a request that still carries it. */
+async function checkBody(
+  request: Request,
+  kind: "pack" | "api",
+  credentials = true,
+): Promise<{ request: Request; refuse?: string; found?: Finding; plain?: Uint8Array }> {
+  const bytes = new Uint8Array(await request.arrayBuffer());
+  const again = new Request(request, { body: bytes.length > 0 ? bytes : null });
+  if (bytes.length === 0) return { request: again };
+  let found: Finding | null = null;
+  let plain: Uint8Array;
+  try {
+    const encoding = (request.headers.get("content-encoding") ?? "").toLowerCase();
+    plain = encoding === "gzip" ? new Uint8Array(gunzipSync(bytes)) : bytes;
+    if (credentials) found = kind === "pack" ? checkReceivePack(plain) : checkApiBody(new TextDecoder().decode(plain));
+  } catch (error) {
+    return { request: again, refuse: refusalText(null, error instanceof Error ? error.message : String(error)) };
+  }
+  return found ? { request: again, refuse: refusalText(found), found } : { request: again, plain };
+}
+
+/** A GitHub API GET with the workspace's own credential rules (M4-014e): JSON, or null on 404. */
+async function githubGet(path: string, props: EgressProps, deps: EgressDeps): Promise<unknown> {
+  const request = new Request(`https://api.github.com${path}`, {
+    headers: { accept: "application/vnd.github+json", "user-agent": "laelaps-push-check" },
+  });
+  const response = await handleEgress(request, props, { ...deps, instructionTree: undefined });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
+  return response.json();
+}
+
+/** The refusal of a push whose AGENTS.md or CLAUDE.md change could not be checked. */
+function instructionUnchecked(error: unknown): string {
+  const why = error instanceof Error ? error.message : String(error);
+  return `Laelaps refused this push to GitHub: it could not check its AGENTS.md and CLAUDE.md files (${why}). Try the push again.\n`;
+}
+
 /** Handles one request from the sandbox. */
 export async function handleEgress(request: Request, props: EgressProps, deps: EgressDeps): Promise<Response> {
-  const url = new URL(request.url);
+  let url = new URL(request.url);
+  if (url.protocol === "http:" && UPGRADE_TO_HTTPS.has(url.hostname.toLowerCase())) {
+    request = upgraded(request, url);
+    url = new URL(request.url);
+  }
   const host = url.hostname.toLowerCase();
   const path = url.pathname;
   const base = { workspace: props.workspace, method: request.method, host, path };
@@ -438,6 +553,33 @@ export async function handleEgress(request: Request, props: EgressProps, deps: E
     const handled = await borrowed(request, url, host, { ...props, borrow: props.borrow }, deps, base);
     if (handled instanceof Response) return handled;
     request = handled;
+  }
+  // The credential check has an off switch (pushCheck); the AGENTS.md check (M4-014e) has none.
+  const kind = needsCheck(host, request.method, path);
+  const credentials = props.pushCheck !== false && kind !== null;
+  const instructions = (kind === "pack" && deps.instructionTree !== undefined) || kind === "api";
+  if (kind && (credentials || instructions)) {
+    const checked = await checkBody(request, kind, credentials);
+    const refused = (text: string, reason: EgressLog["reason"], found?: string) => {
+      deps.log({ event: "egress_denied", ...base, reason, ...(found ? { found } : {}) });
+      return new Response(text, { status: 403, headers: { "content-type": "text/plain; charset=utf-8" } });
+    };
+    if (checked.refuse !== undefined) return refused(checked.refuse, checked.found ? "credential_in_push" : "push_unreadable", checked.found?.kind);
+    if (kind === "pack" && deps.instructionTree !== undefined && checked.plain) {
+      const tree = deps.instructionTree!;
+      let refusal: string | null;
+      try {
+        refusal = await checkInstructionPush(path, checked.plain, { tree, github: (p) => githubGet(p, props, deps) });
+      } catch (error) {
+        return refused(instructionUnchecked(error), "push_unreadable");
+      }
+      if (refusal) return refused(refusal, "instruction_unapproved");
+    }
+    if (kind === "api" && checked.plain) {
+      const refusal = instructionApiWrite(request.method, path, new TextDecoder().decode(checked.plain));
+      if (refusal) return refused(refusal, "instruction_unapproved");
+    }
+    request = checked.request;
   }
   const hostRules = props.rules.filter((r) => r.host === host);
   const headers = new Headers(request.headers);
@@ -457,10 +599,20 @@ export async function handleEgress(request: Request, props: EgressProps, deps: E
         deps.log({ event: "egress_denied", ...base, reason: "path", binding: rule.id });
         return deny();
       }
-      const value =
+      let value =
         rule.expiresMs !== undefined
           ? await expiringValue(rule, props, deps, base)
           : (rule.value ?? (rule.secret !== undefined ? await deps.secret(rule.secret) : null));
+      // M1A-017f: a push the workspace's owner allowed a CI change for goes with a token that may
+      // change CI files, for this push alone.
+      const repo = rule.expiresMs !== undefined && request.method === "POST" ? pushRepo(host, path) : null;
+      if (repo && props.refresh && deps.pushToken) {
+        const widened = await deps.pushToken(props.refresh, repo);
+        if (widened) {
+          value = widened;
+          deps.log({ event: "egress_ci_push", ...base, binding: rule.id });
+        }
+      }
       if (value === null || value === "") {
         const reason = rule.expiresMs !== undefined ? "credential_expired" : "credential_unavailable";
         deps.log({ event: "egress_denied", ...base, reason, binding: rule.id });

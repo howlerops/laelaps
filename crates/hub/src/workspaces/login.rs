@@ -293,3 +293,70 @@ pub async fn signins(
         "checked_at": kinds.checked_at,
     }))
 }
+
+/// The thread actions that steer a task (a prompt, a run, an approval, cancel, the session, a
+/// queued task's removal, a rename). On a cloud workspace only its owner takes them: the
+/// workspace pushes with the owner's GitHub access and runs on the owner's sign-ins, so another
+/// member of the org must not drive it (Jacob 2026-12-27: follow the repositories' own rules).
+/// Reading, exporting and an admin's delete stay open to the org.
+pub const STEERING: &[&str] = &[
+    "thread.prompt",
+    "thread.cancel",
+    "thread.session",
+    "thread.approval.resolve",
+    "thread.pending.delete",
+    "thread.update",
+];
+
+/// Refuses `action` on `thread_id` when its host is a cloud workspace that `principal` does not
+/// own ([`STEERING`]). A thread on a person's own computer, or one whose workspace is gone, is
+/// left to the checks it had.
+pub async fn guard_steer(
+    db: &impl Db,
+    principal: &Principal,
+    thread_id: &str,
+    action: &str,
+) -> Result<(), ApiError> {
+    if !STEERING.contains(&action) {
+        return Ok(());
+    }
+    let host = db
+        .query(
+            "SELECT machine_id FROM thread_hosts WHERE thread_id = ? AND org_id = ?",
+            &[thread_id.into(), principal.org_id.as_str().into()],
+        )
+        .await
+        .map_err(failed)?;
+    let Some(machine_id) = host
+        .first()
+        .and_then(|row| row.get("machine_id"))
+        .and_then(Value::as_str)
+    else {
+        return Ok(());
+    };
+    if !machine_id.starts_with("mch_ws_") {
+        return Ok(());
+    }
+    let rows = db
+        .query(
+            "SELECT id, owner_user_id FROM workspaces WHERE org_id = ? AND kind = 'cloud'",
+            &[principal.org_id.as_str().into()],
+        )
+        .await
+        .map_err(failed)?;
+    let Some(row) = rows.iter().find(|row| {
+        row.get("id")
+            .and_then(Value::as_str)
+            .is_some_and(|id| sandbox_machine_id(&principal.org_id, id) == machine_id)
+    }) else {
+        return Ok(());
+    };
+    if row.get("owner_user_id").and_then(Value::as_str) != Some(principal.user_id.as_str()) {
+        return Err(ApiError::new(
+            403,
+            "forbidden",
+            "only the workspace's owner can do this: the workspace works with that person's GitHub access and sign-ins",
+        ));
+    }
+    Ok(())
+}

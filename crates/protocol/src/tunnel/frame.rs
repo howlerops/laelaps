@@ -19,6 +19,10 @@ pub const AUDIT_ACTIONS: &[&str] = &[
     "relay_approved",
     "relay_removed",
     "relay_refused",
+    // A sandbox runner's trace of a message it held or could not hand to an agent (Dec 27).
+    "command_held",
+    "command_released",
+    "session_ended",
 ];
 
 /// The largest `detail` of an `audit` frame, in bytes of serialized JSON (§3.6c).

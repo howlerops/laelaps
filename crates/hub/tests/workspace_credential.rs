@@ -214,6 +214,10 @@ struct Workspace {
     inner: FakeWorkspace,
     fail_start: bool,
     refuse_image: bool,
+    /// Wakes still to fail before one goes through (M0-011c).
+    wake_failures: std::cell::Cell<u32>,
+    /// The image each wake asked for (M4-001h).
+    wake_images: std::cell::RefCell<Vec<Option<String>>>,
 }
 
 impl WorkspaceControl for Workspace {
@@ -245,10 +249,18 @@ impl WorkspaceControl for Workspace {
         &self,
         req: hub::workspace_do::WakeRequest,
     ) -> Result<hub::workspace_do::WakeResponse, hub::workspace_do::WorkspaceError> {
+        self.wake_images.borrow_mut().push(req.image.clone());
         if self.fail_start {
             return Err(hub::workspace_do::WorkspaceError::new(
                 hub::workspace_do::ErrorCode::SandboxError,
                 "no capacity",
+            ));
+        }
+        if self.wake_failures.get() > 0 {
+            self.wake_failures.set(self.wake_failures.get() - 1);
+            return Err(hub::workspace_do::WorkspaceError::new(
+                hub::workspace_do::ErrorCode::SandboxError,
+                "ENOENT restore /home/harness/.config/laelaps/claude-driven",
             ));
         }
         self.inner.wake(req).await
@@ -308,6 +320,8 @@ fn workspace() -> Workspace {
         inner: FakeWorkspace::new(),
         fail_start: false,
         refuse_image: false,
+        wake_failures: std::cell::Cell::new(0),
+        wake_images: std::cell::RefCell::new(Vec::new()),
     }
 }
 
@@ -768,6 +782,53 @@ fn a_failed_wake_revokes_the_new_credential() {
 }
 
 #[test]
+fn a_wake_that_fails_once_is_tried_again_and_goes_through() {
+    let db = seeded();
+    let machines = Machines::default();
+    let ws = workspace();
+    start(&db, &machines, &ws, None);
+    ws.inner.sleep();
+    ws.wake_failures.set(1);
+    let woken = wake(&db, &machines, &ws, NOW + 1_000).expect("the second try wakes it");
+    assert_eq!(woken.wake["state"], json!("running"));
+    let machine_id = sandbox_machine_id("org_acme", "ws_1");
+    assert!(machine_row(&db, &machine_id)["revoked_at"].is_null());
+    let failed = block_on(db.query(
+        "SELECT action FROM audit_log WHERE action = 'workspace.wake_failed'",
+        &[],
+    ))
+    .unwrap();
+    assert!(failed.is_empty(), "{failed:?}");
+}
+
+#[test]
+fn a_wake_that_fails_twice_is_recorded_with_its_reason() {
+    let db = seeded();
+    let machines = Machines::default();
+    let ws = workspace();
+    start(&db, &machines, &ws, None);
+    ws.inner.sleep();
+    ws.wake_failures.set(2);
+    let error = wake(&db, &machines, &ws, NOW + 1_000).expect_err("both tries fail");
+    assert_eq!(error.status, 502);
+    let rows = block_on(db.query(
+        "SELECT target_id, detail_json FROM audit_log WHERE action = 'workspace.wake_failed'",
+        &[],
+    ))
+    .unwrap();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let detail: serde_json::Value =
+        serde_json::from_str(rows[0]["detail_json"].as_str().unwrap()).unwrap();
+    assert_eq!(detail["workspace_id"], json!("ws_1"));
+    assert_eq!(detail["attempts"], json!(2));
+    assert_eq!(
+        detail["error"],
+        json!("ENOENT restore /home/harness/.config/laelaps/claude-driven")
+    );
+    assert!(ws.inner.asleep());
+}
+
+#[test]
 fn only_a_sleeping_workspace_wakes_and_only_for_an_admin() {
     let db = seeded();
     let machines = Machines::default();
@@ -1158,4 +1219,71 @@ fn a_failed_message_wake_revokes_the_new_credential() {
     assert_eq!(error.status, 502);
     assert!(!machine_row(&db, &machine_id)["revoked_at"].is_null());
     assert!(ws.inner.asleep());
+}
+
+// ---- M4-001h: an older workspace moves to the default image at its next wake -----------------
+
+const NEW_DIGEST: &str = "sha256:beefe1adc9b99a95a1637def02c3a0d0767830fab1a18e942848abbaa587b6c3";
+
+fn on_old_image(db: &Fake) {
+    register_version(db, "2026.12.18-old", DIGEST, false);
+    register_version(db, "2026.12.25-new", NEW_DIGEST, true);
+    block_on(db.execute(
+        "INSERT INTO workspaces (id, org_id, name, kind, owner_user_id, image_tag) \
+         VALUES ('ws_1', 'org_acme', 'old', 'cloud', 'u_ann', '2026.12.18-old')",
+        &[],
+    ))
+    .unwrap();
+}
+
+fn image_tag(db: &Fake) -> Value {
+    block_on(db.query("SELECT image_tag FROM workspaces WHERE id = 'ws_1'", &[])).unwrap()[0]
+        ["image_tag"]
+        .clone()
+}
+
+#[test]
+fn a_workspace_on_an_older_image_wakes_on_the_default_and_records_it() {
+    let db = seeded();
+    on_old_image(&db);
+    let machines = Machines::default();
+    let ws = workspace();
+    start(&db, &machines, &ws, None);
+    ws.inner.sleep();
+    wake(&db, &machines, &ws, NOW + 1_000).expect("wake");
+    assert_eq!(*ws.wake_images.borrow(), vec![Some(NEW_DIGEST.to_owned())]);
+    assert_eq!(image_tag(&db), json!("2026.12.25-new"));
+    let audit = block_on(db.query("SELECT action, detail_json FROM audit_log", &[])).unwrap();
+    let moved = audit
+        .iter()
+        .find(|r| r["action"] == "workspace.image_moved")
+        .expect("audited");
+    assert!(
+        moved["detail_json"]
+            .as_str()
+            .unwrap()
+            .contains("2026.12.18-old"),
+        "{moved:?}"
+    );
+    // On the default now: the next wake asks for nothing new.
+    ws.inner.sleep();
+    wake(&db, &machines, &ws, NOW + 2_000).expect("wake");
+    assert_eq!(ws.wake_images.borrow().last(), Some(&None));
+}
+
+#[test]
+fn a_failed_wake_on_the_default_tries_again_on_its_old_image_and_keeps_it() {
+    let db = seeded();
+    on_old_image(&db);
+    let machines = Machines::default();
+    let ws = workspace();
+    start(&db, &machines, &ws, None);
+    ws.inner.sleep();
+    ws.wake_failures.set(1);
+    wake(&db, &machines, &ws, NOW + 1_000).expect("the second try wakes it");
+    assert_eq!(
+        *ws.wake_images.borrow(),
+        vec![Some(NEW_DIGEST.to_owned()), None]
+    );
+    assert_eq!(image_tag(&db), json!("2026.12.18-old"));
 }

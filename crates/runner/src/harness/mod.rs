@@ -55,7 +55,7 @@ pub struct Harness {
 ///   checked 2026-12-15 (M7-001): `protocolVersion: 1`, loadSession, session list/fork/resume/
 ///   close, MCP http+sse. It is first in the table, so `sm` picks it by default where it is
 ///   installed and Teumi is not (plan rev 7, D1; Teumi first since M4-009f, [`default_found`]).
-/// - teumi (M4-009a): native `teumi acp` (Teumi 0.1.16, the `teumi` binary of the release's
+/// - teumi (M4-009a): native `teumi acp` (Teumi 0.1.20, the `teumi` binary of the release's
 ///   `teumi-x86_64-unknown-linux-gnu.tar.gz`; howlerops/teumi crates/teumi-cli `Command::Acp`,
 ///   "Agent Client Protocol server for editors: JSON-RPC over stdio"), checked against the hub by
 ///   crates/hub/tests/context_teumi.rs. It takes the session's MCP servers since 0.1.16, and
@@ -130,7 +130,17 @@ pub const HARNESSES: &[Harness] = &[
         name: "teumi",
         acp: &[Entry {
             program: "teumi",
-            args: &["acp", "--allow", CONTEXT_SEARCH_TOOL],
+            // Its rules otherwise ask before every tool of an MCP server. The first two only read
+            // the idea its own task is about, and the hub answers them for no other (IDEA-003).
+            args: &[
+                "acp",
+                "--allow",
+                "mcp__fleet__idea_read",
+                "--allow",
+                "mcp__fleet__idea_read_talk",
+                "--allow",
+                CONTEXT_SEARCH_TOOL,
+            ],
         }],
     },
     Harness {
@@ -220,9 +230,31 @@ pub fn capabilities(found: &[Found], max_sessions: u32) -> Capabilities {
         harnesses,
         max_sessions,
         spawn: vec!["same_dir".to_owned(), "worktree".to_owned()],
-        features: Vec::new(),
+        // A task may ask for ".", the folder this runs in (IDEA-005; server/router.rs), and a PDF comes
+        // to its agent with its words (IDEA-021; sidecar's bridge/readable.rs).
+        features: ["workspace_here", "reads_files", "steers"]
+            .map(str::to_owned)
+            .to_vec(),
         relays: Vec::new(),
     }
+}
+
+/// `teumi:0.1.19`, a feature of the hello: which Teumi this machine has, as `teumi --version` says it.
+/// The hub asks about ideas only from a version whose questions name what they are about (IDEA-005).
+/// None without Teumi, or when it does not say within five seconds.
+pub async fn teumi_feature(found: &[Found]) -> Option<String> {
+    let teumi = found.iter().find(|f| f.harness == "teumi")?;
+    let said = tokio::process::Command::new(&teumi.program)
+        .arg("--version")
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    let said = tokio::time::timeout(std::time::Duration::from_secs(5), said)
+        .await
+        .ok()?
+        .ok()?;
+    let version = crate::claude_code::plan::claude_version(&String::from_utf8_lossy(&said.stdout))?;
+    Some(format!("teumi:{version}"))
 }
 
 /// The command that starts `found` in ACP mode in `cwd`. The environment is inherited as it is:
@@ -274,10 +306,20 @@ pub fn sandbox_env(harness: &str) -> &'static [(&'static str, &'static str)] {
             ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),
         ],
         "codex" => &[("CODEX_HOME", HARNESS_CODEX_HOME)],
-        "teumi" => &[("TEUMI_DEFAULT_PROVIDER", "chatgpt")],
+        "teumi" => &[
+            ("TEUMI_DEFAULT_PROVIDER", "chatgpt"),
+            ("ANTHROPIC_BASE_URL", TEUMI_ANTHROPIC_BASE_URL),
+        ],
         _ => &[],
     }
 }
+
+/// Where Teumi sends Claude requests in a cloud workspace (M4-014c): plain HTTP to the workspace's
+/// own outbound handler, which sends them on as HTTPS (`UPGRADE_TO_HTTPS` in
+/// workers/workspace/src/outbound.ts). Teumi's TLS client (rustls) does not complete a handshake
+/// with the workspace's HTTPS intercept, while curl, Node and git do; plain HTTP to the handler
+/// stays on the machine.
+pub const TEUMI_ANTHROPIC_BASE_URL: &str = "http://api.anthropic.com";
 
 /// The variable the hub names, at every start and wake of a cloud workspace, the model keys its
 /// outbound handler injects (M4-009d, `workspaces::claude_key::EDGE_KEYS_ENV` in the hub): a
@@ -291,21 +333,30 @@ pub struct EdgeKeys {
     /// A Claude API key bound on `api.anthropic.com` (M4-009d). The hub refuses it beside the
     /// Claude plan's sign-in (`login_from`), so a workspace with it runs on the key alone.
     pub anthropic: bool,
+    /// M7-017: the workspace runs Teumi on its built-in test model (`SM_TEST_MODEL=1`, set by
+    /// the hub for a test-model workspace): no model, no sign-in, nothing paid.
+    pub test_model: bool,
 }
+
+/// The variable the hub sets for a test-model workspace (M7-017, `workspaces::repos` there).
+pub const TEST_MODEL_ENV: &str = "SM_TEST_MODEL";
 
 impl EdgeKeys {
     /// Reads the list: unknown entries and blanks are ignored.
     pub fn parse(value: &str) -> Self {
         Self {
             anthropic: value.split(',').any(|entry| entry.trim() == "anthropic"),
+            test_model: false,
         }
     }
 
     /// [`EdgeKeys::parse`] of this process's [`EDGE_KEYS_ENV`]; none when it is unset.
     pub fn from_env() -> Self {
-        std::env::var(EDGE_KEYS_ENV)
+        let mut keys: Self = std::env::var(EDGE_KEYS_ENV)
             .map(|value| Self::parse(&value))
-            .unwrap_or_default()
+            .unwrap_or_default();
+        keys.test_model = std::env::var(TEST_MODEL_ENV).is_ok_and(|value| value == "1");
+        keys
     }
 }
 
@@ -337,6 +388,7 @@ pub fn sandbox_env_for(harness: &str, keys: EdgeKeys) -> &'static [(&'static str
         "teumi" if keys.anthropic => &[
             ("ANTHROPIC_API_KEY", crate::claude_code::KEY_PLACEHOLDER),
             ("TEUMI_DEFAULT_PROVIDER", "anthropic"),
+            ("ANTHROPIC_BASE_URL", TEUMI_ANTHROPIC_BASE_URL),
         ],
         _ => sandbox_env(harness),
     }
@@ -387,6 +439,7 @@ pub fn spawn_command_with(mode: HostMode, found: &Found, cwd: &Path, keys: EdgeK
             )
         } else if mode == HostMode::Sandbox
             && !keys.anthropic
+            && !(keys.test_model && found.harness == "teumi")
             && matches!(found.harness, "omp" | "teumi")
         {
             // The setup token, when the workspace holds one, is read by `sm claude-plan` as the
@@ -428,6 +481,10 @@ pub fn spawn_command_with(mode: HostMode, found: &Found, cwd: &Path, keys: EdgeK
                     }
                 }
                 cmd.envs(sandbox_env_for(found.harness, keys).iter().copied());
+                // M7-017: a test-model workspace runs Teumi on its built-in test model.
+                if keys.test_model && found.harness == "teumi" {
+                    cmd.env("TEUMI_DEFAULT_PROVIDER", "mock");
+                }
             }
             cmd
         }

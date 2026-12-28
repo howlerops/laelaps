@@ -13,6 +13,7 @@ import {
   ToastManager,
   ToastStack,
 } from "nsh/base";
+import { covers } from "../actions";
 import { Title } from "./Type";
 
 /** A bottom sheet (phones: approvals, confirmations): `raised` panel, top corners 14, a grabber. */
@@ -46,6 +47,7 @@ export function Sheet(props: { open: boolean; onClose: () => void; title?: strin
 
 /** A centred dialog (desktop confirmations): `raised`, radius 12, padding 24, max 440 wide. */
 export function Dialog(props: { open: boolean; onClose: () => void; title?: string; children?: JSX.Element; testID?: string }) {
+  covers(() => props.open);
   return (
     <BaseDialog
       testID={props.testID}

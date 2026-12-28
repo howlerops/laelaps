@@ -19,6 +19,7 @@ use crate::auth::authenticate;
 use crate::auth::dev_fixtures_enabled;
 use crate::db::d1::D1;
 use crate::db::{Role, queries};
+use crate::ideas::agent_routes::ask as idea_tools;
 use crate::machines::internal::{THREAD_BINDING, call};
 use crate::threads::ApiError;
 use crate::worker::AppState;
@@ -152,7 +153,7 @@ async fn dev_token_inner(env: &Env, req: Request) -> Result<Value, ApiError> {
         field("thread_id").ok_or_else(|| ApiError::invalid_request("thread_id is required"))?;
     let task_id =
         field("task_id").ok_or_else(|| ApiError::invalid_request("task_id is required"))?;
-    let org = queries::thread_org(&db, &thread_id)
+    let org = queries::live_thread_org(&db, &thread_id)
         .await
         .map_err(|error| ApiError::internal(error.to_string()))?;
     if org.as_deref() != Some(principal.org_id.as_str()) {
@@ -225,7 +226,7 @@ impl HubBackend {
     /// The caller's thread must belong to the caller's org.
     async fn check_org(&self, caller: &Caller) -> Result<(), BackendError> {
         let db = self.db()?;
-        let org = queries::thread_org(&db, &caller.thread_id)
+        let org = queries::live_thread_org(&db, &caller.thread_id)
             .await
             .map_err(|error| backend_error("unavailable", error.to_string()))?;
         if org.as_deref() != Some(caller.org_id.as_str()) {
@@ -478,6 +479,38 @@ impl Backend for HubBackend {
             "unsupported",
             format!("flows are not available yet; cannot start {}", request.flow),
         ))
+    }
+
+    /// The idea tools of a task about an idea (IDEA-003); a failure leaves the fleet's own.
+    async fn more_tools(&mut self, caller: &Caller) -> Vec<Value> {
+        let ask = json!({ "org_id": caller.org_id, "thread_id": caller.thread_id });
+        match idea_tools(&self.env, &ask).await {
+            Ok(answer) => answer
+                .and_then(|answer| answer["tools"].as_array().cloned())
+                .unwrap_or_default(),
+            Err(error) => {
+                worker::console_error!("idea tools of {}: {error}", caller.thread_id);
+                Vec::new()
+            }
+        }
+    }
+
+    async fn call_more(
+        &mut self,
+        caller: &Caller,
+        name: &str,
+        arguments: &Value,
+    ) -> Result<Option<Value>, BackendError> {
+        let ask = json!({
+            "org_id": caller.org_id,
+            "thread_id": caller.thread_id,
+            "agent": caller.agent_id,
+            "name": name,
+            "arguments": arguments,
+        });
+        idea_tools(&self.env, &ask)
+            .await
+            .map_err(|error| backend_error("unavailable", error.to_string()))
     }
 }
 

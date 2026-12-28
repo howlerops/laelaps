@@ -1,0 +1,57 @@
+name: talks
+
+# The reader (services/talks) is a workspace of its own, so rust.yml doesn't build it. This runs
+# only when the reader changes, and nothing here deploys it.
+on:
+  push:
+    branches: [main]
+    paths: ['services/talks/**', '.github/workflows/talks.yml']
+  pull_request:
+    paths: ['services/talks/**', '.github/workflows/talks.yml']
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+  TALKS_NEED_FFMPEG: '1'
+
+jobs:
+  reader:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: services/talks
+    steps:
+      - uses: actions/checkout@v4
+      # whisper.cpp is built with cmake and bindgen (libclang).
+      - name: Install lld, ffmpeg, cmake and libclang
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq lld ffmpeg cmake libclang-dev
+      - name: Toolchain (from rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: services/talks
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo clippy --locked --all-targets --features whisper -- -D warnings
+      # The model and the speech are not in the repo. Both are checked against their sha256.
+      - uses: actions/cache@v4
+        with:
+          path: ~/talks-test
+          key: talks-test-base.en-q5_1-jfk
+      - name: Get the model and a recording of a speech
+        run: |
+          mkdir -p ~/talks-test && cd ~/talks-test
+          [ -f model.bin ] || curl -fsSL --retry 3 -o model.bin \
+            https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en-q5_1.bin
+          [ -f jfk.wav ] || curl -fsSL --retry 3 -o jfk.wav \
+            https://github.com/ggml-org/whisper.cpp/raw/v1.8.3/samples/jfk.wav
+          sha256sum -c <<'SUMS'
+          4baf70dd0d7c4247ba2b81fafd9c01005ac77c2f9ef064e00dcf195d0e2fdd2f  model.bin
+          59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e  jfk.wav
+          SUMS
+      - name: Test
+        run: TALKS_MODEL=~/talks-test/model.bin TALKS_SPEECH=~/talks-test/jfk.wav cargo test --locked --features whisper

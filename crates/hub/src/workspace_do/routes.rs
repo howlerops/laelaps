@@ -34,7 +34,7 @@ use axum::{
     extract::{Path, Request, State},
     http::{HeaderMap, StatusCode, header::AUTHORIZATION},
     response::Response,
-    routing::{get, post},
+    routing::{get, post, put},
 };
 use serde_json::Value;
 
@@ -63,6 +63,14 @@ pub fn workspace_routes() -> Router<AppState> {
             post(refresh_credentials),
         )
         .route(
+            "/internal/workspaces/{workspace_id}/credentials/push",
+            post(push_credentials),
+        )
+        .route(
+            "/v1/workspaces/{workspace_id}/ci-files",
+            post(allow_ci_files),
+        )
+        .route(
             "/internal/workspaces/{workspace_id}/borrow",
             post(borrow_check),
         )
@@ -86,6 +94,66 @@ pub fn workspace_routes() -> Router<AppState> {
             "/v1/workspaces/{workspace_id}/credentials/{binding_id}",
             get(credentials).put(credentials).delete(credentials),
         )
+        // The CI-file switch per repository (M1A-017e), forwarded by the hub as `/v1/github/*`.
+        .route("/v1/github/repo-settings", get(repo_settings))
+        .route(
+            "/v1/github/repo-settings/{owner}/{name}",
+            put(repo_settings),
+        )
+}
+
+/// `GET /v1/github/repo-settings` and `PUT .../{owner}/{name}` (`github::ci_files`).
+#[worker::send]
+async fn repo_settings(State(env): State<AppState>, req: Request) -> Response {
+    let method = req.method().clone();
+    let segments: Vec<String> = req
+        .uri()
+        .path()
+        .trim_matches('/')
+        .split('/')
+        .map(str::to_owned)
+        .collect();
+    let result = async {
+        let (headers, body) = if method == axum::http::Method::PUT {
+            read_body(req).await?
+        } else {
+            (req.headers().clone(), Value::Null)
+        };
+        let database = database(&env)?;
+        let db = D1::new(&database);
+        let caller = caller(&db, &headers).await?;
+        match (method.as_str(), segments.as_slice()) {
+            ("GET", [_, _, _]) => crate::github::ci_files::list(&db, &caller)
+                .await
+                .map(|v| (200, v)),
+            ("PUT", [_, _, _, owner, name]) => {
+                let now = i64::try_from(worker::Date::now().as_millis()).unwrap_or(i64::MAX);
+                let keys = keys(&env).await;
+                let client = crate::github::accounts_routes::client(&env);
+                let access = crate::github::accounts::Linked {
+                    db: &db,
+                    keys: keys.as_ref(),
+                    client: client.as_ref(),
+                    http: &crate::github::accounts_routes::FetchAccounts,
+                };
+                crate::github::ci_files::put(
+                    &db,
+                    &access,
+                    &caller,
+                    owner,
+                    name,
+                    &body,
+                    now,
+                    &request_id_of(&headers),
+                )
+                .await
+                .map(|v| (200, v))
+            }
+            _ => Err(ApiError::not_found("no such route")),
+        }
+    }
+    .await;
+    respond_with(result)
 }
 
 /// The master keys, for the org credentials bound to a workspace. A key that does not parse
@@ -97,6 +165,69 @@ async fn keys(env: &AppState) -> Option<crate::secrets::envelope::Keyring> {
 /// The GitHub App as this Worker has it (M6-001b): configured, or why not.
 fn github(env: &AppState) -> Box<dyn crate::github::app::AppTokens> {
     crate::github::app_worker::from_env(env)
+}
+
+/// `POST /internal/workspaces/{id}/credentials/push` (M1A-017f): the outbound handler's ask, before
+/// a push, for a token that may change CI files (`credentials::push_token`). Body: the refresh
+/// grant and `repo`.
+#[worker::send]
+async fn push_credentials(
+    State(env): State<AppState>,
+    Path(workspace_id): Path<String>,
+    req: Request,
+) -> Response {
+    let result = async {
+        let (_, body) = read_body(req).await?;
+        let repo = body
+            .get("repo")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let grant: crate::github::app::RefreshGrant = serde_json::from_value(body)
+            .map_err(|_| ApiError::invalid_request("body must be a refresh grant and a repo"))?;
+        let database = database(&env)?;
+        let db = D1::new(&database);
+        let github = github(&env);
+        crate::credentials::push_token(
+            &db,
+            Some(github.as_ref()),
+            &workspace_id,
+            &grant,
+            &repo,
+            worker::Date::now().as_millis(),
+        )
+        .await
+    }
+    .await;
+    respond(result, StatusCode::OK)
+}
+
+/// `POST /v1/workspaces/{id}/ci-files` `{repo}` (M1A-017f): the owner's yes to one CI change
+/// (`github::ci_files::allow`).
+#[worker::send]
+async fn allow_ci_files(
+    State(env): State<AppState>,
+    Path(workspace_id): Path<String>,
+    req: Request,
+) -> Response {
+    let result = async {
+        let (headers, body) = read_body(req).await?;
+        let database = database(&env)?;
+        let db = D1::new(&database);
+        let caller = caller(&db, &headers).await?;
+        let now = i64::try_from(worker::Date::now().as_millis()).unwrap_or(i64::MAX);
+        crate::github::ci_files::allow(
+            &db,
+            &caller,
+            &workspace_id,
+            &body,
+            now,
+            &request_id_of(&headers),
+        )
+        .await
+    }
+    .await;
+    respond(result, StatusCode::OK)
 }
 
 /// `POST /internal/workspaces/{id}/credentials/refresh` (M6-001b): the outbound handler's ask for
@@ -114,9 +245,18 @@ async fn refresh_credentials(
         let database = database(&env)?;
         let db = D1::new(&database);
         let github = github(&env);
+        let keys = keys(&env).await;
+        let client = crate::github::accounts_routes::client(&env);
+        let access = crate::github::accounts::Linked {
+            db: &db,
+            keys: keys.as_ref(),
+            client: client.as_ref(),
+            http: &crate::github::accounts_routes::FetchAccounts,
+        };
         crate::credentials::refresh(
             &db,
             Some(github.as_ref()),
+            Some(&access),
             &workspace_id,
             &grant,
             worker::Date::now().as_millis(),
@@ -154,6 +294,14 @@ async fn borrow_check(
             let object = crate::workspace_do::credential::workspace_object(&org_id, &source);
             let machine_id = crate::workspace_do::credential::sandbox_machine_id(&org_id, &source);
             let keys = keys(&env).await;
+            // Re-checks the owner's GitHub push access to each repo (follow the repos' own rules).
+            let client = crate::github::accounts_routes::client(&env);
+            let access = crate::github::accounts::Linked {
+                db: &db,
+                keys: keys.as_ref(),
+                client: client.as_ref(),
+                http: &crate::github::accounts_routes::FetchAccounts,
+            };
             let github = github(&env);
             crate::workspace_do::credential::wake_for_message(
                 &db,
@@ -165,7 +313,7 @@ async fn borrow_check(
                 crate::credentials::Sources {
                     keys: keys.as_ref(),
                     github: Some(github.as_ref()),
-                    access: None,
+                    access: Some(&access),
                 },
                 worker::Date::now().as_millis(),
                 &request_id_of(&headers),
@@ -253,7 +401,7 @@ async fn credentials(State(env): State<AppState>, req: Request) -> Response {
 }
 
 /// The account limits for admission, from this Worker's vars (`workspaces::admission`).
-fn limits(env: &AppState) -> crate::workspaces::Limits {
+pub(crate) fn limits(env: &AppState) -> crate::workspaces::Limits {
     let var = |name: &str| env.var(name).ok().map(|v| v.to_string());
     crate::workspaces::Limits::from_vars(
         var("ACCOUNT_VCPU_LIMIT").as_deref(),
@@ -374,6 +522,14 @@ async fn workspace(
         let request_id = request_id_of(&headers);
         if start {
             let keys = keys(&env).await;
+            // Re-checks the owner's GitHub push access to each repo (follow the repos' own rules).
+            let client = crate::github::accounts_routes::client(&env);
+            let access = crate::github::accounts::Linked {
+                db: &db,
+                keys: keys.as_ref(),
+                client: client.as_ref(),
+                http: &crate::github::accounts_routes::FetchAccounts,
+            };
             let github = github(&env);
             let created = crate::workspaces::start(
                 &db,
@@ -385,7 +541,7 @@ async fn workspace(
                 crate::credentials::Sources {
                     keys: keys.as_ref(),
                     github: Some(github.as_ref()),
-                    access: None,
+                    access: Some(&access),
                 },
                 worker::Date::now().as_millis(),
                 &request_id,
@@ -619,6 +775,14 @@ async fn wake_for_message(
         let object = crate::workspace_do::credential::workspace_object(&org_id, &workspace_id);
         let workspace = crate::workspace_do::binding::WorkspaceDoBinding::new(&env, &object);
         let keys = keys(&env).await;
+        // Re-checks the owner's GitHub push access to each repo (follow the repos' own rules).
+        let client = crate::github::accounts_routes::client(&env);
+        let access = crate::github::accounts::Linked {
+            db: &db,
+            keys: keys.as_ref(),
+            client: client.as_ref(),
+            http: &crate::github::accounts_routes::FetchAccounts,
+        };
         let github = github(&env);
         crate::workspace_do::credential::wake_for_message(
             &db,
@@ -630,7 +794,7 @@ async fn wake_for_message(
             crate::credentials::Sources {
                 keys: keys.as_ref(),
                 github: Some(github.as_ref()),
-                access: None,
+                access: Some(&access),
             },
             worker::Date::now().as_millis(),
             &request_id_of(&headers),
@@ -727,6 +891,14 @@ async fn runner_action(
         }
         RunnerAction::Wake => {
             let keys = keys(env).await;
+            // Re-checks the owner's GitHub push access to each repo (follow the repos' own rules).
+            let client = crate::github::accounts_routes::client(env);
+            let access = crate::github::accounts::Linked {
+                db: &db,
+                keys: keys.as_ref(),
+                client: client.as_ref(),
+                http: &crate::github::accounts_routes::FetchAccounts,
+            };
             crate::workspace_do::credential::wake_runner_with(
                 &db,
                 &machines,
@@ -736,7 +908,7 @@ async fn runner_action(
                 crate::credentials::Sources {
                     keys: keys.as_ref(),
                     github: Some(github.as_ref()),
-                    access: None,
+                    access: Some(&access),
                 },
                 now_ms,
                 &request_id,

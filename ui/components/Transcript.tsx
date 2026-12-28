@@ -8,6 +8,7 @@ import type { JSX } from "nsh";
 import { computed, signal, Text, View } from "nsh";
 import { Button as BaseButton, TextView } from "nsh/base";
 import {
+  askedFor,
   type Block,
   blocks,
   type Changed,
@@ -270,7 +271,7 @@ function Answered(props: { item: Item }) {
       <Mark glyph="❯" tone="text-attention" />
       <Text class="flex-1 text-body leading-[1.5] text-muted-foreground">
         {`${outcomeOf(props.item)}: `}
-        <Text class="font-mono text-row">{props.item.title ?? "a question"}</Text>
+        <Text class={askedFor(props.item) ? undefined : "font-mono text-row"}>{askedFor(props.item) ?? props.item.title ?? "a question"}</Text>
       </Text>
     </View>
   );
@@ -359,6 +360,12 @@ export function Transcript(props: { items: Item[]; running: boolean; agent: stri
               return <Answered item={item()} />;
             case "run":
               return <RunEnd item={item()} agent={props.agent} />;
+            case "note":
+              return (
+                <Text testID={`note-${item().key}`} class={join("text-meta", item().status === "error" ? "text-destructive" : "text-muted-foreground")}>
+                  {item().text ?? ""}
+                </Text>
+              );
             default:
               return null;
           }

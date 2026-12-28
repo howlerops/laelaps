@@ -311,6 +311,23 @@ async fn create_inner(env: &Env, req: Request) -> Result<Response, ApiError> {
         .filter(|id| is_valid_id(id))
         .map(str::to_owned)
         .ok_or_else(|| ApiError::invalid_request("machine_id is required"))?;
+    // CTX-001: a client's own `context` is dropped.
+    let mut changed = value
+        .as_object_mut()
+        .is_some_and(|body| body.remove("context").is_some());
+    // M4-014a: a cloud workspace's thread that names no mode gets its workspace's.
+    if value.get("permission_mode").is_none_or(Value::is_null)
+        && let Some(mode) = crate::workspaces::no_questions::default_for_machine(
+            &db,
+            &principal.org_id,
+            &machine_id,
+        )
+        .await?
+        && let Some(object) = value.as_object_mut()
+    {
+        object.insert("permission_mode".to_owned(), Value::from(mode));
+        changed = true;
+    }
     // M2B-013: an unknown spawn mode, or one the machine did not advertise, is refused before
     // anything is mapped, audited or created; then the thread is mapped to the caller's org
     // (M2-008e) and audited.
@@ -324,11 +341,8 @@ async fn create_inner(env: &Env, req: Request) -> Result<Response, ApiError> {
         &request_id,
     )
     .await?;
-    // CTX-001: a cloud workspace's task starts with what is kept for its repos. A client's own
-    // `context` is dropped, and a failure here never stops the task.
-    let mut changed = value
-        .as_object_mut()
-        .is_some_and(|body| body.remove("context").is_some());
+    // CTX-001: a cloud workspace's task starts with what is kept for its repos. A failure here
+    // never stops the task.
     if machine_id.starts_with(crate::context::SANDBOX_PREFIX)
         && crate::context::on(env, dev_fixtures(env))
     {

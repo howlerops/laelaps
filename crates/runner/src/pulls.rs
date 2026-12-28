@@ -2,7 +2,9 @@
 //! tree changed and open one draft pull request per repo (`sidecar::repo::pr`), then tell the
 //! hub of each new one with a `Custom{name: "pr_opened"}` event on the thread (turn-event.md
 //! §4.8). The hub records it as the task's link and notifies once per pull request. A repo whose
-//! flow failed gets a `Custom{name: "pr_failed"}` with a short scrubbed reason instead (M1A-017a).
+//! flow failed gets a `Custom{name: "pr_failed"}` with a short scrubbed reason instead (M1A-017a),
+//! and one with nothing to review a `Custom{name: "pr_unchanged"}`, so the task's page can say why
+//! no pull request came (M7-012e).
 //!
 //! The work runs on a thread of its own, one run at a time, so neither the tunnel nor the next
 //! turn waits for git or GitHub. Git runs as the harness user with no credential; the outbound
@@ -57,10 +59,14 @@ pub fn pr_failed_event(
     reason: &str,
     now_ms: u64,
 ) -> Envelope {
+    // `code` names a refusal the page explains in its own words (Dec 27: a CI file).
+    let code = sidecar::repo::pr::is_workflow_refusal(reason).then_some("ci_files");
     let value = json!({
         "task_id": task_id,
         "repo": plan.repo,
+        "branch": plan.work_branch,
         "reason": failure_reason(reason),
+        "code": code,
     });
     Envelope::new(
         thread_id,
@@ -74,8 +80,31 @@ pub fn pr_failed_event(
     )
 }
 
+/// The `pr_unchanged` event for one repo with nothing to review after a run (M7-012e).
+pub fn pr_unchanged_event(
+    thread_id: &str,
+    task_id: Option<&str>,
+    plan: &RepoPlan,
+    now_ms: u64,
+) -> Envelope {
+    let value = json!({ "task_id": task_id, "repo": plan.repo });
+    Envelope::new(
+        thread_id,
+        None,
+        None,
+        format_timestamp(now_ms),
+        Custom {
+            name: Custom::PR_UNCHANGED.to_owned(),
+            value: value.as_object().cloned().unwrap_or_default(),
+        },
+    )
+}
+
 /// Runs the flow for one finished run and returns the events to send up: one `pr_opened` per
-/// pull request opened now, then one `pr_failed` per repo whose flow failed.
+/// pull request opened now, then one `pr_failed` per repo whose flow failed, then one
+/// `pr_unchanged` per repo with nothing to review, then one `instruction_change_held` per repo
+/// with an AGENTS.md or CLAUDE.md change nobody approved.
+#[allow(clippy::too_many_arguments)]
 pub fn settle(
     root: &Path,
     meta: &Path,
@@ -83,9 +112,10 @@ pub fn settle(
     task: &TaskRef,
     git: &impl Git,
     api: &impl GithubApi,
+    approvals: &Path,
     now_ms: u64,
 ) -> Vec<Envelope> {
-    let published = publish(root, meta, plan, task, git, api);
+    let published = publish(root, meta, plan, task, git, api, approvals);
     for repo in &published.repos {
         tracing::info!(repo = %repo.plan.repo, outcome = ?repo.outcome, "pull request flow");
     }
@@ -98,7 +128,47 @@ pub fn settle(
                 pr_failed_event(&task.thread_id, task_id, plan, reason, now_ms)
             }),
         )
+        .chain(
+            published
+                .unchanged()
+                .map(|plan| pr_unchanged_event(&task.thread_id, task_id, plan, now_ms)),
+        )
+        .chain(
+            published
+                .repos
+                .iter()
+                .filter(|r| !r.held.is_empty())
+                .map(|r| held_event(&task.thread_id, task_id, &r.plan, &r.held, now_ms)),
+        )
         .collect()
+}
+
+/// `instruction_change_held` (thread-scoped, M4-014e): AGENTS.md or CLAUDE.md changed with no
+/// yes from the person: `left_out` stayed out of the commit, `committed` the agent committed
+/// itself and went up with a note in the pull request.
+pub fn held_event(
+    thread_id: &str,
+    task_id: Option<&str>,
+    plan: &RepoPlan,
+    held: &sidecar::repo::pr::Held,
+    now_ms: u64,
+) -> Envelope {
+    let value = json!({
+        "task_id": task_id,
+        "repo": plan.repo,
+        "left_out": held.left_out,
+        "committed": held.committed,
+    });
+    Envelope::new(
+        thread_id,
+        None,
+        None,
+        format_timestamp(now_ms),
+        Custom {
+            name: Custom::INSTRUCTION_CHANGE_HELD.to_owned(),
+            value: value.as_object().cloned().unwrap_or_default(),
+        },
+    )
 }
 
 fn unix_ms() -> u64 {
@@ -144,7 +214,8 @@ pub fn install(sink: &TunnelSink, root: PathBuf, meta: PathBuf, run_as: Option<S
                     }
                 };
                 let git = CommandGit { run_as };
-                let events = settle(&root, &meta, &plan, &task, &git, &api, unix_ms());
+                let approvals = Path::new(sidecar::repo::instructions::APPROVALS_FILE);
+                let events = settle(&root, &meta, &plan, &task, &git, &api, approvals, unix_ms());
                 if !events.is_empty()
                     && let Err(error) = up.send_events(&events)
                 {
@@ -239,6 +310,7 @@ mod tests {
             &task,
             &ChangedGit,
             &Github::default(),
+            &dir.path().join("approvals"),
             1_800_000_000_000,
         );
         assert_eq!(events.len(), 2);
@@ -303,6 +375,7 @@ mod tests {
             &task,
             &ChangedGit,
             &RefusingGithub,
+            &dir.path().join("approvals"),
             1_800_000_000_000,
         );
         assert_eq!(events.len(), 1);
@@ -314,8 +387,8 @@ mod tests {
         assert_eq!(value["event"]["name"], "pr_failed");
         assert_eq!(
             value["event"]["value"],
-            json!({"task_id": "tk_1", "repo": "acme/api",
-                   "reason": "GitHub answered 422 for [redacted]"})
+            json!({"task_id": "tk_1", "repo": "acme/api", "branch": "sm/fix",
+                   "reason": "GitHub answered 422 for [redacted]", "code": null})
         );
         let text = value.to_string();
         assert!(
@@ -325,5 +398,94 @@ mod tests {
         assert!(!text.contains("body: details"), "{text}");
         let back: Envelope = serde_json::from_value(value).unwrap();
         assert!(matches!(back.event, Event::Custom(_)));
+    }
+
+    /// A clone on its work branch with a clean tree and nothing ahead of its base.
+    struct UnchangedGit;
+
+    impl Git for UnchangedGit {
+        fn run(&self, _args: &[String]) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn read(&self, args: &[String]) -> Result<String, String> {
+            Ok(match args.get(2).map(String::as_str) {
+                Some("rev-parse") if args.last().is_some_and(|a| a == "HEAD") => {
+                    "sm/fix\n".to_owned()
+                }
+                Some("rev-parse") => "origin/main\n".to_owned(),
+                Some("status") => String::new(),
+                _ => "0\n".to_owned(),
+            })
+        }
+    }
+
+    #[test]
+    fn a_repo_with_nothing_to_review_becomes_one_pr_unchanged_event() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let root = dir.path().join("w");
+        std::fs::create_dir_all(root.join("api").join(".git")).unwrap();
+        let plan = vec![RepoPlan {
+            repo: "acme/api".to_owned(),
+            branch: None,
+            issue: None,
+            dir: "api".to_owned(),
+            work_branch: "sm/fix".to_owned(),
+        }];
+        let task = TaskRef {
+            thread_id: "th_1".to_owned(),
+            task_id: Some("tk_1".to_owned()),
+            title: None,
+        };
+        let github = Github::default();
+        let events = settle(
+            &root,
+            &dir.path().join("meta"),
+            &plan,
+            &task,
+            &UnchangedGit,
+            &github,
+            &dir.path().join("approvals"),
+            1_800_000_000_000,
+        );
+        assert_eq!(*github.created.borrow(), 0);
+        assert_eq!(events.len(), 1);
+        let value = serde_json::to_value(&events[0]).unwrap();
+        assert_eq!(value["event"]["type"], "Custom");
+        assert_eq!(value["event"]["name"], "pr_unchanged");
+        assert_eq!(
+            value["event"]["value"],
+            json!({"task_id": "tk_1", "repo": "acme/api"})
+        );
+    }
+
+    /// Dec 27: GitHub refused a push that added a CI file, and the page showed only the cut
+    /// "failed to push some refs to 'https://github.com". Git's refusal line is kept, and the
+    /// event says plainly why, with a code the page explains.
+    #[test]
+    fn a_push_refused_for_a_ci_file_says_so_plainly() {
+        let stderr = "To https://github.com/acme/api.git\n ! [remote rejected] sm/fix -> sm/fix \
+(refusing to allow a GitHub App to create or update workflow `.github/workflows/ci.yml` without \
+`workflows` permission)\nerror: failed to push some refs to 'https://github.com/acme/api.git'\n";
+        let line = sidecar::repo::git_failure_line(stderr);
+        assert!(line.contains("[remote rejected]"), "{line}");
+        let plan = RepoPlan {
+            repo: "acme/api".to_owned(),
+            branch: None,
+            issue: None,
+            dir: "api".to_owned(),
+            work_branch: "sm/fix".to_owned(),
+        };
+        let value =
+            serde_json::to_value(pr_failed_event("th_1", Some("tk_1"), &plan, line, 0)).unwrap();
+        let event = &value["event"]["value"];
+        assert_eq!(event["code"], "ci_files");
+        assert_eq!(event["branch"], "sm/fix");
+        assert_eq!(event["reason"], sidecar::repo::pr::WORKFLOW_REFUSAL_REASON);
+        // Any other push failure still ends on its last line.
+        assert_eq!(
+            sidecar::repo::git_failure_line("fatal: one\nerror: two\n"),
+            "error: two"
+        );
     }
 }

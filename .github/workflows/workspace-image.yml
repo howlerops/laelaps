@@ -10,7 +10,8 @@ name: workspace-image
 # version in the hub itself (M4-001e, workers/workspace/scripts/register-image-ci.sh): the
 # digest with crane and short-lived pull credentials, the SBOM to R2 at sboms/<tag>.spdx.json,
 # and an `INSERT OR IGNORE` into the hub's D1 image_versions for every org, never touching
-# is_default; the owner makes it the default in the app (Settings, Workspace image). Fail safe:
+# is_default; promote-image.yml then makes it the default once it is deployed and checked (M4-001f;
+# the owner can still do it in the app, Settings, Workspace image). Fail safe:
 # on any error it warns and the push still counts (scripts/register-image.sh on the owner's Mac
 # stays the manual fallback). No hub session is stored in GitHub. After a push it dispatches
 # deploy-workspace.yml on main (M4-001c), which makes the images of the recent main commits
@@ -24,6 +25,8 @@ on:
       - 'images/workspace/**'
       - 'workers/workspace/scripts/register-image-ci.sh'
       - 'workers/workspace/scripts/test-register-image-ci.sh'
+      - 'workers/workspace/scripts/promote-image.sh'
+      - 'workers/workspace/scripts/test-promote-image.sh'
       - 'crates/runner/**'
       - 'crates/protocol/**'
       - 'Cargo.toml'
@@ -35,6 +38,8 @@ on:
       - 'images/workspace/**'
       - 'workers/workspace/scripts/register-image-ci.sh'
       - 'workers/workspace/scripts/test-register-image-ci.sh'
+      - 'workers/workspace/scripts/promote-image.sh'
+      - 'workers/workspace/scripts/test-promote-image.sh'
       - 'crates/runner/**'
       - 'crates/protocol/**'
       - 'Cargo.toml'
@@ -71,6 +76,8 @@ jobs:
         run: bash images/workspace/build.sh --dry-run
       - name: Test the registration script (fakes, no Cloudflare)
         run: bash workers/workspace/scripts/test-register-image-ci.sh
+      - name: Test promote-image.sh (fake wrangler, real SQL)
+        run: bash workers/workspace/scripts/test-promote-image.sh
       - name: Install musl tools
         run: sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools
       - name: Toolchain (from rust-toolchain.toml)
@@ -126,7 +133,7 @@ jobs:
           fi
           cd workers/workspace
           if CRANE="$crane_dir/crane" bash scripts/register-image-ci.sh "$GITHUB_SHA" ../../images/workspace/sbom.spdx.json; then
-            echo "::notice title=Registered ${GITHUB_SHA::12}::Make it the default in the app (Settings, Workspace image, Make newest the default) once deploy-workspace has run."
+            echo "::notice title=Registered ${GITHUB_SHA::12}::promote-image makes it the default once deploy-workspace has run and its check passes."
           else
             echo "::warning title=Not registered::the image was pushed but registering ${GITHUB_SHA::12} in the hub failed (see the log above); register it from your Mac: scripts/register-image.sh $GITHUB_SHA"
           fi

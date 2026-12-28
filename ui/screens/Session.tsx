@@ -6,19 +6,21 @@
 // The transcript comes from the thread's event log over a subscription; a message goes into the
 // outbox first (ui/outbox.ts), so it survives going offline and a restart.
 
-import { cleanup, computed, effect, openUrl, platform, safeArea, Scroll, signal, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, openUrl, platform, safeArea, Scroll, signal, Storage, Text, untracked, View } from "nsh";
 import { Button as BaseButton, Input, Menu, MenuItem } from "nsh/base";
-import { Button, Icon, IconButton, isWide, MarkStrip, PaneHeader, SectionLabel, StatusDot, Transcript } from "../components";
+import { Button, ButtonRow, Dialog, Icon, isWide, MarkStrip, PaneHeader, SectionLabel, StatusDot, Transcript } from "../components";
 import { bindKey, keyLabel, layout, roomForPanel, setSidePanel, sidePanel } from "../config/ui";
-import { agentLabel, AGENTS, ApiError, newId, request, socketUrl, type ThreadLink, threadLinks } from "../hub";
+import { agentLabel, AGENTS, ApiError, archiveWorkspace, newId, request, session, socketUrl, startWorkspace, type ThreadLink, threadLinks, workspaceFailure } from "../hub";
+import { currentStep, lasted, type Step } from "../progress";
 import { attachments } from "../attachments";
 import { enqueue, flushOutbox, outbox, removeEntry, retryEntry } from "../outbox";
-import { apply, changedFiles, empty, type Envelope, failureOf, type Item, pendingTasks, stepWords, type Transcript as Model } from "../transcript";
-import { answered, go, isAdmin, isCloudId, machineName, machineOf, refreshCloud, threads, workspaceOf } from "../store";
+import { apply, changedFiles, ciAllowNote, ciRefused, empty, type Envelope, failureOf, type Item, notPushed, pendingTasks, PUSH_AGAIN, stepWords, type Transcript as Model } from "../transcript";
+import { answered, cloud, go, isAdmin, isCloudId, machineName, machineOf, refresh, refreshCloud, threads, workspaceOf } from "../store";
 import { contextOn, createEntry, wordsFrom } from "../context";
 import { Approval, detailOf } from "./Approval";
 import { type Draft, Editor, StartedWith, taskContext, TaskSuggestions } from "./Context";
-import { openTask } from "./draft";
+import { openTaskLike } from "./draft";
+import { AttachButtons, FileChips } from "./Files";
 import { ModFooter, ModHeaderActions } from "./Mods";
 
 const join = (...parts: (string | undefined | false | null)[]) => parts.filter(Boolean).join(" ");
@@ -38,7 +40,9 @@ export function Session(props: { id: string }) {
   let scroller: { scrollTo?: (o: { y?: number; animated?: boolean }) => void } | null = null;
   const model = signal<Model>(empty());
   const connection = signal("Connecting…");
-  const title = signal(props.id);
+  // The hub's title once read; until then (or when it has none) the header says the task in words,
+  // never its id (M4-014b).
+  const title = signal("");
   const draft = signal("");
   const sendNote = signal("");
   let socket: WebSocket | null = null;
@@ -50,12 +54,45 @@ export function Session(props: { id: string }) {
     socket?.close();
   });
   const path = (rest: string) => `/v1/threads/${encodeURIComponent(props.id)}${rest}`;
+  // M7-018: the page opens from the last copy of the task saved on this device, then the
+  // subscription brings what came since (after its last seq).
+  const cacheKey = () => `laelaps.task.${session()?.user?.id ?? "me"}.${props.id}`;
+  let savedSeq = 0;
+  const save = () => {
+    const m = model();
+    if (m.lastSeq <= savedSeq) return;
+    const text = JSON.stringify(m);
+    // A long task is not kept: it would crowd the app's storage.
+    if (text.length > 400_000) return;
+    savedSeq = m.lastSeq;
+    void Storage.setItem(cacheKey(), text).catch(() => undefined);
+  };
+  const saver = setInterval(save, 3000);
+  cleanup(() => {
+    clearInterval(saver);
+    save();
+  });
+  const restore = async () => {
+    try {
+      const raw = await Storage.getItem(cacheKey());
+      const cached = raw ? (JSON.parse(raw) as Model) : null;
+      if (cached && typeof cached.lastSeq === "number" && Array.isArray(cached.items) && model().lastSeq === 0) {
+        model.set({ ...empty(), ...cached });
+        savedSeq = cached.lastSeq;
+      }
+    } catch {
+      // A copy that does not read is replaced by the next save.
+    }
+  };
   const open = async () => {
     if (stopped) return;
     try {
-      const info = await request<{ title?: string }>("GET", path(""));
+      // The title and the ticket at once: one wait, not two, before the task shows.
+      const [info, { ticket }] = await Promise.all([
+        request<{ title?: string }>("GET", path("")),
+        request<{ ticket: string }>("POST", path("/subscribe-ticket"), { body: {} }),
+      ]);
       if (info?.title) title.set(info.title);
-      const { ticket } = await request<{ ticket: string }>("POST", path("/subscribe-ticket"), { body: {} });
       if (stopped) return;
       const ws = new WebSocket(socketUrl(path(`/subscribe?after=${model().lastSeq}&ticket=${encodeURIComponent(ticket)}`)));
       socket = ws;
@@ -95,7 +132,7 @@ export function Session(props: { id: string }) {
       retry = setTimeout(() => void open(), 2000);
     }
   };
-  void open();
+  void restore().then(() => open());
 
   // ---- sending --------------------------------------------------------------------------------
   const files = attachments();
@@ -131,11 +168,66 @@ export function Session(props: { id: string }) {
     await post(parts, preview);
   };
   effect(() => bindKey("session.send", () => void send(), { when: "always" }));
-  const pick = async (photo: boolean) => {
-    sendNote.set("");
-    const problem = await (photo ? files.pickPhoto() : files.pickFiles());
-    if (problem) sendNote.set(problem);
+  // ---- a CI change GitHub refused (M1A-017f) ------------------------------------------------------
+  const ciNote = signal("");
+  const ciBusy = signal(false);
+  const allowCi = async () => {
+    const repo = ciRefused(model());
+    const ws = workspace();
+    if (!repo || !ws) return;
+    ciBusy.set(true);
+    ciNote.set("");
+    try {
+      const answer = await request<{ needed?: unknown }>("POST", `/v1/workspaces/${encodeURIComponent(ws.workspace_id)}/ci-files`, { body: { repo } });
+      ciNote.set(ciAllowNote(answer));
+      if (answer?.needed !== false) await post([{ type: "text", text: PUSH_AGAIN }], PUSH_AGAIN);
+    } catch (error) {
+      ciNote.set(error instanceof ApiError && error.status === 403 ? "Only the workspace's owner can allow this." : "That didn't go through. Try again.");
+    }
+    ciBusy.set(false);
   };
+  // ---- delete (M4-015a) -------------------------------------------------------------------------
+  const deleting = signal(false);
+  const deleteBusy = signal(false);
+  const deleteNote = signal("");
+  /** This task's own cloud copy, made for it and used by nothing else: removed with the task. */
+  const ownCopy = () => {
+    const ws = workspace();
+    if (!ws || ws.launch_thread_id !== props.id) return null;
+    const others = threads().filter((t) => t.machine_id === ws.machine_id && t.thread_id !== props.id);
+    const lends = cloud().some((w) => w.login_from === ws.workspace_id && w.status !== "archived");
+    return others.length === 0 && !lends ? ws : null;
+  };
+  const unpushed = () => inCloud() && links().length === 0;
+  const deleteTask = async () => {
+    if (deleteBusy()) return;
+    deleteBusy.set(true);
+    deleteNote.set("");
+    const copy = ownCopy();
+    try {
+      // The hub stops a running agent itself before it deletes the task.
+      await request("DELETE", path(""), { key: true });
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 404)) {
+        deleteNote.set(`Couldn't delete it${error instanceof ApiError ? ` (${error.status})` : ""}. Try again.`);
+        deleteBusy.set(false);
+        return;
+      }
+    }
+    if (copy) {
+      try {
+        await archiveWorkspace(copy.workspace_id);
+      } catch {
+        // The task is gone; its copy can still be removed from Where it runs.
+      }
+    }
+    deleteBusy.set(false);
+    deleting.set(false);
+    void refresh();
+    void refreshCloud();
+    go({ name: "home" });
+  };
+
   const stopping = signal(false);
   const stop = async () => {
     const task = model().task;
@@ -165,7 +257,8 @@ export function Session(props: { id: string }) {
 
   // ---- what the screen reads --------------------------------------------------------------------
   const row = () => threads().find((t) => t.thread_id === props.id);
-  const agent = () => agentLabel(row()?.agent);
+  // M7-017: a task on Teumi's test model says so wherever its agent is named.
+  const agent = () => `${agentLabel(row()?.agent)}${workspace()?.test_model ? " (test model)" : ""}`;
   /** The cloud workspace it runs in, if it does. */
   const workspace = () => (row() ? workspaceOf(row()!.machine_id) : undefined);
   const machine = () => {
@@ -205,15 +298,64 @@ export function Session(props: { id: string }) {
   }, 4000);
   cleanup(() => clearInterval(readyTimer));
   const lastRun = () => model().items.filter((item) => item.kind === "run").at(-1);
+  // M7-018: the step the task is on, from what the page knows, with a clock while one is open.
+  const now = signal(Date.now());
+  const clock = setInterval(() => now.set(Date.now()), 1000);
+  cleanup(() => clearInterval(clock));
+  const step = (): Step | null =>
+    currentStep({
+      now: now(),
+      unsent: unsent().map((entry) => ({ at: Date.parse(entry.queued_at) || now(), failed: !!entry.error })),
+      transcript: model(),
+      inCloud: inCloud(),
+      runState: workspace()?.run_state ?? null,
+      online: machineOf(row()?.machine_id ?? "")?.presence?.state === "online",
+      agent: agent(),
+    });
+  // A waking or starting copy: its workspace's state is read again every few seconds.
+  const stepTimer = setInterval(() => {
+    const key = step()?.key;
+    if (key === "waking" || key === "connecting" || key === "starting") void refreshCloud();
+  }, 4000);
+  cleanup(() => clearInterval(stepTimer));
+  const retrying = signal(false);
+  const retryStep = async (s: Step) => {
+    if (retrying()) return;
+    retrying.set(true);
+    sendNote.set("");
+    try {
+      if (s.retry === "send") await flushOutbox();
+      else if (s.retry === "stop") await stop();
+      else if (s.retry === "wake") {
+        const w = workspace();
+        if (w) {
+          try {
+            await startWorkspace(w.workspace_id);
+            sendNote.set("Waking it again…");
+          } catch (error) {
+            // Already up: its runner is what is late, and the next look says so.
+            if (!(error instanceof ApiError && error.status === 409)) sendNote.set(workspaceFailure(error));
+          }
+          void refreshCloud();
+        }
+      }
+    } finally {
+      retrying.set(false);
+    }
+  };
   /** How the task stands, in the bottom line's words. */
   const standing = (): string => {
     if (!live()) return connection();
     if (waiting()) return "Waiting for you";
     if (gettingReady()) return "Getting ready";
+    const s = step();
+    if (s && s.key !== "running" && s.key !== "thinking") return s.text;
     if (running()) return "Working";
     const last = lastRun();
     if (!last) return "Ready";
-    return last.status === "error" ? "Failed" : row()?.status === "cancelled" ? "Stopped" : "Done";
+    if (last.status === "error") return "Failed";
+    if (row()?.status === "cancelled") return "Stopped";
+    return notPushed(model()) ? "Not pushed" : "Done";
   };
 
   /** The last run ended because the agent's sign-in did: cloud work starts over in a new copy, which
@@ -225,7 +367,7 @@ export function Session(props: { id: string }) {
   const startAgain = () => {
     const words = model().items.find((item) => item.kind === "user")?.text ?? "";
     const repos = (workspace()?.repos ?? []).map((r) => ({ repo: r.repo, branch: r.branch ?? "", issue: r.issue ? String(r.issue) : "" }));
-    openTask(words, false, { repos, agent: AGENTS.find((a) => a.id === row()?.agent)?.id ?? "teumi" });
+    openTaskLike(words, { repos, agent: AGENTS.find((a) => a.id === row()?.agent)?.id ?? "teumi" });
   };
 
   // The question is made once each: later events (a new line of output, a poll) must not make its
@@ -298,11 +440,18 @@ export function Session(props: { id: string }) {
   const canKeep = () => contextOn() === true && (context.data()?.projects ?? []).length > 0;
 
   const panel = () => roomForPanel() && sidePanel();
+  const shownTitle = () => `${workspace()?.test_model ? "Test model · " : ""}${plainTitle()}`;
+  const plainTitle = () => {
+    const named = title() || row()?.title;
+    if (named && named !== props.id) return named;
+    const asked = (model().items.find((item) => item.kind === "user")?.text ?? "").trim().split("\n")[0] ?? "";
+    return asked ? (asked.length > 60 ? `${asked.slice(0, 59)}…` : asked) : "New task";
+  };
 
   return (
     <View class="flex-1">
       <PaneHeader
-        title={title()}
+        title={shownTitle()}
         subtitle={meta()}
         onBack={() => go({ name: "home" })}
         actions={
@@ -341,6 +490,18 @@ export function Session(props: { id: string }) {
                   <Text>{sidePanel() ? "Hide the side panel" : "Show the side panel"}</Text>
                 </MenuItem>
               </If>
+              <If when={isAdmin()}>
+                <MenuItem
+                  testID="session-delete"
+                  class="h-9 flex-row items-center rounded-md px-3 text-body text-destructive hover:bg-accent focus:bg-accent"
+                  onSelect={() => {
+                    deleteNote.set("");
+                    deleting.set(true);
+                  }}
+                >
+                  <Text>Delete task</Text>
+                </MenuItem>
+              </If>
               <MenuItem
                 testID="session-close"
                 class="h-9 flex-row items-center rounded-md px-3 text-body text-popover-foreground hover:bg-accent focus:bg-accent"
@@ -366,6 +527,9 @@ export function Session(props: { id: string }) {
               <If when={gettingReady()}>
                 <GettingReady awake={workspace()?.run_state === "running"} connected={machineOf(row()?.machine_id ?? "")?.presence?.state === "online"} agent={agent()} />
               </If>
+              <If when={!gettingReady() && !!step()}>
+                <StepLine step={step()!} now={now()} busy={retrying()} onRetry={(s) => void retryStep(s)} />
+              </If>
               <If when={signedOut()}>
                 <View testID="signed-out" class="gap-3 rounded-md border-2 border-attention p-4">
                   <View class="gap-1">
@@ -375,6 +539,24 @@ export function Session(props: { id: string }) {
                   <View class="flex-row flex-wrap gap-2">
                     <Button testID="signed-out-signin" variant="primary" label="Sign in again" onPress={() => go({ name: "computer" })} />
                     <Button testID="signed-out-again" label="Start this task again" onPress={startAgain} />
+                  </View>
+                </View>
+              </If>
+              <If when={!!ciRefused(model()) && !!workspace() && !running()}>
+                <View testID="ci-allow" class="gap-3 rounded-md border-2 border-attention p-4">
+                  <View class="gap-1">
+                    <Text class="text-body font-semibold text-foreground max-wide:text-input">{`Allow this CI change in ${ciRefused(model()) ?? ""}?`}</Text>
+                    <Text class="text-row leading-[1.45] text-muted-foreground">
+                      CI files run on GitHub with the repository's saved keys in reach. Allowing it lets this task push its CI change in the next hour, and runs the task once more to push. Nothing is pushed until you allow it.
+                    </Text>
+                  </View>
+                  <If when={ciNote()}>
+                    <Text testID="ci-allow-note" class="text-row text-muted-foreground">
+                      {ciNote()}
+                    </Text>
+                  </If>
+                  <View class="flex-row flex-wrap gap-2">
+                    <Button testID="ci-allow-push" variant="primary" label="Allow and push" disabled={ciBusy()} onPress={() => void allowCi()} />
                   </View>
                 </View>
               </If>
@@ -424,29 +606,7 @@ export function Session(props: { id: string }) {
               </QueueRow>
             )}
           </Each>
-          <If when={files.list().length > 0}>
-            <View class="flex-row flex-wrap gap-1.5 py-1">
-              <Each of={files.list()} key={(file) => file.id}>
-                {(file) => {
-                  const state = () => (file().status === "uploading" ? "Uploading…" : file().status === "error" ? (file().error ?? "Failed") : "Ready");
-                  return (
-                    <View
-                      testID={`attachment-${file().name}`}
-                      accessibilityLabel={`${file().name}: ${state()}`}
-                      class={join(
-                        "h-7 flex-row items-center gap-1.5 rounded-sm border bg-raised pl-3 pr-1",
-                        file().status === "error" ? "border-destructive" : "border-border",
-                      )}
-                    >
-                      <Text class="font-mono text-meta text-foreground">{file().name}</Text>
-                      <Text class={join("text-meta", file().status === "error" ? "text-destructive" : "text-muted-foreground")}>{state()}</Text>
-                      <IconButton testID={`unattach-${file().name}`} icon="close" label={`Remove ${file().name}`} onPress={() => files.remove(file().id)} class="size-5" />
-                    </View>
-                  );
-                }}
-              </Each>
-            </View>
-          </If>
+          <FileChips of={files} />
           {() => question()}
           <If when={!questionKey()}>
           <View class="gap-1 rounded-md bg-raised px-3 py-2">
@@ -463,11 +623,7 @@ export function Session(props: { id: string }) {
               />
             </View>
             <View class="flex-row items-center gap-1">
-              {/* A terminal has no system picker, so the terminal app offers no Attach or Photo. */}
-              <If when={platform.idiom !== "terminal"}>
-                <IconButton testID="attach" icon="attach" label="Attach a file" large={!isWide()} onPress={() => void pick(false)} />
-                <IconButton testID="photo" icon="image" label="Add a photo" large={!isWide()} onPress={() => void pick(true)} />
-              </If>
+              <AttachButtons of={files} onNote={(text) => sendNote.set(text)} />
               <View class="flex-1" />
               <If when={platform.desktop}>
                 <Text class="font-mono text-label text-muted-foreground">{`${keyLabel("session.send")} to send`}</Text>
@@ -506,12 +662,58 @@ export function Session(props: { id: string }) {
         </If>
       </View>
       <Editor draft={drafting()} onClose={() => drafting.set(null)} onSaved={() => void context.load()} />
+      <Dialog open={deleting()} onClose={() => deleting.set(false)} title="Delete this task?" testID="delete-dialog">
+        <Text class="text-body text-muted-foreground">
+          {`Its messages and files sent to it are deleted for everyone${model().task !== null ? ", and its agent is stopped first" : ""}. Branches and pull requests on GitHub stay as they are.`}
+        </Text>
+        <If when={unpushed()}>
+          <Text testID="delete-unpushed" class="text-body text-attention">It has no pull request yet, so work that wasn't pushed is lost.</Text>
+        </If>
+        <If when={!!ownCopy()}>
+          <Text testID="delete-copy" class="text-body text-muted-foreground">Its own cloud copy is stopped and removed too, with the sign-in copied into it.</Text>
+        </If>
+        <If when={deleteNote()}>
+          <Text testID="delete-note" class="text-body text-destructive">{deleteNote()}</Text>
+        </If>
+        <ButtonRow class="justify-end">
+          <Button testID="delete-cancel" label="Cancel" onPress={() => deleting.set(false)} />
+          <Button testID="delete-confirm" variant="destructive" label="Delete" busy={deleteBusy()} disabled={deleteBusy()} onPress={() => void deleteTask()} />
+        </ButtonRow>
+      </Dialog>
     </View>
   );
 }
 
 /** Cloud work before its agent begins: what has happened so far, from what the hub says. */
-function GettingReady(props: { awake: boolean; connected: boolean; agent: string }) {
+/** The task's current step (M7-018): what it is, for how long, and past its limit what is wrong. */
+export function StepLine(props: { step: Step; now: number; busy: boolean; onRetry: (s: Step) => void }) {
+  const label = () => (props.step.retry === "send" ? "Send again" : props.step.retry === "wake" ? "Wake it again" : "Stop the task");
+  return (
+    <View testID={`step-${props.step.key}`} class="gap-2">
+      <View class="flex-row items-center gap-1">
+        <View class="w-5">
+          <StatusDot status={props.step.late || props.step.key === "waiting" ? "needs_you" : "working"} label={props.step.late ? "Late" : "Working"} />
+        </View>
+        <Text class={join("flex-1 text-body", props.step.late ? "text-attention" : "text-foreground")}>
+          {props.step.text}
+          <Text class="text-muted-foreground">{` · ${lasted(props.now - props.step.since)}`}</Text>
+        </Text>
+      </View>
+      <If when={props.step.late}>
+        <View testID="step-late" class="gap-2 pl-6">
+          <Text class="text-row text-muted-foreground">{props.step.lateText ?? ""}</Text>
+          <If when={!!props.step.retry}>
+            <View class="flex-row">
+              <Button testID="step-retry" size="sm" label={label()} disabled={props.busy} onPress={() => props.onRetry(props.step)} />
+            </View>
+          </If>
+        </View>
+      </If>
+    </View>
+  );
+}
+
+export function GettingReady(props: { awake: boolean; connected: boolean; agent: string }) {
   const steps = () => [
     { text: "Making this task's own copy", state: props.awake ? "done" : "now" },
     { text: "Connecting to it", state: props.connected ? "done" : props.awake ? "now" : "next" },

@@ -1,5 +1,5 @@
 // A machine (standard §7 Machines): its header (letter tile, name, presence) with "Add a computer"
-// (a secondary pill that opens Approve a computer), its tasks in state order, and what it runs.
+// (a secondary pill that opens Add a computer), its tasks in state order, and what it runs.
 // On wide screens the sidebar's machine sections lead here; on phones the home's Machines list.
 
 import { Text, View } from "nsh";

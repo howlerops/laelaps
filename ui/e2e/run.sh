@@ -38,14 +38,19 @@ trap cleanup EXIT
 
 # M7-009b9: the computer of rc.test.tsx is `cli e2e rc-runner`. Worktrees can share one cargo
 # target directory, so the binary cargo reports is copied here and checked for the command.
-(cd "$REPO" && cargo build -q -p cli --message-format=json) | node -e '
+# So can the computer of ideas.test.tsx, `sm rc` itself (IDEA-005).
+built() {
+  (cd "$REPO" && cargo build -q -p "$1" --bin "$2" --message-format=json) | node -e '
 let out = ""; process.stdin.on("data", (c) => (out += c)).on("end", () => {
   const built = out.split("\n").filter((l) => l.startsWith("{")).map((l) => JSON.parse(l))
-    .filter((m) => m.reason === "compiler-artifact" && m.executable && m.target.name === "cli");
-  if (!built.length) { console.error("cargo did not report a cli executable"); process.exit(1); }
+    .filter((m) => m.reason === "compiler-artifact" && m.executable && m.target.name === process.argv[2]);
+  if (!built.length) { console.error("cargo did not report the executable"); process.exit(1); }
   require("fs").copyFileSync(built[built.length - 1].executable, process.argv[1]);
-});' "$RC_DIR/cli"
-chmod +x "$RC_DIR/cli"
+});' "$RC_DIR/$2" "$2"
+  chmod +x "$RC_DIR/$2"
+}
+built cli cli
+built runner sm
 probe=$("$RC_DIR/cli" e2e rc-runner </dev/null 2>&1 || true)
 if [[ $probe != *"SM_RC_BASE is not set"* ]]; then
   echo "FAIL: the cli binary built here has no rc-runner command" >&2; exit 1
@@ -89,7 +94,7 @@ console.log(`the hub serves the app at / and its ${files.length} files`);
 ' || { grep -iE 'hub-assets|nsh|error' "$LOG" | tail -40 >&2; exit 1; }
 fi
 
-SM_RC_BIN=$RC_DIR/cli SM_BASE_URL=$BASE node "$REPO/ui/e2e/rcctl.mjs" "$RC_DIR/port" &
+SM_RC_BIN=$RC_DIR/cli SM_BIN=$RC_DIR/sm SM_BASE_URL=$BASE node "$REPO/ui/e2e/rcctl.mjs" "$RC_DIR/port" &
 RC_PID=$!
 for _ in $(seq 1 50); do [[ -s $RC_DIR/port ]] && break; sleep 0.1; done
 [[ -s $RC_DIR/port ]] || { echo "FAIL: rcctl did not start" >&2; exit 1; }
@@ -154,7 +159,8 @@ writeFileSync(process.env.GEN, `// Written by ui/e2e/run.sh for one run; never c
 '
 
 cd "$UI"
-"$NSH" test . --jobs 1 "$@"
+# SM_UI_TESTS: one file of them, while you work on it.
+"$NSH" test "${SM_UI_TESTS:-.}" --jobs 1 "$@"
 
 # UX-005: mods from a real UI folder. The app reads only `~/.config/laelaps/ui` (nsh.json's
 # fs grant), and a folder there would replace the hub's profile for the tests above, so the folder

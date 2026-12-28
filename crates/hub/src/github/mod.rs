@@ -33,6 +33,7 @@ pub mod accounts_routes;
 pub mod app;
 #[cfg(target_arch = "wasm32")]
 pub mod app_worker;
+pub mod ci_files;
 #[cfg(target_arch = "wasm32")]
 pub mod routes;
 
@@ -155,7 +156,7 @@ pub async fn record(
 pub async fn list(db: &impl Db, caller: &Principal, thread_id: &str) -> Result<Value, ApiError> {
     caller.require(Role::Viewer)?;
     let failed = |e: DbError| ApiError::internal(format!("task links: {e}"));
-    let owner = crate::db::queries::thread_org(db, thread_id)
+    let owner = crate::db::queries::live_thread_org(db, thread_id)
         .await
         .map_err(failed)?;
     if owner.as_deref() != Some(caller.org_id.as_str()) {

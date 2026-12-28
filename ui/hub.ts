@@ -3,6 +3,7 @@
 // sign-in again). Every POST that changes something carries an Idempotency-Key (§3).
 
 import { platform, signal, Storage, UrlScheme } from "nsh";
+import type { FilePart } from "./attachments";
 
 export type Session = {
   token: string;
@@ -132,8 +133,8 @@ export function newId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}${random}${counter.toString(36)}`;
 }
 
-/** `key`: true sends a fresh Idempotency-Key; a string sends that one (the outbox retries with it). */
-type Options = { body?: unknown; token?: string; auth?: boolean; key?: boolean | string };
+/** `file` sends its bytes as they are, in place of `body`. `signal` gives up on the call. `key`: true sends a fresh Idempotency-Key; a string sends that one (the outbox retries with it). */
+type Options = { body?: unknown; file?: { type: string; data: Blob }; token?: string; auth?: boolean; key?: boolean | string; signal?: AbortSignal };
 
 /** One call. Resolves to the JSON body (null when empty); rejects with ApiError. */
 export async function request<T = unknown>(method: string, path: string, options: Options = {}): Promise<T> {
@@ -142,13 +143,15 @@ export async function request<T = unknown>(method: string, path: string, options
   const auth = options.auth ?? true;
   const headers: Record<string, string> = {};
   if (options.body !== undefined) headers["content-type"] = "application/json";
+  if (options.file) headers["content-type"] = options.file.type;
   if (options.key) headers["idempotency-key"] = typeof options.key === "string" ? options.key : newId("idk");
   const bearer = options.token ?? (auth ? session()?.token : undefined);
   if (bearer) headers.authorization = `Bearer ${bearer}`;
   const response = await fetch(`${base}${path}`, {
     method,
     headers,
-    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    body: options.file ? options.file.data : options.body === undefined ? undefined : JSON.stringify(options.body),
+    signal: options.signal,
   });
   const text = await response.text();
   let parsed: unknown = null;
@@ -246,6 +249,11 @@ export type Workspace = {
   /** It runs Claude models on a Claude API key bound on api.anthropic.com, never on the Claude
    * plan's sign-in (M4-009d). */
   claude_api_key?: boolean;
+  /** Its Teumi tasks run on Teumi's built-in test model, not a real one (M7-017). */
+  test_model?: boolean;
+  /** Its commits and pushes are checked for keys and sign-ins (M4-014f): on unless its creator
+   * turned it off. */
+  credential_check?: boolean;
 };
 /** Which sign-ins a workspace holds (`GET /v1/workspaces/{id}/signins`, M7-012c): `claude`, the
  * saved Claude sign-in tasks and copies use; `chatgpt`, its own ChatGPT sign-in (Codex's). */
@@ -262,10 +270,13 @@ export type WorkspaceBody = {
   egress: string[];
   repos?: { repo: string; branch?: string; issue?: number }[];
   github?: "github_app";
-  task?: { prompt: string; agent?: AgentId };
+  /** `files`: the parts `POST /v1/attachments` answered (M7-019). */
+  task?: { prompt: string; agent?: AgentId; files?: FilePart[] };
   login_from?: string;
   /** Credential bindings for the outbound handler (M4-004): here only the Claude API key's. */
   credentials?: Record<string, CredentialBinding>;
+  /** M4-014f: `false` turns the credential check off for this workspace; left out, it is on. */
+  credential_check?: false;
 };
 /** A credential binding (`PUT /v1/workspaces/{id}/credentials/{binding}`'s body): the host and
  * paths the outbound handler sets `header` on, from `source`. Never a value. */
@@ -283,6 +294,10 @@ export type WorkspaceForm = {
   /** oh-my-pi or Teumi run Claude models on the saved Claude API key (M4-009d), not on ChatGPT:
    * the workspace gets the key's binding and no sign-in copy (`login_from`). */
   claudeKey?: boolean;
+  /** M4-014f: don't check this workspace's commits and pushes for keys and sign-ins. */
+  noCredentialCheck?: boolean;
+  /** The files that go with the words, uploaded already. */
+  files?: FilePart[];
 };
 
 /** How long a New task form kept for a GitHub connect (a full-page trip) is restored. */
@@ -304,7 +319,8 @@ export function readDraft(raw: string | null, now: number): WorkspaceForm | null
       return { repo: text(row.repo, 200), branch: text(row.branch, 200), issue: text(row.issue, 20) };
     });
     const agent = AGENTS.find((a) => a.id === f.agent)?.id ?? "";
-    return { name: text(f.name, 200), repos, prompt: text(f.prompt, 40_000), loginFrom: text(f.loginFrom, 100), agent, ...(f.claudeKey === true ? { claudeKey: true } : {}) };
+    const files = (Array.isArray(f.files) ? (f.files as Partial<FilePart>[]) : []).slice(0, 10).filter((p): p is FilePart => p?.type === "file" && typeof p.name === "string" && typeof p.url === "string");
+    return { name: text(f.name, 200), repos, prompt: text(f.prompt, 40_000), loginFrom: text(f.loginFrom, 100), agent, ...(f.claudeKey === true ? { claudeKey: true } : {}), ...(files.length > 0 ? { files } : {}) };
   } catch {
     return null;
   }
@@ -426,6 +442,7 @@ export function workspaceBody(form: WorkspaceForm): { body: WorkspaceBody } | { 
   // copies and borrows no sign-in.
   if (usesClaudeKey(form)) body.credentials = { anthropic: { ...CLAUDE_KEY_BINDING, paths: [...CLAUDE_KEY_BINDING.paths] } };
   else if (form.loginFrom) body.login_from = form.loginFrom;
+  if (form.noCredentialCheck) body.credential_check = false;
   return { body };
 }
 
@@ -593,8 +610,16 @@ export function homeName(list: Workspace[]): string {
   return `${HOME_NAME}-${n}`;
 }
 
-/** `POST /v1/threads`: a new task in a running workspace, on its sandbox machine, in /workspace,
- * with `agent` (signed in there, or with a model key). Resolves to the thread's id. */
+/** Where a task in `w` starts (M4-016a, the hub's `task_path`): inside the repo when there is
+ * exactly one, else /workspace. */
+export function taskPath(w: Pick<Workspace, "repos">): string {
+  const dirs = (w.repos ?? []).map((r) => r.dir ?? "");
+  const dir = dirs.length === 1 ? dirs[0]! : "";
+  return dir && dir !== "." && dir !== ".." && /^[A-Za-z0-9._-]+$/.test(dir) ? `/workspace/${dir}` : "/workspace";
+}
+
+/** `POST /v1/threads`: a new task in a running workspace, on its sandbox machine, in its repo (one
+ * repo) or /workspace, with `agent` (signed in there, or with a model key). Resolves to the thread's id. */
 export async function startTask(w: Workspace, agent: AgentId, prompt: string): Promise<string> {
   const text = prompt.trim();
   if (!w.machine_id) throw new ApiError(0, { error: "no_machine", message: "This workspace has no sandbox machine yet." });
@@ -603,7 +628,7 @@ export async function startTask(w: Workspace, agent: AgentId, prompt: string): P
     body: {
       machine_id: w.machine_id,
       agent,
-      workspace: { path: "/workspace", spawn: "same_dir" },
+      workspace: { path: taskPath(w), spawn: "same_dir" },
       prompt: { parts: [{ type: "text", text }] },
     },
     key: true,

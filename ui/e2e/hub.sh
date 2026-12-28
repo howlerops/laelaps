@@ -79,6 +79,7 @@ cp "${CARGO_TARGET_DIR:-$REPO/target}/debug/cli" "$STRIP_BIN" || { echo "FAIL: c
   --persist-to "$STATE/persist" \
   --var "BOOTSTRAP_OWNER_TOKEN:$BOOTSTRAP_OWNER_TOKEN" \
   --var "ATTACHMENT_SIGNING_KEY:$ATTACHMENT_SIGNING_KEY" \
+  --var "FLEET_TOKEN_KEY:$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')" \
   --var "DEV_FIXTURES:1" \
   --var "SIGNIN_EMAIL:$SIGNIN_EMAIL" \
   --var "VAPID_PRIVATE_KEY:$VAPID_PRIVATE_KEY" --var "VAPID_PUBLIC_KEY:$VAPID_PUBLIC_KEY" \

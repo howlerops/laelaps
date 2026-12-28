@@ -5,3 +5,4 @@
 !adapters/allow-scripts.txt
 !check-scripts.sh
 !bin/sm
+!git-hooks/pre-commit

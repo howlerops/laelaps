@@ -7,7 +7,7 @@ import type { DirectoryBackupGatewayBinding } from "@cloudflare/sandbox";
 import { askBorrow } from "./borrow";
 import { WorkspaceCore } from "./core";
 import { FakeSandbox } from "./fake";
-import { askForFresh, FreshTokens, handleEgress, readStoreSecret, type EgressProps } from "./outbound";
+import { askForFresh, askForPush, FreshTokens, handleEgress, readStoreSecret, type EgressProps } from "./outbound";
 import type { SandboxPort } from "./port";
 import { CloudflareSandbox } from "./sandbox";
 import { pumpTerminal } from "./terminal";
@@ -75,9 +75,12 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
       log: (entry) => console.warn(JSON.stringify(entry)),
       refresh: (grant) => askForFresh(this.env.A2A, grant),
       fresh: freshTokens,
+      pushToken: (grant, repo) => askForPush(this.env.A2A, grant, repo),
       now: Date.now,
       // A borrowing copy's ChatGPT refresh goes to its source's DO (M4-009b): DO to DO, in this Worker.
       borrow: (source, req) => this.env.WORKSPACE.getByName(source).borrowRefresh(req),
+      // M4-014e: the push check asks this workspace's DO what a pushed commit holds.
+      instructionTree: (sha) => this.env.WORKSPACE.getByName(this.ctx.props.workspace).instructionTree(sha),
     });
   }
 }
@@ -240,6 +243,10 @@ export class WorkspaceDO extends DurableObject<Env> {
    */
   borrowRefresh(req: BorrowRefreshRequest): Promise<BorrowRefreshResponse> {
     return this.core.borrowRefresh(req);
+  }
+  /** The push check's look at a pushed commit (M4-014e): only the outbound handler calls it. */
+  instructionTree(sha: string): Promise<string> {
+    return this.core.instructionTree(sha);
   }
 
   /** Sleep: the core backs up and stops an idle workspace (plan §4.3). */

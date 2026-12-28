@@ -51,7 +51,8 @@ fn thread_of(command: &Command) -> &str {
         | Command::Approval { thread_id, .. }
         | Command::Dispatch { thread_id, .. }
         | Command::Cancel { thread_id, .. }
-        | Command::SessionConfig { thread_id, .. } => thread_id,
+        | Command::SessionConfig { thread_id, .. }
+        | Command::Steer { thread_id, .. } => thread_id,
     }
 }
 
@@ -64,7 +65,7 @@ fn parts_of(command: &mut Command) -> Option<&mut Vec<ContentPart>> {
 
 fn prepend(command: &mut Command, text: String) {
     if let Some(parts) = parts_of(command) {
-        parts.insert(0, ContentPart::Text { text });
+        ContentPart::insert_note(parts, text);
     }
 }
 

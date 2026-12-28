@@ -1,9 +1,11 @@
 //! The bridge loop: commands in, ACP traffic in, TurnEvents out.
 
+use std::time::Duration;
+
 use std::path::PathBuf;
 use std::sync::{Arc, PoisonError};
 
-use protocol::acp::{ContentBlock, SessionId};
+use protocol::acp::{AgentCapabilities, ContentBlock, SessionId};
 use protocol::mapping::acp_turn::{AcpTurnMapper, StartTask, runner_actor};
 use protocol::tunnel::{Command, CommandErrorCode};
 use protocol::turn_event::{Envelope, Event, RunErrorReason, RunOutcome, UserMessage};
@@ -14,6 +16,7 @@ use super::handler::{Internal, Resources};
 use super::ids::SharedIds;
 use super::io::{CommandFailure, CommandSource, EventSink, IncomingCommand, Origin};
 use super::stale::{end_interrupts_of_earlier_process, stale_mapper};
+use super::steer::answered;
 use super::{ActiveTask, Bridge, BridgeError, Start, ThreadState};
 use crate::acp::client::{AcpClient, ClientError};
 use crate::acp::fs::Workspace;
@@ -22,18 +25,30 @@ use crate::acp::reattach::{
     fresh_session_note, harness_display_name, rfc3339,
 };
 use crate::acp::sessions::PromptResult;
+use crate::acp::steer::can_steer;
 use crate::acp::terminal::{ActivitySink, TerminalScope, Terminals};
 
 impl<S: EventSink, C: CommandSource> Bridge<S, C> {
     /// Runs until the command source ends. Fails when the store, the agent connection's
     /// `initialize` or the sink fails.
     pub async fn run(mut self) -> Result<(), BridgeError> {
-        self.agent_mcp = self
-            .client
-            .initialize()
-            .await?
-            .agent_capabilities
-            .mcp_capabilities;
+        // A start that never answers ends the bridge like a failed one (Dec 27): the router then
+        // answers the commands it handed over, so nothing waits on a session that will not come.
+        let limit = self.config.start_timeout;
+        let agent = match tokio::time::timeout(limit, self.client.initialize()).await {
+            Ok(answer) => answer?.agent_capabilities,
+            Err(_) => {
+                return Err(ClientError::Io(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    format!(
+                        "the agent did not answer initialize within {}s",
+                        limit.as_secs()
+                    ),
+                ))
+                .into());
+            }
+        };
+        self.know_agent(agent);
         // The agent process is new: no session survives a restart of the bridge, and the
         // interrupts an earlier process left open wait on requests that died with its agent.
         self.reattacher.connection_lost()?;
@@ -54,12 +69,22 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
                     self.drain_updates().await?;
                     self.on_internal(message).await?;
                 }
+                (steer, answer) = answered(&mut self.steers) => {
+                    self.drain_updates().await?;
+                    self.tell_steer(steer, Some(answer)).await?;
+                }
                 () = self.client.closed(), if !self.harness_down => {
                     self.on_harness_exit().await?;
                 }
                 _ = ticker.tick() => self.on_tick().await?,
             }
         }
+    }
+
+    /// Keeps what the bridge needs of an agent's `initialize` response.
+    fn know_agent(&mut self, capabilities: AgentCapabilities) {
+        self.agent_steers = can_steer(&capabilities);
+        self.agent_mcp = capabilities.mcp_capabilities;
     }
 
     /// The MCP servers a session of `thread_id` is given, for what the agent advertised.
@@ -191,6 +216,16 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
                 let config = config.map(|change| (change.id, change.value));
                 self.session_config(key, &thread_id, mode_id, config).await
             }
+            Command::Steer {
+                thread_id,
+                task_id,
+                message_id,
+                parts,
+                author,
+            } => {
+                self.steer(key, &thread_id, &task_id, &message_id, &parts, &author)
+                    .await
+            }
         }
     }
 
@@ -295,7 +330,13 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
         self.store.upsert_task(&task_id, &thread_id, "running")?;
         self.emit(&thread_id, events).await?;
 
-        if let Some(error) = self.ensure_agent().await? {
+        let limit = self.config.start_timeout;
+        let deadline = tokio::time::Instant::now() + limit;
+        let started = match tokio::time::timeout_at(deadline, self.ensure_agent()).await {
+            Ok(started) => started?,
+            Err(_) => return self.start_timed_out(&thread_id, limit).await,
+        };
+        if let Some(error) = started {
             return self
                 .fail_task(
                     &thread_id,
@@ -305,11 +346,16 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
                 .await;
         }
         let mcp_servers = self.mcp_servers_for(&thread_id);
-        let attached = match self
-            .reattacher
-            .attach(&self.client, &thread_id, &harness, &cwd, &mcp_servers)
-            .await
-        {
+        let attaching = tokio::time::timeout_at(
+            deadline,
+            self.reattacher
+                .attach(&self.client, &thread_id, &harness, &cwd, &mcp_servers),
+        )
+        .await;
+        let Ok(attaching) = attaching else {
+            return self.start_timed_out(&thread_id, limit).await;
+        };
+        let attached = match attaching {
             Ok(attached) => attached,
             Err(error) => {
                 let code = match &error {
@@ -324,12 +370,17 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
             }
         };
         let reattached = matches!(attached.how, Attach::Resumed | Attach::Loaded);
+        let fresh = attached.how == Attach::Fresh;
         let Some(session) = self
             .use_session(&thread_id, &task_id, run_id, &workspace, attached)
             .await?
         else {
             return Ok(());
         };
+        if fresh {
+            // The agent had no saved session to load (M1A-018b): the thread is told once.
+            self.fresh_note(&thread_id, &harness).await?;
+        }
 
         // Files are fetched and stored before the prompt is sent; a failure ends the task
         // without the agent seeing the prompt.
@@ -488,15 +539,21 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
         else {
             return Ok(());
         };
+        self.fresh_note(thread_id, &harness).await?;
+        self.submit_prompt(thread_id.to_owned(), task_id.to_owned(), &session, blocks)
+            .await
+    }
+
+    /// Tells the thread that its message went to a new session of the agent, which does not
+    /// have the conversation so far ([`fresh_session_note`]).
+    async fn fresh_note(&mut self, thread_id: &str, harness: &str) -> Result<(), BridgeError> {
         let ts = self.ts();
-        let note = fresh_session_note(harness_display_name(&harness));
+        let note = fresh_session_note(harness_display_name(harness));
         let events = match self.threads.get_mut(thread_id) {
             Some(thread) => thread.mapper.on_runner_note(&note, &ts),
             None => Vec::new(),
         };
-        self.emit(thread_id, events).await?;
-        self.submit_prompt(thread_id.to_owned(), task_id.to_owned(), &session, blocks)
-            .await
+        self.emit(thread_id, events).await
     }
 
     /// The harness and directory of a thread: the command's, else the stored thread's, else the
@@ -590,6 +647,17 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
             tracing::warn!(%session, "update for an unknown session dropped");
             return Ok(());
         };
+        // M4-014e: an allowed instruction-file write is recorded once its tool call is done.
+        if let Some(update) = params.get("update")
+            && update.get("sessionUpdate").and_then(Value::as_str) == Some("tool_call_update")
+            && matches!(
+                update.get("status").and_then(Value::as_str),
+                Some("completed" | "failed")
+            )
+            && let Some(call) = update.get("toolCallId").and_then(Value::as_str)
+        {
+            self.record_allowed_writes(&thread_id, Some(call));
+        }
         let ts = self.ts();
         let events = match self.threads.get_mut(&thread_id) {
             Some(thread) => match thread.mapper.on_session_update_json(&params, &ts) {
@@ -617,7 +685,48 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
                 task_id,
                 result,
             } => self.on_prompt_done(&thread_id, &task_id, result).await,
+            Internal::Unreadable {
+                session,
+                method,
+                error,
+            } => self.on_unreadable(session, &method, &error).await,
+            Internal::Withdrawn => self.close_withdrawn().await,
         }
+    }
+
+    /// A question the agent sent that does not parse (M1A-018c): its step was answered with an
+    /// error, which the agent takes as a no. A thread-scoped `Custom{agent_request_unreadable}`
+    /// says so on the task, with the method and the parse error, so it is never a silent no.
+    async fn on_unreadable(
+        &mut self,
+        session: Option<String>,
+        method: &str,
+        error: &str,
+    ) -> Result<(), BridgeError> {
+        let thread_id = session
+            .and_then(|session| self.by_session.get(&session).cloned())
+            .or_else(|| {
+                (self.threads.len() == 1)
+                    .then(|| self.threads.keys().next().cloned())
+                    .flatten()
+            });
+        let Some(thread_id) = thread_id else {
+            tracing::warn!(%method, %error, "the agent sent a question that does not parse");
+            return Ok(());
+        };
+        let clipped: String = error.chars().take(300).collect();
+        let value = serde_json::json!({ "method": method, "error": clipped });
+        let envelope = Envelope::new(
+            thread_id.clone(),
+            None,
+            None,
+            self.ts(),
+            protocol::turn_event::Custom {
+                name: protocol::turn_event::Custom::AGENT_REQUEST_UNREADABLE.to_owned(),
+                value: value.as_object().cloned().unwrap_or_default(),
+            },
+        );
+        self.emit(&thread_id, vec![envelope]).await
     }
 
     async fn on_activity(
@@ -649,6 +758,8 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
         task_id: &str,
         result: PromptResult,
     ) -> Result<(), BridgeError> {
+        // M4-014e: before the run's end (and its pull request step), any allowed write left.
+        self.record_allowed_writes(thread_id, None);
         let ts = self.ts();
         let Some(thread) = self.threads.get_mut(thread_id) else {
             return Ok(());
@@ -675,6 +786,24 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
             }
         };
         self.emit(thread_id, events).await
+    }
+
+    /// The agent did not start or give the task a session within `limit` (M4-014b).
+    async fn start_timed_out(
+        &mut self,
+        thread_id: &str,
+        limit: Duration,
+    ) -> Result<(), BridgeError> {
+        tracing::warn!(%thread_id, "the agent did not start in time");
+        self.fail_task(
+            thread_id,
+            "start_timeout",
+            &format!(
+                "the agent did not start within {} seconds; check its sign-in and network, then try again",
+                limit.as_secs()
+            ),
+        )
+        .await
     }
 
     async fn fail_task(
@@ -739,7 +868,7 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
             Err(error) => return Ok(Some(error)),
         };
         match client.initialize().await {
-            Ok(response) => self.agent_mcp = response.agent_capabilities.mcp_capabilities,
+            Ok(response) => self.know_agent(response.agent_capabilities),
             Err(error) => return Ok(Some(error)),
         }
         // The old client is dropped here, which reaps its process.
@@ -762,6 +891,7 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
         for (_, interrupt_id) in overdue {
             self.expire_live(&interrupt_id).await?;
         }
+        self.close_withdrawn().await?;
         self.expire_stale().await
     }
 
@@ -848,6 +978,14 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
                 self.store
                     .upsert_task(task_id, &envelope.thread_id, state)?;
             }
+        }
+        // The end of a task comes after what became of the messages it was given meanwhile.
+        let ended = self
+            .threads
+            .get(thread_id)
+            .is_some_and(|thread| thread.mapper.task_id().is_none());
+        if ended {
+            self.settle_steers(thread_id).await?;
         }
         self.sink.send(events).await?;
         self.reconcile(thread_id)

@@ -1,33 +1,43 @@
 // What the signed-in screens share: the route, the machines and threads polled from the hub, and
 // the note about the last answer to an approval.
 
-import { signal, Storage } from "nsh";
+import { computed, signal, Storage } from "nsh";
 import { ApiError, getSignins, listWorkspaces, type Machine, ownWorkspaces, request, session, signinHome, type Signins, type TerminalProgram, type ThreadRow, type Workspace } from "./hub";
 
 export type Route =
   | { name: "home" }
   | { name: "signin"; token: string }
   | { name: "github"; params: string }
-  | { name: "device"; code: string }
+  // `from`: the page it was opened over, which stays behind it and comes back after it.
+  | { name: "device"; code: string; from?: Route }
   | { name: "thread"; id: string }
   | { name: "machine"; id: string }
   | { name: "members" }
+  // Settings > Repositories: each repository's CI-file switch (M1A-017e).
+  | { name: "repos" }
   | { name: "settings" }
   // The decisions, plans and ideas kept per project (screens/Context).
   | { name: "context" }
+  // The ideas and one of them (screens/Ideas, Idea); `fresh`: just started, so its page opens for writing.
+  // `ask`: back in the conversation about it.
+  | { name: "ideas" }
+  | { name: "idea"; id: string; fresh?: boolean; ask?: boolean }
   | { name: "workspaces" }
   // The first visit's steps, and Your computer: the sign-ins every task starts with.
   | { name: "setup" }
   | { name: "computer" }
   | { name: "new-workspace" }
+  | { name: "starting" }
   | { name: "workspace"; id: string }
   // `back`: where the terminal returns to, its workspace's page unless it was opened from a page's
   // sign-ins (M7-012c).
   | { name: "terminal"; id: string; program: TerminalProgram; back?: SigninBack };
 /** The pages whose sign-ins open the terminal and take the person back. */
-export type SigninBack = "new-workspace" | "setup" | "computer";
+export type SigninBack = "new-workspace" | "setup" | "computer" | { idea: string };
+export const signinBack = (back: SigninBack): Route => (typeof back === "object" ? { name: "idea", id: back.idea, ask: true } : { name: back });
 
-export const route = signal<Route>({ name: "home" });
+const HOME: Route = { name: "home" };
+export const route = signal<Route>(HOME);
 
 /** Whether the person may make and start cloud work (the hub checks it again). */
 export const isAdmin = () => ["admin", "owner"].includes(session()?.role ?? "");
@@ -37,8 +47,16 @@ export const answered = signal("");
 
 export const go = (next: Route) => {
   answered.set("");
-  route.set(next);
+  const now = route();
+  if (next.name === "device" && !next.from) route.set({ ...next, from: now.name === "device" ? now.from : now });
+  else route.set(next);
 };
+
+/** The page to show: under Add a computer, the one it was opened over, untouched. */
+export const page = computed((): Route => {
+  const now = route();
+  return now.name === "device" ? (now.from ?? HOME) : now;
+});
 
 /** A note for a workspace's page from the screen that sent the person there ("Queued: next in
  * line."), shown once on that workspace. */
@@ -90,8 +108,22 @@ export const skipSetup = (): void => {
   void Storage.setItem(SKIP_KEY, "skipped").catch(() => {});
 };
 
+let reading: Promise<void> | null = null;
 /** Finds your computer and reads its sign-ins; any other workspace of yours that keeps some counts too. */
-export async function loadComputer(): Promise<void> {
+export function loadComputer(): Promise<void> {
+  const read: Promise<void> = readComputer().finally(() => {
+    if (reading === read) reading = null;
+  });
+  reading = read;
+  return read;
+}
+/** Your computer, waiting for the read on its way (or a new one) while it isn't known; null when it
+ * can't be read. */
+export async function knownComputer() {
+  if (!computer()) await (reading ?? loadComputer());
+  return computer();
+}
+async function readComputer(): Promise<void> {
   // Another person may have signed in here since.
   computer.set(null);
   computerUnread.set(false);
@@ -154,4 +186,5 @@ export const machineName = (id: string) => {
   if (!m) return id;
   return isCloud(m) ? (workspaceOf(id)?.name ?? "Cloud") : m.name;
 };
-export const titleOf = (t: ThreadRow) => t.title || t.thread_id;
+/** A task on the test model (M7-017) says so in its title wherever it is listed. */
+export const titleOf = (t: ThreadRow) => `${workspaceOf(t.machine_id)?.test_model ? "Test model · " : ""}${t.title || t.thread_id}`;

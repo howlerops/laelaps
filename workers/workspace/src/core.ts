@@ -3,6 +3,7 @@
 // same against FakeSandbox and the real sandbox.
 
 import { answerExpiry, placeholderOf, readTokenBody, refusal, stripTokens, withRefreshToken, workspaceIdOf, type BorrowCheck } from "./borrow";
+import { TREE_SCRIPT } from "./instructionguard";
 import { keyShaped, type Outbound } from "./outbound";
 import { SandboxPortError, type SandboxPort } from "./port";
 import { parseTerminal, TERMINAL_CWD, TERMINAL_USER, terminalEnv, type PortTerminal } from "./terminal";
@@ -38,6 +39,7 @@ import {
   START_MODES,
   WAKE_MARKER,
   WAKE_MARKER_ENV,
+  WAKE_OWNERS_SCRIPT,
   type SleepEvent,
   type TouchResponse,
   type WakeResponse,
@@ -348,6 +350,7 @@ function outboundOf(
   rules: CredentialRule[] | undefined,
   refresh?: RefreshGrant,
   borrow?: string,
+  check = true,
 ): Outbound | undefined {
   // An empty allowlist with no rules allows nothing, as egress-off already does: no intercepts.
   if (!allow?.length && !rules?.length) return undefined;
@@ -361,7 +364,15 @@ function outboundOf(
     rules: rules ?? [],
     ...(refreshable ? { refresh } : {}),
     ...(borrow !== undefined && id !== null ? { borrow: { source: borrow, id } } : {}),
+    ...(check ? {} : { pushCheck: false }),
   };
+}
+
+/** A request's `credentialCheck` (M4-014f): only `false` turns the push check off. */
+function credentialCheck(value: unknown): boolean {
+  if (value === undefined || value === null) return true;
+  if (typeof value !== "boolean") bad("credentialCheck must be a boolean");
+  return value as boolean;
 }
 
 function handle(v: unknown): BackupHandle {
@@ -532,6 +543,7 @@ export class WorkspaceCore {
       const allow = egress(o["egress"]);
       const rules = credentials(o["credentials"]);
       const refresh = credentialRefresh(o["credentialRefresh"]);
+      const check = credentialCheck(o["credentialCheck"]);
       const from = loginFrom(o["loginFrom"], this.logins);
       const borrowChatgpt = o["borrowChatgpt"];
       if (borrowChatgpt !== undefined && typeof borrowChatgpt !== "boolean") bad("borrowChatgpt must be a boolean");
@@ -569,7 +581,7 @@ export class WorkspaceCore {
       }
       // The env (with the machine credential) goes to the container and nowhere else; the
       // credentials go to the outbound handler's props and nowhere else (never stored).
-      const outbound = outboundOf(allow ?? before.egress, rules, refresh, borrow ? from : undefined);
+      const outbound = outboundOf(allow ?? before.egress, rules, refresh, borrow ? from : undefined, check);
       let setup: SetupCopied | undefined;
       try {
         await this.port.start({ image, instance: inst, mode: m, ...(e ? { env: e } : {}), ...(outbound ? { outbound } : {}) });
@@ -654,8 +666,9 @@ export class WorkspaceCore {
       const e = env(o["env"]);
       const rules = credentials(o["credentials"]);
       const refresh = credentialRefresh(o["credentialRefresh"]);
+      const check = credentialCheck(o["credentialCheck"]);
       const p = await this.load();
-      const outbound = outboundOf(p.egress, rules, refresh, p.borrow?.source);
+      const outbound = outboundOf(p.egress, rules, refresh, p.borrow?.source, check);
       await this.port.startFromSnapshot({
         id,
         instance: p.instance ?? DEFAULT_INSTANCE,
@@ -792,7 +805,8 @@ export class WorkspaceCore {
 
   /**
    * Wakes a sleeping workspace: starts the same image with `env` (in `runner` mode plus
-   * SM_WAKE_MARKER, so the runner waits), restores every sleep backup, then creates the marker.
+   * SM_WAKE_MARKER, so the runner waits), makes the sleep folders, restores every sleep backup,
+   * then creates the marker.
    * If a restore fails the container is stopped again and the workspace stays asleep.
    */
   wake(req: unknown): Promise<Result<WakeResponse>> {
@@ -802,14 +816,17 @@ export class WorkspaceCore {
       const e = env(o["env"]);
       const rules = credentials(o["credentials"]);
       const refresh = credentialRefresh(o["credentialRefresh"]);
+      const check = credentialCheck(o["credentialCheck"]);
       let p = await this.load();
       if (this.port.running) state("workspace is already running");
       if (p.sleptAt == null || p.image === null) state("workspace is not asleep");
-      const image = p.image as string;
+      // M4-001h: a newer default image the hub moves this workspace to; its sleep folders are
+      // restored onto it. Kept only once the wake works: a failed one leaves the old image.
+      const image = o["image"] === undefined ? (p.image as string) : str(o["image"], "image", 512);
       const inst = p.instance ?? DEFAULT_INSTANCE;
       const t0 = this.now();
       const mainEnv = m === "runner" ? { ...(e ?? {}), [WAKE_MARKER_ENV]: WAKE_MARKER } : e;
-      const outbound = outboundOf(p.egress, rules, refresh, p.borrow?.source);
+      const outbound = outboundOf(p.egress, rules, refresh, p.borrow?.source, check);
       await this.port.start({
         image,
         instance: inst,
@@ -820,11 +837,20 @@ export class WorkspaceCore {
       p = this.log(p, { event: "wake_start", at: this.now(), ms: this.now() - t0 });
       const backups = p.sleepBackups ?? [];
       try {
+        // A restore needs its folder's parent: the image may lack one that sleep made, like
+        // /home/harness/.config/laelaps for claude-driven (M4-009e), and the restore then fails
+        // with ENOENT (Dec 25). Make every SLEEP_DIRS folder first, as sleep does.
+        const prep = await this.port.exec(["sh", "-c", SLEEP_PREPARE_SCRIPT], {});
+        if (prep.exitCode !== 0) throw new SandboxPortError("sandbox_error", `making the sleep folders exited ${prep.exitCode}: ${prep.stderr.trim()}`);
         for (const h of backups) {
           const t1 = this.now();
           await this.port.restoreBackup(h);
           p = this.log(p, { event: "wake_restore", at: this.now(), dir: h.dir, ms: this.now() - t1 });
         }
+        // Best effort: a failure here leaves the owners as the restore made them.
+        const owners = await this.port.exec(["sh", "-c", WAKE_OWNERS_SCRIPT], {}).catch(() => null);
+        const fixed = owners?.exitCode === 0 ? Number.parseInt(owners.stdout.trim(), 10) : Number.NaN;
+        p = this.log(p, { event: "wake_owners", at: this.now(), ...(Number.isFinite(fixed) ? { fixed } : { error: "owner check failed" }) });
         if (m === "runner") {
           const r = await this.port.exec(["touch", WAKE_MARKER], {});
           if (r.exitCode !== 0) throw new SandboxPortError("sandbox_error", `touch ${WAKE_MARKER} exited ${r.exitCode}: ${r.stderr.trim()}`);
@@ -837,7 +863,7 @@ export class WorkspaceCore {
       }
       const wakeMs = this.now() - t0;
       p = this.log(p, { event: "wake_ready", at: this.now(), ms: wakeMs });
-      await this.active({ ...p, sleptAt: null, startedAt: this.now() });
+      await this.active({ ...p, image, sleptAt: null, startedAt: this.now() });
       return { state: "running", restored: backups.length, wakeMs } as const;
     });
   }
@@ -912,6 +938,20 @@ export class WorkspaceCore {
     // A new sign-in in the terminal: never lend an answer of the old one again.
     this.borrowCache = undefined;
     if (this.port.running) await this.lookForLogins().catch(() => undefined);
+  }
+
+  /**
+   * M4-014e, for the outbound handler's push check only: the AGENTS.md and CLAUDE.md files in the
+   * tree of pushed commit `sha` (from the clone that has it) and the runner's list of approved
+   * contents, as instructionguard.ts's TREE_SCRIPT prints them. Not on the HTTP surface, and it
+   * does not count as activity.
+   */
+  async instructionTree(sha: string): Promise<string> {
+    if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error("not a commit id");
+    if (!this.port.running) throw new Error("the workspace is not running");
+    const out = await this.port.exec(["sh", "-c", TREE_SCRIPT, "sh", sha], {});
+    if (out.exitCode !== 0) throw new Error(`listing the pushed files exited ${out.exitCode}`);
+    return out.stdout;
   }
 
   /**

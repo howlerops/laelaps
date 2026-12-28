@@ -2,6 +2,8 @@
 //! `POST /rpc/<method>` on the object named by the workspace id. The binding is declared in
 //! `crates/hub/wrangler.toml` with `script_name` (the `sm-workspace` Worker, `workers/workspace`).
 
+use std::borrow::Cow;
+
 use serde::{Serialize, de::DeserializeOwned};
 use worker::wasm_bindgen::JsValue;
 use worker::{Env, Headers, Method, Request, RequestInit};
@@ -24,12 +26,15 @@ const WORKSPACE_ORIGIN: &str = "https://workspace.internal";
 /// One workspace, reached through the `WORKSPACE` namespace.
 pub struct WorkspaceDoBinding<'a> {
     env: &'a Env,
-    workspace_id: &'a str,
+    workspace_id: Cow<'a, str>,
 }
 
 impl<'a> WorkspaceDoBinding<'a> {
-    pub fn new(env: &'a Env, workspace_id: &'a str) -> Self {
-        Self { env, workspace_id }
+    pub fn new(env: &'a Env, workspace_id: impl Into<Cow<'a, str>>) -> Self {
+        Self {
+            env,
+            workspace_id: workspace_id.into(),
+        }
     }
 
     /// `POST /rpc/<method>` with a JSON body, returning the HTTP status and the body as sent.
@@ -50,7 +55,7 @@ impl<'a> WorkspaceDoBinding<'a> {
             .durable_object(WORKSPACE_BINDING)
             .map_err(transport)?;
         let stub = namespace
-            .id_from_name(self.workspace_id)
+            .id_from_name(&self.workspace_id)
             .map_err(transport)?
             .get_stub()
             .map_err(transport)?;
@@ -144,6 +149,11 @@ impl WorkspaceControl for WorkspaceDoBinding<'_> {
             .get("asleep")
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(false))
+    }
+
+    async fn there(&self) -> Result<bool, WorkspaceError> {
+        let status: serde_json::Value = self.call("status", &StatusRequest {}).await?;
+        Ok(status["asleep"] == true || status["state"] == "running")
     }
 
     async fn login_present(&self) -> Result<bool, WorkspaceError> {

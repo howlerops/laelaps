@@ -1,6 +1,6 @@
 // Your sign-ins (standard §7 Your computer): Claude and ChatGPT, kept on your computer in the cloud (the
 // workspace `home`, made by the first sign-in and woken when it is asleep), and GitHub's accounts.
-// The first visit, New task and Your computer all show them through this, so there is one way in.
+// The first visit, New task, Your computer and an idea all show them through this, so there is one way in.
 //
 // "Sign in" opens the sign-in program on that computer and comes back to the page it left
 // (`back`); GitHub's is a trip to github.com, with the New task form kept in storage.
@@ -35,7 +35,7 @@ import {
 import { githubLine, listGithubRepos, partialInstallations, type RepoList, repoListFailure } from "../repos";
 import type { Status } from "../status";
 import { cloud, computer, go, LAST_LOGIN_KEY, type SigninBack } from "../store";
-import { draft, formOf, keepForm } from "./draft";
+import { draft, formOf } from "./draft";
 
 /** The New task form kept in storage for a GitHub connect (a full-page trip), M7-012c. */
 export const DRAFT_KEY = "laelaps.workspaces.draft";
@@ -61,8 +61,9 @@ type Read = Signins | "checking" | "unknown";
 /** A plain-words line for a failed or refused call (none for a 401: the app signs in again). */
 export const failure = (error: unknown) => (error instanceof ApiError && error.status === 401 ? "" : workspaceFailure(error));
 
-/** The sign-ins and how to make them, for the page that shows them; `back` is that page. */
-export function useSignins(back: SigninBack, onRepos?: (repos: RepoList) => void) {
+/** The sign-ins and how to make them, for the page that shows them; `back` is that page. `made` is the
+ * machine of the workspace made for the person's ideas, whose copy is never the one to copy. */
+export function useSignins(back: SigninBack, onRepos?: (repos: RepoList) => void, made?: () => string | null | undefined) {
   const returned = pendingSignin;
   pendingSignin = null;
   const { loginFrom } = draft;
@@ -99,17 +100,34 @@ export function useSignins(back: SigninBack, onRepos?: (repos: RepoList) => void
     for (const [id, read] of Object.entries(reads())) if (typeof read === "object") out[id] = read;
     return out;
   };
-  const home = () => signinHome(list(), me, last(), answered());
+  const forIdeas = typeof back === "object";
+  /** Whose sign-ins count here: for ideas the originals, and copies only where none of those has one. */
+  const originals = () => (forIdeas ? list().filter((w) => !w.login_from) : list());
+  const holds = (id: string) => !!answered()[id]?.claude || !!answered()[id]?.chatgpt;
+  /** For ideas, another workspace of the caller's that holds a sign-in where `id` holds none: there is no
+   * chooser on that page, and nobody signs in twice. */
+  const holder = (id: string) => {
+    if (!forIdeas || holds(id)) return id;
+    const others = ownWorkspaces(list(), me).filter((w) => holds(w.workspace_id) && (!w.machine_id || w.machine_id !== made?.()));
+    return (others.find((w) => !w.login_from) ?? others[0])?.workspace_id ?? id;
+  };
+  const home = () => {
+    // What copies were made from says which one it is, so they count for that.
+    const id = signinHome(list(), me, last(), answered());
+    return holder(!id || originals().some((w) => w.workspace_id === id) ? id : signinHome(originals(), me, last(), answered()));
+  };
   /** Where this workspace's sign-ins come from: the one picked, if still the caller's, else the home. */
   const source = () => {
     const picked = loginFrom();
-    return picked && ownWorkspaces(list(), me).some((w) => w.workspace_id === picked) ? picked : home();
+    return picked && ownWorkspaces(originals(), me).some((w) => w.workspace_id === picked) ? holder(picked) : home();
   };
   const sourceOf = () => list().find((w) => w.workspace_id === source()) ?? null;
   const sources = () => signinSources(list(), me, source(), answered());
   const stateOf = (kind: SigninKind): SigninState => {
     if (!loaded()) return "checking";
     const id = source();
+    // For ideas, one that is still being read may be the one that has it.
+    if (forIdeas && !holds(id) && Object.values(reads()).includes("checking")) return "checking";
     if (!id) return "off";
     const read = reads()[id];
     if (read === undefined || read === "checking") return "checking";
@@ -166,9 +184,10 @@ export function useSignins(back: SigninBack, onRepos?: (repos: RepoList) => void
     githubNote.set("");
     linkNote.set("");
     void (async () => {
+      if (back === "new-workspace") await draft.files.settled();
       if (back === "new-workspace") await Storage.setItem(DRAFT_KEY, writeDraft(formOf(), Date.now()));
       try {
-        await startGithub(hub() ?? "", true, { selectAccount: accounts().length > 0, back });
+        await startGithub(hub() ?? "", true, { selectAccount: accounts().length > 0, back: typeof back === "object" ? "computer" : back });
       } catch (error) {
         await Storage.removeItem(DRAFT_KEY);
         if (alive) linkNote.set(githubFailure(error));
@@ -268,7 +287,6 @@ export function useSignins(back: SigninBack, onRepos?: (repos: RepoList) => void
       }
       if (!alive) return;
       pendingSignin = { id: target.workspace_id, kind };
-      if (back === "new-workspace") keepForm();
       go({ name: "terminal", id: target.workspace_id, program: SIGNIN_PROGRAM[kind], back });
     } catch (error) {
       stop(failure(error) || "Could not start the sign-in. Try again.");
@@ -284,7 +302,7 @@ export function useSignins(back: SigninBack, onRepos?: (repos: RepoList) => void
 export type SigninsOf = ReturnType<typeof useSignins>;
 
 /** The button that signs in (or in again) to `kind`. */
-export function SigninButton(props: { of: SigninsOf; kind: SigninKind; testID: string; size?: "sm" | "lg"; block?: boolean }) {
+export function SigninButton(props: { of: SigninsOf; kind: SigninKind; testID: string; size?: "sm" | "md" | "lg"; block?: boolean }) {
   const on = () => props.of.stateOf(props.kind) === "on";
   return (
     <Button

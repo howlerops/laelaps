@@ -52,6 +52,7 @@ pub fn redact(value: &Value) -> Value {
 pub struct Event<'a> {
     pub org_id: &'a str,
     pub actor_user_id: &'a str,
+    /// Empty when no device of the person's sent it: an agent's work for them (IDEA-004).
     pub actor_device_id: &'a str,
     /// Dotted verb, e.g. `thread.prompt`, `auth.session.issue`.
     pub action: &'a str,
@@ -96,7 +97,7 @@ pub async fn record(db: &impl Db, event: &Event<'_>) -> Result<(), ApiError> {
             id.into(),
             event.org_id.into(),
             event.actor_user_id.into(),
-            event.actor_device_id.into(),
+            Param::opt(Some(event.actor_device_id).filter(|id| !id.is_empty())),
             event.action.into(),
             event.target_kind.into(),
             event.target_id.into(),

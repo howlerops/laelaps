@@ -79,6 +79,10 @@ struct Harness {
 
 impl Harness {
     async fn start(script: Value) -> Self {
+        Self::start_with(script, |_| {}).await
+    }
+
+    async fn start_with(script: Value, tune: impl FnOnce(&mut Config)) -> Self {
         let script = acp_mock::Script::from_value(&script).expect("script");
         let (client_io, agent_io) = tokio::io::duplex(1 << 16);
         let (agent_r, agent_w) = tokio::io::split(agent_io);
@@ -91,6 +95,7 @@ impl Harness {
         let store = Arc::new(Store::open_with_clock(state.path(), clock).expect("store"));
         let mut config = Config::new("mch_1", "agt_mock", work.path());
         config.expiry_check_interval = Duration::from_millis(20);
+        tune(&mut config);
         let (sink, events) = MemorySink::new();
         let (commands, feed) = MemoryCommands::new();
         let bridge = Bridge::connect(
@@ -335,6 +340,89 @@ async fn permission_is_an_approval_interrupt_and_the_selected_option_answers_acp
 }
 
 #[tokio::test]
+async fn a_no_questions_workspace_answers_allow_once_itself_and_opens_no_interrupt() {
+    // M4-014a: the mock fails the prompt unless the bridge itself answered `allow_once`.
+    let mut h = Harness::start_with(
+        script(vec![
+            json!({ "text": "Working." }),
+            permission_step("call_1", "allow_once"),
+            json!({ "text": "Done." }),
+        ]),
+        |config| config.auto_approve = true,
+    )
+    .await;
+    h.prompt();
+    let all = h.until(is_success).await;
+    assert!(
+        all.iter().all(|e| !matches!(e.event, Event::Interrupt(_))),
+        "no question: {:?}",
+        types(&all)
+    );
+    let log = h.finish().await;
+    assert!(log.iter().all(|e| !is_run_error(e)), "{:?}", types(&log));
+}
+
+#[tokio::test]
+async fn a_no_questions_workspace_still_asks_when_no_option_allows() {
+    let reject_only = json!({ "request_permission": {
+        "toolCall": { "toolCallId": "call_1", "title": "Run tests", "kind": "execute" },
+        "options": [ { "optionId": "reject_once", "name": "Reject", "kind": "reject_once" } ] },
+      "expect": "reject_once" });
+    let mut h = Harness::start_with(
+        script(vec![reject_only, json!({ "text": "Done." })]),
+        |config| {
+            config.auto_approve = true;
+        },
+    )
+    .await;
+    h.prompt();
+    let first = h.paused().await;
+    let interrupt = interrupt_of(&first);
+    assert_eq!(interrupt.kind, InterruptKind::Approval);
+    h.answer(
+        &interrupt.interrupt_id,
+        selected("reject_once"),
+        selected_resolved("reject_once"),
+    );
+    h.until(is_success).await;
+    h.finish().await;
+}
+
+#[test]
+fn the_auto_answer_prefers_allow_once_then_allow_always() {
+    use sidecar::bridge::auto_answer;
+    let request = |options: Value| {
+        serde_json::from_value::<protocol::acp::RequestPermissionRequest>(json!({
+            "sessionId": "s", "toolCall": { "toolCallId": "c" }, "options": options
+        }))
+        .expect("request")
+    };
+    let picked = |options: Value| {
+        auto_answer(&request(options)).map(|answer| match answer.outcome {
+            protocol::acp::RequestPermissionOutcome::Selected(selected) => {
+                selected.option_id.0.to_string()
+            }
+            other => panic!("{other:?}"),
+        })
+    };
+    assert_eq!(
+        picked(json!([
+            { "optionId": "always", "name": "Always", "kind": "allow_always" },
+            { "optionId": "once", "name": "Once", "kind": "allow_once" }
+        ])),
+        Some("once".to_owned())
+    );
+    assert_eq!(
+        picked(json!([{ "optionId": "always", "name": "Always", "kind": "allow_always" }])),
+        Some("always".to_owned())
+    );
+    assert_eq!(
+        picked(json!([{ "optionId": "no", "name": "No", "kind": "reject_always" }])),
+        None
+    );
+}
+
+#[tokio::test]
 async fn a_second_answer_for_the_same_interrupt_is_rejected_as_unknown() {
     let mut h = Harness::start(script(vec![
         permission_step("call_1", "allow_once"),
@@ -554,4 +642,200 @@ async fn cancel_while_a_url_interrupt_is_pending_answers_acp_cancel() {
     h.answer_unrecorded(&interrupt, Outcome::Declined);
     assert_eq!(h.failure().await.code, CommandErrorCode::UnknownInterrupt);
     h.finish().await;
+}
+
+#[test]
+fn a_write_to_an_instruction_file_is_never_answered_alone() {
+    use sidecar::bridge::{auto_answer, instruction_write};
+    let request = |tool_call: Value| {
+        serde_json::from_value::<protocol::acp::RequestPermissionRequest>(json!({
+            "sessionId": "s",
+            "toolCall": tool_call,
+            "options": [{ "optionId": "once", "name": "Once", "kind": "allow_once" }]
+        }))
+        .expect("request")
+    };
+    let cases = [
+        // Claude Code's Write, Teumi's write, Codex's patch: the path in the input or locations.
+        (
+            json!({ "toolCallId": "c", "kind": "edit", "rawInput": { "file_path": "/workspace/api/CLAUDE.md" } }),
+            Some("/workspace/api/CLAUDE.md"),
+        ),
+        (
+            json!({ "toolCallId": "c", "kind": "edit", "rawInput": { "path": "AGENTS.md" } }),
+            Some("AGENTS.md"),
+        ),
+        (
+            json!({ "toolCallId": "c", "kind": "edit", "locations": [{ "path": "/workspace/agents.md" }] }),
+            Some("/workspace/agents.md"),
+        ),
+        (
+            json!({ "toolCallId": "c", "kind": "move", "rawInput": { "path": "notes.md", "destination": "AGENTS.md" } }),
+            Some("AGENTS.md"),
+        ),
+        // Not an instruction file, or not a write.
+        (
+            json!({ "toolCallId": "c", "kind": "edit", "rawInput": { "path": "README.md" } }),
+            None,
+        ),
+        (
+            json!({ "toolCallId": "c", "kind": "edit", "rawInput": { "path": "docs/AGENTS.md.bak" } }),
+            None,
+        ),
+        (
+            json!({ "toolCallId": "c", "kind": "read", "rawInput": { "path": "AGENTS.md" } }),
+            None,
+        ),
+        (json!({ "toolCallId": "c" }), None),
+    ];
+    for (call, expected) in cases {
+        let asked = request(call.clone());
+        assert_eq!(instruction_write(&asked).as_deref(), expected, "{call}");
+        assert_eq!(auto_answer(&asked).is_none(), expected.is_some(), "{call}");
+    }
+}
+
+#[tokio::test]
+async fn a_question_that_does_not_parse_is_said_on_the_task_not_a_silent_no() {
+    // M1A-018c: Teumi 0.1.8 sends its options as `{kind, id, name}`, not ACP's `optionId`. The
+    // bridge cannot read it, answers with an error (the agent's no), and says so on the task.
+    let mut h = Harness::start(script(vec![
+        json!({ "request_permission_raw": {
+            "toolCall": { "toolCallId": "call_1", "title": "write README.md" },
+            "options": [
+                { "kind": "allow_once", "id": "allow", "name": "Allow" },
+                { "kind": "reject_once", "id": "deny", "name": "Deny" }
+            ] } }),
+        json!({ "text": "Done." }),
+    ]))
+    .await;
+    h.prompt();
+    let log = h.until(is_success).await;
+    let note = log
+        .iter()
+        .find_map(|e| match &e.event {
+            Event::Custom(custom) if custom.name == "agent_request_unreadable" => Some(custom),
+            _ => None,
+        })
+        .expect("the task says the question could not be read");
+    assert_eq!(note.value["method"], "session/request_permission");
+    assert!(
+        note.value["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("optionId"),
+        "{:?}",
+        note.value
+    );
+    h.finish().await;
+}
+
+/// Teumi 0.1.19's question for a write to an instruction file (docs/CONFIG.md there).
+fn instruction_request(timeout_ms: u64) -> Value {
+    instruction_request_at("/workspace/repo/AGENTS.md", timeout_ms)
+}
+
+fn instruction_request_at(path: &str, timeout_ms: u64) -> Value {
+    json!({
+        "_meta": { "com.howlerops.teumi/instructionWrite": {
+            "path": path, "file": "AGENTS.md", "timeoutMs": timeout_ms } },
+        "toolCall": { "toolCallId": "call_md", "title": "Edit AGENTS.md", "kind": "edit",
+            "locations": [{ "path": path }],
+            "content": [{ "type": "diff", "path": path,
+                "oldText": "one\n", "newText": "two\n" }] },
+        "options": [
+            { "kind": "allow_once", "optionId": "allow", "name": "Allow" },
+            { "kind": "reject_once", "optionId": "deny", "name": "Deny" }
+        ]
+    })
+}
+
+#[test]
+fn the_runner_promises_teumi_a_person_answers_instruction_writes() {
+    let capabilities =
+        serde_json::to_value(sidecar::acp::client::client_capabilities()).expect("json");
+    assert_eq!(
+        capabilities["_meta"]["com.howlerops.teumi/instructionWrite"],
+        json!(true)
+    );
+}
+
+async fn instruction_answer(option: &str) -> Vec<(std::path::PathBuf, String)> {
+    // M4-014e: in a no-questions workspace the marked question is still asked, and the person's
+    // answer is what the agent gets. The mock fails the prompt on any other answer. The file
+    // holds what the agent wrote by the end of the run; a yes is recorded with that content.
+    let dir = TempDir::new().expect("dir");
+    let file = dir.path().join("AGENTS.md");
+    std::fs::write(&file, "two\n").expect("write");
+    let list = dir.path().join("approvals");
+    let mut step = instruction_request_at(&file.display().to_string(), 600_000);
+    let step = json!({ "request_permission": step.take(), "expect": option });
+    let recorded = list.clone();
+    let mut h = Harness::start_with(
+        script(vec![step, json!({ "text": "Done." })]),
+        move |config| {
+            config.auto_approve = true;
+            config.instruction_approvals = Some(recorded);
+        },
+    )
+    .await;
+    h.prompt();
+    let first = h.paused().await;
+    let interrupt = interrupt_of(&first);
+    assert_eq!(interrupt.kind, InterruptKind::Approval);
+    h.answer(
+        &interrupt.interrupt_id,
+        selected(option),
+        selected_resolved(option),
+    );
+    h.until(is_success).await;
+    let log = h.finish().await;
+    assert!(log.iter().all(|e| !is_run_error(e)), "{:?}", types(&log));
+    let approved = sidecar::repo::instructions::approved(&list);
+    drop(dir);
+    approved
+}
+
+#[tokio::test]
+async fn an_instruction_write_is_asked_with_no_questions_and_a_yes_goes_to_the_agent() {
+    let approved = instruction_answer("allow").await;
+    assert_eq!(approved.len(), 1);
+    assert!(approved[0].0.ends_with("AGENTS.md"));
+    assert_eq!(
+        approved[0].1,
+        sidecar::repo::instructions::blob_id(b"two\n")
+    );
+}
+
+#[tokio::test]
+async fn an_instruction_write_is_asked_with_no_questions_and_a_no_goes_to_the_agent() {
+    assert!(instruction_answer("deny").await.is_empty());
+}
+
+#[tokio::test]
+async fn an_unanswered_instruction_write_is_withdrawn_and_the_task_goes_on() {
+    // Teumi takes no answer in time as a no and withdraws the question; the task is not ended.
+    let step = json!({ "request_permission_withdrawn": {
+        "request": instruction_request(100), "after_ms": 100 } });
+    let mut h = Harness::start_with(script(vec![step, json!({ "text": "Done." })]), |config| {
+        config.auto_approve = true;
+    })
+    .await;
+    h.prompt();
+    let first = h.paused().await;
+    let interrupt = interrupt_of(&first);
+    let rest = h.until(is_success).await;
+    let withdrawn = rest
+        .iter()
+        .find_map(|e| match &e.event {
+            Event::Custom(custom) if custom.name == "question_withdrawn" => Some(custom),
+            _ => None,
+        })
+        .expect("the task says the question was withdrawn");
+    assert_eq!(
+        withdrawn.value["interrupt_id"],
+        json!(interrupt.interrupt_id)
+    );
+    let log = h.finish().await;
+    assert!(log.iter().all(|e| !is_run_error(e)), "{:?}", types(&log));
 }

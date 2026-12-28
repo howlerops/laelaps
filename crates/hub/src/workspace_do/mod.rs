@@ -183,6 +183,10 @@ pub struct StartRequest {
     /// Best effort on the DO side: its answer's `setup` says whether they came. A flag.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub copy_setup: bool,
+    /// M4-014f: `Some(false)` turns the outbound handler's credential check on pushes off for
+    /// this start (its creator's choice); `None` keeps it on. Sent again at every start and wake.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential_check: Option<bool>,
 }
 
 /// What a start with `copySetup` did (M4-008d, `SetupCopied` in types.ts): whether the settings
@@ -348,6 +352,17 @@ pub struct WakeRequest {
         skip_serializing_if = "Option::is_none"
     )]
     pub credential_refresh: Option<crate::github::app::RefreshGrant>,
+    /// M4-001h: wake on this image (the org's newer default, by digest) instead of the one it
+    /// slept on; the DO keeps it once the wake works. `None` wakes on the old one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
+    /// As for start (M4-014f).
+    #[serde(
+        rename = "credentialCheck",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub credential_check: Option<bool>,
 }
 
 /// `WakeResponse`.
@@ -614,6 +629,14 @@ pub trait WorkspaceControl {
     /// no `StatusResponse` decoder for it (the hub's bundle has a size limit).
     fn asleep(&self) -> impl Future<Output = Result<bool, WorkspaceError>> {
         async { Ok(self.status(StatusRequest {}).await?.asleep) }
+    }
+
+    /// Whether it was started and not stopped since: it runs, or it sleeps.
+    fn there(&self) -> impl Future<Output = Result<bool, WorkspaceError>> {
+        async {
+            let status = self.status(StatusRequest {}).await?;
+            Ok(status.asleep || status.state == WorkspaceState::Running)
+        }
     }
 
     /// `loginStatus` (M4-008c): whether the workspace holds a Claude login a new workspace can

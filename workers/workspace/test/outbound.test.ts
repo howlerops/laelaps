@@ -119,6 +119,48 @@ describe("handleEgress: hosts", () => {
   });
 });
 
+describe("handleEgress: plain HTTP to an upgraded host (M4-014c)", () => {
+  it("sends plain HTTP to api.anthropic.com on as HTTPS, headers and body kept", async () => {
+    const auth = "Bearer " + "sk-" + "ant-" + "oat01-" + "FAKE".repeat(4);
+    const { response, forwarded } = await run(
+      new Request("http://api.anthropic.com/v1/messages?beta=true", {
+        method: "POST",
+        headers: { authorization: auth, "content-type": "application/json" },
+        body: '{"model":"m"}',
+      }),
+      props([]),
+    );
+    expect(response.status).toBe(200);
+    expect(forwarded?.url).toBe("https://api.anthropic.com/v1/messages?beta=true");
+    expect(forwarded?.method).toBe("POST");
+    expect(forwarded?.headers.get("authorization")).toBe(auth);
+    expect(await forwarded?.text()).toBe('{"model":"m"}');
+  });
+
+  it("drops a port the sandbox named", async () => {
+    const { forwarded } = await run(new Request("http://api.anthropic.com:8080/v1/models"), props([]));
+    expect(forwarded?.url).toBe("https://api.anthropic.com/v1/models");
+  });
+
+  it("puts a workspace's Claude API key on the upgraded request", async () => {
+    const { forwarded } = await run(new Request("http://api.anthropic.com/v1/messages", { method: "POST", body: "{}" }));
+    expect(forwarded?.url).toBe("https://api.anthropic.com/v1/messages");
+    expect(forwarded?.headers.get("x-api-key")).toBe(FAKE_ANT);
+  });
+
+  it("leaves plain HTTP to other allowed hosts as it is", async () => {
+    const { forwarded } = await run(new Request("http://registry.npmjs.org/left-pad"));
+    expect(forwarded?.url).toBe("http://registry.npmjs.org/left-pad");
+  });
+
+  it("still refuses a host that is not allowed", async () => {
+    const p = { ...props(), allow: ["registry.npmjs.org"] };
+    const { response, sent } = await run(new Request("http://api.anthropic.com/v1/messages"), p);
+    expect(response.status).toBe(403);
+    expect(sent).toHaveLength(0);
+  });
+});
+
 describe("handleEgress: credentials", () => {
   it("injects the header for a matching host and path and drops the client's own", async () => {
     const { forwarded, logs } = await run(
@@ -215,6 +257,9 @@ describe("handleEgress: admin paths", () => {
     ["DELETE", "/repos/acme/app"],
     ["PATCH", "/repos/acme/app"],
     ["POST", "/repos/acme/app/transfer"],
+    // An agent never merges its own pull request, or a branch into another (Dec 27).
+    ["PUT", "/repos/acme/app/pulls/4/merge"],
+    ["POST", "/repos/acme/app/merges"],
   ])("refuses %s %s on a credential host and logs it", async (method, path) => {
     const { response, sent, logs } = await run(new Request(`https://api.github.com${path}`, { method }));
     expect(response.status).toBe(403);
@@ -234,6 +279,9 @@ describe("handleEgress: admin paths", () => {
       ["GET", "/repos/acme/app/branches/main"],
       ["POST", "/repos/acme/app/git/refs"],
       ["GET", "/repos/acme/app/actions/runs"],
+      // Reading whether a pull request was merged stays open.
+      ["GET", "/repos/acme/app/pulls/4/merge"],
+      ["PATCH", "/repos/acme/app/pulls/4"],
     ] as const) {
       expect(isAdminPath("api.github.com", m, p), `${m} ${p}`).toBe(false);
     }
@@ -417,6 +465,28 @@ describe("Workspace DO: credentials go to the outbound handler only", () => {
       expect(port.outbound?.allow).toEqual(["registry.npmjs.org", "api.anthropic.com"]);
       expect(port.outbound?.rules.map((r) => r.id)).toEqual(["anthropic"]);
     });
+  });
+
+  it("turns the push check off only for a start or wake that says credentialCheck: false (M4-014f)", async () => {
+    const on = ws();
+    ok(await on.start({ image: IMG, mode: "idle", credentials: [GH_RULE] }));
+    await runInDurableObject(on, (inst: WorkspaceDO) => {
+      expect((inst.port as FakeSandbox).outbound?.pushCheck).toBeUndefined();
+    });
+    const s = ws();
+    ok(await s.start({ image: IMG, mode: "idle", credentials: [GH_RULE], credentialCheck: false, sleepAfterMs: 5_000 }));
+    await runInDurableObject(s, async (inst: WorkspaceDO, state) => {
+      expect((inst.port as FakeSandbox).outbound?.pushCheck).toBe(false);
+      const p = (await state.storage.get("workspace")) as Record<string, unknown>;
+      await state.storage.put("workspace", { ...p, lastActivityAt: 0 });
+      await inst.alarm();
+    });
+    ok(await s.wake({ mode: "idle", credentials: [GH_RULE], credentialCheck: false }));
+    await runInDurableObject(s, (inst: WorkspaceDO) => {
+      expect((inst.port as FakeSandbox).outbound?.pushCheck).toBe(false);
+    });
+    const bad = await ws().start({ image: IMG, mode: "idle", credentials: [GH_RULE], credentialCheck: "off" } as never);
+    expect(bad.ok).toBe(false);
   });
 
   it("refuses malformed rules without echoing a value", async () => {

@@ -1,7 +1,9 @@
-// The New task form (standard §7 New task), kept outside its page: what is typed survives a trip to a
-// sign-in or to GitHub and back, and the home's task box hands its words over to it.
+// The next task (standard §7 Home, New task), kept outside the pages that show it: the home's box is its
+// small view and New task the full one, so what is typed, attached and picked in one is there in the
+// other, and it survives a trip to a sign-in or to GitHub and back (M7-019).
 
 import { signal, Storage } from "nsh";
+import { attachments, MAX_FILES } from "../attachments";
 import { type AgentId, AGENTS, DEFAULT_AGENT, type WorkspaceForm } from "../hub";
 import type { Branches } from "../repos";
 import { go } from "../store";
@@ -13,8 +15,7 @@ export const makeRow = () => {
   return { key: nextRow, repo: signal(""), branch: signal(""), issue: signal(""), branches: signal<Branches | null>(null), branchesFor: signal("") };
 };
 export type RepoRow = ReturnType<typeof makeRow>;
-/** The form, kept outside the page (M7-012c) so a trip to the terminal for a sign-in, and back,
- * keeps what was typed. A visit from anywhere else starts it afresh. */
+/** The form, kept until its task has started (or the person signs out). */
 export const draft = {
   name: signal(""),
   rows: signal<RepoRow[]>([makeRow()]),
@@ -24,14 +25,22 @@ export const draft = {
   agent: signal<AgentId>(DEFAULT_AGENT),
   /** oh-my-pi or Teumi on the Claude API key rather than ChatGPT (M4-009d). */
   claudeKey: signal(false),
+  /** M4-014f: the creator turned the credential check off for this workspace. */
+  noCredentialCheck: signal(false),
+  /** The photos and files that go with the words (M7-019). */
+  files: attachments(),
+  /** No repo on purpose: picked so, or the last task had none. */
+  noRepo: signal(false),
 };
 export const formOf = (): WorkspaceForm => ({
+  ...(draft.files.ready().length > 0 ? { files: draft.files.ready() } : {}),
   name: draft.name(),
   repos: draft.rows().map((r) => ({ repo: r.repo(), branch: r.branch(), issue: r.issue() })),
   prompt: draft.prompt(),
   loginFrom: draft.loginFrom(),
   agent: draft.agent(),
   claudeKey: draft.claudeKey(),
+  noCredentialCheck: draft.noCredentialCheck(),
 });
 export function setForm(form: WorkspaceForm): void {
   draft.name.set(form.name);
@@ -47,41 +56,49 @@ export function setForm(form: WorkspaceForm): void {
   draft.loginFrom.set(form.loginFrom);
   draft.agent.set(form.agent || DEFAULT_AGENT);
   draft.claudeKey.set(form.claudeKey === true);
+  draft.noCredentialCheck.set(form.noCredentialCheck === true);
+  draft.files.restore(form.files ?? []);
+  draft.noRepo.set(false);
+}
+/** Why the form can't start as it is, whichever view it is in; "" when it can. */
+export function draftProblem(): string {
+  const failed = draft.files.failed()[0];
+  if (failed) return `${failed.name} didn't upload. Remove it or attach it again.`;
+  if (draft.files.list().length > MAX_FILES) return `A task starts with at most ${MAX_FILES} files. Remove some, or send the rest once it is running.`;
+  if (!draft.prompt().trim() && draft.files.list().length > 0) return "Write what you want done with it.";
+  return "";
 }
 /** An empty form, but for what the last task here was made with. */
 export const resetForm = () => {
   const last = lastTask();
   setForm({ name: "", repos: last.repo ? [{ repo: last.repo, branch: last.branch, issue: "" }] : [], prompt: "", loginFrom: "", agent: last.agent, claudeKey: last.claudeKey });
+  draft.noRepo.set(last.noRepo === true);
 };
 
-/** Set on the way out: the next New task keeps the form. */
-let kept = false;
-/** Set by the home's arrow: the next New task starts by itself once everything it needs is there. */
-let starting = false;
-export const keepForm = () => {
-  kept = true;
-};
-/** What the page opened for: whether the form is kept, and whether to start by itself. */
-export function takeOpening(): { kept: boolean; start: boolean } {
-  const opening = { kept, start: starting };
-  kept = false;
-  starting = false;
-  return opening;
-}
+/** The task being started (screens/Starting): its words, files and agent for its page, and what the
+ * start is on: its files going up, the sign-ins being read, or its copy being made. */
+export type Launching = { prompt: string; files: string[]; agent: AgentId; title: string; at: number; step: "files" | "signin" | "copy" };
+export const launching = signal<Launching | null>(null);
+/** Why the last start did not go through, said where the form is shown next. */
+export const launchError = signal("");
 
-/** Opens New task with `prompt` in it; `start` begins it as soon as it can; `like` is another task's
- * repos and agent, for one started again. */
-export function openTask(prompt: string, start = false, like?: { repos: WorkspaceForm["repos"]; agent: AgentId }): void {
-  resetForm();
-  if (like) setForm({ ...formOf(), ...like });
-  draft.prompt.set(prompt);
-  kept = true;
-  starting = start && !!prompt.trim();
+/** Opens New task on the form as it is: what is in the home's box comes along. While a task is
+ * starting, that one's page. */
+export function openForm(): void {
+  if (launching()) return go({ name: "starting" });
   go({ name: "new-workspace" });
+}
+/** Opens New task with another task's words, repos and agent, for one started again. */
+export function openTaskLike(prompt: string, like: { repos: WorkspaceForm["repos"]; agent: AgentId }): void {
+  if (!launching()) {
+    resetForm();
+    setForm({ ...formOf(), ...like, prompt });
+  }
+  openForm();
 }
 
 /** What the last task here was made with, offered again: the words are new, the rest rarely is. */
-export type LastTask = { repo: string; branch: string; agent: AgentId; claudeKey: boolean };
+export type LastTask = { repo: string; branch: string; agent: AgentId; claudeKey: boolean; noRepo?: boolean };
 const LAST_KEY = "laelaps.tasks.last";
 export const lastTask = signal<LastTask>({ repo: "", branch: "", agent: DEFAULT_AGENT, claudeKey: false });
 export async function loadLastTask(): Promise<void> {
@@ -89,7 +106,8 @@ export async function loadLastTask(): Promise<void> {
     const last = JSON.parse((await Storage.getItem(LAST_KEY)) ?? "null") as Partial<LastTask> | null;
     if (!last) return;
     const text = (v: unknown) => (typeof v === "string" ? v.slice(0, 200) : "");
-    lastTask.set({ repo: text(last.repo), branch: text(last.branch), agent: AGENTS.find((a) => a.id === last.agent)?.id ?? DEFAULT_AGENT, claudeKey: last.claudeKey === true });
+    lastTask.set({ repo: text(last.repo), branch: text(last.branch), agent: AGENTS.find((a) => a.id === last.agent)?.id ?? DEFAULT_AGENT, claudeKey: last.claudeKey === true, noRepo: !text(last.repo) });
+    resetForm();
   } catch {
     // Nothing kept that can be read: the defaults stand.
   }
@@ -97,7 +115,7 @@ export async function loadLastTask(): Promise<void> {
 export function keepLastTask(form: WorkspaceForm): void {
   const first = form.repos.find((r) => r.repo.trim());
   const last: LastTask = { repo: first?.repo.trim() ?? "", branch: first?.branch.trim() ?? "", agent: form.agent || DEFAULT_AGENT, claudeKey: form.claudeKey === true };
-  lastTask.set(last);
+  lastTask.set({ ...last, noRepo: !last.repo });
   void Storage.setItem(LAST_KEY, JSON.stringify(last)).catch(() => {});
 }
 
@@ -117,4 +135,16 @@ export function nameFrom(prompt: string): string {
     name = next;
   }
   return name || (words[0] ?? "").slice(0, 32) || "task";
+}
+
+/** A slash command typed after other words ("Just do a simple /init"): agents run one only when the
+ * task starts with it, so the page says so. "" when there is none, or the task starts with one. A
+ * path ("/usr/bin", "src/app") is not one. */
+export function misplacedCommand(prompt: string): string {
+  const text = prompt.trim();
+  if (!text || text.startsWith("/")) return "";
+  const found = /(?:^|\s)\/([a-z][a-z0-9-]{1,30})(?=$|[\s,.!?;:)])/i.exec(text);
+  if (!found) return "";
+  // "/init." at the very end is a command; "/etc/hosts" is a path (the look-ahead stops at "/").
+  return found[1]!.toLowerCase();
 }

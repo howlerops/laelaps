@@ -170,7 +170,7 @@ pub async fn consume(
     now_ms: i64,
 ) -> Result<Principal, ApiError> {
     let principal = claim(db, dev_fixtures, ticket, thread_id, now_ms).await?;
-    let owner = queries::thread_org(db, thread_id)
+    let owner = queries::live_thread_org(db, thread_id)
         .await
         .map_err(db_failure)?;
     if owner.as_deref() != Some(principal.org_id.as_str()) {

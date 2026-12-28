@@ -509,6 +509,22 @@ fn session_config_is_a_known_kind_and_rejects_unknown_fields() {
 }
 
 #[test]
+fn steer_example_roundtrips() {
+    let command = roundtrip_command(
+        r#"{
+  "kind": "steer",
+  "thread_id": "th_1",
+  "task_id": "tk_1",
+  "message_id": "msg_u3",
+  "parts": [{ "type": "text", "text": "Use tabs, not spaces" }],
+  "author": { "kind": "user", "id": "usr_1", "device_id": "dev_phone" }
+}"#,
+    );
+    assert!(matches!(command, Command::Steer { task_id, .. } if task_id == "tk_1"));
+    assert!(protocol::tunnel::KNOWN_COMMAND_KINDS.contains(&"steer"));
+}
+
+#[test]
 fn unknown_command_kind_fails_to_parse() {
     // §3.5: the runner must answer an unknown kind with command_result{unsupported}; the
     // typed parse must not silently accept it.

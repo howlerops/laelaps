@@ -22,6 +22,19 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Teumi for the scripted AGENTS.md test (the image's pinned release, tests/teumi_scripted.rs)
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^ARG TEUMI_VERSION=//p' images/workspace/Dockerfile)
+          sha=$(sed -n 's/^ARG TEUMI_SHA256=//p' images/workspace/Dockerfile)
+          dir="$RUNNER_TEMP/teumi"
+          mkdir -p "$dir"
+          curl -fsSLo "$dir/teumi.tar.gz" "https://github.com/howlerops/teumi/releases/download/v${version}/teumi-x86_64-unknown-linux-gnu.tar.gz"
+          echo "${sha}  $dir/teumi.tar.gz" | sha256sum -c -
+          tar -xzf "$dir/teumi.tar.gz" -C "$dir" teumi
+          bin="$dir/teumi"
+          "$bin" --version
+          echo "TEUMI_BIN=$bin" >> "$GITHUB_ENV"
       - run: cargo test --workspace
       - name: Hub and Flow DO Workers build for wasm32
         run: cargo build -p hub -p flows-worker --target wasm32-unknown-unknown
@@ -29,6 +42,8 @@ jobs:
       # feature for it and link the hub's entry points twice.
       - name: A2A Worker builds for wasm32
         run: cargo build -p a2a-worker --target wasm32-unknown-unknown
+      - name: Sketch Worker builds for wasm32 (IDEA-026)
+        run: cargo build -p sketch-worker --target wasm32-unknown-unknown
       - name: No tokio runtime in the hub
         run: bash scripts/check-no-tokio-runtime.sh hub && bash scripts/check-no-tokio-runtime.sh flows-worker && bash scripts/check-no-tokio-runtime.sh a2a-worker
 
@@ -79,6 +94,12 @@ jobs:
         run: cargo run -p cli -- e2e ui
       - name: start on the computer, continue from the phone (e2e rc, M2B-019)
         run: cargo run -p cli -- e2e rc
+      - name: a message to a sleeping workspace runs when it wakes (e2e wake, M0-011)
+        run: cargo run -p cli -- e2e wake
+      - name: ideas, saves at the same moment through a real hub (IDEA-001)
+        run: bash scripts/hub-test.sh ideas
+      - name: ideas are off without their switch (IDEA-001)
+        run: HUB_DEV_FIXTURES=0 bash scripts/hub-test.sh ideas
       - name: the workspace image's Teumi searches shared context through a real hub (CTX-004)
         # The release the image pins, by its sha256. A stand-in plays its model: no key is used.
         run: |
@@ -88,7 +109,16 @@ jobs:
   ui:
     # M7-009: the nsh app (ui/) against a local hub (wrangler dev --local, DEV_FIXTURES=1, random
     # per-run secrets), headless and in nsh's in-memory terminal host. Local only: no Cloudflare
-    # credentials are used or needed.
+    # credentials are used or needed. One after the other the three hosts take over an hour, so each
+    # has a job of its own; the checks that need no host run with the first.
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: ui, host: headless }
+          - { name: ui-terminal, host: terminal }
+          - { name: ui-browser, host: browser }
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -125,22 +155,32 @@ jobs:
           key: nsh-builds-${{ runner.os }}-${{ env.NSH_VERSION }}-${{ hashFiles('ui/nsh.lock', 'ui/ext/**', 'crates/mod-sandbox/**') }}
           restore-keys: nsh-builds-${{ runner.os }}-${{ env.NSH_VERSION }}-
       - name: Type check
+        if: matrix.host == 'headless'
         working-directory: ui
         run: nsh --version && nsh check
       - name: The app mark's files match its grids (ui/icons/laelaps-mark.json)
+        if: matrix.host == 'headless'
         run: python3 ui/icons/gen-mark.py --check
       - name: The service worker (node tests on fake browser objects)
+        if: matrix.host == 'headless'
         run: node --test ui/sw.test.mjs
       - name: The page's host module (node tests on fake browser objects)
+        if: matrix.host == 'headless'
         run: node --test ui/web-host.test.mjs
+      - name: The shared list of actions (every button on an idea's pages is on it)
+        if: matrix.host == 'headless'
+        run: node --test ui/actions.test.mjs
       - name: Package the app for the hub (fails loudly if nsh cannot)
         run: SM_REQUIRE_UI=1 bash scripts/hub-assets.sh
       - name: App tests against a local hub (headless)
+        if: matrix.host == 'headless'
         run: bash ui/e2e/run.sh
       - name: App tests in the terminal host
+        if: matrix.host == 'terminal'
         run: bash ui/e2e/run.sh --target tui
       # M7-009a: the app's own tests in a headless Chrome (the runner's), as the hub's / serves it.
       - name: App tests in a browser (headless Chrome)
+        if: matrix.host == 'browser'
         working-directory: ui
         run: |
           for file in tests/*.test.ts tests/*.test.tsx; do
@@ -149,6 +189,7 @@ jobs:
       # M7-009b: the hub tests (ui/e2e) in the same browser. The page is on nsh's dev server, another
       # origin than the local hub; the hub allows loopback origins only with DEV_FIXTURES=1 (cors.rs).
       - name: App tests against a local hub in a browser (headless Chrome)
+        if: matrix.host == 'browser'
         run: bash ui/e2e/run.sh --target web --browser "$(command -v google-chrome || command -v chromium)"
 
   omp-bridge:

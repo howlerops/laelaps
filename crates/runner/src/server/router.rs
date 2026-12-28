@@ -110,7 +110,8 @@ fn thread_of(command: &Command) -> &str {
         | Command::Approval { thread_id, .. }
         | Command::Dispatch { thread_id, .. }
         | Command::Cancel { thread_id, .. }
-        | Command::SessionConfig { thread_id, .. } => thread_id,
+        | Command::SessionConfig { thread_id, .. }
+        | Command::Steer { thread_id, .. } => thread_id,
     }
 }
 
@@ -192,6 +193,7 @@ impl Router {
                         None => return Ok(()),
                     },
                     held = released(&mut self.ctx.launch), if holding => {
+                        self.ctx.audit.record("command_released", json!({ "count": held.len() }));
                         for incoming in held {
                             self.handle(incoming).await?;
                         }
@@ -239,10 +241,25 @@ impl Router {
 
     /// The command to handle now, or `None` when the sandbox holds it for its repos (M4-007b).
     fn hold_for_repos(&mut self, incoming: IncomingCommand) -> Option<IncomingCommand> {
-        match &mut self.ctx.launch {
+        let thread_id = thread_of(&incoming.command).to_owned();
+        let task_id = match &incoming.command {
+            Command::Prompt { task_id, .. } | Command::Dispatch { task_id, .. } => {
+                Some(task_id.clone())
+            }
+            _ => None,
+        };
+        let admitted = match &mut self.ctx.launch {
             Some(launch) => launch.admit(incoming),
             None => Some(incoming),
+        };
+        if admitted.is_none() {
+            // Shipped to the hub's trace: a held message shows why it has not started.
+            self.ctx.audit.record(
+                "command_held",
+                json!({ "thread_id": thread_id, "task_id": task_id, "reason": "repos" }),
+            );
         }
+        admitted
     }
 
     async fn handle(&mut self, incoming: IncomingCommand) -> Result<()> {
@@ -294,6 +311,11 @@ impl Router {
                     .await;
                 Ok(())
             }
+            // A steer is for a task that runs now: it never opens a session again.
+            Command::Steer { .. } if !self.sessions.contains_key(&thread_id) => Err((
+                CommandErrorCode::UnknownThread,
+                format!("nothing is running in thread {thread_id}"),
+            )),
             _ => self.forward_existing(&incoming, &thread_id).await,
         };
         match outcome {
@@ -389,6 +411,18 @@ impl Router {
                     format!("workspace {} is not a directory", requested.display()),
                 ));
             }
+            // A task about an idea asks for ".", the folder `laelaps rc` runs in (IDEA-005); agents
+            // take only absolute paths.
+            let requested = if requested.is_absolute() {
+                requested
+            } else {
+                requested.canonicalize().map_err(|error| {
+                    (
+                        CommandErrorCode::Invalid,
+                        format!("workspace {}: {error}", requested.display()),
+                    )
+                })?
+            };
             self.admit(&requested).await?;
             let mode = workspace
                 .spawn
@@ -499,9 +533,16 @@ impl Router {
                 format!("unknown thread {thread_id}"),
             ));
         };
-        if let Command::Prompt { task_id, .. } | Command::Dispatch { task_id, .. } = &command {
-            session.state.begin(&incoming.idempotency_key, task_id);
-        }
+        let task = match &command {
+            Command::Prompt { task_id, .. } | Command::Dispatch { task_id, .. } => {
+                session.state.begin(&incoming.idempotency_key, task_id);
+                Some(task_id.as_str())
+            }
+            _ => None,
+        };
+        session
+            .state
+            .queued(incoming.seq, &incoming.idempotency_key, task);
         let forwarded = IncomingCommand {
             seq: incoming.seq,
             idempotency_key: incoming.idempotency_key.clone(),
@@ -727,10 +768,22 @@ impl Router {
         let mut config = Config::new(self.ctx.machine_id.clone(), found.harness, cwd.clone());
         // The effective mode is in force before the first prompt (the bridge fails the task if
         // the agent does not take it). `default` is what an agent starts in.
-        if mode != PermissionMode::Default {
+        // M4-014e: bypassPermissions stays the bridge's own: the agent stays in its default, so
+        // it asks, and the bridge answers every request but a write to an instruction file
+        // (AGENTS.md, CLAUDE.md), which the person allows. An agent told to bypass would ask
+        // nothing, that write included.
+        if mode != PermissionMode::Default && mode != PermissionMode::BypassPermissions {
             config.initial_mode = Some(mode.as_str().to_owned());
         }
+        // M4-014a: bypassPermissions asks no one, whichever agent runs: the bridge answers its
+        // permission requests with their allow option.
+        config.auto_approve = mode == PermissionMode::BypassPermissions;
         config.file_policy = self.ctx.file_policy.clone();
+        // M4-014e: in a cloud workspace a yes to an AGENTS.md or CLAUDE.md write is recorded,
+        // for the task's commit and the image's commit hook.
+        if crate::host::mode() == crate::host::HostMode::Sandbox {
+            config.instruction_approvals = Some(sidecar::repo::instructions::APPROVALS_FILE.into());
+        }
         // http / sse servers need the agent's `mcp_capabilities`, known after `initialize`.
         let home = self.ctx.home.clone();
         let mcp_cwd = cwd.clone();
@@ -768,6 +821,7 @@ impl Router {
         let commands = SessionCommands {
             rx,
             processed: self.processed_tx.clone(),
+            state: Arc::clone(&state),
         };
         let spawn_found = found.clone();
         let spawn_cwd = cwd.clone();
@@ -819,8 +873,48 @@ impl Router {
 
     /// A bridge stopped by itself: its session is over.
     async fn ended(&mut self, thread_id: &str, error: Option<String>) {
-        if let Some(error) = error {
+        if let Some(error) = &error {
             tracing::warn!(%thread_id, "session stopped: {error}");
+        }
+        // Commands handed to the bridge that it never read (its agent did not start, Dec 27):
+        // answer each, so the hub ends its task with the reason instead of waiting for ever.
+        let unread = self
+            .sessions
+            .get(thread_id)
+            .filter(|session| session.task.is_finished())
+            .map(|session| session.state.take_unread())
+            .unwrap_or_default();
+        if error.is_some() || !unread.is_empty() {
+            // A code for the hub's trace, never the error's text (it can quote the agent).
+            self.ctx.audit.record(
+                "session_ended",
+                json!({
+                    "thread_id": thread_id,
+                    "unread": unread.len(),
+                    "code": session_end_code(error.as_deref()),
+                }),
+            );
+        }
+        for (seq, key) in unread {
+            let message = format!(
+                "the agent's session ended before it read this: {}",
+                error.as_deref().unwrap_or("it stopped")
+            );
+            tracing::warn!(%thread_id, %key, "{message}");
+            if let Err(error) = self
+                .sink
+                .command_result(CommandFailure {
+                    idempotency_key: key.clone(),
+                    code: CommandErrorCode::HarnessMissing,
+                    message,
+                })
+                .await
+            {
+                tracing::warn!(%error, "could not answer a command the session never read");
+            }
+            if seq != 0 {
+                self.commands.processed(seq, &key).await;
+            }
         }
         // A session started again under the same id is not the one that ended.
         if self
@@ -908,6 +1002,18 @@ impl Router {
 }
 
 /// The commands a sandbox held for its repos, once they may go (pends without a [`Launch`]).
+/// What ended a session, as a code for the trace: the agent never answered its start, the agent
+/// went away or failed it, the session's store failed, or it stopped with no error.
+fn session_end_code(error: Option<&str>) -> &'static str {
+    match error {
+        None => "stopped",
+        Some(text) if text.contains("did not answer initialize") => "start_timeout",
+        Some(text) if text.starts_with("ACP:") => "agent_failed",
+        Some(text) if text.starts_with("store:") => "store_failed",
+        Some(_) => "other",
+    }
+}
+
 async fn released(launch: &mut Option<Launch>) -> Vec<IncomingCommand> {
     match launch {
         Some(launch) => launch.released().await,

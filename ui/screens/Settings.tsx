@@ -214,6 +214,16 @@ export function Settings(props: { onSignOut: () => void }) {
               <Icon name="chevron" tone="muted-foreground" />
             </Row>
           </BaseButton>
+          <BaseButton
+            testID="settings-repos"
+            accessibilityLabel="Repositories"
+            onPress={() => go({ name: "repos" })}
+            class={join("hover:bg-accent/60 active:bg-accent", FOCUS)}
+          >
+            <Row title="Repositories" detail="Whether agents may change CI files">
+              <Icon name="chevron" tone="muted-foreground" />
+            </Row>
+          </BaseButton>
           <If when={admin()}>
             <ImageRow />
           </If>

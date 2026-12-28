@@ -2,7 +2,8 @@
 // sign-in offered first, what a create or start came to, and the terminal's text (escape
 // sequences applied and dropped, URLs found, what a typed line sends).
 import { expect, test } from "nsh/test";
-import { nameFrom } from "../screens/draft";
+import { misplacedCommand, nameFrom } from "../screens/draft";
+import { blockedWrite } from "../transcript";
 import {
   AGENT_SIGN_INS,
   AGENTS,
@@ -34,6 +35,7 @@ import {
   workspaceBody,
   workspaceFailure,
   writeDraft,
+  taskPath,
 } from "../hub";
 import { workspacePresence } from "../status";
 import { blankScreen, deviceCode, exitCode, feed, inputFrames, keyFrame, plainText, screenLinks, segments, shortUrl } from "../terminal";
@@ -91,6 +93,13 @@ test("the agent (M4-009a, M7-012c): both presets whatever it is, and the task na
   expect(workspaceBody(form({ prompt: "go", agent: "claude-code", loginFrom: "ws_home" }))).toEqual({
     body: { name: "footer", egress: both, task: { prompt: "go", agent: "claude-code" }, login_from: "ws_home" },
   });
+});
+
+test("the key check is on unless the form turns it off, and then the body says false (M4-014f)", () => {
+  const on = workspaceBody(form());
+  expect("body" in on && on.body.credential_check).toBe(undefined);
+  const off = workspaceBody(form({ noCredentialCheck: true }));
+  expect("body" in off && off.body.credential_check).toBe(false);
 });
 
 test("the other agents' sign-in programs, and which workspaces can reach them", () => {
@@ -319,6 +328,10 @@ test("a form on the Claude API key is kept across a GitHub trip; anything else i
   expect(readDraft(writeDraft(kept, now), now + 1000)).toEqual(kept);
   const odd = JSON.stringify({ v: 1, at: now, form: { name: "x", agent: "omp", claudeKey: "yes" } });
   expect(readDraft(odd, now)?.claudeKey).toBe(undefined);
+  // The files uploaded for it come back too (M7-019); anything that is not a file part does not.
+  const file = { type: "file" as const, name: "photo.png", mime_type: "image/png", size: 8, url: "https://hub.test/a" };
+  expect(readDraft(writeDraft({ ...kept, files: [file] }, now), now)?.files).toEqual([file]);
+  expect(readDraft(JSON.stringify({ v: 1, at: now, form: { prompt: "p", files: [{ type: "text", text: "x" }, 3, null] } }), now)?.files).toBe(undefined);
 });
 
 test("a task's name comes from its words, short enough for the hub", () => {
@@ -332,4 +345,31 @@ test("the one-time code a device sign-in prints is found, and nothing else is ta
   const screen = feed(blankScreen(), "Open https://auth.openai.com/codex/device\r\nand enter\r\n   \x1b[94mABCD-12345\x1b[0m\r\n");
   expect(deviceCode(screen)).toBe("ABCD-12345");
   expect(deviceCode(feed(blankScreen(), "gpt-5 is ready"))).toBe("");
+});
+
+// M7-012e: a slash command after other words, and a write the agent's own rules refused.
+test("a slash command counts only after other words, and a path is not one", () => {
+  expect(misplacedCommand("Just do a simple /init")).toBe("init");
+  expect(misplacedCommand("run /learn.")).toBe("learn");
+  expect(misplacedCommand("/init")).toBe("");
+  expect(misplacedCommand("  /init please")).toBe("");
+  expect(misplacedCommand("look in /etc/hosts")).toBe("");
+  expect(misplacedCommand("fix src/app.ts and https://x.dev/a")).toBe("");
+  expect(misplacedCommand("")).toBe("");
+});
+
+test("a write-protected refusal becomes one line; other results none", () => {
+  expect(blockedWrite("`AGENTS.md` is write-protected (it steers the agent). Only a run ...")).toBe(
+    "The agent's own rules blocked writing AGENTS.md. Only a task that starts with /init may write AGENTS.md or CLAUDE.md.",
+  );
+  expect(blockedWrite("wrote 12 bytes to README.md")).toBe("");
+});
+
+// M4-016a: a one-repo task starts in its repo.
+test("a task starts in the repo when there is one, else in /workspace", () => {
+  expect(taskPath({ repos: [{ repo: "acme/api", dir: "api" }] })).toBe("/workspace/api");
+  expect(taskPath({ repos: [{ repo: "acme/api", dir: "api" }, { repo: "acme/web", dir: "web" }] })).toBe("/workspace");
+  expect(taskPath({ repos: [] })).toBe("/workspace");
+  expect(taskPath({})).toBe("/workspace");
+  expect(taskPath({ repos: [{ repo: "acme/api", dir: "../etc" }] })).toBe("/workspace");
 });

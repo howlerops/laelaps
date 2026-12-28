@@ -292,7 +292,7 @@ pub async fn env_value(
 ) -> Result<RunnerPlan, ApiError> {
     let rows = db
         .query(
-            "SELECT repos, pending_task, launch_thread_id FROM workspaces \
+            "SELECT repos, pending_task, launch_thread_id, test_model, credential_check FROM workspaces \
              WHERE id = ? AND org_id = ? AND kind = 'cloud'",
             &[workspace_id.into(), org_id.into()],
         )
@@ -313,6 +313,8 @@ pub async fn env_value(
     Ok(RunnerPlan {
         repos: text("repos").filter(|text| text != "[]"),
         launch_thread,
+        test_model: super::login::flag(row.get("test_model")),
+        credential_check_off: row.get("credential_check").and_then(Value::as_i64) == Some(0),
     })
 }
 
@@ -321,4 +323,15 @@ pub async fn env_value(
 pub struct RunnerPlan {
     pub repos: Option<String>,
     pub launch_thread: Option<String>,
+    /// M7-017: its Teumi tasks run on Teumi's built-in test model (`SM_TEST_MODEL=1`).
+    pub test_model: bool,
+    /// M4-014f: its creator turned the credential check off (`SM_CREDENTIAL_CHECK=off` for the
+    /// commit check, and no push check in the outbound handler). On by default.
+    pub credential_check_off: bool,
 }
+
+/// The variable that turns the commit check off ([`RunnerPlan::credential_check_off`]).
+pub const CREDENTIAL_CHECK_ENV: &str = "SM_CREDENTIAL_CHECK";
+
+/// The runner's variable for [`RunnerPlan::test_model`].
+pub const TEST_MODEL_ENV: &str = "SM_TEST_MODEL";
