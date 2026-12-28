@@ -100,7 +100,6 @@ export const SLEEP_DIRS: readonly string[] = [
   "/home/harness/.teumi",
   "/home/harness/.config/teumi",
   "/home/harness/.config/laelaps/claude-driven",
-  HARNESS_KEPT_TOOLS_DIR,
 ];
 
 /**
