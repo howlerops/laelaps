@@ -1,8 +1,9 @@
 // The status marks (standard §3): a mark, the gold "Waiting for you", and a name's letter tile. They take
 // their look from ui/status.ts only, so a state means the same thing on every screen.
 
-import { platform, Text, View } from "nsh";
+import { cleanup, platform, reduceMotion, signal, Text, View } from "nsh";
 import { STATUS, type Status } from "../status";
+import { AppMark } from "./Button";
 
 const join = (...parts: (string | undefined | false | null)[]) => parts.filter(Boolean).join(" ");
 
@@ -56,6 +57,57 @@ export function StatusDot(props: { status: Status; label?: string; class?: strin
         return <Text class={join("font-mono text-row font-medium leading-none", DOT_TEXT[i.tone])}>{i.glyph}</Text>;
       }}
     </View>
+  );
+}
+
+/** How long the trail takes to run once, and how far each pixel is behind the one before it. */
+const TRAIL_MS = 1200;
+const TRAIL_STEP_MS = 240;
+
+/** The hound's trail (standard §4): four of its pixels that dim one after another, after the words of
+ * anything that is connecting, waking or starting. It only moves: the words beside it say what is going
+ * on, so screen readers skip it. Render it only while that lasts. The platform runs it by itself (CSS on
+ * the web), it stands still when the system asks for reduced motion, and a terminal has the words alone.
+ * A keyframe dims a pixel to half at most, so each is two boxes that dim together, to a quarter. */
+export function Trail(props: { tone?: "working" | "primary-foreground"; class?: string; testID?: string }) {
+  if (platform.idiom === "terminal") return null;
+  const dim = (i: number) => (reduceMotion() ? {} : { animationName: "pulse" as const, animationDuration: TRAIL_MS, animationDelay: i * TRAIL_STEP_MS });
+  return (
+    <View testID={props.testID ?? "trail"} accessibilityElementsHidden class={join("shrink-0 flex-row items-center gap-[3px]", props.class)}>
+      {[0, 1, 2, 3].map((i) => (
+        <View style={dim(i)}>
+          <View class={join("size-1", props.tone === "primary-foreground" ? "bg-primary-foreground" : "bg-working")} style={dim(i)} />
+        </View>
+      ))}
+    </View>
+  );
+}
+
+/** How long a page may take to open before the hound comes: a quick one shows nothing in between. */
+const HOUND_AFTER_MS = 400;
+
+/** A page with nothing to show yet: the hound trots on the spot, with what it is after and its trail
+ * under it. Its hop is one pixel of the drawing (a bounce is a quarter of its box: 4 px of 16). A
+ * terminal has the page's own words at the foot, and nothing here. */
+export function OnTheTrail(props: { text: string; testID?: string }) {
+  if (platform.idiom === "terminal") return null;
+  const late = signal(false);
+  const timer = setTimeout(() => late.set(true), HOUND_AFTER_MS);
+  cleanup(() => clearTimeout(timer));
+  return (
+    <If when={late()}>
+      <View testID={props.testID ?? "on-the-trail"} class="items-center gap-3 px-4 py-16">
+        <View class="size-16">
+          <View class="h-4" style={reduceMotion() ? {} : { animationName: "bounce", animationDuration: TRAIL_MS / 2 }}>
+            <AppMark size="xl" />
+          </View>
+        </View>
+        <View class="flex-row items-center gap-2">
+          <Text class="shrink text-body text-muted-foreground max-wide:text-input">{props.text}</Text>
+          <Trail />
+        </View>
+      </View>
+    </If>
   );
 }
 

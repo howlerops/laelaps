@@ -11432,3 +11432,30 @@ items:
     verify:
       - 'cargo run -p cli -- e2e tracer'
     evidence: 'CI of the pull request'
+
+  - id: UX-009
+    title: 'What is connecting, waking or starting moves: the hound''s trail after its words, one on a page'
+    milestone: M7
+    phase: P4
+    lane: ui
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M7-018, UX-006e]
+    paths:
+      - 'ui/components/Status.tsx'
+      - 'ui/screens/Session.tsx'
+      - 'ui/screens/Terminal.tsx'
+      - 'ui/screens/Ask.tsx'
+      - 'ui/screens/SignIn.tsx'
+      - 'ui/screens/signins.tsx'
+      - 'ui/screens/Home.tsx'
+      - 'ui/tests/trail.test.tsx'
+      - 'docs/ux/standard.md'
+    acceptance:
+      - 'One component, Trail, runs after the words of every connecting, waking or starting state, and is gone when it ends'
+      - 'A step past its limit has no trail and keeps its words, what is wrong and what to do (M7-018)'
+      - 'Still under reduced motion; nothing but the words in a terminal'
+    verify:
+      - 'cd ui && nsh test tests/trail.test.tsx'
+    evidence: 'CI of the pull request'

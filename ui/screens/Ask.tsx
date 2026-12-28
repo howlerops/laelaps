@@ -6,7 +6,7 @@ import { cleanup, effect, platform, safeArea, Scroll, signal, Text, untracked, V
 import { Input } from "nsh/base";
 import { offer } from "../actions";
 import { Button, IconButton, isWide, Meta, Note } from "../components";
-import { StatusDot } from "../components/Status";
+import { StatusDot, Trail } from "../components/Status";
 import { Transcript } from "../components/Transcript";
 import { keyLabel, roomForPanel } from "../config/ui";
 import { type Detours, NONE } from "../detours";
@@ -378,9 +378,14 @@ export function Ask(props: { idea: Idea; near: Detours; onChanged: () => void })
           </View>
         </View>
         <If when={note()}>
-          <Meta testID="ask-note" class="px-1">
-            {note()}
-          </Meta>
+          <View class="flex-row items-center gap-2 px-1">
+            <Meta testID="ask-note" class="shrink">
+              {note()}
+            </Meta>
+            <If when={busy()}>
+              <Trail />
+            </If>
+          </View>
         </If>
       </View>
     </View>
@@ -492,7 +497,10 @@ function Conversation(props: { id: string; cloud: boolean; sent: string; idea: I
         </View>
       </If>
       <If when={task.model().task !== null && !started() && task.state() === "live"}>
-        <Meta testID="ask-starting">{props.cloud ? "Waking Teumi in the cloud…" : "Starting Teumi on your computer…"}</Meta>
+        <View class="flex-row items-center gap-2">
+          <Meta testID="ask-starting" class="shrink">{props.cloud ? "Waking Teumi in the cloud…" : "Starting Teumi on your computer…"}</Meta>
+          <Trail />
+        </View>
       </If>
       <Each of={questions().slice(0, 1)} key={(item) => item.key}>
         {(item) => {
