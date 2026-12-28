@@ -174,9 +174,18 @@ async fn refresh_credentials(
         let database = database(&env)?;
         let db = D1::new(&database);
         let github = github(&env);
+        let keys = keys(&env).await;
+        let client = crate::github::accounts_routes::client(&env);
+        let access = crate::github::accounts::Linked {
+            db: &db,
+            keys: keys.as_ref(),
+            client: client.as_ref(),
+            http: &crate::github::accounts_routes::FetchAccounts,
+        };
         crate::credentials::refresh(
             &db,
             Some(github.as_ref()),
+            Some(&access),
             &workspace_id,
             &grant,
             worker::Date::now().as_millis(),
@@ -214,6 +223,14 @@ async fn borrow_check(
             let object = crate::workspace_do::credential::workspace_object(&org_id, &source);
             let machine_id = crate::workspace_do::credential::sandbox_machine_id(&org_id, &source);
             let keys = keys(&env).await;
+            // Re-checks the owner's GitHub push access to each repo (follow the repos' own rules).
+            let client = crate::github::accounts_routes::client(&env);
+            let access = crate::github::accounts::Linked {
+                db: &db,
+                keys: keys.as_ref(),
+                client: client.as_ref(),
+                http: &crate::github::accounts_routes::FetchAccounts,
+            };
             let github = github(&env);
             crate::workspace_do::credential::wake_for_message(
                 &db,
@@ -225,7 +242,7 @@ async fn borrow_check(
                 crate::credentials::Sources {
                     keys: keys.as_ref(),
                     github: Some(github.as_ref()),
-                    access: None,
+                    access: Some(&access),
                 },
                 worker::Date::now().as_millis(),
                 &request_id_of(&headers),
@@ -425,6 +442,14 @@ async fn workspace(
         let request_id = request_id_of(&headers);
         if start {
             let keys = keys(&env).await;
+            // Re-checks the owner's GitHub push access to each repo (follow the repos' own rules).
+            let client = crate::github::accounts_routes::client(&env);
+            let access = crate::github::accounts::Linked {
+                db: &db,
+                keys: keys.as_ref(),
+                client: client.as_ref(),
+                http: &crate::github::accounts_routes::FetchAccounts,
+            };
             let github = github(&env);
             let created = crate::workspaces::start(
                 &db,
@@ -436,7 +461,7 @@ async fn workspace(
                 crate::credentials::Sources {
                     keys: keys.as_ref(),
                     github: Some(github.as_ref()),
-                    access: None,
+                    access: Some(&access),
                 },
                 worker::Date::now().as_millis(),
                 &request_id,
@@ -661,6 +686,14 @@ async fn wake_for_message(
         let object = crate::workspace_do::credential::workspace_object(&org_id, &workspace_id);
         let workspace = crate::workspace_do::binding::WorkspaceDoBinding::new(&env, &object);
         let keys = keys(&env).await;
+        // Re-checks the owner's GitHub push access to each repo (follow the repos' own rules).
+        let client = crate::github::accounts_routes::client(&env);
+        let access = crate::github::accounts::Linked {
+            db: &db,
+            keys: keys.as_ref(),
+            client: client.as_ref(),
+            http: &crate::github::accounts_routes::FetchAccounts,
+        };
         let github = github(&env);
         crate::workspace_do::credential::wake_for_message(
             &db,
@@ -672,7 +705,7 @@ async fn wake_for_message(
             crate::credentials::Sources {
                 keys: keys.as_ref(),
                 github: Some(github.as_ref()),
-                access: None,
+                access: Some(&access),
             },
             worker::Date::now().as_millis(),
             &request_id_of(&headers),
@@ -769,6 +802,14 @@ async fn runner_action(
         }
         RunnerAction::Wake => {
             let keys = keys(env).await;
+            // Re-checks the owner's GitHub push access to each repo (follow the repos' own rules).
+            let client = crate::github::accounts_routes::client(env);
+            let access = crate::github::accounts::Linked {
+                db: &db,
+                keys: keys.as_ref(),
+                client: client.as_ref(),
+                http: &crate::github::accounts_routes::FetchAccounts,
+            };
             crate::workspace_do::credential::wake_runner_with(
                 &db,
                 &machines,
@@ -778,7 +819,7 @@ async fn runner_action(
                 crate::credentials::Sources {
                     keys: keys.as_ref(),
                     github: Some(github.as_ref()),
-                    access: None,
+                    access: Some(&access),
                 },
                 now_ms,
                 &request_id,
