@@ -302,3 +302,10 @@ the owners that lack it. To add it:
 
 Workspaces started or woken after that get tokens with it; a running one gets it at its next
 token refresh (within the hour).
+
+Where a repository's switch is off, the workspace's owner can still allow one CI change from
+the task page (M1A-017f): a push GitHub refused for a CI file shows **Allow and push**. The yes
+holds for that workspace and repository for an hour (`ci_file_grants`); the outbound handler
+then asks the hub for a token with `workflows` for that one push
+(`/internal/workspaces/{id}/credentials/push`) and keeps nothing. It too needs the App's
+Workflows permission.

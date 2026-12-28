@@ -27,6 +27,7 @@ test("a push refused for a CI file says why in plain words, and where the work i
   expect(note?.text).toContain("GitHub didn't let Laelaps change CI files (.github/workflows) in acme/api");
   expect(note?.text).toContain("sm/add-ci");
   expect(note?.text).toContain("take the CI file out");
+  expect(note?.text).toContain("allow this CI change below");
   expect(note?.status).toBe("error");
 });
 

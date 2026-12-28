@@ -1569,3 +1569,156 @@ fn only_a_cloud_workspaces_owner_steers_its_tasks() {
         steer(&owner(), "th_cloud", action).expect("the owner steers");
     }
 }
+
+// ---- a yes to one CI change where the switch is off (M1A-017f) --------------------------------
+
+fn push_token(db: &Fake, app: &dyn AppTokens, grant: &RefreshGrant, repo: &str, at: u64) -> Value {
+    block_on(hub::credentials::push_token(
+        db,
+        Some(app),
+        &grant.workspace_id,
+        grant,
+        repo,
+        at,
+    ))
+    .expect("push token")
+}
+
+#[test]
+fn a_yes_to_one_ci_change_gives_one_push_a_token_that_may_change_ci_files() {
+    let db = seeded();
+    block_on(hub::github::ci_files::put(
+        &db,
+        &PushAll,
+        &owner(),
+        "acme",
+        "lib",
+        &json!({ "ci_files": false }),
+        NOW as i64,
+        "r",
+    ))
+    .unwrap();
+    let ws = Recorder::default();
+    let app = app(FakeGithub::with(&[("acme", 11), ("other", 22)]));
+    create_with(&db, &ws, Some(&app), three_repos()).expect("create");
+    let grant = last_start(&ws).credential_refresh.clone().expect("grant");
+
+    // Before any yes: no token, and where the switch is on none is needed either.
+    assert_eq!(
+        push_token(&db, &app, &grant, "acme/lib", NOW + 1)["value"],
+        Value::Null
+    );
+    assert_eq!(
+        push_token(&db, &app, &grant, "acme/app", NOW + 1)["value"],
+        Value::Null
+    );
+
+    // Only the workspace's owner says yes, and only for one of its repos.
+    let bob = principal("u_bob", Role::Member);
+    let error = block_on(hub::github::ci_files::allow(
+        &db,
+        &bob,
+        "ws_1",
+        &json!({ "repo": "acme/lib" }),
+        NOW as i64,
+        "r",
+    ))
+    .expect_err("not the owner");
+    assert_eq!(error.status, 403);
+    let error = block_on(hub::github::ci_files::allow(
+        &db,
+        &owner(),
+        "ws_1",
+        &json!({ "repo": "acme/secret" }),
+        NOW as i64,
+        "r",
+    ))
+    .expect_err("not its repo");
+    assert_eq!(error.status, 404);
+    let on = block_on(hub::github::ci_files::allow(
+        &db,
+        &owner(),
+        "ws_1",
+        &json!({ "repo": "acme/app" }),
+        NOW as i64,
+        "r",
+    ))
+    .unwrap();
+    assert_eq!(on["needed"], false, "the switch is on there");
+    let yes = block_on(hub::github::ci_files::allow(
+        &db,
+        &owner(),
+        "ws_1",
+        &json!({ "repo": "Acme/Lib" }),
+        NOW as i64,
+        "r",
+    ))
+    .unwrap();
+    assert_eq!(yes["needed"], true);
+
+    // The next push to acme/lib gets a token asked with workflows, for acme/lib alone.
+    let before = token_bodies(&app).len();
+    let answer = push_token(&db, &app, &grant, "acme/lib", NOW + 2);
+    assert!(
+        answer["value"]
+            .as_str()
+            .is_some_and(|v| v.starts_with("ghs_"))
+    );
+    let bodies = token_bodies(&app);
+    assert_eq!(bodies.len(), before + 1);
+    let asked = bodies.last().unwrap();
+    assert_eq!(asked["repositories"], json!(["lib"]));
+    assert_eq!(asked["permissions"]["workflows"], "write");
+    // Never kept: the token is in no table.
+    assert!(!all_of_d1(&db).contains(answer["value"].as_str().unwrap()));
+    // Other repos get nothing from it, and it ends after the hour.
+    assert_eq!(
+        push_token(&db, &app, &grant, "other/tool", NOW + 3)["value"],
+        Value::Null
+    );
+    let later = NOW + 61 * 60 * 1000;
+    assert_eq!(
+        push_token(&db, &app, &grant, "acme/lib", later)["value"],
+        Value::Null
+    );
+    let audited = block_on(db.query(
+        "SELECT 1 FROM audit_log WHERE action = 'repo.ci_files_allow'",
+        &[],
+    ))
+    .unwrap();
+    assert_eq!(audited.len(), 1);
+}
+
+#[test]
+fn a_yes_without_the_apps_permission_gives_no_token_and_the_settings_say_why() {
+    let db = seeded();
+    block_on(hub::github::ci_files::put(
+        &db,
+        &PushAll,
+        &owner(),
+        "acme",
+        "lib",
+        &json!({ "ci_files": false }),
+        NOW as i64,
+        "r",
+    ))
+    .unwrap();
+    let ws = Recorder::default();
+    let mut github = FakeGithub::with(&[("acme", 11), ("other", 22)]);
+    github.no_workflows = true;
+    let app = app(github);
+    create_with(&db, &ws, Some(&app), three_repos()).expect("create");
+    let grant = last_start(&ws).credential_refresh.clone().expect("grant");
+    block_on(hub::github::ci_files::allow(
+        &db,
+        &owner(),
+        "ws_1",
+        &json!({ "repo": "acme/lib" }),
+        NOW as i64,
+        "r",
+    ))
+    .unwrap();
+    let answer = push_token(&db, &app, &grant, "acme/lib", NOW + 1);
+    assert_eq!(answer["value"], Value::Null);
+    assert_eq!(answer["missing"], "workflows");
+}
