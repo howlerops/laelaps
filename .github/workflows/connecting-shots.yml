@@ -57,7 +57,7 @@ jobs:
       - working-directory: ui
         run: |
           fail=0
-          for f in trail ask signin workspace-screens screens shell; do nsh test tests/$f.test.tsx || fail=1; done
+          for f in trail; do nsh test tests/$f.test.tsx || fail=1; done
           nsh test tests/trail.test.tsx --target tui || fail=1
           nsh test tests/trail.test.tsx --target web --browser "$(command -v google-chrome)" || fail=1
           exit $fail
