@@ -46,6 +46,7 @@ const server = http.createServer(async (req, res) => {
   res.writeHead(200, { "content-type": kind }); res.end(fs.readFileSync(file));
 }).listen(PORT);
 new WebSocketServer({ server }).on("connection", (s, req) => { const id = /threads\/(\w+)\//.exec(req.url)?.[1], t = threads.get(id); if (!t) return s.close(); s.send(JSON.stringify({ type: "snapshot", states: {}, at_seq: 0 })); for (const envelope of t.events) s.send(JSON.stringify({ type: "event", envelope })); s.send(JSON.stringify({ type: "live" })); t.sockets.add(s); s.on("close", () => t.sockets.delete(s)); });
+fs.mkdirSync("out", { recursive: true });
 const browser = await puppeteer.launch({ executablePath: process.env.CHROME, headless: true, protocolTimeout: 240000, args: ["--no-sandbox"] });
 const SESSION = JSON.stringify({ token: "t", user: { id: "u", display_name: "Jacob" }, org: { id: "o", name: "Lab" }, role: "owner" });
 const visit = async (box) => {
