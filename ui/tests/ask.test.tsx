@@ -3,7 +3,7 @@
 // tools. The conversation's WebSocket is not stubbed; crates/cli e2e and ui/e2e/ideas drive it live.
 import { expect, open, test } from "nsh/test";
 import { type Idea } from "../ideas";
-import { permission } from "../screens/Ask";
+import { permission, unknownThere } from "../screens/Ask";
 import { statusLine } from "../status";
 import { apply, blocks, empty, stepWords } from "../transcript";
 
@@ -14,7 +14,7 @@ const call = { id: "it_1", title: "Call", body: "Hello.", chars: 6, by: { id: "u
 const mac = { id: "mch_1", name: "macbook", presence: "online" };
 
 type Req = { method: string; url: string; body?: string | null; headers?: Record<string, string> };
-type Stub = { status?: number; body?: unknown };
+type Stub = { status?: number; body?: unknown; delay?: number };
 type App = Awaited<ReturnType<typeof open>>;
 const network = (ask: Stub | (() => Stub), post: Stub | (() => Stub) = { status: 500 }) =>
   ({
@@ -34,8 +34,8 @@ const network = (ask: Stub | (() => Stub), post: Stub | (() => Stub) = { status:
     [`POST ${HUB}/v1/threads/th_1/subscribe-ticket`]: { status: 503, body: {} },
   }) as Record<string, Stub>;
 const sizes = { wide: { width: 1440, height: 900 }, phone: { width: 390, height: 844 } };
-const start = async (net: Record<string, Stub>, size: keyof typeof sizes) => {
-  const app = await open("../App.tsx", { storage: { "sm.hub": HUB, "sm.session": SESSION }, network: net, ...sizes[size] });
+const start = async (net: Record<string, Stub>, size: keyof typeof sizes, session = SESSION) => {
+  const app = await open("../App.tsx", { storage: { "sm.hub": HUB, "sm.session": session }, network: net, ...sizes[size] });
   await app.waitFor("id:ideas-open");
   await app.press("id:ideas-open");
   await app.waitFor("id:idea-id_1");
@@ -270,6 +270,484 @@ test("the idea's tools read in plain words, and a yes says what it does", () => 
   expect(over.ask).toBe("Let Teumi change this sketch?");
   expect(over.message).toMatch(/^“The bell x{71}…”/);
   expect(permission({ ...asked, title: "mcp__fleet__idea_read_sketch" }, tool("mcp__fleet__idea_read_sketch"), idea).ask).toBe("Let Teumi read a sketch?");
+  // Detours (IDEA-038): what a yes does, in the words of the page's own buttons.
+  const end = { thought: null, state: "open" as const, changed: null, by: { id: "u", name: "Ada" }, created_at_ms: 1, updated_at_ms: 1 };
+  const near = { of: { ...end, id: "idea_0", title: "A factory" }, detours: [{ ...end, id: "idea_2", title: "Prices" }] };
+  const off = (args: Record<string, unknown>) => permission({ ...asked, title: "mcp__fleet__idea_detour" }, tool("mcp__fleet__idea_detour", args), idea, near);
+  expect(off({ title: "Prices", body: "Ten?" })).toMatchObject({ ask: "Let Teumi start a detour?", message: "“Prices”, on a page of its own." });
+  expect(off({ detour: "idea_2", state: "main" }).ask).toBe("Let Teumi make “Prices” the main idea?");
+  expect(off({ detour: "idea_9", state: "dropped" }).ask).toBe("Let Teumi leave a detour as it is?");
+  expect(off({ state: "own" }).ask).toBe(`Let Teumi make “${idea.title}” an idea of its own?`);
+  expect(off({ state: "toString" }).ask).toBe("Let Teumi change the detours?");
+  const bring = (args: Record<string, unknown>) => permission({ ...asked, title: "fleet idea_bring_back" }, { ...tool("fleet idea_bring_back", args), toolKind: "other" }, { ...idea, body: "One.\n" }, near);
+  const back = bring({ detour: "idea_2", words: "Ten a month." });
+  expect(back.ask).toBe("Let Teumi bring this back from “Prices”?");
+  expect(back.diff).toMatchObject({ oldText: "One.\n", newText: "One.\n\nTen a month.\n" });
+  const up = bring({ words: "Ten a month." });
+  expect([up.diff, up.message]).toEqual([null, "Ten a month."]);
+  expect(up.risk).toMatch(/^It goes to the end of “A factory”/);
+  expect(waits("mcp__fleet__idea_bring_back")).toBe("Wants to bring this back from a detour");
   // Anything else is asked as in a task.
   expect(permission({ ...asked, title: "Bash" }, { ...tool("Bash"), toolKind: "execute", args: { command: "rm -rf x" } }, idea)).toMatchObject({ ask: "Run this command?", danger: true });
+});
+
+// ---- in the cloud (IDEA-035) ----
+
+const inCloud = { id: "mch_ws_1", name: "your cloud computer", presence: "online", cloud: true };
+const home = { workspace_id: "ws_home", name: "home", status: "active", instance: "standard-2", egress: ["@claude-code", "@openai"], run_state: "running", image_tag: "v1", created_at: "2026-12-20T00:00:00Z", repos: [], machine_id: "mch_ws_home", launch_thread_id: null, owner_user_id: "u", login_from: null };
+const signedIn = (net: Record<string, Stub>, claude: boolean | (() => boolean)) => ({
+  ...net,
+  [`GET ${HUB}/v1/workspaces`]: { body: { workspaces: [home] } },
+  [`GET ${HUB}/v1/workspaces/ws_home`]: { body: home },
+  [`GET ${HUB}/v1/workspaces/ws_home/signins`]: (() => ({ body: { claude: typeof claude === "function" ? claude() : claude, chatgpt: false, checked_at: 1 } })) as never,
+  [`POST ${HUB}/v1/workspaces/ws_home/terminal-ticket`]: { status: 201, body: { ticket: "t", expires_at: "2027-01-01T00:00:00Z" } },
+});
+
+for (const size of ["wide", "phone"] as const) {
+  test(`${size}: with the computer off, a question goes to the cloud with the sign-in that is there`, async () => {
+    let state: Record<string, unknown> = { thread_id: null, computer: null, computers: [], cloud: null };
+    const app = await start(
+      signedIn(
+        network(
+          () => ({ body: state }),
+          () => {
+            state = { thread_id: "th_1", computer: inCloud, computers: [], cloud: inCloud.id };
+            return { status: 202, body: { thread_id: "th_1", task_id: "tk_1", computer: inCloud } };
+          },
+        ),
+        true,
+      ),
+      size,
+    );
+    await app.waitFor("id:ask-cloud");
+    await app.press("id:ask-cloud");
+    await app.waitFor("text:Ready to answer from the cloud");
+    await app.type("id:ask-text", "Who is it for?");
+    await app.press("id:ask-send");
+    await app.waitFor("id:ask-sent");
+    expect(JSON.parse(asks(app)[0]!.body!)).toEqual({ text: "Who is it for?", machine_id: "cloud", login_from: "ws_home" });
+    await app.waitFor("text:in the cloud");
+    expect(app.shows("id:ask-cloud-setup")).toBe(false);
+    // Another conversation stays there, and says that nothing asks first.
+    await app.press("id:ask-fresh");
+    await app.waitUntil(() => app.texts().some((t) => t.includes("without asking first")));
+    await app.type("id:ask-text", "Again");
+    await app.press("id:ask-send");
+    await app.waitUntil(() => asks(app).length === 2);
+    expect(JSON.parse(asks(app)[1]!.body!)).toMatchObject({ text: "Again", machine_id: "cloud", fresh: true });
+  });
+}
+
+test("with no sign-in yet, the cloud asks for one in place, and the way back is the idea", async () => {
+  let there = false;
+  const app = await start(signedIn(network({ body: { thread_id: null, computer: null, computers: [], cloud: null } }), () => there), "wide");
+  await app.type("id:ask-text", "Who is it for?");
+  await app.press("id:ask-cloud");
+  await app.waitFor("text:Teumi needs your sign-in");
+  await app.press("id:ask-send").catch(() => {});
+  expect(asks(app).length).toBe(0);
+  await app.waitFor("id:ask-signin-claude");
+  await app.press("id:ask-signin-claude");
+  await app.waitFor("id:terminal-page-setup-token");
+  there = true;
+  await app.press("id:back");
+  // The choice and the words are still there.
+  await app.waitFor("text:Ready to answer from the cloud");
+  expect(app.value("id:ask-text")).toBe("Who is it for?");
+});
+
+/** Workspaces of the person's, and which of them hold a Claude sign-in; reading that can take a while. */
+const holding = (net: Record<string, Stub>, all: [Record<string, unknown>, boolean, number?][]) => ({
+  ...net,
+  [`GET ${HUB}/v1/workspaces`]: { body: { workspaces: all.map(([w]) => w) } },
+  ...Object.fromEntries(
+    all.map(([w, claude, delay]) => [`GET ${HUB}/v1/workspaces/${w.workspace_id}/signins`, { ...(delay ? { delay } : {}), body: { claude, chatgpt: false, checked_at: 1 } }]),
+  ),
+});
+const work = { ...home, workspace_id: "ws_work", name: "work", machine_id: "mch_ws_work" };
+const task = { ...home, workspace_id: "ws_task", name: "fix-the-login", machine_id: "mch_ws_task", login_from: "ws_home" };
+const forIdeas = { ...home, workspace_id: "ws_ideas", name: "ideas", machine_id: inCloud.id, login_from: "ws_home" };
+const noCloud = { body: { thread_id: null, computer: null, computers: [], cloud: null } };
+const from = async (app: App) => {
+  await app.waitFor("text:Ready to answer from the cloud");
+  await app.type("id:ask-text", "Who is it for?");
+  await app.press("id:ask-send");
+  await app.waitUntil(() => asks(app).length === 1);
+  return JSON.parse(asks(app)[0]!.body!).login_from;
+};
+
+test("nobody signs in twice: a sign-in in another workspace of theirs is the one that is copied", async () => {
+  const app = await start(holding(network(noCloud), [[home, false], [work, true]]), "phone");
+  await app.press("id:ask-cloud");
+  expect(await from(app)).toBe("ws_work");
+});
+
+test("nobody signs in twice: with the first workspace gone, a task's copy of the sign-in does", async () => {
+  const app = await start(holding(network(noCloud), [[task, true]]), "phone");
+  await app.press("id:ask-cloud");
+  expect(await from(app)).toBe("ws_task");
+});
+
+test("a sign-in is not asked for while another workspace is still being read", async () => {
+  const app = await start(holding(network(noCloud), [[home, false], [work, true, 1500]]), "wide");
+  await app.press("id:ask-cloud");
+  await app.waitFor("id:ask-cloud-checking");
+  expect(app.shows("id:ask-signin-claude")).toBe(false);
+  expect(await from(app)).toBe("ws_work");
+});
+
+test("the copy in the cloud computer for ideas is not the one to copy", async () => {
+  const net = network({ body: { thread_id: null, computer: null, computers: [], cloud: inCloud.id } }, () => ({ status: 409, body: { error: "no_sign_in", message: "sign in first" } }));
+  const app = await start(holding(net, [[home, false], [forIdeas, true]]), "wide");
+  await app.type("id:ask-text", "Who is it for?");
+  await app.press("id:ask-send");
+  await app.waitFor("text:Teumi needs your sign-in");
+  await app.waitFor("id:ask-signin-claude");
+});
+
+test("a person with a computer connected picks where Teumi answers, and an offline one's conversation offers the cloud", async () => {
+  let state: Record<string, unknown> = { thread_id: null, computer: mac, computers: [mac], cloud: inCloud.id };
+  const app = await start(signedIn(network(() => ({ body: state }), { status: 429, body: { error: "cloud_full", message: "no" } }), true), "wide");
+  await app.waitFor("id:ask-place-cloud");
+  await app.press("id:ask-place-cloud");
+  await app.waitFor("text:in the cloud");
+  await app.type("id:ask-text", "Hi");
+  await app.press("id:ask-send");
+  await app.waitFor("text:There is no room for another cloud computer right now. Try again later.");
+  await app.press(`id:ask-place-${mac.id}`);
+  await app.waitFor("text:on macbook");
+  await app.press("id:ask-send");
+  await app.waitUntil(() => asks(app).length === 2);
+  expect(asks(app).map((r) => JSON.parse(r.body!).machine_id)).toEqual(["cloud", mac.id]);
+  const off = { ...mac, presence: "offline" };
+  state = { thread_id: "th_1", computer: off, computers: [off], cloud: inCloud.id };
+  await app.waitFor("id:ask-cloud-instead", { timeout: 8000 });
+  await app.press("id:ask-cloud-instead");
+  await app.press("id:ask-send");
+  await app.waitUntil(() => asks(app).length === 3);
+  expect(JSON.parse(asks(app)[2]!.body!)).toEqual({ text: "Hi", machine_id: "cloud", fresh: true });
+});
+
+test("a sign-in that is gone is asked for again, in place", async () => {
+  const net = signedIn(network({ body: { thread_id: null, computer: null, computers: [], cloud: inCloud.id } }, { status: 409, body: { error: "invalid_state", message: "archived" } }), false);
+  const app = await start(net, "wide");
+  await app.type("id:ask-text", "Hi");
+  await app.press("id:ask-send");
+  await app.waitFor("text:Teumi has no sign-in to use in the cloud any more. Sign in again, then ask.");
+  await app.waitFor("id:ask-signin-claude");
+});
+
+test("someone who may not start cloud work is not offered it", async () => {
+  const net = network({ body: { thread_id: null, computer: null, computers: [] } });
+  const app = await start(net, "wide", JSON.stringify({ ...JSON.parse(SESSION), role: "member" }));
+  await app.waitFor("id:ask-nowhere");
+  expect(app.shows("id:ask-cloud")).toBe(false);
+});
+
+for (const size of ["wide", "phone"] as const) {
+  test(`${size}: a trip to the sign-in comes back to the new conversation it was for`, async () => {
+    let there = false;
+    const off = { ...mac, presence: "offline" };
+    const app = await start(signedIn(network({ body: { thread_id: "th_1", computer: off, computers: [off], cloud: null } }), () => there), size);
+    await app.waitFor("id:ask-cloud-instead");
+    await app.press("id:ask-cloud-instead");
+    await app.type("id:ask-text", "Who is it for?");
+    await app.waitFor("id:ask-signin-claude");
+    await app.press("id:ask-signin-claude");
+    await app.waitFor("id:terminal-page-setup-token");
+    there = true;
+    await app.press("id:back");
+    // Still in the conversation, on a phone too, and not back on the computer that is off.
+    await app.waitFor("text:Ready to answer from the cloud");
+    expect(app.value("id:ask-text")).toBe("Who is it for?");
+    await app.press("id:ask-send");
+    await app.waitUntil(() => asks(app).length === 1);
+    expect(JSON.parse(asks(app)[0]!.body!)).toEqual({ text: "Who is it for?", machine_id: "cloud", login_from: "ws_home", fresh: true });
+  });
+}
+
+test("a conversation whose computer is gone says so, and the next one can be in the cloud", async () => {
+  const app = await start(signedIn(network({ body: { thread_id: "th_1", computer: null, computers: [], cloud: null } }), true), "phone");
+  await app.waitFor("id:ask-lost");
+  await app.type("id:ask-text", "Hi");
+  await app.press("id:ask-send").catch(() => {});
+  expect(asks(app).length).toBe(0);
+  await app.press("id:ask-lost-new");
+  await app.waitFor("id:ask-cloud");
+  await app.press("id:ask-cloud");
+  await app.waitFor("text:Ready to answer from the cloud");
+  await app.press("id:ask-send");
+  await app.waitUntil(() => asks(app).length === 1);
+  expect(JSON.parse(asks(app)[0]!.body!)).toMatchObject({ machine_id: "cloud", login_from: "ws_home", fresh: true });
+});
+
+test("a cloud computer that is out of date is replaced by the next question", async () => {
+  const net = signedIn(network({ body: { thread_id: null, computer: inCloud, computers: [], cloud: inCloud.id } }, { status: 409, body: { error: "old_agent", message: "Teumi on your cloud computer is too old for this" } }), true);
+  const app = await start(net, "wide");
+  await app.waitFor("text:in the cloud");
+  await app.type("id:ask-text", "Hi");
+  await app.press("id:ask-send");
+  await app.waitFor("text:Your cloud computer is out of date. Press Ask again to start a new one.");
+  await app.waitFor("text:Your next question starts a new cloud computer");
+  await app.waitFor("id:ask-signin-again");
+  await app.press("id:ask-send");
+  await app.waitUntil(() => asks(app).length === 2);
+  expect(JSON.parse(asks(app)[1]!.body!)).toEqual({ text: "Hi", machine_id: "cloud", login_from: "ws_home", replaces: inCloud.id, fresh: true });
+});
+
+test("a computer that was picked and then went is not swapped for the cloud", async () => {
+  let state: Record<string, unknown> = { thread_id: null, computer: mac, computers: [mac], cloud: inCloud.id };
+  const app = await start(signedIn(network(() => ({ body: state })), true), "wide");
+  await app.waitFor(`id:ask-place-${mac.id}`);
+  await app.press(`id:ask-place-${mac.id}`);
+  await app.type("id:ask-text", "Hi");
+  state = { thread_id: null, computer: inCloud, computers: [{ ...mac, presence: "offline" }], cloud: inCloud.id };
+  await app.waitFor("text:macbook, not connected", { timeout: 8000 });
+  await app.press("id:ask-send").catch(() => {});
+  expect(asks(app).length).toBe(0);
+  await app.press("id:ask-place-cloud");
+  await app.press("id:ask-send");
+  await app.waitUntil(() => asks(app).length === 1);
+  expect(JSON.parse(asks(app)[0]!.body!)).toEqual({ text: "Hi", machine_id: "cloud" });
+});
+
+test("a question that went while its page was closed is not waiting there again", async () => {
+  let state: Record<string, unknown> = { thread_id: "th_0", computer: mac, computers: [mac], cloud: null };
+  const app = await start(
+    signedIn(
+      network(
+        () => ({ body: state }),
+        () => {
+          state = { thread_id: "th_1", computer: inCloud, computers: [mac], cloud: inCloud.id };
+          return { status: 202, body: { thread_id: "th_1", task_id: "tk_1", computer: inCloud } };
+        },
+      ),
+      true,
+    ),
+    "wide",
+  );
+  await app.waitFor("id:ask-fresh");
+  await app.press("id:ask-fresh");
+  // Started over and left: the conversation there is stands again.
+  await app.press("id:back");
+  await app.press("id:idea-id_1");
+  await app.waitFor("id:ask-fresh");
+  await app.press("id:ask-fresh");
+  await app.press("id:ask-place-cloud");
+  await app.waitFor("text:Ready to answer from the cloud");
+  await app.type("id:ask-text", "Hi");
+  await app.press("id:ask-send");
+  await app.press("id:back");
+  await app.waitUntil(() => asks(app).length === 1);
+  await app.press("id:idea-id_1");
+  await app.waitFor("id:ask-fresh");
+  expect(app.value("id:ask-text")).toBe("");
+  await app.type("id:ask-text", "And?");
+  await app.press("id:ask-send");
+  await app.waitUntil(() => asks(app).length === 2);
+  expect(JSON.parse(asks(app)[1]!.body!)).toEqual({ text: "And?", machine_id: "cloud" });
+});
+
+test("a cloud computer that was started over says that the conversation is a new one", async () => {
+  const state = { thread_id: "th_1", computer: inCloud, computers: [], cloud: inCloud.id };
+  const app = await start(signedIn(network({ body: state }, { status: 202, body: { thread_id: "th_2", task_id: "tk_1", computer: inCloud } }), true), "wide");
+  await app.waitFor("id:ask-fresh");
+  await app.type("id:ask-text", "Hi");
+  await app.press("id:ask-send");
+  await app.waitFor("text:Teumi started over, so this is a new conversation. The earlier one is in your tasks.");
+});
+
+test("a sign-in that the hub refuses can be made again, and the question sent", async () => {
+  const app = await start(signedIn(network({ body: { thread_id: null, computer: null, computers: [], cloud: null } }, { status: 409, body: { error: "invalid_state", message: "no" } }), true), "wide");
+  await app.press("id:ask-cloud");
+  await app.waitFor("text:Ready to answer from the cloud");
+  await app.type("id:ask-text", "Hi");
+  await app.press("id:ask-send");
+  await app.waitFor("id:ask-signin-again");
+  await app.press("id:ask-send");
+  await app.waitUntil(() => asks(app).length === 2);
+});
+
+test("a page opened again while its question is on its way asks nothing twice", async () => {
+  let state: Record<string, unknown> = { thread_id: "th_0", computer: inCloud, computers: [], cloud: inCloud.id };
+  const slow = () => {
+    state = { ...state, thread_id: "th_1" };
+    return { status: 202, delay: 3000, body: { thread_id: "th_1", task_id: "tk_1", computer: inCloud } };
+  };
+  const app = await start(signedIn(network(() => ({ body: state }), slow), true), "wide");
+  await app.waitFor("id:ask-fresh");
+  await app.press("id:ask-fresh");
+  await app.type("id:ask-text", "Hi");
+  await app.press("id:ask-send");
+  await app.waitUntil(() => asks(app).length === 1);
+  await app.press("id:back");
+  await app.press("id:idea-id_1");
+  await app.waitFor("text:Your question is on its way…");
+  await app.press("id:ask-send").catch(() => {});
+  expect(asks(app).length).toBe(1);
+  await app.waitUntil(() => app.value("id:ask-text") === "");
+  await app.waitFor("id:ask-fresh");
+});
+
+test("Show me pressed while a question is on its way goes after it", async () => {
+  const reply = { status: 202, delay: 1500, body: { thread_id: "th_1", task_id: "tk_1", computer: inCloud } };
+  const app = await start(signedIn(network({ body: { thread_id: "th_1", computer: inCloud, computers: [], cloud: inCloud.id } }, reply), true), "phone");
+  await app.waitFor("id:ask-fresh");
+  await app.type("id:ask-text", "Hi");
+  await app.press("id:ask-send");
+  await app.waitUntil(() => asks(app).length === 1);
+  await app.press("id:back");
+  await app.waitFor("id:sketch-show");
+  await app.press("id:sketch-show");
+  await app.waitUntil(() => asks(app).length === 2);
+  expect(JSON.parse(asks(app)[1]!.body!).text).toBe("Show me");
+});
+
+test("Show me pressed while a new conversation begins goes on in that one", async () => {
+  let state: Record<string, unknown> = { thread_id: "th_0", computer: inCloud, computers: [], cloud: inCloud.id };
+  const slow = () => { state = { ...state, thread_id: "th_1" }; return { status: 202, delay: 1500, body: { thread_id: "th_1", task_id: "tk_1", computer: inCloud } }; };
+  const app = await start(signedIn(network(() => ({ body: state }), slow), true), "phone");
+  await app.waitFor("id:ask-fresh");
+  await app.press("id:ask-fresh");
+  await app.type("id:ask-text", "Hi");
+  await app.press("id:ask-send");
+  await app.waitUntil(() => asks(app).length === 1);
+  await app.press("id:back");
+  await app.waitFor("id:sketch-show");
+  await app.press("id:sketch-show");
+  await app.waitUntil(() => asks(app).length === 2, { timeout: 5000 });
+  expect(asks(app).map((r) => [JSON.parse(r.body!).text, JSON.parse(r.body!).fresh])).toEqual([["Hi", true], ["Show me", undefined]]);
+});
+
+test("Show me pressed while a cloud computer is made for the first question goes there too", async () => {
+  let state: Record<string, unknown> = { thread_id: null, computer: null, computers: [], cloud: null };
+  const slow = () => { state = { thread_id: "th_1", computer: inCloud, computers: [], cloud: inCloud.id }; return { status: 202, delay: 1500, body: { thread_id: "th_1", task_id: "tk_1", computer: inCloud } }; };
+  const net = signedIn(network(() => ({ body: state }), slow), true);
+  const app = await start(net, "phone");
+  await app.press("id:ask-cloud");
+  await app.waitFor("text:Ready to answer from the cloud");
+  await app.type("id:ask-text", "Hi");
+  await app.press("id:ask-send");
+  await app.waitUntil(() => asks(app).length === 1);
+  await app.press("id:back");
+  await app.waitFor("id:sketch-show");
+  await app.press("id:sketch-show");
+  await app.waitUntil(() => asks(app).length === 2, { timeout: 5000 });
+  expect(JSON.parse(asks(app)[1]!.body!)).toEqual({ text: "Show me", machine_id: "cloud" });
+});
+
+test("Show me pressed while a question is on its way goes nowhere when that one fails", async () => {
+  const state = { thread_id: null, computer: null, computers: [], cloud: null };
+  const app = await start(signedIn(network(() => ({ body: state }), { status: 409, delay: 1500, body: { error: "invalid_state", message: "no" } }), true), "phone");
+  await app.press("id:ask-cloud");
+  await app.waitFor("text:Ready to answer from the cloud");
+  await app.type("id:ask-text", "Hi");
+  await app.press("id:ask-send");
+  await app.waitUntil(() => asks(app).length === 1);
+  await app.press("id:back");
+  await app.waitFor("id:sketch-show");
+  await app.press("id:sketch-show");
+  await app.waitFor("id:ask-signin-again");
+  await app.waitFor("text:Ask");
+  expect(asks(app).length).toBe(1);
+});
+
+test("the second of two questions in a row still shows as on its way when the page is opened again", async () => {
+  const reply = { status: 202, delay: 1500, body: { thread_id: "th_1", task_id: "tk_1", computer: inCloud } };
+  const app = await start(signedIn(network({ body: { thread_id: "th_1", computer: inCloud, computers: [], cloud: inCloud.id } }, reply), true), "wide");
+  await app.waitFor("id:ask-fresh");
+  await app.type("id:ask-text", "Hi");
+  await app.press("id:ask-send");
+  await app.waitUntil(() => asks(app).length === 1);
+  await app.press("id:sketch-show");
+  await app.waitUntil(() => asks(app).length === 2);
+  await app.press("id:back");
+  await app.press("id:idea-id_1");
+  await app.waitFor("id:ask-panel");
+  await app.waitFor("text:Your question is on its way…");
+  await app.waitUntil(() => !app.shows("text:Your question is on its way…"));
+  expect(asks(app).length).toBe(2);
+});
+
+test("a page opened again gets the way on when its question fails", async () => {
+  const no = { status: 409, delay: 1500, body: { error: "invalid_state", message: "no" } };
+  const app = await start(signedIn(network({ body: { thread_id: null, computer: null, computers: [], cloud: null } }, no), true), "wide");
+  await app.press("id:ask-cloud");
+  await app.waitFor("text:Ready to answer from the cloud");
+  await app.type("id:ask-text", "Hi");
+  await app.press("id:ask-send");
+  await app.waitUntil(() => asks(app).length === 1);
+  await app.press("id:back");
+  await app.press("id:idea-id_1");
+  await app.waitFor("text:Your question is on its way…");
+  await app.waitFor("id:ask-signin-again");
+});
+
+test("a new conversation whose answer was lost is asked for again as the same one", async () => {
+  const app = await start(signedIn(network({ body: { thread_id: "th_1", computer: mac, computers: [mac], cloud: null } }, { status: 502, body: { error: "x", message: "x" } }), true), "wide");
+  await app.waitFor("id:ask-fresh");
+  await app.press("id:ask-fresh");
+  await app.type("id:ask-text", "Hi");
+  await app.press("id:ask-send");
+  await app.waitUntil(() => asks(app).length === 1);
+  await app.waitFor("id:ask-note");
+  await app.press("id:back");
+  await app.press("id:idea-id_1");
+  await app.waitUntil(() => app.value("id:ask-text") === "Hi");
+  await app.waitFor("id:ask-empty");
+  await app.press("id:ask-send");
+  await app.waitUntil(() => asks(app).length === 2);
+  const keys = asks(app).map((r) => Object.entries(r.headers ?? {}).find(([name]) => name.toLowerCase() === "idempotency-key")?.[1]);
+  expect(keys[1]).toBe(keys[0]);
+  expect(JSON.parse(asks(app)[1]!.body!).fresh).toBe(true);
+});
+
+test("the same question after a lost answer is one question, also from the page opened again", async () => {
+  const app = await start(signedIn(network({ body: { thread_id: null, computer: mac, computers: [mac], cloud: null } }, { status: 502, body: { error: "x", message: "x" } }), true), "wide");
+  await app.waitFor("id:ask-panel");
+  await app.type("id:ask-text", "Hi");
+  await app.press("id:ask-send");
+  await app.waitUntil(() => asks(app).length === 1);
+  await app.waitFor("id:ask-note");
+  await app.press("id:back");
+  await app.press("id:idea-id_1");
+  await app.waitFor("id:ask-panel");
+  await app.waitUntil(() => app.value("id:ask-text") === "Hi");
+  await app.waitFor("text:on macbook");
+  await app.press("id:ask-send");
+  await app.waitUntil(() => asks(app).length === 2);
+  const keys = asks(app).map((r) => Object.entries(r.headers ?? {}).find(([name]) => name.toLowerCase() === "idempotency-key")?.[1]);
+  expect(keys[0]).toBeTruthy();
+  expect(keys[1]).toBe(keys[0]);
+});
+
+test("a conversation from before the cloud computer was started over goes on in the cloud as a new one", async () => {
+  const app = await start(signedIn(network({ body: { thread_id: "th_1", computer: inCloud, computers: [mac], over: true, cloud: inCloud.id } }), true), "wide");
+  await app.waitFor("id:ask-lost");
+  await app.waitFor("text:in the cloud");
+  await app.type("id:ask-text", "Hi");
+  await app.press("id:ask-send");
+  await app.waitUntil(() => asks(app).length === 1);
+  expect(JSON.parse(asks(app)[0]!.body!)).toEqual({ text: "Hi", machine_id: "cloud" });
+});
+
+test("after a computer that is gone, a new conversation goes to the one that is connected", async () => {
+  const app = await start(signedIn(network({ body: { thread_id: "th_1", computer: null, computers: [mac], cloud: null } }), true), "wide");
+  await app.waitFor("id:ask-lost-new");
+  await app.press("id:ask-lost-new");
+  await app.waitFor("text:on macbook");
+  expect(app.shows("id:ask-nowhere")).toBe(false);
+  await app.type("id:ask-text", "Hi");
+  await app.press("id:ask-send");
+  await app.waitUntil(() => asks(app).length === 1);
+  expect(JSON.parse(asks(app)[0]!.body!)).toEqual({ text: "Hi", fresh: true });
+});
+
+test("a computer that knows nothing of the conversation gets a new one", () => {
+  const run = (key: string, message?: string) => ({ id: key, kind: "run", key, status: message ? "error" : "finished", message }) as never;
+  expect(unknownThere([])).toBe(false);
+  expect(unknownThere([run("run_1")])).toBe(false);
+  expect(unknownThere([run("run_failed_tk_1", "harness_missing: no teumi")])).toBe(true);
+  expect(unknownThere([run("run_1"), run("run_failed_tk_2", "capacity: full")])).toBe(false);
+  expect(unknownThere([run("run_1"), run("run_failed_tk_2", "unknown_thread: unknown thread th_1")])).toBe(true);
 });

@@ -1,0 +1,145 @@
+{
+  "about": "How people may say it, and what is meant (IDEA-038). A page \"Inbox\" with one detour, \"Pricing\". `only` and `without`: words that what comes back has or leaves out. `tool` null: nothing is to be changed.",
+  "page": "An inbox that rings once a day.",
+  "detour": {
+    "title": "Pricing",
+    "body": "Ten a month?\n\nA yearly discount of two months.\n\nOr a free tier with ads."
+  },
+  "phrases": [
+    {
+      "say": "Go down that path about schools for a minute, but leave this page alone.",
+      "means": {
+        "tool": "idea_detour",
+        "starts": true
+      }
+    },
+    {
+      "say": "Hang on, side thought: what if it was for schools instead?",
+      "means": {
+        "tool": "idea_detour",
+        "starts": true
+      }
+    },
+    {
+      "say": "Let's branch off and think about the name separately.",
+      "means": {
+        "tool": "idea_detour",
+        "starts": true
+      }
+    },
+    {
+      "say": "Park this. I want to explore the phone version on its own page.",
+      "means": {
+        "tool": "idea_detour",
+        "starts": true
+      }
+    },
+    {
+      "say": "Tangent. Voice only, no screen at all. Write that down somewhere that isn't here.",
+      "means": {
+        "tool": "idea_detour",
+        "starts": true
+      }
+    },
+    {
+      "say": "Bring that pricing thing back.",
+      "means": {
+        "tool": "idea_bring_back"
+      }
+    },
+    {
+      "say": "Just that one line about ten a month, put it in.",
+      "means": {
+        "tool": "idea_bring_back",
+        "only": "ten a month"
+      }
+    },
+    {
+      "say": "Fold the pricing part back in, but skip the free tier.",
+      "means": {
+        "tool": "idea_bring_back",
+        "without": "free"
+      }
+    },
+    {
+      "say": "You decide what matters from the pricing detour.",
+      "means": {
+        "tool": "idea_bring_back"
+      }
+    },
+    {
+      "say": "Pull all of the pricing stuff in here.",
+      "means": {
+        "tool": "idea_bring_back"
+      }
+    },
+    {
+      "say": "The yearly discount was good, we should keep that.",
+      "means": {
+        "tool": "idea_bring_back",
+        "only": "yearly"
+      }
+    },
+    {
+      "say": "Forget the pricing thing.",
+      "means": {
+        "tool": "idea_detour",
+        "state": "dropped"
+      }
+    },
+    {
+      "say": "Nah, pricing went nowhere. Leave it.",
+      "means": {
+        "tool": "idea_detour",
+        "state": "dropped"
+      }
+    },
+    {
+      "say": "Actually let's pick the pricing one up again.",
+      "means": {
+        "tool": "idea_detour",
+        "state": "open"
+      }
+    },
+    {
+      "say": "You know what, the pricing one is the real idea now.",
+      "means": {
+        "tool": "idea_detour",
+        "state": "main"
+      }
+    },
+    {
+      "say": "Swap them. Pricing on top, this one under it.",
+      "means": {
+        "tool": "idea_detour",
+        "state": "main"
+      }
+    },
+    {
+      "say": "Pricing is its own thing, split it off.",
+      "means": {
+        "tool": "idea_detour",
+        "state": "own"
+      }
+    },
+    {
+      "say": "That deserves its own idea, the pricing stuff.",
+      "means": {
+        "tool": "idea_detour",
+        "state": "own"
+      }
+    },
+    {
+      "say": "What did we say about pricing again?",
+      "means": {
+        "tool": "idea_read"
+      }
+    },
+    {
+      "say": "Pricing matters more than the name, I think.",
+      "means": {
+        "tool": null
+      }
+    }
+  ]
+}

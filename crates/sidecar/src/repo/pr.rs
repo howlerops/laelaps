@@ -243,7 +243,23 @@ impl Published {
 /// every URL cut to its scheme and host (no user, password, path or query), every word shaped
 /// like a token or key replaced by `[redacted]`, and at most [`FAILURE_REASON_MAX_CHARS`]
 /// characters. Never empty.
+/// Whether `raw` is GitHub refusing a push because it changes CI files (`.github/workflows/`)
+/// and the token has no `workflows` permission.
+pub fn is_workflow_refusal(raw: &str) -> bool {
+    let lower = raw.to_ascii_lowercase();
+    lower.contains("without `workflows` permission")
+        || lower.contains("without 'workflows' permission")
+        || lower.contains("create or update workflow")
+}
+
+/// The plain reason for a push GitHub refused for a CI file ([`is_workflow_refusal`]).
+pub const WORKFLOW_REFUSAL_REASON: &str = "GitHub doesn't let Laelaps change CI files \
+    (.github/workflows) in this repository, so nothing was pushed";
+
 pub fn failure_reason(raw: &str) -> String {
+    if is_workflow_refusal(raw) {
+        return WORKFLOW_REFUSAL_REASON.to_owned();
+    }
     let line = raw
         .lines()
         .map(str::trim)

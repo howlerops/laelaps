@@ -59,10 +59,14 @@ pub fn pr_failed_event(
     reason: &str,
     now_ms: u64,
 ) -> Envelope {
+    // `code` names a refusal the page explains in its own words (Dec 27: a CI file).
+    let code = sidecar::repo::pr::is_workflow_refusal(reason).then_some("ci_files");
     let value = json!({
         "task_id": task_id,
         "repo": plan.repo,
+        "branch": plan.work_branch,
         "reason": failure_reason(reason),
+        "code": code,
     });
     Envelope::new(
         thread_id,
@@ -383,8 +387,8 @@ mod tests {
         assert_eq!(value["event"]["name"], "pr_failed");
         assert_eq!(
             value["event"]["value"],
-            json!({"task_id": "tk_1", "repo": "acme/api",
-                   "reason": "GitHub answered 422 for [redacted]"})
+            json!({"task_id": "tk_1", "repo": "acme/api", "branch": "sm/fix",
+                   "reason": "GitHub answered 422 for [redacted]", "code": null})
         );
         let text = value.to_string();
         assert!(
@@ -452,6 +456,36 @@ mod tests {
         assert_eq!(
             value["event"]["value"],
             json!({"task_id": "tk_1", "repo": "acme/api"})
+        );
+    }
+
+    /// Dec 27: GitHub refused a push that added a CI file, and the page showed only the cut
+    /// "failed to push some refs to 'https://github.com". Git's refusal line is kept, and the
+    /// event says plainly why, with a code the page explains.
+    #[test]
+    fn a_push_refused_for_a_ci_file_says_so_plainly() {
+        let stderr = "To https://github.com/acme/api.git\n ! [remote rejected] sm/fix -> sm/fix \
+(refusing to allow a GitHub App to create or update workflow `.github/workflows/ci.yml` without \
+`workflows` permission)\nerror: failed to push some refs to 'https://github.com/acme/api.git'\n";
+        let line = sidecar::repo::git_failure_line(stderr);
+        assert!(line.contains("[remote rejected]"), "{line}");
+        let plan = RepoPlan {
+            repo: "acme/api".to_owned(),
+            branch: None,
+            issue: None,
+            dir: "api".to_owned(),
+            work_branch: "sm/fix".to_owned(),
+        };
+        let value =
+            serde_json::to_value(pr_failed_event("th_1", Some("tk_1"), &plan, line, 0)).unwrap();
+        let event = &value["event"]["value"];
+        assert_eq!(event["code"], "ci_files");
+        assert_eq!(event["branch"], "sm/fix");
+        assert_eq!(event["reason"], sidecar::repo::pr::WORKFLOW_REFUSAL_REASON);
+        // Any other push failure still ends on its last line.
+        assert_eq!(
+            sidecar::repo::git_failure_line("fatal: one\nerror: two\n"),
+            "error: two"
         );
     }
 }

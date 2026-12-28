@@ -257,6 +257,9 @@ describe("handleEgress: admin paths", () => {
     ["DELETE", "/repos/acme/app"],
     ["PATCH", "/repos/acme/app"],
     ["POST", "/repos/acme/app/transfer"],
+    // An agent never merges its own pull request, or a branch into another (Dec 27).
+    ["PUT", "/repos/acme/app/pulls/4/merge"],
+    ["POST", "/repos/acme/app/merges"],
   ])("refuses %s %s on a credential host and logs it", async (method, path) => {
     const { response, sent, logs } = await run(new Request(`https://api.github.com${path}`, { method }));
     expect(response.status).toBe(403);
@@ -276,6 +279,9 @@ describe("handleEgress: admin paths", () => {
       ["GET", "/repos/acme/app/branches/main"],
       ["POST", "/repos/acme/app/git/refs"],
       ["GET", "/repos/acme/app/actions/runs"],
+      // Reading whether a pull request was merged stays open.
+      ["GET", "/repos/acme/app/pulls/4/merge"],
+      ["PATCH", "/repos/acme/app/pulls/4"],
     ] as const) {
       expect(isAdminPath("api.github.com", m, p), `${m} ${p}`).toBe(false);
     }

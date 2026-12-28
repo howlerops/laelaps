@@ -10516,6 +10516,127 @@ items:
       - 'cd ui && nsh test tests/ask.test.tsx'
     evidence: 'CI of the pull request'
 
+  - id: IDEA-035
+    title: 'Ask Teumi about an idea in the cloud, with your own computer off'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-005, M4-007b, M1A-010b]
+    paths:
+      - 'crates/hub/src/ideas/cloud.rs'
+      - 'crates/hub/src/ideas/ask.rs'
+      - 'crates/hub/migrations/0069_idea_clouds.sql'
+      - 'ui/screens/Ask.tsx'
+      - 'ui/screens/CloudSetup.tsx'
+    acceptance:
+      - 'A person has one cloud workspace for all their ideas, with no repository, no settings of another workspace, and no way out but to Teumi''s models and this hub'
+      - 'The next question goes to the same conversation, and wakes it after a sleep'
+      - 'Nobody asks on another person''s sign-in or in their workspace'
+      - 'Two first questions at once make one workspace, and one that was archived, stopped or failed to start does not stay in the way'
+      - 'Without a sign-in the page asks for one in place, and comes back to the idea with the words that were typed'
+    verify:
+      - 'cargo test -p hub --lib ideas::cloud'
+      - 'cd ui && nsh test tests/ask.test.tsx'
+    evidence: 'CI of the pull request'
+
+  - id: IDEA-036
+    title: 'One list of actions: a button, a key and the palette do the same thing on the pages of an idea'
+    milestone: M7
+    phase: P4
+    lane: ui
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-004, IDEA-005]
+    paths:
+      - 'ui/actionList.ts'
+      - 'ui/actions.ts'
+      - 'ui/actions.test.mjs'
+      - 'ui/components/Button.tsx'
+    acceptance:
+      - 'The palette offers what the buttons on the screen do, and nothing that cannot be done now'
+      - 'keys.json gives any of them other keys, and the default gives way to a command the person gave the same keys'
+      - 'A test fails when a button names no action, when an action has no button, and when Teumi has a tool that is not on the list'
+    verify:
+      - 'node --test ui/actions.test.mjs'
+      - 'cd ui && nsh test tests/ideas.test.tsx'
+    evidence: 'CI of the pull request'
+
+  - id: IDEA-037
+    title: 'Detours: a side thought gets a page of its own, and any part of it comes back, or none'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-001, IDEA-036]
+    paths:
+      - 'crates/hub/src/ideas/detours.rs'
+      - 'crates/hub/migrations/0066_idea_detours.sql'
+      - 'ui/detours.ts'
+      - 'ui/screens/Detours.tsx'
+    acceptance:
+      - 'A detour starts from the page or from a thought, and is on the page of its idea instead of in the list'
+      - 'All, some or none of it is brought back, and the page links to where it came from'
+      - 'It can be left, taken up again, swapped with the main idea or made an idea of its own, and no word of it is lost'
+      - 'Somebody who saves the page at the same moment loses nothing'
+      - 'Finished ones fold away'
+    verify:
+      - 'cargo test -p hub --lib detours'
+      - 'bash scripts/hub-test.sh ideas'
+      - 'cd ui && nsh test tests/detours.test.tsx'
+    evidence: 'CI of the pull request'
+
+  - id: IDEA-038
+    title: 'Detours by speech: Teumi starts one, brings any part of it back or settles it, however it is said'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-005, IDEA-037]
+    paths:
+      - 'crates/hub/src/ideas/agent.rs'
+      - 'crates/hub/src/ideas/ask.rs'
+      - 'crates/hub/src/ideas/detour_phrases.json'
+      - 'ui/screens/Ask.tsx'
+    acceptance:
+      - 'Two tools with free wording: a detour starts, comes back in part or whole, is left, swapped or made one of its own'
+      - 'A list of 20 phrases, and the tools can do what each of them means'
+      - 'What Teumi brought back shows what changed on the page, with Undo'
+      - 'A task reaches the detours of its own idea and what it went off from, and no other idea'
+    verify:
+      - 'cargo test -p hub --lib detours'
+      - 'cd ui && nsh test tests/ask.test.tsx'
+    evidence: 'CI of the pull request'
+
+  - id: IDEA-039
+    title: 'Asking about an idea in the cloud never asks for a sign-in the person already has'
+    milestone: M7
+    phase: P4
+    lane: ui
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-035]
+    paths:
+      - 'ui/screens/signins.tsx'
+      - 'ui/screens/CloudSetup.tsx'
+      - 'ui/screens/Ask.tsx'
+      - 'ui/tests/ask.test.tsx'
+    acceptance:
+      - 'A sign-in in any workspace of the person is found, and with the first workspace gone the copy a task holds counts too'
+      - 'Nothing is asked while a workspace is still being read'
+      - 'The copy in the cloud computer made for ideas is never the one to copy'
+    verify:
+      - 'cd ui && nsh test tests/ask.test.tsx'
+    evidence: 'CI of the pull request'
+
   - id: M4-014b
     title: 'A task whose agent does not start in time ends with an error that says so, and the task header never shows its raw id'
     milestone: M4
@@ -10741,6 +10862,167 @@ items:
       - 'cargo test -p runner --test tunnel_client -- keep_alive'
       - 'cargo test -p sidecar --test bridge -- never_answers_initialize'
     evidence: 'Live wake check on Dec 27 05:06Z (Jacob''s Mac, test model): after the wake the hub resumed the stream and sent the message (seq 2); the runner never acked it, never started a run and sent no refusal; the workspace slept again 66 s after the wake. The same command went down again on a second wake at 05:17Z with the same result. Tests show that a session ending before it reads a message dropped it with no answer, and that only an open run kept a workspace awake.'
+  - id: M1A-017c
+    title: 'Photos and files reach the agent in a cloud workspace: the hub''s own attachment links are fetched through hub.internal'
+    milestone: M1A
+    phase: P4
+    lane: rust
+    owner: worker
+    status: in_progress
+    blocked_on: null
+    deps: [M1A-016, M1A-017a]
+    paths:
+      - 'crates/sidecar/src/bridge/files.rs'
+      - 'crates/sidecar/tests/files.rs'
+      - 'crates/runner/src/server/mod.rs'
+    acceptance:
+      - 'In a sandbox whose hub is http://hub.internal, a file part whose URL is the hub''s own attachment link (/v1/attachments/{org}/{id}?exp&sig, https) is fetched from hub.internal with the same size, type and SHA-256 checks; the hub still checks the signature'
+      - 'Every other link, in a sandbox or not, keeps the https and public-address rules'
+      - 'Live: a photo and a file sent in a cloud task, first message and follow-up, reach the agent'
+    verify:
+      - 'cargo test -p sidecar --test files -- sandbox hubs_own'
+      - 'cargo test -p runner --lib -- file_policy'
+    evidence: 'Jacob''s own test on Dec 27 16:49Z: the follow-up with IMG_6002.png ended at once with RunError attachment "host resolves to a non-public address". A cloud workspace has no open internet and its names resolve to a private address (fd00::), so the hub''s public link could never be fetched there; the attachment tests ran only on a computer with a loopback hub.'
+  - id: M1A-017d
+    title: 'A refused push is plain: GitHub''s reason (a CI file in words), the task shown as Not pushed, and two agent messages not run together'
+    milestone: M1A
+    phase: P4
+    lane: rust
+    owner: worker
+    status: in_progress
+    blocked_on: null
+    deps: [M1A-017a]
+    paths:
+      - 'crates/sidecar/src/repo/mod.rs'
+      - 'crates/sidecar/src/repo/pr.rs'
+      - 'crates/runner/src/pulls.rs'
+      - 'ui/transcript.ts'
+      - 'ui/screens/Session.tsx'
+      - 'ui/tests/push-refused.test.ts'
+    acceptance:
+      - 'A failed git push keeps the remote''s refusal line, not only "failed to push some refs"'
+      - 'A push GitHub refuses for a CI file gives pr_failed code ci_files and the branch; the page says GitHub didn''t let Laelaps change CI files, that nothing was pushed, where the work is saved and what to ask the agent'
+      - 'A task whose last run could not push shows "Not pushed", not Done'
+      - 'A message streamed right after another one''s last stop, with a capital and no space, starts a new paragraph'
+    verify:
+      - 'cargo test -p runner --lib -- pulls'
+      - 'ui/tests/push-refused.test.ts'
+    evidence: 'Jacob''s test on Dec 27 ~16:58Z: Teumi added a CI workflow, GitHub refused the push (the App has no workflows permission); the page showed "error: failed to push some refs to ''https://github.com", the task as Done, and "Actions page.Not finished".'
+
+  - id: M1A-017e
+    title: 'A switch per repository, on by default, that lets agents change CI files (.github/workflows): tokens with workflows only where it is on'
+    milestone: M1a
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M1A-017a, M6-001]
+    paths:
+      - 'crates/hub/migrations/0067_repo_ci_files.sql'
+      - 'crates/hub/src/db/mod.rs'
+      - 'crates/hub/src/github/ci_files.rs'
+      - 'crates/hub/src/github/mod.rs'
+      - 'crates/hub/src/github/app.rs'
+      - 'crates/hub/src/credentials/mod.rs'
+      - 'crates/hub/src/workspace_do/routes.rs'
+      - 'crates/hub/tests/github_app.rs'
+      - 'ui/screens/Repos.tsx'
+      - 'ui/screens/Settings.tsx'
+      - 'ui/App.tsx'
+      - 'ui/store.ts'
+      - 'ui/address.ts'
+      - 'ui/tests/ci-files.test.tsx'
+      - 'docs/ops/github-app.md'
+    acceptance:
+      - 'Every repository may have its CI files changed unless a row in repo_settings turns it off; only Laelaps owners and admins who are also admins of the repository on GitHub (one of their connected accounts) change it (PUT /v1/github/repo-settings/{owner}/{name}, audited repo.ci_files); viewers read it (GET /v1/github/repo-settings)'
+      - 'A GitHub App token asks for workflows: write only for repositories that are on; repositories turned off get their own token without it, so they never share one'
+      - 'An installation without the Workflows permission still gives a token (asked again without it after GitHub''s 422), the workspace still starts, and the settings name the owner (github_app_gaps) until a token with it is given'
+      - 'Settings > Repositories shows each repository''s switch, says beside it that a CI file can read that repository''s saved keys, and names the owners whose app lacks the permission'
+    verify:
+      - 'cargo test -p hub --test github_app'
+      - 'cargo test -p hub --lib github::ci_files'
+      - 'ui/tests/ci-files.test.tsx (CI)'
+    evidence: 'Jacob 2026-12-27: "Yes, build the switch", then "On by default please". Chosen: Laelaps owners and admins may change it (as the workspace image and credential bindings), and only for a repository they are an admin of on GitHub (Jacob 2026-12-27: "As long as we follow repo admin rules it should be fine"). Not in this item: with the switch off, a CI change the person''s own prompt asked for or approves on a card (next item); the App''s Workflows permission is Jacob''s step (docs/ops/github-app.md#ci-files). Checks: cargo fmt, clippy -D warnings; hub lib 576 and github_app 17 passed; a2a-worker wasm32 check clean.'
+
+  - id: M6-001d
+    title: 'Follow the repos'' own GitHub rules after creation: only a cloud workspace''s owner steers its tasks, and the owner''s push access is checked again at every start, wake and token refresh'
+    milestone: M6
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M6-001c, M4-008c]
+    paths:
+      - 'crates/hub/src/workspaces/login.rs'
+      - 'crates/hub/src/auth/service.rs'
+      - 'crates/hub/src/credentials/mod.rs'
+      - 'crates/hub/src/workspace_do/routes.rs'
+      - 'crates/hub/tests/github_app.rs'
+    acceptance:
+      - 'A prompt, run, approval, cancel, session, queued-task removal or rename on a thread whose host is a cloud workspace is refused (403) for anyone but the workspace''s owner, an org admin included; reading, export and an admin''s delete are not refused; threads on a person''s own computer keep the checks they had'
+      - 'At every start, wake (by hand or for a message) and token refresh of a workspace with github_app bindings, the owner''s push access to each repo is checked again with their connected GitHub accounts: a clear no refuses (403) naming the repo; an answer GitHub could not give lets the work go on'
+    verify:
+      - 'cargo test -p hub --test github_app'
+    evidence: 'Jacob 2026-12-27: "As long as we follow repo admin rules it should be fine. E.g. another person not in the laelaps repo won''t be able to edit it right? Only admins and repo editors?" Before: creation checked the creator''s push access (github::accounts::push_check) and guard_thread kept new threads on a signed-in workspace to its owner, but authorize_thread checked only the role and the org on an existing thread, and push access was never checked again. Checks: cargo fmt, clippy -D warnings; hub lib 574 and every non-live hub test passed; hub and a2a-worker wasm32 check clean.'
+
+  - id: M1A-017f
+    title: 'Where a repository''s CI-file switch is off, the workspace''s owner can allow one CI change from the task page: one workspace, one repository, one hour, that push alone'
+    milestone: M1a
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M1A-017d, M1A-017e]
+    paths:
+      - 'crates/hub/migrations/0068_ci_file_grants.sql'
+      - 'crates/hub/src/db/mod.rs'
+      - 'crates/hub/src/github/ci_files.rs'
+      - 'crates/hub/src/credentials/mod.rs'
+      - 'crates/hub/src/workspace_do/routes.rs'
+      - 'crates/hub/src/a2a/forward.rs'
+      - 'crates/hub/tests/github_app.rs'
+      - 'workers/workspace/src/outbound.ts'
+      - 'workers/workspace/src/index.ts'
+      - 'workers/workspace/test/ci-push.test.ts'
+      - 'ui/transcript.ts'
+      - 'ui/screens/Session.tsx'
+      - 'ui/tests/ci-allow.test.ts'
+      - 'docs/ops/github-app.md'
+    acceptance:
+      - 'A task whose last push GitHub refused for a CI file (pr_failed code ci_files) shows Allow and push; nothing is pushed until it is pressed'
+      - 'POST /v1/workspaces/{id}/ci-files {repo}: only the workspace''s owner, only one of its repos; where the switch is on it answers needed false (the App lacks the permission) and records nothing; otherwise it records a yes for that workspace and repository for an hour (ci_file_grants, source card), audited repo.ci_files_allow'
+      - 'Before a push to github.com the outbound handler asks the hub (/internal/workspaces/{id}/credentials/push, the refresh grant''s check) for a token that may change CI files; the hub gives one, for that one repository, only while such a yes holds; it is used for that push and never kept; with none the push goes with the usual token'
+      - 'After the yes the page runs the task once more with a fixed message, and the pull request step pushes the commit the refusal left in the workspace'
+    verify:
+      - 'cargo test -p hub --test github_app'
+      - 'cd workers/workspace && npx vitest run test/ci-push.test.ts'
+      - 'ui/tests/ci-allow.test.ts (CI)'
+    evidence: 'Jacob 2026-12-27 17:04Z: "I think too if we ask it too or it gets permission we should allow it". The button is the first source of a yes (ci_file_grants.source = card); a second, the person''s own message asking for it, can be added beside it once Jacob says whether the button alone is enough (telling a clear ask from a mention of CI in the text is not reliable).'
+
+  - id: M1A-017g
+    title: 'Agents can read their pull request''s CI results: every GitHub App token asks for read on checks, actions and statuses, each only where the installation has it'
+    milestone: M1a
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M1A-017e]
+    paths:
+      - 'crates/hub/src/github/app.rs'
+      - 'crates/hub/tests/github_app.rs'
+      - 'docs/ops/github-app.md'
+    acceptance:
+      - 'A token request adds checks, actions and statuses: read, and workflows: write where wanted, each only where the installation''s permissions (GET /repos/{o}/{r}/installation) list it'
+      - 'One missing permission never takes the others: an installation with workflows but without checks still gives workflows, and the other way round'
+      - 'Where the installation answer lists no permissions, a 422 is retried without the CI reads, then without workflows (keeping the reads), then with neither'
+    verify:
+      - 'cargo test -p hub --test github_app'
+    evidence: 'Coordinator relay 2026-12-28 01:07Z, after Jacob''s step list promised Checks, Actions and Commit statuses read: build the CI reading so Jacob changes the App once with all four.'
+
   - id: M4-014e
     title: 'No questions, but a write to AGENTS.md or CLAUDE.md is the person''s to allow, and an unapproved change stays out of the task''s commit'
     milestone: M4
@@ -10968,6 +11250,41 @@ items:
     verify:
       - 'nsh test ui/tests/progress.test.ts'
     evidence: 'Jacob 2026-12-25 21:47Z: "Still seems like it''s slow. Can we do deterministic rendering or something so it''s never stick ?" Measured that day (hub audit log): Start to task 4.5-5.2 s warm, 17.6-27 s cold (container boot); a follow-up to a sleeping task 25 s, with the page saying Done and nothing named because the starting steps showed only before a task''s first run.'
+  - id: M7-019
+    title: 'The home''s box starts a task by itself, with photos and files; the full form is a button away'
+    milestone: M7
+    phase: P4
+    lane: ui
+    owner: worker
+    status: in_progress
+    blocked_on: 'Live after the runner can fetch attachments in cloud workspaces (the build thread''s fix)'
+    deps: [M7-012e, M4-007b, M2-009]
+    paths:
+      - 'crates/hub/src/workspaces/launch.rs'
+      - 'docs/specs/client-api.md'
+      - 'docs/ux/standard.md'
+      - 'ui/attachments.ts'
+      - 'ui/hub.ts'
+      - 'ui/store.ts'
+      - 'ui/screens/TaskBox.tsx'
+      - 'ui/screens/Files.tsx'
+      - 'ui/screens/Home.tsx'
+      - 'ui/screens/NewTask.tsx'
+      - 'ui/screens/Starting.tsx'
+      - 'ui/screens/draft.ts'
+      - 'ui/screens/Session.tsx'
+      - 'ui/tests/workspace-screens.test.tsx'
+    acceptance:
+      - 'Start in the home''s box starts the task with the repo, branch, agent and sign-in the box shows, and opens the task''s page at once; New task is not shown on the way'
+      - 'The box and New task take photos and files; Start may be pressed while they upload, and the task waits for them on its page; one that failed stops the start and says so'
+      - 'The box''s repo and agent change in place, from the repos used before and those the GitHub accounts reach, or No repo'
+      - 'A button opens New task with everything in the box, and going back keeps it; both are one form'
+      - 'With a repo never chosen, or no sign-in for the agent, Start opens New task on it and sends nothing; a refused start opens it with the words and why'
+      - 'POST /v1/workspaces takes task.files, at most 10 file parts from POST /v1/attachments, sent after the prompt''s text; anything else is 400'
+    verify:
+      - 'cargo test -p hub --lib workspaces::launch'
+      - 'ui tests (CI ui job): workspace-screens'
+    evidence: 'Jacob 2026-12-27 16:48Z: "The mini start input doesn''t have image, etc and it should. Also, the secondary screen it goes to is redundant. If we send a chat from there it should just start. Maybe have a button to open the full thing too". New task had no photos or files either: task took a prompt alone.'
   - id: M4-014f
     title: 'The credential check''s off switch: on by default, the workspace creator can turn it off'
     milestone: M4
@@ -11002,3 +11319,25 @@ items:
       - 'cargo test -p hub --test workspace_repo the_credential_check'
       - 'cd workers/workspace && npx vitest run test/outbound.test.ts'
     evidence: 'Jacob, Dec 25 16:52Z (relayed): "for those rules, it''s up to the end user ultimately but a git commit rule that checks would make sense". Not covered: the web terminal still runs the commit hook (SM_CREDENTIAL_CHECK=off git commit there); a change after creation needs a new workspace for now.'
+
+  - id: WASM-001
+    title: 'Room in the Workers: wasm-opt no longer makes the gzip''d bundles bigger'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [MVP-000f]
+    paths:
+      - 'crates/hub/Cargo.toml'
+      - 'crates/a2a-worker/Cargo.toml'
+      - 'crates/flows-worker/Cargo.toml'
+      - 'crates/sketch-worker/Cargo.toml'
+      - 'docs/spikes/hub-size.md'
+    acceptance:
+      - 'Every Worker bundle is smaller by at least 5% gzip''d, with no change to any code'
+      - 'docs/spikes/hub-size.md says why, and what was tried'
+    verify:
+      - 'cargo run -p cli -- e2e tracer'
+    evidence: 'CI of the pull request'

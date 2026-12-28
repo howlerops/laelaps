@@ -3,8 +3,8 @@
 // last. On wide screens the same list is the sidebar, and the main pane holds the box and the questions
 // that wait. What shows, and in what order, comes from the layout (config/defaults.ts).
 
-import { effect, platform, safeArea, Scroll, signal, Text, View } from "nsh";
-import { Button as BaseButton, Input, Menu, MenuItem, MenuSeparator } from "nsh/base";
+import { safeArea, Scroll, signal, Text, View } from "nsh";
+import { Button as BaseButton, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import {
   AppMark,
   Button,
@@ -27,15 +27,16 @@ import {
   Title,
 } from "../components";
 import { modsIn } from "../config/mods";
-import { bindKey, keyLabel, layout, settings, sidebarHidden } from "../config/ui";
-import { agentLabel, type Machine, session, type ThreadRow } from "../hub";
+import { keyLabel, layout, settings, sidebarHidden } from "../config/ui";
+import { type Machine, session, type ThreadRow } from "../hub";
 import { age, machinePresence, rowTime, STATUS, statusLine, threadStatus } from "../status";
 import { answered, computer, go, isAdmin, isCloudId, listedAt, listError, loaded, machineName, machines, page, placeOf, threads, titleOf } from "../store";
 import { Approval } from "./Approval";
-import { lastTask, openTask } from "./draft";
+import { openForm } from "./draft";
 import { ModHomeSections, ModTrailing } from "./Mods";
 import { IdeasLink } from "./Ideas";
 import { computerLine } from "./Setup";
+import { TaskBox } from "./TaskBox";
 import { ideaWaits } from "../transcript";
 
 const who = () => session()?.user?.display_name ?? "You";
@@ -120,48 +121,7 @@ export function AccountMenu(props: { compact?: boolean; onSignOut: () => void })
   );
 }
 
-// ---- the task box -----------------------------------------------------------------------------
-
-/** Where a task starts: its words, and what the last one was made with. Start, the chips and the key
- * all open New task with the words in it, so the repo, branch, agent and sign-in show before it goes. */
-function TaskBox(props: { placeholder: string; roomy?: boolean }) {
-  const words = signal("");
-  const last = () => lastTask();
-  const more = () => openTask(words());
-  effect(() => bindKey("session.send", () => (words().trim() ? more() : undefined), { when: "always" }));
-  const chip = "h-8 flex-row items-center gap-1.5 rounded-sm bg-accent px-2.5 hover:opacity-80 focus-visible:outline-2 focus-visible:outline-ring";
-  return (
-    <View testID="task-box" class="gap-3 rounded-md bg-raised p-3.5">
-      <View class="flex-row">
-        <Text class="w-6 pt-px font-mono text-body leading-[1.5] text-attention">❯</Text>
-        <Input
-          testID="home-prompt"
-          multiline
-          value={words()}
-          onChange={(e: { value: string }) => words.set(e.value)}
-          placeholder={props.placeholder}
-          accessibilityLabel="What should we work on?"
-          class={`max-h-40 flex-1 text-body leading-[1.5] text-foreground placeholder:text-muted-foreground max-wide:text-input ${props.roomy ? "min-h-16" : "min-h-6"}`}
-        />
-      </View>
-      <View class="flex-row items-center gap-2">
-        <BaseButton testID="task-options" accessibilityLabel={`Repo: ${last().repo || "none chosen"}. Change`} onPress={more} class={`shrink ${chip}`}>
-          <Text class={`shrink text-row text-foreground truncate ${last().repo ? "font-mono" : ""}`}>{last().repo ? last().repo.split("/").at(-1) : "Choose a repo"}</Text>
-          <Icon name="chevron-down" tone="muted-foreground" class="size-3" />
-        </BaseButton>
-        <BaseButton testID="task-agent-chip" accessibilityLabel={`Agent: ${agentLabel(last().agent)}. Change`} onPress={more} class={chip}>
-          <Text class="text-row text-foreground">{agentLabel(last().agent)}</Text>
-          <Icon name="chevron-down" tone="muted-foreground" class="size-3" />
-        </BaseButton>
-        <View class="flex-1" />
-        <If when={platform.desktop}>
-          <Text class="font-mono text-label text-muted-foreground">{keyLabel("session.send")}</Text>
-        </If>
-        <Button testID="home-start" variant="primary" size="sm" label="Start" onPress={more} />
-      </View>
-    </View>
-  );
-}
+// ---- what the home says ----------------------------------------------------------------------
 
 /** What went wrong with the lists, in plain words, and what came of the last answer. */
 function Notes() {
@@ -287,7 +247,7 @@ export function HomeSidebar(props: { onPalette: () => void; onSignOut: () => voi
           <If when={isAdmin()}>
             <BaseButton
               testID="new-task"
-              onPress={() => openTask("")}
+              onPress={openForm}
               class="mx-3 h-9 flex-row items-center gap-2 rounded-md bg-raised px-3 hover:bg-accent active:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
             >
               <Text class="font-mono text-row font-medium text-attention">❯</Text>

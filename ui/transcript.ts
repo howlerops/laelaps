@@ -32,6 +32,8 @@ export type Item = {
   name?: string;
   /** A user message's file names. */
   files?: string[];
+  /** Why a repo's push failed, when it says (`pr_failed` code: `ci_files`). */
+  code?: string;
   /** A tool call's kind (ACP: read, edit, delete, move, search, execute, think, fetch, other). */
   toolKind?: string;
   /** A tool call's arguments (ToolCallArgs.raw_input): the command of an `execute`, an edit's path. */
@@ -182,9 +184,60 @@ function message(t: Transcript, kind: string, e: E, env: Envelope, phase: "start
   if (phase === "start") upsert(t, kind, key, env, { role: str(e.role) ?? kind, text: "", open: true });
   else if (phase === "content") {
     const at = t.items.find((item) => item.id === `${kind}:${key}`);
-    upsert(t, kind, key, env, { text: (at?.text ?? "") + (str(e.delta) ?? ""), open: at?.open ?? true });
+    upsert(t, kind, key, env, { text: joinText(at?.text ?? "", str(e.delta) ?? ""), open: at?.open ?? true });
   } else upsert(t, kind, key, env, { open: false });
 }
+
+/** Adds a streamed piece to a message. An agent that sends two of its messages as one stream
+ * (Teumi does, Dec 27: "…on the Actions page.Not finished: …") starts the second right after the
+ * first's last stop with a capital and no space; a piece of one sentence always brings its own
+ * space. Such a start begins a new paragraph. */
+export function joinText(before: string, piece: string): string {
+  if (/[.!?:]$/.test(before) && /^[A-Z]/.test(piece) && !/\b(?:e\.g|i\.e|etc|vs|Mr|Dr|St)\.$/.test(before)) {
+    return `${before}\n\n${piece}`;
+  }
+  return before + piece;
+}
+
+/** Why a repo's work was not pushed or got no pull request, in plain words. */
+function prFailedText(repo: string, value: E): string {
+  if (str(value.code) === "ci_files") {
+    const branch = str(value.branch);
+    const saved = branch ? `on its branch ${branch}` : "in its branch";
+    return `GitHub didn't let Laelaps change CI files (.github/workflows) in ${repo}, so nothing was pushed. The work is saved in this task's copy ${saved}. You can allow this CI change below, or ask the agent to take the CI file out of its commit.`;
+  }
+  return `Couldn't push to ${repo} or open its pull request: ${str(value.reason) ?? "unknown error"}`;
+}
+
+/** The repo whose work the last run could not push (a `pr_failed` after it), if any: the task is
+ * not done, and its page says so (Dec 27: a refused push showed "Done"). */
+export function notPushed(t: Transcript): string | undefined {
+  const run = t.items.filter((item) => item.kind === "run").at(-1);
+  if (!run) return undefined;
+  const failed = t.items.find((item) => item.kind === "note" && item.id.startsWith("note:pr:") && item.status === "error" && (item.seq ?? 0) > (run.seq ?? 0));
+  return failed ? (failed.key?.split(":")[1] ?? "the repo") : undefined;
+}
+
+/** The repo whose push the last run's GitHub refused for a CI file (M1A-017f), if any: the page
+ * offers to allow that one change and push again. */
+export function ciRefused(t: Transcript): string | undefined {
+  const run = t.items.filter((item) => item.kind === "run").at(-1);
+  if (!run) return undefined;
+  const failed = t.items.find(
+    (item) => item.kind === "note" && item.id.startsWith("note:pr:") && item.code === "ci_files" && (item.seq ?? 0) > (run.seq ?? 0),
+  );
+  return failed ? failed.key?.split(":")[1] : undefined;
+}
+
+/** What the page says after a press of Allow this CI change (M1A-017f), from the hub's answer. */
+export function ciAllowNote(answer: { needed?: unknown } | null | undefined): string {
+  return answer?.needed === false
+    ? "This repository already lets agents change CI files. GitHub refused because the Laelaps GitHub App doesn't have the Workflows permission yet: see Settings > Repositories."
+    : "Allowed for this repository for an hour. Pushing again…";
+}
+
+/** The message that runs the task again so its work is pushed, once a CI change is allowed. */
+export const PUSH_AGAIN = "The CI change is allowed now. Don't change anything else: your work will be pushed again.";
 
 /** An agent may number its steps from one again for every question (Teumi does): the step of an earlier
  * question that has this id keeps what it did under a name of its own, and the new one starts clean. */
@@ -409,7 +462,7 @@ export function apply(t: Transcript, env: Envelope): boolean {
       const value = (e.value ?? {}) as E;
       const repo = str(value.repo) ?? "the repo";
       if (e.name === "pr_unchanged") upsert(t, "note", `pr:${repo}:${env.seq}`, env, { text: `No files changed in ${repo}, so there's no pull request.` });
-      if (e.name === "pr_failed") upsert(t, "note", `pr:${repo}:${env.seq}`, env, { text: `Couldn't open a pull request for ${repo}: ${str(value.reason) ?? "unknown error"}`, status: "error" });
+      if (e.name === "pr_failed") upsert(t, "note", `pr:${repo}:${env.seq}`, env, { text: prFailedText(repo, value), status: "error", ...(str(value.code) ? { code: str(value.code) } : {}) });
       // M1A-018c: the agent asked something Laelaps could not read; its step got a no.
       if (e.name === "question_withdrawn") {
         upsert(t, "note", `withdrawn:${env.seq}`, env, {
@@ -551,13 +604,15 @@ const IDEA_TOOLS: Record<string, { now: string; done: string; what: string; ask:
   idea_save_thoughts: { now: "Keeping", done: "Kept", what: "thoughts from a talk", ask: "Let Teumi keep these thoughts?", writes: true },
   idea_save_sketch: { now: "Building", done: "Built", what: "a sketch", ask: "Let Teumi add this sketch?", writes: true },
   idea_read_sketch: { now: "Reading", done: "Read", what: "a sketch", ask: "Let Teumi read a sketch?" },
+  idea_detour: { now: "Changing", done: "Changed", what: "the detours", ask: "Let Teumi change the detours?", writes: true },
+  idea_bring_back: { now: "Bringing back", done: "Brought back", what: "part of a detour", ask: "Let Teumi bring this back from a detour?", writes: true },
 };
 /** Only a step that is one of these tools, never one that names it: a command can have any title. Agents
  * put the tool's name first, as "mcp__fleet__idea_read" (Claude Code, and Teumi up to 0.1.18, which
  * says no more of a step than that) or as "fleet idea_read" with the kind "other" (Teumi since). */
 export function ideaTool(item: Pick<Item, "title" | "toolKind" | "args">) {
   if (commandOf(item as Item)) return undefined;
-  const [, before, name] = /^(mcp__fleet__|fleet )(idea_(?:read_talk|read_sketch|read|save_page|save_thoughts|save_sketch))(?=$| \{)/.exec(item.title ?? "") ?? [];
+  const [, before, name] = /^(mcp__fleet__|fleet )(idea_(?:read_talk|read_sketch|read|save_page|save_thoughts|save_sketch|detour|bring_back))(?=$| \{)/.exec(item.title ?? "") ?? [];
   const kind = item.toolKind ?? "";
   if (!name || (before === "fleet " ? kind !== "other" : !["", "other", "read"].includes(kind))) return undefined;
   return IDEA_TOOLS[name];
@@ -565,7 +620,7 @@ export function ideaTool(item: Pick<Item, "title" | "toolKind" | "args">) {
 /** What an idea's task waits for, for a list ("Wants to update the page"), or null. A list has only the
  * title, and a command can have any title, so a yes is never given there: only beside the step. */
 export function ideaWaits(title: string | undefined): string | null {
-  const [, name] = /^(?:mcp__fleet__|fleet )(idea_(?:read_talk|read_sketch|read|save_page|save_thoughts|save_sketch))(?=$| \{)/.exec(title ?? "") ?? [];
+  const [, name] = /^(?:mcp__fleet__|fleet )(idea_(?:read_talk|read_sketch|read|save_page|save_thoughts|save_sketch|detour|bring_back))(?=$| \{)/.exec(title ?? "") ?? [];
   const tool = name ? IDEA_TOOLS[name] : undefined;
   return tool ? tool.ask.replace(/^Let Teumi (.*)\?$/, "Wants to $1") : null;
 }

@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 use super::*;
 use crate::auth::test_db::{Fake, T0, block_on, seed_org};
 
-fn map(value: Value) -> Map<String, Value> {
+pub(super) fn map(value: Value) -> Map<String, Value> {
     value.as_object().expect("an object").clone()
 }
 
@@ -763,7 +763,7 @@ fn a_talks_row_never_changes_but_to_lose_its_words() {
 }
 
 /// A task of `by`'s about the world's idea.
-fn task(w: &World, by: &Principal, thread_id: &str) {
+pub(super) fn task(w: &World, by: &Principal, thread_id: &str) {
     w.db.exec(&format!(
         "INSERT INTO idea_threads (thread_id, idea_id, user_id, created_at_ms) \
          VALUES ('{thread_id}', '{}', '{}', {T0});",
@@ -772,7 +772,12 @@ fn task(w: &World, by: &Principal, thread_id: &str) {
 }
 
 /// What a tool of a task answers the agent.
-fn tool(w: &World, thread_id: &str, name: &str, args: Value) -> Result<String, ApiError> {
+pub(super) fn tool(
+    w: &World,
+    thread_id: &str,
+    name: &str,
+    args: Value,
+) -> Result<String, ApiError> {
     let grant = block_on(agent::grant(&w.db, "org_1", thread_id))?;
     let call = agent::Call {
         name,
@@ -1036,7 +1041,7 @@ fn an_agent_never_empties_a_page_or_names_another() {
 
 /// The Thread DOs of the asks: what they were sent, and the tasks there are.
 #[derive(Default)]
-struct Tasks {
+pub(super) struct Tasks {
     sent: std::cell::RefCell<Vec<(&'static str, String, Value)>>,
     /// Threads that exist, with the keys they have seen.
     live: std::cell::RefCell<std::collections::BTreeMap<String, Vec<String>>>,
@@ -1044,7 +1049,7 @@ struct Tasks {
 }
 
 impl Tasks {
-    fn take(&self) -> Vec<(&'static str, String, Value)> {
+    pub(super) fn take(&self) -> Vec<(&'static str, String, Value)> {
         std::mem::take(&mut self.sent.borrow_mut())
     }
 }
@@ -1107,7 +1112,7 @@ impl crate::a2a::Threads for Tasks {
 }
 
 /// A computer of `owner`'s that runs `agents`.
-fn computer(w: &World, owner: &Principal, id: &str, presence: &str, agents: &str) {
+pub(super) fn computer(w: &World, owner: &Principal, id: &str, presence: &str, agents: &str) {
     w.db.exec(&format!(
         "INSERT INTO machines (id, org_id, name, kind, credential_hash, presence, capabilities, \
          origin, approved_by_user_id) VALUES ('{id}', '{}', 'Mac {id}', 'local', '{}', \
@@ -1118,7 +1123,16 @@ fn computer(w: &World, owner: &Principal, id: &str, presence: &str, agents: &str
     ));
 }
 
-fn links() -> Result<files::Links, ApiError> {
+/// No question of these tests goes to the cloud ([`super::cloud_tests`] has those).
+struct NoCloud;
+
+impl cloud::Clouds for NoCloud {
+    async fn up(&self, _: &cloud::Wants) -> Result<String, ApiError> {
+        unreachable!("nobody asked for the cloud")
+    }
+}
+
+pub(super) fn links() -> Result<files::Links, ApiError> {
     let key = files::link_key(b"an attachment key of 32 bytes or more");
     files::Links::new(&key, "https://hub.test".to_owned(), T0)
 }
@@ -1130,11 +1144,11 @@ fn ask(
     key: &str,
     body: Value,
 ) -> Result<Value, ApiError> {
-    block_on(writer(&w.db, by, T0 + 5).ask(tasks, links, &w.idea, Some(key), &map(body)))
+    block_on(writer(&w.db, by, T0 + 5).ask(tasks, &NoCloud, links, &w.idea, Some(key), &map(body)))
 }
 
 /// The two parts of what was sent: the question, and what the hub added.
-fn parts(sent: &(&'static str, String, Value)) -> (String, String) {
+pub(super) fn parts(sent: &(&'static str, String, Value)) -> (String, String) {
     let prompt = if sent.0 == "create" {
         &sent.2["prompt"]
     } else {

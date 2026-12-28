@@ -356,3 +356,31 @@ the hub.
 Local measurement (`cargo build -p hub --lib --profile wasm-release`, custom sections stripped,
 gzip -9; CI's wasm-opt build runs about 6 KB higher): 1,040,074 before, 1,024,404 after, so about
 15.7 KB freed. New workspace routes go to the A2A Worker too.
+
+## What wasm-opt does to gzip (2026-12-27)
+
+`worker-build` runs `wasm-opt -O` after wasm-bindgen, also for a custom profile. That makes the wasm
+smaller, but the bundle bigger once it is gzip'd, and gzip'd is what the budget counts: the passes
+that share and reorder locals and rewrite expressions leave code that looks less alike from one
+function to the next. The A2A Worker's `index_bg.wasm` on main (c55388ed), after `strip-names`:
+
+| wasm-opt | raw | gzip -9 |
+| --- | ---: | ---: |
+| `-O` (the default, until now) | 2,594,011 | 1,007,275 |
+| `-Oz` | 2,559,377 | 1,008,665 |
+| off | 2,855,434 | 960,812 |
+| only passes that take code away (now) | 2,767,117 | 947,603 |
+
+The passes are named in each Worker crate's Cargo.toml (`[package.metadata.wasm-pack.profile.custom]`,
+which worker-build reads for `wasm-release`). Inlining is not among them: with it the same bundle is
+1,129,553. Bundles (`index_bg.wasm` and `index.js`), before and after:
+
+| Worker | before | after | headroom under 1 MiB |
+| --- | ---: | ---: | ---: |
+| hub (`sm-hub`) | 1,043,404 | 979,321 | 69,255 |
+| A2A (`sm-hub-a2a`) | 1,015,936 | 956,317 | 92,259 |
+| flows (`sm-hub-flows`) | 604,297 | 566,893 | 481,683 |
+
+No code changed. The raw wasm grew by about 7%; how long a Worker takes to start on Cloudflare with it
+is in the deploy's output (`Worker Startup Time`), and was not measured before this went in. When room
+runs out again, moving routes to the flows Worker is the next step: it has the most left.

@@ -140,6 +140,12 @@ struct FakeGithub {
     installations: HashMap<String, u64>,
     /// Answer 422 to token requests (the app cannot reach a repo).
     refuse_tokens: bool,
+    /// Answer 422 to a token request that asks for `workflows` (the app was not given it).
+    no_workflows: bool,
+    /// The app was not given read on checks, actions and statuses (M1A-017g): 422 when asked.
+    no_ci_read: bool,
+    /// The installation answer leaves out its permissions, so the token flow has to ask.
+    hide_permissions: bool,
     log: RefCell<Vec<GithubRequest>>,
     minted: Cell<u32>,
 }
@@ -171,12 +177,44 @@ impl GithubHttp for FakeGithub {
         let out = match (request.method, segments.as_slice()) {
             ("GET", ["repos", owner, _repo, "installation"]) => {
                 match self.installations.get(&owner.to_ascii_lowercase()) {
-                    Some(id) => answer(200, json!({ "id": id, "account": { "login": owner } })),
+                    Some(id) => {
+                        let mut installed = json!({
+                            "contents": "write", "pull_requests": "write",
+                            "issues": "read", "metadata": "read",
+                        });
+                        if !self.no_workflows {
+                            installed["workflows"] = json!("write");
+                        }
+                        if !self.no_ci_read {
+                            for name in ["checks", "actions", "statuses"] {
+                                installed[name] = json!("read");
+                            }
+                        }
+                        let mut body = json!({ "id": id, "account": { "login": owner } });
+                        if !self.hide_permissions {
+                            body["permissions"] = installed;
+                        }
+                        answer(200, body)
+                    }
                     None => answer(404, json!({ "message": "Not Found" })),
                 }
             }
             ("POST", ["app", "installations", id, "access_tokens"]) => {
-                if self.refuse_tokens {
+                let asks_workflows = request
+                    .body
+                    .as_ref()
+                    .is_some_and(|b| b["permissions"].get("workflows").is_some());
+                let asks_ci_read = request.body.as_ref().is_some_and(|b| {
+                    ["checks", "actions", "statuses"]
+                        .iter()
+                        .any(|name| b["permissions"].get(*name).is_some())
+                });
+                if (self.no_workflows && asks_workflows) || (self.no_ci_read && asks_ci_read) {
+                    answer(
+                        422,
+                        json!({ "message": "The permissions requested are not granted to this installation." }),
+                    )
+                } else if self.refuse_tokens {
                     answer(
                         422,
                         json!({ "message": "There is at least one repository that does not exist or is not accessible to the parent installation." }),
@@ -462,6 +500,44 @@ impl RepoAccess for PushAll {
     ) -> Pin<Box<dyn Future<Output = Result<bool, ApiError>> + 'a>> {
         Box::pin(ready(Ok(true)))
     }
+
+    fn is_admin<'a>(
+        &'a self,
+        _user_id: &'a str,
+        repo: &'a str,
+        _now_ms: i64,
+    ) -> Pin<Box<dyn Future<Output = Result<bool, ApiError>> + 'a>> {
+        // An admin of every repo but acme/notmine on GitHub.
+        Box::pin(ready(Ok(repo != "acme/notmine")))
+    }
+}
+
+/// The owner's GitHub access no longer reaches acme/lib (they were removed from it).
+struct LostLib;
+
+impl RepoAccess for LostLib {
+    fn can_push<'a>(
+        &'a self,
+        _user_id: &'a str,
+        repo: &'a str,
+        _now_ms: i64,
+    ) -> Pin<Box<dyn Future<Output = Result<bool, ApiError>> + 'a>> {
+        Box::pin(ready(Ok(!repo.eq_ignore_ascii_case("acme/lib"))))
+    }
+}
+
+/// GitHub can't be reached for the check.
+struct Unreachable;
+
+impl RepoAccess for Unreachable {
+    fn can_push<'a>(
+        &'a self,
+        _user_id: &'a str,
+        _repo: &'a str,
+        _now_ms: i64,
+    ) -> Pin<Box<dyn Future<Output = Result<bool, ApiError>> + 'a>> {
+        Box::pin(ready(Err(ApiError::new(502, "upstream", "GitHub is down"))))
+    }
 }
 
 fn create_with(
@@ -658,7 +734,7 @@ fn a_start_mints_one_token_per_owner_for_only_its_repos() {
             ("POST".into(), "/app/installations/22/access_tokens".into()),
         ]
     );
-    let permissions: serde_json::Map<String, Value> = TOKEN_PERMISSIONS
+    let mut permissions: serde_json::Map<String, Value> = TOKEN_PERMISSIONS
         .iter()
         .map(|(k, v)| ((*k).to_owned(), json!(v)))
         .collect();
@@ -669,6 +745,13 @@ fn a_start_mints_one_token_per_owner_for_only_its_repos() {
             .unwrap()
             .clone()
     );
+    // M1A-017e: every repo may have its CI files changed unless turned off, so its token asks
+    // for `workflows` too.
+    permissions.insert("workflows".into(), json!("write"));
+    // M1A-017g: and read on the CI results, so an agent can see its own pull request's checks.
+    for name in hub::github::app::CI_READ_PERMISSIONS {
+        permissions.insert(name.into(), json!("read"));
+    }
     assert_eq!(
         log[1].body,
         Some(json!({ "repositories": ["app", "lib"], "permissions": permissions }))
@@ -852,6 +935,210 @@ fn app_with(github: FakeGithub) -> GithubApp<RsaSigner, FakeGithub> {
     app(github)
 }
 
+// ---- the CI-file switch (M1A-017e) ------------------------------------------------------------
+
+fn token_bodies(app: &GithubApp<RsaSigner, FakeGithub>) -> Vec<Value> {
+    app.http
+        .log
+        .borrow()
+        .iter()
+        .filter(|r| r.path.ends_with("/access_tokens"))
+        .map(|r| r.body.clone().unwrap())
+        .collect()
+}
+
+fn rule_value(start: &StartRequest, path: &str) -> Option<String> {
+    start
+        .credentials
+        .as_ref()
+        .unwrap()
+        .iter()
+        .find(|r| r.host == "github.com" && r.paths.iter().any(|p| covers(p, path)))
+        .and_then(|r| r.value.clone())
+}
+
+#[test]
+fn a_repo_turned_off_gets_its_own_token_without_the_ci_file_permission() {
+    let db = seeded();
+    let off = block_on(hub::github::ci_files::put(
+        &db,
+        &PushAll,
+        &owner(),
+        "Acme",
+        "LIB",
+        &json!({ "ci_files": false }),
+        NOW as i64,
+        "r",
+    ))
+    .expect("an owner turns it off");
+    assert_eq!(off, json!({ "repo": "acme/lib", "ci_files": false }));
+    let ws = Recorder::default();
+    let app = app(FakeGithub::with(&[("acme", 11), ("other", 22)]));
+    create_with(&db, &ws, Some(&app), three_repos()).expect("create");
+
+    // acme/app and other/tool keep the switch on; acme/lib is minted apart, without it.
+    let bodies = token_bodies(&app);
+    assert_eq!(bodies.len(), 3, "{bodies:?}");
+    let with = |repos: Value| {
+        bodies
+            .iter()
+            .find(|b| b["repositories"] == repos)
+            .unwrap_or_else(|| panic!("no token for {repos}"))
+            .clone()
+    };
+    assert_eq!(with(json!(["app"]))["permissions"]["workflows"], "write");
+    assert_eq!(with(json!(["tool"]))["permissions"]["workflows"], "write");
+    assert!(
+        with(json!(["lib"]))["permissions"]
+            .get("workflows")
+            .is_none()
+    );
+
+    let start = last_start(&ws);
+    let app_token = rule_value(&start, "/acme/app.git/git-receive-pack").unwrap();
+    let lib_token = rule_value(&start, "/Acme/lib.git/git-receive-pack").unwrap();
+    assert_ne!(
+        app_token, lib_token,
+        "repos turned off never share a token with the rest"
+    );
+
+    // The settings list it, and an admin's change is audited.
+    let listed = block_on(hub::github::ci_files::list(&db, &owner())).unwrap();
+    assert_eq!(listed["ci_files_default"], true);
+    assert_eq!(listed["ci_files_off"], json!(["acme/lib"]));
+    assert_eq!(listed["can_change"], true);
+    let audited = block_on(db.query(
+        "SELECT target_id FROM audit_log WHERE action = 'repo.ci_files'",
+        &[],
+    ))
+    .unwrap();
+    assert_eq!(audited.len(), 1);
+}
+
+#[test]
+fn only_owners_and_admins_change_the_ci_file_switch() {
+    let db = seeded();
+    for role in [Role::Viewer, Role::Member] {
+        let caller = principal("u_bob", role);
+        let error = block_on(hub::github::ci_files::put(
+            &db,
+            &PushAll,
+            &caller,
+            "acme",
+            "app",
+            &json!({ "ci_files": false }),
+            NOW as i64,
+            "r",
+        ))
+        .expect_err("refused");
+        assert_eq!(error.status, 403);
+        let listed = block_on(hub::github::ci_files::list(&db, &caller)).unwrap();
+        assert_eq!(listed["can_change"], false);
+    }
+    let admin = principal("u_ann", Role::Admin);
+    block_on(hub::github::ci_files::put(
+        &db,
+        &PushAll,
+        &admin,
+        "acme",
+        "app",
+        &json!({ "ci_files": false }),
+        NOW as i64,
+        "r",
+    ))
+    .expect("an admin may");
+    for body in [json!({}), json!({ "ci_files": "no" })] {
+        let error = block_on(hub::github::ci_files::put(
+            &db, &PushAll, &admin, "acme", "app", &body, NOW as i64, "r",
+        ))
+        .expect_err("refused");
+        assert_eq!(error.status, 400, "{body}");
+    }
+    let error = block_on(hub::github::ci_files::put(
+        &db,
+        &PushAll,
+        &admin,
+        "acme",
+        "..",
+        &json!({ "ci_files": true }),
+        NOW as i64,
+        "r",
+    ))
+    .expect_err("refused");
+    assert_eq!(error.status, 400);
+    // A Laelaps admin who is not an admin of the repository on GitHub can't.
+    let error = block_on(hub::github::ci_files::put(
+        &db,
+        &PushAll,
+        &admin,
+        "acme",
+        "notmine",
+        &json!({ "ci_files": false }),
+        NOW as i64,
+        "r",
+    ))
+    .expect_err("refused");
+    assert_eq!(error.status, 403);
+    assert!(
+        error.message.contains("admin of acme/notmine on GitHub"),
+        "{}",
+        error.message
+    );
+}
+
+#[test]
+fn an_app_without_the_ci_file_permission_still_starts_and_the_settings_say_so() {
+    let db = seeded();
+    let ws = Recorder::default();
+    let mut github = FakeGithub::with(&[("acme", 11), ("other", 22)]);
+    github.no_workflows = true;
+    let app = app(github);
+    let created = create_with(&db, &ws, Some(&app), three_repos()).expect("still starts");
+    assert_eq!(created.status(), 201);
+
+    // Each owner's installation shows it lacks it, so it is asked without it, once.
+    let bodies = token_bodies(&app);
+    assert_eq!(bodies.len(), 2, "{bodies:?}");
+    assert!(bodies[0]["permissions"].get("workflows").is_none());
+    assert!(bodies[1]["permissions"].get("workflows").is_none());
+    assert_eq!(bodies[0]["permissions"]["checks"], "read");
+    let start = last_start(&ws);
+    assert!(rule_value(&start, "/acme/app.git/info/refs").is_some());
+    assert!(rule_value(&start, "/other/tool.git/info/refs").is_some());
+
+    let listed = block_on(hub::github::ci_files::list(&db, &owner())).unwrap();
+    let missing: Vec<&str> = listed["app_missing"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["owner"].as_str().unwrap())
+        .collect();
+    assert_eq!(missing, ["acme", "other"]);
+    assert_eq!(listed["app_missing"][0]["permission"], "workflows");
+
+    // Once the app has it, the next tokens (a wake here) clear the note.
+    let granted = app_with(FakeGithub::with(&[("acme", 11), ("other", 22)]));
+    ws.inner.sleep();
+    let k = keys();
+    block_on(wake_runner_with(
+        &db,
+        &Machines::default(),
+        &ws,
+        &owner(),
+        "ws_1",
+        Sources {
+            keys: Some(&k),
+            github: Some(&granted),
+            access: None,
+        },
+        NOW + 60_000,
+        "r",
+    ))
+    .expect("wake");
+    let listed = block_on(hub::github::ci_files::list(&db, &owner())).unwrap();
+    assert_eq!(listed["app_missing"], json!([]));
+}
+
 // ---- validation -------------------------------------------------------------------------------
 
 #[test]
@@ -910,6 +1197,7 @@ fn refresh(
     block_on(hub::credentials::refresh(
         db,
         Some(app),
+        Some(&PushAll),
         &grant.workspace_id,
         grant,
         now_ms,
@@ -973,6 +1261,7 @@ fn a_refresh_grant_gives_fresh_tokens_only_while_it_holds() {
     let error = block_on(hub::credentials::refresh(
         &db,
         Some(&app),
+        None,
         "ws_2",
         &grant,
         later,
@@ -1209,4 +1498,323 @@ fn a_workspace_whose_repos_are_all_private_is_marked_so() {
         hub::workspaces::no_questions::mode_for(true),
         "bypassPermissions"
     );
+}
+
+// ---- follow the repos' own rules after creation -----------------------------------------------
+
+#[test]
+fn an_owner_removed_from_a_repo_loses_the_workspace_at_the_next_wake_and_refresh() {
+    let db = seeded();
+    let ws = Recorder::default();
+    let app = app(FakeGithub::with(&[("acme", 11), ("other", 22)]));
+    create_with(&db, &ws, Some(&app), three_repos()).expect("create");
+    let grant = last_start(&ws).credential_refresh.clone().expect("grant");
+
+    // While GitHub can't answer, the work goes on.
+    block_on(hub::credentials::refresh(
+        &db,
+        Some(&app),
+        Some(&Unreachable),
+        "ws_1",
+        &grant,
+        NOW + 1_000,
+    ))
+    .expect("an outage does not stop the work");
+
+    // Removed from acme/lib on GitHub: no fresh tokens, and no wake.
+    let error = block_on(hub::credentials::refresh(
+        &db,
+        Some(&app),
+        Some(&LostLib),
+        "ws_1",
+        &grant,
+        NOW + 2_000,
+    ))
+    .expect_err("refused");
+    assert_eq!((error.status, error.code), (403, "forbidden"));
+    assert!(
+        error.message.to_ascii_lowercase().contains("acme/lib"),
+        "{}",
+        error.message
+    );
+
+    ws.inner.sleep();
+    let k = keys();
+    let error = block_on(wake_runner_with(
+        &db,
+        &Machines::default(),
+        &ws,
+        &owner(),
+        "ws_1",
+        Sources {
+            keys: Some(&k),
+            github: Some(&app),
+            access: Some(&LostLib),
+        },
+        NOW + 60_000,
+        "r",
+    ))
+    .expect_err("no wake");
+    assert_eq!(error.status, 403);
+    assert!(ws.wakes.borrow().is_empty(), "nothing woke");
+}
+
+#[test]
+fn only_a_cloud_workspaces_owner_steers_its_tasks() {
+    let db = seeded();
+    let ws = Recorder::default();
+    let app = app(FakeGithub::with(&[("acme", 11), ("other", 22)]));
+    create_with(&db, &ws, Some(&app), three_repos()).expect("create");
+    let machine = hub::workspace_do::credential::sandbox_machine_id("org_acme", "ws_1");
+    block_on(db.execute(
+        "INSERT INTO thread_hosts (thread_id, org_id, machine_id) VALUES ('th_cloud', 'org_acme', ?)",
+        &[machine.as_str().into()],
+    ))
+    .unwrap();
+    block_on(db.execute(
+        "INSERT INTO thread_hosts (thread_id, org_id, machine_id) VALUES ('th_laptop', 'org_acme', 'mch_laptop')",
+        &[],
+    ))
+    .unwrap();
+    let steer = |who: &Principal, thread: &str, action: &str| {
+        block_on(hub::workspaces::login::guard_steer(
+            &db, who, thread, action,
+        ))
+    };
+    // Another member of the org (an admin too) can't steer it: it works with Ann's GitHub access.
+    for other in [
+        principal("u_bob", Role::Member),
+        principal("u_cy", Role::Admin),
+    ] {
+        for action in hub::workspaces::login::STEERING {
+            let error = steer(&other, "th_cloud", action).expect_err(action);
+            assert_eq!((error.status, error.code), (403, "forbidden"), "{action}");
+        }
+        // Reading, exporting and an admin's delete are not steering.
+        for action in ["thread.export", "thread.delete"] {
+            steer(&other, "th_cloud", action).expect(action);
+        }
+        // A thread on a person's own computer keeps the checks it had.
+        steer(&other, "th_laptop", "thread.prompt").expect("not a cloud workspace");
+    }
+    for action in hub::workspaces::login::STEERING {
+        steer(&owner(), "th_cloud", action).expect("the owner steers");
+    }
+}
+
+// ---- a yes to one CI change where the switch is off (M1A-017f) --------------------------------
+
+fn push_token(db: &Fake, app: &dyn AppTokens, grant: &RefreshGrant, repo: &str, at: u64) -> Value {
+    block_on(hub::credentials::push_token(
+        db,
+        Some(app),
+        &grant.workspace_id,
+        grant,
+        repo,
+        at,
+    ))
+    .expect("push token")
+}
+
+#[test]
+fn a_yes_to_one_ci_change_gives_one_push_a_token_that_may_change_ci_files() {
+    let db = seeded();
+    block_on(hub::github::ci_files::put(
+        &db,
+        &PushAll,
+        &owner(),
+        "acme",
+        "lib",
+        &json!({ "ci_files": false }),
+        NOW as i64,
+        "r",
+    ))
+    .unwrap();
+    let ws = Recorder::default();
+    let app = app(FakeGithub::with(&[("acme", 11), ("other", 22)]));
+    create_with(&db, &ws, Some(&app), three_repos()).expect("create");
+    let grant = last_start(&ws).credential_refresh.clone().expect("grant");
+
+    // Before any yes: no token, and where the switch is on none is needed either.
+    assert_eq!(
+        push_token(&db, &app, &grant, "acme/lib", NOW + 1)["value"],
+        Value::Null
+    );
+    assert_eq!(
+        push_token(&db, &app, &grant, "acme/app", NOW + 1)["value"],
+        Value::Null
+    );
+
+    // Only the workspace's owner says yes, and only for one of its repos.
+    let bob = principal("u_bob", Role::Member);
+    let error = block_on(hub::github::ci_files::allow(
+        &db,
+        &bob,
+        "ws_1",
+        &json!({ "repo": "acme/lib" }),
+        NOW as i64,
+        "r",
+    ))
+    .expect_err("not the owner");
+    assert_eq!(error.status, 403);
+    let error = block_on(hub::github::ci_files::allow(
+        &db,
+        &owner(),
+        "ws_1",
+        &json!({ "repo": "acme/secret" }),
+        NOW as i64,
+        "r",
+    ))
+    .expect_err("not its repo");
+    assert_eq!(error.status, 404);
+    let on = block_on(hub::github::ci_files::allow(
+        &db,
+        &owner(),
+        "ws_1",
+        &json!({ "repo": "acme/app" }),
+        NOW as i64,
+        "r",
+    ))
+    .unwrap();
+    assert_eq!(on["needed"], false, "the switch is on there");
+    let yes = block_on(hub::github::ci_files::allow(
+        &db,
+        &owner(),
+        "ws_1",
+        &json!({ "repo": "Acme/Lib" }),
+        NOW as i64,
+        "r",
+    ))
+    .unwrap();
+    assert_eq!(yes["needed"], true);
+
+    // The next push to acme/lib gets a token asked with workflows, for acme/lib alone.
+    let before = token_bodies(&app).len();
+    let answer = push_token(&db, &app, &grant, "acme/lib", NOW + 2);
+    assert!(
+        answer["value"]
+            .as_str()
+            .is_some_and(|v| v.starts_with("ghs_"))
+    );
+    let bodies = token_bodies(&app);
+    assert_eq!(bodies.len(), before + 1);
+    let asked = bodies.last().unwrap();
+    assert_eq!(asked["repositories"], json!(["lib"]));
+    assert_eq!(asked["permissions"]["workflows"], "write");
+    // Never kept: the token is in no table.
+    assert!(!all_of_d1(&db).contains(answer["value"].as_str().unwrap()));
+    // Other repos get nothing from it, and it ends after the hour.
+    assert_eq!(
+        push_token(&db, &app, &grant, "other/tool", NOW + 3)["value"],
+        Value::Null
+    );
+    let later = NOW + 61 * 60 * 1000;
+    assert_eq!(
+        push_token(&db, &app, &grant, "acme/lib", later)["value"],
+        Value::Null
+    );
+    let audited = block_on(db.query(
+        "SELECT 1 FROM audit_log WHERE action = 'repo.ci_files_allow'",
+        &[],
+    ))
+    .unwrap();
+    assert_eq!(audited.len(), 1);
+}
+
+#[test]
+fn a_yes_without_the_apps_permission_gives_no_token_and_the_settings_say_why() {
+    let db = seeded();
+    block_on(hub::github::ci_files::put(
+        &db,
+        &PushAll,
+        &owner(),
+        "acme",
+        "lib",
+        &json!({ "ci_files": false }),
+        NOW as i64,
+        "r",
+    ))
+    .unwrap();
+    let ws = Recorder::default();
+    let mut github = FakeGithub::with(&[("acme", 11), ("other", 22)]);
+    github.no_workflows = true;
+    let app = app(github);
+    create_with(&db, &ws, Some(&app), three_repos()).expect("create");
+    let grant = last_start(&ws).credential_refresh.clone().expect("grant");
+    block_on(hub::github::ci_files::allow(
+        &db,
+        &owner(),
+        "ws_1",
+        &json!({ "repo": "acme/lib" }),
+        NOW as i64,
+        "r",
+    ))
+    .unwrap();
+    let answer = push_token(&db, &app, &grant, "acme/lib", NOW + 1);
+    assert_eq!(answer["value"], Value::Null);
+    assert_eq!(answer["missing"], "workflows");
+}
+
+// ---- M1A-017g: reading CI results ---------------------------------------------------------------
+
+#[test]
+fn an_app_with_workflows_but_no_ci_read_still_gets_workflows() {
+    let db = seeded();
+    let ws = Recorder::default();
+    let mut github = FakeGithub::with(&[("acme", 11), ("other", 22)]);
+    github.no_ci_read = true;
+    let app = app(github);
+    create_with(&db, &ws, Some(&app), three_repos()).expect("starts");
+    let bodies = token_bodies(&app);
+    assert_eq!(bodies.len(), 2, "{bodies:?}");
+    for body in &bodies {
+        assert_eq!(body["permissions"]["workflows"], "write");
+        for name in hub::github::app::CI_READ_PERMISSIONS {
+            assert!(body["permissions"].get(name).is_none(), "{body}");
+        }
+    }
+    // Nothing is noted missing: the app has workflows.
+    let listed = block_on(hub::github::ci_files::list(&db, &owner())).unwrap();
+    assert_eq!(listed["app_missing"], json!([]));
+}
+
+#[test]
+fn when_github_hides_the_installations_permissions_one_refusal_takes_only_its_own() {
+    // No CI reads: refused with them, then given workflows without them.
+    let db = seeded();
+    let ws = Recorder::default();
+    let mut github = FakeGithub::with(&[("acme", 11), ("other", 22)]);
+    github.hide_permissions = true;
+    github.no_ci_read = true;
+    let first = app(github);
+    create_with(&db, &ws, Some(&first), three_repos()).expect("starts");
+    let bodies = token_bodies(&first);
+    assert_eq!(bodies.len(), 4, "{bodies:?}");
+    assert_eq!(bodies[0]["permissions"]["checks"], "read");
+    assert_eq!(bodies[1]["permissions"]["workflows"], "write");
+    assert!(bodies[1]["permissions"].get("checks").is_none());
+    let listed = block_on(hub::github::ci_files::list(&db, &owner())).unwrap();
+    assert_eq!(listed["app_missing"], json!([]));
+
+    // No workflows: refused twice, then given the CI reads without it.
+    let db = seeded();
+    let ws = Recorder::default();
+    let mut github = FakeGithub::with(&[("acme", 11)]);
+    github.hide_permissions = true;
+    github.no_workflows = true;
+    let app = app(github);
+    let repos = json!({
+        "name": "fix login",
+        "repos": [{ "repo": "acme/app" }],
+        "github": "github_app",
+    });
+    create_with(&db, &ws, Some(&app), repos).expect("starts");
+    let bodies = token_bodies(&app);
+    assert_eq!(bodies.len(), 3, "{bodies:?}");
+    assert!(bodies[2]["permissions"].get("workflows").is_none());
+    assert_eq!(bodies[2]["permissions"]["checks"], "read");
+    assert_eq!(bodies[2]["permissions"]["actions"], "read");
+    assert_eq!(bodies[2]["permissions"]["statuses"], "read");
+    let listed = block_on(hub::github::ci_files::list(&db, &owner())).unwrap();
+    assert_eq!(listed["app_missing"][0]["permission"], "workflows");
 }

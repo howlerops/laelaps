@@ -106,6 +106,49 @@ fn of_saves_at_the_same_moment_one_wins_and_every_wording_stays() {
 }
 
 #[test]
+fn a_detour_brings_words_back_while_others_save() {
+    let _hub = in_turn();
+    if !dev_fixtures() {
+        return;
+    }
+    let id = idea();
+    let detours = format!("/v1/ideas/{id}/detours");
+    let words = json!({ "title": "Prices", "body": "Ten a month?" });
+    let key = unique("idk", "detour");
+    let made = http("POST", &detours, true, Some(&key), Some(&words));
+    assert_eq!(made.status, 201, "{}", made.body);
+    let detour = made.json()["id"].as_str().expect("id").to_owned();
+    let listed = get("/v1/ideas").to_string();
+    assert!(!listed.contains(&detour) && listed.contains(&id));
+    let back = |path: &str, body: Value| {
+        let path = format!("/v1/ideas/{detour}/detour{path}");
+        http("POST", &path, true, None, Some(&body))
+    };
+    // Several parts at the same moment: each one that is answered with 200 is on the page.
+    let replies: Vec<Reply> = std::thread::scope(|scope| {
+        let sent: Vec<_> = (0..3)
+            .map(|n| scope.spawn(move || back("/back", json!({ "words": format!("Part {n}.") }))))
+            .collect();
+        sent.into_iter()
+            .map(|reply| reply.join().expect("back"))
+            .collect()
+    });
+    let page = get(&format!("/v1/ideas/{id}"));
+    let page = page["body"].as_str().expect("body");
+    assert!(page.starts_with("It makes apps.\n\n"), "{page}");
+    assert!(replies.iter().any(|reply| reply.status == 200));
+    for (n, reply) in replies.iter().enumerate() {
+        assert!([200, 409].contains(&reply.status), "{}", reply.body);
+        let there = page.matches(&format!("Part {n}.\n")).count();
+        assert_eq!(there, usize::from(reply.status == 200), "{page}");
+    }
+    let swapped = back("", json!({ "state": "main" }));
+    assert_eq!(swapped.status, 200, "{}", swapped.body);
+    assert_eq!(swapped.json()["detours"][0]["id"], id.as_str());
+    assert_eq!(get(&detours)["of"]["id"], detour.as_str());
+}
+
+#[test]
 fn only_a_person_of_the_org_opens_an_idea() {
     let _hub = in_turn();
     if !dev_fixtures() {
@@ -395,6 +438,33 @@ fn a_sketch_opens_from_its_link_alone_and_only_while_it_is_on() {
     assert!(!shut.body.contains("Ring"), "{}", shut.body);
     // The links are a person's to turn on.
     assert_eq!(http_as("POST", &link, Some(&token), None, None).status, 401);
+}
+
+/// IDEA-035: what stops a question before anything is made, in the hub's own database. No cloud
+/// computer is started here; `ideas::cloud` runs the rest against a stand-in for one.
+#[test]
+fn a_question_in_the_cloud_needs_a_sign_in_of_ones_own() {
+    let _hub = in_turn();
+    if !dev_fixtures() {
+        return;
+    }
+    let path = format!("/v1/ideas/{}/ask", idea());
+    for (more, code) in [
+        (json!({}), "no_sign_in"),
+        (json!({ "login_from": "ws_someone_elses" }), "not_found"),
+    ] {
+        let mut asked = json!({ "text": "Who is it for?", "machine_id": "cloud" });
+        for (name, value) in more.as_object().expect("an object") {
+            asked[name] = value.clone();
+        }
+        let key = unique("idk", "cloud");
+        let said = http("POST", &path, true, Some(&key), Some(&asked));
+        assert_eq!(said.json()["error"], code, "{}", said.body);
+    }
+    let state = get(&path);
+    assert_eq!(state["cloud"], Value::Null, "{state}");
+    assert_eq!(state["computer"], Value::Null, "{state}");
+    assert_eq!(state["thread_id"], Value::Null, "{state}");
 }
 
 #[test]
@@ -720,6 +790,7 @@ fn a_file_of_200_mb_goes_on_after_the_connection_was_cut() {
     assert_eq!(status, 206, "{head}");
     let range = format!("content-range: bytes {from}-{}/{SIZE}", SIZE - 1);
     assert!(head.contains(&range), "{head}");
+    assert_eq!(part.len(), SIZE - from, "all of it from there on");
     assert!(part == bytes[from..], "the same from there on");
 
     // Taken away on its way: nothing of it stays.

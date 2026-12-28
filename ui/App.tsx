@@ -24,8 +24,10 @@ import "./fonts/GeistMono-Regular.woff2";
 import "./fonts/GeistMono-Medium.woff2";
 import { cleanup, computed, effect, lifecycle, mount, platform, signal, UrlScheme, View } from "nsh";
 import { Window } from "nsh/desktop";
+import { onScreen } from "./actions";
 import { AppShell, CommandPalette, isWide, Meta, type PaletteCommand } from "./components";
 import { forgetProfile, loadUi, paletteCommands, runCommand, safeMode, setAppearance, startProfileSync } from "./config/profile";
+import { backFromIdea } from "./detours";
 import { bindKey, keyOf, loadSidePanel, setSidePanel, sidebarHidden, sidePanel } from "./config/ui";
 import { clearSession, hub, load, notice, pageOrigin, session, signOut } from "./hub";
 import { addressTarget } from "./address";
@@ -33,14 +35,15 @@ import { ideasOn, loadIdeas } from "./ideas";
 import { clearOutbox, startOutbox } from "./outbox";
 import { disablePush, refreshPush } from "./push";
 import { STATUS, threadStatus } from "./status";
-import { computerUnread, go, listError, loadComputer, loaded, machines, machineName, page, refresh, route, setupNeeded, threads, titleOf } from "./store";
+import { computerUnread, go, listError, loadComputer, loaded, machines, machineName, page, refresh, route, setupNeeded, signinBack, threads, titleOf } from "./store";
 import { ApproveDevice } from "./screens/Device";
-import { loadLastTask, openTask } from "./screens/draft";
+import { loadLastTask, openForm, resetForm } from "./screens/draft";
 import { HomeSidebar, homeUndecided, MainHome, PhoneHome } from "./screens/Home";
 import { Idea } from "./screens/Idea";
 import { Ideas } from "./screens/Ideas";
 import { Machine } from "./screens/Machine";
 import { Members } from "./screens/Members";
+import { Repos } from "./screens/Repos";
 import { Session } from "./screens/Session";
 import { Settings } from "./screens/Settings";
 import { Terminal } from "./screens/Terminal";
@@ -70,7 +73,7 @@ const githubLanding = computed(() => {
 });
 const POLL_MS = 5000;
 
-const signOutNow = () => void clearOutbox().then(() => disablePush()).then(forgetProfile).then(signOut);
+const signOutNow = () => void clearOutbox().then(() => disablePush()).then(forgetProfile).then(resetForm).then(signOut);
 
 /** On the web, the screen the page's address names (address.ts). A sign-in token or GitHub's return
  * is used once, so the address is set back to the page's own at once (it leaves the address bar and
@@ -95,6 +98,8 @@ function openAddress(): void {
     go({ name: "thread", id: target.id });
   } else if (target.kind === "members") {
     if (session()) go({ name: "members" });
+  } else if (target.kind === "repos") {
+    if (session()) go({ name: "repos" });
   }
 }
 
@@ -116,9 +121,10 @@ function Page() {
   if (r.name === "thread") return <Session id={r.id} />;
   if (r.name === "machine") return <Machine id={r.id} />;
   if (r.name === "members") return <Members />;
+  if (r.name === "repos") return <Repos />;
   if (r.name === "settings") return <Settings onSignOut={signOutNow} />;
   if (r.name === "ideas") return <Ideas />;
-  if (r.name === "idea") return <Idea id={r.id} fresh={r.fresh} />;
+  if (r.name === "idea") return <Idea id={r.id} fresh={r.fresh} ask={r.ask} />;
   if (r.name === "workspaces") return <Workspaces />;
   if (r.name === "new-workspace") return <NewTask />;
   if (r.name === "starting") return <Starting />;
@@ -136,14 +142,14 @@ function Page() {
 function backOf(): (() => void) | undefined {
   const r = route();
   if (r.name === "home" || r.name === "device") return undefined;
-  if (r.name === "members") return () => go({ name: "settings" });
-  if (r.name === "idea") return () => go({ name: "ideas" });
+  if (r.name === "members" || r.name === "repos") return () => go({ name: "settings" });
+  if (r.name === "idea") return () => go(backFromIdea());
   if (r.name === "workspace") return () => go({ name: "workspaces" });
   if (r.name === "workspaces") return () => go({ name: "computer" });
   if (r.name === "terminal") {
     const id = r.id;
     const back = r.back;
-    if (back) return () => go({ name: back });
+    if (back) return () => go(signinBack(back));
     return () => go({ name: "workspace", id });
   }
   return () => go({ name: "home" });
@@ -214,7 +220,7 @@ function SignedIn() {
     { id: "needs-you.prev", label: "Previous waiting for you", group: "Actions", shortcut: keyOf("needs-you.prev") || undefined, run: () => nextNeedingYou(-1) },
     { id: "home", label: "Go home", group: "Actions", run: () => go({ name: "home" }) },
     { id: "device", label: "Add a computer", group: "Actions", keywords: ["approve", "laelaps login", "sm login", "code"], run: () => go({ name: "device", code: "" }) },
-    { id: "new-workspace", label: "New task", group: "Actions", keywords: ["cloud", "workspace", "repo", "start"], run: () => openTask("") },
+    { id: "new-workspace", label: "New task", group: "Actions", keywords: ["cloud", "workspace", "repo", "start"], run: openForm },
     { id: "computer", label: "Your computer", group: "Actions", keywords: ["cloud", "sign in", "claude", "chatgpt", "github"], run: () => go({ name: "computer" }) },
     { id: "workspaces", label: "Task copies", group: "Actions", keywords: ["cloud", "sandbox", "workspaces"], run: () => go({ name: "workspaces" }) },
     ...(ideasOn() ? [{ id: "ideas", label: "Ideas", group: "Actions", keywords: ["page", "talk", "think"], run: () => go({ name: "ideas" }) }] : []),
@@ -247,7 +253,7 @@ function SignedIn() {
       onSwipeBack={backOf()}
       overlays={
         <>
-          <CommandPalette open={palette()} onClose={() => palette.set(false)} commands={commands()} />
+          <CommandPalette open={palette()} onClose={() => palette.set(false)} commands={palette() ? [...onScreen(false), ...commands(), ...onScreen(true)] : commands()} />
           {() => (device() ? <ApproveDevice code={device()!.code} onClose={() => go(page())} /> : null)}
         </>
       }

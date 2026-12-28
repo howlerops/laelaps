@@ -328,6 +328,10 @@ test("a form on the Claude API key is kept across a GitHub trip; anything else i
   expect(readDraft(writeDraft(kept, now), now + 1000)).toEqual(kept);
   const odd = JSON.stringify({ v: 1, at: now, form: { name: "x", agent: "omp", claudeKey: "yes" } });
   expect(readDraft(odd, now)?.claudeKey).toBe(undefined);
+  // The files uploaded for it come back too (M7-019); anything that is not a file part does not.
+  const file = { type: "file" as const, name: "photo.png", mime_type: "image/png", size: 8, url: "https://hub.test/a" };
+  expect(readDraft(writeDraft({ ...kept, files: [file] }, now), now)?.files).toEqual([file]);
+  expect(readDraft(JSON.stringify({ v: 1, at: now, form: { prompt: "p", files: [{ type: "text", text: "x" }, 3, null] } }), now)?.files).toBe(undefined);
 });
 
 test("a task's name comes from its words, short enough for the hub", () => {

@@ -1,8 +1,9 @@
 //! IDEA-005: asking about an idea, beside its page (client-api.md §5.21).
 //!
-//! A person's questions about one idea go to one task, on their own computer, so the agent keeps
-//! the conversation. The task is linked to the idea before it starts ([`super::agent`]), which is
-//! what gives it the idea's tools and nothing else's.
+//! A person's questions about one idea go to one task, on their own computer or in their cloud
+//! workspace for ideas ([`super::cloud`]), so the agent keeps the conversation. The task is linked to
+//! the idea before it starts ([`super::agent`]), which is what gives it the idea's tools and nothing
+//! else's.
 //!
 //! Each question carries the page when the task has not been given this version of it: small pages
 //! whole, long ones by version number, for the agent to read. The hub writes that part, after the
@@ -10,16 +11,18 @@
 
 use serde_json::{Map, Value, json};
 
-use super::agent::{SKETCH_GUIDE, named, quoted, sketch_lines, str_of, talk_lines};
-use super::{Writer, derived, failed, files, get, no_key, sketches, talks};
+use super::agent::{SKETCH_GUIDE, detour_lines, named, quoted, sketch_lines, str_of, talk_lines};
+use super::cloud::{self, CLOUD, Cloud, Clouds, Wants};
+use super::{Writer, derived, detours, failed, files, get, no_key, sketches, talks};
 use crate::a2a::Threads;
 use crate::auth::Principal;
-use crate::db::{Db, Param, Role, Row, opt_text, text};
+use crate::db::{Db, Param, Role, Row, int, opt_text, text};
 use crate::dispatch::claim_thread;
 use crate::threads::{ApiError, valid_idempotency_key};
+use crate::workspaces::{launch::WORKSPACE_PATH, no_questions};
 
 /// The agent that answers.
-const AGENT: &str = "teumi";
+pub const AGENT: &str = "teumi";
 /// Most characters in a question.
 const QUESTION_MAX_CHARS: usize = 20_000;
 /// A page up to this size goes along with the question.
@@ -52,6 +55,10 @@ struct Computer {
     reads: bool,
     /// Its Teumi, when it said which ([`TEUMI`]).
     teumi: Option<[u32; 3]>,
+    /// The person's workspace for ideas, not a computer of their own.
+    cloud: bool,
+    /// It has connected before, so what it can do is known. A cloud one is asked before it has.
+    known: bool,
 }
 
 /// "0.1.19" in numbers.
@@ -61,9 +68,12 @@ fn version(text: &str) -> Option<[u32; 3]> {
 }
 
 impl Computer {
-    fn from_row(row: &Row) -> Result<Self, ApiError> {
+    fn from_row(row: &Row, cloud: Option<&Cloud>) -> Result<Self, ApiError> {
         let field = |name: &str| text(row, name).map_err(failed);
+        let id = field("machine_id")?;
+        let cloud = cloud.filter(|cloud| cloud.machine_id == id);
         let capabilities = opt_text(row, "capabilities").map_err(failed)?;
+        let known = capabilities.is_some();
         let capabilities: Value = capabilities
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or_default();
@@ -72,9 +82,16 @@ impl Computer {
         let has =
             |name: &str| features.is_some_and(|all| all.iter().any(|feature| feature == name));
         Ok(Self {
-            id: field("machine_id")?,
-            name: field("name")?,
-            presence: field("presence")?,
+            id,
+            name: match cloud {
+                Some(_) => CLOUD_NAME.to_owned(),
+                None => field("name")?,
+            },
+            // One that sleeps wakes for a question.
+            presence: match cloud {
+                Some(_) => "online".to_owned(),
+                None => field("presence")?,
+            },
             agents: agents
                 .filter_map(|agent| agent.as_str().map(str::to_owned))
                 .collect(),
@@ -84,6 +101,8 @@ impl Computer {
                 .into_iter()
                 .flatten()
                 .find_map(|feature| version(feature.as_str()?.strip_prefix(TEUMI)?)),
+            cloud: cloud.is_some(),
+            known,
         })
     }
 
@@ -93,10 +112,37 @@ impl Computer {
     }
 
     fn json(&self) -> Value {
-        json!({ "id": self.id, "name": self.name, "presence": self.presence })
+        json!({ "id": self.id, "name": self.name, "presence": self.presence, "cloud": self.cloud })
+    }
+
+    /// Why it cannot answer, if it cannot: `reads` when files go with the question.
+    fn cannot(&self, reads: bool) -> Option<ApiError> {
+        if self.cloud && !self.known {
+            return None;
+        }
+        if !self.agents.iter().any(|agent| agent == AGENT) {
+            return Some(ApiError::new(
+                409,
+                "no_agent",
+                format!("Teumi is not installed on {}", self.name),
+            ));
+        }
+        if (!self.cloud && !self.here) || (reads && !self.reads) {
+            return Some(self.too_old());
+        }
+        if self.teumi.is_none_or(|teumi| teumi < TEUMI_MIN) {
+            return Some(ApiError::new(
+                409,
+                "old_agent",
+                format!("Teumi on {} is too old for this", self.name),
+            ));
+        }
+        None
     }
 }
 
+/// What the person's workspace for ideas is called as a computer that answers.
+const CLOUD_NAME: &str = "your cloud computer";
 const COMPUTER: &str = "m.id AS machine_id, m.name, m.presence, m.capabilities";
 /// A computer the caller approved themselves, and that is still theirs.
 const OWN: &str = "m.org_id = ? AND m.approved_by_user_id = ? AND m.kind = 'local' \
@@ -109,7 +155,25 @@ async fn computers(db: &impl Db, caller: &Principal) -> Result<Vec<Computer>, Ap
          ORDER BY m.presence = 'online' DESC, m.last_seen_at DESC, m.id"
     );
     let rows = db.query(&sql, &own(caller)).await.map_err(failed)?;
-    rows.iter().map(Computer::from_row).collect()
+    rows.iter()
+        .map(|row| Computer::from_row(row, None))
+        .collect()
+}
+
+/// The person's workspace for ideas as a computer, once it was started: a question starts one that
+/// was stopped, or whose machine lost its credential.
+async fn in_cloud(db: &impl Db, cloud: Option<&Cloud>) -> Result<Option<Computer>, ApiError> {
+    let Some(at) = cloud else {
+        return Ok(None);
+    };
+    let sql = format!("SELECT {COMPUTER} FROM machines m WHERE m.id = ?");
+    let rows = db
+        .query(&sql, &[at.machine_id.as_str().into()])
+        .await
+        .map_err(failed)?;
+    rows.first()
+        .map(|row| Computer::from_row(row, cloud))
+        .transpose()
 }
 
 fn own(caller: &Principal) -> [Param; 2] {
@@ -126,47 +190,67 @@ struct Conversation {
     told_version: Option<i64>,
     /// `None` when that computer is not theirs any more, or the task never got one.
     computer: Option<Computer>,
+    /// Their cloud computer was started over since, and knows nothing of it.
+    over: bool,
 }
 
 async fn conversation(
     db: &impl Db,
     caller: &Principal,
+    cloud: Option<&Cloud>,
     idea_id: &str,
 ) -> Result<Option<Conversation>, ApiError> {
     let sql = format!(
-        "SELECT t.thread_id, t.told_version, {COMPUTER} FROM idea_threads t \
+        "SELECT t.thread_id, t.told_version, t.created_at_ms, {COMPUTER} FROM idea_threads t \
          LEFT JOIN thread_hosts h ON h.thread_id = t.thread_id \
-         LEFT JOIN machines m ON m.id = h.machine_id AND {OWN} \
+         LEFT JOIN machines m ON m.id = h.machine_id \
+         AND (({OWN}) OR m.id = ?) \
          WHERE t.idea_id = ? AND t.user_id = ? \
          ORDER BY t.created_at_ms DESC, t.rowid DESC LIMIT 1"
     );
     let [org, user] = own(caller);
-    let params = [org, user.clone(), idea_id.into(), user];
+    let there = cloud.map(|cloud| cloud.machine_id.as_str());
+    let params = [org, user.clone(), Param::opt(there), idea_id.into(), user];
     let rows = db.query(&sql, &params).await.map_err(failed)?;
     let Some(row) = rows.first() else {
         return Ok(None);
     };
     let machine = opt_text(row, "machine_id").map_err(failed)?;
+    let since = cloud
+        .filter(|cloud| machine.as_ref() == Some(&cloud.machine_id))
+        .map_or(0, |cloud| cloud.since_ms);
     Ok(Some(Conversation {
+        over: int(row, "created_at_ms").map_err(failed)? < since,
         thread_id: text(row, "thread_id").map_err(failed)?,
         told_version: row.get("told_version").and_then(Value::as_i64),
-        computer: machine.map(|_| Computer::from_row(row)).transpose()?,
+        computer: machine
+            .map(|_| Computer::from_row(row, cloud))
+            .transpose()?,
     }))
 }
 
-/// `GET /v1/ideas/{id}/ask`: the conversation so far, and the computers that could answer.
+/// `GET /v1/ideas/{id}/ask`: the conversation so far, the computers that could answer, and the
+/// person's workspace for ideas when they have one.
 pub async fn state(db: &impl Db, caller: &Principal, idea_id: &str) -> Result<Value, ApiError> {
     get(db, caller, idea_id).await?;
-    let last = conversation(db, caller, idea_id).await?;
+    let cloud = cloud::mine(db, caller).await?;
+    let last = conversation(db, caller, cloud.as_ref(), idea_id).await?;
     let all = computers(db, caller).await?;
+    let there = in_cloud(db, cloud.as_ref()).await?;
     let computer = match &last {
         Some(last) => last.computer.as_ref(),
-        None => all.first(),
+        None => all
+            .iter()
+            .find(|computer| computer.presence == "online")
+            .or(there.as_ref())
+            .or(all.first()),
     };
     Ok(json!({
         "thread_id": last.as_ref().map(|last| last.thread_id.as_str()),
         "computer": computer.map(Computer::json),
         "computers": all.iter().map(Computer::json).collect::<Vec<_>>(),
+        "over": last.as_ref().is_some_and(|last| last.over),
+        "cloud": cloud.as_ref().map(|cloud| cloud.machine_id.as_str()),
     }))
 }
 
@@ -176,11 +260,15 @@ fn no_computer(message: &str) -> ApiError {
 
 impl<D: Db> Writer<'_, D> {
     /// `POST /v1/ideas/{id}/ask` `{text, files?, machine_id?, fresh?}`, or `{split: talk_id}` for its
-    /// thoughts: sends a question to the person's task about this idea, and starts that task when there is none, or `fresh` asks for a new
-    /// one. Sent again with the same key, a question is asked once.
+    /// thoughts: sends a question to the person's task about this idea, and starts that task when there
+    /// is none, or `fresh` asks for a new one. Sent again with the same key, a question is asked once.
+    ///
+    /// With `machine_id: "cloud"` it goes to their workspace for ideas, made or started first when it
+    /// has to be ([`Wants`]: `login_from`, `replaces`, `test_model`), and so does what follows it.
     pub async fn ask(
         &self,
         threads: &impl Threads,
+        clouds: &impl Clouds,
         links: impl FnOnce() -> Result<files::Links, ApiError>,
         id: &str,
         key: Option<&str>,
@@ -227,10 +315,12 @@ impl<D: Db> Writer<'_, D> {
         let task_id = derived("tk", &["idea-ask", org, user, id, key]);
         let all = talks::list(self.db, self.caller, id).await?;
         let drawn = sketches::list(self.db, self.caller, id, "").await?;
+        let off = detours::list(self.db, self.caller, id).await?;
         let filed = files::names(self.db, id).await?;
         let prompt = |told: Option<i64>, first: bool| {
             let (mut along, page) = context(&idea, &all, &self.caller.display_name, told, first);
             along.push_str(&sketch_lines(&drawn));
+            along.push_str(&detour_lines(&off));
             along.push_str(&file_lines(&filed, &given));
             // A conversation can be older than its last "Show me", or have lost its beginning.
             if first || shows(question) {
@@ -252,15 +342,34 @@ impl<D: Db> Writer<'_, D> {
             (prompt, page)
         };
         let actor = self.caller.actor();
-        let last = conversation(self.db, self.caller, id).await?;
+        let mut cloud = cloud::mine(self.db, self.caller).await?;
+        let mut last = conversation(self.db, self.caller, cloud.as_ref(), id).await?;
+        let there = last.as_ref().and_then(|last| last.computer.as_ref());
+        let to_cloud = match wanted {
+            // By its own id too, as an answer names it.
+            Some(wanted) => {
+                wanted == CLOUD || cloud.as_ref().is_some_and(|at| at.machine_id == wanted)
+            }
+            None => there.is_some_and(|computer| computer.cloud),
+        };
+        if to_cloud {
+            clouds.up(&Wants::read(body)?).await?;
+            cloud = cloud::mine(self.db, self.caller).await?;
+            last = conversation(self.db, self.caller, cloud.as_ref(), id).await?;
+        }
 
         // The next question of a conversation, unless its task is gone or on another computer.
         if let Some(last) = &last
             && let Some(computer) = &last.computer
             && !fresh
-            && wanted.is_none_or(|wanted| wanted == computer.id)
+            && !last.over
+            && if to_cloud {
+                computer.cloud
+            } else {
+                wanted.is_none_or(|wanted| wanted == computer.id)
+            }
         {
-            if !given.is_empty() && !computer.reads {
+            if !given.is_empty() && computer.known && !computer.reads {
                 return Err(computer.too_old());
             }
             let (prompt, page) = prompt(last.told_version, false);
@@ -273,49 +382,50 @@ impl<D: Db> Writer<'_, D> {
             }
         }
 
-        let computers = computers(self.db, self.caller).await?;
-        let computer = match wanted {
-            Some(wanted) => computers.iter().find(|computer| computer.id == wanted),
-            None => computers
-                .iter()
-                .find(|computer| computer.presence == "online"),
+        let computer = if to_cloud {
+            in_cloud(self.db, cloud.as_ref()).await?
+        } else {
+            let mut all = computers(self.db, self.caller).await?.into_iter();
+            match wanted {
+                Some(wanted) => all.find(|computer| computer.id == wanted),
+                None => all.find(|computer| computer.presence == "online"),
+            }
         };
         let computer = computer.ok_or_else(|| {
             no_computer("none of your computers is connected; run `laelaps rc` on one")
         })?;
-        if !computer.agents.iter().any(|agent| agent == AGENT) {
-            return Err(ApiError::new(
-                409,
-                "no_agent",
-                format!("Teumi is not installed on {}", computer.name),
-            ));
+        if let Some(why) = computer.cannot(!given.is_empty()) {
+            return Err(why);
         }
-        if !computer.here || (!given.is_empty() && !computer.reads) {
-            return Err(computer.too_old());
-        }
-        if computer.teumi.is_none_or(|teumi| teumi < TEUMI_MIN) {
-            return Err(ApiError::new(
-                409,
-                "old_agent",
-                format!("Teumi on {} is too old for this", computer.name),
-            ));
-        }
-        let thread_id = derived("th", &["idea-thread", org, user, id, key]);
+        // The same words sent to another place are another conversation.
+        let thread_id = match to_cloud {
+            true => derived("th", &["idea-thread", org, user, id, key, CLOUD]),
+            false => derived("th", &["idea-thread", org, user, id, key]),
+        };
+        // Not before its computer was started, by the clock of whoever asked for that.
+        let since = cloud.as_ref().filter(|_| to_cloud);
+        let at = self.now_ms.max(since.map_or(0, |cloud| cloud.since_ms));
         self.link(
             id,
             &thread_id,
             last.as_ref().map(|last| last.thread_id.as_str()),
+            at,
         )
         .await?;
         let (prompt, page) = prompt(None, true);
-        let create = json!({
+        // The folder `laelaps rc` runs in: an idea has no repository.
+        let path = if to_cloud { WORKSPACE_PATH } else { "." };
+        let mut create = json!({
             "machine_id": computer.id,
             "agent": AGENT,
-            // The folder `laelaps rc` runs in: an idea has no repository.
-            "workspace": { "path": ".", "spawn": "same_dir" },
+            "workspace": { "path": path, "spawn": "same_dir" },
             "title": idea["title"],
             "prompt": prompt,
         });
+        if to_cloud {
+            // As every task in the cloud; its workspace holds no repository.
+            create["permission_mode"] = json!(no_questions::mode_for(false));
+        }
         claim_thread(
             self.db,
             self.caller,
@@ -330,7 +440,7 @@ impl<D: Db> Writer<'_, D> {
         match delivered(made)? {
             Some(now) => {
                 let page = page.filter(|_| now);
-                self.asked(id, &thread_id, &task_id, computer, page).await
+                self.asked(id, &thread_id, &task_id, &computer, page).await
             }
             None => Err(ApiError::internal("ideas: the task did not start")),
         }
@@ -338,12 +448,18 @@ impl<D: Db> Writer<'_, D> {
 
     /// Links a new task to the idea, while `last` is still the person's last one: of two first
     /// questions at once, one starts the task.
-    async fn link(&self, id: &str, thread_id: &str, last: Option<&str>) -> Result<(), ApiError> {
+    async fn link(
+        &self,
+        id: &str,
+        thread_id: &str,
+        last: Option<&str>,
+        at_ms: i64,
+    ) -> Result<(), ApiError> {
         let params = [
             thread_id.into(),
             id.into(),
             self.caller.user_id.as_str().into(),
-            self.now_ms.into(),
+            at_ms.into(),
             Param::opt(last),
         ];
         let sql = "INSERT INTO idea_threads (thread_id, idea_id, user_id, created_at_ms) \
@@ -526,6 +642,10 @@ fn context(
              whole page with idea_save_page. Otherwise leave it as it is, and answer here.\n\
              - When they say \"show me\", or ask to see or try something, build it as a web page \
              with idea_save_sketch, there and then.\n\
+             - A side thought can have a page of its own, a detour. When they want to go off on one, or say \
+             what becomes of one, use idea_detour; when something of it belongs on the page after all, \
+             idea_bring_back. Go by what they mean, not by the words, and do what they said: there is no \
+             rule on what comes back. When you can't tell which detour or how much, ask.\n\
              - Everything about the idea is in those tools, and in the files they give you with a \
              question. Do not look for it in other files or a repository, and change no file unless \
              they ask for that.\n\

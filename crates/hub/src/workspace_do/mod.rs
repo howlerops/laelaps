@@ -631,6 +631,14 @@ pub trait WorkspaceControl {
         async { Ok(self.status(StatusRequest {}).await?.asleep) }
     }
 
+    /// Whether it was started and not stopped since: it runs, or it sleeps.
+    fn there(&self) -> impl Future<Output = Result<bool, WorkspaceError>> {
+        async {
+            let status = self.status(StatusRequest {}).await?;
+            Ok(status.asleep || status.state == WorkspaceState::Running)
+        }
+    }
+
     /// `loginStatus` (M4-008c): whether the workspace holds a Claude login a new workspace can
     /// copy. Only that yes or no. A control that does not implement it refuses.
     fn login_present(&self) -> impl Future<Output = Result<bool, WorkspaceError>> {

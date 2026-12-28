@@ -28,7 +28,7 @@ export function HearThought(props: { idea: string; thought: Thought }) {
   };
   return (
     <If when={can()}>
-      <Button testID={`thought-hear-${props.thought.id}`} variant="ghost" size={size()} label={on() && on()!.state !== "paused" ? "Pause" : "Hear it"} onPress={press} />
+      <Button testID={`thought-hear-${props.thought.id}`} action="hear-thought" about={`“${props.thought.words}”`} variant="ghost" size={size()} label={on() && on()!.state !== "paused" ? "Pause" : "Hear it"} onPress={press} />
     </If>
   );
 }
@@ -174,17 +174,17 @@ export function talkWords(props: { idea: string; talk: () => Talk | null; though
       <View testID="talk-bar" class="gap-2 border-t border-border bg-card px-4 py-3">
         <View class="flex-row flex-wrap items-center gap-2">
           <If when={sound()}>
-            <Button testID="talk-play" size={size()} label={playing() ? "Pause" : "Play"} accessibilityLabel={playing() ? "Pause the recording" : "Play the recording"} onPress={play} />
+            <Button testID="talk-play" action="hear-sentence" size={size()} label={playing() ? "Pause" : "Play"} accessibilityLabel={playing() ? "Pause the recording" : "Play the recording"} onPress={play} />
             <Meta testID="talk-clock" class="min-w-20 tabular-nums">{hearing()?.length ? `${clock(hearing()!.at)} / ${clock(hearing()!.length)}` : clock(hearing()?.at ?? 0)}</Meta>
           </If>
           <If when={!thought()}>
-            <Button testID="talk-keep" variant="primary" size={size()} label="Keep as a thought" disabled={busy()} onPress={() => void keep()} />
+            <Button testID="talk-keep" action="keep-thought" variant="primary" size={size()} label="Keep as a thought" disabled={busy()} onPress={() => void keep()} />
             <If when={more()}>
-              <Button testID="talk-more" variant="ghost" size={size()} label="Add the next sentence" onPress={() => chosen.set({ ...chosen()!, to: chosen()!.to + 1 })} />
+              <Button testID="talk-more" action="longer-thought" variant="ghost" size={size()} label="Add the next sentence" onPress={() => chosen.set({ ...chosen()!, to: chosen()!.to + 1 })} />
             </If>
           </If>
           <View class="flex-1" />
-          <Button testID="talk-close" variant="ghost" size={size()} label="Close" onPress={close} />
+          <Button testID="talk-close" action="close-sentence" variant="ghost" size={size()} label="Close" onPress={close} />
         </View>
         <If when={!!says()}>
           <Meta testID="talk-says">{says()}</Meta>

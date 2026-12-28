@@ -3,8 +3,8 @@
 // and when someone else saved first, both wordings stay and the person picks.
 
 import { cleanup, computed, effect, openUrl, safeArea, signal, Text, untracked, View } from "nsh";
-import { Button as BaseButton, Input, Menu, MenuItem, TextView } from "nsh/base";
-import { Button, ButtonRow, Dialog, Field, Icon, isWide, Meta, Note, PaneBody, PaneHeader, SectionLabel, toast } from "../components";
+import { Input, Menu, MenuItem, TextView } from "nsh/base";
+import { Button, ButtonRow, Dialog, Field, Icon, isWide, Meta, Note, Offer, PaneBody, PaneHeader, RowButton, SectionLabel, toast } from "../components";
 import { bindKey, roomForPanel } from "../config/ui";
 import { ApiError } from "../hub";
 import {
@@ -42,9 +42,11 @@ import {
   TITLE_MAX,
   whoOf,
 } from "../ideas";
+import { backFromIdea, type Detours as DetoursOf, detourFailure, goOff, ideaOfLink, listDetours, NONE, titleFrom } from "../detours";
 import { stopHearing } from "../moments";
 import { go } from "../store";
 import { Ask, type Hand, handed, sendQuestion } from "./Ask";
+import { BringBack, Detours, WentOff } from "./Detours";
 import { IdeaFiles } from "./IdeaFiles";
 import { HearNote, HearThought, talkWords } from "./Moments";
 import { RecordBar } from "./Recorder";
@@ -60,8 +62,8 @@ const EDITOR = "rounded-md border border-raised bg-raised p-4 text-input leading
 const ITEM = "h-9 flex-row items-center rounded-md px-3 text-body text-popover-foreground hover:bg-accent focus:bg-accent max-wide:h-11";
 const POPUP = "min-w-52 rounded-lg border border-border bg-popover p-1 shadow-[0_8px_24px_rgb(0_0_0/0.35)]";
 
-/** What the page shows: the idea, a talk being read or pasted, the earlier wordings, or one of them. */
-type At = { name: "page" } | { name: "paste" } | { name: "talk"; id: string } | { name: "wordings" } | { name: "wording"; id: string } | { name: "ask" };
+/** What the page shows: the idea, a talk being read or pasted, the earlier wordings, one of them, or what of a detour goes back. */
+type At = { name: "page" } | { name: "paste" } | { name: "talk"; id: string } | { name: "wordings" } | { name: "wording"; id: string } | { name: "back" } | { name: "ask" };
 /** What a dialog asks before it deletes for good. */
 type Asking = { title: string; text: string; run: () => Promise<unknown>; then: () => void };
 
@@ -73,7 +75,9 @@ export function Reading(props: { text: string; testID?: string }) {
         markdown={props.text}
         selectable
         onLinkPress={(e: { url: string }) => {
-          if (/^https?:\/\//.test(e.url)) void openUrl(e.url).catch(() => {});
+          const idea = ideaOfLink(e.url);
+          if (idea) go({ name: "idea", id: idea });
+          else if (/^https?:\/\//.test(e.url)) void openUrl(e.url).catch(() => {});
         }}
         class={`${PROSE} gap-3`}
         classes={{
@@ -92,11 +96,11 @@ export function Reading(props: { text: string; testID?: string }) {
   );
 }
 
-export function Idea(props: { id: string; fresh?: boolean }) {
+export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
   const idea = signal<IdeaRow | null>(null);
   const talks = signal<Talk[]>([]);
   const gone = signal("");
-  const at = signal<At>({ name: "page" });
+  const at = signal<At>({ name: props.ask && !roomForPanel() ? "ask" : "page" });
   const asking = signal<Asking | null>(null);
   const busy = signal(false);
   const note = signal("");
@@ -115,9 +119,16 @@ export function Idea(props: { id: string; fresh?: boolean }) {
 
   const thoughts = signal<Thought[]>([]);
   const sketches = signal<Sketch[]>([]);
+  const detours = signal<DetoursOf>(NONE);
   const readTalks = async () => {
-    const [found, split, drawn] = await Promise.all([listTalks(props.id), listThoughts(props.id), listSketches(props.id).catch(() => untracked(sketches))]);
+    const [found, split, drawn, off] = await Promise.all([
+      listTalks(props.id),
+      listThoughts(props.id),
+      listSketches(props.id).catch(() => untracked(sketches)),
+      listDetours(props.id).catch(() => untracked(detours)),
+    ]);
     if (!alive) return;
+    if (JSON.stringify(off) !== JSON.stringify(untracked(detours))) detours.set(off);
     if (JSON.stringify(drawn) !== JSON.stringify(untracked(sketches))) sketches.set(drawn);
     talks.set(found);
     if (JSON.stringify(split) !== JSON.stringify(untracked(thoughts))) thoughts.set(split);
@@ -319,9 +330,19 @@ export function Idea(props: { id: string; fresh?: boolean }) {
   };
   const back = () => {
     const here = at();
-    if (here.name === "page") go({ name: "ideas" });
+    if (here.name === "page") go(untracked(backFromIdea));
     else open(here.name === "wording" ? { name: "wordings" } : { name: "page" });
   };
+  // A detour is on the page of its idea, so that is where back goes.
+  effect(() => {
+    const main = detours().of;
+    backFromIdea.set(main && main.state !== "own" ? { name: "idea", id: main.id } : { name: "ideas" });
+    if (main || untracked(at).name !== "back") return;
+    untracked(() => {
+      open({ name: "page" });
+      note.set("This isn't a detour any more. Somebody just changed that.");
+    });
+  });
   const forGood = async () => {
     const ask = asking();
     if (!ask || busy()) return;
@@ -401,6 +422,20 @@ export function Idea(props: { id: string; fresh?: boolean }) {
     open({ name: "page" });
     note.set("The page is back to those words. What it said until now is under Earlier wordings.");
   };
+  /** A thought becomes a page of its own, which starts with its words. */
+  let offKey = { thought: "", key: "" };
+  const goOffOn = async (t: Thought) => {
+    if (busy()) return;
+    if (offKey.thought !== t.id) offKey = { thought: t.id, key: newKey() };
+    busy.set(true);
+    try {
+      const made = await goOff(props.id, titleFrom(t.words), offKey.key, { thought: t.id, words: t.words });
+      if (alive) go({ name: "idea", id: made.id });
+    } catch (error) {
+      toast(detourFailure(error));
+    }
+    busy.set(false);
+  };
   const shown = () => {
     const here = at();
     return "id" in here ? here.id : "";
@@ -423,6 +458,7 @@ export function Idea(props: { id: string; fresh?: boolean }) {
     if (here.name === "talk") return talks().find((t) => t.id === here.id)?.title ?? "Talk";
     if (here.name === "wordings") return "Earlier wordings";
     if (here.name === "wording") return "An earlier wording";
+    if (here.name === "back") return "Bring back";
     if (here.name === "ask") return "Ask Teumi";
     return idea()?.title ?? (gone() ? "Idea" : "Loading…");
   };
@@ -440,6 +476,8 @@ export function Idea(props: { id: string; fresh?: boolean }) {
         onBack={back}
         actions={
           <If when={at().name === "page" && !!idea()}>
+            <Offer action="earlier-wordings" run={() => open({ name: "wordings" })} />
+            <Offer action="delete-idea" run={askIdea} />
             <Menu
               placement="bottom"
               align="end"
@@ -494,10 +532,16 @@ export function Idea(props: { id: string; fresh?: boolean }) {
           <If when={!!idea() && view() === "wording"}>
             <Wording idea={idea()!} id={shown()} writing={!!draft()} onBack={wentBack} onDelete={() => askWording(shown())} />
           </If>
+          <If when={!!idea() && view() === "back" && !!detours().of}>
+            <BringBack idea={untracked(idea)!} of={detours().of!} />
+          </If>
           <If when={!!idea() && view() === "page"}>
             <PaneBody testID="idea-body">
               <If when={!!gone()}>
                 <Note testID="idea-gone">{gone()}</Note>
+              </If>
+              <If when={!!detours().of}>
+                <WentOff idea={idea()!} of={detours().of!} writing={!!draft()} onBringBack={() => open({ name: "back" })} onChanged={changed} />
               </If>
               <If when={mode() === "second"}>
                 <Second mine={draft()!} theirs={theirs()!} busy={busy()} onMine={keepMine} note={note()} onTheirs={() => void keepTheirs()} onWrite={writeOn} />
@@ -510,32 +554,34 @@ export function Idea(props: { id: string; fresh?: boolean }) {
                 <Page idea={idea()!} note={note()} onWrite={write} />
               </If>
               <Sketches idea={props.id} sketches={sketches()} onShow={() => hand({ say: "Show me" })} onChanged={() => void readTalks().catch(() => {})} onDelete={askSketch} />
-              <Thoughts idea={props.id} thoughts={thoughts()} onAsk={(t) => hand({ about: t.words.replace(/\s+/g, " ") })} onOpen={(t) => open({ name: "talk", id: t.talk_id })} onDelete={askThought} />
+              <Thoughts idea={props.id} thoughts={thoughts()} onAsk={(t) => hand({ about: t.words.replace(/\s+/g, " ") })} onOff={(t) => void goOffOn(t)} onOpen={(t) => open({ name: "talk", id: t.talk_id })} onDelete={askThought} />
+              <Detours idea={props.id} detours={detours().detours} />
               <Talks idea={props.id} talks={talks()} onOpen={(id) => open({ name: "talk", id })} onPaste={() => open({ name: "paste" })} />
               <IdeaFiles id={props.id} onAsk={({ id, name }) => hand({ file: { id, name } })} />
             </PaneBody>
           </If>
           <If when={!!idea() && view() === "ask"}>
-            <Ask idea={idea()!} onChanged={changed} />
+            <Ask idea={idea()!} near={detours()} onChanged={changed} />
           </If>
           {/* With no room beside the page, the conversation is a screen of its own, one press away. */}
           <If when={!!idea() && view() === "page" && !roomForPanel() && mode() === "read"}>
             <View class="px-3 pt-2" style={{ paddingBottom: 10 + (isWide() ? 0 : safeArea().bottom) }}>
-              <BaseButton
+              <RowButton
+                action="ask-teumi"
                 testID="ask-open"
                 accessibilityLabel="Ask Teumi about this idea"
                 onPress={() => open({ name: "ask" })}
-                class="min-h-11 flex-row items-center rounded-md bg-raised px-3 active:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
+                class="min-h-11 flex-row items-center rounded-md bg-raised px-3 active:bg-accent"
               >
                 <Text class="w-5 font-mono text-row text-attention max-wide:text-input">❯</Text>
                 <Text class="flex-1 text-body text-muted-foreground max-wide:text-input">Ask Teumi about this idea</Text>
-              </BaseButton>
+              </RowButton>
             </View>
           </If>
         </View>
         <If when={!!idea() && roomForPanel()}>
           <View class="w-96 shrink-0 border-l border-border">
-            <Ask idea={idea()!} onChanged={changed} />
+            <Ask idea={idea()!} near={detours()} onChanged={changed} />
           </View>
         </If>
       </View>
@@ -563,7 +609,7 @@ function Page(props: { idea: IdeaRow; note: string; onWrite: () => void }) {
       <If when={props.note}>
         <Meta testID="idea-note">{props.note}</Meta>
       </If>
-      <Button testID="idea-write" size={isWide() ? "md" : "lg"} class="self-start" label={props.idea.body?.trim() ? "Edit the page" : "Write the page"} onPress={props.onWrite} />
+      <Button testID="idea-write" action="edit-page" size={isWide() ? "md" : "lg"} class="self-start" label={props.idea.body?.trim() ? "Edit the page" : "Write the page"} onPress={props.onWrite} />
     </View>
   );
 }
@@ -614,8 +660,8 @@ function Writer(props: {
         </Meta>
       </If>
       <View class="flex-row flex-wrap items-center gap-2">
-        <Button testID="idea-save" variant="primary" size={isWide() ? "md" : "lg"} label="Save" disabled={props.busy} onPress={props.onSave} />
-        <Button testID="idea-cancel" variant="ghost" size={isWide() ? "md" : "lg"} label="Cancel" onPress={props.onCancel} />
+        <Button testID="idea-save" action="save-page" variant="primary" size={isWide() ? "md" : "lg"} label="Save" disabled={props.busy} onPress={props.onSave} />
+        <Button testID="idea-cancel" action="stop-editing" variant="ghost" size={isWide() ? "md" : "lg"} label="Cancel" onPress={props.onCancel} />
         <Meta testID="idea-note" class="flex-1">
           {props.note || "Kept on this device until you save."}
         </Meta>
@@ -638,9 +684,9 @@ function Second(props: { mine: Draft; theirs: IdeaRow; busy: boolean; note: stri
           <Text class="text-body leading-[1.45] text-muted-foreground max-wide:text-input">Both wordings are kept, whatever you pick. Which one should the page show?</Text>
         </View>
         <View class="flex-row flex-wrap gap-2">
-          <Button testID="second-mine" variant="primary" size={isWide() ? "md" : "lg"} label="Show mine" disabled={props.busy} onPress={props.onMine} />
-          <Button testID="second-theirs" size={isWide() ? "md" : "lg"} label={`Show ${other()}`} disabled={props.busy} onPress={props.onTheirs} />
-          <Button testID="second-write" variant="ghost" size={isWide() ? "md" : "lg"} label="Keep writing" onPress={props.onWrite} />
+          <Button testID="second-mine" action="show-mine" variant="primary" size={isWide() ? "md" : "lg"} label="Show mine" disabled={props.busy} onPress={props.onMine} />
+          <Button testID="second-theirs" action="show-theirs" size={isWide() ? "md" : "lg"} label={`Show ${other()}`} disabled={props.busy} onPress={props.onTheirs} />
+          <Button testID="second-write" action="keep-writing" variant="ghost" size={isWide() ? "md" : "lg"} label="Keep writing" onPress={props.onWrite} />
         </View>
         <If when={props.note}>
           <Meta testID="idea-note">{props.note}</Meta>
@@ -668,7 +714,7 @@ function Talks(props: { idea: string; talks: Talk[]; onOpen: (id: string) => voi
       <View class="flex-row items-center gap-2">
         <SectionLabel class="flex-1">Talks</SectionLabel>
         <UploadTalk id={props.idea} />
-        <Button testID="talk-paste" size={isWide() ? "sm" : "md"} icon="plus" label="Paste a talk" onPress={props.onPaste} />
+        <Button testID="talk-paste" action="paste-talk" size={isWide() ? "sm" : "md"} icon="plus" label="Paste a talk" onPress={props.onPaste} />
       </View>
       <If when={props.talks.length === 0}>
         <Note class="py-2">{`What people said about it, as text. ${takesRecordings(props.idea) ? "Upload a recording, or paste" : "Paste"} a transcript or your notes.`}</Note>
@@ -676,18 +722,20 @@ function Talks(props: { idea: string; talks: Talk[]; onOpen: (id: string) => voi
       <Recordings id={props.idea} />
       <Each of={props.talks} key={(t) => t.id}>
         {(talk) => (
-          <BaseButton
+          <RowButton
+            action="open-talk"
+            about={talk().title}
             testID={`talk-${talk().id}`}
             accessibilityLabel={`${talk().title}, ${roughWords(talk().chars)}`}
             onPress={() => props.onOpen(talk().id)}
-            class="-mx-3 min-h-11 flex-row items-center gap-3 rounded-md px-3 py-2 hover:bg-accent/60 active:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
+            class="-mx-3 min-h-11 flex-row items-center gap-3 rounded-md px-3 py-2 hover:bg-accent/60 active:bg-accent"
           >
             <View class="flex-1 gap-0.5">
               <Text class="text-body font-medium text-foreground truncate max-wide:text-input">{talk().title}</Text>
               <Text class="text-meta text-muted-foreground truncate">{`${roughWords(talk().chars)} · added by ${whoOf(talk().by)}, ${ago(talk().created_at_ms)}`}</Text>
             </View>
             <Icon name="chevron" tone="subtle" />
-          </BaseButton>
+          </RowButton>
         )}
       </Each>
     </View>
@@ -695,7 +743,7 @@ function Talks(props: { idea: string; talks: Talk[]; onOpen: (id: string) => voi
 }
 
 /** What was picked out of the talks, in the words it was said in. */
-function Thoughts(props: { idea: string; thoughts: Thought[]; onAsk: (t: Thought) => void; onOpen: (t: Thought) => void; onDelete: (t: Thought) => void }) {
+function Thoughts(props: { idea: string; thoughts: Thought[]; onAsk: (t: Thought) => void; onOff: (t: Thought) => void; onOpen: (t: Thought) => void; onDelete: (t: Thought) => void }) {
   const all = signal(false);
   cleanup(stopHearing);
   const few = () => (all() ? props.thoughts : props.thoughts.slice(0, FEW));
@@ -712,16 +760,17 @@ function Thoughts(props: { idea: string; thoughts: Thought[]; onAsk: (t: Thought
               <View class="flex-row flex-wrap items-center gap-x-1 max-wide:-ml-4 max-wide:gap-x-0">
                 <Meta class="mr-1 max-wide:hidden">{`From ${thought().talk_title}`}</Meta>
                 <HearThought idea={props.idea} thought={thought()} />
-                <Button testID={`thought-ask-${thought().id}`} variant="ghost" size={isWide() ? "sm" : "md"} label="Ask about it" onPress={() => props.onAsk(thought())} />
-                <Button testID={`thought-open-${thought().id}`} variant="ghost" size={isWide() ? "sm" : "md"} label="Open the talk" onPress={() => props.onOpen(thought())} />
-                <Button testID={`thought-delete-${thought().id}`} variant="ghost" size={isWide() ? "sm" : "md"} label="Delete" onPress={() => props.onDelete(thought())} />
+                <Button testID={`thought-ask-${thought().id}`} action="ask-about-thought" about={`“${thought().words}”`} variant="ghost" size={isWide() ? "sm" : "md"} label="Ask about it" onPress={() => props.onAsk(thought())} />
+                <Button testID={`thought-off-${thought().id}`} action="go-off-on-thought" about={`“${thought().words}”`} variant="ghost" size={isWide() ? "sm" : "md"} label="Go off on it" onPress={() => props.onOff(thought())} />
+                <Button testID={`thought-open-${thought().id}`} action="open-thought" about={`“${thought().words}”`} variant="ghost" size={isWide() ? "sm" : "md"} label="Open the talk" onPress={() => props.onOpen(thought())} />
+                <Button testID={`thought-delete-${thought().id}`} action="delete-thought" about={`“${thought().words}”`} variant="ghost" size={isWide() ? "sm" : "md"} label="Delete" onPress={() => props.onDelete(thought())} />
               </View>
               <HearNote thought={thought()} />
             </View>
           )}
         </Each>
         <If when={props.thoughts.length > FEW}>
-          <Button testID="thoughts-all" variant="ghost" size="sm" class="self-start" label={all() ? "Show fewer" : `Show all ${props.thoughts.length}`} onPress={() => all.set(!all())} />
+          <Button testID="thoughts-all" action="all-thoughts" variant="ghost" size="sm" class="self-start" label={all() ? "Show fewer" : `Show all ${props.thoughts.length}`} onPress={() => all.set(!all())} />
         </If>
       </View>
     </If>
@@ -745,7 +794,7 @@ function Paste(props: { talk: TalkDraft; note: string; busy: boolean; onType: (n
         />
       </View>
       <View class="flex-row items-center gap-3">
-        <Button testID="talk-add" variant="primary" size={isWide() ? "md" : "lg"} label="Add it" disabled={props.busy} onPress={props.onAdd} />
+        <Button testID="talk-add" action="add-talk" variant="primary" size={isWide() ? "md" : "lg"} label="Add it" disabled={props.busy} onPress={props.onAdd} />
         <Meta testID="idea-note" class="flex-1">
           {props.note || (props.talk.body.trim() ? roughWords(props.talk.body.length) : "It's kept word for word.")}
         </Meta>
@@ -787,14 +836,14 @@ function TalkText(props: {
         <If when={!!talk()}>
           <Meta>{`${roughWords(talk()!.chars)} · added by ${whoOf(talk()!.by)}, ${ago(talk()!.created_at_ms)}`}</Meta>
           <View class="flex-row flex-wrap items-center gap-2">
-            <Button testID="talk-split" size={isWide() ? "sm" : "md"} label={props.thoughts.length > 0 ? "Look for more thoughts" : "Split into thoughts"} onPress={() => props.onSplit(talk()!)} />
+            <Button testID="talk-split" action="split-talk" size={isWide() ? "sm" : "md"} label={props.thoughts.length > 0 ? "Look for more thoughts" : "Split into thoughts"} onPress={() => props.onSplit(talk()!)} />
             <If when={props.thoughts.length > 0}>
               <Meta testID="talk-split-count">{props.thoughts.length === 1 ? "1 thought so far" : `${props.thoughts.length} thoughts so far`}</Meta>
-              <Button testID="talk-clear" variant="ghost" size={isWide() ? "sm" : "md"} class="max-wide:-ml-4" label="Start afresh" onPress={() => props.onClear(talk()!)} />
+              <Button testID="talk-clear" action="clear-thoughts" variant="ghost" size={isWide() ? "sm" : "md"} class="max-wide:-ml-4" label="Start afresh" onPress={() => props.onClear(talk()!)} />
             </If>
           </View>
           {words()}
-          <Button testID="talk-delete" variant="ghost" size={isWide() ? "sm" : "md"} class="self-start -ml-3 max-wide:-ml-4" label="Delete this talk" onPress={() => props.onDelete(talk()!)} />
+          <Button testID="talk-delete" action="delete-talk" variant="ghost" size={isWide() ? "sm" : "md"} class="self-start -ml-3 max-wide:-ml-4" label="Delete this talk" onPress={() => props.onDelete(talk()!)} />
         </If>
       </PaneBody>
       {bar()}

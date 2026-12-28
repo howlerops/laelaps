@@ -33,6 +33,7 @@ pub mod accounts_routes;
 pub mod app;
 #[cfg(target_arch = "wasm32")]
 pub mod app_worker;
+pub mod ci_files;
 #[cfg(target_arch = "wasm32")]
 pub mod routes;
 
