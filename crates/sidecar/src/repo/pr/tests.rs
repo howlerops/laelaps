@@ -346,7 +346,15 @@ fn a_fork_opens_a_pull_request_only_for_work_of_its_own() {
     };
     let git = FakeGit::default().with(&s.root.join("api"), forked.clone());
     let github = FakeGithub::default();
-    let published = publish(&s.root, &s.meta, &plan, &task(), &git, &github);
+    let published = publish(
+        &s.root,
+        &s.meta,
+        &plan,
+        &task(),
+        &git,
+        &github,
+        &s.meta.join("approvals"),
+    );
     assert_eq!(published.repos[0].outcome, PrOutcome::Unchanged);
     assert!(git.calls_for("push").is_empty());
     assert!(github.asked_open.borrow().is_empty());
@@ -356,7 +364,15 @@ fn a_fork_opens_a_pull_request_only_for_work_of_its_own() {
         ..forked
     };
     let git = FakeGit::default().with(&s.root.join("api"), worked);
-    let published = publish(&s.root, &s.meta, &plan, &task(), &git, &github);
+    let published = publish(
+        &s.root,
+        &s.meta,
+        &plan,
+        &task(),
+        &git,
+        &github,
+        &s.meta.join("approvals"),
+    );
     assert!(matches!(published.repos[0].outcome, PrOutcome::Opened(_)));
     assert_eq!(
         git.calls_for("push"),
