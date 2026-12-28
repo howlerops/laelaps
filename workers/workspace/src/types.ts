@@ -100,7 +100,9 @@ export const SLEEP_DIRS: readonly string[] = [
   "/home/harness/.teumi",
   "/home/harness/.config/teumi",
   "/home/harness/.config/laelaps/claude-driven",
-  HARNESS_KEPT_TOOLS_DIR,
+  // Not HARNESS_KEPT_TOOLS_DIR for now: on Dec 28 a wake that restored it stopped the container
+  // right after (sandbox-spike image-check on 2026.12.27-2fe098926605), while the same check
+  // without it passed. It comes back once a wake with it passes there.
 ];
 
 /**
@@ -564,7 +566,7 @@ export interface ExportLoginRequest {
  * person's own disk. Never the runner's state (`~/.sm`, the source's threads) and never an
  * agent's or Claude Code's directory (sign-ins move only with `loginFrom`).
  */
-export const FORK_DIRS: readonly string[] = ["/workspace", HARNESS_KEPT_TOOLS_DIR];
+export const FORK_DIRS: readonly string[] = ["/workspace"];
 /**
  * A fork's copy of the source's files (M4-013a): backup handles in the shared R2 bucket, one per
  * directory of FORK_DIRS the source has. `temporary`: backups made for this fork, which the fork

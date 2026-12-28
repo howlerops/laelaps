@@ -159,7 +159,7 @@ export function Computer() {
               task
               chevron
               testID="computer-copy"
-              row={{ title: "New task with everything on it", subtitle: "Its files and installed tools too, not only your sign-ins" }}
+              row={{ title: "New task with everything on it", subtitle: "Its files too, not only your sign-ins" }}
               fields={["title", "subtitle"]}
               onPress={() => openCopy(mine()!)}
             />
