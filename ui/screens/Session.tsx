@@ -8,7 +8,7 @@
 
 import { cleanup, computed, effect, openUrl, platform, safeArea, Scroll, signal, Storage, Text, untracked, View } from "nsh";
 import { Button as BaseButton, Input, Menu, MenuItem } from "nsh/base";
-import { Button, ButtonRow, Dialog, Icon, isWide, MarkStrip, PaneHeader, SectionLabel, StatusDot, Trail, Transcript } from "../components";
+import { Button, ButtonRow, Dialog, Icon, isWide, MarkStrip, OnTheTrail, PaneHeader, SectionLabel, StatusDot, Trail, Transcript } from "../components";
 import { bindKey, keyLabel, layout, roomForPanel, setSidePanel, sidePanel } from "../config/ui";
 import { agentLabel, AGENTS, ApiError, archiveWorkspace, newId, request, session, socketUrl, startWorkspace, type ThreadLink, threadLinks, workspaceFailure } from "../hub";
 import { currentStep, lasted, type Step } from "../progress";
@@ -290,8 +290,10 @@ export function Session(props: { id: string }) {
   const waiting = () => questions().length > 0 || (row()?.pending_interrupts ?? []).length > 0;
   const toolOf = (interrupt: Item) => model().items.find((item) => item.kind === "tool" && item.key === interrupt.toolCallId);
   const live = () => connection() === "Live";
-  /** On its way to the task: the trail runs at the foot, and nowhere else on the page. */
+  /** On its way to the task. The trail runs once on the page: under the hound while there is nothing
+   * else to show, else at the foot. */
   const connecting = () => !live() && connection() !== NOT_FOUND;
+  const blank = () => model().items.length === 0;
   const started = () => model().items.some((item) => item.kind === "run");
   /** A run is going on and nothing waits on a person. */
   const running = () => model().task !== null && questions().length === 0 && started();
@@ -316,6 +318,8 @@ export function Session(props: { id: string }) {
       online: machineOf(row()?.machine_id ?? "")?.presence?.state === "online",
       agent: agent(),
     });
+  /** Asked again, and the agent is not at it yet: the step's own line says so, not "Thinking". */
+  const beforeRun = () => step()?.key !== "sending" && onItsWay(step());
   // A waking or starting copy: its workspace's state is read again every few seconds.
   const stepTimer = setInterval(() => {
     const key = step()?.key;
@@ -536,7 +540,7 @@ export function Session(props: { id: string }) {
           <Scroll testID="transcript" class="flex-1" ref={(r: unknown) => (scroller = r as typeof scroller)}>
             <View class="w-full max-w-[808px] gap-4 self-center p-4 wide:px-6">
               <StartedWith data={context.data()} />
-              <Transcript items={model().items} running={running()} agent={agent()} onKeep={canKeep() ? keepMessage : undefined} />
+              <Transcript items={model().items} running={running() && !beforeRun()} agent={agent()} onKeep={canKeep() ? keepMessage : undefined} />
               <If when={gettingReady()}>
                 <GettingReady copyOf={workspace()?.fork_from ? copyName(workspace()!.fork_from) : ""} awake={workspace()?.run_state === "running"} connected={machineOf(row()?.machine_id ?? "")?.presence?.state === "online"} agent={agent()} />
               </If>
@@ -585,6 +589,9 @@ export function Session(props: { id: string }) {
                 )}
               </Each>
               <TaskSuggestions data={context.data()} onEdit={(d) => drafting.set(d)} onChanged={() => void context.load()} />
+              <If when={blank() && connecting()}>
+                <OnTheTrail testID="opening" text={connection() === "Connecting…" ? "Opening this task" : "Trying to reach this task again"} />
+              </If>
               <If when={model().items.length === 0 && live() && !gettingReady()}>
                 <Text class="py-8 text-center text-body text-muted-foreground">Nothing here yet. Send a message to start.</Text>
               </If>
@@ -658,7 +665,7 @@ export function Session(props: { id: string }) {
             <Text testID="standing" class={join("text-row", live() && waiting() ? "text-attention" : "text-muted-foreground")}>
               {standing()}
             </Text>
-            <If when={connecting()}>
+            <If when={connecting() && !blank()}>
               <Trail testID="connecting-trail" />
             </If>
             <View class="flex-1" />
@@ -700,14 +707,14 @@ export function Session(props: { id: string }) {
   );
 }
 
-/** The steps before the agent is at work: the trail runs beside them. */
-const ON_ITS_WAY: Step["key"][] = ["sending", "waking", "connecting", "starting"];
+/** A step before the agent is at work: the trail runs beside it. */
+const onItsWay = (step: Step | null) => !!step && ["sending", "waking", "connecting", "starting"].includes(step.key);
 
 /** The task's current step (M7-018): what it is, for how long, and past its limit what is wrong. */
 export function StepLine(props: { step: Step; now: number; live: boolean; busy: boolean; onRetry: (s: Step) => void }) {
   const label = () => (props.step.retry === "send" ? "Send again" : props.step.retry === "wake" ? "Wake it again" : "Stop the task");
   /** On its way, and not late: past its limit nothing moves, and the line says what is wrong. */
-  const moving = () => props.live && !props.step.late && ON_ITS_WAY.includes(props.step.key);
+  const moving = () => props.live && !props.step.late && onItsWay(props.step);
   return (
     <View testID={`step-${props.step.key}`} class="gap-2">
       <View class="flex-row items-center gap-1">
