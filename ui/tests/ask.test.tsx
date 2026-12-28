@@ -356,6 +356,55 @@ test("with no sign-in yet, the cloud asks for one in place, and the way back is 
   expect(app.value("id:ask-text")).toBe("Who is it for?");
 });
 
+/** Workspaces of the person's, and which of them hold a Claude sign-in; reading that can take a while. */
+const holding = (net: Record<string, Stub>, all: [Record<string, unknown>, boolean, number?][]) => ({
+  ...net,
+  [`GET ${HUB}/v1/workspaces`]: { body: { workspaces: all.map(([w]) => w) } },
+  ...Object.fromEntries(
+    all.map(([w, claude, delay]) => [`GET ${HUB}/v1/workspaces/${w.workspace_id}/signins`, { ...(delay ? { delay } : {}), body: { claude, chatgpt: false, checked_at: 1 } }]),
+  ),
+});
+const work = { ...home, workspace_id: "ws_work", name: "work", machine_id: "mch_ws_work" };
+const task = { ...home, workspace_id: "ws_task", name: "fix-the-login", machine_id: "mch_ws_task", login_from: "ws_home" };
+const forIdeas = { ...home, workspace_id: "ws_ideas", name: "ideas", machine_id: inCloud.id, login_from: "ws_home" };
+const noCloud = { body: { thread_id: null, computer: null, computers: [], cloud: null } };
+const from = async (app: App) => {
+  await app.waitFor("text:Ready to answer from the cloud");
+  await app.type("id:ask-text", "Who is it for?");
+  await app.press("id:ask-send");
+  await app.waitUntil(() => asks(app).length === 1);
+  return JSON.parse(asks(app)[0]!.body!).login_from;
+};
+
+test("nobody signs in twice: a sign-in in another workspace of theirs is the one that is copied", async () => {
+  const app = await start(holding(network(noCloud), [[home, false], [work, true]]), "phone");
+  await app.press("id:ask-cloud");
+  expect(await from(app)).toBe("ws_work");
+});
+
+test("nobody signs in twice: with the first workspace gone, a task's copy of the sign-in does", async () => {
+  const app = await start(holding(network(noCloud), [[task, true]]), "phone");
+  await app.press("id:ask-cloud");
+  expect(await from(app)).toBe("ws_task");
+});
+
+test("a sign-in is not asked for while another workspace is still being read", async () => {
+  const app = await start(holding(network(noCloud), [[home, false], [work, true, 1500]]), "wide");
+  await app.press("id:ask-cloud");
+  await app.waitFor("id:ask-cloud-checking");
+  expect(app.shows("id:ask-signin-claude")).toBe(false);
+  expect(await from(app)).toBe("ws_work");
+});
+
+test("the copy in the cloud computer for ideas is not the one to copy", async () => {
+  const net = network({ body: { thread_id: null, computer: null, computers: [], cloud: inCloud.id } }, () => ({ status: 409, body: { error: "no_sign_in", message: "sign in first" } }));
+  const app = await start(holding(net, [[home, false], [forIdeas, true]]), "wide");
+  await app.type("id:ask-text", "Who is it for?");
+  await app.press("id:ask-send");
+  await app.waitFor("text:Teumi needs your sign-in");
+  await app.waitFor("id:ask-signin-claude");
+});
+
 test("a person with a computer connected picks where Teumi answers, and an offline one's conversation offers the cloud", async () => {
   let state: Record<string, unknown> = { thread_id: null, computer: mac, computers: [mac], cloud: inCloud.id };
   const app = await start(signedIn(network(() => ({ body: state }), { status: 429, body: { error: "cloud_full", message: "no" } }), true), "wide");

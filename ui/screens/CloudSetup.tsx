@@ -7,9 +7,9 @@ import { SigninButton, SigninNotes, useSignins } from "./signins";
 
 /** Says what asking in the cloud means, and signs in when nothing is signed in yet. `again`: a new
  * cloud computer takes the place of the one there is, with a new sign-in if the old one ended. `onReady`
- * gets the workspace whose sign-in is copied, or "" while there is none. */
-export function CloudSetup(props: { idea: string; again: boolean; onReady: (workspace: string) => void }) {
-  const s = useSignins({ idea: props.idea });
+ * gets the workspace whose sign-in is copied, or "" while there is none. `made`: the machine there is. */
+export function CloudSetup(props: { idea: string; again: boolean; made?: string | null; onReady: (workspace: string) => void }) {
+  const s = useSignins({ idea: props.idea }, undefined, () => props.made);
   const size = () => (isWide() ? "sm" : "md");
   const on = () => s.stateOf("claude") === "on" || s.stateOf("chatgpt") === "on";
   const unread = () => s.stateOf("claude") === "unknown";

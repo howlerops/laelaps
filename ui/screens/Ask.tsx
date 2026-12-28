@@ -309,7 +309,7 @@ export function Ask(props: { idea: Idea; near: Detours; onChanged: () => void })
             <Places computers={choices()} picked={inCloud() ? CLOUD : place() || (state()?.computer?.id ?? mineOnline()[0]?.id ?? "")} onPick={(id) => place.set(id)} />
           </If>
           <If when={!!state() && unmade()}>
-            <CloudSetup idea={props.idea.id} again={!!replaces() || signedOut()} onReady={(id) => loginFrom.set(id)} />
+            <CloudSetup idea={props.idea.id} again={!!replaces() || signedOut()} made={state()?.cloud} onReady={(id) => loginFrom.set(id)} />
           </If>
           <If when={!thread() && nowhere() && !inCloud()}>
             <NoComputer known={(state()?.computers.length ?? 0) > 0} onCloud={isAdmin() ? () => place.set(CLOUD) : undefined} />
