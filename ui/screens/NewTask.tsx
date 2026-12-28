@@ -320,7 +320,7 @@ export function NewTask() {
         <View>
           <If when={!!forkFrom()}>
             <Choice testID="row-copy" label="Copy of" value={copyName(forkFrom())} open={opened() === "copy"} onPress={() => toggle("copy")}>
-              <Meta>Its files, changes and installed tools come along. Its conversation stays there, and nothing in it changes.</Meta>
+              <Meta>Its files and changes come along. Its conversation stays there, and nothing in it changes.</Meta>
               <Button testID="copy-clean" size="sm" label="Start clean instead" class="self-start" onPress={() => forkFrom.set("")} />
             </Choice>
           </If>

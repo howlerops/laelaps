@@ -71,7 +71,9 @@ afterEach(() => {
 
 describe("fork (M4-013a)", () => {
   it("copies only the project files and the kept tools", () => {
-    expect(FORK_DIRS).toEqual(["/workspace", HARNESS_KEPT_TOOLS_DIR]);
+    // The kept tools folder is out for now, as in SLEEP_DIRS: restoring it stopped the container.
+    expect(FORK_DIRS).toEqual(["/workspace"]);
+    expect(FORK_DIRS).not.toContain(HARNESS_KEPT_TOOLS_DIR);
     for (const dir of FORK_DIRS) expect(SLEEP_DIRS).toContain(dir);
     expect(FORK_DIRS).not.toContain("/home/runner/.sm");
     expect(FORK_DIRS).not.toContain(HARNESS_CLAUDE_DIR);
@@ -82,7 +84,7 @@ describe("fork (M4-013a)", () => {
     const { source, sourcePort, fork, forkPort, asked, bucket } = pair();
     ok(await source.start({ image: IMG }));
     const started = ok(await fork.start({ image: IMG, mode: "runner", env: { SM_HUB_URL: "https://hub" }, forkFrom: "org_a:ws_src" }));
-    expect(started.forked).toEqual({ dirs: 2 });
+    expect(started.forked).toEqual({ dirs: FORK_DIRS.length });
     expect(asked).toEqual(["org_a:ws_src"]);
     // The source made a backup of each directory, after making a missing kept folder.
     expect(sourcePort.scripts).toContain(FORK_PREPARE_SCRIPT);
@@ -125,7 +127,7 @@ describe("fork (M4-013a)", () => {
     const restore = forkPort.restoreBackup.bind(forkPort);
     let n = 0;
     forkPort.restoreBackup = async (h, dir) => {
-      if (++n === 2) throw new Error("restore failed");
+      if (++n === FORK_DIRS.length) throw new Error("restore failed");
       return restore(h, dir);
     };
     expect(err(await fork.start({ image: IMG, forkFrom: "org_a:ws_src" })).code).toBe("internal");
