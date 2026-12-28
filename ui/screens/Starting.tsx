@@ -6,6 +6,7 @@
 // who went on to another page is left there: the home's box says the same.
 
 import { cleanup, effect, signal, Storage, Text, untracked, View } from "nsh";
+import { titleFrom } from "../detours";
 import { lasted } from "../progress";
 import { Button, isWide, Meta, PaneBody, PaneHeader, Transcript } from "../components";
 import { type AgentId, agentLabel, agentSignins, createWorkspace, DEFAULT_AGENT, type SigninKind, startedNote, type WorkspaceBody } from "../hub";
@@ -38,7 +39,7 @@ export async function launch(
   let form = formOf();
   const at = Date.now();
   const files = draft.files.list().map((f) => f.name);
-  launching.set({ prompt: form.prompt.trim(), files, agent: form.agent || DEFAULT_AGENT, title: form.name.trim() || nameFrom(form.prompt), at, step: draft.files.uploading() ? "files" : "copy" });
+  launching.set({ prompt: form.prompt.trim(), files, agent: form.agent || DEFAULT_AGENT, title: form.name.trim() || titleFrom(form.prompt) || nameFrom(form.prompt), at, step: draft.files.uploading() ? "files" : "copy" });
   /** Still this start: the person may have gone back to change it. */
   const mine = () => launching()?.at === at;
   const watched = () => page().name === "starting";
