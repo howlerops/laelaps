@@ -187,7 +187,7 @@ export function useSignins(back: SigninBack, onRepos?: (repos: RepoList) => void
       if (back === "new-workspace") await draft.files.settled();
       if (back === "new-workspace") await Storage.setItem(DRAFT_KEY, writeDraft(formOf(), Date.now()));
       try {
-        await startGithub(hub() ?? "", true, { selectAccount: accounts().length > 0, back: typeof back === "object" ? "computer" : back });
+        await startGithub(hub() ?? "", true, { selectAccount: accounts().length > 0, back: typeof back === "object" || back === "starting" ? "computer" : back });
       } catch (error) {
         await Storage.removeItem(DRAFT_KEY);
         if (alive) linkNote.set(githubFailure(error));

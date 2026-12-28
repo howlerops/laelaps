@@ -45,12 +45,14 @@ const story = async (machine: { machine_id: string; credential: string }) => {
   const app = await open(APP, { storage: storage(await session()), network: "live", width: 1440, height: 900 });
   await pressWhenThere(app, "id:ideas-open");
   const title = unique("Talk it, then build it");
-  await app.waitFor("id:idea-title-new");
-  await app.type("id:idea-title-new", title);
+  // What is typed goes to Teumi by itself: it writes the page, after the yes it needs here, and asks.
+  await app.waitFor("id:idea-new");
+  await app.type("id:idea-new", `${title}\nYou say it out loud.`);
   await app.press("id:idea-start");
-  await app.waitFor("id:idea-text-edit", { timeout: 30000 });
-  await app.type("id:idea-text-edit", "You say it out loud.");
-  await app.press("id:idea-save");
+  await app.waitFor("text:Let Teumi update the page?", { timeout: 60000 });
+  expect(app.shows("id:idea-body")).toBe(false);
+  await app.press("text:/^Yes, this once$/");
+  await says(app, "It's on the page. Who is it for: you, or a whole team?");
   await app.waitFor("id:idea-text", { timeout: 30000 });
   const idea = (await read("/v1/ideas")).ideas.find((i: any) => i.title === title);
 
@@ -79,14 +81,14 @@ const story = async (machine: { machine_id: string; credential: string }) => {
     await app.press("id:ask-send");
   };
   await ask("Who is it for?");
-  await says(app, "Question 2, version 2, no change. Tools: idea_read, idea_read_talk, idea_save_page, idea_save_thoughts", 60000);
+  await says(app, "Question 3, version 2, no change. Tools: idea_read, idea_read_talk, idea_save_page, idea_save_thoughts", 60000);
   await ask("And what then?");
-  await says(app, "Question 3, version 2, no change.");
+  await says(app, "Question 4, version 2, no change.");
   // Somebody changes the page meanwhile: the next question has the newest words.
   const theirs = await owner("POST", `/v1/ideas/${idea.id}/versions`, { base: 2, title, body: "You say it out loud. It listens." });
   expect(theirs.status).toBe(200);
   await ask("Still the same?");
-  await says(app, "Question 4, version 3, with the page.");
+  await says(app, "Question 5, version 3, with the page.");
 
   // It asks before it changes the page, and nothing changes until the yes.
   await ask("Add a line: It keeps your words.");

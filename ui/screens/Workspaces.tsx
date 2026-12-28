@@ -35,7 +35,7 @@ import {
 import { age, workspacePresence } from "../status";
 import { cloud, computer, go, isAdmin, workspaceNote } from "../store";
 import { AgentPicker } from "./NewTask";
-import { copyName, mayCopy, openCopy, openForm } from "./draft";
+import { copyName, mayCopy, openBox, openCopy } from "./draft";
 import { failure } from "./signins";
 
 const POLL_MS = 5000;
@@ -85,7 +85,7 @@ export function Workspaces() {
         onBack={() => go({ name: "computer" })}
         actions={
           <If when={isAdmin()}>
-            <Button testID="workspace-new" size="sm" label="New task" onPress={openForm} />
+            <Button testID="workspace-new" size="sm" label="New task" onPress={openBox} />
           </If>
         }
       />

@@ -39,6 +39,21 @@ const TEUMI: &str = "teumi:";
 const TEUMI_MIN: [u32; 3] = [0, 1, 19];
 /// What pressing "Split into thoughts" says in the conversation; which talk is in the hub's part.
 const SPLIT: &str = "Split this talk into thoughts";
+/// What Teumi does with the words an idea was started with, or with a page that has nothing on it yet
+/// (IDEA-040): it goes at once, and what is unclear becomes one question at a time.
+pub const START: &str = "\nThis is the start of the idea, and they expect you to get going: don't ask \
+    whether to, and don't explain how this works.\n\
+    - When what they said is clear enough to go on, first read the page with idea_read, then save it \
+    with idea_save_page: a title of 2 to 6 words, and a short page that tells somebody else what the \
+    idea is. Use their words, put slips of typing right, and leave out nothing they said. Don't invent: \
+    what you had to assume goes in one short list at the end, under the heading Guesses.\n\
+    - Then answer in a sentence or two, and ask the one question whose answer would change the idea the \
+    most, with two or three likely answers to choose from.\n\
+    - When their words could mean two different ideas, ask which one first, in the same way, and save \
+    the page after the answer.\n\
+    - Go on like that, one question at a time and only what changes the result, and put what is settled \
+    on the page. When they say to just decide, decide, and say in a line what you chose. Stop asking \
+    when nothing important is open.\n";
 /// How the part that the hub adds to a question begins; `ui/transcript.ts` folds it by this.
 pub const MARK: &str = "[Added by Laelaps: ";
 
@@ -259,7 +274,7 @@ fn no_computer(message: &str) -> ApiError {
 }
 
 impl<D: Db> Writer<'_, D> {
-    /// `POST /v1/ideas/{id}/ask` `{text, files?, machine_id?, fresh?}`, or `{split: talk_id}` for its
+    /// `POST /v1/ideas/{id}/ask` `{text, files?, machine_id?, fresh?, start?}`, or `{split: talk_id}` for its
     /// thoughts: sends a question to the person's task about this idea, and starts that task when there
     /// is none, or `fresh` asks for a new one. Sent again with the same key, a question is asked once.
     ///
@@ -309,7 +324,8 @@ impl<D: Db> Writer<'_, D> {
             given => files::prompt_parts(self.db, &links()?, id, given).await?,
         };
         let wanted = body.get("machine_id").and_then(Value::as_str);
-        let fresh = body.get("fresh").and_then(Value::as_bool).unwrap_or(false);
+        let flag = |name: &str| body.get(name).and_then(Value::as_bool).unwrap_or(false);
+        let (fresh, start) = (flag("fresh"), flag("start"));
         let person = (self.caller.org_id.as_str(), self.caller.user_id.as_str());
         let (org, user) = person;
         let task_id = derived("tk", &["idea-ask", org, user, id, key]);
@@ -325,6 +341,9 @@ impl<D: Db> Writer<'_, D> {
             // A conversation can be older than its last "Show me", or have lost its beginning.
             if first || shows(question) {
                 along.push_str(SKETCH_GUIDE);
+            }
+            if start {
+                along.push_str(START);
             }
             if let Some(talk) = &split {
                 along.push_str(&split_task(str_of(talk, "id"), str_of(talk, "title")));

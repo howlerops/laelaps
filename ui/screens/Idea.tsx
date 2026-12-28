@@ -100,7 +100,9 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
   const idea = signal<IdeaRow | null>(null);
   const talks = signal<Talk[]>([]);
   const gone = signal("");
-  const at = signal<At>({ name: props.ask && !roomForPanel() ? "ask" : "page" });
+  const at = signal<At>({ name: (props.ask || props.fresh) && !roomForPanel() ? "ask" : "page" });
+  /** Just started: the conversation is the whole screen until there is a page to look at beside it. */
+  const talking = signal(!!props.fresh);
   const asking = signal<Asking | null>(null);
   const busy = signal(false);
   const note = signal("");
@@ -150,6 +152,7 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
       const had = untracked(idea);
       // The same version again changes nothing on the page: a selection and the scroll stay.
       if (!had || had.version_id !== now.version_id || had.version !== now.version) idea.set(now);
+      if (now.version > 1) talking.set(false);
     } catch (error) {
       if (!alive) return;
       if (error instanceof ApiError && error.status === 404) gone.set(ideaFailure(error));
@@ -173,6 +176,7 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
   const write = () => {
     const now = untracked(idea);
     if (!now) return;
+    talking.set(false);
     note.set("");
     draft.set({ base: now.version, title: now.title, body: now.body ?? "" });
   };
@@ -224,12 +228,11 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
     const kept = await pages.take();
     if (!alive) return;
     if (kept) {
+      talking.set(false);
       draft.set(kept);
       note.set("Here is what you were writing. It isn't saved yet.");
     }
     await look();
-    const now = untracked(idea);
-    if (!kept && props.fresh && now && !now.body) write();
     void readTalks().catch(() => {});
   })();
   const stopWriting = () => {
@@ -442,6 +445,8 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
   };
   /** The conversation is beside the page where there is room, and then never in its place. */
   const view = () => (at().name === "ask" && roomForPanel() ? "page" : at().name);
+  /** A started idea with nothing but its first words: the conversation has the screen. */
+  const alone = () => talking() && roomForPanel() && !gone() && at().name === "page";
   /** How the page stands: read, being written, or two wordings to pick from. */
   const mode = computed(() => (theirs() && draft() ? "second" : draft() ? "write" : "read"));
   /** Said while a person writes over a version that is not the newest any more. */
@@ -475,9 +480,16 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
         subtitle={under()}
         onBack={back}
         actions={
+          <>
+          <If when={at().name === "ask" && !roomForPanel() && !!idea()}>
+            <Button testID="ask-page" action="see-page" size="sm" variant="secondary" label="The page" onPress={() => open({ name: "page" })} />
+          </If>
           <If when={at().name === "page" && !!idea()}>
             <Offer action="earlier-wordings" run={() => open({ name: "wordings" })} />
             <Offer action="delete-idea" run={askIdea} />
+            <If when={talking() && roomForPanel()}>
+              <Button testID="idea-page-show" action="see-page" size="sm" variant="secondary" label="The page" onPress={() => talking.set(false)} />
+            </If>
             <Menu
               placement="bottom"
               align="end"
@@ -498,10 +510,12 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
               </MenuItem>
             </Menu>
           </If>
+          </>
         }
       />
       <RecordBar id={props.id} />
       <View class="flex-1 flex-row">
+        <If when={!alone()}>
         <View class="flex-1">
           <If when={!!gone() && !idea()}>
             <PaneBody>
@@ -551,7 +565,7 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
               </If>
               <If when={mode() === "read"}>
                 <LastChange idea={idea()!} onOpen={(id) => open({ name: "wording", id })} onBack={undone} />
-                <Page idea={idea()!} note={note()} onWrite={write} />
+                <Page idea={idea()!} note={note()} onWrite={write} onDraft={() => hand({ say: "Draft the page for me", start: true })} />
               </If>
               <Sketches idea={props.id} sketches={sketches()} onShow={() => hand({ say: "Show me" })} onChanged={() => void readTalks().catch(() => {})} onDelete={askSketch} />
               <Thoughts idea={props.id} thoughts={thoughts()} onAsk={(t) => hand({ about: t.words.replace(/\s+/g, " ") })} onOff={(t) => void goOffOn(t)} onOpen={(t) => open({ name: "talk", id: t.talk_id })} onDelete={askThought} />
@@ -579,9 +593,12 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
             </View>
           </If>
         </View>
+        </If>
         <If when={!!idea() && roomForPanel()}>
-          <View class="w-96 shrink-0 border-l border-border">
-            <Ask idea={idea()!} near={detours()} onChanged={changed} />
+          <View class={alone() ? "flex-1" : "w-96 shrink-0 border-l border-border"}>
+            <View class={alone() ? "w-full max-w-[720px] flex-1 self-center" : "flex-1"}>
+              <Ask idea={idea()!} near={detours()} onChanged={changed} />
+            </View>
           </View>
         </If>
       </View>
@@ -597,19 +614,24 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
 }
 
 /** The page as it reads. */
-function Page(props: { idea: IdeaRow; note: string; onWrite: () => void }) {
+function Page(props: { idea: IdeaRow; note: string; onWrite: () => void; onDraft: () => void }) {
   return (
     <View class="gap-4">
       <If when={!!props.idea.body?.trim()}>
         <Reading testID="idea-text" text={props.idea.body ?? ""} />
       </If>
       <If when={!props.idea.body?.trim()}>
-        <Note testID="idea-blank">Nothing is written yet.</Note>
+        <Note testID="idea-blank">Nothing is written yet. Teumi can start it from the title and what's below, and asks you what it needs to know.</Note>
       </If>
       <If when={props.note}>
         <Meta testID="idea-note">{props.note}</Meta>
       </If>
-      <Button testID="idea-write" action="edit-page" size={isWide() ? "md" : "lg"} class="self-start" label={props.idea.body?.trim() ? "Edit the page" : "Write the page"} onPress={props.onWrite} />
+      <View class="flex-row flex-wrap gap-2">
+        <If when={!props.idea.body?.trim()}>
+          <Button testID="idea-draft" action="draft-page" variant="primary" size={isWide() ? "md" : "lg"} label="Draft it for me" onPress={props.onDraft} />
+        </If>
+        <Button testID="idea-write" action="edit-page" variant={props.idea.body?.trim() ? "secondary" : "ghost"} size={isWide() ? "md" : "lg"} label={props.idea.body?.trim() ? "Edit the page" : "Write it myself"} onPress={props.onWrite} />
+      </View>
     </View>
   );
 }

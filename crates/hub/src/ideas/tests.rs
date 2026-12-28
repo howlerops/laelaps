@@ -1974,6 +1974,25 @@ fn a_deleted_sketch_is_gone_for_good() {
 }
 
 #[test]
+fn the_words_an_idea_starts_with_tell_the_agent_to_get_going() {
+    let w = World::new();
+    let tasks = Tasks::default();
+    computer(&w, &w.ann, "mch_1", "online", "\"teumi\"");
+    let told = |key: &str, body: Value| {
+        ask(&w, &tasks, &w.ann, key, body).expect("ask");
+        let (question, along) = parts(&tasks.take()[0]);
+        assert_eq!(question, "It keeps your words.");
+        along.ends_with(ask::START)
+    };
+    let text = "It keeps your words.";
+    assert!(told("idk_1", json!({ "text": text, "start": true })));
+    // Only when the app says that these are the first words, and in any conversation that they come in.
+    assert!(!told("idk_2", json!({ "text": text })));
+    assert!(!told("idk_3", json!({ "text": text, "start": "yes" })));
+    assert!(told("idk_4", json!({ "text": text, "start": true })));
+}
+
+#[test]
 fn how_to_build_a_sketch_comes_with_the_question() {
     let w = World::new();
     let tasks = Tasks::default();

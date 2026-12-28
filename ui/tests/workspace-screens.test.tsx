@@ -46,6 +46,8 @@ const network = (extra: Record<string, Stub> = {}): Record<string, Stub> => ({
 });
 const storage = { "sm.hub": HUB, "sm.session": SESSION };
 const wide = (extra: Record<string, Stub | ((r: Req) => Stub)> = {}) => ({ storage, network: network(extra as Record<string, Stub>), width: 1440, height: 900 });
+/** Nobody's copy names a repo: the box has none to start with. */
+const noRepos = { [`GET ${HUB}/v1/workspaces`]: { body: { workspaces: [{ ...copy, repos: [] }, home] } } };
 const phone = (extra: Record<string, Stub | ((r: Req) => Stub)> = {}) => ({ ...wide(extra), width: 390, height: 844 });
 /** What a sign-in row says (M7-012c): "Claude: Connected", "ChatGPT: Not connected"… */
 const signinState = (app: { accessibility(q: string): { label?: string | null } | null | undefined }, kind: string) => app.accessibility(`id:signin-${kind}-state`)?.label;
@@ -120,7 +122,7 @@ test("a running workspace offers the sign-in programs; one opens the terminal wi
 
 test("New task sends the repos, the task and the sign-in, then opens the task", async () => {
   const created = { status: 201, body: { workspace: made, runner: {}, thread_id: "th_new", task_id: "tk_1" } };
-  const app = await open("../App.tsx", wide({ [`POST ${HUB}/v1/workspaces`]: created }));
+  const app = await open("../App.tsx", wide({ ...noRepos, [`POST ${HUB}/v1/workspaces`]: created }));
   await toNewTask(app);
     // The sign-in the other workspaces copy is used, and it holds the Claude sign-in; with one
   // place to take sign-ins from, there is no chooser.
@@ -156,7 +158,7 @@ test("a full account queues the workspace, and its page says its place", async (
   const queued = { status: 429, body: { error: "queued", message: "the account's container limits are reached", position: 2, workspace: waiting } };
   const app = await open("../App.tsx", {
     storage,
-    network: network({ [`POST ${HUB}/v1/workspaces`]: queued, [`GET ${HUB}/v1/workspaces/ws_new`]: { body: waiting } }),
+    network: network({ ...(noRepos as Record<string, Stub>), [`POST ${HUB}/v1/workspaces`]: queued, [`GET ${HUB}/v1/workspaces/ws_new`]: { body: waiting } }),
   });
   await toNewTask(app);
     await signinSays(app, "claude", "Claude: Connected");
@@ -413,35 +415,82 @@ test("the full form opens with what is in the box, and going back keeps it", asy
   expect(sentBody(app)).toEqual({ ...TASK, task: { prompt: "Fix the footer", agent: "claude-code", ...(picking ? { files: [part] } : {}) } });
 });
 
-test("with no repo known, the home's words wait on New task, and nothing is sent", async () => {
-  const app = await open("../App.tsx", phone());
+test("with no repo known, the task's own page asks which, and a press goes on", async () => {
+  const known = { body: { accounts: [], installations: [], repos: ["app", "api"].map((name) => ({ repo: `acme/${name}`, owner: "acme", name, account_login: "ada", private: true, default_branch: "main", push: true })), install_url: null, master_key: true, truncated: false } };
+  const app = await open("../App.tsx", phone({ ...noRepos, [`GET ${HUB}/v1/github/repos`]: known, [`POST ${HUB}/v1/workspaces`]: started }));
   await app.type("id:home-prompt", "Fix the footer");
   await app.press("id:home-start");
-  await app.waitFor("id:repo-1");
-  await app.waitFor("text:Choose a repo first, or press Start to go without one.");
-  await signinSays(app, "claude", "Claude: Connected");
-  expect(posts(app, "/v1/workspaces").length).toBe(0);
-});
-
-test("with no sign-in for the agent, the box says so and Start opens New task on it", async () => {
-  // home holds Claude's sign-in only, and the last task here ran Codex.
-  const last = JSON.stringify({ repo: "acme/site", branch: "main", agent: "codex", claudeKey: false });
-  const app = await open("../App.tsx", { ...phone(), storage: { ...storage, "laelaps.tasks.last": last } });
-  await app.waitFor("text:Codex needs your ChatGPT sign-in. Start asks for it.");
-  await app.type("id:home-prompt", "Fix the footer");
-  await app.press("id:home-start");
-  await app.waitFor("id:agent-signin-go");
+  await app.waitFor("text:Which repo is this about?");
+  expect(app.shows("id:new-workspace-page")).toBe(false);
   await app.waitFor("text:Fix the footer");
   expect(posts(app, "/v1/workspaces").length).toBe(0);
+  await app.press("id:starting-repo-acme-api");
+  await app.waitFor("id:standing");
+  expect(sentBody(app)).toEqual({ ...TASK, repos: [{ repo: "acme/api", branch: "main" }] });
 });
 
-test("a start from the box that is refused opens New task with the words and why", async () => {
+test("the words can be changed while the page asks, and nothing was sent", async () => {
+  const app = await open("../App.tsx", phone(noRepos));
+  await app.type("id:home-prompt", "Fix the footer");
+  await app.press("id:home-start");
+  await app.waitFor("id:starting-repo");
+  await app.press("id:starting-change");
+  await app.waitFor("id:home-prompt");
+  expect(app.value("id:home-prompt")).toBe("Fix the footer");
+  expect(posts(app, "/v1/workspaces").length).toBe(0);
+});
+
+test("on a device with no task yet, the box has the repo of the newest one", async () => {
+  const older = { ...copy, workspace_id: "ws_old", repos: [{ repo: "acme/old" }], created_at: "2026-12-01T00:00:00Z" };
+  const newer = { ...copy, created_at: "2026-12-20T00:00:00Z" };
+  const app = await open("../App.tsx", phone({ [`GET ${HUB}/v1/workspaces`]: { body: { workspaces: [older, newer, home] } } }));
+  await app.waitUntil(() => app.accessibility("id:task-options")?.label === "Repo: acme/site. Change");
+});
+
+test("a sign-in that is missing is asked for on the task's page, and the same task goes on after it", async () => {
+  // home holds Claude's sign-in only, and the last task here ran Codex.
+  let there = false;
+  const last = JSON.stringify({ repo: "acme/site", branch: "main", agent: "codex", claudeKey: false });
+  const reaches = { ...home, egress: [...CLAUDE, "api.openai.com", "auth.openai.com", "chatgpt.com"] };
+  const app = await open("../App.tsx", {
+    ...phone({
+      [`GET ${HUB}/v1/workspaces`]: { body: { workspaces: [reaches] } },
+      [`GET ${HUB}/v1/workspaces/ws_home/signins`]: () => ({ body: { claude: true, chatgpt: there, checked_at: 1 } }),
+      [`POST ${HUB}/v1/workspaces`]: started,
+    }),
+    storage: { ...storage, "laelaps.tasks.last": last },
+  });
+  await app.waitFor("text:Codex needs your ChatGPT sign-in. You're asked for it when you start.");
+  await app.type("id:home-prompt", "Fix the footer");
+  await app.press("id:home-start");
+  await app.waitFor("id:starting-signin-go");
+  await app.waitFor("text:Fix the footer");
+  expect(posts(app, "/v1/workspaces").length).toBe(0);
+  await app.press("id:starting-signin-go");
+  await app.waitFor("id:terminal-page-codex-login");
+  there = true;
+  await app.press("id:back");
+  await app.waitFor("id:standing");
+  expect(posts(app, "/v1/workspaces").length).toBe(1);
+  expect(sentBody(app)).toEqual({ ...TASK, task: { prompt: "Fix the footer", agent: "codex" } });
+});
+
+test("a start from the box that is refused comes back to it, with the words and why", async () => {
   const app = await boxOn(phone, { [`POST ${HUB}/v1/workspaces`]: { status: 400, body: { error: "invalid_request", message: "the repo acme/site is not one this account can reach" } } });
   await app.type("id:home-prompt", "Fix the footer");
   await app.press("id:home-start");
-  await app.waitFor("id:new-workspace-message");
-  await app.waitFor("text:Fix the footer");
-  expect(app.accessibility("id:row-repo-1")?.label).toBe("Repo: acme/site");
+  await app.waitFor("id:task-problem");
+  expect(app.value("id:home-prompt")).toBe("Fix the footer");
+  expect(app.accessibility("id:task-options")?.label).toBe("Repo: acme/site. Change");
+});
+
+test("New task is the box, ready to type in, and never a form", async () => {
+  const app = await open("../App.tsx", wide());
+  await app.press("id:computer-open");
+  await app.waitFor("id:computer-page");
+  await app.press("id:new-task");
+  await app.waitFor("id:home-prompt");
+  expect(app.shows("id:new-workspace-page")).toBe(false);
 });
 
 test("a slash command after other words gets a one-line hint; one at the start does not", async () => {
@@ -455,7 +504,7 @@ test("a slash command after other words gets a one-line hint; one at the start d
 
 test("a refused start comes back to the form as it was, with why", async () => {
   const refused = { status: 400, body: { error: "invalid_request", message: "the repo acme/site is not one this account can reach" } };
-  const app = await open("../App.tsx", phone({ [`POST ${HUB}/v1/workspaces`]: refused }));
+  const app = await open("../App.tsx", phone({ ...noRepos, [`POST ${HUB}/v1/workspaces`]: refused }));
   await toNewTask(app);
   await signinSays(app, "claude", "Claude: Connected");
   await typeIn(app, "repo-1", "acme/site");
@@ -689,7 +738,7 @@ test("any agent's workspace reaches both Claude's and OpenAI's hosts, and names 
   const created = { status: 201, body: { workspace: made, runner: {} } };
   const app = await open(
     "../App.tsx",
-    wide({ [`POST ${HUB}/v1/workspaces`]: created, [`GET ${HUB}/v1/workspaces/ws_home/signins`]: { body: { claude: true, chatgpt: true, checked_at: 1 } } }),
+    wide({ ...noRepos, [`POST ${HUB}/v1/workspaces`]: created, [`GET ${HUB}/v1/workspaces/ws_home/signins`]: { body: { claude: true, chatgpt: true, checked_at: 1 } } }),
   );
   await toNewTask(app);
   await signinSays(app, "chatgpt", "ChatGPT: Connected");
@@ -856,6 +905,7 @@ const ghList = {
 };
 const pickerNetwork = (extra: Record<string, Stub> = {}) =>
   wide({
+    ...noRepos,
     [`GET ${HUB}/v1/github/repos`]: { body: ghList },
     [`GET ${HUB}/v1/github/branches?repo=acme%2Fapp`]: { body: { repo: "acme/app", account_login: "ann-work", default_branch: "main", branches: ["main", "dev", "release"], truncated: false } },
     ...extra,
@@ -896,7 +946,7 @@ test("New task: install the app elsewhere, or add an org's repos, on GitHub", as
 });
 
 test("New task with no GitHub account says to connect one, and where that works", async () => {
-  const app = await open("../App.tsx", wide());
+  const app = await open("../App.tsx", wide(noRepos));
   await toNewTask(app);
   await app.waitFor("text:Connect GitHub to choose from your repos, or type owner/name.");
   await reveal(app, "github-link-off");
@@ -905,7 +955,7 @@ test("New task with no GitHub account says to connect one, and where that works"
 
 test("a hub without the repo list still takes a typed repo", async () => {
   const created = { status: 201, body: { workspace: made, runner: {} } };
-  const app = await open("../App.tsx", wide({ [`GET ${HUB}/v1/github/repos`]: { status: 404, body: { error: "not_found", message: "no route" } }, [`POST ${HUB}/v1/workspaces`]: created }));
+  const app = await open("../App.tsx", wide({ ...noRepos, [`GET ${HUB}/v1/github/repos`]: { status: 404, body: { error: "not_found", message: "no route" } }, [`POST ${HUB}/v1/workspaces`]: created }));
   await toNewTask(app);
   await app.waitFor("text:This hub cannot list GitHub repos yet. Type owner/name.");
   await typeIn(app, "workspace-name", "footer");
@@ -924,6 +974,7 @@ const keyBinding = { host: "api.anthropic.com", paths: ["/v1/*"], header: "x-api
 const keyHub = (savedAtFirst: boolean) => {
   let saved = savedAtFirst;
   return {
+    ...noRepos,
     [`GET ${HUB}/v1/secrets`]: () => ({ body: { secrets: saved ? [savedKey] : [] } }),
     [`PUT ${HUB}/v1/secrets/anthropic-key`]: () => {
       saved = true;

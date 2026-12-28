@@ -4,8 +4,8 @@
 import { cleanup, signal, Text, View } from "nsh";
 import { Checkbox, Input } from "nsh/base";
 import { Button, isWide, Icon, Meta, Note, PaneBody, RowButton, SectionLabel, toast } from "../components";
-import { bringBack, type Detour, detourFailure, type DetourState, goOff, partsOf, settleDetour } from "../detours";
-import { ago, type Idea, newKey, TITLE_MAX, whoOf } from "../ideas";
+import { bringBack, type Detour, detourFailure, type DetourState, goOff, partsOf, settleDetour, titleFrom } from "../detours";
+import { ago, type Idea, keepFirst, newKey, START_MAX, whoOf } from "../ideas";
 import { go } from "../store";
 import { Reading } from "./Idea";
 
@@ -37,13 +37,14 @@ export function Detours(props: { idea: string; detours: Detour[] }) {
   const open = () => props.detours.filter((d) => d.state === "open");
   const over = () => props.detours.filter((d) => d.state !== "open");
   const start = async () => {
-    const words = title().trim().replace(/\s+/g, " ");
+    const words = title().trim();
     if (!words || busy()) return;
-    if (words.length > TITLE_MAX) return note.set(`Keep it under ${TITLE_MAX} characters. The rest goes on its page.`);
+    if (words.length > START_MAX) return note.set("That's too much to start with. Start with the heart of it.");
     busy.set(true);
     note.set("");
     try {
-      const made = await goOff(props.idea, words, key);
+      const made = await goOff(props.idea, titleFrom(words), key, { said: words });
+      await keepFirst(made.id, words);
       if (here()) go({ name: "idea", id: made.id, fresh: true });
     } catch (error) {
       note.set(detourFailure(error));

@@ -1,15 +1,18 @@
 // A task on its way (M7-012e): the page Start opens at once, from the home's box or from New task,
 // while its files go up, the hub makes the task's cloud copy, copies the sign-ins in and starts the
 // agent. It reads like the task's own page (the words, then the steps) and turns into it as soon as the
-// hub answers. If the start fails, New task comes back with the form as it was and the reason above
-// Start. A person who went on to another page is left there: the home's box says the same.
+// hub answers. When something is missing, a repo or a sign-in, it asks for that one thing and goes on by
+// itself. If the start fails, the box or the form it came from is back as it was, with the reason. A person
+// who went on to another page is left there: the home's box says the same.
 
-import { cleanup, signal, Storage, Text, View } from "nsh";
+import { cleanup, effect, signal, Storage, Text, untracked, View } from "nsh";
 import { lasted } from "../progress";
-import { Button, PaneBody, PaneHeader, Transcript } from "../components";
-import { agentLabel, createWorkspace, DEFAULT_AGENT, startedNote, type WorkspaceBody } from "../hub";
+import { Button, isWide, Meta, PaneBody, PaneHeader, Transcript } from "../components";
+import { type AgentId, agentLabel, agentSignins, createWorkspace, DEFAULT_AGENT, type SigninKind, startedNote, type WorkspaceBody } from "../hub";
 import { go, LAST_LOGIN_KEY, page, refresh, refreshCloud, workspaceNote } from "../store";
 import { draft, formOf, keepLastTask, type Launching, launchError, launching, nameFrom, resetForm } from "./draft";
+import { KIND_NAME, SigninButton, SigninNotes, useSignins } from "./signins";
+import { pickRepo, repos } from "./TaskBox";
 import { GettingReady } from "./Session";
 
 /** How long a start may take here before the page says it is slow (M7-018). */
@@ -21,13 +24,18 @@ const UPLOAD_LIMIT_MS = 180_000;
 export class StartProblem extends Error {}
 
 /** Starts the form's task and shows its page at once: waits for its files, makes the request with
- * `build` (which may say what it is on) and sends the create; `onFail` reads the hub's refusal. */
-export async function launch(build: (on: (step: Launching["step"]) => void) => WorkspaceBody | Promise<WorkspaceBody>, onFail: (error: unknown) => string): Promise<void> {
+ * `build` (which may say what it is on, and `ask` the person for what is missing) and sends the create;
+ * `onFail` reads the hub's refusal, which is said on `from`, the page it was started on. */
+export async function launch(
+  build: (on: (step: Launching["step"]) => void, ask: (what: NonNullable<Launching["asks"]>) => Promise<void>) => WorkspaceBody | Promise<WorkspaceBody>,
+  onFail: (error: unknown) => string,
+  from: "home" | "new-workspace" = "new-workspace",
+): Promise<void> {
   // A second tap while one start is on its way makes no second task (M7-018).
   if (launching()) return;
   launchError.set("");
   // The form stays for the way back; it is cleared once the task is there.
-  const form = formOf();
+  let form = formOf();
   const at = Date.now();
   const files = draft.files.list().map((f) => f.name);
   launching.set({ prompt: form.prompt.trim(), files, agent: form.agent || DEFAULT_AGENT, title: form.name.trim() || nameFrom(form.prompt), at, step: draft.files.uploading() ? "files" : "copy" });
@@ -37,6 +45,14 @@ export async function launch(build: (on: (step: Launching["step"]) => void) => W
   const on = (step: Launching["step"]) => {
     if (mine()) launching.set({ ...launching()!, step });
   };
+  const ask = (asks: NonNullable<Launching["asks"]>) =>
+    new Promise<void>((done) => {
+      if (mine()) launching.set({ ...launching()!, asks, answer: done });
+    }).then(() => {
+      if (!mine()) return;
+      const { asks: _asks, answer: _answer, ...on } = launching()!;
+      launching.set(on);
+    });
   go({ name: "starting" });
   const back = (text: string) => {
     if (!mine()) return;
@@ -44,7 +60,7 @@ export async function launch(build: (on: (step: Launching["step"]) => void) => W
     launchError.set(text);
     launching.set(null);
     if (!here) return;
-    go({ name: "new-workspace" });
+    go({ name: from });
   };
   try {
     if (files.length > 0) {
@@ -56,8 +72,9 @@ export async function launch(build: (on: (step: Launching["step"]) => void) => W
       const failed = draft.files.failed()[0];
       if (failed) return back(`${failed.name} didn't upload. Remove it or attach it again.`);
     }
-    const body = await build(on);
+    const body = await build(on, ask);
     if (!mine()) return;
+    form = formOf();
     if (body.task && files.length > 0) body.task.files = draft.files.ready();
     on("copy");
     const result = await createWorkspace(body);
@@ -82,6 +99,47 @@ export async function launch(build: (on: (step: Launching["step"]) => void) => W
   }
 }
 
+/** The one question before a first task: a press answers it, and the task goes on. */
+function WhichRepo(props: { onPick: (repo: string) => void }) {
+  return (
+    <View testID="starting-repo" class="gap-3 rounded-md border-2 border-attention p-4">
+      <Text class="text-body font-semibold text-foreground max-wide:text-input">Which repo is this about?</Text>
+      <View class="flex-row flex-wrap gap-2">
+        <Each of={repos()} key={(r) => r}>
+          {(r) => <Button testID={`starting-repo-${r().replace("/", "-")}`} size={isWide() ? "sm" : "md"} label={r()} onPress={() => props.onPick(r())} />}
+        </Each>
+        <Button testID="starting-repo-none" size={isWide() ? "sm" : "md"} label="None, start from scratch" onPress={() => props.onPick("")} />
+        <Button testID="starting-repo-other" variant="ghost" size={isWide() ? "sm" : "md"} label="Another one…" onPress={() => (launching.set(null), go({ name: "new-workspace" }))} />
+      </View>
+    </View>
+  );
+}
+
+/** A sign-in that is missing: made here, or found meanwhile, the task goes on with it. */
+function NeedsSignin(props: { agent: AgentId; onReady: (from: string) => void }) {
+  const s = useSignins("starting");
+  const kinds = () => agentSignins(props.agent);
+  const first = (): SigninKind => (kinds().includes("claude") ? "claude" : kinds()[0]!);
+  const checking = () => kinds().some((kind) => s.stateOf(kind) === "checking");
+  effect(() => {
+    const from = kinds().some((kind) => s.stateOf(kind) === "on") ? s.source() : "";
+    if (from) untracked(() => props.onReady(from));
+  });
+  return (
+    <View testID="starting-signin" class="gap-3 rounded-md border-2 border-attention p-4">
+      <View class="gap-1">
+        <Text class="text-body font-semibold text-foreground max-wide:text-input">{`${agentLabel(props.agent)} needs your ${kinds().map((kind) => KIND_NAME[kind]).join(" or ")} sign-in`}</Text>
+        <Text class="text-row leading-[1.45] text-muted-foreground">You sign in once. This task starts right after, and every one after it starts signed in.</Text>
+      </View>
+      <If when={checking()}>
+        <Meta>Checking your sign-ins…</Meta>
+      </If>
+      <If when={!checking()}>{() => <SigninButton of={s} kind={first()} testID="starting-signin-go" size={isWide() ? "sm" : "md"} />}</If>
+      <SigninNotes of={s} />
+    </View>
+  );
+}
+
 export function Starting() {
   const task = () => launching();
   const now = signal(Date.now());
@@ -104,7 +162,16 @@ export function Starting() {
       <PaneHeader title={task()?.title || "New task"} onBack={() => go({ name: "home" })} />
       <PaneBody measure="list">
         <Transcript items={items()} running={false} agent={agentLabel(task()?.agent ?? DEFAULT_AGENT)} />
-        <If when={task()}>
+        <If when={task()?.asks === "repo"}>
+          <WhichRepo onPick={(repo) => (pickRepo(repo), task()?.answer?.())} />
+        </If>
+        <If when={task()?.asks === "signin"}>
+          <NeedsSignin agent={task()?.agent ?? DEFAULT_AGENT} onReady={(from) => (draft.loginFrom.set(from), task()?.answer?.())} />
+        </If>
+        <If when={!!task()?.asks}>
+          <Button testID="starting-change" size="sm" variant="ghost" label="Change what I wrote" class="self-start" onPress={() => (launching.set(null), go({ name: "home" }))} />
+        </If>
+        <If when={!!task() && !task()!.asks}>
           <If when={!unsent()}>
             <GettingReady awake={false} connected={false} agent={agentLabel(task()?.agent ?? DEFAULT_AGENT)} />
           </If>
@@ -121,7 +188,7 @@ export function Starting() {
               class="self-start"
               onPress={() => {
                 launching.set(null);
-                            go({ name: "new-workspace" });
+                go({ name: "home" });
               }}
             />
           </If>

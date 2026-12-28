@@ -3,7 +3,7 @@
 // folder on a local host) through these, one layer at a time; ./defaults.ts is what each layer
 // starts from.
 
-import { keymap, setColorScheme, setTheme, signal, Storage, type Theme, untracked, windowSize } from "nsh";
+import { keymap, platform, setColorScheme, setTheme, signal, Storage, type Theme, untracked, windowSize } from "nsh";
 import baseTheme from "../theme.json";
 import { actionKeys, type CommandId, defaultKeys, defaultLayout, defaultSettings, type Keys, type Layout, type Settings } from "./defaults";
 
@@ -37,6 +37,10 @@ export const ownCommands = signal<ReadonlySet<string>>(new Set());
 
 /** A command's keystroke, "" when it has none. */
 export const keyOf = (id: CommandId): string => keys()[id] ?? "";
+
+/** For a box of several lines whose words go somewhere: Return sends them where there is a keyboard, and
+ * Shift+Return is a new line. A phone has the button, and Return stays a new line. */
+export const sends = (run: () => void) => (platform.desktop ? { submitBehavior: "submit" as const, onSubmit: run } : {});
 
 /** A command's keystroke as this platform shows it ("⌘K" on a Mac, browsers on a Mac included;
  * "Ctrl+K" elsewhere); "" when it is unbound. nsh's keymap.label reads the platform, and in a

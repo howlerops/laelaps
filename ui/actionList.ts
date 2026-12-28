@@ -42,6 +42,8 @@ export const ACTIONS = {
   "compare-wording": { label: { "See what changed": "See what this wording changed", "Show the page": "Show this wording's page" }, words: ["diff", "difference"] },
   "delete-wording": { label: "Delete this wording", words: ["remove"] },
   // Teumi
+  "draft-page": { label: "Draft the page for me", words: ["write", "teumi", "fill"], tools: ["idea_save_page"] },
+  "see-page": { label: "See the page", words: ["read", "look"] },
   "ask-teumi": { label: "Ask Teumi about this idea", words: ["chat", "question", "agent"], keys: "/" },
   "send-question": { label: "Send your question", words: ["ask"] },
   "leave-file-out": { label: "Ask without the file", words: ["remove"] },

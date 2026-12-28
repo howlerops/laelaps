@@ -2,11 +2,12 @@
 // top, and at the foot the deleted ones that can still come back. The link to it sits on the home, and
 // only where the hub has ideas on.
 
-import { cleanup, effect, signal, Text, untracked, View } from "nsh";
+import { cleanup, effect, platform, signal, Text, untracked, View } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import { Button, isWide, ListRow, Meta, Note, PaneBody, PaneHeader } from "../components";
-import { bindKey } from "../config/ui";
-import { ago, createIdea, ideaFailure, ideas, ideasError, ideasOn, loadIdeas, loadMoreIdeas, moreIdeas, newKey, TITLE_MAX, whoOf } from "../ideas";
+import { bindKey, sends } from "../config/ui";
+import { titleFrom } from "../detours";
+import { ago, createIdea, ideaFailure, ideas, ideasError, ideasOn, keepFirst, loadIdeas, loadMoreIdeas, moreIdeas, newKey, START_MAX, whoOf } from "../ideas";
 import { go, page } from "../store";
 import { deletedIdeas, deleteIdeaForGood, type Gone, restoreIdea } from "../trash";
 import { Trash } from "./Trash";
@@ -40,7 +41,7 @@ export function IdeasLink() {
 }
 
 export function Ideas() {
-  const title = signal("");
+  const said = signal("");
   const note = signal("");
   const busy = signal(false);
   // One key per idea typed: a press that is tried again never starts two.
@@ -61,10 +62,10 @@ export function Ideas() {
   const timer = setInterval(() => void read(), LIST_MS);
   cleanup(() => clearInterval(timer));
   const start = async () => {
-    const words = title().trim().replace(/\s+/g, " ");
+    const words = said().trim();
     if (!words || busy()) return;
-    if (words.length > TITLE_MAX) {
-      note.set(`Keep it under ${TITLE_MAX} characters. The rest goes on its page.`);
+    if (words.length > START_MAX) {
+      note.set("That's too much to start with. Start with the heart of it, then paste the rest in as a talk.");
       return;
     }
     if (words !== started) key = newKey();
@@ -72,8 +73,10 @@ export function Ideas() {
     busy.set(true);
     note.set("");
     try {
-      const made = await createIdea(words, key);
-      title.set("");
+      // The words are the page until Teumi has made one of them: nothing said is lost on the way.
+      const made = await createIdea(titleFrom(words), words, key);
+      await keepFirst(made.id, words);
+      said.set("");
       void loadIdeas();
       go({ name: "idea", id: made.id, fresh: true });
     } catch (error) {
@@ -87,25 +90,38 @@ export function Ideas() {
       <PaneHeader title="Ideas" onBack={() => go({ name: "home" })} />
       <PaneBody>
         <View class="gap-2">
-          <View class="flex-row items-center gap-1 rounded-md bg-raised py-2 pl-3.5 pr-2">
-            <Text class="w-5 font-mono text-body text-attention">❯</Text>
-            <Input
-              testID="idea-title-new"
-              value={title()}
-              onChange={(e: { value: string }) => title.set(e.value)}
-              onSubmit={() => void start()}
-              placeholder="What's the idea?"
-              accessibilityLabel="What's the idea?"
-              class="h-9 flex-1 text-body text-foreground placeholder:text-muted-foreground max-wide:h-11 max-wide:text-input"
-            />
-            <Button testID="idea-start" action="start-idea" variant="primary" size={isWide() ? "sm" : "md"} label="Start" disabled={busy() || !title().trim()} onPress={() => void start()} />
+          <View class="gap-2 rounded-md bg-raised p-3.5">
+            <View class="flex-row">
+              <Text class="w-6 pt-px font-mono text-body leading-[1.5] text-attention">❯</Text>
+              <Input
+                testID="idea-new"
+                multiline
+                autoFocus={isWide()}
+                value={said()}
+                onChange={(e: { value: string }) => {
+                  said.set(e.value);
+                  note.set("");
+                }}
+                {...sends(() => void start())}
+                placeholder="What's the idea? Say it any way you like."
+                accessibilityLabel="What's the idea?"
+                class="max-h-60 min-h-16 flex-1 text-body leading-[1.5] text-foreground placeholder:text-muted-foreground max-wide:text-input"
+              />
+            </View>
+            <View class="flex-row items-center gap-2">
+              <View class="flex-1" />
+              <If when={platform.desktop}>
+                <Text class="font-mono text-label text-muted-foreground">↩</Text>
+              </If>
+              <Button testID="idea-start" action="start-idea" variant="primary" size={isWide() ? "sm" : "md"} label="Start" disabled={busy() || !said().trim()} onPress={() => void start()} />
+            </View>
           </View>
           <If when={note()}>
             <Meta testID="ideas-note" class="px-1">
               {note()}
             </Meta>
           </If>
-          <Meta class="px-1">A few words are enough. Its page and its talks come after.</Meta>
+          <Meta class="px-1">Teumi takes it from there: it writes the page, and asks you what it needs to know.</Meta>
         </View>
         <If when={ideasError()}>
           <Note testID="ideas-error">{ideasError()}</Note>

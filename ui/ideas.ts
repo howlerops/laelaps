@@ -48,6 +48,8 @@ export type Thought = { id: string; talk_id: string; talk_title: string; words: 
 
 /** Most characters in a title, and most bytes in a page and in a talk (the hub refuses more). */
 export const TITLE_MAX = 200;
+/** What an idea starts with is Teumi's first message too (a question takes 20,000 on the hub). */
+export const START_MAX = 20_000;
 export const PAGE_MAX_BYTES = 256 * 1024;
 export const TALK_MAX_BYTES = 512 * 1024;
 
@@ -176,7 +178,7 @@ export const linkSketch = (id: string, sketch: string, on: boolean) => request<S
 export const deleteSketch = (id: string, sketch: string) => request("DELETE", sketchAt(id, sketch));
 
 /** `key` names one press, so that trying it again after a lost answer makes nothing twice. */
-export const createIdea = (title: string, key: string) => request<Idea>("POST", "/v1/ideas", { body: { title, body: "" }, key });
+export const createIdea = (title: string, body: string, key: string) => request<Idea>("POST", "/v1/ideas", { body: { title, body }, key });
 export const addTalk = (id: string, title: string, body: string, key: string) => request<Talk>("POST", at(id, "/talks"), { body: { title, body }, key });
 
 /** What a save came to: saved, or someone else saved first (`theirs`), and the hub set these words
@@ -206,8 +208,9 @@ export type AskAt = { machine_id: string; login_from?: string; replaces?: string
 export const CLOUD = "cloud";
 
 export const askState = (id: string) => request<AskState>("GET", at(id, "/ask"));
-/** What is asked: a question, with files for Teumi to open, or the thoughts of a talk. */
-export type Question = { text: string; files?: string[] } | { split: string };
+/** What is asked: a question, with files for Teumi to open, or the thoughts of a talk. `start`: the
+ * words the idea was started with, which Teumi makes its title and its page from (IDEA-040). */
+export type Question = { text: string; files?: string[]; start?: true } | { split: string };
 export const askIdea = (id: string, question: Question, key: string, fresh = false, where?: AskAt) =>
   request<{ thread_id: string; task_id: string; computer: Computer }>("POST", at(id, "/ask"), { body: { ...question, ...where, ...(fresh ? { fresh } : {}) }, key });
 
@@ -247,6 +250,30 @@ export type Next = { place: string; fresh: boolean; replaces: string; key: strin
 const next = new Map<string, Next>();
 export const keptNext = (id: string): Next => next.get(typedKey(id)) ?? { place: "", fresh: false, replaces: "", key: "", asked: "" };
 export const keepNext = (id: string, now: Partial<Next>) => void next.set(typedKey(id), { ...keptNext(id), ...now });
+/** The words an idea was started with, until they are with Teumi (IDEA-040). They outlive a trip to a
+ * sign-in, which can reload the app on a phone; after a while they are only typed for the person, so
+ * that opening a page never starts anything on its own. */
+const FIRST_MS = 30 * 60_000;
+const firstKey = (id: string) => `laelaps.idea.first.${session()?.user?.id ?? ""}.${id}`;
+export const keepFirst = (id: string, words: string) => Storage.setItem(firstKey(id), JSON.stringify({ words, at: Date.now() })).catch(() => {});
+export const dropFirst = (id: string) => void Storage.removeItem(firstKey(id)).catch(() => {});
+export async function takeFirst(id: string): Promise<{ words: string; fresh: boolean } | null> {
+  try {
+    const kept = JSON.parse((await Storage.getItem(firstKey(id))) ?? "null");
+    return typeof kept?.words === "string" ? { words: kept.words, fresh: Date.now() - kept.at < FIRST_MS } : null;
+  } catch {
+    return null;
+  }
+}
+/** Where a new conversation goes on this device, once somebody picked: "cloud", a computer's id, or ""
+ * for a computer that is connected, else the cloud. */
+export const askPlace = signal("");
+const PLACE_KEY = "laelaps.ask.place";
+export const loadAskPlace = () => Storage.getItem(PLACE_KEY).then((kept) => askPlace.set(kept ?? ""), () => {});
+export const keepAskPlace = (id: string) => {
+  askPlace.set(id);
+  void Storage.setItem(PLACE_KEY, id).catch(() => {});
+};
 /** A question on its way, for a page that is closed and opened meanwhile: how it reads, whether it goes to
  * the cloud, and in the end null when it went, or what went wrong. */
 export type Going = { shown: string; cloud: boolean; end: Promise<{ error: unknown } | null> };

@@ -80,11 +80,21 @@ export const resetForm = () => {
 };
 
 /** The task being started (screens/Starting): its words, files and agent for its page, and what the
- * start is on: its files going up, the sign-ins being read, or its copy being made. */
-export type Launching = { prompt: string; files: string[]; agent: AgentId; title: string; at: number; step: "files" | "signin" | "copy" };
+ * start is on: its files going up, the sign-ins being read, or its copy being made. `asks`: what the
+ * person has to say first, asked on that page; `answer` goes on with the same task. */
+export type Launching = { prompt: string; files: string[]; agent: AgentId; title: string; at: number; step: "files" | "signin" | "copy"; asks?: "repo" | "signin"; answer?: () => void };
 export const launching = signal<Launching | null>(null);
 /** Why the last start did not go through, said where the form is shown next. */
 export const launchError = signal("");
+
+/** Goes to the box that starts a task: the home's, ready to type in. While a task is starting, that
+ * one's page. Nobody is shown a form for it. */
+export const boxWanted = signal(false);
+export function openBox(): void {
+  if (launching()) return go({ name: "starting" });
+  boxWanted.set(true);
+  go({ name: "home" });
+}
 
 /** Opens New task on the form as it is: what is in the home's box comes along. While a task is
  * starting, that one's page. */
@@ -92,13 +102,13 @@ export function openForm(): void {
   if (launching()) return go({ name: "starting" });
   go({ name: "new-workspace" });
 }
-/** Opens New task with another task's words, repos and agent, for one started again. */
+/** Puts another task's words, repos and agent in the box, for one started again. */
 export function openTaskLike(prompt: string, like: { repos: WorkspaceForm["repos"]; agent: AgentId }): void {
   if (!launching()) {
     resetForm();
     setForm({ ...formOf(), ...like, prompt });
   }
-  openForm();
+  openBox();
 }
 
 // ---- a full copy (M4-013a) ----

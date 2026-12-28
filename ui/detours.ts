@@ -30,8 +30,8 @@ export const listDetours = async (id: string): Promise<Detours> => {
   const found = await request<Partial<Detours>>("GET", at(id, "/detours"));
   return { of: found?.of ?? null, detours: found?.detours ?? [] };
 };
-export const goOff = (id: string, title: string, key: string, from?: { thought: string; words: string }) =>
-  request<Idea>("POST", at(id, "/detours"), { body: { title, body: from ? quote(from.words) : "", ...(from ? { thought: from.thought } : {}) }, key });
+export const goOff = (id: string, title: string, key: string, from?: { thought: string; words: string } | { said: string }) =>
+  request<Idea>("POST", at(id, "/detours"), { body: { title, body: !from ? "" : "said" in from ? from.said : quote(from.words), ...(from && "thought" in from ? { thought: from.thought } : {}) }, key });
 export const settleDetour = (id: string, state: DetourState | "main") => request<Detours>("POST", at(id, "/detour"), { body: { state } });
 /** Answers the page the words went to, which is `of` or none. */
 export const bringBack = (id: string, words: string, of: string) => request<Idea>("POST", at(id, "/detour/back"), { body: { words, of } });
