@@ -1,0 +1,63 @@
+# Temporary, never merged: the packaged app before and after in a real Chrome against a stub hub, with pictures.
+name: connecting-shots
+on: { push: { branches: [claude/connecting-shots], paths-ignore: ['shots/out/**'] } }
+permissions: { contents: write }
+concurrency: { group: connecting-shots, cancel-in-progress: true }
+jobs:
+  look:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env: { NSH_VERSION: v0.9.0 }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Install nsh
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+      - name: Type check
+        working-directory: ui
+        run: nsh check
+      - name: Package before and after
+        run: |
+          python3 -c 'import PIL' 2>/dev/null || pip install -q pillow || true
+          git worktree add -q /tmp/before origin/main
+          (cd /tmp/before && SM_REQUIRE_UI=1 bash scripts/hub-assets.sh)
+          SM_REQUIRE_UI=1 bash scripts/hub-assets.sh
+      - name: Pictures
+        working-directory: shots
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null 2>&1
+          npm i --no-audit --no-fund puppeteer-core ws >/dev/null
+          rm -rf out; mkdir -p out; fail=0
+          CHROME="$(command -v google-chrome)" SITE=/tmp/before/crates/hub/.assets TAG=before node run.mjs || fail=1
+          CHROME="$(command -v google-chrome)" SITE="$PWD/../crates/hub/.assets" TAG=after node run.mjs || fail=1
+          exit $fail
+      - if: always()
+        run: |
+          git config user.name github-actions; git config user.email github-actions@users.noreply.github.com
+          rm -rf shots/node_modules shots/package*.json; git add -f shots/out && git commit -qm "pictures [skip ci]" && git push origin HEAD:claude/connecting-shots
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env: { NSH_VERSION: v0.9.0 }
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq lld libssl-dev pkg-config
+      - run: rustup show active-toolchain || rustup toolchain install
+      - name: Install nsh
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/.nsh/builds
+          key: nsh-builds-${{ runner.os }}-${{ env.NSH_VERSION }}-${{ hashFiles('ui/nsh.lock', 'ui/ext/**', 'crates/mod-sandbox/**') }}
+          restore-keys: nsh-builds-${{ runner.os }}-${{ env.NSH_VERSION }}-
+      - working-directory: ui
+        run: |
+          fail=0
+          for f in trail ask signin workspace-screens screens shell; do nsh test tests/$f.test.tsx || fail=1; done
+          nsh test tests/trail.test.tsx --target tui || fail=1
+          nsh test tests/trail.test.tsx --target web --browser "$(command -v google-chrome)" || fail=1
+          exit $fail
