@@ -1,7 +1,7 @@
 # The reader on Fly.io (TALK-004): asleep between talks, and paid for by the second while it reads.
 # .github/workflows/talks-deploy.yml puts it live; README.md has the rest.
 app = "laelaps-talks"
-primary_region = "lax"
+primary_region = "sjc"
 # The reader tells the hub about the talk it is reading before it stops.
 kill_signal = "SIGTERM"
 kill_timeout = 10
