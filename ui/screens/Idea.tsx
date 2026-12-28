@@ -568,10 +568,13 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
                 <Page idea={idea()!} note={note()} onWrite={write} onDraft={() => hand({ say: "Draft the page for me", start: true })} />
               </If>
               <Sketches idea={props.id} sketches={sketches()} onShow={() => hand({ say: "Show me" })} onChanged={() => void readTalks().catch(() => {})} onDelete={askSketch} />
+              <If when={thoughts().length === 0 && talks().length > 0}>
+                <NoThoughts talk={talks()[0]!} onSplit={() => hand({ split: talks()[0]!.id })} />
+              </If>
               <Thoughts idea={props.id} thoughts={thoughts()} onAsk={(t) => hand({ about: t.words.replace(/\s+/g, " ") })} onOff={(t) => void goOffOn(t)} onOpen={(t) => open({ name: "talk", id: t.talk_id })} onDelete={askThought} />
-              <Detours idea={props.id} detours={detours().detours} />
-              <Talks idea={props.id} talks={talks()} onOpen={(id) => open({ name: "talk", id })} onPaste={() => open({ name: "paste" })} />
-              <IdeaFiles id={props.id} onAsk={({ id, name }) => hand({ file: { id, name } })} />
+              <Detours idea={props.id} detours={detours().detours} onDraft={() => hand({ say: "Draft detours for me", draft: "detours" })} />
+              <Talks idea={props.id} talks={talks()} onOpen={(id) => open({ name: "talk", id })} onPaste={() => open({ name: "paste" })} onInterview={() => hand({ say: "Interview me", draft: "interview" })} />
+              <IdeaFiles id={props.id} onAsk={({ id, name }) => hand({ file: { id, name } })} onPull={(files) => hand({ say: files.length > 1 ? "Pull out what matters from these files" : "Pull out what matters from this file", draft: "files", files })} />
             </PaneBody>
           </If>
           <If when={!!idea() && view() === "ask"}>
@@ -730,7 +733,7 @@ function Second(props: { mine: Draft; theirs: IdeaRow; busy: boolean; note: stri
 
 // ---- talks --------------------------------------------------------------------------------------
 
-function Talks(props: { idea: string; talks: Talk[]; onOpen: (id: string) => void; onPaste: () => void }) {
+function Talks(props: { idea: string; talks: Talk[]; onOpen: (id: string) => void; onPaste: () => void; onInterview: () => void }) {
   return (
     <View testID="idea-talks" class="gap-1 border-t border-border pt-5">
       <View class="flex-row items-center gap-2">
@@ -739,7 +742,8 @@ function Talks(props: { idea: string; talks: Talk[]; onOpen: (id: string) => voi
         <Button testID="talk-paste" action="paste-talk" size={isWide() ? "sm" : "md"} icon="plus" label="Paste a talk" onPress={props.onPaste} />
       </View>
       <If when={props.talks.length === 0}>
-        <Note class="py-2">{`What people said about it, as text. ${takesRecordings(props.idea) ? "Upload a recording, or paste" : "Paste"} a transcript or your notes.`}</Note>
+        <Note class="py-2">{`What people said about it, as text. ${takesRecordings(props.idea) ? "Upload a recording, or paste" : "Paste"} a transcript or your notes. Or Teumi asks you, and puts what you answer on the page.`}</Note>
+        <Button testID="talk-interview" action="interview-me" size={isWide() ? "sm" : "md"} class="mb-2 self-start" label="Interview me" onPress={props.onInterview} />
       </If>
       <Recordings id={props.idea} />
       <Each of={props.talks} key={(t) => t.id}>
@@ -760,6 +764,17 @@ function Talks(props: { idea: string; talks: Talk[]; onOpen: (id: string) => voi
           </RowButton>
         )}
       </Each>
+    </View>
+  );
+}
+
+/** There is a talk, and nothing was picked out of one yet. */
+function NoThoughts(props: { talk: Talk; onSplit: () => void }) {
+  return (
+    <View testID="idea-no-thoughts" class="gap-2 border-t border-border pt-5">
+      <SectionLabel>Thoughts</SectionLabel>
+      <Note>{`Teumi can pick out what matters in “${props.talk.title}”, in the words it was said in.`}</Note>
+      <Button testID="thoughts-split" action="split-newest" size={isWide() ? "sm" : "md"} class="self-start" label="Split into thoughts" onPress={props.onSplit} />
     </View>
   );
 }

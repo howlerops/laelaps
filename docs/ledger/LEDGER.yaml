@@ -10757,6 +10757,32 @@ items:
       - 'cargo test -p hub --lib ideas::'
     evidence: 'Jacob, Dec 28 21:45Z (relayed): "When I start a session I expect it to just go or ask follow up questions". CI of the pull request'
 
+  - id: IDEA-041
+    title: 'Every empty part of an idea offers to be drafted, and what an agent asks is answered with a press'
+    milestone: M7
+    phase: P4
+    lane: ui
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-040]
+    paths:
+      - 'ui/answers.ts'
+      - 'ui/screens/Answers.tsx'
+      - 'ui/screens/Ask.tsx'
+      - 'ui/screens/Idea.tsx'
+      - 'ui/screens/Session.tsx'
+      - 'crates/hub/src/ideas/ask.rs'
+    acceptance:
+      - 'Sketches and Detours with nothing in them have Draft it for me; Talks offer an interview and are never made up; files Teumi can read offer Pull out what matters'
+      - 'Each sends one message when it is pressed, and opening a page sends none'
+      - 'A question that ends in a numbered list has its answers as buttons, with Just decide, in ideas and in tasks'
+      - 'The hub says how to draft each part, and refuses a part it does not know'
+    verify:
+      - 'cd ui && nsh test tests/answers.test.ts tests/ask.test.tsx'
+      - 'cargo test -p hub --lib ideas::'
+    evidence: 'Jacob, Dec 28 21:46Z (relayed): "EVERYTHING here should be AI driven if it is empty". CI of the pull request'
+
   - id: M4-014b
     title: 'A task whose agent does not start in time ends with an error that says so, and the task header never shows its raw id'
     milestone: M4

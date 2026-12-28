@@ -75,7 +75,7 @@ async function prompt({ sessionId, prompt: blocks }) {
     const base = Number(/^Version (\d+)/.exec((await step("idea_read", {}, false)).text)[1]);
     const [title, ...rest] = question.split(": ");
     const saved = await step("idea_save_page", { base, title, body: rest.join(": ") }, true);
-    say(saved.refused ? `I left the page as it was. ${saved.text}` : "It's on the page. Who is it for: you, or a whole team?");
+    say(saved.refused ? `I left the page as it was. ${saved.text}` : "It's on the page.\n\nWho is it for?\n\n1. Just me\n2. A **whole** team");
   } else if (/^add a line/i.test(question)) {
     const page = (await step("idea_read", {}, false)).text;
     const base = Number(/^Version (\d+)/.exec(page)[1]);

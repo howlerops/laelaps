@@ -852,6 +852,37 @@ test("first words that do not go through are in the box, and Ask sends them as t
   expect(second!.body).toBe(first!.body);
 });
 
+test("every empty part offers to be drafted, and a talk is never made up", async () => {
+  const sent = { status: 202, body: { thread_id: "th_1", task_id: "tk_1", computer: inCloud } };
+  const pressed = async (id: string) => {
+    const net = {
+      ...signedIn(network({ body: nothing }, sent), true),
+      [`GET ${HUB}/v1/ideas/id_1/talks`]: { body: { talks: [] } },
+      [`GET ${HUB}/v1/ideas/id_1/files`]: { body: { files: [filed(1, "plan.pdf", "application/pdf"), filed(2, "memo.m4a", "audio/mp4"), filed(3, "a.txt", "text/plain")], deleted: [] } },
+    } as Record<string, Stub>;
+    const app = await start(net, "wide");
+    await app.waitFor(`id:${id}`);
+    expect(asks(app).length).toBe(0);
+    await app.press(`id:${id}`);
+    await app.waitFor("id:ask-sent");
+    const { machine_id: _at, login_from: _from, ...body } = JSON.parse(asks(app)[0]!.body!);
+    return body;
+  };
+  expect(await pressed("sketch-show")).toEqual({ text: "Show me" });
+  expect(await pressed("detours-draft")).toEqual({ text: "Draft detours for me", draft: "detours" });
+  expect(await pressed("talk-interview")).toEqual({ text: "Interview me", draft: "interview" });
+  expect(await pressed("files-pull")).toEqual({ text: "Pull out what matters from these files", draft: "files", files: ["idf_1", "idf_3"] });
+});
+
+test("a talk with no thoughts yet offers to have them picked out", async () => {
+  const app = await start(network({ body: { thread_id: null, computer: mac, computers: [mac] } }, { status: 202, body: { thread_id: "th_1", task_id: "tk_1", computer: mac } }), "wide");
+  await app.waitFor("id:thoughts-split");
+  expect(app.shows("id:talk-interview")).toBe(false);
+  await app.press("id:thoughts-split");
+  await app.waitFor("id:ask-sent");
+  expect(JSON.parse(asks(app)[0]!.body!)).toEqual({ split: "it_1" });
+});
+
 const keyOf = (r: Req) => Object.entries(r.headers ?? {}).find(([name]) => name.toLowerCase() === "idempotency-key")?.[1];
 
 test("first words tried again from the page opened again are the same question", async () => {

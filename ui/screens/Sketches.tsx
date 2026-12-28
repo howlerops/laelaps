@@ -10,10 +10,13 @@ export function Sketches(props: { idea: string; sketches: Sketch[]; onShow: () =
     <View testID="idea-sketches" class="gap-3 border-t border-border pt-5">
       <View class="flex-row items-center gap-2">
         <SectionLabel class="flex-1">{props.sketches.length > 0 ? `Sketches · ${props.sketches.length}` : "Sketches"}</SectionLabel>
-        <Button testID="sketch-show" action="show-me" size={isWide() ? "sm" : "md"} label="Show me" onPress={props.onShow} />
+        <If when={props.sketches.length > 0}>
+          <Button testID="sketch-show" action="show-me" size={isWide() ? "sm" : "md"} label="Show me" onPress={props.onShow} />
+        </If>
       </View>
       <If when={props.sketches.length === 0}>
-        <Note>Press Show me, or tell Teumi what you'd like to see. It builds a web page you can click through.</Note>
+        <Note>Teumi builds a web page you can click through, from what is here. Tell it what you'd like to see, or leave that to it.</Note>
+        <Button testID="sketch-show" action="show-me" size={isWide() ? "sm" : "md"} class="self-start" label="Draft it for me" onPress={props.onShow} />
       </If>
       <Each of={props.sketches} key={(s) => s.id}>
         {(sketch) => <Row idea={props.idea} sketch={sketch()} onChanged={props.onChanged} onDelete={() => props.onDelete(sketch())} />}

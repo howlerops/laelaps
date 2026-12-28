@@ -26,7 +26,7 @@ const SAYS: Record<DetourState, (d: Detour) => string> = {
   own: (d) => `An idea of its own since ${ago(d.changed!.at_ms)}`,
 };
 
-export function Detours(props: { idea: string; detours: Detour[] }) {
+export function Detours(props: { idea: string; detours: Detour[]; onDraft: () => void }) {
   // Kept while the app is open: the page may be left while they are on their way.
   const box = `detour of ${props.idea}`;
   const title = signal(typedQuestion(box));
@@ -107,6 +107,7 @@ export function Detours(props: { idea: string; detours: Detour[] }) {
       </If>
       <If when={props.detours.length === 0 && !starting()}>
         <Note class="py-2">A side thought gets a page of its own here. Later you bring back any part of it, or none.</Note>
+        <Button testID="detours-draft" action="draft-detours" size={size()} class="self-start" label="Draft it for me" onPress={props.onDraft} />
       </If>
       <Each of={open()} key={(d) => d.id}>
         {(d) => row(d)}

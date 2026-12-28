@@ -210,7 +210,9 @@ export const CLOUD = "cloud";
 export const askState = (id: string) => request<AskState>("GET", at(id, "/ask"));
 /** What is asked: a question, with files for Teumi to open, or the thoughts of a talk. `start`: the
  * words the idea was started with, which Teumi makes its title and its page from (IDEA-040). */
-export type Question = { text: string; files?: string[]; start?: true } | { split: string };
+export type Question = { text: string; files?: string[]; start?: true; draft?: Fill } | { split: string };
+/** What Teumi does for a part of an idea that has nothing in it, or not what matters of it (IDEA-041). */
+export type Fill = "detours" | "interview" | "files";
 export const askIdea = (id: string, question: Question, key: string, fresh = false, where?: AskAt) =>
   request<{ thread_id: string; task_id: string; computer: Computer }>("POST", at(id, "/ask"), { body: { ...question, ...where, ...(fresh ? { fresh } : {}) }, key });
 

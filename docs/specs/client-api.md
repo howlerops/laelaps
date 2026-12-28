@@ -1570,7 +1570,11 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
   task works in the folder `laelaps rc` runs in, and asks before it acts, as on any computer of
   one's own. `start` says that these are the words the idea was started with (or that its page is still empty): the
   hub tells the agent to write the title and the page from them and to ask what is unclear, one question at a
-  time (IDEA-040). `fresh` starts a new conversation; so does a question after its task was deleted.
+  time (IDEA-040). `draft` says which part was pressed to be drafted (IDEA-041), and the hub tells the agent how:
+  `detours` starts one or two, `interview` asks the person one question at a time and puts the answers on the
+  page, `files` puts what matters in the files of this question on it; any other value is `400`, and there is
+  none for talks, which are never made up. The agent is told to end a question of its own with a numbered list
+  of answers, which the app shows as buttons (`ui/answers.ts`). `fresh` starts a new conversation; so does a question after its task was deleted.
   - **In the cloud** (IDEA-035). With `machine_id: "cloud"` the question goes to the person's cloud
     workspace for ideas, "Ideas" under Task copies, and what follows goes there too. It is theirs alone,
     one for all their ideas, holds no repository, and reaches the hosts of Teumi's models and this hub's
