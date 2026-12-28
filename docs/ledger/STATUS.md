@@ -2,7 +2,7 @@
 
 _Rewritten by `scripts/ledger-status.py` on every ledger commit._
 
-done 359/429 (61 dropped) · in-flight M4-001c, M4-008b, M4-008c, M2-003g, UX-001, UX-002, UX-003, UX-005, M7-016, UX-004, UX-006, UX-006b, UX-006c, UX-006e, M4-001h, M0-011d, M1A-017c, M1A-017d, M4-014e, M7-017, M1A-018d, M7-018, M7-019, M4-014f · blocked 7 (human: M0-014, M0-020, M2B-020, M6-002, M2-003h, M7-005a) · attempts 179/400
+done 359/430 (61 dropped) · in-flight M4-001c, M4-008b, M4-008c, M2-003g, UX-001, UX-002, UX-003, UX-005, M7-016, UX-004, UX-006, UX-006b, UX-006c, UX-006e, IDEA-035, M4-001h, M0-011d, M1A-017c, M1A-017d, M4-014e, M7-017, M1A-018d, M7-018, M7-019, M4-014f · blocked 7 (human: M0-014, M0-020, M2B-020, M6-002, M2-003h, M7-005a) · attempts 179/400
 
 Goal **cloud-only** (docs/goals/cloud-only.md): M4-002 ✓ → M1A-010 ✓ → M4-004 todo → M1A-010b ✓ → M4-003 ✓ → M6-001 ✓ → M6-001b ✓ → M1A-012 ✓ → M1A-011 todo → M4-008b review → M4-008c review → M4-007b ✓ → M7-012a ✓ → M4-009a ✓ → M4-009b ✓ → M4-009c ✓ → M7-012 todo
 
@@ -14,7 +14,7 @@ Goal **cloud-only** (docs/goals/cloud-only.md): M4-002 ✓ → M1A-010 ✓ → M
 | P1 | 37 | 37 | 0 |
 | P2 | 81 | 78 | 0 |
 | P3 | 69 | 68 | 1 |
-| P4 | 158 | 117 | 23 |
+| P4 | 159 | 117 | 24 |
 | P5 | 36 | 28 | 0 |
 | P6 | 28 | 14 | 0 |
 | P7 | 8 | 5 | 0 |
@@ -68,6 +68,7 @@ Goal **cloud-only** (docs/goals/cloud-only.md): M4-002 ✓ → M1A-010 ✓ → M
 | UX-006b | worker | rust | review | Rename to Laelaps, stage 2: laelaps.howlerops.com as an extra custom domain on the hub, and a Laelaps sending address |
 | UX-006c | worker | rust | review | Rename to Laelaps, stage 3: the internal names a person meets (Keychain service, credential and session files, the UI folder, LAELAPS_UI_* variables, palette key, usage text), each with a migration |
 | UX-006e | worker | client | review | The final Laelaps mark: the owner's sitting wolfhound sprite (16 × 16, 8 × 8, 6 × 2 badge) in the sidebar, on the sign-in card, as the web icons and as the terminal badge |
+| IDEA-035 | worker | rust | in_progress | Ask Teumi about an idea in the cloud, with your own computer off |
 | M4-001h | worker | rust | in_progress | Existing workspaces move to the newest default image at their next start or wake |
 | M0-011d | worker | rust | in_progress | A message to a woken workspace is never lost silently: the runner answers a message its session never read, an agent start that never answers times out, the workspace stays awake while a message is held, and the hold is traced |
 | M1A-017c | worker | rust | in_progress | Photos and files reach the agent in a cloud workspace: the hub's own attachment links are fetched through hub.internal |

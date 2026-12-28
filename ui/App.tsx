@@ -35,7 +35,7 @@ import { ideasOn, loadIdeas } from "./ideas";
 import { clearOutbox, startOutbox } from "./outbox";
 import { disablePush, refreshPush } from "./push";
 import { STATUS, threadStatus } from "./status";
-import { computerUnread, go, listError, loadComputer, loaded, machines, machineName, page, refresh, route, setupNeeded, threads, titleOf } from "./store";
+import { computerUnread, go, listError, loadComputer, loaded, machines, machineName, page, refresh, route, setupNeeded, signinBack, threads, titleOf } from "./store";
 import { ApproveDevice } from "./screens/Device";
 import { loadLastTask, openForm, resetForm } from "./screens/draft";
 import { HomeSidebar, homeUndecided, MainHome, PhoneHome } from "./screens/Home";
@@ -124,7 +124,7 @@ function Page() {
   if (r.name === "repos") return <Repos />;
   if (r.name === "settings") return <Settings onSignOut={signOutNow} />;
   if (r.name === "ideas") return <Ideas />;
-  if (r.name === "idea") return <Idea id={r.id} fresh={r.fresh} />;
+  if (r.name === "idea") return <Idea id={r.id} fresh={r.fresh} ask={r.ask} />;
   if (r.name === "workspaces") return <Workspaces />;
   if (r.name === "new-workspace") return <NewTask />;
   if (r.name === "starting") return <Starting />;
@@ -149,7 +149,7 @@ function backOf(): (() => void) | undefined {
   if (r.name === "terminal") {
     const id = r.id;
     const back = r.back;
-    if (back) return () => go({ name: back });
+    if (back) return () => go(signinBack(back));
     return () => go({ name: "workspace", id });
   }
   return () => go({ name: "home" });

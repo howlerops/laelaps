@@ -1,6 +1,6 @@
 // Your sign-ins (standard §7 Your computer): Claude and ChatGPT, kept on your computer in the cloud (the
 // workspace `home`, made by the first sign-in and woken when it is asleep), and GitHub's accounts.
-// The first visit, New task and Your computer all show them through this, so there is one way in.
+// The first visit, New task, Your computer and an idea all show them through this, so there is one way in.
 //
 // "Sign in" opens the sign-in program on that computer and comes back to the page it left
 // (`back`); GitHub's is a trip to github.com, with the New task form kept in storage.
@@ -99,11 +99,17 @@ export function useSignins(back: SigninBack, onRepos?: (repos: RepoList) => void
     for (const [id, read] of Object.entries(reads())) if (typeof read === "object") out[id] = read;
     return out;
   };
-  const home = () => signinHome(list(), me, last(), answered());
+  /** Whose sign-ins count here: for ideas no copy, such as the workspace made for them. */
+  const originals = () => (typeof back === "object" ? list().filter((w) => !w.login_from) : list());
+  const home = () => {
+    // What copies were made from says which one it is, so they count for that.
+    const id = signinHome(list(), me, last(), answered());
+    return !id || originals().some((w) => w.workspace_id === id) ? id : signinHome(originals(), me, last(), answered());
+  };
   /** Where this workspace's sign-ins come from: the one picked, if still the caller's, else the home. */
   const source = () => {
     const picked = loginFrom();
-    return picked && ownWorkspaces(list(), me).some((w) => w.workspace_id === picked) ? picked : home();
+    return picked && ownWorkspaces(originals(), me).some((w) => w.workspace_id === picked) ? picked : home();
   };
   const sourceOf = () => list().find((w) => w.workspace_id === source()) ?? null;
   const sources = () => signinSources(list(), me, source(), answered());
@@ -169,7 +175,7 @@ export function useSignins(back: SigninBack, onRepos?: (repos: RepoList) => void
       if (back === "new-workspace") await draft.files.settled();
       if (back === "new-workspace") await Storage.setItem(DRAFT_KEY, writeDraft(formOf(), Date.now()));
       try {
-        await startGithub(hub() ?? "", true, { selectAccount: accounts().length > 0, back });
+        await startGithub(hub() ?? "", true, { selectAccount: accounts().length > 0, back: typeof back === "object" ? "computer" : back });
       } catch (error) {
         await Storage.removeItem(DRAFT_KEY);
         if (alive) linkNote.set(githubFailure(error));
@@ -284,7 +290,7 @@ export function useSignins(back: SigninBack, onRepos?: (repos: RepoList) => void
 export type SigninsOf = ReturnType<typeof useSignins>;
 
 /** The button that signs in (or in again) to `kind`. */
-export function SigninButton(props: { of: SigninsOf; kind: SigninKind; testID: string; size?: "sm" | "lg"; block?: boolean }) {
+export function SigninButton(props: { of: SigninsOf; kind: SigninKind; testID: string; size?: "sm" | "md" | "lg"; block?: boolean }) {
   const on = () => props.of.stateOf(props.kind) === "on";
   return (
     <Button

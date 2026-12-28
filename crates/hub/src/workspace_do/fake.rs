@@ -7,6 +7,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use super::{
     BackupHandle, BackupRequest, BackupResponse, DeleteBackupRequest, DeleteBackupResponse,
@@ -53,12 +54,21 @@ struct State {
     egress: Option<Vec<String>>,
     /// The credential rules of the last start or wake (the outbound handler's props, M4-004).
     credentials: Option<Vec<super::CredentialRule>>,
+    /// The sign-ins it says it holds (`loginStatus`); `None` refuses, as a control without it does.
+    logins: Option<super::LoginKinds>,
+    /// It takes a while to say so once: others get their turn meanwhile.
+    slow: bool,
+    /// The sign-in it is to copy cannot be read, so it does not start.
+    no_login: bool,
+    /// The workspace whose sign-in the last start copied.
+    login_from: Option<String>,
 }
 
-/// One in-memory workspace. Methods take `&self` (interior mutability), as the trait requires.
-#[derive(Debug, Default)]
+/// One in-memory workspace. Methods take `&self` (interior mutability), as the trait requires. A
+/// clone is another handle to the same one.
+#[derive(Debug, Clone, Default)]
 pub struct FakeWorkspace {
-    state: RefCell<State>,
+    state: Rc<RefCell<State>>,
 }
 
 impl FakeWorkspace {
@@ -80,6 +90,26 @@ impl FakeWorkspace {
     /// The credential rules the last start or wake gave the outbound handler.
     pub fn started_credentials(&self) -> Option<Vec<super::CredentialRule>> {
         self.state.borrow().credentials.clone()
+    }
+
+    /// Signs in there, as a person does in its terminal.
+    pub fn sign_in(&self, logins: super::LoginKinds) {
+        self.state.borrow_mut().logins = Some(logins);
+    }
+
+    /// Takes a while the next time it is asked for its sign-ins.
+    pub fn be_slow(&self) {
+        self.state.borrow_mut().slow = true;
+    }
+
+    /// Whether a start finds no sign-in to copy where it looks for one.
+    pub fn find_no_login(&self, none: bool) {
+        self.state.borrow_mut().no_login = none;
+    }
+
+    /// The workspace whose sign-in the last start copied.
+    pub fn login_from(&self) -> Option<String> {
+        self.state.borrow().login_from.clone()
     }
 
     /// How many times the workspace was started.
@@ -264,9 +294,13 @@ impl WorkspaceControl for FakeWorkspace {
                 "workspace is asleep; call wake, or stop to forget the sleep",
             ));
         }
+        if state.no_login && req.login_from.is_some() {
+            return Err(invalid_state("the source has no Claude token to copy"));
+        }
         state.env = req.env.map(|env| env.0);
         state.credentials = req.credentials;
         state.sleep_after_ms = req.sleep_after_ms;
+        state.login_from = req.login_from.clone();
         if req.egress.is_some() {
             state.egress = req.egress.clone();
         }
@@ -467,6 +501,23 @@ impl WorkspaceControl for FakeWorkspace {
         Ok(PreviewResponse {
             port: req.port,
             path: format!("/preview/{}/", req.port),
+        })
+    }
+
+    async fn login_present(&self) -> Result<bool, WorkspaceError> {
+        Ok(self.logins().await?.claude)
+    }
+
+    async fn logins(&self) -> Result<super::LoginKinds, WorkspaceError> {
+        std::future::poll_fn(
+            |_| match std::mem::take(&mut self.state.borrow_mut().slow) {
+                true => std::task::Poll::Pending,
+                false => std::task::Poll::Ready(()),
+            },
+        )
+        .await;
+        self.state.borrow().logins.ok_or_else(|| {
+            WorkspaceError::new(ErrorCode::Internal, "this fake was given no sign-ins")
         })
     }
 

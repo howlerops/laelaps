@@ -10495,6 +10495,32 @@ items:
       - 'cd ui && nsh test tests/ask.test.tsx'
     evidence: 'CI of the pull request'
 
+  - id: IDEA-035
+    title: 'Ask Teumi about an idea in the cloud, with your own computer off'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: in_progress
+    blocked_on: 'What it may cost, which the owner decides'
+    deps: [IDEA-005, M4-007b, M1A-010b]
+    paths:
+      - 'crates/hub/src/ideas/cloud.rs'
+      - 'crates/hub/src/ideas/ask.rs'
+      - 'crates/hub/migrations/0069_idea_clouds.sql'
+      - 'ui/screens/Ask.tsx'
+      - 'ui/screens/CloudSetup.tsx'
+    acceptance:
+      - 'A person has one cloud workspace for all their ideas, with no repository, no settings of another workspace, and no way out but to Teumi''s models and this hub'
+      - 'The next question goes to the same conversation, and wakes it after a sleep'
+      - 'Nobody asks on another person''s sign-in or in their workspace'
+      - 'Two first questions at once make one workspace, and one that was archived, stopped or failed to start does not stay in the way'
+      - 'Without a sign-in the page asks for one in place, and comes back to the idea with the words that were typed'
+    verify:
+      - 'cargo test -p hub --lib ideas::cloud'
+      - 'cd ui && nsh test tests/ask.test.tsx'
+    evidence: 'CI of the pull request'
+
   - id: IDEA-036
     title: 'One list of actions: a button, a key and the palette do the same thing on the pages of an idea'
     milestone: M7

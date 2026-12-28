@@ -47,6 +47,9 @@ export const ACTIONS = {
   "leave-file-out": { label: "Ask without the file", words: ["remove"] },
   "start-over": { label: "Start a new conversation", words: ["fresh", "clear"] },
   "stop-teumi": { label: "Stop Teumi", words: ["cancel", "interrupt"] },
+  "ask-in-cloud": { label: "Ask in the cloud", words: ["computer off", "phone"] },
+  "answer-from": { label: "Have Teumi answer from", words: ["computer", "cloud", "place"] },
+  "renew-cloud": { label: "Sign in again for Teumi in the cloud", words: ["renew", "ended"] },
   "add-computer": { label: "Add a computer that can answer", words: ["connect"] },
   // sketches
   "show-me": { label: "Show me: have a sketch made", words: ["mockup", "page", "draw"], tools: ["idea_save_sketch"] },

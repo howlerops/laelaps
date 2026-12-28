@@ -17,8 +17,9 @@ export type Route =
   | { name: "repos" }
   | { name: "settings" }
   // The ideas and one of them (screens/Ideas, Idea); `fresh`: just started, so its page opens for writing.
+  // `ask`: back in the conversation about it.
   | { name: "ideas" }
-  | { name: "idea"; id: string; fresh?: boolean }
+  | { name: "idea"; id: string; fresh?: boolean; ask?: boolean }
   | { name: "workspaces" }
   // The first visit's steps, and Your computer: the sign-ins every task starts with.
   | { name: "setup" }
@@ -30,7 +31,8 @@ export type Route =
   // sign-ins (M7-012c).
   | { name: "terminal"; id: string; program: TerminalProgram; back?: SigninBack };
 /** The pages whose sign-ins open the terminal and take the person back. */
-export type SigninBack = "new-workspace" | "setup" | "computer";
+export type SigninBack = "new-workspace" | "setup" | "computer" | { idea: string };
+export const signinBack = (back: SigninBack): Route => (typeof back === "object" ? { name: "idea", id: back.idea, ask: true } : { name: back });
 
 const HOME: Route = { name: "home" };
 export const route = signal<Route>(HOME);
