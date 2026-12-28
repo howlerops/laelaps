@@ -187,6 +187,18 @@ pub struct StartRequest {
     /// this start (its creator's choice); `None` keeps it on. Sent again at every start and wake.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub credential_check: Option<bool>,
+    /// The DO name of the workspace this one is a fork of (M4-013a, `workspaces::login`): the
+    /// Workspace Worker copies its project files and kept tools folder into the new container
+    /// before the runner goes on. A name, never a path or a file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fork_from: Option<String>,
+}
+
+/// What a start with `forkFrom` did (M4-013a, `StartResponse.forked` in types.ts): how many of
+/// the source's directories were restored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Forked {
+    pub dirs: u64,
 }
 
 /// What a start with `copySetup` did (M4-008d, `SetupCopied` in types.ts): whether the settings
@@ -280,6 +292,9 @@ pub struct StartResponse {
     /// Only for a start with `copy_setup` (M4-008d).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub setup: Option<SetupCopied>,
+    /// Only for a start with `fork_from` (M4-013a).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forked: Option<Forked>,
 }
 
 /// `StopRequest`: the empty object.

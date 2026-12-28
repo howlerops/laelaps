@@ -5,10 +5,11 @@
 
 import type { JSX } from "nsh";
 import { safeArea, Scroll, Text, View } from "nsh";
-import { AppMark, Button, Display, isWide, ListGroup, ListRow, MarkStrip, Meta, Note, PaneBody, PaneHeader, SectionLabel, StatusDot } from "../components";
+import { AppMark, Button, Display, IconButton, isWide, ListGroup, ListRow, MarkStrip, Meta, Note, PaneBody, PaneHeader, SectionLabel, StatusDot } from "../components";
 import { machinePresence, workspacePresence } from "../status";
 import { cloud, computer, computerUnread, go, isAdmin, isCloudId, loadComputer, machineName, machines, skipSetup, threads } from "../store";
 import { IdeasLink } from "./Ideas";
+import { mayCopy, openCopy } from "./draft";
 import { GithubActions, SigninButton, SigninNotes, SigninRows, type SigninState, useSignins } from "./signins";
 
 /** One step of the first visit: done, the one that waits (in the gold frame, with its action), or later. */
@@ -89,6 +90,10 @@ export function Setup() {
         <MarkStrip />
         <Text class={`text-row ${now() ? "text-attention" : "text-muted-foreground"}`}>{now() ? "Waiting for you" : ready() ? "Ready" : "Checking…"}</Text>
         <View class="flex-1" />
+        {/* The sidebar has it on wide screens; here this page stands in for the home. */}
+        <If when={!isWide()}>
+          <IconButton testID="settings" icon="settings" label="Settings" large onPress={() => go({ name: "settings" })} />
+        </If>
         <If when={!ready()}>
           <Button
             testID="setup-skip"
@@ -149,6 +154,16 @@ export function Computer() {
             fields={["title", "subtitle"]}
             onPress={() => go({ name: "workspaces" })}
           />
+          <If when={mayCopy(mine())}>
+            <ListRow
+              task
+              chevron
+              testID="computer-copy"
+              row={{ title: "New task with everything on it", subtitle: "Its files and installed tools too, not only your sign-ins" }}
+              fields={["title", "subtitle"]}
+              onPress={() => openCopy(mine()!)}
+            />
+          </If>
           <If when={!!mine()}>
             <ListRow
               task

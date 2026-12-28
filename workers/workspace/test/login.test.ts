@@ -54,6 +54,7 @@ function pair(sourceName = "org_a:ws_src", targetName = "org_a:ws_new") {
   const asked: string[] = [];
   const logins: LoginSource = {
     self: targetName,
+    filesFrom: async () => ({ ok: false, error: { code: "invalid_state", message: "no files" } }),
     exportFrom: async (name) => {
       asked.push(name);
       return source.exportLogin({});
@@ -251,6 +252,7 @@ describe("between Workspace DOs", () => {
   it("a DO that does not know its own name still checks the source's form", async () => {
     const plain = new WorkspaceCore(new FakeSandbox(), store(), Date.now, undefined, {
       self: undefined,
+      filesFrom: async () => ({ ok: false, error: { code: "invalid_state", message: "no files" } }),
       exportFrom: async () => ({ ok: false, error: { code: "invalid_state", message: "no login" } }),
     });
     expect(err(await plain.start({ image: IMG, loginFrom: "not a name" })).code).toBe("invalid_argument");

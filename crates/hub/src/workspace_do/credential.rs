@@ -161,6 +161,10 @@ impl RunnerStart {
         if let Some(setup) = self.start.setup {
             out["setup"] = json!(setup);
         }
+        // M4-013a: how many of the source's directories a fork restored.
+        if let Some(forked) = self.start.forked {
+            out["forked"] = json!(forked);
+        }
         out
     }
 }
@@ -346,6 +350,7 @@ pub async fn start_runner(
         login_from: None,
         borrow_chatgpt: false,
         copy_setup: false,
+        fork_from: None,
     };
     start_runner_with(
         db,
@@ -381,6 +386,9 @@ pub struct RunnerOptions<'a> {
     pub borrow_chatgpt: bool,
     /// With `login_from` (M4-008d): the start also copies the source's settings files.
     pub copy_setup: bool,
+    /// The DO name of the workspace whose files this start copies first (M4-013a), checked by
+    /// the caller (`workspaces::login::owned_fork_source`).
+    pub fork_from: Option<String>,
 }
 
 /// [`start_runner`] with the egress allowlist too (M4-002, `workspaces::create`).
@@ -405,6 +413,7 @@ pub async fn start_runner_with(
         login_from,
         borrow_chatgpt,
         copy_setup,
+        fork_from,
     } = options;
     let sources = Sources {
         keys,
@@ -450,6 +459,7 @@ pub async fn start_runner_with(
         copy_setup: copy_setup && login_from.is_some(),
         login_from,
         credential_check,
+        fork_from,
     };
     let Issued {
         machine_id,

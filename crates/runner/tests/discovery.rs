@@ -793,6 +793,34 @@ fn in_a_sandbox_the_harness_runs_as_the_harness_user_without_the_machine_credent
             .any(|(k, v)| k.to_str() == Some(MACHINE_CREDENTIAL_ENV) && v.is_none())
     );
 
+    // What it installs goes to the kept tools folder, whose bin/ is first on its PATH (M4-012a).
+    assert_eq!(
+        &args[6..8],
+        [
+            "/usr/bin/env".to_owned(),
+            format!("PATH={}", harness::HARNESS_PATH)
+        ]
+    );
+    assert!(
+        harness::HARNESS_PATH
+            .split(':')
+            .next()
+            .is_some_and(|first| first == format!("{}/bin", harness::HARNESS_KEPT_TOOLS_DIR))
+    );
+    for (name, value) in harness::HARNESS_TOOLS_ENV {
+        assert!(
+            cmd.get_envs()
+                .any(|(k, v)| k.to_str() == Some(*name)
+                    && v.and_then(|v| v.to_str()) == Some(*value)),
+            "{name}"
+        );
+    }
+    assert!(
+        harness::HARNESS_TOOLS_ENV
+            .iter()
+            .any(|(k, v)| *k == "NPM_CONFIG_PREFIX" && *v == harness::HARNESS_KEPT_TOOLS_DIR)
+    );
+
     // A driven harness never reads the person's own Claude sign-in (M4-008b).
     assert!(
         cmd.get_envs()
@@ -803,6 +831,12 @@ fn in_a_sandbox_the_harness_runs_as_the_harness_user_without_the_machine_credent
 
     let local = harness::spawn_command_in(HostMode::Local, &found, cwd);
     assert_eq!(local.get_program(), "/usr/local/bin/omp");
+    // Nor are the person's own tools moved on their own machine.
+    assert!(
+        !local
+            .get_envs()
+            .any(|(k, _)| k.to_str() == Some("NPM_CONFIG_PREFIX"))
+    );
     // On the person's own machine nothing is redirected: their logins are theirs to use there.
     assert!(
         !local
@@ -849,11 +883,19 @@ fn claude_code_runs_through_the_runner_on_the_owners_config_dir() {
         &args[..6],
         strings(&["-n", "-E", "-H", "-u", HARNESS_USER, "--"])
     );
+    // The harness user's PATH, with the kept tools first (M4-012a), past sudo's secure_path.
+    assert_eq!(
+        &args[6..8],
+        [
+            "/usr/bin/env".to_owned(),
+            format!("PATH={}", harness::HARNESS_PATH)
+        ]
+    );
     // This program, as the ACP adapter for the unmodified binary.
     let sm = std::env::current_exe().unwrap();
-    assert_eq!(args[6], sm.to_string_lossy());
+    assert_eq!(args[8], sm.to_string_lossy());
     assert_eq!(
-        &args[7..],
+        &args[9..],
         strings(&["claude-acp", "--claude", "/usr/local/bin/claude"])
     );
     let env: Vec<(String, Option<String>)> = cmd

@@ -19,7 +19,7 @@ import { answered, cloud, go, isAdmin, isCloudId, machineName, machineOf, refres
 import { contextOn, createEntry, wordsFrom } from "../context";
 import { Approval, detailOf } from "./Approval";
 import { type Draft, Editor, StartedWith, taskContext, TaskSuggestions } from "./Context";
-import { openTaskLike } from "./draft";
+import { copyName, mayCopy, openCopy, openTaskLike } from "./draft";
 import { AttachButtons, FileChips } from "./Files";
 import { ModFooter, ModHeaderActions } from "./Mods";
 
@@ -481,6 +481,15 @@ export function Session(props: { id: string }) {
                   <Text>{workspace() ? "Where it runs" : `Open ${machine()}`}</Text>
                 </MenuItem>
               </If>
+              <If when={mayCopy(workspace())}>
+                <MenuItem
+                  testID="session-copy"
+                  class="h-9 flex-row items-center rounded-md px-3 text-body text-popover-foreground hover:bg-accent focus:bg-accent"
+                  onSelect={() => openCopy(workspace()!, AGENTS.find((a) => a.id === row()?.agent)?.id)}
+                >
+                  <Text>New task from here</Text>
+                </MenuItem>
+              </If>
               <If when={roomForPanel()}>
                 <MenuItem
                   testID="session-panel"
@@ -525,7 +534,7 @@ export function Session(props: { id: string }) {
               <StartedWith data={context.data()} />
               <Transcript items={model().items} running={running()} agent={agent()} onKeep={canKeep() ? keepMessage : undefined} />
               <If when={gettingReady()}>
-                <GettingReady awake={workspace()?.run_state === "running"} connected={machineOf(row()?.machine_id ?? "")?.presence?.state === "online"} agent={agent()} />
+                <GettingReady copyOf={workspace()?.fork_from ? copyName(workspace()!.fork_from) : ""} awake={workspace()?.run_state === "running"} connected={machineOf(row()?.machine_id ?? "")?.presence?.state === "online"} agent={agent()} />
               </If>
               <If when={!gettingReady() && !!step()}>
                 <StepLine step={step()!} now={now()} busy={retrying()} onRetry={(s) => void retryStep(s)} />
@@ -713,9 +722,9 @@ export function StepLine(props: { step: Step; now: number; busy: boolean; onRetr
   );
 }
 
-export function GettingReady(props: { awake: boolean; connected: boolean; agent: string }) {
+export function GettingReady(props: { copyOf?: string; awake: boolean; connected: boolean; agent: string }) {
   const steps = () => [
-    { text: "Making this task's own copy", state: props.awake ? "done" : "now" },
+    { text: props.copyOf ? `Copying ${props.copyOf}, its files and tools too` : "Making this task's own copy", state: props.awake ? "done" : "now" },
     { text: "Connecting to it", state: props.connected ? "done" : props.awake ? "now" : "next" },
     { text: `Starting ${props.agent || "the agent"}`, state: props.connected ? "now" : "next" },
   ];

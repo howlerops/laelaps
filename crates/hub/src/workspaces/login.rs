@@ -55,6 +55,45 @@ pub fn parse(value: Option<&Value>) -> Result<Option<String>, ApiError> {
     }
 }
 
+/// Reads `fork_from` (M4-013a): missing or `null` is none, else a workspace id.
+pub fn parse_fork(value: Option<&Value>) -> Result<Option<String>, ApiError> {
+    match value.filter(|v| !v.is_null()) {
+        None => Ok(None),
+        Some(Value::String(id)) if protocol::turn_event::is_valid_id(id) => Ok(Some(id.clone())),
+        Some(_) => Err(ApiError::invalid_request(
+            "fork_from must be the id of a cloud workspace of yours",
+        )),
+    }
+}
+
+/// Checks that the caller owns `source_id`, a cloud workspace of their org that is not archived,
+/// for a fork of it (M4-013a): its files are that person's own, like its login.
+pub async fn owned_fork_source(
+    db: &impl Db,
+    caller: &Principal,
+    source_id: &str,
+) -> Result<(), ApiError> {
+    let rows = db
+        .query(
+            "SELECT owner_user_id, status FROM workspaces WHERE id = ? AND org_id = ? AND kind = 'cloud'",
+            &[source_id.into(), caller.org_id.as_str().into()],
+        )
+        .await
+        .map_err(failed)?;
+    let row = rows
+        .first()
+        .filter(|row| row.get("status").and_then(Value::as_str) != Some("archived"))
+        .ok_or_else(|| ApiError::new(404, "not_found", "fork_from: no such workspace"))?;
+    if row.get("owner_user_id").and_then(Value::as_str) != Some(caller.user_id.as_str()) {
+        return Err(ApiError::new(
+            403,
+            "forbidden",
+            "fork_from: only the workspace's owner may fork it: its files are that person's own",
+        ));
+    }
+    Ok(())
+}
+
 /// Reads `copy_setup` (M4-008d): whether a workspace made with `login_from` also copies its
 /// source's settings files at each start. Missing or `null` is yes with `login_from` and no
 /// without; `true` without `login_from` is `400` (there is nothing to copy from), and so is
