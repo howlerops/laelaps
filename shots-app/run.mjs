@@ -42,7 +42,7 @@ const server = http.createServer(async (req, res) => {
     return got ? json(got) : (log("404", on), json({ error: "not_found", message: "no" }, 404));
   }
   const f = path.join(DIST, p === "/" ? "index.html" : p); const file = fs.existsSync(f) && !fs.statSync(f).isDirectory() ? f : path.join(DIST, "index.html");
-  const kind = { ".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".wasm": "application/wasm", ".json": "application/json" }[path.extname(file)] ?? "application/octet-stream";
+  const kind = { ".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".wasm": "application/wasm", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".webmanifest": "application/manifest+json" }[path.extname(file)] ?? "application/octet-stream";
   res.writeHead(200, { "content-type": kind }); res.end(fs.readFileSync(file));
 }).listen(PORT);
 new WebSocketServer({ server }).on("connection", (s, req) => { const id = /threads\/(\w+)\//.exec(req.url)?.[1], t = threads.get(id); if (!t) return s.close(); s.send(JSON.stringify({ type: "snapshot", states: {}, at_seq: 0 })); for (const envelope of t.events) s.send(JSON.stringify({ type: "event", envelope })); s.send(JSON.stringify({ type: "live" })); t.sockets.add(s); s.on("close", () => t.sockets.delete(s)); });
@@ -69,7 +69,7 @@ for (const [name, box] of [["desktop", { width: 1280, height: 860 }], ["phone", 
     await says(p, "how should it be split"); await sleep(2500); await shot(p, "5-answered"); if (name === "phone") { await press(p, "The page"); await sleep(900); await shot(p, "6-page"); }
   } catch (e) { log("STOPPED at", step, String(e)); await last?.screenshot({ path: `out/stopped-idea-${name}.png` }).catch(() => {}); process.exitCode = 1; }
   try {
-    reset(); step = `code ${name}`; const q = (last = await visit(box)); await press(q, "What should we work on?"); await q.keyboard.type(CODE); await sleep(300); await shot(q, "7-code-typed"); await press(q, "Start");
+    reset(); step = `code ${name}`; const q = (last = await visit(box)); await press(q, name === "phone" ? "What should we work on?" : "Fix a bug, add a page, answer a question"); await q.keyboard.type(CODE); await sleep(300); await shot(q, "7-code-typed"); await press(q, "Start");
     await says(q, "Which repo is this about?"); await sleep(500); await shot(q, "8-code-asks"); await press(q, "howlerops/laelaps"); await says(q, "Making its copy"); await sleep(1200); await shot(q, "9-code-going"); await says(q, "a link to it in the menu"); await sleep(800); await shot(q, "10-code-works");
   } catch (e) { log("STOPPED at", step, String(e)); log(JSON.stringify((await texts(last)).slice(0, 80))); await last?.screenshot({ path: `out/stopped-code-${name}.png` }).catch(() => {}); process.exitCode = 1; }
 }
