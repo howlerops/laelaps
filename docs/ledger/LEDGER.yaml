@@ -9657,6 +9657,27 @@ items:
       - 'cargo test -p runner --test server_mode steer'
     evidence: 'CI of the pull request'
 
+  - id: TALK-004
+    title: 'The reader on Fly.io: asleep between talks, put live by one workflow'
+    milestone: M7
+    phase: P4
+    lane: ops
+    owner: worker
+    status: review
+    blocked_on: null
+    deps: [TALK-003]
+    paths:
+      - 'deploy/fly/talks/**'
+      - '.github/workflows/talks-deploy.yml'
+      - 'crates/a2a-worker/wrangler.toml'
+    acceptance:
+      - 'The image that goes live is the one that heard a real recording and went to sleep by itself'
+      - 'The reader and the A2A Worker share one key that nobody sees, and the app offers talks only once the reader has answered a job signed with it'
+      - 'One real 45-minute talk: its time, its cost and how many names are wrong'
+    verify:
+      - 'the talks-deploy workflow'
+    evidence: ''
+
   - id: UX-005
     title: 'UI mods on the local hosts: mods/<slot>/<name>.js in a QuickJS sandbox of their own (an nshm in ui/ext), five slots, local only'
     milestone: M7
