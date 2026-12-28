@@ -13,14 +13,16 @@ set -euo pipefail
 INSTANCE="${INSTANCE:-standard-2}"
 MODE="${WAKE_MODE:-runner}"
 
-ws="sm-wake-$(openssl rand -hex 4)"
+# Named as the hub names workspaces (`org:workspace`), so the full copy below may name it in forkFrom.
+ws="probe:sm-wake-$(openssl rand -hex 4)"
+fork="probe:sm-fork-$(openssl rand -hex 4)"
 body=$(mktemp)
 trap 'rm -f "$body"' EXIT
 
 rpc() {
   printf 'header = "authorization: Bearer %s"\n' "$SM_SPIKE_TOKEN" |
     curl -sS -K - -o "$body" -w '%{http_code}' --max-time 300 -X POST \
-      -H 'content-type: application/json' --data "$2" "$SM_SPIKE_URL/w/$ws/rpc/$1"
+      -H 'content-type: application/json' --data "$2" "$SM_SPIKE_URL/w/${3:-$ws}/rpc/$1"
 }
 answer() { jq -c '.error // .value // .' "$body" 2>/dev/null || head -c 2000 "$body" | jq -Rs .; }
 
@@ -59,6 +61,15 @@ if [[ "$code" == 200 ]]; then
     step wake_seconds 200 "$(( $(date +%s) - t0 ))"
     code=$(rpc exec "$(sh_exec 'cat /workspace/repo/README.md /home/harness/.teumi/probe.txt; cd /workspace/repo && git log --oneline | head -1')")
     step files_back "$code" "$(answer)"
+    # M4-013a: a full copy of the woken workspace, as the hub starts one (runner mode, forkFrom):
+    # it starts with the source's project files, restored before its runner goes on.
+    copy=$(jq -nc --arg image "$DIGEST" --arg inst "$INSTANCE" --arg from "$ws" '{image:$image,instance:$inst,mode:"runner",forkFrom:$from,env:{SM_HUB_URL:"http://hub.internal",SM_MACHINE_ID:"mch_fork_probe",SM_MACHINE_CREDENTIAL:"probe-not-a-credential"}}')
+    code=$(rpc start "$copy" "$fork"); step fork_start "$code" "$(answer)"
+    if [[ "$code" == 200 ]]; then
+      code=$(rpc exec "$(sh_exec 'cat /workspace/repo/README.md; cd /workspace/repo && git log --oneline | head -1')" "$fork")
+      step fork_files "$code" "$(answer)"
+    fi
+    rpc stop '{}' "$fork" >/dev/null || true
   fi
   code=$(rpc status '{}'); step status "$code" "$(answer)"
   rpc stop '{}' >/dev/null || true
