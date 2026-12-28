@@ -314,7 +314,7 @@ export function WorkspacePage(props: { id: string }) {
           <ListGroup>
             <ListRow
               testID="workspace-copy"
-              row={{ title: computer()?.id === props.id ? "New task with everything on it" : "New task from this copy", subtitle: "Starts with its files, changes and installed tools" }}
+              row={{ title: computer()?.id === props.id ? "New task with everything on it" : "New task from this copy", subtitle: "Starts with its files and changes" }}
               fields={["title", "subtitle"]}
               onPress={() => openCopy(workspace()!)}
             />

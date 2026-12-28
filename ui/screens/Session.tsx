@@ -746,7 +746,7 @@ export function StepLine(props: { step: Step; now: number; live: boolean; busy: 
 /** Cloud work before its agent begins: what has happened so far, from what the hub says. */
 export function GettingReady(props: { copyOf?: string; awake: boolean; connected: boolean; agent: string }) {
   const steps = () => [
-    { text: props.copyOf ? `Copying ${props.copyOf}, its files and tools too` : "Making this task's own copy", state: props.awake ? "done" : "now" },
+    { text: props.copyOf ? `Copying ${props.copyOf} and its files` : "Making this task's own copy", state: props.awake ? "done" : "now" },
     { text: "Connecting to it", state: props.connected ? "done" : props.awake ? "now" : "next" },
     { text: `Starting ${props.agent || "the agent"}`, state: props.connected ? "now" : "next" },
   ];

@@ -155,18 +155,18 @@ describe("sleep", () => {
     expect(ok(await core.status()).sleepLog.filter((e) => e.event === "backup").map((e) => e.dir)).toContain(HARNESS_DRIVEN_CLAUDE_DIR);
   });
 
-  it("backs up the kept tools folder, outside /workspace, and makes it where missing (M4-012a)", async () => {
-    // What is installed for the harness user (npm -g, bun -g, cargo install, ~/.local/bin) comes
-    // back after sleep and wake like the project files; no turn checkpoint holds it.
+  it("leaves the kept tools folder out of the sleep backup for now, and still makes it where missing (M4-012a)", async () => {
+    // A wake that restored it stopped the container (Dec 28, image-check in preview), so it is
+    // not kept across sleep until that passes. It is still made, so installers have it.
     expect(HARNESS_KEPT_TOOLS_DIR).toBe("/home/harness/.local");
-    expect(SLEEP_DIRS).toContain(HARNESS_KEPT_TOOLS_DIR);
+    expect(SLEEP_DIRS).not.toContain(HARNESS_KEPT_TOOLS_DIR);
     expect(SLEEP_PREPARE_SCRIPT).toContain(` ${HARNESS_KEPT_TOOLS_DIR}; do`);
     const { core, port, clock } = setup();
     ok(await core.start({ image: IMG, sleepAfterMs: 30_000 }));
     clock.now += 30_000;
     await core.onAlarm();
     expect(port.scripts[0]).toBe(SLEEP_PREPARE_SCRIPT);
-    expect(ok(await core.status()).sleepLog.filter((e) => e.event === "backup").map((e) => e.dir)).toContain(HARNESS_KEPT_TOOLS_DIR);
+    expect(ok(await core.status()).sleepLog.filter((e) => e.event === "backup").map((e) => e.dir)).not.toContain(HARNESS_KEPT_TOOLS_DIR);
   });
 
   it("a failed mkdir of the sleep dirs does not stop the sleep", async () => {
