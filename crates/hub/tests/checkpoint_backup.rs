@@ -158,6 +158,7 @@ impl Workspace {
             borrow_chatgpt: false,
             copy_setup: false,
             credential_check: None,
+            fork_from: None,
         }))
         .expect("start");
         Self { inner }

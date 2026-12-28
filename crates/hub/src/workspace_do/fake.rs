@@ -62,6 +62,8 @@ struct State {
     no_login: bool,
     /// The workspace whose sign-in the last start copied.
     login_from: Option<String>,
+    /// The `fork_from` of the last start (M4-013a).
+    fork_from: Option<String>,
 }
 
 /// One in-memory workspace. Methods take `&self` (interior mutability), as the trait requires. A
@@ -110,6 +112,11 @@ impl FakeWorkspace {
     /// The workspace whose sign-in the last start copied.
     pub fn login_from(&self) -> Option<String> {
         self.state.borrow().login_from.clone()
+    }
+
+    /// The DO name the last start forked from (M4-013a; `None`: not a fork).
+    pub fn started_fork_from(&self) -> Option<String> {
+        self.state.borrow().fork_from.clone()
     }
 
     /// How many times the workspace was started.
@@ -319,11 +326,18 @@ impl WorkspaceControl for FakeWorkspace {
                 skipped: Some(0),
             },
         );
+        // M4-013a: the Workspace Worker restores the source's project files and kept tools.
+        let forked = req
+            .fork_from
+            .is_some()
+            .then_some(crate::workspace_do::Forked { dirs: 2 });
+        state.fork_from.clone_from(&req.fork_from);
         Ok(StartResponse {
             state: WorkspaceState::Running,
             image: req.image,
             instance,
             setup,
+            forked,
         })
     }
 

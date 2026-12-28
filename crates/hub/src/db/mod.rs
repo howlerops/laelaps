@@ -291,6 +291,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0071_context_home.sql",
         include_str!("../../migrations/0071_context_home.sql"),
     ),
+    (
+        "0072_workspace_fork_from.sql",
+        include_str!("../../migrations/0072_workspace_fork_from.sql"),
+    ),
 ];
 
 /// One result row: column name to JSON value (what D1 returns for an object row).
