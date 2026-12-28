@@ -874,6 +874,19 @@ test("every empty part offers to be drafted, and a talk is never made up", async
   expect(await pressed("files-pull")).toEqual({ text: "Pull out what matters from these files", draft: "files", files: ["idf_1", "idf_3"] });
 });
 
+test("a button pressed twice asks Teumi once", async () => {
+  const sent = { status: 202, delay: 500, body: { thread_id: "th_1", task_id: "tk_1", computer: inCloud } };
+  const app = await start(signedIn(network({ body: nothing }, sent), true), "wide");
+  await app.waitFor("id:detours-draft");
+  await app.press("id:detours-draft");
+  await app.press("id:detours-draft");
+  await app.waitFor("id:ask-sent");
+  // Teumi is at it now.
+  await app.press("id:detours-draft");
+  await new Promise((r) => setTimeout(r, 1000));
+  expect(asks(app).length).toBe(1);
+});
+
 test("a talk with no thoughts yet offers to have them picked out", async () => {
   const app = await start(network({ body: { thread_id: null, computer: mac, computers: [mac] } }, { status: 202, body: { thread_id: "th_1", task_id: "tk_1", computer: mac } }), "wide");
   await app.waitFor("id:thoughts-split");

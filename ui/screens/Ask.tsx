@@ -53,6 +53,10 @@ export function Ask(props: { idea: Idea; near: Detours; onChanged: () => void })
   const busy = signal(false);
   /** What was sent, until it shows in the conversation. */
   const sent = signal("");
+  /** The task the hub made of it, by which it is known there: the same words can be said twice. */
+  const sentAs = signal("");
+  /** Teumi has something to do in the conversation. */
+  const working = signal(false);
   const kept = keptNext(props.idea.id);
   /** The words the idea was started with, on their way to Teumi: nobody presses anything for them. */
   const first = signal("");
@@ -208,7 +212,7 @@ export function Ask(props: { idea: Idea; near: Detours; onChanged: () => void })
         // It went, and the page was left meanwhile: nothing of it waits for the next visit.
         keepNext(props.idea.id, { fresh: false, replaces: "" });
         if (typedQuestion(props.idea.id).trim() === shown) keepQuestion(props.idea.id, "");
-        if ("text" in what) keepGiven(props.idea.id, givenFiles(props.idea.id).filter((f) => !what.files?.includes(f.id)));
+        if ("text" in what && !what.draft) keepGiven(props.idea.id, givenFiles(props.idea.id).filter((f) => !what.files?.includes(f.id)));
         over();
         return true;
       }
@@ -221,9 +225,11 @@ export function Ask(props: { idea: Idea; near: Detours; onChanged: () => void })
       loginFrom.set("");
       place.set("");
       note.set("");
+      sentAs.set(answer.task_id);
       sent.set(shown);
       if (text().trim() === shown) text.set("");
-      if ("text" in what) files.set(files().filter((f) => !what.files?.includes(f.id)));
+      // Those that went from the box: files that a button sent may wait there for another question.
+      if ("text" in what && !what.draft) files.set(files().filter((f) => !what.files?.includes(f.id)));
       const now = state();
       state.set({ thread_id: answer.thread_id, computer: answer.computer, computers: now?.computers ?? [answer.computer], cloud: answer.computer.cloud ? answer.computer.id : now?.cloud });
       if (before && answer.thread_id !== before) note.set("Teumi started over, so this is a new conversation. The earlier one is in your tasks.");
@@ -306,6 +312,7 @@ export function Ask(props: { idea: Idea; near: Detours; onChanged: () => void })
     fresh = true;
     ended.set(false);
     sent.set("");
+    working.set(false);
     note.set("");
     state.set({ ...now, thread_id: null });
   };
@@ -316,8 +323,11 @@ export function Ask(props: { idea: Idea; near: Detours; onChanged: () => void })
     startOver(CLOUD);
     note.set(said);
   };
+  /** What a button handed over last: pressed again while Teumi is at it, it is the same press. */
+  let pressed = "";
   effect(() => {
     const now = handed();
+    if (now && now.idea === props.idea.id && JSON.stringify(now) === pressed && (busy() || working())) return untracked(() => handed.set(null));
     // What is sent at once waits until it is known where it can go, and for the question before it.
     if (!now || now.idea !== props.idea.id || (("say" in now || "split" in now) && (!state() || busy() || !!first()))) return;
     // A sign-in that is still being read, or missing, is asked for below; then this goes by itself.
@@ -327,6 +337,7 @@ export function Ask(props: { idea: Idea; near: Detours; onChanged: () => void })
     if (late) return untracked(() => handed.set(null));
     untracked(() => {
       handed.set(null);
+      pressed = "say" in now || "split" in now ? JSON.stringify(now) : "";
       if ("about" in now) text.set(`${text().trim() ? `${text().trimEnd()}\n` : ""}About “${now.about}”: `);
       else if ("file" in now) give(now.file);
       else if (nowhere()) note.set(`Connect your computer first, then press ${"say" in now ? now.say : "Split into thoughts"} again.`);
@@ -430,7 +441,7 @@ export function Ask(props: { idea: Idea; near: Detours; onChanged: () => void })
             <NoComputer known={(state()?.computers.length ?? 0) > 0} onCloud={isAdmin() ? () => pick(CLOUD) : undefined} />
           </If>
           <Each of={thread() ? [thread()!] : []} key={(id) => id}>
-            {(id) => <Conversation id={id()} cloud={inCloud()} sent={sent()} idea={props.idea} near={props.near} onChanged={props.onChanged} onSay={(words) => void instead(words)} busy={busy()} onAsks={(is) => asks.set(is)} onNew={down} onDead={(is) => (dead = is)} onEnded={(is) => ended.set(is)} />}
+            {(id) => <Conversation id={id()} cloud={inCloud()} sent={sent()} idea={props.idea} near={props.near} onChanged={props.onChanged} onSay={(words) => void instead(words)} busy={busy()} over={lost()} sentAs={sentAs()} onAnswer={(words) => void put({ text: words }, words)} onAsks={(is) => asks.set(is)} onWorking={(is) => working.set(is)} onNew={down} onDead={(is) => (dead = is)} onEnded={(is) => ended.set(is)} />}
           </Each>
           <If when={lost()}>
             <View testID="ask-lost" class="gap-2">
@@ -570,7 +581,7 @@ function NoComputer(props: { known: boolean; onCloud?: () => void }) {
   );
 }
 
-function Conversation(props: { id: string; cloud: boolean; sent: string; idea: Idea; near: Detours; onChanged: () => void; onSay: (words: string) => void; busy: boolean; onAsks: (is: boolean) => void; onNew: () => void; onDead: (is: boolean) => void; onEnded: (is: boolean) => void }) {
+function Conversation(props: { id: string; cloud: boolean; sent: string; idea: Idea; near: Detours; onChanged: () => void; onSay: (words: string) => void; busy: boolean; over: boolean; sentAs: string; onAnswer: (words: string) => void; onAsks: (is: boolean) => void; onWorking: (is: boolean) => void; onNew: () => void; onDead: (is: boolean) => void; onEnded: (is: boolean) => void }) {
   const task = followTask(props.id);
   const items = () => task.model().items;
   const questions = () => items().filter((item) => item.kind === "interrupt" && !item.outcome && (item.options ?? []).length > 0);
@@ -578,9 +589,10 @@ function Conversation(props: { id: string; cloud: boolean; sent: string; idea: I
   const started = () => items().some((item) => item.kind === "run");
   const running = () => task.model().task !== null && questions().length === 0;
   /** Asked, and not in the conversation yet. */
-  const waiting = () => !!props.sent && !items().some((item) => item.kind === "user" && item.text === props.sent);
+  const waiting = () => !!props.sent && !items().some((item) => item.kind === "user" && (props.sentAs ? item.taskId === props.sentAs : item.text === props.sent));
+  effect(() => props.onWorking(task.model().task !== null || waiting()));
   /** What Teumi asked last, with its answers as buttons, once it is done talking. */
-  const back = computed(() => (running() || waiting() ? { items: items(), answers: [] } : askedBack(items())));
+  const back = computed(() => (task.state() !== "live" || props.over || running() || waiting() ? { items: items(), answers: [] } : askedBack(items())));
   effect(() => props.onAsks(back().answers.length > 0));
   const note = signal("");
   const stopping = signal(false);
@@ -622,7 +634,7 @@ function Conversation(props: { id: string; cloud: boolean; sent: string; idea: I
       </If>
       <Transcript items={back().items} running={running() && started()} agent="Teumi" />
       <If when={back().answers.length > 0}>
-        <Answers answers={back().answers} disabled={props.busy} onPick={props.onSay} />
+        <Answers answers={back().answers} disabled={props.busy} onPick={props.onAnswer} />
       </If>
       <If when={waiting()}>
         <View testID="ask-sent" class="border-l-4 border-attention bg-raised py-3 pl-3 pr-4 max-wide:-mx-4">

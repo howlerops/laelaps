@@ -61,7 +61,8 @@ pub const ASKING: &str = "How to ask them something: one question at a time, at 
     without an explanation. They press one, which counts as their own words, or write something else. \
     When you started or drafted something for them, put what an answer settles on the page at once. When \
     they say Just decide, decide that and whatever else is open, note it on the page under Guesses, say \
-    in a line or two what you chose, and ask nothing more.\n";
+    in a line or two what you chose, and ask nothing more, unless what they pressed says otherwise \
+    below.\n";
 /// What pressing "Draft it for me", or its like, under an empty part of an idea asks for (IDEA-041),
 /// by the name the app sends in `draft`.
 const DRAFTS: [(&str, &str); 3] = [

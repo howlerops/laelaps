@@ -293,7 +293,9 @@ export function Session(props: { id: string }) {
   const toolOf = (interrupt: Item) => model().items.find((item) => item.kind === "tool" && item.key === interrupt.toolCallId);
   const live = () => connection() === "Live";
   /** What the agent asked last, with its answers as buttons, while nothing runs or waits to go. */
-  const back = computed(() => (live() && model().task === null && !waiting() && unsent().length === 0 ? asked(model().items) : { items: model().items, answers: [] }));
+  const back = computed(() => (live() && model().task === null && !waiting() && unsent().length === 0 ? asked(model().items, true) : { answers: [], key: "" }));
+  /** The question that was answered with a press, until the answer shows. */
+  const answeredHere = signal("");
   /** On its way to the task. The trail runs once on the page: under the hound while there is nothing
    * else to show, else at the foot. */
   const connecting = () => !live() && connection() !== NOT_FOUND;
@@ -544,15 +546,15 @@ export function Session(props: { id: string }) {
           <Scroll testID="transcript" class="flex-1" ref={(r: unknown) => (scroller = r as typeof scroller)}>
             <View class="w-full max-w-[808px] gap-4 self-center p-4 wide:px-6">
               <StartedWith data={context.data()} />
-              <Transcript items={back().items} running={running() && !beforeRun()} agent={agent()} onKeep={canKeep() ? keepMessage : undefined} />
+              <Transcript items={model().items} running={running() && !beforeRun()} agent={agent()} onKeep={canKeep() ? keepMessage : undefined} />
               <If when={gettingReady()}>
                 <GettingReady copyOf={workspace()?.fork_from ? copyName(workspace()!.fork_from) : ""} awake={workspace()?.run_state === "running"} connected={machineOf(row()?.machine_id ?? "")?.presence?.state === "online"} agent={agent()} />
               </If>
               <If when={!gettingReady() && !!step()}>
                 <StepLine step={step()!} now={now()} live={live()} busy={retrying()} onRetry={(s) => void retryStep(s)} />
               </If>
-              <If when={back().answers.length > 0}>
-                <Answers answers={back().answers} onPick={(words) => void post([{ type: "text", text: words }], words)} />
+              <If when={back().answers.length > 0 && back().key !== answeredHere()}>
+                <Answers answers={back().answers} onPick={(words) => (answeredHere.set(back().key), void post([{ type: "text", text: words }], words))} />
               </If>
               <If when={signedOut()}>
                 <View testID="signed-out" class="gap-3 rounded-md border-2 border-attention p-4">
