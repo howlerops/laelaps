@@ -16,12 +16,19 @@ if [[ $on_fly != true || $on_worker != true ]]; then
   printf 'TALKS_KEY=%s\n' "$key" | flyctl secrets import --stage -a "$APP"
 fi
 
+# A new app has no address, and flyctl deploy gives it none here. These two are free.
+if [[ $(flyctl ips list -a "$APP" --json | jq 'length') == 0 ]]; then
+  flyctl ips allocate-v4 --shared -a "$APP"
+  flyctl ips allocate-v6 -a "$APP"
+fi
+
 flyctl auth docker
 docker push --quiet "$IMAGE"
 flyctl deploy --config deploy/fly/talks/fly.toml --image "$IMAGE" --ha=false --yes
 
 echo "== it answers"
-curl -fsS --retry 10 --retry-delay 3 --retry-all-errors --max-time 30 "$url/healthz"; echo
+# A new address takes a while to be known everywhere.
+curl -fsS --retry 40 --retry-delay 5 --retry-all-errors --max-time 30 "$url/healthz"; echo
 # A job about an address that isn't the hub's: 401 for who doesn't have the key, 400 for who does. Neither
 # is read.
 body='{"id":"check","recording":"https://example.com/","report_to":"https://example.com/"}'

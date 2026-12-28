@@ -34,7 +34,6 @@ jobs:
           flyctl machine list -a "$APP" --json | jq -r '.[] | [.id, .name, .state, .region] | @tsv'
           flyctl logs -a "$APP" --no-tail | tail -30
   try:
-    needs: rehearse
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
