@@ -124,10 +124,9 @@ SHARED_CONTEXT = "1"
 KNOWLEDGE_OPS_URL = "https://knowledge-ops.fly.dev"
 # Where a sketch opens (IDEA-026): the sketch Worker's own address, never one under the app's domain.
 SKETCH_URL = "https://laelaps-sketch.jacobbeck-dev.workers.dev"
-
-# The reader of recordings (TALK-003, services/talks) is not set up yet: it needs TALKS_URL here, its
-# https address, and the secret TALKS_KEY, the same one the reader has (docs/ops/hub.md). Without
-# them the app offers nothing of it.
+# The reader of recordings (TALK-003, deploy/fly/talks). Without the secret TALKS_KEY, the same one the
+# reader has, the app offers nothing of it.
+TALKS_URL = "https://laelaps-talks.fly.dev"
 
 [env.production.triggers]
 crons = ["* * * * *"]
