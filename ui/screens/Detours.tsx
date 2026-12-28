@@ -1,11 +1,11 @@
 // Detours on an idea's page (standard §7, IDEA-037): the ones that went off from it, a box to start one,
 // and on a detour itself where it came from and what becomes of it. Nothing here deletes a word.
 
-import { cleanup, signal, Text, View } from "nsh";
+import { cleanup, effect, signal, Text, untracked, View } from "nsh";
 import { Checkbox, Input } from "nsh/base";
 import { Button, isWide, Icon, Meta, Note, PaneBody, RowButton, SectionLabel, toast } from "../components";
 import { bringBack, type Detour, detourFailure, type DetourState, goOff, partsOf, settleDetour, titleFrom } from "../detours";
-import { ago, type Idea, keepFirst, newKey, START_MAX, whoOf } from "../ideas";
+import { ago, type Idea, keepFirst, keepQuestion, newKey, START_MAX, typedQuestion, whoOf } from "../ideas";
 import { go } from "../store";
 import { Reading } from "./Idea";
 
@@ -27,8 +27,11 @@ const SAYS: Record<DetourState, (d: Detour) => string> = {
 };
 
 export function Detours(props: { idea: string; detours: Detour[] }) {
-  const starting = signal(false);
-  const title = signal("");
+  // Kept while the app is open: the page may be left while they are on their way.
+  const box = `detour of ${props.idea}`;
+  const title = signal(typedQuestion(box));
+  effect(() => keepQuestion(box, title()));
+  const starting = signal(!!untracked(title));
   const busy = signal(false);
   const note = signal("");
   const finished = signal(false);
@@ -45,6 +48,8 @@ export function Detours(props: { idea: string; detours: Detour[] }) {
     try {
       const made = await goOff(props.idea, titleFrom(words), key, { said: words });
       await keepFirst(made.id, words);
+      keepQuestion(box, "");
+      if (here()) title.set("");
       if (here()) go({ name: "idea", id: made.id, fresh: true });
     } catch (error) {
       note.set(detourFailure(error));
@@ -93,7 +98,7 @@ export function Detours(props: { idea: string; detours: Detour[] }) {
           />
           <View class="flex-row items-center gap-2">
             <Button testID="detour-go" action="go-off" variant="primary" size={size()} label="Start" disabled={busy() || !title().trim()} onPress={() => void start()} />
-            <Button testID="detour-not" action="stay-here" variant="ghost" size={size()} label="Cancel" onPress={() => starting.set(false)} />
+            <Button testID="detour-not" action="stay-here" variant="ghost" size={size()} label="Cancel" onPress={() => (title.set(""), starting.set(false))} />
           </View>
         </View>
       </If>

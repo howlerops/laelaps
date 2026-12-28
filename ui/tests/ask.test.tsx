@@ -746,7 +746,7 @@ test("a computer that knows nothing of the conversation gets a new one", () => {
 
 // ---- a started idea just goes (IDEA-040) ----
 
-const WORDS = "An app that builds other apps as fast as you can think.\nPages first, then the rest.";
+const WORDS = "An app that builds other apps as fast as you can think, pages first, then the rest.";
 /** A hub where nothing is started yet: the words make id_1, and Teumi's page is version 2 of it. */
 const blank = (ask: Stub | (() => Stub), post: Stub | (() => Stub), claude: boolean | (() => boolean) = true) => {
   let made: Idea | null = null;
@@ -850,6 +850,71 @@ test("first words that do not go through are in the box, and Ask sends them as t
   await app.waitFor("id:ask-sent");
   const [first, second] = asks(app);
   expect(second!.body).toBe(first!.body);
+});
+
+const keyOf = (r: Req) => Object.entries(r.headers ?? {}).find(([name]) => name.toLowerCase() === "idempotency-key")?.[1];
+
+test("first words tried again from the page opened again are the same question", async () => {
+  let n = 0;
+  const hub = blank({ body: nothing }, () => (++n === 1 ? { status: 409, delay: 3000, body: { error: "cloud_starting", message: "wait" } } : { status: 202, body: { thread_id: "th_1", task_id: "tk_1", computer: inCloud } }));
+  const app = await begin(hub.net, "phone");
+  await app.waitUntil(() => asks(app).length === 1);
+  // Left while they are on their way, and back: they still go, once.
+  await app.press("id:ask-page");
+  await app.waitFor("id:ask-open");
+  await app.press("id:ask-open");
+  await app.waitFor("id:ask-sent", { timeout: 12000 });
+  expect(asks(app).length).toBe(2);
+  expect(keyOf(asks(app)[1]!)).toBe(keyOf(asks(app)[0]!));
+});
+
+test("first words that fail while the page is closed are in the box when it is opened again", async () => {
+  const hub = blank({ body: nothing }, { status: 502, delay: 3000, body: { error: "x", message: "x" } });
+  const app = await begin(hub.net, "phone");
+  await app.waitUntil(() => asks(app).length === 1);
+  await app.press("id:ask-page");
+  await app.waitFor("id:ask-open");
+  await app.press("id:ask-open");
+  await app.waitUntil(() => app.value("id:ask-text") === WORDS, { timeout: 9000 });
+  expect(app.shows("id:ask-going")).toBe(false);
+  expect(asks(app).length).toBe(1);
+});
+
+test("another window took the first words to Teumi: this one sends nothing more", async () => {
+  let state: Record<string, unknown> = nothing;
+  const hub = blank(() => ({ body: state }), () => {
+    state = { thread_id: "th_1", computer: inCloud, computers: [], cloud: inCloud.id };
+    return { status: 409, body: { error: "cloud_starting", message: "wait" } };
+  });
+  const app = await begin(hub.net, "wide");
+  await app.waitFor("id:ask-fresh", { timeout: 9000 });
+  await new Promise((r) => setTimeout(r, 5500));
+  expect(asks(app).length).toBe(1);
+  expect(app.shows("id:ask-going")).toBe(false);
+});
+
+test("a refused sign-in is asked for again, and the first words wait for it", async () => {
+  const hub = blank({ body: nothing }, { status: 409, body: { error: "no_sign_in", message: "no" } });
+  const app = await begin(hub.net, "wide");
+  await app.waitFor("id:ask-cloud-setup");
+  await new Promise((r) => setTimeout(r, 6000));
+  expect(asks(app).length).toBe(1);
+  expect(app.shows("id:ask-going")).toBe(false);
+});
+
+test("the words of an idea that was not made are still in the box, also after another page", async () => {
+  const hub = blank({ body: nothing }, { status: 500 });
+  const app = await open("../App.tsx", { storage: { "sm.hub": HUB, "sm.session": SESSION }, network: { ...hub.net, [`POST ${HUB}/v1/ideas`]: { status: 503, delay: 800, body: {} } }, ...sizes.phone });
+  await app.waitFor("id:ideas-open");
+  await app.press("id:ideas-open");
+  await app.type("id:idea-new", WORDS);
+  await app.press("id:idea-start");
+  await app.press("id:back");
+  await app.waitFor("id:ideas-open");
+  await new Promise((r) => setTimeout(r, 1000));
+  await app.press("id:ideas-open");
+  await app.waitFor("id:idea-new");
+  expect(app.value("id:idea-new")).toBe(WORDS);
 });
 
 test("a page with nothing on it offers to be drafted", async () => {

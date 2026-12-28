@@ -71,10 +71,10 @@ async function prompt({ sessionId, prompt: blocks }) {
   const version = Number(/version (\d+)\]/.exec(added)?.[1]);
 
   if (added.includes("This is the start of the idea")) {
-    // The first line is the title, the rest is the page; then it asks something.
+    // What stands before the colon is the title, the rest is the page; then it asks something.
     const base = Number(/^Version (\d+)/.exec((await step("idea_read", {}, false)).text)[1]);
-    const [title, ...rest] = question.split("\n");
-    const saved = await step("idea_save_page", { base, title, body: rest.join("\n") }, true);
+    const [title, ...rest] = question.split(": ");
+    const saved = await step("idea_save_page", { base, title, body: rest.join(": ") }, true);
     say(saved.refused ? `I left the page as it was. ${saved.text}` : "It's on the page. Who is it for: you, or a whole team?");
   } else if (/^add a line/i.test(question)) {
     const page = (await step("idea_read", {}, false)).text;

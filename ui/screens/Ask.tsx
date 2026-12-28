@@ -37,6 +37,9 @@ export const sendQuestion = (): boolean => {
 export type Hand = { about: string } | { file: Given } | { say: string; start?: true } | { split: string };
 export type Handed = Hand & { idea: string };
 export const handed = signal<Handed | null>(null);
+/** What waits for a sign-in, and since when: it goes on right after, not at a visit much later. */
+let waited: { hand: Handed; at: number } | null = null;
+const WAITED_MS = 10 * 60_000;
 
 export function Ask(props: { idea: Idea; near: Detours; onChanged: () => void }) {
   const state = signal<AskState | null>(null);
@@ -51,8 +54,11 @@ export function Ask(props: { idea: Idea; near: Detours; onChanged: () => void })
   const kept = keptNext(props.idea.id);
   /** The words the idea was started with, on their way to Teumi: nobody presses anything for them. */
   const first = signal("");
+  /** One key for them however often, and from wherever, they are sent. */
+  let firstKey = "";
   void takeFirst(props.idea.id).then((kept) => {
     if (!alive || !kept) return;
+    firstKey = kept.key;
     if (kept.fresh) return first.set(kept.words);
     dropFirst(props.idea.id);
     if (!text().trim()) text.set(kept.words);
@@ -143,32 +149,32 @@ export function Ask(props: { idea: Idea; near: Detours; onChanged: () => void })
   });
   const down = () => scroller?.scrollTo?.({ y: 1e7, animated: true });
 
+  /** The first words are on their way: what is typed meanwhile waits for them. */
+  const queued = () => !!first() && !signedOut();
   const send = () => {
+    if (queued()) return;
     const question = text().trim();
     const ids = files().map((f) => f.id);
     return question ? put({ text: question, ...(ids.length > 0 ? { files: ids } : {}), ...(question === begun ? { start: true } : {}) }, question) : undefined;
   };
   /** The first words when they did not go through: sent by hand, they are still what the idea starts from. */
   let begun = "";
-  let trying: ReturnType<typeof setTimeout> | undefined;
-  cleanup(() => clearTimeout(trying));
-  const begin = async (words: string) => {
-    if (await put({ text: words, start: true }, words)) {
-      dropFirst(props.idea.id);
-      if (alive) first.set("");
-      return;
-    }
-    if (!alive) return;
-    if (starting()) {
-      trying = setTimeout(() => void begin(words), STARTING_MS);
-      return;
-    }
-    // A sign-in that is missing is asked for right here, and then they go by themselves.
-    if (signedOut()) return;
-    begun = words;
+  /** Teumi has them, from here or from another window. */
+  const firstDone = () => {
     dropFirst(props.idea.id);
+    if (alive) first.set("");
+  };
+  const begin = async (words: string) => {
+    if (await put({ text: words, start: true }, words)) firstDone();
+  };
+  /** They did not go: another try while the cloud computer starts, the sign-in that is missing first, or
+   * else they are in the box to send by hand. */
+  const firstRefused = () => {
+    const words = first();
+    if (!words || starting() || signedOut()) return;
+    begun = words;
     if (!text().trim()) text.set(words);
-    first.set("");
+    firstDone();
   };
   /** The cloud computer was still starting when it was asked last. */
   const starting = signal(false);
@@ -177,7 +183,8 @@ export function Ask(props: { idea: Idea; near: Detours; onChanged: () => void })
     if (busy()) return false;
     // The same question after a lost answer is the same question.
     const same = JSON.stringify([what, fresh || dead, place()]);
-    if (same !== asked) key = newKey();
+    if ("start" in what && firstKey && (shown === first() || shown === begun)) key = firstKey;
+    else if (same !== asked) key = newKey();
     asked = same;
     keepNext(props.idea.id, { key, asked });
     busy.set(true);
@@ -205,6 +212,7 @@ export function Ask(props: { idea: Idea; near: Detours; onChanged: () => void })
       fresh = false;
       dead = false;
       signedOut.set(false);
+      starting.set(false);
       replaces.set("");
       loginFrom.set("");
       place.set("");
@@ -223,23 +231,25 @@ export function Ask(props: { idea: Idea; near: Detours; onChanged: () => void })
       return true;
     } catch (error) {
       over({ error });
-      if (alive) refused(error, cloud);
+      if (alive) refused(error, cloud, shown);
       void look();
     }
     busy.set(false);
     return false;
   };
   /** Why a question did not go, and the way on where there is one. */
-  const refused = (error: unknown, cloud: boolean) => {
+  const refused = (error: unknown, cloud: boolean, shown: string) => {
     note.set(askFailure(error, cloud));
     // What was pressed meanwhile counted on this one.
     const next = untracked(handed);
     if (next && next.idea === props.idea.id && ("say" in next || "split" in next)) handed.set(null);
     starting.set(error instanceof ApiError && error.code === "cloud_starting");
-    if (!cloud || !(error instanceof ApiError)) return;
-    if (starting() && first()) note.set("");
-    if (["no_sign_in", "invalid_state"].includes(error.code)) signedOut.set(true);
-    if (["no_agent", "old_runner", "old_agent"].includes(error.code)) renew();
+    if (cloud && error instanceof ApiError) {
+      if (starting() && first()) note.set("");
+      if (["no_sign_in", "invalid_state"].includes(error.code)) signedOut.set(true);
+      if (["no_agent", "old_runner", "old_agent"].includes(error.code)) renew();
+    }
+    if (shown === first()) firstRefused();
   };
   // Asked before this page was closed and opened again, and still on its way.
   const before = goingNow(props.idea.id);
@@ -263,7 +273,7 @@ export function Ask(props: { idea: Idea; near: Detours; onChanged: () => void })
       note.set("");
       if (failed) {
         sent.set("");
-        refused(failed.error, before.cloud);
+        refused(failed.error, before.cloud, before.shown);
       }
       // Last: the next one in line goes out at once.
       busy.set(false);
@@ -308,6 +318,9 @@ export function Ask(props: { idea: Idea; near: Detours; onChanged: () => void })
     if (!now || now.idea !== props.idea.id || (("say" in now || "split" in now) && (!state() || busy() || !!first()))) return;
     // A sign-in that is still being read, or missing, is asked for below; then this goes by itself.
     if (("say" in now || "split" in now) && nowhere() && inCloud()) return;
+    const late = waited?.hand === now && Date.now() - waited.at > WAITED_MS;
+    waited = null;
+    if (late) return untracked(() => handed.set(null));
     untracked(() => {
       handed.set(null);
       if ("about" in now) text.set(`${text().trim() ? `${text().trimEnd()}\n` : ""}About “${now.about}”: `);
@@ -320,22 +333,29 @@ export function Ask(props: { idea: Idea; near: Detours; onChanged: () => void })
   /** The first words go as soon as it is known where: the page opens on them, so nobody waits for a press. */
   effect(() => {
     const words = first();
-    if (!words || !state() || nowhere()) return;
+    if (!words || !state() || busy()) return;
     // Another window took them to Teumi already.
-    if (thread() && !lost()) return untracked(() => (dropFirst(props.idea.id), first.set("")));
-    untracked(() => {
-      if (busy() || starting()) return;
-      void begin(words);
-    });
+    if (thread() && !lost()) return untracked(firstDone);
+    if (nowhere() || signedOut()) return;
+    if (!starting()) return untracked(() => void begin(words));
+    const soon = setTimeout(async () => {
+      // Another window may have gone first meanwhile: then this is over, and nothing goes twice.
+      await look();
+      if (alive && first() === words && !busy() && !(thread() && !lost())) void begin(words);
+    }, STARTING_MS);
+    cleanup(() => clearTimeout(soon));
   });
   /** What happens to the first words until the conversation has them. */
   const doing = () => {
-    if (!busy() && !starting()) return nowhere() ? "" : "Getting ready…";
+    if (!busy() && !starting()) return nowhere() || signedOut() ? "" : "Getting ready…";
     return !inCloud() ? "Getting Teumi…" : state()?.cloud && !starting() ? "Waking Teumi in the cloud…" : "Starting your cloud computer. The first time takes about half a minute.";
   };
   // Left for anything but a sign-in, what was pressed does not wait for the next visit.
   cleanup(() => {
-    if (untracked(page).name !== "terminal" && untracked(handed)?.idea === props.idea.id) handed.set(null);
+    const hand = untracked(handed);
+    if (hand?.idea !== props.idea.id) return;
+    if (untracked(page).name !== "terminal") handed.set(null);
+    else waited = { hand, at: Date.now() };
   });
   /** The computer the header names, and whether it can answer. */
   const at = () => {
@@ -465,7 +485,7 @@ export function Ask(props: { idea: Idea; near: Detours; onChanged: () => void })
             <If when={platform.desktop}>
               <Text class="font-mono text-label text-muted-foreground">{`${keyLabel("session.send")} to send`}</Text>
             </If>
-            <Button testID="ask-send" action="send-question" variant="primary" size={isWide() ? "sm" : "md"} label="Ask" disabled={busy() || !text().trim() || nowhere()} onPress={() => void send()} />
+            <Button testID="ask-send" action="send-question" variant="primary" size={isWide() ? "sm" : "md"} label="Ask" disabled={busy() || queued() || !text().trim() || nowhere()} onPress={() => void send()} />
           </View>
         </View>
         <If when={note()}>

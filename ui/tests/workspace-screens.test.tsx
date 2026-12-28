@@ -440,6 +440,20 @@ test("the words can be changed while the page asks, and nothing was sent", async
   expect(posts(app, "/v1/workspaces").length).toBe(0);
 });
 
+test("a task left while it asks something is not started later, and its words are in the box", async () => {
+  const app = await open("../App.tsx", wide({ ...noRepos, [`POST ${HUB}/v1/workspaces`]: { status: 201, body: { workspace: made, thread_id: "th_new" } } }));
+  await app.waitFor("id:home-prompt");
+  await app.type("id:home-prompt", "Fix the footer");
+  await app.press("id:home-start");
+  await app.waitFor("id:starting-repo");
+  await app.press("id:computer-open");
+  await app.waitFor("id:computer-page");
+  await app.press("id:new-task");
+  await app.waitFor("id:home-prompt");
+  expect(app.value("id:home-prompt")).toBe("Fix the footer");
+  expect(posts(app, "/v1/workspaces").length).toBe(0);
+});
+
 test("on a device with no task yet, the box has the repo of the newest one", async () => {
   const older = { ...copy, workspace_id: "ws_old", repos: [{ repo: "acme/old" }], created_at: "2026-12-01T00:00:00Z" };
   const newer = { ...copy, created_at: "2026-12-20T00:00:00Z" };

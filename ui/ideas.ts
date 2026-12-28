@@ -252,15 +252,16 @@ export const keptNext = (id: string): Next => next.get(typedKey(id)) ?? { place:
 export const keepNext = (id: string, now: Partial<Next>) => void next.set(typedKey(id), { ...keptNext(id), ...now });
 /** The words an idea was started with, until they are with Teumi (IDEA-040). They outlive a trip to a
  * sign-in, which can reload the app on a phone; after a while they are only typed for the person, so
- * that opening a page never starts anything on its own. */
+ * that opening a page never starts anything on its own. Their key goes with them: another window, or the app
+ * opened again, sends the same question and not a second one. */
 const FIRST_MS = 30 * 60_000;
 const firstKey = (id: string) => `laelaps.idea.first.${session()?.user?.id ?? ""}.${id}`;
-export const keepFirst = (id: string, words: string) => Storage.setItem(firstKey(id), JSON.stringify({ words, at: Date.now() })).catch(() => {});
+export const keepFirst = (id: string, words: string) => Storage.setItem(firstKey(id), JSON.stringify({ words, at: Date.now(), key: newKey() })).catch(() => {});
 export const dropFirst = (id: string) => void Storage.removeItem(firstKey(id)).catch(() => {});
-export async function takeFirst(id: string): Promise<{ words: string; fresh: boolean } | null> {
+export async function takeFirst(id: string): Promise<{ words: string; key: string; fresh: boolean } | null> {
   try {
     const kept = JSON.parse((await Storage.getItem(firstKey(id))) ?? "null");
-    return typeof kept?.words === "string" ? { words: kept.words, fresh: Date.now() - kept.at < FIRST_MS } : null;
+    return typeof kept?.words === "string" ? { words: kept.words, key: String(kept.key ?? newKey()), fresh: Date.now() - kept.at < FIRST_MS } : null;
   } catch {
     return null;
   }

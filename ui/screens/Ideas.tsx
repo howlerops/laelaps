@@ -7,12 +7,14 @@ import { Button as BaseButton, Input } from "nsh/base";
 import { Button, isWide, ListRow, Meta, Note, PaneBody, PaneHeader } from "../components";
 import { bindKey, sends } from "../config/ui";
 import { titleFrom } from "../detours";
-import { ago, createIdea, ideaFailure, ideas, ideasError, ideasOn, keepFirst, loadIdeas, loadMoreIdeas, moreIdeas, newKey, START_MAX, whoOf } from "../ideas";
+import { ago, createIdea, ideaFailure, ideas, ideasError, ideasOn, keepFirst, keepNext, keepQuestion, keptNext, loadIdeas, loadMoreIdeas, moreIdeas, newKey, START_MAX, typedQuestion, whoOf } from "../ideas";
 import { go, page } from "../store";
 import { deletedIdeas, deleteIdeaForGood, type Gone, restoreIdea } from "../trash";
 import { Trash } from "./Trash";
 
 const LIST_MS = 10_000;
+/** Where the words of the next idea are kept, beside the questions typed on each one. */
+const BOX = "new";
 
 /** The home's one line to the ideas: in the sidebar under New task, and on the phone's home. */
 export function IdeasLink() {
@@ -41,12 +43,19 @@ export function IdeasLink() {
 }
 
 export function Ideas() {
-  const said = signal("");
+  // Kept while the app is open, with their key: the page may be left while they are on their way.
+  const said = signal(typedQuestion(BOX));
+  effect(() => keepQuestion(BOX, said()));
   const note = signal("");
   const busy = signal(false);
   // One key per idea typed: a press that is tried again never starts two.
-  let key = newKey();
-  let started = "";
+  const kept = keptNext(BOX);
+  let key = kept.key || newKey();
+  let started = kept.asked;
+  let alive = true;
+  cleanup(() => {
+    alive = false;
+  });
   const gone = signal<Gone[]>([]);
   const read = async () => {
     await Promise.all([
@@ -70,14 +79,18 @@ export function Ideas() {
     }
     if (words !== started) key = newKey();
     started = words;
+    keepNext(BOX, { key, asked: words });
     busy.set(true);
     note.set("");
     try {
       // The words are the page until Teumi has made one of them: nothing said is lost on the way.
       const made = await createIdea(titleFrom(words), words, key);
       await keepFirst(made.id, words);
-      said.set("");
+      keepQuestion(BOX, "");
+      keepNext(BOX, { key: "", asked: "" });
       void loadIdeas();
+      if (!alive) return;
+      said.set("");
       go({ name: "idea", id: made.id, fresh: true });
     } catch (error) {
       note.set(ideaFailure(error));

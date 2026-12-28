@@ -47,7 +47,7 @@ const story = async (machine: { machine_id: string; credential: string }) => {
   const title = unique("Talk it, then build it");
   // What is typed goes to Teumi by itself: it writes the page, after the yes it needs here, and asks.
   await app.waitFor("id:idea-new");
-  await app.type("id:idea-new", `${title}\nYou say it out loud.`);
+  await app.type("id:idea-new", `${title}: You say it out loud.`);
   await app.press("id:idea-start");
   await app.waitFor("text:Let Teumi update the page?", { timeout: 60000 });
   expect(app.shows("id:idea-body")).toBe(false);

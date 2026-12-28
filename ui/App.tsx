@@ -38,7 +38,7 @@ import { disablePush, refreshPush } from "./push";
 import { STATUS, threadStatus } from "./status";
 import { computerUnread, go, listError, loadComputer, loaded, machines, machineName, page, refresh, route, setupNeeded, signinBack, threads, titleOf } from "./store";
 import { ApproveDevice } from "./screens/Device";
-import { loadLastTask, openBox, resetForm } from "./screens/draft";
+import { launching, loadLastTask, openBox, resetForm } from "./screens/draft";
 import { HomeSidebar, homeUndecided, MainHome, PhoneHome } from "./screens/Home";
 import { Idea } from "./screens/Idea";
 import { Ideas } from "./screens/Ideas";
@@ -280,6 +280,10 @@ function App() {
   // Queued messages go out every few seconds while any wait; a 401 leaves them for the next sign-in.
   const stopOutbox = startOutbox();
   cleanup(stopOutbox);
+  // A start that waits on its person ends with their session.
+  effect(() => {
+    if (!session()) launching.set(null);
+  });
   const resetting = signal(false);
   return (
     <View class="flex-1 bg-background font-sans text-foreground">

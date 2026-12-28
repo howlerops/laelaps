@@ -144,6 +144,11 @@ function NeedsSignin(props: { agent: AgentId; onReady: (from: string) => void })
 export function Starting() {
   const task = () => launching();
   const now = signal(Date.now());
+  // Left while it asks something, for anything but the sign-in: nothing goes on by itself later. The box
+  // has the words still.
+  cleanup(() => {
+    if (untracked(launching)?.asks && !["starting", "terminal"].includes(untracked(page).name)) launching.set(null);
+  });
   const clock = setInterval(() => now.set(Date.now()), 1000);
   cleanup(() => clearInterval(clock));
   const took = () => now() - (task()?.at ?? now());

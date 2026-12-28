@@ -87,18 +87,24 @@ function start(note: (text: string) => void): void {
   if (problem) return note(problem);
   void launch(async (on, ask) => {
     if (!repoOf() && !draft.noRepo()) await ask("repo");
-    if (signedOut()) await ask("signin");
+    /** The workspace a sign-in was made in just now, on the task's page. */
+    let made = "";
+    const signin = async () => {
+      await ask("signin");
+      made = draft.loginFrom();
+    };
+    if (signedOut()) await signin();
     const form = { ...formOf(), name: draft.name().trim() || nameFrom(draft.prompt()) };
     let from = "";
     if (!onKey()) {
-      from = ownWorkspaces(cloud(), session()?.user?.id).find((w) => w.workspace_id === form.loginFrom)?.workspace_id ?? "";
+      from = made || (ownWorkspaces(cloud(), session()?.user?.id).find((w) => w.workspace_id === form.loginFrom)?.workspace_id ?? "");
       if (!from) {
         if (!computer()) on("signin");
         const mine = await knownComputer();
         if (!mine) throw new StartProblem("Couldn't check your sign-ins. Press Start to try again.");
         // Known only now: asked for on the task's page, like the rest.
-        if (signedOut()) await ask("signin");
-        from = computer()?.id ?? mine.id;
+        if (signedOut()) await signin();
+        from = made || (computer()?.id ?? mine.id);
       }
     }
     const built = workspaceBody({ ...form, loginFrom: from });
@@ -110,6 +116,8 @@ function start(note: (text: string) => void): void {
 export function TaskBox(props: { placeholder: string; roomy?: boolean }) {
   const { prompt, files } = draft;
   const note = signal("");
+  // A start that was left while it asked something is over: its words are in the box again.
+  if (untracked(launching)?.asks) launching.set(null);
   readReach();
   effect(() => {
     cloud();
