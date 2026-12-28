@@ -2,7 +2,7 @@
 // (state, Wake, its pull request, the agents' own sign-ins), the first visit (Setup), New task (the
 // request it sends, its lines, the sign-ins with the sign-in workspace made, started and its two
 // steps opened and come back from, M7-012c; the queue on 429; the repo picker, M6-001c), a task
-// opened from the home with its words (M7-012e), and the terminal's ticket. The terminal's WebSocket is not stubbed: ui/tests/workspaces.test.ts checks
+// started from the home's box with its files (M7-019), and the terminal's ticket. The terminal's WebSocket is not stubbed: ui/tests/workspaces.test.ts checks
 // what it shows and sends.
 import { expect, open, test } from "nsh/test";
 
@@ -49,7 +49,7 @@ const wide = (extra: Record<string, Stub | ((r: Req) => Stub)> = {}) => ({ stora
 const phone = (extra: Record<string, Stub | ((r: Req) => Stub)> = {}) => ({ ...wide(extra), width: 390, height: 844 });
 /** What a sign-in row says (M7-012c): "Claude: Connected", "ChatGPT: Not connected"… */
 const signinState = (app: { accessibility(q: string): { label?: string | null } | null | undefined }, kind: string) => app.accessibility(`id:signin-${kind}-state`)?.label;
-// Your computer, the copies behind it, and New task from the home's box (its chips keep the words).
+// Your computer, the copies behind it, and New task from the home's box (what is in it comes along).
 type App = Awaited<ReturnType<typeof open>>;
 const toComputer = async (app: App) => {
   await app.press("id:computer-open");
@@ -60,7 +60,7 @@ const toCopies = async (app: App) => {
   await app.press("id:workspaces-open");
 };
 const toNewTask = async (app: App) => {
-  await app.press("id:task-options");
+  await app.press("id:task-full");
   await app.waitFor("id:new-workspace-page");
 };
 /** The line of New task that holds an element: one is open at a time. */
@@ -217,7 +217,7 @@ for (const [size, at] of [["wide", wide], ["phone", phone]] as const) {
     await app.press("id:setup-done");
     // The home, with the box; its words go to New task, which copies home's sign-in.
     await app.type("id:home-prompt", "Fix the footer. It overlaps on phones.");
-    await app.press("id:task-options");
+    await app.press("id:task-full");
     await app.waitFor("id:new-workspace-page");
     await typeIn(app, "repo-1", "acme/site");
     await app.waitUntil(() => app.accessibility("id:row-pays")?.label === "Pays with: Your Claude plan");
@@ -276,32 +276,141 @@ test("the first visit can be skipped, and New task then asks for the sign-in in 
   expect(app.accessibility("id:row-repo-1")?.label).toBe("Repo: acme/site");
 });
 
-test("the home's Start opens New task with the words, and its Start opens the task", async () => {
-  const created = { status: 201, body: { workspace: made, runner: {}, thread_id: "th_new", task_id: "tk_1" } };
-  const last = JSON.stringify({ repo: "acme/site", branch: "main", agent: "teumi", claudeKey: false });
-  const app = await open("../App.tsx", { ...phone({ [`POST ${HUB}/v1/workspaces`]: created }), storage: { ...storage, "laelaps.tasks.last": last } });
+// ---- the home's box starts the task itself (M7-019) ----
+const started = { status: 201, body: { workspace: made, runner: {}, thread_id: "th_new", task_id: "tk_1" } };
+const onSite = { "laelaps.tasks.last": JSON.stringify({ repo: "acme/site", branch: "main", agent: "teumi", claudeKey: false }) };
+const png = { name: "photo.png", type: "image/png", data: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) };
+const part = { type: "file", name: "photo.png", mime_type: "image/png", size: 8, url: `${HUB}/v1/attachments/att_1/content?sig=x` };
+const uploads = { [`POST ${HUB}/v1/attachments`]: { status: 201, body: { upload_url: `${HUB}/upload/att_1`, part } }, [`PUT ${HUB}/upload/att_1`]: { status: 200, body: {} } };
+/** The home with its box set to acme/site, as after a task there. */
+const boxOn = async (at: typeof phone, extra: Record<string, Stub | ((r: Req) => Stub)> = {}) => {
+  const app = await open("../App.tsx", { ...at({ [`POST ${HUB}/v1/workspaces`]: started, ...extra }), storage: { ...storage, ...onSite } });
   await app.waitUntil(() => app.accessibility("id:task-options")?.label === "Repo: acme/site. Change");
+  return app;
+};
+const sentBody = (app: App) => JSON.parse(posts(app, "/v1/workspaces")[0].body ?? "{}");
+const TASK = {
+  name: "fix-the-footer",
+  egress: ["@claude-code", "@openai"],
+  repos: [{ repo: "acme/site", branch: "main" }],
+  github: "github_app",
+  task: { prompt: "Fix the footer", agent: "teumi" },
+  login_from: "ws_home",
+};
+/** Picks answer a test only headless; in a browser the real dialog opens, and a terminal has none. */
+const picks = (app: App) => {
+  try {
+    app.audio();
+  } catch (error) {
+    if ((error as { code?: string }).code === "ERR_NSH_TEST_UNSUPPORTED") return false;
+    throw error;
+  }
+  app.onPick(() => [png]);
+  return true;
+};
+
+for (const [size, at] of [["wide", wide], ["phone", phone]] as const) {
+  test(`the home's Start starts the task and opens its page (${size}): no second screen`, async () => {
+    const app = await boxOn(at);
+    expect(app.accessibility("id:task-agent-chip")?.label).toBe("Agent: Teumi. Change");
+    await app.type("id:home-prompt", "Fix the footer");
+    await app.press("id:home-start");
+    // The task's page at once, never New task.
+    expect(app.shows("id:new-workspace-page")).toBe(false);
+    await app.waitFor("id:standing");
+    expect(posts(app, "/v1/workspaces").length).toBe(1);
+    expect(sentBody(app)).toEqual(TASK);
+  });
+}
+
+test("a photo picked in the box shows there and goes with the task", async () => {
+  const app = await boxOn(phone, uploads);
+  if (!picks(app)) return;
+  await app.press("id:task-photo");
+  await app.waitFor("label:photo.png: Ready");
+  // Files need words: they say what to do, and name the task.
+  await app.press("id:home-start");
+  await app.waitFor("text:Write what you want done with it.");
+  expect(posts(app, "/v1/workspaces").length).toBe(0);
   await app.type("id:home-prompt", "Fix the footer");
   await app.press("id:home-start");
-  // M7-012e: the full page first, with the words, the repo and the agent; nothing is sent yet.
+  await app.waitFor("id:standing");
+  expect(sentBody(app)).toEqual({ ...TASK, task: { ...TASK.task, files: [part] } });
+  // The box is empty again for the next one.
+  await app.press("id:back");
+  await app.waitFor("id:home-prompt");
+  expect(app.shows("id:attachment-photo.png")).toBe(false);
+});
+
+test("a file that did not upload stops the start, in the box, until it is taken off", async () => {
+  const app = await boxOn(phone, { [`POST ${HUB}/v1/attachments`]: { status: 503, body: { error: "not_configured" } } });
+  if (!picks(app)) return;
+  await app.press("id:task-photo");
+  await app.waitFor("label:photo.png: That didn't go through (503).");
+  await app.type("id:home-prompt", "Fix the footer");
+  await app.press("id:home-start");
+  await app.waitFor("text:photo.png didn't upload. Remove it or attach it again.");
+  expect(posts(app, "/v1/workspaces").length).toBe(0);
+  await app.press("id:unattach-photo.png");
+  await app.press("id:home-start");
+  await app.waitFor("id:standing");
+  expect(sentBody(app)).toEqual(TASK);
+});
+
+test("the box's repo and agent change in place", async () => {
+  const app = await boxOn(phone, {
+    [`GET ${HUB}/v1/github/repos`]: { body: { accounts: [], installations: [], repos: [{ repo: "acme/api", owner: "acme", name: "api", account_login: "ada", private: true, default_branch: "trunk", push: true }], install_url: null, master_key: true, truncated: false } },
+    [`GET ${HUB}/v1/workspaces/ws_home/signins`]: { body: { claude: true, chatgpt: true, checked_at: 1 } },
+  });
+  await app.press("id:task-options");
+  await app.waitFor("id:task-repo-acme-api");
+  await app.press("id:task-repo-acme-api");
+  await app.waitUntil(() => app.accessibility("id:task-options")?.label === "Repo: acme/api. Change");
+  await app.press("id:task-agent-chip");
+  await app.waitFor("id:task-agent-pick-codex");
+  await app.press("id:task-agent-pick-codex");
+  await app.waitUntil(() => app.accessibility("id:task-agent-chip")?.label === "Agent: Codex. Change");
+  await app.type("id:home-prompt", "Fix the footer");
+  await app.press("id:home-start");
+  await app.waitFor("id:standing");
+  expect(sentBody(app)).toEqual({ ...TASK, repos: [{ repo: "acme/api", branch: "trunk" }], task: { prompt: "Fix the footer", agent: "codex" } });
+});
+
+test("with No repo picked, the box starts a task without one", async () => {
+  const app = await open("../App.tsx", phone({ [`POST ${HUB}/v1/workspaces`]: started }));
+  await app.press("id:task-options");
+  await app.waitFor("id:task-repo-none");
+  await app.press("id:task-repo-none");
+  await app.waitUntil(() => app.accessibility("id:task-options")?.label === "Repo: none. Change");
+  await app.type("id:home-prompt", "Fix the footer");
+  await app.press("id:home-start");
+  await app.waitFor("id:standing");
+  const { repos: _repos, github: _github, ...bare } = TASK;
+  expect(sentBody(app)).toEqual(bare);
+});
+
+test("the full form opens with what is in the box, and going back keeps it", async () => {
+  const app = await boxOn(phone, uploads);
+  const picking = picks(app);
+  if (picking) {
+    await app.press("id:task-photo");
+    await app.waitFor("label:photo.png: Ready");
+  }
+  await app.type("id:home-prompt", "Fix the footer");
+  await app.press("id:task-full");
   await app.waitFor("id:new-workspace-page");
   await app.waitFor("text:Fix the footer");
   expect(app.accessibility("id:row-repo-1")?.label).toBe("Repo: acme/site");
   expect(app.accessibility("id:row-agent")?.label).toBe("Agent: Teumi");
-  await signinSays(app, "claude", "Claude: Connected");
-  expect(posts(app, "/v1/workspaces").length).toBe(0);
-  await app.press("id:workspace-create");
+  if (picking) expect(app.shows("label:photo.png: Ready")).toBe(true);
+  await pressIn(app, "workspace-agent-claude-code");
+  await app.press("id:back");
+  await app.waitFor("id:home-prompt");
+  await app.waitUntil(() => app.accessibility("id:task-agent-chip")?.label === "Agent: Claude Code. Change");
+  if (picking) expect(app.shows("label:photo.png: Ready")).toBe(true);
+  await app.press("id:home-start");
   await app.waitFor("id:standing");
-  const sent = posts(app, "/v1/workspaces");
-  expect(sent.length).toBe(1);
-  expect(JSON.parse(sent[0].body ?? "{}")).toEqual({
-    name: "fix-the-footer",
-    egress: ["@claude-code", "@openai"],
-    repos: [{ repo: "acme/site", branch: "main" }],
-    github: "github_app",
-    task: { prompt: "Fix the footer", agent: "teumi" },
-    login_from: "ws_home",
-  });
+  expect(sentBody(app)).toEqual({ ...TASK, task: { prompt: "Fix the footer", agent: "claude-code", ...(picking ? { files: [part] } : {}) } });
 });
 
 test("with no repo known, the home's words wait on New task, and nothing is sent", async () => {
@@ -309,8 +418,30 @@ test("with no repo known, the home's words wait on New task, and nothing is sent
   await app.type("id:home-prompt", "Fix the footer");
   await app.press("id:home-start");
   await app.waitFor("id:repo-1");
+  await app.waitFor("text:Choose a repo first, or press Start to go without one.");
   await signinSays(app, "claude", "Claude: Connected");
   expect(posts(app, "/v1/workspaces").length).toBe(0);
+});
+
+test("with no sign-in for the agent, the box says so and Start opens New task on it", async () => {
+  // home holds Claude's sign-in only, and the last task here ran Codex.
+  const last = JSON.stringify({ repo: "acme/site", branch: "main", agent: "codex", claudeKey: false });
+  const app = await open("../App.tsx", { ...phone(), storage: { ...storage, "laelaps.tasks.last": last } });
+  await app.waitFor("text:Codex needs your ChatGPT sign-in. Start asks for it.");
+  await app.type("id:home-prompt", "Fix the footer");
+  await app.press("id:home-start");
+  await app.waitFor("id:agent-signin-go");
+  await app.waitFor("text:Fix the footer");
+  expect(posts(app, "/v1/workspaces").length).toBe(0);
+});
+
+test("a start from the box that is refused opens New task with the words and why", async () => {
+  const app = await boxOn(phone, { [`POST ${HUB}/v1/workspaces`]: { status: 400, body: { error: "invalid_request", message: "the repo acme/site is not one this account can reach" } } });
+  await app.type("id:home-prompt", "Fix the footer");
+  await app.press("id:home-start");
+  await app.waitFor("id:new-workspace-message");
+  await app.waitFor("text:Fix the footer");
+  expect(app.accessibility("id:row-repo-1")?.label).toBe("Repo: acme/site");
 });
 
 test("a slash command after other words gets a one-line hint; one at the start does not", async () => {

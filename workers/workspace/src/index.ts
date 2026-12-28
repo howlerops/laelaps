@@ -7,7 +7,7 @@ import type { DirectoryBackupGatewayBinding } from "@cloudflare/sandbox";
 import { askBorrow } from "./borrow";
 import { WorkspaceCore } from "./core";
 import { FakeSandbox } from "./fake";
-import { askForFresh, FreshTokens, handleEgress, readStoreSecret, type EgressProps } from "./outbound";
+import { askForFresh, askForPush, FreshTokens, handleEgress, readStoreSecret, type EgressProps } from "./outbound";
 import type { SandboxPort } from "./port";
 import { CloudflareSandbox } from "./sandbox";
 import { pumpTerminal } from "./terminal";
@@ -75,6 +75,7 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
       log: (entry) => console.warn(JSON.stringify(entry)),
       refresh: (grant) => askForFresh(this.env.A2A, grant),
       fresh: freshTokens,
+      pushToken: (grant, repo) => askForPush(this.env.A2A, grant, repo),
       now: Date.now,
       // A borrowing copy's ChatGPT refresh goes to its source's DO (M4-009b): DO to DO, in this Worker.
       borrow: (source, req) => this.env.WORKSPACE.getByName(source).borrowRefresh(req),

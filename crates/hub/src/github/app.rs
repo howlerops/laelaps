@@ -288,6 +288,9 @@ impl fmt::Debug for AppToken {
     }
 }
 
+/// A token, and whether it has the `workflows` permission ([`AppTokens::token_ci`]).
+pub type CiToken<'a> = Pin<Box<dyn Future<Output = Result<(AppToken, bool), ApiError>> + 'a>>;
+
 /// What credential resolution needs from the GitHub App, object-safe so the routes can pass
 /// either the app or why it is not configured ([`Unconfigured`]).
 pub trait AppTokens: fmt::Debug {
@@ -298,6 +301,21 @@ pub trait AppTokens: fmt::Debug {
         repos: &'a [String],
         now_ms: u64,
     ) -> Pin<Box<dyn Future<Output = Result<AppToken, ApiError>> + 'a>>;
+
+    /// [`AppTokens::token`], with the `workflows: write` permission too when `workflows` (the
+    /// repos' CI files may change, [`crate::github::ci_files`]). The answer says whether the token
+    /// has it: an app not given that permission still gives a token, without it. Only
+    /// [`GithubApp`] can ask for it.
+    fn token_ci<'a>(
+        &'a self,
+        owner: &'a str,
+        repos: &'a [String],
+        now_ms: u64,
+        workflows: bool,
+    ) -> CiToken<'a> {
+        let _ = workflows;
+        Box::pin(async move { Ok((self.token(owner, repos, now_ms).await?, false)) })
+    }
 
     /// The key refresh grants are signed with; `None` when the app is not configured.
     fn grant_key(&self) -> Option<[u8; 32]>;
@@ -342,10 +360,18 @@ pub fn jwt_signing_input(app_id: u64, now_ms: u64) -> String {
 
 /// The body of `POST /app/installations/{id}/access_tokens` for `repos` (names).
 pub fn token_request_body(repos: &[String]) -> Value {
-    let permissions: serde_json::Map<String, Value> = TOKEN_PERMISSIONS
+    token_request_body_ci(repos, false)
+}
+
+/// [`token_request_body`], with `workflows: write` too when `workflows` (CI files may change).
+pub fn token_request_body_ci(repos: &[String], workflows: bool) -> Value {
+    let mut permissions: serde_json::Map<String, Value> = TOKEN_PERMISSIONS
         .iter()
         .map(|(name, level)| ((*name).to_owned(), json!(level)))
         .collect();
+    if workflows {
+        permissions.insert("workflows".to_owned(), json!("write"));
+    }
     json!({ "repositories": repos, "permissions": permissions })
 }
 
@@ -475,19 +501,40 @@ impl<S: Rs256, H: GithubHttp> GithubApp<S, H> {
         repos: &[String],
         now_ms: u64,
     ) -> Result<AppToken, ApiError> {
+        Ok(self.mint_ci(owner, repos, now_ms, false).await?.0)
+    }
+
+    /// [`GithubApp::mint`], asking for `workflows: write` too when `workflows`. GitHub refuses a
+    /// token for a permission the installation was not given (`422`): then it asks again without
+    /// it, so the workspace still starts, and the answer says the token lacks it.
+    pub async fn mint_ci(
+        &self,
+        owner: &str,
+        repos: &[String],
+        now_ms: u64,
+        workflows: bool,
+    ) -> Result<(AppToken, bool), ApiError> {
         let first = repos
             .first()
             .ok_or_else(|| ApiError::internal("a GitHub App token for no repos"))?;
         let jwt = self.jwt(now_ms).await?;
         let installation = self.installation(&jwt, owner, first).await?;
-        let answer = self
+        let path = format!("/app/installations/{installation}/access_tokens");
+        let mut granted = workflows;
+        let mut answer = self
             .call(
                 "POST",
-                format!("/app/installations/{installation}/access_tokens"),
+                path.clone(),
                 &jwt,
-                Some(token_request_body(repos)),
+                Some(token_request_body_ci(repos, workflows)),
             )
             .await?;
+        if workflows && answer.status == 422 {
+            granted = false;
+            answer = self
+                .call("POST", path, &jwt, Some(token_request_body(repos)))
+                .await?;
+        }
         match answer.status {
             200 | 201 => {}
             404 | 422 => {
@@ -523,7 +570,7 @@ impl<S: Rs256, H: GithubHttp> GithubApp<S, H> {
             .and_then(Value::as_str)
             .and_then(parse_utc)
             .unwrap_or(now_ms + FALLBACK_TOKEN_MS);
-        Ok(AppToken { token, expires_ms })
+        Ok((AppToken { token, expires_ms }, granted))
     }
 }
 
@@ -535,6 +582,16 @@ impl<S: Rs256, H: GithubHttp> AppTokens for GithubApp<S, H> {
         now_ms: u64,
     ) -> Pin<Box<dyn Future<Output = Result<AppToken, ApiError>> + 'a>> {
         Box::pin(self.mint(owner, repos, now_ms))
+    }
+
+    fn token_ci<'a>(
+        &'a self,
+        owner: &'a str,
+        repos: &'a [String],
+        now_ms: u64,
+        workflows: bool,
+    ) -> CiToken<'a> {
+        Box::pin(self.mint_ci(owner, repos, now_ms, workflows))
     }
 
     fn grant_key(&self) -> Option<[u8; 32]> {

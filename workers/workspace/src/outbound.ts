@@ -58,7 +58,7 @@ export interface EgressProps extends Outbound {
   workspace: string;
 }
 
-export type EgressEvent = "egress_denied" | "egress_credential" | "egress_refresh" | "egress_borrow";
+export type EgressEvent = "egress_denied" | "egress_credential" | "egress_refresh" | "egress_borrow" | "egress_ci_push";
 
 /** One log line. It never holds a credential, a header value or a query string. */
 export interface EgressLog {
@@ -104,12 +104,47 @@ export interface EgressDeps {
   refresh?(grant: RefreshGrant): Promise<FreshRule[] | null>;
   /** The fresh tokens this isolate holds (one `FreshTokens` per Worker isolate). */
   fresh?: FreshTokens;
+  /**
+   * Asks the hub, before a push to `repo` (owner/name) on github.com, for a token that may change
+   * CI files (`askForPush`, M1A-017f): a value only when the repo's switch is off and the
+   * workspace's owner said yes to a CI change there within the hour. Used for that push alone,
+   * never kept. Null: the push goes with the usual token.
+   */
+  pushToken?(grant: RefreshGrant, repo: string): Promise<string | null>;
   now?(): number;
   /**
    * Hands a copy's ChatGPT refresh to its source's DO (M4-009b, `borrowRefresh` on the DO named
    * `source`). Without it a borrowing copy's refresh gets 503.
    */
   borrow?(source: string, request: BorrowRefreshRequest): Promise<BorrowRefreshResponse>;
+}
+
+/** The repo (owner/name) of a git push to github.com, from `/owner/name(.git)/git-receive-pack`. */
+export function pushRepo(host: string, path: string): string | null {
+  if (host !== "github.com") return null;
+  const m = /^\/([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?\/git-receive-pack$/.exec(path);
+  return m ? `${m[1]}/${m[2]}` : null;
+}
+
+/**
+ * Asks the hub for a push token (M1A-017f): `POST /internal/workspaces/{id}/credentials/push` with
+ * the grant and the repo. Null on any failure or when the hub gives none; nothing is logged.
+ */
+export async function askForPush(a2a: Pick<Fetcher, "fetch"> | undefined, grant: RefreshGrant, repo: string): Promise<string | null> {
+  if (!a2a) return null;
+  try {
+    const url = `https://a2a.internal/internal/workspaces/${encodeURIComponent(grant.workspaceId)}/credentials/push`;
+    const response = await a2a.fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ...grant, repo }),
+    });
+    if (!response.ok) return null;
+    const value = ((await response.json()) as { value?: unknown } | null)?.value;
+    return typeof value === "string" && FRESH_VALUE.test(value) ? value : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Ask for fresh tokens this long before a token expires. */
@@ -564,10 +599,20 @@ export async function handleEgress(request: Request, props: EgressProps, deps: E
         deps.log({ event: "egress_denied", ...base, reason: "path", binding: rule.id });
         return deny();
       }
-      const value =
+      let value =
         rule.expiresMs !== undefined
           ? await expiringValue(rule, props, deps, base)
           : (rule.value ?? (rule.secret !== undefined ? await deps.secret(rule.secret) : null));
+      // M1A-017f: a push the workspace's owner allowed a CI change for goes with a token that may
+      // change CI files, for this push alone.
+      const repo = rule.expiresMs !== undefined && request.method === "POST" ? pushRepo(host, path) : null;
+      if (repo && props.refresh && deps.pushToken) {
+        const widened = await deps.pushToken(props.refresh, repo);
+        if (widened) {
+          value = widened;
+          deps.log({ event: "egress_ci_push", ...base, binding: rule.id });
+        }
+      }
       if (value === null || value === "") {
         const reason = rule.expiresMs !== undefined ? "credential_expired" : "credential_unavailable";
         deps.log({ event: "egress_denied", ...base, reason, binding: rule.id });
