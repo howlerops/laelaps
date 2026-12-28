@@ -4,10 +4,10 @@ image=$IMAGE
 # Its own machine, of the same size as the live one. It ends and goes away by itself after 25 minutes.
 flyctl machine run "$image" -a "$APP" --name try-45 --region sjc --vm-size performance-2x --vm-memory 4096 \
   --rm --restart no --detach --skip-dns-registration --entrypoint /bin/sh -- -c \
-  '(cd /tmp && ffmpeg -nostdin -v error -i https://raw.githubusercontent.com/revdotcom/speech-datasets/main/earnings21/media/4344338.mp3 -c copy talk.mp3 && nproc > info && talks read talk.mp3 --json > out 2> err; echo "ended $?" > ended) & sleep 1500'
+  '(cd /tmp && ffmpeg -nostdin -v error -i https://raw.githubusercontent.com/revdotcom/speech-datasets/main/earnings21/media/4344338.mp3 -c copy talk.mp3 && nproc > info && talks read talk.mp3 --model /small.bin --json > out 2> err; echo "ended $?" > ended) & sleep 2000'
 id=$(flyctl machine list -a "$APP" --json | jq -r '.[] | select(.name == "try-45") | .id')
 at() { flyctl machine exec "$id" "$1" -a "$APP" --timeout 30; }
-for _ in $(seq 90); do
+for _ in $(seq 170); do
   sleep 10
   if at "cat /tmp/ended" 2>/dev/null | grep -q ended; then break; fi
 done
