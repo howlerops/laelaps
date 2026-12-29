@@ -4,11 +4,15 @@
 //! (docs/MOCK_SCRIPT.md in Teumi): it looks for its tools and calls them, and what they answer is what
 //! the hub says. Needs the parts of a workspace that a test machine lacks, so run it with
 //! `TEUMI_BIN=<a teumi binary> bash scripts/cloud-tools-test.sh`.
+//!
+//! The same parts play a task whose person changes how it works and says one more thing while it goes
+//! on (TASK-002, TASK-003).
 
 mod common;
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use common::cloud::{send, sql};
@@ -86,8 +90,26 @@ impl Drop for Runner {
     }
 }
 
-/// The dev user's workspace for ideas, as a first question makes it. Nothing runs workspaces here.
-fn ideas_workspace() -> String {
+/// The dev user has one workspace for ideas, so the tests that use it take turns, and share it.
+static IDEAS: OnceLock<String> = OnceLock::new();
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+/// The ideas workspace's machine, and the turn to use it.
+fn ideas_workspace() -> (String, MutexGuard<'static, ()>) {
+    let turn = my_turn();
+    (IDEAS.get_or_init(make_ideas_workspace).clone(), turn)
+}
+
+/// The runners share this machine's /workspace.
+fn my_turn() -> MutexGuard<'static, ()> {
+    ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The machine of a workspace of the dev user's own. Nothing runs workspaces here. `more` is SQL that
+/// names the workspace as `:id`.
+fn own_workspace(name: &str, more: &str) -> String {
     // The first machine of the dev org makes the org's row too.
     send(
         "POST",
@@ -95,23 +117,30 @@ fn ideas_workspace() -> String {
         json!({ "name": unique("mch", "x") }),
         201,
     );
-    let workspace = unique("ws", "ideas");
+    let workspace = unique("ws", "own");
     let machine = sandbox_machine_id("org_dev", &workspace);
     sql(&format!(
         "INSERT INTO workspaces (id, org_id, name, kind, owner_user_id, run_state) VALUES \
-         ('{workspace}', 'org_dev', 'Ideas', 'cloud', 'usr_dev', 'running'); \
+         ('{workspace}', 'org_dev', '{name}', 'cloud', 'usr_dev', 'running'); \
          INSERT INTO machines (id, org_id, name, kind, credential_hash) VALUES ('{machine}', \
-         'org_dev', 'sandbox', 'sandbox', '{hash}'); \
-         INSERT INTO idea_clouds (org_id, user_id, workspace_id) VALUES ('org_dev', 'usr_dev', \
-         '{workspace}');",
-        hash = "0".repeat(64)
+         'org_dev', 'sandbox', 'sandbox', '{hash}'); {more}",
+        hash = "0".repeat(64),
+        more = more.replace(":id", &workspace),
     ));
     machine
 }
 
+/// The dev user's workspace for ideas, as a first question makes it.
+fn make_ideas_workspace() -> String {
+    own_workspace(
+        "Ideas",
+        "INSERT INTO idea_clouds (org_id, user_id, workspace_id) VALUES ('org_dev', 'usr_dev', ':id');",
+    )
+}
+
 #[test]
 fn teumi_in_the_cloud_has_the_ideas_tools_at_its_first_question_and_after_a_sleep() {
-    let machine = ideas_workspace();
+    let (machine, _turn) = ideas_workspace();
     let credential = dev_credential(&machine);
     let idea = send(
         "POST",
@@ -178,4 +207,302 @@ fn teumi_in_the_cloud_has_the_ideas_tools_at_its_first_question_and_after_a_slee
         idea["version"] == 2
     });
     assert_eq!(page["body"], "A trip to the moon, in three days.");
+}
+
+/// Everything the thread's log holds, oldest first.
+fn events(thread: &str) -> Vec<Value> {
+    let reply = http(
+        "GET",
+        &format!("/v1/threads/{thread}/export"),
+        true,
+        None,
+        None,
+    );
+    assert_eq!(reply.status, 200, "export: {}", reply.body);
+    let lines = reply.body.lines().filter(|line| !line.trim().is_empty());
+    lines
+        .map(|line| serde_json::from_str(line).expect("an event"))
+        .collect()
+}
+
+#[test]
+fn a_task_in_the_cloud_takes_another_mode_and_a_message_while_it_works() {
+    let _turn = my_turn();
+    let machine = own_workspace("Long work", "");
+    let credential = dev_credential(&machine);
+    let dir = PathBuf::from(var("CLOUD_TEST_DIR")).join("mid-task");
+    std::fs::create_dir_all(&dir).expect("its directory");
+    let script = dir.join("script.json");
+    let work = |step: &str| {
+        json!({ "calls": [{ "tool": "bash", "expect": ["waited"],
+        "args": { "command": format!("touch /workspace/{step}.started; sleep 5; echo waited") } }] })
+    };
+    let write = |name: &str| {
+        json!({ "calls": [{ "tool": "write", "expect": ["wrote"],
+        "args": { "path": format!("/workspace/{name}"), "content": "x\n", "overwrite": true } }] })
+    };
+    let runs = json!({ "runs": [
+        { "prompt": "Do the long work", "turns": [
+            work("first"), write("first.txt"), work("second"), write("second.txt"),
+            { "text": "Both are there." } ] },
+    ]});
+    std::fs::write(&script, runs.to_string()).expect("write the script");
+    for name in ["first.started", "first.txt", "second.started", "second.txt"] {
+        let _ = std::fs::remove_file(Path::new("/workspace").join(name));
+    }
+
+    let runner = Runner::start(&dir, &machine, &credential, &script);
+    let thread = free_task(&machine, &runner, "Do the long work");
+    let path = format!("/v1/threads/{thread}");
+    let began = |name: &str| {
+        wait(&path, &runner, |_| {
+            Path::new("/workspace").join(name).exists()
+        })
+    };
+    let session = began("first.started")["states"]["session"].clone();
+    if !session.to_string().contains("\"effort\"") {
+        eprintln!("this teumi is from before it took changes in the middle of a task: skipping");
+        return;
+    }
+    assert_eq!(session["current_mode_id"], "bypassPermissions");
+
+    // While its first command runs: it is to ask from here on, and to think less.
+    let set = |body: Value| send("POST", &format!("{path}/session"), body, 202);
+    set(json!({ "mode_id": "default" }));
+    set(json!({ "config": { "id": "effort", "value": "low" } }));
+    let asked = |found: &str| {
+        wait(&path, &runner, |_| {
+            let log = events(&thread);
+            let asks = |e: &&Value| e["event"]["type"] == "Interrupt";
+            log.iter()
+                .filter(asks)
+                .any(|e| e.to_string().contains(found))
+        });
+        let log = events(&thread);
+        let ask = log.iter().rfind(|e| e["event"]["type"] == "Interrupt");
+        ask.expect("a question")["event"].clone()
+    };
+    let question = asked("first.txt");
+    assert!(!Path::new("/workspace/first.txt").exists(), "asked first");
+    let states = wait(&path, &runner, |t| {
+        t["states"]["session"]["config_options"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|o| o["id"] == "effort" && o["currentValue"] == "low")
+    });
+    assert_eq!(states["states"]["session"]["current_mode_id"], "default");
+
+    // Without questions again, told while one waits; then its yes.
+    set(json!({ "mode_id": "bypassPermissions" }));
+    let id = question["interrupt_id"].as_str().expect("id");
+    let options = question["options"].as_array().expect("options");
+    let yes = options.iter().find(|o| o["kind"] == "allow_once");
+    let option = yes.expect("a yes")["option_id"].clone();
+    send(
+        "POST",
+        &format!("{path}/interrupts/{id}"),
+        json!({ "outcome": { "type": "selected", "option_id": option } }),
+        200,
+    );
+    began("second.started");
+
+    // One more message while it works: it leaves the queue when the agent has it, and starts nothing.
+    let said = send(
+        "POST",
+        &format!("{path}/prompts"),
+        json!({ "task_id": unique("tk", "note"), "message_id": "msg_note", "now": true,
+            "parts": [{ "type": "text", "text": "Use tabs" }] }),
+        202,
+    );
+    assert_eq!(said["sending"], true, "{said}");
+    wait(&path, &runner, |_| {
+        let log = events(&thread);
+        log.iter().any(|e| {
+            e["event"]["type"] == "RunFinished" && e["event"]["outcome"]["type"] == "success"
+        })
+    });
+    assert!(Path::new("/workspace/second.txt").exists());
+    // Longer than a waiting message would take to start a turn of its own.
+    std::thread::sleep(Duration::from_secs(2));
+    let log = events(&thread);
+    let of = |kind: &str| log.iter().filter(|e| e["event"]["type"] == kind).count();
+    let place = |found: &dyn Fn(&Value) -> bool| log.iter().position(|e| found(&e["event"]));
+    let delivered = |e: &Value| e["name"] == "steer_delivered";
+    assert_eq!(log.iter().filter(|e| delivered(&e["event"])).count(), 1);
+    assert_eq!(of("UserMessage"), 1, "no turn of its own");
+    assert_eq!(of("Interrupt"), 1, "one question in all");
+    let written = place(&|e| e["type"] == "ToolCallStart" && e.to_string().contains("second.txt"));
+    assert!(place(&delivered) < written, "before its next step");
+    let left = http("GET", &format!("{path}/pending"), true, None, None).json();
+    assert_eq!(left["pending"], json!([]));
+}
+
+/// A task in the workspace of `machine` that begins with no questions; its thread.
+fn free_task(machine: &str, runner: &Runner, words: &str) -> String {
+    wait("/v1/machines", runner, |all| {
+        let mut all = all["machines"].as_array().into_iter().flatten();
+        all.any(|m| m["machine_id"] == json!(machine) && m["presence"]["state"] == "online")
+    });
+    let made = send(
+        "POST",
+        "/v1/threads",
+        json!({ "machine_id": machine, "agent": "teumi", "permission_mode": "bypassPermissions",
+            "title": words, "workspace": { "path": "/workspace", "spawn": "same_dir" },
+            "prompt": { "parts": [{ "type": "text", "text": words }] } }),
+        201,
+    );
+    made["thread_id"].as_str().expect("thread").to_owned()
+}
+
+/// The runner's record of what was picked goes with its disk, so the hub has to remember it.
+#[test]
+fn a_task_that_was_made_to_ask_still_asks_after_its_container_was_lost() {
+    let _turn = my_turn();
+    let machine = own_workspace("Made to ask", "");
+    let credential = dev_credential(&machine);
+    let dir = PathBuf::from(var("CLOUD_TEST_DIR")).join("asks-again");
+    std::fs::create_dir_all(&dir).expect("its directory");
+    let script = dir.join("script.json");
+    let write = |name: &str| {
+        json!({ "calls": [{ "tool": "write",
+            "args": { "path": format!("/workspace/{name}"), "content": "x\n", "overwrite": true } }] })
+    };
+    let runs = json!({ "runs": [
+        { "prompt": "Write one", "turns": [write("one.txt"), { "text": "One." }] },
+        { "prompt": "Write two", "turns": [write("two.txt"), { "text": "Two." }] },
+    ]});
+    std::fs::write(&script, runs.to_string()).expect("write the script");
+    let _ = std::fs::remove_file("/workspace/two.txt");
+
+    let runner = Runner::start(&dir, &machine, &credential, &script);
+    let thread = free_task(&machine, &runner, "Write one");
+    let path = format!("/v1/threads/{thread}");
+    let said = |kind: &str| {
+        let log = events(&thread);
+        log.iter().filter(|e| e["event"]["type"] == kind).count()
+    };
+    let answer = wait(&path, &runner, |_| said("RunFinished") == 1);
+    assert_eq!(said("Interrupt"), 0, "it began with no questions");
+    let session = &answer["states"]["session"];
+    if !session.to_string().contains("\"effort\"") {
+        eprintln!("this teumi is from before it took changes in the middle of a task: skipping");
+        return;
+    }
+    let set = |body: Value| send("POST", &format!("{path}/session"), body, 202);
+    set(json!({ "mode_id": "default" }));
+    set(json!({ "config": { "id": "effort", "value": "low" } }));
+    let picked = |t: &Value| {
+        let session = &t["states"]["session"];
+        let mut options = session["config_options"].as_array().into_iter().flatten();
+        session["current_mode_id"] == "default"
+            && options.any(|o| o["id"] == "effort" && o["currentValue"] == "low")
+    };
+    wait(&path, &runner, picked);
+
+    // The container goes, with the runner's state and Teumi's: a new one starts empty.
+    drop(runner);
+    std::fs::remove_dir_all(dir.join("state")).expect("drop the state");
+    let runner = Runner::start(&dir, &machine, &credential, &script);
+    wait(&path, &runner, |_| {
+        let log = events(&thread);
+        log.iter().any(|e| e["event"]["name"] == "runner_restarted")
+    });
+    send(
+        "POST",
+        &format!("{path}/prompts"),
+        json!({ "parts": [{ "type": "text", "text": "Write two" }] }),
+        202,
+    );
+    wait(&path, &runner, |_| said("Interrupt") == 1);
+    assert!(!Path::new("/workspace/two.txt").exists(), "asked first");
+    wait(&path, &runner, picked);
+}
+
+/// Dec 29: a cloud workspace's container that stops in the middle of a turn comes back with no
+/// record of it (its disk is new, and the runner's state is backed up only when it sleeps). The
+/// new runner process says hello with another boot id, so the hub ends the turn it lost, and the
+/// next question runs.
+#[test]
+fn a_turn_lost_with_its_container_ends_and_the_next_question_runs() {
+    let (machine, _turn) = ideas_workspace();
+    let credential = dev_credential(&machine);
+    let idea = send(
+        "POST",
+        "/v1/ideas",
+        json!({ "title": "Mars", "body": "A trip to Mars." }),
+        201,
+    );
+    let id = idea["id"].as_str().expect("id").to_owned();
+
+    let dir = PathBuf::from(var("CLOUD_TEST_DIR")).join("restart");
+    std::fs::create_dir_all(&dir).expect("its folder");
+    let script = dir.join("script.json");
+    let runs = json!({ "runs": [
+        { "prompt": "Take your time", "turns": [
+            { "calls": [{ "tool": "bash", "args": { "command": "sleep 120" } }] },
+            { "text": "Done waiting." },
+        ]},
+        { "prompt": "Are you there", "turns": [ { "text": "I am here." } ]},
+    ]});
+    std::fs::write(&script, runs.to_string()).expect("write the script");
+
+    let ask = |question: &str| {
+        let body = json!({ "text": question, "machine_id": "cloud" });
+        let key = unique("idk", "ask");
+        let reply = http(
+            "POST",
+            &format!("/v1/ideas/{id}/ask"),
+            true,
+            Some(&key),
+            Some(&body),
+        );
+        assert!(reply.status < 300, "ask: {} {}", reply.status, reply.body);
+        reply.json()["thread_id"]
+            .as_str()
+            .expect("thread")
+            .to_owned()
+    };
+    let export = |thread: &str| {
+        http(
+            "GET",
+            &format!("/v1/threads/{thread}/export"),
+            true,
+            None,
+            None,
+        )
+        .body
+    };
+    let until = |thread: &str, runner: &Runner, text: &str| {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let log = export(thread);
+            if log.contains(text) {
+                return log;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "no {text} in\n{log}\n---- the runner\n{}",
+                std::fs::read_to_string(&runner.log).unwrap_or_default()
+            );
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    };
+
+    let runner = Runner::start(&dir, &machine, &credential, &script);
+    let thread = ask("Take your time");
+    until(&thread, &runner, "ToolCallStart");
+    // The container goes, with the runner's state: a new one starts empty.
+    drop(runner);
+    std::fs::remove_dir_all(dir.join("state")).expect("drop the state");
+    let runner = Runner::start(&dir, &machine, &credential, &script);
+    let log = until(&thread, &runner, "runner_restarted\",\"message\"");
+    assert!(
+        log.contains("The workspace restarted before this turn finished"),
+        "{log}"
+    );
+
+    // The next question is not stuck behind the lost one.
+    assert_eq!(ask("Are you there"), thread, "one conversation");
+    until(&thread, &runner, "I am here.");
 }

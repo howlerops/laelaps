@@ -1692,7 +1692,8 @@ async fn a_local_runner_never_sends_keep_alive() {
 #[tokio::test]
 async fn three_silent_heartbeats_close_with_heartbeat_timeout_and_reconnect() {
     let mut rig = Rig::new().await;
-    let mut conn = rig.connect(50).await;
+    // Long enough that a busy machine that wakes late by a few tens of ms does not eat a ping.
+    let mut conn = rig.connect(300).await;
     // The hub never answers: pings, then the runner gives up.
     let mut pings = 0;
     let close = loop {

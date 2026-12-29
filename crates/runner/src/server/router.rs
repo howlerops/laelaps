@@ -24,7 +24,7 @@ use super::project::{LastSession, Projects};
 use super::session::{SessionCommands, SessionSink, SessionState};
 use super::signin;
 use super::worktree::Worktree;
-use super::{PermissionMode, Sink, SpawnMode, names, session_dir};
+use super::{PICKS_RECORD, PermissionMode, Sink, SpawnMode, names, session_dir};
 use crate::harness::{self, Found};
 use crate::omp_bridge;
 use crate::qr;
@@ -395,11 +395,17 @@ impl Router {
             agent,
             workspace,
             permission_mode,
+            parent_thread_id,
             ..
         } = &incoming.command
         else {
             return Ok(());
         };
+        // Dec 29: a delegated child shares its parent's workspace; its run must not push the
+        // parent's unfinished work (the pull request flow skips it).
+        if parent_thread_id.is_some() {
+            crate::pulls::mark_child(&self.ctx.state_dir.join("repos"), thread_id);
+        }
         let found = self.find(agent)?;
         self.check_capacity(thread_id)?;
         let mut command = incoming.command.clone();
@@ -785,6 +791,10 @@ impl Router {
         // M4-014a: bypassPermissions asks no one, whichever agent runs: the bridge answers its
         // permission requests with their allow option.
         config.auto_approve = mode == PermissionMode::BypassPermissions;
+        // Step 3, piece 32: what a person changes while the session runs stays within the
+        // machine's own mode, and holds after a restart.
+        config.allowed_modes = self.ctx.permission_mode.allows();
+        config.picks_file = Some(session_dir(&self.ctx.state_dir, thread_id).join(PICKS_RECORD));
         config.file_policy = self.ctx.file_policy.clone();
         // M4-014e: in a cloud workspace a yes to an AGENTS.md or CLAUDE.md write is recorded,
         // for the task's commit and the image's commit hook.

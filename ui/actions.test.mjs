@@ -12,8 +12,8 @@ const SCREENS = ["AddTo", "Answers", "Ask", "Build", "Detours", "Idea", "IdeaFil
 /** Screens from before the list: their commands are in App.tsx, and they move here one at a time.
  * TaskBox is a part of Home and Files one of Session (M7-019). Repos is a Settings page (M1A-017e).
  * CloudSetup only signs in, which is not on the list. Context keeps what was agreed per repo (CTX-005),
- * and its command is in App.tsx. Underway only places the rows of IdeaFiles and Recorder. */
-const LATER = ["AppCard", "Approval", "CloudSetup", "Context", "Customize", "Device", "Files", "Home", "Machine", "Members", "Mods", "NewTask", "Repos", "Session", "Settings", "Setup", "SignIn", "Starting", "TaskBox", "Terminal", "Underway", "Workspaces", "signins"];
+ * and its command is in App.tsx. Picks is a part of Session (TASK-002). Underway only places the rows of IdeaFiles and Recorder. */
+const LATER = ["AppCard", "Approval", "CloudSetup", "Context", "Customize", "Device", "Files", "Home", "Machine", "Members", "Mods", "NewTask", "Picks", "Repos", "Session", "Settings", "Setup", "SignIn", "Starting", "TaskBox", "Terminal", "Underway", "Workspaces", "signins"];
 /** They answer what the page just asked, and mean nothing without the question. */
 const ANSWERS = ["idea-dialog-no", "idea-dialog-yes", "purge-${props.what}-no", "purge-${props.what}-yes"];
 

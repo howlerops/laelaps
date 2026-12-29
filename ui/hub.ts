@@ -19,7 +19,8 @@ export type Machine = {
   name: string;
   kind?: string;
   presence?: Presence;
-  capabilities?: { harnesses?: string[] };
+  /** `features`: what its runner can do that a screen has to know (`picks`, `steers`). */
+  capabilities?: { harnesses?: string[]; features?: string[] };
 };
 export type InterruptOption = { option_id: string; name: string; kind?: string };
 export type PendingInterrupt = {
