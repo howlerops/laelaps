@@ -4,7 +4,7 @@
 //! fetches each one and turns it into ACP content:
 //!
 //! - an image (`image/png`, `image/jpeg`, `image/gif`, `image/webp`) becomes an ACP `image`
-//!   block with the bytes base64-encoded, once its magic bytes match the declared type
+//!   block with the bytes base64-encoded, by the type its magic bytes say
 //!   ([`AttachmentError::ImageMismatch`] otherwise), and made smaller when agents take none so
 //!   large ([`readable::fit`]);
 //! - any other file is written to `<workspace>/.sm/attachments/<sanitized name>` and the
@@ -250,12 +250,13 @@ async fn file_block(
         });
     }
     if let Some(image) = image_mime(mime_type) {
-        // The declared type is what the harness is told; the bytes must agree with it.
-        if !has_image_magic(image, &bytes) {
+        // What the harness is told is what the bytes are: a phone or a chat app can call a JPEG a PNG.
+        let is = |mime: &&str| has_image_magic(mime, &bytes);
+        let Some(image) = [image].into_iter().chain(IMAGE_TYPES).find(is) else {
             return Err(AttachmentError::ImageMismatch {
                 name: name.to_owned(),
             });
-        }
+        };
         let (image, bytes) = readable::fit(image, bytes).await;
         return Ok(json!({
             "type": "image",
@@ -284,17 +285,14 @@ fn is_pdf(mime_type: &str, bytes: &[u8]) -> bool {
     mime.eq_ignore_ascii_case("application/pdf") || bytes.starts_with(b"%PDF-")
 }
 
+/// The image types that ACP image blocks carry.
+const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+
 /// The canonical image MIME type, if `mime_type` names one of the four image types ACP
 /// image blocks carry. Parameters (`; charset=…`) and case are ignored.
 pub fn image_mime(mime_type: &str) -> Option<&'static str> {
     let essence = mime_type.split(';').next()?.trim().to_ascii_lowercase();
-    match essence.as_str() {
-        "image/png" => Some("image/png"),
-        "image/jpeg" => Some("image/jpeg"),
-        "image/gif" => Some("image/gif"),
-        "image/webp" => Some("image/webp"),
-        _ => None,
-    }
+    IMAGE_TYPES.into_iter().find(|mime| *mime == essence)
 }
 
 /// Whether `bytes` start with the magic number of the image type `mime` (one of the four

@@ -3,7 +3,7 @@
 // tools. The conversation's WebSocket is not stubbed; crates/cli e2e and ui/e2e/ideas drive it live.
 import { expect, open, test } from "nsh/test";
 import { type Idea } from "../ideas";
-import { cutOffFrom, permission, unknownThere } from "../screens/Ask";
+import { cutOffFrom, idledFrom, permission, unknownThere } from "../screens/Ask";
 import { statusLine } from "../status";
 import { apply, blocks, empty, stepWords } from "../transcript";
 
@@ -760,6 +760,24 @@ test("Teumi that can't reach the idea's tools is seen by its words, and only whe
   expect(cutOffFrom([user, text(said), { kind: "user", text: "Again" } as never, text("Done.")])).toBe("");
   expect(cutOffFrom([user, text("Here it is.")])).toBe("");
   expect(cutOffFrom([])).toBe("");
+});
+
+test("a button that ended with nothing saved is seen, but not when Teumi asked something or heard a no", () => {
+  const user = (words: string) => ({ kind: "user", text: words }) as never;
+  const text = (words: string) => ({ kind: "text", text: words }) as never;
+  const run = (status: string) => ({ kind: "run", status }) as never;
+  const step = (status: string, name = "idea_save_sketch") => ({ kind: "tool", title: `fleet ${name}`, toolKind: "other", status }) as never;
+  expect(idledFrom([user("Show me"), step("completed", "idea_read"), text("Let me build it."), run("finished")])).toBe("Show me");
+  expect(idledFrom([user("Draft the page for me"), step("failed", "idea_save_page"), text("It didn't go."), run("finished")])).toBe("Draft the page for me");
+  expect(idledFrom([user("Show me"), step("completed"), text("Here it is."), run("finished")])).toBe("");
+  expect(idledFrom([user("Show me"), text("What should it show?"), run("finished")])).toBe("");
+  expect(idledFrom([user("Show me"), { kind: "interrupt", outcome: { type: "resolved" } } as never, text("I left it."), run("finished")])).toBe("");
+  // Still at it, or ended with an error that says its own.
+  expect(idledFrom([user("Show me"), text("Let me"), run("running")])).toBe("");
+  expect(idledFrom([user("Show me"), text("Let me"), run("error")])).toBe("");
+  // A question of their own saves nothing, most times.
+  expect(idledFrom([user("Who is it for?"), text("You."), run("finished")])).toBe("");
+  expect(idledFrom([])).toBe("");
 });
 
 // ---- a started idea just goes (IDEA-040) ----

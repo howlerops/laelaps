@@ -228,15 +228,29 @@ async fn each_image_type_with_matching_bytes_becomes_an_image_block() {
 }
 
 #[tokio::test]
-async fn image_bytes_that_do_not_match_the_declared_type_fail_with_the_attachment_code() {
+async fn a_photo_called_another_type_goes_as_what_it_is() {
+    let addr = serve().await;
+    let (_dir, ws) = workspace();
+    for (mime, path, is) in [
+        ("image/png", "/gif-as-png.png", "image/gif"),
+        ("image/jpeg", "/png-as-jpeg.jpg", "image/png"),
+    ] {
+        let parts = [file("a", mime, format!("http://{addr}{path}"))];
+        let blocks = prompt_blocks(&parts, &ws, &test_policy())
+            .await
+            .expect(path);
+        let value = serde_json::to_value(&blocks[0]).expect("json");
+        assert_eq!(value["mimeType"], is, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn an_image_that_is_none_fails_with_the_attachment_code() {
     let addr = serve().await;
     let (dir, ws) = workspace();
-    // Text declared as PNG, a GIF declared as PNG, a PNG declared as JPEG, a RIFF/WAVE file
-    // declared as WebP.
+    // Text declared as PNG, a RIFF/WAVE file declared as WebP.
     for (name, mime, path) in [
         ("a.png", "image/png", "/text-as-png.png"),
-        ("a.png", "image/png", "/gif-as-png.png"),
-        ("a.jpg", "image/jpeg", "/png-as-jpeg.jpg"),
         ("a.webp", "image/webp", "/wav-as-webp.webp"),
     ] {
         let parts = [file(name, mime, format!("http://{addr}{path}"))];

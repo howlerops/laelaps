@@ -1597,6 +1597,8 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
     them with `tool_search` when they are not there yet: an agent starts them beside its first answer.
     An agent that still has none answers with one fixed sentence (`ask::NO_TOOLS`), by which the app says
     that nothing was changed and offers to ask the same in a new conversation.
+    What comes with a conversation's first question, and the page, come again after a question that
+    failed or was stopped: the agent may never have had them.
   - What a task was given stays in that task's log until the task is deleted, also when the wording
     it quotes is deleted from the idea.
 - **`files`** are the ids of up to three files on the idea, given to the agent with the question
@@ -1604,7 +1606,9 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
   is gone `404`. They go as `file` parts behind the question, by their signed links, and the person's
   computer gives the agent the words of a PDF page by page, saying which pages have none, and a picture
   in a size it takes. `409 old_runner` when that computer's `laelaps` does not name the feature
-  `reads_files`. The agent is told the names of the idea's files, and opens none by itself.
+  `reads_files`. The agent is told the names of the idea's files, and opens none by itself;
+  those it can't open are named apart, so that it asks for none of them. With `start`, or `draft: "page"`, and
+  no `files`, the newest three that it opens go along: a page is drafted from all that is there.
 - **Thoughts** (IDEA-006): `{id, talk_id, talk_title, words, start, end, said, by, created_at_ms}`. An agent
   picks them by the numbers of the talk's sentences, or a person keeps one (IDEA-020), and the hub copies the
   words, so they are the speaker's to the letter. `start` and `end` are bytes of the talk, and `said` is

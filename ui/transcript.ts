@@ -647,6 +647,19 @@ export function stepWords(item: Item): { verb: string; what: string } {
  * words go under it, whole. */
 export function failureOf(item: Pick<Item, "message">, agent: string): { title: string; meaning: string; signin: boolean } {
   const said = item.message ?? "";
+  if (/\b(token|context|input)[ -](budget|window|limit)\b|budget exceeded|(prompt|input|conversation|context) (is )?too long/i.test(said)) {
+    return { title: "This conversation is too long to go on", meaning: "What it did so far is kept. Start a new conversation to go on.", signin: false };
+  }
+  if (/credit balance|extra usage|billing/i.test(said)) {
+    return { title: "The plan has no usage left", meaning: "It stopped here. Add usage on the account it runs on, or ask again when the plan's limit starts over. Your message is saved.", signin: false };
+  }
+  if (/organi[sz]ation has disabled|permission_error|\b403\b/i.test(said) && !/revoked|expired/i.test(said)) {
+    return { title: `${agent || "The agent"}'s account isn't allowed to do this`, meaning: "The account it is signed in with was refused. Whoever runs that account can allow it. Your message is saved.", signin: false };
+  }
+  // On a person's own computer it signs in there: nothing here can do it.
+  if (/not signed in|\/auth\b/i.test(said)) {
+    return { title: `${agent || "The agent"} isn't signed in`, meaning: "It stopped before it could go on. On your own computer, open teumi in a terminal, type /auth and sign in, then ask again. Your message is saved.", signin: true };
+  }
   if (/authentication|unauthori[sz]ed|oauth|not logged in|log ?in again|sign ?in again|invalid.{0,12}(api|x-api).?key|\b401\b/i.test(said)) {
     return { title: `${agent || "The agent"} isn't signed in any more`, meaning: "It stopped before it could go on. Your message is saved.", signin: true };
   }

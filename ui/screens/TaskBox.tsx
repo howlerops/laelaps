@@ -10,7 +10,7 @@ import { bindKey, sends } from "../config/ui";
 import { type AgentId, agentLabel, AGENTS, agentSignins, ownWorkspaces, session, takesClaudeKey, usesClaudeKey, workspaceBody } from "../hub";
 import { type GithubRepo, listGithubRepos } from "../repos";
 import { cloud, computer, go, knownComputer } from "../store";
-import { boxWanted, draft, draftProblem, formOf, lastTask, launchError, launching, makeRow, misplacedCommand, nameFrom, openForm } from "./draft";
+import { boxWanted, draft, draftProblem, formOf, freeName, lastTask, launchError, launching, makeRow, misplacedCommand, nameFrom, openForm } from "./draft";
 import { AttachButtons, FileChips } from "./Files";
 import { failure, KIND_NAME } from "./signins";
 import { launch, StartProblem } from "./Starting";
@@ -94,7 +94,8 @@ function start(note: (text: string) => void): void {
       made = draft.loginFrom();
     };
     if (signedOut()) await signin();
-    const form = { ...formOf(), name: draft.name().trim() || nameFrom(draft.prompt()) };
+    // A name of its own: a second task from the same words is refused by the hub otherwise.
+    const form = { ...formOf(), name: draft.name().trim() || freeName(nameFrom(draft.prompt()), cloud()) };
     let from = "";
     if (!onKey()) {
       from = made || (ownWorkspaces(cloud(), session()?.user?.id).find((w) => w.workspace_id === form.loginFrom)?.workspace_id ?? "");

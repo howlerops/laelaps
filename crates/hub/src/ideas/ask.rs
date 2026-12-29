@@ -269,6 +269,8 @@ fn own(caller: &Principal) -> [Param; 2] {
 struct Conversation {
     thread_id: String,
     told_version: Option<i64>,
+    /// Its last question failed or was stopped, maybe before an agent had it.
+    failed: bool,
     /// `None` when that computer is not theirs any more, or the task never got one.
     computer: Option<Computer>,
     /// Their cloud computer was started over since, and knows nothing of it.
@@ -282,7 +284,8 @@ async fn conversation(
     idea_id: &str,
 ) -> Result<Option<Conversation>, ApiError> {
     let sql = format!(
-        "SELECT t.thread_id, t.told_version, t.created_at_ms, {COMPUTER} FROM idea_threads t \
+        "SELECT t.thread_id, t.told_version, t.created_at_ms, (SELECT k.status FROM tasks k \
+         WHERE k.org_id = ? AND k.thread_id = t.thread_id) AS ended, {COMPUTER} FROM idea_threads t \
          LEFT JOIN thread_hosts h ON h.thread_id = t.thread_id \
          LEFT JOIN machines m ON m.id = h.machine_id \
          AND (({OWN}) OR m.id = ?) \
@@ -291,7 +294,14 @@ async fn conversation(
     );
     let [org, user] = own(caller);
     let there = cloud.map(|cloud| cloud.machine_id.as_str());
-    let params = [org, user.clone(), Param::opt(there), idea_id.into(), user];
+    let params = [
+        org.clone(),
+        org,
+        user.clone(),
+        Param::opt(there),
+        idea_id.into(),
+        user,
+    ];
     let rows = db.query(&sql, &params).await.map_err(failed)?;
     let Some(row) = rows.first() else {
         return Ok(None);
@@ -304,6 +314,10 @@ async fn conversation(
         over: int(row, "created_at_ms").map_err(failed)? < since,
         thread_id: text(row, "thread_id").map_err(failed)?,
         told_version: row.get("told_version").and_then(Value::as_i64),
+        failed: matches!(
+            opt_text(row, "ended").map_err(failed)?.as_deref(),
+            Some("failed" | "cancelled")
+        ),
         computer: machine
             .map(|_| Computer::from_row(row, cloud))
             .transpose()?,
@@ -350,7 +364,7 @@ impl<D: Db> Writer<'_, D> {
         &self,
         threads: &impl Threads,
         clouds: &impl Clouds,
-        links: impl FnOnce() -> Result<files::Links, ApiError>,
+        links: impl Fn() -> Result<files::Links, ApiError>,
         id: &str,
         key: Option<&str>,
         body: &Map<String, Value>,
@@ -410,7 +424,25 @@ impl<D: Db> Writer<'_, D> {
         let all = talks::list(self.db, self.caller, id).await?;
         let drawn = sketches::list(self.db, self.caller, id, "").await?;
         let off = detours::list(self.db, self.caller, id).await?;
-        let filed = files::names(self.db, id).await?;
+        let filed = files::filed(self.db, id).await?;
+        // What Teumi writes the page from is all that is there: the files too, the newest that it opens.
+        let picked = !given.is_empty();
+        let drafts_page =
+            flag("start") || body.get("draft").and_then(Value::as_str) == Some("page");
+        let given = match picked || !drafts_page {
+            true => given,
+            false => {
+                let opens = filed.iter().filter(|file| file.opens);
+                let newest: Vec<&str> = opens
+                    .take(files::ASKED_MAX)
+                    .map(|file| file.id.as_str())
+                    .collect();
+                match newest.is_empty() {
+                    true => given,
+                    false => files::prompt_parts(self.db, &links()?, id, &newest).await?,
+                }
+            }
+        };
         let prompt = |told: Option<i64>, first: bool| {
             let (mut along, page) = context(&idea, &all, &self.caller.display_name, told, first);
             along.push_str(&sketch_lines(&drawn));
@@ -470,10 +502,13 @@ impl<D: Db> Writer<'_, D> {
                 wanted.is_none_or(|wanted| wanted == computer.id)
             }
         {
-            if !given.is_empty() && computer.known && !computer.reads {
+            if picked && computer.known && !computer.reads {
                 return Err(computer.too_old());
             }
-            let (prompt, page) = prompt(last.told_version, false);
+            // After a question that failed or was stopped the agent may never have had the beginning,
+            // nor the page: both come again.
+            let told = last.told_version.filter(|_| !last.failed);
+            let (prompt, page) = prompt(told, last.failed);
             let sent = threads.prompt(&last.thread_id, &prompt, &actor, key).await;
             if let Some(now) = delivered(sent)? {
                 let page = page.filter(|_| now);
@@ -495,7 +530,7 @@ impl<D: Db> Writer<'_, D> {
         let computer = computer.ok_or_else(|| {
             no_computer("none of your computers is connected; run `laelaps rc` on one")
         })?;
-        if let Some(why) = computer.cannot(!given.is_empty()) {
+        if let Some(why) = computer.cannot(picked) {
             return Err(why);
         }
         // The same words sent to another place are another conversation.
@@ -688,16 +723,34 @@ fn shows(question: &str) -> bool {
 
 /// The files on the idea by name, and which of them came with this question. The agent has no way to
 /// open another by itself: what a person gives it is their choice.
-fn file_lines(filed: &[String], given: &[Value]) -> String {
+fn file_lines(filed: &[files::Filed], given: &[Value]) -> String {
     if filed.is_empty() {
         return String::new();
     }
     let list = |names: Vec<String>| names.join(", ");
-    let mut out = format!(
-        "Files on the idea, the newest first: {}.\n",
-        list(filed.iter().map(|name| named(name).to_string()).collect())
-    );
+    let of = |opens: bool| {
+        let files = filed.iter().filter(|file| file.opens == opens);
+        files
+            .map(|file| named(&file.name).to_string())
+            .collect::<Vec<_>>()
+    };
+    let (opens, closed) = (of(true), of(false));
+    let mut out = String::new();
+    if !opens.is_empty() {
+        out.push_str(&format!(
+            "Files on the idea, the newest first: {}.\n",
+            list(opens.clone())
+        ));
+    }
+    if !closed.is_empty() {
+        out.push_str(&format!(
+            "Files on the idea that you can't open, and nobody can give you: {}. A recording is read \
+             into notes by itself; a photo can be added again as a JPEG, a document as a PDF.\n",
+            list(closed)
+        ));
+    }
     match given {
+        [] if opens.is_empty() => {}
         [] => out.push_str(
             "None of them came with this question. When you need one, ask them to press Ask Teumi \
              beside it, under Files.\n",

@@ -16,6 +16,7 @@ import { followTask } from "../follow";
 import { ApiError } from "../hub";
 import { type AskAt, askFailure, askIdea, askPlace, type AskState, askState, CLOUD, dropFirst, type Fill, type Given, GIVEN_MAX, givenFiles, goingNow, type Idea, keepAskPlace, keepGiven, keepNext, keepQuestion, keptNext, newKey, type Question, setGoing, takeFirst, typedQuestion } from "../ideas";
 import { go, isAdmin, page } from "../store";
+import { pressOf } from "../next";
 import { failureOf, ideaTool, type Item } from "../transcript";
 import { Answers } from "./Answers";
 import { Approval, type ApprovalDetail, detailOf } from "./Approval";
@@ -117,6 +118,8 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
   const ended = signal(false);
   /** Teumi couldn't reach the idea's tools: the words it was asked, which are asked again. */
   const cutOff = signal("");
+  /** What a button asked for ended with nothing saved: its words, which are asked again. */
+  const idled = signal("");
   /** What went last from here, whole: with its files and what the button said it is for. */
   let lastPut: { what: Question; shown: string } | null = null;
   const mineOnline = () => (state()?.computers ?? []).filter((c) => c.presence === "online");
@@ -325,6 +328,7 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
     fresh = true;
     ended.set(false);
     cutOff.set("");
+    idled.set("");
     sent.set("");
     working.set(false);
     note.set("");
@@ -334,10 +338,18 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
   const askAgain = () => {
     const words = cutOff();
     if (!words || busy()) return;
-    const same = lastPut?.shown === words ? lastPut.what : { text: words };
+    const same = lastOf(words);
     startOver();
     void put(same, words);
   };
+  /** What was asked with these words: as it went from here, or what the button of these words asks. */
+  const lastOf = (words: string): Question => {
+    if (lastPut?.shown === words) return lastPut.what;
+    const press = pressOf(words);
+    return press && "say" in press ? { text: words, ...(press.start ? { start: true as const } : {}), ...(press.draft ? { draft: press.draft } : {}) } : { text: words };
+  };
+  /** Only what can be asked again whole: which talk or which files a press was for is known here alone. */
+  const again = () => (idled() && (lastPut?.shown === idled() || pressOf(idled())) ? idled() : "");
   /** A new cloud computer in place of the one there is, and with it a new conversation. */
   const renew = () => {
     const said = note();
@@ -473,7 +485,7 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
             <NoComputer known={(state()?.computers.length ?? 0) > 0} onCloud={isAdmin() ? () => pick(CLOUD) : undefined} />
           </If>
           <Each of={thread() ? [thread()!] : []} key={(id) => id}>
-            {(id) => <Conversation id={id()} cloud={inCloud()} sent={sent()} idea={props.idea} near={props.near} onChanged={props.onChanged} onSay={(words) => void instead(words)} busy={busy()} over={lost()} sentAs={sentAs()} onAnswer={(words) => void put({ text: words }, words)} onAsks={(is) => asks.set(is)} onWorking={(is) => working.set(is)} onLive={(is) => live.set(is)} onNew={down} onDead={(is) => (dead = is)} onEnded={(is) => ended.set(is)} onCutOff={(words) => cutOff.set(words)} />}
+            {(id) => <Conversation id={id()} cloud={inCloud()} sent={sent()} idea={props.idea} near={props.near} onChanged={props.onChanged} onSay={(words) => void instead(words)} busy={busy()} over={lost()} sentAs={sentAs()} onAnswer={(words) => void put({ text: words }, words)} onAsks={(is) => asks.set(is)} onWorking={(is) => working.set(is)} onLive={(is) => live.set(is)} onNew={down} onDead={(is) => (dead = is)} onEnded={(is) => ended.set(is)} onCutOff={(words) => cutOff.set(words)} onIdled={(words) => idled.set(words)} />}
           </Each>
           <If when={!!pending() && !!thread()}>
             <View testID="ask-pending" class="gap-3">
@@ -496,6 +508,15 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
                 <Text class="text-row leading-[1.45] text-muted-foreground">Nothing was changed. Try again asks the same in a new conversation, which connects it afresh.</Text>
               </View>
               <Button testID="ask-again" action="ask-again" variant="primary" size={isWide() ? "sm" : "md"} class="self-start" label="Try again" disabled={busy()} onPress={askAgain} />
+            </View>
+          </If>
+          <If when={!!again() && !cutOff() && !pending() && !lost()}>
+            <View testID="ask-idled" class="gap-3 rounded-md border-2 border-attention p-4">
+              <View class="gap-1">
+                <Text class="text-body font-semibold text-foreground max-wide:text-input">Nothing was saved</Text>
+                <Text class="text-row leading-[1.45] text-muted-foreground">Teumi stopped before it had anything to keep. You can have it try once more, or say what you want differently.</Text>
+              </View>
+              <Button testID="ask-once-more" action="ask-once-more" variant="primary" size={isWide() ? "sm" : "md"} class="self-start" label="Try again" disabled={busy()} onPress={() => void put(lastOf(again()), again())} />
             </View>
           </If>
           <If when={ended() && inCloud() && isAdmin()}>
@@ -636,7 +657,7 @@ function NoComputer(props: { known: boolean; onCloud?: () => void }) {
   );
 }
 
-function Conversation(props: { id: string; cloud: boolean; sent: string; idea: Idea; near: Detours; onChanged: () => void; onSay: (words: string) => void; busy: boolean; over: boolean; sentAs: string; onAnswer: (words: string) => void; onAsks: (is: boolean) => void; onWorking: (is: boolean) => void; onLive: (is: boolean) => void; onNew: () => void; onDead: (is: boolean) => void; onEnded: (is: boolean) => void; onCutOff: (words: string) => void }) {
+function Conversation(props: { id: string; cloud: boolean; sent: string; idea: Idea; near: Detours; onChanged: () => void; onSay: (words: string) => void; busy: boolean; over: boolean; sentAs: string; onAnswer: (words: string) => void; onAsks: (is: boolean) => void; onWorking: (is: boolean) => void; onLive: (is: boolean) => void; onNew: () => void; onDead: (is: boolean) => void; onEnded: (is: boolean) => void; onCutOff: (words: string) => void; onIdled: (words: string) => void }) {
   const task = followTask(props.id);
   const items = () => task.model().items;
   const questions = () => items().filter((item) => item.kind === "interrupt" && !item.outcome && (item.options ?? []).length > 0);
@@ -671,7 +692,9 @@ function Conversation(props: { id: string; cloud: boolean; sent: string; idea: I
     props.onDead(task.state() === "gone" || unknownThere(items()));
     props.onEnded(props.cloud && task.model().task === null && last?.status === "error" && failureOf(last, "Teumi").signin);
   });
-  effect(() => props.onCutOff(task.state() !== "live" || props.over || task.model().task !== null || waiting() ? "" : cutOffFrom(items())));
+  const over = () => task.state() === "live" && !props.over && task.model().task === null && !waiting();
+  effect(() => props.onCutOff(over() ? cutOffFrom(items()) : ""));
+  effect(() => props.onIdled(over() ? idledFrom(items()) : ""));
   const stop = async () => {
     const id = task.model().task;
     if (!id || stopping()) return;
@@ -752,6 +775,21 @@ export function cutOffFrom(items: Item[]): string {
   // Quotes come out straight or curly, and what it saved after all is no such case.
   if (asked < 0 || !said.replace(/\u2019/g, "'").includes(NO_TOOLS)) return "";
   return after.some((item) => ideaTool(item)?.writes && item.status === "completed") ? "" : (items[asked]!.text ?? "");
+}
+
+/** What a button said that has Teumi save something: a sketch, the page, side thoughts, thoughts. */
+const SAVES = /^(show me|draft the page for me|write the rest for me|suggest side thoughts|pick out what matters in these notes|pull out what matters from (these files|this file))$/i;
+
+/** What a button asked for when Teumi ended well and saved nothing, or "". It may have asked something
+ * first, or somebody said no to it: then nothing is wrong. */
+export function idledFrom(items: Item[]): string {
+  const asked = items.findLastIndex((item) => item.kind === "user");
+  const words = items[asked]?.text?.trim() ?? "";
+  if (!SAVES.test(words)) return "";
+  const after = items.slice(asked + 1);
+  if (after.filter((item) => item.kind === "run").at(-1)?.status !== "finished") return "";
+  if (after.some((item) => item.kind === "interrupt" || (ideaTool(item)?.writes && item.status === "completed"))) return "";
+  return after.some((item) => item.kind === "text" && item.text?.includes("?")) ? "" : words;
 }
 
 /** A title is Teumi's: one line of it, and no more than a line. */
