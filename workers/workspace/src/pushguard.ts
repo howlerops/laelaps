@@ -40,7 +40,9 @@ const FILES = new Set([
   "id_ecdsa",
   "id_ed25519",
 ]);
-const DIRS = new Set([".teumi"]);
+// `.sm` is where the runner writes files someone attached to a task (sidecar::bridge::files):
+// never pushed, whoever committed them.
+const DIRS = new Set([".teumi", ".sm"]);
 
 /** The first credential pattern in `text`, or null. */
 export function credentialIn(text: string, where: string): Finding | null {

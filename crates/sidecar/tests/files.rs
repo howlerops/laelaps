@@ -310,6 +310,24 @@ async fn text_file_is_stored_under_sm_attachments_and_referenced() {
     let stored = std::fs::read_to_string(attachments_dir(dir.path()).join("notes.txt"))
         .expect("stored file");
     assert_eq!(stored, NOTES);
+    // `.sm/` is ignored by git before the file is there, so it is never committed or pushed.
+    let ignore = std::fs::read_to_string(dir.path().join(".sm/.gitignore")).expect("gitignore");
+    assert_eq!(ignore, sidecar::bridge::files::SM_GITIGNORE);
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(["-C", &dir.path().display().to_string()])
+            .args(args)
+            .output()
+            .expect("git")
+    };
+    assert!(git(&["init", "-q"]).status.success());
+    assert!(git(&["add", "-A"]).status.success());
+    let staged = git(&["status", "--porcelain"]);
+    assert!(
+        String::from_utf8_lossy(&staged.stdout).trim().is_empty(),
+        "{}",
+        String::from_utf8_lossy(&staged.stdout)
+    );
 }
 
 #[tokio::test]

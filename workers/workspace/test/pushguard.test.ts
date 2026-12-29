@@ -50,6 +50,9 @@ describe("patterns and names", () => {
     for (const n of [".env", ".env.local", ".env.production", ".credentials.json", ".netrc", "id_ed25519", "oauth-token"])
       expect(privateName(n, false), n).not.toBeNull();
     expect(privateName(".teumi", true)).not.toBeNull();
+    // Attached files live in .sm (never pushed); a file named .sm is not that folder.
+    expect(privateName(".sm", true)).toBe("the .sm folder");
+    expect(privateName(".sm", false)).toBeNull();
     for (const n of [".gitignore", ".env.example", ".env.sample", ".npmrc", "id_ed25519.pub", ".editorconfig"])
       expect(privateName(n, false), n).toBeNull();
     for (const n of [".github", ".claude", ".vscode"]) expect(privateName(n, true), n).toBeNull();
