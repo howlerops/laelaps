@@ -15,7 +15,7 @@ const brief = {
   version: 3,
   title: "Sorting",
   sketch: { id: "ids_1", number: 2 },
-  prompt: 'Build "Sorting" from brief 1. Read all of brief-1.md first, then look at sketch-1.html.',
+  prompt: 'Build "Sorting" from brief 1.\n\nRead all of brief-1.md first, then look at sketch-1.html.',
   files: [
     { name: "brief-1.md", mime_type: "text/markdown", text: `# Sorting\n\n${PAGE}` },
     { name: "sketch-1.html", mime_type: "text/html", text: "<h1>Bars</h1>" },

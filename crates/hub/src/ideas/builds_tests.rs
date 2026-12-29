@@ -49,7 +49,7 @@ fn a_brief_is_the_page_and_the_newest_sketch() {
     assert_eq!(build["sketch"], json!({ "id": sketch, "number": 1 }));
     assert_eq!(
         build["prompt"],
-        "Build \"A factory\" from brief 1. Read all of brief-1.md first, then look at sketch-1.html."
+        "Build \"A factory\" from brief 1.\n\nRead all of brief-1.md first, then look at sketch-1.html."
     );
     let files = build["files"].as_array().expect("files");
     assert_eq!(files.len(), 2);
