@@ -82,6 +82,27 @@ pub fn agents(capabilities: Option<&str>, own_agent: Option<&str>) -> Vec<AgentI
     out
 }
 
+/// The runner feature that says it can tell a delegated child's run from its parent's (PR 200).
+pub const CHILD_DISPATCH: &str = "child_dispatch";
+
+/// Why a task may not delegate on its machine, or `None` when it may (Dec 29): a cloud runner
+/// (`host_mode` `sandbox`) whose `hello` does not list `child_dispatch` cannot tell a child's run
+/// from its parent's, so a child that ended first would push the parent's unfinished work.
+pub fn delegation_refusal(capabilities: Option<&str>) -> Option<String> {
+    let caps: Value = serde_json::from_str(capabilities?).ok()?;
+    let sandbox = caps.get("host_mode").and_then(Value::as_str) == Some("sandbox");
+    let knows_children = caps
+        .get("features")
+        .and_then(Value::as_array)
+        .is_some_and(|features| features.iter().any(|f| f.as_str() == Some(CHILD_DISPATCH)));
+    (sandbox && !knows_children).then(|| {
+        "Delegating to another agent isn't available in this cloud workspace yet: its runner is \
+         too old to keep a delegated task's run from pushing this task's unfinished work. Do the \
+         work in this task instead; delegating works once the workspace runs a newer image."
+            .to_owned()
+    })
+}
+
 /// A Thread DO task state (`GET /internal/threads/{id}/tasks/{task}/state`) as a tool state.
 pub fn task_state(status: &str) -> TaskState {
     match status {
@@ -192,6 +213,21 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn a_cloud_runner_that_does_not_know_children_may_not_delegate() {
+        let old_cloud = r#"{"host_mode":"sandbox","harnesses":["teumi"],"features":["steers"]}"#;
+        let new_cloud =
+            r#"{"host_mode":"sandbox","harnesses":["teumi"],"features":["child_dispatch"]}"#;
+        let local = r#"{"host_mode":"local","harnesses":["claude"],"features":[]}"#;
+        let refusal = delegation_refusal(Some(old_cloud)).expect("refused");
+        assert!(refusal.contains("isn't available in this cloud workspace yet"));
+        assert_eq!(delegation_refusal(Some(new_cloud)), None);
+        // A runner on a person's computer has no pull request flow to set off.
+        assert_eq!(delegation_refusal(Some(local)), None);
+        assert_eq!(delegation_refusal(None), None);
+        assert_eq!(delegation_refusal(Some("not json")), None);
+    }
 
     #[test]
     fn agents_are_the_advertised_harnesses_or_the_callers_own() {
