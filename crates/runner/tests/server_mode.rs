@@ -222,6 +222,17 @@ impl Conn {
         .await
     }
 
+    /// A `dispatch` the hub sends again after the runner process changed (`again`, Dec 29).
+    async fn dispatch_again(&mut self, thread: &str, task: &str, path: &Path) -> String {
+        self.command(json!({
+            "kind": "dispatch", "thread_id": thread, "task_id": task, "agent": "opencode",
+            "workspace": { "path": path }, "permission_mode": "default",
+            "message_id": format!("msg_{task}"), "parts": [{ "type": "text", "text": "hi" }],
+            "author": { "kind": "user", "id": "usr_1", "device_id": "dev_1" }, "again": true,
+        }))
+        .await
+    }
+
     async fn prompt(&mut self, thread: &str, task: &str) -> String {
         self.command(json!({
             "kind": "prompt", "thread_id": thread, "task_id": task, "message_id": format!("msg_{task}"),
@@ -1972,6 +1983,63 @@ async fn a_sandbox_runner_woken_on_files_copied_while_it_ran_runs_a_prompt_for_i
 #[tokio::test]
 async fn a_restarted_sandbox_runner_runs_a_prompt_for_its_thread_on_a_fresh_stream() {
     a_prompt_after_a_restart_runs(false).await;
+}
+
+/// Dec 29: a dispatch the hub sends again after a restart. `kept`: the new runner starts on the
+/// old one's state, as after a sleep, and carries on; otherwise only the files came back, as
+/// for a lost computer, and it refuses the thread as unknown, so the hub sends the message again
+/// with the conversation as a note, and no agent starts without it.
+async fn a_dispatch_again_after_a_restart(kept: bool) {
+    let rig = Rig::new(&[one("first"), one("second")]).await;
+    let running = start(sandbox_options(&rig));
+    let (mut conn, hello) = rig.hub.accept().await;
+    let features = hello["capabilities"]["features"].as_array().unwrap();
+    assert!(features.contains(&json!("dispatch_again")), "{features:?}");
+    conn.dispatch("th_1", "tk_1", "opencode", &rig.work()).await;
+    conn.until(run_finished("tk_1")).await;
+    running.stop().await;
+    drop(conn);
+    if !kept {
+        fs::remove_dir_all(rig.state()).unwrap();
+        fs::create_dir_all(rig.state()).unwrap();
+    }
+    let started = rig.pids().len();
+
+    let running = start(sandbox_options(&rig));
+    let (mut conn, _) = rig.hub.accept().await;
+    let key = conn.dispatch_again("th_1", "tk_2", &rig.work()).await;
+    if kept {
+        let frames = conn.until(run_finished("tk_2")).await;
+        assert!(has_text(&frames, "second"), "{frames:#?}");
+        assert!(
+            frames
+                .iter()
+                .all(|f| !is_result(f, &key) || f["ok"] == true)
+        );
+    } else {
+        let frames = conn.until(|f| is_result(f, &key)).await;
+        assert_eq!(
+            frames.last().unwrap()["code"],
+            "unknown_thread",
+            "{frames:#?}"
+        );
+        assert!(
+            frames.iter().all(|f| !is_event(f, "RunStarted", "tk_2")),
+            "{frames:#?}"
+        );
+        assert_eq!(rig.pids().len(), started, "no agent was started");
+    }
+    running.stop().await;
+}
+
+#[tokio::test]
+async fn a_dispatch_again_on_a_runner_that_kept_the_thread_carries_on() {
+    a_dispatch_again_after_a_restart(true).await;
+}
+
+#[tokio::test]
+async fn a_dispatch_again_on_a_runner_with_no_record_of_the_thread_is_refused_as_unknown() {
+    a_dispatch_again_after_a_restart(false).await;
 }
 
 /// Dec 27 live run: after a wake, the reopened session's agent did not start, its bridge stopped
