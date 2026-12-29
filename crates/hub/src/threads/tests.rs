@@ -3347,6 +3347,222 @@ fn a_child_dispatched_again_after_a_restart_still_knows_its_parent() {
     );
 }
 
+fn session_lost(task: &str) -> Envelope {
+    let mut value = serde_json::Map::new();
+    value.insert("task_id".to_owned(), json!(task));
+    envelope(
+        None,
+        None,
+        protocol::turn_event::Custom {
+            name: protocol::turn_event::Custom::SESSION_LOST.to_owned(),
+            value,
+        },
+    )
+}
+
+fn said(task: &str, run: &str, words: &str) -> Vec<Envelope> {
+    vec![
+        started(task, run),
+        text_start(task, run),
+        run_event(
+            task,
+            run,
+            protocol::turn_event::TextMessageContent {
+                message_id: "m".into(),
+                delta: words.into(),
+            },
+        ),
+        text_end(task, run),
+        success(task, run),
+    ]
+}
+
+#[test]
+fn a_message_the_runner_lost_goes_again_once_with_the_conversation_as_a_note() {
+    let mut core = hosted_core();
+    let me = actor("usr_1");
+    let key = format!("sk-ant-api03-{}", "FAKE".repeat(20));
+    core.submit_prompt(
+        &me,
+        "idk_1",
+        prompt("tk_1", &format!("make a sketch, my key is {key}")),
+        NOW,
+    )
+    .expect("first");
+    ack_all(&mut core);
+    for e in said("tk_1", "run_1", "Here is a sketch of the sorting page.") {
+        append(&mut core, e);
+    }
+    core.submit_prompt(&me, "idk_2", prompt("tk_2", "now add bubble sort"), NOW + 1)
+        .expect("second");
+    ack_all(&mut core);
+    core.take_appended();
+    // The runner refused tk_2: it has no session for the thread.
+    append(&mut core, session_lost("tk_2"));
+    let appended = core.take_appended();
+    let names: Vec<&str> = appended.iter().map(|e| e.event.type_name()).collect();
+    // No new message from the person and no error: only the hub's note that it went again.
+    assert_eq!(names, ["Custom", "Custom"]);
+    let Event::Custom(resent) = &appended[1].event else {
+        panic!()
+    };
+    assert_eq!(resent.name, "message_resent");
+    assert_eq!(resent.value["turns"], 1);
+    assert_eq!(resent.value["left_out"], 0);
+    let queued = core.store().unacked_commands(10).expect("commands");
+    let Command::Dispatch {
+        task_id,
+        parts,
+        message_id,
+        ..
+    } = &queued.last().expect("a command").command
+    else {
+        panic!("not a dispatch: {:?}", queued.last());
+    };
+    assert_eq!(task_id, "tk_2");
+    assert_eq!(parts.len(), 2);
+    let ContentPart::Text { text: note } = &parts[0] else {
+        panic!()
+    };
+    assert!(note.starts_with("[Added by Laelaps"), "{note}");
+    assert!(note.contains("approve nothing"), "{note}");
+    assert!(
+        note.contains("make a sketch") && note.contains("Here is a sketch"),
+        "{note}"
+    );
+    assert!(!note.contains(&key), "no key in the note: {note}");
+    assert_eq!(
+        parts[1],
+        ContentPart::Text {
+            text: "now add bubble sort".into()
+        }
+    );
+    // The same message, so the page keeps one copy of it.
+    assert!(message_id.ends_with("_2"), "{message_id}");
+    // It runs to its end in the same task: the thread is not left failed.
+    ack_all(&mut core);
+    for e in said("tk_2", "run_2", "Added bubble sort.") {
+        append(&mut core, e);
+    }
+    let info = core.index_row(NOW + 2).expect("row");
+    assert_ne!(info.status, "failed");
+
+    // Lost again for a task already sent again: it ends with a plain error, and nothing goes.
+    core.submit_prompt(&me, "idk_3", prompt("tk_3", "and quick sort"), NOW + 3)
+        .expect("third");
+    ack_all(&mut core);
+    append(&mut core, session_lost("tk_3"));
+    ack_all(&mut core);
+    core.take_appended();
+    append(&mut core, session_lost("tk_3"));
+    let names: Vec<String> = core
+        .take_appended()
+        .iter()
+        .map(|e| e.event.type_name().to_owned())
+        .collect();
+    assert_eq!(names, ["Custom", "RunStarted", "RunError"]);
+    assert!(
+        core.store()
+            .unacked_commands(10)
+            .expect("commands")
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_message_sent_to_a_computer_that_died_runs_after_the_wake() {
+    // Dec 29, the Ideas computer: a message sent after the container stopped with no sleep
+    // waits; the wake brings a new runner process that no longer knows the thread.
+    let mut core = hosted_core();
+    let me = actor("usr_1");
+    core.submit_prompt(&me, "idk_1", prompt("tk_1", "first"), NOW)
+        .expect("first");
+    ack_all(&mut core);
+    for e in said("tk_1", "run_1", "Done.") {
+        append(&mut core, e);
+    }
+    core.submit_prompt(&me, "idk_2", prompt("tk_2", "are you there"), NOW + 1)
+        .expect("while it is gone");
+    append(&mut core, runner_restarted("mch_1"));
+    ack_all(&mut core);
+    core.take_appended();
+    append(&mut core, session_lost("tk_2"));
+    let queued = core.store().unacked_commands(10).expect("commands");
+    assert!(matches!(
+        &queued.last().expect("a command").command,
+        Command::Dispatch { task_id, .. } if task_id == "tk_2"
+    ));
+    ack_all(&mut core);
+    for e in said("tk_2", "run_2", "I am here.") {
+        append(&mut core, e);
+    }
+    assert_eq!(core.index_row(NOW + 2).expect("row").status, "done");
+}
+
+#[test]
+fn a_task_that_already_ran_is_never_sent_twice() {
+    let mut core = hosted_core();
+    let me = actor("usr_1");
+    core.submit_prompt(&me, "idk_1", prompt("tk_1", "first"), NOW)
+        .expect("first");
+    ack_all(&mut core);
+    for e in said("tk_1", "run_1", "Done.") {
+        append(&mut core, e);
+    }
+    core.take_appended();
+    append(&mut core, session_lost("tk_1"));
+    let names: Vec<&str> = core
+        .take_appended()
+        .iter()
+        .map(|e| e.event.type_name())
+        .collect();
+    assert_eq!(names, ["Custom"]);
+    assert!(
+        core.store()
+            .unacked_commands(10)
+            .expect("commands")
+            .is_empty()
+    );
+}
+
+#[test]
+fn the_note_keeps_the_newest_turns_and_says_how_many_it_left_out() {
+    let mut core = hosted_core();
+    let me = actor("usr_1");
+    let long = "word ".repeat(1_000);
+    for n in 1..=5 {
+        let task = format!("tk_{n}");
+        core.submit_prompt(
+            &me,
+            &format!("idk_{n}"),
+            prompt(&task, &format!("question {n}")),
+            NOW + n,
+        )
+        .expect("ask");
+        ack_all(&mut core);
+        for e in said(&task, &format!("run_{n}"), &format!("answer {n} {long}")) {
+            append(&mut core, e);
+        }
+    }
+    core.submit_prompt(&me, "idk_6", prompt("tk_6", "the last"), NOW + 6)
+        .expect("last");
+    ack_all(&mut core);
+    append(&mut core, session_lost("tk_6"));
+    let queued = core.store().unacked_commands(10).expect("commands");
+    let Command::Dispatch { parts, .. } = &queued.last().expect("a command").command else {
+        panic!()
+    };
+    let ContentPart::Text { text: note } = &parts[0] else {
+        panic!()
+    };
+    assert!(note.len() < 13_500, "{}", note.len());
+    assert!(
+        note.contains("question 5") && !note.contains("question 1"),
+        "{note}"
+    );
+    assert!(note.contains("older turns are left out"), "{note}");
+}
+
 #[test]
 fn a_new_runner_process_ends_a_task_it_took_and_never_started() {
     let mut core = hosted_core();

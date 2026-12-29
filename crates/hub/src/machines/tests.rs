@@ -1454,6 +1454,31 @@ fn a_failed_command_fails_its_task() {
     assert_eq!(error["run_id"], appended[appended.len() - 2].2["run_id"]);
 }
 
+#[test]
+fn an_unknown_thread_tells_the_thread_its_session_is_lost_and_fails_nothing() {
+    // Dec 29: the runner came back from an older backup and no longer knows the thread. The
+    // thread sends the message again itself, so no RunError lands.
+    let world = new_world();
+    let mut runner = Runner::new();
+    let conn = world.connect(&mut runner, NOW);
+    world.push(&mut runner, vec![prompt(1)], false, NOW);
+    world.ack_down(conn, &mut runner, NOW);
+    let result = Frame::CommandResult {
+        seq: 1,
+        event_id: "evt_cr".to_owned(),
+        idempotency_key: "idk_1".to_owned(),
+        ok: false,
+        code: CommandErrorCode::UnknownThread,
+        message: "unknown thread th_1".to_owned(),
+    };
+    world.frame(conn, &mut runner, &result, NOW);
+    assert_eq!(world.host.types(), ["Custom"]);
+    let appended = world.host.appended.borrow();
+    let lost = &appended.last().expect("session_lost").2;
+    assert_eq!(lost["event"]["name"], "session_lost");
+    assert_eq!(lost["event"]["value"]["task_id"], "tk_1");
+}
+
 /// The wake trace's rows in the fake host: `(action, detail)` of the `machine.*` and `task.*`
 /// entries.
 fn traced(world: &World) -> Vec<(String, Value)> {

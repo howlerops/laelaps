@@ -812,6 +812,14 @@ impl Custom {
     /// its hello), so whatever that machine had taken and not finished is lost (Dec 29). Written
     /// by the hub with `value` `{machine_id}`.
     pub const RUNNER_RESTARTED: &'static str = "runner_restarted";
+    /// The runner refused a message for this thread as unknown (`unknown_thread`): it came back
+    /// from an older backup, or none (Dec 29). Written by the hub with `value` `{task_id}`; the
+    /// thread sends that message again once, with the conversation as a note.
+    pub const SESSION_LOST: &'static str = "session_lost";
+    /// The hub sent a message again to a fresh session, with the earlier turns as a note for the
+    /// agent (Dec 29). `value`: `{task_id, turns, left_out}`: the turns the note holds, and how
+    /// many older ones it left out.
+    pub const MESSAGE_RESENT: &'static str = "message_resent";
     /// The agent asked the person something the runner could not read; the agent got an error,
     /// which it takes as a no (M1A-018c).
     pub const AGENT_REQUEST_UNREADABLE: &'static str = "agent_request_unreadable";

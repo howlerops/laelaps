@@ -1114,7 +1114,28 @@ where
             )
             .await;
             // Dec 29: a runner that came back from older backups, or none, has no record of the
-            // thread; the thread then dispatches its next message (threads core, `redispatch`).
+            // thread. The thread sends the message again, once, to a fresh session.
+            if code == "unknown_thread"
+                && matches!(record.kind.as_str(), "prompt" | "dispatch")
+                && !record.task_id.is_empty()
+            {
+                match tell_session_lost(core, host, &record, now_ms).await {
+                    Ok(true) => {
+                        core.borrow_mut()
+                            .complete_up(epoch, seq, Some(event_id), now_ms)?;
+                        return Ok(());
+                    }
+                    Ok(false) => {}
+                    Err(HostError::Unavailable(message)) => {
+                        emit(Out::close(
+                            CloseCode::ServerRestart,
+                            format!("thread host unavailable: {message}"),
+                        ));
+                        return Ok(());
+                    }
+                    Err(_) => {}
+                }
+            }
             let reason = if code == "unknown_thread" {
                 "The workspace lost its record of this task, so this message didn't run. Send it again to go on.".to_owned()
             } else {
@@ -1134,6 +1155,42 @@ where
     core.borrow_mut()
         .complete_up(epoch, seq, Some(event_id), now_ms)?;
     Ok(())
+}
+
+/// Tells the thread that its runner has no session for it (`session_lost`), so the thread sends
+/// the refused message again itself. `false` when the thread would not take it.
+async fn tell_session_lost<S, H>(
+    core: &Core<S>,
+    host: &H,
+    record: &ForwardedRecord,
+    now_ms: u64,
+) -> Result<bool, HostError>
+where
+    S: MachineStore,
+    H: ThreadHost,
+{
+    let _ = core;
+    let mut value = serde_json::Map::new();
+    value.insert("task_id".to_owned(), json!(record.task_id));
+    let envelope = Envelope::new(
+        record.thread_id.clone(),
+        None,
+        None,
+        format_timestamp(now_ms),
+        protocol::turn_event::Custom {
+            name: protocol::turn_event::Custom::SESSION_LOST.to_owned(),
+            value,
+        },
+    );
+    let value = serde_json::to_value(&envelope).unwrap_or(Value::Null);
+    match host
+        .append(record.host, &record.thread_id, None, &value)
+        .await
+    {
+        Ok(()) => Ok(true),
+        Err(HostError::Rejected { .. }) => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 /// Ends the task of a `prompt` / `dispatch` command that never ran. A `RunError` is only valid

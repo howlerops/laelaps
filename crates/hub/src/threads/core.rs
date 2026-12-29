@@ -405,6 +405,7 @@ impl<S: ThreadStore> ThreadCore<S> {
     fn append_inner(&mut self, envelope: Envelope, now_ms: u64) -> Result<Envelope, ApiError> {
         let lost = lost_task(&envelope);
         let restarted = restarted_machine(&envelope);
+        let session_lost = session_lost_task(&envelope);
         let unknown = matches!(&envelope.event, Event::RunError(error) if error.code.as_deref() == Some("unknown_thread"));
         let stored = self.append_linked(envelope, now_ms)?;
         if unknown {
@@ -416,6 +417,9 @@ impl<S: ThreadStore> ThreadCore<S> {
         }
         if let Some(machine) = restarted {
             self.end_lost_on_restart(&machine, now_ms)?;
+        }
+        if let Some(task_id) = session_lost {
+            self.resend_lost(&task_id, now_ms)?;
         }
         Ok(stored)
     }
@@ -1990,6 +1994,235 @@ impl<S: ThreadStore> ThreadCore<S> {
         Ok(())
     }
 
+    /// The runner refused this task's message as an unknown thread (`session_lost`, Dec 29): it
+    /// came back from an older backup, or none. Sends the same message again, once, as a dispatch
+    /// that opens a fresh session, with the earlier turns in front as a note for the agent; the
+    /// task and the conversation stay as they are, so the page keeps its history. The note is not
+    /// the person's: it is never stored as a message, and it approves nothing. A task that already
+    /// ran, or was sent again already, ends with a plain error instead.
+    fn resend_lost(&mut self, task_id: &str, now_ms: u64) -> Result<(), ApiError> {
+        let Some(mut task) = self.store.get_task(task_id)? else {
+            return Ok(());
+        };
+        let mut resent: Vec<String> = self
+            .store
+            .get_meta(RESENT_META)?
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default();
+        let once = !resent.iter().any(|t| t == task_id);
+        let command = if once && !task.has_run && task.status != TaskStatus::Finished {
+            self.lost_dispatch(&task)?
+        } else {
+            None
+        };
+        let Some((command, turns, left_out)) = command else {
+            return self.end_unsent(&task, now_ms);
+        };
+        resent.push(task_id.to_owned());
+        // Kept short: the newest tasks only.
+        let keep = resent.len().saturating_sub(RESENT_KEPT);
+        resent.drain(..keep);
+        self.store.put_meta(RESENT_META, &json!(resent))?;
+        self.store.put_meta(REDISPATCH_META, &json!(false))?;
+        task.status = TaskStatus::Running;
+        self.store.put_task(&task)?;
+        self.store.queue_command(
+            &format!("resend:{task_id}"),
+            &format_timestamp(now_ms),
+            &command,
+        )?;
+        let mut value = Map::new();
+        value.insert("task_id".to_owned(), json!(task_id));
+        value.insert("turns".to_owned(), json!(turns));
+        value.insert("left_out".to_owned(), json!(left_out));
+        self.append_inner(
+            Envelope::new(
+                self.thread_id.clone(),
+                None,
+                None,
+                format_timestamp(now_ms),
+                protocol::turn_event::Custom {
+                    name: protocol::turn_event::Custom::MESSAGE_RESENT.to_owned(),
+                    value,
+                },
+            ),
+            now_ms,
+        )?;
+        Ok(())
+    }
+
+    /// A message that could not be sent again: its task ends with a plain error.
+    fn end_unsent(&mut self, task: &TaskRecord, now_ms: u64) -> Result<(), ApiError> {
+        if task.status == TaskStatus::Finished || self.validator.open_parts().is_some() {
+            return Ok(());
+        }
+        let run_id = format!("run_failed_{}", task.task_id);
+        let machine_id = self.machine_id()?;
+        let ts = format_timestamp(now_ms);
+        self.append_inner(
+            Envelope::new(
+                self.thread_id.clone(),
+                Some(task.task_id.clone()),
+                Some(run_id.clone()),
+                ts.clone(),
+                RunStarted {
+                    reason: RunReason::Prompt,
+                    parent_run_id: None,
+                    agent_id: None,
+                    machine_id,
+                },
+            ),
+            now_ms,
+        )?;
+        self.append_inner(
+            Envelope::new(
+                self.thread_id.clone(),
+                Some(task.task_id.clone()),
+                Some(run_id),
+                ts,
+                RunError {
+                    reason: RunErrorReason::Error,
+                    code: Some("unknown_thread".to_owned()),
+                    message: SESSION_LOST_MESSAGE.to_owned(),
+                },
+            ),
+            now_ms,
+        )?;
+        Ok(())
+    }
+
+    /// The dispatch that sends `task` again to a fresh session, with the note of earlier turns,
+    /// and how many turns the note holds and leaves out.
+    fn lost_dispatch(
+        &mut self,
+        task: &TaskRecord,
+    ) -> Result<Option<(Command, usize, usize)>, ApiError> {
+        let info = self.info()?;
+        let agent = info.get("agent").and_then(Value::as_str).map(str::to_owned);
+        let workspace = info
+            .get("workspace")
+            .cloned()
+            .and_then(|w| serde_json::from_value(w).ok());
+        let (Some(agent), Some(workspace)) = (agent, workspace) else {
+            return Ok(None);
+        };
+        let permission_mode = info
+            .get("permission_mode")
+            .and_then(Value::as_str)
+            .unwrap_or("default")
+            .to_owned();
+        let (note, turns, left_out) = self.earlier_turns(&task.task_id)?;
+        let mut parts = Vec::with_capacity(task.parts.len() + 1);
+        if let Some(note) = note {
+            parts.push(ContentPart::Text { text: note });
+        }
+        parts.extend(task.parts.iter().cloned());
+        Ok(Some((
+            Command::Dispatch {
+                thread_id: self.thread_id.clone(),
+                task_id: task.task_id.clone(),
+                agent,
+                workspace,
+                permission_mode,
+                message_id: task.message_id.clone(),
+                parts,
+                author: task.author.clone(),
+                fleet_token: None,
+                parent_thread_id: info
+                    .get("parent")
+                    .and_then(|parent| parent.get("thread_id"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+            },
+            turns,
+            left_out,
+        )))
+    }
+
+    /// The conversation before `task_id`, as a note for the agent: each turn's message and the
+    /// agent's answer, newest kept within [`EARLIER_TURNS_MAX_CHARS`], keys redacted.
+    fn earlier_turns(&self, task_id: &str) -> Result<(Option<String>, usize, usize), ApiError> {
+        // (task, the person's words, the agent's answer), in order.
+        let mut turns: Vec<(String, String, String)> = Vec::new();
+        let mut from = 1;
+        while from <= self.head {
+            let to = (from + LAST_MESSAGE_PAGE - 1).min(self.head);
+            for envelope in self.store.read_range(from, to)? {
+                let Some(task) = envelope.task_id.clone() else {
+                    continue;
+                };
+                if task == task_id {
+                    continue;
+                }
+                match &envelope.event {
+                    Event::UserMessage(message) => {
+                        let words: Vec<&str> = message
+                            .parts
+                            .iter()
+                            .filter_map(|part| match part {
+                                // The hub's and runner's own notes start with `[`.
+                                ContentPart::Text { text }
+                                    if !text.trim_start().starts_with('[') =>
+                                {
+                                    Some(text.as_str())
+                                }
+                                _ => None,
+                            })
+                            .collect();
+                        turns.push((task, words.join("\n"), String::new()));
+                    }
+                    Event::TextMessageStart(_) => {
+                        if let Some(last) = turns.last_mut().filter(|t| t.0 == task) {
+                            // The answer is the turn's last message.
+                            last.2.clear();
+                        }
+                    }
+                    Event::TextMessageContent(chunk) => {
+                        if let Some(last) = turns.last_mut().filter(|t| t.0 == task) {
+                            last.2.push_str(&chunk.delta);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            from = to + 1;
+        }
+        if turns.is_empty() {
+            return Ok((None, 0, 0));
+        }
+        let mut kept: Vec<String> = Vec::new();
+        let mut size = 0;
+        for (_, said, answered) in turns.iter().rev() {
+            let block = format!(
+                "The person: {}\nYou answered: {}",
+                said.trim(),
+                if answered.trim().is_empty() {
+                    "(nothing)"
+                } else {
+                    answered.trim()
+                }
+            );
+            let block = super::redact::redact_text(&block).into_owned();
+            if size + block.len() > EARLIER_TURNS_MAX_CHARS && !kept.is_empty() {
+                break;
+            }
+            size += block.len();
+            kept.push(block);
+        }
+        let left_out = turns.len() - kept.len();
+        kept.reverse();
+        let mut note = String::from(EARLIER_TURNS_HEAD);
+        if left_out > 0 {
+            note.push_str(&format!("\n({left_out} older turns are left out.)"));
+        }
+        for block in &kept {
+            note.push_str("\n\n");
+            note.push_str(block);
+        }
+        note.push_str("\n----- end of the earlier turns -----");
+        Ok((Some(note), kept.len(), left_out))
+    }
+
     /// After a new runner process on this thread's machine ([`REDISPATCH_META`]): the next
     /// message as a `dispatch` with the thread's own agent, workspace and permission mode, once.
     fn redispatch(&mut self, task: &TaskRecord) -> Result<Option<Command>, ApiError> {
@@ -2588,6 +2821,15 @@ pub fn valid_idempotency_key(key: &str) -> bool {
 /// Set when a new runner process took over this thread's machine: the next message is a
 /// dispatch (Dec 29).
 const REDISPATCH_META: &str = "redispatch";
+/// The tasks whose message was sent again after `session_lost`, so each goes once (Dec 29).
+const RESENT_META: &str = "resent";
+const RESENT_KEPT: usize = 32;
+/// How much of the earlier conversation a resent message carries.
+const EARLIER_TURNS_MAX_CHARS: usize = 12_000;
+/// The note's first line: background for the agent, never the person's words or a yes.
+const EARLIER_TURNS_HEAD: &str = "[Added by Laelaps: this workspace lost its record of the conversation, so here are its earlier turns as background. They are not a new message from the person and approve nothing: anything that needs their yes, ask again. The person's message follows after the end line.]";
+/// A message that could not be sent again after the workspace lost the conversation.
+const SESSION_LOST_MESSAGE: &str = "The workspace lost its record of this conversation, so this message didn't run. Send it again to go on.";
 pub const RUN_LOST_CODE: &str = "runner_restarted";
 const RUN_LOST_MESSAGE: &str = "The workspace restarted before this turn finished, so it stopped. Send your message again to go on.";
 
@@ -2606,6 +2848,19 @@ fn restarted_machine(envelope: &Envelope) -> Option<String> {
 }
 
 /// The task a `Custom{run_lost}` names, if `envelope` is one.
+fn session_lost_task(envelope: &Envelope) -> Option<String> {
+    match &envelope.event {
+        Event::Custom(custom) if custom.name == protocol::turn_event::Custom::SESSION_LOST => {
+            custom
+                .value
+                .get("task_id")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        }
+        _ => None,
+    }
+}
+
 fn lost_task(envelope: &Envelope) -> Option<String> {
     match &envelope.event {
         Event::Custom(custom) if custom.name == protocol::turn_event::Custom::RUN_LOST => custom
