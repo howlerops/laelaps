@@ -473,7 +473,14 @@ impl Router {
         }
         // M4-007b: the launch thread's first prompt starts with the repos' issues.
         if let Some(launch) = &self.ctx.launch {
-            command = launch.seeded(command);
+            let (seeded, failures) = launch.seeded_with_failures(command);
+            command = seeded;
+            // Dec 29: the person is told which repos could not be cloned, not only the agent.
+            if !failures.is_empty()
+                && let Err(error) = self.sink.send_events(&failures)
+            {
+                tracing::warn!(%error, "could not report the repos that were not cloned");
+            }
         }
         self.send(thread_id, incoming, command)
     }

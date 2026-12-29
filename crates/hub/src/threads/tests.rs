@@ -3133,3 +3133,79 @@ fn a_create_tried_again_is_the_same_request_whatever_its_note() {
     assert_eq!(create(Some("Agreed since")), first);
     assert_eq!(create(None), first);
 }
+
+// ---- a run its runner lost (Dec 29) -----------------------------------------------------
+
+fn run_lost(task: &str) -> Envelope {
+    envelope(
+        None,
+        None,
+        protocol::turn_event::Custom {
+            name: protocol::turn_event::Custom::RUN_LOST.to_owned(),
+            value: json!({ "task_id": task }).as_object().cloned().unwrap(),
+        },
+    )
+}
+
+#[test]
+fn a_run_its_restarted_runner_lost_ends_with_a_plain_error_and_the_next_task_starts() {
+    let mut core = core();
+    let me = actor("usr_1");
+    core.submit_prompt(&me, "idk_1", prompt("tk_1", "first"), NOW)
+        .expect("start");
+    append(&mut core, started("tk_1", "run_1"));
+    append(&mut core, text_start("tk_1", "run_1"));
+    append(
+        &mut core,
+        run_event(
+            "tk_1",
+            "run_1",
+            protocol::turn_event::ToolCallStart {
+                tool_call_id: "tc_1".to_owned(),
+                title: Some("Bash".to_owned()),
+                kind: None,
+                status: None,
+                locations: None,
+                parent_message_id: None,
+            },
+        ),
+    );
+    core.submit_prompt(&me, "idk_2", prompt("tk_2", "second"), NOW)
+        .expect("queue");
+    core.take_appended();
+
+    // A run_lost for another task changes nothing.
+    append(&mut core, run_lost("tk_9"));
+    assert_eq!(
+        types(&mut core).iter().map(|(_, t)| *t).collect::<Vec<_>>(),
+        ["Custom"]
+    );
+
+    append(&mut core, run_lost("tk_1"));
+    let appended = core.take_appended();
+    let names: Vec<&str> = appended.iter().map(|e| e.event.type_name()).collect();
+    assert_eq!(
+        &names[..4],
+        ["Custom", "TextMessageEnd", "ToolCallEnd", "RunError"],
+        "{names:?}"
+    );
+    let Event::RunError(error) = &appended[3].event else {
+        panic!("not a RunError");
+    };
+    assert_eq!(error.code.as_deref(), Some("runner_restarted"));
+    assert!(error.message.contains("Send your message again"));
+    assert_eq!(appended[3].run_id.as_deref(), Some("run_1"));
+    // The queued message starts now.
+    assert!(names[4..].contains(&"UserMessage"), "{names:?}");
+    assert!(matches!(
+        commands(&core).last(),
+        Some(Command::Prompt { task_id, .. } | Command::Dispatch { task_id, .. }) if task_id == "tk_2"
+    ));
+
+    // Said again (a second restart): nothing more.
+    append(&mut core, run_lost("tk_1"));
+    assert_eq!(
+        types(&mut core).iter().map(|(_, t)| *t).collect::<Vec<_>>(),
+        ["Custom"]
+    );
+}

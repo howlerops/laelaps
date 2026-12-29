@@ -255,13 +255,13 @@ fn clip(text: &str, max: usize) -> String {
 
 /// The first prompt from the repos' issues: each issue's title, link, where its repo is and its
 /// text. `root` is the workspace root the repos are cloned under.
-pub fn seed_prompt(root: &Path, issues: &[(&RepoPlan, &Result<Issue, String>)]) -> String {
+pub fn seed_prompt(root: &Path, issues: &[(&RepoPlan, &Result<Issue, String>, bool)]) -> String {
     let mut out = String::from(if issues.len() == 1 {
         "Work on this GitHub issue.\n"
     } else {
         "Work on these GitHub issues.\n"
     });
-    for (plan, issue) in issues {
+    for (plan, issue, cloned) in issues {
         let number = plan.issue.unwrap_or_default();
         let place = root.join(&plan.dir);
         out.push('\n');
@@ -279,12 +279,19 @@ pub fn seed_prompt(root: &Path, issues: &[(&RepoPlan, &Result<Issue, String>)]) 
                 let _ = writeln!(out, "https://github.com/{}/issues/{number}", plan.repo);
             }
         }
-        let _ = writeln!(
-            out,
-            "The repo is cloned in {} on branch {}.",
-            place.display(),
-            plan.work_branch
-        );
+        if *cloned {
+            let _ = writeln!(
+                out,
+                "The repo is cloned in {} on branch {}.",
+                place.display(),
+                plan.work_branch
+            );
+        } else {
+            let _ = writeln!(
+                out,
+                "Laelaps could not clone this repo, so it is not in the workspace."
+            );
+        }
         if let Ok(issue) = issue {
             let body = issue.body.trim();
             if !body.is_empty() {
@@ -293,6 +300,40 @@ pub fn seed_prompt(root: &Path, issues: &[(&RepoPlan, &Result<Issue, String>)]) 
         }
     }
     out
+}
+
+/// The note for the first prompt when repos could not be cloned: each repo and why, and that the
+/// agent says so to the person first. `failures` is `(repo, reason)`; the reasons are scrubbed
+/// to one short line ([`pr::failure_reason`]).
+pub fn clone_failures_note(failures: &[(&str, &str)]) -> String {
+    let mut out = String::from(
+        "Laelaps could not clone these repos, so they are not in this workspace. Start your \
+         answer by telling the person which repo is missing and why, before anything else.\n",
+    );
+    for (repo, reason) in failures {
+        let _ = writeln!(out, "- {repo}: {}", pr::failure_reason(reason));
+    }
+    out
+}
+
+/// The repos `repos.json` under `meta` says could not be cloned: `(repo, reason)`, the reason
+/// scrubbed to one short line. Empty when there is no report or nothing failed.
+pub fn failed_clones(meta: &Path) -> Vec<(String, String)> {
+    let Ok(bytes) = std::fs::read(meta.join(REPORT_FILE)) else {
+        return Vec::new();
+    };
+    let report: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    report["repos"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|r| r["status"] == "failed")
+        .filter_map(|r| {
+            let repo = r["repo"].as_str()?.to_owned();
+            let reason = pr::failure_reason(r["reason"].as_str().unwrap_or_default());
+            Some((repo, reason))
+        })
+        .collect()
 }
 
 /// Clones the planned repos under `root` and writes `repos.json` (and `seed.md`, once) under
@@ -336,11 +377,30 @@ pub fn prepare(
             issue,
         });
     }
-    let with_issues: Vec<(&RepoPlan, &Result<Issue, String>)> = results
+    let with_issues: Vec<(&RepoPlan, &Result<Issue, String>, bool)> = results
         .iter()
-        .filter_map(|r| r.issue.as_ref().map(|issue| (&r.plan, issue)))
+        .filter_map(|r| {
+            let cloned = !matches!(r.outcome, Outcome::Failed(_));
+            r.issue.as_ref().map(|issue| (&r.plan, issue, cloned))
+        })
         .collect();
-    let seed = (!with_issues.is_empty()).then(|| seed_prompt(root, &with_issues));
+    // Dec 29: a repo that could not be cloned was never explained. The first prompt says so,
+    // once, like the issues (the same seed), and the runner tells the person.
+    let failures: Vec<(&str, &str)> = results
+        .iter()
+        .filter_map(|r| match &r.outcome {
+            Outcome::Failed(reason) if !seeded => Some((r.plan.repo.as_str(), reason.as_str())),
+            _ => None,
+        })
+        .collect();
+    let parts: Vec<String> = [
+        (!failures.is_empty()).then(|| clone_failures_note(&failures)),
+        (!with_issues.is_empty()).then(|| seed_prompt(root, &with_issues)),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let seed = (!parts.is_empty()).then(|| parts.join("\n"));
     let prepared = Prepared {
         repos: results,
         seed,
