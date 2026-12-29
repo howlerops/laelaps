@@ -984,7 +984,7 @@ M4-002 (repos: M4-003; launch with a task: M4-007b; a copied Claude login: M4-00
 
 | Route | Auth | Answer |
 | --- | --- | --- |
-| `POST /v1/workspaces` `{name, image?, instance?, egress?, sleep_after_ms?, credentials?, repos?, github?, task?, login_from?, copy_setup?, test_model?, credential_check?, fork_from?}` | admin; audited `workspace.create` (and `thread.create` for a task's thread, `workspace.login_copied` for a copied login, `workspace.setup_copied` for copied settings, `workspace.forked` for a fork's files) | `201 {workspace, runner, thread_id?, task_id?, launch_error?}` started, or `429 {error: "queued", position, workspace}` |
+| `POST /v1/workspaces` `{name, image?, instance?, egress?, sleep_after_ms?, credentials?, repos?, github?, task?, login_from?, copy_setup?, test_model?, credential_check?, fork_from?, build?}` | admin; audited `workspace.create` (and `thread.create` for a task's thread, `workspace.login_copied` for a copied login, `workspace.setup_copied` for copied settings, `workspace.forked` for a fork's files) | `201 {workspace, runner, thread_id?, task_id?, launch_error?}` started, or `429 {error: "queued", position, workspace}` |
 | `GET /v1/workspaces` | viewer | `{workspaces: [...]}`, newest first, archived left out |
 | `GET /v1/workspaces/{id}` | viewer | one workspace |
 | `POST /v1/workspaces/{id}/start` | admin (a workspace with `login_from`: its owner) | as create: `201` (with `thread_id` and `task_id` when it launches the workspace's task) or `429` |
@@ -1165,6 +1165,9 @@ oh-my-pi and Teumi run Claude models on (M4-009d, below), and so never the Claud
   `work_branch`, uncommitted changes included. The answer's `runner.forked`
   is `{dirs}`; the workspace's `fork_from` names the source; a fork is audited `workspace.forked`
   `{from, dirs}`. Only its owner may start it again.
+- `build` (APP-001): `{idea, number}`, a brief of the caller's that has no task yet (§5.21); anything
+  else is `404`. The workspace's first task becomes that brief's, for good. A create that fails leaves
+  the brief as it was.
 
 - **The Claude plan or a Claude API key, never both** (M4-009d, docs/ops/agents-in-workspaces.md,
   "Claude models on a Claude API key"). The outbound handler sets a binding's header on its host
@@ -1510,6 +1513,8 @@ has the same rights over every idea of the org. Another org's idea is `404`.
 | `POST /v1/ideas/{id}/sketches/{sketch_id}/link` | the sketch, its link on; `409 no_sketch_address` when the hub has no address for them |
 | `DELETE /v1/ideas/{id}/sketches/{sketch_id}/link` | the sketch, its link off |
 | `DELETE /v1/ideas/{id}/sketches/{sketch_id}` | `{id, deleted: true}`: every version of it is deleted for good |
+| `GET /v1/ideas/{id}/builds` | `{builds}` whose task started, newest first, each with the pull requests that task opened (APP-001) |
+| `POST /v1/ideas/{id}/builds` `{sketch?}` | 201, a brief: this version of the page and of a sketch, under a number of its own, with the words and files its task starts from; `409 nothing_to_build` for an empty page |
 
 An idea: `{id, title, body, version, version_id, by: {id, name}, created_by, created_at_ms,
 updated_at_ms}`; `version` is the number of its newest version and `by` who wrote that one. A
@@ -1685,6 +1690,14 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
     and call nothing: no request, no cookie or storage, no pop-up, no leaving. Outside the frame it says
     "Sketch" and "Type nothing private": in Safari and Firefox a page that is out to do harm can still
     pass on what is typed into it (`crates/sketch-worker/src/lib.rs` says how).
+- **Builds** (APP-001): `{number, version, title, sketch, by, created_at_ms, repos, workspace_id,
+  thread_id, pulls: [{repo, number, url}]}`. A brief is one version of the page and one version of a
+  sketch; neither ever changes under it. `sketch` in the body is a sketch's id, `null` for none, and
+  the newest one when it is left out. The answer to the `POST` is `{number, version, title, sketch,
+  prompt, files: [{name, mime_type, text}]}`: the client uploads the files (§5.3) and starts the task
+  with them and the prompt, and names the brief there (`build` of `POST /v1/workspaces`). Until it has
+  a task, asking again finds the same brief. The list holds the 50 newest. The task has no tool on the
+  idea: what it knows of it is in those files.
 - A list answers at most 200 rows. `next` is the cursor of the rest (`?before=<next>`), or `null`.
 - Audited as `idea.create`, `idea.save`, `idea.save_refused`, `idea.version_delete`, `idea.talk_add`,
   `idea.talk_delete`, `idea.thoughts_add`, `idea.thought_delete`, `idea.thoughts_clear`, `idea.ask`,
