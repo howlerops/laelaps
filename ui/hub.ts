@@ -532,6 +532,16 @@ export async function startWorkspace(id: string): Promise<Started> {
   }
 }
 
+/** `POST /v1/workspaces/{id}/runner/wake`: a workspace that went to sleep when idle is up again when it
+ * answers. One that is up already is no error. */
+export async function wakeWorkspace(id: string): Promise<void> {
+  try {
+    await request("POST", `/v1/workspaces/${encodeURIComponent(id)}/runner/wake`, { body: {}, key: true });
+  } catch (error) {
+    if (!(error instanceof ApiError && error.status === 409)) throw error;
+  }
+}
+
 /** `DELETE /v1/workspaces/{id}`: stops the sandbox and archives the workspace. */
 export async function archiveWorkspace(id: string): Promise<void> {
   await request("DELETE", `/v1/workspaces/${encodeURIComponent(id)}`, { key: true });

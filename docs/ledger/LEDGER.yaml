@@ -11806,9 +11806,10 @@ items:
       - "A copy says Running only while its machine is connected; one nobody has heard from says since when"
       - "A copy's page shows the hosts every cloud task may download from, marked as defaults, and a test holds the list to the outbound handler's"
       - "An agent that doesn't start says so with its reason and offers a look at the sign-in; a new task's page does too after three minutes"
+      - "Each way the runner ends a session reads in plain words, with Sign in again or Send it again; the message is one press away"
       - 'After Stop the page says Stopped as soon as the task has ended, and Stopping goes with it'
     verify:
       - 'cargo test -p hub --lib workspaces::'
-      - 'cd ui && nsh test tests/workspaces.test.ts tests/workspace-screens.test.tsx tests/progress.test.ts tests/screens.test.tsx tests/trail.test.tsx'
+      - 'cd ui && nsh test tests/workspaces.test.ts tests/workspace-screens.test.tsx tests/progress.test.ts tests/screens.test.tsx tests/trail.test.tsx tests/failures.test.tsx'
       - 'SM_UI_TESTS=e2e/composer.test.tsx bash ui/e2e/run.sh'
     evidence: 'CI of the pull request; the Stop test fails on the page before this change'

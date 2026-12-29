@@ -10,13 +10,13 @@ import { cleanup, computed, effect, openUrl, platform, safeArea, Scroll, signal,
 import { Button as BaseButton, Input, Menu, MenuItem } from "nsh/base";
 import { Button, ButtonRow, Dialog, Icon, isWide, MarkStrip, OnTheTrail, PaneHeader, SectionLabel, StatusDot, Trail, Transcript } from "../components";
 import { bindKey, keyLabel, layout, roomForPanel, setSidePanel, sidePanel } from "../config/ui";
-import { agentLabel, AGENTS, ApiError, archiveWorkspace, newId, request, session, socketUrl, startWorkspace, type ThreadLink, threadLinks, workspaceFailure } from "../hub";
+import { agentLabel, AGENTS, ApiError, archiveWorkspace, newId, ownWorkspaces, reachesClaude, request, session, SIGNIN_PROGRAM, socketUrl, startWorkspace, type ThreadLink, threadLinks, wakeWorkspace, workspaceFailure } from "../hub";
 import { asked } from "../answers";
 import { currentStep, lasted, type Step } from "../progress";
 import { attachments } from "../attachments";
 import { enqueue, flushOutbox, outbox, removeEntry, retryEntry } from "../outbox";
-import { apply, changedFiles, ciAllowNote, ciRefused, empty, type Envelope, failureOf, type Item, notPushed, pendingTasks, PUSH_AGAIN, stepWords, type Transcript as Model } from "../transcript";
-import { answered, cloud, go, isAdmin, isCloudId, machineName, machineOf, refresh, refreshCloud, threads, workspaceOf } from "../store";
+import { apply, changedFiles, ciAllowNote, ciRefused, empty, type Envelope, type Failure, failureOf, type Item, notPushed, pendingTasks, PUSH_AGAIN, stepWords, type Transcript as Model } from "../transcript";
+import { answered, cloud, computer, go, isAdmin, isCloudId, machineName, machineOf, refresh, refreshCloud, threads, workspaceOf } from "../store";
 import { contextOn, createEntry, wordsFrom } from "../context";
 import { Answers } from "./Answers";
 import { Approval, detailOf } from "./Approval";
@@ -439,13 +439,51 @@ export function Session(props: { id: string }) {
     return notPushed(model()) ? "Not pushed" : "Done";
   };
 
-  /** The last run ended because the agent's sign-in did: cloud work starts over in a new copy, which
-   * takes the new sign-in along. */
+  /** What the last run's end in an error comes to, while nothing else has begun. */
   const failed = () => {
     const last = lastRun();
-    return live() && !running() && inCloud() && isAdmin() && last?.status === "error" ? failureOf(last, agent()) : null;
+    return live() && model().task === null && unsent().length === 0 && last?.status === "error" ? failureOf(last, agent()) : null;
   };
-  const signedOut = () => failed()?.signin === true;
+  /** Whether this copy can be signed in by itself: a wake doesn't copy the sign-in again, so one made on
+   * Your computer reaches only new copies. ChatGPT's is lent by Your computer, and is renewed there. */
+  const signsInHere = () => {
+    const w = workspace();
+    const lent = computer()?.signins;
+    return !!w && !w.claude_api_key && row()?.agent !== "codex" && reachesClaude(w) && ownWorkspaces([w], session()?.user?.id).length > 0 && (!!lent?.claude || !lent?.chatgpt);
+  };
+  const signinNote = signal("");
+  const signingIn = signal(false);
+  const signIn = async () => {
+    const w = workspace();
+    if (!w || !signsInHere()) return go({ name: "computer" });
+    if (signingIn()) return;
+    // The sign-in runs in the copy, which sleeps when nothing has used it for a while.
+    if (!online()) {
+      signingIn.set(true);
+      signinNote.set("Waking this task's copy first…");
+      try {
+        await wakeWorkspace(w.workspace_id);
+        signinNote.set("");
+      } catch (error) {
+        signinNote.set(`It couldn't be woken. ${workspaceFailure(error)}`);
+        return;
+      } finally {
+        signingIn.set(false);
+      }
+      if (stopped) return;
+    }
+    go({ name: "terminal", id: w.workspace_id, program: SIGNIN_PROGRAM.claude, back: { thread: props.id } });
+  };
+  /** The last message once more. Its files aren't kept on this page, so with some it goes back into the
+   * box, for them to be attached again. */
+  const sendAgain = () => {
+    const last = model().items.filter((item) => item.kind === "user").at(-1);
+    if (!last) return;
+    const text = last.text ?? "";
+    if (!last.files?.length && text) return void post([{ type: "text", text }], text);
+    draft.set(text);
+    sendNote.set("Attach its files again, then press Send.");
+  };
   const startAgain = () => {
     const words = model().items.find((item) => item.kind === "user")?.text ?? "";
     const repos = (workspace()?.repos ?? []).map((r) => ({ repo: r.repo, branch: r.branch ?? "", issue: r.issue ? String(r.issue) : "" }));
@@ -624,22 +662,18 @@ export function Session(props: { id: string }) {
               <If when={back().answers.length > 0 && back().key !== answeredHere()}>
                 <Answers answers={back().answers} onPick={(words) => (answeredHere.set(back().key), void post([{ type: "text", text: words }], words))} />
               </If>
-              <If when={signedOut()}>
-                <View testID="signed-out" class="gap-3 rounded-md border-2 border-attention p-4">
-                  <View class="gap-1">
-                    <Text class="text-body font-semibold text-foreground max-wide:text-input">Sign in again to go on</Text>
-                    <Text class="text-row leading-[1.45] text-muted-foreground">Sign in once on your computer, then start this task again. It gets a new copy with the new sign-in.</Text>
-                  </View>
-                  <View class="flex-row flex-wrap gap-2">
-                    <Button testID="signed-out-signin" variant="primary" label="Sign in again" onPress={() => go({ name: "computer" })} />
-                    <Button testID="signed-out-again" label="Start this task again" onPress={startAgain} />
-                  </View>
-                </View>
-              </If>
-              <If when={failed()?.start === true}>
-                <View class="flex-row">
-                  <Button testID="not-started-signin" size="sm" label="Check the sign-in" onPress={() => go({ name: "computer" })} />
-                </View>
+              <If when={!!failed()}>
+                <AfterFailure
+                  failure={failed()!}
+                  cloud={inCloud() && isAdmin()}
+                  here={signsInHere()}
+                  note={signinNote()}
+                  busy={signingIn()}
+                  onSignin={() => void signIn()}
+                  onCheck={() => go({ name: "computer" })}
+                  onAgain={sendAgain}
+                  onRestart={startAgain}
+                />
               </If>
               <If when={!!ciRefused(model()) && !!workspace() && !running()}>
                 <View testID="ci-allow" class="gap-3 rounded-md border-2 border-attention p-4">
@@ -808,6 +842,59 @@ const READY_LIMIT_MS = 180_000;
 
 /** A step before the agent is at work: the trail runs beside it. */
 const onItsWay = (step: Step | null) => !!step && ["sending", "waking", "connecting", "starting"].includes(step.key);
+
+/** What a person can do after a run ended in an error: sign in again and send the message once more, or
+ * start the task over in a new copy, which takes the new sign-in along; or only send it again. */
+export function AfterFailure(props: {
+  failure: Failure;
+  /** Cloud work of an admin: its sign-in is made from here. */
+  cloud: boolean;
+  /** The task's own copy can be signed in, and goes on with what it has. */
+  here: boolean;
+  /** What came of the last press on Sign in again. */
+  note?: string;
+  busy?: boolean;
+  onSignin: () => void;
+  onCheck: () => void;
+  onAgain: () => void;
+  onRestart: () => void;
+}) {
+  const signin = () => props.failure.signin && props.cloud;
+  return (
+    <>
+      <If when={signin()}>
+        <View testID="signed-out" class="gap-3 rounded-md border-2 border-attention p-4">
+          <View class="gap-1">
+            <Text class="text-body font-semibold text-foreground max-wide:text-input">Sign in again to go on</Text>
+            <Text class="text-row leading-[1.45] text-muted-foreground">
+              {props.here ?
+                "Sign in for this task, then send your message again: what it did so far is still there. For new tasks, sign in on Your computer too."
+              : "Sign in once on your computer, then start this task again. It gets a new copy with the new sign-in."}
+            </Text>
+          </View>
+          <View class="flex-row flex-wrap gap-2">
+            <Button testID="signed-out-signin" variant="primary" label="Sign in again" disabled={props.busy === true} onPress={() => props.onSignin()} />
+            <If when={props.here}>
+              <Button testID="send-again" label="Send it again" onPress={() => props.onAgain()} />
+            </If>
+            <Button testID="signed-out-again" variant={props.here ? "ghost" : undefined} label="Start this task again" onPress={() => props.onRestart()} />
+          </View>
+          <If when={!!props.note}>
+            <Text testID="signed-out-note" class="text-row text-foreground">{props.note ?? ""}</Text>
+          </If>
+        </View>
+      </If>
+      <If when={!signin() && props.failure.again === true}>
+        <View class="flex-row flex-wrap gap-2">
+          <Button testID="send-again" size="sm" label="Send it again" onPress={() => props.onAgain()} />
+          <If when={props.failure.start === true && props.cloud}>
+            <Button testID="not-started-signin" variant="ghost" size="sm" label="Check the sign-in" onPress={() => props.onCheck()} />
+          </If>
+        </View>
+      </If>
+    </>
+  );
+}
 
 /** The task's current step (M7-018): what it is, for how long, and past its limit what is wrong. */
 export function StepLine(props: { step: Step; now: number; live: boolean; busy: boolean; /** What came of the last press. */ note?: string; onRetry: (s: Step) => void; /** Opens the page its sign-in is on. */ onSignin?: () => void }) {

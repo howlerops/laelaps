@@ -245,11 +245,8 @@ test("answers read as whole sentences, and an agent's own longer words are kept"
 
 test("a failure says what happened in plain words", () => {
   expect(failureOf({ message: "authentication_error: OAuth token has expired (401)" }, "Claude Code")).toMatchObject({ title: "Claude Code isn't signed in any more", signin: true });
-  // What Teumi 0.1.21 prints when it has no sign-in at all, alone and as Laelaps passes it on.
-  for (const message of ["error: cannot start: anthropic: request failed", "could not start the agent: cannot start: anthropic: request failed"])
-    expect(failureOf({ message }, "Teumi")).toMatchObject({ title: "Teumi isn't signed in", signin: true });
   // It never began, and nobody said why.
-  for (const message of ["could not start the agent: the connection closed", "the agent did not start within 60 seconds; check its sign-in and network, then try again", "the agent's session ended before it read this: it stopped"])
+  for (const message of ["could not start the agent: the connection closed", "the agent did not start within 60 seconds; check its sign-in and network, then try again"])
     expect(failureOf({ message }, "Teumi")).toMatchObject({ title: "Teumi didn't start", signin: false, start: true });
   expect(failureOf({ message: "429 rate limit" }, "Teumi").title).toBe("The plan's limit is used up for now");
   expect(failureOf({ message: "budget exceeded: assembled context is over 180000 tokens" }, "Teumi").title).toBe("This conversation is too long to go on");
