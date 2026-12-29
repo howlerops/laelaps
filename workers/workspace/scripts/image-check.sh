@@ -38,6 +38,7 @@ if [[ -n "${WAKE_JSON:-}" ]]; then
   wcheck "a workspace on the image goes to sleep" '.steps[] | select(.step == "asleep") | .answer.asleep == true'
   wcheck "it wakes, with every sleep folder restored" '.steps[] | select(.step == "wake") | .status == 200'
   wcheck "its files come back after the wake" '.steps[] | select(.step == "files_back") | (.answer.stdout // "") | test("hello")'
-  if [[ $fail -ne 0 ]]; then jq -c '.steps[] | select(.step == "wake" or .step == "status") | .answer' <<<"$wake" | head -c 3000; echo; fi
+  wcheck "a full copy of it starts with its files (M4-013a)" '[.steps[] | select(.step == "fork_files") | (.answer.stdout // "") | test("hello")] | any'
+  if [[ $fail -ne 0 ]]; then jq -c '.steps[] | select(.step == "wake" or .step == "status" or .step == "fork_start" or .step == "fork_files") | .answer' <<<"$wake" | head -c 3000; echo; fi
 fi
 exit "$fail"
