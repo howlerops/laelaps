@@ -200,6 +200,50 @@ fn unix_ms() -> u64 {
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
+/// The first line of what each task asked, by task id, until its run finishes (Dec 29): a pull
+/// request of a private repo may take its title from it.
+static ASKS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+/// At most this many asks are kept (old ones go first).
+const ASKS_KEPT: usize = 64;
+
+/// Keeps the first line of a `prompt` or `dispatch`'s text, by its task id.
+pub fn remember_ask(command: &protocol::tunnel::Command) {
+    use protocol::tunnel::{Command, ContentPart};
+    let (task_id, parts) = match command {
+        Command::Prompt { task_id, parts, .. } | Command::Dispatch { task_id, parts, .. } => {
+            (task_id, parts)
+        }
+        _ => return,
+    };
+    // The person's own words come first; notes the hub or runner add start with `[`.
+    let Some(line) = parts.iter().find_map(|part| match part {
+        ContentPart::Text { text } if !text.trim_start().starts_with('[') => text
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .map(str::to_owned),
+        _ => None,
+    }) else {
+        return;
+    };
+    let mut asks = ASKS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    asks.retain(|(t, _)| t != task_id);
+    asks.push((task_id.clone(), line));
+    if asks.len() > ASKS_KEPT {
+        asks.remove(0);
+    }
+}
+
+fn take_ask(task_id: &str) -> Option<String> {
+    let mut asks = ASKS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let at = asks.iter().position(|(t, _)| t == task_id)?;
+    Some(asks.remove(at).1)
+}
+
 /// Where the delegated child threads are recorded under `meta`: one empty file per thread.
 const CHILDREN_DIR: &str = "children";
 
@@ -238,7 +282,7 @@ pub fn install(sink: &TunnelSink, root: PathBuf, meta: PathBuf, run_as: Option<S
     let ca = std::env::var_os("SSL_CERT_FILE").map(PathBuf::from);
     let one_at_a_time = Arc::new(Mutex::new(()));
     let up = sink.clone();
-    sink.on_run_finished(Arc::new(move |thread_id: &str, task_id: Option<&str>| {
+    sink.on_run_finished(Arc::new(move |thread_id: &str, task_id: Option<&str>, answer: Option<&str>| {
         if is_child(&meta, thread_id) {
             tracing::info!(%thread_id, "a delegated child's run: its parent's task opens the pull request");
             return;
@@ -247,6 +291,8 @@ pub fn install(sink: &TunnelSink, root: PathBuf, meta: PathBuf, run_as: Option<S
             thread_id: thread_id.to_owned(),
             task_id: task_id.map(str::to_owned),
             title: None,
+            ask: task_id.and_then(take_ask),
+            answer: answer.map(str::to_owned),
         };
         let (root, meta, plan, ca) = (root.clone(), meta.clone(), plan.clone(), ca.clone());
         let (run_as, lock, up) = (run_as.clone(), Arc::clone(&one_at_a_time), up.clone());
@@ -368,6 +414,7 @@ mod tests {
             thread_id: "th_1".to_owned(),
             task_id: Some("tk_1".to_owned()),
             title: None,
+            ..TaskRef::default()
         };
         let events = settle(
             &root,
@@ -433,6 +480,7 @@ mod tests {
             thread_id: "th_1".to_owned(),
             task_id: Some("tk_1".to_owned()),
             title: None,
+            ..TaskRef::default()
         };
         let events = settle(
             &root,
@@ -502,6 +550,7 @@ mod tests {
             thread_id: "th_1".to_owned(),
             task_id: Some("tk_1".to_owned()),
             title: None,
+            ..TaskRef::default()
         };
         let github = Github::default();
         let events = settle(
