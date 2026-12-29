@@ -114,3 +114,30 @@ test("the palette lists the sessions and the actions", async () => {
   await app.waitFor("text:Add a computer");
   await app.waitFor("text:website");
 });
+
+for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+  test(`${size.width}: the conversation about an idea goes by the idea's title and opens its page`, async () => {
+    const idea = { id: "id_1", title: "Sorting, step by step", body: "One.", version: 2, version_id: "iv_2", by: { id: "u", name: "Ada" }, created_at_ms: 1, updated_at_ms: 1 };
+    const about = (id: string, now: boolean) => ({ thread_id: id, title: "an app that shows how sorting works", machine_id: "m_1", status: "idle", idea: { id: "id_1", title: idea.title, now } });
+    const net = {
+      ...network,
+      [`GET ${HUB}/v1/threads`]: { body: { threads: [about("th_now", true), about("th_old", false)] } },
+      [`GET ${HUB}/v1/ideas`]: { body: { ideas: [{ ...idea, body: undefined }], next: null } },
+      [`GET ${HUB}/v1/ideas/id_1`]: { body: idea },
+    };
+    const app = await open("../App.tsx", { storage: storage(), network: net, ...size });
+    await app.waitFor("id:session-th_now");
+    expect(app.texts()).not.toContain("an app that shows how sorting works");
+    expect(app.count("text:Sorting, step by step")).toBeGreaterThan(1);
+    await app.press("id:session-th_now");
+    await app.waitFor("id:idea-page-id_1");
+    await app.waitFor("id:ask-panel");
+    expect(app.shows("id:composer")).toBe(false);
+    // One that a newer conversation took the place of is only there as a task.
+    // On a phone the way there is over the page and the list of ideas.
+    if (size.width < 900) for (const _ of [1, 2, 3]) await app.press("id:back");
+    await app.waitFor("id:session-th_old");
+    await app.press("id:session-th_old");
+    await app.waitFor("id:composer");
+  });
+}

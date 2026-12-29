@@ -1,5 +1,5 @@
 // Settings (standard §7): grouped rows on `panel` cards, as the phone's lists. Notifications (a
-// Switch), Appearance (System / Dark / Light), Organization (Members, a sub-page, and for owners
+// Switch), Appearance (Focused / Full, IDEA-028, and System / Dark / Light), Organization (Members, a sub-page, and for owners
 // and admins the Workspace image row, M4-001e) and Account (Sign
 // out, and Link GitHub where GitHub sign-in is on, M2-003i), and Your UI: where the look and layout come from (the hub's UI profile, the local folder, or
 // the defaults), with Reset to defaults and How to customize (standard §11).
@@ -8,8 +8,8 @@ import type { JSX } from "nsh";
 import { signal, Text, View } from "nsh";
 import { Button as BaseButton, Switch } from "nsh/base";
 import { Button, Icon, LetterTile, PaneBody, PaneHeader, SectionLabel } from "../components";
-import type { Appearance } from "../config/defaults";
-import { profileInfo, setAppearance } from "../config/profile";
+import type { Appearance, Detail } from "../config/defaults";
+import { profileInfo, setAppearance, setView } from "../config/profile";
 import { settings, setSidePanel, sidePanel } from "../config/ui";
 import { githubFailure, githubHere, githubNote, signInOptions, startGithub } from "../github";
 import { hub, imageLine, type ImagesRead, listImages, makeDefaultImage, newerImage, session, withDefault } from "../hub";
@@ -53,22 +53,27 @@ const APPEARANCES: { id: Appearance; label: string }[] = [
   { id: "light", label: "Light" },
 ];
 
-/** System / Dark / Light as one segmented pill. */
-function AppearancePicker() {
+const VIEWS: { id: Detail; label: string }[] = [
+  { id: "focused", label: "Focused" },
+  { id: "full", label: "Full" },
+];
+
+/** A few choices as one segmented pill. */
+function Picker<T extends string>(props: { name: string; id: string; of: { id: T; label: string }[]; picked: T; onPick: (id: T) => void }) {
   return (
-    <View role="radiogroup" accessibilityLabel="Appearance" class="flex-row rounded-md bg-background p-0.5">
-      <Each of={APPEARANCES}>
+    <View role="radiogroup" accessibilityLabel={props.name} class="flex-row rounded-md bg-background p-0.5">
+      <Each of={props.of}>
         {(a) => (
           <BaseButton
-            testID={`appearance-${a().id}`}
-            selected={settings().appearance === a().id}
-            onPress={() => void setAppearance(a().id)}
+            testID={`${props.id}-${a().id}`}
+            selected={props.picked === a().id}
+            onPress={() => props.onPick(a().id)}
             class={join(
               "h-7 items-center justify-center rounded-sm px-3 hover:bg-accent selected:bg-accent max-wide:h-9 max-wide:px-4",
               FOCUS,
             )}
           >
-            <Text class={join("text-meta font-medium", settings().appearance === a().id ? "text-foreground" : "text-muted-foreground")}>{a().label}</Text>
+            <Text class={join("text-meta font-medium", props.picked === a().id ? "text-foreground" : "text-muted-foreground")}>{a().label}</Text>
           </BaseButton>
         )}
       </Each>
@@ -168,8 +173,11 @@ export function Settings(props: { onSignOut: () => void }) {
           }
         </Section>
         <Section label="Appearance">
+          <Row title="How much to show" detail={settings().view === "focused" ? "Your ideas first. The rest is behind More." : "Everything, all the time."}>
+            <Picker name="How much to show" id="view" of={VIEWS} picked={settings().view} onPick={(view) => void setView(view)} />
+          </Row>
           <Row title="Theme" detail="System follows your device.">
-            <AppearancePicker />
+            <Picker name="Appearance" id="appearance" of={APPEARANCES} picked={settings().appearance} onPick={(appearance) => void setAppearance(appearance)} />
           </Row>
           <Row title="Side panel" detail="A task's steps and changed files beside it, where there is room.">
             <Switch

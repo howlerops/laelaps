@@ -10812,6 +10812,60 @@ items:
       - 'cargo test -p hub --lib ideas::'
     evidence: 'Jacob, Dec 28 23:39Z (relayed): "This page is still super confusing and hard to follow". CI of the pull request'
 
+  - id: IDEA-019
+    title: 'The Talk button: press, talk, and what was said goes to Teumi as if it had been typed'
+    milestone: M7
+    phase: P4
+    lane: ui
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-018, IDEA-042, TALK-003]
+    paths:
+      - 'ui/talking.ts'
+      - 'ui/screens/Talk.tsx'
+      - 'ui/screens/Ask.tsx'
+      - 'ui/screens/Idea.tsx'
+      - 'ui/recorder.ts'
+      - 'crates/hub/src/ideas/ask.rs'
+    acceptance:
+      - 'Talk stands beside the question box, and at the foot of the page on a phone, only where the browser records and the hub reads recordings'
+      - 'After Done the words go to Teumi once, however many windows wait, and read in the conversation as they were said'
+      - 'A page closed meanwhile goes on with it within an hour, and what cannot be written down or sent says so with a way on'
+      - 'The recording and its text stay with the idea, and Don''t send it keeps them there'
+    verify:
+      - 'cd ui && nsh test tests/talk.test.tsx tests/recorder.test.tsx'
+      - 'cargo test -p hub --lib ideas::'
+    evidence: 'CI of the pull request. A real iPhone, and an hour of talk, need a person'
+
+  - id: IDEA-028
+    title: 'Focused or Full: each person picks how much shows, and can do the same in both'
+    milestone: M7
+    phase: P4
+    lane: ui
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-042, UX-006, M7-019]
+    paths:
+      - 'ui/schema/settings.json'
+      - 'ui/config/profile.ts'
+      - 'ui/screens/Home.tsx'
+      - 'ui/screens/Ideas.tsx'
+      - 'ui/screens/NewTask.tsx'
+      - 'ui/screens/Approval.tsx'
+      - 'crates/hub/src/uiprofile/validate.rs'
+    acceptance:
+      - 'Focused opens on the ideas, and what it leaves out of the way is one press or one command away'
+      - 'The palette lists the same in Focused and in Full'
+      - 'The choice is in the person''s UI profile, beside what else is there, and the same on every device'
+      - 'A question that can delete things, or is about a computer of the person''s own, shows its command at once in both'
+      - 'Somebody with nothing yet is asked once, and nobody else is'
+    verify:
+      - 'cd ui && nsh test tests/focused.test.tsx tests/ideas.test.tsx tests/profile.test.tsx'
+      - 'cargo test -p hub --lib uiprofile::'
+    evidence: 'CI of the pull request'
+
   - id: M4-014b
     title: 'A task whose agent does not start in time ends with an error that says so, and the task header never shows its raw id'
     milestone: M4

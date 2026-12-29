@@ -6,7 +6,7 @@ import { Text, View } from "nsh";
 import { Button, LetterTile, ListGroup, ListRow, Note, PaneBody, PaneHeader, StatusDot } from "../components";
 import { layout, settings } from "../config/ui";
 import { age, groupThreads, machinePresence, rowTime, STATUS, statusLine, threadStatus } from "../status";
-import { go, loaded, machineName, machineOf, threads, titleOf } from "../store";
+import { go, loaded, machineName, machineOf, openTask, threads, titleOf } from "../store";
 
 function Fact(props: { label: string; value: string }) {
   return (
@@ -63,7 +63,7 @@ export function Machine(props: { id: string }) {
                     pill: STATUS[status()].pill,
                   }}
                   fields={layout().machine.row}
-                  onPress={() => go({ name: "thread", id: t().thread_id })}
+                  onPress={() => openTask(t())}
                 />
               );
             }}

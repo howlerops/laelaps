@@ -42,7 +42,16 @@ export function IdeasLink() {
   );
 }
 
-export function Ideas() {
+/** Starts the idea whose box has the focus, if one has: with a second box on the screen only one of the two
+ * has the Send key. */
+let typing: (() => void) | null = null;
+export const startTyped = (): boolean => {
+  typing?.();
+  return typing !== null;
+};
+
+/** The box that starts an idea, here and on the home of someone who sees the focused view (IDEA-028). */
+export function NewIdea(props: { focus?: boolean }) {
   // Kept while the app is open, with their key: the page may be left while they are on their way.
   const said = signal(typedQuestion(BOX));
   effect(() => keepQuestion(BOX, said()));
@@ -55,21 +64,9 @@ export function Ideas() {
   let alive = true;
   cleanup(() => {
     alive = false;
+    if (typing === mine) typing = null;
   });
-  const gone = signal<Gone[]>([]);
-  const read = async () => {
-    await Promise.all([
-      loadIdeas(),
-      deletedIdeas().then(
-        (found) => void (JSON.stringify(found) !== JSON.stringify(untracked(gone)) && gone.set(found)),
-        // The list above says when the hub is out of reach.
-        () => {},
-      ),
-    ]);
-  };
-  void read();
-  const timer = setInterval(() => void read(), LIST_MS);
-  cleanup(() => clearInterval(timer));
+  const mine = () => void (said().trim() && start());
   const start = async () => {
     const words = said().trim();
     if (!words || busy()) return;
@@ -97,62 +94,101 @@ export function Ideas() {
     }
     busy.set(false);
   };
-  effect(() => bindKey("session.send", () => void start(), { when: "always" }));
+  effect(() => bindKey("session.send", () => (said().trim() ? void start() : undefined), { when: "always" }));
+  return (
+    <View class="gap-2">
+      <View
+        onFocusIn={() => (typing = mine)}
+        onFocusOut={() => {
+          if (typing === mine) typing = null;
+        }}
+        class="gap-2 rounded-md bg-raised p-3.5"
+      >
+        <View class="flex-row">
+          <Text class="w-6 pt-px font-mono text-body leading-[1.5] text-attention">❯</Text>
+          <Input
+            testID="idea-new"
+            multiline
+            autoFocus={props.focus && isWide()}
+            value={said()}
+            onChange={(e: { value: string }) => {
+              said.set(e.value);
+              note.set("");
+            }}
+            {...sends(() => void start())}
+            placeholder="What's the idea? Say it any way you like."
+            accessibilityLabel="What's the idea?"
+            class="max-h-60 min-h-16 flex-1 text-body leading-[1.5] text-foreground placeholder:text-muted-foreground max-wide:text-input"
+          />
+        </View>
+        <View class="flex-row items-center gap-2">
+          <View class="flex-1" />
+          <If when={platform.desktop}>
+            <Text class="font-mono text-label text-muted-foreground">↩</Text>
+          </If>
+          <Button testID="idea-start" action="start-idea" variant="primary" size={isWide() ? "sm" : "md"} label="Start" disabled={busy() || !said().trim()} onPress={() => void start()} />
+        </View>
+      </View>
+      <If when={note()}>
+        <Meta testID="ideas-note" class="px-1">
+          {note()}
+        </Meta>
+      </If>
+      <Meta class="px-1">Teumi takes it from there: it writes the page, and asks you what it needs to know.</Meta>
+    </View>
+  );
+}
+
+/** Ideas as rows, the newest change first; the first `most` of them. */
+export function IdeaRows(props: { most?: number }) {
+  return (
+    <>
+      <Each of={props.most ? ideas().slice(0, props.most) : ideas()} key={(i) => i.id}>
+        {(idea) => (
+          <ListRow
+            action="open-idea"
+            task
+            testID={`idea-${idea().id}`}
+            accessibilityLabel={`${idea().title}. Changed by ${whoOf(idea().by)}, ${ago(idea().updated_at_ms)}`}
+            row={{ title: idea().title, subtitle: `Changed by ${whoOf(idea().by)}`, age: ago(idea().updated_at_ms) }}
+            fields={["title", "subtitle", "age"]}
+            onPress={() => go({ name: "idea", id: idea().id })}
+          />
+        )}
+      </Each>
+    </>
+  );
+}
+
+export function Ideas() {
+  let alive = true;
+  cleanup(() => {
+    alive = false;
+  });
+  const gone = signal<Gone[]>([]);
+  const read = async () => {
+    await Promise.all([
+      loadIdeas(),
+      deletedIdeas().then(
+        (found) => void (JSON.stringify(found) !== JSON.stringify(untracked(gone)) && gone.set(found)),
+        // The list above says when the hub is out of reach.
+        () => {},
+      ),
+    ]);
+  };
+  void read();
+  const timer = setInterval(() => void read(), LIST_MS);
+  cleanup(() => clearInterval(timer));
   return (
     <View testID="ideas-page" class="flex-1">
       <PaneHeader title="Ideas" onBack={() => go({ name: "home" })} />
       <PaneBody>
-        <View class="gap-2">
-          <View class="gap-2 rounded-md bg-raised p-3.5">
-            <View class="flex-row">
-              <Text class="w-6 pt-px font-mono text-body leading-[1.5] text-attention">❯</Text>
-              <Input
-                testID="idea-new"
-                multiline
-                autoFocus={isWide()}
-                value={said()}
-                onChange={(e: { value: string }) => {
-                  said.set(e.value);
-                  note.set("");
-                }}
-                {...sends(() => void start())}
-                placeholder="What's the idea? Say it any way you like."
-                accessibilityLabel="What's the idea?"
-                class="max-h-60 min-h-16 flex-1 text-body leading-[1.5] text-foreground placeholder:text-muted-foreground max-wide:text-input"
-              />
-            </View>
-            <View class="flex-row items-center gap-2">
-              <View class="flex-1" />
-              <If when={platform.desktop}>
-                <Text class="font-mono text-label text-muted-foreground">↩</Text>
-              </If>
-              <Button testID="idea-start" action="start-idea" variant="primary" size={isWide() ? "sm" : "md"} label="Start" disabled={busy() || !said().trim()} onPress={() => void start()} />
-            </View>
-          </View>
-          <If when={note()}>
-            <Meta testID="ideas-note" class="px-1">
-              {note()}
-            </Meta>
-          </If>
-          <Meta class="px-1">Teumi takes it from there: it writes the page, and asks you what it needs to know.</Meta>
-        </View>
+        <NewIdea focus />
         <If when={ideasError()}>
           <Note testID="ideas-error">{ideasError()}</Note>
         </If>
         <View testID="ideas-list" class="px-4">
-          <Each of={ideas()} key={(i) => i.id}>
-            {(idea) => (
-              <ListRow
-                action="open-idea"
-                task
-                testID={`idea-${idea().id}`}
-                accessibilityLabel={`${idea().title}. Changed by ${whoOf(idea().by)}, ${ago(idea().updated_at_ms)}`}
-                row={{ title: idea().title, subtitle: `Changed by ${whoOf(idea().by)}`, age: ago(idea().updated_at_ms) }}
-                fields={["title", "subtitle", "age"]}
-                onPress={() => go({ name: "idea", id: idea().id })}
-              />
-            )}
-          </Each>
+          <IdeaRows />
         </View>
         <If when={moreIdeas() !== null}>
           <Button testID="ideas-more" action="more-ideas" variant="ghost" size="sm" class="self-start" label="Show more" onPress={() => void loadMoreIdeas()} />

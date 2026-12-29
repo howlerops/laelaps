@@ -6,11 +6,11 @@
 import { cleanup, effect, platform, signal, Text, untracked, View } from "nsh";
 import { Input, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import { Button, Icon, IconButton, Meta, StatusDot } from "../components";
-import { bindKey, sends } from "../config/ui";
+import { bindKey, focused, sends } from "../config/ui";
 import { type AgentId, agentLabel, AGENTS, agentSignins, ownWorkspaces, session, takesClaudeKey, usesClaudeKey, workspaceBody } from "../hub";
 import { type GithubRepo, listGithubRepos } from "../repos";
 import { cloud, computer, go, knownComputer } from "../store";
-import { boxWanted, draft, draftProblem, formOf, lastTask, launchError, launching, makeRow, misplacedCommand, nameFrom, openForm } from "./draft";
+import { boxWanted, draft, draftProblem, formOf, freeName, lastTask, launchError, launching, makeRow, misplacedCommand, nameFrom, openForm } from "./draft";
 import { AttachButtons, FileChips } from "./Files";
 import { failure, KIND_NAME } from "./signins";
 import { launch, StartProblem } from "./Starting";
@@ -94,7 +94,8 @@ function start(note: (text: string) => void): void {
       made = draft.loginFrom();
     };
     if (signedOut()) await signin();
-    const form = { ...formOf(), name: draft.name().trim() || nameFrom(draft.prompt()) };
+    // A name of its own: a second task from the same words is refused by the hub otherwise.
+    const form = { ...formOf(), name: draft.name().trim() || freeName(nameFrom(draft.prompt()), cloud()) };
     let from = "";
     if (!onKey()) {
       from = made || (ownWorkspaces(cloud(), session()?.user?.id).find((w) => w.workspace_id === form.loginFrom)?.workspace_id ?? "");
@@ -113,7 +114,7 @@ function start(note: (text: string) => void): void {
   }, failure, "home");
 }
 
-export function TaskBox(props: { placeholder: string; roomy?: boolean }) {
+export function TaskBox(props: { placeholder: string; roomy?: boolean; /** Sends what another box on the screen holds, if that one has the focus. */ other?: () => boolean }) {
   const { prompt, files } = draft;
   const note = signal("");
   // A start that was left while it asked something is over: its words are in the box again.
@@ -135,7 +136,7 @@ export function TaskBox(props: { placeholder: string; roomy?: boolean }) {
     cleanup(() => clearTimeout(soon));
   });
   const send = () => start((text) => note.set(text));
-  effect(() => bindKey("session.send", () => (prompt().trim() ? send() : undefined), { when: "always" }));
+  effect(() => bindKey("session.send", () => (props.other?.() || !prompt().trim() ? undefined : send()), { when: "always" }));
   const chip = "h-8 flex-row items-center gap-1.5 rounded-sm bg-accent px-2.5 hover:opacity-80";
   const popup = "min-w-52 max-w-80 rounded-lg border border-border bg-popover p-1 shadow-[0_8px_24px_rgb(0_0_0/0.35)]";
   const item = "h-9 max-wide:h-11 flex-row items-center rounded-md px-3 text-body text-popover-foreground hover:bg-accent focus:bg-accent";
@@ -171,27 +172,30 @@ export function TaskBox(props: { placeholder: string; roomy?: boolean }) {
           <Text>Another repo or branch…</Text>
         </MenuItem>
       </Menu>
-      <Menu
-        placement="bottom"
-        align="start"
-        offset={6}
-        popupClass={popup}
-        backdropClass="bg-scrim"
-        trigger={
-          <View testID="task-agent-chip" accessibilityLabel={`Agent: ${agentWords(draft.agent())}. Change`} class={`shrink-0 ${chip}`}>
-            <Text class="text-row text-foreground">{agentWords(draft.agent())}</Text>
-            <Icon name="chevron-down" tone="muted-foreground" class="size-3" />
-          </View>
-        }
-      >
-        <Each of={AGENTS} key={(a) => a.id}>
-          {(a) => (
-            <MenuItem testID={`task-agent-pick-${a().id}`} class={item} onSelect={() => draft.agent.set(a().id)}>
-              <Text class={a().id === draft.agent() ? "text-popover-foreground" : "text-muted-foreground"}>{agentWords(a().id)}</Text>
-            </MenuItem>
-          )}
-        </Each>
-      </Menu>
+      {/* Focused leaves the agent to the full form, one press away. */}
+      <If when={!focused()}>
+        <Menu
+          placement="bottom"
+          align="start"
+          offset={6}
+          popupClass={popup}
+          backdropClass="bg-scrim"
+          trigger={
+            <View testID="task-agent-chip" accessibilityLabel={`Agent: ${agentWords(draft.agent())}. Change`} class={`shrink-0 ${chip}`}>
+              <Text class="text-row text-foreground">{agentWords(draft.agent())}</Text>
+              <Icon name="chevron-down" tone="muted-foreground" class="size-3" />
+            </View>
+          }
+        >
+          <Each of={AGENTS} key={(a) => a.id}>
+            {(a) => (
+              <MenuItem testID={`task-agent-pick-${a().id}`} class={item} onSelect={() => draft.agent.set(a().id)}>
+                <Text class={a().id === draft.agent() ? "text-popover-foreground" : "text-muted-foreground"}>{agentWords(a().id)}</Text>
+              </MenuItem>
+            )}
+          </Each>
+        </Menu>
+      </If>
     </>
   );
   const attach = () => <AttachButtons id="task-" of={files} onNote={(text) => note.set(text)} />;

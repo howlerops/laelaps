@@ -99,19 +99,24 @@ const clone = <T,>(v: T): T => (v === undefined ? v : (JSON.parse(JSON.stringify
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
 
 /** What the hub adds after a question about an idea (`crates/hub/src/ideas/ask.rs`, MARK): the page
- * and how to work on it. Beside the page it shows as one line, the way a file does; in any other
- * task, and in what a tool answers, every word shows. */
+ * and how to work on it. It shows as one line, the way a file does. Any other note in a task, and what a
+ * tool answers, shows word for word. */
 const ADDED = /^\[Added by Laelaps: ([^\n]*)\]\n/;
-const addedOf = (part: unknown, at: number): string | null => {
+/** Also in the task's own view, where the person never wrote those words. */
+const ADDED_PAGE = /^\[Added by Laelaps: the page of ".*", version \d+\]\n/;
+const addedOf = (part: unknown, at: number, beside: boolean): string | null => {
   const text = at > 0 && part && typeof part === "object" && (part as E).type === "text" ? (part as E).text : null;
-  const found = typeof text === "string" ? ADDED.exec(text) : null;
+  const found = typeof text === "string" && (beside || ADDED_PAGE.test(text)) ? ADDED.exec(text) : null;
   return found ? found[1]!.charAt(0).toUpperCase() + found[1]!.slice(1) : null;
 };
 
-const textOf = (parts: unknown, fold = false): string =>
+/** `fold`: a question's own words, without what the hub added: any of it `beside` an idea's page, and the
+ * page of an idea anywhere. */
+type Fold = "beside" | "anywhere";
+const textOf = (parts: unknown, fold?: Fold): string =>
   Array.isArray(parts)
     ? parts
-        .filter((p, at) => p && typeof p === "object" && (p as E).type === "text" && !(fold && addedOf(p, at) !== null))
+        .filter((p, at) => p && typeof p === "object" && (p as E).type === "text" && !(fold && addedOf(p, at, fold === "beside") !== null))
         .map((p) => String((p as E).text ?? ""))
         .join("\n")
     : "";
@@ -124,10 +129,10 @@ export function blockedWrite(result: string): string {
   return `The agent's own rules blocked writing ${found[1]}. Only a task that starts with /init may write AGENTS.md or CLAUDE.md.`;
 }
 
-const filesOf = (parts: unknown, fold = false): string[] =>
+const filesOf = (parts: unknown, fold?: Fold): string[] =>
   Array.isArray(parts)
     ? parts
-        .map((p, at) => (p && typeof p === "object" && (p as E).type === "file" ? String((p as E).name ?? "file") : fold ? addedOf(p, at) : null))
+        .map((p, at) => (p && typeof p === "object" && (p as E).type === "file" ? String((p as E).name ?? "file") : fold ? addedOf(p, at, fold === "beside") : null))
         .filter((name): name is string => name !== null)
     : [];
 
@@ -364,7 +369,7 @@ export function apply(t: Transcript, env: Envelope): boolean {
   const run = env.run_id ?? `seq${env.seq}`;
   switch (env.event.type) {
     case "UserMessage":
-      upsert(t, "user", str(e.message_id) ?? `seq${env.seq}`, env, { text: textOf(e.parts, t.idea), files: filesOf(e.parts, t.idea) });
+      upsert(t, "user", str(e.message_id) ?? `seq${env.seq}`, env, { text: textOf(e.parts, t.idea ? "beside" : "anywhere"), files: filesOf(e.parts, t.idea ? "beside" : "anywhere") });
       break;
     case "TextMessageStart":
       message(t, "text", e, env, "start");
@@ -446,7 +451,8 @@ export function apply(t: Transcript, env: Envelope): boolean {
       break;
     }
     case "RunError":
-      settle(t, run, env, { status: "error", message: str(e.message) ?? str(e.code) });
+      // Stopped on purpose is no error, and does not read as one.
+      settle(t, run, env, { status: e.reason === "cancelled" ? "stopped" : "error", message: str(e.message) ?? str(e.code) });
       break;
     case "SubagentStarted":
       upsert(t, "subagent", str(e.subagent_run_id) ?? `seq${env.seq}`, env, { name: str(e.name), status: "running" });
@@ -568,7 +574,7 @@ export function blocks(items: Item[], live: boolean): Block[] {
     }
     // An open question is asked where a message is typed, not here; a run shows only its end.
     if (item.kind === "interrupt" && !item.outcome) continue;
-    if (item.kind === "run" && item.status !== "finished" && item.status !== "error") continue;
+    if (item.kind === "run" && !["finished", "stopped", "error"].includes(item.status ?? "")) continue;
     if (item.kind === "text" && !item.text) continue;
     out.push({ id: item.id, kind: "item", item });
   }
@@ -650,6 +656,19 @@ export function stepWords(item: Item): { verb: string; what: string } {
  * words go under it, whole. */
 export function failureOf(item: Pick<Item, "message">, agent: string): { title: string; meaning: string; signin: boolean } {
   const said = item.message ?? "";
+  if (/\b(token|context|input)[ -](budget|window|limit)\b|budget exceeded|(prompt|input|conversation|context) (is )?too long/i.test(said)) {
+    return { title: "This conversation is too long to go on", meaning: "What it did so far is kept. Start a new conversation to go on.", signin: false };
+  }
+  if (/credit balance|extra usage|billing/i.test(said)) {
+    return { title: "The plan has no usage left", meaning: "It stopped here. Add usage on the account it runs on, or ask again when the plan's limit starts over. Your message is saved.", signin: false };
+  }
+  if (/organi[sz]ation has disabled|permission_error|\b403\b/i.test(said) && !/revoked|expired/i.test(said)) {
+    return { title: `${agent || "The agent"}'s account isn't allowed to do this`, meaning: "The account it is signed in with was refused. Whoever runs that account can allow it. Your message is saved.", signin: false };
+  }
+  // On a person's own computer it signs in there: nothing here can do it.
+  if (/not signed in|\/auth\b/i.test(said)) {
+    return { title: `${agent || "The agent"} isn't signed in`, meaning: "It stopped before it could go on. On your own computer, open teumi in a terminal, type /auth and sign in, then ask again. Your message is saved.", signin: true };
+  }
   if (/authentication|unauthori[sz]ed|oauth|not logged in|log ?in again|sign ?in again|invalid.{0,12}(api|x-api).?key|\b401\b/i.test(said)) {
     return { title: `${agent || "The agent"} isn't signed in any more`, meaning: "It stopped before it could go on. Your message is saved.", signin: true };
   }
@@ -689,10 +708,11 @@ export function outcomeOf(item: Pick<Item, "outcome" | "options">): string {
   return "Answered";
 }
 
-/** A run's end in a line: "Worked for 85s", "Paused · waiting for you", "Failed: …". */
+/** A run's end in a line: "Worked for 85s", "Paused · waiting for you", "Stopped. …", "Failed: …". */
 export function footerOf(item: Item): string {
   if (item.status === "running") return "Working…";
   if (item.status === "interrupted") return "Paused · waiting for you";
+  if (item.status === "stopped") return "Stopped. What it did until then is kept.";
   if (item.status === "error") return `Failed: ${item.message ?? "error"}`;
   const took = workedFor(item);
   return took ? `Worked for ${took}` : "Done";
