@@ -51,6 +51,16 @@ if [[ "$code" == 200 ]]; then
   done
   step asleep "$code" "$(answer)"
   if [[ "$asleep" == true ]]; then
+    # M4-013a: a full copy of the asleep workspace, from its own sleep backups, before the wake.
+    # In idle mode: with the placeholder hub, a runner can stop soon after it starts (it never
+    # reaches its hub), which would race the read below.
+    copy=$(jq -nc --arg image "$DIGEST" --arg inst "$INSTANCE" --arg from "$ws" '{image:$image,instance:$inst,mode:"idle",forkFrom:$from}')
+    code=$(rpc start "$copy" "$fork"); step fork_start "$code" "$(answer)"
+    if [[ "$code" == 200 ]]; then
+      code=$(rpc exec "$(sh_exec 'cat /workspace/repo/README.md; cd /workspace/repo && git log --oneline | head -1')" "$fork")
+      step fork_files "$code" "$(answer)"
+    fi
+    rpc stop '{}' "$fork" >/dev/null || true
     if [[ "$MODE" == runner ]]; then
       wake=$(jq -nc '{mode:"runner",env:{SM_HUB_URL:"http://hub.internal",SM_MACHINE_ID:"mch_ws_probe",SM_MACHINE_CREDENTIAL:"probe-not-a-credential"}}')
     else
@@ -61,15 +71,6 @@ if [[ "$code" == 200 ]]; then
     step wake_seconds 200 "$(( $(date +%s) - t0 ))"
     code=$(rpc exec "$(sh_exec 'cat /workspace/repo/README.md /home/harness/.teumi/probe.txt; cd /workspace/repo && git log --oneline | head -1')")
     step files_back "$code" "$(answer)"
-    # M4-013a: a full copy of the woken workspace, as the hub starts one (runner mode, forkFrom):
-    # it starts with the source's project files, restored before its runner goes on.
-    copy=$(jq -nc --arg image "$DIGEST" --arg inst "$INSTANCE" --arg from "$ws" '{image:$image,instance:$inst,mode:"runner",forkFrom:$from,env:{SM_HUB_URL:"http://hub.internal",SM_MACHINE_ID:"mch_fork_probe",SM_MACHINE_CREDENTIAL:"probe-not-a-credential"}}')
-    code=$(rpc start "$copy" "$fork"); step fork_start "$code" "$(answer)"
-    if [[ "$code" == 200 ]]; then
-      code=$(rpc exec "$(sh_exec 'cat /workspace/repo/README.md; cd /workspace/repo && git log --oneline | head -1')" "$fork")
-      step fork_files "$code" "$(answer)"
-    fi
-    rpc stop '{}' "$fork" >/dev/null || true
   fi
   code=$(rpc status '{}'); step status "$code" "$(answer)"
   rpc stop '{}' >/dev/null || true
