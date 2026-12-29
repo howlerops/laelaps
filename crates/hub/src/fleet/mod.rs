@@ -82,6 +82,9 @@ pub fn agents(capabilities: Option<&str>, own_agent: Option<&str>) -> Vec<AgentI
     out
 }
 
+/// The runner feature that says it can tell a delegated child's run from its parent's (PR 200).
+pub const CHILD_DISPATCH: &str = "child_dispatch";
+
 /// Why a task may not delegate on its machine, or `None` when it may (Dec 29): a cloud runner
 /// (`host_mode` `sandbox`) whose `hello` does not list `child_dispatch` cannot tell a child's run
 /// from its parent's, so a child that ended first would push the parent's unfinished work.
@@ -91,11 +94,7 @@ pub fn delegation_refusal(capabilities: Option<&str>) -> Option<String> {
     let knows_children = caps
         .get("features")
         .and_then(Value::as_array)
-        .is_some_and(|features| {
-            features
-                .iter()
-                .any(|f| f.as_str() == Some(crate::machines::core::CHILD_DISPATCH))
-        });
+        .is_some_and(|features| features.iter().any(|f| f.as_str() == Some(CHILD_DISPATCH)));
     (sandbox && !knows_children).then(|| {
         "Delegating to another agent isn't available in this cloud workspace yet: its runner is \
          too old to keep a delegated task's run from pushing this task's unfinished work. Do the \

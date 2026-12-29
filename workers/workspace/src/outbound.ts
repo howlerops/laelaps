@@ -22,7 +22,7 @@
 import { gunzipSync } from "node:zlib";
 import { placeholderOf, readTokenBody, refusal } from "./borrow";
 import { checkInstructionPush, instructionApiWrite } from "./instructionguard";
-import { checkApiBody, checkReceivePack, needsCheck, refusalText, type Finding } from "./pushguard";
+import { checkApiBody, checkReceivePack, needsCheck, refusalText, refusedPushAnswer, type Finding } from "./pushguard";
 import {
   BORROW_BODY_LIMIT,
   BORROW_PREFIX,
@@ -511,7 +511,7 @@ async function checkBody(
   } catch (error) {
     return { request: again, refuse: refusalText(null, error instanceof Error ? error.message : String(error)) };
   }
-  return found ? { request: again, refuse: refusalText(found), found } : { request: again, plain };
+  return found ? { request: again, refuse: refusalText(found), found, plain } : { request: again, plain };
 }
 
 /** A GitHub API GET with the workspace's own credential rules (M4-014e): JSON, or null on 404. */
@@ -562,7 +562,9 @@ export async function handleEgress(request: Request, props: EgressProps, deps: E
     const checked = await checkBody(request, kind, credentials);
     const refused = (text: string, reason: EgressLog["reason"], found?: string) => {
       deps.log({ event: "egress_denied", ...base, reason, ...(found ? { found } : {}) });
-      return new Response(text, { status: 403, headers: { "content-type": "text/plain; charset=utf-8" } });
+      // Dec 29: git shows a refusal only in its own words, so a push gets them.
+      const answer = kind === "pack" && checked.plain ? refusedPushAnswer(checked.plain, text) : null;
+      return answer ?? new Response(text, { status: 403, headers: { "content-type": "text/plain; charset=utf-8" } });
     };
     if (checked.refuse !== undefined) return refused(checked.refuse, checked.found ? "credential_in_push" : "push_unreadable", checked.found?.kind);
     if (kind === "pack" && deps.instructionTree !== undefined && checked.plain) {

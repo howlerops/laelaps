@@ -26,7 +26,7 @@ use super::store::{
 };
 
 /// The runner feature that says it takes `dispatch.parent_thread_id` (Dec 29).
-pub const CHILD_DISPATCH: &str = "child_dispatch";
+pub const CHILD_DISPATCH: &str = crate::fleet::CHILD_DISPATCH;
 
 /// Heartbeat interval announced in `welcome` (tunnel.md §3.2).
 pub const HEARTBEAT_MS: u64 = 20_000;

@@ -462,6 +462,9 @@ export function apply(t: Transcript, env: Envelope): boolean {
       const value = (e.value ?? {}) as E;
       const repo = str(value.repo) ?? "the repo";
       if (e.name === "pr_unchanged") upsert(t, "note", `pr:${repo}:${env.seq}`, env, { text: `No files changed in ${repo}, so there's no pull request.` });
+      // Dec 29: a repo the workspace could not clone was never explained. Keyed by repo, not seq:
+      // a prompt delivered again sends it again, and the page says it once.
+      if (e.name === "repo_clone_failed") upsert(t, "note", `clone:${repo}`, env, { text: `Laelaps couldn't clone ${repo}, so it isn't in this workspace: ${str(value.reason) ?? "unknown error"}`, status: "error" });
       if (e.name === "pr_failed") upsert(t, "note", `pr:${repo}:${env.seq}`, env, { text: prFailedText(repo, value), status: "error", ...(str(value.code) ? { code: str(value.code) } : {}) });
       // M1A-018c: the agent asked something Laelaps could not read; its step got a no.
       if (e.name === "question_withdrawn") {
