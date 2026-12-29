@@ -33,7 +33,7 @@ import { type Machine, session, type ThreadRow } from "../hub";
 import { age, machinePresence, rowTime, STATUS, statusLine, threadStatus } from "../status";
 import { answered, computer, go, isAdmin, isCloudId, listedAt, listError, loaded, machineName, machines, page, placeOf, threads, titleOf } from "../store";
 import { Approval } from "./Approval";
-import { openForm } from "./draft";
+import { openBox } from "./draft";
 import { ModHomeSections, ModTrailing } from "./Mods";
 import { ContextLink } from "./Context";
 import { IdeasLink } from "./Ideas";
@@ -252,7 +252,7 @@ export function HomeSidebar(props: { onPalette: () => void; onSignOut: () => voi
           <If when={isAdmin()}>
             <BaseButton
               testID="new-task"
-              onPress={openForm}
+              onPress={openBox}
               class="mx-3 h-9 flex-row items-center gap-2 rounded-md bg-raised px-3 hover:bg-accent active:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
             >
               <Text class="font-mono text-row font-medium text-attention">❯</Text>

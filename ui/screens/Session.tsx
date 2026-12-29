@@ -11,12 +11,14 @@ import { Button as BaseButton, Input, Menu, MenuItem } from "nsh/base";
 import { Button, ButtonRow, Dialog, Icon, isWide, MarkStrip, OnTheTrail, PaneHeader, SectionLabel, StatusDot, Trail, Transcript } from "../components";
 import { bindKey, keyLabel, layout, roomForPanel, setSidePanel, sidePanel } from "../config/ui";
 import { agentLabel, AGENTS, ApiError, archiveWorkspace, newId, request, session, socketUrl, startWorkspace, type ThreadLink, threadLinks, workspaceFailure } from "../hub";
+import { asked } from "../answers";
 import { currentStep, lasted, type Step } from "../progress";
 import { attachments } from "../attachments";
 import { enqueue, flushOutbox, outbox, removeEntry, retryEntry } from "../outbox";
 import { apply, changedFiles, ciAllowNote, ciRefused, empty, type Envelope, failureOf, type Item, notPushed, pendingTasks, PUSH_AGAIN, stepWords, type Transcript as Model } from "../transcript";
 import { answered, cloud, go, isAdmin, isCloudId, machineName, machineOf, refresh, refreshCloud, threads, workspaceOf } from "../store";
 import { contextOn, createEntry, wordsFrom } from "../context";
+import { Answers } from "./Answers";
 import { Approval, detailOf } from "./Approval";
 import { type Draft, Editor, StartedWith, taskContext, TaskSuggestions } from "./Context";
 import { copyName, mayCopy, openCopy, openTaskLike } from "./draft";
@@ -290,6 +292,10 @@ export function Session(props: { id: string }) {
   const waiting = () => questions().length > 0 || (row()?.pending_interrupts ?? []).length > 0;
   const toolOf = (interrupt: Item) => model().items.find((item) => item.kind === "tool" && item.key === interrupt.toolCallId);
   const live = () => connection() === "Live";
+  /** What the agent asked last, with its answers as buttons, while nothing runs or waits to go. */
+  const back = computed(() => (live() && model().task === null && !waiting() && unsent().length === 0 ? asked(model().items, true) : { answers: [], key: "" }));
+  /** The question that was answered with a press, until the answer shows. */
+  const answeredHere = signal("");
   /** On its way to the task. The trail runs once on the page: under the hound while there is nothing
    * else to show, else at the foot. */
   const connecting = () => !live() && connection() !== NOT_FOUND;
@@ -546,6 +552,9 @@ export function Session(props: { id: string }) {
               </If>
               <If when={!gettingReady() && !!step()}>
                 <StepLine step={step()!} now={now()} live={live()} busy={retrying()} onRetry={(s) => void retryStep(s)} />
+              </If>
+              <If when={back().answers.length > 0 && back().key !== answeredHere()}>
+                <Answers answers={back().answers} onPick={(words) => (answeredHere.set(back().key), void post([{ type: "text", text: words }], words))} />
               </If>
               <If when={signedOut()}>
                 <View testID="signed-out" class="gap-3 rounded-md border-2 border-attention p-4">

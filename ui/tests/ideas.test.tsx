@@ -132,20 +132,25 @@ const says = (app: App, words: string) => app.waitUntil(() => app.texts().some((
 const draftOf = (app: App, place = "") => JSON.parse(app.storage()[`laelaps.idea.page.u.id_1${place}`] ?? "null");
 
 for (const size of ["wide", "phone"] as const) {
-  test(`${size}: an idea is started, written and saved, and a talk is pasted in`, async () => {
+  test(`${size}: an idea is started, its page written by hand and saved, and a talk is pasted in`, async () => {
     const at = hub(null);
     const app = await start(at.network, size);
     await pressWhenThere(app, "id:ideas-open");
     await app.waitFor("id:ideas-empty");
-    await app.type("id:idea-title-new", "A quieter inbox");
+    const words = "A quieter inbox.";
+    await app.type("id:idea-new", words);
     await app.press("id:idea-start");
-    // Its page opens ready to be written.
+    // Its page keeps every word, under a title of the first ones; writing it by hand is one press away.
+    await app.waitFor("id:ask-panel");
+    expect([at.wordings[0]!.title, at.wordings[0]!.body]).toEqual([words, words]);
+    await app.press(size === "wide" ? "id:idea-page-show" : "id:ask-page");
+    await pressWhenThere(app, "id:idea-write");
     await app.waitFor("id:idea-writer");
-    await app.type("id:idea-text-edit", "# Why\nToo many pings.");
+    await app.type("id:idea-text-edit", "\n# Why\nToo many pings.");
     await app.press("id:idea-save");
     await app.waitFor("id:idea-text");
     await says(app, "Too many pings.");
-    expect(at.wordings.at(-1)!.body).toBe("# Why\nToo many pings.");
+    expect(at.wordings.at(-1)!.body).toBe(`${words}\n# Why\nToo many pings.`);
     expect(draftOf(app)).toBe(null);
     await app.press("id:talk-paste");
     await app.type("id:talk-text", "Keith: what if it only rang once?\nJason: *once* a day.");

@@ -1468,7 +1468,7 @@ has the same rights over every idea of the org. Another org's idea is `404`.
 | `POST /v1/ideas/{id}/files/{file_id}/restore` | the file, back; `409 no_room` if the idea has 200 others |
 | `POST /v1/ideas/{id}/files/{file_id}/read` | 202, the file: its recording is being turned into a talk, or is tried again (TALK-003); `409 no_reader` where nothing does that |
 | `GET /v1/ideas/{id}/ask` | `{thread_id, computer, computers, over, cloud}`: the caller's conversation about it (IDEA-005) |
-| `POST /v1/ideas/{id}/ask` `{text, files?, machine_id?, login_from?, replaces?, fresh?}` or `{split: talk_id}` | 202 `{thread_id, task_id, computer}`: the question is with the agent |
+| `POST /v1/ideas/{id}/ask` `{text, files?, machine_id?, login_from?, replaces?, fresh?, start?}` or `{split: talk_id}` | 202 `{thread_id, task_id, computer}`: the question is with the agent |
 | `GET /v1/ideas/{id}/thoughts` | `{thoughts}`, the newest talk's first, in the order they were said (IDEA-006) |
 | `POST /v1/ideas/{id}/thoughts` `{talk, from, to}` | 201, the thought: the caller keeps sentences `from` to `to`, counted from 1; `409 thought_there` where another one has some of them (IDEA-020) |
 | `DELETE /v1/ideas/{id}/thoughts/{thought_id}` | `{id, deleted: true}` |
@@ -1568,7 +1568,13 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
   `409 old_runner` when its `laelaps` does not name the feature `workspace_here` in its hello, `409
   old_agent` when it names no `teumi:x.y.z` from 0.1.19 up: an older Teumi does not say what it asks. The
   task works in the folder `laelaps rc` runs in, and asks before it acts, as on any computer of
-  one's own. `fresh` starts a new conversation; so does a question after its task was deleted.
+  one's own. `start` says that these are the words the idea was started with (or that its page is still empty): the
+  hub tells the agent to write the title and the page from them and to ask what is unclear, one question at a
+  time (IDEA-040). `draft` says which part was pressed to be drafted (IDEA-041), and the hub tells the agent how:
+  `detours` starts one or two, `interview` asks the person one question at a time and puts the answers on the
+  page, `files` puts what matters in the files of this question on it; any other value is `400`, and there is
+  none for talks, which are never made up. The agent is told to end a question of its own with a numbered list
+  of answers, which the app shows as buttons (`ui/answers.ts`). `fresh` starts a new conversation; so does a question after its task was deleted.
   - **In the cloud** (IDEA-035). With `machine_id: "cloud"` the question goes to the person's cloud
     workspace for ideas, "Ideas" under Task copies, and what follows goes there too. It is theirs alone,
     one for all their ideas, holds no repository, and reaches the hosts of Teumi's models and this hub's

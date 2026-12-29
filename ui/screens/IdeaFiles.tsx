@@ -6,7 +6,7 @@ import { AudioPlayer, cleanup, effect, Image, openUrl, platform, signal, Text, u
 import { Slider } from "nsh/base";
 import { Button, isWide, Meta, Note, SectionLabel } from "../components";
 import { about, clock, fileFailure, type IdeaFile, isRecording, kindOf, listFiles, readTalk, sendingText, soFar, teumiReads, thumbnail, type Upload, uploadsOf } from "../ideaFiles";
-import { ago, whoOf } from "../ideas";
+import { ago, GIVEN_MAX, whoOf } from "../ideas";
 import { hearing, stopHearing } from "../moments";
 import { recording, unsaved } from "../recorder";
 import { deleteFile, deleteFileForGood, type Gone, restoreFile, trashFailure } from "../trash";
@@ -185,7 +185,7 @@ function Stopped(props: { file: Arriving; now: number; onDrop: () => void }) {
   );
 }
 
-export function IdeaFiles(props: { id: string; onAsk?: (file: IdeaFile) => void }) {
+export function IdeaFiles(props: { id: string; onAsk?: (file: IdeaFile) => void; onPull?: (files: string[]) => void }) {
   const sending = uploadsOf(props.id);
   const { files, reader } = sending;
   const gone = signal<Gone[]>([]);
@@ -248,6 +248,8 @@ export function IdeaFiles(props: { id: string; onAsk?: (file: IdeaFile) => void 
       note.set("Adding files is not available here.");
     }
   };
+  /** What Teumi can open, the newest first. */
+  const readable = () => (files() ?? []).filter((f) => teumiReads(f));
   /** The recordings that go up for their words are shown with the talks (Recordings.tsx). */
   const list = () => sending.list().filter((u) => !u.talk);
   /** Those that this page is not sending itself. A recording has no size yet. */
@@ -277,6 +279,9 @@ export function IdeaFiles(props: { id: string; onAsk?: (file: IdeaFile) => void 
         <Meta testID="files-note">{note()}</Meta>
       </If>
       <RecordNote id={props.id} />
+      <If when={!!props.onPull && readable().length > 0}>
+        <Button testID="files-pull" action="pull-out" size={isWide() ? "sm" : "md"} class="my-1 self-start" label={readable().length > GIVEN_MAX ? `Pull out what matters from the newest ${GIVEN_MAX}` : "Pull out what matters"} onPress={() => props.onPull!(readable().slice(0, GIVEN_MAX).map((f) => f.id))} />
+      </If>
       <If when={files()?.length === 0 && list().length === 0 && arriving().length === 0}>
         <Note class="py-2">{hint()}</Note>
       </If>

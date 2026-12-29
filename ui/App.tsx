@@ -32,13 +32,13 @@ import { bindKey, keyOf, loadSidePanel, setSidePanel, sidebarHidden, sidePanel }
 import { clearSession, hub, load, notice, pageOrigin, session, signOut } from "./hub";
 import { addressTarget } from "./address";
 import { contextOn } from "./context";
-import { ideasOn, loadIdeas } from "./ideas";
+import { ideasOn, loadAskPlace, loadIdeas } from "./ideas";
 import { clearOutbox, startOutbox } from "./outbox";
 import { disablePush, refreshPush } from "./push";
 import { STATUS, threadStatus } from "./status";
 import { computerUnread, go, listError, loadComputer, loaded, machines, machineName, page, refresh, route, setupNeeded, signinBack, threads, titleOf } from "./store";
 import { ApproveDevice } from "./screens/Device";
-import { loadLastTask, openForm, resetForm } from "./screens/draft";
+import { launching, loadLastTask, openBox, resetForm } from "./screens/draft";
 import { HomeSidebar, homeUndecided, MainHome, PhoneHome } from "./screens/Home";
 import { Idea } from "./screens/Idea";
 import { Ideas } from "./screens/Ideas";
@@ -228,7 +228,7 @@ function SignedIn() {
     { id: "needs-you.prev", label: "Previous waiting for you", group: "Actions", shortcut: keyOf("needs-you.prev") || undefined, run: () => nextNeedingYou(-1) },
     { id: "home", label: "Go home", group: "Actions", run: () => go({ name: "home" }) },
     { id: "device", label: "Add a computer", group: "Actions", keywords: ["approve", "laelaps login", "sm login", "code"], run: () => go({ name: "device", code: "" }) },
-    { id: "new-workspace", label: "New task", group: "Actions", keywords: ["cloud", "workspace", "repo", "start"], run: openForm },
+    { id: "new-workspace", label: "New task", group: "Actions", keywords: ["cloud", "workspace", "repo", "start"], run: openBox },
     { id: "computer", label: "Your computer", group: "Actions", keywords: ["cloud", "sign in", "claude", "chatgpt", "github"], run: () => go({ name: "computer" }) },
     { id: "workspaces", label: "Task copies", group: "Actions", keywords: ["cloud", "sandbox", "workspaces"], run: () => go({ name: "workspaces" }) },
     ...(contextOn() ? [{ id: "context", label: "Context", group: "Actions", keywords: ["decisions", "plans", "ideas", "knowledge"], run: () => go({ name: "context" }) }] : []),
@@ -273,13 +273,17 @@ function SignedIn() {
 function App() {
   // The UI profile (cached, or the local folder) applies before the hub answers anything.
   void loadSidePanel();
-  void Promise.all([loadUi(), load(), loadLastTask()]).then(() => {
+  void Promise.all([loadUi(), load(), loadLastTask(), loadAskPlace()]).then(() => {
     openAddress();
     ready.set(true);
   });
   // Queued messages go out every few seconds while any wait; a 401 leaves them for the next sign-in.
   const stopOutbox = startOutbox();
   cleanup(stopOutbox);
+  // A start that waits on its person ends with their session.
+  effect(() => {
+    if (!session()) launching.set(null);
+  });
   const resetting = signal(false);
   return (
     <View class="flex-1 bg-background font-sans text-foreground">

@@ -1,16 +1,16 @@
 // The home's task box (standard §7 Home, M7-019): the small view of the form New task shows in full. It
 // takes the words, photos and files, shows the repo and the agent they go to, and its Start starts the
-// task and opens its page. New task comes only when it is asked for, or when something is missing that
-// the box has no room to ask: a repo never chosen here, or a sign-in.
+// task and opens its page. What is missing, a repo or a sign-in, is asked on that page (Starting.tsx), and
+// the same task goes on from there. New task comes only when it is asked for.
 
-import { effect, platform, signal, Text, View } from "nsh";
+import { cleanup, effect, platform, signal, Text, untracked, View } from "nsh";
 import { Input, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import { Button, Icon, IconButton, Meta, StatusDot } from "../components";
-import { bindKey, keyLabel } from "../config/ui";
+import { bindKey, sends } from "../config/ui";
 import { type AgentId, agentLabel, AGENTS, agentSignins, ownWorkspaces, session, takesClaudeKey, usesClaudeKey, workspaceBody } from "../hub";
 import { type GithubRepo, listGithubRepos } from "../repos";
 import { cloud, computer, go, knownComputer } from "../store";
-import { draft, draftProblem, formOf, launchError, launching, makeRow, misplacedCommand, nameFrom, openForm } from "./draft";
+import { boxWanted, draft, draftProblem, formOf, lastTask, launchError, launching, makeRow, misplacedCommand, nameFrom, openForm } from "./draft";
 import { AttachButtons, FileChips } from "./Files";
 import { failure, KIND_NAME } from "./signins";
 import { launch, StartProblem } from "./Starting";
@@ -38,11 +38,11 @@ function readReach(): void {
 const repoOf = () => draft.rows()[0]?.repo().trim() ?? "";
 const onKey = () => usesClaudeKey({ agent: draft.agent(), claudeKey: draft.claudeKey() });
 /** The repos to offer: the one picked, those the person's tasks used, then the rest they reach. */
-const repos = () => {
+export const repos = () => {
   const used = ownWorkspaces(cloud(), session()?.user?.id).flatMap((w) => (w.repos ?? []).map((r) => r.repo));
   return [...new Set([repoOf(), ...used, ...reach().map((r) => r.repo)].filter(Boolean))].slice(0, REPOS);
 };
-function pickRepo(repo: string): void {
+export function pickRepo(repo: string): void {
   draft.noRepo.set(!repo);
   if (repo && repo === repoOf()) return;
   const row = makeRow();
@@ -62,46 +62,78 @@ function repoWords(): string {
 }
 const agentWords = (agent: AgentId) => `${agentLabel(agent)}${draft.claudeKey() && takesClaudeKey(agent) ? " · API key" : ""}`;
 /** The agent has no sign-in to run on, as far as is known. */
-const signedOut = () => {
+export const signedOut = () => {
   const held = computer()?.signins;
   return !onKey() && !draft.loginFrom() && !!held && !agentSignins(draft.agent()).some((kind) => held[kind]);
 };
 
-/** Starts the form's task as the box shows it, or opens New task when that has to ask first. */
+/** On a device that started no task yet, the repo of the person's newest one, else the only one there is:
+ * the box shows it, so it is there to change before anything starts. */
+function usualRepo(): void {
+  if (repoOf() || draft.noRepo() || lastTask().repo || lastTask().noRepo) return;
+  const used = ownWorkspaces(cloud(), session()?.user?.id)
+    .filter((w) => (w.repos ?? []).length > 0)
+    .sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? ""))[0]?.repos?.[0]?.repo;
+  const repo = used ?? (reach().length === 1 ? reach()[0]!.repo : "");
+  if (repo) pickRepo(repo);
+}
+
+/** Starts the form's task as the box shows it: its page opens at once, and asks there for what is missing. */
 function start(note: (text: string) => void): void {
   if (launching()) return;
   launchError.set("");
   if (!draft.prompt().trim() && draft.files.list().length === 0) return note("Write what you want done.");
   const problem = draftProblem();
   if (problem) return note(problem);
-  if (signedOut()) return openForm();
-  if (!repoOf() && !draft.noRepo()) {
-    launchError.set("Choose a repo first, or press Start to go without one.");
-    return openForm();
-  }
-  const form = { ...formOf(), name: draft.name().trim() || nameFrom(draft.prompt()) };
-  void launch(async (on) => {
+  void launch(async (on, ask) => {
+    if (!repoOf() && !draft.noRepo()) await ask("repo");
+    /** The workspace a sign-in was made in just now, on the task's page. */
+    let made = "";
+    const signin = async () => {
+      await ask("signin");
+      made = draft.loginFrom();
+    };
+    if (signedOut()) await signin();
+    const form = { ...formOf(), name: draft.name().trim() || nameFrom(draft.prompt()) };
     let from = "";
     if (!onKey()) {
-      from = ownWorkspaces(cloud(), session()?.user?.id).find((w) => w.workspace_id === form.loginFrom)?.workspace_id ?? "";
+      from = made || (ownWorkspaces(cloud(), session()?.user?.id).find((w) => w.workspace_id === form.loginFrom)?.workspace_id ?? "");
       if (!from) {
         if (!computer()) on("signin");
         const mine = await knownComputer();
         if (!mine) throw new StartProblem("Couldn't check your sign-ins. Press Start to try again.");
-        if (signedOut()) throw new StartProblem(`${agentLabel(form.agent)} needs your ${agentSignins(draft.agent()).map((kind) => KIND_NAME[kind]).join(" or ")} sign-in first.`);
-        from = mine.id;
+        // Known only now: asked for on the task's page, like the rest.
+        if (signedOut()) await signin();
+        from = made || (computer()?.id ?? mine.id);
       }
     }
     const built = workspaceBody({ ...form, loginFrom: from });
     if ("error" in built) throw new StartProblem(built.error);
     return built.body;
-  }, failure);
+  }, failure, "home");
 }
 
 export function TaskBox(props: { placeholder: string; roomy?: boolean }) {
   const { prompt, files } = draft;
   const note = signal("");
+  // A start that was left while it asked something is over: its words are in the box again.
+  if (untracked(launching)?.asks) launching.set(null);
   readReach();
+  effect(() => {
+    cloud();
+    reach();
+    untracked(usualRepo);
+  });
+  let box: { focus?: () => void } | null = null;
+  // New task was pressed, here or on another page: once the box is there, it has the keyboard.
+  effect(() => {
+    if (!boxWanted()) return;
+    const soon = setTimeout(() => {
+      boxWanted.set(false);
+      box?.focus?.();
+    }, 0);
+    cleanup(() => clearTimeout(soon));
+  });
   const send = () => start((text) => note.set(text));
   effect(() => bindKey("session.send", () => (prompt().trim() ? send() : undefined), { when: "always" }));
   const chip = "h-8 flex-row items-center gap-1.5 rounded-sm bg-accent px-2.5 hover:opacity-80";
@@ -166,7 +198,7 @@ export function TaskBox(props: { placeholder: string; roomy?: boolean }) {
   const startButton = () => (
     <>
       <If when={platform.desktop}>
-        <Text class="font-mono text-label text-muted-foreground">{keyLabel("session.send")}</Text>
+        <Text class="font-mono text-label text-muted-foreground">↩</Text>
       </If>
       <Button testID="home-start" variant="primary" size="sm" label="Start" onPress={send} />
     </>
@@ -175,7 +207,7 @@ export function TaskBox(props: { placeholder: string; roomy?: boolean }) {
   const problem = () => note() || launchError();
   const hint = () => {
     if (misplacedCommand(prompt())) return `Commands like /${misplacedCommand(prompt())} only run when the task starts with them.`;
-    if (signedOut()) return `${agentLabel(draft.agent())} needs your ${agentSignins(draft.agent()).map((kind) => KIND_NAME[kind]).join(" or ")} sign-in. Start asks for it.`;
+    if (signedOut()) return `${agentLabel(draft.agent())} needs your ${agentSignins(draft.agent()).map((kind) => KIND_NAME[kind]).join(" or ")} sign-in. You're asked for it when you start.`;
     return onKey() ? "Billed per use to your Claude API key." : "";
   };
   return (
@@ -193,7 +225,9 @@ export function TaskBox(props: { placeholder: string; roomy?: boolean }) {
             <Text class="w-6 pt-px font-mono text-body leading-[1.5] text-attention">❯</Text>
             <Input
               testID="home-prompt"
+              ref={(r: unknown) => (box = r as typeof box)}
               multiline
+              {...sends(send)}
               value={prompt()}
               onChange={(e: { value: string }) => {
                 prompt.set(e.value);

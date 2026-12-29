@@ -39,6 +39,62 @@ const TEUMI: &str = "teumi:";
 const TEUMI_MIN: [u32; 3] = [0, 1, 19];
 /// What pressing "Split into thoughts" says in the conversation; which talk is in the hub's part.
 const SPLIT: &str = "Split this talk into thoughts";
+/// What Teumi does with the words an idea was started with, or with a page that has nothing on it yet
+/// (IDEA-040): it goes at once, and what is unclear becomes one question at a time.
+pub const START: &str = "\nThis is the start of the idea, and they expect you to get going: don't ask \
+    whether to, and don't explain how this works.\n\
+    - When what they said is clear enough to go on, first read the page with idea_read, then save it \
+    with idea_save_page: a title of 2 to 6 words, and a short page that tells somebody else what the \
+    idea is. Use their words, put slips of typing right, and leave out nothing they said. Don't invent: \
+    what you had to assume goes in one short list at the end, under the heading Guesses, three at most, \
+    and without the heading when there are none.\n\
+    - Then say in a sentence or two what you did, and ask the one question whose answer would change the \
+    idea the most.\n\
+    - When their words could mean different ideas, or don't say what it would do, ask that first, and \
+    save the page after the answer.\n\
+    - Go on like that, and stop asking when nothing important is open.\n";
+/// How Teumi asks something back (IDEA-041): the app shows the list as buttons (`ui/answers.ts`).
+pub const ASKING: &str = "How to ask them something: one question at a time, at the end of what you say, \
+    and only what changes the result. The question is one sentence on a line of its own that ends with \
+    the question mark. Right under it come two to four answers as a numbered list, the likeliest first, \
+    and nothing after the list. Write each answer as they would say it (my, we), on one line, short and \
+    without an explanation. They press one, which counts as their own words, or write something else. \
+    When you started or drafted something for them, put what an answer settles on the page at once. When \
+    they say Just decide, decide that and whatever else is open, note it on the page under Guesses, say \
+    in a line or two what you chose, and ask nothing more, unless what they pressed says otherwise \
+    below.\n";
+/// What pressing "Draft it for me", or its like, under an empty part of an idea asks for (IDEA-041),
+/// by the name the app sends in `draft`.
+const DRAFTS: [(&str, &str); 3] = [
+    (
+        "detours",
+        "\nThey pressed Draft it for me under Detours, which is empty. Pick the one or two side \
+         directions that are most worth a page of their own: another way to do it, something the page \
+         leaves open, a smaller or a bolder version. Start each with idea_detour: a title of 2 to 6 \
+         words, and a short page that says in their words what it goes off from and what it would be, \
+         with what you made up in one short list at the end, under the heading Guesses. Don't change \
+         this page. Then say in a line each what they are. When there is too little on the page to go \
+         off from, ask one question, and start them from the answer.\n",
+    ),
+    (
+        "interview",
+        "\nThey pressed Interview me. Ask them what only they can know about this idea, one question at \
+         a time, and begin with the one whose answer would change the idea the most. Ask nothing that the \
+         page or a talk answers already, and offer answers that differ in kind, not one you hope for. \
+         After each answer put what it settles on the page, in their words, and ask the next one with at \
+         most one short sentence before it. When they say Just decide, note your best guess under Guesses \
+         and ask the next one. Stop after about five, when nothing important is open, or when they have \
+         had enough, and say in two lines what changed.\n",
+    ),
+    (
+        "files",
+        "\nThey pressed Pull out what matters. Read the files that came with this question, and put what \
+         matters for the idea on the page: read it with idea_read, add it where it fits, a few short lines \
+         for each file with the file's name, and save it. Only what is in the files, nothing made up. Then \
+         say in a line or two what you added, or that you added nothing and why. When a file says something \
+         else than the page, leave that point as it is, and end by asking them which holds.\n",
+    ),
+];
 /// How the part that the hub adds to a question begins; `ui/transcript.ts` folds it by this.
 pub const MARK: &str = "[Added by Laelaps: ";
 
@@ -259,7 +315,7 @@ fn no_computer(message: &str) -> ApiError {
 }
 
 impl<D: Db> Writer<'_, D> {
-    /// `POST /v1/ideas/{id}/ask` `{text, files?, machine_id?, fresh?}`, or `{split: talk_id}` for its
+    /// `POST /v1/ideas/{id}/ask` `{text, files?, machine_id?, fresh?, start?}`, or `{split: talk_id}` for its
     /// thoughts: sends a question to the person's task about this idea, and starts that task when there
     /// is none, or `fresh` asks for a new one. Sent again with the same key, a question is asked once.
     ///
@@ -309,7 +365,20 @@ impl<D: Db> Writer<'_, D> {
             given => files::prompt_parts(self.db, &links()?, id, given).await?,
         };
         let wanted = body.get("machine_id").and_then(Value::as_str);
-        let fresh = body.get("fresh").and_then(Value::as_bool).unwrap_or(false);
+        let flag = |name: &str| body.get(name).and_then(Value::as_bool).unwrap_or(false);
+        let (fresh, start) = (flag("fresh"), flag("start"));
+        let draft = match body.get("draft") {
+            None | Some(Value::Null) => None,
+            Some(part) => Some(
+                DRAFTS
+                    .iter()
+                    .find(|(name, _)| part == name)
+                    .map(|(_, guide)| *guide)
+                    .ok_or_else(|| {
+                        ApiError::invalid_request("draft is detours, interview or files")
+                    })?,
+            ),
+        };
         let person = (self.caller.org_id.as_str(), self.caller.user_id.as_str());
         let (org, user) = person;
         let task_id = derived("tk", &["idea-ask", org, user, id, key]);
@@ -326,6 +395,13 @@ impl<D: Db> Writer<'_, D> {
             if first || shows(question) {
                 along.push_str(SKETCH_GUIDE);
             }
+            if first || start || draft.is_some() {
+                along.push_str(ASKING);
+            }
+            if start {
+                along.push_str(START);
+            }
+            along.push_str(draft.unwrap_or_default());
             if let Some(talk) = &split {
                 along.push_str(&split_task(str_of(talk, "id"), str_of(talk, "title")));
             }

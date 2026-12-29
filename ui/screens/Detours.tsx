@@ -1,11 +1,11 @@
 // Detours on an idea's page (standard §7, IDEA-037): the ones that went off from it, a box to start one,
 // and on a detour itself where it came from and what becomes of it. Nothing here deletes a word.
 
-import { cleanup, signal, Text, View } from "nsh";
+import { cleanup, effect, signal, Text, untracked, View } from "nsh";
 import { Checkbox, Input } from "nsh/base";
 import { Button, isWide, Icon, Meta, Note, PaneBody, RowButton, SectionLabel, toast } from "../components";
-import { bringBack, type Detour, detourFailure, type DetourState, goOff, partsOf, settleDetour } from "../detours";
-import { ago, type Idea, newKey, TITLE_MAX, whoOf } from "../ideas";
+import { bringBack, type Detour, detourFailure, type DetourState, goOff, partsOf, settleDetour, titleFrom } from "../detours";
+import { ago, type Idea, keepFirst, keepQuestion, newKey, START_MAX, typedQuestion, whoOf } from "../ideas";
 import { go } from "../store";
 import { Reading } from "./Idea";
 
@@ -26,9 +26,12 @@ const SAYS: Record<DetourState, (d: Detour) => string> = {
   own: (d) => `An idea of its own since ${ago(d.changed!.at_ms)}`,
 };
 
-export function Detours(props: { idea: string; detours: Detour[] }) {
-  const starting = signal(false);
-  const title = signal("");
+export function Detours(props: { idea: string; detours: Detour[]; onDraft: () => void }) {
+  // Kept while the app is open: the page may be left while they are on their way.
+  const box = `detour of ${props.idea}`;
+  const title = signal(typedQuestion(box));
+  effect(() => keepQuestion(box, title()));
+  const starting = signal(!!untracked(title));
   const busy = signal(false);
   const note = signal("");
   const finished = signal(false);
@@ -37,13 +40,16 @@ export function Detours(props: { idea: string; detours: Detour[] }) {
   const open = () => props.detours.filter((d) => d.state === "open");
   const over = () => props.detours.filter((d) => d.state !== "open");
   const start = async () => {
-    const words = title().trim().replace(/\s+/g, " ");
+    const words = title().trim();
     if (!words || busy()) return;
-    if (words.length > TITLE_MAX) return note.set(`Keep it under ${TITLE_MAX} characters. The rest goes on its page.`);
+    if (words.length > START_MAX) return note.set("That's too much to start with. Start with the heart of it.");
     busy.set(true);
     note.set("");
     try {
-      const made = await goOff(props.idea, words, key);
+      const made = await goOff(props.idea, titleFrom(words), key, { said: words });
+      await keepFirst(made.id, words);
+      keepQuestion(box, "");
+      if (here()) title.set("");
       if (here()) go({ name: "idea", id: made.id, fresh: true });
     } catch (error) {
       note.set(detourFailure(error));
@@ -92,7 +98,7 @@ export function Detours(props: { idea: string; detours: Detour[] }) {
           />
           <View class="flex-row items-center gap-2">
             <Button testID="detour-go" action="go-off" variant="primary" size={size()} label="Start" disabled={busy() || !title().trim()} onPress={() => void start()} />
-            <Button testID="detour-not" action="stay-here" variant="ghost" size={size()} label="Cancel" onPress={() => starting.set(false)} />
+            <Button testID="detour-not" action="stay-here" variant="ghost" size={size()} label="Cancel" onPress={() => (title.set(""), starting.set(false))} />
           </View>
         </View>
       </If>
@@ -101,6 +107,7 @@ export function Detours(props: { idea: string; detours: Detour[] }) {
       </If>
       <If when={props.detours.length === 0 && !starting()}>
         <Note class="py-2">A side thought gets a page of its own here. Later you bring back any part of it, or none.</Note>
+        <Button testID="detours-draft" action="draft-detours" size={size()} class="self-start" label="Draft it for me" onPress={props.onDraft} />
       </If>
       <Each of={open()} key={(d) => d.id}>
         {(d) => row(d)}

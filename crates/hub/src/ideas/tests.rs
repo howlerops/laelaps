@@ -1974,6 +1974,59 @@ fn a_deleted_sketch_is_gone_for_good() {
 }
 
 #[test]
+fn the_words_an_idea_starts_with_tell_the_agent_to_get_going() {
+    let w = World::new();
+    let tasks = Tasks::default();
+    computer(&w, &w.ann, "mch_1", "online", "\"teumi\"");
+    let told = |key: &str, body: Value| {
+        ask(&w, &tasks, &w.ann, key, body).expect("ask");
+        let (question, along) = parts(&tasks.take()[0]);
+        assert_eq!(question, "It keeps your words.");
+        along.ends_with(ask::START)
+    };
+    let text = "It keeps your words.";
+    assert!(told("idk_1", json!({ "text": text, "start": true })));
+    // Only when the app says that these are the first words, and in any conversation that they come in.
+    assert!(!told("idk_2", json!({ "text": text })));
+    assert!(!told("idk_3", json!({ "text": text, "start": "yes" })));
+    assert!(told("idk_4", json!({ "text": text, "start": true })));
+}
+
+#[test]
+fn an_empty_part_that_is_to_be_drafted_says_which_and_how() {
+    let w = World::new();
+    let tasks = Tasks::default();
+    computer(&w, &w.ann, "mch_1", "online", "\"teumi\"");
+    let told = |key: &str, draft: Value| {
+        ask(
+            &w,
+            &tasks,
+            &w.ann,
+            key,
+            json!({ "text": "Go", "draft": draft }),
+        )
+        .expect("ask");
+        parts(&tasks.take()[0]).1
+    };
+    for (key, part, says) in [
+        ("idk_1", "detours", "Start each with idea_detour"),
+        ("idk_2", "interview", "They pressed Interview me"),
+        ("idk_3", "files", "Only what is in the files"),
+    ] {
+        let along = told(key, json!(part));
+        assert!(
+            along.contains(says) && along.contains(ask::ASKING),
+            "{part}"
+        );
+    }
+    // How to ask comes at the start of a conversation, and with what is drafted, not with every word.
+    assert!(!told("idk_4", Value::Null).contains(ask::ASKING));
+    let body = json!({ "text": "Go", "draft": "talks" });
+    let error = ask(&w, &tasks, &w.ann, "idk_5", body).expect_err("a talk is never made up");
+    assert_eq!(error.status, 400);
+}
+
+#[test]
 fn how_to_build_a_sketch_comes_with_the_question() {
     let w = World::new();
     let tasks = Tasks::default();

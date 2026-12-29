@@ -87,6 +87,10 @@ const begin = async (app: App, title: string) => {
   await app.type("id:detour-title", title);
   await app.press("id:detour-go");
   await app.waitFor("id:idea-page-idea_b");
+  // It opens on the conversation, as any started idea; its page is one press away.
+  await app.waitFor("id:ask-panel");
+  await app.press(app.shows("id:idea-page-show") ? "id:idea-page-show" : "id:ask-page");
+  await press(app, "id:idea-write");
 };
 
 for (const size of ["wide", "phone"] as const) {
@@ -94,9 +98,9 @@ for (const size of ["wide", "phone"] as const) {
     const at = hub();
     const app = await start(at, size);
     await begin(app, "Prices");
-    // Its page opens ready to be written, and says where it went off from.
+    // Its page begins with those words, and says where it went off from.
     await app.waitFor("id:idea-writer");
-    await app.type("id:idea-text-edit", "Ten a month.\n\nOr free.\n\n- one\n- two");
+    await app.type("id:idea-text-edit", "\n\nTen a month.\n\nOr free.\n\n- one\n- two");
     await app.waitFor("id:went-off");
     await app.press("id:detour-back");
     await says(app, "Save what you are writing first.");
@@ -106,12 +110,12 @@ for (const size of ["wide", "phone"] as const) {
     await app.waitFor("id:bring-back");
     await says(app, "Bring it all back");
     await app.press("id:part-0");
-    await says(app, "Bring back 2 parts");
+    await says(app, "Bring back 3 parts");
     await app.press("id:part-all");
     await says(app, "Bring it all back");
     await app.press("id:part-all");
     await says(app, "Bring back 0 parts");
-    await app.press("id:part-1");
+    await app.press("id:part-2");
     // On a phone what was just said about the save is over the button for a moment.
     await app.waitUntil(() => !app.texts().includes("Saved"));
     await app.press("id:bring-back-go");
@@ -119,7 +123,7 @@ for (const size of ["wide", "phone"] as const) {
     await app.waitFor("id:idea-page-idea_a");
     await says(app, "Or free.");
     expect(at.pages.idea_a!.body).toBe("Sell it.\n\nOr free.\n\n[From the detour: Prices](#idea_b)\n");
-    expect(at.pages.idea_b!.body).toBe("Ten a month.\n\nOr free.\n\n- one\n- two");
+    expect(at.pages.idea_b!.body).toBe("Prices\n\nTen a month.\n\nOr free.\n\n- one\n- two");
     // It is finished, so it is folded away, and still there.
     await app.waitFor("id:detours-finished");
     expect(app.shows("id:detour-idea_b")).toBe(false);
@@ -150,6 +154,9 @@ test("a detour is left, taken up again, made the main idea, and made one of its 
   await press(app, "id:idea-cancel");
   await press(app, "id:detour-drop");
   await says(app, "It was left as it is.");
+  // Somebody took its words away since.
+  Object.assign(at.pages.idea_b!, { body: "", version: 2, version_id: "iv_none" });
+  await app.waitFor("id:idea-blank", { timeout: 8000 });
   await app.press("id:detour-back");
   await says(app, "nothing to bring back");
   await app.press("id:detour-reopen");
