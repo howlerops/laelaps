@@ -276,3 +276,22 @@ fn nothing_is_offered_to_a_task_that_is_being_stopped_or_over() {
     );
     assert_eq!(t.call("POST", "/pending/tk_9/now", Value::Null).status, 404);
 }
+
+#[test]
+fn a_caller_that_says_nothing_of_now_keeps_its_turn() {
+    // An A2A agent or an AG-UI run waits for the run of its task.
+    let mut t = Thread::working();
+    let body = json!({ "task_id": "tk_2", "parts": [{ "type": "text", "text": "and this" }] });
+    assert_eq!(t.call("POST", "/prompts", body).status, 202);
+    t.send("tk_3", "mine", false);
+    let states = t.core.states_at(t.core.head_seq()).expect("states");
+    let waiting = &states["thread"]["pending_tasks"];
+    assert_eq!(waiting[0]["now"], Value::Null);
+    assert_eq!(waiting[1]["now"], true);
+    let refused = t.call("POST", "/pending/tk_2/now", Value::Null);
+    assert_eq!(refused.status, 400);
+    assert_eq!(t.call("POST", "/pending/tk_3/now", Value::Null).status, 202);
+    t.delivered("tk_3", "tk_1");
+    t.ends("tk_1");
+    assert_eq!(t.prompted(), ["tk_1", "tk_2"]);
+}

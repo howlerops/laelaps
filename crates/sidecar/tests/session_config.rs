@@ -451,6 +451,28 @@ async fn session_config_for_an_unknown_thread_is_unknown_thread() {
     rig.finish().await;
 }
 
+#[tokio::test]
+async fn no_questions_puts_an_agent_with_mode_names_of_its_own_back_where_it_began() {
+    let mut rig = Rig::start(Vec::new()).await;
+    rig.turn().await;
+    let told = |events: &[Envelope]| match &events.last().expect("the delta").event {
+        Event::StateDelta(change) => change.patch[0].value.clone(),
+        _ => None,
+    };
+    rig.session_config("th_1", Some("plan"), None);
+    rig.until(is_session_delta).await;
+    rig.session_config("th_1", Some("bypassPermissions"), None);
+    let delta = rig.until(is_session_delta).await;
+    assert_eq!(told(&delta), Some(json!("bypassPermissions")));
+    let modes: Vec<_> = rig
+        .acp_calls()
+        .into_iter()
+        .map(|(_, params)| params["modeId"].clone())
+        .collect();
+    assert_eq!(modes, [json!("plan"), json!("code")]);
+    rig.finish().await;
+}
+
 /// The methods the agent received, with the mode id of `session/set_mode`.
 fn received(rig: &Rig) -> Vec<String> {
     rig.recorder

@@ -69,7 +69,11 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
             if advertised.modes.is_some() {
                 mode = mode.or_else(|| Some(picked.clone()));
                 config = None;
-            } else if !self.allows_mode(picked) {
+            } else if picked == NO_QUESTIONS && mode.is_none() {
+                // The bridge answers, so the agent has to go on asking.
+                mode = Some(picked.clone());
+                config = None;
+            } else if !self.allows_mode(thread_id, picked) {
                 let message = not_allowed(picked);
                 return self.reject(key, CommandErrorCode::Invalid, message).await;
             }
@@ -93,7 +97,7 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
                     )
                     .await;
             }
-            if !self.allows_mode(mode) {
+            if !self.allows_mode(thread_id, mode) {
                 let message = not_allowed(mode);
                 return self.reject(key, CommandErrorCode::Invalid, message).await;
             }
@@ -157,9 +161,9 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
     }
 
     /// Whether the machine lets a remote command put a session in `mode`.
-    fn allows_mode(&self, mode: &str) -> bool {
-        let allowed = self.config.allowed_modes.as_ref();
-        allowed.is_none_or(|allowed| allowed.iter().any(|known| known == mode))
+    fn allows_mode(&mut self, thread_id: &str, mode: &str) -> bool {
+        let home = self.picks_of(thread_id).home;
+        may_pick(self.config.allowed_modes.as_deref(), home.as_deref(), mode)
     }
 
     /// What was picked for `thread_id`'s session, here or before a restart. A kept mode the
@@ -170,7 +174,8 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
         }
         let file = self.config.picks_file.as_deref();
         let mut picks = file.and_then(Picks::load).unwrap_or_default();
-        picks.mode = picks.mode.filter(|mode| self.allows_mode(mode));
+        let (allowed, home) = (self.config.allowed_modes.as_deref(), picks.home.as_deref());
+        picks.mode = picks.mode.filter(|mode| may_pick(allowed, home, mode));
         self.picks.insert(thread_id.to_owned(), picks.clone());
         picks
     }
@@ -215,7 +220,7 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
         if !answers && let Err(message) = self.keep_picks(thread_id, picks.clone()) {
             return Ok(Err(message));
         }
-        if let Err(message) = self.tell_mode(session, &mode).await {
+        if let Err(message) = self.tell_mode(thread_id, session, &mode).await {
             if !answers && let Err(error) = self.keep_picks(thread_id, before) {
                 tracing::warn!("a refused mode stays kept: {error}");
             }
@@ -240,15 +245,30 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
 
     /// `session/set_mode` for `mode`: an agent the bridge answers for is put in the mode it asks
     /// in. Nothing is sent when the agent does not have that mode.
-    async fn tell_mode(&self, session: &SessionId, mode: &str) -> Result<(), String> {
-        let told = if mode == NO_QUESTIONS { ASKS } else { mode };
-        if !self.has_mode(session, told) {
+    async fn tell_mode(
+        &mut self,
+        thread_id: &str,
+        session: &SessionId,
+        mode: &str,
+    ) -> Result<(), String> {
+        let told = if mode == NO_QUESTIONS {
+            self.asking_mode(thread_id)
+        } else {
+            mode.to_owned()
+        };
+        if !self.has_mode(session, &told) {
             return Ok(());
         }
         self.client
-            .set_mode(session, SessionModeId::from(told.to_owned()))
+            .set_mode(session, SessionModeId::from(told))
             .await
             .map_err(|error| format!("session/set_mode failed: {error}"))
+    }
+
+    /// The mode `thread_id`'s agent asks in: the one it began in when it has none called so.
+    fn asking_mode(&mut self, thread_id: &str) -> String {
+        let home = self.picks_of(thread_id).home;
+        home.unwrap_or_else(|| ASKS.to_owned())
     }
 
     fn has_mode(&self, session: &SessionId, mode: &str) -> bool {
@@ -377,8 +397,9 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
             .clone()
             .or_else(|| self.config.initial_mode.clone())
         {
+            let asks = self.asking_mode(thread_id);
             let told = if mode == NO_QUESTIONS && picks.mode.is_some() {
-                ASKS
+                &asks
             } else {
                 &mode
             };
@@ -433,7 +454,19 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
         mut response: NewSessionResponse,
     ) -> Vec<Envelope> {
         let answers = self.answers_itself(thread_id);
-        picks::show_session(&mut response, |mode| self.allows_mode(mode), answers);
+        let mut picks = self.picks_of(thread_id);
+        if let Some(modes) = &response.modes
+            && picks.home.is_none()
+            && picks.mode.is_none()
+            && !modes.available_modes.iter().any(|m| &*m.id.0 == ASKS)
+        {
+            picks.home = Some(modes.current_mode_id.0.to_string());
+            if let Err(message) = self.keep_picks(thread_id, picks.clone()) {
+                tracing::warn!("the mode the session began in is not kept: {message}");
+            }
+        }
+        let (allowed, home) = (self.config.allowed_modes.as_deref(), picks.home.as_deref());
+        picks::show_session(&mut response, |mode| may_pick(allowed, home, mode), answers);
         if response.modes.is_none() && response.config_options.is_none() {
             return Vec::new();
         }
@@ -443,6 +476,12 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
             None => Vec::new(),
         }
     }
+}
+
+/// Whether a session may be put in `mode` where `allowed` are the machine's modes (all when
+/// `None`) and `home` is the one its agent began in.
+fn may_pick(allowed: Option<&[String]>, home: Option<&str>, mode: &str) -> bool {
+    home == Some(mode) || allowed.is_none_or(|allowed| allowed.iter().any(|known| known == mode))
 }
 
 /// Why a mode the machine's local mode does not allow is refused.

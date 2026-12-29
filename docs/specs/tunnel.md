@@ -350,6 +350,8 @@ With the feature `picks`:
 - The permission mode cap of `dispatch` holds here too. The state lists only the modes the machine
   allows, and a looser one is refused with `invalid`. An agent's mode told as a config option (ACP
   category `mode`) is the same change under the same rules, and is not listed twice.
+  An agent with none called `default` may always go back to the mode its session began in, which is
+  also where `bypassPermissions` puts it.
 - What was picked is kept with the session and set again on each session the runner attaches later
   (a restart, a wake). An option the agent no longer takes is left at the agent's own.
 

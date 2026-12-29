@@ -6,7 +6,9 @@
 //! refusal, or when the task ends without a word, the message waits for its turn as it did before.
 //! So the agent reads it once: as a steer, or as a prompt of its own.
 //!
-//! What was offered is a meta entry per pending task, dropped with the answer.
+//! What was offered is a meta entry per pending task, back to `true` with the answer. Only a message
+//! that came with `now` has one: a caller that says nothing of `now` (an A2A agent, an AG-UI run)
+//! follows its `task_id`, and a message the agent takes has no run of its own.
 
 use protocol::tunnel::{Actor, Command, ContentPart};
 use protocol::turn_event::{
@@ -15,7 +17,7 @@ use protocol::turn_event::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{PromptBody, Reply, ThreadCore, pending_entry};
+use super::{PromptBody, Reply, ThreadCore};
 use crate::threads::redact::redact_parts;
 use crate::threads::{ApiError, TaskRecord, TaskStatus, ThreadStore};
 
@@ -48,18 +50,26 @@ fn fits(parts: &[ContentPart]) -> bool {
 }
 
 impl<S: ThreadStore> ThreadCore<S> {
-    /// `POST /prompts` with `"now": true`: [`ThreadCore::submit_prompt`], and when the message has
-    /// to wait it is offered to the agent at once, unless an earlier one still waits its turn (the
-    /// agent reads them in order) or this agent takes none.
+    /// `POST /prompts` with `now`: [`ThreadCore::submit_prompt`] for a message that may be sent to
+    /// the agent while it waits. With `true` it is offered at once, unless an earlier one still
+    /// waits its turn (the agent reads them in order) or this agent takes none.
     pub fn submit_prompt_now(
         &mut self,
         actor: &Actor,
         idempotency_key: &str,
         body: PromptBody,
+        now: bool,
         now_ms: u64,
     ) -> Result<Reply, ApiError> {
+        // First, so that the queue says it from the start.
+        if let Some(task_id) = &body.task_id {
+            let key = offer_key(task_id);
+            if self.store.get_meta(&key)?.is_none() && fits(&body.parts) {
+                self.store.put_meta(&key, &json!(true))?;
+            }
+        }
         let mut reply = self.submit_prompt(actor, idempotency_key, body, now_ms)?;
-        if reply.body["status"] != "pending" {
+        if !now || reply.body["status"] != "pending" {
             return Ok(reply);
         }
         let task_id = reply.body["task_id"].as_str().unwrap_or_default();
@@ -104,9 +114,9 @@ impl<S: ThreadStore> ThreadCore<S> {
         if self.offer(task_id)?.is_some() {
             return Ok(sending);
         }
-        if !fits(&task.parts) {
+        if !self.may_go_now(task_id)? {
             return Err(ApiError::invalid_request(
-                "only a message of words can reach the agent while it works",
+                "only a message of words, sent with `now`, can reach the agent while it works",
             ));
         }
         let Some(running) = self.takes_a_message()? else {
@@ -118,6 +128,24 @@ impl<S: ThreadStore> ThreadCore<S> {
         };
         self.offer_to(&task, &running, now_ms)?;
         Ok(sending)
+    }
+
+    /// How `task` stands in `/pending_tasks`: `sending` while it is on its way to the agent, `now`
+    /// when a person may send it there.
+    pub(super) fn pending_entry(&self, task: &TaskRecord) -> Result<Value, ApiError> {
+        let mut entry =
+            json!({ "task_id": task.task_id, "preview": task.preview, "author": task.author });
+        if self.is_offered(&task.task_id)? {
+            entry["sending"] = json!(true);
+        } else if self.may_go_now(&task.task_id)? {
+            entry["now"] = json!(true);
+        }
+        Ok(entry)
+    }
+
+    fn may_go_now(&self, task_id: &str) -> Result<bool, ApiError> {
+        let kept = self.store.get_meta(&offer_key(task_id))?;
+        Ok(kept.is_some_and(|value| !value.is_null()))
     }
 
     /// Whether a pending message is on its way to the agent.
@@ -165,7 +193,7 @@ impl<S: ThreadStore> ThreadCore<S> {
 
     /// Drops the offer of `task`: it waits for its turn again, or is over.
     fn drop_offer(&mut self, task_id: &str) -> Result<(), ApiError> {
-        Ok(self.store.put_meta(&offer_key(task_id), &Value::Null)?)
+        Ok(self.store.put_meta(&offer_key(task_id), &json!(true))?)
     }
 
     /// Follows the answers to offers: the runner's word that the agent has a message, and the
@@ -180,7 +208,8 @@ impl<S: ThreadStore> ThreadCore<S> {
                 let Some(task) = found else {
                     return Ok(());
                 };
-                self.drop_offer(&task.task_id)?;
+                let key = offer_key(&task.task_id);
+                self.store.put_meta(&key, &Value::Null)?;
                 self.store.put_task(&TaskRecord {
                     status: TaskStatus::Finished,
                     // Like a started task, it keeps no raw words (M2-008g).
@@ -239,7 +268,7 @@ impl<S: ThreadStore> ThreadCore<S> {
                     op: PatchOpKind::Replace,
                     path: format!("/pending_tasks/{at}"),
                     from: None,
-                    value: Some(pending_entry(task, self.is_offered(&task.task_id)?)),
+                    value: Some(self.pending_entry(task)?),
                 });
             }
         }

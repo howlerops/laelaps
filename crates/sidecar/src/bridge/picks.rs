@@ -10,6 +10,9 @@
 //! asked, and each session the bridge attaches later (after a restart or a wake) is put in them
 //! again, because an agent may forget them with its process. A workspace that was made to ask
 //! again never comes back answering for itself.
+//!
+//! **An agent with its own mode names** has none called `default`. The mode its session began in is
+//! kept as well, so that a person can always go back to it.
 
 use std::io;
 use std::path::Path;
@@ -28,6 +31,9 @@ pub const ASKS: &str = "default";
 pub struct Picks {
     /// The session mode, when one was picked.
     pub mode: Option<String>,
+    /// The mode the thread's agent began in, when it has no mode called [`ASKS`] (OpenCode's
+    /// `build`). It is the one to come back to, whatever the machine allows by name.
+    pub home: Option<String>,
     /// Config options by id with their value, oldest pick first.
     pub options: Vec<(String, Value)>,
 }

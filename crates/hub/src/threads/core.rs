@@ -1977,7 +1977,7 @@ impl<S: ThreadStore> ThreadCore<S> {
         self.store
             .tasks_with_status(TaskStatus::Pending)?
             .iter()
-            .map(|task| Ok(pending_entry(task, self.is_offered(&task.task_id)?)))
+            .map(|task| self.pending_entry(task))
             .collect()
     }
 
@@ -1995,7 +1995,7 @@ impl<S: ThreadStore> ThreadCore<S> {
             }
             Some(state) => {
                 let patch = if state.get("pending_tasks").is_some_and(Value::is_array) {
-                    patch_add("/pending_tasks/-", pending_entry(task, false))
+                    patch_add("/pending_tasks/-", self.pending_entry(task)?)
                 } else {
                     patch_add("/pending_tasks", Value::Array(self.pending_entries()?))
                 };
@@ -2535,15 +2535,6 @@ fn preview_of(parts: &[ContentPart]) -> String {
 }
 
 /// One of `/pending_tasks`. `sending`: it is on its way to the agent that works ([`steer`]).
-fn pending_entry(task: &TaskRecord, sending: bool) -> Value {
-    let mut entry =
-        json!({ "task_id": task.task_id, "preview": task.preview, "author": task.author });
-    if sending {
-        entry["sending"] = json!(true);
-    }
-    entry
-}
-
 fn patch_add(path: &str, value: Value) -> PatchOp {
     PatchOp {
         op: PatchOpKind::Add,

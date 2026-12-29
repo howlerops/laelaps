@@ -11,7 +11,7 @@ import { type Pick, pickBody, picksOf, pickWords } from "../picks";
 /** How long a change may take before the panel says that it has not come through. */
 const WAIT_MS = 15_000;
 
-export function Picks(props: { threadId: string; session: unknown; /** The agent can hear of a change now. */ awake: boolean; agent: string }) {
+export function Picks(props: { threadId: string; session: unknown; /** The agent can hear of a change now. */ awake: boolean; agent: string; /** Its agent asks another way only from its next turn on (Claude Code). */ atNext?: boolean }) {
   const open = signal(false);
   const note = signal("");
   /** The change on its way: what was pressed, and whether it is late. */
@@ -120,6 +120,9 @@ export function Picks(props: { threadId: string; session: unknown; /** The agent
             </Each>
           </View>
         </Scroll>
+        <If when={props.atNext}>
+          <Text testID="picks-next" class="text-row text-muted-foreground">{`${props.agent} may finish what it is doing now the way it began.`}</Text>
+        </If>
         <If when={note()}>
           <Text testID="picks-note" class="text-row text-muted-foreground">{note()}</Text>
         </If>

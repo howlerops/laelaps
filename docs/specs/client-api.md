@@ -276,7 +276,9 @@ is dropped. Each link is stored once (`task_links`, keyed by org, thread and url
 - A task is running → 202 `{ "task_id": "tk_01JBX5", "status": "pending", "position": 1 }`. The
   hub appends `StateDelta{thread}` adding the task to `/pending_tasks`. When the running task
   ends, the hub starts the next pending task (UserMessage + `prompt` command) in order.
-- With `"now": true`, a message that has to wait is also offered to the agent that works (tunnel.md
+- `"now"`, `true` or `false`, says that the agent may read the message while it works on another
+  task; its entry in `/pending_tasks` then has `"now": true` until it goes. With `true`, a message
+  that has to wait is at once offered to the agent that works (tunnel.md
   §3.5 `steer`): 202 with `"sending": true`, and its entry in `/pending_tasks` has `"sending": true`.
   It stays pending until the agent has it: then the entry goes and `Custom{steer_delivered}` carries
   the message. When the agent does not take it, or its task ends first, `sending` goes and the
@@ -295,7 +297,7 @@ emitted), or 409 `task_started` if it already started (then use cancel), or 409 
 
 **`POST /v1/threads/{thread_id}/pending/{task_id}/now`** → 202 `{ "task_id", "status": "sending" }`:
 offers a waiting message to the agent now, whatever waits before it; again is the same answer. 400
-for a message with files or a `/command`, 409 `not_working` when no task can take it (none runs, or
+for one sent without `now`, with files or as a `/command`, 409 `not_working` when no task can take it (none runs, or
 it is being stopped), 409 `task_started` when it does not wait any more. Same role as a prompt.
 
 ### 5.4 Interrupts

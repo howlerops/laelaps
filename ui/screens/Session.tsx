@@ -156,10 +156,11 @@ export function Session(props: { id: string }) {
     // Into the outbox first: the message survives going offline and a restart, and every retry
     // carries the same Idempotency-Key.
     const message = newId("msg");
-    const entry = await enqueue(props.id, { task_id: newId("tk"), message_id: message, parts, ...(can("steers") && online() ? { now: true } : {}) }, preview);
+    const entry = await enqueue(props.id, { task_id: newId("tk"), message_id: message, parts, now: can("steers") && online() }, preview);
     noted.set("");
     sendNote.set("Sending…");
-    const outcome = (await flushOutbox()).get(entry.key);
+    // One that was already going when this was queued did not have it.
+    const outcome = (await flushOutbox()).get(entry.key) ?? (await flushOutbox()).get(entry.key);
     if (outcome?.state === "sent") {
       const reply = outcome.reply;
       // Over once the conversation shows the message, which may be before this line.
@@ -167,7 +168,10 @@ export function Session(props: { id: string }) {
       // One on its way to the agent, or waiting, has a line of its own above the box.
       sendNote.set(reply?.sending ? "" : reply?.status === "pending" ? `Queued (${reply.position ?? 1} ahead).` : "Sent.");
     } else if (outcome?.state === "failed") sendNote.set(`That didn't go through (${outcome.status}).`);
-    else sendNote.set("Waiting to send. It goes as soon as you are back online.");
+    else {
+      noted.set(message);
+      sendNote.set("Waiting to send. It goes as soon as you are back online.");
+    }
   };
   const send = async () => {
     const text = draft().trim();
@@ -668,7 +672,7 @@ export function Session(props: { id: string }) {
                 state={task().sending ? `${agent()} gets it at its next step` : "Queued"}
               >
                 <If when={!task().sending}>
-                  <If when={model().task !== null && can("steers")}>
+                  <If when={task().now && model().task !== null && online()}>
                     <Button testID={`now-${task().task_id}`} variant="ghost" size="sm" label="Send now" onPress={() => void sendNow(task().task_id)} />
                   </If>
                   <Button testID={`remove-${task().task_id}`} variant="ghost" size="sm" label="Remove" onPress={() => void removePending(task().task_id)} />
@@ -736,7 +740,7 @@ export function Session(props: { id: string }) {
             </If>
             <View class="flex-1" />
             <If when={can("picks")}>
-              <Picks threadId={props.id} session={model().states.session} awake={online()} agent={agent()} />
+              <Picks threadId={props.id} session={model().states.session} awake={online()} agent={agent()} atNext={row()?.agent === "claude-code" && model().task !== null} />
             </If>
             {() =>
               model().task !== null ? (

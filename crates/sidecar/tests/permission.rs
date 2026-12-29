@@ -965,6 +965,7 @@ async fn a_picked_mode_and_options_hold_for_a_session_attached_after_a_restart()
     let file = kept.path().join("picks.json");
     let picks = sidecar::bridge::Picks {
         mode: Some("default".into()),
+        home: None,
         options: vec![
             ("model".into(), json!("gone")),
             ("effort".into(), json!("high")),
@@ -1072,6 +1073,44 @@ async fn a_mode_looser_than_the_machine_allows_is_refused_however_it_is_named() 
     h.feed.send(serde_json::from_value(wire).expect("command"));
     assert!(h.failure().await.message.contains("does not allow"));
     // The question that was open is still the person's.
+    let question = interrupt_of(&asked);
+    h.answer(
+        &question.interrupt_id,
+        selected("allow_once"),
+        selected_resolved("allow_once"),
+    );
+    h.until(is_success).await;
+    h.finish().await;
+}
+
+#[tokio::test]
+async fn an_agent_with_mode_names_of_its_own_can_always_go_back_to_the_one_it_began_in() {
+    let mut own = script(vec![
+        permission_step("call_1", "allow_once"),
+        json!({ "text": "Done." }),
+    ]);
+    own["modes"] = json!({ "currentModeId": "build", "availableModes": [
+        { "id": "build", "name": "Build" }, { "id": "plan", "name": "Plan" },
+        { "id": "free", "name": "Free" } ] });
+    let mut h = Harness::start_with(own, |config| {
+        config.allowed_modes = Some(vec!["default".into(), "plan".into()]);
+    })
+    .await;
+    h.prompt();
+    let asked = h.paused().await;
+    pick(&h, "plan");
+    assert_eq!(
+        shown_mode(&h.until(tells_mode).await).as_deref(),
+        Some("plan")
+    );
+    // Another of its modes may be looser than the machine: that one is refused.
+    pick(&h, "free");
+    assert!(h.failure().await.message.contains("does not allow"));
+    pick(&h, "build");
+    assert_eq!(
+        shown_mode(&h.until(tells_mode).await).as_deref(),
+        Some("build")
+    );
     let question = interrupt_of(&asked);
     h.answer(
         &question.interrupt_id,

@@ -81,7 +81,7 @@ export type Transcript = {
 export const empty = (idea = false): Transcript => ({ idea, lastSeq: 0, items: [], states: {}, task: null });
 
 /** A task waiting behind the running one (`thread.pending_tasks`, turn-event.md §5). */
-export type PendingTask = { task_id: string; preview?: string; /** On its way to the agent that works. */ sending?: boolean };
+export type PendingTask = { task_id: string; preview?: string; /** On its way to the agent that works. */ sending?: boolean; /** It may be sent there now. */ now?: boolean };
 
 export function pendingTasks(t: Transcript): PendingTask[] {
   const thread = t.states.thread as { pending_tasks?: unknown } | undefined;
