@@ -22,6 +22,7 @@ import { Answers } from "./Answers";
 import { Approval, detailOf } from "./Approval";
 import { type Draft, Editor, StartedWith, taskContext, TaskSuggestions } from "./Context";
 import { AppCard } from "./AppCard";
+import { PullCards } from "./PullCards";
 import { copyName, mayCopy, openCopy, openTaskLike } from "./draft";
 import { AttachButtons, FileChips } from "./Files";
 import { ModFooter, ModHeaderActions } from "./Mods";
@@ -588,17 +589,7 @@ export function Session(props: { id: string }) {
                 </View>
               </If>
               <AppCard thread={props.id} running={model().task !== null} />
-              <Each of={links()} key={(l) => l.url}>
-                {(l) => (
-                  <View testID={`pr-${l().number ?? l().url}`} class="flex-row items-center gap-3 rounded-md bg-raised py-3 pl-4 pr-3">
-                    <View class="flex-1 gap-0.5">
-                      <Text class="text-body font-medium text-foreground max-wide:text-input">{prName(l())}</Text>
-                      <Text class="text-row text-muted-foreground truncate">{l().repo ?? l().url}</Text>
-                    </View>
-                    <Button testID={`pr-open-${l().number ?? l().url}`} variant="primary" size="sm" label="Review on GitHub" onPress={() => openLink(l())} />
-                  </View>
-                )}
-              </Each>
+              <PullCards thread={props.id} links={links()} running={model().task !== null} onOpen={openLink} />
               <TaskSuggestions data={context.data()} onEdit={(d) => drafting.set(d)} onChanged={() => void context.load()} />
               <If when={blank() && connecting()}>
                 <OnTheTrail testID="opening" text={connection() === "Connecting…" ? "Opening this task" : "Trying to reach this task again"} />

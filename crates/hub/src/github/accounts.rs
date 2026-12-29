@@ -58,7 +58,7 @@ fn db_failure(error: DbError) -> ApiError {
     ApiError::internal(format!("github accounts: {error}"))
 }
 
-fn upstream(message: impl Into<String>) -> ApiError {
+pub(super) fn upstream(message: impl Into<String>) -> ApiError {
     ApiError::new(502, "upstream_error", message)
 }
 
@@ -113,6 +113,14 @@ impl OauthClient {
 pub enum Call<'a> {
     /// `GET https://api.github.com{path}` with the person's access token.
     Get { path: &'a str, token: &'a str },
+    /// `{method} https://api.github.com{path}` with the person's access token and a JSON body
+    /// (`pulls`, APP-005).
+    Change {
+        method: &'static str,
+        path: &'a str,
+        token: &'a str,
+        body: &'a Value,
+    },
     /// `POST https://github.com/login/oauth/access_token` (form [`Call::refresh_form`],
     /// `Accept: application/json`).
     Refresh {
@@ -131,6 +139,11 @@ impl fmt::Debug for Call<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Get { path, .. } => f.debug_struct("Get").field("path", path).finish(),
+            Self::Change { method, path, .. } => f
+                .debug_struct("Change")
+                .field("method", method)
+                .field("path", path)
+                .finish(),
             Self::Refresh { client, .. } => {
                 f.debug_struct("Refresh").field("client", client).finish()
             }
@@ -618,10 +631,21 @@ impl<D: Db, H: AccountsHttp> Linked<'_, D, H> {
 
     /// `GET path` as `account`, with a fresh token; `None` when the account has none (it then
     /// needs a reconnect). A `401` forgets the tokens.
-    async fn get(
+    pub(super) async fn get(
         &self,
         account: &Account,
         path: &str,
+        now_ms: i64,
+    ) -> Result<Option<GithubResponse>, ApiError> {
+        self.call(account, ("GET", path, &Value::Null), now_ms)
+            .await
+    }
+
+    /// [`Linked::get`], for any method: `(method, path, JSON body)`.
+    pub(super) async fn call(
+        &self,
+        account: &Account,
+        (method, path, body): (&'static str, &str, &Value),
         now_ms: i64,
     ) -> Result<Option<GithubResponse>, ApiError> {
         let token = match self.token(account, now_ms).await? {
@@ -631,9 +655,18 @@ impl<D: Db, H: AccountsHttp> Linked<'_, D, H> {
         };
         let answer = self
             .http
-            .send(Call::Get {
-                path,
-                token: &token,
+            .send(if method == "GET" {
+                Call::Get {
+                    path,
+                    token: &token,
+                }
+            } else {
+                Call::Change {
+                    method,
+                    path,
+                    token: &token,
+                    body,
+                }
             })
             .await
             .map_err(|_| upstream("GitHub could not be reached"))?;

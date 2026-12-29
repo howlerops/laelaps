@@ -4,6 +4,7 @@
 import { openUrl } from "nsh";
 import { ApiError, request } from "./hub";
 import type { Person } from "./ideas";
+import { sentence } from "./pulls";
 
 export type AppView = { id: string; number: number; title: string; files: number; bytes: number; commit: string | null; changed: boolean; by: Person; created_at_ms: number };
 
@@ -43,8 +44,7 @@ export const isThere = (live: LiveApp | null) => live?.state === "live" || live?
 /** What went wrong with one of these presses, in words. */
 export function liveFailure(error: unknown): string {
   if (error instanceof ApiError && ["private", "changed", "busy", "already_live", "no_name", "cloudflare", "nothing_before", "not_live"].includes(error.code)) {
-    const words = error.message.trim();
-    return `${words.charAt(0).toUpperCase()}${words.slice(1)}${/[.!?]$/.test(words) ? "" : "."}`;
+    return sentence(error.message);
   }
   if (error instanceof ApiError && error.status === 403) return "You can look at this Laelaps, but not put apps live.";
   if (error instanceof ApiError && error.status === 404) return "This version isn't kept any more. Ask for it again in the task.";

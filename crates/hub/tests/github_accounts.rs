@@ -376,6 +376,7 @@ impl AccountsHttp for FakeGithub {
                     },
                 }
             }
+            Call::Change { .. } => panic!("nothing here changes a repo"),
             Call::Refresh {
                 client,
                 refresh_token,

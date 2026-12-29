@@ -75,6 +75,9 @@ pub fn routes() -> Router<AppState> {
         )
         // A thread's links, its pull requests (M6-001, `github`).
         .route("/v1/threads/{thread_id}/links", any(forward))
+        // How they stand on GitHub, and merging one (APP-005, `github::pulls`).
+        .route("/v1/threads/{thread_id}/pulls", any(forward))
+        .route("/v1/threads/{thread_id}/pulls/merge", any(forward))
         // The apps a task shows (APP-003, `apps`), from the desk Worker.
         .route("/v1/threads/{thread_id}/apps", any(forward_desk))
         .route("/v1/apps/{*rest}", any(forward_desk))

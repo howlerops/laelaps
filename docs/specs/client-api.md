@@ -251,7 +251,23 @@ and links the others. The runner's `repos/prs.json` records each repo's result. 
 link only when its repo is one of the workspace's repos (the workspace whose sandbox machine
 hosts the thread) and its url is exactly `https://github.com/<repo>/pull/<number>`; anything else
 is dropped. Each link is stored once (`task_links`, keyed by org, thread and url) and sends one
-`pr_opened` push (§5.8); a repeated event sends nothing. Nothing is merged, approved or deleted.
+`pr_opened` push (§5.8); a repeated event sends nothing. The runner merges, approves and deletes nothing.
+
+### 5.2e A task's pull requests, and merging one (APP-005)
+
+Both ask GitHub with the **caller's own** connected accounts (§5.18), never with the app's access: what
+GitHub would not let that person see or merge is not seen or merged here. Served by the A2A Worker.
+
+- **`GET /v1/threads/{thread_id}/pulls`** (viewer) → `{pulls}`, one for each link of §5.2d (at most ten):
+  `{repo, number, title, state, head, into, files, added, removed, checks, can_merge, stop}`. `state` is
+  `open`, `merged`, `closed` or `unseen` (none of the caller's accounts reaches it, or GitHub did not answer).
+  `checks` is `none`, `running`, `passed`, `failed` or `hidden` (GitHub does not show them to this account).
+  `stop` is `null`, or why it can't be merged now: `{code, words}` with `no_access`, `conflicts`,
+  `checks_failed`, `checks_running`, `blocked` (the repo's own rules), `closed` or `merged`.
+- **`POST /v1/threads/{thread_id}/pulls/merge`** `{repo, number, head}` (member) → the same object, merged.
+  `head` is the commit the person saw: `409 changed` when the task pushed since. A `stop` is `409` with its
+  code. The draft mark is taken off first; the merge is a squash where the repo allows one, else a merge
+  commit, else a rebase. The branch stays. Audited as `pull.merge`, also when GitHub refused.
 
 ### 5.3 Prompts and pending tasks
 

@@ -11723,3 +11723,33 @@ items:
       - 'bash scripts/hub-test.sh apps'
       - 'cd ui && nsh test tests/app-card.test.tsx'
     evidence: 'CI of the pull request, against a stand-in for Cloudflare. The first real one waits for the apps'' account.'
+
+  - id: APP-005
+    title: 'Merge it: a task''s pull request is merged from the task, so nobody has to go to GitHub'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M6-001c]
+    paths:
+      - 'crates/hub/src/github/pulls.rs'
+      - 'crates/hub/src/github/pulls_tests.rs'
+      - 'crates/hub/src/github/accounts.rs'
+      - 'crates/hub/src/github/accounts_routes.rs'
+      - 'crates/hub/src/a2a/forward.rs'
+      - 'ui/pulls.ts'
+      - 'ui/screens/PullCards.tsx'
+      - 'ui/screens/Session.tsx'
+      - 'ui/tests/pull-cards.test.tsx'
+      - 'docs/specs/client-api.md'
+    acceptance:
+      - 'A task''s pull request says how it stands: its checks, conflicts, or the repo''s own rules, in words'
+      - 'One press and a yes merge it with the person''s own GitHub account, at the commit they saw; the draft mark is taken off first'
+      - 'What GitHub would not let that person merge is not merged here, and only pull requests the task opened are'
+      - 'Without an answer from GitHub it is its name and the way there, as before'
+    verify:
+      - 'cargo test -p hub --lib github::pulls'
+      - 'cd ui && nsh test tests/pull-cards.test.tsx'
+    evidence: 'CI of the pull request, against a stand-in for GitHub.'
