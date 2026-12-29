@@ -55,7 +55,7 @@ pub struct Harness {
 ///   checked 2026-12-15 (M7-001): `protocolVersion: 1`, loadSession, session list/fork/resume/
 ///   close, MCP http+sse. It is first in the table, so `sm` picks it by default where it is
 ///   installed and Teumi is not (plan rev 7, D1; Teumi first since M4-009f, [`default_found`]).
-/// - teumi (M4-009a): native `teumi acp` (Teumi 0.1.20, the `teumi` binary of the release's
+/// - teumi (M4-009a): native `teumi acp` (Teumi 0.1.21, the `teumi` binary of the release's
 ///   `teumi-x86_64-unknown-linux-gnu.tar.gz`; howlerops/teumi crates/teumi-cli `Command::Acp`,
 ///   "Agent Client Protocol server for editors: JSON-RPC over stdio"), checked against the hub by
 ///   crates/hub/tests/context_teumi.rs. It takes the session's MCP servers since 0.1.16, and
@@ -503,8 +503,14 @@ pub fn spawn_command_with(mode: HostMode, found: &Found, cwd: &Path, keys: EdgeK
             let mut cmd = Command::new("sudo");
             cmd.args(["-n", "-E", "-H", "-u", crate::host::HARNESS_USER, "--"])
                 .arg("/usr/bin/env")
-                .arg(format!("PATH={HARNESS_PATH}"))
-                .arg(&program)
+                .arg(format!("PATH={HARNESS_PATH}"));
+            // Dec 29: Teumi 0.1.21 no longer ends a message at 2,000,000 tokens; `sm teumi-limit`
+            // keeps that limit for cloud tasks, or the person's own lower one (crate::teumi_limit).
+            if found.harness == "teumi" {
+                let sm = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("sm"));
+                cmd.arg(sm).args(["teumi-limit", "--"]);
+            }
+            cmd.arg(&program)
                 .args(&args)
                 .env_remove(crate::host::MACHINE_CREDENTIAL_ENV)
                 .env("CLAUDE_CONFIG_DIR", config_dir)
