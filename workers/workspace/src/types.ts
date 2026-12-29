@@ -223,6 +223,28 @@ export const MAX_SLEEP_AFTER_MS = 24 * 3_600_000;
 export const SLEEP_RETRY_MS = 60_000;
 
 /**
+ * How long Cloudflare keeps a container up after its Durable Object goes quiet
+ * (`ctx.container.setInactivityTimeout`, Dec 29). Without it the container stops shortly after
+ * the DO does, before the sleep alarm can back anything up; the DO's own alarm, not this
+ * timeout, is what puts a workspace to sleep. The runtime takes at most 6 hours.
+ */
+export const KEEP_MAX_MS = 6 * 3_600_000;
+/** Past the sleep time, how long the container stays up for a late or retried sleep alarm. */
+export const KEEP_MARGIN_MS = 15 * 60_000;
+/**
+ * While a container runs, the DO's alarm comes at least this often. A deploy restarts the DO,
+ * which then has no inactivity timeout until it runs again; the alarm makes it run again soon and
+ * set the timeout, so a deploy does not stop the awake workspaces (Dec 29).
+ */
+export const KEEP_CHECK_MS = 30_000;
+
+/** The inactivity timeout for a workspace that sleeps after `sleepAfterMs` (0: never). */
+export function keepFor(sleepAfterMs: number | undefined): number {
+  if (!sleepAfterMs) return KEEP_MAX_MS;
+  return Math.min(KEEP_MAX_MS, sleepAfterMs + KEEP_MARGIN_MS);
+}
+
+/**
  * Run on a wake after the restores (Dec 27): whatever a restore left owned by another user goes
  * back to its user, so the runner reads its state and the agent its own (a Teumi that cannot
  * read /home/harness/.config/teumi never starts, and the message for it waited with no answer).
@@ -243,7 +265,9 @@ export type SleepEventKind =
   | "wake_start"
   | "wake_restore"
   | "wake_owners"
-  | "wake_ready";
+  | "wake_ready"
+  /** The container had stopped on its own (no sleep, no stop): the DO made it a sleep (Dec 29). */
+  | "lost";
 export interface SleepEvent {
   event: SleepEventKind;
   at: number;

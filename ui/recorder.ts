@@ -7,11 +7,13 @@ import { ApiError, request } from "./hub";
 import { fileFailure, type IdeaFile, uploadsOf } from "./ideaFiles";
 import { newKey, talkTitle } from "./ideas";
 import { stopHearing } from "./moments";
+import { landed } from "./talking";
 import { type Begun, pace, patient, uploadAt } from "./uploads";
 
 /** What the page shows of the recording. `level` is how loud it is, 0 to 1; `quiet`: the browser gets no
- * sound; `waiting`: no connection, and the sound is kept here meanwhile. */
-export type Recording = { idea: string; state: "on" | "saving"; seconds: number; level: number | null; quiet: boolean; waiting: boolean };
+ * sound; `waiting`: no connection, and the sound is kept here meanwhile; `talk`: it goes to Teumi after
+ * (talking.ts). */
+export type Recording = { idea: string; state: "on" | "saving"; seconds: number; level: number | null; quiet: boolean; waiting: boolean; talk: boolean };
 type Look = { size: number; seconds: number; level: number | null; quiet: boolean; ended: boolean; why: string | null; url: string | null; head?: string | null };
 
 /** The one recording of this page, or null. */
@@ -57,7 +59,7 @@ export function recorderHidden(idea: string) {
 }
 
 /** A recording that ended and could not be saved. All of it is still on this page. */
-export type Unsaved = { idea: string; id: string; name: string; type: string; key: string };
+export type Unsaved = { idea: string; id: string; name: string; type: string; key: string; talk: boolean };
 /** With what to say about it. */
 export const unsaved = signal<(Unsaved & { text: string }) | null>(null);
 let asking = false;
@@ -65,8 +67,8 @@ let asking = false;
 /** A recording can start here now: something records, none is going on, and none waits to be saved. */
 export const canRecord = (id: string) => !!records() && !recording() && unsaved()?.idea !== id;
 
-/** Asks for the microphone and records until [`stopRecording`]. */
-export async function startRecording(idea: string): Promise<void> {
+/** Asks for the microphone and records until [`stopRecording`]. With `talk`, what was said goes to Teumi. */
+export async function startRecording(idea: string, talk = false): Promise<void> {
   if (asking || untracked(recording)) return;
   if (untracked(unsaved)) return recorderNote.set({ idea, text: "Your last recording, on another idea, isn't saved yet. Go back there and save it first." });
   asking = true;
@@ -77,12 +79,12 @@ export async function startRecording(idea: string): Promise<void> {
   if (got.error !== undefined) return recorderNote.set({ idea, text: REFUSED[got.error] ?? "This browser could not start recording." });
   // The person went elsewhere while the browser asked them: nothing there would show that it listens.
   if (open !== idea) return void (await close(got.id));
-  recording.set({ idea, state: "on", seconds: 0, level: 0, quiet: false, waiting: false });
+  recording.set({ idea, state: "on", seconds: 0, level: 0, quiet: false, waiting: false, talk });
   stop = async () => {
     show({ state: "saving" });
     await host.call("record.stop", { id: got.id }, { timeout: 0 });
   };
-  await bring({ idea, id: got.id, name: nameOfTalk(got.type), type: got.type.split(";")[0], key: newKey() });
+  await bring({ idea, id: got.id, name: nameOfTalk(got.type), type: got.type.split(";")[0], key: newKey(), talk });
 }
 
 /** Saves a recording, while it goes on and after. */
@@ -96,8 +98,10 @@ async function bring(what: Unsaved): Promise<void> {
   try {
     const { file, why } = await save(what);
     text = CUT[why ?? ""] ?? "";
-    if (file) await uploadsOf(idea).arrived(file);
-    else text = "Nothing was recorded.";
+    if (file) {
+      const now = await uploadsOf(idea).arrived(file);
+      if (what.talk) landed(idea, now);
+    } else text = "Nothing was recorded.";
     await close(id);
   } catch (error) {
     await host.call("record.stop", { id }, { timeout: 0 }).catch(() => {});
@@ -115,7 +119,7 @@ export async function saveAgain(): Promise<void> {
   if (!what) return;
   unsaved.set(null);
   recorderNote.set({ idea: what.idea, text: "" });
-  recording.set({ idea: what.idea, state: "saving", seconds: 0, level: null, quiet: false, waiting: false });
+  recording.set({ idea: what.idea, state: "saving", seconds: 0, level: null, quiet: false, waiting: false, talk: what.talk });
   await bring(what);
 }
 

@@ -1166,28 +1166,31 @@ pub(super) fn parts(sent: &(&'static str, String, Value)) -> (String, String) {
     (part(0), part(1))
 }
 
+/// A file on the idea, by its name; answers its id.
+fn add_file(
+    w: &World,
+    blobs: &crate::attachments::store::MemoryBlobs,
+    name: &str,
+    mime: &str,
+) -> String {
+    let file = files::Upload {
+        name,
+        mime_type: mime,
+        bytes: b"bytes".to_vec(),
+    };
+    let writer = writer(&w.db, &w.ann, T0);
+    let links = links().expect("links");
+    let key = crate::auth::token::hash_token(name);
+    let made = block_on(writer.add_file(blobs, &links, &w.idea, Some(&key), file));
+    made.expect("add")["id"].as_str().expect("id").to_owned()
+}
+
 #[test]
 fn a_question_takes_the_files_that_were_picked_and_no_others() {
     let w = World::new();
     let tasks = Tasks::default();
     let blobs = crate::attachments::store::MemoryBlobs::new();
-    let add = |name: &str, mime: &str| {
-        let file = files::Upload {
-            name,
-            mime_type: mime,
-            bytes: b"bytes".to_vec(),
-        };
-        let writer = writer(&w.db, &w.ann, T0);
-        let links = links().expect("links");
-        let made = block_on(writer.add_file(
-            &blobs,
-            &links,
-            &w.idea,
-            Some(&crate::auth::token::hash_token(name)),
-            file,
-        ));
-        made.expect("add")["id"].as_str().expect("id").to_owned()
-    };
+    let add = |name: &str, mime: &str| add_file(&w, &blobs, name, mime);
     let (plan, memo) = (
         add("plan.pdf", "application/pdf"),
         add("memo.m4a", "audio/mp4"),
@@ -1221,9 +1224,13 @@ fn a_question_takes_the_files_that_were_picked_and_no_others() {
     serde_json::from_value::<Vec<protocol::tunnel::ContentPart>>(sent_parts.clone())
         .expect("parts");
     let (_, added) = parts(&sent[0]);
-    assert!(added.contains(
-        "Files on the idea, the newest first: \"Our \\\"shed\\\".jpg\", \"memo.m4a\", \"plan.pdf\"."
-    ));
+    assert!(
+        added.contains(
+            "Files on the idea, the newest first: \"Our \\\"shed\\\".jpg\", \"plan.pdf\"."
+        )
+    );
+    // It asks for none that nobody can give it.
+    assert!(added.contains("that you can't open, and nobody can give you: \"memo.m4a\"."));
     assert!(added.contains("with this question: \"Our \\\"shed\\\".jpg\", \"plan.pdf\"."));
 
     // The next question goes without them, and the agent knows how to ask for one.
@@ -1252,6 +1259,79 @@ fn a_question_takes_the_files_that_were_picked_and_no_others() {
     let old = ask(&w, &tasks, &w.ann, "idk_4", read).expect_err("old");
     assert_eq!(old.code, "old_runner");
     assert!(tasks.take().is_empty());
+}
+
+#[test]
+fn a_page_to_be_drafted_comes_with_the_files_that_are_there() {
+    let w = World::new();
+    let tasks = Tasks::default();
+    computer(&w, &w.ann, "mch_1", "online", "\"teumi\"");
+    let blobs = crate::attachments::store::MemoryBlobs::new();
+    for (name, mime) in [
+        ("old.pdf", "application/pdf"),
+        ("a.txt", "text/plain"),
+        ("b.png", "image/png"),
+        ("memo.m4a", "audio/mp4"),
+        ("c.csv", "text/csv"),
+    ] {
+        add_file(&w, &blobs, name, mime);
+    }
+    for (key, body, names) in [
+        (
+            "idk_1",
+            json!({ "text": "Draft the page for me", "start": true }),
+            vec!["c.csv", "b.png", "a.txt"],
+        ),
+        (
+            "idk_2",
+            json!({ "text": "Write the rest for me", "draft": "page" }),
+            vec!["c.csv", "b.png", "a.txt"],
+        ),
+        ("idk_3", json!({ "text": "Who is it for?" }), vec![]),
+        (
+            "idk_4",
+            json!({ "text": "Interview me", "draft": "interview" }),
+            vec![],
+        ),
+    ] {
+        ask(&w, &tasks, &w.ann, key, body).expect("ask");
+        let sent = tasks.take();
+        let prompt = match sent[0].0 {
+            "create" => &sent[0].2["prompt"],
+            _ => &sent[0].2,
+        };
+        let given = prompt["parts"].as_array().expect("parts").iter();
+        let given: Vec<&str> = given.filter_map(|part| part["name"].as_str()).collect();
+        assert_eq!(given, names, "{key}");
+    }
+}
+
+#[test]
+fn after_a_question_that_failed_the_agent_hears_the_beginning_again() {
+    let w = World::new();
+    let tasks = Tasks::default();
+    computer(&w, &w.ann, "mch_1", "online", "\"teumi\"");
+    let next = |key: &str| {
+        ask(&w, &tasks, &w.ann, key, json!({ "text": "And now?" })).expect("ask");
+        let sent = tasks.take();
+        (sent[0].1.clone(), parts(&sent[0]).1)
+    };
+    let (thread, first) = next("idk_1");
+    let beginning = "You are helping";
+    assert!(first.contains(beginning) && first.contains("It makes apps."));
+    w.db.exec(&format!(
+        "INSERT INTO tasks (id, org_id, thread_id, status) \
+         SELECT 'tsk_1', org_id, '{thread}', 'done' FROM ideas LIMIT 1"
+    ));
+    let (same, later) = next("idk_2");
+    assert_eq!(same, thread);
+    assert!(!later.contains(beginning) && later.contains("has not changed"));
+    for status in ["failed", "cancelled"] {
+        w.db.exec(&format!("UPDATE tasks SET status = '{status}'"));
+        let (same, again) = next(&format!("idk_{status}"));
+        assert_eq!(same, thread, "it stays one conversation");
+        assert!(again.contains(beginning) && again.contains("It makes apps."));
+    }
 }
 
 #[test]
@@ -1713,6 +1793,47 @@ fn pressing_split_asks_for_the_thoughts_of_that_talk() {
     );
     let none = ask(&w, &tasks, &w.ann, "idk_2", json!({ "split": "idt_no" }));
     assert_eq!(none.expect_err("no such talk").status, 404);
+}
+
+/// IDEA-019: what was said out loud is the question, and Teumi hears that it was said.
+#[test]
+fn what_was_said_out_loud_is_the_question_itself() {
+    let w = World::new();
+    let tasks = Tasks::default();
+    computer(&w, &w.ann, "mch_1", "online", "\"teumi\"");
+    let short = split(&w, "Make it for two. No, for three.");
+    let sent = ask(&w, &tasks, &w.ann, "idk_1", json!({ "talk": short })).expect("ask");
+    let (question, along) = parts(&tasks.take()[0]);
+    assert_eq!(question, "Make it for two. No, for three.");
+    // The app has not seen the words: it hears them from here.
+    assert_eq!(sent["text"], question);
+    for said in ["Talk button", &short, "the question above", ask::ASKING] {
+        assert!(along.contains(said), "{said}: {along}");
+    }
+    // One that is too long to stand in the conversation is named there, and read.
+    let long = said("Call", &"We could do that too. ".repeat(500));
+    let long = block_on(writer(&w.db, &w.ann, T0).add_talk(&w.idea, Some("idk_long"), &long));
+    let long = long.expect("talk")["id"].clone();
+    ask(&w, &tasks, &w.ann, "idk_2", json!({ "talk": long })).expect("ask");
+    let (question, along) = parts(&tasks.take()[0]);
+    assert_eq!(question, "What I just said, in \"Call\"");
+    assert!(
+        along.contains("read all of it with idea_read_talk before"),
+        "{along}"
+    );
+    let none = ask(&w, &tasks, &w.ann, "idk_3", json!({ "talk": "idt_no" }));
+    assert_eq!(none.expect_err("no such talk").status, 404);
+    // A typed question says nothing of it.
+    let typed = ask(
+        &w,
+        &tasks,
+        &w.ann,
+        "idk_4",
+        json!({ "text": "Who is it for?" }),
+    )
+    .expect("ask");
+    assert!(typed.get("text").is_none());
+    assert!(!parts(&tasks.take()[0]).1.contains("Talk button"));
 }
 
 // ---- sketches (IDEA-026, IDEA-027) ------------------------------------------------------------------

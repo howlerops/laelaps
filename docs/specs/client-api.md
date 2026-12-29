@@ -149,7 +149,7 @@ ids (so an offline client can render its own message before the hub answers); th
 them when absent. Threads started on the runner itself (TUI, `/rc`) appear through tunnel
 `thread_open` instead; clients learn about them from `GET /v1/threads`.
 
-**`GET /v1/threads?machine_id=&status=&agent=&workspace=&q=&archived=&detached=&cursor=`** → 200 `{ "threads": [ { "thread_id", "title", "machine_id", "agent", "status": "idle|running|needs_you|done|failed|cancelled", "updated_at", "last_seq", "workspace", "archived", "detached", "pending_interrupts" } ], "next_cursor": null }`
+**`GET /v1/threads?machine_id=&status=&agent=&workspace=&q=&archived=&detached=&cursor=`** → 200 `{ "threads": [ { "thread_id", "title", "machine_id", "agent", "status": "idle|running|needs_you|done|failed|cancelled", "updated_at", "last_seq", "workspace", "archived", "detached", "pending_interrupts", "idea" } ], "next_cursor": null }`
 (the D1 task index; `q` is FTS search, M2-\*).
 
 - `workspace`: the thread's workspace path (the `workspace.path` it was created with), or `null`
@@ -172,6 +172,9 @@ them when absent. Threads started on the runner itself (TUI, `/rc`) appear throu
   `needs_you` rows have entries; every other row has `[]`. The array comes from the index row,
   written in the same upsert as `status`, so it is as fresh as `status` and costs no per-row
   lookup. Answer with `POST /v1/threads/{thread_id}/interrupts/{interrupt_id}` (§5.4).
+- `idea`: only on a task that is the caller's own conversation about an idea (§5.21), `{ "id", "title",
+  "now" }`: the idea's title as it reads now, and whether the idea's page shows this conversation
+  (`true`) or a newer one took its place. A list names the task by the idea and opens the page.
 
 - `status`: `idle` (no task started), `running`,
   `needs_you` (an approval is open), `done` (the last task ended in `RunFinished{success}` and
@@ -1471,7 +1474,7 @@ has the same rights over every idea of the org. Another org's idea is `404`.
 | `POST /v1/ideas/{id}/files/{file_id}/restore` | the file, back; `409 no_room` if the idea has 200 others |
 | `POST /v1/ideas/{id}/files/{file_id}/read` | 202, the file: its recording is being turned into a talk, or is tried again (TALK-003); `409 no_reader` where nothing does that |
 | `GET /v1/ideas/{id}/ask` | `{thread_id, computer, computers, over, cloud}`: the caller's conversation about it (IDEA-005) |
-| `POST /v1/ideas/{id}/ask` `{text, files?, machine_id?, login_from?, replaces?, fresh?, start?}` or `{split: talk_id}` | 202 `{thread_id, task_id, computer}`: the question is with the agent |
+| `POST /v1/ideas/{id}/ask` `{text, files?, machine_id?, login_from?, replaces?, fresh?, start?}` or `{split: talk_id}`, or `{talk: talk_id}` | 202 `{thread_id, task_id, computer, text?}`: the question is with the agent |
 | `GET /v1/ideas/{id}/thoughts` | `{thoughts}`, the newest talk's first, in the order they were said (IDEA-006) |
 | `POST /v1/ideas/{id}/thoughts` `{talk, from, to}` | 201, the thought: the caller keeps sentences `from` to `to`, counted from 1; `409 thought_there` where another one has some of them (IDEA-020) |
 | `DELETE /v1/ideas/{id}/thoughts/{thought_id}` | `{id, deleted: true}` |
@@ -1578,7 +1581,9 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
   time (IDEA-040). `draft` says which part was pressed to be drafted (IDEA-041), and the hub tells the agent how:
   `page` writes the rest of a page that has a start (IDEA-042), `detours` starts one or two, `interview` asks the person one question at a time and puts the answers on the
   page, `files` puts what matters in the files of this question on it; any other value is `400`, and there is
-  none for talks, which are never made up. The agent is told to end a question of its own with a numbered list
+  none for talks, which are never made up. `talk` sends what somebody said out loud (IDEA-019): the words of that talk
+  are the question, or its title when they are over 8,000 characters, and the hub tells the agent that a machine
+  wrote them down and to do and note what they say. The answer has the question in `text`. The agent is told to end a question of its own with a numbered list
   of answers, which the app shows as buttons (`ui/answers.ts`). `fresh` starts a new conversation; so does a question after its task was deleted.
   - **In the cloud** (IDEA-035). With `machine_id: "cloud"` the question goes to the person's cloud
     workspace for ideas, "Ideas" under Task copies, and what follows goes there too. It is theirs alone,
@@ -1602,6 +1607,8 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
     them with `tool_search` when they are not there yet: an agent starts them beside its first answer.
     An agent that still has none answers with one fixed sentence (`ask::NO_TOOLS`), by which the app says
     that nothing was changed and offers to ask the same in a new conversation.
+    What comes with a conversation's first question, and the page, come again after a question that
+    failed or was stopped: the agent may never have had them.
   - What a task was given stays in that task's log until the task is deleted, also when the wording
     it quotes is deleted from the idea.
 - **`files`** are the ids of up to three files on the idea, given to the agent with the question
@@ -1609,7 +1616,9 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
   is gone `404`. They go as `file` parts behind the question, by their signed links, and the person's
   computer gives the agent the words of a PDF page by page, saying which pages have none, and a picture
   in a size it takes. `409 old_runner` when that computer's `laelaps` does not name the feature
-  `reads_files`. The agent is told the names of the idea's files, and opens none by itself.
+  `reads_files`. The agent is told the names of the idea's files, and opens none by itself;
+  those it can't open are named apart, so that it asks for none of them. With `start`, or `draft: "page"`, and
+  no `files`, the newest three that it opens go along: a page is drafted from all that is there.
 - **Thoughts** (IDEA-006): `{id, talk_id, talk_title, words, start, end, said, by, created_at_ms}`. An agent
   picks them by the numbers of the talk's sentences, or a person keeps one (IDEA-020), and the hub copies the
   words, so they are the speaker's to the letter. `start` and `end` are bytes of the talk, and `said` is

@@ -45,7 +45,8 @@ async fn list_inner(env: &worker::Env, req: &Request) -> Result<Value, ApiError>
     let principal = authenticate(&db, authorization, dev_fixtures).await?;
     principal.require(Role::Viewer)?;
 
-    let query = parse_list_query(req.uri().query())?;
+    let mut query = parse_list_query(req.uri().query())?;
+    query.user_id.clone_from(&principal.user_id);
     let rows = list_threads(&db, &principal.org_id, &query, PAGE_SIZE + 1)
         .await
         .map_err(|error| ApiError::internal(format!("tasks: {error}")))?;

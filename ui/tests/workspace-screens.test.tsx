@@ -325,6 +325,15 @@ for (const [size, at] of [["wide", wide], ["phone", phone]] as const) {
   });
 }
 
+test("the same words a second time are a second task, with a name of its own", async () => {
+  const first = { ...copy, workspace_id: "ws_first", name: "fix-the-footer" };
+  const app = await boxOn(wide, { [`GET ${HUB}/v1/workspaces`]: { body: { workspaces: [home, first] } } });
+  await app.type("id:home-prompt", "Fix the footer");
+  await app.press("id:home-start");
+  await app.waitFor("id:standing");
+  expect(sentBody(app)).toEqual({ ...TASK, name: "fix-the-footer-2" });
+});
+
 test("a photo picked in the box shows there and goes with the task", async () => {
   const app = await boxOn(phone, uploads);
   if (!picks(app)) return;

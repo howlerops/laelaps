@@ -12,6 +12,7 @@ import type { SandboxPort } from "./port";
 import { CloudflareSandbox } from "./sandbox";
 import { pumpTerminal } from "./terminal";
 import {
+  KEEP_CHECK_MS,
   RPC_METHODS,
   type BackupRequest,
   type BackupResponse,
@@ -155,7 +156,9 @@ export class WorkspaceDO extends DurableObject<Env> {
         put: <T>(k: string, v: T) => ctx.storage.put(k, v),
       },
       Date.now,
-      { setAlarm: (at: number) => ctx.storage.setAlarm(at) },
+      // While a container runs the alarm comes at least every KEEP_CHECK_MS, so this DO runs again
+      // soon after a deploy restarts it and sets the container's inactivity timeout (Dec 29).
+      { setAlarm: (at: number) => ctx.storage.setAlarm(this.port.running ? Math.min(at, Date.now() + KEEP_CHECK_MS) : at) },
       {
         // This DO's name (`<org>:<workspace>`, as the hub names it) and the way to ask another
         // workspace's DO in this Worker for its login (M4-008c). Only a backup handle comes back.
@@ -172,6 +175,9 @@ export class WorkspaceDO extends DurableObject<Env> {
         fetch: (request: Request) => fetch(request, { redirect: "manual" }),
       },
     );
+    // A DO restarted (by a deploy, say) has no inactivity timeout for the container it finds
+    // running, and Cloudflare would stop that container shortly with no sleep backup (Dec 29).
+    if (this.port.running) void ctx.blockConcurrencyWhile(() => this.core.resumed());
   }
 
   private makePort(): SandboxPort {

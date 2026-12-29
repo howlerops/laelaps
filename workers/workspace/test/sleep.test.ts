@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { WorkspaceCore, type KvStore } from "../src/core";
 import { FakeSandbox } from "../src/fake";
 import type { WorkspaceDO } from "../src/index";
-import { HARNESS_AGENT_DIRS, HARNESS_CLAUDE_DIR, HARNESS_DRIVEN_CLAUDE_DIR, HARNESS_KEPT_TOOLS_DIR, SLEEP_DIRS, SLEEP_PREPARE_SCRIPT, SLEEP_RETRY_MS, WAKE_MARKER, WAKE_MARKER_ENV, WAKE_OWNERS_SCRIPT, type Result } from "../src/types";
+import { KEEP_CHECK_MS, KEEP_MARGIN_MS, KEEP_MAX_MS, HARNESS_AGENT_DIRS, HARNESS_CLAUDE_DIR, HARNESS_DRIVEN_CLAUDE_DIR, HARNESS_KEPT_TOOLS_DIR, SLEEP_DIRS, SLEEP_PREPARE_SCRIPT, SLEEP_RETRY_MS, WAKE_MARKER, WAKE_MARKER_ENV, WAKE_OWNERS_SCRIPT, type Result } from "../src/types";
 
 function ok<T>(r: Result<T>): T {
   if (!r.ok) throw new Error(`expected ok, got ${r.error.code}: ${r.error.message}`);
@@ -336,6 +336,167 @@ describe("the Durable Object's alarm", () => {
     expect(await runDurableObjectAlarm(s)).toBe(true);
     expect(ok(await s.status()).state).toBe("running");
     ok(await s.touch({}));
+  });
+});
+
+describe("a container that stops on its own (Dec 29)", () => {
+  // Cloudflare stops a container shortly after its DO goes quiet unless the DO set an inactivity
+  // timeout, and a DO restarted by a deploy has none. The Ideas computer stopped that way at
+  // 17:21Z: no sleep backup, the DO said "not asleep", and nothing could wake it.
+  it("every start, wake, activity and alarm sets the timeout past the sleep time", async () => {
+    const { core, port, clock } = setup();
+    ok(await core.start({ image: IMG, sleepAfterMs: 30_000 }));
+    expect(port.timeout).toBe(30_000 + KEEP_MARGIN_MS);
+    port.timeout = null; // as a deploy's restart leaves it
+    clock.now += 10_000;
+    await core.onAlarm();
+    expect(port.timeout).toBe(30_000 + KEEP_MARGIN_MS);
+    port.timeout = null;
+    ok(await core.touch());
+    expect(port.timeout).toBe(30_000 + KEEP_MARGIN_MS);
+    port.timeout = null;
+    await core.resumed();
+    expect(port.timeout).toBe(30_000 + KEEP_MARGIN_MS);
+    // Woken, it gets one again.
+    clock.now += 30_000;
+    await core.onAlarm();
+    expect(port.running).toBe(false);
+    ok(await core.wake({ env: SECRET }));
+    expect(port.timeout).toBe(30_000 + KEEP_MARGIN_MS);
+  });
+
+  it("is never shorter than the sleep, and never past the runtime's 6 hours", async () => {
+    const long = setup();
+    ok(await long.core.start({ image: IMG, sleepAfterMs: 24 * 3_600_000 }));
+    expect(long.port.timeout).toBe(KEEP_MAX_MS);
+    const never = setup();
+    ok(await never.core.start({ image: IMG, sleepAfterMs: 0 }));
+    expect(never.port.timeout).toBe(KEEP_MAX_MS);
+  });
+
+  it("idle still sleeps with its backups, also after a restart cleared the timeout", async () => {
+    const { core, port, clock } = setup();
+    ok(await core.start({ image: IMG, sleepAfterMs: 30_000 }));
+    port.timeout = null; // a deploy restarted the DO; the container still runs
+    clock.now += 31_000;
+    await core.onAlarm();
+    expect(port.running).toBe(false);
+    const st = ok(await core.status());
+    expect(st).toMatchObject({ asleep: true });
+    expect(st.sleepLog.filter((e) => e.event === "backup")).toHaveLength(SLEEP_DIRS.length);
+    expect(st.sleepLog.some((e) => e.event === "lost")).toBe(false);
+  });
+
+  it("counts as asleep, so a wake brings it back from the last sleep and the newest checkpoint", async () => {
+    const { core, port, clock } = setup();
+    ok(await core.start({ image: IMG, sleepAfterMs: 30_000, env: SECRET }));
+    clock.now += 30_000;
+    await core.onAlarm(); // a real sleep: every folder backed up
+    ok(await core.wake({ env: SECRET }));
+    const slept = new Map([...port.backups.values()].map((h) => [h.dir, h.id]));
+    // A turn settles: the hub backs /workspace up for its checkpoint.
+    const turn = ok(await core.backup({ dir: "/workspace" })).handle;
+    port.vanish();
+    const st = ok(await core.status());
+    expect(st).toMatchObject({ state: "stopped", asleep: true });
+    expect(st.sleepLog.at(-1)).toMatchObject({ event: "lost" });
+    port.restoredTo.clear();
+    port.calls.length = 0;
+    const w = ok(await core.wake({ env: SECRET }));
+    expect(w).toMatchObject({ state: "running", restored: SLEEP_DIRS.length });
+    expect(port.restoredTo.has(turn.id)).toBe(true);
+    expect(port.restoredTo.has(slept.get("/workspace") as string)).toBe(false);
+    for (const dir of SLEEP_DIRS.filter((d) => d !== "/workspace")) {
+      expect(port.restoredTo.has(slept.get(dir) as string)).toBe(true);
+    }
+    // The checkpoint's backup is the hub's: no sleep or stop here deletes it.
+    clock.now += 30_000;
+    await core.onAlarm();
+    ok(await core.wake({ env: SECRET }));
+    ok(await core.stop());
+    expect(port.backups.has(turn.id)).toBe(true);
+  });
+
+  it("one lost before the DO kept track wakes with the hub's newest checkpoint, if newer than the sleep", async () => {
+    async function lostAfterSleep() {
+      const s = setup();
+      ok(await s.core.start({ image: IMG, sleepAfterMs: 30_000, env: SECRET }));
+      s.clock.now += 30_000;
+      await s.core.onAlarm(); // the last sleep, at 1_030_000
+      ok(await s.core.wake({ env: SECRET }));
+      const slept = new Map([...s.port.backups.values()].map((h) => [h.dir, h.id]));
+      // The hub's checkpoint, made outside this DO's record (as on the old code).
+      const hubs = { id: "bak-hub", dir: "/workspace", size: 1, sha256: "0".repeat(64), format: "tar+zstd/1" };
+      s.port.backups.set(hubs.id, hubs);
+      s.port.vanish();
+      s.clock.now += 60_000;
+      expect(ok(await s.core.status()).asleep).toBe(true);
+      s.port.restoredTo.clear();
+      return { ...s, slept, hubs };
+    }
+    // Newer than the sleep: it comes back in place of the sleep's /workspace, and stays the hub's.
+    const a = await lostAfterSleep();
+    ok(await a.core.wake({ env: SECRET, newestCheckpoint: { handle: a.hubs, at: new Date(1_040_000).toISOString() } }));
+    expect(a.port.restoredTo.has(a.hubs.id)).toBe(true);
+    expect(a.port.restoredTo.has(a.slept.get("/workspace") as string)).toBe(false);
+    a.clock.now += 30_000;
+    await a.core.onAlarm();
+    ok(await a.core.wake({ env: SECRET }));
+    ok(await a.core.stop());
+    expect(a.port.backups.has(a.hubs.id)).toBe(true);
+    // Older than the sleep: the sleep's /workspace stays.
+    const b = await lostAfterSleep();
+    ok(await b.core.wake({ env: SECRET, newestCheckpoint: { handle: b.hubs, at: new Date(1_020_000).toISOString() } }));
+    expect(b.port.restoredTo.has(b.hubs.id)).toBe(false);
+    expect(b.port.restoredTo.has(b.slept.get("/workspace") as string)).toBe(true);
+    // A malformed one is ignored.
+    const c = await lostAfterSleep();
+    ok(await c.core.wake({ env: SECRET, newestCheckpoint: { handle: {}, at: "never" } }));
+    expect(c.port.restoredTo.has(c.slept.get("/workspace") as string)).toBe(true);
+  });
+
+  it("one that never slept wakes from its newest checkpoint alone", async () => {
+    const { core, port } = setup();
+    ok(await core.start({ image: IMG, sleepAfterMs: 30_000, env: SECRET }));
+    const turn = ok(await core.backup({ dir: "/workspace" })).handle;
+    port.vanish();
+    expect(ok(await core.status()).asleep).toBe(true);
+    const w = ok(await core.wake({ env: SECRET }));
+    expect(w.restored).toBe(1);
+    expect(port.restoredTo.has(turn.id)).toBe(true);
+    expect(port.mode).toBe("runner");
+  });
+
+  it("a stop keeps its backups, and an explicit stop is never taken for lost", async () => {
+    const { core, port, clock } = setup();
+    ok(await core.start({ image: IMG, sleepAfterMs: 30_000 }));
+    clock.now += 30_000;
+    await core.onAlarm();
+    ok(await core.wake({ env: SECRET }));
+    port.vanish();
+    ok(await core.stop());
+    expect(port.backups.size).toBe(SLEEP_DIRS.length);
+    const st = ok(await core.status());
+    expect(st).toMatchObject({ state: "stopped", asleep: false });
+    // Stopped by hand, it starts fresh.
+    ok(await core.start({ image: IMG }));
+  });
+});
+
+describe("the Durable Object's alarm while it runs (Dec 29)", () => {
+  it("comes at least every KEEP_CHECK_MS, so a restarted DO sets the timeout soon", async () => {
+    const s = env.WORKSPACE.getByName("keep-check");
+    ok(await s.start({ image: IMG, sleepAfterMs: 600_000 }));
+    await runInDurableObject(s, async (_inst: WorkspaceDO, state) => {
+      const at = await state.storage.getAlarm();
+      expect(at).not.toBeNull();
+      expect((at as number) - Date.now()).toBeLessThanOrEqual(KEEP_CHECK_MS);
+    });
+    expect(await runDurableObjectAlarm(s)).toBe(true);
+    expect(ok(await s.status()).state).toBe("running");
+    await runInDurableObject(s, async (_inst: WorkspaceDO, state) => {
+      expect(await state.storage.getAlarm()).not.toBeNull();
+    });
   });
 });
 
