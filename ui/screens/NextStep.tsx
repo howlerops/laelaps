@@ -4,9 +4,8 @@
 import { Text, View } from "nsh";
 import { Button, isWide } from "../components";
 import type { Next, Step } from "../next";
-import type { Hand } from "./Ask";
 
-export function NextStep(props: { next: Next; small?: boolean; onPick: (hand: Hand) => void }) {
+export function NextStep(props: { next: Next; small?: boolean; onPick: (hand: Step["hand"]) => void }) {
   return (
     <View testID="next-step" class="gap-3">
       <If when={!props.small}>

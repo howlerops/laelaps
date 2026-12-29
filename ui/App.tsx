@@ -38,7 +38,7 @@ import { disablePush, refreshPush } from "./push";
 import { STATUS, threadStatus } from "./status";
 import { computerUnread, go, listError, loadComputer, loaded, machines, machineName, openTask, page, refresh, route, setupNeeded, signinBack, threads, titleOf } from "./store";
 import { ApproveDevice } from "./screens/Device";
-import { launching, loadLastTask, openBox, resetForm } from "./screens/draft";
+import { launching, loadLastTask, openBox, clearForm } from "./screens/draft";
 import { HomeSidebar, homeUndecided, MainHome, PhoneHome } from "./screens/Home";
 import { Idea } from "./screens/Idea";
 import { Ideas } from "./screens/Ideas";
@@ -77,7 +77,7 @@ const POLL_MS = 5000;
 /** How often the count of suggestions that wait is read. */
 const ASKS_MS = 60_000;
 
-const signOutNow = () => void clearOutbox().then(() => disablePush()).then(forgetProfile).then(resetForm).then(signOut);
+const signOutNow = () => void clearOutbox().then(() => disablePush()).then(forgetProfile).then(clearForm).then(signOut);
 
 /** On the web, the screen the page's address names (address.ts). A sign-in token or GitHub's return
  * is used once, so the address is set back to the page's own at once (it leaves the address bar and

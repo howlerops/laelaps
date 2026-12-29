@@ -79,7 +79,7 @@ function usualRepo(): void {
 }
 
 /** Starts the form's task as the box shows it: its page opens at once, and asks there for what is missing. */
-function start(note: (text: string) => void): void {
+export function startTask(note: (text: string) => void): void {
   if (launching()) return;
   launchError.set("");
   if (!draft.prompt().trim() && draft.files.list().length === 0) return note("Write what you want done.");
@@ -135,7 +135,7 @@ export function TaskBox(props: { placeholder: string; roomy?: boolean }) {
     }, 0);
     cleanup(() => clearTimeout(soon));
   });
-  const send = () => start((text) => note.set(text));
+  const send = () => startTask((text) => note.set(text));
   effect(() => bindKey("session.send", () => (prompt().trim() ? send() : undefined), { when: "always" }));
   const chip = "h-8 flex-row items-center gap-1.5 rounded-sm bg-accent px-2.5 hover:opacity-80";
   const popup = "min-w-52 max-w-80 rounded-lg border border-border bg-popover p-1 shadow-[0_8px_24px_rgb(0_0_0/0.35)]";

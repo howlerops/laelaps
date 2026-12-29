@@ -284,7 +284,11 @@ export type WorkspaceBody = {
   credentials?: Record<string, CredentialBinding>;
   /** M4-014f: `false` turns the credential check off for this workspace; left out, it is on. */
   credential_check?: false;
+  /** The brief of an idea that its task builds (APP-001). */
+  build?: BuildOf;
 };
+/** A brief: which idea's, and its number there. */
+export type BuildOf = { idea: string; number: number };
 /** A credential binding (`PUT /v1/workspaces/{id}/credentials/{binding}`'s body): the host and
  * paths the outbound handler sets `header` on, from `source`. Never a value. */
 export type CredentialBinding = { host: string; paths: string[]; header: string; source: string };
@@ -307,6 +311,8 @@ export type WorkspaceForm = {
   files?: FilePart[];
   /** The workspace this task starts as a full copy of (`fork_from`), or none. */
   forkFrom?: string;
+  /** The brief it builds (APP-002), or none. */
+  build?: BuildOf;
 };
 
 /** How long a New task form kept for a GitHub connect (a full-page trip) is restored. */
@@ -328,8 +334,10 @@ export function readDraft(raw: string | null, now: number): WorkspaceForm | null
       return { repo: text(row.repo, 200), branch: text(row.branch, 200), issue: text(row.issue, 20) };
     });
     const agent = AGENTS.find((a) => a.id === f.agent)?.id ?? "";
+    const of = f.build && typeof f.build === "object" ? (f.build as Partial<BuildOf>) : {};
+    const build = typeof of.idea === "string" && typeof of.number === "number" ? { idea: of.idea.slice(0, 100), number: of.number } : null;
     const files = (Array.isArray(f.files) ? (f.files as Partial<FilePart>[]) : []).slice(0, 10).filter((p): p is FilePart => p?.type === "file" && typeof p.name === "string" && typeof p.url === "string");
-    return { name: text(f.name, 200), repos, prompt: text(f.prompt, 40_000), loginFrom: text(f.loginFrom, 100), agent, ...(f.claudeKey === true ? { claudeKey: true } : {}), ...(files.length > 0 ? { files } : {}), ...(text(f.forkFrom, 100) ? { forkFrom: text(f.forkFrom, 100) } : {}) };
+    return { name: text(f.name, 200), repos, prompt: text(f.prompt, 40_000), loginFrom: text(f.loginFrom, 100), agent, ...(f.claudeKey === true ? { claudeKey: true } : {}), ...(files.length > 0 ? { files } : {}), ...(text(f.forkFrom, 100) ? { forkFrom: text(f.forkFrom, 100) } : {}), ...(build ? { build } : {}) };
   } catch {
     return null;
   }
@@ -453,6 +461,7 @@ export function workspaceBody(form: WorkspaceForm): { body: WorkspaceBody } | { 
   else if (form.loginFrom) body.login_from = form.loginFrom;
   if (form.noCredentialCheck) body.credential_check = false;
   if (form.forkFrom) body.fork_from = form.forkFrom;
+  if (form.build) body.build = form.build;
   return { body };
 }
 

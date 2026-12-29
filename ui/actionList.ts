@@ -41,6 +41,10 @@ export const ACTIONS = {
   "use-wording": { label: "Go back to this wording", words: ["restore", "revert"] },
   "compare-wording": { label: { "See what changed": "See what this wording changed", "Show the page": "Show this wording's page" }, words: ["diff", "difference"] },
   "delete-wording": { label: "Delete this wording", words: ["remove"] },
+  // the app that is made from it
+  "build-it": { label: { "Build it": "Build this idea", "Build it again": "Build this idea again" }, words: ["code", "app", "make", "brief", "task"] },
+  "open-build": { label: "Open the task of", words: ["build", "code"] },
+  "open-build-pull": { label: "Open the pull request", words: ["github", "code"] },
   // Teumi
   "draft-page": { label: "Draft the page for me", words: ["write", "teumi", "fill"], tools: ["idea_save_page"] },
   "answer-teumi": { label: "Answer", words: ["pick", "choose", "reply"] },

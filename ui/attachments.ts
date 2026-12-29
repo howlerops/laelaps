@@ -80,6 +80,8 @@ export function attachments() {
 
   return {
     list,
+    /** Files the app has the bytes of already: an idea's brief and its sketch (APP-002). */
+    add,
     /** Files from the system's picker (the size limit read natively: larger ones come unread). */
     async pickFiles(): Promise<string | null> {
       try {
