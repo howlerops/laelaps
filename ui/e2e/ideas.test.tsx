@@ -74,7 +74,7 @@ const story = async (machine: { machine_id: string; credential: string }) => {
   await app.waitFor("text:Let Teumi keep what it picked out?", { timeout: 60000 });
   await app.press("text:/^Yes, this once$/");
   await says(app, "Saved 2 thoughts. Again: Saved 0 thoughts. 2 more overlap");
-  await says(app, "2 thoughts so far");
+  await says(app, "2 picked out so far");
   const { thoughts } = await read(`/v1/ideas/${idea.id}/thoughts`);
   expect(thoughts.map((t: any) => t.words)).toEqual(["Keith: I talk for an hour and then it's gone.", "It should keep my words."]);
   await app.press("id:back");
@@ -110,7 +110,7 @@ const story = async (machine: { machine_id: string; credential: string }) => {
   expect(now.by.agent).toBe("teumi");
 
   // "Show me" has it build a web page, which opens from a link that a person turns on.
-  await app.press("id:next-show-me");
+  await pressWhenThere(app, "id:next-show-me");
   await app.waitFor("text:Let Teumi add this sketch?", { timeout: 30000 });
   await app.press("text:/^Yes, this once$/");
   await until("the first version", () => read(`/v1/ideas/${idea.id}/sketches`), (all) => all.sketches.length === 1);

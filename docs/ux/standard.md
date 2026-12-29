@@ -208,7 +208,7 @@ screen. Screens never set raw colours, sizes or radii.
 | `Approval` | View | the question in a gold frame: a title that says what it wants to do, the command or change in mono, where it runs, then whole-sentence answers numbered in a column ("Yes, this once", "Yes, and don't ask again", "No") and "Or tell it what to do instead"; keyboard: A / D |
 | `Transcript` | View | your words on a `raised` band behind a gold `❯`; the agent's words in sans; steps folded to one line with `✓`/`✗`; the current step after `◐`; "Changed N files" with counts and diffs; a failed run in plain words with the agent's own line under it |
 | `Sheet`, `Dialog` | Sheet, Dialog | confirmations |
-| `Toast` | ToastStack | short results ("Copied"); never for errors that need action |
+| `Toast` | ToastStack | at the foot of a phone, over the header in a wide window so that it never covers what sends; short results ("Copied"); never for errors that need action |
 | `Switch`, `Select` | Switch, Select | settings |
 
 ## 7. Screens

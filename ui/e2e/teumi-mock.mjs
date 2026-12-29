@@ -83,7 +83,7 @@ async function prompt({ sessionId, prompt: blocks }) {
     const line = question.replace(/^add a line:? ?/i, "");
     const saved = await step("idea_save_page", { base, body: `${words}\n\n${line}` }, true);
     say(saved.refused ? `I left the page as it was. ${saved.text}` : `Done. ${saved.text}`);
-  } else if (/^split this talk/i.test(question)) {
+  } else if (/^pick out what matters in these notes/i.test(question)) {
     // Every sentence of more than three words; twice over, the second time the hub keeps none.
     const talk = /on the talk ([^\s,]+),/.exec(added)[1];
     const words = (await step("idea_read_talk", { talk }, false)).text;

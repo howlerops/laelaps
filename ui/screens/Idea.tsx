@@ -340,7 +340,6 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
         void pastes.keep(null);
         note.set("");
         open({ name: "talk", id: made.id });
-        toast("Added");
       }
     } catch (error) {
       if (alive) note.set(ideaFailure(error));
