@@ -56,6 +56,12 @@ pub const DEFAULT_MAX_BYTES: u64 = 20 * 1024 * 1024;
 /// The workspace directory non-image attachments are written to.
 pub const ATTACHMENT_DIR: &str = ".sm/attachments";
 
+/// What `.sm/.gitignore` holds (written beside the attachments): everything in `.sm/` stays out of
+/// git, so a file someone attached is never committed, pushed or put in a pull request, whoever
+/// commits (the pull request step's `git add -A`, or the agent itself).
+pub const SM_GITIGNORE: &str =
+    "# Laelaps keeps attached files here. They are never committed.\n*\n";
+
 /// The `RunError` code of a failed attachment.
 pub const ATTACHMENT_CODE: &str = "attachment";
 
@@ -583,6 +589,12 @@ async fn store(name: &str, bytes: &[u8], workspace: &Workspace) -> Result<String
     tokio::fs::create_dir_all(&dir)
         .await
         .map_err(|error| store_error(error.to_string()))?;
+    // Before the file is there: `.sm/` is ignored by git, so nothing attached gets committed.
+    if let Some(sm) = dir.parent() {
+        keep_out_of_git(sm)
+            .await
+            .map_err(|error| store_error(error.to_string()))?;
+    }
 
     let base = sanitize_name(name);
     let (stem, extension) = split_extension(&base);
@@ -613,6 +625,23 @@ async fn store(name: &str, bytes: &[u8], workspace: &Workspace) -> Result<String
         }
     }
     Err(store_error("too many files with this name".to_owned()))
+}
+
+/// Writes [`SM_GITIGNORE`] as `sm/.gitignore` unless one is there.
+pub async fn keep_out_of_git(sm: &Path) -> io::Result<()> {
+    let opened = tokio::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(sm.join(".gitignore"))
+        .await;
+    match opened {
+        Ok(mut file) => {
+            file.write_all(SM_GITIGNORE.as_bytes()).await?;
+            file.flush().await
+        }
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        Err(error) => Err(error),
+    }
 }
 
 /// A file name that is safe to create inside the attachments directory: the last path
