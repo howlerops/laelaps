@@ -595,6 +595,8 @@ async fn wake_asleep(
     let issued = issue(db, machines, caller, workspace_id, now_ms, true).await?;
     let credential_refresh = refresh_grant(sources, &credentials, caller, workspace_id, &issued);
     let credential_check = repos.credential_check_off.then_some(false);
+    let newest_checkpoint =
+        crate::checkpoints::backup::newest(db, &caller.org_id, workspace_id).await;
     let request = WakeRequest {
         mode: Some(StartMode::Runner),
         env: Some(with_repos(
@@ -606,6 +608,7 @@ async fn wake_asleep(
         credential_refresh,
         image: None,
         credential_check,
+        newest_checkpoint,
     };
     let Issued {
         machine_id,
