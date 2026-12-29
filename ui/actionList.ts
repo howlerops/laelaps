@@ -127,6 +127,7 @@ export const ACTIONS = {
   "send-said": { label: "Send what I said to Teumi", words: ["retry", "talk"] },
   record: { label: "Record", words: ["talk", "voice", "microphone", "speak"] },
   "stop-recording": { label: "Stop recording" },
+  "leave-microphone": { label: "Leave the microphone off", words: ["cancel", "talk", "record"] },
   "save-recording": { label: "Try again to save the recording", words: ["retry"] },
   "download-recording": { label: "Download the recording" },
   "drop-recording": { label: "Remove the recording", words: ["delete"] },

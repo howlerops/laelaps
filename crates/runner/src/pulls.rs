@@ -215,9 +215,10 @@ pub fn remember_ask(command: &protocol::tunnel::Command) {
         }
         _ => return,
     };
-    // The person's own words come first; notes the hub or runner add start with `[`.
+    // The person's own words: never a note the hub added (`NOTE_MARK`). The runner's own notes
+    // go in after this is read (`server::session`).
     let Some(line) = parts.iter().find_map(|part| match part {
-        ContentPart::Text { text } if !text.trim_start().starts_with('[') => text
+        ContentPart::Text { text } if !ContentPart::is_note(text) => text
             .lines()
             .map(str::trim)
             .find(|l| !l.is_empty())
@@ -322,6 +323,55 @@ pub fn install(sink: &TunnelSink, root: PathBuf, meta: PathBuf, run_as: Option<S
             tracing::warn!(%error, "could not start the pull request flow");
         }
     }));
+}
+
+#[cfg(test)]
+mod ask_tests {
+    use super::*;
+    use protocol::tunnel::{Actor, ActorKind, Command, ContentPart, NOTE_MARK};
+
+    fn prompt(task: &str, texts: &[&str]) -> Command {
+        Command::Prompt {
+            thread_id: "th_1".into(),
+            task_id: task.into(),
+            message_id: "msg_1".into(),
+            parts: texts
+                .iter()
+                .map(|t| ContentPart::Text {
+                    text: (*t).to_owned(),
+                })
+                .collect(),
+            author: Actor {
+                kind: ActorKind::User,
+                id: "usr_1".into(),
+                name: None,
+                device_id: None,
+            },
+            fleet_token: None,
+        }
+    }
+
+    #[test]
+    fn a_message_that_starts_with_a_bracket_is_still_the_persons() {
+        remember_ask(&prompt(
+            "tk_b1",
+            &["[urgent] fix the login\nand the logout"],
+        ));
+        assert_eq!(take_ask("tk_b1").as_deref(), Some("[urgent] fix the login"));
+    }
+
+    #[test]
+    fn a_note_in_front_is_never_the_ask() {
+        let earlier = format!("{NOTE_MARK}this workspace lost its record]\nThe person: hi");
+        let context = format!("{NOTE_MARK}shared context]\nAgreed so far on x");
+        remember_ask(&prompt("tk_b2", &[&earlier, "now add bubble sort"]));
+        assert_eq!(take_ask("tk_b2").as_deref(), Some("now add bubble sort"));
+        remember_ask(&prompt("tk_b3", &[&context, "Fix it"]));
+        assert_eq!(take_ask("tk_b3").as_deref(), Some("Fix it"));
+        // Only notes: no ask at all.
+        remember_ask(&prompt("tk_b4", &[&context]));
+        assert_eq!(take_ask("tk_b4"), None);
+    }
 }
 
 #[cfg(test)]

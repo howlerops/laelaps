@@ -152,6 +152,8 @@ impl CommandSource for SessionCommands {
         // What the person asked, before any note goes in: a pull request's words (Dec 29).
         crate::pulls::remember_ask(&command.command);
         crate::checkpoint::sandbox::note_restore(&mut command);
+        // After a wake, what the sleep stopped (Dec 29; nothing unless this runner woke).
+        crate::wake_note::add_note(&mut command);
         Some(command)
     }
 
