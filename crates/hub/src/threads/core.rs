@@ -399,7 +399,88 @@ impl<S: ThreadStore> ThreadCore<S> {
     /// subagents gets their closes before it ends, and held closes after it resumes
     /// (`threads::subagents`).
     fn append_inner(&mut self, envelope: Envelope, now_ms: u64) -> Result<Envelope, ApiError> {
-        self.append_linked(envelope, now_ms)
+        let lost = lost_task(&envelope);
+        let stored = self.append_linked(envelope, now_ms)?;
+        if let Some(task_id) = lost {
+            self.end_lost_run(&task_id, now_ms)?;
+        }
+        Ok(stored)
+    }
+
+    /// Ends a run its runner lost (Dec 29: a runner that restarted mid-turn left the task on
+    /// Working for good). The runner says so with `Custom{run_lost}`; what is still open closes
+    /// and the run ends with a plain error, so the next message can start. Nothing when that task
+    /// has no open run (it ended, or it waits on an answer).
+    fn end_lost_run(&mut self, task_id: &str, now_ms: u64) -> Result<(), ApiError> {
+        let Some(open) = self
+            .validator
+            .open_parts()
+            .filter(|open| open.task_id == task_id)
+        else {
+            return Ok(());
+        };
+        let linked: Vec<String> = self
+            .stored_links()?
+            .into_iter()
+            .map(|link| link.subagent_run_id)
+            .collect();
+        let mut events: Vec<Event> = Vec::new();
+        events.extend(open.messages.into_iter().map(|message_id| {
+            Event::TextMessageEnd(protocol::turn_event::TextMessageEnd { message_id })
+        }));
+        events.extend(open.tool_calls.into_iter().map(|tool_call_id| {
+            Event::ToolCallEnd(protocol::turn_event::ToolCallEnd {
+                tool_call_id,
+                status: protocol::turn_event::ToolCallEndStatus::Failed,
+            })
+        }));
+        events.extend(open.steps.into_iter().map(|(step_id, iteration)| {
+            Event::StepFinished(protocol::turn_event::StepFinished {
+                step_name: step_id.clone(),
+                step_id,
+                iteration,
+                outcome: protocol::turn_event::StepOutcome::Cancelled,
+            })
+        }));
+        // A delegated child is closed by the delegation glue when the run ends.
+        events.extend(
+            open.subagents
+                .into_iter()
+                .filter(|id| !linked.contains(id))
+                .map(|subagent_run_id| {
+                    Event::SubagentError(protocol::turn_event::SubagentError {
+                        subagent_run_id,
+                        message: RUN_LOST_MESSAGE.to_owned(),
+                        code: Some(RUN_LOST_CODE.to_owned()),
+                    })
+                }),
+        );
+        events.extend(open.interrupts.into_iter().map(|interrupt_id| {
+            Event::InterruptResolved(InterruptResolved {
+                interrupt_id,
+                outcome: ResolvedOutcome::Cancelled,
+                resolved_by: system_actor(),
+            })
+        }));
+        events.push(Event::RunError(RunError {
+            reason: RunErrorReason::Error,
+            code: Some(RUN_LOST_CODE.to_owned()),
+            message: RUN_LOST_MESSAGE.to_owned(),
+        }));
+        let ts = format_timestamp(now_ms);
+        for event in events {
+            self.append_inner(
+                Envelope::new(
+                    self.thread_id.clone(),
+                    Some(open.task_id.clone()),
+                    Some(open.run_id.clone()),
+                    ts.clone(),
+                    event,
+                ),
+                now_ms,
+            )?;
+        }
+        Ok(())
     }
 
     /// Appends one envelope and nothing around it but the next pending task.
@@ -2375,6 +2456,31 @@ pub fn valid_idempotency_key(key: &str) -> bool {
 }
 
 /// `true` for the events that end a task: `RunFinished{success}` and `RunError` (§5 rule 1).
+/// The `RunError` code and message of a run its runner lost (`run_lost`, Dec 29).
+pub const RUN_LOST_CODE: &str = "runner_restarted";
+const RUN_LOST_MESSAGE: &str = "The workspace restarted before this turn finished, so it stopped. Send your message again to go on.";
+
+/// The task a `Custom{run_lost}` names, if `envelope` is one.
+fn lost_task(envelope: &Envelope) -> Option<String> {
+    match &envelope.event {
+        Event::Custom(custom) if custom.name == protocol::turn_event::Custom::RUN_LOST => custom
+            .value
+            .get("task_id")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        _ => None,
+    }
+}
+
+fn system_actor() -> Actor {
+    Actor {
+        kind: ActorKind::System,
+        id: "hub".to_owned(),
+        name: None,
+        device_id: None,
+    }
+}
+
 fn ends_task(event: &Event) -> bool {
     match event {
         Event::RunFinished(finished) => matches!(finished.outcome, RunOutcome::Success { .. }),

@@ -781,6 +781,10 @@ pub struct Presence {
 ///   `value` `{task_id?, repo, number, url, draft}` (turn-event.md §4.8).
 /// - [`Custom::PR_FAILED`]: a sandbox runner could not push or open a task's pull request for a
 ///   repo (M1A-017a), with `value` `{task_id?, repo, reason}`, the reason one short scrubbed line.
+/// - [`Custom::REPO_CLONE_FAILED`]: a sandbox runner could not clone one of the workspace's repos,
+///   with `value` `{task_id?, repo, reason}`, sent with the launch thread's first prompt.
+/// - [`Custom::RUN_LOST`]: a runner that restarted found this task's run open in its store, with
+///   `value` `{task_id}`; the hub closes what is open and ends the run with `runner_restarted`.
 /// - [`Custom::PR_UNCHANGED`]: a run finished with nothing to review in a repo, so no pull request
 ///   (M7-012e), with `value` `{task_id?, repo}`.
 /// - [`Custom::CHECKPOINT_FAILED`]: a sandbox runner could not checkpoint a turn (M1A-012), with
@@ -799,6 +803,11 @@ impl Custom {
     pub const PR_OPENED: &'static str = "pr_opened";
     /// A repo's pull request flow failed: nothing was opened for it (M1A-017a).
     pub const PR_FAILED: &'static str = "pr_failed";
+    /// A repo of the workspace could not be cloned, so it is not there (Dec 29).
+    pub const REPO_CLONE_FAILED: &'static str = "repo_clone_failed";
+    /// The runner restarted while this task's run was open, so the run is lost (Dec 29): the hub
+    /// ends it.
+    pub const RUN_LOST: &'static str = "run_lost";
     /// The agent asked the person something the runner could not read; the agent got an error,
     /// which it takes as a no (M1A-018c).
     pub const AGENT_REQUEST_UNREADABLE: &'static str = "agent_request_unreadable";

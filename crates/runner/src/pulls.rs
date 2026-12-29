@@ -80,6 +80,29 @@ pub fn pr_failed_event(
     )
 }
 
+/// The `repo_clone_failed` event for one repo the workspace could not clone (Dec 29): thread-scoped
+/// like [`pr_failed_event`], with the repo and a reason already scrubbed to one short line
+/// (`sidecar::repo::failed_clones`).
+pub fn clone_failed_event(
+    thread_id: &str,
+    task_id: Option<&str>,
+    repo: &str,
+    reason: &str,
+    now_ms: u64,
+) -> Envelope {
+    let value = json!({ "task_id": task_id, "repo": repo, "reason": failure_reason(reason) });
+    Envelope::new(
+        thread_id,
+        None,
+        None,
+        format_timestamp(now_ms),
+        Custom {
+            name: Custom::REPO_CLONE_FAILED.to_owned(),
+            value: value.as_object().cloned().unwrap_or_default(),
+        },
+    )
+}
+
 /// The `pr_unchanged` event for one repo with nothing to review after a run (M7-012e).
 pub fn pr_unchanged_event(
     thread_id: &str,

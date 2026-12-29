@@ -48,3 +48,19 @@ test("two messages streamed as one start a new paragraph, but a sentence's own p
   expect(joinText("Use a tool, e.g.", "Rust")).toBe("Use a tool, e.g.Rust");
   expect(joinText("version 1.", "2")).toBe("version 1.2");
 });
+
+test("a repo that could not be cloned is said once, and is not a refused push", () => {
+  const t = empty();
+  const failed = (seq: number) =>
+    ({ seq, ts: new Date(seq * 1000).toISOString(), event: { type: "Custom", name: "repo_clone_failed", value: { task_id: "tk_1", repo: "acme/private", reason: "fatal: repository not found" } } }) as Envelope;
+  apply(t, env(1, { type: "UserMessage", message_id: "m1", parts: [{ type: "text", text: "go" }] }));
+  apply(t, failed(2));
+  apply(t, failed(3));
+  apply(t, env(4, { type: "RunStarted" }));
+  apply(t, env(5, { type: "RunFinished", outcome: { type: "success" } }));
+  const notes = t.items.filter((item) => item.kind === "note");
+  expect(notes.length).toBe(1);
+  expect(notes[0]?.text).toBe("Laelaps couldn't clone acme/private, so it isn't in this workspace: fatal: repository not found");
+  expect(notes[0]?.status).toBe("error");
+  expect(notPushed(t)).toBe(undefined);
+});
