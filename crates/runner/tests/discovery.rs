@@ -975,6 +975,52 @@ fn env_changes(cmd: &Command) -> Vec<(String, Option<String>)> {
 }
 
 #[test]
+fn teumi_hears_that_the_cloud_filters_its_network_and_nowhere_else() {
+    use runner::host::HostMode;
+    let teumi = Found {
+        harness: "teumi",
+        program: PathBuf::from("/usr/local/bin/teumi"),
+        args: strings(&["acp"]),
+    };
+    let set = (
+        harness::TEUMI_EGRESS_FILTERED_ENV.to_owned(),
+        Some("1".to_owned()),
+    );
+    let cloud = env_changes(&harness::spawn_command_in(
+        HostMode::Sandbox,
+        &teumi,
+        Path::new("/workspace"),
+    ));
+    assert!(cloud.contains(&set), "{cloud:?}");
+    let own = env_changes(&harness::spawn_command_in(
+        HostMode::Local,
+        &teumi,
+        Path::new("/tmp"),
+    ));
+    assert!(
+        !own.iter()
+            .any(|(k, _)| k == harness::TEUMI_EGRESS_FILTERED_ENV),
+        "{own:?}"
+    );
+    let omp = Found {
+        harness: "omp",
+        program: PathBuf::from("/usr/local/bin/omp"),
+        args: strings(&["acp"]),
+    };
+    let other = env_changes(&harness::spawn_command_in(
+        HostMode::Sandbox,
+        &omp,
+        Path::new("/workspace"),
+    ));
+    assert!(
+        !other
+            .iter()
+            .any(|(k, _)| k == harness::TEUMI_EGRESS_FILTERED_ENV),
+        "{other:?}"
+    );
+}
+
+#[test]
 fn agents_signed_in_in_a_workspace_keep_their_state_in_the_harness_home_and_never_get_the_claude_token()
  {
     use runner::host::HostMode;

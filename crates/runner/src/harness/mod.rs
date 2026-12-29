@@ -322,6 +322,8 @@ pub fn sandbox_env(harness: &str) -> &'static [(&'static str, &'static str)] {
 /// with the workspace's HTTPS intercept, while curl, Node and git do; plain HTTP to the handler
 /// stays on the machine.
 pub const TEUMI_ANTHROPIC_BASE_URL: &str = "http://api.anthropic.com";
+/// Tells Teumi that the workspace's outbound filter decides what it may reach (Dec 29).
+pub const TEUMI_EGRESS_FILTERED_ENV: &str = "TEUMI_EGRESS_FILTERED";
 
 /// The harness user's kept tools folder in a cloud workspace (M4-012a; the Workspace Worker's
 /// `HARNESS_KEPT_TOOLS_DIR`, in its sleep backup): installers put what an agent or the person
@@ -512,6 +514,13 @@ pub fn spawn_command_with(mode: HostMode, found: &Found, cwd: &Path, keys: EdgeK
                 // M7-017: a test-model workspace runs Teumi on its built-in test model.
                 if keys.test_model && found.harness == "teumi" {
                     cmd.env("TEUMI_DEFAULT_PROVIDER", "mock");
+                }
+                // Dec 29: in a cloud workspace every name resolves to the outbound filter's
+                // address, which Teumi's fetch tool would take for a private one. The filter
+                // decides what Teumi may reach, so Teumi skips only that one look; addresses and
+                // names in a URL stay refused. Never on a person's own computer.
+                if found.harness == "teumi" {
+                    cmd.env(TEUMI_EGRESS_FILTERED_ENV, "1");
                 }
             }
             cmd
