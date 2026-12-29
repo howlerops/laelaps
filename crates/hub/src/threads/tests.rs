@@ -3462,8 +3462,12 @@ fn a_message_that_goes_again_opens_the_session_as_the_person_picked() {
     let snapshot = json!({
         "current_mode_id": "bypassPermissions",
         "modes": [{ "id": "default", "name": "Ask" }],
-        "config_options": [{ "id": "effort", "name": "Effort", "type": "select",
-            "currentValue": "high", "options": [{ "value": "low", "name": "Low" }] }],
+        "config_options": [
+            { "id": "model", "name": "Model", "type": "select",
+              "currentValue": "big", "options": [{ "value": "small", "name": "Small" }] },
+            { "id": "effort", "name": "Effort", "type": "select",
+              "currentValue": "high", "options": [{ "value": "low", "name": "Low" }] },
+        ],
     });
     append(
         &mut core,
@@ -3479,6 +3483,9 @@ fn a_message_that_goes_again_opens_the_session_as_the_person_picked() {
     let pick = |body: Value| serde_json::from_value(body).expect("a session body");
     core.session_config("idk_2", pick(json!({ "mode_id": "default" })), NOW)
         .expect("a mode");
+    let model = json!({ "config": { "id": "model", "value": "small" } });
+    core.session_config("idk_m", pick(model), NOW)
+        .expect("a model");
     let effort = json!({ "config": { "id": "effort", "value": "low" } });
     core.session_config("idk_3", pick(effort), NOW)
         .expect("an option");
@@ -3502,18 +3509,21 @@ fn a_message_that_goes_again_opens_the_session_as_the_person_picked() {
         Some(&"default"),
         "not what the task began with"
     );
-    let Some(Command::SessionConfig {
-        mode_id: None,
-        config: Some(config),
-        ..
-    }) = queued.last()
-    else {
-        panic!("{queued:#?}");
-    };
-    assert_eq!(
-        (config.id.as_str(), &config.value),
-        ("effort", &json!("low"))
-    );
+    let after: Vec<(&str, &Value)> = queued
+        .iter()
+        .rev()
+        .take_while(|command| !matches!(command, Command::Dispatch { .. }))
+        .filter_map(|command| match command {
+            Command::SessionConfig {
+                mode_id: None,
+                config: Some(config),
+                ..
+            } => Some((config.id.as_str(), &config.value)),
+            _ => None,
+        })
+        .collect();
+    assert!(after.contains(&("model", &json!("small"))), "{queued:#?}");
+    assert!(after.contains(&("effort", &json!("low"))), "{queued:#?}");
 }
 
 #[test]
