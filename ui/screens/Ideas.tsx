@@ -42,6 +42,14 @@ export function IdeasLink() {
   );
 }
 
+/** Starts the idea whose box has the focus, if one has: with a second box on the screen only one of the two
+ * has the Send key. */
+let typing: (() => void) | null = null;
+export const startTyped = (): boolean => {
+  typing?.();
+  return typing !== null;
+};
+
 /** The box that starts an idea, here and on the home of someone who sees the focused view (IDEA-028). */
 export function NewIdea(props: { focus?: boolean }) {
   // Kept while the app is open, with their key: the page may be left while they are on their way.
@@ -56,7 +64,9 @@ export function NewIdea(props: { focus?: boolean }) {
   let alive = true;
   cleanup(() => {
     alive = false;
+    if (typing === mine) typing = null;
   });
+  const mine = () => void (said().trim() && start());
   const start = async () => {
     const words = said().trim();
     if (!words || busy()) return;
@@ -87,7 +97,13 @@ export function NewIdea(props: { focus?: boolean }) {
   effect(() => bindKey("session.send", () => (said().trim() ? void start() : undefined), { when: "always" }));
   return (
     <View class="gap-2">
-      <View class="gap-2 rounded-md bg-raised p-3.5">
+      <View
+        onFocusIn={() => (typing = mine)}
+        onFocusOut={() => {
+          if (typing === mine) typing = null;
+        }}
+        class="gap-2 rounded-md bg-raised p-3.5"
+      >
         <View class="flex-row">
           <Text class="w-6 pt-px font-mono text-body leading-[1.5] text-attention">❯</Text>
           <Input

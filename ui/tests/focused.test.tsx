@@ -191,3 +191,52 @@ test("a question folds its command only in the task's own copy, and never one th
   await app.waitFor("id:command-copy");
   expect(app.shows("id:exact-copy")).toBe(false);
 });
+
+test("a choice made before the profile was read never writes over the one on the hub", async () => {
+  // Offline for the profile only: nobody knows what is there, so nothing is sent.
+  const deaf = hub({ profile: { version: 1, settings: { times: "absolute" } } });
+  const app = await open("../App.tsx", { storage: storage(FOCUSED), network: { ...deaf.network, [`GET ${HUB}/v1/ui/profile`]: { status: 503, body: {} } }, ...wide });
+  await app.waitFor("id:more-open");
+  await app.press("id:more-open");
+  await app.press("id:view-all");
+  await app.waitFor("id:task-box");
+  await app.waitFor("text:Kept on this device. Your other devices keep what they show.");
+  expect(deaf.puts.length).toBe(0);
+});
+
+test("the choice leaves the look somebody picked in the app as it is", async () => {
+  const at = hub({ profile: { version: 1, settings: { appearance: "dark", view: "focused" } } });
+  const app = await open("../App.tsx", { storage: storage({ "sm.appearance": JSON.stringify({ appearance: "light", over: "e1" }) }), network: at.network, ...wide });
+  await app.waitFor("id:more-open");
+  await app.press("id:more-open");
+  await app.press("id:view-all");
+  await app.waitUntil(() => at.puts.length === 1);
+  await app.waitUntil(() => JSON.parse(app.storage()["laelaps.view"] ?? "{}").over === "e2");
+  expect(JSON.parse(app.storage()["sm.appearance"]!)).toEqual({ appearance: "light", over: "e2" });
+});
+
+test("the Send key goes to the box that has the focus", async () => {
+  const at = hub();
+  const made: string[] = [];
+  const net = { ...at.network, [`POST ${HUB}/v1/ideas`]: (r: Req) => (made.push(JSON.parse(r.body!).body), { status: 201, body: { ...idea(9), body: "" } }), [`POST ${HUB}/v1/workspaces`]: () => (made.push("a task"), { status: 500, body: {} }) };
+  const app = await open("../App.tsx", { storage: storage(FOCUSED), network: net, ...wide });
+  await app.waitFor("id:new-task");
+  await app.press("id:new-task");
+  await app.waitFor("id:task-box");
+  await app.type("id:home-prompt", "Fix the footer");
+  await app.type("id:idea-new", "a sorting app");
+  await app.keyboard.press("mod+enter");
+  await app.waitUntil(() => made.length > 0);
+  expect(made).toEqual(["a sorting app"]);
+});
+
+test("focused, on a phone: all ideas, and what was deleted, stay in reach", async () => {
+  const few = await open("../App.tsx", { storage: storage(FOCUSED), network: hub({ ideas: [idea(1)] }).network, ...phone });
+  await few.waitFor("id:idea-id_1");
+  await few.waitFor("id:home-ideas-all");
+  const none = await open("../App.tsx", { storage: storage(FOCUSED), network: hub({ ideas: [] }).network, ...phone });
+  await none.waitFor("id:more-open");
+  await none.press("id:more-open");
+  await none.press("id:home-ideas-all");
+  await none.waitFor("text:No ideas yet. Start one above.");
+});

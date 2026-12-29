@@ -577,6 +577,11 @@ fn one_that_runs_and_never_connects_starts_over_when_somebody_asks_for_that() {
         cloud.machine_id
     ));
     assert_eq!(sky.state(ann)["computer"]["away_since"], "then");
+    // Something else just woke it, so it is on its way, and is left to come up.
+    made.say_started(sky.clock.get() as u64 - 5_000);
+    let same = sky.ask(ann, "idk_35", over.clone()).expect("on its way");
+    assert_eq!((&same["thread_id"], made.starts()), (&one["thread_id"], 1));
+    made.say_started(sky.clock.get() as u64 - 120_000);
     let two = sky.ask(ann, "idk_4", over.clone()).expect("started over");
     assert_eq!(made.starts(), 2);
     assert_ne!(two["thread_id"], one["thread_id"]);

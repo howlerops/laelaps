@@ -114,7 +114,7 @@ function start(note: (text: string) => void): void {
   }, failure, "home");
 }
 
-export function TaskBox(props: { placeholder: string; roomy?: boolean }) {
+export function TaskBox(props: { placeholder: string; roomy?: boolean; /** Sends what another box on the screen holds, if that one has the focus. */ other?: () => boolean }) {
   const { prompt, files } = draft;
   const note = signal("");
   // A start that was left while it asked something is over: its words are in the box again.
@@ -136,7 +136,7 @@ export function TaskBox(props: { placeholder: string; roomy?: boolean }) {
     cleanup(() => clearTimeout(soon));
   });
   const send = () => start((text) => note.set(text));
-  effect(() => bindKey("session.send", () => (prompt().trim() ? send() : undefined), { when: "always" }));
+  effect(() => bindKey("session.send", () => (props.other?.() || !prompt().trim() ? undefined : send()), { when: "always" }));
   const chip = "h-8 flex-row items-center gap-1.5 rounded-sm bg-accent px-2.5 hover:opacity-80";
   const popup = "min-w-52 max-w-80 rounded-lg border border-border bg-popover p-1 shadow-[0_8px_24px_rgb(0_0_0/0.35)]";
   const item = "h-9 max-wide:h-11 flex-row items-center rounded-md px-3 text-body text-popover-foreground hover:bg-accent focus:bg-accent";

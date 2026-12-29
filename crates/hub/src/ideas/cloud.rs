@@ -18,7 +18,7 @@ use crate::threads::ApiError;
 use crate::workspace_do::credential::{
     SandboxMachines, sandbox_machine_id, wake_runner, workspace_object,
 };
-use crate::workspace_do::{LoginKinds, WorkspaceControl};
+use crate::workspace_do::{LoginKinds, StatusRequest, WorkspaceControl, WorkspaceState};
 use crate::workspaces::create::{CLAUDE_CODE_PRESET, OPENAI_PRESET, create_with};
 use crate::workspaces::{Created, Limits, login, start, stop};
 
@@ -201,10 +201,21 @@ where
         let Some(machine) = rows.first() else {
             return Ok(false);
         };
-        let online = text(machine, "presence").map_err(failed)? == "online";
-        // One that was started just now is on its way: asked twice, it starts over once.
-        let settled = self.now() - cloud.since_ms > SETTLED_MS;
-        Ok(online || !wants.restart || !settled)
+        if !wants.restart || text(machine, "presence").map_err(failed)? == "online" {
+            return Ok(true);
+        }
+        // One that was started or woken just now is on its way: asked twice, it starts over once.
+        let recent = |at: i64| self.now() - at < SETTLED_MS;
+        if recent(cloud.since_ms) {
+            return Ok(true);
+        }
+        let workspace = self.workspace(&cloud.workspace_id);
+        let status = workspace.status(StatusRequest {}).await.map_err(|error| {
+            ApiError::new(error.code.http_status(), error.code.as_str(), error.message)
+        })?;
+        // Without a time it is waking right now.
+        let started = |at: Option<u64>| at.is_none_or(|at| recent(at as i64));
+        Ok(status.state == WorkspaceState::Running && started(status.started_at))
     }
 
     async fn there(&self, cloud: &Cloud) -> Result<bool, ApiError> {

@@ -140,6 +140,8 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
   const open = signal<Open | null>(null);
   /** The next question starts the cloud computer over, unless it is connected by then. */
   const restart = signal(false);
+  /** Asked for with that press, and it did not go: whole, to go again as it is. */
+  const undone = signal<{ what: Question; words: string } | null>(null);
   /** The press on that is at work, before the question is on its way. */
   const restarting = signal(false);
   /** The cloud computer has a question and is not there: it went away, or never came up. */
@@ -226,8 +228,8 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
   /** The cloud computer was still starting when it was asked last. */
   const starting = signal(false);
   /** `shown` is how it reads in the conversation. */
-  const put = async (what: Question, shown: string) => {
-    if (busy()) return false;
+  const put = async (what: Question, shown: string, held = false) => {
+    if (busy() && !held) return false;
     // The same question after a lost answer is the same question.
     const same = JSON.stringify([what, fresh || dead, place()]);
     if ("start" in what && firstKey && (shown === first() || shown === begun)) key = firstKey;
@@ -265,6 +267,7 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
       fresh = false;
       dead = false;
       restart.set(false);
+      undone.set(null);
       signedOut.set(false);
       starting.set(false);
       replaces.set("");
@@ -363,6 +366,7 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
     place.set(at || (now.computer?.cloud ? CLOUD : ""));
     fresh = true;
     ended.set(false);
+    undone.set(null);
     open.set(null);
     cutOff.set("");
     idled.set("");
@@ -384,17 +388,21 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
     const had = open();
     if (!had || busy() || restarting()) return;
     restarting.set(true);
+    // Nothing else goes meanwhile: it would take this one's place.
+    busy.set(true);
     // It must not come up with the old question and answer that one too.
     await Promise.race([had.stop().catch(() => {}), new Promise((done) => setTimeout(done, STARTING_MS))]);
     restarting.set(false);
-    if (!alive) return;
     restart.set(true);
     const same = lastPut?.shown === had.words || (!had.files && had.words !== SPLIT_WORDS);
     const what = lastOf(had.words);
     // Which files or which notes went with it is known only where it was asked.
-    if (!same) return note.set("Teumi's cloud computer starts with your next question. Press or ask that again.");
+    if (!same) {
+      busy.set(false);
+      return note.set("Teumi's cloud computer starts with your next question. Press or ask that again.");
+    }
     // It goes on in this conversation. One that Teumi knows nothing of any more the hub starts anew.
-    if (!(await put(what, had.words)) && alive && !text().trim()) text.set(had.words);
+    if (!(await put(what, had.words, true)) && !("talk" in what)) undone.set({ what, words: had.words });
   };
   /** What was asked with these words: as it went from here, or what the button of these words asks. */
   const lastOf = (words: string): Question => {
@@ -595,6 +603,15 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
                 <Text class="text-row leading-[1.45] text-muted-foreground">Teumi stopped before it had anything to keep. You can have it try once more, or say what you want differently.</Text>
               </View>
               <Button testID="ask-once-more" action="ask-once-more" variant="primary" size={isWide() ? "sm" : "md"} class="self-start" label="Try again" disabled={busy()} onPress={() => void put(lastOf(again()), again())} />
+            </View>
+          </If>
+          <If when={!!undone() && !pending() && !busy()}>
+            <View testID="ask-undone" class="gap-3 rounded-md border-2 border-attention p-4">
+              <View class="gap-1">
+                <Text class="text-body font-semibold text-foreground max-wide:text-input">Teumi doesn't have your question yet</Text>
+                <Text class="text-row leading-[1.45] text-muted-foreground">{`Its cloud computer didn't start this time. “${undone()!.words.length > 80 ? `${undone()!.words.slice(0, 80)}…` : undone()!.words}” is kept here.`}</Text>
+              </View>
+              <Button testID="ask-undone-again" action="ask-once-more" variant="primary" size={isWide() ? "sm" : "md"} class="self-start" label="Ask it again" onPress={() => void put(undone()!.what, undone()!.words)} />
             </View>
           </If>
           <If when={!!unsent() && !pending() && !busy()}>
