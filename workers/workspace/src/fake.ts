@@ -80,6 +80,7 @@ export class FakeSandbox implements SandboxPort {
   async start(opts: StartOpts): Promise<void> {
     this.enter("start");
     this.running = true;
+    this.timeout = null;
     this.image = opts.image;
     this.instance = opts.instance;
     this.mode = opts.mode;
@@ -93,14 +94,33 @@ export class FakeSandbox implements SandboxPort {
       throw new SandboxPortError("not_found", `unknown snapshot ${opts.id}`);
     }
     this.running = true;
+    this.timeout = null;
     this.instance = opts.instance;
     this.mode = opts.mode;
     this.env = opts.env;
     this.outbound = opts.outbound;
   }
 
+  /** The inactivity timeouts set, in order (Dec 29); a stop or a new start clears it. */
+  readonly keptFor: number[] = [];
+  /** The timeout the container now has, as Cloudflare would keep it: null after a start or stop. */
+  timeout: number | null = null;
+
+  async keepAlive(ms: number): Promise<void> {
+    if (!this.running) return;
+    this.keptFor.push(ms);
+    this.timeout = ms;
+  }
+
+  /** What Cloudflare does without an inactivity timeout: the container goes, with no sleep. */
+  vanish(): void {
+    this.running = false;
+    this.timeout = null;
+  }
+
   async stop(): Promise<void> {
     this.enter("stop");
+    this.timeout = null;
     this.running = false;
     this.outbound = undefined;
   }

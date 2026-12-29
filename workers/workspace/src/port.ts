@@ -49,6 +49,12 @@ export interface SandboxPort {
   /** Replace whatever is running with a container restored from a snapshot. */
   startFromSnapshot(opts: Omit<StartOpts, "image"> & { id: string }): Promise<void>;
   stop(): Promise<void>;
+  /**
+   * How long the running container may outlive a quiet Durable Object (Dec 29). Lost when the DO
+   * restarts, so it is set again on every start, wake, restore, activity and alarm. No-op when
+   * nothing runs.
+   */
+  keepAlive(ms: number): Promise<void>;
   snapshot(name?: string): Promise<PortSnapshot>;
   backup(dir: string, name?: string): Promise<BackupHandle>;
   restoreBackup(handle: BackupHandle, dir?: string): Promise<void>;
