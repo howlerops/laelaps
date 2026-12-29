@@ -141,6 +141,8 @@ struct Computer {
     teumi: Option<[u32; 3]>,
     /// The person's workspace for ideas, not a computer of their own.
     cloud: bool,
+    /// Since when a cloud one is not connected ("" when nobody knows): it sleeps, starts, or is gone.
+    away: Option<String>,
     /// It has connected before, so what it can do is known. A cloud one is asked before it has.
     known: bool,
 }
@@ -186,6 +188,14 @@ impl Computer {
                 .flatten()
                 .find_map(|feature| version(feature.as_str()?.strip_prefix(TEUMI)?)),
             cloud: cloud.is_some(),
+            away: match cloud {
+                Some(_) if field("presence")? != "online" => Some(
+                    opt_text(row, "presence_since")
+                        .map_err(failed)?
+                        .unwrap_or_default(),
+                ),
+                _ => None,
+            },
             known,
         })
     }
@@ -196,7 +206,12 @@ impl Computer {
     }
 
     fn json(&self) -> Value {
-        json!({ "id": self.id, "name": self.name, "presence": self.presence, "cloud": self.cloud })
+        let mut json = json!({ "id": self.id, "name": self.name, "presence": self.presence,
+            "cloud": self.cloud });
+        if let Some(since) = &self.away {
+            json["away_since"] = json!(since);
+        }
+        json
     }
 
     /// Why it cannot answer, if it cannot: `reads` when files go with the question.
@@ -227,7 +242,7 @@ impl Computer {
 
 /// What the person's workspace for ideas is called as a computer that answers.
 const CLOUD_NAME: &str = "your cloud computer";
-const COMPUTER: &str = "m.id AS machine_id, m.name, m.presence, m.capabilities";
+const COMPUTER: &str = "m.id AS machine_id, m.name, m.presence, m.presence_since, m.capabilities";
 /// A computer the caller approved themselves, and that is still theirs.
 const OWN: &str = "m.org_id = ? AND m.approved_by_user_id = ? AND m.kind = 'local' \
      AND m.revoked_at IS NULL";
@@ -362,7 +377,7 @@ impl<D: Db> Writer<'_, D> {
     /// is none, or `fresh` asks for a new one. Sent again with the same key, a question is asked once.
     ///
     /// With `machine_id: "cloud"` it goes to their workspace for ideas, made or started first when it
-    /// has to be ([`Wants`]: `login_from`, `replaces`, `test_model`), and so does what follows it.
+    /// has to be ([`Wants`]: `login_from`, `replaces`, `restart`, `test_model`), and so does what follows it.
     pub async fn ask(
         &self,
         threads: &impl Threads,

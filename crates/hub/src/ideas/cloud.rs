@@ -84,6 +84,8 @@ pub struct Wants {
     /// The machine of the workspace that a new one is to replace: its sign-in ended, or it is too
     /// old. Sent again once that is done, it replaces nothing.
     replaces: Option<String>,
+    /// It did not answer: one that is not connected is started over, even if it still runs.
+    restart: bool,
 }
 
 impl Wants {
@@ -95,6 +97,7 @@ impl Wants {
                 .get("replaces")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
+            restart: body.get("restart").and_then(Value::as_bool) == Some(true),
         })
     }
 }
@@ -121,6 +124,9 @@ pub struct Starter<'a, D, M, F> {
 
 /// A turn that is over for everybody, and still says that a start may have been cut off.
 const CUT_OFF: i64 = 1;
+
+/// How long one that was started has to connect before it may be started over.
+const SETTLED_MS: i64 = 60_000;
 
 fn starting() -> ApiError {
     ApiError::new(
@@ -188,10 +194,24 @@ where
         if cut_off && !self.there(cloud).await? {
             return Ok(false);
         }
-        let sql = "SELECT 1 AS n FROM machines WHERE id = ? AND revoked_at IS NULL";
+        let sql = "SELECT presence FROM machines WHERE id = ? AND revoked_at IS NULL";
         let machine = [cloud.machine_id.as_str().into()];
-        let there = self.db.query(sql, &machine).await.map_err(failed)?;
-        Ok(!there.is_empty())
+        let rows = self.db.query(sql, &machine).await.map_err(failed)?;
+        let Some(machine) = rows.first() else {
+            return Ok(false);
+        };
+        // Its container can go away without falling asleep, as when the platform stops one that nobody
+        // uses. Nothing wakes that one: only its object still knows, and what is sent to it stays
+        // unanswered. One that says it is connected is there, and one that starts or sleeps says so.
+        let online = text(machine, "presence").map_err(failed)? == "online";
+        if online {
+            return Ok(true);
+        }
+        // One that was started just now is on its way: asked twice, it starts over once.
+        if wants.restart && self.now() - cloud.since_ms > SETTLED_MS {
+            return Ok(false);
+        }
+        Ok(cut_off || self.there(cloud).await?)
     }
 
     async fn there(&self, cloud: &Cloud) -> Result<bool, ApiError> {
