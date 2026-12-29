@@ -2049,6 +2049,7 @@ impl<S: ThreadStore> ThreadCore<S> {
             &format_timestamp(now_ms),
             &command,
         )?;
+        self.pick_again(now_ms)?;
         let mut value = Map::new();
         value.insert("task_id".to_owned(), json!(task_id));
         value.insert("turns".to_owned(), json!(turns));
@@ -2129,6 +2130,7 @@ impl<S: ThreadStore> ThreadCore<S> {
             .and_then(Value::as_str)
             .unwrap_or("default")
             .to_owned();
+        let permission_mode = self.mode_again(&permission_mode)?;
         let (note, turns, left_out) = self.earlier_turns(&task.task_id)?;
         let mut parts = Vec::with_capacity(task.parts.len() + 1);
         if let Some(note) = note {
