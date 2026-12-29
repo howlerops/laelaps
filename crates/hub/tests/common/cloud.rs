@@ -18,18 +18,29 @@ pub fn sql(sql: &str) {
         std::env::var(name)
             .unwrap_or_else(|_| panic!("{name} is unset: run it with scripts/hub-test.sh"))
     };
-    let out = Command::new("wrangler")
-        .args(["d1", "execute", "DB", "--local", "--persist-to"])
-        .arg(var("HUB_PERSIST"))
-        .args(["--command", sql])
-        .current_dir(var("HUB_DIR"))
-        .output()
-        .expect("run wrangler");
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    // The running hub holds the same SQLite file: a write of its own can make this one find it
+    // locked (SQLITE_BUSY, Dec 29). Wait and try again, a few times.
+    for tries in 1..=8u64 {
+        let out = Command::new("wrangler")
+            .args(["d1", "execute", "DB", "--local", "--persist-to"])
+            .arg(var("HUB_PERSIST"))
+            .args(["--command", sql])
+            .current_dir(var("HUB_DIR"))
+            .output()
+            .expect("run wrangler");
+        let all = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        if out.status.success() {
+            return;
+        }
+        if !all.contains("SQLITE_BUSY") || tries == 8 {
+            panic!("{all}");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250 * tries));
+    }
 }
 
 pub fn send(method: &str, path: &str, body: Value, status: u16) -> Value {
