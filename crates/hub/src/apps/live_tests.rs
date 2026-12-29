@@ -1,0 +1,601 @@
+//! APP-004: apps going live, against a stand-in that keeps versions, deployments and addresses the way
+//! Cloudflare's API does.
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use serde_json::{Value, json};
+
+use super::cloudflare::{ADDRESS, API, Account, Body, Call, Host, Page, form};
+use super::folder;
+use super::live::{self, Yes};
+use super::views;
+use crate::attachments::store::MemoryBlobs;
+use crate::auth::Principal;
+use crate::auth::test_db::{Fake, T0, block_on, seed_org};
+use crate::db::{Db, Role};
+use crate::threads::ApiError;
+
+type Files = BTreeMap<String, (String, Vec<u8>)>;
+
+#[derive(Default)]
+struct Script {
+    versions: Vec<Files>,
+    deployed: usize,
+    open: bool,
+    previews: bool,
+}
+
+#[derive(Default)]
+struct Cloud {
+    scripts: BTreeMap<String, Script>,
+    /// Files by their hash, with the type they first came with.
+    stored: BTreeMap<String, (String, Vec<u8>)>,
+    manifests: Vec<Value>,
+    calls: Vec<String>,
+    /// The next call whose line has these words answers so: `None` does it, but the answer is lost.
+    fault: Option<(&'static str, Option<u16>)>,
+    /// How many looks at a public page still get what was there before.
+    slow: usize,
+    urls: Vec<String>,
+}
+
+struct Stand(RefCell<Cloud>);
+
+impl Cloud {
+    fn answer(&mut self, method: &str, path: &str, call: &Call) -> (u16, Value) {
+        let ok = |result: Value| (200, json!({ "success": true, "result": result }));
+        let none = (404, json!({ "errors": [{ "code": 10007 }] }));
+        let parts: Vec<&str> = path.split('/').collect();
+        match (method, parts.as_slice()) {
+            ("GET", ["subdomain"]) => ok(json!({ "subdomain": "our-apps" })),
+            ("GET", ["scripts"]) => ok(self
+                .scripts
+                .keys()
+                .map(|name| json!({ "id": name }))
+                .collect()),
+            ("POST", ["scripts", _, "assets-upload-session"]) => {
+                let Body::Json(body) = &call.body else {
+                    panic!("a manifest")
+                };
+                let manifest = body["manifest"].as_object().expect("manifest");
+                for (path, file) in manifest {
+                    assert!(path.starts_with('/'), "{path}");
+                    let hash = file["hash"].as_str().expect("hash");
+                    assert!(hash.len() == 32 && hash.bytes().all(|b| b.is_ascii_hexdigit()));
+                }
+                let missing: Vec<&str> = manifest
+                    .values()
+                    .map(|file| file["hash"].as_str().expect("hash"))
+                    .filter(|hash| !self.stored.contains_key(*hash))
+                    .collect();
+                // Two to a bucket, so an app of some files has several.
+                let buckets: Vec<Vec<&str>> = missing.chunks(2).map(<[&str]>::to_vec).collect();
+                self.manifests.push(body["manifest"].clone());
+                let jwt = format!("set-{}-{}", self.manifests.len() - 1, missing.len());
+                ok(json!({ "jwt": jwt, "buckets": buckets }))
+            }
+            ("POST", ["assets", "upload?base64=true"]) => {
+                let set = call.bearer.strip_prefix("set-").expect("the set's token");
+                let n: usize = set.split('-').next().expect("n").parse().expect("n");
+                let Body::Form(parts) = &call.body else {
+                    panic!("files")
+                };
+                for part in parts {
+                    let bytes = STANDARD.decode(&part.bytes).expect("base64");
+                    self.stored
+                        .insert(part.name.clone(), (part.kind.clone(), bytes));
+                }
+                let whole = self.manifests[n].as_object().expect("manifest");
+                let whole = whole.values().all(|file| {
+                    self.stored
+                        .contains_key(file["hash"].as_str().expect("hash"))
+                });
+                ok(if whole {
+                    json!({ "jwt": format!("whole-{n}") })
+                } else {
+                    json!({})
+                })
+            }
+            ("PUT", ["scripts", name]) => {
+                let files = self.set(call);
+                let script = self.scripts.entry((*name).to_owned()).or_default();
+                script.versions.push(files);
+                script.deployed = script.versions.len() - 1;
+                ok(json!({ "id": name }))
+            }
+            ("POST", ["scripts", name, "versions"]) => {
+                let files = self.set(call);
+                let Some(script) = self.scripts.get_mut(*name) else {
+                    return none;
+                };
+                script.versions.push(files);
+                ok(json!({ "id": format!("v{}", script.versions.len() - 1) }))
+            }
+            ("GET", ["scripts", name, "deployments"]) => match self.scripts.get(*name) {
+                Some(script) => ok(json!({ "deployments": [{ "versions": [
+                    { "version_id": format!("v{}", script.deployed), "percentage": 100 }] }] })),
+                None => none,
+            },
+            ("POST", ["scripts", name, "deployments"]) => {
+                let Body::Json(body) = &call.body else {
+                    panic!("a deployment")
+                };
+                let id = body["versions"][0]["version_id"].as_str().expect("id");
+                let n: usize = id[1..].parse().expect("n");
+                match self.scripts.get_mut(*name) {
+                    Some(script) if n < script.versions.len() => {
+                        script.deployed = n;
+                        ok(json!({}))
+                    }
+                    _ => none,
+                }
+            }
+            ("POST", ["scripts", name, "subdomain"]) => {
+                let Body::Json(body) = &call.body else {
+                    panic!("a switch")
+                };
+                let Some(script) = self.scripts.get_mut(*name) else {
+                    return none;
+                };
+                script.open = body["enabled"] == true;
+                script.previews = body["previews_enabled"] != false;
+                ok(json!({}))
+            }
+            _ => panic!("{method} {path}"),
+        }
+    }
+
+    /// The files of an upload, by its token.
+    fn set(&self, call: &Call) -> Files {
+        let Body::Form(parts) = &call.body else {
+            panic!("a form")
+        };
+        assert_eq!((parts.len(), &*parts[0].name), (1, "metadata"));
+        let metadata: Value = serde_json::from_slice(&parts[0].bytes).expect("json");
+        assert_eq!(metadata.get("main_module"), None);
+        let jwt = metadata["assets"]["jwt"].as_str().expect("jwt");
+        let n: usize = jwt
+            .strip_prefix("whole-")
+            .or_else(|| jwt.strip_prefix("set-").and_then(|s| s.strip_suffix("-0")))
+            .expect("the token of a whole set")
+            .parse()
+            .expect("n");
+        let manifest = self.manifests[n].as_object().expect("manifest");
+        manifest
+            .iter()
+            .map(|(path, file)| {
+                let hash = file["hash"].as_str().expect("hash");
+                (path.clone(), self.stored[hash].clone())
+            })
+            .collect()
+    }
+}
+
+impl Host for Stand {
+    async fn call(&self, call: Call) -> Result<(u16, Value), String> {
+        let mut cloud = self.0.borrow_mut();
+        let own = format!("{API}/accounts/acc_1/workers/");
+        let path = call.url.strip_prefix(&own).expect("our account").to_owned();
+        if !path.starts_with("assets/") {
+            assert_eq!(call.bearer, "key");
+        }
+        let line = format!("{} {path}", call.method);
+        cloud.calls.push(line.clone());
+        let fault = cloud.fault.filter(|(words, _)| line.contains(words));
+        if fault.is_some() {
+            cloud.fault = None;
+        }
+        if let Some((_, Some(status))) = fault {
+            return Ok((status, json!({ "errors": [{ "code": 10021 }] })));
+        }
+        let answer = cloud.answer(call.method, &path, &call);
+        if fault.is_some() {
+            return Err("the line broke".to_owned());
+        }
+        Ok(answer)
+    }
+
+    async fn page(&self, url: &str) -> Result<Page, String> {
+        let mut cloud = self.0.borrow_mut();
+        cloud.urls.push(url.to_owned());
+        let nothing = || Page {
+            status: 404,
+            kind: "text/html".to_owned(),
+            bytes: b"There is nothing here yet".to_vec(),
+        };
+        let rest = url.strip_prefix("https://").expect("https");
+        let (host, path) = rest.split_once('/').expect("a path");
+        let path = path.split('?').next().unwrap_or_default();
+        let name = host.strip_suffix(".our-apps.workers.dev").expect("a host");
+        if cloud.slow > 0 {
+            cloud.slow -= 1;
+            return Ok(nothing());
+        }
+        let Some(script) = cloud.scripts.get(name).filter(|script| script.open) else {
+            return Ok(nothing());
+        };
+        let path = if path.is_empty() { "index.html" } else { path };
+        let path = path.replace("%20", " ");
+        let (kind, bytes) = &script.versions[script.deployed][&format!("/{path}")];
+        Ok(Page {
+            status: 200,
+            kind: kind.clone(),
+            bytes: bytes.clone(),
+        })
+    }
+}
+
+struct World {
+    db: Fake,
+    blobs: MemoryBlobs,
+    ann: Principal,
+    account: Account<Stand>,
+}
+
+impl World {
+    fn new() -> Self {
+        let db = Fake::new();
+        let ann = seed_org(&db, "org_1", "usr_ann");
+        Self {
+            db,
+            blobs: MemoryBlobs::new(),
+            ann,
+            account: Account {
+                host: Stand(RefCell::default()),
+                api: API.to_owned(),
+                id: "acc_1".to_owned(),
+                token: "key".to_owned(),
+                address: ADDRESS.to_owned(),
+            },
+        }
+    }
+
+    fn cloud(&self) -> std::cell::RefMut<'_, Cloud> {
+        self.account.host.0.borrow_mut()
+    }
+
+    /// A task shows an app; answers the view's id.
+    fn show(&self, place: &str, title: &str, page: &str) -> String {
+        let file = |path: &str, text: &str| folder::File {
+            path: path.to_owned(),
+            bytes: text.as_bytes().to_vec(),
+        };
+        let app = folder::App {
+            place: String::new(),
+            files: vec![
+                file("index.html", page),
+                file("my app.js", "go()"),
+                file("more.js", "more()"),
+                file("sort.wasm", "\0asm"),
+                file("help.html", "help"),
+            ],
+            commit: None,
+            changed: false,
+        };
+        let on = views::Showing {
+            thread_id: "th_1",
+            person: &self.ann,
+            agent: None,
+            place,
+            title,
+            now_ms: T0,
+        };
+        block_on(views::show(&self.db, &self.blobs, &on, app)).expect("show");
+        let sql = "SELECT id FROM app_views ORDER BY seq DESC LIMIT 1";
+        let rows = block_on(self.db.query(sql, &[])).expect("id");
+        rows[0]["id"].as_str().expect("id").to_owned()
+    }
+
+    fn ship(&self, view: &str, instead_of: Option<i64>, now: i64) -> Result<Value, ApiError> {
+        let yes = Yes {
+            public: true,
+            instead_of,
+        };
+        block_on(live::ship(
+            &self.db,
+            &self.blobs,
+            &self.account,
+            &self.ann,
+            (view, yes),
+            now,
+        ))
+    }
+
+    fn look(&self, view: &str, now: i64) -> Value {
+        block_on(live::of_view(&self.db, &self.account, "org_1", view, now)).expect("look")
+    }
+
+    fn undo(&self, app: &Value, to: i64, now: i64) -> Result<Value, ApiError> {
+        let id = app["id"].as_str().expect("id");
+        block_on(live::undo(
+            &self.db,
+            &self.account,
+            &self.ann,
+            (id, to),
+            now,
+        ))
+    }
+
+    fn off(&self, app: &Value, now: i64) -> Result<Value, ApiError> {
+        let id = app["id"].as_str().expect("id");
+        block_on(live::off(&self.db, &self.account, &self.ann, id, now))
+    }
+
+    fn front(&self, name: &str) -> Option<String> {
+        let cloud = self.cloud();
+        let script = cloud.scripts.get(name).filter(|script| script.open)?;
+        assert!(!script.previews, "a version has an address of its own");
+        let (_, bytes) = &script.versions[script.deployed]["/index.html"];
+        Some(String::from_utf8(bytes.clone()).expect("text"))
+    }
+}
+
+#[test]
+fn an_app_goes_live_as_people_tried_it_and_counts_once_its_page_answers() {
+    let w = World::new();
+    let one = w.show("ann/bars:dist", "Sorting visualizer!", "one");
+    assert_eq!(w.look(&one, T0), Value::Null);
+    // "Nothing here yet", for two looks.
+    w.cloud().slow = 2;
+    let live = w.ship(&one, None, T0).expect("ship");
+    assert_eq!(
+        live["url"],
+        "https://sorting-visualizer.our-apps.workers.dev"
+    );
+    assert_eq!(
+        (&live["state"], &live["version"]),
+        (&json!("checking"), &json!(1))
+    );
+    assert_eq!(w.look(&one, T0 + 1000)["late"], false);
+    let live = w.look(&one, T0 + 121_000);
+    assert_eq!(
+        (&live["state"], &live["undo"]),
+        (&json!("live"), &Value::Null)
+    );
+    assert_eq!(live["view_id"], *one);
+    assert_eq!(w.front("sorting-visualizer").as_deref(), Some("one"));
+    let cloud = w.cloud();
+    let files = &cloud.scripts["sorting-visualizer"].versions[0];
+    assert_eq!(
+        files["/sort.wasm"],
+        ("application/wasm".to_owned(), b"\0asm".to_vec())
+    );
+    assert_eq!(files["/my app.js"].0, "text/javascript; charset=utf-8");
+    // The page was opened anew each time, and one file of each type with it.
+    let last: Vec<&str> = cloud.urls[cloud.urls.len() - 3..]
+        .iter()
+        .map(|url| url.split('?').next().expect("path"))
+        .collect();
+    let at = "https://sorting-visualizer.our-apps.workers.dev";
+    assert_eq!(
+        last,
+        [
+            format!("{at}/"),
+            format!("{at}/more.js"),
+            format!("{at}/sort.wasm")
+        ]
+    );
+}
+
+#[test]
+fn an_update_keeps_the_address_and_an_undo_brings_the_one_before_back() {
+    let w = World::new();
+    let one = w.show("ann/bars:dist", "Bars", "one");
+    w.ship(&one, None, T0).expect("ship");
+    // Another task, the same app: only what changed is uploaded.
+    let two = w.show("ann/bars:dist", "Better bars", "two");
+    assert_eq!(w.look(&two, T0)["version"], 1);
+    let live = w.ship(&two, Some(1), T0 + 1).expect("ship");
+    assert_eq!(
+        (&live["state"], &live["version"]),
+        (&json!("live"), &json!(2))
+    );
+    assert_eq!(live["url"], "https://bars.our-apps.workers.dev");
+    assert_eq!(live["title"], "Better bars");
+    assert_eq!(live["undo"]["version"], 1);
+    assert_eq!(w.front("bars").as_deref(), Some("two"));
+    assert_eq!(w.cloud().stored.len(), 6);
+    assert_eq!(
+        w.ship(&two, Some(2), T0 + 2).unwrap_err().code,
+        "already_live"
+    );
+
+    // Back, and forth again.
+    assert_eq!(w.undo(&live, 2, T0 + 3).unwrap_err().code, "changed");
+    let live = w.undo(&live, 1, T0 + 3).expect("undo");
+    assert_eq!(
+        (&live["state"], &live["version"]),
+        (&json!("live"), &json!(1))
+    );
+    assert_eq!(live["view_id"], *one);
+    assert_eq!(w.front("bars").as_deref(), Some("one"));
+    let live = w.undo(&live, 2, T0 + 4).expect("redo");
+    assert_eq!(w.front("bars").as_deref(), Some("two"));
+
+    // Off, and on again.
+    let live = w.off(&live, T0 + 5).expect("off");
+    assert_eq!((&live["state"], w.front("bars")), (&json!("off"), None));
+    assert_eq!(w.off(&live, T0 + 5).unwrap_err().code, "not_live");
+    let live = w.undo(&live, 2, T0 + 6).expect("on");
+    assert_eq!(
+        (&live["state"], &live["undo"]["version"]),
+        (&json!("live"), &json!(1))
+    );
+    assert_eq!(w.front("bars").as_deref(), Some("two"));
+    let all = block_on(live::list(&w.db, &w.account, &w.ann, T0 + 7)).expect("list");
+    assert_eq!(all["apps"].as_array().map(Vec::len), Some(1));
+}
+
+#[test]
+fn nothing_goes_live_without_a_persons_yes_to_that() {
+    let mut w = World::new();
+    let one = w.show("ann/bars:dist", "Bars", "one");
+    let no = Yes {
+        public: false,
+        instead_of: None,
+    };
+    let sent = live::ship(&w.db, &w.blobs, &w.account, &w.ann, (&one, no), T0);
+    assert_eq!(block_on(sent).unwrap_err().status, 400);
+    // What they saw live is what they replace.
+    assert_eq!(w.ship(&one, Some(3), T0).unwrap_err().code, "changed");
+    assert_eq!(w.ship("apv_none", None, T0).unwrap_err().status, 404);
+    w.ann.role = Role::Viewer;
+    assert_eq!(w.ship(&one, None, T0).unwrap_err().status, 403);
+    w.ann.role = Role::Member;
+    w.ann.org_id = "org_2".to_owned();
+    assert_eq!(w.ship(&one, None, T0).unwrap_err().status, 404);
+    assert!(w.cloud().scripts.is_empty() && w.cloud().calls.is_empty());
+    w.ann.org_id = "org_1".to_owned();
+    // A key that nobody knew as one when the app was shown.
+    let sql = "SELECT id FROM app_views";
+    let id = block_on(w.db.query(sql, &[])).expect("id")[0]["id"].clone();
+    let key = format!("apps/org_1/{}/2", id.as_str().expect("id"));
+    let secret = format!("const k = \"sk-ant-api03-{}\"", "a1B2".repeat(12));
+    use crate::attachments::store::Blobs as _;
+    block_on(w.blobs.put(&key, secret.into_bytes(), "text/javascript")).expect("put");
+    let error = w.ship(&one, None, T0).unwrap_err();
+    assert!(error.code == "private" && error.message.contains("has a key or a token"));
+    assert!(w.cloud().calls.is_empty());
+}
+
+#[test]
+fn an_address_is_never_taken_from_another_worker() {
+    let w = World::new();
+    w.cloud()
+        .scripts
+        .insert("bars".to_owned(), Script::default());
+    let one = w.show("ann/bars:dist", "Bars", "one");
+    let live = w.ship(&one, None, T0).expect("ship");
+    assert_eq!(live["url"], "https://bars-2.our-apps.workers.dev");
+    // Another app of the same title has one of its own; ours are nobody's.
+    for (place, title, name) in [
+        ("ann/other:dist", "Bars", "bars-3"),
+        ("ann/hub:dist", "Laelaps desk", "app-laelaps-desk"),
+        ("ann/ja:dist", "並べ替え", "app"),
+        (
+            "ann/long:dist",
+            &"very long ".repeat(12),
+            "very-long-very-long-very-long-very-long",
+        ),
+    ] {
+        let view = w.show(place, title, "one");
+        let live = w.ship(&view, None, T0).expect("ship");
+        assert_eq!(live["url"], format!("https://{name}.our-apps.workers.dev"));
+    }
+    assert!(w.cloud().scripts["bars"].versions.is_empty());
+}
+
+#[test]
+fn what_goes_wrong_on_the_way_leaves_what_was_live() {
+    let w = World::new();
+    let one = w.show("ann/bars:dist", "Bars", "one");
+    let fault = |words, status| w.cloud().fault = Some((words, status));
+    // Before the app has a row at all: said at once.
+    fault("GET scripts", Some(403));
+    let error = w.ship(&one, None, T0).unwrap_err();
+    assert!(error.message.contains("key for apps"), "{}", error.message);
+    // The first time, half way: no address answers, and it can be tried again under the same name.
+    fault("POST assets", Some(400));
+    let live = w.ship(&one, None, T0).expect("said");
+    assert_eq!(
+        (&live["state"], &live["version"]),
+        (&json!("none"), &Value::Null)
+    );
+    assert!(
+        live["failed"]
+            .as_str()
+            .expect("why")
+            .contains("reason 10021")
+    );
+    assert_eq!(w.front("bars"), None);
+    let live = w.ship(&one, None, T0 + 1).expect("ship");
+    assert_eq!(
+        (&live["state"], &live["failed"]),
+        (&json!("live"), &Value::Null)
+    );
+    assert_eq!(live["version"], 1);
+
+    let two = w.show("ann/bars:dist", "Bars", "two");
+    fault("versions", Some(500));
+    let live = w.ship(&two, Some(1), T0 + 2).expect("said");
+    assert_eq!(
+        (&live["state"], &live["version"]),
+        (&json!("live"), &json!(1))
+    );
+    assert!(
+        live["failed"]
+            .as_str()
+            .expect("why")
+            .contains("didn't answer")
+    );
+    assert_eq!(w.front("bars").as_deref(), Some("one"));
+    // It was done, and only the answer got lost.
+    fault("POST scripts/bars/deployments", None);
+    let live = w.ship(&two, Some(1), T0 + 3).expect("ship");
+    assert_eq!(
+        (&live["state"], &live["version"]),
+        (&json!("live"), &json!(2))
+    );
+}
+
+#[test]
+fn one_that_was_cut_off_ends_by_what_is_there() {
+    let w = World::new();
+    let one = w.show("ann/bars:dist", "Bars", "one");
+    let two = w.show("ann/bars:dist", "Bars", "two");
+    let live = w.ship(&one, None, T0).expect("ship");
+    let cut = |number: i64, upload: &str| {
+        let sql = format!(
+            "INSERT INTO live_releases (app_id, number, kind, version, state, upload, user_id, \
+             created_at_ms) VALUES ('{}', {number}, 'ship', 2, 'sending', '{upload}', 'usr_ann', {T0})",
+            live["id"].as_str().expect("id")
+        );
+        block_on(w.db.execute(&sql, &[])).expect("cut");
+    };
+    cut(2, "v7");
+    // On its way: nobody starts another.
+    assert_eq!(w.look(&one, T0 + 1000)["state"], "sending");
+    assert_eq!(w.ship(&two, Some(1), T0 + 1000).unwrap_err().code, "busy");
+    let after = w.look(&one, T0 + 200_000);
+    assert_eq!(
+        (&after["state"], &after["version"]),
+        (&json!("live"), &json!(1))
+    );
+    assert!(after["failed"].as_str().expect("why").contains("cut off"));
+    // This one had arrived.
+    cut(3, "v0");
+    let after = w.look(&one, T0 + 200_000);
+    assert_eq!(
+        (&after["state"], &after["version"]),
+        (&json!("live"), &json!(2))
+    );
+}
+
+#[test]
+fn a_form_is_written_as_forms_are() {
+    let part = |name: &str, kind: &str, text: &str| super::cloudflare::Part {
+        name: name.to_owned(),
+        kind: kind.to_owned(),
+        bytes: text.as_bytes().to_vec(),
+    };
+    let parts = [
+        part("metadata", "application/json", "{}"),
+        part("ab12", "application/wasm", "AGFzbQ=="),
+    ];
+    let (kind, bytes) = form(&parts).expect("form");
+    let boundary = kind
+        .strip_prefix("multipart/form-data; boundary=")
+        .expect("boundary");
+    assert_eq!(
+        String::from_utf8(bytes).expect("text"),
+        format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"metadata\"\r\n\
+             Content-Type: application/json\r\n\r\n{{}}\r\n--{boundary}\r\n\
+             Content-Disposition: form-data; name=\"ab12\"; filename=\"ab12\"\r\n\
+             Content-Type: application/wasm\r\n\r\nAGFzbQ==\r\n--{boundary}--\r\n"
+        )
+    );
+}

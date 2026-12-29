@@ -9,8 +9,12 @@
 //! nothing by itself. A press by somebody who is signed in makes a link that works once, and what it
 //! leaves in their browser ends with their session.
 
+pub mod cloudflare;
 pub mod folder;
 pub mod kinds;
+pub mod live;
+#[cfg(test)]
+mod live_tests;
 #[cfg(target_arch = "wasm32")]
 pub mod routes;
 #[cfg(test)]
