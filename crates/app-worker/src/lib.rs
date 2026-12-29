@@ -52,7 +52,10 @@ const FEATURES: &str = "camera=(), display-capture=(), geolocation=(), hid=(), \
      publickey-credentials-get=(), serial=(), usb=()";
 
 /// The headers of every answer, but its type and its policy.
-pub const HEADERS: [(&str, &str); 6] = [
+pub const HEADERS: [(&str, &str); 7] = [
+    // Its own address alone, in the browsers that know it (Chrome): also for what a policy does not
+    // cover, like a call set-up from a page inside the page.
+    ("connection-allowlist", "(response-origin)"),
     ("cache-control", "no-store"),
     ("referrer-policy", "no-referrer"),
     ("x-robots-tag", "noindex, nofollow, noarchive"),

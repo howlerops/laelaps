@@ -272,7 +272,9 @@ async fn held(
          JOIN members m ON m.org_id = v.org_id AND m.user_id = p.user_id \
          WHERE p.hash = ? AND p.kind = ? AND p.expires_at_ms > ? \
          AND (p.session_id IS NULL OR EXISTS (SELECT 1 FROM sessions s \
-           WHERE s.id = p.session_id AND s.revoked_at IS NULL))";
+           JOIN devices d ON d.id = s.device_id AND d.revoked_at IS NULL \
+           WHERE s.id = p.session_id AND s.revoked_at IS NULL \
+           AND s.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')))";
     let params = [hash_token(secret).into(), kind.into(), now_ms.into()];
     let mut rows = db.query(sql, &params).await.map_err(failed)?;
     Ok(rows.pop())
