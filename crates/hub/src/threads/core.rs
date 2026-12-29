@@ -401,7 +401,12 @@ impl<S: ThreadStore> ThreadCore<S> {
     fn append_inner(&mut self, envelope: Envelope, now_ms: u64) -> Result<Envelope, ApiError> {
         let lost = lost_task(&envelope);
         let restarted = restarted_machine(&envelope);
+        let unknown = matches!(&envelope.event, Event::RunError(error) if error.code.as_deref() == Some("unknown_thread"));
         let stored = self.append_linked(envelope, now_ms)?;
+        if unknown {
+            // The runner has no session for this thread: the next message opens one.
+            self.store.put_meta(REDISPATCH_META, &json!(true))?;
+        }
         if let Some(task_id) = lost {
             self.end_lost_run(&task_id, now_ms)?;
         }
@@ -421,6 +426,10 @@ impl<S: ThreadStore> ThreadCore<S> {
         if self.machine_id()?.as_deref() != Some(machine) {
             return Ok(());
         }
+        // A new runner process may start with no record of this thread (a container that came
+        // back from older backups, or none): the next message goes as a dispatch, which opens the
+        // session again where the runner has none and reuses it where it has one.
+        self.store.put_meta(REDISPATCH_META, &json!(true))?;
         if let Some(open) = self.validator.open_parts() {
             return self.end_lost_run(&open.task_id, now_ms);
         }
@@ -1958,6 +1967,11 @@ impl<S: ThreadStore> ThreadCore<S> {
     }
 
     fn queue_prompt_command(&mut self, task: &TaskRecord, now_ms: u64) -> Result<(), ApiError> {
+        if let Some(command) = self.redispatch(task)? {
+            self.store
+                .queue_command(&task.idempotency_key, &format_timestamp(now_ms), &command)?;
+            return Ok(());
+        }
         let command = Command::Prompt {
             thread_id: self.thread_id.clone(),
             task_id: task.task_id.clone(),
@@ -1969,6 +1983,40 @@ impl<S: ThreadStore> ThreadCore<S> {
         self.store
             .queue_command(&task.idempotency_key, &format_timestamp(now_ms), &command)?;
         Ok(())
+    }
+
+    /// After a new runner process on this thread's machine ([`REDISPATCH_META`]): the next
+    /// message as a `dispatch` with the thread's own agent, workspace and permission mode, once.
+    fn redispatch(&mut self, task: &TaskRecord) -> Result<Option<Command>, ApiError> {
+        if self.store.get_meta(REDISPATCH_META)? != Some(json!(true)) {
+            return Ok(None);
+        }
+        let info = self.info()?;
+        let agent = info.get("agent").and_then(Value::as_str).map(str::to_owned);
+        let workspace = info
+            .get("workspace")
+            .cloned()
+            .and_then(|w| serde_json::from_value(w).ok());
+        let (Some(agent), Some(workspace)) = (agent, workspace) else {
+            return Ok(None);
+        };
+        let permission_mode = info
+            .get("permission_mode")
+            .and_then(Value::as_str)
+            .unwrap_or("default")
+            .to_owned();
+        self.store.put_meta(REDISPATCH_META, &json!(false))?;
+        Ok(Some(Command::Dispatch {
+            thread_id: self.thread_id.clone(),
+            task_id: task.task_id.clone(),
+            agent,
+            workspace,
+            permission_mode,
+            message_id: task.message_id.clone(),
+            parts: self.with_context(&task.parts)?,
+            author: task.author.clone(),
+            fleet_token: None,
+        }))
     }
 
     /// When no task is running, starts the oldest pending one: `UserMessage`, the `prompt`
@@ -2525,6 +2573,9 @@ pub fn valid_idempotency_key(key: &str) -> bool {
 
 /// `true` for the events that end a task: `RunFinished{success}` and `RunError` (§5 rule 1).
 /// The `RunError` code and message of a run its runner lost (`run_lost`, Dec 29).
+/// Set when a new runner process took over this thread's machine: the next message is a
+/// dispatch (Dec 29).
+const REDISPATCH_META: &str = "redispatch";
 pub const RUN_LOST_CODE: &str = "runner_restarted";
 const RUN_LOST_MESSAGE: &str = "The workspace restarted before this turn finished, so it stopped. Send your message again to go on.";
 

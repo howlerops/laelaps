@@ -1113,7 +1113,13 @@ where
                 json!({ "task_id": record.task_id, "kind": record.kind, "code": code }),
             )
             .await;
-            let reason = format!("{code}: {message}");
+            // Dec 29: a runner that came back from older backups, or none, has no record of the
+            // thread; the thread then dispatches its next message (threads core, `redispatch`).
+            let reason = if code == "unknown_thread" {
+                "The workspace lost its record of this task, so this message didn't run. Send it again to go on.".to_owned()
+            } else {
+                format!("{code}: {message}")
+            };
             if let Err(HostError::Unavailable(message)) =
                 fail_task(core, host, &record, code, &reason, now_ms).await
             {

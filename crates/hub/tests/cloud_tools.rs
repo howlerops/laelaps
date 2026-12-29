@@ -9,6 +9,7 @@ mod common;
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use common::cloud::{send, sql};
@@ -86,8 +87,20 @@ impl Drop for Runner {
     }
 }
 
+/// The dev user has one workspace for ideas, so the tests that use it take turns, and share it.
+static IDEAS: OnceLock<String> = OnceLock::new();
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+/// The ideas workspace's machine, and the turn to use it.
+fn ideas_workspace() -> (String, MutexGuard<'static, ()>) {
+    let turn = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    (IDEAS.get_or_init(make_ideas_workspace).clone(), turn)
+}
+
 /// The dev user's workspace for ideas, as a first question makes it. Nothing runs workspaces here.
-fn ideas_workspace() -> String {
+fn make_ideas_workspace() -> String {
     // The first machine of the dev org makes the org's row too.
     send(
         "POST",
@@ -111,7 +124,7 @@ fn ideas_workspace() -> String {
 
 #[test]
 fn teumi_in_the_cloud_has_the_ideas_tools_at_its_first_question_and_after_a_sleep() {
-    let machine = ideas_workspace();
+    let (machine, _turn) = ideas_workspace();
     let credential = dev_credential(&machine);
     let idea = send(
         "POST",
@@ -186,7 +199,7 @@ fn teumi_in_the_cloud_has_the_ideas_tools_at_its_first_question_and_after_a_slee
 /// next question runs.
 #[test]
 fn a_turn_lost_with_its_container_ends_and_the_next_question_runs() {
-    let machine = ideas_workspace();
+    let (machine, _turn) = ideas_workspace();
     let credential = dev_credential(&machine);
     let idea = send(
         "POST",

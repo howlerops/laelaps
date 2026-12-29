@@ -3282,6 +3282,37 @@ fn a_new_runner_process_ends_the_open_run_its_machine_lost() {
 }
 
 #[test]
+fn after_a_new_runner_process_the_next_message_is_a_dispatch_once() {
+    let mut core = hosted_core();
+    let me = actor("usr_1");
+    core.submit_prompt(&me, "idk_1", prompt("tk_1", "first"), NOW)
+        .expect("start");
+    ack_all(&mut core);
+    append(&mut core, started("tk_1", "run_1"));
+    append(&mut core, runner_restarted("mch_1"));
+    core.take_appended();
+    core.submit_prompt(&me, "idk_2", prompt("tk_2", "again"), NOW + 1)
+        .expect("again");
+    let queued = core.store().unacked_commands(10).expect("commands");
+    let last = queued.last().expect("a command");
+    assert!(
+        matches!(&last.command, Command::Dispatch { task_id, agent, .. } if task_id == "tk_2" && !agent.is_empty()),
+        "{:?}",
+        last.command
+    );
+    ack_all(&mut core);
+    append(&mut core, started("tk_2", "run_2"));
+    append(&mut core, success("tk_2", "run_2"));
+    core.submit_prompt(&me, "idk_3", prompt("tk_3", "then"), NOW + 2)
+        .expect("then");
+    let queued = core.store().unacked_commands(10).expect("commands");
+    assert!(matches!(
+        &queued.last().expect("a command").command,
+        Command::Prompt { .. }
+    ));
+}
+
+#[test]
 fn a_new_runner_process_ends_a_task_it_took_and_never_started() {
     let mut core = hosted_core();
     core.submit_prompt(&actor("usr_1"), "idk_1", prompt("tk_1", "first"), NOW)
