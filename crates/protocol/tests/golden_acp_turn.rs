@@ -389,6 +389,7 @@ golden_cases!(
     stop_reason_max_tokens,
     stop_reason_max_turn_requests,
     stop_reason_refusal,
+    stop_reason_paused_itself,
     stop_reason_end_turn_open_tool,
     harness_error,
     new_task_while_active,

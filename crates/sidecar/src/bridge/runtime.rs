@@ -16,9 +16,8 @@ use super::handler::{Internal, Resources};
 use super::ids::SharedIds;
 use super::io::{CommandFailure, CommandSource, EventSink, IncomingCommand, Origin};
 use super::stale::{end_interrupts_of_earlier_process, stale_mapper};
-use super::steer::answered;
 use super::{ActiveTask, Bridge, BridgeError, Start, ThreadState};
-use crate::acp::client::{AcpClient, ClientError};
+use crate::acp::client::{AcpClient, ClientError, Said};
 use crate::acp::fs::Workspace;
 use crate::acp::reattach::{
     Attach, Attached, ReattachError, agent_has_no_history, expire_overdue_interrupts,
@@ -62,16 +61,10 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
                     Some(incoming) => self.on_incoming(incoming).await?,
                     None => return Ok(()),
                 },
-                Some(notification) = self.updates.recv() => {
-                    self.on_update(notification).await?;
-                }
+                Some(said) = self.updates.recv() => self.on_said(said).await?,
                 Some(message) = self.internal.recv() => {
                     self.drain_updates().await?;
                     self.on_internal(message).await?;
-                }
-                (steer, answer) = answered(&mut self.steers) => {
-                    self.drain_updates().await?;
-                    self.tell_steer(steer, Some(answer)).await?;
                 }
                 () = self.client.closed(), if !self.harness_down => {
                     self.on_harness_exit().await?;
@@ -630,10 +623,18 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
     // ---- traffic from the agent -------------------------------------------------------------
 
     pub(super) async fn drain_updates(&mut self) -> Result<(), BridgeError> {
-        while let Ok(params) = self.updates.try_recv() {
-            self.on_update(params).await?;
+        while let Ok(said) = self.updates.try_recv() {
+            self.on_said(said).await?;
         }
         Ok(())
+    }
+
+    /// The next thing the agent said.
+    async fn on_said(&mut self, said: Said) -> Result<(), BridgeError> {
+        match said {
+            Said::Update(params) => self.on_update(params).await,
+            Said::Answered(steer) => self.steer_answered(steer).await,
+        }
     }
 
     /// One `session/update`, as the JSON the agent sent. The mapper keeps its `update` object as

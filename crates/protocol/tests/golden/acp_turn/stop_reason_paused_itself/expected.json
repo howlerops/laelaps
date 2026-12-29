@@ -1,0 +1,357 @@
+[
+  {
+    "v": 1,
+    "seq": 1,
+    "thread_id": "th_1",
+    "task_id": "tk_1",
+    "run_id": null,
+    "ts": "2026-10-27T22:00:01.000Z",
+    "event": {
+      "type": "UserMessage",
+      "message_id": "msg_1",
+      "parts": [
+        {
+          "type": "text",
+          "text": "Fix the test"
+        }
+      ],
+      "author": {
+        "kind": "user",
+        "id": "usr_local"
+      }
+    }
+  },
+  {
+    "v": 1,
+    "seq": 2,
+    "thread_id": "th_1",
+    "task_id": "tk_1",
+    "run_id": "run_1",
+    "ts": "2026-10-27T22:00:01.000Z",
+    "event": {
+      "type": "RunStarted",
+      "reason": "prompt"
+    }
+  },
+  {
+    "v": 1,
+    "seq": 3,
+    "thread_id": "th_1",
+    "task_id": "tk_1",
+    "run_id": "run_1",
+    "ts": "2026-10-27T22:00:02.000Z",
+    "event": {
+      "type": "TextMessageStart",
+      "message_id": "msg_2",
+      "role": "assistant"
+    }
+  },
+  {
+    "v": 1,
+    "seq": 4,
+    "thread_id": "th_1",
+    "task_id": "tk_1",
+    "run_id": "run_1",
+    "ts": "2026-10-27T22:00:02.000Z",
+    "event": {
+      "type": "TextMessageContent",
+      "message_id": "msg_2",
+      "delta": "Which database should the test use?"
+    },
+    "raw": {
+      "source": "acp",
+      "payload": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+          "type": "text",
+          "text": "Which database should the test use?"
+        }
+      }
+    }
+  },
+  {
+    "v": 1,
+    "seq": 5,
+    "thread_id": "th_1",
+    "task_id": "tk_1",
+    "run_id": "run_1",
+    "ts": "2026-10-27T22:00:03.000Z",
+    "event": {
+      "type": "TextMessageContent",
+      "message_id": "msg_2",
+      "delta": "\n\nPaused: the agent went round in circles, also after Teumi asked it what it would do differently. Tell it how to go on, or write \"go on\" to let it try again."
+    },
+    "raw": {
+      "source": "acp",
+      "payload": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+          "type": "text",
+          "text": "\n\nPaused: the agent went round in circles, also after Teumi asked it what it would do differently. Tell it how to go on, or write \"go on\" to let it try again."
+        }
+      }
+    }
+  },
+  {
+    "v": 1,
+    "seq": 6,
+    "thread_id": "th_1",
+    "task_id": "tk_1",
+    "run_id": "run_1",
+    "ts": "2026-10-27T22:00:04.000Z",
+    "event": {
+      "type": "TextMessageEnd",
+      "message_id": "msg_2"
+    }
+  },
+  {
+    "v": 1,
+    "seq": 7,
+    "thread_id": "th_1",
+    "task_id": "tk_1",
+    "run_id": "run_1",
+    "ts": "2026-10-27T22:00:04.000Z",
+    "event": {
+      "type": "RunFinished",
+      "outcome": {
+        "type": "success",
+        "stop_reason": "needs_person"
+      }
+    },
+    "raw": {
+      "source": "acp",
+      "payload": {
+        "stopReason": "end_turn"
+      }
+    }
+  },
+  {
+    "v": 1,
+    "seq": 8,
+    "thread_id": "th_1",
+    "task_id": "tk_2",
+    "run_id": null,
+    "ts": "2026-10-27T22:00:05.000Z",
+    "event": {
+      "type": "UserMessage",
+      "message_id": "msg_3",
+      "parts": [
+        {
+          "type": "text",
+          "text": "Use the local one"
+        }
+      ],
+      "author": {
+        "kind": "user",
+        "id": "usr_local"
+      }
+    }
+  },
+  {
+    "v": 1,
+    "seq": 9,
+    "thread_id": "th_1",
+    "task_id": "tk_2",
+    "run_id": "run_2",
+    "ts": "2026-10-27T22:00:05.000Z",
+    "event": {
+      "type": "RunStarted",
+      "reason": "prompt"
+    }
+  },
+  {
+    "v": 1,
+    "seq": 10,
+    "thread_id": "th_1",
+    "task_id": "tk_2",
+    "run_id": "run_2",
+    "ts": "2026-10-27T22:00:06.000Z",
+    "event": {
+      "type": "TextMessageStart",
+      "message_id": "msg_4",
+      "role": "assistant"
+    }
+  },
+  {
+    "v": 1,
+    "seq": 11,
+    "thread_id": "th_1",
+    "task_id": "tk_2",
+    "run_id": "run_2",
+    "ts": "2026-10-27T22:00:06.000Z",
+    "event": {
+      "type": "TextMessageContent",
+      "message_id": "msg_4",
+      "delta": "It passes now."
+    },
+    "raw": {
+      "source": "acp",
+      "payload": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+          "type": "text",
+          "text": "It passes now."
+        }
+      }
+    }
+  },
+  {
+    "v": 1,
+    "seq": 12,
+    "thread_id": "th_1",
+    "task_id": "tk_2",
+    "run_id": "run_2",
+    "ts": "2026-10-27T22:00:07.000Z",
+    "event": {
+      "type": "TextMessageEnd",
+      "message_id": "msg_4"
+    }
+  },
+  {
+    "v": 1,
+    "seq": 13,
+    "thread_id": "th_1",
+    "task_id": "tk_2",
+    "run_id": "run_2",
+    "ts": "2026-10-27T22:00:07.000Z",
+    "event": {
+      "type": "RunFinished",
+      "outcome": {
+        "type": "success",
+        "stop_reason": "end_turn"
+      }
+    },
+    "raw": {
+      "source": "acp",
+      "payload": {
+        "stopReason": "end_turn"
+      }
+    }
+  },
+  {
+    "v": 1,
+    "seq": 14,
+    "thread_id": "th_1",
+    "task_id": "tk_3",
+    "run_id": null,
+    "ts": "2026-10-27T22:00:08.000Z",
+    "event": {
+      "type": "UserMessage",
+      "message_id": "msg_5",
+      "parts": [
+        {
+          "type": "text",
+          "text": "What did it say?"
+        }
+      ],
+      "author": {
+        "kind": "user",
+        "id": "usr_local"
+      }
+    }
+  },
+  {
+    "v": 1,
+    "seq": 15,
+    "thread_id": "th_1",
+    "task_id": "tk_3",
+    "run_id": "run_3",
+    "ts": "2026-10-27T22:00:08.000Z",
+    "event": {
+      "type": "RunStarted",
+      "reason": "prompt"
+    }
+  },
+  {
+    "v": 1,
+    "seq": 16,
+    "thread_id": "th_1",
+    "task_id": "tk_3",
+    "run_id": "run_3",
+    "ts": "2026-10-27T22:00:09.000Z",
+    "event": {
+      "type": "TextMessageStart",
+      "message_id": "msg_6",
+      "role": "assistant"
+    }
+  },
+  {
+    "v": 1,
+    "seq": 17,
+    "thread_id": "th_1",
+    "task_id": "tk_3",
+    "run_id": "run_3",
+    "ts": "2026-10-27T22:00:09.000Z",
+    "event": {
+      "type": "TextMessageContent",
+      "message_id": "msg_6",
+      "delta": "\n\nPaused: the agent went round in circles, also after Teumi asked it what it would do differently. Tell it how to go on, or write \"go on\" to let it try again."
+    },
+    "raw": {
+      "source": "acp",
+      "payload": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+          "type": "text",
+          "text": "\n\nPaused: the agent went round in circles, also after Teumi asked it what it would do differently. Tell it how to go on, or write \"go on\" to let it try again."
+        }
+      }
+    }
+  },
+  {
+    "v": 1,
+    "seq": 18,
+    "thread_id": "th_1",
+    "task_id": "tk_3",
+    "run_id": "run_3",
+    "ts": "2026-10-27T22:00:10.000Z",
+    "event": {
+      "type": "TextMessageContent",
+      "message_id": "msg_6",
+      "delta": "That is what it said."
+    },
+    "raw": {
+      "source": "acp",
+      "payload": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+          "type": "text",
+          "text": "That is what it said."
+        }
+      }
+    }
+  },
+  {
+    "v": 1,
+    "seq": 19,
+    "thread_id": "th_1",
+    "task_id": "tk_3",
+    "run_id": "run_3",
+    "ts": "2026-10-27T22:00:11.000Z",
+    "event": {
+      "type": "TextMessageEnd",
+      "message_id": "msg_6"
+    }
+  },
+  {
+    "v": 1,
+    "seq": 20,
+    "thread_id": "th_1",
+    "task_id": "tk_3",
+    "run_id": "run_3",
+    "ts": "2026-10-27T22:00:11.000Z",
+    "event": {
+      "type": "RunFinished",
+      "outcome": {
+        "type": "success",
+        "stop_reason": "end_turn"
+      }
+    },
+    "raw": {
+      "source": "acp",
+      "payload": {
+        "stopReason": "end_turn"
+      }
+    }
+  }
+]
