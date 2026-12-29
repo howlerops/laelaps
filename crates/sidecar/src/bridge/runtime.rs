@@ -430,7 +430,7 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
             self.emit(thread_id, snapshot).await?;
         }
         // The permission mode is in force before the agent sees the prompt.
-        if let Err(message) = self.apply_initial_mode(&session).await {
+        if let Err(message) = self.apply_initial_mode(thread_id, &session).await {
             self.fail_task(thread_id, "protocol", &message).await?;
             return Ok(None);
         }
@@ -629,7 +629,7 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
 
     // ---- traffic from the agent -------------------------------------------------------------
 
-    async fn drain_updates(&mut self) -> Result<(), BridgeError> {
+    pub(super) async fn drain_updates(&mut self) -> Result<(), BridgeError> {
         while let Ok(params) = self.updates.try_recv() {
             self.on_update(params).await?;
         }
@@ -638,7 +638,7 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
 
     /// One `session/update`, as the JSON the agent sent. The mapper keeps its `update` object as
     /// the `raw.payload` and turns one it cannot parse into a `Raw` event.
-    async fn on_update(&mut self, params: Value) -> Result<(), BridgeError> {
+    pub(super) async fn on_update(&mut self, mut params: Value) -> Result<(), BridgeError> {
         let Some(session) = params.get("sessionId").and_then(Value::as_str) else {
             tracing::warn!("session/update without a sessionId dropped");
             return Ok(());
@@ -658,6 +658,7 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
         {
             self.record_allowed_writes(&thread_id, Some(call));
         }
+        self.show_settings(&thread_id, &mut params);
         let ts = self.ts();
         let events = match self.threads.get_mut(&thread_id) {
             Some(thread) => match thread.mapper.on_session_update_json(&params, &ts) {

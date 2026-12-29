@@ -41,6 +41,9 @@ pub(crate) struct Shared {
     /// Called with `(thread_id, task_id)` after a `RunFinished{success}` is queued (M6-001: a
     /// sandbox runner opens its pull requests then). Set once by [`TunnelSink::on_run_finished`].
     pub run_finished: Mutex<Option<RunFinishedHook>>,
+    /// Each thread's latest assistant message in the run under way, for the hook (Dec 29: the
+    /// pull request's words). At most [`ANSWER_KEPT`] characters.
+    pub last_text: Mutex<std::collections::HashMap<String, String>>,
     /// Takes each settling run's checkpoint before its `RunFinished` is queued (M1A-012, sandbox
     /// only). Set once by [`TunnelSink::set_settler`].
     pub settler: Mutex<Option<Arc<sidecar::checkpoint::Settler>>>,
@@ -51,8 +54,12 @@ pub(crate) struct Shared {
     pub link: watch::Sender<Connectivity>,
 }
 
-/// What [`TunnelSink::on_run_finished`] calls: `(thread_id, task_id)`.
-pub type RunFinishedHook = Arc<dyn Fn(&str, Option<&str>) + Send + Sync>;
+/// What [`TunnelSink::on_run_finished`] calls: `(thread_id, task_id, answer)`, the answer being
+/// the run's last assistant message, when it had one.
+pub type RunFinishedHook = Arc<dyn Fn(&str, Option<&str>, Option<&str>) + Send + Sync>;
+
+/// How much of an assistant message the sink keeps for the hook.
+const ANSWER_KEPT: usize = 4_000;
 
 /// A `prompt_submit` the hub rejected (tunnel.md §3.6b): the line was not queued and did not
 /// run. `task_id` is the one the line was sent with.
@@ -96,6 +103,7 @@ impl Shared {
             work: Mutex::new(sidecar::keepalive::WorkTracker::new()),
             answers: Mutex::new(HashMap::new()),
             run_finished: Mutex::new(None),
+            last_text: Mutex::new(std::collections::HashMap::new()),
             settler: Mutex::new(None),
             refusals_tx,
             refusals_rx: Mutex::new(Some(refusals_rx)),
@@ -442,14 +450,38 @@ impl TunnelSink {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
         if let Some(hook) = hook {
+            use protocol::turn_event::Event;
             for envelope in envelopes {
-                if let protocol::turn_event::Event::RunFinished(finished) = &envelope.event
-                    && matches!(
-                        finished.outcome,
-                        protocol::turn_event::RunOutcome::Success { .. }
-                    )
-                {
-                    hook(&envelope.thread_id, envelope.task_id.as_deref());
+                let mut texts = self
+                    .shared
+                    .last_text
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                match &envelope.event {
+                    Event::RunStarted(_) | Event::TextMessageStart(_) => {
+                        texts.insert(envelope.thread_id.clone(), String::new());
+                    }
+                    Event::TextMessageContent(chunk) => {
+                        let kept = texts.entry(envelope.thread_id.clone()).or_default();
+                        if kept.chars().count() < ANSWER_KEPT {
+                            kept.push_str(&chunk.delta);
+                        }
+                    }
+                    Event::RunFinished(finished)
+                        if matches!(
+                            finished.outcome,
+                            protocol::turn_event::RunOutcome::Success { .. }
+                        ) =>
+                    {
+                        let answer = texts.remove(&envelope.thread_id);
+                        drop(texts);
+                        hook(
+                            &envelope.thread_id,
+                            envelope.task_id.as_deref(),
+                            answer.as_deref().filter(|a| !a.trim().is_empty()),
+                        );
+                    }
+                    _ => {}
                 }
             }
         }
@@ -640,11 +672,13 @@ mod tests {
         type Heard = Vec<(String, Option<String>)>;
         let heard: Arc<Mutex<Heard>> = Arc::default();
         let into = Arc::clone(&heard);
-        sink.on_run_finished(Arc::new(move |thread: &str, task: Option<&str>| {
-            into.lock()
-                .unwrap()
-                .push((thread.to_owned(), task.map(str::to_owned)));
-        }));
+        sink.on_run_finished(Arc::new(
+            move |thread: &str, task: Option<&str>, _answer: Option<&str>| {
+                into.lock()
+                    .unwrap()
+                    .push((thread.to_owned(), task.map(str::to_owned)));
+            },
+        ));
         let finished = |task: &str, outcome: RunOutcome| {
             Envelope::new(
                 "th_1",

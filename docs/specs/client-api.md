@@ -88,12 +88,18 @@ All paths are under `https://<hub>/v1`.
         "harnesses": ["claude", "opencode"],
         "spawn": ["same_dir", "worktree"],
         "max_sessions": 32,
-        "permission_mode": "default"
+        "permission_mode": "default",
+        "features": ["picks", "steers"]
       }
     }
   ]
 }
 ```
+
+`features` names what a client may offer for a task on that machine, as its runner said hello
+(tunnel.md): `picks`, a running session's mode, model and effort can be changed (§5.5a) and the
+change holds; `steers`, a message can reach the agent while it works (§5.3 `now`). Left out until the
+machine has said hello.
 
 **`PATCH /v1/machines/{machine_id}`** `{ "name" }` → 200, the machine in the shape above (admin;
 audited as `machine.rename`). The name is trimmed and 1 to 128 characters (`400 invalid_request`
@@ -287,13 +293,29 @@ GitHub would not let that person see or merge is not seen or merged here. Served
 - A task is running → 202 `{ "task_id": "tk_01JBX5", "status": "pending", "position": 1 }`. The
   hub appends `StateDelta{thread}` adding the task to `/pending_tasks`. When the running task
   ends, the hub starts the next pending task (UserMessage + `prompt` command) in order.
+- `"now"`, `true` or `false`, says that the agent may read the message while it works on another
+  task; its entry in `/pending_tasks` then has `"now": true` until it goes. With `true`, a message
+  that has to wait is at once offered to the agent that works (tunnel.md
+  §3.5 `steer`): 202 with `"sending": true`, and its entry in `/pending_tasks` has `"sending": true`.
+  It stays pending until the agent has it: then the entry goes and `Custom{steer_delivered}` carries
+  the message. When the agent does not take it, or its task ends first, `sending` goes and the
+  message starts a turn of its own as usual, so it is read once. Not offered: a message with files or
+  one that starts with `/`, one behind another that waits, and any more to an agent that takes none
+  during this task. Without `now` a message always waits: a caller that follows its `task_id` needs
+  that, because a message the agent takes has no run of its own.
 - The machine is offline → same as above; commands wait in the Machine DO queue
   (tunnel.md §5) and the thread state shows the machine's presence.
 
 **`GET /v1/threads/{thread_id}/pending`** → 200 `{ "pending": [ { "task_id", "preview", "author", "queued_at" } ] }`
 
 **`DELETE /v1/threads/{thread_id}/pending/{task_id}`** → 204 (removed; `StateDelta{thread}`
-emitted), or 409 `task_started` if it already started (then use cancel).
+emitted), or 409 `task_started` if it already started (then use cancel), or 409 `being_sent` while it is
+`sending`.
+
+**`POST /v1/threads/{thread_id}/pending/{task_id}/now`** → 202 `{ "task_id", "status": "sending" }`:
+offers a waiting message to the agent now, whatever waits before it; again is the same answer. 400
+for one sent without `now`, with files or as a `/command`, 409 `not_working` when no task can take it (none runs, or
+it is being stopped), 409 `task_started` when it does not wait any more. Same role as a prompt.
 
 ### 5.4 Interrupts
 
@@ -324,6 +346,10 @@ tunnel `cancel` command; the runner emits `InterruptResolved{cancelled}` for ope
 → 202. Member role. The hub queues a tunnel `session_config` command (tunnel.md §3.5); the result
 appears as `StateDelta{session}` on the subscription. Values must come from the thread's current
 `session` state (`modes`, `config_options`), else 400 `invalid_request`.
+
+What was picked holds for the thread: its runner keeps it, and so does the hub, which opens the
+session in it again when the runner comes back without its disk (a cloud workspace whose container
+was lost).
 
 ### 5.6 Attachments
 

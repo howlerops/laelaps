@@ -31,6 +31,8 @@ test("a profile pushed to the hub changes the app, and Reset puts the defaults b
     // keys.json moved the palette to mod+p; the profile's prompt command is in it.
     await app.keyboard.press("mod+p");
     await app.waitFor("id:palette");
+    // It makes only the rows in view, and the other files' tasks stand above the commands.
+    await app.type("label:Filter commands", "run the tests");
     await app.waitFor("text:Run the tests");
     // The same keys close it.
     await app.keyboard.press("mod+p");

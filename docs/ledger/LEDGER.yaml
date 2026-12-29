@@ -11624,70 +11624,6 @@ items:
       - 'bash scripts/hub-test.sh ideas'
     evidence: 'CI of the pull request. The button on the idea page is APP-002.'
 
-  - id: APP-002
-    title: 'Build it: one press on an idea starts the task that makes the app'
-    milestone: M7
-    phase: P4
-    lane: ui
-    owner: worker
-    status: done
-    blocked_on: null
-    deps: [APP-001, IDEA-042]
-    paths:
-      - 'ui/builds.ts'
-      - 'ui/next.ts'
-      - 'ui/screens/Build.tsx'
-      - 'ui/screens/Idea.tsx'
-      - 'ui/screens/Starting.tsx'
-      - 'ui/screens/draft.ts'
-      - 'ui/tests/build.test.tsx'
-      - 'docs/ux/standard.md'
-    acceptance:
-      - 'With a page that says enough and a sketch, "Build it" is what comes next; with one of the two it stands behind what comes first'
-      - 'One press saves the brief, sends the page and the sketch along as files and starts the task; the first time its page asks which repo, and after that it goes to the same one'
-      - 'One that did not start says why on the idea, starts nothing later, and leaves what was typed for another task as it was'
-      - 'The idea lists its builds, each with its task and its pull requests'
-    verify:
-      - 'cd ui && nsh test tests/build.test.tsx'
-      - 'cd ui && nsh test tests/next.test.ts'
-      - 'node --test ui/actions.test.mjs'
-    evidence: 'CI of the pull request'
-
-  - id: APP-003
-    title: 'Open the app: a cloud task shows what it built, privately, before anything goes live'
-    milestone: M7
-    phase: P4
-    lane: rust
-    owner: worker
-    status: done
-    blocked_on: null
-    deps: [APP-002, IDEA-026]
-    paths:
-      - 'crates/desk-worker/**'
-      - 'crates/app-worker/**'
-      - 'crates/hub/migrations/0074_app_views.sql'
-      - 'crates/hub/src/apps/**'
-      - 'crates/hub/src/fleet/routes.rs'
-      - 'crates/hub/tests/apps.rs'
-      - 'scripts/hub-test.sh'
-      - '.github/workflows/deploy-hub.yml'
-      - 'ui/apps.ts'
-      - 'ui/screens/AppCard.tsx'
-      - 'docs/specs/client-api.md'
-      - 'docs/ops/hub.md'
-    acceptance:
-      - 'The tool app_show copies the files of a built app out of the workspace, byte for byte, as the agent''s own user; a folder that is no built app, or has a key in it, is refused with what to do'
-      - 'A person who is signed in opens it with one press, from the task and from the idea; its address opens nothing for anybody else, nor twice, and it closes when they sign out or leave'
-      - 'The app runs without an origin and reaches its own files alone; each file is served as the type it is'
-      - 'A task keeps its ten newest versions, and deleting it deletes them'
-      - 'The desk is a Worker of its own, without a public URL, and no key is in it yet'
-    verify:
-      - 'cargo test -p hub --lib apps::'
-      - 'cargo test -p app-worker'
-      - 'bash scripts/hub-test.sh apps'
-      - 'cd ui && nsh test tests/build.test.tsx'
-    evidence: 'CI of the pull request. Reading a folder out of a real workspace is tried live after the deploy.'
-
   - id: APP-004
     title: 'Put it live and Undo: an app a task built goes on the internet with one press, and comes back with one'
     milestone: M7
@@ -11808,3 +11744,153 @@ items:
       - 'cargo test -p hub --lib apps::live_tests'
       - 'cd ui && nsh test tests/app-card.test.tsx'
     evidence: 'CI of the pull request.'
+
+  - id: APP-002
+    title: 'Build it: one press on an idea starts the task that makes the app'
+    milestone: M7
+    phase: P4
+    lane: ui
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [APP-001, IDEA-042]
+    paths:
+      - 'ui/builds.ts'
+      - 'ui/next.ts'
+      - 'ui/screens/Build.tsx'
+      - 'ui/screens/Idea.tsx'
+      - 'ui/screens/Starting.tsx'
+      - 'ui/screens/draft.ts'
+      - 'ui/tests/build.test.tsx'
+      - 'docs/ux/standard.md'
+    acceptance:
+      - 'With a page that says enough and a sketch, "Build it" is what comes next; with one of the two it stands behind what comes first'
+      - 'One press saves the brief, sends the page and the sketch along as files and starts the task; the first time its page asks which repo, and after that it goes to the same one'
+      - 'One that did not start says why on the idea, starts nothing later, and leaves what was typed for another task as it was'
+      - 'The idea lists its builds, each with its task and its pull requests'
+    verify:
+      - 'cd ui && nsh test tests/build.test.tsx'
+      - 'cd ui && nsh test tests/next.test.ts'
+      - 'node --test ui/actions.test.mjs'
+    evidence: 'CI of the pull request'
+
+  - id: APP-003
+    title: 'Open the app: a cloud task shows what it built, privately, before anything goes live'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [APP-002, IDEA-026]
+    paths:
+      - 'crates/desk-worker/**'
+      - 'crates/app-worker/**'
+      - 'crates/hub/migrations/0074_app_views.sql'
+      - 'crates/hub/src/apps/**'
+      - 'crates/hub/src/fleet/routes.rs'
+      - 'crates/hub/tests/apps.rs'
+      - 'scripts/hub-test.sh'
+      - '.github/workflows/deploy-hub.yml'
+      - 'ui/apps.ts'
+      - 'ui/screens/AppCard.tsx'
+      - 'docs/specs/client-api.md'
+      - 'docs/ops/hub.md'
+    acceptance:
+      - 'The tool app_show copies the files of a built app out of the workspace, byte for byte, as the agent''s own user; a folder that is no built app, or has a key in it, is refused with what to do'
+      - 'A person who is signed in opens it with one press, from the task and from the idea; its address opens nothing for anybody else, nor twice, and it closes when they sign out or leave'
+      - 'The app runs without an origin and reaches its own files alone; each file is served as the type it is'
+      - 'A task keeps its ten newest versions, and deleting it deletes them'
+      - 'The desk is a Worker of its own, without a public URL, and no key is in it yet'
+    verify:
+      - 'cargo test -p hub --lib apps::'
+      - 'cargo test -p app-worker'
+      - 'bash scripts/hub-test.sh apps'
+      - 'cd ui && nsh test tests/build.test.tsx'
+    evidence: 'CI of the pull request. Reading a folder out of a real workspace is tried live after the deploy.'
+
+  - id: TASK-001
+    title: 'The agent''s plan is a live checklist on its task, and a step keeps its name when it is updated'
+    milestone: M7
+    phase: P4
+    lane: ui
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M7-018]
+    paths:
+      - 'ui/transcript.ts'
+      - 'ui/components/Transcript.tsx'
+      - 'ui/tests/plan.test.tsx'
+      - 'ui/tests/PlanAlone.tsx'
+      - 'docs/ux/standard.md'
+    acceptance:
+      - 'An Activity plan is one item per task that each change replaces; while the run goes on it is a checklist above the current step, and a long one shows the part it is at'
+      - 'After the run it is one line, how many points are done, that opens to them; it does not split the fold of the steps around it'
+      - 'A ToolCallStart that comes again with some fields leaves the others: title, kind, status and paths'
+      - 'A helper of Teumi keeps its name while its step tells how far it is'
+    verify:
+      - 'cd ui && nsh test tests/plan.test.tsx'
+    evidence: 'CI of the pull request'
+
+  - id: TASK-002
+    title: 'The mode, model and effort of a task change while it works, and leaving "no questions" brings the questions back'
+    milestone: M7
+    phase: P4
+    lane: runner
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [TASK-001]
+    paths:
+      - 'crates/sidecar/src/bridge/picks.rs'
+      - 'crates/sidecar/src/bridge/session_config.rs'
+      - 'crates/runner/src/server/router.rs'
+      - 'crates/hub/src/machines/admin.rs'
+      - 'crates/hub/src/threads/picked.rs'
+      - 'crates/hub/tests/cloud_tools.rs'
+      - 'ui/picks.ts'
+      - 'ui/screens/Picks.tsx'
+      - 'docs/specs/tunnel.md'
+    acceptance:
+      - 'A session that began in bypassPermissions asks the person from the next step on after another mode is picked, in the middle of a run and while a question is open, and after a restart'
+      - 'So it does after its cloud container was lost with the runner''s record: the hub remembers the pick'
+      - 'A mode looser than the machine allows is not listed and is refused'
+      - 'What was picked is set again on a session attached later; an option the agent no longer has is left alone'
+      - 'The task offers it only where the computer says it holds (capabilities.features picks), and shows a change as made only when the agent has taken it'
+    verify:
+      - 'cargo test -p sidecar --test permission'
+      - 'cargo test -p runner --test server_mode'
+      - 'TEUMI_BIN=<teumi newer than 0.1.20> cargo test -p sidecar --test teumi_picks'
+      - 'TEUMI_BIN=<teumi newer than 0.1.20> bash scripts/cloud-tools-test.sh'
+      - 'cd ui && nsh test tests/picks.test.tsx'
+    evidence: 'CI of the pull request; teumi_picks run against Teumi main at 5b611cf on Dec 29'
+
+  - id: TASK-003
+    title: 'A message sent while the agent works reaches it at its next step, once'
+    milestone: M7
+    phase: P4
+    lane: hub
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [TASK-002]
+    paths:
+      - 'crates/hub/src/threads/steer.rs'
+      - 'crates/hub/src/threads/steer_tests.rs'
+      - 'crates/hub/src/threads/core.rs'
+      - 'ui/transcript.ts'
+      - 'ui/screens/Session.tsx'
+      - 'docs/specs/client-api.md'
+      - 'docs/specs/turn-event.md'
+    acceptance:
+      - 'A prompt with now, or POST /pending/{task}/now, hands a waiting message to the agent that works; it leaves the queue only when the agent has it'
+      - 'Refused, expired or too late, it starts a turn of its own as before: never lost, never read twice'
+      - 'In the conversation it stands where the agent read it, and the turn, its plan and its current step go on around it'
+      - '"Queued (1 ahead)." goes when the message it is about shows; "Wake it again" says that it wakes, or that it could not'
+    verify:
+      - 'cargo test -p hub --lib threads::'
+      - 'TEUMI_BIN=<teumi newer than 0.1.20> cargo test -p sidecar --test teumi_picks'
+      - 'cd ui && nsh test tests/send-now.test.ts'
+      - 'bash ui/e2e/run.sh'
+    evidence: 'CI of the pull request; teumi_picks run against Teumi main at 5b611cf on Dec 29'

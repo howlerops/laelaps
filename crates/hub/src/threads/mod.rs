@@ -6,6 +6,7 @@
 //! - [`api`]: the Thread DO's HTTP surface as a pure function over a core.
 //! - [`auth`]: the dev-token auth placeholder (client-api.md §2).
 //! - [`redact`]: secret redaction before an envelope is stored or broadcast (turn-event.md §2).
+//! - `steer`: a waiting message handed to the agent while it works (client-api.md §5.3).
 //! - `sqlite` and `routes` (wasm32 only): the SQLite-backed store and the Worker routes. The
 //!   Durable Object class itself is `do/thread.rs`.
 
@@ -20,6 +21,8 @@ mod timestamp;
 
 #[cfg(test)]
 mod retention_tests;
+#[cfg(test)]
+mod steer_tests;
 #[cfg(test)]
 mod tests;
 

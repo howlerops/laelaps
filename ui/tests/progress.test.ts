@@ -38,6 +38,10 @@ test("a follow-up to a sleeping task names the wake, not Done, and is late after
   const late = currentStep(base({ now: T0 + 61_000, transcript: t, runState: "stopped", online: false }));
   expect(late?.late).toBe(true);
   expect(late?.retry).toBe("wake");
+  // Woken again: it has the usual time from then, and the button comes back only after it.
+  const again = (now: number) => currentStep(base({ now, transcript: t, runState: "stopped", online: false, wokenAt: T0 + 60_000 }));
+  expect(again(T0 + 61_000)?.late).toBe(false);
+  expect(again(T0 + 121_000)?.late).toBe(true);
 });
 
 test("then connecting, then starting the agent", () => {

@@ -839,3 +839,284 @@ async fn an_unanswered_instruction_write_is_withdrawn_and_the_task_goes_on() {
     let log = h.finish().await;
     assert!(log.iter().all(|e| !is_run_error(e)), "{:?}", types(&log));
 }
+
+// ---- a mode picked while the agent works (step 3, piece 32) ------------------------------------
+
+/// Two asking agents' modes, as Teumi and Claude Code list them.
+fn with_modes(steps: Vec<Value>, options: Option<Value>) -> Value {
+    let mut script = script(steps);
+    script["modes"] = json!({ "currentModeId": "default", "availableModes": [
+        { "id": "default", "name": "Ask" }, { "id": "acceptEdits", "name": "Accept edits" },
+        { "id": "plan", "name": "Plan" }, { "id": "bypassPermissions", "name": "Bypass" } ] });
+    if let Some(options) = options {
+        script["config_options"] = options;
+    }
+    script
+}
+
+fn pick(h: &Harness, mode: &str) {
+    let wire = json!({ "kind": "session_config", "thread_id": "th_1", "mode_id": mode });
+    h.feed
+        .send(serde_json::from_value(wire).expect("a session_config command"));
+}
+
+/// The mode a client shows after `events`: the last one told.
+fn shown_mode(events: &[Envelope]) -> Option<String> {
+    events
+        .iter()
+        .filter_map(|e| match &e.event {
+            Event::StateSnapshot(s) => s.snapshot.get("current_mode_id").cloned(),
+            Event::StateDelta(d) => d
+                .patch
+                .iter()
+                .find(|op| op.path == "/current_mode_id")
+                .and_then(|op| op.value.clone()),
+            _ => None,
+        })
+        .filter_map(|mode| mode.as_str().map(str::to_owned))
+        .next_back()
+}
+
+fn tells_mode(envelope: &Envelope) -> bool {
+    shown_mode(std::slice::from_ref(envelope)).is_some()
+}
+
+#[tokio::test]
+async fn leaving_no_questions_in_the_middle_of_a_task_brings_the_questions_back() {
+    // The first ordinary request is answered by the bridge. Then the task waits on a write to
+    // AGENTS.md, which is always asked, and the person asks for questions again: the next
+    // ordinary request is theirs, and going back to no questions ends that at once.
+    let kept = TempDir::new().expect("dir");
+    let file = kept.path().join("picks.json");
+    let picks = file.clone();
+    let md = |call: &str| {
+        let mut request = instruction_request(600_000);
+        request["toolCall"]["toolCallId"] = json!(call);
+        json!({ "request_permission": request, "expect": "deny" })
+    };
+    let steps = vec![
+        permission_step("call_1", "allow_once"),
+        md("md_1"),
+        permission_step("call_2", "reject_once"),
+        md("md_2"),
+        permission_step("call_3", "allow_once"),
+        json!({ "text": "Done." }),
+    ];
+    let mut h = Harness::start_with(with_modes(steps, None), move |config| {
+        config.auto_approve = true;
+        config.picks_file = Some(picks);
+    })
+    .await;
+    h.prompt();
+    let first = h.paused().await;
+    assert_eq!(
+        shown_mode(&first).as_deref(),
+        Some("bypassPermissions"),
+        "a session that is not asked says so, though its agent is in default"
+    );
+    let question = interrupt_of(&first);
+
+    pick(&h, "default");
+    let told = h.until(tells_mode).await;
+    assert_eq!(shown_mode(&told).as_deref(), Some("default"));
+    assert!(std::fs::read_to_string(&file).unwrap().contains("default"));
+    h.answer(
+        &question.interrupt_id,
+        selected("deny"),
+        selected_resolved("deny"),
+    );
+    let asked = h.paused().await;
+    let question = interrupt_of(&asked);
+    assert_eq!(
+        question.tool_call_id.as_deref(),
+        Some("call_2"),
+        "the ordinary request came up as a question"
+    );
+    h.answer(
+        &question.interrupt_id,
+        selected("reject_once"),
+        selected_resolved("reject_once"),
+    );
+    let asked = h.paused().await;
+    let question = interrupt_of(&asked);
+    pick(&h, "bypassPermissions");
+    let told = h.until(tells_mode).await;
+    assert_eq!(shown_mode(&told).as_deref(), Some("bypassPermissions"));
+    h.answer(
+        &question.interrupt_id,
+        selected("deny"),
+        selected_resolved("deny"),
+    );
+    let rest = h.until(is_success).await;
+    assert!(
+        rest.iter().all(|e| !matches!(e.event, Event::Interrupt(_))),
+        "nothing is asked again: {:?}",
+        types(&rest)
+    );
+    let log = h.finish().await;
+    assert!(log.iter().all(|e| !is_run_error(e)), "{:?}", types(&log));
+}
+
+#[tokio::test]
+async fn a_picked_mode_and_options_hold_for_a_session_attached_after_a_restart() {
+    // The machine starts the session with no questions, as it did before the restart; what the
+    // person picked since wins, and a model that is no longer there is left out.
+    let kept = TempDir::new().expect("dir");
+    let file = kept.path().join("picks.json");
+    let picks = sidecar::bridge::Picks {
+        mode: Some("default".into()),
+        home: None,
+        options: vec![
+            ("model".into(), json!("gone")),
+            ("effort".into(), json!("high")),
+        ],
+    };
+    picks.save(&file).expect("save");
+    let select = |id: &str, values: [&str; 2]| {
+        json!({ "id": id, "name": id, "type": "select", "currentValue": values[0],
+            "options": values.map(|v| json!({ "value": v, "name": v })) })
+    };
+    let options = json!([
+        select("mode", ["default", "plan"]),
+        select("model", ["auto", "opus"]),
+        select("effort", ["default", "high"])
+    ]);
+    let steps = vec![
+        permission_step("call_1", "allow_once"),
+        json!({ "text": "Done." }),
+    ];
+    let mut h = Harness::start_with(with_modes(steps, Some(options)), move |config| {
+        config.auto_approve = true;
+        config.picks_file = Some(file);
+    })
+    .await;
+    h.prompt();
+    let asked = h.paused().await;
+    assert_eq!(shown_mode(&asked).as_deref(), Some("default"));
+    let shown = asked
+        .iter()
+        .filter_map(|e| match &e.event {
+            Event::StateSnapshot(s) => s.snapshot.get("config_options").cloned(),
+            Event::StateDelta(d) => d
+                .patch
+                .iter()
+                .find(|op| op.path == "/config_options")
+                .and_then(|op| op.value.clone()),
+            _ => None,
+        })
+        .next_back()
+        .expect("the options are told");
+    let now: Vec<_> = shown
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| (o["id"].clone(), o["currentValue"].clone()))
+        .collect();
+    assert_eq!(
+        now,
+        [
+            (json!("model"), json!("auto")),
+            (json!("effort"), json!("high"))
+        ],
+        "the mode is not told twice"
+    );
+    let question = interrupt_of(&asked);
+    h.answer(
+        &question.interrupt_id,
+        selected("allow_once"),
+        selected_resolved("allow_once"),
+    );
+    h.until(is_success).await;
+    h.finish().await;
+}
+
+#[tokio::test]
+async fn a_mode_looser_than_the_machine_allows_is_refused_however_it_is_named() {
+    let options = json!([{ "id": "mode", "name": "Mode", "category": "mode", "type": "select",
+        "currentValue": "default", "options": [
+            { "value": "default", "name": "Ask" }, { "value": "plan", "name": "Plan" },
+            { "value": "bypassPermissions", "name": "Bypass" } ] }]);
+    let steps = vec![
+        permission_step("call_1", "allow_once"),
+        json!({ "text": "Done." }),
+    ];
+    let mut h = Harness::start_with(with_modes(steps, Some(options)), |config| {
+        config.allowed_modes = Some(vec!["default".into(), "plan".into()]);
+    })
+    .await;
+    h.prompt();
+    let asked = h.paused().await;
+    let listed = asked
+        .iter()
+        .find_map(|e| match &e.event {
+            Event::StateSnapshot(s) => s.snapshot.get("modes").cloned(),
+            _ => None,
+        })
+        .expect("modes");
+    let listed: Vec<_> = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|mode| mode["id"].clone())
+        .collect();
+    assert_eq!(listed, [json!("default"), json!("plan")]);
+    pick(&h, "bypassPermissions");
+    let refused = h.failure().await;
+    assert!(matches!(refused.code, CommandErrorCode::Invalid));
+    assert!(
+        refused.message.contains("does not allow"),
+        "{}",
+        refused.message
+    );
+    let wire = json!({ "kind": "session_config", "thread_id": "th_1",
+        "config": { "id": "mode", "value": "bypassPermissions" } });
+    h.feed.send(serde_json::from_value(wire).expect("command"));
+    assert!(h.failure().await.message.contains("does not allow"));
+    // The question that was open is still the person's.
+    let question = interrupt_of(&asked);
+    h.answer(
+        &question.interrupt_id,
+        selected("allow_once"),
+        selected_resolved("allow_once"),
+    );
+    h.until(is_success).await;
+    h.finish().await;
+}
+
+#[tokio::test]
+async fn an_agent_with_mode_names_of_its_own_can_always_go_back_to_the_one_it_began_in() {
+    let mut own = script(vec![
+        permission_step("call_1", "allow_once"),
+        json!({ "text": "Done." }),
+    ]);
+    own["modes"] = json!({ "currentModeId": "build", "availableModes": [
+        { "id": "build", "name": "Build" }, { "id": "plan", "name": "Plan" },
+        { "id": "free", "name": "Free" } ] });
+    let mut h = Harness::start_with(own, |config| {
+        config.allowed_modes = Some(vec!["default".into(), "plan".into()]);
+    })
+    .await;
+    h.prompt();
+    let asked = h.paused().await;
+    pick(&h, "plan");
+    assert_eq!(
+        shown_mode(&h.until(tells_mode).await).as_deref(),
+        Some("plan")
+    );
+    // Another of its modes may be looser than the machine: that one is refused.
+    pick(&h, "free");
+    assert!(h.failure().await.message.contains("does not allow"));
+    pick(&h, "build");
+    assert_eq!(
+        shown_mode(&h.until(tells_mode).await).as_deref(),
+        Some("build")
+    );
+    let question = interrupt_of(&asked);
+    h.answer(
+        &question.interrupt_id,
+        selected("allow_once"),
+        selected_resolved("allow_once"),
+    );
+    h.until(is_success).await;
+    h.finish().await;
+}
