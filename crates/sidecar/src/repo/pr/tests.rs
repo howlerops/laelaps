@@ -993,3 +993,81 @@ fn an_agent_commit_with_an_unapproved_instruction_change_is_flagged_in_the_pull_
         created[0].4
     );
 }
+
+#[test]
+fn attached_files_in_the_repo_are_never_committed() {
+    // A one-repo task's agent works in the repo, so a non-picture attachment lands in
+    // `<repo>/.sm/attachments/` (sidecar::bridge::files): kept out of the commit and the push.
+    let s = setup();
+    let plan = vec![entry("acme/api", "api")];
+    let dest = s.root.join("api");
+    std::fs::create_dir_all(dest.join(".sm/attachments")).unwrap();
+    std::fs::write(dest.join(".sm/attachments/notes.txt"), "private").unwrap();
+    let only_attachments = Clone {
+        dirty: true,
+        status: Some("?? .sm/\n".to_owned()),
+        ..Clone::default()
+    };
+    let git = FakeGit::default().with(&dest, only_attachments);
+    let github = FakeGithub::default();
+    let published = publish(
+        &s.root,
+        &s.meta,
+        &plan,
+        &task(),
+        &git,
+        &github,
+        &s.meta.join("approvals"),
+    );
+    // Nothing else changed: no commit, no push, no pull request.
+    assert_eq!(published.repos[0].outcome, PrOutcome::Unchanged);
+    assert!(git.calls_for("add").is_empty());
+    assert!(git.calls_for("commit").is_empty());
+    assert!(git.calls_for("push").is_empty());
+    // The folder is ignored from now on, for the agent's own commits too.
+    assert_eq!(
+        std::fs::read_to_string(dest.join(".sm/.gitignore")).unwrap(),
+        crate::bridge::files::SM_GITIGNORE
+    );
+
+    // With other changes, the commit goes, and `.sm` is unstaged before it.
+    let s = setup();
+    let dest = s.root.join("api");
+    std::fs::create_dir_all(dest.join(".sm/attachments")).unwrap();
+    let both = Clone {
+        dirty: true,
+        status: Some(" M src/lib.rs\n?? .sm/\n".to_owned()),
+        ..Clone::default()
+    };
+    let git = FakeGit::default().with(&dest, both);
+    let published = publish(
+        &s.root,
+        &s.meta,
+        &plan,
+        &task(),
+        &git,
+        &github,
+        &s.meta.join("approvals"),
+    );
+    assert!(matches!(published.repos[0].outcome, PrOutcome::Opened(_)));
+    let calls = git.calls();
+    let at = |verb: &str| {
+        calls
+            .iter()
+            .position(|c| c.iter().any(|a| a == verb))
+            .unwrap()
+    };
+    assert!(
+        at("add") < at("reset") && at("reset") < at("commit"),
+        "{calls:?}"
+    );
+    assert!(
+        calls.iter().any(|c| c.ends_with(&[
+            "reset".to_owned(),
+            "-q".to_owned(),
+            "--".to_owned(),
+            ".sm".to_owned()
+        ])),
+        "{calls:?}"
+    );
+}
