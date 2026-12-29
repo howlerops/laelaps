@@ -791,6 +791,7 @@ pub struct Presence {
 ///   `value` `{task_id, turn, label, message}`.
 /// - [`Custom::STEER_DELIVERED`]: the agent took a message in the middle of a task, with `value`
 ///   `{task_id, message_id, parts, author}`.
+/// - [`Custom::STEER_REFUSED`]: it did not take one, with `value` `{task_id, command, code}`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Custom {
     pub name: String,
@@ -808,6 +809,10 @@ impl Custom {
     /// The runner restarted while this task's run was open, so the run is lost (Dec 29): the hub
     /// ends it.
     pub const RUN_LOST: &'static str = "run_lost";
+    /// The hub saw the thread's machine start a new runner process (another `boot:` feature in
+    /// its hello), so whatever that machine had taken and not finished is lost (Dec 29). Written
+    /// by the hub with `value` `{machine_id}`.
+    pub const RUNNER_RESTARTED: &'static str = "runner_restarted";
     /// The agent asked the person something the runner could not read; the agent got an error,
     /// which it takes as a no (M1A-018c).
     pub const AGENT_REQUEST_UNREADABLE: &'static str = "agent_request_unreadable";
@@ -825,6 +830,9 @@ impl Custom {
     /// The agent has a message that a `steer` command carried to it while it worked (tunnel.md
     /// §3.5). Said once, before the end of the task, and never with a `command_result`.
     pub const STEER_DELIVERED: &'static str = "steer_delivered";
+    /// A `steer` command was refused or never reached its machine: the message waits for its turn.
+    /// The hub says it, never a runner.
+    pub const STEER_REFUSED: &'static str = "steer_refused";
 }
 
 /// Machine presence as clients see it.

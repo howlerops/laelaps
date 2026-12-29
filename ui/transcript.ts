@@ -18,6 +18,8 @@ export type Item = {
   seq: number;
   /** The task it belongs to, and when it first came (M7-018, for the task's current step). */
   taskId?: string;
+  /** A message that reached the agent in the middle of its work. */
+  during?: boolean;
   at?: string;
   text?: string;
   role?: string;
@@ -53,7 +55,11 @@ export type Item = {
   /** A run's first and last event times, for "Worked for 85s". */
   startedAt?: string;
   endedAt?: string;
+  /** A plan's points, as the agent last told them (TASK-001). */
+  plan?: PlanPoint[];
 };
+
+export type PlanPoint = { text: string; status: "pending" | "in_progress" | "completed" };
 
 export type Diff = { path: string; oldText: string | null; newText: string };
 
@@ -75,7 +81,7 @@ export type Transcript = {
 export const empty = (idea = false): Transcript => ({ idea, lastSeq: 0, items: [], states: {}, task: null });
 
 /** A task waiting behind the running one (`thread.pending_tasks`, turn-event.md §5). */
-export type PendingTask = { task_id: string; preview?: string };
+export type PendingTask = { task_id: string; preview?: string; /** On its way to the agent that works. */ sending?: boolean; /** It may be sent there now. */ now?: boolean };
 
 export function pendingTasks(t: Transcript): PendingTask[] {
   const thread = t.states.thread as { pending_tasks?: unknown } | undefined;
@@ -253,6 +259,13 @@ function retire(t: Transcript, key: string | undefined, task: string | undefined
   t.items = t.items.map((item) => (item === old ? { ...item, id: `tool:${name}`, key: name } : item));
 }
 
+/** The name of a step after an update that has another title for it. Teumi tells how far a helper is
+ * in the title of its step ("turn 3 · 1200 tok · bash"): that stands behind the helper's name. */
+function renamed(before: string | undefined, title: string): string {
+  const helper = before?.startsWith("subagent: ") && /^(?:turn \d+|\d+ turns) · \d+ tok/.test(title);
+  return helper ? `${before!.split(" · ")[0]} · ${title}` : title;
+}
+
 /** A run that ended: its footer ("Worked for 85s") moves to the end of what the run did. */
 function settle(t: Transcript, run: string, env: Envelope, fields: Partial<Item>) {
   const item = upsert(t, "run", run, env, { ...fields, endedAt: env.ts });
@@ -260,12 +273,21 @@ function settle(t: Transcript, run: string, env: Envelope, fields: Partial<Item>
 }
 
 /** An Activity (turn-event.md §4.4): a diff joins its tool call (or stands alone without one), a
- * terminal's output joins the tool call that ran it. Plans and policies are left out. */
+ * terminal's output joins the tool call that ran it, a plan is one item per task that each change
+ * replaces whole. Policies are left out. */
 function activity(t: Transcript, e: E, env: Envelope) {
   const content = (e.content ?? {}) as E;
   const type = str(e.activity_type);
   const mode = str(e.mode);
-  if (type === "diff") {
+  if (type === "plan") {
+    if (!Array.isArray(content.entries)) return;
+    const plan = (content.entries as E[]).flatMap((entry): PlanPoint[] => {
+      const text = str(entry?.content)?.trim();
+      const status = entry?.status === "completed" || entry?.status === "in_progress" ? entry.status : "pending";
+      return text ? [{ text, status }] : [];
+    });
+    upsert(t, "plan", env.task_id ?? "thread", env, { plan });
+  } else if (type === "diff") {
     const path = str(content.path);
     if (!path) return;
     const owner = str(content.tool_call_id);
@@ -391,12 +413,16 @@ export function apply(t: Transcript, env: Envelope): boolean {
       break;
     case "ToolCallStart": {
       retire(t, str(e.tool_call_id), env.task_id ?? undefined);
-      const locations = Array.isArray(e.locations) ? (e.locations as E[]).map((l) => str(l.path)).filter((p): p is string => !!p) : [];
-      upsert(t, "tool", str(e.tool_call_id) ?? `seq${env.seq}`, env, {
-        title: str(e.title) ?? str(e.tool_call_id),
-        status: str(e.status) ?? "pending",
-        toolKind: str(e.kind),
-        paths: locations,
+      // It comes again for a step whose title, kind or status changed, with those alone: the rest stays.
+      const key = str(e.tool_call_id) ?? `seq${env.seq}`;
+      const at = t.items.find((item) => item.id === `tool:${key}`);
+      const title = str(e.title);
+      const locations = Array.isArray(e.locations) ? (e.locations as E[]).map((l) => str(l.path)).filter((p): p is string => !!p) : at?.paths;
+      upsert(t, "tool", key, env, {
+        title: title !== undefined ? renamed(at?.title, title) : (at?.title ?? key),
+        status: str(e.status) ?? at?.status ?? "pending",
+        toolKind: str(e.kind) ?? at?.toolKind,
+        paths: locations ?? [],
         task: env.task_id ?? undefined,
       });
       break;
@@ -473,6 +499,14 @@ export function apply(t: Transcript, env: Envelope): boolean {
       if (e.name === "repo_clone_failed") upsert(t, "note", `clone:${repo}`, env, { text: `Laelaps couldn't clone ${repo}, so it isn't in this workspace: ${str(value.reason) ?? "unknown error"}`, status: "error" });
       if (e.name === "pr_failed") upsert(t, "note", `pr:${repo}:${env.seq}`, env, { text: prFailedText(repo, value), status: "error", ...(str(value.code) ? { code: str(value.code) } : {}) });
       // M1A-018c: the agent asked something Laelaps could not read; its step got a no.
+      // Piece 34: the agent took a message in the middle of its work; it stands where it was read.
+      if (e.name === "steer_delivered") {
+        const key = str(value.message_id) ?? `seq${env.seq}`;
+        const at = { ...env, task_id: str(value.task_id) ?? env.task_id };
+        // Without words it is one this page has already.
+        const words = textOf(value.parts, "anywhere");
+        if (words || !t.items.some((item) => item.id === `user:${key}`)) upsert(t, "user", key, at, { text: words, during: true });
+      }
       if (e.name === "question_withdrawn") {
         upsert(t, "note", `withdrawn:${env.seq}`, env, {
           text: "Nobody answered in time, so the agent took it as a no and went on.",
@@ -504,12 +538,15 @@ export function apply(t: Transcript, env: Envelope): boolean {
 export type Changed = { path: string; diffs: Diff[]; added: number; removed: number };
 
 /** The transcript as it is drawn: a message, an answer or a failure is its own block; the steps
- * between them fold into one; a turn's changed files come after its last answer. */
+ * between them fold into one; a turn's plan and changed files come after its last answer. */
 export type Block =
   | { id: string; kind: "item"; item: Item }
   | { id: string; kind: "steps"; items: Item[] }
+  | { id: string; kind: "plan"; points: PlanPoint[] }
   | { id: string; kind: "changed"; files: Changed[] };
 
+/** A message that starts a turn, not one the agent took while it worked. */
+const starts = (item: Item) => item.kind === "user" && !item.during;
 const isStep = (item: Item) => item.kind === "tool" || item.kind === "reasoning" || item.kind === "subagent";
 const going = (status: string | undefined) => status === "in_progress" || status === "pending" || status === "running";
 
@@ -540,18 +577,41 @@ export function changedFiles(items: Item[]): Changed[] {
 
 /** The step going on now, if any: the last tool call of the run, still open. */
 export function currentStep(items: Item[]): Item | null {
-  const last = [...items].reverse().find((item) => item.kind === "tool" || item.kind === "user" || item.kind === "text");
+  const last = [...items].reverse().find((item) => item.kind === "tool" || starts(item) || item.kind === "text");
   return last?.kind === "tool" && going(last.status) ? last : null;
 }
 
-/** The items as blocks. `live`: a run is going on, so its current step is drawn by itself (the
- * screen puts it last) and is left out here. */
+/** The plan of the turn that is going on, if it has one. */
+export function currentPlan(items: Item[]): PlanPoint[] | null {
+  const last = items.filter((item) => starts(item) || (item.kind === "plan" && (item.plan ?? []).length > 0)).at(-1);
+  return last?.plan ?? null;
+}
+
+/** "Plan: 2 of 5 done", "Plan: all 5 done". */
+export function planLine(points: PlanPoint[]): string {
+  const done = points.filter((point) => point.status === "completed").length;
+  return done === points.length ? `Plan: ${done === 1 ? "done" : `all ${done} done`}` : `Plan: ${done} of ${points.length} done`;
+}
+
+/** The points of a long plan to show: around the one it is at, and how many are left out before and after. */
+export function planWindow(points: PlanPoint[], max = 8): { before: number; shown: PlanPoint[]; after: number } {
+  if (points.length <= max) return { before: 0, shown: points, after: 0 };
+  const now = points.findIndex((point) => point.status !== "completed");
+  const from = Math.max(0, Math.min((now < 0 ? points.length : now) - 2, points.length - max));
+  return { before: from, shown: points.slice(from, from + max), after: points.length - from - max };
+}
+
+/** The items as blocks. `live`: a run is going on, so its current step and its plan are drawn by
+ * themselves (the screen puts them last) and are left out here. */
 export function blocks(items: Item[], live: boolean): Block[] {
   const out: Block[] = [];
   const now = live ? currentStep(items) : null;
+  const planned = live ? currentPlan(items) : null;
   let turn: Item[] = [];
   let turnId = "start";
   const endTurn = () => {
+    const points = turn.filter((item) => item.kind === "plan").at(-1)?.plan ?? [];
+    if (points.length > 0 && points !== planned) out.push({ id: `plan:${turnId}`, kind: "plan", points });
     const files = changedFiles(turn);
     if (files.length > 0) out.push({ id: `changed:${turnId}`, kind: "changed", files });
     turn = [];
@@ -561,7 +621,7 @@ export function blocks(items: Item[], live: boolean): Block[] {
       turn.push(item);
       continue;
     }
-    if (item.kind === "user") {
+    if (starts(item)) {
       endTurn();
       turnId = item.key;
     }
@@ -576,6 +636,7 @@ export function blocks(items: Item[], live: boolean): Block[] {
     if (item.kind === "interrupt" && !item.outcome) continue;
     if (item.kind === "run" && !["finished", "stopped", "error"].includes(item.status ?? "")) continue;
     if (item.kind === "text" && !item.text) continue;
+    if (item.kind === "plan") continue;
     out.push({ id: item.id, kind: "item", item });
   }
   endTurn();
@@ -642,6 +703,7 @@ export function stepWords(item: Item): { verb: string; what: string } {
   const now = going(item.status);
   const idea = ideaTool(item);
   if (idea) return { verb: now ? idea.now : idea.done, what: idea.what };
+  if (item.title?.startsWith("subagent: ") && !commandOf(item)) return { verb: "Helper", what: item.title.slice("subagent: ".length) };
   const command = commandOf(item);
   const path = item.paths?.[0] ?? item.diffs?.[0]?.path;
   const kind = item.toolKind ?? (command ? "execute" : "");
@@ -738,6 +800,8 @@ export function lineOf(item: Item): string | null {
       return `Subagent ${item.name ?? item.key}: ${item.status ?? ""}`;
     case "note":
       return item.text ?? null;
+    case "plan":
+      return item.plan?.length ? planLine(item.plan) : null;
     default:
       return null;
   }

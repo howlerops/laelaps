@@ -468,6 +468,33 @@ fn a_question_in_the_cloud_needs_a_sign_in_of_ones_own() {
 }
 
 #[test]
+fn a_brief_holds_the_page_it_was_made_of_and_takes_one_task() {
+    let _hub = in_turn();
+    if !dev_fixtures() {
+        return;
+    }
+    let id = idea();
+    let path = format!("/v1/ideas/{id}/builds");
+    let build = || http("POST", &path, true, None, None);
+    let first = build();
+    assert_eq!(first.status, 201, "build: {}", first.body);
+    let first = first.json();
+    assert_eq!(first["number"], 1);
+    assert_eq!(first["files"][0]["name"], "brief-1.md");
+    let words = first["files"][0]["text"].as_str().expect("the brief");
+    assert!(words.contains("It makes apps."), "{words}");
+    assert_eq!(build().json()["number"], 1, "no task has it yet");
+    assert_eq!(save(&id, 1, "It makes more apps.").status, 200);
+    assert_eq!(build().json()["number"], 2, "other words, another brief");
+    assert_eq!(get(&path)["builds"], json!([]), "none has started");
+
+    // A workspace names a brief that is there, or is not made.
+    let named = json!({ "name": "none", "egress": [], "build": { "idea": id, "number": 9 } });
+    let refused = http("POST", "/v1/workspaces", true, None, Some(&named));
+    assert_eq!(refused.status, 404, "{}", refused.body);
+}
+
+#[test]
 fn a_person_deletes_a_wording_and_then_the_idea_for_good() {
     let _hub = in_turn();
     if !dev_fixtures() {

@@ -48,6 +48,8 @@ export type StepInput = {
   inCloud: boolean;
   /** The workspace's run_state, for cloud work. */
   runState?: string | null;
+  /** When "Wake it again" was last pressed and taken, for cloud work: it has the usual time from then. */
+  wokenAt?: number;
   /** The runner's computer is online. */
   online: boolean;
   agent: string;
@@ -84,7 +86,7 @@ export function currentStep(input: StepInput): Step | null {
   const run = items.filter((item) => item.kind === "run").at(-1);
   const lastAt = time(t.lastAt, input.now);
   if (!run) {
-    const since = time(asked?.at, lastAt);
+    const since = Math.max(time(asked?.at, lastAt), input.wokenAt ?? 0);
     if (input.inCloud && input.runState && input.runState !== "running")
       return step(input, "waking", "Waking this task's copy", since, {
         lateText: "Its copy hasn't woken up after a minute.",

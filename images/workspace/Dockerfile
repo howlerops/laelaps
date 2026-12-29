@@ -67,7 +67,8 @@ RUN groupadd --system harness \
  && chmod 0440 /etc/sudoers.d/runner \
  && visudo -cf /etc/sudoers.d/runner
 
-# Rust, installed system-wide for the harness at a pinned version.
+# Rust, installed system-wide for the harness at a pinned version, with the wasm32 target for
+# Workers and browser builds (Dec 29).
 ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH
 RUN curl -fsSLo /tmp/rustup-init \
       "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/x86_64-unknown-linux-gnu/rustup-init" \
@@ -75,9 +76,11 @@ RUN curl -fsSLo /tmp/rustup-init \
  && chmod +x /tmp/rustup-init \
  && /tmp/rustup-init -y --no-modify-path --profile minimal \
       --default-toolchain "${RUST_VERSION}" --component rustfmt,clippy \
+      --target wasm32-unknown-unknown \
  && rm /tmp/rustup-init \
  && chmod -R a+rX /opt/rustup /opt/cargo \
- && rustc --version && cargo --version && node --version && git --version
+ && rustc --version && cargo --version && node --version && git --version \
+ && rustup target list --installed | grep -qx wasm32-unknown-unknown
 
 # ACP adapters from the committed lockfile. No install script runs unless its package is in
 # allow-scripts.txt; check-scripts.sh fails the build if a package wants one that is not listed.
