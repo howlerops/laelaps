@@ -938,3 +938,54 @@ fn the_key_is_in_no_answer_and_in_no_row() {
     }
     assert!(wrong > 20, "{wrong}");
 }
+
+/// The desk Worker alone knows the key, and what it sends to a cloud computer has no room for one: a
+/// script of ours, the paths it reads, and no environment.
+#[test]
+fn the_key_reaches_no_cloud_computer() {
+    let sent = folder::as_the_agent("cat \"$1\"", &["/workspace/app"]);
+    assert_eq!((&sent.env, &sent.cwd), (&None, &None));
+    assert_eq!(
+        sent.cmd,
+        [
+            "sudo",
+            "-n",
+            "-H",
+            "-u",
+            "harness",
+            "--",
+            "sh",
+            "-c",
+            "cat \"$1\"",
+            "sh",
+            "/workspace/app"
+        ]
+    );
+    // Whoever reads the key has to name it. Nothing does that runs in a cloud computer or starts one.
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut left: Vec<_> = ["crates", "workers", "images", ".github"]
+        .map(|dir| root.join(dir))
+        .to_vec();
+    let (mut read, mut named) = (0, Vec::new());
+    while let Some(path) = left.pop() {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if path.is_dir() {
+            // What was built from the files, or belongs to somebody else.
+            if !["build", "target", "node_modules", ".wrangler", ".assets"].contains(&&*name) {
+                let inside = std::fs::read_dir(&path).expect("folder");
+                left.extend(inside.map(|entry| entry.expect("entry").path()));
+            }
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        read += 1;
+        if String::from_utf8_lossy(&bytes).contains(concat!("APPS_CLOUDFLARE", "_API_TOKEN")) {
+            let path = path.strip_prefix(&root).expect("in the repo");
+            named.push(path.to_string_lossy().into_owned());
+        }
+    }
+    assert!(read > 300, "{read}");
+    assert_eq!(named, ["crates/hub/src/apps/cloudflare_net.rs"]);
+}

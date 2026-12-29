@@ -15,7 +15,7 @@ use worker::Env;
 
 use super::cloudflare::Account;
 use super::cloudflare_net::{Net, account};
-use super::folder::Shell;
+use super::folder::{Shell, as_the_agent};
 use super::live::{self, Yes};
 use super::{ADDRESS_VAR, tools, views};
 use crate::a2a::forward::{DESK_BINDING, DEV_FIXTURES_HEADER, FLEET_HEADER};
@@ -26,9 +26,9 @@ use crate::ideas::agent_routes::tools_of;
 use crate::machines::routes::{database, respond};
 use crate::threads::ApiError;
 use crate::worker::AppState;
+use crate::workspace_do::WorkspaceControl;
 use crate::workspace_do::binding::WorkspaceDoBinding;
 use crate::workspace_do::credential::workspace_object;
-use crate::workspace_do::{ExecRequest, WorkspaceControl};
 
 const TOOLS_PATH: &str = "/internal/apps/tools";
 
@@ -273,23 +273,9 @@ struct Workspace<'a>(WorkspaceDoBinding<'a>);
 
 impl Shell for Workspace<'_> {
     async fn run(&self, script: &str, args: &[&str]) -> Result<(i32, String), ApiError> {
-        // As the agent's own user (images/workspace/Dockerfile): `runner`, who this starts as, has the
-        // machine's credential. sudo drops the environment too.
-        let cmd = [
-            "sudo", "-n", "-H", "-u", "harness", "--", "sh", "-c", script, "sh",
-        ];
-        let cmd = cmd
-            .iter()
-            .chain(args)
-            .map(|arg| (*arg).to_owned())
-            .collect();
         let answer = self
             .0
-            .exec(ExecRequest {
-                cmd,
-                env: None,
-                cwd: None,
-            })
+            .exec(as_the_agent(script, args))
             .await
             .map_err(|error| ApiError::internal(format!("apps: the workspace: {error}")))?;
         Ok((answer.exit_code, answer.stdout))

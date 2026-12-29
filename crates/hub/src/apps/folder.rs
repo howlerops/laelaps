@@ -10,6 +10,7 @@ use base64::engine::general_purpose::STANDARD;
 
 use super::kinds;
 use crate::threads::ApiError;
+use crate::workspace_do::ExecRequest;
 
 /// Most files and bytes of one app. It is a preview of plain web files, read through the hub.
 pub const FILES_MAX: usize = 300;
@@ -29,6 +30,24 @@ pub trait Shell {
         script: &str,
         args: &[&str],
     ) -> impl Future<Output = Result<(i32, String), ApiError>>;
+}
+
+/// What the desk sends to a cloud computer, all of it. It runs as the agent's own user
+/// (images/workspace/Dockerfile): `runner`, who a call starts as, has the machine's credential. sudo
+/// drops the environment too, and none is given.
+pub fn as_the_agent(script: &str, args: &[&str]) -> ExecRequest {
+    let sudo = [
+        "sudo", "-n", "-H", "-u", "harness", "--", "sh", "-c", script, "sh",
+    ];
+    ExecRequest {
+        cmd: sudo
+            .iter()
+            .chain(args)
+            .map(|arg| (*arg).to_owned())
+            .collect(),
+        env: None,
+        cwd: None,
+    }
 }
 
 /// `$1`: the folder, `$2`: what it has to be inside of. Where it is in there; the commit it is at and
