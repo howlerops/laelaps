@@ -88,12 +88,18 @@ All paths are under `https://<hub>/v1`.
         "harnesses": ["claude", "opencode"],
         "spawn": ["same_dir", "worktree"],
         "max_sessions": 32,
-        "permission_mode": "default"
+        "permission_mode": "default",
+        "features": ["picks", "steers"]
       }
     }
   ]
 }
 ```
+
+`features` names what a client may offer for a task on that machine, as its runner said hello
+(tunnel.md): `picks`, a running session's mode, model and effort can be changed (§5.5a) and the
+change holds; `steers`, a message can reach the agent while it works (§5.3 `now`). Left out until the
+machine has said hello.
 
 **`PATCH /v1/machines/{machine_id}`** `{ "name" }` → 200, the machine in the shape above (admin;
 audited as `machine.rename`). The name is trimmed and 1 to 128 characters (`400 invalid_request`
@@ -149,7 +155,7 @@ ids (so an offline client can render its own message before the hub answers); th
 them when absent. Threads started on the runner itself (TUI, `/rc`) appear through tunnel
 `thread_open` instead; clients learn about them from `GET /v1/threads`.
 
-**`GET /v1/threads?machine_id=&status=&agent=&workspace=&q=&archived=&detached=&cursor=`** → 200 `{ "threads": [ { "thread_id", "title", "machine_id", "agent", "status": "idle|running|needs_you|done|failed|cancelled", "updated_at", "last_seq", "workspace", "archived", "detached", "pending_interrupts" } ], "next_cursor": null }`
+**`GET /v1/threads?machine_id=&status=&agent=&workspace=&q=&archived=&detached=&cursor=`** → 200 `{ "threads": [ { "thread_id", "title", "machine_id", "agent", "status": "idle|running|needs_you|done|failed|cancelled", "updated_at", "last_seq", "workspace", "archived", "detached", "pending_interrupts", "idea" } ], "next_cursor": null }`
 (the D1 task index; `q` is FTS search, M2-\*).
 
 - `workspace`: the thread's workspace path (the `workspace.path` it was created with), or `null`
@@ -172,6 +178,9 @@ them when absent. Threads started on the runner itself (TUI, `/rc`) appear throu
   `needs_you` rows have entries; every other row has `[]`. The array comes from the index row,
   written in the same upsert as `status`, so it is as fresh as `status` and costs no per-row
   lookup. Answer with `POST /v1/threads/{thread_id}/interrupts/{interrupt_id}` (§5.4).
+- `idea`: only on a task that is the caller's own conversation about an idea (§5.21), `{ "id", "title",
+  "now" }`: the idea's title as it reads now, and whether the idea's page shows this conversation
+  (`true`) or a newer one took its place. A list names the task by the idea and opens the page.
 
 - `status`: `idle` (no task started), `running`,
   `needs_you` (an approval is open), `done` (the last task ended in `RunFinished{success}` and
@@ -267,13 +276,29 @@ is dropped. Each link is stored once (`task_links`, keyed by org, thread and url
 - A task is running → 202 `{ "task_id": "tk_01JBX5", "status": "pending", "position": 1 }`. The
   hub appends `StateDelta{thread}` adding the task to `/pending_tasks`. When the running task
   ends, the hub starts the next pending task (UserMessage + `prompt` command) in order.
+- `"now"`, `true` or `false`, says that the agent may read the message while it works on another
+  task; its entry in `/pending_tasks` then has `"now": true` until it goes. With `true`, a message
+  that has to wait is at once offered to the agent that works (tunnel.md
+  §3.5 `steer`): 202 with `"sending": true`, and its entry in `/pending_tasks` has `"sending": true`.
+  It stays pending until the agent has it: then the entry goes and `Custom{steer_delivered}` carries
+  the message. When the agent does not take it, or its task ends first, `sending` goes and the
+  message starts a turn of its own as usual, so it is read once. Not offered: a message with files or
+  one that starts with `/`, one behind another that waits, and any more to an agent that takes none
+  during this task. Without `now` a message always waits: a caller that follows its `task_id` needs
+  that, because a message the agent takes has no run of its own.
 - The machine is offline → same as above; commands wait in the Machine DO queue
   (tunnel.md §5) and the thread state shows the machine's presence.
 
 **`GET /v1/threads/{thread_id}/pending`** → 200 `{ "pending": [ { "task_id", "preview", "author", "queued_at" } ] }`
 
 **`DELETE /v1/threads/{thread_id}/pending/{task_id}`** → 204 (removed; `StateDelta{thread}`
-emitted), or 409 `task_started` if it already started (then use cancel).
+emitted), or 409 `task_started` if it already started (then use cancel), or 409 `being_sent` while it is
+`sending`.
+
+**`POST /v1/threads/{thread_id}/pending/{task_id}/now`** → 202 `{ "task_id", "status": "sending" }`:
+offers a waiting message to the agent now, whatever waits before it; again is the same answer. 400
+for one sent without `now`, with files or as a `/command`, 409 `not_working` when no task can take it (none runs, or
+it is being stopped), 409 `task_started` when it does not wait any more. Same role as a prompt.
 
 ### 5.4 Interrupts
 
@@ -304,6 +329,10 @@ tunnel `cancel` command; the runner emits `InterruptResolved{cancelled}` for ope
 → 202. Member role. The hub queues a tunnel `session_config` command (tunnel.md §3.5); the result
 appears as `StateDelta{session}` on the subscription. Values must come from the thread's current
 `session` state (`modes`, `config_options`), else 400 `invalid_request`.
+
+What was picked holds for the thread: its runner keeps it, and so does the hub, which opens the
+session in it again when the runner comes back without its disk (a cloud workspace whose container
+was lost).
 
 ### 5.6 Attachments
 
@@ -955,7 +984,7 @@ M4-002 (repos: M4-003; launch with a task: M4-007b; a copied Claude login: M4-00
 
 | Route | Auth | Answer |
 | --- | --- | --- |
-| `POST /v1/workspaces` `{name, image?, instance?, egress?, sleep_after_ms?, credentials?, repos?, github?, task?, login_from?, copy_setup?, test_model?, credential_check?, fork_from?}` | admin; audited `workspace.create` (and `thread.create` for a task's thread, `workspace.login_copied` for a copied login, `workspace.setup_copied` for copied settings, `workspace.forked` for a fork's files) | `201 {workspace, runner, thread_id?, task_id?, launch_error?}` started, or `429 {error: "queued", position, workspace}` |
+| `POST /v1/workspaces` `{name, image?, instance?, egress?, sleep_after_ms?, credentials?, repos?, github?, task?, login_from?, copy_setup?, test_model?, credential_check?, fork_from?, build?}` | admin; audited `workspace.create` (and `thread.create` for a task's thread, `workspace.login_copied` for a copied login, `workspace.setup_copied` for copied settings, `workspace.forked` for a fork's files) | `201 {workspace, runner, thread_id?, task_id?, launch_error?}` started, or `429 {error: "queued", position, workspace}` |
 | `GET /v1/workspaces` | viewer | `{workspaces: [...]}`, newest first, archived left out |
 | `GET /v1/workspaces/{id}` | viewer | one workspace |
 | `POST /v1/workspaces/{id}/start` | admin (a workspace with `login_from`: its owner) | as create: `201` (with `thread_id` and `task_id` when it launches the workspace's task) or `429` |
@@ -1136,6 +1165,9 @@ oh-my-pi and Teumi run Claude models on (M4-009d, below), and so never the Claud
   `work_branch`, uncommitted changes included. The answer's `runner.forked`
   is `{dirs}`; the workspace's `fork_from` names the source; a fork is audited `workspace.forked`
   `{from, dirs}`. Only its owner may start it again.
+- `build` (APP-001): `{idea, number}`, a brief of the caller's that has no task yet (§5.21); anything
+  else is `404`. The workspace's first task becomes that brief's, for good. A create that fails leaves
+  the brief as it was.
 
 - **The Claude plan or a Claude API key, never both** (M4-009d, docs/ops/agents-in-workspaces.md,
   "Claude models on a Claude API key"). The outbound handler sets a binding's header on its host
@@ -1468,7 +1500,7 @@ has the same rights over every idea of the org. Another org's idea is `404`.
 | `POST /v1/ideas/{id}/files/{file_id}/restore` | the file, back; `409 no_room` if the idea has 200 others |
 | `POST /v1/ideas/{id}/files/{file_id}/read` | 202, the file: its recording is being turned into a talk, or is tried again (TALK-003); `409 no_reader` where nothing does that |
 | `GET /v1/ideas/{id}/ask` | `{thread_id, computer, computers, over, cloud}`: the caller's conversation about it (IDEA-005) |
-| `POST /v1/ideas/{id}/ask` `{text, files?, machine_id?, login_from?, replaces?, fresh?, start?}` or `{split: talk_id}` | 202 `{thread_id, task_id, computer}`: the question is with the agent |
+| `POST /v1/ideas/{id}/ask` `{text, files?, machine_id?, login_from?, replaces?, fresh?, start?}` or `{split: talk_id}`, or `{talk: talk_id}` | 202 `{thread_id, task_id, computer, text?}`: the question is with the agent |
 | `GET /v1/ideas/{id}/thoughts` | `{thoughts}`, the newest talk's first, in the order they were said (IDEA-006) |
 | `POST /v1/ideas/{id}/thoughts` `{talk, from, to}` | 201, the thought: the caller keeps sentences `from` to `to`, counted from 1; `409 thought_there` where another one has some of them (IDEA-020) |
 | `DELETE /v1/ideas/{id}/thoughts/{thought_id}` | `{id, deleted: true}` |
@@ -1481,6 +1513,8 @@ has the same rights over every idea of the org. Another org's idea is `404`.
 | `POST /v1/ideas/{id}/sketches/{sketch_id}/link` | the sketch, its link on; `409 no_sketch_address` when the hub has no address for them |
 | `DELETE /v1/ideas/{id}/sketches/{sketch_id}/link` | the sketch, its link off |
 | `DELETE /v1/ideas/{id}/sketches/{sketch_id}` | `{id, deleted: true}`: every version of it is deleted for good |
+| `GET /v1/ideas/{id}/builds` | `{builds}` whose task started, newest first, each with the pull requests that task opened (APP-001) |
+| `POST /v1/ideas/{id}/builds` `{sketch?}` | 201, a brief: this version of the page and of a sketch, under a number of its own, with the words and files its task starts from; `409 nothing_to_build` for an empty page |
 
 An idea: `{id, title, body, version, version_id, by: {id, name}, created_by, created_at_ms,
 updated_at_ms}`; `version` is the number of its newest version and `by` who wrote that one. A
@@ -1573,7 +1607,9 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
   time (IDEA-040). `draft` says which part was pressed to be drafted (IDEA-041), and the hub tells the agent how:
   `page` writes the rest of a page that has a start (IDEA-042), `detours` starts one or two, `interview` asks the person one question at a time and puts the answers on the
   page, `files` puts what matters in the files of this question on it; any other value is `400`, and there is
-  none for talks, which are never made up. The agent is told to end a question of its own with a numbered list
+  none for talks, which are never made up. `talk` sends what somebody said out loud (IDEA-019): the words of that talk
+  are the question, or its title when they are over 8,000 characters, and the hub tells the agent that a machine
+  wrote them down and to do and note what they say. The answer has the question in `text`. The agent is told to end a question of its own with a numbered list
   of answers, which the app shows as buttons (`ui/answers.ts`). `fresh` starts a new conversation; so does a question after its task was deleted.
   - **In the cloud** (IDEA-035). With `machine_id: "cloud"` the question goes to the person's cloud
     workspace for ideas, "Ideas" under Task copies, and what follows goes there too. It is theirs alone,
@@ -1597,6 +1633,8 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
     them with `tool_search` when they are not there yet: an agent starts them beside its first answer.
     An agent that still has none answers with one fixed sentence (`ask::NO_TOOLS`), by which the app says
     that nothing was changed and offers to ask the same in a new conversation.
+    What comes with a conversation's first question, and the page, come again after a question that
+    failed or was stopped: the agent may never have had them.
   - What a task was given stays in that task's log until the task is deleted, also when the wording
     it quotes is deleted from the idea.
 - **`files`** are the ids of up to three files on the idea, given to the agent with the question
@@ -1604,7 +1642,9 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
   is gone `404`. They go as `file` parts behind the question, by their signed links, and the person's
   computer gives the agent the words of a PDF page by page, saying which pages have none, and a picture
   in a size it takes. `409 old_runner` when that computer's `laelaps` does not name the feature
-  `reads_files`. The agent is told the names of the idea's files, and opens none by itself.
+  `reads_files`. The agent is told the names of the idea's files, and opens none by itself;
+  those it can't open are named apart, so that it asks for none of them. With `start`, or `draft: "page"`, and
+  no `files`, the newest three that it opens go along: a page is drafted from all that is there.
 - **Thoughts** (IDEA-006): `{id, talk_id, talk_title, words, start, end, said, by, created_at_ms}`. An agent
   picks them by the numbers of the talk's sentences, or a person keeps one (IDEA-020), and the hub copies the
   words, so they are the speaker's to the letter. `start` and `end` are bytes of the talk, and `said` is
@@ -1650,6 +1690,14 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
     and call nothing: no request, no cookie or storage, no pop-up, no leaving. Outside the frame it says
     "Sketch" and "Type nothing private": in Safari and Firefox a page that is out to do harm can still
     pass on what is typed into it (`crates/sketch-worker/src/lib.rs` says how).
+- **Builds** (APP-001): `{number, version, title, sketch, by, created_at_ms, repos, workspace_id,
+  thread_id, pulls: [{repo, number, url}]}`. A brief is one version of the page and one version of a
+  sketch; neither ever changes under it. `sketch` in the body is a sketch's id, `null` for none, and
+  the newest one when it is left out. The answer to the `POST` is `{number, version, title, sketch,
+  prompt, files: [{name, mime_type, text}]}`: the client uploads the files (§5.3) and starts the task
+  with them and the prompt, and names the brief there (`build` of `POST /v1/workspaces`). Until it has
+  a task, asking again finds the same brief. The list holds the 50 newest. The task has no tool on the
+  idea: what it knows of it is in those files.
 - A list answers at most 200 rows. `next` is the cursor of the rest (`?before=<next>`), or `null`.
 - Audited as `idea.create`, `idea.save`, `idea.save_refused`, `idea.version_delete`, `idea.talk_add`,
   `idea.talk_delete`, `idea.thoughts_add`, `idea.thought_delete`, `idea.thoughts_clear`, `idea.ask`,

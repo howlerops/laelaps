@@ -386,6 +386,19 @@ function outboundOf(
   };
 }
 
+/** A wake's `newestCheckpoint` (Dec 29): `{handle, at}` with `at` an RFC 3339 time; anything else is none. */
+function newestCheckpoint(value: unknown): { handle: BackupHandle; at: number } | undefined {
+  if (value === undefined || value === null || typeof value !== "object") return undefined;
+  const o = value as Record<string, unknown>;
+  const at = typeof o["at"] === "string" ? Date.parse(o["at"]) : Number.NaN;
+  if (!Number.isFinite(at)) return undefined;
+  try {
+    return { handle: handle(o["handle"]), at };
+  } catch {
+    return undefined;
+  }
+}
+
 /** A request's `credentialCheck` (M4-014f): only `false` turns the push check off. */
 function credentialCheck(value: unknown): boolean {
   if (value === undefined || value === null) return true;
@@ -560,10 +573,17 @@ export class WorkspaceCore {
     return lost;
   }
 
-  /** What a wake restores: the sleep's backups, or for a lost container the newest of each (Dec 29). */
-  private wakeBackups(p: Persisted): BackupHandle[] {
+  /**
+   * What a wake restores: the sleep's backups, or for a lost container the newest of each (Dec 29).
+   * The newest /workspace is the one this DO saw backed up last, else the hub's newest checkpoint
+   * when it is newer than the last sleep (a container lost before this DO kept track).
+   */
+  private wakeBackups(p: Persisted, hubNewest?: { handle: BackupHandle; at: number }): BackupHandle[] {
     const slept = p.sleepBackups ?? [];
-    const newer = p.lostAt != null ? p.lastWorkspaceBackup : null;
+    if (p.lostAt == null) return slept;
+    const lastSleep = Math.max(0, ...(p.sleepLog ?? []).filter((e) => e.event === "stop").map((e) => e.at));
+    const fromHub = hubNewest && hubNewest.handle.dir === WORKSPACE_DIR && hubNewest.at > lastSleep ? hubNewest.handle : null;
+    const newer = p.lastWorkspaceBackup ?? fromHub;
     if (!newer) return slept;
     return [newer, ...slept.filter((h) => h.dir !== newer.dir)];
   }
@@ -925,6 +945,7 @@ export class WorkspaceCore {
       const rules = credentials(o["credentials"]);
       const refresh = credentialRefresh(o["credentialRefresh"]);
       const check = credentialCheck(o["credentialCheck"]);
+      const hubNewest = newestCheckpoint(o["newestCheckpoint"]);
       if (this.port.running) state("workspace is already running");
       let p = await this.settle();
       if (p.sleptAt == null || p.image === null) state("workspace is not asleep");
@@ -943,7 +964,7 @@ export class WorkspaceCore {
         ...(outbound ? { outbound } : {}),
       });
       p = this.log(p, { event: "wake_start", at: this.now(), ms: this.now() - t0 });
-      const backups = this.wakeBackups(p);
+      const backups = this.wakeBackups(p, hubNewest);
       try {
         // A restore needs its folder's parent: the image may lack one that sleep made, like
         // /home/harness/.config/laelaps for claude-driven (M4-009e), and the restore then fails

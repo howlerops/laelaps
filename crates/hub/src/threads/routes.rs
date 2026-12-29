@@ -14,6 +14,7 @@
 //! | `POST /v1/threads/{id}/prompts`                      | same                      |
 //! | `GET  /v1/threads/{id}/pending`                      | same                      |
 //! | `DELETE /v1/threads/{id}/pending/{task_id}`          | same                      |
+//! | `POST /v1/threads/{id}/pending/{task_id}/now`        | same                      |
 //! | `POST /v1/threads/{id}/interrupts/{interrupt_id}`    | same                      |
 //! | `POST /v1/threads/{id}/cancel`                       | same                      |
 //! | `POST /v1/threads/{id}/session`                      | member, `Idempotency-Key`; §5.5a (M2-008b), see `session_config` |
@@ -83,6 +84,10 @@ pub fn thread_routes() -> Router<AppState> {
         .route("/v1/threads/{thread_id}/pending", get(forward))
         .route("/v1/threads/{thread_id}/export", get(forward))
         .route("/v1/threads/{thread_id}/pending/{task_id}", delete(forward))
+        .route(
+            "/v1/threads/{thread_id}/pending/{task_id}/now",
+            post(forward),
+        )
         .route(
             "/v1/threads/{thread_id}/interrupts/{interrupt_id}",
             post(forward),

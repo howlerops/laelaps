@@ -25,6 +25,21 @@ use super::store::{
     StoreError, StoreResult,
 };
 
+/// The runner feature that says it takes `dispatch.parent_thread_id` (Dec 29).
+pub const CHILD_DISPATCH: &str = crate::fleet::CHILD_DISPATCH;
+
+/// The `boot:<id>` feature of a runner's hello: a new id each time its process starts.
+pub const BOOT_FEATURE: &str = "boot:";
+
+/// The process id in `capabilities` (the `boot:` feature), if the runner sends one.
+fn boot_of(capabilities: &serde_json::Value) -> Option<String> {
+    capabilities
+        .get("features")?
+        .as_array()?
+        .iter()
+        .find_map(|f| f.as_str()?.strip_prefix(BOOT_FEATURE).map(str::to_owned))
+}
+
 /// Heartbeat interval announced in `welcome` (tunnel.md §3.2).
 pub const HEARTBEAT_MS: u64 = 20_000;
 
@@ -93,6 +108,9 @@ pub struct Effects {
     pub acks: Vec<ThreadAcks>,
     /// Commands dropped after 7 days: fail their tasks.
     pub expired: Vec<OutboxRow>,
+    /// This `hello` came from a new runner process (another `boot:` feature than the last one):
+    /// tell the hosted threads, which end what the old one lost (Dec 29).
+    pub restarted: bool,
 }
 
 impl Effects {
@@ -552,6 +570,9 @@ impl<S: MachineStore> MachineCore<S> {
         self.state.heartbeat_ms = HEARTBEAT_MS;
         self.state.last_seen_ms = now_ms;
         self.state.runner_version = hello.runner_version;
+        let before = self.state.capabilities.as_ref().and_then(boot_of);
+        let now = boot_of(&hello.capabilities);
+        fx.restarted = matches!((&before, &now), (Some(a), Some(b)) if a != b);
         self.state.capabilities = Some(hello.capabilities);
         self.state.asleep_hint = false;
         fx.presence = self.set_presence(MachinePresence::Online, now_ms);
@@ -587,6 +608,16 @@ impl<S: MachineStore> MachineCore<S> {
     }
 
     /// Every command frame the window allows, once the runner has said `hello`.
+    /// Whether the runner's `hello` listed `feature` in its capabilities.
+    fn has_feature(&self, feature: &str) -> bool {
+        self.state
+            .capabilities
+            .as_ref()
+            .and_then(|caps| caps.get("features"))
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|features| features.iter().any(|f| f.as_str() == Some(feature)))
+    }
+
     fn drain(&mut self) -> StoreResult<Vec<Frame>> {
         if !self.state.hello_done || self.state.cur_conn == 0 {
             return Ok(Vec::new());
@@ -594,13 +625,23 @@ impl<S: MachineStore> MachineCore<S> {
         let rows = self.store.outbox()?;
         let mut sender = self.sender(&rows);
         let mut frames = Vec::new();
+        let child_dispatch = self.has_feature(CHILD_DISPATCH);
         while let Some((position, row)) = sender.next_to_send() {
             let seq = self.state.down_base + position;
+            let mut command = row.command;
+            // An older runner refuses a field it does not know (Dec 29).
+            if let Command::Dispatch {
+                parent_thread_id, ..
+            } = &mut command
+                && !child_dispatch
+            {
+                *parent_thread_id = None;
+            }
             frames.push(Frame::Command {
                 seq,
                 idempotency_key: row.idempotency_key,
                 issued_at: row.issued_at,
-                command: row.command,
+                command,
             });
             self.state.down_sent = seq;
         }

@@ -42,7 +42,17 @@ pub enum ContentPart {
     },
 }
 
+/// How every note that the hub adds to a message's parts starts (Dec 29): the shared context, an
+/// idea's page, the earlier turns of a lost conversation. The runner tells them from the person's
+/// own words by it (`ContentPart::is_note`), so a message that only starts with `[` is still theirs.
+pub const NOTE_MARK: &str = "[Added by Laelaps: ";
+
 impl ContentPart {
+    /// Whether `text` is a note Laelaps added ([`NOTE_MARK`]), not the person's own words.
+    pub fn is_note(text: &str) -> bool {
+        text.starts_with(NOTE_MARK)
+    }
+
     /// Puts a note of the runner's (an issue's text, a restore note) before the person's words, but
     /// after a leading slash command: agents run `/init` only when the prompt starts with it, so the
     /// command stays first and the note follows it (M7-012e).

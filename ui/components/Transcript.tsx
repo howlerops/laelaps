@@ -1,7 +1,8 @@
 // The transcript (standard §6 Transcript): one conversation, in the reading typeface. Your message
 // stands on a soft band with the gold bar; the agent's words are plain text; the steps between them
 // fold into one line that opens; the step going on now is spelled out at the end; the files a turn
-// changed come after its answer. Commands, files and output are Geist Mono. A question is asked where
+// changed come after its answer. While a run goes on its plan is a checklist above the step it is at;
+// after it, one line that opens. Commands, files and output are Geist Mono. A question is asked where
 // a message is typed (the screen's), not here.
 
 import type { JSX } from "nsh";
@@ -14,6 +15,7 @@ import {
   type Changed,
   commandOf,
   countLines,
+  currentPlan,
   currentStep,
   type Diff,
   diffLines,
@@ -22,7 +24,11 @@ import {
   type Item,
   lineOf,
   outcomeOf,
-  isGoing, stepsLine,
+  isGoing,
+  planLine,
+  type PlanPoint,
+  planWindow,
+  stepsLine,
   stepWords,
 } from "../transcript";
 import { withoutSuggestions } from "../context";
@@ -233,6 +239,29 @@ function Steps(props: { id: string; items: Item[]; live: boolean; open: boolean;
   );
 }
 
+const pointMark = { completed: "✓", in_progress: "•", pending: "○" } as const;
+const pointWords = { completed: "done", in_progress: "now", pending: "to do" } as const;
+
+/** The points of a plan, each with its mark. A long one shows the part it is at. */
+function PlanPoints(props: { points: PlanPoint[]; live: boolean }) {
+  const part = () => (props.live ? planWindow(props.points) : { before: 0, shown: props.points, after: 0 });
+  const more = (text: string) => <Text class="pl-5 text-meta text-muted-foreground">{text}</Text>;
+  return (
+    <View class="gap-1">
+      <If when={part().before > 0}>{more(`${part().before} more before`)}</If>
+      <Each of={part().shown}>
+        {(point) => (
+          <View class="flex-row" accessibilityLabel={`${point().text}: ${pointWords[point().status]}`}>
+            <Mark glyph={pointMark[point().status]} tone={point().status === "completed" ? "text-done" : point().status === "in_progress" ? "text-attention" : undefined} />
+            <Text class={join("flex-1 text-row leading-[1.5]", point().status === "in_progress" ? "font-medium text-foreground" : "text-muted-foreground")}>{point().text}</Text>
+          </View>
+        )}
+      </Each>
+      <If when={part().after > 0}>{more(`${part().after} more after`)}</If>
+    </View>
+  );
+}
+
 /** The files a turn changed: one line each, opening to its diff. */
 function ChangedFiles(props: { files: Changed[]; isOpen: (id: string) => boolean; onPress: (id: string) => void; id: string }) {
   return (
@@ -325,8 +354,9 @@ export function Transcript(props: { items: Item[]; running: boolean; agent: stri
     </If>
   );
   const now = () => (props.running ? currentStep(props.items) : null);
+  const plan = () => (props.running ? currentPlan(props.items) : null);
   /** Steps still to come may join the last fold, so it has no ✓ yet. */
-  const isLive = (id: string) => props.running && drawn().filter((b) => b.kind !== "changed").at(-1)?.id === id;
+  const isLive = (id: string) => props.running && drawn().filter((b) => b.kind !== "changed" && b.kind !== "plan").at(-1)?.id === id;
   return (
     <View testID={props.testID} class="gap-4">
       <Each of={drawn()} key={(b) => b.id}>
@@ -335,6 +365,26 @@ export function Transcript(props: { items: Item[]; running: boolean; agent: stri
           if (b.kind === "steps") {
             const items = () => (block() as Extract<Block, { kind: "steps" }>).items;
             return <Steps id={b.id} items={items()} live={isLive(b.id)} open={isOpen(b.id)} onPress={() => toggle(b.id)} />;
+          }
+          if (b.kind === "plan") {
+            const points = () => (block() as Extract<Block, { kind: "plan" }>).points;
+            const done = () => points().every((point) => point.status === "completed");
+            return (
+              <Fold
+                testID={b.id}
+                label={planLine(points())}
+                open={isOpen(b.id)}
+                onPress={() => toggle(b.id)}
+                line={
+                  <>
+                    <Mark glyph={done() ? "✓" : "○"} tone={done() ? "text-done" : undefined} />
+                    <Text class="flex-1 text-body leading-[1.5] text-muted-foreground">{planLine(points())}</Text>
+                  </>
+                }
+              >
+                <PlanPoints points={points()} live={false} />
+              </Fold>
+            );
           }
           if (b.kind === "changed") {
             const files = () => (block() as Extract<Block, { kind: "changed" }>).files;
@@ -371,6 +421,12 @@ export function Transcript(props: { items: Item[]; running: boolean; agent: stri
           }
         }}
       </Each>
+      <If when={!!plan()}>
+        <View testID="plan" accessibilityLabel={planLine(plan()!)} class="gap-1.5">
+          <Text class="text-meta text-muted-foreground">{planLine(plan()!)}</Text>
+          <PlanPoints points={plan()!} live />
+        </View>
+      </If>
       <If when={props.running}>
         <View testID="working" class="flex-row items-start">
           <View class="h-5 w-5 justify-center">

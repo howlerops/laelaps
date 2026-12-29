@@ -714,6 +714,32 @@ fn the_cap_orders_plan_default_accept_edits_bypass() {
 }
 
 #[tokio::test]
+async fn a_running_session_is_not_made_looser_than_the_machine() {
+    let mut script = one("a");
+    all_modes(&mut script);
+    let rig = Rig::new(&[script]).await;
+    let running = start(rig.options());
+    let (mut conn, _) = rig.hub.accept().await;
+    conn.dispatch("th_1", "tk_1", "opencode", &rig.work()).await;
+    conn.until(run_finished("tk_1")).await;
+    for mode in ["acceptEdits", "bypassPermissions"] {
+        conn.command(json!({
+            "kind": "session_config", "thread_id": "th_1", "mode_id": mode,
+        }))
+        .await;
+        conn.until(|f| f.to_string().contains("does not allow"))
+            .await;
+    }
+    conn.command(json!({
+        "kind": "session_config", "thread_id": "th_1", "mode_id": "plan",
+    }))
+    .await;
+    conn.until(|f| event_type(f) == Some("StateDelta") && f.to_string().contains("plan"))
+        .await;
+    running.stop().await;
+}
+
+#[tokio::test]
 async fn hello_advertises_the_local_permission_mode() {
     let rig = Rig::new(&[one("x")]).await;
     let mut options = rig.options();
@@ -1245,6 +1271,52 @@ async fn a_thread_started_in_plan_on_a_default_machine_is_reopened_in_plan() {
         at("session/set_mode:plan") < at("session/prompt"),
         "{methods:?}"
     );
+    running.stop().await;
+}
+
+#[tokio::test]
+async fn a_task_made_to_ask_again_still_asks_after_its_session_is_opened_again() {
+    // Step 3, piece 32: started with no questions, then put in a mode that asks. The reopened
+    // session must not go back to answering for itself.
+    let mut first = one("a");
+    all_modes(&mut first);
+    let mut second = pauses();
+    all_modes(&mut second);
+    let rig = Rig::new(&[first, second]).await;
+    let mut options = rig.options();
+    options.permission_mode = PermissionMode::BypassPermissions;
+    let running = start(options);
+    let (mut conn, hello) = rig.hub.accept().await;
+    let features = hello["capabilities"]["features"].as_array().unwrap();
+    assert!(features.contains(&json!("picks")), "{features:?}");
+
+    conn.dispatch_with_mode(
+        "th_1",
+        "tk_1",
+        "opencode",
+        json!({ "path": rig.work() }),
+        "bypassPermissions",
+    )
+    .await;
+    let frames = conn.until(run_finished("tk_1")).await;
+    assert!(
+        frames.iter().any(|f| f
+            .to_string()
+            .contains(r#""current_mode_id":"bypassPermissions""#)),
+        "the session says that it asks no one"
+    );
+    conn.command(json!({
+        "kind": "session_config", "thread_id": "th_1", "mode_id": "default",
+    }))
+    .await;
+    conn.until(|f| event_type(f) == Some("StateDelta") && f.to_string().contains("default"))
+        .await;
+
+    server::close_session(&rig.state(), "th_1")
+        .await
+        .expect("the session is closed");
+    conn.prompt("th_1", "tk_2").await;
+    conn.until(|f| event_type(f) == Some("Interrupt")).await;
     running.stop().await;
 }
 

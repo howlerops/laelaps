@@ -54,6 +54,7 @@ mod handler;
 mod ids;
 mod io;
 mod permission;
+mod picks;
 pub mod readable;
 mod runtime;
 mod session_config;
@@ -84,6 +85,7 @@ pub use self::io::{
     MemorySink, Origin, SinkError, SinkItem,
 };
 pub use self::permission::{INSTRUCTION_FILES, auto_answer, instruction_write};
+pub use self::picks::{NO_QUESTIONS, Picks};
 use crate::acp::client::{AcpClient, ClientError, Transport};
 use crate::acp::reattach::Reattacher;
 use crate::store::{Store, StoreError};
@@ -150,7 +152,14 @@ pub struct Config {
     /// opened. A request with no allow option is still asked. With it, an [`Config::initial_mode`]
     /// the agent does not offer is skipped instead of failing the task, since nothing is left
     /// for that mode to ask.
+    /// Until a person picks another mode for the running session (see [`picks`]).
     pub auto_approve: bool,
+    /// The session modes a `session_config` command may set, by id: the machine's local mode caps
+    /// them (tunnel.md §3.5). `None` allows every mode the agent has.
+    pub allowed_modes: Option<Vec<String>>,
+    /// Where the picks a person made for the running session are kept, for the sessions attached
+    /// after a restart. `None` keeps them for as long as this process runs.
+    pub picks_file: Option<PathBuf>,
     /// How user file parts are fetched and stored (see [`files`]). Defaults to the production
     /// policy; only a `test-support` build can construct the loopback one.
     pub file_policy: files::FilePolicy,
@@ -179,6 +188,8 @@ impl Config {
             mcp_provider: None,
             initial_mode: None,
             auto_approve: false,
+            allowed_modes: None,
+            picks_file: None,
             file_policy: files::FilePolicy::default(),
             instruction_approvals: None,
         }
@@ -280,6 +291,8 @@ pub struct Bridge<S: EventSink, C: CommandSource> {
     agent_steers: bool,
     /// Steers the agent has not answered yet, oldest first.
     steers: Vec<steer::OpenSteer>,
+    /// What a person picked for each thread's session, by thread id.
+    picks: HashMap<String, Picks>,
     /// ACP sessions already put in [`Config::initial_mode`] on this connection.
     moded: std::collections::HashSet<String>,
     threads: HashMap<String, ThreadState>,
@@ -432,6 +445,7 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
             agent_mcp: McpCapabilities::default(),
             agent_steers: false,
             steers: Vec::new(),
+            picks: HashMap::new(),
             moded: std::collections::HashSet::new(),
             threads: HashMap::new(),
             by_session: HashMap::new(),

@@ -716,7 +716,11 @@ fn a_task_on_repos_starts_with_the_note_of_shared_context() {
         &[ids.thread_id.as_str().into()],
     ))
     .unwrap();
-    assert_eq!(rows[0]["note"], note);
+    // The agent gets the note marked as Laelaps' own; the kept copy is the note itself.
+    let kept = note
+        .strip_prefix(hub::threads::CONTEXT_NOTE_HEAD)
+        .expect("marked as a note");
+    assert_eq!(rows[0]["note"], kept);
 }
 
 #[test]
