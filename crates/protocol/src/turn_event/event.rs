@@ -222,6 +222,9 @@ pub enum StopReason {
     MaxTokens,
     MaxTurnRequests,
     Refusal,
+    /// Not ACP's: the agent stopped itself and waits for the person's word. The run is over, and
+    /// the next message goes on; until then the task counts as waiting, not as done.
+    NeedsPerson,
 }
 
 /// A run ended with an error or was cancelled (scope: run).

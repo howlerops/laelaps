@@ -107,8 +107,8 @@ RUN cd /opt/adapters \
 # tarball's `teumi-app-tui` needs glibc 2.43, newer than this base's, and the terminal app is not
 # used here. `teumi` needs glibc 2.39 (the base is Debian 13). Its ChatGPT sign-in runs in the
 # workspace terminal (`teumi auth login --provider chatgpt`); nothing here signs in.
-ARG TEUMI_VERSION=0.1.20
-ARG TEUMI_SHA256=baf61714c0bf249144c21e21b919f2127b310412588acb4f8c8f11258658a425
+ARG TEUMI_VERSION=0.1.21
+ARG TEUMI_SHA256=cbc8f108b92feb335acd43b941935b6238208838f343b460f34e584a4fabb1e8
 RUN work="$(mktemp -d)" \
  && curl -fsSLo "$work/teumi.tar.gz" \
       "https://github.com/howlerops/teumi/releases/download/v${TEUMI_VERSION}/teumi-x86_64-unknown-linux-gnu.tar.gz" \

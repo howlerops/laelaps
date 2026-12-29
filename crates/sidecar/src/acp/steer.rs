@@ -46,16 +46,25 @@ pub fn can_steer(capabilities: &AgentCapabilities) -> bool {
     said.and_then(serde_json::Value::as_bool).unwrap_or(false)
 }
 
-/// The agent's answer to a steer, once it comes. Answers are ready in the order the agent gave
-/// them, so of two steers of which the later one is ready, the earlier one is too if it was
-/// answered first.
-pub struct SteerAnswer(Asked);
+/// The agent's answer to a steer, once it comes. Its place among what else the agent said is where
+/// the raw updates have [`super::client::Said::Answered`] with its id.
+pub struct SteerAnswer {
+    id: u64,
+    asked: Asked,
+}
+
+impl SteerAnswer {
+    /// Names the answer in [`super::client::Said::Answered`].
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+}
 
 impl Future for SteerAnswer {
     type Output = Result<SteerOutcome, ClientError>;
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        let answer = ready!(Pin::new(&mut self.0.0).poll(cx));
+        let answer = ready!(Pin::new(&mut self.asked.0).poll(cx));
         let answer = answer.unwrap_or(Err(ClientError::Closed));
         Poll::Ready(answer.and_then(|value| Ok(serde_json::from_value::<Answer>(value)?.outcome)))
     }
@@ -74,7 +83,7 @@ impl<H: ClientHandler> AcpClient<H> {
             .sessions
             .steer_turn(session)
             .ok_or_else(|| ClientError::UnknownSession(session.0.to_string()))?;
-        let (id, asked) = inner.expect()?;
+        let (id, asked) = inner.expect_in_place()?;
         let params = json!({ "sessionId": session, "prompt": message });
         tokio::spawn(async move {
             // Either wait ends as well when what it waits for is gone.
@@ -89,7 +98,7 @@ impl<H: ClientHandler> AcpClient<H> {
             }
             drop(turn.sent);
         });
-        Ok(SteerAnswer(asked))
+        Ok(SteerAnswer { id, asked })
     }
 }
 

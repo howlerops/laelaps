@@ -1070,7 +1070,9 @@ export function idledFrom(items: Item[]): string {
   const words = items[asked]?.text?.trim() ?? "";
   if (!SAVES.test(words)) return "";
   const after = items.slice(asked + 1);
-  if (after.filter((item) => item.kind === "run").at(-1)?.status !== "finished") return "";
+  const end = after.filter((item) => item.kind === "run").at(-1);
+  // One that stopped itself waits for the person's word, and says why.
+  if (end?.status !== "finished" || end.asks) return "";
   if (after.some((item) => item.kind === "interrupt" || (ideaTool(item)?.writes && item.status === "completed"))) return "";
   return after.some((item) => item.kind === "text" && item.text?.includes("?")) ? "" : words;
 }

@@ -175,7 +175,8 @@ them when absent. Threads started on the runner itself (TUI, `/rc`) appear throu
   interrupt has `"options": []`: answer a form with `submitted` and an auth with `declined` or
   `cancelled`, as §5.4 says, and open its `url` (auth) or fields (form) from the thread
   (`GET /v1/threads/{thread_id}` and the subscription carry the `Interrupt` event). Only
-  `needs_you` rows have entries; every other row has `[]`. The array comes from the index row,
+  `needs_you` rows have entries (none when the agent stopped itself and waits for a message);
+  every other row has `[]`. The array comes from the index row,
   written in the same upsert as `status`, so it is as fresh as `status` and costs no per-row
   lookup. Answer with `POST /v1/threads/{thread_id}/interrupts/{interrupt_id}` (§5.4).
 - `idea`: only on a task that is the caller's own conversation about an idea (§5.21), `{ "id", "title",
@@ -183,7 +184,8 @@ them when absent. Threads started on the runner itself (TUI, `/rc`) appear throu
   (`true`) or a newer one took its place. A list names the task by the idea and opens the page.
 
 - `status`: `idle` (no task started), `running`,
-  `needs_you` (an approval is open), `done` (the last task ended in `RunFinished{success}` and
+  `needs_you` (an approval is open, or the last task ended with `stop_reason: needs_person`:
+  the agent waits for the person's next message), `done` (the last task ended in `RunFinished{success}` and
   no task is running or queued), `failed` (the last task ended in an error) and `cancelled`
   (the last task was cancelled). `done` lasts until the next prompt, which makes the thread
   `running` again. `failed` and `cancelled` are reported as themselves, never folded into
@@ -490,7 +492,8 @@ Codes, tokens, verifiers and the client secret never reach an audit row, a log o
 - **`GET` / `PUT /v1/push/prefs`** `{ "classes": { "approval_needed", "task_done", "task_failed", "machine_back", "pr_opened" },
   "muted_threads": [..], "quiet_hours": { "start": "22:00", "end": "07:00", "tz": "Europe/Berlin" } }`.
 - **Payload** (encrypted to the subscription): `{ "kind", "thread_id", "task_id", "interrupt_id"?,
-  "title", "actions"? }`. `title` is generic ("Approval needed", "Task finished", "Task failed");
+  "title", "actions"? }`. `title` is generic ("Approval needed", "Task finished", "Task failed", or
+  "Waiting for you": an `approval_needed` without an `interrupt_id`, when the agent waits for a message);
   no prompt text, tool input, file names or agent output ever appears in a push. A `machine_back`
   also carries `"machine_id"` (its title stays generic: "Machine back online"). A `pr_opened`
   (M6-001, one per pull request a cloud workspace's runner opened, §5.2d) has the title "Pull

@@ -790,6 +790,8 @@ test("a button that ended with nothing saved is seen, but not when Teumi asked s
   // Still at it, or ended with an error that says its own.
   expect(idledFrom([user("Show me"), text("Let me"), run("running")])).toBe("");
   expect(idledFrom([user("Show me"), text("Let me"), run("error")])).toBe("");
+  // It stopped itself, and its page says that it waits for the person.
+  expect(idledFrom([user("Show me"), text("I went round in circles."), { ...(run("finished") as object), asks: true } as never])).toBe("");
   // A question of their own saves nothing, most times.
   expect(idledFrom([user("Who is it for?"), text("You."), run("finished")])).toBe("");
   expect(idledFrom([])).toBe("");

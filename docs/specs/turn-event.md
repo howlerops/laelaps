@@ -127,6 +127,10 @@ that ended with the interrupt), or re-runs a failed turn (reason `retry`).
 
 **`RunFinished`** (scope: run). ACP: `session/prompt` response with `stopReason`
 `end_turn` / `max_tokens` / `max_turn_requests` / `refusal`; or the run pauses on interrupts.
+`stop_reason: needs_person` is not ACP's: the agent stopped itself and waits for the person's word
+(Teumi 0.1.21 and later, when its model goes round in circles; it says so in its last message part and
+ends with `end_turn`). The task is over and the next message goes on, but until then its thread's
+status is `waiting`, not `done`.
 
 | Field     | Type                                                                            | Req | Notes                                                                      |
 | --------- | ------------------------------------------------------------------------------- | --- | -------------------------------------------------------------------------- |
