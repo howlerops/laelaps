@@ -14,8 +14,8 @@ use super::{
     ErrorCode, ExecRequest, ExecResponse, InstanceType, PreviewRequest, PreviewResponse,
     RestoreBackupRequest, RestoreBackupResponse, RestoreRequest, RestoreResponse, SnapshotRequest,
     SnapshotResponse, StartRequest, StartResponse, StatusRequest, StatusResponse, StopRequest,
-    StopResponse, TouchRequest, TouchResponse, WakeRequest, WakeResponse, WorkspaceControl,
-    WorkspaceError, WorkspaceState,
+    StopResponse, TouchRequest, TouchResponse, WakeLogin, WakeRequest, WakeResponse,
+    WorkspaceControl, WorkspaceError, WorkspaceState,
 };
 
 /// The instance size used when a request does not name one (`DEFAULT_INSTANCE` in `core.ts`).
@@ -64,6 +64,10 @@ struct State {
     login_from: Option<String>,
     /// The `fork_from` of the last start (M4-013a).
     fork_from: Option<String>,
+    /// What the last wake was told of the workspace's sign-in: its source, and whether it borrows.
+    woke_login: Option<(Option<String>, bool, bool)>,
+    /// Whether the sign-in is missing in the container: a wake then copies it again.
+    lost_login: bool,
 }
 
 /// One in-memory workspace. Methods take `&self` (interior mutability), as the trait requires. A
@@ -112,6 +116,16 @@ impl FakeWorkspace {
     /// The workspace whose sign-in the last start copied.
     pub fn login_from(&self) -> Option<String> {
         self.state.borrow().login_from.clone()
+    }
+
+    /// What the last wake was told of the sign-in: `(login_from, borrow_chatgpt, login_lost)`.
+    pub fn woke_login(&self) -> Option<(Option<String>, bool, bool)> {
+        self.state.borrow().woke_login.clone()
+    }
+
+    /// The container lost its sign-in (a lost container comes back with /workspace only).
+    pub fn lose_login(&self) {
+        self.state.borrow_mut().lost_login = true;
     }
 
     /// The DO name the last start forked from (M4-013a; `None`: not a fork).
@@ -575,10 +589,23 @@ impl WorkspaceControl for FakeWorkspace {
         state.asleep = false;
         let now = Self::tick(&mut state);
         state.started_at = Some(now);
+        let given = req.login_from.is_some() || req.login_lost;
+        state.woke_login =
+            given.then(|| (req.login_from.clone(), req.borrow_chatgpt, req.login_lost));
+        // As the DO does: one that is there stays, a missing one is copied again from its source.
+        let login = given.then(|| match (state.lost_login, req.login_from.is_some()) {
+            (false, _) => WakeLogin::Kept,
+            (true, true) => {
+                state.lost_login = false;
+                WakeLogin::Copied
+            }
+            (true, false) => WakeLogin::Missing,
+        });
         Ok(WakeResponse {
             state: WorkspaceState::Running,
             restored: 2,
             wake_ms: 0,
+            login,
         })
     }
 }
