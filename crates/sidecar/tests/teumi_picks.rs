@@ -14,7 +14,7 @@ use std::time::Duration;
 use protocol::tunnel::{Actor, ActorKind, Command, ContentPart, Outcome};
 use protocol::turn_event::{
     Envelope, Event, Interrupt, InterruptResolved, PermissionOptionKind, ResolvedOutcome,
-    RunOutcome, UserMessage,
+    RunOutcome, StopReason, UserMessage,
 };
 use serde_json::{Value, json};
 use sidecar::bridge::{
@@ -50,10 +50,16 @@ fn script() -> Value {
         json!({ "calls": [{ "tool": "bash", "args": { "command": command }, "expect": ["waited"] }] })
     };
     let write = |path: &str| json!({ "calls": [{ "tool": "write", "args": { "path": path, "content": "x\n" }, "expect": ["wrote"] }] });
+    // The same failing test for ever: Teumi (from 0.1.21) stops it and asks for the person's word.
+    let test = json!({ "tool": "bash", "args": { "command": "echo '1 failed'; exit 1" } });
+    let mut circles = vec![json!({ "calls": [test] }); 6];
+    circles.push(json!({ "text": "Which database should the test use?" }));
     json!({ "runs": [
         { "prompt": "First", "turns": [write("first.txt"), { "text": "Wrote it." }] },
         { "prompt": "Second", "turns": [wait("second"), write("second.txt"), { "text": "Wrote it too." }] },
-        { "prompt": "Third", "turns": [wait("third"), write("third.txt"), { "text": "And the third." }] }
+        { "prompt": "Third", "turns": [wait("third"), write("third.txt"), { "text": "And the third." }] },
+        { "prompt": "Fourth", "turns": circles },
+        { "prompt": "Fifth", "turns": [{ "text": "It passes now." }] }
     ] })
 }
 
@@ -302,4 +308,23 @@ async fn what_a_person_changes_while_teumi_works_counts_at_once() {
     assert_eq!(delivered.len(), 1, "{rest:#?}");
     assert!(delivered[0] < next[0], "{rest:#?}");
     assert!(wrote("third.txt"), "its own work goes on");
+
+    // 4. It goes round in circles, so it stops itself: the task waits for the person, and is not
+    // done. This is what the words in `TEUMI_PAUSED` (protocol, acp_turn.rs) are held to: when it
+    // fails with a newer Teumi, that Teumi says it in another way.
+    let stop = |events: &[Envelope]| {
+        events.iter().find_map(|e| match &e.event {
+            Event::RunFinished(run) => match run.outcome {
+                RunOutcome::Success { stop_reason } => stop_reason,
+                RunOutcome::Interrupt { .. } => None,
+            },
+            _ => None,
+        })
+    };
+    h.prompt("Fourth");
+    let end = h.success().await;
+    assert_eq!(stop(&end), Some(StopReason::NeedsPerson), "{end:#?}");
+    h.prompt("Fifth");
+    let end = h.success().await;
+    assert_eq!(stop(&end), Some(StopReason::EndTurn), "{end:#?}");
 }

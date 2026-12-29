@@ -55,6 +55,8 @@ export type Item = {
   /** A run's first and last event times, for "Worked for 85s". */
   startedAt?: string;
   endedAt?: string;
+  /** A run that the agent ended itself to wait for the person's word (`needs_person`). */
+  asks?: boolean;
   /** A plan's points, as the agent last told them (TASK-001). */
   plan?: PlanPoint[];
 };
@@ -473,7 +475,7 @@ export function apply(t: Transcript, env: Envelope): boolean {
     }
     case "RunFinished": {
       const outcome = e.outcome as E | undefined;
-      settle(t, run, env, { status: outcome?.type === "interrupt" ? "interrupted" : "finished" });
+      settle(t, run, env, { status: outcome?.type === "interrupt" ? "interrupted" : "finished", asks: outcome?.stop_reason === "needs_person" });
       break;
     }
     case "RunError":
@@ -773,7 +775,7 @@ export function outcomeOf(item: Pick<Item, "outcome" | "options">): string {
 /** A run's end in a line: "Worked for 85s", "Paused · waiting for you", "Stopped. …", "Failed: …". */
 export function footerOf(item: Item): string {
   if (item.status === "running") return "Working…";
-  if (item.status === "interrupted") return "Paused · waiting for you";
+  if (item.status === "interrupted" || (item.status === "finished" && item.asks)) return "Paused · waiting for you";
   if (item.status === "stopped") return "Stopped. What it did until then is kept.";
   if (item.status === "error") return `Failed: ${item.message ?? "error"}`;
   const took = workedFor(item);

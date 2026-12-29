@@ -730,6 +730,9 @@ impl<S: ThreadStore> ThreadCore<S> {
                 let succeeded =
                     matches!(envelope.event, Event::RunFinished(_)) && ends_task(&envelope.event);
                 self.store.put_meta("finished_ok", &json!(succeeded))?;
+                // It ended because the agent waits for the person's word: `waiting`, not `done`.
+                self.store
+                    .put_meta("needs_person", &json!(needs_person(&envelope.event)))?;
                 // The last terminal outcome other than success (`failed` / `cancelled`); the
                 // next `UserMessage` clears it.
                 let failure = match &envelope.event {
@@ -1655,7 +1658,8 @@ impl<S: ThreadStore> ThreadCore<S> {
                 }
             }));
         }
-        // `done`: the last task ended in success and nothing is running or queued. It lasts
+        // `done`: the last task ended in success and nothing is running or queued (`waiting` when
+        // the agent stopped itself and asked for the person's word). It lasts
         // until the next prompt (`finished_ok` is cleared by the next `UserMessage`).
         if status == STATUS_OPEN
             && self.flag("finished_ok")?
@@ -1664,7 +1668,10 @@ impl<S: ThreadStore> ThreadCore<S> {
                 .tasks_with_status(TaskStatus::Pending)?
                 .is_empty()
         {
-            status = STATUS_DONE;
+            status = match self.flag("needs_person")? {
+                true => STATUS_WAITING,
+                false => STATUS_DONE,
+            };
         }
         // `failed` / `cancelled`: the last task ended in an error or a cancel. Same lifetime as
         // `done`, and like it only when nothing is running (so `waiting` and `running` win).
@@ -2606,6 +2613,15 @@ pub fn valid_idempotency_key(key: &str) -> bool {
 /// Set when a new runner process took over this thread's machine: the next message is a
 /// dispatch (Dec 29).
 const REDISPATCH_META: &str = "redispatch";
+
+/// Whether the run ended with the agent waiting for the person's word (turn-event.md §4.1).
+pub(crate) fn needs_person(event: &Event) -> bool {
+    let Event::RunFinished(finished) = event else {
+        return false;
+    };
+    let stop = Some(protocol::turn_event::StopReason::NeedsPerson);
+    matches!(finished.outcome, RunOutcome::Success { stop_reason } if stop_reason == stop)
+}
 pub const RUN_LOST_CODE: &str = "runner_restarted";
 const RUN_LOST_MESSAGE: &str = "The workspace restarted before this turn finished, so it stopped. Send your message again to go on.";
 

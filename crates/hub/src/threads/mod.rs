@@ -31,6 +31,7 @@ pub mod routes;
 #[cfg(target_arch = "wasm32")]
 pub mod sqlite;
 
+pub(crate) use self::core::needs_person;
 pub use self::core::{
     CATCH_UP_PAGE, CatchUp, CreateChildBody, CreateThreadBody, DAY_MS, DelegateBody,
     EVENT_ID_TTL_MS, IDEMPOTENCY_TTL_MS, ImportFloor, MAX_TITLE_CHARS, PRUNE_SCAN_LIMIT,

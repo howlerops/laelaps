@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://sprite-machine.dev/schemas/turn-event/v1/events/RunFinished.schema.json",
   "title": "RunFinished",
-  "description": "The run ended normally (ACP stopReason end_turn/max_tokens/max_turn_requests/refusal) or paused on interrupts.",
+  "description": "The run ended normally (ACP stopReason end_turn/max_tokens/max_turn_requests/refusal, or needs_person when the agent stopped itself and waits for the person) or paused on interrupts.",
   "x-scope": "run",
   "type": "object",
   "additionalProperties": false,
@@ -31,7 +31,8 @@
                 "end_turn",
                 "max_tokens",
                 "max_turn_requests",
-                "refusal"
+                "refusal",
+                "needs_person"
               ]
             }
           }
