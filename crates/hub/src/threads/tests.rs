@@ -3453,6 +3453,70 @@ fn said(task: &str, run: &str, words: &str) -> Vec<Envelope> {
 }
 
 #[test]
+fn a_message_that_goes_again_opens_the_session_as_the_person_picked() {
+    let mut core = hosted_core();
+    let me = actor("usr_1");
+    core.submit_prompt(&me, "idk_1", prompt("tk_1", "first"), NOW)
+        .expect("start");
+    append(&mut core, started("tk_1", "run_1"));
+    let snapshot = json!({
+        "current_mode_id": "bypassPermissions",
+        "modes": [{ "id": "default", "name": "Ask" }],
+        "config_options": [{ "id": "effort", "name": "Effort", "type": "select",
+            "currentValue": "high", "options": [{ "value": "low", "name": "Low" }] }],
+    });
+    append(
+        &mut core,
+        envelope(
+            None,
+            None,
+            StateSnapshot {
+                scope: StateScope::Session,
+                snapshot: snapshot.as_object().cloned().unwrap(),
+            },
+        ),
+    );
+    let pick = |body: Value| serde_json::from_value(body).expect("a session body");
+    core.session_config("idk_2", pick(json!({ "mode_id": "default" })), NOW)
+        .expect("a mode");
+    let effort = json!({ "config": { "id": "effort", "value": "low" } });
+    core.session_config("idk_3", pick(effort), NOW)
+        .expect("an option");
+    append(&mut core, success("tk_1", "run_1"));
+    core.submit_prompt(&me, "idk_4", prompt("tk_2", "again"), NOW)
+        .expect("start");
+    ack_all(&mut core);
+    append(&mut core, session_lost("tk_2"));
+    let queued = commands(&core);
+    let modes: Vec<&str> = queued
+        .iter()
+        .filter_map(|command| match command {
+            Command::Dispatch {
+                permission_mode, ..
+            } => Some(permission_mode.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        modes.last(),
+        Some(&"default"),
+        "not what the task began with"
+    );
+    let Some(Command::SessionConfig {
+        mode_id: None,
+        config: Some(config),
+        ..
+    }) = queued.last()
+    else {
+        panic!("{queued:#?}");
+    };
+    assert_eq!(
+        (config.id.as_str(), &config.value),
+        ("effort", &json!("low"))
+    );
+}
+
+#[test]
 fn a_message_the_runner_lost_goes_again_once_with_the_conversation_as_a_note() {
     let mut core = hosted_core();
     let me = actor("usr_1");
