@@ -15,7 +15,7 @@ use serde_json::{Map, Value};
 
 use super::{
     BODY_MAX_BYTES, SWITCH_VAR, Saved, Writer, ask, cloud, detours, enabled, files, moments,
-    readings, readings_net, sketches, talks, thoughts, too_large, trash, uploads,
+    readings, readings_net, sketch_passes, sketches, talks, thoughts, too_large, trash, uploads,
 };
 use crate::a2a::forward::{DEV_FIXTURES_HEADER, FILE_KEY_HEADER};
 use crate::a2a::routes::ThreadDo;
@@ -424,6 +424,12 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
             ("GET", ["", id, "sketches"]) => sketches::list(&db, &caller, id, &address()).await,
             ("DELETE", ["", id, "sketches", sketch_id]) => {
                 writer.delete_sketch(id, sketch_id).await
+            }
+            ("POST", ["", id, "sketches", sketch_id, "open"]) => {
+                let version = body(req, READ_LIMIT, too_large).await?;
+                let version = version.get("version").and_then(Value::as_i64);
+                let at = (*id, *sketch_id);
+                sketch_passes::open(&db, &caller, at, version, &address(), now_ms).await
             }
             (on @ ("POST" | "DELETE"), ["", id, "sketches", sketch_id, "link"]) => {
                 writer

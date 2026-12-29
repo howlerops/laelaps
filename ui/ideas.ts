@@ -1,7 +1,7 @@
 // Ideas (client-api.md §5.21): the requests of the ideas screens, whether this hub has ideas on, and
 // the words a person is still writing, kept on the device until they are saved.
 
-import { effect, signal, Storage, untracked } from "nsh";
+import { effect, openUrl, signal, Storage, untracked } from "nsh";
 import { agentLabel, ApiError, newId, request, session } from "./hub";
 import { age } from "./status";
 
@@ -175,6 +175,25 @@ export async function listSketches(id: string): Promise<Sketch[]> {
 }
 /** Turns a sketch's link on or off; on again is a new link. */
 export const linkSketch = (id: string, sketch: string, on: boolean) => request<Sketch>(on ? "POST" : "DELETE", sketchAt(id, sketch, "/link"));
+/** Opens a sketch in the browser for the person signed in here, whether its link is on or not: the
+ * newest version, or `version`. The address is made for this press and works once. Answers what went
+ * wrong in words, or "". */
+export async function openSketch(id: string, sketch: string, version?: number): Promise<string> {
+  let url = "";
+  try {
+    url = (await request<{ url: string }>("POST", sketchAt(id, sketch, "/open"), { body: version ? { version } : {} })).url;
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return "This sketch isn't here any more.";
+    if (error instanceof ApiError && error.code === "no_sketch_address") return "This Laelaps can't show sketches yet.";
+    return "Couldn't open it right now. Try again in a moment.";
+  }
+  try {
+    await openUrl(url);
+    return "";
+  } catch {
+    return "The browser didn't open. If it asked about pop-ups, allow them for Laelaps and press again.";
+  }
+}
 export const deleteSketch = (id: string, sketch: string) => request("DELETE", sketchAt(id, sketch));
 
 /** `key` names one press, so that trying it again after a lost answer makes nothing twice. */

@@ -65,7 +65,7 @@ export const ACTIONS = {
   "add-computer": { label: "Add a computer that can answer", words: ["connect"] },
   // sketches
   "show-me": { label: "Show me: have a sketch made", words: ["mockup", "page", "draw"], tools: ["idea_save_sketch"] },
-  "sketch-link-on": { label: "Turn on the link of", words: ["share", "sketch"] },
+  "sketch-link-on": { label: "Share with a link:", words: ["turn on", "public", "sketch"] },
   "sketch-link-off": { label: "Turn off the link of", words: ["share", "sketch"] },
   "open-sketch": { label: "Open the sketch", tools: ["idea_read_sketch"] },
   "copy-sketch-link": { label: "Copy the link of", words: ["share", "sketch"] },

@@ -1481,6 +1481,7 @@ has the same rights over every idea of the org. Another org's idea is `404`.
 | `POST /v1/ideas/{id}/detour` `{state}` | for a detour: `open`, `back`, `dropped`, `own` or `main`; answers like `GET …/detours` |
 | `POST /v1/ideas/{id}/detour/back` `{words, of?}` | for a detour: the idea it went off from, with these words at the end of its page; `409` when that is not `of`, the one the person saw |
 | `GET /v1/ideas/{id}/sketches` | `{sketches}`, newest first, each with its versions, without their pages (IDEA-026) |
+| `POST /v1/ideas/{id}/sketches/{sketch_id}/open` `{version?}` | `{url}`: opens the newest version, or that one, once within two minutes, in the browser of whoever asked, with its link on or off (IDEA-043); `409 no_sketch_address` as below |
 | `POST /v1/ideas/{id}/sketches/{sketch_id}/link` | the sketch, its link on; `409 no_sketch_address` when the hub has no address for them |
 | `DELETE /v1/ideas/{id}/sketches/{sketch_id}/link` | the sketch, its link off |
 | `DELETE /v1/ideas/{id}/sketches/{sketch_id}` | `{id, deleted: true}`: every version of it is deleted for good |
@@ -1654,6 +1655,11 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
     nothing from the next visit on, and on again is another address (128 random bits). An idea that is
     brought back has its sketches, with every link off. No agent has a
     tool for it, and none is told the address.
+  - Whoever is signed in opens a sketch without its link (IDEA-043). `POST …/open` answers an address with
+    a ticket in it, which works once within two minutes and becomes a cookie of that browser for that one
+    sketch (`HttpOnly`, for its path alone), for 12 hours. Every opening asks again whether the person is
+    still in the org and signed in where they pressed, and whether the sketch is still there. Handed on,
+    the address opens nothing. Of both secrets only the hash is kept.
   - The page opens on the sketch Worker's address (`SKETCH_URL`, `crates/sketch-worker`), never one
     under the app's domain, in a sandboxed frame without an origin and under a policy that lets it load
     and call nothing: no request, no cookie or storage, no pop-up, no leaving. Outside the frame it says
