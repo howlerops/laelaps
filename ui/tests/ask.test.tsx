@@ -905,12 +905,13 @@ test("first words that do not go through are in the box, and Ask sends them as t
 
 test("what an idea does not have yet is offered as the next step, and a talk is never made up", async () => {
   const sent = { status: 202, body: { thread_id: "th_1", task_id: "tk_1", computer: inCloud } };
-  const pressed = async (id: string, body = idea.body) => {
+  const pressed = async (id: string, body = idea.body, more = {}) => {
     const net = {
       ...signedIn(network({ body: nothing }, sent), true),
       [`GET ${HUB}/v1/ideas/id_1`]: { body: { ...idea, body } },
       [`GET ${HUB}/v1/ideas/id_1/talks`]: { body: { talks: [] } },
       [`GET ${HUB}/v1/ideas/id_1/files`]: { body: { files: [filed(1, "plan.pdf", "application/pdf"), filed(2, "memo.m4a", "audio/mp4"), filed(3, "a.txt", "text/plain")], deleted: [] } },
+      ...more,
     } as Record<string, Stub>;
     const app = await start(net, "wide");
     await app.waitFor(`id:${id}`);
@@ -922,7 +923,7 @@ test("what an idea does not have yet is offered as the next step, and a talk is 
   };
   expect(await pressed("next-show-me")).toEqual({ text: "Show me" });
   expect(await pressed("next-draft-page")).toEqual({ text: "Write the rest for me", draft: "page" });
-  expect(await pressed("next-draft-detours", "It rings. ".repeat(80))).toEqual({ text: "Suggest side thoughts", draft: "detours" });
+  expect(await pressed("next-draft-detours", "It rings. ".repeat(80), drawn)).toEqual({ text: "Suggest side thoughts", draft: "detours" });
   expect(await pressed("next-interview-me")).toEqual({ text: "Interview me", draft: "interview" });
   expect(await pressed("files-pull")).toEqual({ text: "Pull out what matters from these files", draft: "files", files: ["idf_1", "idf_3"] });
 });

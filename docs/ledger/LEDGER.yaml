@@ -11623,3 +11623,32 @@ items:
       - 'cargo test -p hub --lib ideas::builds'
       - 'bash scripts/hub-test.sh ideas'
     evidence: 'CI of the pull request. The button on the idea page is APP-002.'
+
+  - id: APP-002
+    title: 'Build it: one press on an idea starts the task that makes the app'
+    milestone: M7
+    phase: P4
+    lane: ui
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [APP-001, IDEA-042]
+    paths:
+      - 'ui/builds.ts'
+      - 'ui/next.ts'
+      - 'ui/screens/Build.tsx'
+      - 'ui/screens/Idea.tsx'
+      - 'ui/screens/Starting.tsx'
+      - 'ui/screens/draft.ts'
+      - 'ui/tests/build.test.tsx'
+      - 'docs/ux/standard.md'
+    acceptance:
+      - 'With a page that says enough and a sketch, "Build it" is what comes next; with one of the two it stands behind what comes first'
+      - 'One press saves the brief, sends the page and the sketch along as files and starts the task; the first time its page asks which repo, and after that it goes to the same one'
+      - 'One that did not start says why on the idea, starts nothing later, and leaves what was typed for another task as it was'
+      - 'The idea lists its builds, each with its task and its pull requests'
+    verify:
+      - 'cd ui && nsh test tests/build.test.tsx'
+      - 'cd ui && nsh test tests/next.test.ts'
+      - 'node --test ui/actions.test.mjs'
+    evidence: 'CI of the pull request'
