@@ -55,7 +55,7 @@ pub struct Harness {
 ///   checked 2026-12-15 (M7-001): `protocolVersion: 1`, loadSession, session list/fork/resume/
 ///   close, MCP http+sse. It is first in the table, so `sm` picks it by default where it is
 ///   installed and Teumi is not (plan rev 7, D1; Teumi first since M4-009f, [`default_found`]).
-/// - teumi (M4-009a): native `teumi acp` (Teumi 0.1.20, the `teumi` binary of the release's
+/// - teumi (M4-009a): native `teumi acp` (Teumi 0.1.21, the `teumi` binary of the release's
 ///   `teumi-x86_64-unknown-linux-gnu.tar.gz`; howlerops/teumi crates/teumi-cli `Command::Acp`,
 ///   "Agent Client Protocol server for editors: JSON-RPC over stdio"), checked against the hub by
 ///   crates/hub/tests/context_teumi.rs. It takes the session's MCP servers since 0.1.16, and
@@ -332,6 +332,8 @@ pub fn sandbox_env(harness: &str) -> &'static [(&'static str, &'static str)] {
 /// with the workspace's HTTPS intercept, while curl, Node and git do; plain HTTP to the handler
 /// stays on the machine.
 pub const TEUMI_ANTHROPIC_BASE_URL: &str = "http://api.anthropic.com";
+/// Tells Teumi that the workspace's outbound filter decides what it may reach (Dec 29).
+pub const TEUMI_EGRESS_FILTERED_ENV: &str = "TEUMI_EGRESS_FILTERED";
 
 /// The harness user's kept tools folder in a cloud workspace (M4-012a; the Workspace Worker's
 /// `HARNESS_KEPT_TOOLS_DIR`, in its sleep backup): installers put what an agent or the person
@@ -504,8 +506,14 @@ pub fn spawn_command_with(mode: HostMode, found: &Found, cwd: &Path, keys: EdgeK
             let mut cmd = Command::new("sudo");
             cmd.args(["-n", "-E", "-H", "-u", crate::host::HARNESS_USER, "--"])
                 .arg("/usr/bin/env")
-                .arg(format!("PATH={HARNESS_PATH}"))
-                .arg(&program)
+                .arg(format!("PATH={HARNESS_PATH}"));
+            // Dec 29: Teumi 0.1.21 no longer ends a message at 2,000,000 tokens; `sm teumi-limit`
+            // keeps that limit for cloud tasks, or the person's own lower one (crate::teumi_limit).
+            if found.harness == "teumi" {
+                let sm = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("sm"));
+                cmd.arg(sm).args(["teumi-limit", "--"]);
+            }
+            cmd.arg(&program)
                 .args(&args)
                 .env_remove(crate::host::MACHINE_CREDENTIAL_ENV)
                 .env("CLAUDE_CONFIG_DIR", config_dir)
@@ -522,6 +530,13 @@ pub fn spawn_command_with(mode: HostMode, found: &Found, cwd: &Path, keys: EdgeK
                 // M7-017: a test-model workspace runs Teumi on its built-in test model.
                 if keys.test_model && found.harness == "teumi" {
                     cmd.env("TEUMI_DEFAULT_PROVIDER", "mock");
+                }
+                // Dec 29: in a cloud workspace every name resolves to the outbound filter's
+                // address, which Teumi's fetch tool would take for a private one. The filter
+                // decides what Teumi may reach, so Teumi skips only that one look; addresses and
+                // names in a URL stay refused. Never on a person's own computer.
+                if found.harness == "teumi" {
+                    cmd.env(TEUMI_EGRESS_FILTERED_ENV, "1");
                 }
             }
             cmd
