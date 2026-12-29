@@ -39,6 +39,9 @@ const TEUMI: &str = "teumi:";
 const TEUMI_MIN: [u32; 3] = [0, 1, 19];
 /// What pressing "Pick out what matters" says in the conversation; which talk is in the hub's part.
 const SPLIT: &str = "Pick out what matters in these notes";
+/// Something said out loud (IDEA-019) up to this many characters, about ten minutes, stands in the
+/// conversation as it was said. A longer one is named there, and the agent reads it.
+const SAID_MAX_CHARS: usize = 8000;
 /// What Teumi does with the words an idea was started with, or with a page that has nothing on it yet
 /// (IDEA-040): it goes at once, and what is unclear becomes one question at a time.
 pub const START: &str = "\nThis is the start of the idea, and they expect you to get going: don't ask \
@@ -354,8 +357,8 @@ fn no_computer(message: &str) -> ApiError {
 }
 
 impl<D: Db> Writer<'_, D> {
-    /// `POST /v1/ideas/{id}/ask` `{text, files?, machine_id?, fresh?, start?}`, or `{split: talk_id}` for its
-    /// thoughts: sends a question to the person's task about this idea, and starts that task when there
+    /// `POST /v1/ideas/{id}/ask` `{text, files?, machine_id?, fresh?, start?}`, `{split: talk_id}` for its
+    /// thoughts, or `{talk: talk_id}` for what was said out loud, which is then the question: sends a question to the person's task about this idea, and starts that task when there
     /// is none, or `fresh` asks for a new one. Sent again with the same key, a question is asked once.
     ///
     /// With `machine_id: "cloud"` it goes to their workspace for ideas, made or started first when it
@@ -378,9 +381,18 @@ impl<D: Db> Writer<'_, D> {
             Some(talk_id) => Some(talks::talk(self.db, self.caller, id, talk_id).await?),
             None => None,
         };
+        let said = match body.get("talk").and_then(Value::as_str) {
+            Some(talk_id) => {
+                let talk = talks::talk(self.db, self.caller, id, talk_id).await?;
+                Some((said_question(&talk), said_task(&talk)))
+            }
+            None => None,
+        };
+        let spoken = said.as_ref().map(|(question, _)| question.as_str());
         let question = split
             .as_ref()
             .map(|_| SPLIT)
+            .or(spoken)
             .or_else(|| body.get("text").and_then(Value::as_str))
             .map(str::trim)
             .filter(|text| !text.is_empty())
@@ -452,7 +464,7 @@ impl<D: Db> Writer<'_, D> {
             if first || shows(question) {
                 along.push_str(SKETCH_GUIDE);
             }
-            if first || start || draft.is_some() {
+            if first || start || draft.is_some() || said.is_some() {
                 along.push_str(ASKING);
             }
             if start {
@@ -461,6 +473,9 @@ impl<D: Db> Writer<'_, D> {
             along.push_str(draft.unwrap_or_default());
             if let Some(talk) = &split {
                 along.push_str(&split_task(str_of(talk, "id"), str_of(talk, "title")));
+            }
+            if let Some((_, task)) = &said {
+                along.push_str(task);
             }
             let mut parts = vec![
                 json!({ "type": "text", "text": question }),
@@ -513,7 +528,7 @@ impl<D: Db> Writer<'_, D> {
             if let Some(now) = delivered(sent)? {
                 let page = page.filter(|_| now);
                 return self
-                    .asked(id, &last.thread_id, &task_id, computer, page)
+                    .asked(id, &last.thread_id, &task_id, computer, page, spoken)
                     .await;
             }
         }
@@ -576,7 +591,8 @@ impl<D: Db> Writer<'_, D> {
         match delivered(made)? {
             Some(now) => {
                 let page = page.filter(|_| now);
-                self.asked(id, &thread_id, &task_id, &computer, page).await
+                self.asked(id, &thread_id, &task_id, &computer, page, spoken)
+                    .await
             }
             None => Err(ApiError::internal("ideas: the task did not start")),
         }
@@ -627,7 +643,8 @@ impl<D: Db> Writer<'_, D> {
         ))
     }
 
-    /// Notes the version that went along, and answers where the question went.
+    /// Notes the version that went along, and answers where the question went, with its words when they
+    /// were said out loud: the app has not seen them.
     async fn asked(
         &self,
         id: &str,
@@ -635,13 +652,19 @@ impl<D: Db> Writer<'_, D> {
         task_id: &str,
         computer: &Computer,
         page: Option<i64>,
+        spoken: Option<&str>,
     ) -> Result<Value, ApiError> {
         if let Some(version) = page {
             told(self.db, thread_id, version).await?;
         }
         self.audit("idea.ask", id, json!({ "thread_id": thread_id }))
             .await?;
-        Ok(json!({ "thread_id": thread_id, "task_id": task_id, "computer": computer.json() }))
+        let mut answer =
+            json!({ "thread_id": thread_id, "task_id": task_id, "computer": computer.json() });
+        if let Some(words) = spoken {
+            answer["text"] = words.into();
+        }
+        Ok(answer)
     }
 }
 
@@ -652,6 +675,39 @@ fn split_task(talk_id: &str, title: &str) -> String {
         "\nThey pressed Pick out what matters on the talk {talk_id}, {title}. Read all of it with \
          idea_read_talk, then keep its thoughts with idea_save_thoughts, in one call if you can. \
          Do not change the page. Then say in one line how many there are and what they are about."
+    )
+}
+
+/// What was said, as the question that it is.
+fn said_question(talk: &Value) -> String {
+    let words = str_of(talk, "body").trim();
+    if words.chars().count() <= SAID_MAX_CHARS {
+        return words.to_owned();
+    }
+    format!("What I just said, in {}", named(str_of(talk, "title")))
+}
+
+/// What Teumi does with something that was said out loud (IDEA-019).
+fn said_task(talk: &Value) -> String {
+    let whole = str_of(talk, "body").trim().chars().count() <= SAID_MAX_CHARS;
+    let (id, title) = (str_of(talk, "id"), named(str_of(talk, "title")));
+    let read = match whole {
+        true => "All of it is the question above.",
+        false => "It is long: read all of it with idea_read_talk before anything else.",
+    };
+    format!(
+        "\nThey said this out loud with the Talk button, and it is kept as the talk {id}, {title}. {read} \
+         A machine wrote it down, so names and odd words can be misheard: go by what they must have \
+         meant. People think while they talk: what they took back stays out. Take it as if they had \
+         typed it, and don't ask whether to go on:\n\
+         - What they ask for, do: a change, a sketch, a side thought, an answer.\n\
+         - What they say about the idea goes on the page: read it with idea_read, put it in where it \
+         fits, in their words, and save it with idea_save_page. Keep the rest of the page. A name you \
+         can't be sure of goes in as you heard it, and you say so.\n\
+         - When it answers what you asked last, go on from the answer.\n\
+         - When it makes several points that deserve a page or a thought of their own, keep those with \
+         idea_save_thoughts too, so that each can be heard again.\n\
+         - Then say in one or two lines what you did with it.\n"
     )
 }
 

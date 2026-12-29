@@ -59,6 +59,7 @@ import { NextStep } from "./NextStep";
 import { RecordBar } from "./Recorder";
 import { recordings, Recordings } from "./Recordings";
 import { Sketches } from "./Sketches";
+import { Landing, TalkButton } from "./Talk";
 import { Underway } from "./Underway";
 import { LastChange, Wording, Wordings } from "./Wordings";
 
@@ -165,6 +166,11 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
   const hand = (what: Hand) => {
     handed.set({ ...what, idea: props.id });
     if (!roomForPanel()) open({ name: "ask" });
+  };
+  /** The words of what somebody said are here: they go to Teumi as they are. */
+  const said = (talk: string) => {
+    void readTalks().catch(() => {});
+    hand({ talk });
   };
   const look = async () => {
     try {
@@ -545,6 +551,7 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
       />
       <RecordBar id={props.id} />
       <Underway id={props.id} />
+      <Landing id={props.id} onSaid={said} />
       <View class="flex-1 flex-row">
         {/* The conversation leads, and the page stands beside it as it grows. */}
         <If when={!!idea() && roomForPanel()}>
@@ -634,17 +641,18 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
           </If>
           {/* With no room beside the page, the conversation is a screen of its own, one press away. */}
           <If when={!!idea() && view() === "page" && !roomForPanel() && mode() === "read"}>
-            <View class="px-3 pt-2" style={{ paddingBottom: 10 + (isWide() ? 0 : safeArea().bottom) }}>
+            <View class="flex-row items-center gap-2 px-3 pt-2" style={{ paddingBottom: 10 + (isWide() ? 0 : safeArea().bottom) }}>
               <RowButton
                 action="ask-teumi"
                 testID="ask-open"
                 accessibilityLabel="Ask Teumi about this idea"
                 onPress={() => open({ name: "ask" })}
-                class="min-h-11 flex-row items-center rounded-md bg-raised px-3 active:bg-accent"
+                class="min-h-11 flex-1 flex-row items-center rounded-md bg-raised px-3 active:bg-accent"
               >
                 <Text class="w-5 font-mono text-row text-attention max-wide:text-input">❯</Text>
                 <Text class="flex-1 text-body text-muted-foreground max-wide:text-input">{begun() ? "Go on with Teumi" : "Ask Teumi about this idea"}</Text>
               </RowButton>
+              <TalkButton id={props.id} />
             </View>
           </If>
         </View>

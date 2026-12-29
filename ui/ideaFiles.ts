@@ -101,9 +101,12 @@ function uploads(id: string) {
     reader,
     unpicked,
     /** A recording made here is there. Where the hub reads recordings, it becomes a talk too. */
-    async arrived(file: IdeaFile): Promise<void> {
+    async arrived(file: IdeaFile): Promise<IdeaFile> {
       added(file);
-      if (reader()) added(await readTalk(id, file.id).catch(() => file));
+      if (!reader()) return file;
+      const now = await readTalk(id, file.id).catch(() => file);
+      added(now);
+      return now;
     },
     onAdded: (then: (file: IdeaFile) => void) => void (added = then),
     async add(picked: Picked[], talk = false): Promise<void> {

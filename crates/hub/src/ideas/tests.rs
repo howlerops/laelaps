@@ -1795,6 +1795,47 @@ fn pressing_split_asks_for_the_thoughts_of_that_talk() {
     assert_eq!(none.expect_err("no such talk").status, 404);
 }
 
+/// IDEA-019: what was said out loud is the question, and Teumi hears that it was said.
+#[test]
+fn what_was_said_out_loud_is_the_question_itself() {
+    let w = World::new();
+    let tasks = Tasks::default();
+    computer(&w, &w.ann, "mch_1", "online", "\"teumi\"");
+    let short = split(&w, "Make it for two. No, for three.");
+    let sent = ask(&w, &tasks, &w.ann, "idk_1", json!({ "talk": short })).expect("ask");
+    let (question, along) = parts(&tasks.take()[0]);
+    assert_eq!(question, "Make it for two. No, for three.");
+    // The app has not seen the words: it hears them from here.
+    assert_eq!(sent["text"], question);
+    for said in ["Talk button", &short, "the question above", ask::ASKING] {
+        assert!(along.contains(said), "{said}: {along}");
+    }
+    // One that is too long to stand in the conversation is named there, and read.
+    let long = said("Call", &"We could do that too. ".repeat(500));
+    let long = block_on(writer(&w.db, &w.ann, T0).add_talk(&w.idea, Some("idk_long"), &long));
+    let long = long.expect("talk")["id"].clone();
+    ask(&w, &tasks, &w.ann, "idk_2", json!({ "talk": long })).expect("ask");
+    let (question, along) = parts(&tasks.take()[0]);
+    assert_eq!(question, "What I just said, in \"Call\"");
+    assert!(
+        along.contains("read all of it with idea_read_talk before"),
+        "{along}"
+    );
+    let none = ask(&w, &tasks, &w.ann, "idk_3", json!({ "talk": "idt_no" }));
+    assert_eq!(none.expect_err("no such talk").status, 404);
+    // A typed question says nothing of it.
+    let typed = ask(
+        &w,
+        &tasks,
+        &w.ann,
+        "idk_4",
+        json!({ "text": "Who is it for?" }),
+    )
+    .expect("ask");
+    assert!(typed.get("text").is_none());
+    assert!(!parts(&tasks.take()[0]).1.contains("Talk button"));
+}
+
 // ---- sketches (IDEA-026, IDEA-027) ------------------------------------------------------------------
 
 const AT: &str = "https://sketch.test/";

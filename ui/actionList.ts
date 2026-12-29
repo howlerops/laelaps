@@ -113,6 +113,9 @@ export const ACTIONS = {
   "send-again": { label: "Try again to send", words: ["retry", "upload"] },
   "stop-sending": { label: "Stop sending", words: ["remove", "upload", "cancel"] },
   // recording
+  talk: { label: "Talk to Teumi about this idea", words: ["voice", "speak", "microphone", "say", "dictate"], keys: "t" },
+  "keep-to-myself": { label: "Keep what I said, and send it to nobody", words: ["cancel", "stop", "talk"] },
+  "send-said": { label: "Send what I said to Teumi", words: ["retry", "talk"] },
   record: { label: "Record", words: ["talk", "voice", "microphone", "speak"] },
   "stop-recording": { label: "Stop recording" },
   "save-recording": { label: "Try again to save the recording", words: ["retry"] },

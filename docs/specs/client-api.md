@@ -1468,7 +1468,7 @@ has the same rights over every idea of the org. Another org's idea is `404`.
 | `POST /v1/ideas/{id}/files/{file_id}/restore` | the file, back; `409 no_room` if the idea has 200 others |
 | `POST /v1/ideas/{id}/files/{file_id}/read` | 202, the file: its recording is being turned into a talk, or is tried again (TALK-003); `409 no_reader` where nothing does that |
 | `GET /v1/ideas/{id}/ask` | `{thread_id, computer, computers, over, cloud}`: the caller's conversation about it (IDEA-005) |
-| `POST /v1/ideas/{id}/ask` `{text, files?, machine_id?, login_from?, replaces?, fresh?, start?}` or `{split: talk_id}` | 202 `{thread_id, task_id, computer}`: the question is with the agent |
+| `POST /v1/ideas/{id}/ask` `{text, files?, machine_id?, login_from?, replaces?, fresh?, start?}` or `{split: talk_id}`, or `{talk: talk_id}` | 202 `{thread_id, task_id, computer, text?}`: the question is with the agent |
 | `GET /v1/ideas/{id}/thoughts` | `{thoughts}`, the newest talk's first, in the order they were said (IDEA-006) |
 | `POST /v1/ideas/{id}/thoughts` `{talk, from, to}` | 201, the thought: the caller keeps sentences `from` to `to`, counted from 1; `409 thought_there` where another one has some of them (IDEA-020) |
 | `DELETE /v1/ideas/{id}/thoughts/{thought_id}` | `{id, deleted: true}` |
@@ -1573,7 +1573,9 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
   time (IDEA-040). `draft` says which part was pressed to be drafted (IDEA-041), and the hub tells the agent how:
   `page` writes the rest of a page that has a start (IDEA-042), `detours` starts one or two, `interview` asks the person one question at a time and puts the answers on the
   page, `files` puts what matters in the files of this question on it; any other value is `400`, and there is
-  none for talks, which are never made up. The agent is told to end a question of its own with a numbered list
+  none for talks, which are never made up. `talk` sends what somebody said out loud (IDEA-019): the words of that talk
+  are the question, or its title when they are over 8,000 characters, and the hub tells the agent that a machine
+  wrote them down and to do and note what they say. The answer has the question in `text`. The agent is told to end a question of its own with a numbered list
   of answers, which the app shows as buttons (`ui/answers.ts`). `fresh` starts a new conversation; so does a question after its task was deleted.
   - **In the cloud** (IDEA-035). With `machine_id: "cloud"` the question goes to the person's cloud
     workspace for ideas, "Ideas" under Task copies, and what follows goes there too. It is theirs alone,
