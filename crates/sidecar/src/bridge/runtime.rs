@@ -358,7 +358,11 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
                     _ => "protocol",
                 };
                 return self
-                    .fail_task(&thread_id, code, &format!("could not attach: {error}"))
+                    .fail_task(
+                        &thread_id,
+                        code,
+                        &super::signin::prompt_failure("could not attach: ", &error.to_string()),
+                    )
                     .await;
             }
         };
@@ -470,7 +474,8 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
             }
             Err(error) => {
                 let code = prompt_error_code(&error);
-                self.fail_task(&thread_id, code, &error.to_string()).await
+                let message = super::signin::prompt_failure("", &error.to_string());
+                self.fail_task(&thread_id, code, &message).await
             }
         }
     }
@@ -784,7 +789,8 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
             Ok(stop) => thread.mapper.on_prompt_response(stop, &ts),
             Err(error) => {
                 let code = prompt_error_code(&error);
-                thread.mapper.on_error(code, &error.to_string(), &ts)
+                let message = super::signin::prompt_failure("", &error.to_string());
+                thread.mapper.on_error(code, &message, &ts)
             }
         };
         self.emit(thread_id, events).await
