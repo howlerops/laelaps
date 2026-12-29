@@ -77,6 +77,9 @@ if [[ "$startcode" == 200 ]]; then
   run curl_http 'curl -sS -w "\n%{http_code}\n" -X POST http://api.anthropic.com/v1/messages -H "content-type: application/json" -d "{}" | tail -c 300'
   run teumi 'cd /tmp && timeout 90 teumi --verbose "say hi" 2>&1 | tail -3'
   run teumi_http 'cd /tmp && ANTHROPIC_BASE_URL=http://api.anthropic.com timeout 90 teumi --verbose "say hi" 2>&1 | tail -3'
+  # Dec 29: the hub's tools (MCP), the way the runner hands them to an agent. No token goes along, so the
+  # hub's own refusal means that they can be reached.
+  run hub_tools 'curl -sS -w "\n%{http_code}\n" -X POST http://hub.internal/mcp/fleet -H "content-type: application/json" -d "{}" | tail -c 300'
   rpc stop '{}' >/dev/null || true
 fi
 printf '{"workspace":"%s","start":%s,"start_status":%s,"cases":[%s]}\n' "$ws" "$startbody" "$startcode" "$(IFS=,; echo "${results[*]}")"
