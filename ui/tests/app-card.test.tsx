@@ -24,6 +24,7 @@ const start = async (now: { apps?: unknown[]; live?: unknown; can?: boolean }, w
     [`GET ${APPS}`]: () => ({ body: { apps: hub.apps, live: hub.live, can_go_live: hub.can } }),
     [`POST ${HUB}/v1/apps/apv_1/live`]: press,
     [`POST ${HUB}/v1/apps/apv_2/live`]: press,
+    [`DELETE ${HUB}/v1/apps/apv_1/live`]: () => ((hub.live = null), { body: null }),
     [`POST ${HUB}/v1/live/app_1/undo`]: press,
     [`POST ${HUB}/v1/live/app_1/off`]: press,
   };
@@ -103,4 +104,26 @@ test("what went wrong is said, and what is there stays", async () => {
   await app.press("id:live-app-yes");
   await app.waitFor("text:Cloudflare didn't answer. Try again in a moment.");
   expect(app.shows("id:live-app-ship")).toBe(true);
+});
+
+test("the first time waits for a second person, who sees who asked", async () => {
+  const asked = (id: string, name: string) => ({ state: "asked", asked: { view_id: "apv_1", by: { id, name }, at_ms: Date.now() } });
+  const { app, hub } = await start({});
+  await tell(app, "live-app-ship");
+  hub.next = { body: asked("u", "Ada") };
+  await app.press("id:live-app-yes");
+  await app.waitFor("text:Waiting for the yes of someone else here, since anyone could open it.");
+  expect(app.shows("id:live-app-ship")).toBe(false);
+  await tell(app, "live-app-decline");
+  await app.press("id:live-app-yes");
+  await app.waitFor("id:live-app-ship");
+
+  // Bo asked for the first version, and there is a newer one: the yes is to Bo's.
+  const other = await start({ apps: [view(2), view(1)], live: asked("u2", "Bo") });
+  await other.app.waitFor("text:Bo wants to put this on the internet, just now. It takes your yes too, since anyone could open it.");
+  await tell(other.app, "live-app-ship");
+  other.hub.next = { body: live({}) };
+  await other.app.press("id:live-app-yes");
+  await other.app.waitFor("id:live-app-address");
+  expect(said(other.app)).toEqual([["/v1/apps/apv_1/live", { public: true, instead_of: null }]]);
 });

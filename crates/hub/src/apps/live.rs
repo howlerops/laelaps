@@ -377,10 +377,87 @@ pub async fn of_view<H: Host>(
         return Ok(Value::Null);
     };
     let place = text(row, "place").map_err(failed)?;
-    match app_at(db, org_id, &place).await? {
-        Some(app) => state(db, account, &app, now_ms).await,
-        None => Ok(Value::Null),
+    if let Some(app) = app_at(db, org_id, &place).await? {
+        let now = state(db, account, &app, now_ms).await?;
+        if now["state"] != "none" || !now["failed"].is_null() {
+            return Ok(now);
+        }
     }
+    asked(db, org_id, &place).await
+}
+
+/// The app that waits for a second person's yes, `{state: "asked", asked: {view_id, by, at_ms}}`, or
+/// `null`. An ask holds for as long as whoever asked is in the org and its view can be opened.
+async fn asked(db: &impl Db, org_id: &str, place: &str) -> Result<Value, ApiError> {
+    let sql = "SELECT a.view_id, a.user_id, u.display_name AS by_name, a.created_at_ms \
+         FROM live_asks a JOIN members m ON m.org_id = a.org_id AND m.user_id = a.user_id \
+         JOIN users u ON u.id = a.user_id JOIN app_views v ON v.id = a.view_id AND v.wiped = 0 \
+         WHERE a.org_id = ? AND a.place = ?";
+    let rows = db.query(sql, &[org_id.into(), place.into()]).await;
+    let rows = rows.map_err(failed)?;
+    let Some(row) = rows.first() else {
+        return Ok(Value::Null);
+    };
+    Ok(json!({ "state": "asked", "asked": {
+        "view_id": row["view_id"],
+        "by": { "id": row["user_id"], "name": row["by_name"] },
+        "at_ms": row["created_at_ms"],
+    } }))
+}
+
+async fn forget_ask(db: &impl Db, org_id: &str, place: &str) -> Result<(), ApiError> {
+    let sql = "DELETE FROM live_asks WHERE org_id = ? AND place = ?";
+    let done = db.execute(sql, &[org_id.into(), place.into()]).await;
+    done.map(drop).map_err(failed)
+}
+
+/// Whether this press may make the app public. The first time takes two people where there are two who
+/// can: one asks for a version, and the yes of another to that same version puts it live.
+async fn agreed(
+    db: &impl Db,
+    caller: &Principal,
+    (place, view_id): (&str, &str),
+    now_ms: i64,
+) -> Result<bool, ApiError> {
+    let org_id = caller.org_id.as_str();
+    let sql = "SELECT COUNT(*) AS n FROM members WHERE org_id = ? AND role <> 'viewer'";
+    let rows = db.query(sql, &[org_id.into()]).await.map_err(failed)?;
+    let people = rows.first().map_or(Ok(0), |row| int(row, "n"));
+    if people.map_err(failed)? < 2 {
+        return Ok(true);
+    }
+    let ask = asked(db, org_id, place).await?;
+    let ask = &ask["asked"];
+    if ask["view_id"] == view_id && ask["by"]["id"] != *caller.user_id {
+        return Ok(true);
+    }
+    let sql = "INSERT INTO live_asks (org_id, place, view_id, user_id, created_at_ms) \
+         VALUES (?, ?, ?, ?, ?) ON CONFLICT (org_id, place) DO UPDATE SET \
+         view_id = excluded.view_id, user_id = excluded.user_id, created_at_ms = excluded.created_at_ms";
+    let params = [
+        org_id.into(),
+        place.into(),
+        view_id.into(),
+        caller.user_id.as_str().into(),
+        now_ms.into(),
+    ];
+    db.execute(sql, &params).await.map_err(failed)?;
+    let detail = json!({ "place": place });
+    let event = Event::by(caller, "app.live_ask", "app_view", view_id, "", detail);
+    audit::record(db, &event).await?;
+    Ok(false)
+}
+
+/// `DELETE /v1/apps/{view_id}/live`: takes an ask back, or says no to it.
+pub async fn decline(db: &impl Db, caller: &Principal, view_id: &str) -> Result<Value, ApiError> {
+    caller.require(Role::Member)?;
+    let sql = "DELETE FROM live_asks WHERE org_id = ? AND view_id = ?";
+    let of = [caller.org_id.as_str().into(), view_id.into()];
+    if db.execute(sql, &of).await.map_err(failed)? > 0 {
+        let event = Event::by(caller, "app.live_no", "app_view", view_id, "", json!({}));
+        audit::record(db, &event).await?;
+    }
+    Ok(Value::Null)
 }
 
 /// `GET /v1/live`: `{apps}`, every app of the org that has an address.
@@ -511,12 +588,19 @@ pub async fn ship<H: Host>(
         }
     }
     let known = app_at(db, org_id, &view.place).await?;
+    let was_live = match &known {
+        Some(app) => done(&releases(db, &app.id).await?).next().is_some(),
+        None => false,
+    };
+    if !was_live {
+        still(&[], yes.instead_of)?;
+        if !agreed(db, caller, (&view.place, view_id), now_ms).await? {
+            return asked(db, org_id, &view.place).await;
+        }
+    }
     let mut app = match known {
         Some(app) => app,
-        None => {
-            still(&[], yes.instead_of)?;
-            place_app(db, account, org_id, (&view.place, &view.title), now_ms).await?
-        }
+        None => place_app(db, account, org_id, (&view.place, &view.title), now_ms).await?,
     };
     let mut all = releases(db, &app.id).await?;
     settle(db, account, &app, &mut all, now_ms).await?;
@@ -557,6 +641,7 @@ pub async fn ship<H: Host>(
         let params = [view.title.as_str().into(), app.id.as_str().into()];
         db.execute(title, &params).await.map_err(failed)?;
         app.title = view.title;
+        forget_ask(db, org_id, &view.place).await?;
     }
     finish(
         db,

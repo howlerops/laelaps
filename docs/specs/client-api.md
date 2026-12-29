@@ -1734,6 +1734,11 @@ Worker (`crates/desk-worker`), forwarded by the hub.
   so. The files are looked through for keys once more (`409 private`). The same folder of the same repo is the
   same app, over all tasks, and keeps its address; a folder outside a repo is one app per task. A name another
   Worker of the account has is never taken.
+- **The first time takes two** (APP-007). Where the org has two people or more who can (member and up), an app
+  that was never live needs a second one's yes: the first `POST` answers `{state: "asked", asked: {view_id,
+  by, at_ms}}`, and the same `POST` for the same view by somebody else puts it live. `DELETE
+  /v1/apps/{id}/live` takes it back, or says no. Updates, Undo and Take it off take one person. Audited as
+  `app.live_ask` and `app.live_no`.
 - **A live app** is `{id, title, url, state, version, view_id, by, at_ms, late, undo, failed}`. `state` is
   `none` (it never got there), `sending`, `checking`, `live` or `off`. After it was sent it is `checking` until
   the public address, opened as anybody would, answers with those files and types: the front page and one file

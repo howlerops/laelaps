@@ -36,7 +36,7 @@ pub fn app_routes() -> Router<AppState> {
     Router::new()
         .route("/v1/threads/{thread_id}/apps", get(list))
         .route("/v1/apps/{view_id}/open", post(open))
-        .route("/v1/apps/{view_id}/live", post(ship))
+        .route("/v1/apps/{view_id}/live", post(ship).delete(decline))
         .route("/v1/live", get(all_live))
         .route("/v1/live/{app_id}/undo", post(undo))
         .route("/v1/live/{app_id}/off", post(off))
@@ -142,6 +142,22 @@ async fn ship(
         let account = set_up(&env)?;
         let what = (view_id.as_str(), yes);
         live::ship(&db, &bucket(&env)?, &account, &caller, what, now_ms()).await
+    }
+    .await;
+    respond(result, StatusCode::OK)
+}
+
+#[worker::send]
+async fn decline(
+    State(env): State<AppState>,
+    Path(view_id): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let result = async {
+        let database = database(&env)?;
+        let db = D1::new(&database);
+        let caller = person(&db, &headers).await?;
+        live::decline(&db, &caller, &view_id).await
     }
     .await;
     respond(result, StatusCode::OK)

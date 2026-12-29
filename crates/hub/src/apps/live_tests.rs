@@ -462,6 +462,51 @@ fn nothing_goes_live_without_a_persons_yes_to_that() {
 }
 
 #[test]
+fn the_first_time_takes_a_second_person_where_there_is_one() {
+    let mut w = World::new();
+    for (user, role) in [("usr_bo", "member"), ("usr_vi", "viewer")] {
+        for sql in [
+            format!("INSERT INTO users (id, display_name) VALUES ('{user}', 'Bo')"),
+            format!(
+                "INSERT INTO members (org_id, user_id, role) VALUES ('org_1', '{user}', '{role}')"
+            ),
+        ] {
+            block_on(w.db.execute(&sql, &[])).expect("person");
+        }
+    }
+    let one = w.show("ann/bars:dist", "Bars", "one");
+    let two = w.show("ann/bars:dist", "Bars", "two");
+    let asked = w.ship(&one, None, T0).expect("ask");
+    assert_eq!(
+        (&asked["state"], &asked["asked"]["by"]["id"]),
+        (&json!("asked"), &json!("usr_ann"))
+    );
+    assert_eq!(w.look(&two, T0)["asked"]["view_id"], *one);
+    // Asking twice is no second yes, nor is the yes of another to something else.
+    assert_eq!(w.ship(&one, None, T0 + 1).expect("ask")["state"], "asked");
+    w.ann.user_id = "usr_bo".to_owned();
+    assert_eq!(
+        w.ship(&two, None, T0 + 2).expect("ask")["asked"]["by"]["id"],
+        "usr_bo"
+    );
+    assert!(w.cloud().calls.is_empty());
+    // A no ends it.
+    block_on(live::decline(&w.db, &w.ann, &two)).expect("no");
+    assert_eq!(w.look(&two, T0), Value::Null);
+    assert_eq!(w.ship(&two, None, T0 + 3).expect("ask")["state"], "asked");
+    w.ann.user_id = "usr_ann".to_owned();
+    assert_eq!(w.ship(&two, None, T0 + 4).expect("yes")["state"], "live");
+    assert_eq!(w.front("bars").as_deref(), Some("two"));
+    // From then on it is public, and each of them updates it.
+    assert_eq!(
+        w.ship(&one, Some(1), T0 + 5).expect("update")["state"],
+        "live"
+    );
+    let left = block_on(w.db.query("SELECT 1 FROM live_asks", &[])).expect("asks");
+    assert!(left.is_empty());
+}
+
+#[test]
 fn an_address_is_never_taken_from_another_worker() {
     let w = World::new();
     w.cloud()

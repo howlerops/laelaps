@@ -13,8 +13,9 @@ export type LiveApp = {
   id: string;
   title: string;
   url: string;
-  /** `none`: it never got there; `off`: it was there; `checking`: sent, and its page is looked at. */
-  state: "none" | "sending" | "checking" | "live" | "off";
+  /** `none`: it never got there; `off`: it was there; `checking`: sent, and its page is looked at. `asked`:
+   * it waits for a second person's yes (APP-007), and has nothing but `asked` yet. */
+  state: "none" | "asked" | "sending" | "checking" | "live" | "off";
   version: number | null;
   view_id: string | null;
   by: string | null;
@@ -23,6 +24,7 @@ export type LiveApp = {
   undo: { version: number; at_ms: number } | null;
   /** Why the last try didn't get there. */
   failed: string | null;
+  asked?: { view_id: string; by: Person; at_ms: number };
 };
 export type Shown = { apps: AppView[]; live: LiveApp | null; can: boolean };
 
@@ -35,6 +37,8 @@ export async function listApps(thread: string): Promise<Shown> {
 /** Puts a version on the internet, for anybody with the address, in place of what the person saw there. */
 export const putLive = (view: string, live: LiveApp | null) =>
   request<LiveApp>("POST", `/v1/apps/${encodeURIComponent(view)}/live`, { body: { public: true, instead_of: isThere(live) ? live!.version : null } });
+/** Takes back what waits for a yes, or says no to it. */
+export const declineLive = (view: string) => request<null>("DELETE", `/v1/apps/${encodeURIComponent(view)}/live`);
 export const undoLive = (app: LiveApp) => request<LiveApp>("POST", `/v1/live/${encodeURIComponent(app.id)}/undo`, { body: { to: app.undo?.version } });
 export const takeOff = (app: LiveApp) => request<LiveApp>("POST", `/v1/live/${encodeURIComponent(app.id)}/off`, { body: {} });
 

@@ -11781,3 +11781,30 @@ items:
       - 'cargo test -p hub --test github_app'
       - 'cd ui && nsh test tests/build.test.tsx'
     evidence: 'CI of the pull request, against a stand-in for GitHub. The first real one waits for the permission.'
+
+  - id: APP-007
+    title: 'An app is made public for the first time by two people, where there are two'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [APP-004]
+    paths:
+      - 'crates/hub/migrations/0076_live_asks.sql'
+      - 'crates/hub/src/apps/live.rs'
+      - 'crates/hub/src/apps/live_tests.rs'
+      - 'crates/hub/src/apps/routes.rs'
+      - 'ui/apps.ts'
+      - 'ui/screens/LiveApp.tsx'
+      - 'ui/tests/app-card.test.tsx'
+      - 'docs/specs/client-api.md'
+    acceptance:
+      - 'With two people or more who can, the first press asks, and only the yes of another person to that same version puts it live'
+      - 'Any of them can be the second person; whoever asked can take it back, and the others can say no'
+      - 'With one person, and for updates, Undo and Take it off, one press is enough'
+    verify:
+      - 'cargo test -p hub --lib apps::live_tests'
+      - 'cd ui && nsh test tests/app-card.test.tsx'
+    evidence: 'CI of the pull request.'
