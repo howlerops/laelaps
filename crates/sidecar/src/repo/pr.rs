@@ -394,8 +394,12 @@ pub const PLAIN_TITLE: &str = "Changes from a Laelaps task";
 /// The title (Dec 29): the task's own title; else the first line of the agent's answer when it
 /// is short and plain; else, in a private repo, the first line of the ask, cut at a word; else a
 /// plain one. Never a branch name or an id. Credentials are scrubbed, an `@name` pings nobody and
-/// `Fixes #12` closes nothing.
-pub fn title_for(task: &TaskRef, _plan: &RepoPlan, private: bool) -> String {
+/// `Fixes #12` closes nothing. In a repo that is not known to be private, a build of an idea gives its
+/// brief's number alone (APP-001).
+pub fn title_for(task: &TaskRef, plan: &RepoPlan, private: bool) -> String {
+    if let Some(brief) = plan.brief.filter(|_| !private) {
+        return format!("Build {brief} from Laelaps");
+    }
     let given = task
         .title
         .as_deref()
@@ -472,10 +476,17 @@ pub fn harmless(text: &str) -> String {
     out.replace('@', "@\u{2060}").replace('#', "#\u{2060}")
 }
 
-/// A pull request's body: the task, then the other pull requests of the task, if any.
-pub fn body(task: &TaskRef, others: &[(&str, &PullRequest)]) -> String {
+/// A pull request's body: the task, then the other pull requests of the task, if any. Without the
+/// answer where the title says nothing of an idea either ([`title_for`]).
+pub fn body(
+    task: &TaskRef,
+    plan: &RepoPlan,
+    private: bool,
+    others: &[(&str, &PullRequest)],
+) -> String {
     let mut out = String::new();
-    if let Some(answer) = task.answer.as_deref() {
+    let answer = task.answer.as_deref();
+    if let Some(answer) = answer.filter(|_| private || plan.brief.is_none()) {
         let kept: Vec<&str> = answer
             .lines()
             .map(str::trim_end)
@@ -630,7 +641,7 @@ fn one_repo(
             pushed: unpushed > 0,
         });
     }
-    let mut body = body(task, &[]);
+    let mut body = body(task, plan, private, &[]);
     if !held.committed.is_empty() {
         let _ = write!(
             body,
@@ -696,7 +707,9 @@ pub fn publish(
                 .filter(|(repo, _)| *repo != result.plan.repo)
                 .map(|(repo, pull)| (repo.as_str(), pull))
                 .collect();
-            if let Err(error) = api.set_body(&result.plan.repo, own.number, &body(task, &others)) {
+            let private = api.private(&result.plan.repo) == Some(true);
+            let body = body(task, &result.plan, private, &others);
+            if let Err(error) = api.set_body(&result.plan.repo, own.number, &body) {
                 result.link_error = Some(clip(&error, 300));
             }
         }

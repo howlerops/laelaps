@@ -359,6 +359,7 @@ where
         &super::repos::parse_repos(body.get("repos"))?,
         name,
         workspace_id,
+        crate::ideas::builds::named(body.get("build"))?.map(|(_, number)| number),
     )?;
     if !repos.is_empty() {
         for host in super::repos::GITHUB_HOSTS {

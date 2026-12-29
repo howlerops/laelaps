@@ -216,6 +216,7 @@ fn entry(repo: &str, dir: &str) -> RepoPlan {
         issue: None,
         dir: dir.to_owned(),
         work_branch: "sm/fix-login".to_owned(),
+        brief: None,
     }
 }
 
@@ -1129,7 +1130,7 @@ fn the_words_ping_nobody_close_nothing_and_hold_no_key() {
         title.contains("Fixes #\u{2060}12") && title.contains("@\u{2060}octocat"),
         "{title}"
     );
-    let body = body(&t, &[]);
+    let body = body(&t, &p, true, &[]);
     assert!(!body.contains(&key), "{body}");
     assert!(body.contains("[redacted]"), "{body}");
     assert!(!body.contains("too"), "only the first lines: {body}");
@@ -1137,4 +1138,23 @@ fn the_words_ping_nobody_close_nothing_and_hold_no_key() {
         body.ends_with("review it before marking it ready.\n"),
         "{body}"
     );
+}
+
+#[test]
+fn a_build_of_an_idea_says_nothing_of_it_in_a_public_repo() {
+    let p = RepoPlan {
+        brief: Some(3),
+        ..entry("acme/api", "api")
+    };
+    let t = worded(
+        Some("Build \"A secret plan\" from brief 3."),
+        Some("The secret plan works.\nI guessed its colours."),
+    );
+    assert_eq!(title_for(&t, &p, false), "Build 3 from Laelaps");
+    let public = body(&t, &p, false, &[]);
+    assert!(!public.contains("secret") && !public.contains("guessed"));
+    assert!(public.starts_with("This draft was opened by Laelaps"));
+    // In a private one it reads as any other task's.
+    assert_eq!(title_for(&t, &p, true), "The secret plan works.");
+    assert!(body(&t, &p, true, &[]).contains("I guessed its colours."));
 }

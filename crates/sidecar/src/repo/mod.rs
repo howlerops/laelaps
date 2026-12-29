@@ -1,7 +1,7 @@
 //! The repos a cloud workspace is made from (M4-003), cloned by the runner in the sandbox.
 //!
 //! The hub hands the plan over as [`REPOS_ENV`] (`SM_REPOS`) at every start and wake: a JSON
-//! array of `{repo, branch?, issue?, dir, work_branch}` (`hub::workspaces::repos::RepoPlan`).
+//! array of `{repo, branch?, issue?, dir, work_branch, brief?}` (`hub::workspaces::repos::RepoPlan`).
 //! [`prepare`] clones each repo that is not there yet into `<root>/<dir>`
 //! (`git clone [--branch <branch>] https://github.com/<owner>/<repo>.git`), checks out its work
 //! branch (`git checkout -B <work_branch>`), and leaves a clone that is already there as it is
@@ -56,6 +56,10 @@ pub struct RepoPlan {
     pub dir: String,
     /// The branch checked out after the clone.
     pub work_branch: String,
+    /// The number of the brief this task builds (APP-001): an idea is private to the people who have
+    /// it, so nothing in a public repo names it or quotes the answer about it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief: Option<i64>,
 }
 
 /// Reads the plan from [`REPOS_ENV`]'s value.

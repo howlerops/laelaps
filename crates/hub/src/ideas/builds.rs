@@ -47,6 +47,8 @@ wide as well as a computer.\n\
 people see it: they may not read code.\n\
 - No keys, passwords or private details in the repository, and don't put the app live: people do \
 that in Laelaps.\n\
+- The repository may be one that everybody can read, and the idea is private to the people who have it. \
+Quote nothing of the brief in the README, in comments or in commit messages: say what the app does.\n\
 - The README says in a few lines what the app does, how to run it and how to test it.\n\
 - End with a short answer in plain words: what works, what you left out, and what you had to guess.\n";
 
