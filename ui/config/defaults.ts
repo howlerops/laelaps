@@ -79,6 +79,7 @@ export type CommandId =
 export type Keys = Partial<Record<CommandId, string | null>>;
 
 export type Appearance = "system" | "dark" | "light";
+export type Detail = "full" | "focused";
 
 /** settings.json (ui/schema/settings.json), every key filled in. */
 export type Settings = {
@@ -93,6 +94,8 @@ export type Settings = {
   /** Kept for when the app plays sounds; nothing plays yet. */
   sounds: boolean;
   times: "relative" | "absolute";
+  /** How much is on the screen (IDEA-028); never what a person may do. */
+  view: Detail;
 };
 
 export const defaultLayout = layoutJson as Layout;

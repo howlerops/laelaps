@@ -340,6 +340,7 @@ mod tests {
             "fontScale",
             "sounds",
             "times",
+            "view",
         ] {
             assert!(text.contains(&format!("| `{key}` |")), "settings {key}");
         }

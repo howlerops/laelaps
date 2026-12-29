@@ -235,9 +235,15 @@ pub fn capabilities(found: &[Found], max_sessions: u32) -> Capabilities {
         // A task may ask for ".", the folder this runs in (IDEA-005; server/router.rs), and a PDF comes
         // to its agent with its words (IDEA-021; sidecar's bridge/readable.rs).
         // `child_dispatch`: a delegated child's dispatch names its parent (crate::pulls).
-        features: ["workspace_here", "reads_files", "steers", "child_dispatch"]
-            .map(str::to_owned)
-            .to_vec(),
+        features: [
+            "workspace_here",
+            "reads_files",
+            "steers",
+            "child_dispatch",
+            "picks",
+        ]
+        .map(str::to_owned)
+        .to_vec(),
         relays: Vec::new(),
     }
 }

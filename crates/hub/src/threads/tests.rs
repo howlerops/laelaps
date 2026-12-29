@@ -3253,12 +3253,69 @@ fn hosted_core() -> ThreadCore<MemoryStore> {
             "/internal/threads/th_1/init",
             "usr_1",
             None,
-            json!({"machine_id": "mch_1", "agent": "claude", "workspace": {"path": "/w"}, "permission_mode": "default"}),
+            json!({"machine_id": "mch_1", "agent": "claude", "workspace": {"path": "/w"}, "permission_mode": "bypassPermissions"}),
         ),
         NOW,
     );
     assert_eq!(reply.status, 200, "{}", reply.body);
     core
+}
+
+#[test]
+fn a_session_that_a_new_runner_process_opens_again_has_what_the_person_picked() {
+    let mut core = hosted_core();
+    let me = actor("usr_1");
+    core.submit_prompt(&me, "idk_1", prompt("tk_1", "first"), NOW)
+        .expect("start");
+    append(&mut core, started("tk_1", "run_1"));
+    let snapshot = json!({
+        "current_mode_id": "bypassPermissions",
+        "modes": [{ "id": "default", "name": "Ask" }, { "id": "plan", "name": "Plan" }],
+        "config_options": [{ "id": "effort", "name": "Effort", "type": "select",
+            "currentValue": "high", "options": [{ "value": "low", "name": "Low" }] }],
+    });
+    append(
+        &mut core,
+        envelope(
+            None,
+            None,
+            StateSnapshot {
+                scope: StateScope::Session,
+                snapshot: snapshot.as_object().cloned().unwrap(),
+            },
+        ),
+    );
+    let pick = |body: Value| serde_json::from_value(body).expect("a session body");
+    core.session_config("idk_2", pick(json!({ "mode_id": "plan" })), NOW)
+        .expect("a mode");
+    core.session_config("idk_3", pick(json!({ "mode_id": "default" })), NOW)
+        .expect("another");
+    let effort = json!({ "config": { "id": "effort", "value": "low" } });
+    core.session_config("idk_4", pick(effort), NOW)
+        .expect("an option");
+    ack_all(&mut core);
+    append(&mut core, runner_restarted("mch_1"));
+    core.submit_prompt(&me, "idk_5", prompt("tk_2", "again"), NOW)
+        .expect("start");
+    let queued = commands(&core);
+    let [
+        Command::Dispatch {
+            permission_mode, ..
+        },
+        Command::SessionConfig {
+            mode_id: None,
+            config: Some(config),
+            ..
+        },
+    ] = &queued[queued.len() - 2..]
+    else {
+        panic!("{queued:#?}");
+    };
+    assert_eq!(permission_mode, "default", "not what the task began with");
+    assert_eq!(
+        (config.id.as_str(), &config.value),
+        ("effort", &json!("low"))
+    );
 }
 
 fn ack_all(core: &mut ThreadCore<MemoryStore>) {

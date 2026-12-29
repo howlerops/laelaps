@@ -378,6 +378,22 @@ pub struct WakeRequest {
         skip_serializing_if = "Option::is_none"
     )]
     pub credential_check: Option<bool>,
+    /// Dec 29: the workspace's newest checkpoint of /workspace. Used only when the container had
+    /// stopped on its own and the checkpoint is newer than the last sleep: the wake restores it in
+    /// place of the sleep's /workspace, so the files come back as the last turn left them.
+    #[serde(
+        rename = "newestCheckpoint",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub newest_checkpoint: Option<NewestCheckpoint>,
+}
+
+/// A checkpoint's backup and when it was made (RFC 3339, as D1 keeps it).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NewestCheckpoint {
+    pub handle: BackupHandle,
+    pub at: String,
 }
 
 /// `WakeResponse`.

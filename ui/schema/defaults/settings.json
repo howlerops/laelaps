@@ -5,5 +5,6 @@
   "density": "compact",
   "fontScale": 1,
   "sounds": false,
-  "times": "relative"
+  "times": "relative",
+  "view": "full"
 }

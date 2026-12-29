@@ -9,22 +9,26 @@ import { asked as askedBack } from "../answers";
 import { Button, Icon, IconButton, isWide, Meta, Note, Offer } from "../components";
 import { StatusDot, Trail } from "../components/Status";
 import { Transcript } from "../components/Transcript";
-import { keyLabel, roomForPanel } from "../config/ui";
+import { focused, keyLabel, roomForPanel } from "../config/ui";
 import { type Detours, NONE } from "../detours";
 import type { Next } from "../next";
 import { followTask } from "../follow";
 import { ApiError } from "../hub";
-import { type AskAt, askFailure, askIdea, askPlace, type AskState, askState, CLOUD, dropFirst, type Fill, type Given, GIVEN_MAX, givenFiles, goingNow, type Idea, keepAskPlace, keepGiven, keepNext, keepQuestion, keptNext, newKey, type Question, setGoing, takeFirst, typedQuestion } from "../ideas";
+import { type AskAt, askFailure, askIdea, askPlace, type AskState, askState, CLOUD, type Computer, dropFirst, type Fill, type Given, GIVEN_MAX, givenFiles, goingNow, type Idea, keepAskPlace, keepGiven, keepNext, keepQuestion, keptNext, newKey, type Question, setGoing, takeFirst, typedQuestion } from "../ideas";
 import { go, isAdmin, page } from "../store";
+import { pressOf } from "../next";
 import { failureOf, ideaTool, type Item } from "../transcript";
 import { Answers } from "./Answers";
 import { Approval, type ApprovalDetail, detailOf } from "./Approval";
 import { CloudSetup } from "./CloudSetup";
 import { NextStep } from "./NextStep";
+import { TalkButton } from "./Talk";
 
 const POLL_MS = 5000;
 /** How often the first words try again while the cloud computer is still starting. */
 const STARTING_MS = 5000;
+/** How long a cloud computer has to wake for a question before the page says that it is gone. */
+const GONE_MS = 75_000;
 const POPUP = "min-w-52 max-w-80 rounded-lg border border-border bg-popover p-1 shadow-[0_8px_24px_rgb(0_0_0/0.35)]";
 const ITEM = "h-9 max-wide:h-11 flex-row items-center rounded-md px-3 text-body text-popover-foreground hover:bg-accent focus:bg-accent";
 
@@ -36,11 +40,20 @@ export const sendQuestion = (): boolean => {
   return sendFocused !== null;
 };
 
-/** Handed over from the page: words or a file to ask about, words to send as they are, or a talk to split. The conversation takes it up as
+/** Handed over from the page: words or a file to ask about, words to send as they are, what somebody said out loud, or a talk to split. The conversation takes it up as
  * soon as it is there. */
-export type Hand = { about: string } | { file: Given } | { say: string; start?: true; draft?: Fill; files?: string[] } | { split: string };
+export type Hand = { about: string } | { file: Given } | { say: string; start?: true; draft?: Fill; files?: string[] } | { split: string } | { talk: string };
 export type Handed = Hand & { idea: string };
 export const handed = signal<Handed | null>(null);
+/** It is sent as it is. The rest goes into the box, for a person to go on with. */
+const goes = (hand: Hand) => "say" in hand || "split" in hand || "talk" in hand;
+/** How something said out loud reads until the hub answered with its words. */
+const SAID = "What I just said";
+/** How the thoughts of a talk are asked for, as the hub writes it: `SPLIT` in crates/hub/src/ideas/ask.rs. */
+const SPLIT_WORDS = "Pick out what matters in these notes";
+/** A question that Teumi has: its words, whether files went with it, when something last happened to it,
+ * and how to stop it. */
+type Open = { words: string; files: boolean; at: number; stop: () => Promise<unknown> };
 /** What waits for a sign-in, and since when: it goes on right after, not at a visit much later. */
 let waited: { hand: Handed; at: number } | null = null;
 const WAITED_MS = 10 * 60_000;
@@ -98,7 +111,11 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
     }
   };
   void look();
-  const timer = setInterval(() => void look(), POLL_MS);
+  const clock = signal(Date.now());
+  const timer = setInterval(() => {
+    clock.set(Date.now());
+    void look();
+  }, POLL_MS);
   cleanup(() => clearInterval(timer));
 
   const online = () => state()?.computer?.presence === "online";
@@ -117,8 +134,22 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
   const ended = signal(false);
   /** Teumi couldn't reach the idea's tools: the words it was asked, which are asked again. */
   const cutOff = signal("");
+  /** What a button asked for ended with nothing saved: its words, which are asked again. */
+  const idled = signal("");
+  /** The question that Teumi has and did not finish, when something last happened to it, and how to stop it. */
+  const open = signal<Open | null>(null);
+  /** The next question starts the cloud computer over, unless it is connected by then. */
+  const restart = signal(false);
+  /** Asked for with that press, and it did not go: whole, to go again as it is. */
+  const undone = signal<{ what: Question; words: string } | null>(null);
+  /** The press on that is at work, before the question is on its way. */
+  const restarting = signal(false);
+  /** The cloud computer has a question and is not there: it went away, or never came up. */
+  const gone = () => !lost() && wentAway(state()?.computer, open()?.at, clock());
   /** What went last from here, whole: with its files and what the button said it is for. */
   let lastPut: { what: Question; shown: string } | null = null;
+  /** Something said out loud that did not go: which notes it is, to send it again. */
+  const unsent = signal("");
   const mineOnline = () => (state()?.computers ?? []).filter((c) => c.presence === "online");
   /** What was picked counts for a new conversation: here, or on this device the last time. */
   const picked = () => {
@@ -155,7 +186,7 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
     place.set(id);
   };
   const where = (): AskAt | undefined => {
-    if (inCloud()) return { machine_id: CLOUD, ...(loginFrom() ? { login_from: loginFrom() } : {}), ...(replaces() ? { replaces: replaces() } : {}) };
+    if (inCloud()) return { machine_id: CLOUD, ...(loginFrom() ? { login_from: loginFrom() } : {}), ...(replaces() ? { replaces: replaces() } : restart() ? { restart: true as const } : {}) };
     return picked() ? { machine_id: picked() } : undefined;
   };
   // A trip to the sign-in comes back to the same choice. Anywhere else, the conversation there is
@@ -197,11 +228,13 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
   /** The cloud computer was still starting when it was asked last. */
   const starting = signal(false);
   /** `shown` is how it reads in the conversation. */
-  const put = async (what: Question, shown: string) => {
-    if (busy()) return false;
+  const put = async (what: Question, shown: string, held = false) => {
+    if (busy() && !held) return false;
     // The same question after a lost answer is the same question.
     const same = JSON.stringify([what, fresh || dead, place()]);
     if ("start" in what && firstKey && (shown === first() || shown === begun)) key = firstKey;
+    // One that two windows wait for goes once.
+    else if ("talk" in what) key = `said.${what.talk}`;
     else if (same !== asked) key = newKey();
     asked = same;
     keepNext(props.idea.id, { key, asked });
@@ -215,6 +248,7 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
       end(failed);
     };
     note.set("");
+    unsent.set("");
     lastPut = { what, shown };
     pending.set(shown);
     const before = fresh || dead || lost() ? null : thread();
@@ -232,6 +266,8 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
       asked = "";
       fresh = false;
       dead = false;
+      restart.set(false);
+      undone.set(null);
       signedOut.set(false);
       starting.set(false);
       replaces.set("");
@@ -239,7 +275,9 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
       place.set("");
       note.set("");
       sentAs.set(answer.task_id);
-      sent.set(shown);
+      // Said out loud, it reads as its words.
+      if (answer.text) lastPut = { what, shown: answer.text };
+      sent.set(answer.text ?? shown);
       if (text().trim() === shown) text.set("");
       // Those that went from the box: files that a button sent may wait there for another question.
       if ("text" in what && !what.draft) files.set(files().filter((f) => !what.files?.includes(f.id)));
@@ -254,18 +292,22 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
       return true;
     } catch (error) {
       over({ error });
-      if (alive) refused(error, cloud, shown);
+      if (alive) refused(error, cloud, shown, what);
       void look();
     }
     busy.set(false);
     return false;
   };
   /** Why a question did not go, and the way on where there is one. */
-  const refused = (error: unknown, cloud: boolean, shown: string) => {
+  const refused = (error: unknown, cloud: boolean, shown: string, what?: Question) => {
     note.set(askFailure(error, cloud));
     // What was pressed meanwhile counted on this one.
     const next = untracked(handed);
-    if (next && next.idea === props.idea.id && ("say" in next || "split" in next)) handed.set(null);
+    if (next && next.idea === props.idea.id && goes(next)) {
+      if ("talk" in next) unsent.set(next.talk);
+      handed.set(null);
+    }
+    if (what && "talk" in what) unsent.set(what.talk);
     starting.set(error instanceof ApiError && error.code === "cloud_starting");
     if (cloud && error instanceof ApiError) {
       if (starting() && first()) note.set("");
@@ -324,7 +366,10 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
     place.set(at || (now.computer?.cloud ? CLOUD : ""));
     fresh = true;
     ended.set(false);
+    undone.set(null);
+    open.set(null);
     cutOff.set("");
+    idled.set("");
     sent.set("");
     working.set(false);
     note.set("");
@@ -334,10 +379,39 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
   const askAgain = () => {
     const words = cutOff();
     if (!words || busy()) return;
-    const same = lastPut?.shown === words ? lastPut.what : { text: words };
+    const same = lastOf(words);
     startOver();
     void put(same, words);
   };
+  /** The cloud computer is gone with a question of the person's: it starts again, and gets the same one. */
+  const askRestarted = async () => {
+    const had = open();
+    if (!had || busy() || restarting()) return;
+    restarting.set(true);
+    // Nothing else goes meanwhile: it would take this one's place.
+    busy.set(true);
+    // It must not come up with the old question and answer that one too.
+    await Promise.race([had.stop().catch(() => {}), new Promise((done) => setTimeout(done, STARTING_MS))]);
+    restarting.set(false);
+    restart.set(true);
+    const same = lastPut?.shown === had.words || (!had.files && had.words !== SPLIT_WORDS);
+    const what = lastOf(had.words);
+    // Which files or which notes went with it is known only where it was asked.
+    if (!same) {
+      busy.set(false);
+      return note.set("Teumi's cloud computer starts with your next question. Press or ask that again.");
+    }
+    // It goes on in this conversation. One that Teumi knows nothing of any more the hub starts anew.
+    if (!(await put(what, had.words, true)) && !("talk" in what)) undone.set({ what, words: had.words });
+  };
+  /** What was asked with these words: as it went from here, or what the button of these words asks. */
+  const lastOf = (words: string): Question => {
+    if (lastPut?.shown === words) return lastPut.what;
+    const press = pressOf(words);
+    return press && "say" in press ? { text: words, ...(press.start ? { start: true as const } : {}), ...(press.draft ? { draft: press.draft } : {}) } : { text: words };
+  };
+  /** Only what can be asked again whole: which talk or which files a press was for is known here alone. */
+  const again = () => (idled() && (lastPut?.shown === idled() || pressOf(idled())) ? idled() : "");
   /** A new cloud computer in place of the one there is, and with it a new conversation. */
   const renew = () => {
     const said = note();
@@ -351,20 +425,23 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
     const now = handed();
     if (now && now.idea === props.idea.id && JSON.stringify(now) === pressed && (busy() || working())) return untracked(() => handed.set(null));
     // What is sent at once waits until it is known where it can go, and for the question before it.
-    if (!now || now.idea !== props.idea.id || (("say" in now || "split" in now) && (!state() || busy() || !!first()))) return;
+    if (!now || now.idea !== props.idea.id || (goes(now) && (!state() || busy() || !!first()))) return;
     // A sign-in that is still being read, or missing, is asked for below; then this goes by itself.
-    if (("say" in now || "split" in now) && nowhere() && inCloud()) return;
+    if (goes(now) && nowhere() && inCloud()) return;
     const late = waited?.hand === now && Date.now() - waited.at > WAITED_MS;
     waited = null;
     if (late) return untracked(() => handed.set(null));
     untracked(() => {
       handed.set(null);
-      pressed = "say" in now || "split" in now ? JSON.stringify(now) : "";
+      pressed = goes(now) ? JSON.stringify(now) : "";
       if ("about" in now) text.set(`${text().trim() ? `${text().trimEnd()}\n` : ""}About “${now.about}”: `);
       else if ("file" in now) give(now.file);
-      else if (nowhere()) note.set("Connect your computer first, then press that again.");
+      else if (nowhere()) {
+        note.set("Connect your computer first, then press that again.");
+        if ("talk" in now) unsent.set(now.talk);
+      } else if ("talk" in now) void put({ talk: now.talk }, SAID);
       else if ("say" in now) void put({ text: now.say, ...(now.start ? { start: true as const } : {}), ...(now.draft ? { draft: now.draft } : {}), ...(now.files?.length ? { files: now.files } : {}) }, now.say);
-      else void put({ split: now.split }, "Pick out what matters in these notes");
+      else void put({ split: now.split }, SPLIT_WORDS);
     });
   });
   /** The first words go as soon as it is known where: the page opens on them, so nobody waits for a press. */
@@ -380,6 +457,13 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
       await look();
       if (alive && first() === words && !busy() && !(thread() && !lost())) void begin(words);
     }, STARTING_MS);
+    cleanup(() => clearTimeout(soon));
+  });
+  /** What was said goes by itself, too, once the cloud computer is there. */
+  effect(() => {
+    const talk = unsent();
+    if (!talk || !starting() || busy()) return;
+    const soon = setTimeout(() => alive && void put({ talk }, SAID), STARTING_MS);
     cleanup(() => clearTimeout(soon));
   });
   /** The words nobody has to press anything for any more: the first ones, or what was just sent. */
@@ -425,10 +509,10 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
           <View class="flex-1 flex-row items-center gap-1">
             <StatusDot testID="ask-computer" status={at()!.online ? "online" : "offline"} label={at()!.online ? "Connected" : "Not connected"} />
             <If when={!isAdmin()}>
-              <Meta class="flex-1 truncate">{at()!.name}</Meta>
+              <Meta class="flex-1 truncate">{placeWords(at()!)}</Meta>
             </If>
             <If when={isAdmin()}>
-              <Places name={at()!.name} computers={choices()} picked={inCloud() ? CLOUD : picked() || (state()?.computer?.id ?? mineOnline()[0]?.id ?? "")} onPick={pick} />
+              <Places name={at()!.name} online={at()!.online} computers={choices()} picked={inCloud() ? CLOUD : picked() || (state()?.computer?.id ?? mineOnline()[0]?.id ?? "")} onPick={pick} />
               <View class="flex-1" />
             </If>
           </View>
@@ -473,20 +557,34 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
             <NoComputer known={(state()?.computers.length ?? 0) > 0} onCloud={isAdmin() ? () => pick(CLOUD) : undefined} />
           </If>
           <Each of={thread() ? [thread()!] : []} key={(id) => id}>
-            {(id) => <Conversation id={id()} cloud={inCloud()} sent={sent()} idea={props.idea} near={props.near} onChanged={props.onChanged} onSay={(words) => void instead(words)} busy={busy()} over={lost()} sentAs={sentAs()} onAnswer={(words) => void put({ text: words }, words)} onAsks={(is) => asks.set(is)} onWorking={(is) => working.set(is)} onLive={(is) => live.set(is)} onNew={down} onDead={(is) => (dead = is)} onEnded={(is) => ended.set(is)} onCutOff={(words) => cutOff.set(words)} />}
+            {(id) => <Conversation id={id()} cloud={inCloud()} sent={sent()} idea={props.idea} near={props.near} onChanged={props.onChanged} onSay={(words) => void instead(words)} busy={busy()} over={lost()} sentAs={sentAs()} onAnswer={(words) => void put({ text: words }, words)} onAsks={(is) => asks.set(is)} onWorking={(is) => working.set(is)} onLive={(is) => live.set(is)} onNew={down} onDead={(is) => (dead = is)} onEnded={(is) => ended.set(is)} onCutOff={(words) => cutOff.set(words)} onIdled={(words) => idled.set(words)} onOpen={(is) => open.set(is)} gone={gone()} />}
           </Each>
           <If when={!!pending() && !!thread()}>
             <View testID="ask-pending" class="gap-3">
               <View class="border-l-4 border-attention bg-raised py-3 pl-3 pr-4 max-wide:-mx-4">
                 <Text class="text-body font-medium leading-[1.5] text-foreground max-wide:text-input">{pending()}</Text>
               </View>
-              <Trail />
+              <View class="flex-row items-center gap-2">
+                <If when={restart()}>
+                  <Meta testID="ask-restarting" class="shrink">Starting the cloud computer again. It takes about half a minute.</Meta>
+                </If>
+                <Trail />
+              </View>
             </View>
           </If>
           <If when={lost() && !pending()}>
             <View testID="ask-lost" class="gap-2">
               <Note>Teumi can't go on with this conversation, because the computer it was on is gone or was started over. You can still read it here. Your next question starts a new one.</Note>
               <Button testID="ask-lost-new" size={isWide() ? "sm" : "md"} class="self-start" label="Start a new conversation" onPress={() => startOver()} />
+            </View>
+          </If>
+          <If when={gone() && !pending() && isAdmin()}>
+            <View testID="ask-gone-away" class="gap-3 rounded-md border-2 border-attention p-4">
+              <View class="gap-1">
+                <Text class="text-body font-semibold text-foreground max-wide:text-input">Teumi's cloud computer isn't answering</Text>
+                <Text class="text-row leading-[1.45] text-muted-foreground">It went away before it was done with your question. Your page is safe. This starts it again, which takes about half a minute, and asks the same once more.</Text>
+              </View>
+              <Button testID="ask-restart" action="ask-restart" variant="primary" size={isWide() ? "sm" : "md"} class="self-start" label={restarting() ? "Starting it…" : "Start it and ask again"} busy={restarting()} disabled={busy() || restarting()} onPress={() => void askRestarted()} />
             </View>
           </If>
           <If when={!!cutOff() && !pending() && !lost()}>
@@ -496,6 +594,33 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
                 <Text class="text-row leading-[1.45] text-muted-foreground">Nothing was changed. Try again asks the same in a new conversation, which connects it afresh.</Text>
               </View>
               <Button testID="ask-again" action="ask-again" variant="primary" size={isWide() ? "sm" : "md"} class="self-start" label="Try again" disabled={busy()} onPress={askAgain} />
+            </View>
+          </If>
+          <If when={!!again() && !cutOff() && !pending() && !lost()}>
+            <View testID="ask-idled" class="gap-3 rounded-md border-2 border-attention p-4">
+              <View class="gap-1">
+                <Text class="text-body font-semibold text-foreground max-wide:text-input">Nothing was saved</Text>
+                <Text class="text-row leading-[1.45] text-muted-foreground">Teumi stopped before it had anything to keep. You can have it try once more, or say what you want differently.</Text>
+              </View>
+              <Button testID="ask-once-more" action="ask-once-more" variant="primary" size={isWide() ? "sm" : "md"} class="self-start" label="Try again" disabled={busy()} onPress={() => void put(lastOf(again()), again())} />
+            </View>
+          </If>
+          <If when={!!undone() && !pending() && !busy()}>
+            <View testID="ask-undone" class="gap-3 rounded-md border-2 border-attention p-4">
+              <View class="gap-1">
+                <Text class="text-body font-semibold text-foreground max-wide:text-input">Teumi doesn't have your question yet</Text>
+                <Text class="text-row leading-[1.45] text-muted-foreground">{`Its cloud computer didn't start this time. “${undone()!.words.length > 80 ? `${undone()!.words.slice(0, 80)}…` : undone()!.words}” is kept here.`}</Text>
+              </View>
+              <Button testID="ask-undone-again" action="ask-once-more" variant="primary" size={isWide() ? "sm" : "md"} class="self-start" label="Ask it again" onPress={() => void put(undone()!.what, undone()!.words)} />
+            </View>
+          </If>
+          <If when={!!unsent() && !pending() && !busy()}>
+            <View testID="ask-unsent" class="gap-3 rounded-md border-2 border-attention p-4">
+              <View class="gap-1">
+                <Text class="text-body font-semibold text-foreground max-wide:text-input">Teumi doesn't have what you said yet</Text>
+                <Text class="text-row leading-[1.45] text-muted-foreground">Its words are kept with this idea, under Notes and recordings.</Text>
+              </View>
+              <Button testID="ask-say-again" action="send-said" variant="primary" size={isWide() ? "sm" : "md"} class="self-start" label="Send it" disabled={nowhere()} onPress={() => void put({ talk: unsent() }, SAID)} />
             </View>
           </If>
           <If when={ended() && inCloud() && isAdmin()}>
@@ -555,6 +680,7 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
             <If when={platform.desktop}>
               <Text class="font-mono text-label text-muted-foreground">{`${keyLabel("session.send")} to send`}</Text>
             </If>
+            <TalkButton id={props.idea.id} />
             <Button testID="ask-send" action="send-question" variant="primary" size={isWide() ? "sm" : "md"} label="Ask" disabled={busy() || queued() || !text().trim() || nowhere()} onPress={() => void send()} />
           </View>
         </View>
@@ -573,8 +699,11 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
   );
 }
 
+/** Where Teumi answers. Focused (IDEA-028) says whether it can, and its menu says where. */
+const placeWords = (at: { name: string; online: boolean }) => (!focused() ? at.name : at.online ? "Ready" : "Not connected");
+
 /** Where Teumi answers, as the header says it, and a press to change it: what is connected, or the cloud. */
-function Places(props: { name: string; computers: { id: string; name: string; presence: string }[]; picked: string; onPick: (id: string) => void }) {
+function Places(props: { name: string; online: boolean; computers: { id: string; name: string; presence: string }[]; picked: string; onPick: (id: string) => void }) {
   const all = () => [...props.computers, { id: CLOUD, name: "The cloud", presence: "online" }];
   const label = (c: { name: string; presence: string }) => (c.presence === "online" ? c.name : `${c.name}, not connected`);
   const add = () => go({ name: "device", code: "" });
@@ -592,7 +721,7 @@ function Places(props: { name: string; computers: { id: string; name: string; pr
         backdropClass="bg-scrim"
         trigger={
           <View testID="ask-places" accessibilityLabel={`Teumi answers ${props.name}. Change`} class="h-7 shrink flex-row items-center gap-1 rounded-sm px-1 hover:bg-accent max-wide:h-11">
-            <Text class="shrink text-meta text-muted-foreground truncate">{props.name}</Text>
+            <Text class="shrink text-meta text-muted-foreground truncate">{placeWords(props)}</Text>
             <Icon name="chevron-down" tone="muted-foreground" class="size-3" />
           </View>
         }
@@ -636,7 +765,7 @@ function NoComputer(props: { known: boolean; onCloud?: () => void }) {
   );
 }
 
-function Conversation(props: { id: string; cloud: boolean; sent: string; idea: Idea; near: Detours; onChanged: () => void; onSay: (words: string) => void; busy: boolean; over: boolean; sentAs: string; onAnswer: (words: string) => void; onAsks: (is: boolean) => void; onWorking: (is: boolean) => void; onLive: (is: boolean) => void; onNew: () => void; onDead: (is: boolean) => void; onEnded: (is: boolean) => void; onCutOff: (words: string) => void }) {
+function Conversation(props: { id: string; cloud: boolean; sent: string; idea: Idea; near: Detours; onChanged: () => void; onSay: (words: string) => void; busy: boolean; over: boolean; sentAs: string; onAnswer: (words: string) => void; onAsks: (is: boolean) => void; onWorking: (is: boolean) => void; onLive: (is: boolean) => void; onNew: () => void; onDead: (is: boolean) => void; onEnded: (is: boolean) => void; onCutOff: (words: string) => void; onIdled: (words: string) => void; onOpen: (is: Open | null) => void; gone: boolean }) {
   const task = followTask(props.id);
   const items = () => task.model().items;
   const questions = () => items().filter((item) => item.kind === "interrupt" && !item.outcome && (item.options ?? []).length > 0);
@@ -671,7 +800,16 @@ function Conversation(props: { id: string; cloud: boolean; sent: string; idea: I
     props.onDead(task.state() === "gone" || unknownThere(items()));
     props.onEnded(props.cloud && task.model().task === null && last?.status === "error" && failureOf(last, "Teumi").signin);
   });
-  effect(() => props.onCutOff(task.state() !== "live" || props.over || task.model().task !== null || waiting() ? "" : cutOffFrom(items())));
+  // What it is at. While a question of its own waits for the person, it is the person's turn.
+  effect(() => {
+    const id = task.model().task;
+    const asked = items().findLast((item) => item.kind === "user");
+    const has = id && asked?.text && task.state() === "live" && questions().length === 0;
+    props.onOpen(has ? { words: asked.text!, files: !!asked.files?.length, at: Date.parse(task.model().lastAt ?? "") || Date.now(), stop: () => task.stop(id) } : null);
+  });
+  const over = () => task.state() === "live" && !props.over && task.model().task === null && !waiting();
+  effect(() => props.onCutOff(over() ? cutOffFrom(items()) : ""));
+  effect(() => props.onIdled(over() ? idledFrom(items()) : ""));
   const stop = async () => {
     const id = task.model().task;
     if (!id || stopping()) return;
@@ -689,7 +827,7 @@ function Conversation(props: { id: string; cloud: boolean; sent: string; idea: I
       <If when={task.state() === "gone"}>
         <Note testID="ask-gone">This conversation was deleted. Your next question starts a new one.</Note>
       </If>
-      <Transcript items={back().items} running={running() && started()} agent="Teumi" />
+      <Transcript items={back().items} running={running() && started() && !props.gone} agent="Teumi" />
       <If when={back().answers.length > 0}>
         <Answers answers={back().answers} disabled={props.busy} onPick={props.onAnswer} />
       </If>
@@ -698,7 +836,7 @@ function Conversation(props: { id: string; cloud: boolean; sent: string; idea: I
           <Text class="text-body font-medium leading-[1.5] text-foreground max-wide:text-input">{props.sent}</Text>
         </View>
       </If>
-      <If when={task.model().task !== null && !started() && task.state() === "live"}>
+      <If when={task.model().task !== null && !started() && !props.gone && task.state() === "live"}>
         <View class="flex-row items-center gap-2">
           <Meta testID="ask-starting" class="shrink">{props.cloud ? "Waking Teumi in the cloud…" : "Starting Teumi on your computer…"}</Meta>
           <Trail />
@@ -719,7 +857,7 @@ function Conversation(props: { id: string; cloud: boolean; sent: string; idea: I
           );
         }}
       </Each>
-      <If when={running()}>
+      <If when={running() && !props.gone}>
         <Button testID="ask-stop" action="stop-teumi" variant="ghost" size="sm" class="self-start" label="Stop" disabled={stopping()} onPress={() => void stop()} />
       </If>
       <If when={note()}>
@@ -727,6 +865,12 @@ function Conversation(props: { id: string; cloud: boolean; sent: string; idea: I
       </If>
     </View>
   );
+}
+
+/** Whether a cloud computer that has a question since `at` is not there, and had the time to wake for it. */
+export function wentAway(computer: Computer | null | undefined, at: number | undefined, now: number): boolean {
+  if (!computer?.cloud || computer.away_since === undefined || at === undefined) return false;
+  return now - Math.max(Date.parse(computer.away_since) || 0, at) > GONE_MS;
 }
 
 /** Whether the conversation's computer knows nothing of it, so that no question can go on with it. */
@@ -752,6 +896,21 @@ export function cutOffFrom(items: Item[]): string {
   // Quotes come out straight or curly, and what it saved after all is no such case.
   if (asked < 0 || !said.replace(/\u2019/g, "'").includes(NO_TOOLS)) return "";
   return after.some((item) => ideaTool(item)?.writes && item.status === "completed") ? "" : (items[asked]!.text ?? "");
+}
+
+/** What a button said that has Teumi save something: a sketch, the page, side thoughts, thoughts. */
+const SAVES = /^(show me|draft the page for me|write the rest for me|suggest side thoughts|pick out what matters in these notes|pull out what matters from (these files|this file))$/i;
+
+/** What a button asked for when Teumi ended well and saved nothing, or "". It may have asked something
+ * first, or somebody said no to it: then nothing is wrong. */
+export function idledFrom(items: Item[]): string {
+  const asked = items.findLastIndex((item) => item.kind === "user");
+  const words = items[asked]?.text?.trim() ?? "";
+  if (!SAVES.test(words)) return "";
+  const after = items.slice(asked + 1);
+  if (after.filter((item) => item.kind === "run").at(-1)?.status !== "finished") return "";
+  if (after.some((item) => item.kind === "interrupt" || (ideaTool(item)?.writes && item.status === "completed"))) return "";
+  return after.some((item) => item.kind === "text" && item.text?.includes("?")) ? "" : words;
 }
 
 /** A title is Teumi's: one line of it, and no more than a line. */

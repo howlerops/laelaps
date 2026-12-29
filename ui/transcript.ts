@@ -18,6 +18,8 @@ export type Item = {
   seq: number;
   /** The task it belongs to, and when it first came (M7-018, for the task's current step). */
   taskId?: string;
+  /** A message that reached the agent in the middle of its work. */
+  during?: boolean;
   at?: string;
   text?: string;
   role?: string;
@@ -53,7 +55,11 @@ export type Item = {
   /** A run's first and last event times, for "Worked for 85s". */
   startedAt?: string;
   endedAt?: string;
+  /** A plan's points, as the agent last told them (TASK-001). */
+  plan?: PlanPoint[];
 };
+
+export type PlanPoint = { text: string; status: "pending" | "in_progress" | "completed" };
 
 export type Diff = { path: string; oldText: string | null; newText: string };
 
@@ -75,7 +81,7 @@ export type Transcript = {
 export const empty = (idea = false): Transcript => ({ idea, lastSeq: 0, items: [], states: {}, task: null });
 
 /** A task waiting behind the running one (`thread.pending_tasks`, turn-event.md §5). */
-export type PendingTask = { task_id: string; preview?: string };
+export type PendingTask = { task_id: string; preview?: string; /** On its way to the agent that works. */ sending?: boolean; /** It may be sent there now. */ now?: boolean };
 
 export function pendingTasks(t: Transcript): PendingTask[] {
   const thread = t.states.thread as { pending_tasks?: unknown } | undefined;
@@ -99,19 +105,24 @@ const clone = <T,>(v: T): T => (v === undefined ? v : (JSON.parse(JSON.stringify
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
 
 /** What the hub adds after a question about an idea (`crates/hub/src/ideas/ask.rs`, MARK): the page
- * and how to work on it. Beside the page it shows as one line, the way a file does; in any other
- * task, and in what a tool answers, every word shows. */
+ * and how to work on it. It shows as one line, the way a file does. Any other note in a task, and what a
+ * tool answers, shows word for word. */
 const ADDED = /^\[Added by Laelaps: ([^\n]*)\]\n/;
-const addedOf = (part: unknown, at: number): string | null => {
+/** Also in the task's own view, where the person never wrote those words. */
+const ADDED_PAGE = /^\[Added by Laelaps: the page of ".*", version \d+\]\n/;
+const addedOf = (part: unknown, at: number, beside: boolean): string | null => {
   const text = at > 0 && part && typeof part === "object" && (part as E).type === "text" ? (part as E).text : null;
-  const found = typeof text === "string" ? ADDED.exec(text) : null;
+  const found = typeof text === "string" && (beside || ADDED_PAGE.test(text)) ? ADDED.exec(text) : null;
   return found ? found[1]!.charAt(0).toUpperCase() + found[1]!.slice(1) : null;
 };
 
-const textOf = (parts: unknown, fold = false): string =>
+/** `fold`: a question's own words, without what the hub added: any of it `beside` an idea's page, and the
+ * page of an idea anywhere. */
+type Fold = "beside" | "anywhere";
+const textOf = (parts: unknown, fold?: Fold): string =>
   Array.isArray(parts)
     ? parts
-        .filter((p, at) => p && typeof p === "object" && (p as E).type === "text" && !(fold && addedOf(p, at) !== null))
+        .filter((p, at) => p && typeof p === "object" && (p as E).type === "text" && !(fold && addedOf(p, at, fold === "beside") !== null))
         .map((p) => String((p as E).text ?? ""))
         .join("\n")
     : "";
@@ -124,10 +135,10 @@ export function blockedWrite(result: string): string {
   return `The agent's own rules blocked writing ${found[1]}. Only a task that starts with /init may write AGENTS.md or CLAUDE.md.`;
 }
 
-const filesOf = (parts: unknown, fold = false): string[] =>
+const filesOf = (parts: unknown, fold?: Fold): string[] =>
   Array.isArray(parts)
     ? parts
-        .map((p, at) => (p && typeof p === "object" && (p as E).type === "file" ? String((p as E).name ?? "file") : fold ? addedOf(p, at) : null))
+        .map((p, at) => (p && typeof p === "object" && (p as E).type === "file" ? String((p as E).name ?? "file") : fold ? addedOf(p, at, fold === "beside") : null))
         .filter((name): name is string => name !== null)
     : [];
 
@@ -248,6 +259,13 @@ function retire(t: Transcript, key: string | undefined, task: string | undefined
   t.items = t.items.map((item) => (item === old ? { ...item, id: `tool:${name}`, key: name } : item));
 }
 
+/** The name of a step after an update that has another title for it. Teumi tells how far a helper is
+ * in the title of its step ("turn 3 · 1200 tok · bash"): that stands behind the helper's name. */
+function renamed(before: string | undefined, title: string): string {
+  const helper = before?.startsWith("subagent: ") && /^(?:turn \d+|\d+ turns) · \d+ tok/.test(title);
+  return helper ? `${before!.split(" · ")[0]} · ${title}` : title;
+}
+
 /** A run that ended: its footer ("Worked for 85s") moves to the end of what the run did. */
 function settle(t: Transcript, run: string, env: Envelope, fields: Partial<Item>) {
   const item = upsert(t, "run", run, env, { ...fields, endedAt: env.ts });
@@ -255,12 +273,21 @@ function settle(t: Transcript, run: string, env: Envelope, fields: Partial<Item>
 }
 
 /** An Activity (turn-event.md §4.4): a diff joins its tool call (or stands alone without one), a
- * terminal's output joins the tool call that ran it. Plans and policies are left out. */
+ * terminal's output joins the tool call that ran it, a plan is one item per task that each change
+ * replaces whole. Policies are left out. */
 function activity(t: Transcript, e: E, env: Envelope) {
   const content = (e.content ?? {}) as E;
   const type = str(e.activity_type);
   const mode = str(e.mode);
-  if (type === "diff") {
+  if (type === "plan") {
+    if (!Array.isArray(content.entries)) return;
+    const plan = (content.entries as E[]).flatMap((entry): PlanPoint[] => {
+      const text = str(entry?.content)?.trim();
+      const status = entry?.status === "completed" || entry?.status === "in_progress" ? entry.status : "pending";
+      return text ? [{ text, status }] : [];
+    });
+    upsert(t, "plan", env.task_id ?? "thread", env, { plan });
+  } else if (type === "diff") {
     const path = str(content.path);
     if (!path) return;
     const owner = str(content.tool_call_id);
@@ -364,7 +391,7 @@ export function apply(t: Transcript, env: Envelope): boolean {
   const run = env.run_id ?? `seq${env.seq}`;
   switch (env.event.type) {
     case "UserMessage":
-      upsert(t, "user", str(e.message_id) ?? `seq${env.seq}`, env, { text: textOf(e.parts, t.idea), files: filesOf(e.parts, t.idea) });
+      upsert(t, "user", str(e.message_id) ?? `seq${env.seq}`, env, { text: textOf(e.parts, t.idea ? "beside" : "anywhere"), files: filesOf(e.parts, t.idea ? "beside" : "anywhere") });
       break;
     case "TextMessageStart":
       message(t, "text", e, env, "start");
@@ -386,12 +413,16 @@ export function apply(t: Transcript, env: Envelope): boolean {
       break;
     case "ToolCallStart": {
       retire(t, str(e.tool_call_id), env.task_id ?? undefined);
-      const locations = Array.isArray(e.locations) ? (e.locations as E[]).map((l) => str(l.path)).filter((p): p is string => !!p) : [];
-      upsert(t, "tool", str(e.tool_call_id) ?? `seq${env.seq}`, env, {
-        title: str(e.title) ?? str(e.tool_call_id),
-        status: str(e.status) ?? "pending",
-        toolKind: str(e.kind),
-        paths: locations,
+      // It comes again for a step whose title, kind or status changed, with those alone: the rest stays.
+      const key = str(e.tool_call_id) ?? `seq${env.seq}`;
+      const at = t.items.find((item) => item.id === `tool:${key}`);
+      const title = str(e.title);
+      const locations = Array.isArray(e.locations) ? (e.locations as E[]).map((l) => str(l.path)).filter((p): p is string => !!p) : at?.paths;
+      upsert(t, "tool", key, env, {
+        title: title !== undefined ? renamed(at?.title, title) : (at?.title ?? key),
+        status: str(e.status) ?? at?.status ?? "pending",
+        toolKind: str(e.kind) ?? at?.toolKind,
+        paths: locations ?? [],
         task: env.task_id ?? undefined,
       });
       break;
@@ -446,7 +477,8 @@ export function apply(t: Transcript, env: Envelope): boolean {
       break;
     }
     case "RunError":
-      settle(t, run, env, { status: "error", message: str(e.message) ?? str(e.code) });
+      // Stopped on purpose is no error, and does not read as one.
+      settle(t, run, env, { status: e.reason === "cancelled" ? "stopped" : "error", message: str(e.message) ?? str(e.code) });
       break;
     case "SubagentStarted":
       upsert(t, "subagent", str(e.subagent_run_id) ?? `seq${env.seq}`, env, { name: str(e.name), status: "running" });
@@ -467,6 +499,14 @@ export function apply(t: Transcript, env: Envelope): boolean {
       if (e.name === "repo_clone_failed") upsert(t, "note", `clone:${repo}`, env, { text: `Laelaps couldn't clone ${repo}, so it isn't in this workspace: ${str(value.reason) ?? "unknown error"}`, status: "error" });
       if (e.name === "pr_failed") upsert(t, "note", `pr:${repo}:${env.seq}`, env, { text: prFailedText(repo, value), status: "error", ...(str(value.code) ? { code: str(value.code) } : {}) });
       // M1A-018c: the agent asked something Laelaps could not read; its step got a no.
+      // Piece 34: the agent took a message in the middle of its work; it stands where it was read.
+      if (e.name === "steer_delivered") {
+        const key = str(value.message_id) ?? `seq${env.seq}`;
+        const at = { ...env, task_id: str(value.task_id) ?? env.task_id };
+        // Without words it is one this page has already.
+        const words = textOf(value.parts, "anywhere");
+        if (words || !t.items.some((item) => item.id === `user:${key}`)) upsert(t, "user", key, at, { text: words, during: true });
+      }
       if (e.name === "question_withdrawn") {
         upsert(t, "note", `withdrawn:${env.seq}`, env, {
           text: "Nobody answered in time, so the agent took it as a no and went on.",
@@ -498,12 +538,15 @@ export function apply(t: Transcript, env: Envelope): boolean {
 export type Changed = { path: string; diffs: Diff[]; added: number; removed: number };
 
 /** The transcript as it is drawn: a message, an answer or a failure is its own block; the steps
- * between them fold into one; a turn's changed files come after its last answer. */
+ * between them fold into one; a turn's plan and changed files come after its last answer. */
 export type Block =
   | { id: string; kind: "item"; item: Item }
   | { id: string; kind: "steps"; items: Item[] }
+  | { id: string; kind: "plan"; points: PlanPoint[] }
   | { id: string; kind: "changed"; files: Changed[] };
 
+/** A message that starts a turn, not one the agent took while it worked. */
+const starts = (item: Item) => item.kind === "user" && !item.during;
 const isStep = (item: Item) => item.kind === "tool" || item.kind === "reasoning" || item.kind === "subagent";
 const going = (status: string | undefined) => status === "in_progress" || status === "pending" || status === "running";
 
@@ -534,18 +577,41 @@ export function changedFiles(items: Item[]): Changed[] {
 
 /** The step going on now, if any: the last tool call of the run, still open. */
 export function currentStep(items: Item[]): Item | null {
-  const last = [...items].reverse().find((item) => item.kind === "tool" || item.kind === "user" || item.kind === "text");
+  const last = [...items].reverse().find((item) => item.kind === "tool" || starts(item) || item.kind === "text");
   return last?.kind === "tool" && going(last.status) ? last : null;
 }
 
-/** The items as blocks. `live`: a run is going on, so its current step is drawn by itself (the
- * screen puts it last) and is left out here. */
+/** The plan of the turn that is going on, if it has one. */
+export function currentPlan(items: Item[]): PlanPoint[] | null {
+  const last = items.filter((item) => starts(item) || (item.kind === "plan" && (item.plan ?? []).length > 0)).at(-1);
+  return last?.plan ?? null;
+}
+
+/** "Plan: 2 of 5 done", "Plan: all 5 done". */
+export function planLine(points: PlanPoint[]): string {
+  const done = points.filter((point) => point.status === "completed").length;
+  return done === points.length ? `Plan: ${done === 1 ? "done" : `all ${done} done`}` : `Plan: ${done} of ${points.length} done`;
+}
+
+/** The points of a long plan to show: around the one it is at, and how many are left out before and after. */
+export function planWindow(points: PlanPoint[], max = 8): { before: number; shown: PlanPoint[]; after: number } {
+  if (points.length <= max) return { before: 0, shown: points, after: 0 };
+  const now = points.findIndex((point) => point.status !== "completed");
+  const from = Math.max(0, Math.min((now < 0 ? points.length : now) - 2, points.length - max));
+  return { before: from, shown: points.slice(from, from + max), after: points.length - from - max };
+}
+
+/** The items as blocks. `live`: a run is going on, so its current step and its plan are drawn by
+ * themselves (the screen puts them last) and are left out here. */
 export function blocks(items: Item[], live: boolean): Block[] {
   const out: Block[] = [];
   const now = live ? currentStep(items) : null;
+  const planned = live ? currentPlan(items) : null;
   let turn: Item[] = [];
   let turnId = "start";
   const endTurn = () => {
+    const points = turn.filter((item) => item.kind === "plan").at(-1)?.plan ?? [];
+    if (points.length > 0 && points !== planned) out.push({ id: `plan:${turnId}`, kind: "plan", points });
     const files = changedFiles(turn);
     if (files.length > 0) out.push({ id: `changed:${turnId}`, kind: "changed", files });
     turn = [];
@@ -555,7 +621,7 @@ export function blocks(items: Item[], live: boolean): Block[] {
       turn.push(item);
       continue;
     }
-    if (item.kind === "user") {
+    if (starts(item)) {
       endTurn();
       turnId = item.key;
     }
@@ -568,8 +634,9 @@ export function blocks(items: Item[], live: boolean): Block[] {
     }
     // An open question is asked where a message is typed, not here; a run shows only its end.
     if (item.kind === "interrupt" && !item.outcome) continue;
-    if (item.kind === "run" && item.status !== "finished" && item.status !== "error") continue;
+    if (item.kind === "run" && !["finished", "stopped", "error"].includes(item.status ?? "")) continue;
     if (item.kind === "text" && !item.text) continue;
+    if (item.kind === "plan") continue;
     out.push({ id: item.id, kind: "item", item });
   }
   endTurn();
@@ -636,6 +703,7 @@ export function stepWords(item: Item): { verb: string; what: string } {
   const now = going(item.status);
   const idea = ideaTool(item);
   if (idea) return { verb: now ? idea.now : idea.done, what: idea.what };
+  if (item.title?.startsWith("subagent: ") && !commandOf(item)) return { verb: "Helper", what: item.title.slice("subagent: ".length) };
   const command = commandOf(item);
   const path = item.paths?.[0] ?? item.diffs?.[0]?.path;
   const kind = item.toolKind ?? (command ? "execute" : "");
@@ -650,6 +718,19 @@ export function stepWords(item: Item): { verb: string; what: string } {
  * words go under it, whole. */
 export function failureOf(item: Pick<Item, "message">, agent: string): { title: string; meaning: string; signin: boolean } {
   const said = item.message ?? "";
+  if (/\b(token|context|input)[ -](budget|window|limit)\b|budget exceeded|(prompt|input|conversation|context) (is )?too long/i.test(said)) {
+    return { title: "This conversation is too long to go on", meaning: "What it did so far is kept. Start a new conversation to go on.", signin: false };
+  }
+  if (/credit balance|extra usage|billing/i.test(said)) {
+    return { title: "The plan has no usage left", meaning: "It stopped here. Add usage on the account it runs on, or ask again when the plan's limit starts over. Your message is saved.", signin: false };
+  }
+  if (/organi[sz]ation has disabled|permission_error|\b403\b/i.test(said) && !/revoked|expired/i.test(said)) {
+    return { title: `${agent || "The agent"}'s account isn't allowed to do this`, meaning: "The account it is signed in with was refused. Whoever runs that account can allow it. Your message is saved.", signin: false };
+  }
+  // On a person's own computer it signs in there: nothing here can do it.
+  if (/not signed in|\/auth\b/i.test(said)) {
+    return { title: `${agent || "The agent"} isn't signed in`, meaning: "It stopped before it could go on. On your own computer, open teumi in a terminal, type /auth and sign in, then ask again. Your message is saved.", signin: true };
+  }
   if (/authentication|unauthori[sz]ed|oauth|not logged in|log ?in again|sign ?in again|invalid.{0,12}(api|x-api).?key|\b401\b/i.test(said)) {
     return { title: `${agent || "The agent"} isn't signed in any more`, meaning: "It stopped before it could go on. Your message is saved.", signin: true };
   }
@@ -689,10 +770,11 @@ export function outcomeOf(item: Pick<Item, "outcome" | "options">): string {
   return "Answered";
 }
 
-/** A run's end in a line: "Worked for 85s", "Paused · waiting for you", "Failed: …". */
+/** A run's end in a line: "Worked for 85s", "Paused · waiting for you", "Stopped. …", "Failed: …". */
 export function footerOf(item: Item): string {
   if (item.status === "running") return "Working…";
   if (item.status === "interrupted") return "Paused · waiting for you";
+  if (item.status === "stopped") return "Stopped. What it did until then is kept.";
   if (item.status === "error") return `Failed: ${item.message ?? "error"}`;
   const took = workedFor(item);
   return took ? `Worked for ${took}` : "Done";
@@ -718,6 +800,8 @@ export function lineOf(item: Item): string | null {
       return `Subagent ${item.name ?? item.key}: ${item.status ?? ""}`;
     case "note":
       return item.text ?? null;
+    case "plan":
+      return item.plan?.length ? planLine(item.plan) : null;
     default:
       return null;
   }

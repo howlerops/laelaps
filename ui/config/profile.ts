@@ -16,16 +16,16 @@
 // the app. A theme nsh cannot read keeps the theme shown (setTheme's TypeError); one whose focus
 // ring or text would not show on its surfaces is refused here too.
 //
-// Appearance chosen in the app (Settings, the palette) wins over the profile's until a new version
-// of the profile arrives that names an appearance: the choice is stored with the profile version it
-// was made over.
+// Appearance and view chosen in the app (Settings, the palette) win over the profile's until a new
+// version of the profile arrives that names them: the choice is stored with the profile version it
+// was made over. The view goes into the hub's copy too, so that it is the same on every device.
 
 import { announce, effect, platform, signal, Storage, token, untracked, UrlScheme } from "nsh";
 import { toast } from "../components";
 import { ApiError, hub, newId, request, session } from "../hub";
 import { enqueue, flushOutbox } from "../outbox";
 import { route, threads, titleOf } from "../store";
-import { type Appearance, type CommandId, defaultSettings, type HomeGroupId, type Keys, type Layout, type RowField, type SessionMetaField, type Settings, type SidebarSectionId } from "./defaults";
+import { type Appearance, type CommandId, defaultSettings, type Detail, type HomeGroupId, type Keys, type Layout, type RowField, type SessionMetaField, type Settings, type SidebarSectionId } from "./defaults";
 import { assemble, type Bundle, findFolder, localHost, watchFolder } from "./folder";
 import { startMods, stopMods } from "./mods";
 import { applyKeys, applyLayout, applySettings, applyTheme, ownCommands, type ThemeOverrides, settings } from "./ui";
@@ -91,6 +91,7 @@ export function settingsOf(raw: unknown): Settings {
   }
   if (s.sounds !== undefined) out.sounds = typeof s.sounds === "boolean" ? s.sounds : fail("settings.sounds must be true or false");
   if (s.times !== undefined) out.times = oneOf(s.times, ["relative", "absolute"] as const, "settings.times");
+  if (s.view !== undefined) out.view = oneOf(s.view, ["full", "focused"] as const, "settings.view");
   return out;
 }
 
@@ -297,7 +298,7 @@ export function applyProfile(raw: unknown, where = "your UI profile"): string[] 
   const p = (raw ?? {}) as Json;
   const s = layer("settings.json", () => settingsOf(p.settings), defaultSettings);
   profileSettings = s;
-  applySettings({ ...s, appearance: appearanceOver(s) });
+  applySettings({ ...s, appearance: appearances.over(s), view: views.over(s) });
 
   // Theme: the built-in one, or the one settings name, with the type scale.
   layer(
@@ -339,51 +340,98 @@ const report = (problems: string[]) => {
   for (const problem of problems) toast(`Skipped ${problem}`);
 };
 
-// ---- the in-app appearance -----------------------------------------------------------------------
+// ---- what is chosen in the app -----------------------------------------------------------------------
 
-const APPEARANCE_KEY = "sm.appearance";
-/** The appearance chosen in the app, and the profile version (etag) it was chosen over. */
-let chosen: { appearance: Appearance; over: string | null } | null = null;
-
-function appearanceOver(s: Settings): Appearance {
-  if (!chosen) return s.appearance;
-  const current = profileInfo()?.etag ?? null;
-  return chosen.over === current || !profileNamesAppearance ? chosen.appearance : s.appearance;
-}
-let profileNamesAppearance = false;
-
-async function readChosen(): Promise<void> {
-  try {
-    const raw = await Storage.getItem(APPEARANCE_KEY);
-    if (raw === "system" || raw === "dark" || raw === "light") chosen = { appearance: raw, over: null };
-    else {
-      const parsed = JSON.parse(raw ?? "null");
-      chosen = parsed && ["system", "dark", "light"].includes(parsed.appearance) ? { appearance: parsed.appearance, over: parsed.over ?? null } : null;
+/** Something chosen in the app that a profile can say too. It is kept on the device with the profile
+ * version (etag) it was chosen over, and wins until a new version names it. */
+function choice<K extends "appearance" | "view">(name: K, key: string, all: readonly Settings[K][]) {
+  let chosen: { value: Settings[K]; over: string | null } | null = null;
+  let named = false;
+  const keep = async (): Promise<void> => {
+    try {
+      await Storage.setItem(key, JSON.stringify({ [name]: chosen!.value, over: chosen!.over }));
+    } catch {
+      // kept while the app runs
     }
-  } catch {
-    chosen = null;
-  }
+  };
+  return {
+    over: (s: Settings): Settings[K] => (chosen && (chosen.over === (profileInfo()?.etag ?? null) || !named) ? chosen.value : s[name]),
+    /** Somebody said which: here, or in the profile. */
+    said: () => !!chosen || named,
+    async read(): Promise<void> {
+      try {
+        const raw = await Storage.getItem(key);
+        const kept = (all as readonly unknown[]).includes(raw) ? { [name]: raw } : JSON.parse(raw ?? "null");
+        chosen = kept && all.includes(kept[name]) ? { value: kept[name], over: kept.over ?? null } : null;
+      } catch {
+        chosen = null;
+      }
+    },
+    async set(value: Settings[K]): Promise<void> {
+      chosen = { value, over: profileInfo()?.etag ?? null };
+      applySettings({ ...settings(), [name]: value });
+      await keep();
+    },
+    /** The version it was chosen over is `etag` now, and only something else in it changed. */
+    carry(etag: string): void {
+      if (!chosen || chosen.over !== (profileInfo()?.etag ?? null)) return;
+      chosen = { ...chosen, over: etag };
+      void keep();
+    },
+    /** Somebody else signs in here next. */
+    forget(): void {
+      chosen = null;
+      named = false;
+      void Storage.removeItem(key).catch(() => {});
+    },
+    /** A new profile version arrived: it decides again if it names this. */
+    newVersion(raw: unknown, etag: string | null): void {
+      named = isObject(raw) && isObject(raw.settings) && raw.settings[name] !== undefined;
+      // A choice made over this very version (the cached one at launch) stands.
+      if (named && chosen && chosen.over !== etag) {
+        chosen = null;
+        void Storage.removeItem(key).catch(() => {});
+      }
+    },
+  };
 }
+
+const appearances = choice("appearance", "sm.appearance", ["system", "dark", "light"]);
+const views = choice("view", "laelaps.view", ["full", "focused"]);
+const choices = [appearances, views];
 
 /** Settings' System / Dark / Light and the palette: wins over the profile until its next version. */
-export async function setAppearance(appearance: Appearance): Promise<void> {
-  chosen = { appearance, over: profileInfo()?.etag ?? null };
-  applySettings({ ...settings(), appearance });
-  try {
-    await Storage.setItem(APPEARANCE_KEY, JSON.stringify(chosen));
-  } catch {
-    // kept while the app runs
-  }
-}
+export const setAppearance = (appearance: Appearance): Promise<void> => appearances.set(appearance);
 
-/** A new profile version arrived: it decides the appearance again if it names one. */
-function newVersion(raw: unknown, etag: string | null): void {
-  const named = isObject(raw) && isObject(raw.settings) && raw.settings.appearance !== undefined;
-  profileNamesAppearance = named;
-  // A choice made over this very version (the cached one at launch) stands.
-  if (named && chosen && chosen.over !== etag) {
-    chosen = null;
-    void Storage.removeItem(APPEARANCE_KEY).catch(() => {});
+/** Whether anybody said yet how much to show. */
+export const viewSaid = () => views.said();
+
+/** Focused or Full (IDEA-028). It holds here at once, and goes into the person's profile, so that their other
+ * devices have it too; a local UI folder has its own settings.json for that. */
+export async function setView(view: Detail): Promise<void> {
+  await views.set(view);
+  if (safeMode() || profileInfo()?.source === "folder") return;
+  const failed = () => toast("Kept on this device. Your other devices keep what they show.");
+  // Without a version here there may still be one on the hub, which must not be written over unseen.
+  if (!profileInfo()) {
+    if ((await refreshProfile()) === "unknown") return void failed();
+    await views.set(view);
+  }
+  for (const last of [false, true]) {
+    const over = profileInfo();
+    const own = isObject(stored) ? stored : { version: 1 };
+    const profile = { ...own, settings: { ...(isObject(own.settings) ? own.settings : {}), view } };
+    try {
+      const put = await request<Omit<Cached, "profile">>("PUT", "/v1/ui/profile", { body: profile, ifMatch: over?.etag });
+      for (const each of choices) each.carry(put.etag);
+      await took({ ...put, profile }, true);
+      return;
+    } catch (error) {
+      // Another device changed it meanwhile: once more, over what it is now.
+      if (last || !(error instanceof ApiError) || error.status !== 412) return void failed();
+      await refreshProfile();
+      await views.set(view);
+    }
   }
 }
 
@@ -394,10 +442,13 @@ type Cached = { profile: unknown; version: number; updated_at_ms: number; etag: 
 
 let stopWatch: (() => void) | null = null;
 let announced = "";
+/** The profile that is applied, as it came. */
+let stored: unknown = null;
 
 function applyFrom(raw: unknown, info: ProfileInfo | null, quiet: boolean): void {
   const changed = (info?.etag ?? "") !== (profileInfo()?.etag ?? "");
-  if (changed) newVersion(raw, info?.etag ?? null);
+  if (changed) for (const each of choices) each.newVersion(raw, info?.etag ?? null);
+  stored = raw;
   profileInfo.set(info);
   const problems = applyProfile(raw, info?.source === "folder" ? "the UI folder" : "your UI profile");
   report(problems);
@@ -434,7 +485,7 @@ function applyBundle(bundle: Bundle, path: string, quiet: boolean): void {
 /** At launch, before anything is drawn from the network: safe mode, else the local folder (local
  * hosts), else the profile cached from the hub. */
 export async function loadUi(checkSafe = true): Promise<void> {
-  await readChosen();
+  await Promise.all(choices.map((each) => each.read()));
   if (checkSafe && safeRequested()) {
     // Safe mode: no profile and no mods.
     safeMode.set(true);
@@ -478,12 +529,12 @@ export async function loadUi(checkSafe = true): Promise<void> {
 }
 
 /** The hub's copy, if it changed: `GET /v1/ui/profile` with `If-None-Match`. A 304 changes
- * nothing; a 404 means the defaults; a failure keeps what is shown. */
-export async function refreshProfile(): Promise<void> {
-  if (safeMode() || profileInfo()?.source === "folder") return;
+ * nothing; a 404 means the defaults; a failure keeps what is shown, and what the hub has is "unknown". */
+export async function refreshProfile(): Promise<"known" | "unknown"> {
+  if (safeMode() || profileInfo()?.source === "folder") return "unknown";
   const base = hub();
   const token = session()?.token;
-  if (!base || !token) return;
+  if (!base || !token) return "unknown";
   const current = profileInfo();
   const headers: Record<string, string> = { authorization: `Bearer ${token}`, accept: "application/json" };
   if (current?.source === "hub") headers["if-none-match"] = `"${current.etag}"`;
@@ -491,23 +542,29 @@ export async function refreshProfile(): Promise<void> {
   try {
     reply = await fetch(`${base}/v1/ui/profile`, { headers });
   } catch {
-    return;
+    return "unknown";
   }
-  if (reply.status === 304) return;
+  if (reply.status === 304) return "known";
   if (reply.status === 404) {
     await Storage.removeItem(CACHE_KEY).catch(() => {});
     if (current) applyFrom(null, null, true);
-    return;
+    return "known";
   }
-  if (!reply.ok) return;
+  if (!reply.ok) return "unknown";
   let body: Cached;
   try {
     body = (await reply.json()) as Cached;
   } catch {
-    return;
+    return "unknown";
   }
-  if (!body || typeof body.etag !== "string" || (current?.source === "hub" && current.etag === body.etag)) return;
-  applyFrom(body.profile, { source: "hub", version: body.version, updatedAt: body.updated_at_ms, etag: body.etag }, false);
+  if (!body || typeof body.etag !== "string") return "unknown";
+  if (current?.source !== "hub" || current.etag !== body.etag) await took(body, false);
+  return "known";
+}
+
+/** This is the hub's copy now. */
+async function took(body: Cached, quiet: boolean): Promise<void> {
+  applyFrom(body.profile, { source: "hub", version: body.version, updatedAt: body.updated_at_ms, etag: body.etag }, quiet);
   try {
     await Storage.setItem(CACHE_KEY, JSON.stringify(body));
   } catch {
@@ -550,6 +607,7 @@ export async function resetProfile(): Promise<boolean> {
 
 /** Signed out: the next person starts from the defaults. */
 export async function forgetProfile(): Promise<void> {
+  views.forget();
   await Storage.removeItem(CACHE_KEY).catch(() => {});
   if (profileInfo()?.source === "hub") applyFrom(null, null, true);
 }

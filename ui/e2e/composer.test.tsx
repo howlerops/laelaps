@@ -2,7 +2,7 @@
 // meanwhile waits behind it as a queued chip that Remove takes off the hub's queue, and Stop
 // cancels the running task.
 import { expect, open, test } from "nsh/test";
-import { addHostedThread, appendEvent, example, machine as sharedMachine, sendPrompt, session, storage, tall, unique } from "./hubapi";
+import { addHostedThread, appendEvent, example, machine as sharedMachine, owner, sendPrompt, session, storage, tall, unique } from "./hubapi";
 
 const APP = "../App.tsx";
 
@@ -33,6 +33,29 @@ test("a message sent while a task runs waits as a queued chip that Remove takes 
   await app.waitFor(`label:Queued: ${text}`, { state: "gone", timeout: 15000 });
   const removal = (await app.requests()).find((r) => r.method === "DELETE" && r.url.endsWith(`/pending/${queuedTask}`));
   expect(removal !== undefined).toBe(true);
+});
+
+test("a waiting message the agent takes stands in the conversation once, and leaves the queue", async () => {
+  const { app, thread, task } = await runningThread();
+  const text = unique("use tabs");
+  await app.type("id:composer", text);
+  await app.press("id:send");
+  await app.waitFor(`label:Queued: ${text}`, { timeout: 15000 });
+  const body = JSON.parse((await app.requests()).find((r) => r.method === "POST" && r.url.endsWith("/prompts"))?.body ?? "{}");
+  expect((await owner("POST", `/v1/threads/${thread}/pending/${body.task_id}/now`)).status).toBe(202);
+  await app.waitFor(`label:On its way: ${text}`, { timeout: 15000 });
+  expect(app.shows(`id:remove-${body.task_id}`)).toBe(false);
+  await appendEvent(thread, {
+    ...example("RunStarted", {}),
+    task_id: null,
+    run_id: null,
+    event: { type: "Custom", name: "steer_delivered", value: { task_id: task, message_id: body.message_id, parts: body.parts, author: { kind: "user", id: "usr_1" } } },
+  });
+  await app.waitFor(`id:msg-${body.message_id}`, { timeout: 15000 });
+  await app.waitFor(`label:On its way: ${text}`, { state: "gone", timeout: 15000 });
+  // Its run goes on, and the line under the box went with the wait.
+  await app.waitFor("id:working");
+  expect(app.shows("text:Queued (1 ahead).")).toBe(false);
 });
 
 test("Stop cancels the running task", async () => {

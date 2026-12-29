@@ -791,6 +791,7 @@ pub struct Presence {
 ///   `value` `{task_id, turn, label, message}`.
 /// - [`Custom::STEER_DELIVERED`]: the agent took a message in the middle of a task, with `value`
 ///   `{task_id, message_id, parts, author}`.
+/// - [`Custom::STEER_REFUSED`]: it did not take one, with `value` `{task_id, command, code}`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Custom {
     pub name: String,
@@ -837,6 +838,9 @@ impl Custom {
     /// The agent has a message that a `steer` command carried to it while it worked (tunnel.md
     /// §3.5). Said once, before the end of the task, and never with a `command_result`.
     pub const STEER_DELIVERED: &'static str = "steer_delivered";
+    /// A `steer` command was refused or never reached its machine: the message waits for its turn.
+    /// The hub says it, never a runner.
+    pub const STEER_REFUSED: &'static str = "steer_refused";
 }
 
 /// Machine presence as clients see it.

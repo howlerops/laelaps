@@ -1479,6 +1479,42 @@ fn an_unknown_thread_tells_the_thread_its_session_is_lost_and_fails_nothing() {
     assert_eq!(lost["event"]["value"]["task_id"], "tk_1");
 }
 
+#[test]
+fn a_refused_steer_ends_no_task_and_tells_the_thread_which_message_still_waits() {
+    let world = new_world();
+    let mut runner = Runner::new();
+    let conn = world.connect(&mut runner, NOW);
+    let mut steer = prompt(1);
+    steer.command = Command::Steer {
+        thread_id: THREAD.to_owned(),
+        task_id: "tk_1".to_owned(),
+        message_id: "msg_2".to_owned(),
+        parts: vec![ContentPart::Text {
+            text: "use tabs".to_owned(),
+        }],
+        author: author(),
+    };
+    world.push(&mut runner, vec![steer], false, NOW);
+    world.ack_down(conn, &mut runner, NOW);
+    let result = Frame::CommandResult {
+        seq: 1,
+        event_id: "evt_cr".to_owned(),
+        idempotency_key: "idk_1".to_owned(),
+        ok: false,
+        code: CommandErrorCode::Unsupported,
+        message: "the agent takes no message while it works".to_owned(),
+    };
+    world.frame(conn, &mut runner, &result, NOW);
+    assert_eq!(world.host.types(), ["Custom"]);
+    let appended = world.host.appended.borrow();
+    let refused = &appended.last().expect("the refusal").2;
+    assert_eq!(refused["event"]["name"], "steer_refused");
+    assert_eq!(
+        refused["event"]["value"],
+        json!({ "task_id": "tk_1", "command": "idk_1", "code": "unsupported" })
+    );
+}
+
 /// The wake trace's rows in the fake host: `(action, detail)` of the `machine.*` and `task.*`
 /// entries.
 fn traced(world: &World) -> Vec<(String, Value)> {

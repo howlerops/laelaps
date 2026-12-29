@@ -10,10 +10,11 @@ import { ApiError, newId, request, session } from "./hub";
 const KEY = "sm.outbox";
 export const RETRY_MS = 5000;
 
-export type Prompt = { task_id: string; message_id: string; parts: unknown[] };
+/** `now`: while the agent works, it gets the words at its next step, not after its turn. */
+export type Prompt = { task_id: string; message_id: string; parts: unknown[]; now?: boolean };
 export type Entry = { key: string; thread_id: string; body: Prompt; preview: string; queued_at: string; error?: string };
 /** What a send of one entry came to: sent (the hub's reply), still waiting, or refused for good. */
-export type Outcome = { state: "sent"; reply: { status?: string; position?: number } | null } | { state: "waiting" } | { state: "failed"; status: number };
+export type Outcome = { state: "sent"; reply: { status?: string; position?: number; sending?: boolean } | null } | { state: "waiting" } | { state: "failed"; status: number };
 
 /** The queued prompts, oldest first. */
 export const outbox = signal<Entry[]>([]);
@@ -81,7 +82,7 @@ export function flushOutbox(): Promise<Map<string, Outcome>> {
       for (const entry of outbox()) {
         if (entry.error) continue;
         try {
-          const reply = await request<{ status?: string; position?: number }>(
+          const reply = await request<{ status?: string; position?: number; sending?: boolean }>(
             "POST",
             `/v1/threads/${encodeURIComponent(entry.thread_id)}/prompts`,
             { body: entry.body, key: entry.key },

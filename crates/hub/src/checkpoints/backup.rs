@@ -488,6 +488,27 @@ async fn load(
         .next())
 }
 
+/// The newest checkpoint of `workspace_id`'s /workspace, named or not (Dec 29): what a wake of a
+/// container that stopped on its own restores. `None` when there is none, or it cannot be read.
+pub async fn newest(
+    db: &impl Db,
+    org_id: &str,
+    workspace_id: &str,
+) -> Option<crate::workspace_do::NewestCheckpoint> {
+    let rows = db
+        .query(
+            "SELECT handle, created_at FROM checkpoints WHERE org_id = ? AND workspace_id = ? \
+             ORDER BY created_at DESC, rowid DESC LIMIT 1",
+            &[org_id.into(), workspace_id.into()],
+        )
+        .await
+        .ok()?;
+    let row = rows.first()?;
+    let handle = handle_of(row).ok()?;
+    let at = text(row, "created_at").ok()?;
+    (handle.dir == WORKSPACE_DIR).then_some(crate::workspace_do::NewestCheckpoint { handle, at })
+}
+
 fn handle_of(row: &Row) -> Result<BackupHandle, ApiError> {
     let handle = text(row, "handle").map_err(db_failure)?;
     serde_json::from_str(&handle)

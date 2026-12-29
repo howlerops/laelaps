@@ -19,7 +19,9 @@ mod types;
 
 use std::fmt;
 
-pub use command::{Command, KNOWN_COMMAND_KINDS, ParsedCommand, parse_command_frame};
+pub use command::{
+    Command, KNOWN_COMMAND_KINDS, ParsedCommand, SessionConfigChange, parse_command_frame,
+};
 pub use dedupe::{DedupeWindow, Disposition, EVENT_ID_TTL_MS, IDEMPOTENCY_KEY_TTL_MS};
 pub use frame::{
     AUDIT_ACTIONS, AnswerStatus, Capabilities, CloseCode, CommandErrorCode, ConnectFrom,

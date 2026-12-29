@@ -44,6 +44,10 @@ use crate::tasks::index::{
 };
 use crate::tasks::title::derive_title;
 
+#[path = "picked.rs"]
+mod picked;
+#[path = "steer.rs"]
+mod steer;
 #[path = "subagents.rs"]
 mod subagents;
 pub use subagents::{CreateChildBody, DelegateBody};
@@ -604,7 +608,11 @@ impl<S: ThreadStore> ThreadCore<S> {
             return Err(error);
         }
         self.outbox.push(envelope.clone());
+        if let Event::Custom(custom) = &envelope.event {
+            self.observe_steer(custom, now_ms)?;
+        }
         if ends_task(&envelope.event) {
+            self.end_offers(now_ms)?;
             self.start_next_pending(now_ms)?;
         }
         Ok(envelope)
@@ -1954,6 +1962,14 @@ impl<S: ThreadStore> ThreadCore<S> {
                 format!("task {task_id} already started; cancel it instead"),
             ));
         }
+        if self.is_offered(task_id)? {
+            // The agent may be reading it.
+            return Err(ApiError::new(
+                409,
+                "being_sent",
+                format!("task {task_id} is on its way to the agent"),
+            ));
+        }
         task.status = TaskStatus::Finished;
         task.cancel_requested = true;
         self.store.put_task(&task)?;
@@ -1981,7 +1997,7 @@ impl<S: ThreadStore> ThreadCore<S> {
         if let Some(command) = self.redispatch(task)? {
             self.store
                 .queue_command(&task.idempotency_key, &format_timestamp(now_ms), &command)?;
-            return Ok(());
+            return self.pick_again(now_ms);
         }
         let command = Command::Prompt {
             thread_id: self.thread_id.clone(),
@@ -2245,6 +2261,7 @@ impl<S: ThreadStore> ThreadCore<S> {
             .and_then(Value::as_str)
             .unwrap_or("default")
             .to_owned();
+        let permission_mode = self.mode_again(&permission_mode)?;
         self.store.put_meta(REDISPATCH_META, &json!(false))?;
         Ok(Some(Command::Dispatch {
             thread_id: self.thread_id.clone(),
@@ -2323,12 +2340,11 @@ impl<S: ThreadStore> ThreadCore<S> {
     }
 
     fn pending_entries(&self) -> Result<Vec<Value>, ApiError> {
-        Ok(self
-            .store
+        self.store
             .tasks_with_status(TaskStatus::Pending)?
             .iter()
-            .map(pending_entry)
-            .collect())
+            .map(|task| self.pending_entry(task))
+            .collect()
     }
 
     fn emit_pending_added(&mut self, task: &TaskRecord, now_ms: u64) -> Result<(), ApiError> {
@@ -2345,7 +2361,7 @@ impl<S: ThreadStore> ThreadCore<S> {
             }
             Some(state) => {
                 let patch = if state.get("pending_tasks").is_some_and(Value::is_array) {
-                    patch_add("/pending_tasks/-", pending_entry(task))
+                    patch_add("/pending_tasks/-", self.pending_entry(task)?)
                 } else {
                     patch_add("/pending_tasks", Value::Array(self.pending_entries()?))
                 };
@@ -2659,6 +2675,7 @@ impl<S: ThreadStore> ThreadCore<S> {
                 )));
             }
         }
+        let asked = body.clone();
         let config = match body.config {
             None => None,
             Some(change) => {
@@ -2697,6 +2714,7 @@ impl<S: ThreadStore> ThreadCore<S> {
         };
         self.store
             .queue_command(idempotency_key, &format_timestamp(now_ms), &command)?;
+        self.keep_pick(&asked)?;
         Ok(Reply::new(
             202,
             json!({ "thread_id": self.thread_id, "status": "queued" }),
@@ -2923,10 +2941,6 @@ fn preview_of(parts: &[ContentPart]) -> String {
             }
         })
         .unwrap_or_default()
-}
-
-fn pending_entry(task: &TaskRecord) -> Value {
-    json!({ "task_id": task.task_id, "preview": task.preview, "author": task.author })
 }
 
 fn patch_add(path: &str, value: Value) -> PatchOp {

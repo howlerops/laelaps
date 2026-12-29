@@ -19,8 +19,8 @@ use protocol::tunnel::{
     MAX_AUDIT_DETAIL_BYTES, MAX_FRAME_BYTES, NackCode, Outcome, PresenceState, parse_frame,
 };
 use protocol::turn_event::{
-    Envelope, MAX_ENVELOPE_BYTES, Presence, RunError, RunErrorReason, RunReason, RunStarted,
-    format_timestamp,
+    Custom, Envelope, MAX_ENVELOPE_BYTES, Presence, RunError, RunErrorReason, RunReason,
+    RunStarted, format_timestamp,
 };
 use serde_json::{Value, json};
 
@@ -1195,7 +1195,7 @@ where
 
 /// Ends the task of a `prompt` / `dispatch` command that never ran. A `RunError` is only valid
 /// inside a run (turn-event.md §5), so the task gets a run that starts and errors at once.
-/// `approval` and `cancel` have no task to fail.
+/// `approval` and `cancel` have no task to fail; a `steer` says that the message still waits.
 async fn fail_task<S, H>(
     core: &Core<S>,
     host: &H,
@@ -1208,11 +1208,37 @@ where
     S: MachineStore,
     H: ThreadHost,
 {
+    let ts = format_timestamp(now_ms);
+    if record.kind == "steer" {
+        // The task goes on; the message it did not take waits for its turn (threads::steer).
+        let value = json!({
+            "task_id": record.task_id,
+            "command": record.idempotency_key,
+            "code": code,
+        });
+        let refused = Envelope::new(
+            record.thread_id.clone(),
+            None,
+            None,
+            ts,
+            Custom {
+                name: Custom::STEER_REFUSED.to_owned(),
+                value: value.as_object().cloned().unwrap_or_default(),
+            },
+        );
+        let value = serde_json::to_value(&refused).unwrap_or(Value::Null);
+        let said = host
+            .append(record.host, &record.thread_id, None, &value)
+            .await;
+        return match said {
+            Err(error @ HostError::Unavailable(_)) => Err(error),
+            Ok(()) | Err(HostError::Rejected { .. }) => Ok(()),
+        };
+    }
     if !matches!(record.kind.as_str(), "prompt" | "dispatch") || record.task_id.is_empty() {
         return Ok(());
     }
     let machine_id = core.borrow().machine_id().to_owned();
-    let ts = format_timestamp(now_ms);
     let run_id = format!("run_failed_{}", record.task_id);
     let started = Envelope::new(
         record.thread_id.clone(),

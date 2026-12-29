@@ -354,6 +354,26 @@ test("deleting asks first: a wording, a talk, then the idea", async () => {
   await app.waitFor("id:ideas-empty");
 });
 
+test("focused: a thought shows the two ways on, and the rest behind More; Teumi's place says whether it can answer", async () => {
+  const at = hub({ title: "Inbox", body: "One." });
+  at.talks.push({ id: "it_1", title: "Call", body: "Hello.", chars: 6, by: BO, created_at_ms: 5 });
+  for (const n of [1, 2]) at.thoughts.push({ id: `ih_${n}`, talk_id: "it_1", talk_title: "Call", words: `Thought ${n}.`, by: ADA, created_at_ms: 6 });
+  const app = await start(at.network, "wide", { "laelaps.view": "focused" });
+  await toIdea(app);
+  await app.waitFor("id:thought-ask-ih_1");
+  await app.waitFor("id:thought-off-ih_1");
+  expect(app.shows("id:thought-delete-ih_1")).toBe(false);
+  await app.press("id:thought-more-ih_1");
+  await app.waitFor("id:thought-open-ih_1");
+  await app.waitFor("id:thought-delete-ih_1");
+  expect(app.shows("id:thought-delete-ih_2")).toBe(false);
+  // Commands still reach what is folded.
+  await app.keyboard.press("mod+k");
+  await app.waitFor("id:palette");
+  await app.type("label:Filter commands", "delete the thought");
+  await says(app, "Delete the thought “Thought 2.”");
+});
+
 for (const size of ["wide", "phone"] as const) {
   test(`${size}: thoughts show in the words they were said in; one is asked about, one deleted, all cleared`, async () => {
     const at = hub({ title: "Inbox", body: "One." });

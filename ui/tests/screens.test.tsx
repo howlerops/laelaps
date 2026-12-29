@@ -246,6 +246,13 @@ test("answers read as whole sentences, and an agent's own longer words are kept"
 test("a failure says what happened in plain words", () => {
   expect(failureOf({ message: "authentication_error: OAuth token has expired (401)" }, "Claude Code")).toMatchObject({ title: "Claude Code isn't signed in any more", signin: true });
   expect(failureOf({ message: "429 rate limit" }, "Teumi").title).toBe("The plan's limit is used up for now");
+  expect(failureOf({ message: "budget exceeded: assembled context is over 180000 tokens" }, "Teumi").title).toBe("This conversation is too long to go on");
+  expect(failureOf({ message: "Your credit balance is too low to access the Anthropic API." }, "Teumi").title).toBe("The plan has no usage left");
+  expect(failureOf({ message: "You are out of extra usage." }, "Teumi").title).toBe("The plan has no usage left");
+  expect(failureOf({ message: "permission_error: Your organization has disabled Claude subscription access. (403)" }, "Teumi")).toMatchObject({ title: "Teumi's account isn't allowed to do this", signin: false });
+  expect(failureOf({ message: "403 OAuth token has been revoked." }, "Teumi").signin).toBe(true);
+  expect(failureOf({ message: "not signed in: run `/auth` → Anthropic or set ANTHROPIC_API_KEY" }, "Teumi")).toMatchObject({ title: "Teumi isn't signed in", signin: true });
+  expect(failureOf({ message: "This would exceed the rate limit of 30,000 input tokens per minute (429)" }, "Teumi").title).toBe("The plan's limit is used up for now");
   expect(failureOf({ message: "boom" }, "Teumi")).toMatchObject({ title: "It stopped with an error", signin: false });
 });
 
