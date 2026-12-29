@@ -659,9 +659,17 @@ impl<I: IdSource> AcpTurnMapper<I> {
 
     // ---- internals ------------------------------------------------------------------------
 
-    /// Buffers `input` while the run is paused, otherwise processes it.
+    /// Buffers `input` while the run is paused, unless it tells of a session setting; otherwise
+    /// processes it.
     fn dispatch(&mut self, input: Input, ts: &str) -> Vec<Envelope> {
-        if let Some(task) = self.task.as_mut()
+        // The session's mode and options are the thread's, not the run's: a person who changes one
+        // while a question is open sees it change then, not after the answer.
+        let setting = matches!(&input, Input::Update { notification, .. } if matches!(
+            notification.update,
+            acp::SessionUpdate::CurrentModeUpdate(_) | acp::SessionUpdate::ConfigOptionUpdate(_)
+        ));
+        if !setting
+            && let Some(task) = self.task.as_mut()
             && matches!(task.phase, Phase::Paused { .. })
         {
             task.queue.push_back(Queued {

@@ -417,6 +417,44 @@ describe("a container that stops on its own (Dec 29)", () => {
     expect(port.backups.has(turn.id)).toBe(true);
   });
 
+  it("one lost before the DO kept track wakes with the hub's newest checkpoint, if newer than the sleep", async () => {
+    async function lostAfterSleep() {
+      const s = setup();
+      ok(await s.core.start({ image: IMG, sleepAfterMs: 30_000, env: SECRET }));
+      s.clock.now += 30_000;
+      await s.core.onAlarm(); // the last sleep, at 1_030_000
+      ok(await s.core.wake({ env: SECRET }));
+      const slept = new Map([...s.port.backups.values()].map((h) => [h.dir, h.id]));
+      // The hub's checkpoint, made outside this DO's record (as on the old code).
+      const hubs = { id: "bak-hub", dir: "/workspace", size: 1, sha256: "0".repeat(64), format: "tar+zstd/1" };
+      s.port.backups.set(hubs.id, hubs);
+      s.port.vanish();
+      s.clock.now += 60_000;
+      expect(ok(await s.core.status()).asleep).toBe(true);
+      s.port.restoredTo.clear();
+      return { ...s, slept, hubs };
+    }
+    // Newer than the sleep: it comes back in place of the sleep's /workspace, and stays the hub's.
+    const a = await lostAfterSleep();
+    ok(await a.core.wake({ env: SECRET, newestCheckpoint: { handle: a.hubs, at: new Date(1_040_000).toISOString() } }));
+    expect(a.port.restoredTo.has(a.hubs.id)).toBe(true);
+    expect(a.port.restoredTo.has(a.slept.get("/workspace") as string)).toBe(false);
+    a.clock.now += 30_000;
+    await a.core.onAlarm();
+    ok(await a.core.wake({ env: SECRET }));
+    ok(await a.core.stop());
+    expect(a.port.backups.has(a.hubs.id)).toBe(true);
+    // Older than the sleep: the sleep's /workspace stays.
+    const b = await lostAfterSleep();
+    ok(await b.core.wake({ env: SECRET, newestCheckpoint: { handle: b.hubs, at: new Date(1_020_000).toISOString() } }));
+    expect(b.port.restoredTo.has(b.hubs.id)).toBe(false);
+    expect(b.port.restoredTo.has(b.slept.get("/workspace") as string)).toBe(true);
+    // A malformed one is ignored.
+    const c = await lostAfterSleep();
+    ok(await c.core.wake({ env: SECRET, newestCheckpoint: { handle: {}, at: "never" } }));
+    expect(c.port.restoredTo.has(c.slept.get("/workspace") as string)).toBe(true);
+  });
+
   it("one that never slept wakes from its newest checkpoint alone", async () => {
     const { core, port } = setup();
     ok(await core.start({ image: IMG, sleepAfterMs: 30_000, env: SECRET }));

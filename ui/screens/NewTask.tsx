@@ -35,6 +35,7 @@ import {
 } from "../hub";
 import { branchChoices, filterRepos, findRepo, type GithubRepo, listBranches, repoLine, type RepoList } from "../repos";
 import { cloud, go } from "../store";
+import { focused } from "../config/ui";
 import { copyName, draft, draftProblem, formOf, launchError, makeRow, freeName, misplacedCommand, nameFrom, type RepoRow, setForm } from "./draft";
 import { AttachButtons, FileChips } from "./Files";
 import { launch } from "./Starting";
@@ -103,6 +104,9 @@ export function NewTask() {
   /** The line that is open ("repo-1", "agent"…): one at a time. */
   const opened = signal(rows()[0]?.repo() || noRepo() ? "" : `repo-${rows()[0]?.key}`);
   const toggle = (id: string) => opened.set(opened() === id ? "" : id);
+  /** Focused (IDEA-028) asks for the repo; who does the work, what pays and the rest open from one line. */
+  const more = signal(false);
+  const moreShown = () => !focused() || more();
 
   // ---- repos ----
   /** Loads the branches of the repo a row names, once per repo; the default goes in an empty
@@ -287,6 +291,7 @@ export function NewTask() {
     if (ready === "chatgpt") return "Your ChatGPT plan";
     return ready === "off" ? "Not signed in" : ready === "checking" ? "Checking…" : "Couldn't check";
   };
+  const moreLine = () => [agentLabel(agent()), paysWith(), noCredentialCheck() ? "no key check" : ""].filter(Boolean).join(", ");
   const missing = computed(() => (!onKey() && signinReady() === "off" ? needs().join(" ") : ""));
   const gateKind = (): SigninKind => (needs().includes("claude") ? "claude" : needs()[0]!);
   const hasRepo = () => rows().some((r) => r.repo().trim());
@@ -415,129 +420,135 @@ export function NewTask() {
               );
             }}
           </Each>
-          <Choice testID="row-agent" label="Agent" value={agentLabel(agent())} open={opened() === "agent"} onPress={() => toggle("agent")}>
-            <AgentPicker
-              testID="workspace-agent"
-              picked={agent()}
-              onPick={(id) => {
-                agent.set(id);
-                message.set("");
-                if (claudeKey() && takesClaudeKey(id) && keyRead() === "idle") void readKey();
-              }}
-            />
-          </Choice>
-          <Choice testID="row-pays" label="Pays with" value={paysWith()} open={opened() === "pays"} onPress={() => toggle("pays")}>
-            <If when={takesClaudeKey(agent())}>
-              <View testID="workspace-models" role="radiogroup" accessibilityLabel="Models" class="flex-row flex-wrap gap-2">
-                <Button
-                  testID="models-chatgpt"
-                  size="sm"
-                  label="Claude plan or ChatGPT"
-                  variant={onKey() ? "secondary" : "primary"}
-                  selected={!onKey()}
-                  onPress={() => chooseKey(false)}
-                />
-                <Button
-                  testID="models-claude-key"
-                  size="sm"
-                  label="Claude models with an API key (billed per use by Anthropic)"
-                  variant={onKey() ? "primary" : "secondary"}
-                  selected={onKey()}
-                  onPress={() => chooseKey(true)}
-                />
-              </View>
-            </If>
-            <If when={onKey()}>
-              <View testID="claude-key" class="gap-2">
-                <Text testID="claude-key-state" class={typeof keyRead() === "object" && !keySaved() ? "text-meta text-attention" : "text-meta text-muted-foreground"}>
-                  {claudeKeyLine(keyRead())}
-                </Text>
-                <If when={typeof keyRead() === "object" && (!keySaved() || keyReplacing())}>
-                  <View class="gap-2">
-                    <Input
-                      testID="claude-key-input"
-                      value={keyText()}
-                      onChange={(e: { value: string }) => keyText.set(e.value)}
-                      onSubmit={() => void saveKey()}
-                      masked
-                      autoComplete="off"
-                      autoCorrect={false}
-                      autoCapitalize="none"
-                      placeholder="sk-ant-api03-…"
-                      accessibilityLabel="Claude API key"
-                      class="h-9 max-wide:h-11 rounded-md border border-border bg-raised px-3 font-mono text-body max-wide:text-input text-foreground placeholder:text-muted-foreground focus:border-border-strong"
-                    />
-                    <View class="flex-row flex-wrap gap-2">
-                      <Button testID="claude-key-save" size="sm" variant="primary" label="Save key" busy={keySaving()} disabled={keySaving()} onPress={() => void saveKey()} />
-                      <If when={keyReplacing()}>
-                        <Button
-                          testID="claude-key-keep"
-                          size="sm"
-                          variant="ghost"
-                          label="Keep the saved key"
-                          onPress={() => {
-                            keyReplacing.set(false);
-                            keyText.set("");
-                            keyMessage.set("");
-                          }}
-                        />
-                      </If>
-                    </View>
-                  </View>
-                </If>
-                <If when={keySaved() && !keyReplacing()}>
-                  <Button testID="claude-key-replace" size="sm" variant="ghost" class="self-start" label="Replace the key" onPress={() => keyReplacing.set(true)} />
-                </If>
-                <If when={keyMessage()}>
-                  <Text testID="claude-key-message" class="text-meta text-destructive">
-                    {keyMessage()}
+          {/* Focused says what they come to in one line, and opens them from it. */}
+          <If when={!moreShown()}>
+            <Choice testID="row-more" label="More choices" value={moreLine()} open={false} onPress={() => more.set(true)} />
+          </If>
+          <If when={moreShown()}>
+            <Choice testID="row-agent" label="Agent" value={agentLabel(agent())} open={opened() === "agent"} onPress={() => toggle("agent")}>
+              <AgentPicker
+                testID="workspace-agent"
+                picked={agent()}
+                onPick={(id) => {
+                  agent.set(id);
+                  message.set("");
+                  if (claudeKey() && takesClaudeKey(id) && keyRead() === "idle") void readKey();
+                }}
+              />
+            </Choice>
+            <Choice testID="row-pays" label="Pays with" value={paysWith()} open={opened() === "pays"} onPress={() => toggle("pays")}>
+              <If when={takesClaudeKey(agent())}>
+                <View testID="workspace-models" role="radiogroup" accessibilityLabel="Models" class="flex-row flex-wrap gap-2">
+                  <Button
+                    testID="models-chatgpt"
+                    size="sm"
+                    label="Claude plan or ChatGPT"
+                    variant={onKey() ? "secondary" : "primary"}
+                    selected={!onKey()}
+                    onPress={() => chooseKey(false)}
+                  />
+                  <Button
+                    testID="models-claude-key"
+                    size="sm"
+                    label="Claude models with an API key (billed per use by Anthropic)"
+                    variant={onKey() ? "primary" : "secondary"}
+                    selected={onKey()}
+                    onPress={() => chooseKey(true)}
+                  />
+                </View>
+              </If>
+              <If when={onKey()}>
+                <View testID="claude-key" class="gap-2">
+                  <Text testID="claude-key-state" class={typeof keyRead() === "object" && !keySaved() ? "text-meta text-attention" : "text-meta text-muted-foreground"}>
+                    {claudeKeyLine(keyRead())}
                   </Text>
-                </If>
-                <Meta testID="claude-key-note">
-                  {`${agentLabel(agent())} runs Claude models on your Claude API key, billed per use by Anthropic. This never uses your Claude plan: Claude Code needs the Claude sign-in instead. A task on the key copies none of your sign-ins, and Claude Code's sign-in is off in it.`}
-                </Meta>
+                  <If when={typeof keyRead() === "object" && (!keySaved() || keyReplacing())}>
+                    <View class="gap-2">
+                      <Input
+                        testID="claude-key-input"
+                        value={keyText()}
+                        onChange={(e: { value: string }) => keyText.set(e.value)}
+                        onSubmit={() => void saveKey()}
+                        masked
+                        autoComplete="off"
+                        autoCorrect={false}
+                        autoCapitalize="none"
+                        placeholder="sk-ant-api03-…"
+                        accessibilityLabel="Claude API key"
+                        class="h-9 max-wide:h-11 rounded-md border border-border bg-raised px-3 font-mono text-body max-wide:text-input text-foreground placeholder:text-muted-foreground focus:border-border-strong"
+                      />
+                      <View class="flex-row flex-wrap gap-2">
+                        <Button testID="claude-key-save" size="sm" variant="primary" label="Save key" busy={keySaving()} disabled={keySaving()} onPress={() => void saveKey()} />
+                        <If when={keyReplacing()}>
+                          <Button
+                            testID="claude-key-keep"
+                            size="sm"
+                            variant="ghost"
+                            label="Keep the saved key"
+                            onPress={() => {
+                              keyReplacing.set(false);
+                              keyText.set("");
+                              keyMessage.set("");
+                            }}
+                          />
+                        </If>
+                      </View>
+                    </View>
+                  </If>
+                  <If when={keySaved() && !keyReplacing()}>
+                    <Button testID="claude-key-replace" size="sm" variant="ghost" class="self-start" label="Replace the key" onPress={() => keyReplacing.set(true)} />
+                  </If>
+                  <If when={keyMessage()}>
+                    <Text testID="claude-key-message" class="text-meta text-destructive">
+                      {keyMessage()}
+                    </Text>
+                  </If>
+                  <Meta testID="claude-key-note">
+                    {`${agentLabel(agent())} runs Claude models on your Claude API key, billed per use by Anthropic. This never uses your Claude plan: Claude Code needs the Claude sign-in instead. A task on the key copies none of your sign-ins, and Claude Code's sign-in is off in it.`}
+                  </Meta>
+                </View>
+              </If>
+              <If when={!onKey()}>
+                <SigninRows of={s} />
+              </If>
+            </Choice>
+            <Choice
+              testID="row-checks"
+              label="Key check"
+              value={noCredentialCheck() ? "Off" : "On"}
+              open={opened() === "checks"}
+              onPress={() => toggle("checks")}
+            >
+              <View testID="credential-check" role="radiogroup" accessibilityLabel="Key check" class="gap-2">
+                <Text class="text-meta text-muted-foreground">
+                  Laelaps refuses a commit or a push to GitHub that carries a key, a sign-in or a private file like .env. Changes to AGENTS.md and CLAUDE.md still wait for your yes either way.
+                </Text>
+                <View class="flex-row flex-wrap gap-2">
+                  <Button
+                    testID="credential-check-on"
+                    size="sm"
+                    label="Check commits and pushes"
+                    variant={noCredentialCheck() ? "secondary" : "primary"}
+                    selected={!noCredentialCheck()}
+                    onPress={() => noCredentialCheck.set(false)}
+                  />
+                  <Button
+                    testID="credential-check-off"
+                    size="sm"
+                    label="Don't check"
+                    variant={noCredentialCheck() ? "primary" : "secondary"}
+                    selected={noCredentialCheck()}
+                    onPress={() => noCredentialCheck.set(true)}
+                  />
+                </View>
               </View>
-            </If>
-            <If when={!onKey()}>
-              <SigninRows of={s} />
-            </If>
-          </Choice>
-          <Choice
-            testID="row-checks"
-            label="Key check"
-            value={noCredentialCheck() ? "Off" : "On"}
-            open={opened() === "checks"}
-            onPress={() => toggle("checks")}
-          >
-            <View testID="credential-check" role="radiogroup" accessibilityLabel="Key check" class="gap-2">
-              <Text class="text-meta text-muted-foreground">
-                Laelaps refuses a commit or a push to GitHub that carries a key, a sign-in or a private file like .env. Changes to AGENTS.md and CLAUDE.md still wait for your yes either way.
-              </Text>
-              <View class="flex-row flex-wrap gap-2">
-                <Button
-                  testID="credential-check-on"
-                  size="sm"
-                  label="Check commits and pushes"
-                  variant={noCredentialCheck() ? "secondary" : "primary"}
-                  selected={!noCredentialCheck()}
-                  onPress={() => noCredentialCheck.set(false)}
-                />
-                <Button
-                  testID="credential-check-off"
-                  size="sm"
-                  label="Don't check"
-                  variant={noCredentialCheck() ? "primary" : "secondary"}
-                  selected={noCredentialCheck()}
-                  onPress={() => noCredentialCheck.set(true)}
-                />
-              </View>
-            </View>
-          </Choice>
-          <Choice testID="row-name" label="Name" value={name() || "From your words"} open={opened() === "name"} onPress={() => toggle("name")}>
-            <Field testID="workspace-name" value={name()} onChange={(v) => name.set(v)} placeholder={prompt().trim() ? nameFrom(prompt()) : "pricing-page"} />
-          </Choice>
+            </Choice>
+            <Choice testID="row-name" label="Name" value={name() || "From your words"} open={opened() === "name"} onPress={() => toggle("name")}>
+              <Field testID="workspace-name" value={name()} onChange={(v) => name.set(v)} placeholder={prompt().trim() ? nameFrom(prompt()) : "pricing-page"} />
+            </Choice>
+          </If>
         </View>
-        <If when={hasRepo() && !ownRepos()}>
+        <If when={hasRepo() && !ownRepos() && moreShown()}>
           <Button
             testID="repo-add"
             size="sm"

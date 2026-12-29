@@ -23,6 +23,7 @@ pub struct Problem {
 pub const APPEARANCES: &[&str] = &["system", "dark", "light"];
 pub const DENSITIES: &[&str] = &["compact", "comfortable"];
 pub const TIMES: &[&str] = &["relative", "absolute"];
+pub const VIEWS: &[&str] = &["full", "focused"];
 pub const COMMAND_IDS: &[&str] = &[
     "palette",
     "search",
@@ -523,6 +524,7 @@ impl Checker {
                 "fontScale",
                 "sounds",
                 "times",
+                "view",
             ],
         ) else {
             return;
@@ -534,6 +536,7 @@ impl Checker {
                 "appearance" => self.enum_value(&at, value, "appearance", APPEARANCES),
                 "density" => self.enum_value(&at, value, "density", DENSITIES),
                 "times" => self.enum_value(&at, value, "times", TIMES),
+                "view" => self.enum_value(&at, value, "view", VIEWS),
                 "fontScale" => self.number_in(&at, value, "fontScale", 0.75, 1.5),
                 "sounds" => self.bool_value(&at, value, "sounds"),
                 "theme" | "layout" if !value.as_str().is_some_and(|s| is_slug(s, 39)) => {

@@ -1,6 +1,6 @@
 // What an idea offers next (ui/next.ts, IDEA-042), from what is on its page.
 import { expect, test } from "nsh/test";
-import { type Held, nextOf, SHORT } from "../next";
+import { type Held, nextOf, pressOf, SHORT } from "../next";
 
 const held = (now: Partial<Held>): Held => ({ body: "", talks: [], thoughts: 0, sketches: 0, detours: 0, ...now });
 const ids = (now: Partial<Held>) => nextOf(held(now)).steps.map((s) => s.id);
@@ -33,4 +33,10 @@ test("notes that nobody went through come before anything", () => {
 
 test("never more than three", () => {
   for (const body of ["", "a", "a".repeat(SHORT)]) for (const sketches of [0, 1]) expect(ids({ body, sketches }).length).toBeLessThan(4);
+});
+
+test("a press is known by its words, so that it can be asked again whole", () => {
+  expect(pressOf("Draft the page for me")).toEqual({ say: "Draft the page for me", start: true });
+  expect(pressOf("Suggest side thoughts")).toEqual({ say: "Suggest side thoughts", draft: "detours" });
+  expect(pressOf("Who is it for?")).toBe(null);
 });

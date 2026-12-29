@@ -54,6 +54,8 @@ export const ACTIONS = {
   "leave-file-out": { label: "Ask without the file", words: ["remove"] },
   "start-over": { label: "Start a new conversation", words: ["fresh", "clear"] },
   "ask-again": { label: "Ask it again in a new conversation", words: ["retry", "try again", "reconnect"] },
+  "ask-restart": { label: "Start the cloud computer and ask again", words: ["wake", "stuck", "not answering", "retry"] },
+  "ask-once-more": { label: "Have Teumi try once more", words: ["retry", "try again"] },
   "stop-teumi": { label: "Stop Teumi", words: ["cancel", "interrupt"] },
   "ask-in-cloud": { label: "Ask in the cloud", words: ["computer off", "phone"] },
   "answer-from": { label: "Have Teumi answer from", words: ["computer", "cloud", "place"] },
@@ -96,6 +98,7 @@ export const ACTIONS = {
   "ask-about-thought": { label: "Ask about", words: ["thought", "teumi"] },
   "open-thought": { label: "Open the notes of", words: ["thought", "where"] },
   "delete-thought": { label: "Delete the thought", words: ["remove"] },
+  "more-of-thought": { label: "Show everything you can do with", words: ["thought", "more"] },
   "all-thoughts": { label: "Show all or less of what stood out" },
   // the sentence that is chosen in a talk
   "hear-sentence": { label: { Play: "Play the chosen sentence", Pause: "Pause the recording" }, words: ["hear", "listen"] },
@@ -112,6 +115,9 @@ export const ACTIONS = {
   "send-again": { label: "Try again to send", words: ["retry", "upload"] },
   "stop-sending": { label: "Stop sending", words: ["remove", "upload", "cancel"] },
   // recording
+  talk: { label: "Talk to Teumi about this idea", words: ["voice", "speak", "microphone", "say", "dictate"], keys: "t" },
+  "keep-to-myself": { label: "Keep what I said, and send it to nobody", words: ["cancel", "stop", "talk"] },
+  "send-said": { label: "Send what I said to Teumi", words: ["retry", "talk"] },
   record: { label: "Record", words: ["talk", "voice", "microphone", "speak"] },
   "stop-recording": { label: "Stop recording" },
   "save-recording": { label: "Try again to save the recording", words: ["retry"] },

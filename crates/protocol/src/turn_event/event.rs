@@ -791,6 +791,7 @@ pub struct Presence {
 ///   `value` `{task_id, turn, label, message}`.
 /// - [`Custom::STEER_DELIVERED`]: the agent took a message in the middle of a task, with `value`
 ///   `{task_id, message_id, parts, author}`.
+/// - [`Custom::STEER_REFUSED`]: it did not take one, with `value` `{task_id, command, code}`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Custom {
     pub name: String,
@@ -808,6 +809,18 @@ impl Custom {
     /// The runner restarted while this task's run was open, so the run is lost (Dec 29): the hub
     /// ends it.
     pub const RUN_LOST: &'static str = "run_lost";
+    /// The hub saw the thread's machine start a new runner process (another `boot:` feature in
+    /// its hello), so whatever that machine had taken and not finished is lost (Dec 29). Written
+    /// by the hub with `value` `{machine_id}`.
+    pub const RUNNER_RESTARTED: &'static str = "runner_restarted";
+    /// The runner refused a message for this thread as unknown (`unknown_thread`): it came back
+    /// from an older backup, or none (Dec 29). Written by the hub with `value` `{task_id}`; the
+    /// thread sends that message again once, with the conversation as a note.
+    pub const SESSION_LOST: &'static str = "session_lost";
+    /// The hub sent a message again to a fresh session, with the earlier turns as a note for the
+    /// agent (Dec 29). `value`: `{task_id, turns, left_out}`: the turns the note holds, and how
+    /// many older ones it left out.
+    pub const MESSAGE_RESENT: &'static str = "message_resent";
     /// The agent asked the person something the runner could not read; the agent got an error,
     /// which it takes as a no (M1A-018c).
     pub const AGENT_REQUEST_UNREADABLE: &'static str = "agent_request_unreadable";
@@ -825,6 +838,9 @@ impl Custom {
     /// The agent has a message that a `steer` command carried to it while it worked (tunnel.md
     /// §3.5). Said once, before the end of the task, and never with a `command_result`.
     pub const STEER_DELIVERED: &'static str = "steer_delivered";
+    /// A `steer` command was refused or never reached its machine: the message waits for its turn.
+    /// The hub says it, never a runner.
+    pub const STEER_REFUSED: &'static str = "steer_refused";
 }
 
 /// Machine presence as clients see it.

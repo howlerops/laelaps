@@ -18,7 +18,7 @@ use crate::threads::ApiError;
 use crate::workspace_do::credential::{
     SandboxMachines, sandbox_machine_id, wake_runner, workspace_object,
 };
-use crate::workspace_do::{LoginKinds, WorkspaceControl};
+use crate::workspace_do::{LoginKinds, StatusRequest, WorkspaceControl, WorkspaceState};
 use crate::workspaces::create::{CLAUDE_CODE_PRESET, OPENAI_PRESET, create_with};
 use crate::workspaces::{Created, Limits, login, start, stop};
 
@@ -84,6 +84,8 @@ pub struct Wants {
     /// The machine of the workspace that a new one is to replace: its sign-in ended, or it is too
     /// old. Sent again once that is done, it replaces nothing.
     replaces: Option<String>,
+    /// It did not answer: one that is not connected is woken, or started over when it runs already.
+    restart: bool,
 }
 
 impl Wants {
@@ -95,6 +97,7 @@ impl Wants {
                 .get("replaces")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
+            restart: body.get("restart").and_then(Value::as_bool) == Some(true),
         })
     }
 }
@@ -121,6 +124,9 @@ pub struct Starter<'a, D, M, F> {
 
 /// A turn that is over for everybody, and still says that a start may have been cut off.
 const CUT_OFF: i64 = 1;
+
+/// How long one that was started has to connect before it may be started over.
+const SETTLED_MS: i64 = 60_000;
 
 fn starting() -> ApiError {
     ApiError::new(
@@ -179,7 +185,8 @@ where
         i64::try_from(self.now_ms).unwrap_or_default()
     }
 
-    /// Whether what is sent to its machine gets there, or wakes it.
+    /// Whether what is sent to its machine gets there, or wakes it. A container that stopped on its own
+    /// sleeps, by what its workspace says of it, and wakes the same way.
     async fn ready(&self, cloud: &Cloud, wants: &Wants, cut_off: bool) -> Result<bool, ApiError> {
         if !cloud.running || wants.replaces.as_ref() == Some(&cloud.machine_id) {
             return Ok(false);
@@ -188,10 +195,27 @@ where
         if cut_off && !self.there(cloud).await? {
             return Ok(false);
         }
-        let sql = "SELECT 1 AS n FROM machines WHERE id = ? AND revoked_at IS NULL";
+        let sql = "SELECT presence FROM machines WHERE id = ? AND revoked_at IS NULL";
         let machine = [cloud.machine_id.as_str().into()];
-        let there = self.db.query(sql, &machine).await.map_err(failed)?;
-        Ok(!there.is_empty())
+        let rows = self.db.query(sql, &machine).await.map_err(failed)?;
+        let Some(machine) = rows.first() else {
+            return Ok(false);
+        };
+        if !wants.restart || text(machine, "presence").map_err(failed)? == "online" {
+            return Ok(true);
+        }
+        // One that was started or woken just now is on its way: asked twice, it starts over once.
+        let recent = |at: i64| self.now() - at < SETTLED_MS;
+        if recent(cloud.since_ms) {
+            return Ok(true);
+        }
+        let workspace = self.workspace(&cloud.workspace_id);
+        let status = workspace.status(StatusRequest {}).await.map_err(|error| {
+            ApiError::new(error.code.http_status(), error.code.as_str(), error.message)
+        })?;
+        // Without a time it is waking right now.
+        let started = |at: Option<u64>| at.is_none_or(|at| recent(at as i64));
+        Ok(status.state == WorkspaceState::Running && started(status.started_at))
     }
 
     async fn there(&self, cloud: &Cloud) -> Result<bool, ApiError> {

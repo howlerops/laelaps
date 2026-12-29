@@ -163,6 +163,7 @@ pub async fn run(options: Options) -> Result<()> {
     if options.permission_mode != PermissionMode::Default {
         config.initial_mode = Some(options.permission_mode.as_str().to_owned());
     }
+    config.allowed_modes = options.permission_mode.allows();
     let (home, mcp_cwd) = (options.home.clone(), options.cwd.clone());
     config.mcp_provider =
         Some(McpProvider::new(

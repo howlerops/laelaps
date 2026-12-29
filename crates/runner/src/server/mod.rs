@@ -139,6 +139,28 @@ impl PermissionMode {
         }
     }
 
+    /// The session modes a remote command may put a running session in on a machine whose local
+    /// mode is `self`, by ACP id: `None` when that is every mode an agent has. `dontAsk` refuses
+    /// what `default` would ask, so it is never looser. Modes of an agent's own are not known to
+    /// be as strict, so they are left out.
+    pub(crate) fn allows(self) -> Option<Vec<String>> {
+        const ALL: [PermissionMode; 3] = [
+            PermissionMode::Plan,
+            PermissionMode::Default,
+            PermissionMode::AcceptEdits,
+        ];
+        if self == Self::BypassPermissions {
+            return None;
+        }
+        let mut ids: Vec<String> = ALL
+            .into_iter()
+            .filter(|mode| mode.rank() <= self.rank())
+            .map(|mode| mode.as_str().to_owned())
+            .collect();
+        ids.push("dontAsk".to_owned());
+        Some(ids)
+    }
+
     /// The ACP session mode id.
     pub fn as_str(self) -> &'static str {
         match self {
@@ -156,8 +178,15 @@ impl PermissionMode {
         std::fs::write(session_dir.join(MODE_RECORD), self.as_str())
     }
 
-    /// The mode recorded by [`PermissionMode::save`]; `None` when there is no (valid) record.
+    /// The mode the session was last in: the one picked while it ran, else the one recorded by
+    /// [`PermissionMode::save`]; `None` when there is no (valid) record. A picked mode that is
+    /// not one of these is the agent's own, and it is asked in `default` until it has that one.
     pub(crate) fn load(session_dir: &std::path::Path) -> Option<Self> {
+        let picked = sidecar::bridge::Picks::load(&session_dir.join(PICKS_RECORD))
+            .and_then(|picks| picks.mode);
+        if let Some(mode) = picked {
+            return Some(Self::parse(&mode).unwrap_or(Self::Default));
+        }
         let text = std::fs::read_to_string(session_dir.join(MODE_RECORD)).ok()?;
         Self::parse(text.trim())
     }
@@ -165,6 +194,8 @@ impl PermissionMode {
 
 /// The record of a thread's effective permission mode, in the session's directory.
 const MODE_RECORD: &str = "permission_mode";
+/// What a person picked for the running session (`sidecar::bridge::Picks`), beside it.
+const PICKS_RECORD: &str = "picks.json";
 
 /// Everything `sm rc` needs. [`RcArgs::parse`] fills the flags; `sm` fills the environment.
 pub struct Options {
@@ -417,6 +448,9 @@ async fn run_with(
     capabilities
         .features
         .extend(harness::teumi_feature(&found).await);
+    // Dec 29: a new id for each start of this process, so the hub can tell a restart (whatever
+    // the old process had taken is lost) from a reconnect.
+    capabilities.features.push(format!("boot:{}", boot_id()));
     // The saved / chosen mode first: it is the one a dispatch without a preference gets.
     capabilities
         .spawn
@@ -547,6 +581,15 @@ async fn run_with(
 /// `state_dir/sessions/<thread id>`: the sidecar store of one session.
 pub(crate) fn session_dir(state_dir: &Path, thread_id: &str) -> PathBuf {
     state_dir.join("sessions").join(thread_id)
+}
+
+/// An id for this start of the process: the start time and the process id, in hex. Never a
+/// secret, and not stable across starts on purpose.
+fn boot_id() -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    format!("{nanos:x}{:x}", std::process::id())
 }
 
 /// The `run_lost` events for the runs an earlier process of this runner left open: each task

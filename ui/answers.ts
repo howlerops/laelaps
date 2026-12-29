@@ -53,7 +53,7 @@ export function asked(items: Item[], any = false): { items: Item[]; answers: str
   const none = { items, answers: [], key: "" };
   const last = items.findLastIndex((item) => item.kind === "text" || item.kind === "user" || item.kind === "interrupt");
   const item = items[last];
-  if (item?.kind !== "text" || item.open || items.findLast((each) => each.kind === "run")?.status === "error") return none;
+  if (item?.kind !== "text" || item.open || ["error", "stopped"].includes(items.findLast((each) => each.kind === "run")?.status ?? "")) return none;
   const found = answersIn(item.text ?? "");
   if (!found) return none;
   if (any) return PICKS.test(found.before.trimEnd().split("\n").at(-1)!) ? { items, answers: found.answers, key: item.id } : none;

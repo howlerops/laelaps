@@ -19,8 +19,8 @@ use protocol::tunnel::{
     MAX_AUDIT_DETAIL_BYTES, MAX_FRAME_BYTES, NackCode, Outcome, PresenceState, parse_frame,
 };
 use protocol::turn_event::{
-    Envelope, MAX_ENVELOPE_BYTES, Presence, RunError, RunErrorReason, RunReason, RunStarted,
-    format_timestamp,
+    Custom, Envelope, MAX_ENVELOPE_BYTES, Presence, RunError, RunErrorReason, RunReason,
+    RunStarted, format_timestamp,
 };
 use serde_json::{Value, json};
 
@@ -305,6 +305,11 @@ where
                     json!({ "resumed": resumed, "last_down_seq": cursor }),
                 )
                 .await;
+            }
+            // Dec 29: before any command goes down, so a message the new runner takes is never
+            // counted as lost.
+            if fx.restarted {
+                tell_restarted(core, host, now_ms).await?;
             }
             apply(core, host, fx, now_ms, emit).await?;
             if core.borrow().hello_done() {
@@ -1108,7 +1113,34 @@ where
                 json!({ "task_id": record.task_id, "kind": record.kind, "code": code }),
             )
             .await;
-            let reason = format!("{code}: {message}");
+            // Dec 29: a runner that came back from older backups, or none, has no record of the
+            // thread. The thread sends the message again, once, to a fresh session.
+            if code == "unknown_thread"
+                && matches!(record.kind.as_str(), "prompt" | "dispatch")
+                && !record.task_id.is_empty()
+            {
+                match tell_session_lost(core, host, &record, now_ms).await {
+                    Ok(true) => {
+                        core.borrow_mut()
+                            .complete_up(epoch, seq, Some(event_id), now_ms)?;
+                        return Ok(());
+                    }
+                    Ok(false) => {}
+                    Err(HostError::Unavailable(message)) => {
+                        emit(Out::close(
+                            CloseCode::ServerRestart,
+                            format!("thread host unavailable: {message}"),
+                        ));
+                        return Ok(());
+                    }
+                    Err(_) => {}
+                }
+            }
+            let reason = if code == "unknown_thread" {
+                "The workspace lost its record of this task, so this message didn't run. Send it again to go on.".to_owned()
+            } else {
+                format!("{code}: {message}")
+            };
             if let Err(HostError::Unavailable(message)) =
                 fail_task(core, host, &record, code, &reason, now_ms).await
             {
@@ -1125,9 +1157,45 @@ where
     Ok(())
 }
 
+/// Tells the thread that its runner has no session for it (`session_lost`), so the thread sends
+/// the refused message again itself. `false` when the thread would not take it.
+async fn tell_session_lost<S, H>(
+    core: &Core<S>,
+    host: &H,
+    record: &ForwardedRecord,
+    now_ms: u64,
+) -> Result<bool, HostError>
+where
+    S: MachineStore,
+    H: ThreadHost,
+{
+    let _ = core;
+    let mut value = serde_json::Map::new();
+    value.insert("task_id".to_owned(), json!(record.task_id));
+    let envelope = Envelope::new(
+        record.thread_id.clone(),
+        None,
+        None,
+        format_timestamp(now_ms),
+        protocol::turn_event::Custom {
+            name: protocol::turn_event::Custom::SESSION_LOST.to_owned(),
+            value,
+        },
+    );
+    let value = serde_json::to_value(&envelope).unwrap_or(Value::Null);
+    match host
+        .append(record.host, &record.thread_id, None, &value)
+        .await
+    {
+        Ok(()) => Ok(true),
+        Err(HostError::Rejected { .. }) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 /// Ends the task of a `prompt` / `dispatch` command that never ran. A `RunError` is only valid
 /// inside a run (turn-event.md §5), so the task gets a run that starts and errors at once.
-/// `approval` and `cancel` have no task to fail.
+/// `approval` and `cancel` have no task to fail; a `steer` says that the message still waits.
 async fn fail_task<S, H>(
     core: &Core<S>,
     host: &H,
@@ -1140,11 +1208,37 @@ where
     S: MachineStore,
     H: ThreadHost,
 {
+    let ts = format_timestamp(now_ms);
+    if record.kind == "steer" {
+        // The task goes on; the message it did not take waits for its turn (threads::steer).
+        let value = json!({
+            "task_id": record.task_id,
+            "command": record.idempotency_key,
+            "code": code,
+        });
+        let refused = Envelope::new(
+            record.thread_id.clone(),
+            None,
+            None,
+            ts,
+            Custom {
+                name: Custom::STEER_REFUSED.to_owned(),
+                value: value.as_object().cloned().unwrap_or_default(),
+            },
+        );
+        let value = serde_json::to_value(&refused).unwrap_or(Value::Null);
+        let said = host
+            .append(record.host, &record.thread_id, None, &value)
+            .await;
+        return match said {
+            Err(error @ HostError::Unavailable(_)) => Err(error),
+            Ok(()) | Err(HostError::Rejected { .. }) => Ok(()),
+        };
+    }
     if !matches!(record.kind.as_str(), "prompt" | "dispatch") || record.task_id.is_empty() {
         return Ok(());
     }
     let machine_id = core.borrow().machine_id().to_owned();
-    let ts = format_timestamp(now_ms);
     let run_id = format!("run_failed_{}", record.task_id);
     let started = Envelope::new(
         record.thread_id.clone(),
@@ -1286,6 +1380,40 @@ async fn ack_at_host<H: ThreadHost>(host: &H, acks: &ThreadAcks) {
 
 /// Publishes a presence change: D1 first, then a thread-scoped `Presence` TurnEvent into every
 /// thread this machine hosts.
+/// Tells each hosted thread that its machine started a new runner process
+/// (`Custom{runner_restarted}`), so each ends what the old process lost
+/// (`ThreadCore::end_lost_on_restart`). Best effort, like presence.
+async fn tell_restarted<S, H>(core: &Core<S>, host: &H, now_ms: u64) -> StoreResult<()>
+where
+    S: MachineStore,
+    H: ThreadHost,
+{
+    let (machine_id, threads) = {
+        let core = core.borrow();
+        (core.machine_id().to_owned(), core.hosted_threads()?)
+    };
+    for (thread_id, kind) in threads {
+        let envelope = Envelope::new(
+            thread_id.clone(),
+            None,
+            None,
+            format_timestamp(now_ms),
+            protocol::turn_event::Custom {
+                name: protocol::turn_event::Custom::RUNNER_RESTARTED.to_owned(),
+                value: json!({ "machine_id": machine_id })
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default(),
+            },
+        );
+        if let Ok(value) = serde_json::to_value(&envelope) {
+            let _ = host.append(kind, &thread_id, None, &value).await;
+        }
+    }
+    trace(core, host, "machine.runner_restarted", None, json!({})).await;
+    Ok(())
+}
+
 pub async fn publish_presence<S, H>(
     core: &Core<S>,
     host: &H,

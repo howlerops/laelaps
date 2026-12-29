@@ -37,6 +37,8 @@ pub fn api_status(stored: &str) -> &'static str {
 /// A parsed `GET /v1/threads` query.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ListQuery {
+    /// Who asks: a task about an idea of theirs names it. Not a part of the query string.
+    pub user_id: String,
     pub machine_id: Option<String>,
     pub agent: Option<String>,
     pub workspace_path: Option<String>,

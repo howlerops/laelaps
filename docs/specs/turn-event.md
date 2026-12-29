@@ -312,6 +312,9 @@ event. Known names:
   worked (tunnel.md §3.5). `value`: `{task_id, message_id, parts, author}`, as the command had
   them, so the message can be shown about where the agent took it (what the agent said since may
   come first). Said once per message, before the end of the task.
+- `steer_refused` (piece 34): the hub's own word that a `steer` command was refused, or expired
+  before its machine came back. Thread-scoped. `value`: `{task_id, command, code}`, `command` being
+  the command's idempotency key. The message it carried waits for its turn.
 
 ### 4.9 Mapper decisions (settled by M1A-006a, SPEC-001a)
 

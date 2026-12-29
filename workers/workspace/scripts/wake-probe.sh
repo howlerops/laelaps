@@ -3,8 +3,9 @@
 # one idle workspace on DIGEST that sleeps after 5 s idle, writes what a task leaves behind (a
 # git repo with a commit in /workspace, files in the agents' folders), waits for it to sleep
 # (every SLEEP_DIRS backup, then stop), wakes it in `runner` mode the way the hub does (the
-# runner waits for the wake marker; its hub is a placeholder it never reaches), and checks the
-# files came back. Prints one JSON object with each step's answer and the workspace's sleep log.
+# runner waits for the wake marker; its hub is a port nothing listens on, so it keeps trying: the
+# real hub turns the made-up credential away and the runner then exits, and the container with it,
+# sometimes before the read below, as on Dec 29), and checks the files came back. Prints one JSON object with each step's answer and the workspace's sleep log.
 # Needs SM_SPIKE_URL, SM_SPIKE_TOKEN and DIGEST (sha256:<64 hex>).
 set -euo pipefail
 
@@ -64,8 +65,7 @@ if [[ "$code" == 200 ]]; then
   step asleep "$code" "$(answer)"
   if [[ "$asleep" == true ]]; then
     # M4-013a: a full copy of the asleep workspace, from its own sleep backups, before the wake.
-    # In idle mode: with the placeholder hub, a runner can stop soon after it starts (it never
-    # reaches its hub), which would race the read below.
+    # In idle mode: the copy needs no runner, only its files.
     copy=$(jq -nc --arg image "$DIGEST" --arg inst "$INSTANCE" --arg from "$ws" '{image:$image,instance:$inst,mode:"idle",forkFrom:$from}')
     code=$(rpc start "$copy" "$fork"); step fork_start "$code" "$(answer)"
     if [[ "$code" == 200 ]]; then
@@ -74,7 +74,7 @@ if [[ "$code" == 200 ]]; then
     fi
     rpc stop '{}' "$fork" >/dev/null || true
     if [[ "$MODE" == runner ]]; then
-      wake=$(jq -nc '{mode:"runner",env:{SM_HUB_URL:"http://hub.internal",SM_MACHINE_ID:"mch_ws_probe",SM_MACHINE_CREDENTIAL:"probe-not-a-credential"}}')
+      wake=$(jq -nc '{mode:"runner",env:{SM_HUB_URL:"http://127.0.0.1:9",SM_MACHINE_ID:"mch_ws_probe",SM_MACHINE_CREDENTIAL:"probe-not-a-credential"}}')
     else
       wake='{"mode":"idle"}'
     fi

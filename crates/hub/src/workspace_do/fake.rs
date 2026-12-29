@@ -134,6 +134,11 @@ impl FakeWorkspace {
         }
     }
 
+    /// When it says it was started or woken last (tests with a clock of their own).
+    pub fn say_started(&self, at_ms: u64) {
+        self.state.borrow_mut().started_at = Some(at_ms);
+    }
+
     /// The `sleep_after_ms` the last start asked for.
     pub fn sleep_after_ms(&self) -> Option<u64> {
         self.state.borrow().sleep_after_ms

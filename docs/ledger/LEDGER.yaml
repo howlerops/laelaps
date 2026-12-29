@@ -10812,6 +10812,60 @@ items:
       - 'cargo test -p hub --lib ideas::'
     evidence: 'Jacob, Dec 28 23:39Z (relayed): "This page is still super confusing and hard to follow". CI of the pull request'
 
+  - id: IDEA-019
+    title: 'The Talk button: press, talk, and what was said goes to Teumi as if it had been typed'
+    milestone: M7
+    phase: P4
+    lane: ui
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-018, IDEA-042, TALK-003]
+    paths:
+      - 'ui/talking.ts'
+      - 'ui/screens/Talk.tsx'
+      - 'ui/screens/Ask.tsx'
+      - 'ui/screens/Idea.tsx'
+      - 'ui/recorder.ts'
+      - 'crates/hub/src/ideas/ask.rs'
+    acceptance:
+      - 'Talk stands beside the question box, and at the foot of the page on a phone, only where the browser records and the hub reads recordings'
+      - 'After Done the words go to Teumi once, however many windows wait, and read in the conversation as they were said'
+      - 'A page closed meanwhile goes on with it within an hour, and what cannot be written down or sent says so with a way on'
+      - 'The recording and its text stay with the idea, and Don''t send it keeps them there'
+    verify:
+      - 'cd ui && nsh test tests/talk.test.tsx tests/recorder.test.tsx'
+      - 'cargo test -p hub --lib ideas::'
+    evidence: 'CI of the pull request. A real iPhone, and an hour of talk, need a person'
+
+  - id: IDEA-028
+    title: 'Focused or Full: each person picks how much shows, and can do the same in both'
+    milestone: M7
+    phase: P4
+    lane: ui
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-042, UX-006, M7-019]
+    paths:
+      - 'ui/schema/settings.json'
+      - 'ui/config/profile.ts'
+      - 'ui/screens/Home.tsx'
+      - 'ui/screens/Ideas.tsx'
+      - 'ui/screens/NewTask.tsx'
+      - 'ui/screens/Approval.tsx'
+      - 'crates/hub/src/uiprofile/validate.rs'
+    acceptance:
+      - 'Focused opens on the ideas, and what it leaves out of the way is one press or one command away'
+      - 'The palette lists the same in Focused and in Full'
+      - 'The choice is in the person''s UI profile, beside what else is there, and the same on every device'
+      - 'A question that can delete things, or is about a computer of the person''s own, shows its command at once in both'
+      - 'Somebody with nothing yet is asked once, and nobody else is'
+    verify:
+      - 'cd ui && nsh test tests/focused.test.tsx tests/ideas.test.tsx tests/profile.test.tsx'
+      - 'cargo test -p hub --lib uiprofile::'
+    evidence: 'CI of the pull request'
+
   - id: M4-014b
     title: 'A task whose agent does not start in time ends with an error that says so, and the task header never shows its raw id'
     milestone: M4
@@ -11543,3 +11597,115 @@ items:
     verify:
       - 'cd ui && nsh test tests/trail.test.tsx'
     evidence: 'CI of the pull request'
+
+  - id: APP-001
+    title: 'From an idea to code: Build saves a numbered brief, and a cloud task starts from it'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-026, M7-019]
+    paths:
+      - 'crates/hub/migrations/0073_idea_builds.sql'
+      - 'crates/hub/src/ideas/builds.rs'
+      - 'crates/hub/src/ideas/builds_tests.rs'
+      - 'crates/hub/src/ideas/routes.rs'
+      - 'crates/hub/src/workspace_do/routes.rs'
+      - 'docs/specs/client-api.md'
+    acceptance:
+      - 'A brief is one version of the page and one of a sketch, under a number of its own; it never changes, and its task is set once'
+      - 'POST /v1/ideas/{id}/builds answers with the words and the files the task starts from; an empty page is 409 nothing_to_build'
+      - 'POST /v1/workspaces takes build {idea, number}: only the person whose brief it is starts it, once; a start that failed leaves the brief as it was'
+      - 'GET /v1/ideas/{id}/builds lists those that started, with the pull requests their tasks opened'
+    verify:
+      - 'cargo test -p hub --lib ideas::builds'
+      - 'bash scripts/hub-test.sh ideas'
+    evidence: 'CI of the pull request. The button on the idea page is APP-002.'
+
+  - id: TASK-001
+    title: 'The agent''s plan is a live checklist on its task, and a step keeps its name when it is updated'
+    milestone: M7
+    phase: P4
+    lane: ui
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M7-018]
+    paths:
+      - 'ui/transcript.ts'
+      - 'ui/components/Transcript.tsx'
+      - 'ui/tests/plan.test.tsx'
+      - 'ui/tests/PlanAlone.tsx'
+      - 'docs/ux/standard.md'
+    acceptance:
+      - 'An Activity plan is one item per task that each change replaces; while the run goes on it is a checklist above the current step, and a long one shows the part it is at'
+      - 'After the run it is one line, how many points are done, that opens to them; it does not split the fold of the steps around it'
+      - 'A ToolCallStart that comes again with some fields leaves the others: title, kind, status and paths'
+      - 'A helper of Teumi keeps its name while its step tells how far it is'
+    verify:
+      - 'cd ui && nsh test tests/plan.test.tsx'
+    evidence: 'CI of the pull request'
+
+  - id: TASK-002
+    title: 'The mode, model and effort of a task change while it works, and leaving "no questions" brings the questions back'
+    milestone: M7
+    phase: P4
+    lane: runner
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [TASK-001]
+    paths:
+      - 'crates/sidecar/src/bridge/picks.rs'
+      - 'crates/sidecar/src/bridge/session_config.rs'
+      - 'crates/runner/src/server/router.rs'
+      - 'crates/hub/src/machines/admin.rs'
+      - 'crates/hub/src/threads/picked.rs'
+      - 'crates/hub/tests/cloud_tools.rs'
+      - 'ui/picks.ts'
+      - 'ui/screens/Picks.tsx'
+      - 'docs/specs/tunnel.md'
+    acceptance:
+      - 'A session that began in bypassPermissions asks the person from the next step on after another mode is picked, in the middle of a run and while a question is open, and after a restart'
+      - 'So it does after its cloud container was lost with the runner''s record: the hub remembers the pick'
+      - 'A mode looser than the machine allows is not listed and is refused'
+      - 'What was picked is set again on a session attached later; an option the agent no longer has is left alone'
+      - 'The task offers it only where the computer says it holds (capabilities.features picks), and shows a change as made only when the agent has taken it'
+    verify:
+      - 'cargo test -p sidecar --test permission'
+      - 'cargo test -p runner --test server_mode'
+      - 'TEUMI_BIN=<teumi newer than 0.1.20> cargo test -p sidecar --test teumi_picks'
+      - 'TEUMI_BIN=<teumi newer than 0.1.20> bash scripts/cloud-tools-test.sh'
+      - 'cd ui && nsh test tests/picks.test.tsx'
+    evidence: 'CI of the pull request; teumi_picks run against Teumi main at 5b611cf on Dec 29'
+
+  - id: TASK-003
+    title: 'A message sent while the agent works reaches it at its next step, once'
+    milestone: M7
+    phase: P4
+    lane: hub
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [TASK-002]
+    paths:
+      - 'crates/hub/src/threads/steer.rs'
+      - 'crates/hub/src/threads/steer_tests.rs'
+      - 'crates/hub/src/threads/core.rs'
+      - 'ui/transcript.ts'
+      - 'ui/screens/Session.tsx'
+      - 'docs/specs/client-api.md'
+      - 'docs/specs/turn-event.md'
+    acceptance:
+      - 'A prompt with now, or POST /pending/{task}/now, hands a waiting message to the agent that works; it leaves the queue only when the agent has it'
+      - 'Refused, expired or too late, it starts a turn of its own as before: never lost, never read twice'
+      - 'In the conversation it stands where the agent read it, and the turn, its plan and its current step go on around it'
+      - '"Queued (1 ahead)." goes when the message it is about shows; "Wake it again" says that it wakes, or that it could not'
+    verify:
+      - 'cargo test -p hub --lib threads::'
+      - 'TEUMI_BIN=<teumi newer than 0.1.20> cargo test -p sidecar --test teumi_picks'
+      - 'cd ui && nsh test tests/send-now.test.ts'
+      - 'bash ui/e2e/run.sh'
+    evidence: 'CI of the pull request; teumi_picks run against Teumi main at 5b611cf on Dec 29'

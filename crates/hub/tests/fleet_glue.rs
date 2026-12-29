@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use hub::threads::api::{ApiRequest, ApiResponse, handle};
 use hub::threads::{MemoryStore, ThreadCore, ThreadStore};
-use protocol::tunnel::{Actor, ActorKind};
+use protocol::tunnel::{Actor, ActorKind, Command};
 use protocol::turn_event::{
     Envelope, Event, RunError, RunErrorReason, RunFinished, RunOutcome, RunReason, RunStarted,
     StateScope, StateSnapshot, StopReason, TextMessageContent, TextMessageEnd, TextMessageStart,
@@ -233,6 +233,24 @@ fn a_child_runs_nested_in_its_parent_and_closes_with_its_answer() {
     assert_eq!(d["create"]["agent"], "codex");
     assert_eq!(d["create"]["machine_id"], "mch_1");
     assert_eq!(d["parent"]["child_task_id"], task);
+
+    // Dec 29: the child's dispatch names its parent, so its runner leaves the pull request to
+    // the parent's task (the parent's own command names none).
+    let parent_of = |hub: &mut Hub, thread: &str| -> Vec<Option<String>> {
+        hub.core(thread)
+            .store()
+            .unacked_commands(10)
+            .expect("commands")
+            .into_iter()
+            .filter_map(|row| match row.command {
+                Command::Dispatch {
+                    parent_thread_id, ..
+                } => Some(parent_thread_id),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(parent_of(&mut hub, &child), [Some("th_p".to_owned())]);
 
     // The child thread has its prompt and knows its parent.
     let child_log = hub.log(&child);
