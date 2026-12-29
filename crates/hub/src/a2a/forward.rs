@@ -48,9 +48,10 @@ pub fn routes() -> Router<AppState> {
         // The registry of agents (M2-004).
         .route("/v1/agents", any(forward))
         .route("/v1/agents/{*rest}", any(forward))
-        // The UI profile (M7-016, `uiprofile`): its check is too big for the hub's bundle.
-        .route("/v1/ui/profile", any(forward))
-        .route("/v1/ui/profile/{*rest}", any(forward))
+        // The UI profile (M7-016, `uiprofile`): its check is too big for the hub's bundle and
+        // the A2A Worker's, so the desk Worker has it.
+        .route("/v1/ui/profile", any(forward_desk))
+        .route("/v1/ui/profile/{*rest}", any(forward_desk))
         // The workspace runner routes (M1A-016, M0-011, `workspace_do::routes`), for room. Named
         // one by one, not `/v1/workspaces/{*rest}`: the hub serves `/v1/workspaces/{id}/image`.
         .route("/v1/workspaces/{workspace_id}/runner", any(forward))
