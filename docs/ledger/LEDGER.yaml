@@ -11756,3 +11756,32 @@ items:
     verify:
       - 'cd ui && nsh test tests/lost.test.ts'
     evidence: 'CI of the pull request'
+
+  - id: TASK-005
+    title: 'A task whose agent stopped itself for the person waits for them, and is not done'
+    milestone: M7
+    phase: P4
+    lane: hub
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [TASK-003]
+    paths:
+      - 'crates/protocol/src/turn_event/event.rs'
+      - 'crates/protocol/src/mapping/acp_turn.rs'
+      - 'crates/sidecar/tests/teumi_picks.rs'
+      - 'crates/hub/src/threads/core.rs'
+      - 'crates/hub/src/notify/job.rs'
+      - 'ui/transcript.ts'
+      - 'ui/screens/Session.tsx'
+      - 'ui/tests/asks.test.ts'
+    acceptance:
+      - 'A turn that Teumi 0.1.21 ends because its model went round in circles ends with stop_reason needs_person'
+      - 'Until the next message its row is needs_you, the push says "Waiting for you", and the page says "Paused, waiting for you"'
+      - 'teumi_picks fails when a newer Teumi says it in other words'
+    verify:
+      - 'cargo test -p protocol --test golden_acp_turn'
+      - 'cargo test -p hub --lib'
+      - 'TEUMI_BIN=<teumi 0.1.21 or newer> cargo test -p sidecar --test teumi_picks'
+      - 'cd ui && nsh test tests/asks.test.ts'
+    evidence: 'CI of the pull request; teumi_picks run against the released Teumi 0.1.21 on Dec 29'

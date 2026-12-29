@@ -6,9 +6,6 @@
 //! it had not been sent. The agent answers when it knows, which may be long after the call,
 //! so the bridge goes on meanwhile.
 
-use std::future::{Future, poll_fn};
-use std::pin::Pin;
-use std::task::Poll;
 use std::time::Duration;
 
 use protocol::acp::ContentBlock;
@@ -38,22 +35,6 @@ pub(super) struct OpenSteer {
     /// The `value` of its [`Custom::STEER_DELIVERED`].
     value: Map<String, Value>,
     answer: SteerAnswer,
-}
-
-/// The next steer the agent has answered, taken out of `open`; pends while there is none. Of
-/// several, it is the one that was sent first, which keeps the thread in order when the agent took
-/// them together. Dropping the future loses nothing.
-pub(super) async fn answered(open: &mut Vec<OpenSteer>) -> (OpenSteer, Answer) {
-    let (index, answer) = poll_fn(|cx| {
-        for (index, steer) in open.iter_mut().enumerate() {
-            if let Poll::Ready(answer) = Pin::new(&mut steer.answer).poll(cx) {
-                return Poll::Ready((index, answer));
-            }
-        }
-        Poll::Pending
-    })
-    .await;
-    (open.remove(index), answer)
 }
 
 impl<S: EventSink, C: CommandSource> Bridge<S, C> {
@@ -140,6 +121,17 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
             self.tell_steer(steer, answer.ok()).await?;
         }
         Ok(())
+    }
+
+    /// The agent has answered the steer `id`, after all it said that was handled so far and before
+    /// the rest. One that [`Bridge::settle_steers`] told of already is gone.
+    pub(super) async fn steer_answered(&mut self, id: u64) -> Result<(), BridgeError> {
+        let Some(index) = self.steers.iter().position(|steer| steer.answer.id() == id) else {
+            return Ok(());
+        };
+        let mut steer = self.steers.remove(index);
+        let answer = (&mut steer.answer).await;
+        self.tell_steer(steer, Some(answer)).await
     }
 
     /// Sends the one answer of a steer. `None` is an agent that did not say.

@@ -200,16 +200,25 @@ impl Advertised {
 /// The receiving end of `session/update` notifications is the caller's own channel.
 pub type UpdateSender = mpsc::UnboundedSender<SessionNotification>;
 
-/// Where `session/update` goes as raw JSON: the `params` object exactly as the agent sent it,
-/// parsed or not. A bridge that must keep unknown fields (and updates this build cannot parse)
-/// uses this instead of [`UpdateSender`].
-pub type RawUpdateSender = mpsc::UnboundedSender<Value>;
+/// What the agent said, in the order it said it, for a caller that must keep that order.
+#[derive(Debug)]
+pub enum Said {
+    /// The `params` of a `session/update` exactly as the agent sent them, parsed or not.
+    Update(Value),
+    /// The answer to the steer with this [`super::steer::SteerAnswer::id`] is ready. Also when
+    /// the connection ended before the agent gave one.
+    Answered(u64),
+}
+
+/// Where `session/update` goes as raw JSON. A bridge that must keep unknown fields (and updates
+/// this build cannot parse) uses this instead of [`UpdateSender`].
+pub type RawUpdateSender = mpsc::UnboundedSender<Said>;
 
 /// Where the client sends `session/update`.
 pub enum Updates {
     /// Parsed [`SessionNotification`]s; an update that does not parse is logged and dropped.
     Typed(UpdateSender),
-    /// The raw `params`, whether or not they parse.
+    /// The raw `params`, whether or not they parse, and the answers to steers in their place.
     Raw(RawUpdateSender),
 }
 
@@ -656,6 +665,8 @@ impl<H> Inner<H> {
 struct Calls {
     next_id: u64,
     waiting: HashMap<u64, oneshot::Sender<Result<Value, ClientError>>>,
+    /// The requests in `waiting` whose answer is told of as [`Said::Answered`].
+    in_place: HashSet<u64>,
     closed: bool,
 }
 
@@ -735,19 +746,39 @@ impl<H: ClientHandler> Inner<H> {
         let written = self.send(&request).await;
         if written.is_err() {
             lock(&self.calls).waiting.remove(&id);
+            self.answered(id);
         }
         written
     }
 
+    /// As [`Inner::expect`], for a request whose answer has its place among the updates.
+    pub(super) fn expect_in_place(&self) -> Result<(u64, Asked), ClientError> {
+        let (id, asked) = self.expect()?;
+        lock(&self.calls).in_place.insert(id);
+        Ok((id, asked))
+    }
+
+    /// Says among the updates that `id` has its answer, if it was asked for in place.
+    fn answered(&self, id: u64) {
+        let in_place = lock(&self.calls).in_place.remove(&id);
+        if in_place && let Updates::Raw(sender) = &self.updates {
+            // Nobody listens any more only when the bridge is gone.
+            let _ = sender.send(Said::Answered(id));
+        }
+    }
+
     /// Stops accepting calls, fails the waiting ones and the queued prompts.
     fn close(&self) {
-        let waiting = {
+        let (waiting, in_place) = {
             let mut calls = lock(&self.calls);
             calls.closed = true;
-            std::mem::take(&mut calls.waiting)
+            (std::mem::take(&mut calls.waiting), calls.in_place.clone())
         };
         // Dropping each sender wakes its caller with `ClientError::Closed`.
         drop(waiting);
+        for id in in_place {
+            self.answered(id);
+        }
         self.sessions.fail_queued();
         self.closed.send_replace(true);
     }
@@ -989,7 +1020,7 @@ fn notification<H: ClientHandler>(inner: &Arc<Inner<H>>, method: &str, params: O
         }
         (Updates::Typed(_), Err(error)) => tracing::warn!(%error, "session/update does not parse"),
         (Updates::Raw(sender), _) => {
-            if sender.send(params.clone()).is_err() {
+            if sender.send(Said::Update(params.clone())).is_err() {
                 tracing::warn!("no receiver for session updates; dropping one");
             }
         }
@@ -1020,6 +1051,7 @@ fn response<H: ClientHandler>(inner: &Arc<Inner<H>>, id: &Value, message: &Value
         // The caller may have stopped waiting. Then nobody reads the result.
         Some(waiter) => {
             let _ = waiter.send(result);
+            inner.answered(id);
         }
         None => tracing::warn!(id, "response to a request that is not waiting"),
     }
