@@ -197,16 +197,27 @@ fn only_a_person_of_the_org_opens_an_idea() {
 
 /// Runs `sql` on the hub's local D1 database and answers what wrangler prints.
 fn d1(sql: &str) -> String {
-    let out = std::process::Command::new("wrangler")
-        .args(["d1", "execute", "DB", "--local", "--json", "--persist-to"])
-        .arg(std::env::var("HUB_PERSIST").expect("run it with scripts/hub-test.sh"))
-        .args(["--command", sql])
-        .current_dir(std::env::var("HUB_DIR").expect("run it with scripts/hub-test.sh"))
-        .output()
-        .expect("run wrangler");
-    let text = String::from_utf8_lossy(&out.stdout).into_owned();
-    assert!(out.status.success(), "{text}");
-    text
+    // The running hub holds the same SQLite file: a write of its own can make this one find it
+    // locked (SQLITE_BUSY, Dec 29 on main). Wait and try again, a few times.
+    let mut tries = 0;
+    loop {
+        let out = std::process::Command::new("wrangler")
+            .args(["d1", "execute", "DB", "--local", "--json", "--persist-to"])
+            .arg(std::env::var("HUB_PERSIST").expect("run it with scripts/hub-test.sh"))
+            .args(["--command", sql])
+            .current_dir(std::env::var("HUB_DIR").expect("run it with scripts/hub-test.sh"))
+            .output()
+            .expect("run wrangler");
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        let all = format!("{text}{}", String::from_utf8_lossy(&out.stderr));
+        tries += 1;
+        if !out.status.success() && all.contains("SQLITE_BUSY") && tries < 8 {
+            std::thread::sleep(std::time::Duration::from_millis(250 * tries));
+            continue;
+        }
+        assert!(out.status.success(), "{all}");
+        return text;
+    }
 }
 
 /// Whether `words` are in any version, talk or audit row.

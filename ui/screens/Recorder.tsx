@@ -4,7 +4,7 @@
 import { cleanup, signal, Text, View } from "nsh";
 import { Button, isWide, Meta } from "../components";
 import { clock } from "../ideaFiles";
-import { downloadUnsaved, dropUnsaved, keepRecording, recorderHidden, recorderNote, recorderShown, recording, saveAgain, unsaved, stopRecording } from "../recorder";
+import { downloadUnsaved, dropUnsaved, keepRecording, leaveAsking, permission, recorderHidden, recorderNote, recorderShown, recording, saveAgain, unsaved, stopRecording } from "../recorder";
 import { type Arriving, dropUpload } from "../uploads";
 
 /** Whether this page is recording for the idea. */
@@ -55,6 +55,16 @@ export function RecordBar(props: { id: string }) {
     return now().talk ? "Say it as it comes. Press Done, and Teumi gets it." : "Saved as you talk. Keep this page open.";
   };
   return (
+    <>
+    <If when={permission()?.idea === props.id && !here(props.id)}>
+      <View testID="record-asks" class="flex-row items-center gap-3 border-b border-border bg-raised px-4 py-3">
+        <View class="flex-1 gap-0.5">
+          <Text class="text-body font-medium text-foreground max-wide:text-input">Your browser asks for the microphone</Text>
+          <Meta>{`Allow it there, and you can ${permission()?.talk ? "talk" : "record"}. Nothing is heard until then.`}</Meta>
+        </View>
+        <Button testID="record-leave" action="leave-microphone" size={isWide() ? "sm" : "md"} label="Not now" onPress={leaveAsking} />
+      </View>
+    </If>
     <If when={here(props.id)}>
       <View testID="record-bar" class="flex-row items-center gap-3 border-b border-border bg-raised px-4 py-3">
         <View class={`size-2.5 rounded-full ${now().state === "on" ? "bg-destructive" : "bg-border"}`} />
@@ -72,6 +82,7 @@ export function RecordBar(props: { id: string }) {
         </If>
       </View>
     </If>
+    </>
   );
 }
 

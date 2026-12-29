@@ -1075,6 +1075,35 @@ test("what somebody stopped does not read as an error", () => {
   expect(t.items.at(-1)?.status).toBe("error");
 });
 
+test("a message that the hub sends again by itself asks nothing of the person", () => {
+  // The hub's own events, in its order (`resend_lost` and `end_unsent` in crates/hub/src/threads/core.rs).
+  const t = empty();
+  const env = (seq: number, event: object, task?: string, run?: string) => ({ thread_id: "th_1", seq, task_id: task, run_id: run, ts: "2026-12-29T20:18:07Z", event }) as unknown as Parameters<typeof apply>[1];
+  const asked = () => t.items.filter((item) => item.kind === "user").map((item) => item.text);
+  apply(t, env(1, { type: "UserMessage", message_id: "m_1", parts: [{ type: "text", text: "Show me" }] }, "tk_1"));
+  apply(t, env(2, { type: "RunStarted" }, "tk_1", "run_1"));
+  apply(t, env(3, { type: "RunFinished", outcome: { type: "success" } }, "tk_1", "run_1"));
+  apply(t, env(4, { type: "UserMessage", message_id: "m_2", parts: [{ type: "text", text: "Make it blue" }] }, "tk_2"));
+  apply(t, env(5, { type: "Custom", name: "session_lost", value: { task_id: "tk_2" } }));
+  apply(t, env(6, { type: "Custom", name: "message_resent", value: { task_id: "tk_2", turns: 1, left_out: 0 } }));
+  // On its way again: the same task, still open.
+  expect(t.task).toBe("tk_2");
+  expect(forgottenFrom(t.items)).toBe(null);
+  apply(t, env(7, { type: "RunStarted" }, "tk_2", "run_2"));
+  apply(t, env(8, { type: "RunFinished", outcome: { type: "success" } }, "tk_2", "run_2"));
+  expect(forgottenFrom(t.items)).toBe(null);
+  expect(unknownThere(t.items)).toBe(false);
+  expect(asked()).toEqual(["Show me", "Make it blue"]);
+  // Lost once more, and the hub gives up on it: now it is the person's turn, in the same conversation.
+  apply(t, env(9, { type: "UserMessage", message_id: "m_3", parts: [{ type: "text", text: "And bigger" }] }, "tk_3"));
+  apply(t, env(10, { type: "Custom", name: "session_lost", value: { task_id: "tk_3" } }));
+  apply(t, env(11, { type: "RunStarted" }, "tk_3", "run_failed_tk_3"));
+  apply(t, env(12, { type: "RunError", reason: "error", code: "unknown_thread", message: "The workspace lost its record of this conversation, so this message didn't run. Send it again to go on." }, "tk_3", "run_failed_tk_3"));
+  expect(t.task).toBe(null);
+  expect(forgottenFrom(t.items)).toMatchObject({ words: "And bigger", anew: false });
+  expect(unknownThere(t.items)).toBe(false);
+});
+
 test("what is sent leaves the box at once, and what a sleeping computer is asked says that it starts", async () => {
   const asleep = { ...inCloud, away_since: "2026-12-29T17:20:00.000Z" };
   const state = { thread_id: "th_1", computer: asleep, computers: [], cloud: inCloud.id };

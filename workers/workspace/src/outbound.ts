@@ -403,6 +403,10 @@ export function renderHeader(format: string, value: string): string {
 // Paths whose meaning the upstream may decode differently from the prefix check.
 const AMBIGUOUS_PATH = /%2f|%5c|\\/i;
 
+/**
+ * Every refusal of a host or a send says "egress policy": Teumi's fetch tool looks for those
+ * words to tell a workspace's refusal from the site's own answer (Dec 29).
+ */
 function deny(): Response {
   return new Response("Forbidden by the workspace's egress policy\n", { status: 403 });
 }
@@ -564,7 +568,7 @@ export async function handleEgress(request: Request, props: EgressProps, deps: E
     }
     if (!READ_METHODS.has(request.method)) {
       deps.log({ event: "egress_denied", ...base, reason: "read_only" });
-      return new Response(`Laelaps lets cloud tasks only download from ${host}, not send to it.\n`, {
+      return new Response(`Forbidden by the workspace's egress policy: cloud tasks may only download from ${host}, not send to it.\n`, {
         status: 403,
         headers: { "content-type": "text/plain; charset=utf-8" },
       });

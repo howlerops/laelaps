@@ -124,7 +124,7 @@ that, do nothing else, offer no other way, and answer with this sentence only: "
 /// What the agent says when it cannot reach the idea's tools.
 pub const NO_TOOLS: &str = "I couldn't reach your idea just now, so nothing was changed.";
 /// How the part that the hub adds to a question begins; `ui/transcript.ts` folds it by this.
-pub const MARK: &str = "[Added by Laelaps: ";
+pub const MARK: &str = protocol::tunnel::NOTE_MARK;
 
 /// A computer that can answer: the person's own, never somebody else's.
 #[derive(Debug, Clone, PartialEq)]

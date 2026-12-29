@@ -135,6 +135,17 @@ const pressWhenThere = async (app: App, id: string) => {
   await app.waitFor(id);
   await app.press(id);
 };
+/** The same for a button that is off while what was pressed before it is still at work. */
+const pressOnceFree = async (app: App, id: string) => {
+  await app.waitFor(id);
+  for (const end = Date.now() + 5000; ; await new Promise((resolve) => setTimeout(resolve, 20))) {
+    try {
+      return await app.press(id);
+    } catch (error) {
+      if (!String(error).includes("is disabled") || Date.now() > end) throw error;
+    }
+  }
+};
 /** From the page's one Add button. */
 const addTo = async (app: App, id: string) => {
   await app.waitFor("id:idea-add");
@@ -312,28 +323,28 @@ test("a sketch opens for whoever is signed in, and its link is a choice of its o
   await says(app, "Version 2 · by Teumi, for you");
   await says(app, "Only people signed in to this Laelaps can open it.");
   // Each press is an address of its own, and turns nothing on.
-  await app.press("id:sketch-open-ids_1");
+  await pressOnceFree(app, "id:sketch-open-ids_1");
   await app.waitUntil(() => app.openedUrls().includes("https://sketch.test/open/1"));
   await app.press("id:sketch-earlier-ids_1");
-  await pressWhenThere(app, "id:sketch-open-ids_1-1");
+  await pressOnceFree(app, "id:sketch-open-ids_1-1");
   await app.waitUntil(() => app.openedUrls().includes("https://sketch.test/open/2/1"));
   expect(at.sketches[0]!.link).toBe(null);
   expect(app.shows("id:sketch-copy-ids_1")).toBe(false);
-  await app.press("id:sketch-on-ids_1");
+  await pressOnceFree(app, "id:sketch-on-ids_1");
   await pressWhenThere(app, "id:sketch-copy-ids_1");
   await says(app, "Copied");
   await says(app, "Anyone with its link can open the newest version");
-  await app.press("id:sketch-open-ids_1");
+  await pressOnceFree(app, "id:sketch-open-ids_1");
   await app.waitUntil(() => app.openedUrls().includes("https://sketch.test/open/3"));
-  await app.press("id:sketch-off-ids_1");
+  await pressOnceFree(app, "id:sketch-off-ids_1");
   await app.waitFor("id:sketch-on-ids_1");
   expect(app.shows("id:sketch-copy-ids_1")).toBe(false);
   at.down(true);
-  await app.press("id:sketch-open-ids_1");
+  await pressOnceFree(app, "id:sketch-open-ids_1");
   await says(app, "Couldn't open it right now.");
   at.down(false);
   // Deleting it asks first.
-  await app.press("id:sketch-delete-ids_1");
+  await pressOnceFree(app, "id:sketch-delete-ids_1");
   await app.waitFor("id:idea-dialog");
   expect(at.sketches.length).toBe(1);
   await app.press("id:idea-dialog-yes");

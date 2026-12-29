@@ -223,6 +223,7 @@ mod tests {
             author: author(),
             fleet_token: None,
             parent_thread_id: None,
+            again: false,
         }
     }
 
