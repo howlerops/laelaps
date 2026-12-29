@@ -41,7 +41,7 @@ export const backFromIdea = signal<Route>({ name: "ideas" });
 
 /** Why something about a detour did not work, with nothing said of words that are kept. */
 export function detourFailure(error: unknown): string {
-  if (error instanceof ApiError && error.status === 404) return "One of the two pages changed: this is no detour of it any more, or it was deleted.";
+  if (error instanceof ApiError && error.status === 404) return "One of the two pages changed: this is no side thought of it any more, or it was deleted.";
   if (error instanceof ApiError && error.code === "conflict") return "Somebody changed it at the same moment. Look again, then try once more.";
   return ideaFailure(error).replace(" Your words are kept on this device.", " Try again in a moment.");
 }

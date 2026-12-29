@@ -262,7 +262,7 @@ impl<D: Db> Writer<'_, D> {
         let title: String = title.chars().filter(|c| !"[]\\`".contains(*c)).collect();
         let end = open_block(back).map(|fence| format!("\n{fence}"));
         let end = end.unwrap_or_default();
-        let more = format!("{back}{end}\n\n[From the detour: {title}](#{id})\n");
+        let more = format!("{back}{end}\n\n[From a side thought: {title}](#{id})\n");
         for _ in 0..TRIES {
             let now = get(self.db, self.caller, of).await?;
             let page = now["body"].as_str().unwrap_or_default();

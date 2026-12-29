@@ -11,6 +11,7 @@ import { StatusDot, Trail } from "../components/Status";
 import { Transcript } from "../components/Transcript";
 import { keyLabel, roomForPanel } from "../config/ui";
 import { type Detours, NONE } from "../detours";
+import type { Next } from "../next";
 import { followTask } from "../follow";
 import { ApiError } from "../hub";
 import { type AskAt, askFailure, askIdea, askPlace, type AskState, askState, CLOUD, dropFirst, type Fill, type Given, GIVEN_MAX, givenFiles, goingNow, type Idea, keepAskPlace, keepGiven, keepNext, keepQuestion, keptNext, newKey, type Question, setGoing, takeFirst, typedQuestion } from "../ideas";
@@ -19,6 +20,7 @@ import { failureOf, ideaTool, type Item } from "../transcript";
 import { Answers } from "./Answers";
 import { Approval, type ApprovalDetail, detailOf } from "./Approval";
 import { CloudSetup } from "./CloudSetup";
+import { NextStep } from "./NextStep";
 
 const POLL_MS = 5000;
 /** How often the first words try again while the cloud computer is still starting. */
@@ -43,7 +45,7 @@ export const handed = signal<Handed | null>(null);
 let waited: { hand: Handed; at: number } | null = null;
 const WAITED_MS = 10 * 60_000;
 
-export function Ask(props: { idea: Idea; near: Detours; onChanged: () => void }) {
+export function Ask(props: { idea: Idea; near: Detours; next: Next; onChanged: () => void }) {
   const state = signal<AskState | null>(null);
   const text = signal(typedQuestion(props.idea.id));
   effect(() => keepQuestion(props.idea.id, text()));
@@ -340,9 +342,9 @@ export function Ask(props: { idea: Idea; near: Detours; onChanged: () => void })
       pressed = "say" in now || "split" in now ? JSON.stringify(now) : "";
       if ("about" in now) text.set(`${text().trim() ? `${text().trimEnd()}\n` : ""}About “${now.about}”: `);
       else if ("file" in now) give(now.file);
-      else if (nowhere()) note.set(`Connect your computer first, then press ${"say" in now ? now.say : "Split into thoughts"} again.`);
+      else if (nowhere()) note.set(`Connect your computer first, then press ${"say" in now ? now.say : "Pick out what matters"} again.`);
       else if ("say" in now) void put({ text: now.say, ...(now.start ? { start: true as const } : {}), ...(now.draft ? { draft: now.draft } : {}), ...(now.files?.length ? { files: now.files } : {}) }, now.say);
-      else void put({ split: now.split }, "Split this talk into thoughts");
+      else void put({ split: now.split }, "Pick out what matters in these notes");
     });
   });
   /** The first words go as soon as it is known where: the page opens on them, so nobody waits for a press. */
@@ -380,6 +382,8 @@ export function Ask(props: { idea: Idea; near: Detours; onChanged: () => void })
     return c ? { name: `on ${c.name}`, online: c.presence === "online" } : null;
   };
   const mine = () => void send();
+  const press = (hand: Hand) => handed.set({ ...hand, idea: props.idea.id });
+  const idle = () => !!thread() && !!state() && !busy() && !working() && !asks() && !lost() && !ended() && online() && !first();
   let box: { focus?: () => void } | null = null;
   offer({ id: "ask-teumi", off: nowhere, run: () => box?.focus?.() });
   cleanup(() => {
@@ -430,9 +434,10 @@ export function Ask(props: { idea: Idea; near: Detours; onChanged: () => void })
             </View>
           </If>
           <If when={!first() && !thread() && !nowhere() && !!state()}>
-            <Note testID="ask-empty">
-              {`Ask about the page, have it changed, or think out loud. Teumi has the page and its talks. ${inCloud() ? "In the cloud it changes the page without asking first, and Undo takes that back." : "It asks you before it changes anything, unless you told it not to on that computer."}`}
-            </Note>
+            <View testID="ask-empty" class="gap-3">
+              <NextStep next={props.next} onPick={press} />
+              <Meta>{inCloud() ? "Teumi changes the page as you go, and Undo takes that back." : "Teumi asks before it changes the page, unless you told it not to on that computer."}</Meta>
+            </View>
           </If>
           <If when={!!state() && unmade()}>
             <CloudSetup idea={props.idea.id} again={!!replaces() || signedOut()} made={state()?.cloud} going={!!first()} onReady={(id) => loginFrom.set(id)} />
@@ -466,6 +471,12 @@ export function Ask(props: { idea: Idea; near: Detours; onChanged: () => void })
           </If>
         </View>
       </Scroll>
+      {/* Nothing is being asked and nothing is on its way: what could come next, one press each. */}
+      <If when={idle()}>
+        <View class="px-4 pt-2">
+          <NextStep small next={props.next} onPick={press} />
+        </View>
+      </If>
       <View class="gap-1 px-3 pt-2" style={{ paddingBottom: 10 + (isWide() ? 0 : safeArea().bottom) }}>
         <View
           onFocusIn={() => (sendFocused = mine)}
@@ -490,7 +501,7 @@ export function Ask(props: { idea: Idea; near: Detours; onChanged: () => void })
               multiline
               value={text()}
               onChange={(e: { value: string }) => text.set(e.value)}
-              placeholder={files().length === 0 ? (asks() && thread() ? "Or say it your own way" : "Ask about this idea") : files().length === 1 ? "What do you want to know from this file?" : "What do you want to know from these files?"}
+              placeholder={files().length === 0 ? (asks() && thread() ? "Or say it your own way" : "Say what you think, or ask") : files().length === 1 ? "What do you want to know from this file?" : "What do you want to know from these files?"}
               accessibilityLabel="Ask about this idea"
               class="max-h-40 min-h-6 flex-1 text-body leading-[1.5] text-foreground placeholder:text-muted-foreground max-wide:text-input"
             />
@@ -711,16 +722,16 @@ export function permission(interrupt: Item, step: Item | undefined, idea: Idea, 
   const which = (): string => {
     const id = tool.args?.detour;
     const title = typeof id !== "string" || id === idea.id ? idea.title : near.detours.find((d) => d.id === id)?.title;
-    return title ? `“${lineOf(title)}”` : "a detour";
+    return title ? `“${lineOf(title)}”` : "a side thought";
   };
-  if (ours.what === "the detours") {
+  if (ours.what === "the side thoughts") {
     const state = tool.args?.state;
     const settles: Record<string, string> = { open: `go on with ${which()}`, dropped: `leave ${which()} as it is`, own: `make ${which()} an idea of its own`, main: `make ${which()} the main idea` };
-    if (typeof state === "string") return { ask: `Let Teumi ${Object.hasOwn(settles, state) ? settles[state] : "change the detours"}?`, risk: "No word of either page changes, and you can change it back.", plain: true };
+    if (typeof state === "string") return { ask: `Let Teumi ${Object.hasOwn(settles, state) ? settles[state] : "change the side thoughts"}?`, risk: "No word of either page changes, and you can change it back.", plain: true };
     const about = lineOf(title);
-    return { ask: "Let Teumi start a detour?", message: about ? `“${about}”, on a page of its own.` : undefined, risk: "This page stays as it is.", plain: true };
+    return { ask: "Let Teumi start a side thought?", message: about ? `“${about}”, on a page of its own.` : undefined, risk: "This page stays as it is.", plain: true };
   }
-  if (ours.what === "part of a detour") {
+  if (ours.what === "part of a side thought") {
     const { words, detour } = tool.args ?? {};
     const page = (idea.body ?? "").trimEnd();
     const whole = typeof words === "string" && !/ \[\+\d+ chars\]$/.test(words);
@@ -731,12 +742,12 @@ export function permission(interrupt: Item, step: Item | undefined, idea: Idea, 
       ask: `Let Teumi bring this back from ${which()}?`,
       diff: whole && !up ? { path: idea.title, oldText: idea.body ?? "", newText: `${page}${page ? "\n\n" : ""}${words}\n` } : null,
       message: (up || !whole) && typeof words === "string" ? words : undefined,
-      risk: `It goes to the end of ${to ? `“${lineOf(to)}”` : "the page it went off from"}, with a link to the detour. You can undo it there, and the detour keeps every word.`,
+      risk: `It goes to the end of ${to ? `“${lineOf(to)}”` : "the page it went off from"}, with a link to the side thought. You can undo it there, and the side thought keeps every word.`,
       plain: true,
     };
   }
   if (ours.what !== "the page") {
-    const message = Array.isArray(thoughts) ? `${thoughts.length} of them, word for word from the talk.` : undefined;
+    const message = Array.isArray(thoughts) ? `${thoughts.length} of them, word for word from the notes.` : undefined;
     return { ask: ours.ask, message, risk: "You can delete any of them after.", plain: true };
   }
   // Teumi cuts a long text, and says so at its end: half a page would read as if the rest was deleted.

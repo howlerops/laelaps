@@ -1,5 +1,5 @@
 // Hearing what was said (IDEA-020): the button beside a thought, and a talk whose sentences can be
-// pressed, to hear one in the recording or to keep it as a thought.
+// pressed, to hear one in the recording or to keep it.
 
 import { cleanup, computed, effect, signal, untracked, View } from "nsh";
 import { TextView, type TextViewDocument } from "nsh/base";
@@ -82,8 +82,8 @@ function documentOf(all: Sentence[], thoughts: readonly Thought[], chosen: Chose
 
 function keepFailure(error: unknown): string {
   if (!(error instanceof ApiError)) return "No connection. Try again once it's back.";
-  if (error.code === "thought_there") return "Some of this is a thought already.";
-  if (error.status === 404) return "This talk is gone. Someone deleted it.";
+  if (error.code === "thought_there") return "Some of this is kept already.";
+  if (error.status === 404) return "These notes are gone. Someone deleted them.";
   if (error.status === 403) return "You can look at this idea, but not change it.";
   return "That didn't work. Try again.";
 }
@@ -125,7 +125,7 @@ export function talkWords(props: { idea: string; talk: () => Talk | null; though
     busy.set(true);
     note.set("");
     const what = chosen()!;
-    let text = "Kept. It's under Thoughts, on the idea's page.";
+    let text = "Kept. It's under What stood out, on the idea's page.";
     try {
       props.onKept(await markThought(props.idea, talkId(), what.from, what.to));
     } catch (error) {
@@ -138,7 +138,7 @@ export function talkWords(props: { idea: string; talk: () => Talk | null; though
   const words = () => (
     <View testID="talk-words" class="gap-3">
       <If when={all().length > 0}>
-        <Meta testID="talk-hint">{heard() ? "Press a sentence to hear it, or to keep it as a thought." : "Press a sentence to keep it as a thought."}</Meta>
+        <Meta testID="talk-hint">{heard() ? "Press a sentence to hear it, or to keep it." : "Press a sentence to keep it on the idea."}</Meta>
       </If>
       <TextView
         document={all().length > 0 ? documentOf(all(), props.thoughts(), chosen()) : plain(props.talk()?.body ?? "")}
@@ -165,7 +165,7 @@ export function talkWords(props: { idea: string; talk: () => Talk | null; though
   const says = () => {
     if (hearing()?.note) return hearing()!.note;
     if (note()) return note();
-    if (thought()) return "This is a thought already.";
+    if (thought()) return "This is kept already.";
     if (sound() && recordingOf(props.idea, talkId())?.mime_type === "audio/mpeg") return "With an MP3 it may start some seconds off.";
     return "";
   };
@@ -178,7 +178,7 @@ export function talkWords(props: { idea: string; talk: () => Talk | null; though
             <Meta testID="talk-clock" class="min-w-20 tabular-nums">{hearing()?.length ? `${clock(hearing()!.at)} / ${clock(hearing()!.length)}` : clock(hearing()?.at ?? 0)}</Meta>
           </If>
           <If when={!thought()}>
-            <Button testID="talk-keep" action="keep-thought" variant="primary" size={size()} label="Keep as a thought" disabled={busy()} onPress={() => void keep()} />
+            <Button testID="talk-keep" action="keep-thought" variant="primary" size={size()} label="Keep this" disabled={busy()} onPress={() => void keep()} />
             <If when={more()}>
               <Button testID="talk-more" action="longer-thought" variant="ghost" size={size()} label="Add the next sentence" onPress={() => chosen.set({ ...chosen()!, to: chosen()!.to + 1 })} />
             </If>

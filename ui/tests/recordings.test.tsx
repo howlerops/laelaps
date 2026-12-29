@@ -31,11 +31,18 @@ const start = async (files: IdeaFile[], reader = true, asked: { status: number; 
   };
   const network = { [`GET ${FILES}`]: () => ({ body: { files, deleted: [], reader } }), [`POST ${FILES}?name=*`]: keep, [`POST ${FILES}/*`]: read };
   const app = await open("./RecordingsAlone.tsx", { network: network as never, width: 700, height: 900 });
-  await app.waitFor("id:idea-files");
+  await app.waitFor("id:idea-add");
   return { app, sent };
 };
 /** The page reads the list every five seconds. */
 const LATER = { timeout: 15000 };
+/** From the page's one Add button. */
+const add = async (app: App, id: string) => {
+  await app.waitFor("id:idea-add");
+  await app.press("id:idea-add");
+  await app.waitFor(id);
+  await app.press(id);
+};
 const says = (app: App, words: string) => app.waitUntil(() => app.texts().some((t) => t.includes(words)), LATER);
 /** Files are picked headless only: with `--target tui` or `web` a test ends there. */
 const headless = (app: App): boolean => {
@@ -53,7 +60,7 @@ test("a talk goes up, is read, and says how far it is", async () => {
   const { app, sent } = await start(files);
   if (!headless(app)) return;
   app.onPick(() => [{ name: "Walk.m4a", type: "audio/x-m4a", data: new Uint8Array([1]) }]);
-  await app.press("id:talk-upload");
+  await add(app, "id:talk-upload");
   await app.waitFor("id:recording-idf_1");
   expect(sent.map((r) => r.url)).toEqual([`${FILES}?name=Walk.m4a`, `${FILES}/idf_1/read`]);
   await says(app, "Turning it into text");
@@ -70,7 +77,7 @@ test("what is not a recording never goes up as a talk", async () => {
   const { app, sent } = await start([]);
   if (!headless(app)) return;
   app.onPick(() => [{ name: "plan.pdf", type: "application/pdf", data: new Uint8Array([1]) }]);
-  await app.press("id:talk-upload");
+  await add(app, "id:talk-upload");
   await says(app, "This is not a recording.");
   expect(app.shows("id:again-plan.pdf")).toBe(false);
   await app.press("id:drop-plan.pdf");
@@ -81,7 +88,7 @@ test("what is not a recording never goes up as a talk", async () => {
 test("one that stopped says why, and is tried again", async () => {
   const stopped = reading({ state: "failed", why: "no_answer", done_ms: 12 * MINUTE, total_ms: 40 * MINUTE });
   const { app, sent } = await start([file(1, "Walk.m4a", "audio/mp4", stopped)], true, [{ status: 503, body: { error: "down", message: "down" } }]);
-  await says(app, "The computer that turns talks into text didn't answer.");
+  await says(app, "The computer that turns recordings into text didn't answer.");
   await app.press("id:recording-again-idf_1");
   await says(app, "That didn't go through (503).");
   await app.press("id:recording-again-idf_1");
@@ -96,7 +103,7 @@ test("a recording that is there already gets its text from its own row", async (
   expect(app.shows("id:file-text-idf_2")).toBe(false);
   await app.press("id:file-text-idf_1");
   await app.waitFor("id:recording-idf_1");
-  await says(app, "Walk.m4a is being turned into text. It will be under Talks.");
+  await says(app, "Walk.m4a is being turned into text. It will be under Notes and recordings.");
   await app.waitFor("id:file-text-idf_1", { state: "gone" });
 });
 

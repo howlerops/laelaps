@@ -128,6 +128,14 @@ const pressWhenThere = async (app: App, id: string) => {
   await app.waitFor(id);
   await app.press(id);
 };
+/** From the page's one Add button. */
+const addTo = async (app: App, id: string) => {
+  await app.waitFor("id:idea-add");
+  await app.press("id:idea-add");
+  await app.waitFor(id);
+  await app.press(id);
+};
+const MAC = { id: "mc_1", name: "macbook", presence: "online" };
 const says = (app: App, words: string) => app.waitUntil(() => app.texts().some((t) => t.includes(words)));
 const draftOf = (app: App, place = "") => JSON.parse(app.storage()[`laelaps.idea.page.u.id_1${place}`] ?? "null");
 
@@ -152,7 +160,7 @@ for (const size of ["wide", "phone"] as const) {
     await says(app, "Too many pings.");
     expect(at.wordings.at(-1)!.body).toBe(`${words}\n# Why\nToo many pings.`);
     expect(draftOf(app)).toBe(null);
-    await app.press("id:talk-paste");
+    await addTo(app, "id:talk-paste");
     await app.type("id:talk-text", "Keith: what if it only rang once?\nJason: *once* a day.");
     await app.press("id:talk-add");
     // A talk reads as it was said: no word of it is taken for markup.
@@ -260,7 +268,7 @@ test("what is typed while a save or a talk is on its way is kept too", async () 
   await app.waitFor("id:idea-text");
   expect(at.wordings.map((w) => w.body)).toEqual(["One.", "Bo's.", "One. Mine", "One. Mine, and later"]);
 
-  await pressWhenThere(app, "id:talk-paste");
+  await addTo(app, "id:talk-paste");
   await app.waitFor("id:talk-text");
   await app.type("id:talk-text", "Hello.");
   await app.press("id:talk-add");
@@ -364,11 +372,31 @@ for (const size of ["wide", "phone"] as const) {
     await pressWhenThere(app, "id:idea-dialog-yes");
     await app.waitUntil(() => !app.shows("id:thought-ih_1"));
     await app.press("id:thought-open-ih_2");
-    await says(app, "1 thought so far");
+    await says(app, "1 picked out so far");
     await app.press("id:talk-clear");
     await pressWhenThere(app, "id:idea-dialog-yes");
     await app.waitUntil(() => !app.shows("id:talk-split-count"));
     expect(at.thoughts.length).toBe(0);
+  });
+}
+
+for (const size of ["wide", "phone"] as const) {
+  test(`${size}: an idea with a line on it shows that line, one next step and one Add, and no empty sections`, async () => {
+    const at = hub({ title: "Test idea", body: "Sample web pages turn into full apps." });
+    const app = await start({ ...at.network, [`GET ${HUB}/v1/ideas/id_1/ask`]: { body: { thread_id: null, computer: MAC, computers: [MAC] } } }, size);
+    await toIdea(app);
+    await app.waitFor("id:idea-text");
+    // Beside the page the conversation offers it, and where there is no room for one the page does.
+    await app.waitFor("id:next-interview-me");
+    for (const id of ["next-show-me", "next-draft-page", "idea-add", "idea-write"]) expect(app.shows(`id:${id}`)).toBe(true);
+    for (const id of ["idea-sketches", "idea-detours", "idea-talks", "idea-files", "idea-thoughts"]) expect(app.shows(`id:${id}`)).toBe(false);
+    await app.press("id:idea-add");
+    await app.waitFor("id:talk-paste");
+    // A side thought opens its box on the page, and Cancel takes the section away again.
+    await app.press("id:detour-start");
+    await app.waitFor("id:detour-title");
+    await app.press("id:detour-not");
+    await app.waitFor("id:idea-detours", { state: "gone" });
   });
 }
 
@@ -402,13 +430,13 @@ test("the palette offers what the page's buttons do, and does it", async () => {
   expect(shown(app, "Earlier wordings")).toBe(true);
   expect(shown(app, "Save the page")).toBe(false);
   await find(app, "ana");
-  await app.waitFor("text:Open the talk Interview with Ana");
+  await app.waitFor("text:Open the notes Interview with Ana");
   await app.keyboard.press("enter");
   await app.waitFor("id:talk-page");
   // The talk's own actions now, and none of the page it was opened from.
   await app.waitFor("id:talk-split");
   await palette(app);
-  await app.waitFor("text:Split this talk into thoughts");
+  await app.waitFor("text:Pick out what matters in these notes");
   expect(shown(app, "Edit the page")).toBe(false);
 });
 

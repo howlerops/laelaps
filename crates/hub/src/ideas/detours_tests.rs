@@ -99,7 +99,7 @@ fn what_is_brought_back_goes_under_the_page_with_a_link() {
     let w = World::new();
     let id = go_off(&w, "Prices [new]", "Ten a month?\n\nOr free.");
     let page = back(&w, &id, "\nTen a month?\n").expect("back");
-    let link = format!("[From the detour: Prices new](#{id})");
+    let link = format!("[From a side thought: Prices new](#{id})");
     let expected = format!("It makes apps.\n\nTen a month?\n\n{link}\n");
     assert_eq!(page["body"], expected.as_str());
     assert_eq!(
@@ -232,7 +232,7 @@ fn an_idea_of_its_own_stays_one_when_something_is_taken_from_it() {
 fn a_code_block_that_stays_open_does_not_swallow_the_link() {
     let w = World::new();
     let id = go_off(&w, "Prices", "x");
-    let link = format!("[From the detour: Prices](#{id})");
+    let link = format!("[From a side thought: Prices](#{id})");
     for (words, end) in [
         ("```js\nx", "\n```"),
         ("1. ~~~~\n~~~", "\n~~~~"),
@@ -366,7 +366,7 @@ fn an_agent_starts_a_detour_settles_it_and_brings_words_back() {
     assert!(said.contains("version 2"), "{said}");
     let (body, by) = page(&w, &w.idea);
     assert!(
-        body.starts_with("It makes apps.\n\nTen a month.\n\n[From the detour"),
+        body.starts_with("It makes apps.\n\nTen a month.\n\n[From a side thought"),
         "{body}"
     );
     assert_eq!(by, "teumi");

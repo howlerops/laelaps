@@ -1,27 +1,20 @@
-// Recording a talk on an idea's page (IDEA-018): the button that starts it, and the bar at the top of the
+// Recording a talk on an idea's page (IDEA-018), which starts from Add (AddTo.tsx): the bar at the top of the
 // page while it goes on, which stays in sight wherever a person is in the idea.
 
 import { cleanup, signal, Text, View } from "nsh";
 import { Button, isWide, Meta } from "../components";
 import { clock } from "../ideaFiles";
-import { askRecorder, downloadUnsaved, dropUnsaved, keepRecording, recorderHidden, recorderNote, recorderShown, recording, records, saveAgain, startRecording, unsaved, stopRecording } from "../recorder";
+import { downloadUnsaved, dropUnsaved, keepRecording, recorderHidden, recorderNote, recorderShown, recording, saveAgain, unsaved, stopRecording } from "../recorder";
 import { type Arriving, dropUpload } from "../uploads";
 
 /** Whether this page is recording for the idea. */
 const here = (id: string) => recording()?.idea === id;
 
-export function RecordButton(props: { id: string }) {
-  void askRecorder();
-  return (
-    <If when={!!records() && !recording() && unsaved()?.idea !== props.id}>
-      <Button testID="record" action="record" size={isWide() ? "sm" : "md"} label="Record" accessibilityLabel="Record a talk" onPress={() => void startRecording(props.id)} />
-    </If>
-  );
-}
-
 /** What went wrong with the last recording, if anything did. */
+export const recordSays = (id: string) => (unsaved()?.idea === id ? unsaved()!.text : recorderNote().idea === id ? recorderNote().text : "");
+
 export function RecordNote(props: { id: string }) {
-  const text = () => (unsaved()?.idea === props.id ? unsaved()!.text : recorderNote().idea === props.id ? recorderNote().text : "");
+  const text = () => recordSays(props.id);
   return (
     <If when={!!text()}>
       <View class="gap-2 py-1">

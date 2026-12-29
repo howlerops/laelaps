@@ -2,6 +2,7 @@
 import { mount, signal, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { hub, session } from "../hub";
+import { AddTo } from "../screens/AddTo";
 import { IdeaFiles } from "../screens/IdeaFiles";
 
 function Alone() {
@@ -12,6 +13,7 @@ function Alone() {
   return (
     <View class="p-4">
       <If when={ready()}>
+        <AddTo id="id_1" />
         <IdeaFiles id="id_1" />
       </If>
     </View>

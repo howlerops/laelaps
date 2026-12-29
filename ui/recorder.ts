@@ -36,11 +36,11 @@ const LOOK_MS = 400;
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const two = (n: number) => String(n).padStart(2, "0");
 
-/** "Talk on Dec 26 at 2:05 PM.m4a". */
+/** "Recording of Dec 26 at 2:05 PM.m4a". */
 export function nameOfTalk(type: string, now = new Date()): string {
   const hour = now.getHours();
   const kind = type.includes("webm") ? "webm" : type.includes("ogg") ? "ogg" : "m4a";
-  return `${talkTitle(now)} at ${hour % 12 || 12}:${two(now.getMinutes())} ${hour < 12 ? "AM" : "PM"}.${kind}`;
+  return `${talkTitle(now).replace("Notes", "Recording")} at ${hour % 12 || 12}:${two(now.getMinutes())} ${hour < 12 ? "AM" : "PM"}.${kind}`;
 }
 
 const show = (next: Partial<Recording>) => {
@@ -61,6 +61,9 @@ export type Unsaved = { idea: string; id: string; name: string; type: string; ke
 /** With what to say about it. */
 export const unsaved = signal<(Unsaved & { text: string }) | null>(null);
 let asking = false;
+
+/** A recording can start here now: something records, none is going on, and none waits to be saved. */
+export const canRecord = (id: string) => !!records() && !recording() && unsaved()?.idea !== id;
 
 /** Asks for the microphone and records until [`stopRecording`]. */
 export async function startRecording(idea: string): Promise<void> {

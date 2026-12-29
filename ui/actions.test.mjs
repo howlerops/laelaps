@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { ACTIONS } from "./actionList.ts";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
-const SCREENS = ["Answers", "Ask", "Detours", "Idea", "IdeaFiles", "Ideas", "Moments", "Recorder", "Recordings", "Sketches", "Trash", "Wordings"];
+const SCREENS = ["AddTo", "Answers", "Ask", "Detours", "Idea", "IdeaFiles", "Ideas", "Moments", "NextStep", "Recorder", "Recordings", "Sketches", "Trash", "Wordings"];
 /** Screens from before the list: their commands are in App.tsx, and they move here one at a time.
  * TaskBox is a part of Home and Files one of Session (M7-019). Repos is a Settings page (M1A-017e).
  * CloudSetup only signs in, which is not on the list. Context keeps what was agreed per repo (CTX-005),
@@ -39,6 +39,9 @@ function tags(source, names) {
   return found;
 }
 const actionOf = (tag) => /\baction="([^"]+)"/.exec(tag.text)?.[1];
+/** What Teumi offers next is a button for each step of ui/next.ts, whose ids are actions. */
+const STEP = "action={props.step.id}";
+const steps = [...read("./next.ts").matchAll(/: Step = \{ id: "([^"]+)"/g)].map((m) => m[1]);
 const idOf = (tag) => /testID=(?:"([^"]+)"|\{`([^`]+)`\})/.exec(tag.text)?.slice(1).find(Boolean) ?? tag.text;
 /** What an attribute's braces hold. */
 function braces(text, name) {
@@ -55,8 +58,9 @@ const sources = SCREENS.map((name) => [name, read(`./screens/${name}.tsx`)]);
 test("every button on an idea's pages names its action", () => {
   for (const [name, source] of sources) {
     const buttons = tags(source, ["Button", "IconButton", "RowButton", "BaseButton", "ListRow"]);
-    assert.ok(buttons.length > 0, name);
+    assert.ok(buttons.length > 0 || tags(source, ["Offer"]).length > 0, name);
     for (const tag of buttons) {
+      if (tag.text.includes(STEP)) continue;
       if (ANSWERS.includes(idOf(tag))) continue;
       if (idOf(tag) in TWICE) assert.ok(buttons.some((other) => actionOf(other) === TWICE[idOf(tag)]));
       else if (idOf(tag) in WAYS) assert.ok(read("./App.tsx").includes(`id: "${WAYS[idOf(tag)]}", label:`));
@@ -69,7 +73,8 @@ test("every button on an idea's pages names its action", () => {
 });
 
 test("every action is on the list, and every one on the list can be done", () => {
-  const used = new Set();
+  const used = new Set(steps);
+  assert.ok(steps.length > 3 && read("./screens/NextStep.tsx").includes(STEP));
   for (const [, source] of sources) {
     for (const tag of tags(source, ["Button", "IconButton", "RowButton", "ListRow", "Offer"])) if (actionOf(tag)) used.add(actionOf(tag));
     for (const [, id] of source.matchAll(/\boffer\(\{ id: "([^"]+)"/g)) used.add(id);

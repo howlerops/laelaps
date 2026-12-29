@@ -5,26 +5,13 @@
 import { platform, signal, Text, View } from "nsh";
 import { Button, isWide } from "../components";
 import { fileFailure, type IdeaFile, readSoFar, readTalk, uploadsOf, whyNot } from "../ideaFiles";
-import { pickFiles } from "../uploads";
 import { Sending } from "./IdeaFiles";
 
 /** Where the hub can read recordings, and there is something to pick one with. */
 export const takesRecordings = (id: string) => uploadsOf(id).reader() === true && platform.idiom !== "terminal";
 
-export function UploadTalk(props: { id: string }) {
-  const pick = async () => {
-    try {
-      await uploadsOf(props.id).add(await pickFiles(), true);
-    } catch {
-      // Nothing was picked.
-    }
-  };
-  return (
-    <If when={takesRecordings(props.id)}>
-      <Button testID="talk-upload" action="upload-talk" size={isWide() ? "sm" : "md"} icon="plus" label="Upload a talk" onPress={() => void pick()} />
-    </If>
-  );
-}
+/** A recording is on its way, or being read. */
+export const recordingNow = (id: string) => uploadsOf(id).list().some((u) => u.talk) || recordings(id).length > 0;
 
 function Recording(props: { idea: string; file: IdeaFile }) {
   const busy = signal(false);

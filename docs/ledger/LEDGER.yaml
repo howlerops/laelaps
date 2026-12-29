@@ -10783,6 +10783,34 @@ items:
       - 'cargo test -p hub --lib ideas::'
     evidence: 'Jacob, Dec 28 21:46Z (relayed): "EVERYTHING here should be AI driven if it is empty". CI of the pull request'
 
+  - id: IDEA-042
+    title: 'The page of an idea shows what it has and one next step: empty sections are gone, and one Add starts the rest'
+    milestone: M7
+    phase: P4
+    lane: ui
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-041]
+    paths:
+      - 'ui/next.ts'
+      - 'ui/screens/NextStep.tsx'
+      - 'ui/screens/AddTo.tsx'
+      - 'ui/screens/Idea.tsx'
+      - 'ui/screens/Ask.tsx'
+      - 'crates/hub/src/ideas/ask.rs'
+    acceptance:
+      - 'An idea with a line on it and nothing else shows that line, one next step and Add, on a phone and in a wide window, and no empty section'
+      - 'The conversation leads in a wide window, with the page beside it'
+      - 'What is offered next comes from what is on the page, at most three buttons, and nothing is sent before a press'
+      - 'Record, upload, paste, a file and a side thought all start from Add, and from the palette'
+      - 'Side thoughts, and notes and recordings, are called that everywhere a person reads them, by Teumi too'
+    verify:
+      - 'cd ui && nsh test tests/next.test.ts tests/ideas.test.tsx tests/ask.test.tsx'
+      - 'node --test ui/actions.test.mjs'
+      - 'cargo test -p hub --lib ideas::'
+    evidence: 'Jacob, Dec 28 23:39Z (relayed): "This page is still super confusing and hard to follow". CI of the pull request'
+
   - id: M4-014b
     title: 'A task whose agent does not start in time ends with an error that says so, and the task header never shows its raw id'
     milestone: M4

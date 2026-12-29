@@ -1706,7 +1706,7 @@ fn pressing_split_asks_for_the_thoughts_of_that_talk() {
     let talk = split(&w, SAID);
     ask(&w, &tasks, &w.ann, "idk_1", json!({ "split": talk })).expect("ask");
     let (question, along) = parts(&tasks.take()[0]);
-    assert_eq!(question, "Split this talk into thoughts");
+    assert_eq!(question, "Pick out what matters in these notes");
     assert!(
         along.contains(&format!("on the talk {talk}, \"Call\".")),
         "{along}"
@@ -2012,6 +2012,7 @@ fn an_empty_part_that_is_to_be_drafted_says_which_and_how() {
         ("idk_1", "detours", "Start each with idea_detour"),
         ("idk_2", "interview", "They pressed Interview me"),
         ("idk_3", "files", "Only what is in the files"),
+        ("idk_6", "page", "Keep everything it says"),
     ] {
         let along = told(key, json!(part));
         assert!(

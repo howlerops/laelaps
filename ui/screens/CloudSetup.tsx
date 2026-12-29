@@ -35,7 +35,7 @@ export function CloudSetup(props: { idea: string; again: boolean; made?: string 
         <Text class="text-body font-semibold text-foreground max-wide:text-input">{on() ? "Your next question starts a new cloud computer" : "Teumi needs your sign-in"}</Text>
         <Text class="text-row leading-[1.45] text-muted-foreground">
           {on()
-            ? "If Teumi's sign-in ended, sign in again first. What Teumi said about your ideas in the cloud can still be read, and each conversation starts over. Your pages, talks and files stay as they are."
+            ? "If Teumi's sign-in ended, sign in again first. What Teumi said about your ideas in the cloud can still be read, and each conversation starts over. Your pages, notes and files stay as they are."
             : props.going
               ? "You sign in once, and your words go to Teumi right after. It then answers about every idea from the cloud, on your own plan, with your computer off."
               : "You sign in once. Teumi then answers about every idea from the cloud, on your own plan, with your computer off."}

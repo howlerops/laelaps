@@ -86,7 +86,7 @@ for (const size of ["wide", "phone"] as const) {
 }
 
 for (const size of ["wide", "phone"] as const) {
-  test(`${size}: Split into thoughts goes to the conversation`, async () => {
+  test(`${size}: Pick out what matters goes to the conversation`, async () => {
     const sent = { status: 202, body: { thread_id: "th_1", task_id: "tk_1", computer: mac } };
     const app = await start(network({ body: { thread_id: null, computer: mac, computers: [mac] } }, sent), size);
     if (size === "phone") await app.press("id:back");
@@ -95,7 +95,7 @@ for (const size of ["wide", "phone"] as const) {
     await app.waitFor("id:talk-split");
     await app.press("id:talk-split");
     await app.waitFor("id:ask-sent");
-    expect(app.texts()).toContain("Split this talk into thoughts");
+    expect(app.texts()).toContain("Pick out what matters in these notes");
     expect(JSON.parse(asks(app)[0]!.body!)).toEqual({ split: "it_1" });
   });
 }
@@ -105,8 +105,8 @@ for (const size of ["wide", "phone"] as const) {
     const sent = { status: 202, body: { thread_id: "th_1", task_id: "tk_1", computer: mac } };
     const app = await start(network({ body: { thread_id: null, computer: mac, computers: [mac] } }, sent), size);
     if (size === "phone") await app.press("id:back");
-    await app.waitFor("id:sketch-show");
-    await app.press("id:sketch-show");
+    await app.waitFor("id:next-show-me");
+    await app.press("id:next-show-me");
     await app.waitFor("id:ask-sent");
     expect(JSON.parse(asks(app)[0]!.body!)).toEqual({ text: "Show me" });
   });
@@ -210,7 +210,7 @@ test("only the step that is asked about, and only one of the idea's tools, is pu
   const step = (title: string, more = {}) => ({ id: "t", key: "t", kind: "tool", seq: 1, title, status: "pending", ...more });
   const asks = (title: string, tool?: ReturnType<typeof step>) => permission({ ...step(title), kind: "interrupt", options: [] }, tool, idea).ask;
   for (const [title, more] of [["fleet idea_read_talk {\"talk\":\"it_1\"}", { toolKind: "other" }], ["mcp__fleet__idea_read_talk {\"talk\":\"it_1\"}", {}], ["mcp__fleet__idea_read_talk", { toolKind: "other" }]] as const) {
-    expect(asks(title, step(title, more))).toBe("Let Teumi read a talk?");
+    expect(asks(title, step(title, more))).toBe("Let Teumi read the notes?");
   }
   // Commands, whatever they are called.
   for (const title of ["fleet idea_read", "mcp__fleet__idea_read", "fleet idea_read; rm -rf x", "mcp__fleet__idea_read {}; rm -rf x"]) {
@@ -270,7 +270,7 @@ test("the idea's tools read in plain words, and a yes says what it does", () => 
   expect(waits("mcp__fleet__idea_save_page")).toBe("Wants to update the page");
   expect(waits("cat fleet idea_save_page")).toBe("cat fleet idea_save_page");
   const keep = permission({ ...asked, title: "mcp__fleet__idea_save_thoughts" }, tool("mcp__fleet__idea_save_thoughts", { talk: "it_1", thoughts: [{ from: 1, to: 2 }, { from: 4, to: 4 }] }), idea);
-  expect(keep).toMatchObject({ ask: "Let Teumi keep these thoughts?", message: "2 of them, word for word from the talk." });
+  expect(keep).toMatchObject({ ask: "Let Teumi keep what it picked out?", message: "2 of them, word for word from the notes." });
   const show = permission({ ...asked, title: 'fleet idea_save_sketch {"title":"The bell"' }, { ...tool('fleet idea_save_sketch {"title":"The bell"', { title: "The bell", html: "<html>" }), toolKind: "other" }, idea);
   expect(show).toMatchObject({ ask: "Let Teumi add this sketch?", message: "“The bell”, a web page to click through." });
   expect(show.diff).toBe(undefined);
@@ -282,11 +282,11 @@ test("the idea's tools read in plain words, and a yes says what it does", () => 
   const end = { thought: null, state: "open" as const, changed: null, by: { id: "u", name: "Ada" }, created_at_ms: 1, updated_at_ms: 1 };
   const near = { of: { ...end, id: "idea_0", title: "A factory" }, detours: [{ ...end, id: "idea_2", title: "Prices" }] };
   const off = (args: Record<string, unknown>) => permission({ ...asked, title: "mcp__fleet__idea_detour" }, tool("mcp__fleet__idea_detour", args), idea, near);
-  expect(off({ title: "Prices", body: "Ten?" })).toMatchObject({ ask: "Let Teumi start a detour?", message: "“Prices”, on a page of its own." });
+  expect(off({ title: "Prices", body: "Ten?" })).toMatchObject({ ask: "Let Teumi start a side thought?", message: "“Prices”, on a page of its own." });
   expect(off({ detour: "idea_2", state: "main" }).ask).toBe("Let Teumi make “Prices” the main idea?");
-  expect(off({ detour: "idea_9", state: "dropped" }).ask).toBe("Let Teumi leave a detour as it is?");
+  expect(off({ detour: "idea_9", state: "dropped" }).ask).toBe("Let Teumi leave a side thought as it is?");
   expect(off({ state: "own" }).ask).toBe(`Let Teumi make “${idea.title}” an idea of its own?`);
-  expect(off({ state: "toString" }).ask).toBe("Let Teumi change the detours?");
+  expect(off({ state: "toString" }).ask).toBe("Let Teumi change the side thoughts?");
   const bring = (args: Record<string, unknown>) => permission({ ...asked, title: "fleet idea_bring_back" }, { ...tool("fleet idea_bring_back", args), toolKind: "other" }, { ...idea, body: "One.\n" }, near);
   const back = bring({ detour: "idea_2", words: "Ten a month." });
   expect(back.ask).toBe("Let Teumi bring this back from “Prices”?");
@@ -294,7 +294,7 @@ test("the idea's tools read in plain words, and a yes says what it does", () => 
   const up = bring({ words: "Ten a month." });
   expect([up.diff, up.message]).toEqual([null, "Ten a month."]);
   expect(up.risk).toMatch(/^It goes to the end of “A factory”/);
-  expect(waits("mcp__fleet__idea_bring_back")).toBe("Wants to bring this back from a detour");
+  expect(waits("mcp__fleet__idea_bring_back")).toBe("Wants to bring this back from a side thought");
   // Anything else is asked as in a task.
   expect(permission({ ...asked, title: "Bash" }, { ...tool("Bash"), toolKind: "execute", args: { command: "rm -rf x" } }, idea)).toMatchObject({ ask: "Run this command?", danger: true });
 });
@@ -334,9 +334,9 @@ for (const size of ["wide", "phone"] as const) {
     expect(JSON.parse(asks(app)[0]!.body!)).toEqual({ text: "Who is it for?", machine_id: "cloud", login_from: "ws_home" });
     await app.waitFor("text:in the cloud");
     expect(app.shows("id:ask-cloud-setup")).toBe(false);
-    // Another conversation stays there, and says that nothing asks first.
+    // Another conversation stays there, and says that the page changes as they go.
     await app.press("id:ask-fresh");
-    await app.waitUntil(() => app.texts().some((t) => t.includes("without asking first")));
+    await app.waitUntil(() => app.texts().some((t) => t.includes("changes the page as you go")));
     await app.type("id:ask-text", "Again");
     await app.press("id:ask-send");
     await app.waitUntil(() => asks(app).length === 2);
@@ -592,8 +592,8 @@ test("Show me pressed while a question is on its way goes after it", async () =>
   await app.press("id:ask-send");
   await app.waitUntil(() => asks(app).length === 1);
   await app.press("id:back");
-  await app.waitFor("id:sketch-show");
-  await app.press("id:sketch-show");
+  await app.waitFor("id:next-show-me");
+  await app.press("id:next-show-me");
   await app.waitUntil(() => asks(app).length === 2);
   expect(JSON.parse(asks(app)[1]!.body!).text).toBe("Show me");
 });
@@ -608,8 +608,8 @@ test("Show me pressed while a new conversation begins goes on in that one", asyn
   await app.press("id:ask-send");
   await app.waitUntil(() => asks(app).length === 1);
   await app.press("id:back");
-  await app.waitFor("id:sketch-show");
-  await app.press("id:sketch-show");
+  await app.waitFor("id:next-show-me");
+  await app.press("id:next-show-me");
   await app.waitUntil(() => asks(app).length === 2, { timeout: 5000 });
   expect(asks(app).map((r) => [JSON.parse(r.body!).text, JSON.parse(r.body!).fresh])).toEqual([["Hi", true], ["Show me", undefined]]);
 });
@@ -624,8 +624,8 @@ test("Show me pressed while a cloud computer is made for the first question goes
   await app.press("id:ask-send");
   await app.waitUntil(() => asks(app).length === 1);
   await app.press("id:back");
-  await app.waitFor("id:sketch-show");
-  await app.press("id:sketch-show");
+  await app.waitFor("id:next-show-me");
+  await app.press("id:next-show-me");
   await app.waitUntil(() => asks(app).length === 2, { timeout: 5000 });
   expect(JSON.parse(asks(app)[1]!.body!)).toEqual({ text: "Show me", machine_id: "cloud" });
 });
@@ -638,16 +638,19 @@ test("Show me pressed while a question is on its way goes nowhere when that one 
   await app.press("id:ask-send");
   await app.waitUntil(() => asks(app).length === 1);
   await app.press("id:back");
-  await app.waitFor("id:sketch-show");
-  await app.press("id:sketch-show");
+  await app.waitFor("id:next-show-me");
+  await app.press("id:next-show-me");
   await app.waitFor("id:ask-signin-again");
   await app.waitFor("text:Ask");
   expect(asks(app).length).toBe(1);
 });
 
+/** An idea with a sketch: its own button asks for another, also while Teumi is at something. */
+const drawn = { [`GET ${HUB}/v1/ideas/id_1/sketches`]: { body: { sketches: [{ id: "ids_1", title: "The bell", version: 1, by: { id: "u", name: "Ada" }, created_at_ms: 1, updated_at_ms: 1, link: null, versions: [{ number: 1, created_at_ms: 1, url: null }] }] } } } as Record<string, Stub>;
+
 test("the second of two questions in a row still shows as on its way when the page is opened again", async () => {
   const reply = { status: 202, delay: 1500, body: { thread_id: "th_1", task_id: "tk_1", computer: inCloud } };
-  const app = await start(signedIn(network({ body: { thread_id: "th_1", computer: inCloud, computers: [], cloud: inCloud.id } }, reply), true), "wide");
+  const app = await start({ ...signedIn(network({ body: { thread_id: "th_1", computer: inCloud, computers: [], cloud: inCloud.id } }, reply), true), ...drawn }, "wide");
   await app.waitFor("id:ask-fresh");
   await app.type("id:ask-text", "Hi");
   await app.press("id:ask-send");
@@ -852,11 +855,12 @@ test("first words that do not go through are in the box, and Ask sends them as t
   expect(second!.body).toBe(first!.body);
 });
 
-test("every empty part offers to be drafted, and a talk is never made up", async () => {
+test("what an idea does not have yet is offered as the next step, and a talk is never made up", async () => {
   const sent = { status: 202, body: { thread_id: "th_1", task_id: "tk_1", computer: inCloud } };
-  const pressed = async (id: string) => {
+  const pressed = async (id: string, body = idea.body) => {
     const net = {
       ...signedIn(network({ body: nothing }, sent), true),
+      [`GET ${HUB}/v1/ideas/id_1`]: { body: { ...idea, body } },
       [`GET ${HUB}/v1/ideas/id_1/talks`]: { body: { talks: [] } },
       [`GET ${HUB}/v1/ideas/id_1/files`]: { body: { files: [filed(1, "plan.pdf", "application/pdf"), filed(2, "memo.m4a", "audio/mp4"), filed(3, "a.txt", "text/plain")], deleted: [] } },
     } as Record<string, Stub>;
@@ -865,33 +869,34 @@ test("every empty part offers to be drafted, and a talk is never made up", async
     expect(asks(app).length).toBe(0);
     await app.press(`id:${id}`);
     await app.waitFor("id:ask-sent");
-    const { machine_id: _at, login_from: _from, ...body } = JSON.parse(asks(app)[0]!.body!);
-    return body;
+    const { machine_id: _at, login_from: _from, ...what } = JSON.parse(asks(app)[0]!.body!);
+    return what;
   };
-  expect(await pressed("sketch-show")).toEqual({ text: "Show me" });
-  expect(await pressed("detours-draft")).toEqual({ text: "Draft detours for me", draft: "detours" });
-  expect(await pressed("talk-interview")).toEqual({ text: "Interview me", draft: "interview" });
+  expect(await pressed("next-show-me")).toEqual({ text: "Show me" });
+  expect(await pressed("next-draft-page")).toEqual({ text: "Write the rest for me", draft: "page" });
+  expect(await pressed("next-draft-detours", "It rings. ".repeat(80))).toEqual({ text: "Suggest side thoughts", draft: "detours" });
+  expect(await pressed("next-interview-me")).toEqual({ text: "Interview me", draft: "interview" });
   expect(await pressed("files-pull")).toEqual({ text: "Pull out what matters from these files", draft: "files", files: ["idf_1", "idf_3"] });
 });
 
 test("a button pressed twice asks Teumi once", async () => {
   const sent = { status: 202, delay: 500, body: { thread_id: "th_1", task_id: "tk_1", computer: inCloud } };
-  const app = await start(signedIn(network({ body: nothing }, sent), true), "wide");
-  await app.waitFor("id:detours-draft");
-  await app.press("id:detours-draft");
-  await app.press("id:detours-draft");
+  const app = await start({ ...signedIn(network({ body: nothing }, sent), true), ...drawn }, "wide");
+  await app.waitFor("id:sketch-show");
+  await app.press("id:sketch-show");
+  await app.press("id:sketch-show");
   await app.waitFor("id:ask-sent");
   // Teumi is at it now.
-  await app.press("id:detours-draft");
+  await app.press("id:sketch-show");
   await new Promise((r) => setTimeout(r, 1000));
   expect(asks(app).length).toBe(1);
 });
 
 test("a talk with no thoughts yet offers to have them picked out", async () => {
   const app = await start(network({ body: { thread_id: null, computer: mac, computers: [mac] } }, { status: 202, body: { thread_id: "th_1", task_id: "tk_1", computer: mac } }), "wide");
-  await app.waitFor("id:thoughts-split");
-  expect(app.shows("id:talk-interview")).toBe(false);
-  await app.press("id:thoughts-split");
+  await app.waitFor("id:next-split-newest");
+  expect(app.shows("id:next-interview-me")).toBe(false);
+  await app.press("id:next-split-newest");
   await app.waitFor("id:ask-sent");
   expect(JSON.parse(asks(app)[0]!.body!)).toEqual({ split: "it_1" });
 });
@@ -968,8 +973,8 @@ test("a page with nothing on it offers to be drafted", async () => {
   await app.press("id:ideas-open");
   await app.waitFor("id:idea-id_1");
   await app.press("id:idea-id_1");
-  await app.waitFor("id:idea-draft");
-  await app.press("id:idea-draft");
+  await app.waitFor("id:next-draft-page");
+  await app.press("id:next-draft-page");
   await app.waitFor("id:ask-sent");
   expect(JSON.parse(asks(app)[0]!.body!)).toEqual({ text: "Draft the page for me", start: true, machine_id: "cloud", login_from: "ws_home" });
 });

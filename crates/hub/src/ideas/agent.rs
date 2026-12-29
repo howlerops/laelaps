@@ -423,7 +423,7 @@ async fn detour(
         }
     }
     Ok(format!(
-        "Started: the detour {id} has a page of its own now, under Detours on this one. This \
+        "Started: the detour {id} has a page of its own now, under Side thoughts on this one. This \
          conversation stays with this page; on the detour's page they can ask you about that one.",
     ))
 }

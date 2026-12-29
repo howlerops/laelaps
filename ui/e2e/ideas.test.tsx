@@ -63,14 +63,15 @@ const story = async (machine: { machine_id: string; credential: string }) => {
   await app.waitFor("id:idea-text", { timeout: 30000 });
   const idea = (await read("/v1/ideas")).ideas.find((i: any) => i.title === title);
 
-  await app.press("id:talk-paste");
+  await app.press("id:idea-add");
+  await pressWhenThere(app, "id:talk-paste");
   await app.waitFor("id:talk-text");
   await app.type("id:talk-text", "Keith: I talk for an hour and then it's gone.\nJacob: Gone how?\nKeith: Gone. It should keep my words.");
   await app.press("id:talk-add");
   await app.waitFor("id:talk-words", { timeout: 30000 });
   // Its thoughts, picked by Teumi and copied by the hub: the speaker's words, and no doubles.
   await app.press("id:talk-split");
-  await app.waitFor("text:Let Teumi keep these thoughts?", { timeout: 60000 });
+  await app.waitFor("text:Let Teumi keep what it picked out?", { timeout: 60000 });
   await app.press("text:/^Yes, this once$/");
   await says(app, "Saved 2 thoughts. Again: Saved 0 thoughts. 2 more overlap");
   await says(app, "2 thoughts so far");
@@ -109,7 +110,7 @@ const story = async (machine: { machine_id: string; credential: string }) => {
   expect(now.by.agent).toBe("teumi");
 
   // "Show me" has it build a web page, which opens from a link that a person turns on.
-  await app.press("id:sketch-show");
+  await app.press("id:next-show-me");
   await app.waitFor("text:Let Teumi add this sketch?", { timeout: 30000 });
   await app.press("text:/^Yes, this once$/");
   await until("the first version", () => read(`/v1/ideas/${idea.id}/sketches`), (all) => all.sketches.length === 1);
@@ -156,6 +157,7 @@ const story = async (machine: { machine_id: string; credential: string }) => {
   // A file is added, deleted and brought back (IDEA-010, IDEA-011).
   if (!env.target) {
     app.onPick(() => [{ name: "plan.pdf", type: "application/pdf", data: new Uint8Array([37, 80, 68, 70]) }]);
+    await pressWhenThere(app, "id:idea-add");
     await pressWhenThere(app, "id:file-add");
     const { files } = await until("the file", () => read(`/v1/ideas/${idea.id}/files`), (all) => all.files.length === 1);
     expect([files[0].name, files[0].mime_type, files[0].size]).toEqual(["plan.pdf", "application/pdf", 4]);

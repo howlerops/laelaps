@@ -212,7 +212,7 @@ export const askState = (id: string) => request<AskState>("GET", at(id, "/ask"))
  * words the idea was started with, which Teumi makes its title and its page from (IDEA-040). */
 export type Question = { text: string; files?: string[]; start?: true; draft?: Fill } | { split: string };
 /** What Teumi does for a part of an idea that has nothing in it, or not what matters of it (IDEA-041). */
-export type Fill = "detours" | "interview" | "files";
+export type Fill = "page" | "detours" | "interview" | "files";
 export const askIdea = (id: string, question: Question, key: string, fresh = false, where?: AskAt) =>
   request<{ thread_id: string; task_id: string; computer: Computer }>("POST", at(id, "/ask"), { body: { ...question, ...where, ...(fresh ? { fresh } : {}) }, key });
 
@@ -229,7 +229,7 @@ export function askFailure(error: unknown, cloud = false): string {
     if (error.code === "old_agent") return `${error.message}. Run teumi upgrade there, then laelaps rc again.`;
     if (error.status === 404 && error.message.includes("file")) return "That file was deleted. Take it off, then ask again.";
     if (error.code === "asked_twice") return "Another window of yours just asked. Ask again.";
-    if (error.status === 413) return "That's too long for one question. Paste it in as a talk.";
+    if (error.status === 413) return "That's too long for one question. Add it as notes, with Add.";
     if (error.status >= 500) return "That didn't go through. Try again in a moment.";
   }
   return ideaFailure(error).replace("Your words are kept on this device.", "Try again in a moment.");
@@ -370,8 +370,8 @@ export const newKey = () => newId("idk");
 // ---- in words -----------------------------------------------------------------------------------
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-/** What a talk is called until someone names it: "Talk on Dec 25". */
-export const talkTitle = (now = new Date()) => `Talk on ${MONTHS[now.getMonth()]} ${now.getDate()}`;
+/** What notes are called until someone names them: "Notes of Dec 25". */
+export const talkTitle = (now = new Date()) => `Notes of ${MONTHS[now.getMonth()]} ${now.getDate()}`;
 
 /** "just now", "4m ago", "2h ago". */
 export const ago = (ms: number) => {
