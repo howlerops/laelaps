@@ -579,6 +579,15 @@ async fn run_with(
 }
 
 /// `state_dir/sessions/<thread id>`: the sidecar store of one session.
+/// The file the Workspace DO writes in the runner's state when a wake could not bring back the
+/// sign-in the workspace was given (Dec 29; workers/workspace `LOGIN_MISSING_FILE`).
+pub const LOGIN_MISSING_FILE: &str = "login-missing";
+
+/// Whether the workspace lost the sign-in it was given ([`LOGIN_MISSING_FILE`]).
+pub(crate) fn login_missing(state_dir: &Path) -> bool {
+    state_dir.join(LOGIN_MISSING_FILE).exists()
+}
+
 pub(crate) fn session_dir(state_dir: &Path, thread_id: &str) -> PathBuf {
     state_dir.join("sessions").join(thread_id)
 }

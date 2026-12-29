@@ -919,6 +919,15 @@ impl Router {
         if let Some(error) = &error {
             tracing::warn!(%thread_id, "session stopped: {error}");
         }
+        // The bridge said it ended as its last act, so its task is about to finish. Waiting for
+        // that keeps the checks below from missing it (Dec 29: sorting-visualizer's task waited
+        // for ever because its session's task had not finished yet when this ran). A session
+        // started again under the same id does not finish: the wait gives up on it.
+        if let Some(session) = self.sessions.get_mut(thread_id)
+            && !session.task.is_finished()
+        {
+            let _ = tokio::time::timeout(ENDED_GRACE, &mut session.task).await;
+        }
         // Commands handed to the bridge that it never read (its agent did not start, Dec 27):
         // answer each, so the hub ends its task with the reason instead of waiting for ever.
         let unread = self
@@ -938,11 +947,17 @@ impl Router {
                 }),
             );
         }
+        // What the person reads: a plain reason, never the error's text, which can quote the agent.
+        // The page knows the start of these texts (Dec 29); the rest is ours, never the error's.
+        let reason = session_ended_reason(
+            session_end_code(error.as_deref()),
+            super::login_missing(&self.ctx.state_dir),
+            error
+                .as_deref()
+                .is_some_and(sidecar::bridge::signin::looks_like_sign_in),
+        );
         for (seq, key) in unread {
-            let message = format!(
-                "the agent's session ended before it read this: {}",
-                error.as_deref().unwrap_or("it stopped")
-            );
+            let message = format!("the agent's session ended before it read this: {reason}");
             tracing::warn!(%thread_id, %key, "{message}");
             if let Err(error) = self
                 .sink
@@ -957,6 +972,33 @@ impl Router {
             }
             if seq != 0 {
                 self.commands.processed(seq, &key).await;
+            }
+        }
+        // Dec 29: commands the bridge read and whose run never ended (its agent failed or went
+        // away): each task ends with a plain reason, so the person can send it again. Nothing of
+        // the error itself goes in it, since it can quote the agent.
+        let open = match &error {
+            Some(_) => self
+                .sessions
+                .get(thread_id)
+                .filter(|session| session.task.is_finished())
+                .map(|session| session.state.take_open())
+                .unwrap_or_default(),
+            None => Vec::new(),
+        };
+        for (key, task) in open {
+            let message = format!("the agent's session ended before it answered this: {reason}");
+            tracing::warn!(%thread_id, %task, %key, "{message}");
+            if let Err(error) = self
+                .sink
+                .command_result(CommandFailure {
+                    idempotency_key: key,
+                    code: CommandErrorCode::HarnessMissing,
+                    message,
+                })
+                .await
+            {
+                tracing::warn!(%error, "could not end a task whose session ended");
             }
         }
         // A session started again under the same id is not the one that ended.
@@ -1056,6 +1098,25 @@ fn session_end_code(error: Option<&str>) -> &'static str {
         Some(_) => "other",
     }
 }
+
+/// What the person reads when the session of their message ended before its answer: no text of
+/// the error, which can quote the agent. `login_missing`: the workspace lost the sign-in it was
+/// given and could not copy it again ([`super::login_missing`]), or the agent refused it.
+fn session_ended_reason(code: &str, missing: bool, refused: bool) -> &'static str {
+    use sidecar::bridge::signin::{SIGN_IN_MISSING, SIGN_IN_REFUSED};
+    if missing {
+        SIGN_IN_MISSING
+    } else if refused {
+        SIGN_IN_REFUSED
+    } else if code == "start_timeout" {
+        "the agent did not start in time. Send it again to try once more."
+    } else {
+        "the agent stopped. Send it again to try once more."
+    }
+}
+
+/// How long [`Router::ended`] waits for a session's task to finish after its bridge said so.
+const ENDED_GRACE: Duration = Duration::from_secs(2);
 
 async fn released(launch: &mut Option<Launch>) -> Vec<IncomingCommand> {
     match launch {

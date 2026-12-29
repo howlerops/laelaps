@@ -58,6 +58,7 @@ mod picks;
 pub mod readable;
 mod runtime;
 mod session_config;
+pub mod signin;
 mod stale;
 mod steer;
 
