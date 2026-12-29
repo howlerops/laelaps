@@ -200,6 +200,29 @@ fn unix_ms() -> u64 {
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
+/// Where the delegated child threads are recorded under `meta`: one empty file per thread.
+const CHILDREN_DIR: &str = "children";
+
+/// Records `thread_id` as a delegated child (its `dispatch` named a parent), so its runs never
+/// start the pull request flow: the parent's task pushes the workspace when it ends (Dec 29).
+/// Kept under `meta`, so it outlives a restart or a sleep.
+pub fn mark_child(meta: &Path, thread_id: &str) {
+    if !protocol::turn_event::is_valid_id(thread_id) {
+        return;
+    }
+    let dir = meta.join(CHILDREN_DIR);
+    if let Err(error) =
+        std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(dir.join(thread_id), b""))
+    {
+        tracing::warn!(%error, %thread_id, "could not record a delegated child thread");
+    }
+}
+
+/// Whether `thread_id` was recorded by [`mark_child`].
+pub fn is_child(meta: &Path, thread_id: &str) -> bool {
+    protocol::turn_event::is_valid_id(thread_id) && meta.join(CHILDREN_DIR).join(thread_id).exists()
+}
+
 /// Sets the flow up on `sink` when the environment has a repo plan (`SM_REPOS`). `root` is the
 /// workspace the repos are cloned under, `meta` where `prs.json` goes. Does nothing without a
 /// plan.
@@ -216,6 +239,10 @@ pub fn install(sink: &TunnelSink, root: PathBuf, meta: PathBuf, run_as: Option<S
     let one_at_a_time = Arc::new(Mutex::new(()));
     let up = sink.clone();
     sink.on_run_finished(Arc::new(move |thread_id: &str, task_id: Option<&str>| {
+        if is_child(&meta, thread_id) {
+            tracing::info!(%thread_id, "a delegated child's run: its parent's task opens the pull request");
+            return;
+        }
         let task = TaskRef {
             thread_id: thread_id.to_owned(),
             task_id: task_id.map(str::to_owned),
@@ -302,6 +329,22 @@ mod tests {
         fn set_body(&self, _repo: &str, _number: u64, _body: &str) -> Result<(), String> {
             Ok(())
         }
+    }
+
+    #[test]
+    fn a_delegated_child_that_ends_first_leaves_the_pull_request_to_its_parent() {
+        // Dec 29: the child shares its parent's workspace. Its run ending first must not push
+        // the parent's unfinished work or open the pull request on the child's thread.
+        let meta = tempfile::TempDir::new().unwrap();
+        mark_child(meta.path(), "th_child");
+        assert!(is_child(meta.path(), "th_child"));
+        assert!(!is_child(meta.path(), "th_parent"));
+        // A restarted runner over the same state still knows it.
+        assert!(is_child(meta.path(), "th_child"));
+        // Not an id: never a path.
+        mark_child(meta.path(), "../x");
+        assert!(!is_child(meta.path(), "../x"));
+        assert!(!meta.path().parent().unwrap().join("x").exists());
     }
 
     #[test]

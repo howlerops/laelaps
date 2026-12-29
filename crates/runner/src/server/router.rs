@@ -395,11 +395,17 @@ impl Router {
             agent,
             workspace,
             permission_mode,
+            parent_thread_id,
             ..
         } = &incoming.command
         else {
             return Ok(());
         };
+        // Dec 29: a delegated child shares its parent's workspace; its run must not push the
+        // parent's unfinished work (the pull request flow skips it).
+        if parent_thread_id.is_some() {
+            crate::pulls::mark_child(&self.ctx.state_dir.join("repos"), thread_id);
+        }
         let found = self.find(agent)?;
         self.check_capacity(thread_id)?;
         let mut command = incoming.command.clone();

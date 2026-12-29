@@ -105,6 +105,9 @@ Sequenced frames (`event`, `thread_open`, `thread_close`, `command_result`, `int
   still answers permission questions itself, and what it sets holds after a restart. A client offers
   the mode, model and effort of a running session only then: an older runner in `bypassPermissions`
   shows the agent's `default` and goes on answering.
+- `capabilities.features` carries `child_dispatch` when the runner takes `dispatch.parent_thread_id`,
+  the thread that delegated this one. The hub leaves the field out for any other runner, which would
+  refuse it. A sandbox runner opens no pull request for a child's run: the parent's task does.
 - `capabilities.features` carries `permission_mode:<mode>` (`plan`, `default`, `acceptEdits` or
   `bypassPermissions`): the machine's **local** permission mode (`sm rc --permission-mode`),
   the loosest mode a remote request can get (see `dispatch`). Absent means the runner did not say.

@@ -24,7 +24,7 @@ use super::credential;
 use super::driver::{
     self, AnswerVerdict, Core, HostError, MachineAnswer, MachinePrompt, ThreadHost, handle_text,
 };
-use super::store::{HostKind, MemoryStore};
+use super::store::{HostKind, MachineStore as _, MemoryStore};
 use crate::auth::{Principal, authenticate};
 use crate::db::{Db, DbError, MIGRATIONS, Param, Role, Row};
 use crate::machines::core::PushCommand;
@@ -278,6 +278,8 @@ struct Runner {
     listed: Vec<String>,
     /// `relay_*` frames passed to the caller of a relayed request.
     relayed: Vec<Frame>,
+    /// The features its `hello` lists.
+    features: Vec<String>,
 }
 
 impl Runner {
@@ -297,6 +299,7 @@ impl Runner {
             relays: Vec::new(),
             listed: Vec::new(),
             relayed: Vec::new(),
+            features: Vec::new(),
         }
     }
 
@@ -320,7 +323,7 @@ impl Runner {
                 harnesses: vec!["claude".to_owned()],
                 max_sessions: 4,
                 spawn: vec!["same_dir".to_owned()],
-                features: Vec::new(),
+                features: self.features.clone(),
                 relays: self.listed.clone(),
             },
         }
@@ -2685,4 +2688,61 @@ fn relay_frames_from_the_runner_go_to_their_caller_and_its_list_is_mirrored() {
     world.deliver(conn, &mut runner, &wrong.to_string(), NOW);
     assert_eq!(runner.closes.len(), 1);
     assert_eq!(runner.closes[0].0, CloseCode::ProtocolError);
+}
+
+// ---- a delegated child's dispatch (Dec 29) ----------------------------------------------------
+
+#[test]
+fn a_childs_parent_goes_down_only_to_a_runner_that_lists_child_dispatch() {
+    let dispatch = PushCommand {
+        source_id: "1".to_owned(),
+        idempotency_key: "idk_1".to_owned(),
+        issued_at: format_timestamp(NOW),
+        command: Command::Dispatch {
+            thread_id: THREAD.to_owned(),
+            task_id: "tk_1".to_owned(),
+            agent: "claude".to_owned(),
+            workspace: protocol::tunnel::Workspace {
+                path: "/workspace".to_owned(),
+                branch: None,
+                spawn: None,
+            },
+            permission_mode: "default".to_owned(),
+            message_id: "msg_1".to_owned(),
+            parts: vec![ContentPart::Text {
+                text: "review it".to_owned(),
+            }],
+            author: author(),
+            fleet_token: None,
+            parent_thread_id: Some("th_parent".to_owned()),
+        },
+    };
+    for (features, expected) in [
+        (Vec::new(), None),
+        (
+            vec![super::core::CHILD_DISPATCH.to_owned()],
+            Some("th_parent"),
+        ),
+    ] {
+        let world = new_world();
+        let mut runner = Runner::new();
+        runner.features = features;
+        world.connect(&mut runner, NOW);
+        world.push(&mut runner, vec![dispatch.clone()], false, NOW);
+        let [
+            Command::Dispatch {
+                parent_thread_id, ..
+            },
+        ] = &runner.got[..]
+        else {
+            panic!("got {:?}", runner.got);
+        };
+        assert_eq!(parent_thread_id.as_deref(), expected);
+        // The stored command keeps it, for a later hello from a newer runner.
+        let rows = world.core.borrow().store().outbox().expect("outbox");
+        assert!(rows.iter().all(|row| matches!(
+            &row.command,
+            Command::Dispatch { parent_thread_id: Some(p), .. } if p == "th_parent"
+        )));
+    }
 }
