@@ -283,9 +283,13 @@ fn pushes_commands(method: &str, path: &str, appended: &[Envelope]) -> bool {
         return false;
     }
     if path.ends_with("/events") {
-        return appended
-            .iter()
-            .any(|e| matches!(e.event, Event::RunFinished(_) | Event::RunError(_)));
+        // A message sent again after its runner lost the conversation (`message_resent`) is a
+        // new command too, queued while an event was appended (Dec 29).
+        return appended.iter().any(|e| match &e.event {
+            Event::RunFinished(_) | Event::RunError(_) => true,
+            Event::Custom(custom) => custom.name == protocol::turn_event::Custom::MESSAGE_RESENT,
+            _ => false,
+        });
     }
     true
 }

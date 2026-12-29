@@ -108,6 +108,11 @@ Sequenced frames (`event`, `thread_open`, `thread_close`, `command_result`, `int
 - `capabilities.features` carries `child_dispatch` when the runner takes `dispatch.parent_thread_id`,
   the thread that delegated this one. The hub leaves the field out for any other runner, which would
   refuse it. A sandbox runner opens no pull request for a child's run: the parent's task does.
+- `capabilities.features` carries `dispatch_again` when the runner takes `dispatch.again`: `true` on
+  the dispatch the hub sends for a thread's next message after the runner process changed. A runner
+  with no record of the thread (a computer brought back with only its files) refuses it with
+  `unknown_thread` and starts no agent, and the hub sends the message once more with the earlier
+  turns as a marked note. The hub leaves the field out for any other runner.
 - `capabilities.features` carries `permission_mode:<mode>` (`plan`, `default`, `acceptEdits` or
   `bypassPermissions`): the machine's **local** permission mode (`sm rc --permission-mode`),
   the loosest mode a remote request can get (see `dispatch`). Absent means the runner did not say.
