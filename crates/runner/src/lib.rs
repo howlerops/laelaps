@@ -24,3 +24,4 @@ pub mod tui;
 pub mod tunnel;
 pub mod ui_app;
 pub mod uiconfig;
+pub mod wake_note;

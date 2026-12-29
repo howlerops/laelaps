@@ -381,6 +381,7 @@ async fn run_sandbox(login: runner::login::Login) -> Result<()> {
     runner::host::set_mode(runner::host::HostMode::Sandbox);
     // The harness user owns /workspace: the per-turn shadow commits run as it (M1A-012).
     runner::checkpoint::set_run_as(runner::host::HARNESS_USER);
+    let woke = runner::host::wake_marker(|name| std::env::var(name).ok()).is_some();
     if let Some(marker) = runner::host::wake_marker(|name| std::env::var(name).ok()) {
         // A wake: the Workspace DO is restoring our state; resume only once it is back.
         if runner::host::wait_for_wake(&marker, runner::host::WAKE_WAIT).await {
@@ -390,6 +391,10 @@ async fn run_sandbox(login: runner::login::Login) -> Result<()> {
         }
     }
     let state_dir = state_dir()?;
+    if woke {
+        // Each thread hears with its next prompt what the sleep stopped (Dec 29).
+        runner::wake_note::arm(&state_dir);
+    }
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_default();
