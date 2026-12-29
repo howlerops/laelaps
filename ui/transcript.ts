@@ -446,7 +446,8 @@ export function apply(t: Transcript, env: Envelope): boolean {
       break;
     }
     case "RunError":
-      settle(t, run, env, { status: "error", message: str(e.message) ?? str(e.code) });
+      // Stopped on purpose is no error, and does not read as one.
+      settle(t, run, env, { status: e.reason === "cancelled" ? "stopped" : "error", message: str(e.message) ?? str(e.code) });
       break;
     case "SubagentStarted":
       upsert(t, "subagent", str(e.subagent_run_id) ?? `seq${env.seq}`, env, { name: str(e.name), status: "running" });
@@ -568,7 +569,7 @@ export function blocks(items: Item[], live: boolean): Block[] {
     }
     // An open question is asked where a message is typed, not here; a run shows only its end.
     if (item.kind === "interrupt" && !item.outcome) continue;
-    if (item.kind === "run" && item.status !== "finished" && item.status !== "error") continue;
+    if (item.kind === "run" && !["finished", "stopped", "error"].includes(item.status ?? "")) continue;
     if (item.kind === "text" && !item.text) continue;
     out.push({ id: item.id, kind: "item", item });
   }
@@ -702,10 +703,11 @@ export function outcomeOf(item: Pick<Item, "outcome" | "options">): string {
   return "Answered";
 }
 
-/** A run's end in a line: "Worked for 85s", "Paused · waiting for you", "Failed: …". */
+/** A run's end in a line: "Worked for 85s", "Paused · waiting for you", "Stopped. …", "Failed: …". */
 export function footerOf(item: Item): string {
   if (item.status === "running") return "Working…";
   if (item.status === "interrupted") return "Paused · waiting for you";
+  if (item.status === "stopped") return "Stopped. What it did until then is kept.";
   if (item.status === "error") return `Failed: ${item.message ?? "error"}`;
   const took = workedFor(item);
   return took ? `Worked for ${took}` : "Done";

@@ -3,9 +3,9 @@
 // tools. The conversation's WebSocket is not stubbed; crates/cli e2e and ui/e2e/ideas drive it live.
 import { expect, open, test } from "nsh/test";
 import { type Idea } from "../ideas";
-import { cutOffFrom, idledFrom, permission, unknownThere } from "../screens/Ask";
+import { cutOffFrom, idledFrom, permission, unknownThere, wentAway } from "../screens/Ask";
 import { statusLine } from "../status";
-import { apply, blocks, empty, stepWords } from "../transcript";
+import { apply, blocks, empty, footerOf, stepWords } from "../transcript";
 
 const HUB = "https://hub.test";
 const SESSION = JSON.stringify({ token: "t", user: { id: "u", display_name: "Ada" }, org: { id: "o", name: "Lab" }, role: "owner" });
@@ -1027,4 +1027,34 @@ test("a page with nothing on it offers to be drafted", async () => {
   await app.press("id:next-draft-page");
   await app.waitFor("id:ask-sent");
   expect(JSON.parse(asks(app)[0]!.body!)).toEqual({ text: "Draft the page for me", start: true, machine_id: "cloud", login_from: "ws_home" });
+});
+
+test("a cloud computer that went away with a question is told from one that wakes for it", () => {
+  const T = Date.parse("2026-12-29T17:25:00Z");
+  const away = (since: string) => ({ id: "mch_c", name: "your cloud computer", presence: "online" as const, cloud: true, away_since: since });
+  // It went four minutes before the question came: that one woke nothing.
+  expect(wentAway(away("2026-12-29T17:21:00Z"), T, T + 60_000)).toBe(false);
+  expect(wentAway(away("2026-12-29T17:21:00Z"), T, T + 90_000)).toBe(true);
+  // It went while it was at the question, and may still come back.
+  expect(wentAway(away("2026-12-29T17:26:00Z"), T, T + 90_000)).toBe(false);
+  expect(wentAway(away(""), T, T + 90_000)).toBe(true);
+  // Connected, without a question, or a computer of the person's own, which has a line of its own.
+  expect(wentAway({ ...away(""), away_since: undefined }, T, T + 90_000)).toBe(false);
+  expect(wentAway(away(""), undefined, T + 90_000)).toBe(false);
+  expect(wentAway({ ...away(""), cloud: false }, T, T + 90_000)).toBe(false);
+});
+
+test("what somebody stopped does not read as an error", () => {
+  const t = empty();
+  const env = (seq: number, event: object) => ({ thread_id: "th_1", seq, task_id: "tk_1", run_id: "run_1", ts: "2026-12-29T17:25:07Z", event }) as unknown as Parameters<typeof apply>[1];
+  apply(t, env(1, { type: "UserMessage", message_id: "m", content: [{ type: "text", text: "Show me" }] }));
+  apply(t, env(2, { type: "RunStarted" }));
+  apply(t, env(3, { type: "RunError", reason: "cancelled", code: "cancelled_before_start", message: "cancelled before the runner started the task" }));
+  expect(t.task).toBe(null);
+  const end = blocks(t.items, false).at(-1);
+  expect(end?.kind === "item" && footerOf(end.item)).toBe("Stopped. What it did until then is kept.");
+  // Its computer never had it, so the next question still starts anew.
+  expect(unknownThere(t.items)).toBe(true);
+  apply(t, env(4, { type: "RunError", reason: "error", message: "boom" }));
+  expect(t.items.at(-1)?.status).toBe("error");
 });
