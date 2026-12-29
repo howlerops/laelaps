@@ -53,6 +53,7 @@ export const ACTIONS = {
   "send-question": { label: "Send your question", words: ["ask"] },
   "leave-file-out": { label: "Ask without the file", words: ["remove"] },
   "start-over": { label: "Start a new conversation", words: ["fresh", "clear"] },
+  "ask-again": { label: "Ask it again in a new conversation", words: ["retry", "try again", "reconnect"] },
   "stop-teumi": { label: "Stop Teumi", words: ["cancel", "interrupt"] },
   "ask-in-cloud": { label: "Ask in the cloud", words: ["computer off", "phone"] },
   "answer-from": { label: "Have Teumi answer from", words: ["computer", "cloud", "place"] },

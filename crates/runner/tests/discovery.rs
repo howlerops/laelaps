@@ -951,6 +951,8 @@ fn teumi_is_found_as_its_native_acp_mode() {
                     "mcp__fleet__idea_read",
                     "--allow",
                     "mcp__fleet__idea_read_talk",
+                    "--allow",
+                    "mcp__fleet__idea_read_sketch",
                     // The live check is hub/tests/context_teumi.rs.
                     "--allow",
                     "mcp__fleet__context_search"

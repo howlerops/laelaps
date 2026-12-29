@@ -23,6 +23,8 @@ pub const AUDIT_ACTIONS: &[&str] = &[
     "command_held",
     "command_released",
     "session_ended",
+    // A session whose agent got none of the hub's tools (Dec 29).
+    "session_without_tools",
 ];
 
 /// The largest `detail` of an `audit` frame, in bytes of serialized JSON (§3.6c).

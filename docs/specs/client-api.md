@@ -1593,6 +1593,10 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
     `[Added by Laelaps: ` and holds the page when the task has not had this version of it (up to
     16 KB; a longer page by its number, for the agent to read). The app shows that part as one line
     beside the idea's page, and whole on the task's own screen.
+    With every question it says where the idea's tools are (the MCP server `fleet`), and to look for
+    them with `tool_search` when they are not there yet: an agent starts them beside its first answer.
+    An agent that still has none answers with one fixed sentence (`ask::NO_TOOLS`), by which the app says
+    that nothing was changed and offers to ask the same in a new conversation.
   - What a task was given stays in that task's log until the task is deleted, also when the wording
     it quotes is deleted from the idea.
 - **`files`** are the ids of up to three files on the idea, given to the agent with the question

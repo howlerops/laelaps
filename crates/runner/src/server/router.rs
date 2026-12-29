@@ -795,7 +795,19 @@ impl Router {
         let mcp_cwd = cwd.clone();
         // The hub's fleet MCP server, with the thread's newest token (M5-014c).
         let fleet = self.fleet_token(thread_id);
-        let hub = signin::http_base(&self.ctx.hub).ok();
+        let hub = match signin::tools_base(crate::host::mode(), &self.ctx.hub) {
+            Ok(hub) => Some(hub),
+            // Not quietly: a session without them can do nothing on the hub, and its agent does not
+            // know why.
+            Err(error) => {
+                tracing::error!(%thread_id, "the session gets no tools of the hub: {error:#}");
+                self.ctx.audit.record(
+                    "session_without_tools",
+                    json!({ "thread_id": thread_id, "reason": "hub_address" }),
+                );
+                None
+            }
+        };
         config.mcp_provider = Some(McpProvider::new(move |_thread, caps| {
             let local = match harness::local_mcp_servers(
                 &home,

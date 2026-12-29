@@ -3,7 +3,7 @@
 // tools. The conversation's WebSocket is not stubbed; crates/cli e2e and ui/e2e/ideas drive it live.
 import { expect, open, test } from "nsh/test";
 import { type Idea } from "../ideas";
-import { permission, unknownThere } from "../screens/Ask";
+import { cutOffFrom, permission, unknownThere } from "../screens/Ask";
 import { statusLine } from "../status";
 import { apply, blocks, empty, stepWords } from "../transcript";
 
@@ -745,6 +745,21 @@ test("a computer that knows nothing of the conversation gets a new one", () => {
   expect(unknownThere([run("run_failed_tk_1", "harness_missing: no teumi")])).toBe(true);
   expect(unknownThere([run("run_1"), run("run_failed_tk_2", "capacity: full")])).toBe(false);
   expect(unknownThere([run("run_1"), run("run_failed_tk_2", "unknown_thread: unknown thread th_1")])).toBe(true);
+});
+
+test("Teumi that can't reach the idea's tools is seen by its words, and only when it saved nothing", async () => {
+  const said = "I couldn't reach your idea just now, so nothing was changed.";
+  const user = { kind: "user", text: "Show me a sketch" } as never;
+  const text = (words: string) => ({ kind: "text", text: words }) as never;
+  const step = (status: string) => ({ kind: "tool", title: "fleet idea_save_sketch", toolKind: "other", status }) as never;
+  expect(cutOffFrom([user, text("Looking."), text(said)])).toBe("Show me a sketch");
+  expect(cutOffFrom([user, text(said.replace("'", "\u2019"))])).toBe("Show me a sketch");
+  expect(cutOffFrom([user, step("failed"), text(said)])).toBe("Show me a sketch");
+  expect(cutOffFrom([user, step("completed"), text(said)])).toBe("");
+  // Answered since, or never said.
+  expect(cutOffFrom([user, text(said), { kind: "user", text: "Again" } as never, text("Done.")])).toBe("");
+  expect(cutOffFrom([user, text("Here it is.")])).toBe("");
+  expect(cutOffFrom([])).toBe("");
 });
 
 // ---- a started idea just goes (IDEA-040) ----

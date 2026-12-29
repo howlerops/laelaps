@@ -105,6 +105,8 @@ jobs:
         run: |
           bash scripts/pinned-teumi.sh "$RUNNER_TEMP/teumi"
           TEUMI_BIN="$RUNNER_TEMP/teumi/teumi" bash scripts/hub-test.sh context_teumi
+      - name: that Teumi has the idea's tools in the cloud, through the real runner and hub (Dec 29)
+        run: TEUMI_BIN="$RUNNER_TEMP/teumi/teumi" bash scripts/cloud-tools-test.sh
 
   ui:
     # M7-009: the nsh app (ui/) against a local hub (wrangler dev --local, DEV_FIXTURES=1, random

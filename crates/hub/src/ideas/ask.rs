@@ -110,6 +110,16 @@ const DRAFTS: [(&str, &str); 4] = [
 ];
 /// What the page calls them (IDEA-042). With every question: a conversation can be older than the words.
 const WORDS: &str = "With them, call a detour a side thought, and a talk notes or a recording.\n";
+/// Where the agent's tools are. With every question, too: an agent starts them beside its first answer,
+/// and an older conversation may have gone without them (Dec 29, every one in the cloud). Its last
+/// sentence is [`NO_TOOLS`], word for word, by which `ui/screens/Ask.tsx` knows that nothing was done.
+const TOOLS: &str = "The idea's tools are on the MCP server fleet: mcp__fleet__idea_read, \
+mcp__fleet__idea_save_page, mcp__fleet__idea_save_sketch and the others. They can still be connecting. \
+When you need one that is not among your tools yet, call tool_search first, with the query \"fleet idea\" \
+and the limit 10: it waits for them. Do that even when they were missing earlier in this conversation. If they are missing after \
+that, do nothing else, offer no other way, and answer with this sentence only: ";
+/// What the agent says when it cannot reach the idea's tools.
+pub const NO_TOOLS: &str = "I couldn't reach your idea just now, so nothing was changed.";
 /// How the part that the hub adds to a question begins; `ui/transcript.ts` folds it by this.
 pub const MARK: &str = "[Added by Laelaps: ";
 
@@ -760,5 +770,8 @@ fn context(
     }
     out.push_str(&talk_lines(all_talks));
     out.push_str(WORDS);
+    out.push_str(TOOLS);
+    out.push_str(NO_TOOLS);
+    out.push('\n');
     (out, along.then_some(version))
 }
