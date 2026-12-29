@@ -1,5 +1,6 @@
 //! A cloud workspace in the hub's local D1, and what happens in a task on it, for the suites of
-//! shared context (tests/context_route.rs, tests/context_teumi.rs).
+//! shared context (tests/context_route.rs, tests/context_teumi.rs)
+//! and of an agent's tools in the cloud (tests/cloud_tools.rs).
 
 use std::process::Command;
 
@@ -12,7 +13,7 @@ use super::{http, now_ms, unique};
 const ORG: &str = "org_dev";
 
 /// Runs `sql` on the hub's local D1.
-fn sql(sql: &str) {
+pub fn sql(sql: &str) {
     let var = |name: &str| {
         std::env::var(name)
             .unwrap_or_else(|_| panic!("{name} is unset: run it with scripts/hub-test.sh"))

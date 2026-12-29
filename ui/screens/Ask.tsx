@@ -115,6 +115,10 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
   const asks = signal(false);
   /** The conversation in the cloud stopped because its sign-in ended. */
   const ended = signal(false);
+  /** Teumi couldn't reach the idea's tools: the words it was asked, which are asked again. */
+  const cutOff = signal("");
+  /** What went last from here, whole: with its files and what the button said it is for. */
+  let lastPut: { what: Question; shown: string } | null = null;
   const mineOnline = () => (state()?.computers ?? []).filter((c) => c.presence === "online");
   /** What was picked counts for a new conversation: here, or on this device the last time. */
   const picked = () => {
@@ -211,6 +215,7 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
       end(failed);
     };
     note.set("");
+    lastPut = { what, shown };
     pending.set(shown);
     const before = fresh || dead || lost() ? null : thread();
     try {
@@ -319,10 +324,19 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
     place.set(at || (now.computer?.cloud ? CLOUD : ""));
     fresh = true;
     ended.set(false);
+    cutOff.set("");
     sent.set("");
     working.set(false);
     note.set("");
     state.set({ ...now, thread_id: null });
+  };
+  /** Asks the same again in a new conversation, which connects Teumi to its tools anew. */
+  const askAgain = () => {
+    const words = cutOff();
+    if (!words || busy()) return;
+    const same = lastPut?.shown === words ? lastPut.what : { text: words };
+    startOver();
+    void put(same, words);
   };
   /** A new cloud computer in place of the one there is, and with it a new conversation. */
   const renew = () => {
@@ -391,7 +405,7 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
   };
   const mine = () => void send();
   const press = (hand: Hand) => handed.set({ ...hand, idea: props.idea.id });
-  const idle = () => !!props.next && live() && !!thread() && !!state() && !busy() && !working() && !asks() && !lost() && !ended() && online() && !first();
+  const idle = () => !!props.next && live() && !!thread() && !!state() && !busy() && !working() && !asks() && !lost() && !ended() && !cutOff() && online() && !first();
   let box: { focus?: () => void } | null = null;
   offer({ id: "ask-teumi", off: nowhere, run: () => box?.focus?.() });
   cleanup(() => {
@@ -459,7 +473,7 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
             <NoComputer known={(state()?.computers.length ?? 0) > 0} onCloud={isAdmin() ? () => pick(CLOUD) : undefined} />
           </If>
           <Each of={thread() ? [thread()!] : []} key={(id) => id}>
-            {(id) => <Conversation id={id()} cloud={inCloud()} sent={sent()} idea={props.idea} near={props.near} onChanged={props.onChanged} onSay={(words) => void instead(words)} busy={busy()} over={lost()} sentAs={sentAs()} onAnswer={(words) => void put({ text: words }, words)} onAsks={(is) => asks.set(is)} onWorking={(is) => working.set(is)} onLive={(is) => live.set(is)} onNew={down} onDead={(is) => (dead = is)} onEnded={(is) => ended.set(is)} />}
+            {(id) => <Conversation id={id()} cloud={inCloud()} sent={sent()} idea={props.idea} near={props.near} onChanged={props.onChanged} onSay={(words) => void instead(words)} busy={busy()} over={lost()} sentAs={sentAs()} onAnswer={(words) => void put({ text: words }, words)} onAsks={(is) => asks.set(is)} onWorking={(is) => working.set(is)} onLive={(is) => live.set(is)} onNew={down} onDead={(is) => (dead = is)} onEnded={(is) => ended.set(is)} onCutOff={(words) => cutOff.set(words)} />}
           </Each>
           <If when={!!pending() && !!thread()}>
             <View testID="ask-pending" class="gap-3">
@@ -473,6 +487,15 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
             <View testID="ask-lost" class="gap-2">
               <Note>Teumi can't go on with this conversation, because the computer it was on is gone or was started over. You can still read it here. Your next question starts a new one.</Note>
               <Button testID="ask-lost-new" size={isWide() ? "sm" : "md"} class="self-start" label="Start a new conversation" onPress={() => startOver()} />
+            </View>
+          </If>
+          <If when={!!cutOff() && !pending() && !lost()}>
+            <View testID="ask-cut-off" class="gap-3 rounded-md border-2 border-attention p-4">
+              <View class="gap-1">
+                <Text class="text-body font-semibold text-foreground max-wide:text-input">Teumi couldn't reach your idea</Text>
+                <Text class="text-row leading-[1.45] text-muted-foreground">Nothing was changed. Try again asks the same in a new conversation, which connects it afresh.</Text>
+              </View>
+              <Button testID="ask-again" action="ask-again" variant="primary" size={isWide() ? "sm" : "md"} class="self-start" label="Try again" disabled={busy()} onPress={askAgain} />
             </View>
           </If>
           <If when={ended() && inCloud() && isAdmin()}>
@@ -613,7 +636,7 @@ function NoComputer(props: { known: boolean; onCloud?: () => void }) {
   );
 }
 
-function Conversation(props: { id: string; cloud: boolean; sent: string; idea: Idea; near: Detours; onChanged: () => void; onSay: (words: string) => void; busy: boolean; over: boolean; sentAs: string; onAnswer: (words: string) => void; onAsks: (is: boolean) => void; onWorking: (is: boolean) => void; onLive: (is: boolean) => void; onNew: () => void; onDead: (is: boolean) => void; onEnded: (is: boolean) => void }) {
+function Conversation(props: { id: string; cloud: boolean; sent: string; idea: Idea; near: Detours; onChanged: () => void; onSay: (words: string) => void; busy: boolean; over: boolean; sentAs: string; onAnswer: (words: string) => void; onAsks: (is: boolean) => void; onWorking: (is: boolean) => void; onLive: (is: boolean) => void; onNew: () => void; onDead: (is: boolean) => void; onEnded: (is: boolean) => void; onCutOff: (words: string) => void }) {
   const task = followTask(props.id);
   const items = () => task.model().items;
   const questions = () => items().filter((item) => item.kind === "interrupt" && !item.outcome && (item.options ?? []).length > 0);
@@ -648,6 +671,7 @@ function Conversation(props: { id: string; cloud: boolean; sent: string; idea: I
     props.onDead(task.state() === "gone" || unknownThere(items()));
     props.onEnded(props.cloud && task.model().task === null && last?.status === "error" && failureOf(last, "Teumi").signin);
   });
+  effect(() => props.onCutOff(task.state() !== "live" || props.over || task.model().task !== null || waiting() ? "" : cutOffFrom(items())));
   const stop = async () => {
     const id = task.model().task;
     if (!id || stopping()) return;
@@ -715,6 +739,19 @@ export function unknownThere(items: Item[]): boolean {
   // It was started over since, and says so with this code (the runner's server/router.rs).
   const forgotten = !!last && never(last) && /^unknown_thread\b/.test(last.message ?? "");
   return !!last && (ends.every(never) || forgotten) && items.at(-1)?.kind === "run";
+}
+
+/** What Teumi says when it can't reach the idea's tools: `NO_TOOLS` in crates/hub/src/ideas/ask.rs. */
+const NO_TOOLS = "I couldn't reach your idea just now, so nothing was changed";
+
+/** The question that Teumi answered with only that, or "" when it did not. */
+export function cutOffFrom(items: Item[]): string {
+  const asked = items.findLastIndex((item) => item.kind === "user");
+  const after = items.slice(asked + 1);
+  const said = after.filter((item) => item.kind === "text").at(-1)?.text ?? "";
+  // Quotes come out straight or curly, and what it saved after all is no such case.
+  if (asked < 0 || !said.replace(/\u2019/g, "'").includes(NO_TOOLS)) return "";
+  return after.some((item) => ideaTool(item)?.writes && item.status === "completed") ? "" : (items[asked]!.text ?? "");
 }
 
 /** A title is Teumi's: one line of it, and no more than a line. */

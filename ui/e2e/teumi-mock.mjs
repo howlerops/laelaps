@@ -106,6 +106,9 @@ async function prompt({ sessionId, prompt: blocks }) {
     await step("idea_read", {}, false);
     const saved = await step("idea_save_page", { base, body: "Everything I think." }, true);
     say(`Refused: ${saved.refused}. ${saved.text}`);
+  } else if (/^lose your tools/i.test(question) && session.asked > 1) {
+    // As the words that come with a question have it say so; a new conversation finds them.
+    say(/this sentence only: (.*)$/m.exec(added)[1]);
   } else if (/^try another idea/i.test(question)) {
     const other = question.split(" ").at(-1);
     const read = await step("idea_read", { idea_id: other }, false);
