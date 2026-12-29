@@ -448,6 +448,9 @@ async fn run_with(
     capabilities
         .features
         .extend(harness::teumi_feature(&found).await);
+    // Dec 29: a new id for each start of this process, so the hub can tell a restart (whatever
+    // the old process had taken is lost) from a reconnect.
+    capabilities.features.push(format!("boot:{}", boot_id()));
     // The saved / chosen mode first: it is the one a dispatch without a preference gets.
     capabilities
         .spawn
@@ -578,6 +581,15 @@ async fn run_with(
 /// `state_dir/sessions/<thread id>`: the sidecar store of one session.
 pub(crate) fn session_dir(state_dir: &Path, thread_id: &str) -> PathBuf {
     state_dir.join("sessions").join(thread_id)
+}
+
+/// An id for this start of the process: the start time and the process id, in hex. Never a
+/// secret, and not stable across starts on purpose.
+fn boot_id() -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    format!("{nanos:x}{:x}", std::process::id())
 }
 
 /// The `run_lost` events for the runs an earlier process of this runner left open: each task

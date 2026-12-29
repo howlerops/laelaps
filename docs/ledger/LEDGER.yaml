@@ -11636,11 +11636,14 @@ items:
       - 'crates/sidecar/src/bridge/session_config.rs'
       - 'crates/runner/src/server/router.rs'
       - 'crates/hub/src/machines/admin.rs'
+      - 'crates/hub/src/threads/picked.rs'
+      - 'crates/hub/tests/cloud_tools.rs'
       - 'ui/picks.ts'
       - 'ui/screens/Picks.tsx'
       - 'docs/specs/tunnel.md'
     acceptance:
       - 'A session that began in bypassPermissions asks the person from the next step on after another mode is picked, in the middle of a run and while a question is open, and after a restart'
+      - 'So it does after its cloud container was lost with the runner''s record: the hub remembers the pick'
       - 'A mode looser than the machine allows is not listed and is refused'
       - 'What was picked is set again on a session attached later; an option the agent no longer has is left alone'
       - 'The task offers it only where the computer says it holds (capabilities.features picks), and shows a change as made only when the agent has taken it'
@@ -11648,6 +11651,7 @@ items:
       - 'cargo test -p sidecar --test permission'
       - 'cargo test -p runner --test server_mode'
       - 'TEUMI_BIN=<teumi newer than 0.1.20> cargo test -p sidecar --test teumi_picks'
+      - 'TEUMI_BIN=<teumi newer than 0.1.20> bash scripts/cloud-tools-test.sh'
       - 'cd ui && nsh test tests/picks.test.tsx'
     evidence: 'CI of the pull request; teumi_picks run against Teumi main at 5b611cf on Dec 29'
 

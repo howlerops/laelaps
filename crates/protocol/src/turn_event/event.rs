@@ -809,6 +809,10 @@ impl Custom {
     /// The runner restarted while this task's run was open, so the run is lost (Dec 29): the hub
     /// ends it.
     pub const RUN_LOST: &'static str = "run_lost";
+    /// The hub saw the thread's machine start a new runner process (another `boot:` feature in
+    /// its hello), so whatever that machine had taken and not finished is lost (Dec 29). Written
+    /// by the hub with `value` `{machine_id}`.
+    pub const RUNNER_RESTARTED: &'static str = "runner_restarted";
     /// The agent asked the person something the runner could not read; the agent got an error,
     /// which it takes as a no (M1A-018c).
     pub const AGENT_REQUEST_UNREADABLE: &'static str = "agent_request_unreadable";

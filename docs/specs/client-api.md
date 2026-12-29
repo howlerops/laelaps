@@ -330,6 +330,10 @@ tunnel `cancel` command; the runner emits `InterruptResolved{cancelled}` for ope
 appears as `StateDelta{session}` on the subscription. Values must come from the thread's current
 `session` state (`modes`, `config_options`), else 400 `invalid_request`.
 
+What was picked holds for the thread: its runner keeps it, and so does the hub, which opens the
+session in it again when the runner comes back without its disk (a cloud workspace whose container
+was lost).
+
 ### 5.6 Attachments
 
 **`POST /v1/attachments`** `{ "name", "mime_type", "size", "sha256"? }` → 201

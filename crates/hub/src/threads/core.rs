@@ -44,6 +44,8 @@ use crate::tasks::index::{
 };
 use crate::tasks::title::derive_title;
 
+#[path = "picked.rs"]
+mod picked;
 #[path = "steer.rs"]
 mod steer;
 #[path = "subagents.rs"]
@@ -406,11 +408,88 @@ impl<S: ThreadStore> ThreadCore<S> {
     /// (`threads::subagents`).
     fn append_inner(&mut self, envelope: Envelope, now_ms: u64) -> Result<Envelope, ApiError> {
         let lost = lost_task(&envelope);
+        let restarted = restarted_machine(&envelope);
+        let unknown = matches!(&envelope.event, Event::RunError(error) if error.code.as_deref() == Some("unknown_thread"));
         let stored = self.append_linked(envelope, now_ms)?;
+        if unknown {
+            // The runner has no session for this thread: the next message opens one.
+            self.store.put_meta(REDISPATCH_META, &json!(true))?;
+        }
         if let Some(task_id) = lost {
             self.end_lost_run(&task_id, now_ms)?;
         }
+        if let Some(machine) = restarted {
+            self.end_lost_on_restart(&machine, now_ms)?;
+        }
         Ok(stored)
+    }
+
+    /// Ends what this thread's machine had taken and lost when it started a new runner process
+    /// (Dec 29: in a cloud workspace the runner's record of an open turn does not survive the
+    /// container, so `run_lost` never comes). The open run ends as [`Self::end_lost_run`] ends it,
+    /// and a running task whose command the runner took but never started ends with a run that
+    /// errors at once. A task whose command the runner has not taken (a message that woke a
+    /// sleeping workspace) is left to run.
+    fn end_lost_on_restart(&mut self, machine: &str, now_ms: u64) -> Result<(), ApiError> {
+        if self.machine_id()?.as_deref() != Some(machine) {
+            return Ok(());
+        }
+        // A new runner process may start with no record of this thread (a container that came
+        // back from older backups, or none): the next message goes as a dispatch, which opens the
+        // session again where the runner has none and reuses it where it has one.
+        self.store.put_meta(REDISPATCH_META, &json!(true))?;
+        if let Some(open) = self.validator.open_parts() {
+            return self.end_lost_run(&open.task_id, now_ms);
+        }
+        let unacked: Vec<String> = self
+            .store
+            .unacked_commands(1_000)?
+            .into_iter()
+            .filter_map(|record| match record.command {
+                Command::Prompt { task_id, .. } | Command::Dispatch { task_id, .. } => {
+                    Some(task_id)
+                }
+                _ => None,
+            })
+            .collect();
+        for task in self.store.tasks_with_status(TaskStatus::Running)? {
+            if task.has_run || unacked.contains(&task.task_id) {
+                continue;
+            }
+            let run_id = self.new_id("run", now_ms)?;
+            let machine_id = self.machine_id()?;
+            let ts = format_timestamp(now_ms);
+            self.append_inner(
+                Envelope::new(
+                    self.thread_id.clone(),
+                    Some(task.task_id.clone()),
+                    Some(run_id.clone()),
+                    ts.clone(),
+                    RunStarted {
+                        reason: RunReason::Prompt,
+                        parent_run_id: None,
+                        agent_id: None,
+                        machine_id,
+                    },
+                ),
+                now_ms,
+            )?;
+            self.append_inner(
+                Envelope::new(
+                    self.thread_id.clone(),
+                    Some(task.task_id.clone()),
+                    Some(run_id),
+                    ts,
+                    RunError {
+                        reason: RunErrorReason::Error,
+                        code: Some(RUN_LOST_CODE.to_owned()),
+                        message: RUN_LOST_MESSAGE.to_owned(),
+                    },
+                ),
+                now_ms,
+            )?;
+        }
+        Ok(())
     }
 
     /// Ends a run its runner lost (Dec 29: a runner that restarted mid-turn left the task on
@@ -1909,6 +1988,11 @@ impl<S: ThreadStore> ThreadCore<S> {
     }
 
     fn queue_prompt_command(&mut self, task: &TaskRecord, now_ms: u64) -> Result<(), ApiError> {
+        if let Some(command) = self.redispatch(task)? {
+            self.store
+                .queue_command(&task.idempotency_key, &format_timestamp(now_ms), &command)?;
+            return self.pick_again(now_ms);
+        }
         let command = Command::Prompt {
             thread_id: self.thread_id.clone(),
             task_id: task.task_id.clone(),
@@ -1920,6 +2004,42 @@ impl<S: ThreadStore> ThreadCore<S> {
         self.store
             .queue_command(&task.idempotency_key, &format_timestamp(now_ms), &command)?;
         Ok(())
+    }
+
+    /// After a new runner process on this thread's machine ([`REDISPATCH_META`]): the next
+    /// message as a `dispatch` with the thread's own agent, workspace and permission mode, once.
+    fn redispatch(&mut self, task: &TaskRecord) -> Result<Option<Command>, ApiError> {
+        if self.store.get_meta(REDISPATCH_META)? != Some(json!(true)) {
+            return Ok(None);
+        }
+        let info = self.info()?;
+        let agent = info.get("agent").and_then(Value::as_str).map(str::to_owned);
+        let workspace = info
+            .get("workspace")
+            .cloned()
+            .and_then(|w| serde_json::from_value(w).ok());
+        let (Some(agent), Some(workspace)) = (agent, workspace) else {
+            return Ok(None);
+        };
+        let permission_mode = info
+            .get("permission_mode")
+            .and_then(Value::as_str)
+            .unwrap_or("default")
+            .to_owned();
+        let permission_mode = self.mode_again(&permission_mode)?;
+        self.store.put_meta(REDISPATCH_META, &json!(false))?;
+        Ok(Some(Command::Dispatch {
+            thread_id: self.thread_id.clone(),
+            task_id: task.task_id.clone(),
+            agent,
+            workspace,
+            permission_mode,
+            message_id: task.message_id.clone(),
+            parts: self.with_context(&task.parts)?,
+            author: task.author.clone(),
+            fleet_token: None,
+            parent_thread_id: None,
+        }))
     }
 
     /// When no task is running, starts the oldest pending one: `UserMessage`, the `prompt`
@@ -2314,6 +2434,7 @@ impl<S: ThreadStore> ThreadCore<S> {
                 )));
             }
         }
+        let asked = body.clone();
         let config = match body.config {
             None => None,
             Some(change) => {
@@ -2352,6 +2473,7 @@ impl<S: ThreadStore> ThreadCore<S> {
         };
         self.store
             .queue_command(idempotency_key, &format_timestamp(now_ms), &command)?;
+        self.keep_pick(&asked)?;
         Ok(Reply::new(
             202,
             json!({ "thread_id": self.thread_id, "status": "queued" }),
@@ -2475,8 +2597,25 @@ pub fn valid_idempotency_key(key: &str) -> bool {
 
 /// `true` for the events that end a task: `RunFinished{success}` and `RunError` (§5 rule 1).
 /// The `RunError` code and message of a run its runner lost (`run_lost`, Dec 29).
+/// Set when a new runner process took over this thread's machine: the next message is a
+/// dispatch (Dec 29).
+const REDISPATCH_META: &str = "redispatch";
 pub const RUN_LOST_CODE: &str = "runner_restarted";
 const RUN_LOST_MESSAGE: &str = "The workspace restarted before this turn finished, so it stopped. Send your message again to go on.";
+
+/// The machine a `Custom{runner_restarted}` names, if `envelope` is one.
+fn restarted_machine(envelope: &Envelope) -> Option<String> {
+    match &envelope.event {
+        Event::Custom(custom) if custom.name == protocol::turn_event::Custom::RUNNER_RESTARTED => {
+            custom
+                .value
+                .get("machine_id")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        }
+        _ => None,
+    }
+}
 
 /// The task a `Custom{run_lost}` names, if `envelope` is one.
 fn lost_task(envelope: &Envelope) -> Option<String> {
@@ -2539,7 +2678,6 @@ fn preview_of(parts: &[ContentPart]) -> String {
         .unwrap_or_default()
 }
 
-/// One of `/pending_tasks`. `sending`: it is on its way to the agent that works ([`steer`]).
 fn patch_add(path: &str, value: Value) -> PatchOp {
     PatchOp {
         op: PatchOpKind::Add,
