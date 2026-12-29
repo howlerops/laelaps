@@ -9,12 +9,19 @@ use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::process::{Command, Output};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use common::{http, http_as, init_thread, unique};
 use serde_json::{Value, json};
+
+/// Holds the hub for one test: both write to its database with wrangler, and SQLite answers whoever
+/// writes in that moment with "database is locked".
+fn in_turn() -> MutexGuard<'static, ()> {
+    static HUB: Mutex<()> = Mutex::new(());
+    HUB.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 fn wrangler(args: &[&str]) -> Output {
     let var = |name: &str| std::env::var(name).expect("run it with scripts/hub-test.sh");
@@ -24,8 +31,9 @@ fn wrangler(args: &[&str]) -> Output {
         .current_dir(var("HUB_DIR"))
         .output()
         .expect("run wrangler");
-    let said = String::from_utf8_lossy(&out.stdout).into_owned();
-    assert!(out.status.success(), "{said}");
+    let said = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    let (told, wrong) = (said(&out.stdout), said(&out.stderr));
+    assert!(out.status.success(), "{told}\n{wrong}");
     out
 }
 
@@ -73,6 +81,7 @@ fn visit(path: &str, headers: &[&str]) -> (u16, String, String) {
 
 #[test]
 fn an_app_opens_for_who_pressed_and_for_no_address() {
+    let _hub = in_turn();
     if std::env::var("HUB_DEV_FIXTURES").is_ok_and(|v| v.trim() == "0") {
         return;
     }
@@ -290,6 +299,7 @@ impl Cloud {
 
 #[test]
 fn an_app_goes_live_on_a_press_and_comes_back_on_another() {
+    let _hub = in_turn();
     if std::env::var("HUB_DEV_FIXTURES").is_ok_and(|v| v.trim() == "0") {
         return;
     }
