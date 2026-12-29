@@ -4,6 +4,7 @@ import { Window } from "nsh/desktop";
 import { hub, session } from "../hub";
 import { AddTo } from "../screens/AddTo";
 import { IdeaFiles } from "../screens/IdeaFiles";
+import { Underway } from "../screens/Underway";
 
 function Alone() {
   const ready = signal(false);
@@ -13,6 +14,7 @@ function Alone() {
   return (
     <View class="p-4">
       <If when={ready()}>
+        <Underway id="id_1" />
         <AddTo id="id_1" />
         <IdeaFiles id="id_1" />
       </If>

@@ -164,7 +164,9 @@ impl<D: Db> Writer<'_, D> {
             return Err(ApiError::new(
                 409,
                 "talk_not_added",
-                format!("an idea holds at most {TALKS_MAX} talks, and a deleted one stays deleted"),
+                format!(
+                    "an idea holds at most {TALKS_MAX} recordings and notes, and a deleted one stays deleted"
+                ),
             ));
         };
         let kept = talk_json(&kept).map_err(failed)?;

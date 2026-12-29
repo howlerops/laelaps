@@ -23,7 +23,7 @@ export function nextOf(held: Held): Next {
   const newest = held.talks[0];
   if (newest && held.thoughts === 0) {
     const pick: Step = { id: "split-newest", label: "Pick out what matters", hand: { split: newest.id } };
-    return { says: `Teumi can pick out what matters in “${newest.title}”, in the words it was said in.`, steps: [pick, body ? SHOW : START] };
+    return { says: `Teumi can pick out what matters in “${newest.title}”, in the words it was said in.`, steps: [pick, ASK, body ? SHOW : START] };
   }
   if (!body) return { says: "Teumi can write the page from the title and what you added, or ask you about it first.", steps: [START, ASK] };
   if (held.sketches > 0) return { says: "Say what you'd change, on the page or in the sketch. Or have Teumi ask what is still open.", steps: [ASK, ...(held.detours === 0 ? [ASIDE] : [])] };

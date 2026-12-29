@@ -5,13 +5,9 @@
 import { platform, signal, Text, View } from "nsh";
 import { Button, isWide } from "../components";
 import { fileFailure, type IdeaFile, readSoFar, readTalk, uploadsOf, whyNot } from "../ideaFiles";
-import { Sending } from "./IdeaFiles";
 
 /** Where the hub can read recordings, and there is something to pick one with. */
 export const takesRecordings = (id: string) => uploadsOf(id).reader() === true && platform.idiom !== "terminal";
-
-/** A recording is on its way, or being read. */
-export const recordingNow = (id: string) => uploadsOf(id).list().some((u) => u.talk) || recordings(id).length > 0;
 
 function Recording(props: { idea: string; file: IdeaFile }) {
   const busy = signal(false);
@@ -49,12 +45,8 @@ function Recording(props: { idea: string; file: IdeaFile }) {
 export const recordings = (id: string) => (uploadsOf(id).files() ?? []).filter((f) => f.reading && f.reading.state !== "done");
 
 export function Recordings(props: { id: string }) {
-  const sending = uploadsOf(props.id);
   return (
     <>
-      <Each of={sending.list().filter((u) => u.talk)} key={(u) => u.key}>
-        {(u) => <Sending upload={u()} again={sending.again(u())} onAgain={() => void sending.retry(u())} onDrop={() => void sending.remove(u())} />}
-      </Each>
       <Each of={recordings(props.id)} key={(f) => f.id}>
         {(f) => <Recording idea={props.id} file={f()} />}
       </Each>

@@ -6,6 +6,7 @@ import { hub, session } from "../hub";
 import { IdeaFiles } from "../screens/IdeaFiles";
 import { askRecorder, canRecord, startRecording } from "../recorder";
 import { RecordBar } from "../screens/Recorder";
+import { Underway } from "../screens/Underway";
 
 function Alone() {
   const there = signal(true);
@@ -18,6 +19,7 @@ function Alone() {
         <Text>Leave</Text>
       </Button>
       <If when={there()}>
+        <Underway id="id_1" />
         <RecordBar id="id_1" />
         <If when={canRecord("id_1")}>
           <Button testID="record" onPress={() => void startRecording("id_1")}>

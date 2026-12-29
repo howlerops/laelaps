@@ -584,16 +584,19 @@ test("a page opened again while its question is on its way asks nothing twice", 
   await app.waitFor("id:ask-fresh");
 });
 
+/** An idea with a sketch: its own button asks for another, also while Teumi is at something. */
+const drawn = { [`GET ${HUB}/v1/ideas/id_1/sketches`]: { body: { sketches: [{ id: "ids_1", title: "The bell", version: 1, by: { id: "u", name: "Ada" }, created_at_ms: 1, updated_at_ms: 1, link: null, versions: [{ number: 1, created_at_ms: 1, url: null }] }] } } } as Record<string, Stub>;
+
 test("Show me pressed while a question is on its way goes after it", async () => {
   const reply = { status: 202, delay: 1500, body: { thread_id: "th_1", task_id: "tk_1", computer: inCloud } };
-  const app = await start(signedIn(network({ body: { thread_id: "th_1", computer: inCloud, computers: [], cloud: inCloud.id } }, reply), true), "phone");
+  const app = await start({ ...signedIn(network({ body: { thread_id: "th_1", computer: inCloud, computers: [], cloud: inCloud.id } }, reply), true), ...drawn }, "phone");
   await app.waitFor("id:ask-fresh");
   await app.type("id:ask-text", "Hi");
   await app.press("id:ask-send");
   await app.waitUntil(() => asks(app).length === 1);
   await app.press("id:back");
-  await app.waitFor("id:next-show-me");
-  await app.press("id:next-show-me");
+  await app.waitFor("id:sketch-show");
+  await app.press("id:sketch-show");
   await app.waitUntil(() => asks(app).length === 2);
   expect(JSON.parse(asks(app)[1]!.body!).text).toBe("Show me");
 });
@@ -601,15 +604,15 @@ test("Show me pressed while a question is on its way goes after it", async () =>
 test("Show me pressed while a new conversation begins goes on in that one", async () => {
   let state: Record<string, unknown> = { thread_id: "th_0", computer: inCloud, computers: [], cloud: inCloud.id };
   const slow = () => { state = { ...state, thread_id: "th_1" }; return { status: 202, delay: 1500, body: { thread_id: "th_1", task_id: "tk_1", computer: inCloud } }; };
-  const app = await start(signedIn(network(() => ({ body: state }), slow), true), "phone");
+  const app = await start({ ...signedIn(network(() => ({ body: state }), slow), true), ...drawn }, "phone");
   await app.waitFor("id:ask-fresh");
   await app.press("id:ask-fresh");
   await app.type("id:ask-text", "Hi");
   await app.press("id:ask-send");
   await app.waitUntil(() => asks(app).length === 1);
   await app.press("id:back");
-  await app.waitFor("id:next-show-me");
-  await app.press("id:next-show-me");
+  await app.waitFor("id:sketch-show");
+  await app.press("id:sketch-show");
   await app.waitUntil(() => asks(app).length === 2, { timeout: 5000 });
   expect(asks(app).map((r) => [JSON.parse(r.body!).text, JSON.parse(r.body!).fresh])).toEqual([["Hi", true], ["Show me", undefined]]);
 });
@@ -617,36 +620,33 @@ test("Show me pressed while a new conversation begins goes on in that one", asyn
 test("Show me pressed while a cloud computer is made for the first question goes there too", async () => {
   let state: Record<string, unknown> = { thread_id: null, computer: null, computers: [], cloud: null };
   const slow = () => { state = { thread_id: "th_1", computer: inCloud, computers: [], cloud: inCloud.id }; return { status: 202, delay: 1500, body: { thread_id: "th_1", task_id: "tk_1", computer: inCloud } }; };
-  const net = signedIn(network(() => ({ body: state }), slow), true);
+  const net = { ...signedIn(network(() => ({ body: state }), slow), true), ...drawn };
   const app = await start(net, "phone");
   await app.waitFor("id:ask-cloud-ready");
   await app.type("id:ask-text", "Hi");
   await app.press("id:ask-send");
   await app.waitUntil(() => asks(app).length === 1);
   await app.press("id:back");
-  await app.waitFor("id:next-show-me");
-  await app.press("id:next-show-me");
+  await app.waitFor("id:sketch-show");
+  await app.press("id:sketch-show");
   await app.waitUntil(() => asks(app).length === 2, { timeout: 5000 });
   expect(JSON.parse(asks(app)[1]!.body!)).toEqual({ text: "Show me", machine_id: "cloud" });
 });
 
 test("Show me pressed while a question is on its way goes nowhere when that one fails", async () => {
   const state = { thread_id: null, computer: null, computers: [], cloud: null };
-  const app = await start(signedIn(network(() => ({ body: state }), { status: 409, delay: 1500, body: { error: "invalid_state", message: "no" } }), true), "phone");
+  const app = await start({ ...signedIn(network(() => ({ body: state }), { status: 409, delay: 1500, body: { error: "invalid_state", message: "no" } }), true), ...drawn }, "phone");
   await app.waitFor("id:ask-cloud-ready");
   await app.type("id:ask-text", "Hi");
   await app.press("id:ask-send");
   await app.waitUntil(() => asks(app).length === 1);
   await app.press("id:back");
-  await app.waitFor("id:next-show-me");
-  await app.press("id:next-show-me");
+  await app.waitFor("id:sketch-show");
+  await app.press("id:sketch-show");
   await app.waitFor("id:ask-signin-again");
   await app.waitFor("text:Ask");
   expect(asks(app).length).toBe(1);
 });
-
-/** An idea with a sketch: its own button asks for another, also while Teumi is at something. */
-const drawn = { [`GET ${HUB}/v1/ideas/id_1/sketches`]: { body: { sketches: [{ id: "ids_1", title: "The bell", version: 1, by: { id: "u", name: "Ada" }, created_at_ms: 1, updated_at_ms: 1, link: null, versions: [{ number: 1, created_at_ms: 1, url: null }] }] } } } as Record<string, Stub>;
 
 test("the second of two questions in a row still shows as on its way when the page is opened again", async () => {
   const reply = { status: 202, delay: 1500, body: { thread_id: "th_1", task_id: "tk_1", computer: inCloud } };
@@ -895,7 +895,7 @@ test("a button pressed twice asks Teumi once", async () => {
 test("a talk with no thoughts yet offers to have them picked out", async () => {
   const app = await start(network({ body: { thread_id: null, computer: mac, computers: [mac] } }, { status: 202, body: { thread_id: "th_1", task_id: "tk_1", computer: mac } }), "wide");
   await app.waitFor("id:next-split-newest");
-  expect(app.shows("id:next-interview-me")).toBe(false);
+  expect(app.shows("id:next-interview-me")).toBe(true);
   await app.press("id:next-split-newest");
   await app.waitFor("id:ask-sent");
   expect(JSON.parse(asks(app)[0]!.body!)).toEqual({ split: "it_1" });
@@ -926,6 +926,23 @@ test("first words that fail while the page is closed are in the box when it is o
   await app.press("id:ask-open");
   await app.waitUntil(() => app.value("id:ask-text") === WORDS, { timeout: 9000 });
   expect(app.shows("id:ask-going")).toBe(false);
+  expect(asks(app).length).toBe(1);
+});
+
+test("what is pressed stands in the conversation at once, and a phone's page then leads back to it", async () => {
+  let thread: string | null = null;
+  const answer = () => ((thread = "th_1"), { status: 202, delay: 1500, body: { thread_id: "th_1", task_id: "tk_1", computer: mac } });
+  const app = await start(network(() => ({ body: { thread_id: thread, computer: mac, computers: [mac] } }), answer), "phone");
+  await app.press("id:back");
+  await app.waitFor("id:next-interview-me");
+  await app.press("id:next-interview-me");
+  await app.waitFor("id:ask-going");
+  // It says so while it goes, with nothing left to press a second time.
+  expect(app.texts()).toContain("Interview me");
+  expect(app.shows("id:next-step")).toBe(false);
+  await app.press("id:back");
+  await app.waitFor("text:Go on with Teumi");
+  expect(app.shows("id:next-step")).toBe(false);
   expect(asks(app).length).toBe(1);
 });
 

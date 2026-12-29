@@ -10,6 +10,7 @@ import { ApiError } from "../hub";
 import {
   addTalk,
   ago,
+  askState,
   bytes,
   deleteIdea,
   deleteSketch,
@@ -20,6 +21,7 @@ import {
   type Draft,
   getIdea,
   getTalk,
+  goingNow,
   type Idea as IdeaRow,
   ideaFailure,
   listSketches,
@@ -55,8 +57,9 @@ import { IdeaFiles } from "./IdeaFiles";
 import { HearNote, HearThought, talkWords } from "./Moments";
 import { NextStep } from "./NextStep";
 import { RecordBar } from "./Recorder";
-import { recordingNow, Recordings } from "./Recordings";
+import { recordings, Recordings } from "./Recordings";
 import { Sketches } from "./Sketches";
+import { Underway } from "./Underway";
 import { LastChange, Wording, Wordings } from "./Wordings";
 
 const POLL_MS = 5000;
@@ -146,8 +149,16 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
   };
   /** Somebody is starting a side thought, or left one half typed. */
   const beside = signal(!!typedQuestion(asideBox(props.id)));
+  /** The talks were read, or can't be: before that nobody knows what comes next. */
+  const looked = signal(false);
   /** What Teumi offers next, from what is on the page. */
-  const next = () => nextOf({ body: idea()?.body ?? "", talks: talks(), thoughts: thoughts().length, sketches: sketches().length, detours: detours().detours.length });
+  const next = (): Next | null => (!looked() ? null : nextOf({ body: idea()?.body ?? "", talks: talks(), thoughts: thoughts().length, sketches: sketches().length, detours: detours().detours.length }));
+  /** Teumi and this person have a conversation about it: on a phone the page then leads back to that. */
+  const begun = signal<boolean | null>(null);
+  effect(() => {
+    if (at().name !== "page" || roomForPanel()) return;
+    void askState(props.id).then((now) => alive && begun.set(!!now.thread_id || !!goingNow(props.id)), () => alive && begun() === null && begun.set(!!goingNow(props.id)));
+  });
   /** A file is held over the page. */
   const over = signal(false);
   /** Hands something to the conversation, beside the page or on its own screen. */
@@ -244,7 +255,7 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
       note.set("Here is what you were writing. It isn't saved yet.");
     }
     await look();
-    void readTalks().catch(() => {});
+    void readTalks().catch(() => {}).then(() => alive && looked.set(true));
   })();
   const stopWriting = () => {
     draft.set(null);
@@ -452,7 +463,9 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
   };
   const startAside = () => {
     talking.set(false);
-    beside.set(true);
+    // Open already, it opens again: its box takes the focus, and comes into sight with it.
+    beside.set(false);
+    queueMicrotask(() => alive && beside.set(true));
   };
   const shown = () => {
     const here = at();
@@ -462,6 +475,8 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
   const view = () => (at().name === "ask" && roomForPanel() ? "page" : at().name);
   /** A started idea with nothing but its first words: the conversation has the screen. */
   const alone = () => talking() && roomForPanel() && !gone() && at().name === "page";
+  // With room beside the page the conversation is there, not in its place.
+  effect(() => void (at().name === "ask" && roomForPanel() && at.set({ name: "page" })));
   /** How the page stands: read, being written, or two wordings to pick from. */
   const mode = computed(() => (theirs() && draft() ? "second" : draft() ? "write" : "read"));
   /** Said while a person writes over a version that is not the newest any more. */
@@ -500,7 +515,7 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
             <Button testID="ask-page" action="see-page" size="sm" variant="secondary" label="The page" onPress={() => open({ name: "page" })} />
           </If>
           <If when={at().name === "page" && !!idea()}>
-            <AddTo id={props.id} onNotes={() => open({ name: "paste" })} onAside={startAside} />
+            <AddTo id={props.id} onNotes={() => open({ name: "paste" })} onAside={startAside} onFile={() => talking.set(false)} />
             <Offer action="earlier-wordings" run={() => open({ name: "wordings" })} />
             <Offer action="delete-idea" run={askIdea} />
             <If when={talking() && roomForPanel()}>
@@ -530,6 +545,7 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
         }
       />
       <RecordBar id={props.id} />
+      <Underway id={props.id} />
       <View class="flex-1 flex-row">
         {/* The conversation leads, and the page stands beside it as it grows. */}
         <If when={!!idea() && roomForPanel()}>
@@ -603,8 +619,8 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
                 <LastChange idea={idea()!} onOpen={(id) => open({ name: "wording", id })} onBack={undone} />
                 <Page idea={idea()!} note={note()} onWrite={write} />
                 {/* Beside the page the conversation says this itself. */}
-                <If when={!roomForPanel()}>
-                  <PhoneNext next={next()} onPick={hand} />
+                <If when={!roomForPanel() && begun() === false && !!next()}>
+                  <PhoneNext next={next()!} onPick={hand} />
                 </If>
               </If>
               <Sketches idea={props.id} sketches={sketches()} onShow={() => hand({ say: "Show me" })} onChanged={() => void readTalks().catch(() => {})} onDelete={askSketch} />
@@ -628,7 +644,7 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
                 class="min-h-11 flex-row items-center rounded-md bg-raised px-3 active:bg-accent"
               >
                 <Text class="w-5 font-mono text-row text-attention max-wide:text-input">❯</Text>
-                <Text class="flex-1 text-body text-muted-foreground max-wide:text-input">Ask Teumi about this idea</Text>
+                <Text class="flex-1 text-body text-muted-foreground max-wide:text-input">{begun() ? "Go on with Teumi" : "Ask Teumi about this idea"}</Text>
               </RowButton>
             </View>
           </If>
@@ -664,7 +680,7 @@ function Page(props: { idea: IdeaRow; note: string; onWrite: () => void }) {
   );
 }
 
-/** Where the conversation is a screen of its own, the page itself says what comes next. */
+/** Where the conversation is a screen of its own, the page itself says what comes next, until there is one. */
 function PhoneNext(props: { next: Next; onPick: (hand: Hand) => void }) {
   return (
     <View class="rounded-md bg-card p-4">
@@ -769,7 +785,7 @@ function Second(props: { mine: Draft; theirs: IdeaRow; busy: boolean; note: stri
 
 function Talks(props: { idea: string; talks: Talk[]; onOpen: (id: string) => void }) {
   return (
-    <If when={props.talks.length > 0 || recordingNow(props.idea)}>
+    <If when={props.talks.length > 0 || recordings(props.idea).length > 0}>
     <View testID="idea-talks" class="gap-1 border-t border-border pt-5">
       <SectionLabel>Notes and recordings</SectionLabel>
       <Recordings id={props.idea} />

@@ -1,10 +1,10 @@
 // The one button that adds something to an idea (IDEA-042): a recording, notes, a file or a side thought.
 // What an idea does not have yet takes no room on its page, so this is where each of them starts.
 
-import { platform, Text, View } from "nsh";
+import { platform, Text, untracked, View } from "nsh";
 import { Menu, MenuItem } from "nsh/base";
 import { Icon, Offer } from "../components";
-import { uploadsOf } from "../ideaFiles";
+import { listFiles, uploadsOf } from "../ideaFiles";
 import { askRecorder, canRecord, startRecording } from "../recorder";
 import { pickFiles } from "../uploads";
 import { takesRecordings } from "./Recordings";
@@ -12,19 +12,25 @@ import { takesRecordings } from "./Recordings";
 const POPUP = "min-w-60 rounded-lg border border-border bg-popover p-1 shadow-[0_8px_24px_rgb(0_0_0/0.35)]";
 const ITEM = "h-9 flex-row items-center rounded-md px-3 text-body text-popover-foreground hover:bg-accent focus:bg-accent max-wide:h-11";
 
-export function AddTo(props: { id: string; onNotes?: () => void; onAside?: () => void }) {
+export function AddTo(props: { id: string; onNotes?: () => void; onAside?: () => void; onFile?: () => void }) {
   void askRecorder();
   const files = () => platform.idiom !== "terminal";
-  const { unpicked } = uploadsOf(props.id);
+  const { unpicked, reader } = uploadsOf(props.id);
+  // Whether recordings can be read is asked with the files, which are not on the screen everywhere.
+  if (untracked(reader) === null) void listFiles(props.id).then((found) => reader.set(found.reader), () => {});
   const pick = async (talk: boolean) => {
     unpicked.set("");
+    props.onFile?.();
     try {
       await uploadsOf(props.id).add(await pickFiles(), talk);
     } catch {
       unpicked.set("Adding files is not available here.");
     }
   };
-  const record = () => void startRecording(props.id);
+  const record = () => {
+    props.onFile?.();
+    void startRecording(props.id);
+  };
   const upload = () => void pick(true);
   const file = () => void pick(false);
   const notes = () => props.onNotes?.();

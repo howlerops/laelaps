@@ -106,6 +106,8 @@ const DRAFTS: [(&str, &str); 4] = [
          else than the page, leave that point as it is, and end by asking them which holds.\n",
     ),
 ];
+/// What the page calls them (IDEA-042). With every question: a conversation can be older than the words.
+const WORDS: &str = "With them, call a detour a side thought, and a talk notes or a recording.\n";
 /// How the part that the hub adds to a question begins; `ui/transcript.ts` folds it by this.
 pub const MARK: &str = "[Added by Laelaps: ";
 
@@ -733,8 +735,6 @@ fn context(
              what becomes of one, use idea_detour; when something of it belongs on the page after all, \
              idea_bring_back. Go by what they mean, not by the words, and do what they said: there is no \
              rule on what comes back. When you can't tell which detour or how much, ask.\n\
-             - What the tools call a detour they see as a side thought, and a talk as notes or a \
-             recording: use those words with them.\n\
              - Everything about the idea is in those tools, and in the files they give you with a \
              question. Do not look for it in other files or a repository, and change no file unless \
              they ask for that.\n\
@@ -757,5 +757,6 @@ fn context(
         out.push_str("The page changed and is long: read it with idea_read before you answer.\n");
     }
     out.push_str(&talk_lines(all_talks));
+    out.push_str(WORDS);
     (out, along.then_some(version))
 }

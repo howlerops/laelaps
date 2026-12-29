@@ -1,5 +1,6 @@
 // The files on an idea's page (standard §7): a voice memo plays where it is, a photo shows small, and
-// anything opens in the browser. Files are added with the page's one Add button, or dropped on the page.
+// anything opens in the browser. Files are added with the page's one Add button, or dropped on the page,
+// and those on their way stand at the top of the idea (Underway.tsx).
 // A deleted one goes under "Recently deleted" at the foot, and comes back from there.
 
 import { AudioPlayer, cleanup, effect, Image, openUrl, platform, signal, Text, untracked, View } from "nsh";
@@ -11,7 +12,7 @@ import { hearing, stopHearing } from "../moments";
 import { recording, unsaved } from "../recorder";
 import { deleteFile, deleteFileForGood, type Gone, restoreFile, trashFailure } from "../trash";
 import { type Arriving, dropUpload } from "../uploads";
-import { LostRecording, RecordNote, recordSays } from "./Recorder";
+import { LostRecording } from "./Recorder";
 import { Trash } from "./Trash";
 
 const POLL_MS = 5000;
@@ -238,32 +239,25 @@ export function IdeaFiles(props: { id: string; onAsk?: (file: IdeaFile) => void;
   };
   /** What Teumi can open, the newest first. */
   const readable = () => (files() ?? []).filter((f) => teumiReads(f));
-  /** The recordings that go up for their words are shown with the talks (Recordings.tsx). */
-  const list = () => sending.list().filter((u) => !u.talk);
   /** Those that this page is not sending itself. A recording has no size yet. */
   const unknown = () => arriving().filter((a) => !files()?.some((f) => f.id === a.id));
   const lost = () => unknown().filter((a) => a.size === null && recording()?.idea !== props.id && unsaved()?.idea !== props.id);
   const elsewhere = () => unknown().filter((a) => a.size !== null && !sending.list().some((u) => u.id === a.id || (!u.id && u.picked.name === a.name)));
-  const said = () => sending.unpicked() || note();
   /** Nothing here, and nothing to say about it: the section takes no room. */
-  const any = () => !!said() || !!recordSays(props.id) || (files()?.length ?? 0) > 0 || list().length > 0 || arriving().length > 0 || gone().length > 0;
+  const any = () => !!note() || (files()?.length ?? 0) > 0 || lost().length > 0 || elsewhere().length > 0 || gone().length > 0;
   return (
     <If when={any()}>
     <View testID="idea-files" class="gap-1 border-t border-border pt-5">
       <SectionLabel>Files</SectionLabel>
-      <If when={!!said()}>
-        <Meta testID="files-note">{said()}</Meta>
+      <If when={!!note()}>
+        <Meta testID="files-note">{note()}</Meta>
       </If>
-      <RecordNote id={props.id} />
       <If when={!!props.onPull && readable().length > 0}>
         <Button testID="files-pull" action="pull-out" size={isWide() ? "sm" : "md"} class="my-1 self-start" label={readable().length > GIVEN_MAX ? `Pull out what matters from the newest ${GIVEN_MAX}` : "Pull out what matters"} onPress={() => props.onPull!(readable().slice(0, GIVEN_MAX).map((f) => f.id))} />
       </If>
       <If when={reader() === false && !!files()?.some((f) => isRecording(f.mime_type))}>
         <Meta testID="files-no-reader">Recordings can't be turned into text yet. Until then, you can add the text of one with Add, Paste notes.</Meta>
       </If>
-      <Each of={list()} key={(u) => u.key}>
-        {(u) => <Sending upload={u()} again={sending.again(u())} onAgain={() => void sending.retry(u())} onDrop={() => void sending.remove(u())} />}
-      </Each>
       <Each of={lost()} key={(a) => a.id}>
         {(a) => <LostRecording id={props.id} file={a()} now={now()} onChanged={() => void read()} />}
       </Each>
