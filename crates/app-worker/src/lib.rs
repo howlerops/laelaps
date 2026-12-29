@@ -8,7 +8,7 @@
 //! - `/f/{frame}/…`: the app's files, for that frame. `{frame}` is made anew each time the page above is
 //!   opened, and no address a person sees has it.
 //!
-//! Who may open what is the A2A Worker's to say (`hub::apps`): this Worker keeps nothing and cannot
+//! Who may open what is the desk Worker's to say (`hub::apps`): this Worker keeps nothing and cannot
 //! read the database. It asks on every request, so an app closes for a person the moment they sign out.
 //!
 //! An app is code nobody has read, so it is treated as hostile, like a sketch (crates/sketch-worker):
@@ -138,7 +138,7 @@ fn document(title: &str, body: &str) -> String {
     )
 }
 
-/// The page around an app. `view` is what the A2A Worker answered: `{title, number, newest, frame}`.
+/// The page around an app. `view` is what the desk Worker answered: `{title, number, newest, frame}`.
 pub fn around(view: &Value) -> String {
     let title = view["title"].as_str().unwrap_or_default();
     let frame = view["frame"].as_str().unwrap_or_default();
@@ -229,7 +229,7 @@ mod entry {
 
     use super::Asked;
 
-    const A2A_BINDING: &str = "A2A";
+    const DESK_BINDING: &str = "DESK";
     const LIMITER: &str = "RATE_LIMIT_APP";
     const DEV_FIXTURES_HEADER: &str = "x-sm-dev-fixtures";
 
@@ -251,7 +251,7 @@ mod entry {
             .with_headers(headers))
     }
 
-    /// The A2A Worker's answer: `None` when it opens nothing.
+    /// The desk Worker's answer: `None` when it opens nothing.
     async fn ask(env: &Env, method: Method, path: &str) -> Result<Option<Response>> {
         let headers = Headers::new();
         if env
@@ -262,9 +262,9 @@ mod entry {
         }
         let mut init = RequestInit::new();
         init.with_method(method).with_headers(headers);
-        let url = format!("https://a2a.internal/internal/apps/{path}");
+        let url = format!("https://desk.internal/internal/apps/{path}");
         let request = Request::new_with_init(&url, &init)?;
-        let reply = env.service(A2A_BINDING)?.fetch_request(request).await?;
+        let reply = env.service(DESK_BINDING)?.fetch_request(request).await?;
         // As in sketch-worker: built beside the hub, `worker` answers an `http::Response`.
         #[allow(clippy::useless_conversion)]
         let reply = worker::Response::try_from(reply)
@@ -273,7 +273,7 @@ mod entry {
             200 => Ok(Some(reply)),
             404 => Ok(None),
             status => Err(worker::Error::RustError(format!(
-                "the A2A Worker answered {status}"
+                "the desk Worker answered {status}"
             ))),
         }
     }
@@ -320,7 +320,9 @@ mod entry {
         if !super::in_a_frame(to.as_deref()) {
             return answer(404, &super::closed());
         }
-        let found = ask(env, Method::Get, &format!("file/{frame}/{path}")).await?;
+        // Its front page has no path, and the desk's route for it no slash.
+        let at = format!("file/{frame}/{path}");
+        let found = ask(env, Method::Get, at.trim_end_matches('/')).await?;
         let url = req.url()?;
         let host = url.origin().ascii_serialization();
         let kind = match &found {

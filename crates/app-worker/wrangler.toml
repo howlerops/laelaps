@@ -1,8 +1,8 @@
 # The laelaps-app Worker (APP-003): opens the apps that cloud tasks built, for whoever is signed in to
 # Laelaps, before anything goes live. It has a public address of its own, never one under the app's
 # domain (workers.dev, not howlerops.com), because an app is code nobody has read (src/lib.rs). It has no
-# database and no key: it asks the A2A Worker (crates/a2a-worker) who may open what.
-# Its address is APP_URL in crates/a2a-worker/wrangler.toml. docs/ops/hub.md, "Apps".
+# database and no key: it asks the desk Worker (crates/desk-worker) who may open what.
+# Its address is APP_URL in crates/desk-worker/wrangler.toml. docs/ops/hub.md, "Apps".
 # Local runs: scripts/hub-test.sh apps starts it beside the hub.
 name = "laelaps-app"
 main = "build/index.js"
@@ -11,16 +11,16 @@ workers_dev = true
 preview_urls = false
 
 [build]
-# The same steps as the A2A Worker's [build].
+# The same steps as the desk Worker's [build].
 cwd = "../app-worker"
 command = "env ${HUB_WASM_TARGET_DIR:+CARGO_TARGET_DIR=$HUB_WASM_TARGET_DIR} worker-build --profile wasm-release && ${HUB_STRIP_BIN:-${CARGO_TARGET_DIR:-../../target}/debug/cli} wasm strip-names build/index_bg.wasm"
 
 [[services]]
-binding = "A2A"
-service = "sm-hub-a2a"
+binding = "DESK"
+service = "laelaps-desk"
 
-# Requests per address, every file of an app among them; namespace_id is unique within the account (the hub's and the A2A Worker's are
-# 1001 to 1005).
+# Requests per address, every file of an app among them; namespace_id is unique within the account
+# (the hub's, the A2A Worker's and the sketch Worker's are 1001 to 1005).
 [[ratelimits]]
 name = "RATE_LIMIT_APP"
 namespace_id = "1006"
@@ -28,7 +28,7 @@ simple = { limit = 600, period = 60 }
 
 # ---- Production --------------------------------------------------------------------------------
 
-# Deployed by .github/workflows/deploy-hub.yml after the A2A Worker, which it binds.
+# Deployed by .github/workflows/deploy-hub.yml after the desk Worker, which it binds.
 [env.production]
 name = "laelaps-app"
 workers_dev = true
@@ -36,11 +36,11 @@ preview_urls = false
 build = { cwd = "../app-worker", command = "env ${HUB_WASM_TARGET_DIR:+CARGO_TARGET_DIR=$HUB_WASM_TARGET_DIR} worker-build --profile wasm-release && ${HUB_STRIP_BIN:-${CARGO_TARGET_DIR:-../../target}/debug/cli} wasm strip-names build/index_bg.wasm" }
 
 [[env.production.services]]
-binding = "A2A"
-service = "sm-hub-a2a-production"
+binding = "DESK"
+service = "laelaps-desk-production"
 
-# Requests per address, every file of an app among them; namespace_id is unique within the account (the hub's and the A2A Worker's are
-# 1001 to 1005).
+# Requests per address, every file of an app among them; namespace_id is unique within the account
+# (the hub's, the A2A Worker's and the sketch Worker's are 1001 to 1005).
 [[env.production.ratelimits]]
 name = "RATE_LIMIT_APP"
 namespace_id = "1006"

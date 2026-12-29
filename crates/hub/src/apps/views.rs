@@ -1,4 +1,4 @@
-//! The views of an app (client-api.md §5.23): each a copy of its files as a task showed them, and what
+//! The views of an app (client-api.md §5.22): each a copy of its files as a task showed them, and what
 //! opens one for a person.
 //!
 //! Three passes, one after the other, each a secret whose hash alone is kept. A press makes a *ticket*:

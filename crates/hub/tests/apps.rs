@@ -1,4 +1,4 @@
-//! Live test of the apps a task shows (APP-003, client-api.md §5.23) through the hub, the A2A Worker,
+//! Live test of the apps a task shows (APP-003, client-api.md §5.22) through the hub, the A2A Worker,
 //! D1, R2 and the app Worker on its own address: `bash scripts/hub-test.sh apps`. Reading them out of a
 //! workspace needs a container, so the view is put into the database and the bucket here; the scripts
 //! that read one are tried in `apps::tests`.
@@ -143,7 +143,13 @@ fn an_app_opens_for_who_pressed_and_for_no_address() {
     assert_eq!(http("GET", &inside, true, None, None).status, 404);
 
     // A deleted task takes it along.
-    let gone = http("DELETE", &format!("/v1/threads/{thread}"), true, None, None);
+    let gone = http(
+        "DELETE",
+        &format!("/v1/threads/{thread}"),
+        true,
+        Some(&unique("idk", "gone")),
+        None,
+    );
     assert!(gone.status < 300, "{}", gone.body);
     assert_eq!(visit(&format!("/a/{view}"), &[&cookie]).0, 404);
 }

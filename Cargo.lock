@@ -944,6 +944,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "desk-worker"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "hub",
+ "serde_json",
+ "tower-service",
+ "worker",
+ "worker-macros",
+]
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"

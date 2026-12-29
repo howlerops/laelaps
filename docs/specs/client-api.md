@@ -1665,7 +1665,8 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
     "Sketch" and "Type nothing private": in Safari and Firefox a page that is out to do harm can still
     pass on what is typed into it (`crates/sketch-worker/src/lib.rs` says how).
 - **Builds** (APP-001): `{number, version, title, sketch, by, created_at_ms, repos, workspace_id,
-  thread_id, pulls: [{repo, number, url}]}`. A brief is one version of the page and one version of a
+  thread_id, pulls: [{repo, number, url}], app}`; `app` is the newest app its task showed (§5.22), or
+  `null`. A brief is one version of the page and one version of a
   sketch; neither ever changes under it. `sketch` in the body is a sketch's id, `null` for none, and
   the newest one when it is left out. The answer to the `POST` is `{number, version, title, sketch,
   prompt, files: [{name, mime_type, text}]}`: the client uploads the files (§5.3) and starts the task
@@ -1680,6 +1681,30 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
   `idea.restore` and `idea.purge`, without the words and without a link's address; the cron's own step
   is not audited. What an agent did is under its person, with the task as
   the request and no device.
+
+### 5.22 Apps
+
+The web app a cloud task built, before anything goes live (APP-003). Its agent calls the tool `app_show`
+(`{folder, title?}`, on the fleet server of a task that runs in a cloud workspace and is about no idea),
+and the hub keeps a copy of the folder's files as they are at that moment: a view. Served by the desk
+Worker (`crates/desk-worker`), forwarded by the hub.
+
+| Route | Answer |
+| ----- | ------ |
+| `GET /v1/threads/{thread_id}/apps` | viewer; `{apps}`, newest first: `{id, number, title, files, bytes, commit, changed, by, created_at_ms}` |
+| `POST /v1/apps/{id}/open` | viewer; 201 `{url}`: opens it once, within two minutes, in the browser it is opened in; `409 no_app_address` when the hub has no address for apps |
+
+- **What a view is.** Plain web files with an `index.html` at the top: at most 300 files and 12 MB. Names
+  that start with a dot, `node_modules` and links are left out. A file that is a key by its name, or has
+  a key or a token written in it, refuses the whole call. `commit` is the one the folder was at, `changed`
+  whether the repo had changes on top. A task keeps its ten newest; deleting the task deletes them.
+- **Who opens it.** Only people signed in to this hub, of the org. The `url` is worth nothing after it was
+  used: it leaves a cookie in that browser, for that view alone, for 12 hours. It ends sooner when the
+  person signs out where they pressed, or leaves the org. The address in the browser opens nothing
+  anywhere else.
+- **Where.** On the app Worker's own address (`APP_URL`, `crates/app-worker`), never one under the hub's,
+  since it is code nobody has read. It runs in a frame without an origin: it reads and calls its own
+  files and nothing else, and what it stores is gone when it is closed. Nothing of it runs on a server.
 
 ## 6. Who emits what
 

@@ -1,4 +1,4 @@
--- APP-003: the apps a cloud task shows (client-api.md §5.23). A row is one copy of the built app's
+-- APP-003: the apps a cloud task shows (client-api.md §5.22). A row is one copy of the built app's
 -- files as they were when the agent showed it; the files are in the blob bucket, under
 -- apps/{org_id}/{id}/{n}, n being the place in `files`.
 --

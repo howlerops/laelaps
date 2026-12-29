@@ -21,6 +21,7 @@ import { contextOn, createEntry, wordsFrom } from "../context";
 import { Answers } from "./Answers";
 import { Approval, detailOf } from "./Approval";
 import { type Draft, Editor, StartedWith, taskContext, TaskSuggestions } from "./Context";
+import { AppCard } from "./AppCard";
 import { copyName, mayCopy, openCopy, openTaskLike } from "./draft";
 import { AttachButtons, FileChips } from "./Files";
 import { ModFooter, ModHeaderActions } from "./Mods";
@@ -586,6 +587,7 @@ export function Session(props: { id: string }) {
                   </View>
                 </View>
               </If>
+              <AppCard thread={props.id} running={model().task !== null} />
               <Each of={links()} key={(l) => l.url}>
                 {(l) => (
                   <View testID={`pr-${l().number ?? l().url}`} class="flex-row items-center gap-3 rounded-md bg-raised py-3 pl-4 pr-3">

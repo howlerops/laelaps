@@ -1,5 +1,6 @@
-//! The routes of apps (wasm32 only), all served by the A2A Worker: `/v1/…` for people, forwarded by the
-//! hub, and `/internal/apps/…` for the app Worker (crates/app-worker), which the hub does not forward.
+//! The routes of apps (wasm32 only), all served by the desk Worker (crates/desk-worker): `/v1/…` for
+//! people, forwarded by the hub, and `/internal/apps/…`, which the hub does not forward, for the hub's
+//! own fleet server and for the app Worker (crates/app-worker).
 
 use axum::{
     Router,
@@ -14,10 +15,11 @@ use worker::Env;
 
 use super::folder::Shell;
 use super::{ADDRESS_VAR, tools, views};
-use crate::a2a::forward::DEV_FIXTURES_HEADER;
+use crate::a2a::forward::{DESK_BINDING, DEV_FIXTURES_HEADER, FLEET_HEADER};
 use crate::attachments::routes::bucket;
 use crate::auth::{Principal, authenticate, dev_fixtures_enabled};
 use crate::db::d1::D1;
+use crate::ideas::agent_routes::tools_of;
 use crate::machines::routes::{database, respond};
 use crate::threads::ApiError;
 use crate::worker::AppState;
@@ -25,10 +27,13 @@ use crate::workspace_do::binding::WorkspaceDoBinding;
 use crate::workspace_do::credential::workspace_object;
 use crate::workspace_do::{ExecRequest, WorkspaceControl};
 
+const TOOLS_PATH: &str = "/internal/apps/tools";
+
 pub fn app_routes() -> Router<AppState> {
     Router::new()
         .route("/v1/threads/{thread_id}/apps", get(list))
         .route("/v1/apps/{view_id}/open", post(open))
+        .route(TOOLS_PATH, post(tool))
         .route("/internal/apps/enter/{ticket}", post(enter))
         .route("/internal/apps/visit/{view_id}/{visit}", post(visit))
         .route("/internal/apps/file/{frame}", get(file))
@@ -163,35 +168,60 @@ impl Shell for Workspace<'_> {
     }
 }
 
-/// The A2A Worker's end of the agent's tool (`ideas::agent_routes`): `{tools}`, or the result of a call;
-/// `None` when this hub shows no apps.
-pub async fn tool(env: &Env, ask: &Value) -> Result<Option<Value>, ApiError> {
-    if address(env).is_none() {
+/// The hub's end of the agent's tool, like `ideas::agent_routes::ask`: `None` when the task runs in no
+/// cloud workspace, or this hub has no address for apps.
+pub async fn ask(env: &Env, ask: &Value) -> worker::Result<Option<Value>> {
+    let database = env.d1("DB")?;
+    let thread_id = ask["thread_id"].as_str().unwrap_or_default();
+    let cloud = tools::in_cloud(&D1::new(&database), thread_id).await;
+    if !cloud.map_err(|error| worker::Error::RustError(format!("apps: {error}")))? {
         return Ok(None);
     }
-    let field = |name: &str| ask[name].as_str().unwrap_or_default();
-    let database = database(env)?;
-    let db = D1::new(&database);
-    let grant = tools::grant(&db, field("org_id"), field("thread_id")).await;
-    let Some(name) = ask["name"].as_str() else {
-        return grant.map(|_| Some(json!({ "tools": tools::definitions() })));
-    };
-    let answer = match &grant {
-        Ok(grant) => {
-            let object = workspace_object(&grant.person.org_id, &grant.workspace_id);
-            let shell = Workspace(WorkspaceDoBinding::new(env, &object));
-            let agent = Some(field("agent")).filter(|agent| !agent.is_empty());
-            let call = (name, &ask["arguments"], agent);
-            tools::call(&db, &bucket(env)?, &shell, grant, call, now_ms()).await
+    tools_of(env, DESK_BINDING, TOOLS_PATH, ask).await
+}
+
+/// The desk Worker's end: `{tools}`, or the result of a call.
+#[worker::send]
+async fn tool(State(env): State<AppState>, req: Request) -> Response {
+    let result = async {
+        let none = || ApiError::not_found("no such route");
+        let fleet = req
+            .headers()
+            .get(FLEET_HEADER)
+            .and_then(|v| v.to_str().ok());
+        if !dev_fixtures_enabled(fleet) || address(&env).is_none() {
+            return Err(none());
         }
-        Err(error) => Err(error.clone()),
-    };
-    let (words, is_error) = match answer {
-        Ok(Some(words)) => (words, false),
-        Ok(None) => return Err(ApiError::not_found(format!("no tool named {name}"))),
-        Err(error) => (format!("{}: {}", error.code, error.message), true),
-    };
-    Ok(Some(
-        json!({ "content": [{ "type": "text", "text": words }], "isError": is_error }),
-    ))
+        let bytes = axum::body::to_bytes(req.into_body(), fleet_mcp::server::MAX_BODY_BYTES)
+            .await
+            .map_err(|_| ApiError::invalid_request("the call is too large"))?;
+        let ask: Value = serde_json::from_slice(&bytes)
+            .map_err(|error| ApiError::invalid_request(format!("not JSON: {error}")))?;
+        let field = |name: &str| ask[name].as_str().unwrap_or_default();
+        let database = database(&env)?;
+        let db = D1::new(&database);
+        let grant = tools::grant(&db, field("org_id"), field("thread_id")).await;
+        let Some(name) = ask["name"].as_str() else {
+            return grant.map(|_| json!({ "tools": tools::definitions() }));
+        };
+        let answer = match &grant {
+            Ok(grant) => {
+                let object = workspace_object(&grant.person.org_id, &grant.workspace_id);
+                let shell = Workspace(WorkspaceDoBinding::new(&env, &object));
+                let agent = Some(field("agent")).filter(|agent| !agent.is_empty());
+                let call = (name, &ask["arguments"], agent);
+                tools::call(&db, &bucket(&env)?, &shell, grant, call, now_ms()).await
+            }
+            Err(error) => Err(error.clone()),
+        };
+        // What went wrong is for the agent to read, like a tool's answer.
+        let (words, is_error) = match answer {
+            Ok(Some(words)) => (words, false),
+            Ok(None) => return Err(ApiError::not_found(format!("no tool named {name}"))),
+            Err(error) => (format!("{}: {}", error.code, error.message), true),
+        };
+        Ok(json!({ "content": [{ "type": "text", "text": words }], "isError": is_error }))
+    }
+    .await;
+    respond(result, StatusCode::OK)
 }

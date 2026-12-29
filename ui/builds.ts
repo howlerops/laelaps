@@ -16,6 +16,8 @@ export type Build = {
   workspace_id: string | null;
   thread_id: string | null;
   pulls: Pull[];
+  /** The newest app its task showed (apps.ts), or null. */
+  app: string | null;
 };
 /** What a task starts from: its words, and the files that go with them. */
 export type Brief = Pick<Build, "number" | "version" | "title" | "sketch"> & { prompt: string; files: { name: string; mime_type: string; text: string }[] };

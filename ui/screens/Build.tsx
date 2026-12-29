@@ -5,6 +5,7 @@
 
 import { openUrl, signal, Text, View } from "nsh";
 import { Button, isWide, Meta, SectionLabel } from "../components";
+import { openApp } from "../apps";
 import { type Build, listBuilds, saveBrief } from "../builds";
 import { ApiError } from "../hub";
 import { ago, ideaFailure, whoOf } from "../ideas";
@@ -74,6 +75,14 @@ export function Builds(props: { idea: string; builds: Build[] }) {
 function Row(props: { build: Build }) {
   const size = () => (isWide() ? "sm" : "md");
   const note = signal("");
+  const busy = signal(false);
+  const openIt = async (id: string) => {
+    if (busy()) return;
+    busy.set(true);
+    note.set("");
+    note.set(await openApp(id));
+    busy.set(false);
+  };
   const open = (url: string) => void openUrl(url).catch(() => note.set("Couldn't open it. It's in the task, too."));
   return (
     <View testID={`build-${props.build.number}`} class="gap-2 rounded-md bg-card p-4">
@@ -82,10 +91,13 @@ function Row(props: { build: Build }) {
         <Meta>{`From version ${props.build.version} of the page · by ${whoOf(props.build.by)}, ${ago(props.build.created_at_ms)}`}</Meta>
       </View>
       <Text class="text-row leading-[1.45] text-muted-foreground">
-        {props.build.pulls.length > 0 ? "Its code is ready to look at. Say in the task what you'd change." : props.build.repos.length > 0 ? "Its code comes as a pull request." : "It has no repo, so its code stays in the task."}
+        {props.build.app ? "You can try it before anything goes live. Say in the task what you'd change." : props.build.pulls.length > 0 ? "Its code is ready to look at. Say in the task what you'd change." : props.build.repos.length > 0 ? "Its code comes as a pull request." : "It has no repo, so its code stays in the task."}
       </Text>
       <View class="flex-row flex-wrap items-center gap-2">
-        <Button testID={`build-open-${props.build.number}`} action="open-build" about={`build ${props.build.number}`} variant="primary" size={size()} label="Open the task" onPress={() => go({ name: "thread", id: props.build.thread_id ?? "" })} />
+        <If when={!!props.build.app}>
+          <Button testID={`build-app-${props.build.number}`} action="open-app" about={`build ${props.build.number}`} variant="primary" size={size()} label="Open the app" disabled={busy()} onPress={() => void openIt(props.build.app!)} />
+        </If>
+        <Button testID={`build-open-${props.build.number}`} action="open-build" about={`build ${props.build.number}`} variant={props.build.app ? "secondary" : "primary"} size={size()} label="Open the task" onPress={() => go({ name: "thread", id: props.build.thread_id ?? "" })} />
         <Each of={props.build.pulls} key={(p) => p.url}>
           {(p) => <Button testID={`build-pull-${p().number}`} action="open-build-pull" about={`${p().repo} #${p().number}`} size={size()} label={`Pull request #${p().number}`} onPress={() => open(p().url)} />}
         </Each>

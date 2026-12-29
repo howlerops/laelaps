@@ -21,7 +21,7 @@ const brief = {
     { name: "sketch-1.html", mime_type: "text/html", text: "<h1>Bars</h1>" },
   ],
 };
-const built = { ...brief, by: ADA, created_at_ms: 4, repos: ["acme/sorting"], workspace_id: "ws_new", thread_id: "th_new", pulls: [{ repo: "acme/sorting", number: 1, url: "https://github.com/acme/sorting/pull/1" }], prompt: undefined, files: undefined };
+const built = { ...brief, by: ADA, created_at_ms: 4, repos: ["acme/sorting"], workspace_id: "ws_new", thread_id: "th_new", pulls: [{ repo: "acme/sorting", number: 1, url: "https://github.com/acme/sorting/pull/1" }], prompt: undefined, files: undefined, app: null };
 const repo = (name: string) => ({ repo: `acme/${name}`, owner: "acme", name, account_login: "ada", private: true, default_branch: "main", push: true });
 
 type Req = { method: string; url: string; body?: string | null };
@@ -130,4 +130,39 @@ test("a page that says little is asked about first, and can be built all the sam
   await toIdea(app);
   await app.waitFor("id:next-interview-me");
   expect(app.shows("id:next-build-it")).toBe(true);
+});
+
+const shown = (number: number) => ({ id: `apv_${number}`, number, title: "Sorting", files: 5, bytes: 9000, commit: null, changed: false, by: { ...ADA, agent: "teumi" }, created_at_ms: number });
+/** The hub's answer to a press: an address for this once. */
+const opens = (id: string) => ({ [`POST ${HUB}/v1/apps/${id}/open`]: { status: 201, body: { url: `https://app.test/open/${id}` } } });
+
+test("an app its task showed opens from the idea", async () => {
+  const app = await start({ [`GET ${HUB}/v1/ideas/id_1/builds`]: { body: { builds: [{ ...built, app: "apv_2" }] } }, ...opens("apv_2") });
+  await toIdea(app);
+  await press(app, "id:build-app-1");
+  await app.waitUntil(() => app.openedUrls().includes("https://app.test/open/apv_2"));
+});
+
+test("the task has it too, with the versions before it", async () => {
+  const app = await start({ [`GET ${HUB}/v1/ideas/id_1/builds`]: { body: { builds: [built] } }, [`GET ${HUB}/v1/threads/th_new/apps`]: { body: { apps: [shown(2), shown(1)] } }, ...opens("apv_1"), ...opens("apv_2") }, 390);
+  await toIdea(app);
+  await press(app, "id:build-open-1");
+  await press(app, "id:task-app-open");
+  await app.waitUntil(() => app.openedUrls().includes("https://app.test/open/apv_2"));
+  expect(app.shows("id:task-app-open-1")).toBe(false);
+  await press(app, "id:task-app-earlier");
+  await press(app, "id:task-app-open-1");
+  await app.waitUntil(() => app.openedUrls().includes("https://app.test/open/apv_1"));
+});
+
+test("one that can't be opened says so, and a task that showed nothing has no word of it", async () => {
+  const gone = { [`POST ${HUB}/v1/apps/apv_1/open`]: { status: 404, body: { error: "not_found", message: "no such app here" } } };
+  const app = await start({ [`GET ${HUB}/v1/ideas/id_1/builds`]: { body: { builds: [{ ...built, app: "apv_1" }] } }, ...gone });
+  await toIdea(app);
+  await press(app, "id:build-app-1");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("isn't kept any more")));
+  expect(app.openedUrls()).toEqual([]);
+  await press(app, "id:build-open-1");
+  await app.waitFor("id:standing");
+  expect(app.shows("id:task-app")).toBe(false);
 });

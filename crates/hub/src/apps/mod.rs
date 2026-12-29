@@ -1,4 +1,4 @@
-//! APP-003: seeing the app a cloud task built, before anything goes live (client-api.md §5.23).
+//! APP-003: seeing the app a cloud task built, before anything goes live (client-api.md §5.22).
 //!
 //! The agent calls the tool `app_show` with the folder of the built app, and the hub copies its files
 //! out of the workspace as they are at that moment ([`folder`]). That copy is a view: it never changes,
@@ -21,7 +21,7 @@ pub mod views;
 use crate::db::DbError;
 use crate::threads::ApiError;
 
-/// The var with the app Worker's address (`https://…`, no path), on the A2A Worker. Without it no
+/// The var with the app Worker's address (`https://…`, no path), on the desk Worker. Without it no
 /// task has the tool, and nothing can be opened.
 pub const ADDRESS_VAR: &str = "APP_URL";
 

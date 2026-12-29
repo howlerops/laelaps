@@ -43,6 +43,7 @@ export const ACTIONS = {
   "delete-wording": { label: "Delete this wording", words: ["remove"] },
   // the app that is made from it
   "build-it": { label: { "Build it": "Build this idea", "Build it again": "Build this idea again" }, words: ["code", "app", "make", "brief", "task"] },
+  "open-app": { label: "Open the app of", words: ["try", "preview", "see", "build"] },
   "open-build": { label: "Open the task of", words: ["build", "code"] },
   "open-build-pull": { label: "Open the pull request", words: ["github", "code"] },
   // Teumi

@@ -79,6 +79,15 @@ pub fn router(env: Env) -> Router {
         .with_state(SendWrapper::new(env))
 }
 
+/// The desk Worker's router (crates/desk-worker, APP-003): the apps that tasks built, and the JSON 404.
+/// Like the A2A Worker's, it has no `observe` layer: the hub's already did that.
+pub fn desk_router(env: Env) -> Router {
+    Router::new()
+        .merge(crate::apps::routes::app_routes())
+        .fallback(not_found)
+        .with_state(SendWrapper::new(env))
+}
+
 /// The A2A Worker's router (crates/a2a-worker, M2-004a): the A2A, agent registry, UI profile,
 /// workspace and GitHub sign-in (M2-003i) routes the hub forwards, and the JSON 404. No `observe` layer: the hub's already rate-limited, logged and counted the
 /// request, and sets `x-request-id` on the answer.
@@ -95,7 +104,6 @@ pub fn a2a_router(env: Env) -> Router {
         .merge(crate::ideas::routes::idea_routes())
         .merge(crate::ideas::agent_routes::agent_routes())
         .merge(crate::ideas::sketch_routes::sketch_routes())
-        .merge(crate::apps::routes::app_routes())
         .fallback(not_found)
         .with_state(SendWrapper::new(env))
 }

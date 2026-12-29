@@ -23,7 +23,9 @@ const LISTED: i64 = 50;
 
 const COLUMNS: &str = "b.number, b.version, b.sketch_id, b.sketch_number, b.user_id, \
      u.display_name AS by_name, b.created_at_ms, b.repos, b.workspace_id, b.thread_id, \
-     (SELECT title FROM idea_versions v WHERE v.idea_id = b.idea_id AND v.number = b.version) AS title";
+     (SELECT title FROM idea_versions v WHERE v.idea_id = b.idea_id AND v.number = b.version) AS title, \
+     (SELECT a.id FROM app_views a JOIN ideas i ON i.org_id = a.org_id AND i.id = b.idea_id \
+       WHERE a.thread_id = b.thread_id AND a.wiped = 0 ORDER BY a.number DESC LIMIT 1) AS app";
 
 /// How an app is built from a brief: the end of the brief itself, so that the conversation holds only
 /// what the person pressed.
@@ -41,6 +43,8 @@ that Cloudflare can serve instead.\n\
 wide as well as a computer.\n\
 - Write tests for the part that decides something, and run them and the build before you finish.\n\
 - Where the brief leaves something open, choose the simplest answer and go on.\n\
+- When the build is done and it runs, show it with app_show, and again after each change. That is how \
+people see it: they may not read code.\n\
 - No keys, passwords or private details in the repository, and don't put the app live: people do \
 that in Laelaps.\n\
 - The README says in a few lines what the app does, how to run it and how to test it.\n\
@@ -69,11 +73,12 @@ fn build_json(row: &Row) -> Result<Value, DbError> {
         "repos": repos,
         "workspace_id": opt_text(row, "workspace_id")?,
         "thread_id": opt_text(row, "thread_id")?,
+        "app": opt_text(row, "app")?,
     }))
 }
 
 /// `GET /v1/ideas/{id}/builds`: `{builds}` that started, newest first, each with the pull requests its
-/// task opened.
+/// task opened and the newest `app` it showed (`apps::views`).
 pub async fn list(db: &impl Db, caller: &Principal, id: &str) -> Result<Value, ApiError> {
     get(db, caller, id).await?;
     let sql = format!(

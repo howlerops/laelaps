@@ -332,6 +332,17 @@ every link at once, deploy with `IDEAS = "0"`, or from `crates/hub` run `wrangle
 --env production --command "UPDATE idea_sketches SET link = NULL, link_by = NULL, link_at_ms = NULL
 WHERE link IS NOT NULL"`.
 
+Apps (APP-003, client-api.md §5.22, migration 0074): what a cloud task built, for people to try before
+anything goes live. The Worker `laelaps-desk-production` (`crates/desk-worker`, no public URL) keeps the
+copies: rows in `app_views`, files in the bucket `sm-hub-blobs` under `apps/`. The Worker `laelaps-app`
+(`crates/app-worker`) opens them on an address of its own,
+`https://laelaps-app.jacobbeck-dev.workers.dev`: like the sketches', never put a route of the app's domain
+on it, and never loosen its sandbox. `deploy-hub.yml` deploys the desk before the hub, which binds it, and
+the app Worker last. The address is `APP_URL` in `[env.production.vars]` of
+`crates/desk-worker/wrangler.toml`; without it no task has the tool and nothing opens. To close every open
+app at once, from `crates/hub` run `wrangler d1 execute DB --remote --env production --command "DELETE FROM
+app_passes"`.
+
 Then set the secrets below. Recovery: [dr.md](dr.md). Alerts: [alerts.md](alerts.md).
 
 ## Secrets (after the first deploy, M2-014a)
