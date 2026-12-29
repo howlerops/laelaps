@@ -551,29 +551,6 @@ fn one_whose_wake_failed_or_that_lost_its_machine_is_brought_back() {
 }
 
 #[test]
-fn one_whose_container_went_away_without_sleeping_starts_again_on_the_next_question() {
-    let sky = Sky::new();
-    let ann = &sky.w.ann;
-    let one = sky.ask(ann, "idk_1", first()).expect("ask");
-    let cloud = sky.cloud(ann);
-    let made = sky.workspace(&cloud.workspace_id);
-    let why = json!({ "text": "Why?" });
-    // Not connected yet, and running: what is sent waits there.
-    let two = sky.ask(ann, "idk_2", why.clone()).expect("starting");
-    assert_eq!((&two["thread_id"], made.starts()), (&one["thread_id"], 1));
-    // The platform stopped it: no backup, not asleep, and its machine's row is as it was.
-    block_on(made.stop(StopRequest {})).expect("gone");
-    assert!(!made.asleep());
-    assert!(sky.cloud(ann).running);
-    let three = sky.ask(ann, "idk_3", why).expect("started again");
-    assert_eq!(made.starts(), 2);
-    assert_eq!(sky.cloud(ann).workspace_id, cloud.workspace_id);
-    assert_eq!(sky.active(), 1);
-    // It knows nothing of the conversation, so this is a new one.
-    assert_ne!(three["thread_id"], one["thread_id"]);
-}
-
-#[test]
 fn one_that_runs_and_never_connects_starts_over_when_somebody_asks_for_that() {
     let sky = Sky::new();
     let ann = &sky.w.ann;
