@@ -34,6 +34,7 @@ pub mod app;
 #[cfg(target_arch = "wasm32")]
 pub mod app_worker;
 pub mod ci_files;
+pub mod new_repo;
 pub mod pulls;
 #[cfg(test)]
 mod pulls_tests;

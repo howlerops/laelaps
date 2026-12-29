@@ -6,6 +6,7 @@
 //! | `GET /v1/github/accounts`             | a member's session: their accounts, the install URL  |
 //! | `DELETE /v1/github/accounts/{id}`     | a member's session: their own account only           |
 //! | `GET /v1/github/repos`                | a member's session: the repos their accounts reach   |
+//! | `POST /v1/github/repos`               | a member's session: a new private repo (`new_repo`)  |
 //! | `GET /v1/github/branches?repo=o/n`    | a member's session: that repo's branches             |
 //! | `GET /v1/threads/{id}/pulls`          | a member's session: the task's pull requests (`pulls`) |
 //! | `POST /v1/threads/{id}/pulls/merge`   | a member's session: merges one, as themselves        |
@@ -29,7 +30,7 @@ use worker::{Env, Fetch, Headers, Method, RequestInit, RequestRedirect};
 
 use super::accounts::{self, AccountsHttp, Call, Linked, OauthClient, SLUG_VAR};
 use super::app::GithubResponse;
-use super::pulls;
+use super::{new_repo, pulls};
 use crate::a2a::forward::DEV_FIXTURES_HEADER;
 use crate::auth::github::{CLIENT_ID_VAR, CLIENT_SECRET_VAR, parse_query};
 use crate::auth::{authenticate, dev_fixtures_enabled};
@@ -102,6 +103,13 @@ fn header(headers: &HeaderMap, name: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+async fn json_body(body: axum::body::Body) -> Result<Value, ApiError> {
+    let bytes = axum::body::to_bytes(body, 4096).await.ok();
+    bytes
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .ok_or_else(|| ApiError::invalid_request("the body is JSON"))
+}
+
 fn no_method(path: &str) -> ApiError {
     let words = format!("{path} does not take this method");
     ApiError::new(405, "method_not_allowed", words)
@@ -147,6 +155,15 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
                 let url = install_url(&env).await;
                 accounts::list_repos(&linked, &caller, url.as_deref(), now).await
             }
+            (HttpMethod::POST, "/v1/github/repos", _) => {
+                let body = json_body(body).await?;
+                let what = new_repo::Wanted {
+                    owner: body["owner"].as_str().unwrap_or_default(),
+                    title: body["title"].as_str().unwrap_or_default(),
+                };
+                let app = super::app_worker::from_env(&env);
+                new_repo::make(&linked, app.as_ref(), &caller, what, now).await
+            }
             (HttpMethod::GET, "/v1/github/branches", _) => {
                 let repo = query
                     .iter()
@@ -162,11 +179,7 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
                         pulls::list(&linked, &caller, thread_id, now).await
                     }
                     (HttpMethod::POST, "pulls/merge") => {
-                        let bytes = axum::body::to_bytes(body, 4096).await;
-                        let body: Value = bytes
-                            .ok()
-                            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-                            .ok_or_else(|| ApiError::invalid_request("the body is JSON"))?;
+                        let body = json_body(body).await?;
                         let what = pulls::Merge {
                             thread_id,
                             repo: body["repo"].as_str().unwrap_or_default(),

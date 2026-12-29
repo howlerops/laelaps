@@ -840,6 +840,8 @@ struct Installation {
     owner: String,
     owner_type: String,
     selection: String,
+    /// Whether the app may make a repo there (`new_repo`).
+    can_create: bool,
 }
 
 fn installation_of(entry: &Value) -> Option<Installation> {
@@ -862,6 +864,9 @@ fn installation_of(entry: &Value) -> Option<Installation> {
             .and_then(Value::as_str)
             .unwrap_or("selected")
             .to_owned(),
+        // An app makes repos in organizations alone.
+        can_create: account.get("type").and_then(Value::as_str) == Some("Organization")
+            && entry.pointer("/permissions/repository_creation") == Some(&json!("write")),
     })
 }
 
@@ -1021,6 +1026,7 @@ pub async fn list_repos<D: Db, H: AccountsHttp>(
                 "owner": i.owner,
                 "owner_type": i.owner_type,
                 "repository_selection": i.selection,
+                "can_create": i.can_create,
                 "manage_url": manage_url(&i.owner, &i.owner_type, i.id),
             })
         })
@@ -1033,6 +1039,32 @@ pub async fn list_repos<D: Db, H: AccountsHttp>(
         "master_key": linked.keys.is_some(),
         "truncated": truncated,
     }))
+}
+
+/// The app's installation on the organization `owner`, when one of `user_id`'s own accounts sees it and the
+/// app may make repos there.
+pub(super) async fn makes_repos_in<D: Db, H: AccountsHttp>(
+    linked: &Linked<'_, D, H>,
+    user_id: &str,
+    owner: &str,
+    now_ms: i64,
+) -> Result<Option<u64>, ApiError> {
+    let mut problem = None;
+    for account in accounts_of(linked.db, user_id).await? {
+        let path = "/user/installations";
+        match pages(linked, &account, path, "installations", now_ms).await {
+            Ok(found) => {
+                let found = found.map(|(all, _)| all).unwrap_or_default();
+                let mut all = found.iter().filter_map(installation_of);
+                let it = all.find(|i| i.can_create && i.owner.eq_ignore_ascii_case(owner));
+                if let Some(it) = it {
+                    return Ok(Some(it.id));
+                }
+            }
+            Err(error) => problem = Some(error),
+        }
+    }
+    problem.map_or(Ok(None), Err)
 }
 
 /// Splits `owner/name`, both valid GitHub names; `None` otherwise.

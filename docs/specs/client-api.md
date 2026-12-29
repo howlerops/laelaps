@@ -1351,6 +1351,7 @@ Every route takes any member's session and answers for the caller's own accounts
 | `GET /v1/github/accounts` | `{accounts: [{id, login, connected}], install_url, master_key}` |
 | `DELETE /v1/github/accounts/{id}` | `{removed: true, id}`; audited `github.account.remove`; another person's or unknown id → `404` |
 | `GET /v1/github/repos` | `{accounts, installations, repos, install_url, master_key, truncated}` (below) |
+| `POST /v1/github/repos` `{owner, title}` | member (APP-006): makes a private repo in the organization `owner`, named after `title` (`-2` and so on when taken) → `{repo, push}`; `push` is whether the caller's own GitHub account can push to it. `409 no_access` where `can_create` is not `true`, `409 name_taken`. Audited as `github.repo.create` |
 | `GET /v1/github/branches?repo=owner/name` | `{repo, account_login, default_branch, branches: [names], truncated}`; none of the caller's accounts reaches it → `404`; not `owner/name` → `400` |
 
 - `connected` is false when the hub keeps no usable token for the account (none was kept, GitHub
@@ -1358,7 +1359,8 @@ Every route takes any member's session and answers for the caller's own accounts
   false when the hub has no master key, so no token can be kept. `install_url` is
   `https://github.com/apps/<slug>/installations/select_target` (install the app on another
   account or org), or `null` when the hub does not know the app's slug.
-- `installations`: `[{id, account_login, owner, owner_type, repository_selection, manage_url}]`,
+- `installations`: `[{id, account_login, owner, owner_type, repository_selection, manage_url,
+  can_create}]`,
   each installation once (`account_login` is the first connected account that sees it).
   `manage_url` is where its repos are chosen: `https://github.com/settings/installations/{id}`
   for a user, `https://github.com/organizations/{owner}/settings/installations/{id}` for an org.

@@ -20,14 +20,21 @@ const REPOS = 6;
 
 /** The repos the person's GitHub accounts reach, read once for whoever is signed in. */
 const reach = signal<GithubRepo[]>([]);
+/** The organizations Laelaps can make a repo in for them (APP-006). */
+export const makesIn = signal<string[]>([]);
 let reachOf = "";
-function readReach(): void {
+export function readReach(): void {
   const me = session()?.token ?? "";
   if (!me || me === reachOf) return;
   reachOf = me;
   reach.set([]);
+  makesIn.set([]);
   void listGithubRepos().then(
-    (list) => void (me === reachOf && reach.set(list.repos)),
+    (list) => {
+      if (me !== reachOf) return;
+      reach.set(list.repos);
+      makesIn.set(list.installations.filter((i) => i.can_create).map((i) => i.owner));
+    },
     () => {
       // New task says why; the box still offers the repos used before.
       if (me === reachOf) reachOf = "";

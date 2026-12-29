@@ -119,6 +119,20 @@ The Workspace Worker reaches the A2A Worker through its `A2A` service binding
 D1 migration `0043_github_app_source.sql` that allows `github_app` bindings is applied by
 `deploy-hub.yml`. Both run on merge to main.
 
+## Let it make repos (APP-006)
+
+"Build it" on an idea can make the app's private repo itself, in an organization whose installation has one
+more permission. It allows making repos and nothing else on them (no delete, no settings); without it the
+button is not there.
+
+1. The **howlerops** org → **Settings** → **Developer settings** → **GitHub Apps** → the Laelaps app →
+   **Edit** → **Permissions & events** → **Repository creation**: **Read and write** → **Save changes**.
+2. The org's **Settings** → **GitHub Apps** → the app → **Review request** → accept.
+
+Nothing is stored and nothing is deployed for it. A repo it makes is private and in the app's reach at once,
+also where the app has **Only select repositories**. A person works on it with their own GitHub account, so
+someone who is not an owner of the organization may need access to it there.
+
 ## Sign in with GitHub
 
 "Continue with GitHub" on the sign-in screen uses the same app's user sign-in (GitHub's OAuth web

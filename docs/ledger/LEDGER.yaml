@@ -11753,3 +11753,31 @@ items:
       - 'cargo test -p hub --lib github::pulls'
       - 'cd ui && nsh test tests/pull-cards.test.tsx'
     evidence: 'CI of the pull request, against a stand-in for GitHub.'
+
+  - id: APP-006
+    title: 'Build it makes the app''s private repo, where the GitHub App may'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [APP-002, APP-005]
+    paths:
+      - 'crates/hub/src/github/new_repo.rs'
+      - 'crates/hub/src/github/app.rs'
+      - 'crates/hub/src/github/accounts.rs'
+      - 'crates/hub/src/github/accounts_routes.rs'
+      - 'ui/repos.ts'
+      - 'ui/screens/Starting.tsx'
+      - 'ui/screens/TaskBox.tsx'
+      - 'docs/ops/github-app.md'
+    acceptance:
+      - 'The question where an app''s code goes offers a new private repo first, in each organization the app may make one in'
+      - 'It is made with a token that can do that alone, always private, under a name that is free'
+      - 'Without the permission, or for somebody whose GitHub account doesn''t see the app there, nothing is offered and nothing is made'
+    verify:
+      - 'cargo test -p hub --lib github::new_repo'
+      - 'cargo test -p hub --test github_app'
+      - 'cd ui && nsh test tests/build.test.tsx'
+    evidence: 'CI of the pull request, against a stand-in for GitHub. The first real one waits for the permission.'
