@@ -2038,7 +2038,13 @@ impl<S: ThreadStore> ThreadCore<S> {
             parts: self.with_context(&task.parts)?,
             author: task.author.clone(),
             fleet_token: None,
-            parent_thread_id: None,
+            // A delegated child stays one, so its runner still leaves the pull request to the
+            // parent (PR 200): from `info.parent`, which `create_child` keeps.
+            parent_thread_id: info
+                .get("parent")
+                .and_then(|parent| parent.get("thread_id"))
+                .and_then(Value::as_str)
+                .map(str::to_owned),
         }))
     }
 

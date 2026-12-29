@@ -3370,6 +3370,41 @@ fn after_a_new_runner_process_the_next_message_is_a_dispatch_once() {
 }
 
 #[test]
+fn a_child_dispatched_again_after_a_restart_still_knows_its_parent() {
+    let mut c = core();
+    let create: super::CreateThreadBody = serde_json::from_value(json!({
+        "machine_id": "mch_1", "agent": "claude", "workspace": {"path": "/w"},
+        "prompt": {"task_id": "tk_1", "parts": [{"type": "text", "text": "review it"}]}
+    }))
+    .expect("create body");
+    let parent = json!({"subagent_run_id": "run_sub", "thread_id": "th_parent", "task_id": "tk_p"});
+    c.create_child(
+        super::CreateChildBody {
+            create,
+            parent: parent.as_object().cloned().expect("object"),
+            actor: actor("usr_1"),
+        },
+        NOW,
+    )
+    .expect("child");
+    ack_all(&mut c);
+    append(&mut c, started("tk_1", "run_1"));
+    append(&mut c, runner_restarted("mch_1"));
+    c.take_appended();
+    c.submit_prompt(&actor("usr_1"), "idk_2", prompt("tk_2", "again"), NOW + 1)
+        .expect("again");
+    let queued = c.store().unacked_commands(10).expect("commands");
+    assert!(
+        matches!(
+            &queued.last().expect("a command").command,
+            Command::Dispatch { task_id, parent_thread_id: Some(p), .. } if task_id == "tk_2" && p == "th_parent"
+        ),
+        "{:?}",
+        queued.last().map(|q| &q.command)
+    );
+}
+
+#[test]
 fn a_new_runner_process_ends_a_task_it_took_and_never_started() {
     let mut core = hosted_core();
     core.submit_prompt(&actor("usr_1"), "idk_1", prompt("tk_1", "first"), NOW)
