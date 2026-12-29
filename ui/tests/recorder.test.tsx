@@ -207,10 +207,11 @@ test("while the browser asks for the microphone the page says so, and Not now le
   const got = await here({ asks: true });
   if (!got) return;
   const { app, mic, state } = got;
+  // No press here waits: the browser's question stays open behind each of them.
   void app.press("id:record");
   await app.waitUntil(() => app.shows("id:record-asks"), LATER);
   await says(app, "Your browser asks for the microphone");
-  await app.press("id:record-leave");
+  void app.press("id:record-leave");
   await app.waitUntil(() => !app.shows("id:record-asks"));
   // A yes after that starts nothing.
   mic.allow();
@@ -220,12 +221,13 @@ test("while the browser asks for the microphone the page says so, and Not now le
   // Left and pressed again while the same question stands: its answer counts.
   void app.press("id:record");
   await app.waitUntil(() => app.shows("id:record-leave"), LATER);
-  await app.press("id:record-leave");
+  void app.press("id:record-leave");
+  await app.waitUntil(() => !app.shows("id:record-leave"), LATER);
   void app.press("id:record");
   await app.waitUntil(() => app.shows("id:record-asks"), LATER);
   expect(state.starts).toBe(2);
   mic.allow();
-  await app.waitFor("id:record-bar", LATER);
+  await app.waitUntil(() => app.shows("id:record-bar"), LATER);
   expect(app.shows("id:record-asks")).toBe(false);
 });
 
