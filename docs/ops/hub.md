@@ -349,16 +349,14 @@ Going live (APP-004, migration 0075): off until the desk Worker has the two secr
 Worker of its account, so never use the one Laelaps is in. No agent and no cloud computer can read them; the
 desk alone calls Cloudflare, on a person's press.
 
-1. In the apps' account, open **Workers & Pages** once and pick its `workers.dev` name (it is in every app's
-   address).
-2. **Manage account** → **Account API tokens** → **Create token** → custom: the role **Workers Admin**
-   (making a Worker needs it) for this account, nothing else.
-3. From `crates/desk-worker`, signed in to the account Laelaps is in:
-
-```
-wrangler secret put APPS_CLOUDFLARE_ACCOUNT_ID --env production  # the apps' account
-wrangler secret put APPS_CLOUDFLARE_API_TOKEN --env production   # its token
-```
+1. Cloudflare dashboard → **Accounts** → **Create Account**: a second free account under the same sign-in.
+2. In it, open **Workers & Pages** once: pick its `workers.dev` name (it is in every app's address), and copy
+   the **Account ID**.
+3. **Manage account** → **Settings** → **Account API tokens** → **Create token** → **Start from scratch**, scope
+   **Entire Account**, **Workers**: **Admin** (making a Worker needs it), nothing else.
+4. In the account Laelaps is in: **Workers & Pages** → `laelaps-desk-production` → **Settings** → **Variables and
+   Secrets** → **Add**, type **Secret**, for both, then **Deploy**: `APPS_CLOUDFLARE_ACCOUNT_ID` and
+   `APPS_CLOUDFLARE_API_TOKEN`. Or, from `crates/desk-worker`, `wrangler secret put <name> --env production`.
 
 Each app is one Worker there without code. On the free plan its files cost nothing to serve, an account has
 100 Workers, and an undo reaches the 100 newest versions. To switch going live off, delete the token's
