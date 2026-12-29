@@ -14,6 +14,7 @@ import {
   Count,
   Icon,
   IconButton,
+  isWide,
   LetterTile,
   ListGroup,
   type ListNav,
@@ -42,7 +43,7 @@ import { Approval } from "./Approval";
 import { boxWanted, draft, launchError, launching, openBox } from "./draft";
 import { ModHomeSections, ModTrailing } from "./Mods";
 import { ContextLink } from "./Context";
-import { IdeaRows, IdeasLink, NewIdea } from "./Ideas";
+import { IdeaRows, IdeasLink, NewIdea, startTyped } from "./Ideas";
 import { computerLine } from "./Setup";
 import { TaskBox } from "./TaskBox";
 import { ideaWaits } from "../transcript";
@@ -89,7 +90,7 @@ function IdeasFirst(props: { roomy?: boolean }) {
       <If when={isAdmin() && codeShown()}>
         <View testID="code-box" class="gap-2">
           <Text class="text-row font-medium text-foreground">Have code written</Text>
-          <TaskBox placeholder="Fix a bug, add a page, answer a question" roomy={props.roomy} />
+          <TaskBox placeholder="Fix a bug, add a page, answer a question" roomy={props.roomy} other={startTyped} />
         </View>
       </If>
       {/* The sidebar has it where there is one. */}
@@ -106,7 +107,8 @@ function NewestIdeas() {
     <If when={ideas().length > 0}>
       <ListGroup testID="home-ideas" label="Ideas" flat>
         <IdeaRows most={FEW} />
-        <If when={ideas().length > FEW}>
+        {/* Without the sidebar this is the way there, and to what was deleted. */}
+        <If when={ideas().length > FEW || !isWide()}>
           <Button testID="home-ideas-all" variant="ghost" size="sm" class="self-start" label="All ideas" onPress={() => go({ name: "ideas" })} />
         </If>
       </ListGroup>
@@ -419,14 +421,6 @@ export function HomeSidebar(props: { onPalette: () => void; onSignOut: () => voi
                 <If when={earlier().length > shownEarlier().length}>
                   <SidebarAction testID="earlier-more" icon="chevron-down" label={`Show ${earlier().length - shownEarlier().length} more`} onPress={() => showAll.set(true)} />
                 </If>
-                <If when={ideasFirst()}>
-                  <View class="pt-2">
-                    <SidebarAction testID="more-open" icon={moreOpen() ? "chevron-down" : "chevron"} label={moreOpen() ? "Less" : "More"} onPress={() => moreOpen.set(!moreOpen())} />
-                    <If when={moreOpen()}>
-                      <SidebarAction testID="view-all" icon="expand" label="Always show everything" onPress={() => void setView("full")} />
-                    </If>
-                  </View>
-                </If>
                 <If when={restShown()}>
                   <SidebarSection label="Your own computers">
                     <Each of={own()} key={(m) => m.machine_id}>
@@ -439,6 +433,15 @@ export function HomeSidebar(props: { onPalette: () => void; onSignOut: () => voi
             )
           }
         </Each>
+        {/* Whatever sections a layout hides, this one stays: the foot of the sidebar opens with it too. */}
+        <If when={ideasFirst()}>
+          <View class="pt-2">
+            <SidebarAction testID="more-open" icon={moreOpen() ? "chevron-down" : "chevron"} label={moreOpen() ? "Less" : "More"} onPress={() => moreOpen.set(!moreOpen())} />
+            <If when={moreOpen()}>
+              <SidebarAction testID="view-all" icon="expand" label="Always show everything" onPress={() => void setView("full")} />
+            </If>
+          </View>
+        </If>
       </View>
     </Sidebar>
   );
@@ -633,6 +636,9 @@ export function PhoneHome(props: { onSignOut: () => void }) {
             <View class="flex-row flex-wrap items-center gap-2">
               <Button testID="more-open" variant="ghost" size="md" class="-ml-4" label={moreOpen() ? "Less" : "More"} onPress={() => moreOpen.set(!moreOpen())} />
               <If when={moreOpen()}>
+                <If when={ideas().length === 0}>
+                  <Button testID="home-ideas-all" variant="ghost" size="md" label="All ideas" onPress={() => go({ name: "ideas" })} />
+                </If>
                 <Button testID="view-all" variant="ghost" size="md" label="Always show everything" onPress={() => void setView("full")} />
               </If>
             </View>

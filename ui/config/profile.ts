@@ -372,6 +372,18 @@ function choice<K extends "appearance" | "view">(name: K, key: string, all: read
       applySettings({ ...settings(), [name]: value });
       await keep();
     },
+    /** The version it was chosen over is `etag` now, and only something else in it changed. */
+    carry(etag: string): void {
+      if (!chosen || chosen.over !== (profileInfo()?.etag ?? null)) return;
+      chosen = { ...chosen, over: etag };
+      void keep();
+    },
+    /** Somebody else signs in here next. */
+    forget(): void {
+      chosen = null;
+      named = false;
+      void Storage.removeItem(key).catch(() => {});
+    },
     /** A new profile version arrived: it decides again if it names this. */
     newVersion(raw: unknown, etag: string | null): void {
       named = isObject(raw) && isObject(raw.settings) && raw.settings[name] !== undefined;
@@ -399,17 +411,24 @@ export const viewSaid = () => views.said();
 export async function setView(view: Detail): Promise<void> {
   await views.set(view);
   if (safeMode() || profileInfo()?.source === "folder") return;
+  const failed = () => toast("Kept on this device. Your other devices keep what they show.");
+  // Without a version here there may still be one on the hub, which must not be written over unseen.
+  if (!profileInfo()) {
+    if ((await refreshProfile()) === "unknown") return void failed();
+    await views.set(view);
+  }
   for (const last of [false, true]) {
     const over = profileInfo();
     const own = isObject(stored) ? stored : { version: 1 };
     const profile = { ...own, settings: { ...(isObject(own.settings) ? own.settings : {}), view } };
     try {
       const put = await request<Omit<Cached, "profile">>("PUT", "/v1/ui/profile", { body: profile, ifMatch: over?.etag });
+      for (const each of choices) each.carry(put.etag);
       await took({ ...put, profile }, true);
       return;
     } catch (error) {
       // Another device changed it meanwhile: once more, over what it is now.
-      if (last || !(error instanceof ApiError) || error.status !== 412) return void toast("Kept on this device. Your other devices keep what they show.");
+      if (last || !(error instanceof ApiError) || error.status !== 412) return void failed();
       await refreshProfile();
       await views.set(view);
     }
@@ -510,12 +529,12 @@ export async function loadUi(checkSafe = true): Promise<void> {
 }
 
 /** The hub's copy, if it changed: `GET /v1/ui/profile` with `If-None-Match`. A 304 changes
- * nothing; a 404 means the defaults; a failure keeps what is shown. */
-export async function refreshProfile(): Promise<void> {
-  if (safeMode() || profileInfo()?.source === "folder") return;
+ * nothing; a 404 means the defaults; a failure keeps what is shown, and what the hub has is "unknown". */
+export async function refreshProfile(): Promise<"known" | "unknown"> {
+  if (safeMode() || profileInfo()?.source === "folder") return "unknown";
   const base = hub();
   const token = session()?.token;
-  if (!base || !token) return;
+  if (!base || !token) return "unknown";
   const current = profileInfo();
   const headers: Record<string, string> = { authorization: `Bearer ${token}`, accept: "application/json" };
   if (current?.source === "hub") headers["if-none-match"] = `"${current.etag}"`;
@@ -523,23 +542,24 @@ export async function refreshProfile(): Promise<void> {
   try {
     reply = await fetch(`${base}/v1/ui/profile`, { headers });
   } catch {
-    return;
+    return "unknown";
   }
-  if (reply.status === 304) return;
+  if (reply.status === 304) return "known";
   if (reply.status === 404) {
     await Storage.removeItem(CACHE_KEY).catch(() => {});
     if (current) applyFrom(null, null, true);
-    return;
+    return "known";
   }
-  if (!reply.ok) return;
+  if (!reply.ok) return "unknown";
   let body: Cached;
   try {
     body = (await reply.json()) as Cached;
   } catch {
-    return;
+    return "unknown";
   }
-  if (!body || typeof body.etag !== "string" || (current?.source === "hub" && current.etag === body.etag)) return;
-  await took(body, false);
+  if (!body || typeof body.etag !== "string") return "unknown";
+  if (current?.source !== "hub" || current.etag !== body.etag) await took(body, false);
+  return "known";
 }
 
 /** This is the hub's copy now. */
@@ -587,6 +607,7 @@ export async function resetProfile(): Promise<boolean> {
 
 /** Signed out: the next person starts from the defaults. */
 export async function forgetProfile(): Promise<void> {
+  views.forget();
   await Storage.removeItem(CACHE_KEY).catch(() => {});
   if (profileInfo()?.source === "hub") applyFrom(null, null, true);
 }
