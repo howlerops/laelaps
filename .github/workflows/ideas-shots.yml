@@ -13,7 +13,7 @@ jobs:
         run: |
           [ -f hear ] && export HEAR=1
           npm i --no-audit --no-fund puppeteer-core ws >/dev/null
-          CHROME="$(command -v google-chrome)" node run.mjs || fail=1
+          ONLY_GONE=1 CHROME="$(command -v google-chrome)" node run.mjs || fail=1
           exit ${fail:-0}
       - if: always()
         run: |
