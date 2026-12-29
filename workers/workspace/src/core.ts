@@ -39,6 +39,7 @@ import {
   SLEEP_DIRS,
   SLEEP_PREPARE_SCRIPT,
   SLEEP_RETRY_MS,
+  keepFor,
   START_MODES,
   WAKE_MARKER,
   WAKE_MARKER_ENV,
@@ -126,9 +127,19 @@ interface Persisted {
    * never a credential.
    */
   borrow?: { source: string } | null;
+  /**
+   * The newest backup of /workspace made while it ran (a turn's checkpoint, M1A-012), or null
+   * once a sleep backed /workspace up again. The hub owns it (its checkpoint row): never deleted
+   * here. A container that stopped on its own wakes with it in place of the older sleep's (Dec 29).
+   */
+  lastWorkspaceBackup?: BackupHandle | null;
+  /** When the DO found the container gone, stopped on its own; set until the next wake (Dec 29). */
+  lostAt?: number | null;
 }
 
 const KEY = "workspace";
+/** The project folder: the one a turn's checkpoint backs up. */
+const WORKSPACE_DIR = "/workspace";
 const DEFAULT_INSTANCE: InstanceType = "standard-2";
 const EMPTY: Persisted = { image: null, instance: null, startedAt: null, lastSnapshotId: null };
 const LOG_LIMIT = 20;
@@ -510,9 +521,49 @@ export class WorkspaceCore {
     const cur = p ?? (await this.load());
     const next = { ...cur, lastActivityAt: this.now() };
     await this.save(next);
+    await this.keep(next);
     const at = this.idleAt(next);
     if (at !== null) await this.scheduler?.setAlarm(at);
     return next;
+  }
+
+  /**
+   * Sets the container's inactivity timeout (Dec 29). Without one Cloudflare stops the container
+   * shortly after this DO goes quiet, with no sleep backup; a DO restarted by a deploy has none.
+   * Best effort: a failure leaves the container as it was.
+   */
+  private async keep(p: Persisted): Promise<void> {
+    if (!this.port.running) return;
+    await this.port.keepAlive(keepFor(p.sleepAfterMs)).catch(() => undefined);
+  }
+
+  /** For the DO's constructor: a container still running after the DO restarted keeps its timeout. */
+  async resumed(): Promise<void> {
+    await this.keep(await this.load());
+  }
+
+  /**
+   * A container that stopped on its own (it was started or woken, and neither slept nor was
+   * stopped) is gone with its disk. Recorded as a sleep, so it can be woken from what was backed
+   * up: the last sleep's backups, with the newest /workspace backup in place of the sleep's.
+   * Every RPC that asks about the state looks first, so `status` says asleep, a wake works and a
+   * stop keeps the backups (Dec 29: the Ideas computer answered "not asleep" and never came back).
+   */
+  private async settle(): Promise<Persisted> {
+    const p = await this.load();
+    if (this.port.running || p.sleptAt != null || p.startedAt == null || p.image === null) return p;
+    const now = this.now();
+    const lost = this.log({ ...p, sleptAt: now, lostAt: now, startedAt: null, lastActivityAt: null }, { event: "lost", at: now });
+    await this.save(lost);
+    return lost;
+  }
+
+  /** What a wake restores: the sleep's backups, or for a lost container the newest of each (Dec 29). */
+  private wakeBackups(p: Persisted): BackupHandle[] {
+    const slept = p.sleepBackups ?? [];
+    const newer = p.lostAt != null ? p.lastWorkspaceBackup : null;
+    if (!newer) return slept;
+    return [newer, ...slept.filter((h) => h.dir !== newer.dir)];
   }
 
   private log(p: Persisted, e: SleepEvent): Persisted {
@@ -568,7 +619,7 @@ export class WorkspaceCore {
       if (setupWanted && from === undefined) bad("copySetup goes with loginFrom");
       const forkOf = loginFrom(o["forkFrom"], this.logins, "forkFrom");
       if (this.port.running) state("workspace is already running");
-      const before = await this.load();
+      const before = await this.settle();
       if (before.sleptAt != null) state("workspace is asleep; call wake, or stop to forget the sleep");
       // The source's login first (M4-008c): a source without one fails the start before anything
       // runs. Borrowing its ChatGPT session too (M4-009b), the Claude token is optional.
@@ -631,6 +682,8 @@ export class WorkspaceCore {
         instance: inst,
         startedAt: this.now(),
         sleepAfterMs: after,
+        lastWorkspaceBackup: null,
+        lostAt: null,
         ...(allow ? { egress: allow } : {}),
         ...(copy ? { login: { present: copy.claude !== false, at: this.now(), chatgpt: false } } : {}),
         borrow: borrow ? { source: from as string } : null,
@@ -652,7 +705,8 @@ export class WorkspaceCore {
       this.borrowCache = undefined;
       const wasRunning = this.port.running;
       if (wasRunning) await this.port.stop();
-      const p = await this.load();
+      // A container that stopped on its own counts as asleep here: its backups are kept.
+      const p = wasRunning ? await this.load() : await this.settle();
       // An explicit stop ends a sleep too: the next start is fresh. A stop while asleep keeps
       // the sleep backups (they hold the only copy, until the next sleep replaces them); a stop
       // after a wake deletes them, since the container they were restored into is gone.
@@ -661,14 +715,14 @@ export class WorkspaceCore {
         for (const h of sleepBackups) await this.port.deleteBackup(h).catch(() => undefined);
         sleepBackups = [];
       }
-      await this.save({ ...p, sleepBackups, startedAt: null, sleptAt: null, lastActivityAt: null });
+      await this.save({ ...p, sleepBackups, startedAt: null, sleptAt: null, lastActivityAt: null, lostAt: null, lastWorkspaceBackup: null });
       return { state: "stopped", wasRunning } as const;
     });
   }
 
   status(_req?: unknown): Promise<Result<StatusResponse>> {
     return this.guard(async () => {
-      const p = await this.load();
+      const p = await this.settle();
       const running = this.port.running;
       return {
         state: running ? "running" : "stopped",
@@ -714,7 +768,7 @@ export class WorkspaceCore {
         ...(e ? { env: e } : {}),
         ...(outbound ? { outbound } : {}),
       });
-      await this.active({ ...p, instance: p.instance ?? DEFAULT_INSTANCE, startedAt: this.now(), sleptAt: null });
+      await this.active({ ...p, instance: p.instance ?? DEFAULT_INSTANCE, startedAt: this.now(), sleptAt: null, lostAt: null, lastWorkspaceBackup: null });
       return { state: "running", restoredFrom: id } as const;
     });
   }
@@ -726,7 +780,9 @@ export class WorkspaceCore {
       const name = optStr(o["name"], "name", 256);
       this.requireRunning();
       await this.active();
-      return { handle: await this.port.backup(dir, name) };
+      const made = await this.port.backup(dir, name);
+      if (dir === WORKSPACE_DIR) await this.save({ ...(await this.load()), lastWorkspaceBackup: made });
+      return { handle: made };
     });
   }
 
@@ -738,6 +794,8 @@ export class WorkspaceCore {
       this.requireRunning();
       await this.active();
       await this.port.restoreBackup(h, dir);
+      // A checkpoint put back: /workspace is that backup's now (a lost container comes back to it).
+      if ((dir ?? h.dir) === WORKSPACE_DIR) await this.save({ ...(await this.load()), lastWorkspaceBackup: h });
       return { restored: true, dir: dir ?? h.dir } as const;
     });
   }
@@ -780,7 +838,10 @@ export class WorkspaceCore {
   /** Keeps a running workspace awake (the hub calls it while a turn runs). */
   touch(_req?: unknown): Promise<Result<TouchResponse>> {
     return this.guard(async () => {
-      if (!this.port.running) return { state: "stopped", idleAt: null } as const;
+      if (!this.port.running) {
+        await this.settle();
+        return { state: "stopped", idleAt: null } as const;
+      }
       const p = await this.active();
       return { state: "running", idleAt: this.idleAt(p) } as const;
     });
@@ -795,7 +856,12 @@ export class WorkspaceCore {
     // Never sleep under a copy's refresh (M4-009b): it writes the rotated tokens into this container.
     await this.borrowIdle();
     let p = await this.load();
-    if (!this.port.running || !p.sleepAfterMs || p.sleptAt != null) return;
+    if (!this.port.running) {
+      await this.settle();
+      return;
+    }
+    await this.keep(p);
+    if (!p.sleepAfterMs || p.sleptAt != null) return;
     const at = this.idleAt(p);
     const now = this.now();
     if (at === null) return;
@@ -838,7 +904,7 @@ export class WorkspaceCore {
     p = this.log(p, { event: "stop", at: this.now(), ms: this.now() - t0 });
     // The previous sleep's backups are superseded now that these exist.
     for (const h of p.sleepBackups ?? []) await this.port.deleteBackup(h).catch(() => undefined);
-    await this.save({ ...p, sleepBackups: backups, sleptAt: this.now(), startedAt: null, lastActivityAt: null });
+    await this.save({ ...p, sleepBackups: backups, sleptAt: this.now(), startedAt: null, lastActivityAt: null, lastWorkspaceBackup: null, lostAt: null });
   }
 
   /**
@@ -855,8 +921,8 @@ export class WorkspaceCore {
       const rules = credentials(o["credentials"]);
       const refresh = credentialRefresh(o["credentialRefresh"]);
       const check = credentialCheck(o["credentialCheck"]);
-      let p = await this.load();
       if (this.port.running) state("workspace is already running");
+      let p = await this.settle();
       if (p.sleptAt == null || p.image === null) state("workspace is not asleep");
       // M4-001h: a newer default image the hub moves this workspace to; its sleep folders are
       // restored onto it. Kept only once the wake works: a failed one leaves the old image.
@@ -873,7 +939,7 @@ export class WorkspaceCore {
         ...(outbound ? { outbound } : {}),
       });
       p = this.log(p, { event: "wake_start", at: this.now(), ms: this.now() - t0 });
-      const backups = p.sleepBackups ?? [];
+      const backups = this.wakeBackups(p);
       try {
         // A restore needs its folder's parent: the image may lack one that sleep made, like
         // /home/harness/.config/laelaps for claude-driven (M4-009e), and the restore then fails
@@ -901,7 +967,9 @@ export class WorkspaceCore {
       }
       const wakeMs = this.now() - t0;
       p = this.log(p, { event: "wake_ready", at: this.now(), ms: wakeMs });
-      await this.active({ ...p, image, sleptAt: null, startedAt: this.now() });
+      // The restored /workspace is the newest backup of it now (Dec 29).
+      const workspace = backups.find((h) => h.dir === WORKSPACE_DIR);
+      await this.active({ ...p, image, sleptAt: null, startedAt: this.now(), lostAt: null, lastWorkspaceBackup: p.lostAt != null ? (workspace ?? null) : (p.lastWorkspaceBackup ?? null) });
       return { state: "running", restored: backups.length, wakeMs } as const;
     });
   }
