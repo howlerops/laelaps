@@ -20,6 +20,22 @@ chmod 755 "$CLOUD_TEST_DIR"
 export CLOUD_TEST_DIR TEUMI_DIR=$CLOUD_TEST_DIR/bin SM_BIN=$CLOUD_TEST_DIR/bin/sm
 mkdir "$TEUMI_DIR"
 install -m 755 "$TEUMI_BIN" "$TEUMI_DIR/teumi"
+# Agents start as `sudo -n -E -H -u harness -- <command>`. A workspace's sudo keeps the environment (-E);
+# Ubuntu's new one (sudo-rs) ignores that, so there the runner finds this one first, which hands it over.
+if [[ -n ${NO_SUDO_E:-} ]] || as_root sudo -n -E true 2>&1 | grep -q 'not supported'; then
+  cat >"$TEUMI_DIR/sudo" <<'SUDO'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$*" == "-n -E -H -u harness -- "* ]] || exec /usr/bin/sudo "$@"
+shift 6
+kept=()
+while IFS= read -r -d '' pair; do
+  case $pair in HOME=*|PATH=*|USER=*|LOGNAME=*|SHELL=*|_=*) ;; *) kept+=("$pair") ;; esac
+done < <(env -0)
+exec /usr/bin/sudo -n -H -u harness -- /usr/bin/env "${kept[@]}" "$@"
+SUDO
+  chmod 755 "$TEUMI_DIR/sudo"
+fi
 (cd "$REPO" && cargo build -q -p runner --bin sm)
 install -m 755 "${CARGO_TARGET_DIR:-$REPO/target}/debug/sm" "$SM_BIN"
 bash "$REPO/scripts/hub-test.sh" cloud_tools
