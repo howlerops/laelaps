@@ -13,8 +13,8 @@ use std::time::Duration;
 
 use protocol::tunnel::{Actor, ActorKind, Command, ContentPart, Outcome};
 use protocol::turn_event::{
-    Envelope, Event, Interrupt, InterruptResolved, PermissionOptionKind, ResolvedOutcome,
-    RunOutcome, StopReason, UserMessage,
+    ActivityType, Envelope, Event, Interrupt, InterruptResolved, PermissionOptionKind,
+    ResolvedOutcome, RunOutcome, StopReason, UserMessage,
 };
 use serde_json::{Value, json};
 use sidecar::bridge::{
@@ -54,12 +54,17 @@ fn script() -> Value {
     let test = json!({ "tool": "bash", "args": { "command": "echo '1 failed'; exit 1" } });
     let mut circles = vec![json!({ "calls": [test] }); 6];
     circles.push(json!({ "text": "Which database should the test use?" }));
+    let plan = |one: &str, two: &str| {
+        let item = |text: &str, status: &str| json!({ "text": text, "done_criteria": "it is there", "status": status });
+        json!({ "calls": [{ "tool": "plan", "args": { "op": "set", "items": [item("Read it", one), item("Fix it", two)] } }] })
+    };
     json!({ "runs": [
         { "prompt": "First", "turns": [write("first.txt"), { "text": "Wrote it." }] },
         { "prompt": "Second", "turns": [wait("second"), write("second.txt"), { "text": "Wrote it too." }] },
         { "prompt": "Third", "turns": [wait("third"), write("third.txt"), { "text": "And the third." }] },
         { "prompt": "Fourth", "turns": circles },
-        { "prompt": "Fifth", "turns": [{ "text": "It passes now." }] }
+        { "prompt": "Fifth", "turns": [plan("active", "pending"), plan("done", "active"),
+            plan("done", "done"), { "text": "It passes now." }] }
     ] })
 }
 
@@ -327,4 +332,25 @@ async fn what_a_person_changes_while_teumi_works_counts_at_once() {
     h.prompt("Fifth");
     let end = h.success().await;
     assert_eq!(stop(&end), Some(StopReason::EndTurn), "{end:#?}");
+    // Its plan, as the page's checklist reads it: each change says the whole plan.
+    let plans: Vec<Vec<String>> = end
+        .iter()
+        .filter_map(|e| match &e.event {
+            Event::Activity(a) if a.activity_type == ActivityType::Plan => a.content.as_ref(),
+            _ => None,
+        })
+        .map(|content| {
+            let entries = content["entries"].as_array().into_iter().flatten();
+            entries
+                .map(|e| format!("{}: {}", e["content"], e["status"]).replace('"', ""))
+                .collect()
+        })
+        .collect();
+    let plan = |one: &str, two: &str| vec![format!("Read it: {one}"), format!("Fix it: {two}")];
+    let told = [
+        plan("in_progress", "pending"),
+        plan("completed", "in_progress"),
+        plan("completed", "completed"),
+    ];
+    assert_eq!(plans, told, "{end:#?}");
 }
