@@ -1121,13 +1121,21 @@ test("a computer that came back without the conversation is told from any other 
   const user = { id: "u", kind: "user", key: "u", text: "Show me" } as never;
   const run = (key: string, message?: string) => ({ id: key, kind: "run", key, status: message ? "error" : "finished", message }) as never;
   const lost = run("run_failed_tk_2", "unknown_thread: unknown thread th_1");
-  expect(forgottenFrom([run("run_1"), user, lost])).toEqual({ words: "Show me", files: false, at: 0 });
+  expect(forgottenFrom([run("run_1"), user, lost])).toEqual({ words: "Show me", files: false, at: 0, anew: true });
   expect(forgottenFrom([user, run("run_failed_tk_2", "capacity: full")])).toBe(null);
   expect(forgottenFrom([user, run("run_1")])).toBe(null);
   expect(forgottenFrom([user, lost, { kind: "note", text: "Its files came back." } as never])?.words).toBe("Show me");
   // Asked again since.
   expect(forgottenFrom([user, lost, user])).toBe(null);
   expect(failureOf({ message: "unknown_thread: unknown thread th_1" }, "Teumi").title).toBe("The computer no longer knows this conversation");
+  // The hub sends it again there, and goes on in the same conversation when that didn't work either.
+  for (const what of ["conversation", "task"]) {
+    const said = `The workspace lost its record of this ${what}, so this message didn't run. Send it again to go on.`;
+    const kept = run("run_failed_tk_2", said);
+    expect(forgottenFrom([run("run_1"), user, kept])).toEqual({ words: "Show me", files: false, at: 0, anew: false });
+    expect(unknownThere([run("run_1"), user, kept])).toBe(false);
+    expect(failureOf({ message: said }, "Teumi").meaning).toContain("Send it again to go on");
+  }
 });
 
 for (const size of ["wide", "phone"] as const) {

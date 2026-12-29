@@ -724,6 +724,10 @@ export function failureOf(item: Pick<Item, "message">, agent: string): { title: 
   if (/^unknown_thread\b/.test(said)) {
     return { title: "The computer no longer knows this conversation", meaning: "It came back without it. Your message is saved. Start a new conversation to go on.", signin: false };
   }
+  // The hub keeps the conversation and goes on in it (`SESSION_LOST_MESSAGE` in crates/hub/src/threads/core.rs).
+  if (/\blost its record of this (conversation|task)\b/.test(said)) {
+    return { title: "The computer no longer knows this conversation", meaning: "It came back without it, so your message didn't run. Send it again to go on.", signin: false };
+  }
   if (/credit balance|extra usage|billing/i.test(said)) {
     return { title: "The plan has no usage left", meaning: "It stopped here. Add usage on the account it runs on, or ask again when the plan's limit starts over. Your message is saved.", signin: false };
   }

@@ -669,7 +669,7 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
             <View testID="ask-forgot" class="gap-3 rounded-md border-2 border-attention p-4">
               <View class="gap-1">
                 <Text class="text-body font-semibold text-foreground max-wide:text-input">Teumi lost this conversation</Text>
-                <Text class="text-row leading-[1.45] text-muted-foreground">{`Its computer came back without it. Your page is safe, and you can still read what was said here. ${whole() ? "This asks your last question again, in a new conversation." : "Your next question starts a new one. Ask your last one again there."}`}</Text>
+                <Text class="text-row leading-[1.45] text-muted-foreground">{`Its computer came back without it. Your page is safe, and you can still read what was said here. ${whole() ? `This asks your last question again${forgot()?.anew ? ", in a new conversation" : ""}.` : forgot()?.anew ? "Your next question starts a new one. Ask your last one again there." : "Ask your last question again to go on."}`}</Text>
               </View>
               <If when={whole()}>
                 <Button testID="ask-anew" action="ask-again" variant="primary" size={isWide() ? "sm" : "md"} class="self-start" label="Ask it again" disabled={busy()} onPress={askAnew} />
@@ -1018,15 +1018,21 @@ export function standsNow(then: string[], now: string[], words: string): boolean
   return count(now) > count(then);
 }
 
-/** What was asked last, of a computer that came back without the conversation. */
-type Forgotten = { words: string; files: boolean; at: number };
-/** The question that such a computer refused, or null: it can only be asked in a new conversation. */
+/** What was asked last, of a computer that came back without the conversation. `anew` when it can only
+ * be asked in a new one. */
+type Forgotten = { words: string; files: boolean; at: number; anew: boolean };
+/** How the hub says that it goes on in the same conversation, with the next message
+ * (`SESSION_LOST_MESSAGE` in crates/hub/src/threads/core.rs). */
+const GOES_ON = /\blost its record of this (conversation|task)\b/;
+/** The question that such a computer refused, or null. */
 export function forgottenFrom(items: Item[]): Forgotten | null {
   // A note of the hub's may stand under it.
   const last = items.findLast((item) => item.kind !== "note");
-  if (last?.kind !== "run" || !last.key.startsWith("run_failed_") || !/^unknown_thread\b/.test(last.message ?? "")) return null;
+  if (last?.kind !== "run" || !last.key.startsWith("run_failed_")) return null;
+  const anew = /^unknown_thread\b/.test(last.message ?? "");
+  if (!anew && !GOES_ON.test(last.message ?? "")) return null;
   const asked = items.findLast((item) => item.kind === "user");
-  return { words: asked?.text ?? "", files: !!asked?.files?.length, at: Date.parse(last.endedAt ?? "") || 0 };
+  return { words: asked?.text ?? "", files: !!asked?.files?.length, at: Date.parse(last.endedAt ?? "") || 0, anew };
 }
 
 /** Whether the conversation's computer knows nothing of it, so that no question can go on with it. */
@@ -1038,7 +1044,7 @@ export function unknownThere(items: Item[]): boolean {
   const last = ends.at(-1);
   // It was started over since, and says so with this code (the runner's server/router.rs).
   const forgotten = !!last && never(last) && /^unknown_thread\b/.test(last.message ?? "");
-  return !!last && (ends.every(never) || forgotten) && items.findLast((item) => item.kind !== "note")?.kind === "run";
+  return !!last && !GOES_ON.test(last.message ?? "") && (ends.every(never) || forgotten) && items.findLast((item) => item.kind !== "note")?.kind === "run";
 }
 
 /** What Teumi says when it can't reach the idea's tools: `NO_TOOLS` in crates/hub/src/ideas/ask.rs. */
