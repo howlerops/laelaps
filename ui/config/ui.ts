@@ -9,6 +9,9 @@ import { actionKeys, type CommandId, defaultKeys, defaultLayout, defaultSettings
 
 export const layout = signal<Layout>(defaultLayout);
 export const settings = signal<Settings>(defaultSettings);
+/** The person sees their ideas and what waits for them, and the rest a press away. Every screen asks this, and
+ * none of them takes a way to do something with it. */
+export const focused = () => settings().view === "focused";
 /** The shortcuts (command id → keystroke, `null`: unbound): the defaults with a person's keys over them. */
 export const keys = signal<Keys>(defaultKeys);
 /** The sidebar is folded away (wide layout only); the toggle sits in the sidebar's header and in

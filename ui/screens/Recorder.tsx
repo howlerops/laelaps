@@ -52,7 +52,7 @@ export function RecordBar(props: { id: string }) {
     if (now().state === "saving") return now().waiting ? "No connection. Keep this page open: the end of it is still here." : "Saving…";
     if (now().waiting) return "No connection. Go on talking: it is kept on this page, and saved once the connection is back.";
     if (now().quiet) return "The microphone gives no sound. Is it muted, or does another app use it?";
-    return "Saved as you talk. Keep this page open.";
+    return now().talk ? "Say it as it comes. Press Done, and Teumi gets it." : "Saved as you talk. Keep this page open.";
   };
   return (
     <If when={here(props.id)}>
@@ -60,7 +60,7 @@ export function RecordBar(props: { id: string }) {
         <View class={`size-2.5 rounded-full ${now().state === "on" ? "bg-destructive" : "bg-border"}`} />
         <View class="flex-1 gap-0.5">
           <View class="flex-row items-center gap-3">
-            <Text testID="record-clock" class="text-body font-medium text-foreground tabular-nums max-wide:text-input">{`Recording ${clock(now().seconds)}`}</Text>
+            <Text testID="record-clock" class="text-body font-medium text-foreground tabular-nums max-wide:text-input">{`${now().talk ? "Listening" : "Recording"} ${clock(now().seconds)}`}</Text>
             <If when={now().state === "on" && now().level !== null}>
               <Level level={now().level ?? 0} />
             </If>
@@ -68,7 +68,7 @@ export function RecordBar(props: { id: string }) {
           <Meta testID="record-says">{says()}</Meta>
         </View>
         <If when={now().state === "on"}>
-          <Button testID="record-stop" action="stop-recording" variant="primary" size={isWide() ? "sm" : "md"} label="Stop" accessibilityLabel="Stop recording" onPress={stopRecording} />
+          <Button testID="record-stop" action="stop-recording" variant="primary" size={isWide() ? "sm" : "md"} label={now().talk ? "Done" : "Stop"} accessibilityLabel={now().talk ? "Done talking" : "Stop recording"} onPress={stopRecording} />
         </If>
       </View>
     </If>

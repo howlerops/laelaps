@@ -5,7 +5,7 @@
 import { cleanup, computed, effect, openUrl, safeArea, signal, Text, untracked, View } from "nsh";
 import { Input, Menu, MenuItem, TextView } from "nsh/base";
 import { Button, ButtonRow, Dialog, Field, Icon, isWide, Meta, Note, Offer, PaneBody, PaneHeader, RowButton, SectionLabel, toast } from "../components";
-import { bindKey, roomForPanel } from "../config/ui";
+import { bindKey, focused, roomForPanel } from "../config/ui";
 import { ApiError } from "../hub";
 import {
   addTalk,
@@ -59,6 +59,7 @@ import { NextStep } from "./NextStep";
 import { RecordBar } from "./Recorder";
 import { recordings, Recordings } from "./Recordings";
 import { Sketches } from "./Sketches";
+import { Landing, TalkButton } from "./Talk";
 import { Underway } from "./Underway";
 import { LastChange, Wording, Wordings } from "./Wordings";
 
@@ -166,6 +167,11 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
     handed.set({ ...what, idea: props.id });
     if (!roomForPanel()) open({ name: "ask" });
   };
+  /** The words of what somebody said are here: they go to Teumi as they are. */
+  const said = (talk: string) => {
+    void readTalks().catch(() => {});
+    hand({ talk });
+  };
   const look = async () => {
     try {
       const now = await getIdea(props.id);
@@ -188,6 +194,8 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
   cleanup(() => clearInterval(timer));
 
   // ---- writing ----------------------------------------------------------------------------------
+  /** On a phone the page says it itself, until there is a conversation. */
+  const phoneNext = () => (!roomForPanel() && begun() === false ? next() : null);
   const change = (next: Partial<Draft>) => {
     const now = untracked(draft);
     if (!now) return;
@@ -545,6 +553,7 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
       />
       <RecordBar id={props.id} />
       <Underway id={props.id} />
+      <Landing id={props.id} onSaid={said} />
       <View class="flex-1 flex-row">
         {/* The conversation leads, and the page stands beside it as it grows. */}
         <If when={!!idea() && roomForPanel()}>
@@ -616,10 +625,10 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
               </If>
               <If when={mode() === "read"}>
                 <LastChange idea={idea()!} onOpen={(id) => open({ name: "wording", id })} onBack={undone} />
-                <Page idea={idea()!} note={note()} onWrite={write} />
+                <Page idea={idea()!} note={note()} onWrite={write} onShow={sketches().length === 0 && looked() && !phoneNext()?.steps.some((s) => s.id === "show-me") ? () => hand({ say: "Show me" }) : undefined} />
                 {/* Beside the page the conversation says this itself. */}
-                <If when={!roomForPanel() && begun() === false && !!next()}>
-                  <PhoneNext next={next()!} onPick={hand} />
+                <If when={!!phoneNext()}>
+                  <PhoneNext next={phoneNext()!} onPick={hand} />
                 </If>
               </If>
               <Sketches idea={props.id} sketches={sketches()} onShow={() => hand({ say: "Show me" })} onChanged={() => void readTalks().catch(() => {})} onDelete={askSketch} />
@@ -634,17 +643,18 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
           </If>
           {/* With no room beside the page, the conversation is a screen of its own, one press away. */}
           <If when={!!idea() && view() === "page" && !roomForPanel() && mode() === "read"}>
-            <View class="px-3 pt-2" style={{ paddingBottom: 10 + (isWide() ? 0 : safeArea().bottom) }}>
+            <View class="flex-row items-center gap-2 px-3 pt-2" style={{ paddingBottom: 10 + (isWide() ? 0 : safeArea().bottom) }}>
               <RowButton
                 action="ask-teumi"
                 testID="ask-open"
                 accessibilityLabel="Ask Teumi about this idea"
                 onPress={() => open({ name: "ask" })}
-                class="min-h-11 flex-row items-center rounded-md bg-raised px-3 active:bg-accent"
+                class="min-h-11 flex-1 flex-row items-center rounded-md bg-raised px-3 active:bg-accent"
               >
                 <Text class="w-5 font-mono text-row text-attention max-wide:text-input">❯</Text>
                 <Text class="flex-1 text-body text-muted-foreground max-wide:text-input">{begun() ? "Go on with Teumi" : "Ask Teumi about this idea"}</Text>
               </RowButton>
+              <TalkButton id={props.id} />
             </View>
           </If>
         </View>
@@ -662,7 +672,7 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
 }
 
 /** The page as it reads. */
-function Page(props: { idea: IdeaRow; note: string; onWrite: () => void }) {
+function Page(props: { idea: IdeaRow; note: string; onWrite: () => void; /** While there is no sketch, and nothing else here offers one. */ onShow?: () => void }) {
   return (
     <View class="gap-4">
       <If when={!!props.idea.body?.trim()}>
@@ -674,7 +684,12 @@ function Page(props: { idea: IdeaRow; note: string; onWrite: () => void }) {
       <If when={props.note}>
         <Meta testID="idea-note">{props.note}</Meta>
       </If>
-      <Button testID="idea-write" action="edit-page" variant="ghost" size={isWide() ? "sm" : "md"} class="self-start -ml-3 max-wide:-ml-4" label={props.idea.body?.trim() ? "Edit the page" : "Write it myself"} onPress={props.onWrite} />
+      <View class="-ml-3 flex-row flex-wrap items-center gap-2 max-wide:-ml-4">
+        <Button testID="idea-write" action="edit-page" variant="ghost" size={isWide() ? "sm" : "md"} label={props.idea.body?.trim() ? "Edit the page" : "Write it myself"} onPress={props.onWrite} />
+        <If when={!!props.onShow && !!props.idea.body?.trim()}>
+          <Button testID="idea-show-me" action="show-me" size={isWide() ? "sm" : "md"} label="Show me a sketch" onPress={() => props.onShow?.()} />
+        </If>
+      </View>
     </View>
   );
 }
@@ -814,6 +829,9 @@ function Talks(props: { idea: string; talks: Talk[]; onOpen: (id: string) => voi
 /** What was picked out of the talks, in the words it was said in. */
 function Thoughts(props: { idea: string; thoughts: Thought[]; onAsk: (t: Thought) => void; onOff: (t: Thought) => void; onOpen: (t: Thought) => void; onDelete: (t: Thought) => void }) {
   const all = signal(false);
+  /** The thought whose other choices are open. Focused (IDEA-028) shows the two that go on with it. */
+  const wide = signal("");
+  const rest = (id: string) => !focused() || wide() === id;
   cleanup(stopHearing);
   const few = () => (all() ? props.thoughts : props.thoughts.slice(0, FEW));
   return (
@@ -831,8 +849,15 @@ function Thoughts(props: { idea: string; thoughts: Thought[]; onAsk: (t: Thought
                 <HearThought idea={props.idea} thought={thought()} />
                 <Button testID={`thought-ask-${thought().id}`} action="ask-about-thought" about={`“${thought().words}”`} variant="ghost" size={isWide() ? "sm" : "md"} label="Ask about it" onPress={() => props.onAsk(thought())} />
                 <Button testID={`thought-off-${thought().id}`} action="go-off-on-thought" about={`“${thought().words}”`} variant="ghost" size={isWide() ? "sm" : "md"} label="Explore it" onPress={() => props.onOff(thought())} />
-                <Button testID={`thought-open-${thought().id}`} action="open-thought" about={`“${thought().words}”`} variant="ghost" size={isWide() ? "sm" : "md"} label="Open the notes" onPress={() => props.onOpen(thought())} />
-                <Button testID={`thought-delete-${thought().id}`} action="delete-thought" about={`“${thought().words}”`} variant="ghost" size={isWide() ? "sm" : "md"} label="Delete" onPress={() => props.onDelete(thought())} />
+                <If when={rest(thought().id)}>
+                  <Button testID={`thought-open-${thought().id}`} action="open-thought" about={`“${thought().words}”`} variant="ghost" size={isWide() ? "sm" : "md"} label="Open the notes" onPress={() => props.onOpen(thought())} />
+                  <Button testID={`thought-delete-${thought().id}`} action="delete-thought" about={`“${thought().words}”`} variant="ghost" size={isWide() ? "sm" : "md"} label="Delete" onPress={() => props.onDelete(thought())} />
+                </If>
+                <If when={!rest(thought().id)}>
+                  <Offer action="open-thought" about={`“${thought().words}”`} run={() => props.onOpen(thought())} />
+                  <Offer action="delete-thought" about={`“${thought().words}”`} run={() => props.onDelete(thought())} />
+                  <Button testID={`thought-more-${thought().id}`} action="more-of-thought" about={`“${thought().words}”`} variant="ghost" size={isWide() ? "sm" : "md"} label="More" onPress={() => wide.set(thought().id)} />
+                </If>
               </View>
               <HearNote thought={thought()} />
             </View>

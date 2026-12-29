@@ -3,9 +3,9 @@
 // tools. The conversation's WebSocket is not stubbed; crates/cli e2e and ui/e2e/ideas drive it live.
 import { expect, open, test } from "nsh/test";
 import { type Idea } from "../ideas";
-import { cutOffFrom, permission, unknownThere } from "../screens/Ask";
+import { cutOffFrom, idledFrom, permission, unknownThere, wentAway } from "../screens/Ask";
 import { statusLine } from "../status";
-import { apply, blocks, empty, stepWords } from "../transcript";
+import { apply, blocks, empty, footerOf, stepWords } from "../transcript";
 
 const HUB = "https://hub.test";
 const SESSION = JSON.stringify({ token: "t", user: { id: "u", display_name: "Ada" }, org: { id: "o", name: "Lab" }, role: "owner" });
@@ -197,13 +197,16 @@ test("what the hub adds to a question is one line, and only when the hub added i
   user(2, ["[Added by Laelaps: my own words]\nstay"]);
   expect(t.items[1]).toMatchObject({ text: "[Added by Laelaps: my own words]\nstay", files: [] });
   expect(blocks(t.items, false).length).toBe(2);
-  // In any other task, and in what a tool answers, every word shows.
+  // In any other task, and in what a tool answers, every other note shows word for word.
   const other = empty();
   const parts = [{ type: "text", text: "Fix it" }, { type: "text", text: "[Added by Laelaps: a note]\nAnd push." }];
   apply(other, { seq: 1, event: { type: "UserMessage", message_id: "m1", parts } });
   apply(other, { seq: 2, event: { type: "ToolCallResult", tool_call_id: "c", content: parts } });
   apply(t, { seq: 3, event: { type: "ToolCallResult", tool_call_id: "c", content: parts } });
   for (const text of [other.items[0]!.text, other.items[1]!.result, t.items[2]!.result]) expect(text).toContain("And push.");
+  // The task's own view of the conversation: nobody wrote the page and how to work on it there either.
+  apply(other, { seq: 3, event: { type: "UserMessage", message_id: "m3", parts: [{ type: "text", text: "Show me" }, { type: "text", text: "[Added by Laelaps: the page of \"In \\\"box\\\"\", version 3]\nYou are helping…\n" }] } });
+  expect(other.items.at(-1)).toMatchObject({ text: "Show me", files: ["The page of \"In \\\"box\\\"\", version 3"] });
 });
 
 test("only the step that is asked about, and only one of the idea's tools, is put in the idea's words", () => {
@@ -587,6 +590,18 @@ test("a page opened again while its question is on its way asks nothing twice", 
 /** An idea with a sketch: its own button asks for another, also while Teumi is at something. */
 const drawn = { [`GET ${HUB}/v1/ideas/id_1/sketches`]: { body: { sketches: [{ id: "ids_1", title: "The bell", version: 1, by: { id: "u", name: "Ada" }, created_at_ms: 1, updated_at_ms: 1, link: null, versions: [{ number: 1, created_at_ms: 1, url: null }] }] } } } as Record<string, Stub>;
 
+for (const size of ["wide", "phone"] as const) {
+  test(`${size}: a sketch can be asked for from the page, whatever the conversation is at`, async () => {
+    const sent = { status: 202, body: { thread_id: "th_1", task_id: "tk_1", computer: mac } };
+    const app = await start(network({ body: { thread_id: "th_1", computer: mac, computers: [mac] } }, sent), size);
+    if (size === "phone") await app.press("id:back");
+    await app.waitFor("id:idea-show-me");
+    await app.press("id:idea-show-me");
+    await app.waitUntil(() => asks(app).length === 1);
+    expect(JSON.parse(asks(app)[0]!.body!)).toEqual({ text: "Show me" });
+  });
+}
+
 test("Show me pressed while a question is on its way goes after it", async () => {
   const reply = { status: 202, delay: 1500, body: { thread_id: "th_1", task_id: "tk_1", computer: inCloud } };
   const app = await start({ ...signedIn(network({ body: { thread_id: "th_1", computer: inCloud, computers: [], cloud: inCloud.id } }, reply), true), ...drawn }, "phone");
@@ -760,6 +775,24 @@ test("Teumi that can't reach the idea's tools is seen by its words, and only whe
   expect(cutOffFrom([user, text(said), { kind: "user", text: "Again" } as never, text("Done.")])).toBe("");
   expect(cutOffFrom([user, text("Here it is.")])).toBe("");
   expect(cutOffFrom([])).toBe("");
+});
+
+test("a button that ended with nothing saved is seen, but not when Teumi asked something or heard a no", () => {
+  const user = (words: string) => ({ kind: "user", text: words }) as never;
+  const text = (words: string) => ({ kind: "text", text: words }) as never;
+  const run = (status: string) => ({ kind: "run", status }) as never;
+  const step = (status: string, name = "idea_save_sketch") => ({ kind: "tool", title: `fleet ${name}`, toolKind: "other", status }) as never;
+  expect(idledFrom([user("Show me"), step("completed", "idea_read"), text("Let me build it."), run("finished")])).toBe("Show me");
+  expect(idledFrom([user("Draft the page for me"), step("failed", "idea_save_page"), text("It didn't go."), run("finished")])).toBe("Draft the page for me");
+  expect(idledFrom([user("Show me"), step("completed"), text("Here it is."), run("finished")])).toBe("");
+  expect(idledFrom([user("Show me"), text("What should it show?"), run("finished")])).toBe("");
+  expect(idledFrom([user("Show me"), { kind: "interrupt", outcome: { type: "resolved" } } as never, text("I left it."), run("finished")])).toBe("");
+  // Still at it, or ended with an error that says its own.
+  expect(idledFrom([user("Show me"), text("Let me"), run("running")])).toBe("");
+  expect(idledFrom([user("Show me"), text("Let me"), run("error")])).toBe("");
+  // A question of their own saves nothing, most times.
+  expect(idledFrom([user("Who is it for?"), text("You."), run("finished")])).toBe("");
+  expect(idledFrom([])).toBe("");
 });
 
 // ---- a started idea just goes (IDEA-040) ----
@@ -1009,4 +1042,34 @@ test("a page with nothing on it offers to be drafted", async () => {
   await app.press("id:next-draft-page");
   await app.waitFor("id:ask-sent");
   expect(JSON.parse(asks(app)[0]!.body!)).toEqual({ text: "Draft the page for me", start: true, machine_id: "cloud", login_from: "ws_home" });
+});
+
+test("a cloud computer that went away with a question is told from one that wakes for it", () => {
+  const T = Date.parse("2026-12-29T17:25:00Z");
+  const away = (since: string) => ({ id: "mch_c", name: "your cloud computer", presence: "online" as const, cloud: true, away_since: since });
+  // It went four minutes before the question came: that one woke nothing.
+  expect(wentAway(away("2026-12-29T17:21:00Z"), T, T + 60_000)).toBe(false);
+  expect(wentAway(away("2026-12-29T17:21:00Z"), T, T + 90_000)).toBe(true);
+  // It went while it was at the question, and may still come back.
+  expect(wentAway(away("2026-12-29T17:26:00Z"), T, T + 90_000)).toBe(false);
+  expect(wentAway(away(""), T, T + 90_000)).toBe(true);
+  // Connected, without a question, or a computer of the person's own, which has a line of its own.
+  expect(wentAway({ ...away(""), away_since: undefined }, T, T + 90_000)).toBe(false);
+  expect(wentAway(away(""), undefined, T + 90_000)).toBe(false);
+  expect(wentAway({ ...away(""), cloud: false }, T, T + 90_000)).toBe(false);
+});
+
+test("what somebody stopped does not read as an error", () => {
+  const t = empty();
+  const env = (seq: number, event: object) => ({ thread_id: "th_1", seq, task_id: "tk_1", run_id: "run_1", ts: "2026-12-29T17:25:07Z", event }) as unknown as Parameters<typeof apply>[1];
+  apply(t, env(1, { type: "UserMessage", message_id: "m", content: [{ type: "text", text: "Show me" }] }));
+  apply(t, env(2, { type: "RunStarted" }));
+  apply(t, env(3, { type: "RunError", reason: "cancelled", code: "cancelled_before_start", message: "cancelled before the runner started the task" }));
+  expect(t.task).toBe(null);
+  const end = blocks(t.items, false).at(-1);
+  expect(end?.kind === "item" && footerOf(end.item)).toBe("Stopped. What it did until then is kept.");
+  // Its computer never had it, so the next question still starts anew.
+  expect(unknownThere(t.items)).toBe(true);
+  apply(t, env(4, { type: "RunError", reason: "error", message: "boom" }));
+  expect(t.items.at(-1)?.status).toBe("error");
 });

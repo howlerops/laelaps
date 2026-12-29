@@ -18,6 +18,9 @@ const START: Step = { id: "draft-page", label: "Draft it for me", hand: { say: "
 const REST: Step = { id: "draft-page", label: "Write the rest for me", hand: { say: "Write the rest for me", draft: "page" } };
 const ASIDE: Step = { id: "draft-detours", label: "Suggest side thoughts", hand: { say: "Suggest side thoughts", draft: "detours" } };
 
+/** What a press asks for, by the words it stands as in the conversation; "" when nobody pressed it. */
+export const pressOf = (words: string): Hand | null => [SHOW, START, REST, ASIDE].find((step) => "say" in step.hand && step.hand.say === words)?.hand ?? null;
+
 export function nextOf(held: Held): Next {
   const body = held.body.trim();
   const newest = held.talks[0];

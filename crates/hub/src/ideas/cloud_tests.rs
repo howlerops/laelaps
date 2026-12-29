@@ -551,6 +551,45 @@ fn one_whose_wake_failed_or_that_lost_its_machine_is_brought_back() {
 }
 
 #[test]
+fn one_that_runs_and_never_connects_starts_over_when_somebody_asks_for_that() {
+    let sky = Sky::new();
+    let ann = &sky.w.ann;
+    let one = sky.ask(ann, "idk_1", first()).expect("ask");
+    let cloud = sky.cloud(ann);
+    let made = sky.workspace(&cloud.workspace_id);
+    let over = json!({ "text": "Why?", "restart": true });
+    // It was started a moment ago, so it is on its way.
+    sky.ask(ann, "idk_2", over.clone()).expect("on its way");
+    assert_eq!(made.starts(), 1);
+    // The page is told since when it is not connected.
+    assert_eq!(sky.state(ann)["computer"]["away_since"], "");
+    sky.w.db.exec(&format!(
+        "UPDATE machines SET presence = 'online', presence_since = 'then' WHERE id = '{}';",
+        cloud.machine_id
+    ));
+    assert_eq!(sky.state(ann)["computer"].get("away_since"), None);
+    // Connected, it stays as it is, whatever the page thought.
+    sky.clock.set(sky.clock.get() + 120_000);
+    sky.ask(ann, "idk_3", over.clone()).expect("there");
+    assert_eq!(made.starts(), 1);
+    sky.w.db.exec(&format!(
+        "UPDATE machines SET presence = 'offline' WHERE id = '{}';",
+        cloud.machine_id
+    ));
+    assert_eq!(sky.state(ann)["computer"]["away_since"], "then");
+    let two = sky.ask(ann, "idk_4", over.clone()).expect("started over");
+    assert_eq!(made.starts(), 2);
+    assert_ne!(two["thread_id"], one["thread_id"]);
+    assert_eq!(sky.active(), 1);
+    // One that sleeps is only woken, and goes on with the same conversation.
+    sky.clock.set(sky.clock.get() + 120_000);
+    made.sleep();
+    let three = sky.ask(ann, "idk_5", over).expect("woken");
+    assert!(!made.asleep());
+    assert_eq!(three["thread_id"], two["thread_id"]);
+}
+
+#[test]
 fn a_new_one_takes_the_place_of_one_whose_sign_in_ended() {
     let sky = Sky::new();
     let ann = &sky.w.ann;

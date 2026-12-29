@@ -39,6 +39,9 @@ const TEUMI: &str = "teumi:";
 const TEUMI_MIN: [u32; 3] = [0, 1, 19];
 /// What pressing "Pick out what matters" says in the conversation; which talk is in the hub's part.
 const SPLIT: &str = "Pick out what matters in these notes";
+/// Something said out loud (IDEA-019) up to this many characters, about ten minutes, stands in the
+/// conversation as it was said. A longer one is named there, and the agent reads it.
+const SAID_MAX_CHARS: usize = 8000;
 /// What Teumi does with the words an idea was started with, or with a page that has nothing on it yet
 /// (IDEA-040): it goes at once, and what is unclear becomes one question at a time.
 pub const START: &str = "\nThis is the start of the idea, and they expect you to get going: don't ask \
@@ -138,6 +141,8 @@ struct Computer {
     teumi: Option<[u32; 3]>,
     /// The person's workspace for ideas, not a computer of their own.
     cloud: bool,
+    /// Since when a cloud one is not connected ("" when nobody knows): it sleeps, starts, or is gone.
+    away: Option<String>,
     /// It has connected before, so what it can do is known. A cloud one is asked before it has.
     known: bool,
 }
@@ -183,6 +188,14 @@ impl Computer {
                 .flatten()
                 .find_map(|feature| version(feature.as_str()?.strip_prefix(TEUMI)?)),
             cloud: cloud.is_some(),
+            away: match cloud {
+                Some(_) if field("presence")? != "online" => Some(
+                    opt_text(row, "presence_since")
+                        .map_err(failed)?
+                        .unwrap_or_default(),
+                ),
+                _ => None,
+            },
             known,
         })
     }
@@ -193,7 +206,12 @@ impl Computer {
     }
 
     fn json(&self) -> Value {
-        json!({ "id": self.id, "name": self.name, "presence": self.presence, "cloud": self.cloud })
+        let mut json = json!({ "id": self.id, "name": self.name, "presence": self.presence,
+            "cloud": self.cloud });
+        if let Some(since) = &self.away {
+            json["away_since"] = json!(since);
+        }
+        json
     }
 
     /// Why it cannot answer, if it cannot: `reads` when files go with the question.
@@ -224,7 +242,7 @@ impl Computer {
 
 /// What the person's workspace for ideas is called as a computer that answers.
 const CLOUD_NAME: &str = "your cloud computer";
-const COMPUTER: &str = "m.id AS machine_id, m.name, m.presence, m.capabilities";
+const COMPUTER: &str = "m.id AS machine_id, m.name, m.presence, m.presence_since, m.capabilities";
 /// A computer the caller approved themselves, and that is still theirs.
 const OWN: &str = "m.org_id = ? AND m.approved_by_user_id = ? AND m.kind = 'local' \
      AND m.revoked_at IS NULL";
@@ -269,6 +287,8 @@ fn own(caller: &Principal) -> [Param; 2] {
 struct Conversation {
     thread_id: String,
     told_version: Option<i64>,
+    /// Its last question failed or was stopped, maybe before an agent had it.
+    failed: bool,
     /// `None` when that computer is not theirs any more, or the task never got one.
     computer: Option<Computer>,
     /// Their cloud computer was started over since, and knows nothing of it.
@@ -282,7 +302,8 @@ async fn conversation(
     idea_id: &str,
 ) -> Result<Option<Conversation>, ApiError> {
     let sql = format!(
-        "SELECT t.thread_id, t.told_version, t.created_at_ms, {COMPUTER} FROM idea_threads t \
+        "SELECT t.thread_id, t.told_version, t.created_at_ms, (SELECT k.status FROM tasks k \
+         WHERE k.org_id = ? AND k.thread_id = t.thread_id) AS ended, {COMPUTER} FROM idea_threads t \
          LEFT JOIN thread_hosts h ON h.thread_id = t.thread_id \
          LEFT JOIN machines m ON m.id = h.machine_id \
          AND (({OWN}) OR m.id = ?) \
@@ -291,7 +312,14 @@ async fn conversation(
     );
     let [org, user] = own(caller);
     let there = cloud.map(|cloud| cloud.machine_id.as_str());
-    let params = [org, user.clone(), Param::opt(there), idea_id.into(), user];
+    let params = [
+        org.clone(),
+        org,
+        user.clone(),
+        Param::opt(there),
+        idea_id.into(),
+        user,
+    ];
     let rows = db.query(&sql, &params).await.map_err(failed)?;
     let Some(row) = rows.first() else {
         return Ok(None);
@@ -304,6 +332,10 @@ async fn conversation(
         over: int(row, "created_at_ms").map_err(failed)? < since,
         thread_id: text(row, "thread_id").map_err(failed)?,
         told_version: row.get("told_version").and_then(Value::as_i64),
+        failed: matches!(
+            opt_text(row, "ended").map_err(failed)?.as_deref(),
+            Some("failed" | "cancelled")
+        ),
         computer: machine
             .map(|_| Computer::from_row(row, cloud))
             .transpose()?,
@@ -340,17 +372,17 @@ fn no_computer(message: &str) -> ApiError {
 }
 
 impl<D: Db> Writer<'_, D> {
-    /// `POST /v1/ideas/{id}/ask` `{text, files?, machine_id?, fresh?, start?}`, or `{split: talk_id}` for its
-    /// thoughts: sends a question to the person's task about this idea, and starts that task when there
+    /// `POST /v1/ideas/{id}/ask` `{text, files?, machine_id?, fresh?, start?}`, `{split: talk_id}` for its
+    /// thoughts, or `{talk: talk_id}` for what was said out loud, which is then the question: sends a question to the person's task about this idea, and starts that task when there
     /// is none, or `fresh` asks for a new one. Sent again with the same key, a question is asked once.
     ///
     /// With `machine_id: "cloud"` it goes to their workspace for ideas, made or started first when it
-    /// has to be ([`Wants`]: `login_from`, `replaces`, `test_model`), and so does what follows it.
+    /// has to be ([`Wants`]: `login_from`, `replaces`, `restart`, `test_model`), and so does what follows it.
     pub async fn ask(
         &self,
         threads: &impl Threads,
         clouds: &impl Clouds,
-        links: impl FnOnce() -> Result<files::Links, ApiError>,
+        links: impl Fn() -> Result<files::Links, ApiError>,
         id: &str,
         key: Option<&str>,
         body: &Map<String, Value>,
@@ -364,9 +396,18 @@ impl<D: Db> Writer<'_, D> {
             Some(talk_id) => Some(talks::talk(self.db, self.caller, id, talk_id).await?),
             None => None,
         };
+        let said = match body.get("talk").and_then(Value::as_str) {
+            Some(talk_id) => {
+                let talk = talks::talk(self.db, self.caller, id, talk_id).await?;
+                Some((said_question(&talk), said_task(&talk)))
+            }
+            None => None,
+        };
+        let spoken = said.as_ref().map(|(question, _)| question.as_str());
         let question = split
             .as_ref()
             .map(|_| SPLIT)
+            .or(spoken)
             .or_else(|| body.get("text").and_then(Value::as_str))
             .map(str::trim)
             .filter(|text| !text.is_empty())
@@ -410,7 +451,25 @@ impl<D: Db> Writer<'_, D> {
         let all = talks::list(self.db, self.caller, id).await?;
         let drawn = sketches::list(self.db, self.caller, id, "").await?;
         let off = detours::list(self.db, self.caller, id).await?;
-        let filed = files::names(self.db, id).await?;
+        let filed = files::filed(self.db, id).await?;
+        // What Teumi writes the page from is all that is there: the files too, the newest that it opens.
+        let picked = !given.is_empty();
+        let drafts_page =
+            flag("start") || body.get("draft").and_then(Value::as_str) == Some("page");
+        let given = match picked || !drafts_page {
+            true => given,
+            false => {
+                let opens = filed.iter().filter(|file| file.opens);
+                let newest: Vec<&str> = opens
+                    .take(files::ASKED_MAX)
+                    .map(|file| file.id.as_str())
+                    .collect();
+                match newest.is_empty() {
+                    true => given,
+                    false => files::prompt_parts(self.db, &links()?, id, &newest).await?,
+                }
+            }
+        };
         let prompt = |told: Option<i64>, first: bool| {
             let (mut along, page) = context(&idea, &all, &self.caller.display_name, told, first);
             along.push_str(&sketch_lines(&drawn));
@@ -420,7 +479,7 @@ impl<D: Db> Writer<'_, D> {
             if first || shows(question) {
                 along.push_str(SKETCH_GUIDE);
             }
-            if first || start || draft.is_some() {
+            if first || start || draft.is_some() || said.is_some() {
                 along.push_str(ASKING);
             }
             if start {
@@ -429,6 +488,9 @@ impl<D: Db> Writer<'_, D> {
             along.push_str(draft.unwrap_or_default());
             if let Some(talk) = &split {
                 along.push_str(&split_task(str_of(talk, "id"), str_of(talk, "title")));
+            }
+            if let Some((_, task)) = &said {
+                along.push_str(task);
             }
             let mut parts = vec![
                 json!({ "type": "text", "text": question }),
@@ -470,15 +532,18 @@ impl<D: Db> Writer<'_, D> {
                 wanted.is_none_or(|wanted| wanted == computer.id)
             }
         {
-            if !given.is_empty() && computer.known && !computer.reads {
+            if picked && computer.known && !computer.reads {
                 return Err(computer.too_old());
             }
-            let (prompt, page) = prompt(last.told_version, false);
+            // After a question that failed or was stopped the agent may never have had the beginning,
+            // nor the page: both come again.
+            let told = last.told_version.filter(|_| !last.failed);
+            let (prompt, page) = prompt(told, last.failed);
             let sent = threads.prompt(&last.thread_id, &prompt, &actor, key).await;
             if let Some(now) = delivered(sent)? {
                 let page = page.filter(|_| now);
                 return self
-                    .asked(id, &last.thread_id, &task_id, computer, page)
+                    .asked(id, &last.thread_id, &task_id, computer, page, spoken)
                     .await;
             }
         }
@@ -495,7 +560,7 @@ impl<D: Db> Writer<'_, D> {
         let computer = computer.ok_or_else(|| {
             no_computer("none of your computers is connected; run `laelaps rc` on one")
         })?;
-        if let Some(why) = computer.cannot(!given.is_empty()) {
+        if let Some(why) = computer.cannot(picked) {
             return Err(why);
         }
         // The same words sent to another place are another conversation.
@@ -541,7 +606,8 @@ impl<D: Db> Writer<'_, D> {
         match delivered(made)? {
             Some(now) => {
                 let page = page.filter(|_| now);
-                self.asked(id, &thread_id, &task_id, &computer, page).await
+                self.asked(id, &thread_id, &task_id, &computer, page, spoken)
+                    .await
             }
             None => Err(ApiError::internal("ideas: the task did not start")),
         }
@@ -592,7 +658,8 @@ impl<D: Db> Writer<'_, D> {
         ))
     }
 
-    /// Notes the version that went along, and answers where the question went.
+    /// Notes the version that went along, and answers where the question went, with its words when they
+    /// were said out loud: the app has not seen them.
     async fn asked(
         &self,
         id: &str,
@@ -600,13 +667,19 @@ impl<D: Db> Writer<'_, D> {
         task_id: &str,
         computer: &Computer,
         page: Option<i64>,
+        spoken: Option<&str>,
     ) -> Result<Value, ApiError> {
         if let Some(version) = page {
             told(self.db, thread_id, version).await?;
         }
         self.audit("idea.ask", id, json!({ "thread_id": thread_id }))
             .await?;
-        Ok(json!({ "thread_id": thread_id, "task_id": task_id, "computer": computer.json() }))
+        let mut answer =
+            json!({ "thread_id": thread_id, "task_id": task_id, "computer": computer.json() });
+        if let Some(words) = spoken {
+            answer["text"] = words.into();
+        }
+        Ok(answer)
     }
 }
 
@@ -617,6 +690,39 @@ fn split_task(talk_id: &str, title: &str) -> String {
         "\nThey pressed Pick out what matters on the talk {talk_id}, {title}. Read all of it with \
          idea_read_talk, then keep its thoughts with idea_save_thoughts, in one call if you can. \
          Do not change the page. Then say in one line how many there are and what they are about."
+    )
+}
+
+/// What was said, as the question that it is.
+fn said_question(talk: &Value) -> String {
+    let words = str_of(talk, "body").trim();
+    if words.chars().count() <= SAID_MAX_CHARS {
+        return words.to_owned();
+    }
+    format!("What I just said, in {}", named(str_of(talk, "title")))
+}
+
+/// What Teumi does with something that was said out loud (IDEA-019).
+fn said_task(talk: &Value) -> String {
+    let whole = str_of(talk, "body").trim().chars().count() <= SAID_MAX_CHARS;
+    let (id, title) = (str_of(talk, "id"), named(str_of(talk, "title")));
+    let read = match whole {
+        true => "All of it is the question above.",
+        false => "It is long: read all of it with idea_read_talk before anything else.",
+    };
+    format!(
+        "\nThey said this out loud with the Talk button, and it is kept as the talk {id}, {title}. {read} \
+         A machine wrote it down, so names and odd words can be misheard: go by what they must have \
+         meant. People think while they talk: what they took back stays out. Take it as if they had \
+         typed it, and don't ask whether to go on:\n\
+         - What they ask for, do: a change, a sketch, a side thought, an answer.\n\
+         - What they say about the idea goes on the page: read it with idea_read, put it in where it \
+         fits, in their words, and save it with idea_save_page. Keep the rest of the page. A name you \
+         can't be sure of goes in as you heard it, and you say so.\n\
+         - When it answers what you asked last, go on from the answer.\n\
+         - When it makes several points that deserve a page or a thought of their own, keep those with \
+         idea_save_thoughts too, so that each can be heard again.\n\
+         - Then say in one or two lines what you did with it.\n"
     )
 }
 
@@ -688,16 +794,34 @@ fn shows(question: &str) -> bool {
 
 /// The files on the idea by name, and which of them came with this question. The agent has no way to
 /// open another by itself: what a person gives it is their choice.
-fn file_lines(filed: &[String], given: &[Value]) -> String {
+fn file_lines(filed: &[files::Filed], given: &[Value]) -> String {
     if filed.is_empty() {
         return String::new();
     }
     let list = |names: Vec<String>| names.join(", ");
-    let mut out = format!(
-        "Files on the idea, the newest first: {}.\n",
-        list(filed.iter().map(|name| named(name).to_string()).collect())
-    );
+    let of = |opens: bool| {
+        let files = filed.iter().filter(|file| file.opens == opens);
+        files
+            .map(|file| named(&file.name).to_string())
+            .collect::<Vec<_>>()
+    };
+    let (opens, closed) = (of(true), of(false));
+    let mut out = String::new();
+    if !opens.is_empty() {
+        out.push_str(&format!(
+            "Files on the idea, the newest first: {}.\n",
+            list(opens.clone())
+        ));
+    }
+    if !closed.is_empty() {
+        out.push_str(&format!(
+            "Files on the idea that you can't open, and nobody can give you: {}. A recording is read \
+             into notes by itself; a photo can be added again as a JPEG, a document as a PDF.\n",
+            list(closed)
+        ));
+    }
     match given {
+        [] if opens.is_empty() => {}
         [] => out.push_str(
             "None of them came with this question. When you need one, ask them to press Ask Teumi \
              beside it, under Files.\n",

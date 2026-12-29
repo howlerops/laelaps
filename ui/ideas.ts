@@ -196,25 +196,27 @@ export async function saveIdea(id: string, base: number, title: string, body: st
 
 // ---- asking (IDEA-005) --------------------------------------------------------------------------
 
-/** `cloud`: the person's cloud computer for ideas (IDEA-035), which wakes when it is asked. */
-export type Computer = { id: string; name: string; presence: "online" | "asleep" | "offline"; cloud?: boolean };
+/** `cloud`: the person's cloud computer for ideas (IDEA-035), which wakes when it is asked. `away_since`:
+ * since when that one is not connected, "" when nobody knows: it sleeps, starts, or is gone. */
+export type Computer = { id: string; name: string; presence: "online" | "asleep" | "offline"; cloud?: boolean; away_since?: string };
 /** The conversation about an idea, if there is one, and the computer it is on or would be on. `cloud`:
  * the machine of the person's cloud computer for ideas, if they have one. `over`: that was started over
  * since, and the next question starts a new conversation there. */
 export type AskState = { thread_id: string | null; computer: Computer | null; computers: Computer[]; over?: boolean; cloud?: string | null };
 /** Where a question goes: a computer of the person's own, or the cloud, with the workspace whose
- * sign-in it copies, and the cloud computer that a new one replaces. Left out, the hub takes the conversation's, or one that is connected. */
-export type AskAt = { machine_id: string; login_from?: string; replaces?: string };
+ * sign-in it copies, and the cloud computer that a new one replaces. `restart`: that one did not answer,
+ * and starts over unless it is connected by then. Left out, the hub takes the conversation's, or one that is connected. */
+export type AskAt = { machine_id: string; login_from?: string; replaces?: string; restart?: true };
 export const CLOUD = "cloud";
 
 export const askState = (id: string) => request<AskState>("GET", at(id, "/ask"));
 /** What is asked: a question, with files for Teumi to open, or the thoughts of a talk. `start`: the
  * words the idea was started with, which Teumi makes its title and its page from (IDEA-040). */
-export type Question = { text: string; files?: string[]; start?: true; draft?: Fill } | { split: string };
+export type Question = { text: string; files?: string[]; start?: true; draft?: Fill } | { split: string } | { talk: string };
 /** What Teumi does for a part of an idea that has nothing in it, or not what matters of it (IDEA-041). */
 export type Fill = "page" | "detours" | "interview" | "files";
 export const askIdea = (id: string, question: Question, key: string, fresh = false, where?: AskAt) =>
-  request<{ thread_id: string; task_id: string; computer: Computer }>("POST", at(id, "/ask"), { body: { ...question, ...where, ...(fresh ? { fresh } : {}) }, key });
+  request<{ thread_id: string; task_id: string; computer: Computer; text?: string }>("POST", at(id, "/ask"), { body: { ...question, ...where, ...(fresh ? { fresh } : {}) }, key });
 
 export function askFailure(error: unknown, cloud = false): string {
   if (error instanceof ApiError) {

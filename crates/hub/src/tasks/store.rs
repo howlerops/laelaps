@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use super::index::{IndexRow, PendingInterrupt};
 use super::query::{Cursor, ListQuery, api_status};
 use crate::db::queries::fts_match_expression;
-use crate::db::{Db, DbError, Param, Row, int, text};
+use crate::db::{Db, DbError, Param, Row, int, opt_text, text};
 
 /// Threads per `GET /v1/threads` page.
 pub const PAGE_SIZE: usize = 50;
@@ -184,14 +184,25 @@ pub struct ThreadSummary {
     pub detached: bool,
     /// The open interrupts (approval, form, auth); only `needs_you` rows have any.
     pub pending_interrupts: Vec<PendingInterrupt>,
+    /// The caller's own idea it is the conversation about (IDEA-005).
+    pub idea: Option<TaskIdea>,
     /// The row's `seq`, the tie-breaker of the cursor.
     pub seq: i64,
+}
+
+/// The idea a task is a conversation about: its title as it reads now, and whether the idea's page
+/// shows this conversation (`now`) or a newer one of the same person's.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct TaskIdea {
+    pub id: String,
+    pub title: String,
+    pub now: bool,
 }
 
 impl ThreadSummary {
     /// The client shape of client-api.md §5.2.
     pub fn to_json(&self) -> Value {
-        json!({
+        let mut json = json!({
             "thread_id": self.thread_id,
             "title": self.title,
             "machine_id": self.machine_id,
@@ -203,7 +214,11 @@ impl ThreadSummary {
             "archived": self.archived,
             "detached": self.detached,
             "pending_interrupts": self.pending_interrupts,
-        })
+        });
+        if let Some(idea) = &self.idea {
+            json["idea"] = json!(idea);
+        }
+        json
     }
 
     /// The cursor that continues the list after this row.
@@ -237,9 +252,16 @@ pub async fn list_threads(
     let mut sql = String::from(
         "SELECT t.seq, t.thread_id, t.title, t.machine_id, t.agent, t.status, t.updated_at, \
          t.last_seq, t.workspace_path, t.archived_at IS NOT NULL AS archived, \
-         t.detached_at IS NOT NULL AS detached, t.pending_interrupts FROM tasks AS t WHERE t.org_id = ? AND t.deleted_at IS NULL",
+         t.detached_at IS NOT NULL AS detached, t.pending_interrupts, i.id AS idea_id, \
+         (SELECT v.title FROM idea_versions v WHERE v.idea_id = i.id AND v.number IS NOT NULL \
+          AND v.deleted_at_ms IS NULL ORDER BY v.number DESC LIMIT 1) AS idea_title, \
+         NOT EXISTS (SELECT 1 FROM idea_threads l WHERE l.idea_id = c.idea_id AND l.user_id = c.user_id \
+          AND (l.created_at_ms, l.rowid) > (c.created_at_ms, c.rowid)) AS idea_now \
+         FROM tasks AS t LEFT JOIN idea_threads c ON c.thread_id = t.thread_id AND c.user_id = ? \
+         LEFT JOIN ideas i ON i.id = c.idea_id AND i.deleted_at_ms IS NULL \
+         WHERE t.org_id = ? AND t.deleted_at IS NULL",
     );
-    let mut params: Vec<Param> = vec![org_id.into()];
+    let mut params: Vec<Param> = vec![query.user_id.as_str().into(), org_id.into()];
     if !query.include_archived {
         sql.push_str(" AND t.archived_at IS NULL");
     }
@@ -308,6 +330,14 @@ fn summary_from_row(row: &Row) -> Result<ThreadSummary, DbError> {
         archived: int(row, "archived")? != 0,
         detached: int(row, "detached")? != 0,
         pending_interrupts,
+        idea: match (opt_text(row, "idea_id")?, opt_text(row, "idea_title")?) {
+            (Some(id), Some(title)) => Some(TaskIdea {
+                id,
+                title,
+                now: int(row, "idea_now")? != 0,
+            }),
+            _ => None,
+        },
         seq: int(row, "seq")?,
     })
 }
