@@ -36,7 +36,7 @@ import { ideasOn, loadAskPlace, loadIdeas } from "./ideas";
 import { clearOutbox, startOutbox } from "./outbox";
 import { disablePush, refreshPush } from "./push";
 import { STATUS, threadStatus } from "./status";
-import { computerUnread, go, listError, loadComputer, loaded, machines, machineName, openTask, page, refresh, route, setupNeeded, signinBack, threads, titleOf } from "./store";
+import { computerUnread, go, listed, listError, loadComputer, loaded, machines, machineName, openTask, page, refresh, route, setupNeeded, signinBack, titleOf } from "./store";
 import { ApproveDevice } from "./screens/Device";
 import { launching, loadLastTask, openBox, clearForm } from "./screens/draft";
 import { HomeSidebar, homeUndecided, MainHome, PhoneHome } from "./screens/Home";
@@ -162,7 +162,7 @@ function backOf(): (() => void) | undefined {
 
 /** The sessions that need a person, in the sidebar's order; `step` 1 is the next after the open one. */
 function nextNeedingYou(step: 1 | -1): void {
-  const list = threads().filter((t) => threadStatus(t) === "needs_you");
+  const list = listed().filter((t) => threadStatus(t) === "needs_you");
   if (list.length === 0) return;
   const r = route();
   const at = list.findIndex((t) => (r.name === "thread" ? t.thread_id === r.id : r.name === "idea" && !!t.idea?.now && t.idea.id === r.id));
@@ -196,7 +196,7 @@ function SignedIn() {
   });
   const commands = (): PaletteCommand[] => [
     // Sessions that need you first, then the rest in the hub's order.
-    ...[...threads()]
+    ...listed()
       .sort((a, b) => Number(threadStatus(b) === "needs_you") - Number(threadStatus(a) === "needs_you"))
       .map((t) => ({
       id: `thread:${t.thread_id}`,

@@ -1,7 +1,7 @@
 // Ideas (client-api.md §5.21): the requests of the ideas screens, whether this hub has ideas on, and
 // the words a person is still writing, kept on the device until they are saved.
 
-import { effect, signal, Storage, untracked } from "nsh";
+import { effect, openUrl, signal, Storage, untracked } from "nsh";
 import { agentLabel, ApiError, newId, request, session } from "./hub";
 import { age } from "./status";
 
@@ -175,6 +175,25 @@ export async function listSketches(id: string): Promise<Sketch[]> {
 }
 /** Turns a sketch's link on or off; on again is a new link. */
 export const linkSketch = (id: string, sketch: string, on: boolean) => request<Sketch>(on ? "POST" : "DELETE", sketchAt(id, sketch, "/link"));
+/** Opens a sketch in the browser for the person signed in here, whether its link is on or not: the
+ * newest version, or `version`. The address is made for this press and works once. Answers what went
+ * wrong in words, or "". */
+export async function openSketch(id: string, sketch: string, version?: number): Promise<string> {
+  let url = "";
+  try {
+    url = (await request<{ url: string }>("POST", sketchAt(id, sketch, "/open"), { body: version ? { version } : {} })).url;
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return "This sketch isn't here any more.";
+    if (error instanceof ApiError && error.code === "no_sketch_address") return "This Laelaps can't show sketches yet.";
+    return "Couldn't open it right now. Try again in a moment.";
+  }
+  try {
+    await openUrl(url);
+    return "";
+  } catch {
+    return "The browser didn't open. If it asked about pop-ups, allow them for Laelaps and press again.";
+  }
+}
 export const deleteSketch = (id: string, sketch: string) => request("DELETE", sketchAt(id, sketch));
 
 /** `key` names one press, so that trying it again after a lost answer makes nothing twice. */
@@ -201,8 +220,10 @@ export async function saveIdea(id: string, base: number, title: string, body: st
 export type Computer = { id: string; name: string; presence: "online" | "asleep" | "offline"; cloud?: boolean; away_since?: string };
 /** The conversation about an idea, if there is one, and the computer it is on or would be on. `cloud`:
  * the machine of the person's cloud computer for ideas, if they have one. `over`: that was started over
- * since, and the next question starts a new conversation there. */
-export type AskState = { thread_id: string | null; computer: Computer | null; computers: Computer[]; over?: boolean; cloud?: string | null };
+ * since, and the next question starts a new conversation there. `earlier`: the ones before it. */
+export type AskState = { thread_id: string | null; computer: Computer | null; computers: Computer[]; over?: boolean; earlier?: Earlier[]; cloud?: string | null };
+/** A conversation about the idea from before the one there is, by what was asked first. */
+export type Earlier = { thread_id: string; title: string; created_at_ms: number };
 /** Where a question goes: a computer of the person's own, or the cloud, with the workspace whose
  * sign-in it copies, and the cloud computer that a new one replaces. `restart`: that one did not answer,
  * and starts over unless it is connected by then. Left out, the hub takes the conversation's, or one that is connected. */
@@ -280,8 +301,8 @@ export const keepAskPlace = (id: string) => {
   void Storage.setItem(PLACE_KEY, id).catch(() => {});
 };
 /** A question on its way, for a page that is closed and opened meanwhile: how it reads, whether it goes to
- * the cloud, and in the end null when it went, or what went wrong. */
-export type Going = { shown: string; cloud: boolean; end: Promise<{ error: unknown } | null> };
+ * the cloud, what of it was in the box, and in the end null when it went, or what went wrong. */
+export type Going = { shown: string; cloud: boolean; box: { text: string; files: Given[] } | null; end: Promise<{ error: unknown } | null> };
 const going = new Map<string, Going>();
 export const goingNow = (id: string) => going.get(typedKey(id));
 export const setGoing = (id: string, now: Going | null) => void (now ? going.set(typedKey(id), now) : going.delete(typedKey(id)));

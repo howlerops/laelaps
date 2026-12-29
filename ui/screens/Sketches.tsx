@@ -1,9 +1,10 @@
 // The sketches of an idea (IDEA-026, IDEA-027): web pages Teumi built when somebody said "show me". One
-// opens on an address of its own, in the browser and never in the app, while its link is on.
+// opens on an address of its own, in the browser and never in the app: for whoever is signed in with a
+// press (IDEA-043), and for anybody who has its link while that is on.
 
-import { Clipboard, openUrl, signal, Text, View } from "nsh";
+import { Clipboard, signal, Text, View } from "nsh";
 import { Button, isWide, Meta, SectionLabel, toast } from "../components";
-import { ago, ideaFailure, linkSketch, type Sketch, whoOf } from "../ideas";
+import { ago, ideaFailure, linkSketch, openSketch, type Sketch, whoOf } from "../ideas";
 
 export function Sketches(props: { idea: string; sketches: Sketch[]; onShow: () => void; onChanged: () => void; onDelete: (sketch: Sketch) => void }) {
   return (
@@ -41,8 +42,12 @@ function Row(props: { idea: string; sketch: Sketch; onChanged: () => void; onDel
     }
     busy.set(false);
   };
-  const open = (url: string | null | undefined) => {
-    if (url) void openUrl(url).catch(() => note.set("Couldn't open it. Copy its link instead."));
+  const open = async (version?: number) => {
+    if (busy()) return;
+    busy.set(true);
+    note.set("");
+    note.set(await openSketch(props.idea, props.sketch.id, version));
+    busy.set(false);
   };
   const copy = async () => {
     try {
@@ -59,28 +64,28 @@ function Row(props: { idea: string; sketch: Sketch; onChanged: () => void; onDel
         <Meta>{`Version ${props.sketch.version} · by ${whoOf(props.sketch.by)}, ${ago(props.sketch.updated_at_ms)}`}</Meta>
       </View>
       <Text testID={`sketch-state-${props.sketch.id}`} class="text-row leading-[1.45] text-muted-foreground">
-        {link() ? "Anyone with its link can open the newest version, on any phone or computer." : "Turn on its link to open it, here or on a phone."}
+        {link() ? "Anyone with its link can open the newest version, on any phone or computer." : "Only people signed in to this Laelaps can open it."}
       </Text>
       <View class="flex-row flex-wrap items-center gap-2">
+        <Button testID={`sketch-open-${props.sketch.id}`} action="open-sketch" about={props.sketch.title} variant="primary" size={size()} label="Open" disabled={busy()} onPress={() => void open()} />
         <If when={!link()}>
-          <Button testID={`sketch-on-${props.sketch.id}`} action="sketch-link-on" about={props.sketch.title} variant="primary" size={size()} label="Turn on its link" disabled={busy()} onPress={() => void turn(true)} />
+          <Button testID={`sketch-on-${props.sketch.id}`} action="sketch-link-on" about={props.sketch.title} size={size()} label="Share with a link" disabled={busy()} onPress={() => void turn(true)} />
         </If>
         <If when={!!link()}>
-          <Button testID={`sketch-open-${props.sketch.id}`} action="open-sketch" about={props.sketch.title} variant="primary" size={size()} label="Open" onPress={() => open(link()?.url)} />
           <Button testID={`sketch-copy-${props.sketch.id}`} action="copy-sketch-link" about={props.sketch.title} size={size()} label="Copy link" onPress={() => void copy()} />
-          <Button testID={`sketch-off-${props.sketch.id}`} action="sketch-link-off" about={props.sketch.title} size={size()} label="Turn off" disabled={busy()} onPress={() => void turn(false)} />
+          <Button testID={`sketch-off-${props.sketch.id}`} action="sketch-link-off" about={props.sketch.title} size={size()} label="Turn off the link" disabled={busy()} onPress={() => void turn(false)} />
         </If>
-        <If when={!!link() && older().length > 0}>
+        <If when={older().length > 0}>
           <Button testID={`sketch-earlier-${props.sketch.id}`} action="older-sketches" about={props.sketch.title} variant="ghost" size={size()} label={earlier() ? "Hide earlier versions" : "Earlier versions"} onPress={() => earlier.set(!earlier())} />
         </If>
         <Button testID={`sketch-delete-${props.sketch.id}`} action="delete-sketch" about={props.sketch.title} variant="ghost" size={size()} label="Delete" onPress={props.onDelete} />
       </View>
-      <If when={!!link() && earlier()}>
+      <If when={earlier()}>
         <Each of={older()} key={(v) => String(v.number)}>
           {(version) => (
             <View class="flex-row items-center gap-2">
               <Meta class="flex-1">{`Version ${version().number} · ${ago(version().created_at_ms)}`}</Meta>
-              <Button testID={`sketch-open-${props.sketch.id}-${version().number}`} action="open-sketch" about={`${props.sketch.title}, version ${version().number}`} size={size()} label="Open" onPress={() => open(version().url)} />
+              <Button testID={`sketch-open-${props.sketch.id}-${version().number}`} action="open-sketch" about={`${props.sketch.title}, version ${version().number}`} size={size()} label="Open" disabled={busy()} onPress={() => void open(version().number)} />
             </View>
           )}
         </Each>

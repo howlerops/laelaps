@@ -232,7 +232,8 @@ impl<D: Db> Writer<'_, D> {
             "version": version,
             "title": title,
             "sketch": picked.map(|id| json!({ "id": id, "number": drawn })),
-            "prompt": format!("Build {} from brief {number}. {read}.", Value::from(title.as_str())),
+            // Its first line alone can become the title of a private repo's pull request.
+            "prompt": format!("Build {} from brief {number}.\n\n{read}.", Value::from(title.as_str())),
             "files": files,
         }))
     }

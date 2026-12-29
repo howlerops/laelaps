@@ -38,7 +38,7 @@ import { focused, keyLabel, layout, settings, sidebarHidden } from "../config/ui
 import { type Machine, session, type ThreadRow } from "../hub";
 import { ideas, ideasOn } from "../ideas";
 import { age, machinePresence, rowTime, STATUS, statusLine, threadStatus } from "../status";
-import { answered, computer, go, isAdmin, isCloudId, listedAt, listError, loaded, machineName, machines, openTask, page, placeOf, threads, titleOf } from "../store";
+import { answered, computer, go, isAdmin, isCloudId, listed, listedAt, listError, loaded, machineName, machines, openTask, page, placeOf, threads, titleOf } from "../store";
 import { Approval } from "./Approval";
 import { boxWanted, draft, launchError, launching, openBox } from "./draft";
 import { ModHomeSections, ModTrailing } from "./Mods";
@@ -50,11 +50,11 @@ import { ideaWaits } from "../transcript";
 
 const who = () => session()?.user?.display_name ?? "You";
 const org = () => session()?.org?.name ?? "";
-const waiting = () => threads().filter((t) => threadStatus(t) === "needs_you");
-const working = () => threads().filter((t) => threadStatus(t) === "working");
+const waiting = () => listed().filter((t) => threadStatus(t) === "needs_you");
+const working = () => listed().filter((t) => threadStatus(t) === "working");
 /** Everything else, newest first. */
 const earlier = () =>
-  threads()
+  listed()
     .filter((t) => !["needs_you", "working"].includes(threadStatus(t)))
     // Where ideas come first they have a list of their own, and this would name each one twice.
     .filter((t) => !t.idea?.now || !ideasFirst())

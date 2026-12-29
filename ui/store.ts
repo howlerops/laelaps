@@ -3,6 +3,7 @@
 
 import { computed, signal, Storage } from "nsh";
 import { ApiError, getSignins, listWorkspaces, type Machine, ownWorkspaces, request, session, signinHome, type Signins, type TerminalProgram, type ThreadRow, type Workspace } from "./hub";
+import { threadStatus } from "./status";
 
 export type Route =
   | { name: "home" }
@@ -188,5 +189,8 @@ export const machineName = (id: string) => {
 };
 /** A task on the test model (M7-017) says so in its title wherever it is listed. */
 export const titleOf = (t: ThreadRow) => `${workspaceOf(t.machine_id)?.test_model ? "Test model · " : ""}${t.idea?.title || t.title || t.thread_id}`;
+/** What the lists of tasks name. An idea's page has all its conversations, so of those only the newest
+ * is here, and an older one while it still works or waits for an answer. */
+export const listed = () => threads().filter((t) => !t.idea || t.idea.now || ["needs_you", "working"].includes(threadStatus(t)));
 /** Opens a task from a list. The conversation about an idea opens beside its page. */
 export const openTask = (t: ThreadRow) => go(t.idea?.now ? { name: "idea", id: t.idea.id, ask: true } : { name: "thread", id: t.thread_id });
