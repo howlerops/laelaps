@@ -78,7 +78,8 @@ export interface EgressLog {
     | "borrowed_elsewhere"
     | "credential_in_push"
     | "instruction_unapproved"
-    | "push_unreadable";
+    | "push_unreadable"
+    | "read_only";
   /** For `credential_in_push`: what kind of credential or file (never its value). */
   found?: string;
   /** For `egress_borrow`: the status the source answered (never its body). */
@@ -531,6 +532,17 @@ function instructionUnchecked(error: unknown): string {
   return `Laelaps refused this push to GitHub: it could not check its AGENTS.md and CLAUDE.md files (${why}). Try the push again.\n`;
 }
 
+/**
+ * Hosts every cloud task may download from, though its allowlist does not name them (Jacob,
+ * Dec 29 17:35Z: "Yes, allow those three", npm, crates.io and nsh.dev): npm's registry (package
+ * documents and tarballs), crates.io's sparse index and its download host, and nsh.dev. Reads
+ * only (GET and HEAD): `npm publish` is a PUT to the registry and is refused; `cargo publish`
+ * goes to crates.io's API host, which is not here. No credential is added for them. A workspace
+ * whose allowlist names one of them keeps it as it is.
+ */
+export const READ_ONLY_HOSTS: readonly string[] = ["registry.npmjs.org", "index.crates.io", "static.crates.io", "nsh.dev"];
+const READ_METHODS = new Set(["GET", "HEAD"]);
+
 /** Handles one request from the sandbox. */
 export async function handleEgress(request: Request, props: EgressProps, deps: EgressDeps): Promise<Response> {
   let url = new URL(request.url);
@@ -546,8 +558,18 @@ export async function handleEgress(request: Request, props: EgressProps, deps: E
     return deny();
   }
   if (!props.allow.includes(host)) {
-    deps.log({ event: "egress_denied", ...base, reason: "host" });
-    return deny();
+    if (!READ_ONLY_HOSTS.includes(host)) {
+      deps.log({ event: "egress_denied", ...base, reason: "host" });
+      return deny();
+    }
+    if (!READ_METHODS.has(request.method)) {
+      deps.log({ event: "egress_denied", ...base, reason: "read_only" });
+      return new Response(`Laelaps lets cloud tasks only download from ${host}, not send to it.\n`, {
+        status: 403,
+        headers: { "content-type": "text/plain; charset=utf-8" },
+      });
+    }
+    return deps.fetch(new Request(request, { redirect: "manual" }));
   }
   if (props.borrow) {
     const handled = await borrowed(request, url, host, { ...props, borrow: props.borrow }, deps, base);
