@@ -98,6 +98,7 @@ cleanup() {
   if (( desk_scratch_created )); then rm -rf "$DESK_DIR/.wrangler"; fi
   if (( sketch_scratch_created )); then rm -rf "$SKETCH_DIR/.wrangler"; fi
   if [[ -n ${A2A_VARS:-} ]]; then rm -f "$A2A_VARS"; fi
+  if [[ -n ${DESK_VARS:-} ]]; then rm -f "$DESK_VARS"; fi
   rm -rf "$STATE"
   exit "$status"
 }
@@ -178,6 +179,17 @@ if [[ $name == ideas && $HUB_DEV_FIXTURES == 1 ]]; then
   export TALKS_TEST_PORT TALKS_TEST_KEY
   A2A_VARS=$A2A_DIR/.dev.vars
   printf 'TALKS_URL=http://127.0.0.1:%s\nTALKS_KEY=%s\nHUB_PUBLIC_URL=%s\n' "$TALKS_TEST_PORT" "$TALKS_TEST_KEY" "$BASE" >"$A2A_VARS"
+fi
+# APP-004: the apps test stands in for Cloudflare, on such a port, where its apps answer too. The desk
+# Worker reads these from its own .dev.vars, which is removed on exit.
+if [[ $name == apps && $HUB_DEV_FIXTURES == 1 ]]; then
+  [[ ! -e $DESK_DIR/.dev.vars ]] || fail "$DESK_DIR/.dev.vars is there already; move it away for this test"
+  CLOUD_TEST_PORT=$(node -e 'const net=require("net");(function pick(){const port=20000+Math.floor(Math.random()*10000);const s=net.createServer().once("error",pick).listen(port,"127.0.0.1",()=>{console.log(port);s.close()})})()')
+  CLOUD_TEST_KEY=$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')
+  export CLOUD_TEST_PORT CLOUD_TEST_KEY
+  DESK_VARS=$DESK_DIR/.dev.vars
+  printf 'APPS_CLOUDFLARE_ACCOUNT_ID=acc1\nAPPS_CLOUDFLARE_API_TOKEN=%s\nAPPS_CLOUDFLARE_API=http://127.0.0.1:%s/api\nAPPS_ADDRESS=http://127.0.0.1:%s/at/{subdomain}/{name}\n' \
+    "$CLOUD_TEST_KEY" "$CLOUD_TEST_PORT" "$CLOUD_TEST_PORT" >"$DESK_VARS"
 fi
 # M5C-002: wrangler is started by a function so the restart watcher below can start it again on
 # the same port and persist dir. The current pid is kept in $STATE/wrangler.pid. One session runs

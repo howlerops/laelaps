@@ -1684,15 +1684,19 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
 
 ### 5.22 Apps
 
-The web app a cloud task built, before anything goes live (APP-003). Its agent calls the tool `app_show`
+The web app a cloud task built: to try before anything goes live (APP-003), and on the internet (APP-004). Its agent calls the tool `app_show`
 (`{folder, title?}`, on the fleet server of a task that runs in a cloud workspace and is about no idea),
 and the hub keeps a copy of the folder's files as they are at that moment: a view. Served by the desk
 Worker (`crates/desk-worker`), forwarded by the hub.
 
 | Route | Answer |
 | ----- | ------ |
-| `GET /v1/threads/{thread_id}/apps` | viewer; `{apps}`, newest first: `{id, number, title, files, bytes, commit, changed, by, created_at_ms}` |
+| `GET /v1/threads/{thread_id}/apps` | viewer; `{apps, live, can_go_live}`: `apps` newest first, `{id, number, title, files, bytes, commit, changed, by, created_at_ms}`; `live`, how the newest one's app stands on the internet, or `null`; `can_go_live`, whether this hub has an account for apps |
 | `POST /v1/apps/{id}/open` | viewer; 201 `{url}`: opens it once, within two minutes, in the browser it is opened in; `409 no_app_address` when the hub has no address for apps |
+| `POST /v1/apps/{id}/live` | member; `{public: true, instead_of}`: puts the view on the internet; answers the live app |
+| `GET /v1/live` | viewer; `{apps}`: every live app of the org, also of tasks that were deleted |
+| `POST /v1/live/{app_id}/undo` | member; `{to}`, a version: puts back what was live before; answers the live app |
+| `POST /v1/live/{app_id}/off` | member; its address stops answering; answers the live app |
 
 - **What a view is.** Plain web files with an `index.html` at the top: at most 300 files and 12 MB. Names
   that start with a dot, `node_modules` and links are left out. A file that is a key by its name, or has
@@ -1705,6 +1709,24 @@ Worker (`crates/desk-worker`), forwarded by the hub.
 - **Where.** On the app Worker's own address (`APP_URL`, `crates/app-worker`), never one under the hub's,
   since it is code nobody has read. It runs in a frame without an origin: it reads and calls its own
   files and nothing else, and what it stores is gone when it is closed. Nothing of it runs on a server.
+- **Going live** (APP-004). A person's press alone does it; no tool of an agent leads here. What goes live is
+  the files of the view as people opened them, each with the type it is served as, on
+  `https://<name>.<apps' account>.workers.dev`. `public` has to be `true`: anybody with the address can open
+  it. `instead_of` is the version the person saw live, `null` for none; `409 changed` when that is no longer
+  so. The files are looked through for keys once more (`409 private`). The same folder of the same repo is the
+  same app, over all tasks, and keeps its address; a folder outside a repo is one app per task. A name another
+  Worker of the account has is never taken.
+- **A live app** is `{id, title, url, state, version, view_id, by, at_ms, late, undo, failed}`. `state` is
+  `none` (it never got there), `sending`, `checking`, `live` or `off`. After it was sent it is `checking` until
+  the public address, opened as anybody would, answers with those files and types: the front page and one file
+  of each other type. Each `GET` looks again; `late` after two minutes. `failed` says in words why the last try
+  did not get there; what was live before still is. One change at a time: `409 busy`.
+- **Undo** puts back the version that was live before, as Cloudflare kept it: nothing is built again. `undo` is
+  that version, `{version, at_ms}`, or `null`. Undoing an undo goes forth again; undoing `off` puts the same
+  version back. It changes the app's files alone: what people saved in the app stays as it is.
+- Without the two secrets of the apps' account (docs/ops/hub.md, "Apps") nothing of this is offered, and the
+  routes answer `409 no_apps_account`.
+- Audited as `app.live`, `app.live_undo` and `app.live_off`.
 
 ## 6. Who emits what
 

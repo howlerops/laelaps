@@ -11687,3 +11687,39 @@ items:
       - 'bash scripts/hub-test.sh apps'
       - 'cd ui && nsh test tests/build.test.tsx'
     evidence: 'CI of the pull request. Reading a folder out of a real workspace is tried live after the deploy.'
+
+  - id: APP-004
+    title: 'Put it live and Undo: an app a task built goes on the internet with one press, and comes back with one'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [APP-003]
+    paths:
+      - 'crates/hub/migrations/0075_live_apps.sql'
+      - 'crates/hub/src/apps/cloudflare.rs'
+      - 'crates/hub/src/apps/cloudflare_net.rs'
+      - 'crates/hub/src/apps/live.rs'
+      - 'crates/hub/src/apps/live_tests.rs'
+      - 'crates/hub/src/apps/routes.rs'
+      - 'crates/hub/tests/apps.rs'
+      - 'scripts/hub-test.sh'
+      - 'ui/apps.ts'
+      - 'ui/screens/LiveApp.tsx'
+      - 'ui/tests/app-card.test.tsx'
+      - 'docs/specs/client-api.md'
+      - 'docs/ops/hub.md'
+    acceptance:
+      - 'A person''s press alone puts an app live, after a question that says anybody with the address can open it; no tool of an agent does'
+      - 'The very files people tried go live, each with its type, and it counts as live only once the public address answers with them'
+      - 'A later task on the same folder of the same repo updates the same address; a name another Worker has is never taken'
+      - 'Undo puts back what was live before and says what it can''t change; Take it off stops the address, and it can come back'
+      - 'What goes wrong on the way leaves what was live, and is said in words'
+      - 'It is off until the desk has the secrets of an account that has apps alone'
+    verify:
+      - 'cargo test -p hub --lib apps::'
+      - 'bash scripts/hub-test.sh apps'
+      - 'cd ui && nsh test tests/app-card.test.tsx'
+    evidence: 'CI of the pull request, against a stand-in for Cloudflare. The first real one waits for the apps'' account.'

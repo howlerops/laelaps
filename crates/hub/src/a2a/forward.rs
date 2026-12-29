@@ -78,6 +78,8 @@ pub fn routes() -> Router<AppState> {
         // The apps a task shows (APP-003, `apps`), from the desk Worker.
         .route("/v1/threads/{thread_id}/apps", any(forward_desk))
         .route("/v1/apps/{*rest}", any(forward_desk))
+        .route("/v1/live", any(forward_desk))
+        .route("/v1/live/{*rest}", any(forward_desk))
         // Shared context (CTX-001, `context`).
         .route("/v1/context", any(forward))
         .route("/v1/context/{*rest}", any(forward))

@@ -7,9 +7,48 @@ import type { Person } from "./ideas";
 
 export type AppView = { id: string; number: number; title: string; files: number; bytes: number; commit: string | null; changed: boolean; by: Person; created_at_ms: number };
 
-/** What a task showed that can still be opened, newest first. */
-export async function listApps(thread: string): Promise<AppView[]> {
-  return (await request<{ apps?: AppView[] }>("GET", `/v1/threads/${encodeURIComponent(thread)}/apps`))?.apps ?? [];
+/** An app on the internet: which version is there, since when, and what Undo would put there. */
+export type LiveApp = {
+  id: string;
+  title: string;
+  url: string;
+  /** `none`: it never got there; `off`: it was there; `checking`: sent, and its page is looked at. */
+  state: "none" | "sending" | "checking" | "live" | "off";
+  version: number | null;
+  view_id: string | null;
+  by: string | null;
+  at_ms: number | null;
+  late: boolean;
+  undo: { version: number; at_ms: number } | null;
+  /** Why the last try didn't get there. */
+  failed: string | null;
+};
+export type Shown = { apps: AppView[]; live: LiveApp | null; can: boolean };
+
+/** What a task showed that can still be opened, newest first, and how the newest stands on the internet. */
+export async function listApps(thread: string): Promise<Shown> {
+  const found = await request<{ apps?: AppView[]; live?: LiveApp | null; can_go_live?: boolean }>("GET", `/v1/threads/${encodeURIComponent(thread)}/apps`);
+  return { apps: found?.apps ?? [], live: found?.live ?? null, can: found?.can_go_live === true };
+}
+
+/** Puts a version on the internet, for anybody with the address, in place of what the person saw there. */
+export const putLive = (view: string, live: LiveApp | null) =>
+  request<LiveApp>("POST", `/v1/apps/${encodeURIComponent(view)}/live`, { body: { public: true, instead_of: isThere(live) ? live!.version : null } });
+export const undoLive = (app: LiveApp) => request<LiveApp>("POST", `/v1/live/${encodeURIComponent(app.id)}/undo`, { body: { to: app.undo?.version } });
+export const takeOff = (app: LiveApp) => request<LiveApp>("POST", `/v1/live/${encodeURIComponent(app.id)}/off`, { body: {} });
+
+/** Whether its address answers, as far as the hub knows. */
+export const isThere = (live: LiveApp | null) => live?.state === "live" || live?.state === "checking" || (live?.state === "sending" && live.version !== null);
+
+/** What went wrong with one of these presses, in words. */
+export function liveFailure(error: unknown): string {
+  if (error instanceof ApiError && ["private", "changed", "busy", "already_live", "no_name", "cloudflare", "nothing_before", "not_live"].includes(error.code)) {
+    const words = error.message.trim();
+    return `${words.charAt(0).toUpperCase()}${words.slice(1)}${/[.!?]$/.test(words) ? "" : "."}`;
+  }
+  if (error instanceof ApiError && error.status === 403) return "You can look at this Laelaps, but not put apps live.";
+  if (error instanceof ApiError && error.status === 404) return "This version isn't kept any more. Ask for it again in the task.";
+  return "No answer came. It may have gone through: this looks again by itself.";
 }
 
 /** Opens one in the browser. Its address is made for this press and works once. Answers what went wrong

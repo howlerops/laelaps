@@ -1,0 +1,106 @@
+// The app a task built, in its conversation (APP-003, APP-004): opening it privately, then going live,
+// Undo and the way off, each after a question.
+import { expect, open, test } from "nsh/test";
+
+const HUB = "https://hub.test";
+const APPS = `${HUB}/v1/threads/th_1/apps`;
+const URL = "https://bars.our-apps.workers.dev";
+type Req = { method: string; url: string; body?: string | null };
+type Stub = { status?: number; body?: unknown; error?: string };
+type App = Awaited<ReturnType<typeof open>>;
+
+const view = (number: number) => ({ id: `apv_${number}`, number, title: "Bars", files: 3, bytes: 900, commit: null, changed: false, by: { id: "u", name: "Ada", agent: "teumi" }, created_at_ms: Date.now() });
+const live = (more: Record<string, unknown>) => ({ id: "app_1", title: "Bars", url: URL, state: "live", version: 1, view_id: "apv_1", by: "Ada", at_ms: Date.now(), late: false, undo: null, failed: null, ...more });
+
+/** `now` is what the hub has; a press answers with what the test puts there. */
+const start = async (now: { apps?: unknown[]; live?: unknown; can?: boolean }, width = 700) => {
+  const hub = { apps: [view(1)] as unknown[], live: null as unknown, can: true, next: null as Stub | null, ...now };
+  const press = (): Stub => {
+    const answer = hub.next ?? { status: 500, body: {} };
+    if ((answer.status ?? 200) === 200) hub.live = answer.body;
+    return answer;
+  };
+  const network = {
+    [`GET ${APPS}`]: () => ({ body: { apps: hub.apps, live: hub.live, can_go_live: hub.can } }),
+    [`POST ${HUB}/v1/apps/apv_1/live`]: press,
+    [`POST ${HUB}/v1/apps/apv_2/live`]: press,
+    [`POST ${HUB}/v1/live/app_1/undo`]: press,
+    [`POST ${HUB}/v1/live/app_1/off`]: press,
+  };
+  const app = await open("./AppCardAlone.tsx", { network: network as never, width, height: 900 });
+  await app.waitFor("id:task-app-open");
+  return { app, hub };
+};
+const said = (app: App) => app.requests().filter((r: Req) => r.method === "POST").map((r: Req) => [r.url.slice(HUB.length), JSON.parse(r.body ?? "null")]);
+const tell = async (app: App, id: string) => {
+  await app.press(`id:${id}`);
+  await app.waitFor("id:live-app-ask");
+};
+
+test("a Laelaps without an account for apps offers nothing of it", async () => {
+  const { app } = await start({ can: false });
+  expect(app.shows("id:live-app")).toBe(false);
+});
+
+test("going live asks first and says who can open it; Not now sends nothing", async () => {
+  for (const width of [700, 390]) {
+    const { app, hub } = await start({}, width);
+    await tell(app, "live-app-ship");
+    expect(app.texts().some((t) => t.includes("Anyone with the address can open it."))).toBe(true);
+    await app.press("id:live-app-no");
+    await app.waitFor("id:live-app-ship");
+    expect(said(app)).toEqual([]);
+
+    await tell(app, "live-app-ship");
+    hub.next = { body: live({ state: "checking" }) };
+    await app.press("id:live-app-yes");
+    await app.waitFor("text:Sent. Checking that its page opens…");
+    expect(said(app)).toEqual([["/v1/apps/apv_1/live", { public: true, instead_of: null }]]);
+    // It looks again by itself, until the page answered.
+    hub.live = live({});
+    await app.waitFor("text:Live, put there just now by Ada.", { timeout: 6000 });
+    expect(app.shows("text:bars.our-apps.workers.dev")).toBe(true);
+    expect(app.shows("id:live-app-ship")).toBe(false);
+    expect(app.shows("id:live-app-undo")).toBe(false);
+    await app.press("id:live-app-open");
+    await app.waitUntil(() => app.openedUrls().includes(URL));
+  }
+});
+
+test("an update says what it takes the place of, and Undo what it can't change", async () => {
+  const { app, hub } = await start({ apps: [view(2), view(1)], live: live({ version: 4 }) });
+  await app.waitFor("text:Live, put there just now by Ada. The version above isn't live yet.");
+  await tell(app, "live-app-ship");
+  hub.next = { body: live({ version: 5, view_id: "apv_2", undo: { version: 4, at_ms: Date.now() - 7_200_000 } }) };
+  await app.press("id:live-app-yes");
+  await app.waitFor("text:Live, put there just now by Ada.");
+  await tell(app, "live-app-undo");
+  expect(app.texts().some((t) => t.includes("from 2h ago") && t.includes("What people saved in the app stays as it is now"))).toBe(true);
+  hub.next = { body: live({ version: 4, undo: { version: 5, at_ms: Date.now() } }) };
+  await app.press("id:live-app-yes");
+  await app.waitFor("text:Live, put there just now by Ada. The version above isn't live yet.");
+  await tell(app, "live-app-off");
+  hub.next = { body: live({ version: 4, state: "off", undo: { version: 4, at_ms: Date.now() } }) };
+  await app.press("id:live-app-yes");
+  await app.waitFor("text:Taken off the internet just now.");
+  expect(app.shows("id:live-app-address")).toBe(false);
+  expect(said(app)).toEqual([
+    ["/v1/apps/apv_2/live", { public: true, instead_of: 4 }],
+    ["/v1/live/app_1/undo", { to: 4 }],
+    ["/v1/live/app_1/off", {}],
+  ]);
+});
+
+test("what went wrong is said, and what is there stays", async () => {
+  const { app, hub } = await start({ apps: [view(2), view(1)], live: live({}) });
+  await tell(app, "live-app-ship");
+  hub.next = { status: 409, body: { error: "private", message: "app.js has a key or a token written in it, so it can't go on the internet" } };
+  await app.press("id:live-app-yes");
+  await app.waitFor("text:App.js has a key or a token written in it, so it can't go on the internet.");
+  expect(app.shows("id:live-app-address")).toBe(true);
+  await tell(app, "live-app-ship");
+  hub.next = { body: live({ failed: "Cloudflare didn't answer. Try again in a moment." }) };
+  await app.press("id:live-app-yes");
+  await app.waitFor("text:Cloudflare didn't answer. Try again in a moment.");
+  expect(app.shows("id:live-app-ship")).toBe(true);
+});

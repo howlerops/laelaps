@@ -1,16 +1,18 @@
 // The app a task built (APP-003), in its conversation: one press opens it in the browser, privately,
-// before anything goes live. Earlier versions stay one press away.
+// before anything goes live. Earlier versions stay one press away. Under it, going live (LiveApp.tsx).
 
 import { cleanup, effect, signal, Text, untracked, View } from "nsh";
-import { type AppView, listApps, openApp } from "../apps";
+import { type AppView, listApps, openApp, type Shown } from "../apps";
 import { Button, isWide, Meta } from "../components";
 import { ago } from "../ideas";
+import { LiveApp } from "./LiveApp";
 
 /** How often it is looked for while the task runs. */
 const LOOK_MS = 15_000;
 
 export function AppCard(props: { thread: string; running: boolean }) {
-  const apps = signal<AppView[]>([]);
+  const shown = signal<Shown>({ apps: [], live: null, can: false });
+  const apps = () => shown().apps;
   const earlier = signal(false);
   const busy = signal(false);
   const note = signal("");
@@ -19,7 +21,7 @@ export function AppCard(props: { thread: string; running: boolean }) {
   const look = () =>
     void listApps(props.thread).then(
       (found) => {
-        if (alive && JSON.stringify(found) !== JSON.stringify(untracked(apps))) apps.set(found);
+        if (alive && JSON.stringify(found) !== JSON.stringify(untracked(shown))) shown.set(found);
       },
       // A hub without them, or one that can't be reached now: what is here stays.
       () => {},
@@ -68,6 +70,9 @@ export function AppCard(props: { thread: string; running: boolean }) {
         </If>
         <If when={!!note()}>
           <Text testID="task-app-note" class="text-row text-destructive">{note()}</Text>
+        </If>
+        <If when={shown().can}>
+          <LiveApp newest={newest()} live={shown().live} onLook={look} onChange={(live) => shown.set({ ...shown(), live })} />
         </If>
       </View>
     </If>

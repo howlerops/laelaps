@@ -343,6 +343,26 @@ the app Worker last. The address is `APP_URL` in `[env.production.vars]` of
 app at once, from `crates/hub` run `wrangler d1 execute DB --remote --env production --command "DELETE FROM
 app_passes"`.
 
+Going live (APP-004, migration 0075): off until the desk Worker has the two secrets below. They are of a
+**Cloudflare account that has these apps and nothing else**: a token that may make a Worker may change every
+Worker of its account, so never use the one Laelaps is in. No agent and no cloud computer can read them; the
+desk alone calls Cloudflare, on a person's press.
+
+1. In the apps' account, open **Workers & Pages** once and pick its `workers.dev` name (it is in every app's
+   address).
+2. **Manage account** → **Account API tokens** → **Create token** → custom: the role **Workers Admin**
+   (making a Worker needs it) for this account, nothing else.
+3. From `crates/desk-worker`, signed in to the account Laelaps is in:
+
+```
+wrangler secret put APPS_CLOUDFLARE_ACCOUNT_ID --env production  # the apps' account
+wrangler secret put APPS_CLOUDFLARE_API_TOKEN --env production   # its token
+```
+
+Each app is one Worker there without code. On the free plan its files cost nothing to serve, an account has
+100 Workers, and an undo reaches the 100 newest versions. To switch going live off, delete the token's
+secret: what is live stays, and is taken off in that account's dashboard.
+
 Then set the secrets below. Recovery: [dr.md](dr.md). Alerts: [alerts.md](alerts.md).
 
 ## Secrets (after the first deploy, M2-014a)
