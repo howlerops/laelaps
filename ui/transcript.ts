@@ -36,6 +36,9 @@ export type Item = {
   files?: string[];
   /** Why a repo's push failed, when it says (`pr_failed` code: `ci_files`). */
   code?: string;
+  /** The agent lost the conversation and got the message again (`message_resent`): how many earlier
+   * turns came with it and how many did not, and whether its computer had just started anew. */
+  lost?: { turns: number; left: number; restarted: boolean };
   /** A tool call's kind (ACP: read, edit, delete, move, search, execute, think, fetch, other). */
   toolKind?: string;
   /** A tool call's arguments (ToolCallArgs.raw_input): the command of an `execute`, an edit's path. */
@@ -76,6 +79,8 @@ export type Transcript = {
   task: string | null;
   /** When the newest event came (M7-018). */
   lastAt?: string;
+  /** Its computer started anew (`runner_restarted`), and no turn has ended since. */
+  restarted?: boolean;
 };
 
 export const empty = (idea = false): Transcript => ({ idea, lastSeq: 0, items: [], states: {}, task: null });
@@ -472,11 +477,14 @@ export function apply(t: Transcript, env: Envelope): boolean {
       break;
     }
     case "RunFinished": {
+      t.restarted = false;
       const outcome = e.outcome as E | undefined;
       settle(t, run, env, { status: outcome?.type === "interrupt" ? "interrupted" : "finished" });
       break;
     }
     case "RunError":
+      // The turn that was lost with the computer ends this way right after it comes back.
+      if (e.code !== "runner_restarted") t.restarted = false;
       // Stopped on purpose is no error, and does not read as one.
       settle(t, run, env, { status: e.reason === "cancelled" ? "stopped" : "error", message: str(e.message) ?? str(e.code) });
       break;
@@ -498,7 +506,14 @@ export function apply(t: Transcript, env: Envelope): boolean {
       // a prompt delivered again sends it again, and the page says it once.
       if (e.name === "repo_clone_failed") upsert(t, "note", `clone:${repo}`, env, { text: `Laelaps couldn't clone ${repo}, so it isn't in this workspace: ${str(value.reason) ?? "unknown error"}`, status: "error" });
       if (e.name === "pr_failed") upsert(t, "note", `pr:${repo}:${env.seq}`, env, { text: prFailedText(repo, value), status: "error", ...(str(value.code) ? { code: str(value.code) } : {}) });
-      // M1A-018c: the agent asked something Laelaps could not read; its step got a no.
+      if (e.name === "runner_restarted") t.restarted = true;
+      // The conversation was gone where the agent works, so the hub sent the message once more, with
+      // what was said before. A message that can't go again ends as an error of its own.
+      if (e.name === "message_resent") {
+        const count = (key: string) => (typeof value[key] === "number" ? (value[key] as number) : 0);
+        const lost = { turns: count("turns"), left: count("left_out"), restarted: t.restarted === true };
+        upsert(t, "note", `lost:${str(value.task_id) ?? env.seq}`, env, { text: lostWords(lost, "The agent", false), lost });
+      }
       // Piece 34: the agent took a message in the middle of its work; it stands where it was read.
       if (e.name === "steer_delivered") {
         const key = str(value.message_id) ?? `seq${env.seq}`;
@@ -512,6 +527,7 @@ export function apply(t: Transcript, env: Envelope): boolean {
           text: "Nobody answered in time, so the agent took it as a no and went on.",
         });
       }
+      // M1A-018c: the agent asked something Laelaps could not read; its step got a no.
       if (e.name === "agent_request_unreadable") {
         upsert(t, "note", `unreadable:${env.seq}`, env, {
           text: `The agent asked a question Laelaps couldn't read, so that step was refused: ${str(value.error) ?? "unknown error"}`,
@@ -530,6 +546,19 @@ export function apply(t: Transcript, env: Envelope): boolean {
       break;
   }
   return true;
+}
+
+/** What it means that the agent lost the conversation, and what the person can do. `files`: its files
+ * are kept by backups (a cloud copy with a repo), so with a computer that started anew they are the
+ * newest backup's. Only what the events show is said. */
+export function lostWords(lost: NonNullable<Item["lost"]>, agent: string, files: boolean): string {
+  const { turns, left } = lost;
+  const some = (n: number) => (n === 1 ? "message" : `${n} messages`);
+  const back =
+    turns === 0 ? `${agent} lost this conversation and starts again from your message.`
+    : left > 0 ? `${agent} lost this conversation and goes on from a note of your last ${some(turns)}. The ${some(left)} before ${left === 1 ? "is" : "are"} not in it, so say again what still matters.`
+    : `${agent} lost this conversation and goes on from a note of all that was said.`;
+  return files && lost.restarted ? `${back} Its files come from the newest backup: look through the changed files, and ask for anything that is missing.` : back;
 }
 
 // ---- what a person reads (standard §6 Transcript) ------------------------------------------------

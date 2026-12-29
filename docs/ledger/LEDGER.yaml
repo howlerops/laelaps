@@ -11709,3 +11709,24 @@ items:
       - 'cd ui && nsh test tests/send-now.test.ts'
       - 'bash ui/e2e/run.sh'
     evidence: 'CI of the pull request; teumi_picks run against Teumi main at 5b611cf on Dec 29'
+
+  - id: TASK-004
+    title: 'A task says when the agent lost the conversation and its files came back from a backup'
+    milestone: M7
+    phase: P4
+    lane: ui
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [TASK-003]
+    paths:
+      - 'ui/transcript.ts'
+      - 'ui/components/Transcript.tsx'
+      - 'ui/screens/Session.tsx'
+      - 'ui/tests/lost.test.ts'
+    acceptance:
+      - 'message_resent is one line per message: how much of the conversation the agent has back, and what the person can do'
+      - 'The files are named only in a cloud copy with a repo whose computer started anew and has ended no turn since'
+    verify:
+      - 'cd ui && nsh test tests/lost.test.ts'
+    evidence: 'CI of the pull request'
