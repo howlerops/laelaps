@@ -36,6 +36,10 @@
     "times": {
       "description": "Show ages (\"4m\") or clock times.",
       "enum": ["relative", "absolute"]
+    },
+    "view": {
+      "description": "How much is on the screen: everything (full), or the ideas and what waits for you, with the rest one press away (focused). It changes what shows, never what you may do.",
+      "enum": ["full", "focused"]
     }
   },
   "$defs": {
