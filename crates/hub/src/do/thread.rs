@@ -455,6 +455,11 @@ impl Thread {
                 return;
             }
         };
+        if let Err(error) =
+            crate::attachments::routes::delete_thread_apps(&self.env, &org_id, thread_id).await
+        {
+            worker::console_error!("thread {thread_id}: delete: apps: {}", error.body());
+        }
         let ids: Vec<String> = purged
             .into_iter()
             .filter(|(org, _)| *org == org_id)

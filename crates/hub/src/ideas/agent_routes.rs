@@ -14,6 +14,7 @@ use worker::{Env, Headers, Method, RequestInit};
 
 use super::{SWITCH_VAR, agent, enabled};
 use crate::a2a::forward::{A2A_BINDING, DEV_FIXTURES_HEADER, FLEET_HEADER};
+use crate::apps;
 use crate::auth::dev_fixtures_enabled;
 use crate::db::d1::D1;
 use crate::machines::routes::{database, respond};
@@ -30,12 +31,17 @@ fn failed(error: impl std::fmt::Display) -> worker::Error {
 }
 
 /// The hub's end: `{org_id, thread_id}` answers `{tools}`, and with `name` and `arguments` the MCP
-/// result of the call. `None` when the task is about no idea, or this hub has ideas off.
+/// result of the call. `None` when the task has no tool here: it is about no idea, or this hub has ideas
+/// off, and it runs in no cloud workspace, where it can show an app (`apps::tools`).
 pub async fn ask(env: &Env, ask: &Value) -> worker::Result<Option<Value>> {
     let database = env.d1("DB")?;
     let thread_id = ask["thread_id"].as_str().unwrap_or_default();
-    let has = agent::has_idea(&D1::new(&database), thread_id).await;
-    if !has.map_err(failed)? {
+    let db = D1::new(&database);
+    let has = agent::has_idea(&db, thread_id).await.map_err(failed)?
+        || apps::tools::in_cloud(&db, thread_id)
+            .await
+            .map_err(failed)?;
+    if !has {
         return Ok(None);
     }
     let headers = Headers::new();
@@ -82,9 +88,11 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
             )
         };
         let var = env.var(SWITCH_VAR).ok().map(|var| var.to_string());
-        if !is(FLEET_HEADER) || !enabled(var.as_deref(), is(DEV_FIXTURES_HEADER)) {
-            return Err(ApiError::not_found("no such route"));
+        let none = || ApiError::not_found("no such route");
+        if !is(FLEET_HEADER) {
+            return Err(none());
         }
+        let ideas = enabled(var.as_deref(), is(DEV_FIXTURES_HEADER));
         let bytes = axum::body::to_bytes(req.into_body(), fleet_mcp::server::MAX_BODY_BYTES)
             .await
             .map_err(|_| ApiError::invalid_request("the call is too large"))?;
@@ -93,6 +101,13 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
         let field = |name: &str| ask[name].as_str().unwrap_or_default();
         let database = database(&env)?;
         let db = D1::new(&database);
+        let about = agent::has_idea(&db, field("thread_id")).await;
+        if !about.map_err(super::failed)? {
+            return apps::routes::tool(&env, &ask).await?.ok_or_else(none);
+        }
+        if !ideas {
+            return Err(none());
+        }
         let grant = agent::grant(&db, field("org_id"), field("thread_id")).await;
         let Some(name) = ask["name"].as_str() else {
             // The tools of an idea that is gone are gone too.

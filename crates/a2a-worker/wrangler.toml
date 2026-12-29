@@ -21,6 +21,8 @@ preview_urls = false
 [vars]
 # Where the sketch Worker (crates/sketch-worker) opens the sketches of ideas; a local run has its own.
 SKETCH_URL = "http://localhost:8799"
+# Where the app a task shows opens (APP-003): the app Worker (crates/app-worker).
+APP_URL = "http://localhost:8798"
 
 # The clock of the recordings that are being turned into text (TALK-003, crates/hub/src/ideas/readings.rs):
 # it asks the reader again for one that it has gone quiet about, and ends the uploads that nobody goes on
@@ -124,6 +126,9 @@ SHARED_CONTEXT = "1"
 KNOWLEDGE_OPS_URL = "https://knowledge-ops.fly.dev"
 # Where a sketch opens (IDEA-026): the sketch Worker's own address, never one under the app's domain.
 SKETCH_URL = "https://laelaps-sketch.jacobbeck-dev.workers.dev"
+# Where the app a task shows opens (APP-003): the app Worker's own address, for the same reason. Without
+# it no task has the tool that shows one.
+APP_URL = "https://laelaps-app.jacobbeck-dev.workers.dev"
 # The reader of recordings (TALK-003, deploy/fly/talks). Without the secret TALKS_KEY, the same one the
 # reader has, the app offers nothing of it.
 TALKS_URL = "https://laelaps-talks.fly.dev"

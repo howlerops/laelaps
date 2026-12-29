@@ -1,0 +1,197 @@
+//! The routes of apps (wasm32 only), all served by the A2A Worker: `/v1/…` for people, forwarded by the
+//! hub, and `/internal/apps/…` for the app Worker (crates/app-worker), which the hub does not forward.
+
+use axum::{
+    Router,
+    body::Body,
+    extract::{Path, Request, State},
+    http::{HeaderMap, StatusCode, header},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use serde_json::{Value, json};
+use worker::Env;
+
+use super::folder::Shell;
+use super::{ADDRESS_VAR, tools, views};
+use crate::a2a::forward::DEV_FIXTURES_HEADER;
+use crate::attachments::routes::bucket;
+use crate::auth::{Principal, authenticate, dev_fixtures_enabled};
+use crate::db::d1::D1;
+use crate::machines::routes::{database, respond};
+use crate::threads::ApiError;
+use crate::worker::AppState;
+use crate::workspace_do::binding::WorkspaceDoBinding;
+use crate::workspace_do::credential::workspace_object;
+use crate::workspace_do::{ExecRequest, WorkspaceControl};
+
+pub fn app_routes() -> Router<AppState> {
+    Router::new()
+        .route("/v1/threads/{thread_id}/apps", get(list))
+        .route("/v1/apps/{view_id}/open", post(open))
+        .route("/internal/apps/enter/{ticket}", post(enter))
+        .route("/internal/apps/visit/{view_id}/{visit}", post(visit))
+        .route("/internal/apps/file/{frame}", get(file))
+        .route("/internal/apps/file/{frame}/{*path}", get(file))
+}
+
+fn now_ms() -> i64 {
+    i64::try_from(worker::Date::now().as_millis()).unwrap_or(i64::MAX)
+}
+
+fn address(env: &Env) -> Option<String> {
+    let address = env.var(ADDRESS_VAR).ok()?.to_string();
+    Some(address.trim().to_owned()).filter(|address| !address.is_empty())
+}
+
+async fn person(db: &D1<'_>, headers: &HeaderMap) -> Result<Principal, ApiError> {
+    let header = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
+    let dev = dev_fixtures_enabled(header(DEV_FIXTURES_HEADER));
+    authenticate(db, header(header::AUTHORIZATION.as_str()), dev).await
+}
+
+#[worker::send]
+async fn list(
+    State(env): State<AppState>,
+    Path(thread_id): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let result = async {
+        let database = database(&env)?;
+        let db = D1::new(&database);
+        let caller = person(&db, &headers).await?;
+        views::list(&db, &caller, &thread_id).await
+    }
+    .await;
+    respond(result, StatusCode::OK)
+}
+
+#[worker::send]
+async fn open(
+    State(env): State<AppState>,
+    Path(view_id): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let result = async {
+        let database = database(&env)?;
+        let db = D1::new(&database);
+        let caller = person(&db, &headers).await?;
+        let address = address(&env).ok_or_else(|| {
+            ApiError::new(409, "no_app_address", "this hub has no address for apps")
+        })?;
+        views::open(&db, &caller, &view_id, &address, now_ms()).await
+    }
+    .await;
+    respond(result, StatusCode::CREATED)
+}
+
+fn closed() -> ApiError {
+    ApiError::not_found("this opens nothing")
+}
+
+#[worker::send]
+async fn enter(State(env): State<AppState>, Path(ticket): Path<String>) -> Response {
+    let result = async {
+        let database = database(&env)?;
+        views::enter(&D1::new(&database), &ticket, now_ms())
+            .await?
+            .ok_or_else(closed)
+    }
+    .await;
+    respond(result, StatusCode::OK)
+}
+
+#[worker::send]
+async fn visit(
+    State(env): State<AppState>,
+    Path((view_id, visit)): Path<(String, String)>,
+) -> Response {
+    let result = async {
+        let database = database(&env)?;
+        views::visit(&D1::new(&database), &view_id, &visit, now_ms())
+            .await?
+            .ok_or_else(closed)
+    }
+    .await;
+    respond(result, StatusCode::OK)
+}
+
+#[worker::send]
+async fn file(State(env): State<AppState>, Path(at): Path<Vec<String>>, _req: Request) -> Response {
+    let result = async {
+        let database = database(&env)?;
+        let (frame, path) = (
+            at.first().map(String::as_str).unwrap_or_default(),
+            at.get(1).map(String::as_str).unwrap_or_default(),
+        );
+        views::file(&D1::new(&database), &bucket(&env)?, frame, path, now_ms())
+            .await?
+            .ok_or_else(closed)
+    }
+    .await;
+    match result {
+        Ok((bytes, kind)) => ([(header::CONTENT_TYPE, kind)], Body::from(bytes)).into_response(),
+        Err(error) => crate::auth::routes::error_response(&error),
+    }
+}
+
+/// The agent's shell in its workspace. A call wakes nothing: the agent that asks is running there.
+struct Workspace<'a>(WorkspaceDoBinding<'a>);
+
+impl Shell for Workspace<'_> {
+    async fn run(&self, script: &str, args: &[&str]) -> Result<(i32, String), ApiError> {
+        // As the agent's own user (images/workspace/Dockerfile): `runner`, who this starts as, has the
+        // machine's credential. sudo drops the environment too.
+        let cmd = [
+            "sudo", "-n", "-H", "-u", "harness", "--", "sh", "-c", script, "sh",
+        ];
+        let cmd = cmd
+            .iter()
+            .chain(args)
+            .map(|arg| (*arg).to_owned())
+            .collect();
+        let answer = self
+            .0
+            .exec(ExecRequest {
+                cmd,
+                env: None,
+                cwd: None,
+            })
+            .await
+            .map_err(|error| ApiError::internal(format!("apps: the workspace: {error}")))?;
+        Ok((answer.exit_code, answer.stdout))
+    }
+}
+
+/// The A2A Worker's end of the agent's tool (`ideas::agent_routes`): `{tools}`, or the result of a call;
+/// `None` when this hub shows no apps.
+pub async fn tool(env: &Env, ask: &Value) -> Result<Option<Value>, ApiError> {
+    if address(env).is_none() {
+        return Ok(None);
+    }
+    let field = |name: &str| ask[name].as_str().unwrap_or_default();
+    let database = database(env)?;
+    let db = D1::new(&database);
+    let grant = tools::grant(&db, field("org_id"), field("thread_id")).await;
+    let Some(name) = ask["name"].as_str() else {
+        return grant.map(|_| Some(json!({ "tools": tools::definitions() })));
+    };
+    let answer = match &grant {
+        Ok(grant) => {
+            let object = workspace_object(&grant.person.org_id, &grant.workspace_id);
+            let shell = Workspace(WorkspaceDoBinding::new(env, &object));
+            let agent = Some(field("agent")).filter(|agent| !agent.is_empty());
+            let call = (name, &ask["arguments"], agent);
+            tools::call(&db, &bucket(env)?, &shell, grant, call, now_ms()).await
+        }
+        Err(error) => Err(error.clone()),
+    };
+    let (words, is_error) = match answer {
+        Ok(Some(words)) => (words, false),
+        Ok(None) => return Err(ApiError::not_found(format!("no tool named {name}"))),
+        Err(error) => (format!("{}: {}", error.code, error.message), true),
+    };
+    Ok(Some(
+        json!({ "content": [{ "type": "text", "text": words }], "isError": is_error }),
+    ))
+}

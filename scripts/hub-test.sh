@@ -56,6 +56,12 @@ a2a_scratch_created=0
 SKETCH_DIR=$(cd "$HUB_DIR/../sketch-worker" && pwd)
 sketch_scratch_created=0
 [[ -e $SKETCH_DIR/.wrangler ]] || sketch_scratch_created=1
+# APP-003: the apps test has the app Worker beside the hub in the same way.
+if [[ $name == apps ]]; then
+  SKETCH_DIR=$(cd "$HUB_DIR/../app-worker" && pwd)
+  sketch_scratch_created=0
+  [[ -e $SKETCH_DIR/.wrangler ]] || sketch_scratch_created=1
+fi
 SKETCH_PID=""
 
 stop_wrangler() {
@@ -215,22 +221,22 @@ esac
 
 # IDEA-026: the sketch Worker, for the ideas test. It has an address of its own, so it is a session of
 # its own; wrangler connects its A2A binding to the A2A Worker of the session above.
-if [[ $name == ideas && $HUB_DEV_FIXTURES == 1 ]]; then
+if [[ ( $name == ideas || $name == apps ) && $HUB_DEV_FIXTURES == 1 ]]; then
   SKETCH_PORT=$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
   export SKETCH_TEST_URL=http://127.0.0.1:$SKETCH_PORT
-  echo "== wrangler dev (the sketch Worker) on port $SKETCH_PORT"
+  echo "== wrangler dev (the ${SKETCH_DIR##*/}) on port $SKETCH_PORT"
   (cd "$SKETCH_DIR" && exec env HUB_WASM_TARGET_DIR="$WASM_TARGET_DIR" HUB_STRIP_BIN="$STRIP_BIN" setsid wrangler dev \
     -c wrangler.toml --local --inspector-port 0 --ip 127.0.0.1 --port "$SKETCH_PORT" --persist-to "$STATE/sketch" \
     --var DEV_FIXTURES:1 --show-interactive-dev-session=false) >"$STATE/sketch.log" 2>&1 </dev/null &
   SKETCH_PID=$!
   # Ready = it answers a link that opens nothing, which it asks the A2A Worker about.
   for i in $(seq 1 240); do
-    kill -0 "$SKETCH_PID" 2>/dev/null || fail "the sketch Worker exited early"
+    kill -0 "$SKETCH_PID" 2>/dev/null || fail "the ${SKETCH_DIR##*/} exited early"
     code=$(curl -s --max-time 2 -o /dev/null -w '%{http_code}' "$SKETCH_TEST_URL/00000000000000000000000000000000" || true)
     [[ $code == 404 ]] && break
     sleep 1
   done
-  [[ $code == 404 ]] || fail "the sketch Worker is not ready after 240s (it answered $code)"
+  [[ $code == 404 ]] || fail "the ${SKETCH_DIR##*/} is not ready after 240s (it answered $code)"
 fi
 
 # M5C-002: a test that writes $HUB_RESTART_REQUEST gets wrangler stopped and started again (same
