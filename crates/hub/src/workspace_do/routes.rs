@@ -457,6 +457,11 @@ async fn workspaces(State(env): State<AppState>, req: Request) -> Response {
                 .await?,
             );
         }
+        // APP-001: the brief of an idea that its task builds.
+        let build = crate::ideas::builds::named(body.get("build"))?;
+        if let Some((idea, number)) = &build {
+            crate::ideas::builds::waiting(&db, &caller, idea, *number).await?;
+        }
         let workspace_id = crate::auth::token::new_id("ws")?;
         let object =
             crate::workspace_do::credential::workspace_object(&caller.org_id, &workspace_id);
@@ -489,6 +494,21 @@ async fn workspaces(State(env): State<AppState>, req: Request) -> Response {
             logins,
         )
         .await?;
+        if let Some((idea, number)) = &build {
+            let repos = body.get("repos").and_then(Value::as_array);
+            let repos: Vec<&str> = repos
+                .into_iter()
+                .flatten()
+                .filter_map(|repo| repo["repo"].as_str())
+                .collect();
+            let at = (idea.as_str(), *number);
+            // The workspace is there: its task starts whatever becomes of this.
+            if let Err(error) =
+                crate::ideas::builds::started(&db, &caller, at, &workspace_id, &repos).await
+            {
+                worker::console_error!("a brief did not learn its task: {}", error.message);
+            }
+        }
         let created =
             launch_started(&db, &env, &caller, &workspace_id, created, &headers, ctx).await;
         Ok((created.status(), created.to_json()))

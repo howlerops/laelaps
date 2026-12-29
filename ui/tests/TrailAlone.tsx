@@ -10,6 +10,7 @@ const step = (key: Step["key"], late = false): Step => ({ key, text: `The step $
 function Alone() {
   const shown = signal<Step | null>(null);
   const live = signal(true);
+  const note = signal("");
   const ready = signal(0);
   const press = (label: string, run: () => void) => <Button testID={label} size="sm" label={label} onPress={run} />;
   return (
@@ -25,7 +26,7 @@ function Alone() {
         })}
       </View>
       <If when={shown()}>
-        <StepLine step={shown()!} now={5000} live={live()} busy={false} onRetry={() => {}} />
+        <StepLine step={shown()!} now={5000} live={live()} busy={false} note={note()} onRetry={() => note.set("It couldn't be woken.")} />
       </If>
       <If when={ready() > 0}>
         <GettingReady awake={ready() > 1} connected={ready() > 2} agent="Teumi" />

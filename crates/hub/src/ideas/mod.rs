@@ -16,6 +16,7 @@
 //!   said in it can be heard again ([`moments`]).
 //! - A task about an idea has tools of its own to work on that one idea ([`agent`]).
 //! - An agent shows it as clickable web pages, on an address of their own ([`sketches`]).
+//! - Building one starts a task from a numbered brief of it ([`builds`]).
 //! - A side thought is an idea of its own that belongs to the one it went off from ([`detours`]).
 //! - An idea belongs to an org: `viewer` reads, `member` and up write, each with the same rights
 //!   over every idea. Another org's idea is `404`.
@@ -36,6 +37,9 @@ pub mod agent;
 #[cfg(target_arch = "wasm32")]
 pub mod agent_routes;
 pub mod ask;
+pub mod builds;
+#[cfg(test)]
+mod builds_tests;
 pub mod cloud;
 #[cfg(test)]
 mod cloud_tests;

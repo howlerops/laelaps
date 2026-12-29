@@ -273,6 +273,7 @@ impl Embedded {
         if self.permission_mode != PermissionMode::Default {
             config.initial_mode = Some(self.permission_mode.as_str().to_owned());
         }
+        config.allowed_modes = self.permission_mode.allows();
         let (home, mcp_cwd) = (self.home.clone(), spec.cwd.clone());
         config.mcp_provider = Some(McpProvider::new(move |_thread, caps| {
             harness::local_mcp_servers(&home, &mcp_cwd, caps, &harness::mcp::process_env())

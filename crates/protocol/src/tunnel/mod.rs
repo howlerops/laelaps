@@ -19,7 +19,9 @@ mod types;
 
 use std::fmt;
 
-pub use command::{Command, KNOWN_COMMAND_KINDS, ParsedCommand, parse_command_frame};
+pub use command::{
+    Command, KNOWN_COMMAND_KINDS, ParsedCommand, SessionConfigChange, parse_command_frame,
+};
 pub use dedupe::{DedupeWindow, Disposition, EVENT_ID_TTL_MS, IDEMPOTENCY_KEY_TTL_MS};
 pub use frame::{
     AUDIT_ACTIONS, AnswerStatus, Capabilities, CloseCode, CommandErrorCode, ConnectFrom,
@@ -27,7 +29,7 @@ pub use frame::{
     parse_frame,
 };
 pub use seq::{ACK_BATCH, Receiver, Sender, Verdict};
-pub use types::{Actor, ActorKind, ContentPart, Outcome, Workspace};
+pub use types::{Actor, ActorKind, ContentPart, NOTE_MARK, Outcome, Workspace};
 
 /// Tunnel protocol version carried in `hello` / `welcome` (`proto`).
 pub const PROTO_VERSION: u32 = 1;

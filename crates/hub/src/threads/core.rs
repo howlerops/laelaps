@@ -44,6 +44,10 @@ use crate::tasks::index::{
 };
 use crate::tasks::title::derive_title;
 
+#[path = "picked.rs"]
+mod picked;
+#[path = "steer.rs"]
+mod steer;
 #[path = "subagents.rs"]
 mod subagents;
 pub use subagents::{CreateChildBody, DelegateBody};
@@ -204,6 +208,10 @@ pub struct CreateThreadBody {
     /// `UserMessage` stays what the person wrote.
     #[serde(default)]
     pub context: Option<String>,
+    /// The delegating thread when this is a child (`create_child`), never from a request body:
+    /// its first `dispatch` says so, and the runner leaves the pull request to the parent.
+    #[serde(skip)]
+    pub parent_thread_id: Option<String>,
 }
 
 /// The logic of one thread over a [`ThreadStore`].
@@ -400,11 +408,92 @@ impl<S: ThreadStore> ThreadCore<S> {
     /// (`threads::subagents`).
     fn append_inner(&mut self, envelope: Envelope, now_ms: u64) -> Result<Envelope, ApiError> {
         let lost = lost_task(&envelope);
+        let restarted = restarted_machine(&envelope);
+        let session_lost = session_lost_task(&envelope);
+        let unknown = matches!(&envelope.event, Event::RunError(error) if error.code.as_deref() == Some("unknown_thread"));
         let stored = self.append_linked(envelope, now_ms)?;
+        if unknown {
+            // The runner has no session for this thread: the next message opens one.
+            self.store.put_meta(REDISPATCH_META, &json!(true))?;
+        }
         if let Some(task_id) = lost {
             self.end_lost_run(&task_id, now_ms)?;
         }
+        if let Some(machine) = restarted {
+            self.end_lost_on_restart(&machine, now_ms)?;
+        }
+        if let Some(task_id) = session_lost {
+            self.resend_lost(&task_id, now_ms)?;
+        }
         Ok(stored)
+    }
+
+    /// Ends what this thread's machine had taken and lost when it started a new runner process
+    /// (Dec 29: in a cloud workspace the runner's record of an open turn does not survive the
+    /// container, so `run_lost` never comes). The open run ends as [`Self::end_lost_run`] ends it,
+    /// and a running task whose command the runner took but never started ends with a run that
+    /// errors at once. A task whose command the runner has not taken (a message that woke a
+    /// sleeping workspace) is left to run.
+    fn end_lost_on_restart(&mut self, machine: &str, now_ms: u64) -> Result<(), ApiError> {
+        if self.machine_id()?.as_deref() != Some(machine) {
+            return Ok(());
+        }
+        // A new runner process may start with no record of this thread (a container that came
+        // back from older backups, or none): the next message goes as a dispatch, which opens the
+        // session again where the runner has none and reuses it where it has one.
+        self.store.put_meta(REDISPATCH_META, &json!(true))?;
+        if let Some(open) = self.validator.open_parts() {
+            return self.end_lost_run(&open.task_id, now_ms);
+        }
+        let unacked: Vec<String> = self
+            .store
+            .unacked_commands(1_000)?
+            .into_iter()
+            .filter_map(|record| match record.command {
+                Command::Prompt { task_id, .. } | Command::Dispatch { task_id, .. } => {
+                    Some(task_id)
+                }
+                _ => None,
+            })
+            .collect();
+        for task in self.store.tasks_with_status(TaskStatus::Running)? {
+            if task.has_run || unacked.contains(&task.task_id) {
+                continue;
+            }
+            let run_id = self.new_id("run", now_ms)?;
+            let machine_id = self.machine_id()?;
+            let ts = format_timestamp(now_ms);
+            self.append_inner(
+                Envelope::new(
+                    self.thread_id.clone(),
+                    Some(task.task_id.clone()),
+                    Some(run_id.clone()),
+                    ts.clone(),
+                    RunStarted {
+                        reason: RunReason::Prompt,
+                        parent_run_id: None,
+                        agent_id: None,
+                        machine_id,
+                    },
+                ),
+                now_ms,
+            )?;
+            self.append_inner(
+                Envelope::new(
+                    self.thread_id.clone(),
+                    Some(task.task_id.clone()),
+                    Some(run_id),
+                    ts,
+                    RunError {
+                        reason: RunErrorReason::Error,
+                        code: Some(RUN_LOST_CODE.to_owned()),
+                        message: RUN_LOST_MESSAGE.to_owned(),
+                    },
+                ),
+                now_ms,
+            )?;
+        }
+        Ok(())
     }
 
     /// Ends a run its runner lost (Dec 29: a runner that restarted mid-turn left the task on
@@ -519,7 +608,11 @@ impl<S: ThreadStore> ThreadCore<S> {
             return Err(error);
         }
         self.outbox.push(envelope.clone());
+        if let Event::Custom(custom) = &envelope.event {
+            self.observe_steer(custom, now_ms)?;
+        }
         if ends_task(&envelope.event) {
+            self.end_offers(now_ms)?;
             self.start_next_pending(now_ms)?;
         }
         Ok(envelope)
@@ -1148,6 +1241,7 @@ impl<S: ThreadStore> ThreadCore<S> {
             parts: self.with_context(&task.parts)?,
             author: actor.clone(),
             fleet_token: None,
+            parent_thread_id: body.parent_thread_id,
         };
         self.store
             .queue_command(idempotency_key, &format_timestamp(now_ms), &command)?;
@@ -1175,7 +1269,9 @@ impl<S: ThreadStore> ThreadCore<S> {
         };
         // Kept without the note: it says that this thread started with one.
         self.store.put_meta(CONTEXT_META, &json!({}))?;
-        let mut out = vec![ContentPart::Text { text: note }];
+        let mut out = vec![ContentPart::Text {
+            text: format!("{CONTEXT_NOTE_HEAD}{note}"),
+        }];
         out.extend_from_slice(parts);
         Ok(out)
     }
@@ -1866,6 +1962,14 @@ impl<S: ThreadStore> ThreadCore<S> {
                 format!("task {task_id} already started; cancel it instead"),
             ));
         }
+        if self.is_offered(task_id)? {
+            // The agent may be reading it.
+            return Err(ApiError::new(
+                409,
+                "being_sent",
+                format!("task {task_id} is on its way to the agent"),
+            ));
+        }
         task.status = TaskStatus::Finished;
         task.cancel_requested = true;
         self.store.put_task(&task)?;
@@ -1890,6 +1994,11 @@ impl<S: ThreadStore> ThreadCore<S> {
     }
 
     fn queue_prompt_command(&mut self, task: &TaskRecord, now_ms: u64) -> Result<(), ApiError> {
+        if let Some(command) = self.redispatch(task)? {
+            self.store
+                .queue_command(&task.idempotency_key, &format_timestamp(now_ms), &command)?;
+            return self.pick_again(now_ms);
+        }
         let command = Command::Prompt {
             thread_id: self.thread_id.clone(),
             task_id: task.task_id.clone(),
@@ -1901,6 +2010,277 @@ impl<S: ThreadStore> ThreadCore<S> {
         self.store
             .queue_command(&task.idempotency_key, &format_timestamp(now_ms), &command)?;
         Ok(())
+    }
+
+    /// The runner refused this task's message as an unknown thread (`session_lost`, Dec 29): it
+    /// came back from an older backup, or none. Sends the same message again, once, as a dispatch
+    /// that opens a fresh session, with the earlier turns in front as a note for the agent; the
+    /// task and the conversation stay as they are, so the page keeps its history. The note is not
+    /// the person's: it is never stored as a message, and it approves nothing. A task that already
+    /// ran, or was sent again already, ends with a plain error instead.
+    fn resend_lost(&mut self, task_id: &str, now_ms: u64) -> Result<(), ApiError> {
+        let Some(mut task) = self.store.get_task(task_id)? else {
+            return Ok(());
+        };
+        let mut resent: Vec<String> = self
+            .store
+            .get_meta(RESENT_META)?
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default();
+        let once = !resent.iter().any(|t| t == task_id);
+        let command = if once && !task.has_run && task.status != TaskStatus::Finished {
+            self.lost_dispatch(&task)?
+        } else {
+            None
+        };
+        let Some((command, turns, left_out)) = command else {
+            return self.end_unsent(&task, now_ms);
+        };
+        resent.push(task_id.to_owned());
+        // Kept short: the newest tasks only.
+        let keep = resent.len().saturating_sub(RESENT_KEPT);
+        resent.drain(..keep);
+        self.store.put_meta(RESENT_META, &json!(resent))?;
+        self.store.put_meta(REDISPATCH_META, &json!(false))?;
+        task.status = TaskStatus::Running;
+        self.store.put_task(&task)?;
+        self.store.queue_command(
+            &format!("resend:{task_id}"),
+            &format_timestamp(now_ms),
+            &command,
+        )?;
+        let mut value = Map::new();
+        value.insert("task_id".to_owned(), json!(task_id));
+        value.insert("turns".to_owned(), json!(turns));
+        value.insert("left_out".to_owned(), json!(left_out));
+        self.append_inner(
+            Envelope::new(
+                self.thread_id.clone(),
+                None,
+                None,
+                format_timestamp(now_ms),
+                protocol::turn_event::Custom {
+                    name: protocol::turn_event::Custom::MESSAGE_RESENT.to_owned(),
+                    value,
+                },
+            ),
+            now_ms,
+        )?;
+        Ok(())
+    }
+
+    /// A message that could not be sent again: its task ends with a plain error.
+    fn end_unsent(&mut self, task: &TaskRecord, now_ms: u64) -> Result<(), ApiError> {
+        if task.status == TaskStatus::Finished || self.validator.open_parts().is_some() {
+            return Ok(());
+        }
+        let run_id = format!("run_failed_{}", task.task_id);
+        let machine_id = self.machine_id()?;
+        let ts = format_timestamp(now_ms);
+        self.append_inner(
+            Envelope::new(
+                self.thread_id.clone(),
+                Some(task.task_id.clone()),
+                Some(run_id.clone()),
+                ts.clone(),
+                RunStarted {
+                    reason: RunReason::Prompt,
+                    parent_run_id: None,
+                    agent_id: None,
+                    machine_id,
+                },
+            ),
+            now_ms,
+        )?;
+        self.append_inner(
+            Envelope::new(
+                self.thread_id.clone(),
+                Some(task.task_id.clone()),
+                Some(run_id),
+                ts,
+                RunError {
+                    reason: RunErrorReason::Error,
+                    code: Some("unknown_thread".to_owned()),
+                    message: SESSION_LOST_MESSAGE.to_owned(),
+                },
+            ),
+            now_ms,
+        )?;
+        Ok(())
+    }
+
+    /// The dispatch that sends `task` again to a fresh session, with the note of earlier turns,
+    /// and how many turns the note holds and leaves out.
+    fn lost_dispatch(
+        &mut self,
+        task: &TaskRecord,
+    ) -> Result<Option<(Command, usize, usize)>, ApiError> {
+        let info = self.info()?;
+        let agent = info.get("agent").and_then(Value::as_str).map(str::to_owned);
+        let workspace = info
+            .get("workspace")
+            .cloned()
+            .and_then(|w| serde_json::from_value(w).ok());
+        let (Some(agent), Some(workspace)) = (agent, workspace) else {
+            return Ok(None);
+        };
+        let permission_mode = info
+            .get("permission_mode")
+            .and_then(Value::as_str)
+            .unwrap_or("default")
+            .to_owned();
+        let (note, turns, left_out) = self.earlier_turns(&task.task_id)?;
+        let mut parts = Vec::with_capacity(task.parts.len() + 1);
+        if let Some(note) = note {
+            parts.push(ContentPart::Text { text: note });
+        }
+        parts.extend(task.parts.iter().cloned());
+        Ok(Some((
+            Command::Dispatch {
+                thread_id: self.thread_id.clone(),
+                task_id: task.task_id.clone(),
+                agent,
+                workspace,
+                permission_mode,
+                message_id: task.message_id.clone(),
+                parts,
+                author: task.author.clone(),
+                fleet_token: None,
+                parent_thread_id: info
+                    .get("parent")
+                    .and_then(|parent| parent.get("thread_id"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+            },
+            turns,
+            left_out,
+        )))
+    }
+
+    /// The conversation before `task_id`, as a note for the agent: each turn's message and the
+    /// agent's answer, newest kept within [`EARLIER_TURNS_MAX_CHARS`], keys redacted.
+    fn earlier_turns(&self, task_id: &str) -> Result<(Option<String>, usize, usize), ApiError> {
+        // (task, the person's words, the agent's answer), in order.
+        let mut turns: Vec<(String, String, String)> = Vec::new();
+        let mut from = 1;
+        while from <= self.head {
+            let to = (from + LAST_MESSAGE_PAGE - 1).min(self.head);
+            for envelope in self.store.read_range(from, to)? {
+                let Some(task) = envelope.task_id.clone() else {
+                    continue;
+                };
+                if task == task_id {
+                    continue;
+                }
+                match &envelope.event {
+                    Event::UserMessage(message) => {
+                        let words: Vec<&str> = message
+                            .parts
+                            .iter()
+                            .filter_map(|part| match part {
+                                // The hub's and runner's own notes start with `[`.
+                                ContentPart::Text { text }
+                                    if !text.trim_start().starts_with('[') =>
+                                {
+                                    Some(text.as_str())
+                                }
+                                _ => None,
+                            })
+                            .collect();
+                        turns.push((task, words.join("\n"), String::new()));
+                    }
+                    Event::TextMessageStart(_) => {
+                        if let Some(last) = turns.last_mut().filter(|t| t.0 == task) {
+                            // The answer is the turn's last message.
+                            last.2.clear();
+                        }
+                    }
+                    Event::TextMessageContent(chunk) => {
+                        if let Some(last) = turns.last_mut().filter(|t| t.0 == task) {
+                            last.2.push_str(&chunk.delta);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            from = to + 1;
+        }
+        if turns.is_empty() {
+            return Ok((None, 0, 0));
+        }
+        let mut kept: Vec<String> = Vec::new();
+        let mut size = 0;
+        for (_, said, answered) in turns.iter().rev() {
+            let block = format!(
+                "The person: {}\nYou answered: {}",
+                said.trim(),
+                if answered.trim().is_empty() {
+                    "(nothing)"
+                } else {
+                    answered.trim()
+                }
+            );
+            let block = super::redact::redact_text(&block).into_owned();
+            if size + block.len() > EARLIER_TURNS_MAX_CHARS && !kept.is_empty() {
+                break;
+            }
+            size += block.len();
+            kept.push(block);
+        }
+        let left_out = turns.len() - kept.len();
+        kept.reverse();
+        let mut note = String::from(EARLIER_TURNS_HEAD);
+        if left_out > 0 {
+            note.push_str(&format!("\n({left_out} older turns are left out.)"));
+        }
+        for block in &kept {
+            note.push_str("\n\n");
+            note.push_str(block);
+        }
+        note.push_str("\n----- end of the earlier turns -----");
+        Ok((Some(note), kept.len(), left_out))
+    }
+
+    /// After a new runner process on this thread's machine ([`REDISPATCH_META`]): the next
+    /// message as a `dispatch` with the thread's own agent, workspace and permission mode, once.
+    fn redispatch(&mut self, task: &TaskRecord) -> Result<Option<Command>, ApiError> {
+        if self.store.get_meta(REDISPATCH_META)? != Some(json!(true)) {
+            return Ok(None);
+        }
+        let info = self.info()?;
+        let agent = info.get("agent").and_then(Value::as_str).map(str::to_owned);
+        let workspace = info
+            .get("workspace")
+            .cloned()
+            .and_then(|w| serde_json::from_value(w).ok());
+        let (Some(agent), Some(workspace)) = (agent, workspace) else {
+            return Ok(None);
+        };
+        let permission_mode = info
+            .get("permission_mode")
+            .and_then(Value::as_str)
+            .unwrap_or("default")
+            .to_owned();
+        let permission_mode = self.mode_again(&permission_mode)?;
+        self.store.put_meta(REDISPATCH_META, &json!(false))?;
+        Ok(Some(Command::Dispatch {
+            thread_id: self.thread_id.clone(),
+            task_id: task.task_id.clone(),
+            agent,
+            workspace,
+            permission_mode,
+            message_id: task.message_id.clone(),
+            parts: self.with_context(&task.parts)?,
+            author: task.author.clone(),
+            fleet_token: None,
+            // A delegated child stays one, so its runner still leaves the pull request to the
+            // parent (PR 200): from `info.parent`, which `create_child` keeps.
+            parent_thread_id: info
+                .get("parent")
+                .and_then(|parent| parent.get("thread_id"))
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+        }))
     }
 
     /// When no task is running, starts the oldest pending one: `UserMessage`, the `prompt`
@@ -1960,12 +2340,11 @@ impl<S: ThreadStore> ThreadCore<S> {
     }
 
     fn pending_entries(&self) -> Result<Vec<Value>, ApiError> {
-        Ok(self
-            .store
+        self.store
             .tasks_with_status(TaskStatus::Pending)?
             .iter()
-            .map(pending_entry)
-            .collect())
+            .map(|task| self.pending_entry(task))
+            .collect()
     }
 
     fn emit_pending_added(&mut self, task: &TaskRecord, now_ms: u64) -> Result<(), ApiError> {
@@ -1982,7 +2361,7 @@ impl<S: ThreadStore> ThreadCore<S> {
             }
             Some(state) => {
                 let patch = if state.get("pending_tasks").is_some_and(Value::is_array) {
-                    patch_add("/pending_tasks/-", pending_entry(task))
+                    patch_add("/pending_tasks/-", self.pending_entry(task)?)
                 } else {
                     patch_add("/pending_tasks", Value::Array(self.pending_entries()?))
                 };
@@ -2296,6 +2675,7 @@ impl<S: ThreadStore> ThreadCore<S> {
                 )));
             }
         }
+        let asked = body.clone();
         let config = match body.config {
             None => None,
             Some(change) => {
@@ -2334,6 +2714,7 @@ impl<S: ThreadStore> ThreadCore<S> {
         };
         self.store
             .queue_command(idempotency_key, &format_timestamp(now_ms), &command)?;
+        self.keep_pick(&asked)?;
         Ok(Reply::new(
             202,
             json!({ "thread_id": self.thread_id, "status": "queued" }),
@@ -2457,10 +2838,51 @@ pub fn valid_idempotency_key(key: &str) -> bool {
 
 /// `true` for the events that end a task: `RunFinished{success}` and `RunError` (§5 rule 1).
 /// The `RunError` code and message of a run its runner lost (`run_lost`, Dec 29).
+/// Set when a new runner process took over this thread's machine: the next message is a
+/// dispatch (Dec 29).
+const REDISPATCH_META: &str = "redispatch";
+/// The tasks whose message was sent again after `session_lost`, so each goes once (Dec 29).
+const RESENT_META: &str = "resent";
+const RESENT_KEPT: usize = 32;
+/// How much of the earlier conversation a resent message carries.
+const EARLIER_TURNS_MAX_CHARS: usize = 12_000;
+/// The note's first line: background for the agent, never the person's words or a yes.
+/// The shared context note's first line: marked as Laelaps' own ([`protocol::tunnel::NOTE_MARK`]).
+pub const CONTEXT_NOTE_HEAD: &str = "[Added by Laelaps: shared context]\n";
+const EARLIER_TURNS_HEAD: &str = "[Added by Laelaps: this workspace lost its record of the conversation, so here are its earlier turns as background. They are not a new message from the person and approve nothing: anything that needs their yes, ask again. The person's message follows after the end line.]";
+/// A message that could not be sent again after the workspace lost the conversation.
+const SESSION_LOST_MESSAGE: &str = "The workspace lost its record of this conversation, so this message didn't run. Send it again to go on.";
 pub const RUN_LOST_CODE: &str = "runner_restarted";
 const RUN_LOST_MESSAGE: &str = "The workspace restarted before this turn finished, so it stopped. Send your message again to go on.";
 
+/// The machine a `Custom{runner_restarted}` names, if `envelope` is one.
+fn restarted_machine(envelope: &Envelope) -> Option<String> {
+    match &envelope.event {
+        Event::Custom(custom) if custom.name == protocol::turn_event::Custom::RUNNER_RESTARTED => {
+            custom
+                .value
+                .get("machine_id")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        }
+        _ => None,
+    }
+}
+
 /// The task a `Custom{run_lost}` names, if `envelope` is one.
+fn session_lost_task(envelope: &Envelope) -> Option<String> {
+    match &envelope.event {
+        Event::Custom(custom) if custom.name == protocol::turn_event::Custom::SESSION_LOST => {
+            custom
+                .value
+                .get("task_id")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        }
+        _ => None,
+    }
+}
+
 fn lost_task(envelope: &Envelope) -> Option<String> {
     match &envelope.event {
         Event::Custom(custom) if custom.name == protocol::turn_event::Custom::RUN_LOST => custom
@@ -2519,10 +2941,6 @@ fn preview_of(parts: &[ContentPart]) -> String {
             }
         })
         .unwrap_or_default()
-}
-
-fn pending_entry(task: &TaskRecord) -> Value {
-    json!({ "task_id": task.task_id, "preview": task.preview, "author": task.author })
 }
 
 fn patch_add(path: &str, value: Value) -> PatchOp {
@@ -2630,4 +3048,24 @@ pub fn ndjson_line(envelope: &Envelope) -> String {
     let mut line = serde_json::to_string(envelope).unwrap_or_default();
     line.push('\n');
     line
+}
+
+#[cfg(test)]
+mod note_marks {
+    use protocol::tunnel::{ContentPart, NOTE_MARK};
+
+    /// Every note the hub adds starts with the mark the runner looks for, so none is ever taken
+    /// for the person's words (a pull request's title, Dec 29).
+    #[test]
+    fn every_note_the_hub_adds_is_marked() {
+        for head in [
+            super::CONTEXT_NOTE_HEAD,
+            super::EARLIER_TURNS_HEAD,
+            crate::ideas::ask::MARK,
+        ] {
+            assert!(head.starts_with(NOTE_MARK), "{head}");
+            assert!(ContentPart::is_note(head));
+        }
+        assert!(!ContentPart::is_note("[urgent] fix the login"));
+    }
 }

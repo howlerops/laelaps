@@ -24,6 +24,7 @@ import { type Draft, Editor, StartedWith, taskContext, TaskSuggestions } from ".
 import { copyName, mayCopy, openCopy, openTaskLike } from "./draft";
 import { AttachButtons, FileChips } from "./Files";
 import { ModFooter, ModHeaderActions } from "./Mods";
+import { Picks } from "./Picks";
 
 const join = (...parts: (string | undefined | false | null)[]) => parts.filter(Boolean).join(" ");
 
@@ -140,17 +141,37 @@ export function Session(props: { id: string }) {
 
   // ---- sending --------------------------------------------------------------------------------
   const files = attachments();
+  /** The message the note under the box speaks of, until the conversation shows it. */
+  const noted = signal("");
+  effect(() => {
+    const id = noted();
+    if (id && model().items.some((item) => item.kind === "user" && item.key === id)) {
+      untracked(() => {
+        noted.set("");
+        sendNote.set("");
+      });
+    }
+  });
   const post = async (parts: unknown[], preview: string) => {
     // Into the outbox first: the message survives going offline and a restart, and every retry
     // carries the same Idempotency-Key.
-    const entry = await enqueue(props.id, { task_id: newId("tk"), message_id: newId("msg"), parts }, preview);
+    const message = newId("msg");
+    const entry = await enqueue(props.id, { task_id: newId("tk"), message_id: message, parts, now: can("steers") && online() }, preview);
+    noted.set("");
     sendNote.set("Sending…");
-    const outcome = (await flushOutbox()).get(entry.key);
+    // One that was already going when this was queued did not have it.
+    const outcome = (await flushOutbox()).get(entry.key) ?? (await flushOutbox()).get(entry.key);
     if (outcome?.state === "sent") {
       const reply = outcome.reply;
-      sendNote.set(reply?.status === "pending" ? `Queued (${reply.position ?? 1} ahead).` : "Sent.");
+      // Over once the conversation shows the message, which may be before this line.
+      noted.set(message);
+      // One on its way to the agent, or waiting, has a line of its own above the box.
+      sendNote.set(reply?.sending ? "" : reply?.status === "pending" ? `Queued (${reply.position ?? 1} ahead).` : "Sent.");
     } else if (outcome?.state === "failed") sendNote.set(`That didn't go through (${outcome.status}).`);
-    else sendNote.set("Waiting to send. It goes as soon as you are back online.");
+    else {
+      noted.set(message);
+      sendNote.set("Waiting to send. It goes as soon as you are back online.");
+    }
   };
   const send = async () => {
     const text = draft().trim();
@@ -257,6 +278,22 @@ export function Session(props: { id: string }) {
       }
     }
   };
+  /** A waiting message goes to the agent now, in the middle of its work. */
+  const sendNow = async (taskId: string) => {
+    sendNote.set("");
+    try {
+      await request("POST", path(`/pending/${encodeURIComponent(taskId)}/now`), { key: true });
+    } catch (error) {
+      const status = error instanceof ApiError ? error.status : 0;
+      // Started, or gone, by now: the queue the hub sends next shows it.
+      if (status === 404 || (status === 409 && (error as ApiError).code === "task_started")) return;
+      sendNote.set(
+        status === 400 ? "Only words can reach it while it works, so this one goes after this turn."
+        : status === 409 ? "It's stopping, so this one goes next."
+        : `Couldn't send it now${status ? ` (${status})` : ""}. It still goes after this turn.`,
+      );
+    }
+  };
   const unsent = () => outbox().filter((entry) => entry.thread_id === props.id);
 
   // ---- what the screen reads --------------------------------------------------------------------
@@ -292,6 +329,10 @@ export function Session(props: { id: string }) {
   const waiting = () => questions().length > 0 || (row()?.pending_interrupts ?? []).length > 0;
   const toolOf = (interrupt: Item) => model().items.find((item) => item.kind === "tool" && item.key === interrupt.toolCallId);
   const live = () => connection() === "Live";
+  const online = () => machineOf(row()?.machine_id ?? "")?.presence?.state === "online";
+  /** Whether its runner says it can: `picks` (change the mode, model or effort; an older one would show
+   * the wrong mode) and `steers` (give the agent a message while it works). */
+  const can = (feature: string) => (machineOf(row()?.machine_id ?? "")?.capabilities?.features ?? []).includes(feature);
   /** What the agent asked last, with its answers as buttons, while nothing runs or waits to go. */
   const back = computed(() => (live() && model().task === null && !waiting() && unsent().length === 0 ? asked(model().items, true) : { answers: [], key: "" }));
   /** The question that was answered with a press, until the answer shows. */
@@ -314,6 +355,9 @@ export function Session(props: { id: string }) {
   const now = signal(Date.now());
   const clock = setInterval(() => now.set(Date.now()), 1000);
   cleanup(() => clearInterval(clock));
+  /** When a wake was last asked for here, and what came of it, beside its button. */
+  const wokenAt = signal(0);
+  const wakeNote = signal("");
   const step = (): Step | null =>
     currentStep({
       now: now(),
@@ -321,8 +365,9 @@ export function Session(props: { id: string }) {
       transcript: model(),
       inCloud: inCloud(),
       runState: workspace()?.run_state ?? null,
-      online: machineOf(row()?.machine_id ?? "")?.presence?.state === "online",
+      online: online(),
       agent: agent(),
+      wokenAt: wokenAt(),
     });
   /** Asked again, and the agent is not at it yet: the step's own line says so, not "Thinking". */
   const beforeRun = () => step()?.key !== "sending" && onItsWay(step());
@@ -343,12 +388,18 @@ export function Session(props: { id: string }) {
       else if (s.retry === "wake") {
         const w = workspace();
         if (w) {
+          wakeNote.set("Waking it…");
           try {
             await startWorkspace(w.workspace_id);
-            sendNote.set("Waking it again…");
+            wokenAt.set(Date.now());
+            wakeNote.set("");
           } catch (error) {
-            // Already up: its runner is what is late, and the next look says so.
-            if (!(error instanceof ApiError && error.status === 409)) sendNote.set(workspaceFailure(error));
+            // Up already, as far as Laelaps knows: its runner is what is late.
+            wakeNote.set(
+              error instanceof ApiError && error.status === 409 ?
+                "It couldn't be woken: Laelaps has it as awake already, but it isn't answering. Try again in a minute, or start the task again."
+              : `It couldn't be woken. ${workspaceFailure(error)}`,
+            );
           }
           void refreshCloud();
         }
@@ -551,7 +602,7 @@ export function Session(props: { id: string }) {
                 <GettingReady copyOf={workspace()?.fork_from ? copyName(workspace()!.fork_from) : ""} awake={workspace()?.run_state === "running"} connected={machineOf(row()?.machine_id ?? "")?.presence?.state === "online"} agent={agent()} />
               </If>
               <If when={!gettingReady() && !!step()}>
-                <StepLine step={step()!} now={now()} live={live()} busy={retrying()} onRetry={(s) => void retryStep(s)} />
+                <StepLine step={step()!} now={now()} live={live()} busy={retrying()} note={wakeNote()} onRetry={(s) => void retryStep(s)} />
               </If>
               <If when={back().answers.length > 0 && back().key !== answeredHere()}>
                 <Answers answers={back().answers} onPick={(words) => (answeredHere.set(back().key), void post([{ type: "text", text: words }], words))} />
@@ -614,8 +665,18 @@ export function Session(props: { id: string }) {
           <ModFooter threadId={props.id} />
           <Each of={pendingTasks(model())} key={(task) => task.task_id}>
             {(task) => (
-              <QueueRow testID={`pending-${task().task_id}`} label={`Queued: ${task().preview || task().task_id}`} text={task().preview || task().task_id} state="Queued">
-                <Button testID={`remove-${task().task_id}`} variant="ghost" size="sm" label="Remove" onPress={() => void removePending(task().task_id)} />
+              <QueueRow
+                testID={`pending-${task().task_id}`}
+                label={`${task().sending ? "On its way" : "Queued"}: ${task().preview || task().task_id}`}
+                text={task().preview || task().task_id}
+                state={task().sending ? `${agent()} gets it at its next step` : "Queued"}
+              >
+                <If when={!task().sending}>
+                  <If when={task().now && model().task !== null && online()}>
+                    <Button testID={`now-${task().task_id}`} variant="ghost" size="sm" label="Send now" onPress={() => void sendNow(task().task_id)} />
+                  </If>
+                  <Button testID={`remove-${task().task_id}`} variant="ghost" size="sm" label="Remove" onPress={() => void removePending(task().task_id)} />
+                </If>
               </QueueRow>
             )}
           </Each>
@@ -678,6 +739,9 @@ export function Session(props: { id: string }) {
               <Trail testID="connecting-trail" />
             </If>
             <View class="flex-1" />
+            <If when={can("picks")}>
+              <Picks threadId={props.id} session={model().states.session} awake={online()} agent={agent()} atNext={row()?.agent === "claude-code" && model().task !== null} />
+            </If>
             {() =>
               model().task !== null ? (
                 <Button testID="stop" size="sm" variant="ghost" label="Stop" disabled={stopping()} onPress={() => void stop()} />
@@ -720,7 +784,7 @@ export function Session(props: { id: string }) {
 const onItsWay = (step: Step | null) => !!step && ["sending", "waking", "connecting", "starting"].includes(step.key);
 
 /** The task's current step (M7-018): what it is, for how long, and past its limit what is wrong. */
-export function StepLine(props: { step: Step; now: number; live: boolean; busy: boolean; onRetry: (s: Step) => void }) {
+export function StepLine(props: { step: Step; now: number; live: boolean; busy: boolean; /** What came of the last press. */ note?: string; onRetry: (s: Step) => void }) {
   const label = () => (props.step.retry === "send" ? "Send again" : props.step.retry === "wake" ? "Wake it again" : "Stop the task");
   /** On its way, and not late: past its limit nothing moves, and the line says what is wrong. */
   const moving = () => props.live && !props.step.late && onItsWay(props.step);
@@ -745,6 +809,9 @@ export function StepLine(props: { step: Step; now: number; live: boolean; busy: 
             <View class="flex-row">
               <Button testID="step-retry" size="sm" label={label()} disabled={props.busy} onPress={() => props.onRetry(props.step)} />
             </View>
+          </If>
+          <If when={props.step.retry === "wake" && !!props.note}>
+            <Text testID="step-note" class="text-row text-foreground">{props.note ?? ""}</Text>
           </If>
         </View>
       </If>
