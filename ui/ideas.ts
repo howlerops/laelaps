@@ -201,8 +201,10 @@ export async function saveIdea(id: string, base: number, title: string, body: st
 export type Computer = { id: string; name: string; presence: "online" | "asleep" | "offline"; cloud?: boolean; away_since?: string };
 /** The conversation about an idea, if there is one, and the computer it is on or would be on. `cloud`:
  * the machine of the person's cloud computer for ideas, if they have one. `over`: that was started over
- * since, and the next question starts a new conversation there. */
-export type AskState = { thread_id: string | null; computer: Computer | null; computers: Computer[]; over?: boolean; cloud?: string | null };
+ * since, and the next question starts a new conversation there. `earlier`: the ones before it. */
+export type AskState = { thread_id: string | null; computer: Computer | null; computers: Computer[]; over?: boolean; earlier?: Earlier[]; cloud?: string | null };
+/** A conversation about the idea from before the one there is, by what was asked first. */
+export type Earlier = { thread_id: string; title: string; created_at_ms: number };
 /** Where a question goes: a computer of the person's own, or the cloud, with the workspace whose
  * sign-in it copies, and the cloud computer that a new one replaces. `restart`: that one did not answer,
  * and starts over unless it is connected by then. Left out, the hub takes the conversation's, or one that is connected. */
@@ -280,8 +282,8 @@ export const keepAskPlace = (id: string) => {
   void Storage.setItem(PLACE_KEY, id).catch(() => {});
 };
 /** A question on its way, for a page that is closed and opened meanwhile: how it reads, whether it goes to
- * the cloud, and in the end null when it went, or what went wrong. */
-export type Going = { shown: string; cloud: boolean; end: Promise<{ error: unknown } | null> };
+ * the cloud, what of it was in the box, and in the end null when it went, or what went wrong. */
+export type Going = { shown: string; cloud: boolean; box: { text: string; files: Given[] } | null; end: Promise<{ error: unknown } | null> };
 const going = new Map<string, Going>();
 export const goingNow = (id: string) => going.get(typedKey(id));
 export const setGoing = (id: string, now: Going | null) => void (now ? going.set(typedKey(id), now) : going.delete(typedKey(id)));

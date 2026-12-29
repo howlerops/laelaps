@@ -53,6 +53,8 @@ export const ACTIONS = {
   "send-question": { label: "Send your question", words: ["ask"] },
   "leave-file-out": { label: "Ask without the file", words: ["remove"] },
   "start-over": { label: "Start a new conversation", words: ["fresh", "clear"] },
+  "earlier-conversations": { label: { "Earlier conversations": "Show earlier conversations about this idea", "Hide earlier conversations": "Hide earlier conversations" }, words: ["history", "before", "old", "chat"] },
+  "open-conversation": { label: { Open: "Read the conversation", Close: "Close the conversation" }, words: ["earlier", "chat"] },
   "ask-again": { label: "Ask it again in a new conversation", words: ["retry", "try again", "reconnect"] },
   "ask-restart": { label: "Start the cloud computer and ask again", words: ["wake", "stuck", "not answering", "retry"] },
   "ask-once-more": { label: "Have Teumi try once more", words: ["retry", "try again"] },
