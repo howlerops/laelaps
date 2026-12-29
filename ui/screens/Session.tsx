@@ -597,7 +597,7 @@ export function Session(props: { id: string }) {
           <Scroll testID="transcript" class="flex-1" ref={(r: unknown) => (scroller = r as typeof scroller)}>
             <View class="w-full max-w-[808px] gap-4 self-center p-4 wide:px-6">
               <StartedWith data={context.data()} />
-              <Transcript items={model().items} running={running() && !beforeRun()} agent={agent()} onKeep={canKeep() ? keepMessage : undefined} />
+              <Transcript items={model().items} running={running() && !beforeRun()} agent={agent()} backups={(workspace()?.repos ?? []).length > 0} onKeep={canKeep() ? keepMessage : undefined} />
               <If when={gettingReady()}>
                 <GettingReady copyOf={workspace()?.fork_from ? copyName(workspace()!.fork_from) : ""} awake={workspace()?.run_state === "running"} connected={machineOf(row()?.machine_id ?? "")?.presence?.state === "online"} agent={agent()} />
               </If>
