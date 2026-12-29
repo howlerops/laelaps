@@ -46,8 +46,27 @@ pub struct Showing<'a> {
     /// The person the task works for.
     pub person: &'a Principal,
     pub agent: Option<&'a str>,
+    /// Which app it is ([`place`]).
+    pub place: &'a str,
     pub title: &'a str,
     pub now_ms: i64,
+}
+
+/// Which app the one in `folder` (from the workspace's root) is, over all tasks: the same folder of the
+/// same repo is the same app. `repos` is the workspace's row (migration 0039).
+pub fn place(repos: Option<&str>, folder: &str, thread_id: &str) -> String {
+    let repos: Value = repos
+        .and_then(|repos| serde_json::from_str(repos).ok())
+        .unwrap_or_default();
+    let (dir, rest) = folder.split_once('/').unwrap_or((folder, ""));
+    let repo = repos.as_array().into_iter().flatten().find_map(|repo| {
+        let name = repo["repo"].as_str().filter(|_| repo["dir"] == dir)?;
+        Some(name.to_ascii_lowercase())
+    });
+    match repo {
+        Some(repo) => format!("{repo}:{rest}"),
+        None => format!("{thread_id}:{folder}"),
+    }
 }
 
 /// Keeps `app` as the task's newest view; answers its number.
@@ -73,14 +92,15 @@ pub async fn show(
             .map_err(blobs_failed)?;
     }
     let sql = "INSERT INTO app_views \
-         (id, org_id, thread_id, number, title, files, bytes, commit_sha, changed, user_id, agent, \
+         (id, org_id, thread_id, number, place, title, files, bytes, commit_sha, changed, user_id, agent, \
           created_at_ms) \
          SELECT ?1, ?2, ?3, (SELECT COALESCE(MAX(number), 0) + 1 FROM app_views \
-           WHERE org_id = ?2 AND thread_id = ?3), ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11";
+           WHERE org_id = ?2 AND thread_id = ?3), ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12";
     let params = [
         id.as_str().into(),
         org_id.into(),
         on.thread_id.into(),
+        on.place.into(),
         on.title.into(),
         Value::from(files).to_string().into(),
         i64::try_from(total).unwrap_or(i64::MAX).into(),

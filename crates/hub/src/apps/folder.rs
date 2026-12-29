@@ -31,11 +31,12 @@ pub trait Shell {
     ) -> impl Future<Output = Result<(i32, String), ApiError>>;
 }
 
-/// `$1`: the folder, `$2`: what it has to be inside of. The commit it is at and whether anything is
-/// changed on top, then its files: size and path. Links are not followed, and what starts with a dot
+/// `$1`: the folder, `$2`: what it has to be inside of. Where it is in there; the commit it is at and
+/// whether anything is changed on top; then its files: size and path. Links are not followed, and what starts with a dot
 /// (`.git`, `.env`) is never part of it.
 const LIST: &str = r#"cd -- "$1" 2>/dev/null || exit 3
-at=$(pwd -P); case "$at/" in "$(cd -- "$2" && pwd -P)"/*) ;; *) exit 4 ;; esac
+at=$(pwd -P); root=$(cd -- "$2" && pwd -P); case "$at/" in "$root"/*) ;; *) exit 4 ;; esac
+at=${at#"$root"}; printf '%s\n' "${at#/}"
 git() { command git -c safe.directory='*' "$@" 2>/dev/null; }
 commit=$(git rev-parse HEAD); [ -n "$commit" ] && [ -n "$(git status --porcelain | head -n 1)" ] && commit="$commit +"
 printf '%s\n' "$commit"
@@ -54,6 +55,8 @@ pub struct File {
 /// An app as it was read: its files, the front page among them, and the commit it was built at.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct App {
+    /// The folder, from the root: `repo/dist`.
+    pub place: String,
     pub files: Vec<File>,
     pub commit: Option<String>,
     /// Whether the repo had changes on top of `commit`.
@@ -107,6 +110,7 @@ pub async fn read(shell: &impl Shell, folder: &str, root: &str) -> Result<App, A
         }
     }
     let mut lines = list.lines();
+    let place = lines.next().unwrap_or_default().to_owned();
     let commit = lines.next().unwrap_or_default();
     let (commit, changed) = match commit.strip_suffix(" +") {
         Some(commit) => (commit, true),
@@ -182,6 +186,7 @@ pub async fn read(shell: &impl Shell, folder: &str, root: &str) -> Result<App, A
         }
     }
     Ok(App {
+        place,
         files,
         commit: Some(commit.to_owned()).filter(|commit| !commit.is_empty()),
         changed,

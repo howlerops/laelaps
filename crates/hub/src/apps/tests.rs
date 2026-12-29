@@ -66,6 +66,7 @@ impl World {
             bytes: text.as_bytes().to_vec(),
         };
         folder::App {
+            place: "bars/dist".to_owned(),
             files: vec![
                 file("index.html", page),
                 file("app.js", "go()"),
@@ -81,6 +82,7 @@ impl World {
             thread_id: "th_1",
             person: &self.grant.person,
             agent: Some("teumi"),
+            place: "ann/bars:dist",
             title: "Bars",
             now_ms: T0,
         };
@@ -117,6 +119,20 @@ impl World {
         let found =
             block_on(views::file(&self.db, &self.blobs, frame, path, T0 + 5)).expect("file");
         found.map(|(bytes, kind)| (String::from_utf8(bytes).expect("utf-8"), kind))
+    }
+}
+
+#[test]
+fn the_same_folder_of_the_same_repo_is_the_same_app() {
+    let repos = r#"[{"repo":"Ann/Bars","dir":"bars","work_branch":"x"}]"#;
+    for (repos, folder, place) in [
+        (Some(repos), "bars/web/dist", "ann/bars:web/dist"),
+        (Some(repos), "bars", "ann/bars:"),
+        (Some(repos), "other/dist", "th_1:other/dist"),
+        (None, "bars/dist", "th_1:bars/dist"),
+        (None, "", "th_1:"),
+    ] {
+        assert_eq!(views::place(repos, folder, "th_1"), place);
     }
 }
 
@@ -159,7 +175,7 @@ impl Shell for Canned {
         let mut out = String::new();
         if script.contains("find .") {
             assert_eq!(args[..2], ["/workspace/bars/public", "/workspace"]);
-            out.push('\n');
+            out.push_str("bars/public\n\n");
             for (path, text) in self.0 {
                 out.push_str(&format!("{}\t{path}\n", text.len()));
             }
@@ -404,6 +420,7 @@ mod on_disk {
         assert_eq!(of("calc.wasm"), wasm);
         assert_eq!(of("js/app one's.js"), b"go()");
         assert_eq!((app.commit, app.changed), (None, false));
+        assert_eq!(app.place, "site");
         // The whole path is as good.
         assert!(
             f.read(f.at().join("site/").to_str().expect("utf-8"))

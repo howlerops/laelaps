@@ -83,8 +83,8 @@ fn an_app_opens_for_who_pressed_and_for_no_address() {
         "DB",
         "--command",
         &format!(
-            "INSERT INTO app_views (id, org_id, thread_id, number, title, files, bytes, user_id, \
-             created_at_ms) VALUES ('{view}', 'org_dev', '{thread}', 1, 'Bars', \
+            "INSERT INTO app_views (id, org_id, thread_id, number, place, title, files, bytes, user_id, \
+             created_at_ms) VALUES ('{view}', 'org_dev', '{thread}', 1, '{thread}:bars', 'Bars', \
              '[{{\"path\":\"index.html\",\"type\":\"text/html; charset=utf-8\",\"size\":61}}]', 61, \
              'usr_dev', 1)"
         ),

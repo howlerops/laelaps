@@ -8,7 +8,7 @@ use super::folder::{self, Shell};
 use super::views::{self, Showing};
 use crate::attachments::store::Blobs;
 use crate::auth::Principal;
-use crate::db::{Db, DbError, Role, text};
+use crate::db::{Db, DbError, Role, opt_text, text};
 use crate::threads::ApiError;
 use crate::workspace_do::credential::sandbox_machine_id;
 
@@ -31,6 +31,8 @@ pub async fn in_cloud(db: &impl Db, thread_id: &str) -> Result<bool, DbError> {
 pub struct Grant {
     pub thread_id: String,
     pub workspace_id: String,
+    /// The workspace's repos, as its row has them.
+    pub repos: Option<String>,
     pub person: Principal,
 }
 
@@ -44,7 +46,7 @@ pub async fn grant(db: &impl Db, org_id: &str, thread_id: &str) -> Result<Grant,
         .map_err(failed)?;
     let machine = rows.first().ok_or_else(none)?;
     let machine = text(machine, "machine_id").map_err(failed)?;
-    let sql = "SELECT w.id, w.owner_user_id, m.role, u.display_name FROM workspaces w \
+    let sql = "SELECT w.id, w.repos, w.owner_user_id, m.role, u.display_name FROM workspaces w \
          JOIN members m ON m.org_id = w.org_id AND m.user_id = w.owner_user_id \
          JOIN users u ON u.id = w.owner_user_id \
          WHERE w.org_id = ? AND w.kind = 'cloud' AND w.archived_at IS NULL";
@@ -65,6 +67,7 @@ pub async fn grant(db: &impl Db, org_id: &str, thread_id: &str) -> Result<Grant,
     Ok(Grant {
         thread_id: thread_id.to_owned(),
         workspace_id: field("id")?,
+        repos: opt_text(row, "repos").map_err(failed)?,
         person: Principal {
             user_id: field("owner_user_id")?,
             device_id: String::new(),
@@ -130,6 +133,7 @@ pub async fn call(
     })?;
     let app = folder::read(shell, folder, folder::ROOT).await?;
     let away = outside(&app);
+    let place = views::place(grant.repos.as_deref(), &app.place, &grant.thread_id);
     let (count, bytes) = (
         app.files.len(),
         app.files.iter().map(|file| file.bytes.len()).sum::<usize>(),
@@ -148,6 +152,7 @@ pub async fn call(
         thread_id: &grant.thread_id,
         person: &grant.person,
         agent,
+        place: &place,
         title: if title.is_empty() { "The app" } else { &title },
         now_ms,
     };

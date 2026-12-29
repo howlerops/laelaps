@@ -3,6 +3,8 @@
 -- apps/{org_id}/{id}/{n}, n being the place in `files`.
 --
 -- files:      a JSON array of {path, type, size}.
+-- place:      which app it is, so that a later task's copy is known as the same one: `owner/repo:folder`
+--             for a folder of a repo, `thread_id:folder` for any other.
 -- commit_sha: the commit the folder was at, when it is in a repo; `changed`: with changes on top.
 -- wiped:      its files are gone: a newer one took its room, or its task was deleted.
 CREATE TABLE app_views (
@@ -11,6 +13,7 @@ CREATE TABLE app_views (
   org_id        TEXT    NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
   thread_id     TEXT    NOT NULL,
   number        INTEGER NOT NULL CHECK (number > 0),
+  place         TEXT    NOT NULL,
   title         TEXT    NOT NULL,
   files         TEXT    NOT NULL CHECK (json_valid(files)),
   bytes         INTEGER NOT NULL,
