@@ -80,6 +80,7 @@ fn entry(repo: &str, dir: &str) -> RepoPlan {
         issue: None,
         dir: dir.to_owned(),
         work_branch: "sm/fix-login".to_owned(),
+        brief: None,
     }
 }
 

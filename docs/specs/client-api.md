@@ -253,7 +253,8 @@ finishes successfully, that runner commits each repo whose tree changed as the a
 pull request per repo against the chosen branch, else the repo's default branch. A repo already
 with an open pull request for its work branch is only pushed; a repo with nothing ahead of its
 base gets none. When a run opens one and the task has more than one, every body names the task
-and links the others. The runner's `repos/prs.json` records each repo's result. The hub stores a
+and links the others. In a repo that GitHub doesn't call private, a build of an idea's brief gives
+its number alone in the commit's and the pull request's title, and not the agent's answer. The runner's `repos/prs.json` records each repo's result. The hub stores a
 link only when its repo is one of the workspace's repos (the workspace whose sandbox machine
 hosts the thread) and its url is exactly `https://github.com/<repo>/pull/<number>`; anything else
 is dropped. Each link is stored once (`task_links`, keyed by org, thread and url) and sends one
@@ -1033,7 +1034,9 @@ oh-my-pi and Teumi run Claude models on (M4-009d, below), and so never the Claud
   also has `dir`, the directory under `/workspace` it is cloned into (the repo's name, or
   `owner-name` when two chosen repos share a name), and `work_branch`, `sm/<slug>` with the slug
   from the workspace's name (lowercase `[a-z0-9-]`, at most 40; the workspace id when the name
-  gives none). Repos add `github.com` and `api.github.com` to `egress` (still at most 64). The
+  gives none). A workspace that builds an idea's brief (`build`, §5.21) has
+  `sm/build-<brief>-<piece of its id>` and the number in `brief`: a branch of a public repo can be
+  read by everybody, and an idea is private. Repos add `github.com` and `api.github.com` to `egress` (still at most 64). The
   runner gets the list as `SM_REPOS` at every start and wake, clones each repo not yet there
   (`git clone [--branch <branch>]`, then `git checkout -B <work_branch>`), leaves an existing
   clone as it is, and reads the issues into the first prompt. A clone that fails is reported
