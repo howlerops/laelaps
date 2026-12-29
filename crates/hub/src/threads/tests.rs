@@ -3462,8 +3462,12 @@ fn a_message_that_goes_again_opens_the_session_as_the_person_picked() {
     let snapshot = json!({
         "current_mode_id": "bypassPermissions",
         "modes": [{ "id": "default", "name": "Ask" }],
-        "config_options": [{ "id": "effort", "name": "Effort", "type": "select",
-            "currentValue": "high", "options": [{ "value": "low", "name": "Low" }] }],
+        "config_options": [
+            { "id": "model", "name": "Model", "type": "select",
+              "currentValue": "big", "options": [{ "value": "small", "name": "Small" }] },
+            { "id": "effort", "name": "Effort", "type": "select",
+              "currentValue": "high", "options": [{ "value": "low", "name": "Low" }] },
+        ],
     });
     append(
         &mut core,
@@ -3479,6 +3483,9 @@ fn a_message_that_goes_again_opens_the_session_as_the_person_picked() {
     let pick = |body: Value| serde_json::from_value(body).expect("a session body");
     core.session_config("idk_2", pick(json!({ "mode_id": "default" })), NOW)
         .expect("a mode");
+    let model = json!({ "config": { "id": "model", "value": "small" } });
+    core.session_config("idk_m", pick(model), NOW)
+        .expect("a model");
     let effort = json!({ "config": { "id": "effort", "value": "low" } });
     core.session_config("idk_3", pick(effort), NOW)
         .expect("an option");
@@ -3502,18 +3509,21 @@ fn a_message_that_goes_again_opens_the_session_as_the_person_picked() {
         Some(&"default"),
         "not what the task began with"
     );
-    let Some(Command::SessionConfig {
-        mode_id: None,
-        config: Some(config),
-        ..
-    }) = queued.last()
-    else {
-        panic!("{queued:#?}");
-    };
-    assert_eq!(
-        (config.id.as_str(), &config.value),
-        ("effort", &json!("low"))
-    );
+    let after: Vec<(&str, &Value)> = queued
+        .iter()
+        .rev()
+        .take_while(|command| !matches!(command, Command::Dispatch { .. }))
+        .filter_map(|command| match command {
+            Command::SessionConfig {
+                mode_id: None,
+                config: Some(config),
+                ..
+            } => Some((config.id.as_str(), &config.value)),
+            _ => None,
+        })
+        .collect();
+    assert!(after.contains(&("model", &json!("small"))), "{queued:#?}");
+    assert!(after.contains(&("effort", &json!("low"))), "{queued:#?}");
 }
 
 #[test]
@@ -3740,4 +3750,167 @@ fn a_message_that_wakes_a_sleeping_workspace_is_not_counted_as_lost() {
     ack_all(&mut core);
     append(&mut core, started("tk_1", "run_1"));
     append(&mut core, success("tk_1", "run_1"));
+}
+
+/// The dispatches queued for `task`, in order: (permission mode, `again`, the first part's text).
+fn dispatches_of(core: &ThreadCore<MemoryStore>, task: &str) -> Vec<(String, bool, String)> {
+    core.store()
+        .unacked_commands(50)
+        .expect("commands")
+        .into_iter()
+        .filter_map(|row| match row.command {
+            Command::Dispatch {
+                task_id,
+                permission_mode,
+                again,
+                parts,
+                ..
+            } if task_id == task => {
+                let first = match parts.first() {
+                    Some(ContentPart::Text { text }) => text.clone(),
+                    _ => String::new(),
+                };
+                Some((permission_mode, again, first))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn after_a_restart_with_no_record_of_the_thread_the_message_runs_once_with_the_note_as_picked() {
+    // Dec 29: a lost computer comes back with only its files. The hub's dispatch after the
+    // restart says so, the runner refuses it as unknown, and the message goes once more, in the
+    // same task, with the earlier turns as a note and the mode the person picked.
+    let mut core = hosted_core();
+    let me = actor("usr_1");
+    core.submit_prompt(&me, "idk_1", prompt("tk_1", "make a sketch"), NOW)
+        .expect("first");
+    ack_all(&mut core);
+    for e in said("tk_1", "run_1", "Here is a sketch of the sorting page.") {
+        append(&mut core, e);
+    }
+    let snapshot = json!({
+        "current_mode_id": "bypassPermissions",
+        "modes": [{ "id": "default", "name": "Ask" }],
+    });
+    append(
+        &mut core,
+        envelope(
+            None,
+            None,
+            StateSnapshot {
+                scope: StateScope::Session,
+                snapshot: snapshot.as_object().cloned().unwrap(),
+            },
+        ),
+    );
+    let pick = serde_json::from_value(json!({ "mode_id": "default" })).expect("a body");
+    core.session_config("idk_m", pick, NOW).expect("a mode");
+    ack_all(&mut core);
+    append(&mut core, runner_restarted("mch_1"));
+    core.submit_prompt(&me, "idk_2", prompt("tk_2", "now add bubble sort"), NOW + 1)
+        .expect("second");
+    assert_eq!(
+        dispatches_of(&core, "tk_2"),
+        [("default".to_owned(), true, "now add bubble sort".to_owned())],
+        "sent again after the restart, marked, as picked"
+    );
+    ack_all(&mut core);
+    core.take_appended();
+    // The runner had no record of the thread and refused the dispatch.
+    append(&mut core, session_lost("tk_2"));
+    let appended = core.take_appended();
+    let names: Vec<&str> = appended
+        .iter()
+        .filter_map(|e| match &e.event {
+            Event::Custom(custom) => Some(custom.name.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(names, ["session_lost", "message_resent"]);
+    let sent = dispatches_of(&core, "tk_2");
+    let [(mode, again, note)] = &sent[..] else {
+        panic!("one resend: {sent:#?}");
+    };
+    assert_eq!((mode.as_str(), *again), ("default", false));
+    assert!(note.starts_with("[Added by Laelaps"), "{note}");
+    assert!(note.contains("Here is a sketch"), "{note}");
+    assert!(
+        matches!(core.store().get_task("tk_2").expect("read"), Some(t) if t.status == super::TaskStatus::Running),
+        "the same task runs"
+    );
+    // A second refusal sends nothing more.
+    ack_all(&mut core);
+    append(&mut core, session_lost("tk_2"));
+    assert!(dispatches_of(&core, "tk_2").is_empty(), "sent once");
+}
+
+#[test]
+fn after_a_restart_a_runner_that_kept_the_thread_gets_the_message_once_with_no_note() {
+    let mut core = hosted_core();
+    let me = actor("usr_1");
+    core.submit_prompt(&me, "idk_1", prompt("tk_1", "first"), NOW)
+        .expect("first");
+    ack_all(&mut core);
+    for e in said("tk_1", "run_1", "done") {
+        append(&mut core, e);
+    }
+    append(&mut core, runner_restarted("mch_1"));
+    core.submit_prompt(&me, "idk_2", prompt("tk_2", "go on"), NOW + 1)
+        .expect("second");
+    ack_all(&mut core);
+    core.take_appended();
+    // The runner carried on: the run starts and ends as any other.
+    for e in said("tk_2", "run_2", "carried on") {
+        append(&mut core, e);
+    }
+    let names: Vec<String> = core
+        .take_appended()
+        .iter()
+        .filter_map(|e| match &e.event {
+            Event::Custom(custom) => Some(custom.name.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        !names
+            .iter()
+            .any(|n| n == "message_resent" || n == "session_lost"),
+        "{names:?}"
+    );
+    assert!(
+        dispatches_of(&core, "tk_2").is_empty(),
+        "nothing sent again"
+    );
+}
+
+#[test]
+fn a_new_threads_first_message_is_never_marked_as_sent_again() {
+    let mut core = hosted_core();
+    let me = actor("usr_1");
+    core.submit_prompt(&me, "idk_1", prompt("tk_1", "first"), NOW)
+        .expect("first");
+    assert!(
+        dispatches_of(&core, "tk_1")
+            .iter()
+            .all(|(_, again, _)| !again),
+        "{:#?}",
+        dispatches_of(&core, "tk_1")
+    );
+    let mut c = self::core();
+    let body: super::CreateThreadBody = serde_json::from_value(json!({
+        "machine_id": "mch_1", "agent": "claude", "workspace": {"path": "/w"},
+        "prompt": {"task_id": "tk_1", "parts": [{"type": "text", "text": "start"}]}
+    }))
+    .expect("create body");
+    c.create_thread(&actor("usr_1"), "idk_create", body, NOW)
+        .expect("create");
+    assert_eq!(
+        dispatches_of(&c, "tk_1")
+            .iter()
+            .map(|(_, again, _)| *again)
+            .collect::<Vec<_>>(),
+        [false]
+    );
 }

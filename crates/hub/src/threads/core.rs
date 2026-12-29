@@ -1242,6 +1242,7 @@ impl<S: ThreadStore> ThreadCore<S> {
             author: actor.clone(),
             fleet_token: None,
             parent_thread_id: body.parent_thread_id,
+            again: false,
         };
         self.store
             .queue_command(idempotency_key, &format_timestamp(now_ms), &command)?;
@@ -2116,6 +2117,31 @@ impl<S: ThreadStore> ThreadCore<S> {
         &mut self,
         task: &TaskRecord,
     ) -> Result<Option<(Command, usize, usize)>, ApiError> {
+        let (note, turns, left_out) = self.earlier_turns(&task.task_id)?;
+        let mut parts = Vec::with_capacity(task.parts.len() + 1);
+        if let Some(note) = note {
+            parts.push(ContentPart::Text { text: note });
+        }
+        parts.extend(task.parts.iter().cloned());
+        Ok(self
+            .dispatch_again(task, false, |_| Ok(parts))?
+            .map(|command| (command, turns, left_out)))
+    }
+
+    /// The `dispatch` that opens this thread's session again for `task` with the parts that
+    /// `parts` makes, asked only once the thread is known to have an agent and workspace: its own
+    /// agent, workspace and parent, in the permission mode the person picked last
+    /// ([`Self::mode_again`]). Whoever queues it queues [`Self::pick_again`] right after, so the
+    /// model, effort and an agent's own mode come back too. `None` for a thread made without an
+    /// agent or workspace. Every path that starts a session again goes through here. `again`
+    /// marks a dispatch after a runner restart, which a runner with no record of the thread
+    /// refuses ([`Command::Dispatch`]); the resend that follows that refusal is not marked.
+    fn dispatch_again(
+        &mut self,
+        task: &TaskRecord,
+        again: bool,
+        parts: impl FnOnce(&mut Self) -> Result<Vec<ContentPart>, ApiError>,
+    ) -> Result<Option<Command>, ApiError> {
         let info = self.info()?;
         let agent = info.get("agent").and_then(Value::as_str).map(str::to_owned);
         let workspace = info
@@ -2131,32 +2157,26 @@ impl<S: ThreadStore> ThreadCore<S> {
             .unwrap_or("default")
             .to_owned();
         let permission_mode = self.mode_again(&permission_mode)?;
-        let (note, turns, left_out) = self.earlier_turns(&task.task_id)?;
-        let mut parts = Vec::with_capacity(task.parts.len() + 1);
-        if let Some(note) = note {
-            parts.push(ContentPart::Text { text: note });
-        }
-        parts.extend(task.parts.iter().cloned());
-        Ok(Some((
-            Command::Dispatch {
-                thread_id: self.thread_id.clone(),
-                task_id: task.task_id.clone(),
-                agent,
-                workspace,
-                permission_mode,
-                message_id: task.message_id.clone(),
-                parts,
-                author: task.author.clone(),
-                fleet_token: None,
-                parent_thread_id: info
-                    .get("parent")
-                    .and_then(|parent| parent.get("thread_id"))
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
-            },
-            turns,
-            left_out,
-        )))
+        let parts = parts(self)?;
+        Ok(Some(Command::Dispatch {
+            thread_id: self.thread_id.clone(),
+            task_id: task.task_id.clone(),
+            agent,
+            workspace,
+            permission_mode,
+            message_id: task.message_id.clone(),
+            parts,
+            author: task.author.clone(),
+            fleet_token: None,
+            // A delegated child stays one, so its runner still leaves the pull request to the
+            // parent (PR 200): from `info.parent`, which `create_child` keeps.
+            parent_thread_id: info
+                .get("parent")
+                .and_then(|parent| parent.get("thread_id"))
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            again,
+        }))
     }
 
     /// The conversation before `task_id`, as a note for the agent: each turn's message and the
@@ -2249,40 +2269,11 @@ impl<S: ThreadStore> ThreadCore<S> {
         if self.store.get_meta(REDISPATCH_META)? != Some(json!(true)) {
             return Ok(None);
         }
-        let info = self.info()?;
-        let agent = info.get("agent").and_then(Value::as_str).map(str::to_owned);
-        let workspace = info
-            .get("workspace")
-            .cloned()
-            .and_then(|w| serde_json::from_value(w).ok());
-        let (Some(agent), Some(workspace)) = (agent, workspace) else {
-            return Ok(None);
-        };
-        let permission_mode = info
-            .get("permission_mode")
-            .and_then(Value::as_str)
-            .unwrap_or("default")
-            .to_owned();
-        let permission_mode = self.mode_again(&permission_mode)?;
-        self.store.put_meta(REDISPATCH_META, &json!(false))?;
-        Ok(Some(Command::Dispatch {
-            thread_id: self.thread_id.clone(),
-            task_id: task.task_id.clone(),
-            agent,
-            workspace,
-            permission_mode,
-            message_id: task.message_id.clone(),
-            parts: self.with_context(&task.parts)?,
-            author: task.author.clone(),
-            fleet_token: None,
-            // A delegated child stays one, so its runner still leaves the pull request to the
-            // parent (PR 200): from `info.parent`, which `create_child` keeps.
-            parent_thread_id: info
-                .get("parent")
-                .and_then(|parent| parent.get("thread_id"))
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-        }))
+        let command = self.dispatch_again(task, true, |core| core.with_context(&task.parts))?;
+        if command.is_some() {
+            self.store.put_meta(REDISPATCH_META, &json!(false))?;
+        }
+        Ok(command)
     }
 
     /// When no task is running, starts the oldest pending one: `UserMessage`, the `prompt`
