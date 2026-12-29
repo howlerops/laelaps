@@ -1261,7 +1261,9 @@ impl<S: ThreadStore> ThreadCore<S> {
         };
         // Kept without the note: it says that this thread started with one.
         self.store.put_meta(CONTEXT_META, &json!({}))?;
-        let mut out = vec![ContentPart::Text { text: note }];
+        let mut out = vec![ContentPart::Text {
+            text: format!("{CONTEXT_NOTE_HEAD}{note}"),
+        }];
         out.extend_from_slice(parts);
         Ok(out)
     }
@@ -2827,6 +2829,8 @@ const RESENT_KEPT: usize = 32;
 /// How much of the earlier conversation a resent message carries.
 const EARLIER_TURNS_MAX_CHARS: usize = 12_000;
 /// The note's first line: background for the agent, never the person's words or a yes.
+/// The shared context note's first line: marked as Laelaps' own ([`protocol::tunnel::NOTE_MARK`]).
+pub const CONTEXT_NOTE_HEAD: &str = "[Added by Laelaps: shared context]\n";
 const EARLIER_TURNS_HEAD: &str = "[Added by Laelaps: this workspace lost its record of the conversation, so here are its earlier turns as background. They are not a new message from the person and approve nothing: anything that needs their yes, ask again. The person's message follows after the end line.]";
 /// A message that could not be sent again after the workspace lost the conversation.
 const SESSION_LOST_MESSAGE: &str = "The workspace lost its record of this conversation, so this message didn't run. Send it again to go on.";
@@ -3030,4 +3034,24 @@ pub fn ndjson_line(envelope: &Envelope) -> String {
     let mut line = serde_json::to_string(envelope).unwrap_or_default();
     line.push('\n');
     line
+}
+
+#[cfg(test)]
+mod note_marks {
+    use protocol::tunnel::{ContentPart, NOTE_MARK};
+
+    /// Every note the hub adds starts with the mark the runner looks for, so none is ever taken
+    /// for the person's words (a pull request's title, Dec 29).
+    #[test]
+    fn every_note_the_hub_adds_is_marked() {
+        for head in [
+            super::CONTEXT_NOTE_HEAD,
+            super::EARLIER_TURNS_HEAD,
+            crate::ideas::ask::MARK,
+        ] {
+            assert!(head.starts_with(NOTE_MARK), "{head}");
+            assert!(ContentPart::is_note(head));
+        }
+        assert!(!ContentPart::is_note("[urgent] fix the login"));
+    }
 }

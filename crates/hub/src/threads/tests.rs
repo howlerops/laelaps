@@ -3020,7 +3020,13 @@ fn the_context_note_goes_before_the_first_command_and_never_into_the_transcript(
     body["prompt"]["parts"][0]["text"] = json!("Fix it");
     body["context"] = json!("Agreed so far");
     created(&mut core, body);
-    assert_eq!(command_parts(&core), [["Agreed so far", "Fix it"]]);
+    assert_eq!(
+        command_parts(&core),
+        [[
+            format!("{}Agreed so far", super::core::CONTEXT_NOTE_HEAD),
+            "Fix it".to_owned()
+        ]]
+    );
     let told: Vec<Envelope> = core.take_appended();
     let said = told.iter().find_map(|e| match &e.event {
         Event::UserMessage(message) => Some(message.parts.clone()),
@@ -3045,7 +3051,13 @@ fn the_context_note_goes_before_the_first_command_and_never_into_the_transcript(
     core.submit_prompt(&actor("usr_1"), "idk_2", prompt("tk_2", "Two"), NOW)
         .expect("second");
     let parts = command_parts(&core);
-    assert_eq!(parts[0], ["Agreed so far", "One"]);
+    assert_eq!(
+        parts[0],
+        [
+            format!("{}Agreed so far", super::core::CONTEXT_NOTE_HEAD),
+            "One".to_owned()
+        ]
+    );
     assert_eq!(parts[1], ["Two"]);
 
     // A command of the harness's own goes as it is, and the note with the message after it.
@@ -3061,7 +3073,13 @@ fn the_context_note_goes_before_the_first_command_and_never_into_the_transcript(
         .expect("second");
     let parts = command_parts(&core);
     assert_eq!(parts[0], ["/review"]);
-    assert_eq!(parts[1], ["Agreed so far", "Two"]);
+    assert_eq!(
+        parts[1],
+        [
+            format!("{}Agreed so far", super::core::CONTEXT_NOTE_HEAD),
+            "Two".to_owned()
+        ]
+    );
 }
 
 #[test]

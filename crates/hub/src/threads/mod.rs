@@ -29,10 +29,11 @@ pub mod routes;
 pub mod sqlite;
 
 pub use self::core::{
-    CATCH_UP_PAGE, CatchUp, CreateChildBody, CreateThreadBody, DAY_MS, DelegateBody,
-    EVENT_ID_TTL_MS, IDEMPOTENCY_TTL_MS, ImportFloor, MAX_TITLE_CHARS, PRUNE_SCAN_LIMIT,
-    PromptBody, RETAINED_RUNS, Reply, Resolved, SCOPES, SessionBody, SessionConfigBody, ThreadCore,
-    event_message, ndjson_line, request_hash, scope_name, valid_idempotency_key,
+    CATCH_UP_PAGE, CONTEXT_NOTE_HEAD, CatchUp, CreateChildBody, CreateThreadBody, DAY_MS,
+    DelegateBody, EVENT_ID_TTL_MS, IDEMPOTENCY_TTL_MS, ImportFloor, MAX_TITLE_CHARS,
+    PRUNE_SCAN_LIMIT, PromptBody, RETAINED_RUNS, Reply, Resolved, SCOPES, SessionBody,
+    SessionConfigBody, ThreadCore, event_message, ndjson_line, request_hash, scope_name,
+    valid_idempotency_key,
 };
 pub use self::error::ApiError;
 pub use self::patch::apply_patch;
