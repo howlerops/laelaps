@@ -2740,6 +2740,7 @@ fn a_childs_parent_goes_down_only_to_a_runner_that_lists_child_dispatch() {
             author: author(),
             fleet_token: None,
             parent_thread_id: Some("th_parent".to_owned()),
+            again: false,
         },
     };
     for (features, expected) in [
@@ -2770,6 +2771,82 @@ fn a_childs_parent_goes_down_only_to_a_runner_that_lists_child_dispatch() {
             Command::Dispatch { parent_thread_id: Some(p), .. } if p == "th_parent"
         )));
     }
+}
+
+fn dispatch_sent_again() -> PushCommand {
+    PushCommand {
+        source_id: "1".to_owned(),
+        idempotency_key: "idk_1".to_owned(),
+        issued_at: format_timestamp(NOW),
+        command: Command::Dispatch {
+            thread_id: THREAD.to_owned(),
+            task_id: "tk_1".to_owned(),
+            agent: "claude".to_owned(),
+            workspace: protocol::tunnel::Workspace {
+                path: "/workspace".to_owned(),
+                branch: None,
+                spawn: None,
+            },
+            permission_mode: "default".to_owned(),
+            message_id: "msg_1".to_owned(),
+            parts: vec![ContentPart::Text {
+                text: "add bubble sort".to_owned(),
+            }],
+            author: author(),
+            fleet_token: None,
+            parent_thread_id: None,
+            again: true,
+        },
+    }
+}
+
+#[test]
+fn a_dispatch_sent_again_is_marked_only_for_a_runner_that_lists_dispatch_again() {
+    // An older runner refuses a field it does not know, so it gets the dispatch as today. The
+    // stored command keeps the mark, so a computer that wakes on the newer image gets it.
+    for (features, expected) in [
+        (Vec::new(), false),
+        (vec![super::core::DISPATCH_AGAIN.to_owned()], true),
+    ] {
+        let world = new_world();
+        let mut runner = Runner::new();
+        runner.features = features;
+        world.connect(&mut runner, NOW);
+        world.push(&mut runner, vec![dispatch_sent_again()], false, NOW);
+        let [Command::Dispatch { again, .. }] = &runner.got[..] else {
+            panic!("got {:?}", runner.got);
+        };
+        assert_eq!(*again, expected);
+        let rows = world.core.borrow().store().outbox().expect("outbox");
+        assert!(
+            rows.iter()
+                .all(|row| matches!(&row.command, Command::Dispatch { again: true, .. }))
+        );
+    }
+}
+
+#[test]
+fn a_dispatch_sent_again_that_the_runner_does_not_know_tells_the_thread_its_session_is_lost() {
+    let world = new_world();
+    let mut runner = Runner::new();
+    runner.features = vec![super::core::DISPATCH_AGAIN.to_owned()];
+    let conn = world.connect(&mut runner, NOW);
+    world.push(&mut runner, vec![dispatch_sent_again()], false, NOW);
+    world.ack_down(conn, &mut runner, NOW);
+    let result = Frame::CommandResult {
+        seq: 1,
+        event_id: "evt_cr".to_owned(),
+        idempotency_key: "idk_1".to_owned(),
+        ok: false,
+        code: CommandErrorCode::UnknownThread,
+        message: "no record of thread th_1 on this machine".to_owned(),
+    };
+    world.frame(conn, &mut runner, &result, NOW);
+    assert_eq!(world.host.types(), ["Custom"]);
+    let appended = world.host.appended.borrow();
+    let lost = &appended.last().expect("session_lost").2;
+    assert_eq!(lost["event"]["name"], "session_lost");
+    assert_eq!(lost["event"]["value"]["task_id"], "tk_1");
 }
 
 // ---- a new runner process (Dec 29) ------------------------------------------------------------
