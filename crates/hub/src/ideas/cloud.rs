@@ -84,7 +84,7 @@ pub struct Wants {
     /// The machine of the workspace that a new one is to replace: its sign-in ended, or it is too
     /// old. Sent again once that is done, it replaces nothing.
     replaces: Option<String>,
-    /// It did not answer: one that is not connected is started over, even if it still runs.
+    /// It did not answer: one that is not connected is woken, or started over when it runs already.
     restart: bool,
 }
 
@@ -185,7 +185,8 @@ where
         i64::try_from(self.now_ms).unwrap_or_default()
     }
 
-    /// Whether what is sent to its machine gets there, or wakes it.
+    /// Whether what is sent to its machine gets there, or wakes it. A container that stopped on its own
+    /// sleeps, by what its workspace says of it, and wakes the same way.
     async fn ready(&self, cloud: &Cloud, wants: &Wants, cut_off: bool) -> Result<bool, ApiError> {
         if !cloud.running || wants.replaces.as_ref() == Some(&cloud.machine_id) {
             return Ok(false);
@@ -200,18 +201,10 @@ where
         let Some(machine) = rows.first() else {
             return Ok(false);
         };
-        // Its container can go away without falling asleep, as when the platform stops one that nobody
-        // uses. Nothing wakes that one: only its object still knows, and what is sent to it stays
-        // unanswered. One that says it is connected is there, and one that starts or sleeps says so.
         let online = text(machine, "presence").map_err(failed)? == "online";
-        if online {
-            return Ok(true);
-        }
         // One that was started just now is on its way: asked twice, it starts over once.
-        if wants.restart && self.now() - cloud.since_ms > SETTLED_MS {
-            return Ok(false);
-        }
-        Ok(cut_off || self.there(cloud).await?)
+        let settled = self.now() - cloud.since_ms > SETTLED_MS;
+        Ok(online || !wants.restart || !settled)
     }
 
     async fn there(&self, cloud: &Cloud) -> Result<bool, ApiError> {

@@ -139,7 +139,7 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
   /** The question that Teumi has and did not finish, when something last happened to it, and how to stop it. */
   const open = signal<Open | null>(null);
   /** The next question starts the cloud computer over, unless it is connected by then. */
-  let restart = false;
+  const restart = signal(false);
   /** The press on that is at work, before the question is on its way. */
   const restarting = signal(false);
   /** The cloud computer has a question and is not there: it went away, or never came up. */
@@ -184,7 +184,7 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
     place.set(id);
   };
   const where = (): AskAt | undefined => {
-    if (inCloud()) return { machine_id: CLOUD, ...(loginFrom() ? { login_from: loginFrom() } : {}), ...(replaces() ? { replaces: replaces() } : restart ? { restart: true as const } : {}) };
+    if (inCloud()) return { machine_id: CLOUD, ...(loginFrom() ? { login_from: loginFrom() } : {}), ...(replaces() ? { replaces: replaces() } : restart() ? { restart: true as const } : {}) };
     return picked() ? { machine_id: picked() } : undefined;
   };
   // A trip to the sign-in comes back to the same choice. Anywhere else, the conversation there is
@@ -264,7 +264,7 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
       asked = "";
       fresh = false;
       dead = false;
-      restart = false;
+      restart.set(false);
       signedOut.set(false);
       starting.set(false);
       replaces.set("");
@@ -388,12 +388,12 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
     await Promise.race([had.stop().catch(() => {}), new Promise((done) => setTimeout(done, STARTING_MS))]);
     restarting.set(false);
     if (!alive) return;
-    restart = true;
+    restart.set(true);
     const same = lastPut?.shown === had.words || (!had.files && had.words !== SPLIT_WORDS);
     const what = lastOf(had.words);
-    startOver(CLOUD);
     // Which files or which notes went with it is known only where it was asked.
     if (!same) return note.set("Teumi's cloud computer starts with your next question. Press or ask that again.");
+    // It goes on in this conversation. One that Teumi knows nothing of any more the hub starts anew.
     if (!(await put(what, had.words)) && alive && !text().trim()) text.set(had.words);
   };
   /** What was asked with these words: as it went from here, or what the button of these words asks. */
@@ -556,7 +556,12 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
               <View class="border-l-4 border-attention bg-raised py-3 pl-3 pr-4 max-wide:-mx-4">
                 <Text class="text-body font-medium leading-[1.5] text-foreground max-wide:text-input">{pending()}</Text>
               </View>
-              <Trail />
+              <View class="flex-row items-center gap-2">
+                <If when={restart()}>
+                  <Meta testID="ask-restarting" class="shrink">Starting the cloud computer again. It takes about half a minute.</Meta>
+                </If>
+                <Trail />
+              </View>
             </View>
           </If>
           <If when={lost() && !pending()}>
@@ -569,7 +574,7 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
             <View testID="ask-gone-away" class="gap-3 rounded-md border-2 border-attention p-4">
               <View class="gap-1">
                 <Text class="text-body font-semibold text-foreground max-wide:text-input">Teumi's cloud computer isn't answering</Text>
-                <Text class="text-row leading-[1.45] text-muted-foreground">It went away before it was done with your question. Your page is safe. This starts it again, which takes about half a minute, and asks the same in a new conversation.</Text>
+                <Text class="text-row leading-[1.45] text-muted-foreground">It went away before it was done with your question. Your page is safe. This starts it again, which takes about half a minute, and asks the same once more.</Text>
               </View>
               <Button testID="ask-restart" action="ask-restart" variant="primary" size={isWide() ? "sm" : "md"} class="self-start" label={restarting() ? "Starting it…" : "Start it and ask again"} busy={restarting()} disabled={busy() || restarting()} onPress={() => void askRestarted()} />
             </View>
