@@ -157,7 +157,8 @@ fn db() -> Fake {
     );
     let choices = parse_repos(Some(&json!([{"repo": "acme/api"}, {"repo": "acme/web"}])))
         .expect("repos parse");
-    let planned = serde_json::to_string(&plan(&choices, "fix login", WORKSPACE).unwrap()).unwrap();
+    let planned =
+        serde_json::to_string(&plan(&choices, "fix login", WORKSPACE, None).unwrap()).unwrap();
     db.sql(
         "INSERT INTO workspaces (id, org_id, name, kind, repos) VALUES (?, ?, ?, 'cloud', ?)",
         &[WORKSPACE, ORG, "fix login", &planned],
@@ -168,6 +169,7 @@ fn db() -> Fake {
             &parse_repos(Some(&json!([{"repo": "acme/secret"}]))).unwrap(),
             "other",
             "ws_2",
+            None,
         )
         .unwrap(),
     )
