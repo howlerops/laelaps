@@ -1,0 +1,132 @@
+// When a task's agent asks, its model and its effort, changed while it works (step 3, piece 32). One
+// quiet button at the task's foot says how it stands; it opens a panel with every choice. A choice counts
+// at once and shows as chosen when the agent has taken it.
+
+import { cleanup, computed, effect, Scroll, signal, Text, untracked, View } from "nsh";
+import { Button as BaseButton } from "nsh/base";
+import { Button, ButtonRow, Dialog, Icon, SectionLabel } from "../components";
+import { ApiError, request } from "../hub";
+import { type Pick, pickBody, picksOf, pickWords } from "../picks";
+
+/** How long a change may take before the panel says that it has not come through. */
+const WAIT_MS = 15_000;
+
+export function Picks(props: { threadId: string; session: unknown; /** The agent can hear of a change now. */ awake: boolean; agent: string }) {
+  const open = signal(false);
+  const note = signal("");
+  /** The change on its way: what was pressed, and whether it is late. */
+  const sent = signal<{ id: string; value: string; late: boolean } | null>(null);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  cleanup(() => clearTimeout(timer));
+  const picks = computed(() => picksOf(props.session));
+  const settle = () => {
+    clearTimeout(timer);
+    sent.set(null);
+  };
+  // The state says it: the change is through, whoever made it.
+  effect(() => {
+    const on = sent();
+    if (on && picks().some((pick) => pick.id === on.id && pick.now === on.value)) {
+      untracked(() => {
+        settle();
+        note.set("");
+      });
+    }
+  });
+  const choose = async (pick: Pick, value: string) => {
+    if (sent()?.late === false) return;
+    if (value === pick.now) {
+      settle();
+      note.set("");
+      return;
+    }
+    clearTimeout(timer);
+    sent.set({ id: pick.id, value, late: false });
+    note.set("");
+    try {
+      await request("POST", `/v1/threads/${encodeURIComponent(props.threadId)}/session`, { body: pickBody(pick.id, value), key: true });
+    } catch (error) {
+      settle();
+      note.set(
+        error instanceof ApiError && error.status === 403 ? "Only the person whose task this is can change it."
+        : error instanceof ApiError ? `That didn't change (${error.status}). Try again.`
+        : "No connection, so nothing changed. Try again.",
+      );
+      return;
+    }
+    if (sent()?.value !== value) return;
+    if (!props.awake) note.set("It changes when the task's computer is awake again.");
+    timer = setTimeout(() => {
+      const on = sent();
+      if (!on) return;
+      sent.set({ ...on, late: true });
+      note.set(props.awake ? `${props.agent} hasn't taken it yet, so what it had still counts.` : "It changes when the task's computer is awake again.");
+    }, WAIT_MS);
+  };
+  return (
+    <If when={picks().length > 0}>
+      <BaseButton
+        testID="picks"
+        accessibilityLabel={`${pickWords(picks())}. Change when it asks, its model or its effort`}
+        onPress={() => {
+          note.set("");
+          open.set(true);
+        }}
+        class="h-8 max-wide:h-11 shrink flex-row items-center gap-1 rounded-sm px-2 hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
+      >
+        <Text class="shrink text-row text-muted-foreground truncate">{pickWords(picks())}</Text>
+        <Icon name="chevron-down" tone="muted-foreground" class="size-3" />
+      </BaseButton>
+      <Dialog open={open()} onClose={() => open.set(false)} title="How this task works" testID="picks-dialog">
+        <Scroll class="max-h-[420px]">
+          <View class="gap-5 pb-1">
+            <Each of={picks()} key={(pick) => pick.id}>
+              {(pick) => (
+                <View testID={`pick-${pick().id}`} role="radiogroup" accessibilityLabel={pick().title} class="gap-1">
+                  <SectionLabel>{pick().title}</SectionLabel>
+                  <Each of={pick().choices} key={(choice) => choice.id}>
+                    {(choice) => {
+                      const chosen = () => pick().now === choice().id;
+                      const going = () => sent()?.id === pick().id && sent()?.value === choice().id;
+                      return (
+                        <BaseButton
+                          testID={`pick-${pick().id}-${choice().id}`}
+                          role="radio"
+                          accessibilityLabel={choice().name}
+                          accessibilityState={{ selected: chosen(), busy: going() }}
+                          onPress={() => void choose(pick(), choice().id)}
+                          class="min-h-9 max-wide:min-h-11 flex-row items-start gap-2 rounded-md px-2 py-1.5 hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                        >
+                          <View class="w-4 items-center pt-0.5">
+                            <If when={chosen()}>
+                              <Text class="text-row text-primary">●</Text>
+                            </If>
+                          </View>
+                          <View class="flex-1">
+                            <Text class={chosen() ? "text-body font-medium text-foreground" : "text-body text-foreground"}>{choice().name}</Text>
+                            <If when={!!choice().about}>
+                              <Text class="text-meta text-muted-foreground">{choice().about}</Text>
+                            </If>
+                          </View>
+                          <If when={going()}>
+                            <Text class="pt-0.5 text-meta text-muted-foreground">{sent()?.late ? "Waiting" : "Changing…"}</Text>
+                          </If>
+                        </BaseButton>
+                      );
+                    }}
+                  </Each>
+                </View>
+              )}
+            </Each>
+          </View>
+        </Scroll>
+        <If when={note()}>
+          <Text testID="picks-note" class="text-row text-muted-foreground">{note()}</Text>
+        </If>
+        <ButtonRow class="justify-end">
+          <Button testID="picks-done" label="Done" onPress={() => open.set(false)} />
+        </ButtonRow>
+      </Dialog>
+    </If>
+  );
+}

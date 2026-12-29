@@ -11597,3 +11597,85 @@ items:
     verify:
       - 'cd ui && nsh test tests/trail.test.tsx'
     evidence: 'CI of the pull request'
+
+  - id: TASK-001
+    title: 'The agent''s plan is a live checklist on its task, and a step keeps its name when it is updated'
+    milestone: M7
+    phase: P4
+    lane: ui
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M7-018]
+    paths:
+      - 'ui/transcript.ts'
+      - 'ui/components/Transcript.tsx'
+      - 'ui/tests/plan.test.tsx'
+      - 'ui/tests/PlanAlone.tsx'
+      - 'docs/ux/standard.md'
+    acceptance:
+      - 'An Activity plan is one item per task that each change replaces; while the run goes on it is a checklist above the current step, and a long one shows the part it is at'
+      - 'After the run it is one line, how many points are done, that opens to them; it does not split the fold of the steps around it'
+      - 'A ToolCallStart that comes again with some fields leaves the others: title, kind, status and paths'
+      - 'A helper of Teumi keeps its name while its step tells how far it is'
+    verify:
+      - 'cd ui && nsh test tests/plan.test.tsx'
+    evidence: 'CI of the pull request'
+
+  - id: TASK-002
+    title: 'The mode, model and effort of a task change while it works, and leaving "no questions" brings the questions back'
+    milestone: M7
+    phase: P4
+    lane: runner
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [TASK-001]
+    paths:
+      - 'crates/sidecar/src/bridge/picks.rs'
+      - 'crates/sidecar/src/bridge/session_config.rs'
+      - 'crates/runner/src/server/router.rs'
+      - 'crates/hub/src/machines/admin.rs'
+      - 'ui/picks.ts'
+      - 'ui/screens/Picks.tsx'
+      - 'docs/specs/tunnel.md'
+    acceptance:
+      - 'A session that began in bypassPermissions asks the person from the next step on after another mode is picked, in the middle of a run and while a question is open, and after a restart'
+      - 'A mode looser than the machine allows is not listed and is refused'
+      - 'What was picked is set again on a session attached later; an option the agent no longer has is left alone'
+      - 'The task offers it only where the computer says it holds (capabilities.features picks), and shows a change as made only when the agent has taken it'
+    verify:
+      - 'cargo test -p sidecar --test permission'
+      - 'cargo test -p runner --test server_mode'
+      - 'TEUMI_BIN=<teumi newer than 0.1.20> cargo test -p sidecar --test teumi_picks'
+      - 'cd ui && nsh test tests/picks.test.tsx'
+    evidence: 'CI of the pull request; teumi_picks run against Teumi main at 5b611cf on Dec 29'
+
+  - id: TASK-003
+    title: 'A message sent while the agent works reaches it at its next step, once'
+    milestone: M7
+    phase: P4
+    lane: hub
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [TASK-002]
+    paths:
+      - 'crates/hub/src/threads/steer.rs'
+      - 'crates/hub/src/threads/steer_tests.rs'
+      - 'crates/hub/src/threads/core.rs'
+      - 'ui/transcript.ts'
+      - 'ui/screens/Session.tsx'
+      - 'docs/specs/client-api.md'
+      - 'docs/specs/turn-event.md'
+    acceptance:
+      - 'A prompt with now, or POST /pending/{task}/now, hands a waiting message to the agent that works; it leaves the queue only when the agent has it'
+      - 'Refused, expired or too late, it starts a turn of its own as before: never lost, never read twice'
+      - 'In the conversation it stands where the agent read it, and the turn, its plan and its current step go on around it'
+      - '"Queued (1 ahead)." goes when the message it is about shows; "Wake it again" says that it wakes, or that it could not'
+    verify:
+      - 'cargo test -p hub --lib threads::'
+      - 'TEUMI_BIN=<teumi newer than 0.1.20> cargo test -p sidecar --test teumi_picks'
+      - 'cd ui && nsh test tests/send-now.test.ts'
+      - 'bash ui/e2e/run.sh'
+    evidence: 'CI of the pull request; teumi_picks run against Teumi main at 5b611cf on Dec 29'

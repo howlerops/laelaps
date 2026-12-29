@@ -79,6 +79,11 @@ pub fn thread_policy(method: &str, path: &str) -> Option<Policy> {
             Some("thread.pending.delete"),
             Some(("task_id", (*task_id).to_owned())),
         ),
+        (false, "POST", ["pending", task_id, "now"]) => make(
+            Role::Member,
+            Some("thread.prompt"),
+            Some(("task_id", (*task_id).to_owned())),
+        ),
         (true, "POST", ["events"]) => make(Role::Member, Some("thread.dev_event.append"), None),
         _ => None,
     }
@@ -203,6 +208,9 @@ mod tests {
             (p.role, p.action),
             (Role::Member, Some("thread.pending.delete"))
         );
+        assert_eq!(p.extra, Some(("task_id", "k1".to_owned())));
+        let p = thread_policy("POST", "/v1/threads/t1/pending/k1/now").expect("policy");
+        assert_eq!((p.role, p.action), (Role::Member, Some("thread.prompt")));
         assert_eq!(p.extra, Some(("task_id", "k1".to_owned())));
         let p = thread_policy("POST", "/v1/threads/t1/interrupts/i1").expect("policy");
         assert_eq!(p.action, Some("thread.approval.resolve"));
