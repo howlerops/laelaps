@@ -69,6 +69,8 @@ function uploads(id: string) {
   /** The files as they were last read, for the parts of the page that are not the list of them. */
   const files = signal<IdeaFile[] | null>(null);
   const reader = signal<boolean | null>(null);
+  /** Why nothing could be picked. */
+  const unpicked = signal("");
   const drop = (key: string) => list.set(list().filter((u) => u.key !== key));
   const change = (key: string, next: Partial<Upload>) => list.set(list().map((u) => (u.key === key ? { ...u, ...next } : u)));
   const post = async (picked: Picked, type: string, key: string) =>
@@ -97,6 +99,7 @@ function uploads(id: string) {
     list,
     files,
     reader,
+    unpicked,
     /** A recording made here is there. Where the hub reads recordings, it becomes a talk too. */
     async arrived(file: IdeaFile): Promise<void> {
       added(file);
@@ -151,9 +154,9 @@ const WHY: Record<string, string> = {
   too_long: "This recording is over four hours long. Add it in shorter pieces.",
   too_big: "This recording is too large to read.",
   no_words: "No words were heard in this recording.",
-  too_many: "This idea holds 200 talks, and that is the most. Delete one, then try again.",
-  no_answer: "The computer that turns talks into text didn't answer.",
-  refused: "The computer that turns talks into text doesn't accept this one. Its key has to be checked.",
+  too_many: "This idea holds 200 recordings and notes, and that is the most. Delete one, then try again.",
+  no_answer: "The computer that turns recordings into text didn't answer.",
+  refused: "The computer that turns recordings into text doesn't accept this one. Its key has to be checked.",
 };
 export const whyNot = ({ why }: Reading) => WHY[why ?? ""] ?? "Something went wrong while it was read. What was read so far is kept.";
 

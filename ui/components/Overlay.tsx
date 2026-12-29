@@ -14,6 +14,7 @@ import {
   ToastStack,
 } from "nsh/base";
 import { covers } from "../actions";
+import { wide } from "../config/ui";
 import { Title } from "./Type";
 
 /** A bottom sheet (phones: approvals, confirmations): `raised` panel, top corners 14, a grabber. */
@@ -104,12 +105,14 @@ export function toast(title: string): void {
   }, 100);
 }
 
+/** At the foot of a phone's screen, and over the header in a wide window, where the foot has the button
+ * that sends: a toast there takes its press. */
 export function Toaster() {
   const titleOf = (t: ToastEntry) => (t.value as { title: string }).title;
   return (
-    <Overlay class="pointer-events-none inset-x-0 bottom-0 items-center p-4" style={{ paddingBottom: safeArea().bottom + 16 }}>
+    <Overlay class={`pointer-events-none inset-x-0 items-center p-4 ${wide() ? "top-0" : "bottom-0"}`} style={{ paddingBottom: wide() ? 0 : safeArea().bottom + 16 }}>
       <ToastStack
-        placement="bottomCenter"
+        placement={wide() ? "topCenter" : "bottomCenter"}
         class="pointer-events-auto w-80 max-w-full"
         onExpandedChange={(e) => expanded.set(e.expanded)}
         onCancel={() => {
@@ -130,7 +133,7 @@ export function Toaster() {
                 sync();
               }}
               class="rounded-full border border-border bg-popover px-4 py-2 shadow-[0_8px_24px_rgb(0_0_0/0.35)] transition-all duration-200"
-              startingClass="translate-y-4 opacity-0"
+              startingClass={`${wide() ? "-translate-y-4" : "translate-y-4"} opacity-0`}
               endingClass="scale-95 opacity-0"
             >
               <Text class="text-center text-body font-medium text-popover-foreground">{titleOf(t())}</Text>

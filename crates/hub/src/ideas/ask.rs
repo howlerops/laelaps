@@ -37,8 +37,8 @@ const READS_FILES: &str = "reads_files";
 /// not say what its question is about, so nobody could know what a yes is to.
 const TEUMI: &str = "teumi:";
 const TEUMI_MIN: [u32; 3] = [0, 1, 19];
-/// What pressing "Split into thoughts" says in the conversation; which talk is in the hub's part.
-const SPLIT: &str = "Split this talk into thoughts";
+/// What pressing "Pick out what matters" says in the conversation; which talk is in the hub's part.
+const SPLIT: &str = "Pick out what matters in these notes";
 /// What Teumi does with the words an idea was started with, or with a page that has nothing on it yet
 /// (IDEA-040): it goes at once, and what is unclear becomes one question at a time.
 pub const START: &str = "\nThis is the start of the idea, and they expect you to get going: don't ask \
@@ -65,10 +65,21 @@ pub const ASKING: &str = "How to ask them something: one question at a time, at 
     below.\n";
 /// What pressing "Draft it for me", or its like, under an empty part of an idea asks for (IDEA-041),
 /// by the name the app sends in `draft`.
-const DRAFTS: [(&str, &str); 3] = [
+const DRAFTS: [(&str, &str); 4] = [
+    (
+        "page",
+        "\nThey pressed Write the rest for me: the page has a start, and they want you to go on from it. \
+         Read it with idea_read and save the whole page with idea_save_page. Keep everything it says, in \
+         their words, with slips of typing put right, and add what is missing for somebody else to see \
+         what this is: who it is for, what it does, how it would go for the person using it. Keep it \
+         short. What you had to assume goes in one short list at the end, under the heading Guesses. When \
+         the title says nothing yet, like Test or New idea, give it one of 2 to 6 words. Then say in a \
+         line or two what you added, and ask the one question whose answer would change the idea the \
+         most.\n",
+    ),
     (
         "detours",
-        "\nThey pressed Draft it for me under Detours, which is empty. Pick the one or two side \
+        "\nThey pressed Suggest side thoughts. Pick the one or two side \
          directions that are most worth a page of their own: another way to do it, something the page \
          leaves open, a smaller or a bolder version. Start each with idea_detour: a title of 2 to 6 \
          words, and a short page that says in their words what it goes off from and what it would be, \
@@ -95,6 +106,8 @@ const DRAFTS: [(&str, &str); 3] = [
          else than the page, leave that point as it is, and end by asking them which holds.\n",
     ),
 ];
+/// What the page calls them (IDEA-042). With every question: a conversation can be older than the words.
+const WORDS: &str = "With them, call a detour a side thought, and a talk notes or a recording.\n";
 /// How the part that the hub adds to a question begins; `ui/transcript.ts` folds it by this.
 pub const MARK: &str = "[Added by Laelaps: ";
 
@@ -375,7 +388,7 @@ impl<D: Db> Writer<'_, D> {
                     .find(|(name, _)| part == name)
                     .map(|(_, guide)| *guide)
                     .ok_or_else(|| {
-                        ApiError::invalid_request("draft is detours, interview or files")
+                        ApiError::invalid_request("draft is page, detours, interview or files")
                     })?,
             ),
         };
@@ -585,11 +598,11 @@ impl<D: Db> Writer<'_, D> {
     }
 }
 
-/// What pressing "Split into thoughts" asks of the agent.
+/// What pressing "Pick out what matters" asks of the agent.
 fn split_task(talk_id: &str, title: &str) -> String {
     let title = named(title);
     format!(
-        "\nThey pressed Split into thoughts on the talk {talk_id}, {title}. Read all of it with \
+        "\nThey pressed Pick out what matters on the talk {talk_id}, {title}. Read all of it with \
          idea_read_talk, then keep its thoughts with idea_save_thoughts, in one call if you can. \
          Do not change the page. Then say in one line how many there are and what they are about."
     )
@@ -744,5 +757,6 @@ fn context(
         out.push_str("The page changed and is long: read it with idea_read before you answer.\n");
     }
     out.push_str(&talk_lines(all_talks));
+    out.push_str(WORDS);
     (out, along.then_some(version))
 }

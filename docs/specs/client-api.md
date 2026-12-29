@@ -1502,7 +1502,7 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
     that one went off from a third idea, this one takes its place there. `409 conflict` when somebody
     changed one of them at the same moment.
   - Words that are brought back become a new version of the other page, by the person who did it: what the
-    page says, then the words (a code block they leave open is closed), then `[From the detour: <title>](#<id>)`. The same words again right after
+    page says, then the words (a code block they leave open is closed), then `[From a side thought: <title>](#<id>)`. The same words again right after
     change nothing. Somebody who saves at the same moment loses nothing; `409 conflict` after four tries.
 - Nothing changes a version, and the table refuses it. **Deleting** is the one exception, and only a
   person does it: there is no agent's tool for it, and the app asks first.
@@ -1571,7 +1571,7 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
   one's own. `start` says that these are the words the idea was started with (or that its page is still empty): the
   hub tells the agent to write the title and the page from them and to ask what is unclear, one question at a
   time (IDEA-040). `draft` says which part was pressed to be drafted (IDEA-041), and the hub tells the agent how:
-  `detours` starts one or two, `interview` asks the person one question at a time and puts the answers on the
+  `page` writes the rest of a page that has a start (IDEA-042), `detours` starts one or two, `interview` asks the person one question at a time and puts the answers on the
   page, `files` puts what matters in the files of this question on it; any other value is `400`, and there is
   none for talks, which are never made up. The agent is told to end a question of its own with a numbered list
   of answers, which the app shows as buttons (`ui/answers.ts`). `fresh` starts a new conversation; so does a question after its task was deleted.

@@ -26,12 +26,16 @@ const SAYS: Record<DetourState, (d: Detour) => string> = {
   own: (d) => `An idea of its own since ${ago(d.changed!.at_ms)}`,
 };
 
-export function Detours(props: { idea: string; detours: Detour[]; onDraft: () => void }) {
+/** The words of a side thought that was not started yet. */
+export const asideBox = (idea: string) => `detour of ${idea}`;
+
+/** Out of sight until there is one, or `starting` opens the box for the first. */
+export function Detours(props: { idea: string; detours: Detour[]; starting: boolean; onStarting: (is: boolean) => void }) {
   // Kept while the app is open: the page may be left while they are on their way.
-  const box = `detour of ${props.idea}`;
+  const box = asideBox(props.idea);
   const title = signal(typedQuestion(box));
   effect(() => keepQuestion(box, title()));
-  const starting = signal(!!untracked(title));
+  const starting = () => props.starting;
   const busy = signal(false);
   const note = signal("");
   const finished = signal(false);
@@ -73,15 +77,12 @@ export function Detours(props: { idea: string; detours: Detour[]; onDraft: () =>
     </RowButton>
   );
   return (
+    <If when={props.detours.length > 0 || starting() || !!note()}>
     <View testID="idea-detours" class="gap-1 border-t border-border pt-5">
-      <View class="flex-row items-center gap-2">
-        <SectionLabel class="flex-1">{open().length > 0 ? `Detours · ${open().length}` : "Detours"}</SectionLabel>
-        <If when={!starting()}>
-          <Button testID="detour-start" action="start-detour" size={size()} icon="plus" label="Go off on something" onPress={() => starting.set(true)} />
-        </If>
-      </View>
+      <SectionLabel>{open().length > 0 ? `Side thoughts · ${open().length}` : "Side thoughts"}</SectionLabel>
       <If when={starting()}>
         <View class="gap-2 py-2">
+          <Meta>It gets a page of its own. Later you bring back any part of it, or none.</Meta>
           <Input
             testID="detour-title"
             autoFocus
@@ -93,21 +94,17 @@ export function Detours(props: { idea: string; detours: Detour[]; onDraft: () =>
             }}
             onSubmit={() => void start()}
             placeholder="What about?"
-            accessibilityLabel="What the detour is about"
+            accessibilityLabel="What the side thought is about"
             class="h-11 rounded-md border border-raised bg-raised px-3 text-body text-foreground placeholder:text-muted-foreground focus:border-border-strong max-wide:text-input"
           />
           <View class="flex-row items-center gap-2">
             <Button testID="detour-go" action="go-off" variant="primary" size={size()} label="Start" disabled={busy() || !title().trim()} onPress={() => void start()} />
-            <Button testID="detour-not" action="stay-here" variant="ghost" size={size()} label="Cancel" onPress={() => (title.set(""), starting.set(false))} />
+            <Button testID="detour-not" action="stay-here" variant="ghost" size={size()} label="Cancel" onPress={() => (title.set(""), props.onStarting(false))} />
           </View>
         </View>
       </If>
       <If when={note()}>
         <Meta testID="detours-note">{note()}</Meta>
-      </If>
-      <If when={props.detours.length === 0 && !starting()}>
-        <Note class="py-2">A side thought gets a page of its own here. Later you bring back any part of it, or none.</Note>
-        <Button testID="detours-draft" action="draft-detours" size={size()} class="self-start" label="Draft it for me" onPress={props.onDraft} />
       </If>
       <Each of={open()} key={(d) => d.id}>
         {(d) => row(d)}
@@ -121,6 +118,7 @@ export function Detours(props: { idea: string; detours: Detour[]; onDraft: () =>
         </Each>
       </If>
     </View>
+    </If>
   );
 }
 
@@ -158,7 +156,7 @@ export function WentOff(props: { idea: Idea; of: Detour; writing: boolean; onBri
   return (
     <View testID="went-off" class="gap-2 rounded-md bg-card p-4">
       <RowButton action="open-main" testID="went-off-from" about={props.of.title} onPress={() => go({ name: "idea", id: props.of.id })} class="flex-row items-center gap-1 self-start rounded-sm">
-        <Text class="text-body font-medium text-foreground max-wide:text-input">{state() === "own" ? `Linked to ${props.of.title}` : `A detour of ${props.of.title}`}</Text>
+        <Text class="text-body font-medium text-foreground max-wide:text-input">{state() === "own" ? `Linked to ${props.of.title}` : `A side thought of ${props.of.title}`}</Text>
         <Icon name="chevron" tone="subtle" />
       </RowButton>
       <Meta testID="went-off-says" class="line-clamp-3">{says()}</Meta>
@@ -172,7 +170,7 @@ export function WentOff(props: { idea: Idea; of: Detour; writing: boolean; onBri
           <Button testID="detour-drop" action="drop-detour" variant="ghost" size={size()} label="Leave it" disabled={busy()} onPress={() => void settle("dropped", "Left as it is")} />
         </If>
         <If when={state() !== "open"}>
-          <Button testID="detour-reopen" action="reopen-detour" variant="ghost" size={size()} label={state() === "own" ? "Make it a detour again" : "Go on with it"} disabled={busy()} onPress={() => void settle("open", "It's going on")} />
+          <Button testID="detour-reopen" action="reopen-detour" variant="ghost" size={size()} label={state() === "own" ? "Make it a side thought again" : "Go on with it"} disabled={busy()} onPress={() => void settle("open", "It's going on")} />
         </If>
       </View>
       <If when={note()}>

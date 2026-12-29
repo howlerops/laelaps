@@ -74,7 +74,7 @@ export function Ideas() {
     const words = said().trim();
     if (!words || busy()) return;
     if (words.length > START_MAX) {
-      note.set("That's too much to start with. Start with the heart of it, then paste the rest in as a talk.");
+      note.set("That's too much to start with. Start with the heart of it, then add the rest as notes.");
       return;
     }
     if (words !== started) key = newKey();

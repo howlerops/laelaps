@@ -1,24 +1,22 @@
 // The files on an idea's page (standard §7): a voice memo plays where it is, a photo shows small, and
-// anything opens in the browser. Files are added with the button, or dropped on the section. A deleted
-// one goes under "Recently deleted" at the foot, and comes back from there.
+// anything opens in the browser. Files are added with the page's one Add button, or dropped on the page,
+// and those on their way stand at the top of the idea (Underway.tsx).
+// A deleted one goes under "Recently deleted" at the foot, and comes back from there.
 
 import { AudioPlayer, cleanup, effect, Image, openUrl, platform, signal, Text, untracked, View } from "nsh";
 import { Slider } from "nsh/base";
-import { Button, isWide, Meta, Note, SectionLabel } from "../components";
+import { Button, isWide, Meta, SectionLabel } from "../components";
 import { about, clock, fileFailure, type IdeaFile, isRecording, kindOf, listFiles, readTalk, sendingText, soFar, teumiReads, thumbnail, type Upload, uploadsOf } from "../ideaFiles";
 import { ago, GIVEN_MAX, whoOf } from "../ideas";
 import { hearing, stopHearing } from "../moments";
 import { recording, unsaved } from "../recorder";
 import { deleteFile, deleteFileForGood, type Gone, restoreFile, trashFailure } from "../trash";
-import { type Arriving, dropUpload, pickFiles } from "../uploads";
-import { LostRecording, RecordButton, RecordNote } from "./Recorder";
+import { type Arriving, dropUpload } from "../uploads";
+import { LostRecording } from "./Recorder";
 import { Trash } from "./Trash";
 
 const POLL_MS = 5000;
 const ROW = "min-h-11 flex-row items-center gap-3 py-2";
-
-const WHAT = "A voice memo, a PDF or a photo, up to 500 MB.";
-const hint = () => (platform.idiom === "terminal" ? `${WHAT} Add one in Laelaps in your browser.` : platform.desktop ? `${WHAT} Drop it here, or press Add a file.` : WHAT);
 
 /** A sound that plays here: play, pause, and a line to drag anywhere in it. */
 function Player(props: { file: IdeaFile }) {
@@ -192,7 +190,6 @@ export function IdeaFiles(props: { id: string; onAsk?: (file: IdeaFile) => void;
   const arriving = signal<Arriving[]>([]);
   /** What says how long ago something was heard of goes on with this. */
   const now = signal(Date.now());
-  const over = signal(false);
   const note = signal("");
   let alive = true;
   const read = async () => {
@@ -234,63 +231,33 @@ export function IdeaFiles(props: { id: string; onAsk?: (file: IdeaFile) => void;
     note.set("");
     try {
       await readTalk(props.id, file.id);
-      note.set(`${file.name} is being turned into text. It will be under Talks.`);
+      note.set(`${file.name} is being turned into text. It will be under Notes and recordings.`);
     } catch (error) {
       note.set(fileFailure(error));
     }
     await read();
   };
-  const pick = async () => {
-    note.set("");
-    try {
-      await sending.add(await pickFiles());
-    } catch {
-      note.set("Adding files is not available here.");
-    }
-  };
   /** What Teumi can open, the newest first. */
   const readable = () => (files() ?? []).filter((f) => teumiReads(f));
-  /** The recordings that go up for their words are shown with the talks (Recordings.tsx). */
-  const list = () => sending.list().filter((u) => !u.talk);
   /** Those that this page is not sending itself. A recording has no size yet. */
   const unknown = () => arriving().filter((a) => !files()?.some((f) => f.id === a.id));
   const lost = () => unknown().filter((a) => a.size === null && recording()?.idea !== props.id && unsaved()?.idea !== props.id);
   const elsewhere = () => unknown().filter((a) => a.size !== null && !sending.list().some((u) => u.id === a.id || (!u.id && u.picked.name === a.name)));
+  /** Nothing here, and nothing to say about it: the section takes no room. */
+  const any = () => !!note() || (files()?.length ?? 0) > 0 || lost().length > 0 || elsewhere().length > 0 || gone().length > 0;
   return (
-    <View
-      testID="idea-files"
-      class={`gap-1 border-t border-border pt-5 ${over() ? "bg-raised" : ""}`}
-      onFileDragEnter={() => over.set(true)}
-      onFileDragLeave={() => over.set(false)}
-      onFileDrop={(e) => {
-        over.set(false);
-        if (e.files.length > 0) void sending.add(e.files);
-        else if (e.uris.length > 0) note.set("Use Add a file for that here.");
-      }}
-    >
-      <View class="flex-row items-center gap-2">
-        <SectionLabel class="flex-1">Files</SectionLabel>
-        <If when={platform.idiom !== "terminal"}>
-          <RecordButton id={props.id} />
-          <Button testID="file-add" action="add-file" size={isWide() ? "sm" : "md"} icon="plus" label="Add a file" onPress={() => void pick()} />
-        </If>
-      </View>
-      <If when={note()}>
+    <If when={any()}>
+    <View testID="idea-files" class="gap-1 border-t border-border pt-5">
+      <SectionLabel>Files</SectionLabel>
+      <If when={!!note()}>
         <Meta testID="files-note">{note()}</Meta>
       </If>
-      <RecordNote id={props.id} />
       <If when={!!props.onPull && readable().length > 0}>
         <Button testID="files-pull" action="pull-out" size={isWide() ? "sm" : "md"} class="my-1 self-start" label={readable().length > GIVEN_MAX ? `Pull out what matters from the newest ${GIVEN_MAX}` : "Pull out what matters"} onPress={() => props.onPull!(readable().slice(0, GIVEN_MAX).map((f) => f.id))} />
       </If>
-      <If when={files()?.length === 0 && list().length === 0 && arriving().length === 0}>
-        <Note class="py-2">{hint()}</Note>
-      </If>
       <If when={reader() === false && !!files()?.some((f) => isRecording(f.mime_type))}>
-        <Meta testID="files-no-reader">Recordings can't be turned into text yet. Until then, you can paste the text of one under Talks.</Meta>
+        <Meta testID="files-no-reader">Recordings can't be turned into text yet. Until then, you can add the text of one with Add, Paste notes.</Meta>
       </If>
-      <Each of={list()} key={(u) => u.key}>
-        {(u) => <Sending upload={u()} again={sending.again(u())} onAgain={() => void sending.retry(u())} onDrop={() => void sending.remove(u())} />}
-      </Each>
       <Each of={lost()} key={(a) => a.id}>
         {(a) => <LostRecording id={props.id} file={a()} now={now()} onChanged={() => void read()} />}
       </Each>
@@ -302,5 +269,6 @@ export function IdeaFiles(props: { id: string; onAsk?: (file: IdeaFile) => void;
       </Each>
       <Trash what="file" gone={gone()} onRestore={(file) => restoreFile(props.id, file)} onDelete={(file) => deleteFileForGood(props.id, file)} onChanged={read} />
     </View>
+    </If>
   );
 }

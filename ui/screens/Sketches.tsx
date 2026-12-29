@@ -2,26 +2,22 @@
 // opens on an address of its own, in the browser and never in the app, while its link is on.
 
 import { Clipboard, openUrl, signal, Text, View } from "nsh";
-import { Button, isWide, Meta, Note, SectionLabel, toast } from "../components";
+import { Button, isWide, Meta, SectionLabel, toast } from "../components";
 import { ago, ideaFailure, linkSketch, type Sketch, whoOf } from "../ideas";
 
 export function Sketches(props: { idea: string; sketches: Sketch[]; onShow: () => void; onChanged: () => void; onDelete: (sketch: Sketch) => void }) {
   return (
+    <If when={props.sketches.length > 0}>
     <View testID="idea-sketches" class="gap-3 border-t border-border pt-5">
       <View class="flex-row items-center gap-2">
-        <SectionLabel class="flex-1">{props.sketches.length > 0 ? `Sketches · ${props.sketches.length}` : "Sketches"}</SectionLabel>
-        <If when={props.sketches.length > 0}>
-          <Button testID="sketch-show" action="show-me" size={isWide() ? "sm" : "md"} label="Show me" onPress={props.onShow} />
-        </If>
+        <SectionLabel class="flex-1">{`Sketches · ${props.sketches.length}`}</SectionLabel>
+        <Button testID="sketch-show" action="show-me" size={isWide() ? "sm" : "md"} label="Show me another" onPress={props.onShow} />
       </View>
-      <If when={props.sketches.length === 0}>
-        <Note>Teumi builds a web page you can click through, from what is here. Tell it what you'd like to see, or leave that to it.</Note>
-        <Button testID="sketch-show" action="show-me" size={isWide() ? "sm" : "md"} class="self-start" label="Draft it for me" onPress={props.onShow} />
-      </If>
       <Each of={props.sketches} key={(s) => s.id}>
         {(sketch) => <Row idea={props.idea} sketch={sketch()} onChanged={props.onChanged} onDelete={() => props.onDelete(sketch())} />}
       </Each>
     </View>
+    </If>
   );
 }
 

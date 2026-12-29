@@ -60,7 +60,7 @@ const hub = (body = "Sell it.") => {
       if (fail) return { status: 500, body: { error: "down", message: "down" } };
       const link = links.find((l) => l.id === id)!;
       const to = pages[link.of]!;
-      Object.assign(to, { body: `${to.body}\n\n${read(r).words}\n\n[From the detour: ${pages[id]!.title}](#${id})\n`, version: to.version + 1 });
+      Object.assign(to, { body: `${to.body}\n\n${read(r).words}\n\n[From a side thought: ${pages[id]!.title}](#${id})\n`, version: to.version + 1 });
       link.state = "back";
       return { body: idea(to) };
     };
@@ -78,10 +78,11 @@ const start = async (at: ReturnType<typeof hub>, size: keyof typeof sizes = "wid
   const app = await open("../App.tsx", { storage: { "sm.hub": HUB, "sm.session": SESSION }, network: at.network, ...sizes[size] });
   await press(app, "id:ideas-open");
   await press(app, "id:idea-idea_a");
-  await app.waitFor("id:idea-detours");
+  await app.waitFor("id:idea-add");
   return app;
 };
 const begin = async (app: App, title: string) => {
+  await press(app, "id:idea-add");
   await press(app, "id:detour-start");
   await app.waitFor("id:detour-title");
   await app.type("id:detour-title", title);
@@ -122,7 +123,7 @@ for (const size of ["wide", "phone"] as const) {
     // Back on the page it went off from, with a link.
     await app.waitFor("id:idea-page-idea_a");
     await says(app, "Or free.");
-    expect(at.pages.idea_a!.body).toBe("Sell it.\n\nOr free.\n\n[From the detour: Prices](#idea_b)\n");
+    expect(at.pages.idea_a!.body).toBe("Sell it.\n\nOr free.\n\n[From a side thought: Prices](#idea_b)\n");
     expect(at.pages.idea_b!.body).toBe("Prices\n\nTen a month.\n\nOr free.\n\n- one\n- two");
     // It is finished, so it is folded away, and still there.
     await app.waitFor("id:detours-finished");
@@ -195,7 +196,7 @@ test("somebody else swaps the two while parts are picked: the page is there agai
   await app.waitFor("id:bring-back");
   Object.assign(at.links[0]!, { id: "idea_a", of: "idea_b", thought: null });
   await app.waitUntil(() => !app.shows("id:bring-back"), { timeout: 9000 });
-  await says(app, "This isn't a detour any more.");
+  await says(app, "This isn't a side thought any more.");
 });
 
 test("leaving while a detour is being made does not pull anybody back", async () => {

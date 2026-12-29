@@ -599,13 +599,13 @@ export function stepsLine(items: Item[]): string {
 /** The tools of a task about an idea (IDEA-003), in words. */
 const IDEA_TOOLS: Record<string, { now: string; done: string; what: string; ask: string; writes?: boolean }> = {
   idea_read: { now: "Reading", done: "Read", what: "the page", ask: "Let Teumi read this idea?" },
-  idea_read_talk: { now: "Reading", done: "Read", what: "a talk", ask: "Let Teumi read a talk?" },
+  idea_read_talk: { now: "Reading", done: "Read", what: "the notes", ask: "Let Teumi read the notes?" },
   idea_save_page: { now: "Updating", done: "Updated", what: "the page", ask: "Let Teumi update the page?", writes: true },
-  idea_save_thoughts: { now: "Keeping", done: "Kept", what: "thoughts from a talk", ask: "Let Teumi keep these thoughts?", writes: true },
+  idea_save_thoughts: { now: "Keeping", done: "Kept", what: "what stood out in the notes", ask: "Let Teumi keep what it picked out?", writes: true },
   idea_save_sketch: { now: "Building", done: "Built", what: "a sketch", ask: "Let Teumi add this sketch?", writes: true },
   idea_read_sketch: { now: "Reading", done: "Read", what: "a sketch", ask: "Let Teumi read a sketch?" },
-  idea_detour: { now: "Changing", done: "Changed", what: "the detours", ask: "Let Teumi change the detours?", writes: true },
-  idea_bring_back: { now: "Bringing back", done: "Brought back", what: "part of a detour", ask: "Let Teumi bring this back from a detour?", writes: true },
+  idea_detour: { now: "Changing", done: "Changed", what: "the side thoughts", ask: "Let Teumi change the side thoughts?", writes: true },
+  idea_bring_back: { now: "Bringing back", done: "Brought back", what: "part of a side thought", ask: "Let Teumi bring this back from a side thought?", writes: true },
 };
 /** Only a step that is one of these tools, never one that names it: a command can have any title. Agents
  * put the tool's name first, as "mcp__fleet__idea_read" (Claude Code, and Teumi up to 0.1.18, which
