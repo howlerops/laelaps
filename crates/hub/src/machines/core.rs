@@ -25,6 +25,9 @@ use super::store::{
     StoreError, StoreResult,
 };
 
+/// The runner feature that says it takes `dispatch.parent_thread_id` (Dec 29).
+pub const CHILD_DISPATCH: &str = "child_dispatch";
+
 /// Heartbeat interval announced in `welcome` (tunnel.md §3.2).
 pub const HEARTBEAT_MS: u64 = 20_000;
 
@@ -587,6 +590,16 @@ impl<S: MachineStore> MachineCore<S> {
     }
 
     /// Every command frame the window allows, once the runner has said `hello`.
+    /// Whether the runner's `hello` listed `feature` in its capabilities.
+    fn has_feature(&self, feature: &str) -> bool {
+        self.state
+            .capabilities
+            .as_ref()
+            .and_then(|caps| caps.get("features"))
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|features| features.iter().any(|f| f.as_str() == Some(feature)))
+    }
+
     fn drain(&mut self) -> StoreResult<Vec<Frame>> {
         if !self.state.hello_done || self.state.cur_conn == 0 {
             return Ok(Vec::new());
@@ -594,13 +607,23 @@ impl<S: MachineStore> MachineCore<S> {
         let rows = self.store.outbox()?;
         let mut sender = self.sender(&rows);
         let mut frames = Vec::new();
+        let child_dispatch = self.has_feature(CHILD_DISPATCH);
         while let Some((position, row)) = sender.next_to_send() {
             let seq = self.state.down_base + position;
+            let mut command = row.command;
+            // An older runner refuses a field it does not know (Dec 29).
+            if let Command::Dispatch {
+                parent_thread_id, ..
+            } = &mut command
+                && !child_dispatch
+            {
+                *parent_thread_id = None;
+            }
             frames.push(Frame::Command {
                 seq,
                 idempotency_key: row.idempotency_key,
                 issued_at: row.issued_at,
-                command: row.command,
+                command,
             });
             self.state.down_sent = seq;
         }

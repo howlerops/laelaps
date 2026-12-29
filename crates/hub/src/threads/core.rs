@@ -204,6 +204,10 @@ pub struct CreateThreadBody {
     /// `UserMessage` stays what the person wrote.
     #[serde(default)]
     pub context: Option<String>,
+    /// The delegating thread when this is a child (`create_child`), never from a request body:
+    /// its first `dispatch` says so, and the runner leaves the pull request to the parent.
+    #[serde(skip)]
+    pub parent_thread_id: Option<String>,
 }
 
 /// The logic of one thread over a [`ThreadStore`].
@@ -1067,6 +1071,7 @@ impl<S: ThreadStore> ThreadCore<S> {
             parts: self.with_context(&task.parts)?,
             author: actor.clone(),
             fleet_token: None,
+            parent_thread_id: body.parent_thread_id,
         };
         self.store
             .queue_command(idempotency_key, &format_timestamp(now_ms), &command)?;
