@@ -278,6 +278,8 @@ struct Runner {
     listed: Vec<String>,
     /// `relay_*` frames passed to the caller of a relayed request.
     relayed: Vec<Frame>,
+    /// The features its `hello` lists.
+    features: Vec<String>,
 }
 
 impl Runner {
@@ -297,6 +299,7 @@ impl Runner {
             relays: Vec::new(),
             listed: Vec::new(),
             relayed: Vec::new(),
+            features: Vec::new(),
         }
     }
 
@@ -320,7 +323,7 @@ impl Runner {
                 harnesses: vec!["claude".to_owned()],
                 max_sessions: 4,
                 spawn: vec!["same_dir".to_owned()],
-                features: Vec::new(),
+                features: self.features.clone(),
                 relays: self.listed.clone(),
             },
         }
@@ -2649,4 +2652,61 @@ fn relay_frames_from_the_runner_go_to_their_caller_and_its_list_is_mirrored() {
     world.deliver(conn, &mut runner, &wrong.to_string(), NOW);
     assert_eq!(runner.closes.len(), 1);
     assert_eq!(runner.closes[0].0, CloseCode::ProtocolError);
+}
+
+// ---- a new runner process (Dec 29) ------------------------------------------------------------
+
+fn restarts(host: &FakeHost) -> Vec<(String, String)> {
+    host.appended
+        .borrow()
+        .iter()
+        .filter(|(_, _, e)| {
+            e["event"]["type"] == "Custom" && e["event"]["name"] == "runner_restarted"
+        })
+        .map(|(_, thread, e)| {
+            (
+                thread.clone(),
+                e["event"]["value"]["machine_id"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_hello_from_a_new_runner_process_tells_the_hosted_threads_and_a_reconnect_does_not() {
+    let world = new_world();
+    let mut runner = Runner::new();
+    runner.features = vec!["boot:aaa".to_owned()];
+    let conn = world.connect(&mut runner, NOW);
+    assert!(
+        restarts(&world.host).is_empty(),
+        "the first hello knows no earlier process"
+    );
+
+    // The same process reconnects: nothing was lost.
+    world.drop_socket(conn, false, NOW + 1);
+    let again = world.connect(&mut runner, NOW + 2);
+    assert!(restarts(&world.host).is_empty());
+
+    // A message while it is away, then a new process (a restart or a wake).
+    world.drop_socket(again, false, NOW + 3);
+    world.push(&mut runner, vec![prompt(1)], false, NOW + 4);
+    let mut fresh = runner.restarted();
+    fresh.features = vec!["boot:bbb".to_owned()];
+    world.connect(&mut fresh, NOW + 5);
+    assert_eq!(
+        restarts(&world.host),
+        vec![(THREAD.to_owned(), MACHINE.to_owned())]
+    );
+    // The waiting message still goes down to the new process.
+    assert_eq!(task_ids(&fresh), ["tk_1"]);
+
+    // A runner that sends no boot id never counts as restarted.
+    let mut old = fresh.restarted();
+    old.features = Vec::new();
+    world.connect(&mut old, NOW + 6);
+    assert_eq!(restarts(&world.host).len(), 1);
 }

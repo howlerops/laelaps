@@ -179,3 +179,91 @@ fn teumi_in_the_cloud_has_the_ideas_tools_at_its_first_question_and_after_a_slee
     });
     assert_eq!(page["body"], "A trip to the moon, in three days.");
 }
+
+/// Dec 29: a cloud workspace's container that stops in the middle of a turn comes back with no
+/// record of it (its disk is new, and the runner's state is backed up only when it sleeps). The
+/// new runner process says hello with another boot id, so the hub ends the turn it lost, and the
+/// next question runs.
+#[test]
+fn a_turn_lost_with_its_container_ends_and_the_next_question_runs() {
+    let machine = ideas_workspace();
+    let credential = dev_credential(&machine);
+    let idea = send(
+        "POST",
+        "/v1/ideas",
+        json!({ "title": "Mars", "body": "A trip to Mars." }),
+        201,
+    );
+    let id = idea["id"].as_str().expect("id").to_owned();
+
+    let dir = PathBuf::from(var("CLOUD_TEST_DIR")).join("restart");
+    std::fs::create_dir_all(&dir).expect("its folder");
+    let script = dir.join("script.json");
+    let runs = json!({ "runs": [
+        { "prompt": "Take your time", "turns": [
+            { "calls": [{ "tool": "bash", "args": { "command": "sleep 120" } }] },
+            { "text": "Done waiting." },
+        ]},
+        { "prompt": "Are you there", "turns": [ { "text": "I am here." } ]},
+    ]});
+    std::fs::write(&script, runs.to_string()).expect("write the script");
+
+    let ask = |question: &str| {
+        let body = json!({ "text": question, "machine_id": "cloud" });
+        let key = unique("idk", "ask");
+        let reply = http(
+            "POST",
+            &format!("/v1/ideas/{id}/ask"),
+            true,
+            Some(&key),
+            Some(&body),
+        );
+        assert!(reply.status < 300, "ask: {} {}", reply.status, reply.body);
+        reply.json()["thread_id"]
+            .as_str()
+            .expect("thread")
+            .to_owned()
+    };
+    let export = |thread: &str| {
+        http(
+            "GET",
+            &format!("/v1/threads/{thread}/export"),
+            true,
+            None,
+            None,
+        )
+        .body
+    };
+    let until = |thread: &str, runner: &Runner, text: &str| {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let log = export(thread);
+            if log.contains(text) {
+                return log;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "no {text} in\n{log}\n---- the runner\n{}",
+                std::fs::read_to_string(&runner.log).unwrap_or_default()
+            );
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    };
+
+    let runner = Runner::start(&dir, &machine, &credential, &script);
+    let thread = ask("Take your time");
+    until(&thread, &runner, "ToolCallStart");
+    // The container goes, with the runner's state: a new one starts empty.
+    drop(runner);
+    std::fs::remove_dir_all(dir.join("state")).expect("drop the state");
+    let runner = Runner::start(&dir, &machine, &credential, &script);
+    let log = until(&thread, &runner, "runner_restarted\",\"message\"");
+    assert!(
+        log.contains("The workspace restarted before this turn finished"),
+        "{log}"
+    );
+
+    // The next question is not stuck behind the lost one.
+    assert_eq!(ask("Are you there"), thread, "one conversation");
+    until(&thread, &runner, "I am here.");
+}

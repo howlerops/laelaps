@@ -3209,3 +3209,114 @@ fn a_run_its_restarted_runner_lost_ends_with_a_plain_error_and_the_next_task_sta
         ["Custom"]
     );
 }
+
+// ---- a new runner process (Dec 29) ------------------------------------------------------------
+
+fn runner_restarted(machine: &str) -> Envelope {
+    envelope(
+        None,
+        None,
+        protocol::turn_event::Custom {
+            name: protocol::turn_event::Custom::RUNNER_RESTARTED.to_owned(),
+            value: json!({ "machine_id": machine })
+                .as_object()
+                .cloned()
+                .unwrap(),
+        },
+    )
+}
+
+fn hosted_core() -> ThreadCore<MemoryStore> {
+    let mut core = core();
+    let reply = api::handle(
+        &mut core,
+        &request(
+            "POST",
+            "/internal/threads/th_1/init",
+            "usr_1",
+            None,
+            json!({"machine_id": "mch_1", "agent": "claude", "workspace": {"path": "/w"}, "permission_mode": "default"}),
+        ),
+        NOW,
+    );
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    core
+}
+
+fn ack_all(core: &mut ThreadCore<MemoryStore>) {
+    let ids: Vec<u64> = core
+        .store()
+        .unacked_commands(10)
+        .expect("commands")
+        .iter()
+        .map(|c| c.id)
+        .collect();
+    core.ack_commands(&ids).expect("ack");
+}
+
+#[test]
+fn a_new_runner_process_ends_the_open_run_its_machine_lost() {
+    let mut core = hosted_core();
+    let me = actor("usr_1");
+    core.submit_prompt(&me, "idk_1", prompt("tk_1", "first"), NOW)
+        .expect("start");
+    ack_all(&mut core);
+    append(&mut core, started("tk_1", "run_1"));
+    append(&mut core, text_start("tk_1", "run_1"));
+    core.take_appended();
+
+    // Another machine's restart is not this thread's.
+    append(&mut core, runner_restarted("mch_other"));
+    assert_eq!(
+        types(&mut core).iter().map(|(_, t)| *t).collect::<Vec<_>>(),
+        ["Custom"]
+    );
+
+    append(&mut core, runner_restarted("mch_1"));
+    let names: Vec<&str> = core
+        .take_appended()
+        .iter()
+        .map(|e| e.event.type_name())
+        .collect();
+    assert_eq!(names, ["Custom", "TextMessageEnd", "RunError"]);
+}
+
+#[test]
+fn a_new_runner_process_ends_a_task_it_took_and_never_started() {
+    let mut core = hosted_core();
+    core.submit_prompt(&actor("usr_1"), "idk_1", prompt("tk_1", "first"), NOW)
+        .expect("start");
+    ack_all(&mut core);
+    core.take_appended();
+    append(&mut core, runner_restarted("mch_1"));
+    let appended = core.take_appended();
+    let names: Vec<&str> = appended.iter().map(|e| e.event.type_name()).collect();
+    assert_eq!(names, ["Custom", "RunStarted", "RunError"]);
+    let Event::RunError(error) = &appended[2].event else {
+        panic!("not a RunError");
+    };
+    assert_eq!(error.code.as_deref(), Some("runner_restarted"));
+}
+
+#[test]
+fn a_message_that_wakes_a_sleeping_workspace_is_not_counted_as_lost() {
+    // The Dec 27 wake: the message waits for the runner, and the new runner process's hello
+    // comes first. The message has not been taken, so it must still run.
+    let mut core = hosted_core();
+    core.submit_prompt(&actor("usr_1"), "idk_1", prompt("tk_1", "wake up"), NOW)
+        .expect("start");
+    core.take_appended();
+    append(&mut core, runner_restarted("mch_1"));
+    assert_eq!(
+        types(&mut core).iter().map(|(_, t)| *t).collect::<Vec<_>>(),
+        ["Custom"]
+    );
+    assert_eq!(
+        core.store().unacked_commands(10).expect("commands").len(),
+        1
+    );
+    // It runs to its end as usual.
+    ack_all(&mut core);
+    append(&mut core, started("tk_1", "run_1"));
+    append(&mut core, success("tk_1", "run_1"));
+}

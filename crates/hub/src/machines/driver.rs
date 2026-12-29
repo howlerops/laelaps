@@ -306,6 +306,11 @@ where
                 )
                 .await;
             }
+            // Dec 29: before any command goes down, so a message the new runner takes is never
+            // counted as lost.
+            if fx.restarted {
+                tell_restarted(core, host, now_ms).await?;
+            }
             apply(core, host, fx, now_ms, emit).await?;
             if core.borrow().hello_done() {
                 if accepted {
@@ -1286,6 +1291,40 @@ async fn ack_at_host<H: ThreadHost>(host: &H, acks: &ThreadAcks) {
 
 /// Publishes a presence change: D1 first, then a thread-scoped `Presence` TurnEvent into every
 /// thread this machine hosts.
+/// Tells each hosted thread that its machine started a new runner process
+/// (`Custom{runner_restarted}`), so each ends what the old process lost
+/// (`ThreadCore::end_lost_on_restart`). Best effort, like presence.
+async fn tell_restarted<S, H>(core: &Core<S>, host: &H, now_ms: u64) -> StoreResult<()>
+where
+    S: MachineStore,
+    H: ThreadHost,
+{
+    let (machine_id, threads) = {
+        let core = core.borrow();
+        (core.machine_id().to_owned(), core.hosted_threads()?)
+    };
+    for (thread_id, kind) in threads {
+        let envelope = Envelope::new(
+            thread_id.clone(),
+            None,
+            None,
+            format_timestamp(now_ms),
+            protocol::turn_event::Custom {
+                name: protocol::turn_event::Custom::RUNNER_RESTARTED.to_owned(),
+                value: json!({ "machine_id": machine_id })
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default(),
+            },
+        );
+        if let Ok(value) = serde_json::to_value(&envelope) {
+            let _ = host.append(kind, &thread_id, None, &value).await;
+        }
+    }
+    trace(core, host, "machine.runner_restarted", None, json!({})).await;
+    Ok(())
+}
+
 pub async fn publish_presence<S, H>(
     core: &Core<S>,
     host: &H,
