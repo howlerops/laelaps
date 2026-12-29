@@ -19,6 +19,9 @@ use crate::auth::test_db::{Fake, T0, block_on, seed_org};
 use crate::db::{Db, Role};
 use crate::threads::ApiError;
 
+/// The account's token here.
+const KEY: &str = "cfat-the-key-of-the-apps";
+
 type Files = BTreeMap<String, (String, Vec<u8>)>;
 
 #[derive(Default)]
@@ -189,7 +192,7 @@ impl Host for Stand {
         let own = format!("{API}/accounts/acc_1/workers/");
         let path = call.url.strip_prefix(&own).expect("our account").to_owned();
         if !path.starts_with("assets/") {
-            assert_eq!(call.bearer, "key");
+            assert_eq!(call.bearer, KEY);
         }
         let line = format!("{} {path}", call.method);
         cloud.calls.push(line.clone());
@@ -206,7 +209,7 @@ impl Host for Stand {
         }
         let answer = cloud.answer(call.method, &path, &call);
         if fault.is_some() || cloud.dark {
-            return Err("the line broke".to_owned());
+            return Err(format!("the line broke: {} {}", call.url, call.bearer));
         }
         Ok(answer)
     }
@@ -260,7 +263,7 @@ impl World {
                 host: Stand(RefCell::default(), db),
                 api: API.to_owned(),
                 id: "acc_1".to_owned(),
-                token: "key".to_owned(),
+                token: KEY.to_owned(),
                 address: ADDRESS.to_owned(),
             },
         }
@@ -799,4 +802,139 @@ fn one_that_comes_back_late_changes_nothing() {
     w.cloud().meanwhile = Some(("GET scripts", theirs));
     let error = w.ship(&three, Some(1), T0 + 2).unwrap_err();
     assert_eq!(error.code, "changed");
+}
+
+/// What an agent's side of Laelaps holds: none of it is a person's session, so no press is made with it.
+#[test]
+fn only_a_persons_own_session_presses() {
+    let w = World::new();
+    let app = w.show("ann/bars:dist", "Bars", "one");
+    let claims = fleet_mcp::token::TaskClaims {
+        thread_id: "th_1".to_owned(),
+        org_id: "org_1".to_owned(),
+        agent_id: "agt_1".to_owned(),
+        task_id: "th_1".to_owned(),
+        run_id: "run_1".to_owned(),
+        depth: 0,
+        budget_usd: None,
+        expires_ms: u64::MAX,
+    };
+    let machine = crate::machines::credential::new_credential().expect("machine");
+    let hash = crate::auth::token::hash_token(&machine);
+    let row = format!(
+        "INSERT INTO machines (id, org_id, name, kind, credential_hash) \
+         VALUES ('mch_1', 'org_1', 'cloud', 'sandbox', '{hash}')"
+    );
+    block_on(w.db.execute(&row, &[])).expect("machine");
+    let held = [
+        ("the computer's credential", machine.clone()),
+        (
+            "the same, called a session",
+            machine.replacen("smm_", "smt_", 1),
+        ),
+        (
+            "the task's token",
+            fleet_mcp::token::mint(&[7; 32], &claims).expect("mint"),
+        ),
+        ("a view's id", app),
+        ("the test person's word", "dev".to_owned()),
+    ];
+    for (what, secret) in held {
+        let bearer = format!("Bearer {secret}");
+        let known = block_on(crate::auth::authenticate(&*w.db, Some(&bearer), false));
+        assert_eq!(known.map(|_| what).unwrap_err().status, 401, "{what}");
+    }
+    let none = block_on(crate::auth::authenticate(&*w.db, None, false));
+    assert_eq!(none.map(|_| ()).unwrap_err().status, 401);
+    // And the one tool that agents have for apps asks for no such thing.
+    let tools = super::tools::definitions();
+    let names: Vec<&Value> = tools
+        .as_array()
+        .expect("tools")
+        .iter()
+        .map(|t| &t["name"])
+        .collect();
+    assert_eq!(names, [&json!("app_show")]);
+    assert!(w.cloud().calls.is_empty());
+}
+
+/// The key may remove a Worker, and Laelaps never does: the calls it knows are these.
+#[test]
+fn no_call_removes_an_app() {
+    let w = World::new();
+    let one = w.show("ann/bars:dist", "Bars", "one");
+    let two = w.show("ann/bars:dist", "Bars", "two");
+    w.ship(&one, None, T0).expect("ship");
+    let live = w.ship(&two, Some(1), T0 + 1).expect("ship");
+    let live = w.undo(&live, 1, T0 + 2).expect("undo");
+    w.off(&live, T0 + 3).expect("off");
+    let cloud = w.cloud();
+    assert_eq!(cloud.scripts["bars"].versions.len(), 2);
+    // Looking alone changes nothing, and each change is one of these.
+    let changes: std::collections::BTreeSet<&str> = cloud
+        .calls
+        .iter()
+        .map(String::as_str)
+        .filter(|line| !line.starts_with("GET "))
+        .collect();
+    assert_eq!(
+        changes.into_iter().collect::<Vec<_>>(),
+        [
+            "POST assets/upload?base64=true",
+            "POST scripts/bars/assets-upload-session",
+            "POST scripts/bars/deployments",
+            "POST scripts/bars/subdomain",
+            "POST scripts/bars/versions",
+            "PUT scripts/bars",
+        ]
+    );
+    for source in [
+        include_str!("cloudflare.rs"),
+        include_str!("cloudflare_net.rs"),
+        include_str!("live.rs"),
+    ] {
+        assert!(!source.contains("\"DELETE\"") && !source.contains("Method::Delete"));
+    }
+}
+
+/// Whatever goes wrong, on whichever call: neither people nor the database get to see the key, also
+/// where the way out has it in its own error.
+#[test]
+fn the_key_is_in_no_answer_and_in_no_row() {
+    let faults = [
+        "GET scripts",
+        "GET subdomain",
+        "POST scripts/bars/assets",
+        "POST assets",
+        "PUT scripts/bars",
+        "POST scripts/bars/subdomain",
+        "GET scripts/bars/deployments",
+        "GET scripts/bars/subdomain",
+    ];
+    let mut wrong = 0;
+    for words in faults {
+        for status in [None, Some(400), Some(401), Some(403), Some(404), Some(500)] {
+            let w = World::new();
+            let one = w.show("ann/bars:dist", "Bars", "one");
+            w.cloud().fault = Some((words, status));
+            let mut said = Vec::new();
+            match w.ship(&one, None, T0) {
+                Ok(live) => said.push(live.to_string()),
+                Err(error) => said.push(format!("{error:?}")),
+            }
+            wrong += usize::from(!said[0].contains("\"state\":\"live\""));
+            said.push(w.look(&one, T0 + 1).to_string());
+            for table in ["live_apps", "live_releases", "live_asks", "audit_log"] {
+                let sql = format!("SELECT * FROM {table}");
+                said.push(format!(
+                    "{:?}",
+                    block_on(w.db.query(&sql, &[])).expect(table)
+                ));
+            }
+            for text in said {
+                assert!(!text.contains(KEY), "{words} {status:?}: {text}");
+            }
+        }
+    }
+    assert!(wrong > 20, "{wrong}");
 }

@@ -284,4 +284,8 @@ echo "== cargo test -p hub --features live --test $name (HUB_URL=$BASE, DEV_FIXT
 # the local D1 files for plaintext).
 (cd "$REPO" && HUB_URL="$BASE" HUB_DEV_FIXTURES="$HUB_DEV_FIXTURES" HUB_DIR="$HUB_DIR" \
   HUB_PERSIST="$STATE/persist" cargo test -p hub --features live --test "$name" -- --nocapture)
+# APP-004: the key of the apps' account is in nothing that the Workers logged.
+if [[ -n ${CLOUD_TEST_KEY:-} ]] && grep -qF "$CLOUD_TEST_KEY" "$LOG" "$STATE/sketch.log"; then
+  fail "a log has the key of the apps' account in it"
+fi
 echo "PASS hub-test $name"
