@@ -270,13 +270,25 @@ fn it_closes_with_the_session_and_with_the_membership() {
     let (view, visit) = w.enter(T0);
     let frame = w.visit(&view, &visit, T0 + 3).expect("open")["frame"].clone();
     let frame = frame.as_str().expect("frame");
-    run(&w.db, "UPDATE sessions SET revoked_at = 'now'");
-    assert_eq!(
-        (w.visit(&view, &visit, T0 + 4), w.file(frame, "")),
-        (None, None)
-    );
-    run(&w.db, "UPDATE sessions SET revoked_at = NULL");
-    assert!(w.file(frame, "").is_some());
+    // Signed out, over by itself, or on a device that was taken away.
+    for (table, is, was) in [
+        ("sessions", "revoked_at = 'now'", "revoked_at = NULL"),
+        (
+            "sessions",
+            "expires_at = '2020-01-01T00:00:00.000Z'",
+            "expires_at = '2099-01-01T00:00:00Z'",
+        ),
+        ("devices", "revoked_at = 'now'", "revoked_at = NULL"),
+    ] {
+        run(&w.db, &format!("UPDATE {table} SET {is}"));
+        assert_eq!(
+            (w.visit(&view, &visit, T0 + 4), w.file(frame, "")),
+            (None, None),
+            "{table}: {is}"
+        );
+        run(&w.db, &format!("UPDATE {table} SET {was}"));
+        assert!(w.file(frame, "").is_some());
+    }
     run(&w.db, "DELETE FROM members WHERE user_id = 'usr_ann'");
     assert_eq!(
         (w.visit(&view, &visit, T0 + 4), w.file(frame, "")),
