@@ -3228,6 +3228,34 @@ fn a_run_its_restarted_runner_lost_ends_with_a_plain_error_and_the_next_task_sta
     );
 }
 
+/// An agent that stopped itself waits for the person's word: its thread is not done until then.
+#[test]
+fn a_task_whose_agent_needs_the_person_waits_and_is_done_after_the_next() {
+    let mut core = core();
+    let me = actor("usr_1");
+    let status = |core: &ThreadCore<MemoryStore>| {
+        let row = core.index_row(NOW).expect("row");
+        assert!(row.pending_interrupts.is_empty(), "nothing to approve");
+        row.status
+    };
+    core.submit_prompt(&me, "idk_1", prompt("tk_1", "fix it"), NOW)
+        .expect("start");
+    append(&mut core, started("tk_1", "run_1"));
+    let stopped = RunFinished {
+        outcome: RunOutcome::Success {
+            stop_reason: Some(StopReason::NeedsPerson),
+        },
+    };
+    append(&mut core, run_event("tk_1", "run_1", stopped));
+    assert_eq!(status(&core), "waiting");
+    core.submit_prompt(&me, "idk_2", prompt("tk_2", "go on"), NOW)
+        .expect("start");
+    assert_eq!(status(&core), "running");
+    append(&mut core, started("tk_2", "run_2"));
+    append(&mut core, success("tk_2", "run_2"));
+    assert_eq!(status(&core), "done");
+}
+
 // ---- a new runner process (Dec 29) ------------------------------------------------------------
 
 fn runner_restarted(machine: &str) -> Envelope {

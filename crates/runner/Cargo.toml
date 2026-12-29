@@ -34,6 +34,7 @@ hub = { path = "../hub", default-features = false }
 anyhow.workspace = true
 reqwest.workspace = true
 serde_json.workspace = true
+toml = { version = "0.9", default-features = false, features = ["parse", "serde"] }
 tokio.workspace = true
 tracing.workspace = true
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }

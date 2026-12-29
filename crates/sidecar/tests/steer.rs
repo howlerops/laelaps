@@ -297,6 +297,32 @@ async fn several_messages_each_get_their_own_answer_in_the_order_the_agent_took_
     assert_eq!(said[2], delivered("tk_1", "msg_c", "three"));
 }
 
+/// The message stands where the agent took it: after all it said before, and before all it said
+/// next, however fast that follows (Teumi 0.1.21 makes its next call at once).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_stands_before_what_the_agent_does_next() {
+    for _ in 0..20 {
+        let mut rig = Rig::start(&agent(json!([
+            { "text": "Working." }, { "steer": "delivered" }, { "text": "One." }, { "text": "Two." }
+        ])));
+        rig.prompt("tk_1").await;
+        rig.steer("tk_1", "msg_a", text("use tabs"));
+        rig.until_end().await;
+        assert_eq!(rig.check(), [delivered("tk_1", "msg_a", "use tabs")]);
+        let (_, answer) = end_and_answer(&rig.said);
+        let words = |words: &str| {
+            let place = rig.said.iter().position(|item| {
+                matches!(item, SinkItem::Events(e) if e.iter().any(|e| {
+                    matches!(&e.event, Event::TextMessageContent(t) if t.delta.contains(words))
+                }))
+            });
+            place.expect("the words")
+        };
+        let place = words("Heard:") < answer && answer < words("One.");
+        assert!(place, "{:#?}", rig.said);
+    }
+}
+
 /// On several threads, as the runner has it: what waits for the prompt and for each other must not
 /// overtake it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

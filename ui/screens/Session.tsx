@@ -420,6 +420,7 @@ export function Session(props: { id: string }) {
     const last = lastRun();
     if (!last) return "Ready";
     if (last.status === "error") return "Failed";
+    if (last.asks) return "Waiting for you";
     if (row()?.status === "cancelled") return "Stopped";
     return notPushed(model()) ? "Not pushed" : "Done";
   };
