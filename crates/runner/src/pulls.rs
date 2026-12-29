@@ -200,6 +200,73 @@ fn unix_ms() -> u64 {
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
+/// The first line of what each task asked, by task id, until its run finishes (Dec 29): a pull
+/// request of a private repo may take its title from it.
+static ASKS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+/// At most this many asks are kept (old ones go first).
+const ASKS_KEPT: usize = 64;
+
+/// Keeps the first line of a `prompt` or `dispatch`'s text, by its task id.
+pub fn remember_ask(command: &protocol::tunnel::Command) {
+    use protocol::tunnel::{Command, ContentPart};
+    let (task_id, parts) = match command {
+        Command::Prompt { task_id, parts, .. } | Command::Dispatch { task_id, parts, .. } => {
+            (task_id, parts)
+        }
+        _ => return,
+    };
+    // The person's own words come first; notes the hub or runner add start with `[`.
+    let Some(line) = parts.iter().find_map(|part| match part {
+        ContentPart::Text { text } if !text.trim_start().starts_with('[') => text
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .map(str::to_owned),
+        _ => None,
+    }) else {
+        return;
+    };
+    let mut asks = ASKS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    asks.retain(|(t, _)| t != task_id);
+    asks.push((task_id.clone(), line));
+    if asks.len() > ASKS_KEPT {
+        asks.remove(0);
+    }
+}
+
+fn take_ask(task_id: &str) -> Option<String> {
+    let mut asks = ASKS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let at = asks.iter().position(|(t, _)| t == task_id)?;
+    Some(asks.remove(at).1)
+}
+
+/// Where the delegated child threads are recorded under `meta`: one empty file per thread.
+const CHILDREN_DIR: &str = "children";
+
+/// Records `thread_id` as a delegated child (its `dispatch` named a parent), so its runs never
+/// start the pull request flow: the parent's task pushes the workspace when it ends (Dec 29).
+/// Kept under `meta`, so it outlives a restart or a sleep.
+pub fn mark_child(meta: &Path, thread_id: &str) {
+    if !protocol::turn_event::is_valid_id(thread_id) {
+        return;
+    }
+    let dir = meta.join(CHILDREN_DIR);
+    if let Err(error) =
+        std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(dir.join(thread_id), b""))
+    {
+        tracing::warn!(%error, %thread_id, "could not record a delegated child thread");
+    }
+}
+
+/// Whether `thread_id` was recorded by [`mark_child`].
+pub fn is_child(meta: &Path, thread_id: &str) -> bool {
+    protocol::turn_event::is_valid_id(thread_id) && meta.join(CHILDREN_DIR).join(thread_id).exists()
+}
+
 /// Sets the flow up on `sink` when the environment has a repo plan (`SM_REPOS`). `root` is the
 /// workspace the repos are cloned under, `meta` where `prs.json` goes. Does nothing without a
 /// plan.
@@ -215,11 +282,17 @@ pub fn install(sink: &TunnelSink, root: PathBuf, meta: PathBuf, run_as: Option<S
     let ca = std::env::var_os("SSL_CERT_FILE").map(PathBuf::from);
     let one_at_a_time = Arc::new(Mutex::new(()));
     let up = sink.clone();
-    sink.on_run_finished(Arc::new(move |thread_id: &str, task_id: Option<&str>| {
+    sink.on_run_finished(Arc::new(move |thread_id: &str, task_id: Option<&str>, answer: Option<&str>| {
+        if is_child(&meta, thread_id) {
+            tracing::info!(%thread_id, "a delegated child's run: its parent's task opens the pull request");
+            return;
+        }
         let task = TaskRef {
             thread_id: thread_id.to_owned(),
             task_id: task_id.map(str::to_owned),
             title: None,
+            ask: task_id.and_then(take_ask),
+            answer: answer.map(str::to_owned),
         };
         let (root, meta, plan, ca) = (root.clone(), meta.clone(), plan.clone(), ca.clone());
         let (run_as, lock, up) = (run_as.clone(), Arc::clone(&one_at_a_time), up.clone());
@@ -305,6 +378,22 @@ mod tests {
     }
 
     #[test]
+    fn a_delegated_child_that_ends_first_leaves_the_pull_request_to_its_parent() {
+        // Dec 29: the child shares its parent's workspace. Its run ending first must not push
+        // the parent's unfinished work or open the pull request on the child's thread.
+        let meta = tempfile::TempDir::new().unwrap();
+        mark_child(meta.path(), "th_child");
+        assert!(is_child(meta.path(), "th_child"));
+        assert!(!is_child(meta.path(), "th_parent"));
+        // A restarted runner over the same state still knows it.
+        assert!(is_child(meta.path(), "th_child"));
+        // Not an id: never a path.
+        mark_child(meta.path(), "../x");
+        assert!(!is_child(meta.path(), "../x"));
+        assert!(!meta.path().parent().unwrap().join("x").exists());
+    }
+
+    #[test]
     fn each_new_pull_request_becomes_one_thread_scoped_pr_opened_event() {
         let dir = tempfile::TempDir::new().unwrap();
         let root = dir.path().join("w");
@@ -325,6 +414,7 @@ mod tests {
             thread_id: "th_1".to_owned(),
             task_id: Some("tk_1".to_owned()),
             title: None,
+            ..TaskRef::default()
         };
         let events = settle(
             &root,
@@ -390,6 +480,7 @@ mod tests {
             thread_id: "th_1".to_owned(),
             task_id: Some("tk_1".to_owned()),
             title: None,
+            ..TaskRef::default()
         };
         let events = settle(
             &root,
@@ -459,6 +550,7 @@ mod tests {
             thread_id: "th_1".to_owned(),
             task_id: Some("tk_1".to_owned()),
             title: None,
+            ..TaskRef::default()
         };
         let github = Github::default();
         let events = settle(

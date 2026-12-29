@@ -24,7 +24,7 @@ use super::credential;
 use super::driver::{
     self, AnswerVerdict, Core, HostError, MachineAnswer, MachinePrompt, ThreadHost, handle_text,
 };
-use super::store::{HostKind, MemoryStore};
+use super::store::{HostKind, MachineStore as _, MemoryStore};
 use crate::auth::{Principal, authenticate};
 use crate::db::{Db, DbError, MIGRATIONS, Param, Role, Row};
 use crate::machines::core::PushCommand;
@@ -278,6 +278,8 @@ struct Runner {
     listed: Vec<String>,
     /// `relay_*` frames passed to the caller of a relayed request.
     relayed: Vec<Frame>,
+    /// The features its `hello` lists.
+    features: Vec<String>,
 }
 
 impl Runner {
@@ -297,6 +299,7 @@ impl Runner {
             relays: Vec::new(),
             listed: Vec::new(),
             relayed: Vec::new(),
+            features: Vec::new(),
         }
     }
 
@@ -320,7 +323,7 @@ impl Runner {
                 harnesses: vec!["claude".to_owned()],
                 max_sessions: 4,
                 spawn: vec!["same_dir".to_owned()],
-                features: Vec::new(),
+                features: self.features.clone(),
                 relays: self.listed.clone(),
             },
         }
@@ -1449,6 +1452,42 @@ fn a_failed_command_fails_its_task() {
     assert_eq!(error["event"]["code"], "capacity");
     assert_eq!(error["event"]["reason"], "error");
     assert_eq!(error["run_id"], appended[appended.len() - 2].2["run_id"]);
+}
+
+#[test]
+fn a_refused_steer_ends_no_task_and_tells_the_thread_which_message_still_waits() {
+    let world = new_world();
+    let mut runner = Runner::new();
+    let conn = world.connect(&mut runner, NOW);
+    let mut steer = prompt(1);
+    steer.command = Command::Steer {
+        thread_id: THREAD.to_owned(),
+        task_id: "tk_1".to_owned(),
+        message_id: "msg_2".to_owned(),
+        parts: vec![ContentPart::Text {
+            text: "use tabs".to_owned(),
+        }],
+        author: author(),
+    };
+    world.push(&mut runner, vec![steer], false, NOW);
+    world.ack_down(conn, &mut runner, NOW);
+    let result = Frame::CommandResult {
+        seq: 1,
+        event_id: "evt_cr".to_owned(),
+        idempotency_key: "idk_1".to_owned(),
+        ok: false,
+        code: CommandErrorCode::Unsupported,
+        message: "the agent takes no message while it works".to_owned(),
+    };
+    world.frame(conn, &mut runner, &result, NOW);
+    assert_eq!(world.host.types(), ["Custom"]);
+    let appended = world.host.appended.borrow();
+    let refused = &appended.last().expect("the refusal").2;
+    assert_eq!(refused["event"]["name"], "steer_refused");
+    assert_eq!(
+        refused["event"]["value"],
+        json!({ "task_id": "tk_1", "command": "idk_1", "code": "unsupported" })
+    );
 }
 
 /// The wake trace's rows in the fake host: `(action, detail)` of the `machine.*` and `task.*`
@@ -2649,4 +2688,118 @@ fn relay_frames_from_the_runner_go_to_their_caller_and_its_list_is_mirrored() {
     world.deliver(conn, &mut runner, &wrong.to_string(), NOW);
     assert_eq!(runner.closes.len(), 1);
     assert_eq!(runner.closes[0].0, CloseCode::ProtocolError);
+}
+
+// ---- a delegated child's dispatch (Dec 29) ----------------------------------------------------
+
+#[test]
+fn a_childs_parent_goes_down_only_to_a_runner_that_lists_child_dispatch() {
+    let dispatch = PushCommand {
+        source_id: "1".to_owned(),
+        idempotency_key: "idk_1".to_owned(),
+        issued_at: format_timestamp(NOW),
+        command: Command::Dispatch {
+            thread_id: THREAD.to_owned(),
+            task_id: "tk_1".to_owned(),
+            agent: "claude".to_owned(),
+            workspace: protocol::tunnel::Workspace {
+                path: "/workspace".to_owned(),
+                branch: None,
+                spawn: None,
+            },
+            permission_mode: "default".to_owned(),
+            message_id: "msg_1".to_owned(),
+            parts: vec![ContentPart::Text {
+                text: "review it".to_owned(),
+            }],
+            author: author(),
+            fleet_token: None,
+            parent_thread_id: Some("th_parent".to_owned()),
+        },
+    };
+    for (features, expected) in [
+        (Vec::new(), None),
+        (
+            vec![super::core::CHILD_DISPATCH.to_owned()],
+            Some("th_parent"),
+        ),
+    ] {
+        let world = new_world();
+        let mut runner = Runner::new();
+        runner.features = features;
+        world.connect(&mut runner, NOW);
+        world.push(&mut runner, vec![dispatch.clone()], false, NOW);
+        let [
+            Command::Dispatch {
+                parent_thread_id, ..
+            },
+        ] = &runner.got[..]
+        else {
+            panic!("got {:?}", runner.got);
+        };
+        assert_eq!(parent_thread_id.as_deref(), expected);
+        // The stored command keeps it, for a later hello from a newer runner.
+        let rows = world.core.borrow().store().outbox().expect("outbox");
+        assert!(rows.iter().all(|row| matches!(
+            &row.command,
+            Command::Dispatch { parent_thread_id: Some(p), .. } if p == "th_parent"
+        )));
+    }
+}
+
+// ---- a new runner process (Dec 29) ------------------------------------------------------------
+
+fn restarts(host: &FakeHost) -> Vec<(String, String)> {
+    host.appended
+        .borrow()
+        .iter()
+        .filter(|(_, _, e)| {
+            e["event"]["type"] == "Custom" && e["event"]["name"] == "runner_restarted"
+        })
+        .map(|(_, thread, e)| {
+            (
+                thread.clone(),
+                e["event"]["value"]["machine_id"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_hello_from_a_new_runner_process_tells_the_hosted_threads_and_a_reconnect_does_not() {
+    let world = new_world();
+    let mut runner = Runner::new();
+    runner.features = vec!["boot:aaa".to_owned()];
+    let conn = world.connect(&mut runner, NOW);
+    assert!(
+        restarts(&world.host).is_empty(),
+        "the first hello knows no earlier process"
+    );
+
+    // The same process reconnects: nothing was lost.
+    world.drop_socket(conn, false, NOW + 1);
+    let again = world.connect(&mut runner, NOW + 2);
+    assert!(restarts(&world.host).is_empty());
+
+    // A message while it is away, then a new process (a restart or a wake).
+    world.drop_socket(again, false, NOW + 3);
+    world.push(&mut runner, vec![prompt(1)], false, NOW + 4);
+    let mut fresh = runner.restarted();
+    fresh.features = vec!["boot:bbb".to_owned()];
+    world.connect(&mut fresh, NOW + 5);
+    assert_eq!(
+        restarts(&world.host),
+        vec![(THREAD.to_owned(), MACHINE.to_owned())]
+    );
+    // The waiting message still goes down to the new process.
+    assert_eq!(task_ids(&fresh), ["tk_1"]);
+
+    // A runner that sends no boot id never counts as restarted.
+    let mut old = fresh.restarted();
+    old.features = Vec::new();
+    world.connect(&mut old, NOW + 6);
+    assert_eq!(restarts(&world.host).len(), 1);
 }

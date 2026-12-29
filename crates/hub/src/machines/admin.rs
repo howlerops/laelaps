@@ -126,6 +126,16 @@ fn client_capabilities(stored: Option<&str>) -> Value {
     if let Some(mode) = mode {
         capabilities["permission_mode"] = json!(mode);
     }
+    // What its runner can do that a client has to know before it offers it (tunnel.md §3.1).
+    let known = stored["features"].as_array().map(|features| {
+        ["picks", "steers"]
+            .into_iter()
+            .filter(|name| features.iter().any(|feature| feature == name))
+            .collect::<Vec<_>>()
+    });
+    if let Some(known) = known.filter(|known| !known.is_empty()) {
+        capabilities["features"] = json!(known);
+    }
     // The agents the machine relays (M2B-018), which an admin may register `via_machine_id`.
     if stored["relays"]
         .as_array()

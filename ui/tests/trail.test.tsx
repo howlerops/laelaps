@@ -32,6 +32,10 @@ test("a late step stands still and keeps its words, what is wrong and what to do
   expect(app.count("id:trail")).toBe(0);
   expect(app.count("id:step-waking")).toBe(1);
   expect(app.count("id:step-retry")).toBe(1);
+  // What came of the press stands beside its button.
+  expect(app.shows("id:step-note")).toBe(false);
+  await app.press("id:step-retry");
+  await app.waitFor("text:It couldn't be woken.");
 });
 
 test("while the page itself reconnects, the step stands still: the foot has the trail", async () => {

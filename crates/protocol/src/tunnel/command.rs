@@ -49,6 +49,12 @@ pub enum Command {
         /// As for [`Command::Prompt`].
         #[serde(default, skip_serializing_if = "Option::is_none")]
         fleet_token: Option<String>,
+        /// The thread that delegated this one (a child of a delegation, M5-014b). A runner that
+        /// opens pull requests leaves them to the parent's task (Dec 29). The hub sends it only
+        /// to a runner that lists the `child_dispatch` feature, since older ones refuse fields
+        /// they do not know.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent_thread_id: Option<String>,
     },
     /// Cancel the running task.
     Cancel { thread_id: String, task_id: String },
