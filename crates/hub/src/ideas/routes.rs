@@ -14,8 +14,9 @@ use futures_util::StreamExt;
 use serde_json::{Map, Value};
 
 use super::{
-    BODY_MAX_BYTES, SWITCH_VAR, Saved, Writer, ask, cloud, detours, enabled, files, moments,
-    readings, readings_net, sketch_passes, sketches, talks, thoughts, too_large, trash, uploads,
+    BODY_MAX_BYTES, SWITCH_VAR, Saved, Writer, ask, builds, cloud, detours, enabled, files,
+    moments, readings, readings_net, sketch_passes, sketches, talks, thoughts, too_large, trash,
+    uploads,
 };
 use crate::a2a::forward::{DEV_FIXTURES_HEADER, FILE_KEY_HEADER};
 use crate::a2a::routes::ThreadDo;
@@ -302,6 +303,12 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
                 writer
                     .ask(&threads, &clouds, links, id, key.as_deref(), &question)
                     .await
+            }
+            ("GET", ["", id, "builds"]) => builds::list(&db, &caller, id).await,
+            ("POST", ["", id, "builds"]) => {
+                ok = StatusCode::CREATED;
+                let what = body_if_any(req, READ_LIMIT, too_large).await?;
+                writer.build(id, &what.unwrap_or_default()).await
             }
             ("GET", ["", id, "detours"]) => detours::list(&db, &caller, id).await,
             ("POST", ["", id, "detours"]) => {

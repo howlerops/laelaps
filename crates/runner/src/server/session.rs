@@ -149,6 +149,8 @@ impl CommandSource for SessionCommands {
         self.state.taken(&command.idempotency_key);
         // After the hub restored a checkpoint into the sandbox, the harness hears of it with the
         // thread's next prompt (M1A-012; nothing in local mode).
+        // What the person asked, before any note goes in: a pull request's words (Dec 29).
+        crate::pulls::remember_ask(&command.command);
         crate::checkpoint::sandbox::note_restore(&mut command);
         Some(command)
     }
