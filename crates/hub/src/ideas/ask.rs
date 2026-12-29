@@ -59,6 +59,7 @@ pub const ASKING: &str = "How to ask them something: one question at a time, at 
     the question mark. Right under it come two to four answers as a numbered list, the likeliest first, \
     and nothing after the list. Write each answer as they would say it (my, we), on one line, short and \
     without an explanation. They press one, which counts as their own words, or write something else. \
+    The app adds Just decide under your list by itself, so never list it. \
     When you started or drafted something for them, put what an answer settles on the page at once. When \
     they say Just decide, decide that and whatever else is open, note it on the page under Guesses, say \
     in a line or two what you chose, and ask nothing more, unless what they pressed says otherwise \
@@ -70,12 +71,13 @@ const DRAFTS: [(&str, &str); 4] = [
         "page",
         "\nThey pressed Write the rest for me: the page has a start, and they want you to go on from it. \
          Read it with idea_read and save the whole page with idea_save_page. Keep everything it says, in \
-         their words, with slips of typing put right, and add what is missing for somebody else to see \
-         what this is: who it is for, what it does, how it would go for the person using it. Keep it \
-         short. What you had to assume goes in one short list at the end, under the heading Guesses. When \
-         the title says nothing yet, like Test or New idea, give it one of 2 to 6 words. Then say in a \
-         line or two what you added, and ask the one question whose answer would change the idea the \
-         most.\n",
+         their words, with slips of typing put right, and say it as a page somebody else can follow: what \
+         it is, who it is for and how it would go. In the text itself put only what they said and what \
+         follows from it. Everything else you had to make up, how it would go included, is a guess: each \
+         is one line in a short list at the end, under the heading Guesses, five at most, written so that \
+         they can say yes or no to it. When the title only says that it is a try, like Test or New idea, \
+         give it one of 2 to 6 words, and leave any other as it is. Then say in a line or two what you \
+         added, and ask the one question whose answer would change the idea the most.\n",
     ),
     (
         "detours",
