@@ -22,12 +22,14 @@ use serde_json::{Value, json};
 /// The tool as Teumi names it: `CONTEXT_SEARCH_TOOL` of crates/runner/src/harness/mod.rs, whose
 /// table starts Teumi with these arguments.
 const SEARCH: &str = "mcp__fleet__context_search";
-const ARGS: [&str; 7] = [
+const ARGS: [&str; 9] = [
     "acp",
     "--allow",
     "mcp__fleet__idea_read",
     "--allow",
     "mcp__fleet__idea_read_talk",
+    "--allow",
+    "mcp__fleet__idea_read_sketch",
     "--allow",
     SEARCH,
 ];

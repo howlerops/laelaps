@@ -414,15 +414,19 @@ pub async fn fetch(name: &str, url: &str, policy: &FilePolicy) -> Result<Vec<u8>
     download(name, &client, parsed, policy).await
 }
 
-/// The hub's own attachment link `url` (`https://<hub>/v1/attachments/{org}/{id}?exp=..&sig=..`,
-/// as `hub::attachments` signs it), moved onto `base`; `None` for any other link.
+/// The hub's own link to a file, moved onto `base`: an attachment's
+/// (`https://<hub>/v1/attachments/{org}/{id}?exp=..&sig=..`, as `hub::attachments` signs it) or that of
+/// a file on an idea (`/v1/ideas/{idea}/files/{file}/content`, as `hub::ideas::files` does). `None` for
+/// any other link.
 pub fn hub_attachment_url(url: &Url, base: &Url) -> Option<Url> {
     if url.scheme() != "https" || url.fragment().is_some() {
         return None;
     }
     let segments: Vec<&str> = url.path_segments()?.collect();
-    let ["v1", "attachments", org, id] = segments.as_slice() else {
-        return None;
+    let (one, two) = match segments.as_slice() {
+        ["v1", "attachments", org, id] => (org, id),
+        ["v1", "ideas", idea, "files", file, "content"] => (idea, file),
+        _ => return None,
     };
     let id_like = |s: &str| {
         !s.is_empty()
@@ -430,14 +434,14 @@ pub fn hub_attachment_url(url: &Url, base: &Url) -> Option<Url> {
             && s.chars()
                 .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
     };
-    if !id_like(org) || !id_like(id) {
+    if !id_like(one) || !id_like(two) {
         return None;
     }
     let keys: Vec<String> = url.query_pairs().map(|(key, _)| key.into_owned()).collect();
     if keys.len() != 2 || !keys.iter().any(|k| k == "exp") || !keys.iter().any(|k| k == "sig") {
         return None;
     }
-    let mut moved = base.join(&format!("/v1/attachments/{org}/{id}")).ok()?;
+    let mut moved = base.join(url.path()).ok()?;
     moved.set_query(url.query());
     Some(moved)
 }

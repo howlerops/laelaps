@@ -8,6 +8,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use tokio::task::JoinHandle;
 
+use crate::host::{HostMode, plain_ws_allowed};
 use crate::login::Login;
 use crate::login::flow::{normalize_hub, qr_text};
 
@@ -25,17 +26,38 @@ fn render(url: &str) -> String {
     block
 }
 
-/// The HTTP base of the hub: the stored login may name the tunnel's `ws(s)` form.
-pub(super) fn http_base(hub: &str) -> Result<String> {
+/// The tunnel's `ws(s)` form of the hub, which the stored login may name, as `http(s)`.
+fn http_form(hub: &str) -> String {
     let hub = hub.trim();
-    let hub = if let Some(rest) = hub.strip_prefix("wss://") {
+    if let Some(rest) = hub.strip_prefix("wss://") {
         format!("https://{rest}")
     } else if let Some(rest) = hub.strip_prefix("ws://") {
         format!("http://{rest}")
     } else {
         hub.to_owned()
-    };
-    normalize_hub(&hub)
+    }
+}
+
+/// The HTTP base of the hub, for a person to open.
+pub(super) fn http_base(hub: &str) -> Result<String> {
+    normalize_hub(&http_form(hub))
+}
+
+/// Where an agent on this machine reaches the hub's tools (`/mcp/fleet`): [`http_base`], and in a
+/// cloud workspace also `http://hub.internal`, the way its tunnel goes ([`plain_ws_allowed`]).
+/// [`http_base`] refuses that one, so until Dec 29 no agent in the cloud had a tool of Laelaps.
+pub(super) fn tools_base(mode: HostMode, hub: &str) -> Result<String> {
+    let http = http_form(hub);
+    let internal = reqwest::Url::parse(&http).is_ok_and(|url| {
+        url.scheme() == "http"
+            && url
+                .host_str()
+                .is_some_and(|host| plain_ws_allowed(mode, host))
+    });
+    if internal {
+        return Ok(http.trim_end_matches('/').to_owned());
+    }
+    normalize_hub(&http)
 }
 
 /// Prints the hub's address now and on every `SIGUSR1` until the returned task is aborted.
@@ -83,6 +105,23 @@ mod tests {
         // The credential never crosses the network in clear.
         assert!(http_base("ws://hub.example").is_err());
         assert!(http_base("http://hub.example").is_err());
+    }
+
+    /// Dec 29, the first real question in the cloud: Teumi had none of the idea's tools there.
+    #[test]
+    fn an_agent_in_the_cloud_reaches_the_hubs_tools() {
+        let cloud = |hub| tools_base(HostMode::Sandbox, hub);
+        assert_eq!(cloud("http://hub.internal").unwrap(), "http://hub.internal");
+        assert_eq!(cloud("ws://hub.internal/").unwrap(), "http://hub.internal");
+        assert_eq!(cloud("wss://hub.example").unwrap(), "https://hub.example");
+        assert!(cloud("http://hub.example").is_err());
+        assert!(cloud("http://hub.internal.example.com").is_err());
+        // On a person's computer that name is nobody's.
+        assert!(tools_base(HostMode::Local, "http://hub.internal").is_err());
+        assert_eq!(
+            tools_base(HostMode::Local, "ws://127.0.0.1:8787").unwrap(),
+            "http://127.0.0.1:8787"
+        );
     }
 
     #[test]

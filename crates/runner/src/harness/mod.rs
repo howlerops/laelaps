@@ -130,7 +130,7 @@ pub const HARNESSES: &[Harness] = &[
         name: "teumi",
         acp: &[Entry {
             program: "teumi",
-            // Its rules otherwise ask before every tool of an MCP server. The first two only read
+            // Its rules otherwise ask before every tool of an MCP server. The first three only read
             // the idea its own task is about, and the hub answers them for no other (IDEA-003).
             args: &[
                 "acp",
@@ -138,6 +138,8 @@ pub const HARNESSES: &[Harness] = &[
                 "mcp__fleet__idea_read",
                 "--allow",
                 "mcp__fleet__idea_read_talk",
+                "--allow",
+                "mcp__fleet__idea_read_sketch",
                 "--allow",
                 CONTEXT_SEARCH_TOOL,
             ],
