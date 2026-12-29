@@ -384,3 +384,16 @@ which worker-build reads for `wasm-release`). Inlining is not among them: with i
 No code changed. The raw wasm grew by about 7%; how long a Worker takes to start on Cloudflare with it
 is in the deploy's output (`Worker Startup Time`), and was not measured before this went in. When room
 runs out again, moving routes to the flows Worker is the next step: it has the most left.
+
+## No Unicode tables for host names (2026-12-29)
+
+The A2A Worker was 20 bytes over the budget. `url` reads every host name through `idna`, whose tables for
+names that aren't ASCII (ICU4X, `idna_adapter` 1.2) were 42 KB of each gzip'd bundle that parses URLs.
+`idna` lets the lock file choose its tables: `idna_adapter` is pinned to 1.0.0 in `Cargo.lock`, which has
+none (`cargo update -p idna_adapter --precise 1.0.0`). A host name with letters outside ASCII is now
+refused wherever the workspace parses a URL, in the runner too; its `xn--` form still works. A plain
+`cargo update` brings the tables back.
+
+| Worker | before | after | headroom under 1 MiB |
+| --- | ---: | ---: | ---: |
+| A2A (`sm-hub-a2a`) | 1,048,596 | 1,006,007 | 42,569 |

@@ -296,6 +296,24 @@ async fn text_file_is_stored_under_sm_attachments_and_referenced() {
     let stored = std::fs::read_to_string(attachments_dir(dir.path()).join("notes.txt"))
         .expect("stored file");
     assert_eq!(stored, NOTES);
+    // `.sm/` is ignored by git before the file is there, so it is never committed or pushed.
+    let ignore = std::fs::read_to_string(dir.path().join(".sm/.gitignore")).expect("gitignore");
+    assert_eq!(ignore, sidecar::bridge::files::SM_GITIGNORE);
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(["-C", &dir.path().display().to_string()])
+            .args(args)
+            .output()
+            .expect("git")
+    };
+    assert!(git(&["init", "-q"]).status.success());
+    assert!(git(&["add", "-A"]).status.success());
+    let staged = git(&["status", "--porcelain"]);
+    assert!(
+        String::from_utf8_lossy(&staged.stdout).trim().is_empty(),
+        "{}",
+        String::from_utf8_lossy(&staged.stdout)
+    );
 }
 
 #[tokio::test]
@@ -858,12 +876,21 @@ fn only_the_hubs_own_link_form_moves_to_the_base() {
         moved.as_str(),
         "http://hub.internal/v1/attachments/org_1/att_1?exp=1&sig=abc123"
     );
+    // A file on an idea (Dec 29: none of them reached an agent in the cloud).
+    let of_an_idea = "https://hub.example.com/v1/ideas/idea_1/files/file_1/content?exp=1&sig=a";
+    let moved = sidecar::bridge::files::hub_attachment_url(&of_an_idea.parse().unwrap(), &base);
+    assert_eq!(
+        moved.expect("moved").as_str(),
+        "http://hub.internal/v1/ideas/idea_1/files/file_1/content?exp=1&sig=a"
+    );
     for url in [
         "https://hub.example.com/v1/attachments/org_1?exp=1&sig=a",
         "https://hub.example.com/v1/attachments/org_1/a/b?exp=1&sig=a",
         "https://hub.example.com/v1/attachments/org_1/att_1?sig=a",
         "https://hub.example.com/v1/attachments/org_1/att_1?exp=1&sig=a#x",
         "https://hub.example.com/v1/attachments/org%2F1/att_1?exp=1&sig=a",
+        "https://hub.example.com/v1/ideas/idea_1/files/file_1?exp=1&sig=a",
+        "https://hub.example.com/v1/ideas/idea_1/talks/talk_1/content?exp=1&sig=a",
     ] {
         assert!(
             sidecar::bridge::files::hub_attachment_url(&url.parse().unwrap(), &base).is_none(),

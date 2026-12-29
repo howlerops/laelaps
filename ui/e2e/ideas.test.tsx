@@ -139,6 +139,14 @@ const story = async (machine: { machine_id: string; credential: string }) => {
   expect(state.computer.id).toBe(machine.machine_id);
   await app.waitFor("id:ask-conversation");
 
+  // Without its tools it says so, and one press asks the same in a new conversation, which has them.
+  await ask("Lose your tools");
+  await app.waitFor("text:Teumi couldn't reach your idea", { timeout: 30000 });
+  await app.press("id:ask-again");
+  await says(app, "Question 1, version 4, with the page. Tools: idea_read", 60000);
+  expect(app.shows("id:ask-cut-off")).toBe(false);
+  expect((await read(`/v1/ideas/${idea.id}/ask`)).thread_id).not.toBe(state.thread_id);
+
   // Teumi's change is undone, and the undo too: nothing is lost on the way (IDEA-012).
   await app.press("id:last-change-undo");
   await says(app, "Undone. The page says what it said before.");

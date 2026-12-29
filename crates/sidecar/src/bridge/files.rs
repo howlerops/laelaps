@@ -56,6 +56,12 @@ pub const DEFAULT_MAX_BYTES: u64 = 20 * 1024 * 1024;
 /// The workspace directory non-image attachments are written to.
 pub const ATTACHMENT_DIR: &str = ".sm/attachments";
 
+/// What `.sm/.gitignore` holds (written beside the attachments): everything in `.sm/` stays out of
+/// git, so a file someone attached is never committed, pushed or put in a pull request, whoever
+/// commits (the pull request step's `git add -A`, or the agent itself).
+pub const SM_GITIGNORE: &str =
+    "# Laelaps keeps attached files here. They are never committed.\n*\n";
+
 /// The `RunError` code of a failed attachment.
 pub const ATTACHMENT_CODE: &str = "attachment";
 
@@ -414,15 +420,19 @@ pub async fn fetch(name: &str, url: &str, policy: &FilePolicy) -> Result<Vec<u8>
     download(name, &client, parsed, policy).await
 }
 
-/// The hub's own attachment link `url` (`https://<hub>/v1/attachments/{org}/{id}?exp=..&sig=..`,
-/// as `hub::attachments` signs it), moved onto `base`; `None` for any other link.
+/// The hub's own link to a file, moved onto `base`: an attachment's
+/// (`https://<hub>/v1/attachments/{org}/{id}?exp=..&sig=..`, as `hub::attachments` signs it) or that of
+/// a file on an idea (`/v1/ideas/{idea}/files/{file}/content`, as `hub::ideas::files` does). `None` for
+/// any other link.
 pub fn hub_attachment_url(url: &Url, base: &Url) -> Option<Url> {
     if url.scheme() != "https" || url.fragment().is_some() {
         return None;
     }
     let segments: Vec<&str> = url.path_segments()?.collect();
-    let ["v1", "attachments", org, id] = segments.as_slice() else {
-        return None;
+    let (one, two) = match segments.as_slice() {
+        ["v1", "attachments", org, id] => (org, id),
+        ["v1", "ideas", idea, "files", file, "content"] => (idea, file),
+        _ => return None,
     };
     let id_like = |s: &str| {
         !s.is_empty()
@@ -430,14 +440,14 @@ pub fn hub_attachment_url(url: &Url, base: &Url) -> Option<Url> {
             && s.chars()
                 .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
     };
-    if !id_like(org) || !id_like(id) {
+    if !id_like(one) || !id_like(two) {
         return None;
     }
     let keys: Vec<String> = url.query_pairs().map(|(key, _)| key.into_owned()).collect();
     if keys.len() != 2 || !keys.iter().any(|k| k == "exp") || !keys.iter().any(|k| k == "sig") {
         return None;
     }
-    let mut moved = base.join(&format!("/v1/attachments/{org}/{id}")).ok()?;
+    let mut moved = base.join(url.path()).ok()?;
     moved.set_query(url.query());
     Some(moved)
 }
@@ -579,6 +589,12 @@ async fn store(name: &str, bytes: &[u8], workspace: &Workspace) -> Result<String
     tokio::fs::create_dir_all(&dir)
         .await
         .map_err(|error| store_error(error.to_string()))?;
+    // Before the file is there: `.sm/` is ignored by git, so nothing attached gets committed.
+    if let Some(sm) = dir.parent() {
+        keep_out_of_git(sm)
+            .await
+            .map_err(|error| store_error(error.to_string()))?;
+    }
 
     let base = sanitize_name(name);
     let (stem, extension) = split_extension(&base);
@@ -609,6 +625,23 @@ async fn store(name: &str, bytes: &[u8], workspace: &Workspace) -> Result<String
         }
     }
     Err(store_error("too many files with this name".to_owned()))
+}
+
+/// Writes [`SM_GITIGNORE`] as `sm/.gitignore` unless one is there.
+pub async fn keep_out_of_git(sm: &Path) -> io::Result<()> {
+    let opened = tokio::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(sm.join(".gitignore"))
+        .await;
+    match opened {
+        Ok(mut file) => {
+            file.write_all(SM_GITIGNORE.as_bytes()).await?;
+            file.flush().await
+        }
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        Err(error) => Err(error),
+    }
 }
 
 /// A file name that is safe to create inside the attachments directory: the last path

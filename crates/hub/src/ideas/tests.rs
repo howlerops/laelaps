@@ -1993,6 +1993,24 @@ fn the_words_an_idea_starts_with_tell_the_agent_to_get_going() {
 }
 
 #[test]
+fn every_question_says_where_the_ideas_tools_are_and_what_to_say_without_them() {
+    let w = World::new();
+    let tasks = Tasks::default();
+    computer(&w, &w.ann, "mch_1", "online", "\"teumi\"");
+    // The later one too: an older conversation may have gone without them so far.
+    for key in ["idk_1", "idk_2"] {
+        let body = json!({ "text": "Show me a sketch" });
+        ask(&w, &tasks, &w.ann, key, body).expect("ask");
+        let along = parts(&tasks.take()[0]).1;
+        assert!(along.contains("\"fleet idea\""), "{key}: {along}");
+        assert!(along.contains(ask::NO_TOOLS), "{key}: {along}");
+    }
+    // The app knows the sentence by its beginning.
+    let app = include_str!("../../../../ui/screens/Ask.tsx");
+    assert!(app.contains(ask::NO_TOOLS.trim_end_matches('.')));
+}
+
+#[test]
 fn an_empty_part_that_is_to_be_drafted_says_which_and_how() {
     let w = World::new();
     let tasks = Tasks::default();

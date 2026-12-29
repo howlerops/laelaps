@@ -122,6 +122,14 @@ impl Held {
 }
 
 /// The paths in `git status --porcelain` output (a rename's new name).
+/// The runner's folder in a workspace or repo, where attached files are written.
+const SM_DIR: &str = ".sm";
+
+/// Whether a repo path is under [`SM_DIR`].
+fn in_sm(path: &str) -> bool {
+    path == SM_DIR || path.starts_with(".sm/")
+}
+
 fn status_paths(status: &str) -> Vec<String> {
     status
         .lines()
@@ -452,14 +460,28 @@ fn one_repo(
         ));
     }
     let title = title(task, plan);
+    // Attached files live in `.sm/` (sidecar::bridge::files): kept out of git before anything is
+    // staged, for a clone whose attachments came before that file was written there too.
+    let sm = dest.join(SM_DIR);
+    if sm.is_dir() && !sm.join(".gitignore").exists() {
+        std::fs::write(sm.join(".gitignore"), crate::bridge::files::SM_GITIGNORE)
+            .map_err(|error| format!("could not keep {SM_DIR}/ out of the commit: {error}"))?;
+    }
     let status = git.read(&dir_args(&dest, &["status", "--porcelain"]))?;
-    let changed = status_paths(&status);
+    let changed: Vec<String> = status_paths(&status)
+        .into_iter()
+        .filter(|path| !in_sm(path))
+        .collect();
     // M4-014e: an instruction file changed with no yes stays out of the commit, in the clone.
     held.left_out = unapproved(&changed, &dest, approvals, |path| {
         super::instructions::blob_on_disk(&dest.join(path))
     });
     if changed.iter().any(|path| !held.left_out.contains(path)) {
         git.run(&dir_args(&dest, &["add", "-A"]))?;
+        // Never anything under `.sm/`, even where it was not ignored.
+        if sm.exists() {
+            git.run(&dir_args(&dest, &["reset", "-q", "--", SM_DIR]))?;
+        }
         for path in &held.left_out {
             git.run(&dir_args(&dest, &["reset", "-q", "--", path]))?;
         }

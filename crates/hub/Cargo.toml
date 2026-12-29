@@ -237,5 +237,9 @@ name = "context_teumi"
 required-features = ["live"]
 
 [[test]]
+name = "cloud_tools"
+required-features = ["live"]
+
+[[test]]
 name = "ideas"
 required-features = ["live"]

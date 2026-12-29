@@ -238,7 +238,12 @@ impl HubBackend {
         Ok(())
     }
 
-    async fn agents_for(&self, caller: &Caller) -> Result<(Vec<AgentInfo>, Value), BackendError> {
+    /// The agents the caller may delegate to, its fleet context, and its machine's stored
+    /// `hello` capabilities.
+    async fn agents_for(
+        &self,
+        caller: &Caller,
+    ) -> Result<(Vec<AgentInfo>, Value, Option<String>), BackendError> {
         self.check_org(caller).await?;
         let context = self
             .thread(
@@ -258,7 +263,7 @@ impl HubBackend {
             None => None,
         };
         let own = context.get("agent").and_then(Value::as_str);
-        Ok((agents(capabilities.as_deref(), own), context))
+        Ok((agents(capabilities.as_deref(), own), context, capabilities))
     }
 
     async fn link(&self, caller: &Caller, task_id: &str) -> Result<Option<Value>, BackendError> {
@@ -358,7 +363,12 @@ impl Backend for HubBackend {
         caller: &Caller,
         request: ChildRequest,
     ) -> Result<ChildTask, BackendError> {
-        let (agents, _) = self.agents_for(caller).await?;
+        let (agents, _, capabilities) = self.agents_for(caller).await?;
+        // Dec 29: a cloud runner too old to know a child (PR 200) would open the parent's pull
+        // request with its unfinished work when the child ends first.
+        if let Some(reason) = super::delegation_refusal(capabilities.as_deref()) {
+            return Err(backend_error("delegation_unavailable", reason));
+        }
         if !agents.iter().any(|a| a.id == request.agent_id) {
             return Err(backend_error(
                 "unknown_agent",
