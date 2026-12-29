@@ -194,6 +194,8 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
   cleanup(() => clearInterval(timer));
 
   // ---- writing ----------------------------------------------------------------------------------
+  /** On a phone the page says it itself, until there is a conversation. */
+  const phoneNext = () => (!roomForPanel() && begun() === false ? next() : null);
   const change = (next: Partial<Draft>) => {
     const now = untracked(draft);
     if (!now) return;
@@ -623,10 +625,10 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
               </If>
               <If when={mode() === "read"}>
                 <LastChange idea={idea()!} onOpen={(id) => open({ name: "wording", id })} onBack={undone} />
-                <Page idea={idea()!} note={note()} onWrite={write} />
+                <Page idea={idea()!} note={note()} onWrite={write} onShow={sketches().length === 0 && looked() && !phoneNext()?.steps.some((s) => s.id === "show-me") ? () => hand({ say: "Show me" }) : undefined} />
                 {/* Beside the page the conversation says this itself. */}
-                <If when={!roomForPanel() && begun() === false && !!next()}>
-                  <PhoneNext next={next()!} onPick={hand} />
+                <If when={!!phoneNext()}>
+                  <PhoneNext next={phoneNext()!} onPick={hand} />
                 </If>
               </If>
               <Sketches idea={props.id} sketches={sketches()} onShow={() => hand({ say: "Show me" })} onChanged={() => void readTalks().catch(() => {})} onDelete={askSketch} />
@@ -670,7 +672,7 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
 }
 
 /** The page as it reads. */
-function Page(props: { idea: IdeaRow; note: string; onWrite: () => void }) {
+function Page(props: { idea: IdeaRow; note: string; onWrite: () => void; /** While there is no sketch, and nothing else here offers one. */ onShow?: () => void }) {
   return (
     <View class="gap-4">
       <If when={!!props.idea.body?.trim()}>
@@ -682,7 +684,12 @@ function Page(props: { idea: IdeaRow; note: string; onWrite: () => void }) {
       <If when={props.note}>
         <Meta testID="idea-note">{props.note}</Meta>
       </If>
-      <Button testID="idea-write" action="edit-page" variant="ghost" size={isWide() ? "sm" : "md"} class="self-start -ml-3 max-wide:-ml-4" label={props.idea.body?.trim() ? "Edit the page" : "Write it myself"} onPress={props.onWrite} />
+      <View class="-ml-3 flex-row flex-wrap items-center gap-2 max-wide:-ml-4">
+        <Button testID="idea-write" action="edit-page" variant="ghost" size={isWide() ? "sm" : "md"} label={props.idea.body?.trim() ? "Edit the page" : "Write it myself"} onPress={props.onWrite} />
+        <If when={!!props.onShow && !!props.idea.body?.trim()}>
+          <Button testID="idea-show-me" action="show-me" size={isWide() ? "sm" : "md"} label="Show me a sketch" onPress={() => props.onShow?.()} />
+        </If>
+      </View>
     </View>
   );
 }

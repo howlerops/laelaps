@@ -187,4 +187,6 @@ export const machineName = (id: string) => {
   return isCloud(m) ? (workspaceOf(id)?.name ?? "Cloud") : m.name;
 };
 /** A task on the test model (M7-017) says so in its title wherever it is listed. */
-export const titleOf = (t: ThreadRow) => `${workspaceOf(t.machine_id)?.test_model ? "Test model · " : ""}${t.title || t.thread_id}`;
+export const titleOf = (t: ThreadRow) => `${workspaceOf(t.machine_id)?.test_model ? "Test model · " : ""}${t.idea?.title || t.title || t.thread_id}`;
+/** Opens a task from a list. The conversation about an idea opens beside its page. */
+export const openTask = (t: ThreadRow) => go(t.idea?.now ? { name: "idea", id: t.idea.id, ask: true } : { name: "thread", id: t.thread_id });

@@ -99,19 +99,24 @@ const clone = <T,>(v: T): T => (v === undefined ? v : (JSON.parse(JSON.stringify
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
 
 /** What the hub adds after a question about an idea (`crates/hub/src/ideas/ask.rs`, MARK): the page
- * and how to work on it. Beside the page it shows as one line, the way a file does; in any other
- * task, and in what a tool answers, every word shows. */
+ * and how to work on it. It shows as one line, the way a file does. Any other note in a task, and what a
+ * tool answers, shows word for word. */
 const ADDED = /^\[Added by Laelaps: ([^\n]*)\]\n/;
-const addedOf = (part: unknown, at: number): string | null => {
+/** Also in the task's own view, where the person never wrote those words. */
+const ADDED_PAGE = /^\[Added by Laelaps: the page of ".*", version \d+\]\n/;
+const addedOf = (part: unknown, at: number, beside: boolean): string | null => {
   const text = at > 0 && part && typeof part === "object" && (part as E).type === "text" ? (part as E).text : null;
-  const found = typeof text === "string" ? ADDED.exec(text) : null;
+  const found = typeof text === "string" && (beside || ADDED_PAGE.test(text)) ? ADDED.exec(text) : null;
   return found ? found[1]!.charAt(0).toUpperCase() + found[1]!.slice(1) : null;
 };
 
-const textOf = (parts: unknown, fold = false): string =>
+/** `fold`: a question's own words, without what the hub added: any of it `beside` an idea's page, and the
+ * page of an idea anywhere. */
+type Fold = "beside" | "anywhere";
+const textOf = (parts: unknown, fold?: Fold): string =>
   Array.isArray(parts)
     ? parts
-        .filter((p, at) => p && typeof p === "object" && (p as E).type === "text" && !(fold && addedOf(p, at) !== null))
+        .filter((p, at) => p && typeof p === "object" && (p as E).type === "text" && !(fold && addedOf(p, at, fold === "beside") !== null))
         .map((p) => String((p as E).text ?? ""))
         .join("\n")
     : "";
@@ -124,10 +129,10 @@ export function blockedWrite(result: string): string {
   return `The agent's own rules blocked writing ${found[1]}. Only a task that starts with /init may write AGENTS.md or CLAUDE.md.`;
 }
 
-const filesOf = (parts: unknown, fold = false): string[] =>
+const filesOf = (parts: unknown, fold?: Fold): string[] =>
   Array.isArray(parts)
     ? parts
-        .map((p, at) => (p && typeof p === "object" && (p as E).type === "file" ? String((p as E).name ?? "file") : fold ? addedOf(p, at) : null))
+        .map((p, at) => (p && typeof p === "object" && (p as E).type === "file" ? String((p as E).name ?? "file") : fold ? addedOf(p, at, fold === "beside") : null))
         .filter((name): name is string => name !== null)
     : [];
 
@@ -364,7 +369,7 @@ export function apply(t: Transcript, env: Envelope): boolean {
   const run = env.run_id ?? `seq${env.seq}`;
   switch (env.event.type) {
     case "UserMessage":
-      upsert(t, "user", str(e.message_id) ?? `seq${env.seq}`, env, { text: textOf(e.parts, t.idea), files: filesOf(e.parts, t.idea) });
+      upsert(t, "user", str(e.message_id) ?? `seq${env.seq}`, env, { text: textOf(e.parts, t.idea ? "beside" : "anywhere"), files: filesOf(e.parts, t.idea ? "beside" : "anywhere") });
       break;
     case "TextMessageStart":
       message(t, "text", e, env, "start");

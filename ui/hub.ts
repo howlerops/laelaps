@@ -37,6 +37,8 @@ export type ThreadRow = {
   updated_at?: string;
   workspace?: string | null;
   pending_interrupts?: PendingInterrupt[];
+  /** The person's own idea it is the conversation about, and whether the idea's page shows this one. */
+  idea?: { id: string; title: string; now: boolean };
 };
 
 const SESSION_KEY = "sm.session";

@@ -37,7 +37,7 @@ import { focused, keyLabel, layout, settings, sidebarHidden } from "../config/ui
 import { type Machine, session, type ThreadRow } from "../hub";
 import { ideas, ideasOn } from "../ideas";
 import { age, machinePresence, rowTime, STATUS, statusLine, threadStatus } from "../status";
-import { answered, computer, go, isAdmin, isCloudId, listedAt, listError, loaded, machineName, machines, page, placeOf, threads, titleOf } from "../store";
+import { answered, computer, go, isAdmin, isCloudId, listedAt, listError, loaded, machineName, machines, openTask, page, placeOf, threads, titleOf } from "../store";
 import { Approval } from "./Approval";
 import { boxWanted, draft, launchError, launching, openBox } from "./draft";
 import { ModHomeSections, ModTrailing } from "./Mods";
@@ -55,6 +55,8 @@ const working = () => threads().filter((t) => threadStatus(t) === "working");
 const earlier = () =>
   threads()
     .filter((t) => !["needs_you", "working"].includes(threadStatus(t)))
+    // Where ideas come first they have a list of their own, and this would name each one twice.
+    .filter((t) => !t.idea?.now || !ideasFirst())
     .sort((a, b) => (b.updated_at ?? "").localeCompare(a.updated_at ?? ""));
 const own = () => machines().filter((m) => !isCloudId(m.machine_id));
 /** Earlier tasks shown before "Show more". */
@@ -148,6 +150,7 @@ function HowMuch() {
 }
 const selectedThread = () => {
   const r = page();
+  if (r.name === "idea") return threads().find((t) => t.idea?.now && t.idea.id === r.id)?.thread_id ?? "";
   return r.name === "thread" ? r.id : "";
 };
 
@@ -293,7 +296,7 @@ function TaskSection(props: { label: string; tasks: ThreadRow[]; nav: ListNav })
             row={rowOf(t())}
             fields={plain(layout().sidebar.row)}
             selected={selectedThread() === t().thread_id}
-            onPress={() => go({ name: "thread", id: t().thread_id })}
+            onPress={() => openTask(t())}
             trailing={<ModTrailing thread={t()} />}
           />
         )}
@@ -398,7 +401,7 @@ export function HomeSidebar(props: { onPalette: () => void; onSignOut: () => voi
                         row={rowOf(t())}
                         fields={["status", "title", "subtitle", "age"]}
                         selected={selectedThread() === t().thread_id}
-                        onPress={() => go({ name: "thread", id: t().thread_id })}
+                        onPress={() => openTask(t())}
                         trailing={<ModTrailing thread={t()} />}
                       />
                     )}
@@ -448,7 +451,7 @@ function WaitingCard(props: { thread: ThreadRow }) {
       <View class="flex-row items-baseline gap-2">
         <BaseButton
           testID={`open-${props.thread.thread_id}`}
-          onPress={() => go({ name: "thread", id: props.thread.thread_id })}
+          onPress={() => openTask(props.thread)}
           class="rounded-sm focus-visible:outline-2 focus-visible:outline-ring"
         >
           <Text class="text-body font-medium text-foreground">{titleOf(props.thread)}</Text>
@@ -460,7 +463,7 @@ function WaitingCard(props: { thread: ThreadRow }) {
           ideaWaits(interrupt().title) ? (
             <View class="flex-row items-center gap-3">
               <Text class="flex-1 text-body text-foreground">{ideaWaits(interrupt().title)}</Text>
-              <Button size="sm" label="Look and answer" onPress={() => go({ name: "thread", id: props.thread.thread_id })} />
+              <Button size="sm" label="Look and answer" onPress={() => openTask(props.thread)} />
             </View>
           ) : (
             <Approval threadId={props.thread.thread_id} interruptId={interrupt().interrupt_id} title={interrupt().title ?? "The agent asks"} options={interrupt().options} />
@@ -581,7 +584,7 @@ export function PhoneHome(props: { onSignOut: () => void }) {
                     testID={id() === "waiting" ? `open-${t().thread_id}` : `session-${t().thread_id}`}
                     row={rowOf(t())}
                     fields={plain(layout().home.row)}
-                    onPress={() => go({ name: "thread", id: t().thread_id })}
+                    onPress={() => openTask(t())}
                   />
                 )}
               </Each>

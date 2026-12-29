@@ -197,13 +197,16 @@ test("what the hub adds to a question is one line, and only when the hub added i
   user(2, ["[Added by Laelaps: my own words]\nstay"]);
   expect(t.items[1]).toMatchObject({ text: "[Added by Laelaps: my own words]\nstay", files: [] });
   expect(blocks(t.items, false).length).toBe(2);
-  // In any other task, and in what a tool answers, every word shows.
+  // In any other task, and in what a tool answers, every other note shows word for word.
   const other = empty();
   const parts = [{ type: "text", text: "Fix it" }, { type: "text", text: "[Added by Laelaps: a note]\nAnd push." }];
   apply(other, { seq: 1, event: { type: "UserMessage", message_id: "m1", parts } });
   apply(other, { seq: 2, event: { type: "ToolCallResult", tool_call_id: "c", content: parts } });
   apply(t, { seq: 3, event: { type: "ToolCallResult", tool_call_id: "c", content: parts } });
   for (const text of [other.items[0]!.text, other.items[1]!.result, t.items[2]!.result]) expect(text).toContain("And push.");
+  // The task's own view of the conversation: nobody wrote the page and how to work on it there either.
+  apply(other, { seq: 3, event: { type: "UserMessage", message_id: "m3", parts: [{ type: "text", text: "Show me" }, { type: "text", text: "[Added by Laelaps: the page of \"In \\\"box\\\"\", version 3]\nYou are helping…\n" }] } });
+  expect(other.items.at(-1)).toMatchObject({ text: "Show me", files: ["The page of \"In \\\"box\\\"\", version 3"] });
 });
 
 test("only the step that is asked about, and only one of the idea's tools, is put in the idea's words", () => {
@@ -586,6 +589,18 @@ test("a page opened again while its question is on its way asks nothing twice", 
 
 /** An idea with a sketch: its own button asks for another, also while Teumi is at something. */
 const drawn = { [`GET ${HUB}/v1/ideas/id_1/sketches`]: { body: { sketches: [{ id: "ids_1", title: "The bell", version: 1, by: { id: "u", name: "Ada" }, created_at_ms: 1, updated_at_ms: 1, link: null, versions: [{ number: 1, created_at_ms: 1, url: null }] }] } } } as Record<string, Stub>;
+
+for (const size of ["wide", "phone"] as const) {
+  test(`${size}: a sketch can be asked for from the page, whatever the conversation is at`, async () => {
+    const sent = { status: 202, body: { thread_id: "th_1", task_id: "tk_1", computer: mac } };
+    const app = await start(network({ body: { thread_id: "th_1", computer: mac, computers: [mac] } }, sent), size);
+    if (size === "phone") await app.press("id:back");
+    await app.waitFor("id:idea-show-me");
+    await app.press("id:idea-show-me");
+    await app.waitUntil(() => asks(app).length === 1);
+    expect(JSON.parse(asks(app)[0]!.body!)).toEqual({ text: "Show me" });
+  });
+}
 
 test("Show me pressed while a question is on its way goes after it", async () => {
   const reply = { status: 202, delay: 1500, body: { thread_id: "th_1", task_id: "tk_1", computer: inCloud } };
