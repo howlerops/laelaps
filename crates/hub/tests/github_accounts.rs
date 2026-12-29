@@ -878,7 +878,7 @@ fn repos_from_two_accounts_and_both_kinds_of_installation_are_listed_once() {
         installations[0],
         json!({
             "id": 1, "account_login": "ann-personal", "owner": "ann-personal",
-            "owner_type": "User", "repository_selection": "selected",
+            "owner_type": "User", "repository_selection": "selected", "can_create": false,
             "manage_url": "https://github.com/settings/installations/1",
         })
     );

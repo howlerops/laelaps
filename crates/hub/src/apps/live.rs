@@ -6,6 +6,11 @@
 //! One app has one address for good. Each change of what is there is a *release*. It counts as done only
 //! once the public address, opened as anybody would, answers with those files: a new address says
 //! "nothing here yet" for a while, and an old page can stay for some seconds.
+//!
+//! A release is `sending` until it is known how it ended. An answer can get lost, and a request can be cut
+//! off, after Cloudflare did it; so what is public is never concluded from our own side: Cloudflare is
+//! asked which version answers, and whether the address does ([`there`]). Each step of a release holds
+//! only while it is still `sending`, so one that comes back late changes nothing.
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -19,8 +24,8 @@ use crate::auth::token::new_id;
 use crate::db::{Db, DbError, Param, Role, Row, int, opt_text, text};
 use crate::threads::ApiError;
 
-/// Sending takes seconds. One that began this long ago was cut off.
-const CUT_OFF_MS: i64 = 3 * 60 * 1000;
+/// Sending takes seconds. One that began this long ago, and that Cloudflare doesn't have, was cut off.
+const CUT_OFF_MS: i64 = 5 * 60 * 1000;
 /// From then on the public page is late, and people are told.
 const LATE_MS: i64 = 2 * 60 * 1000;
 /// Most files the public page is checked by.
@@ -114,7 +119,8 @@ struct App {
     name: String,
     title: String,
     url: String,
-    open: bool,
+    /// Whether a Worker of its name was ever asked for, so that one of that name is ours.
+    made: bool,
 }
 
 fn app_of(row: &Row) -> Result<App, DbError> {
@@ -123,11 +129,11 @@ fn app_of(row: &Row) -> Result<App, DbError> {
         name: text(row, "name")?,
         title: text(row, "title")?,
         url: text(row, "url")?,
-        open: int(row, "is_open")? != 0,
+        made: int(row, "made")? != 0,
     })
 }
 
-const APP: &str = "SELECT id, name, title, url, is_open FROM live_apps WHERE org_id = ?";
+const APP: &str = "SELECT id, name, title, url, made FROM live_apps WHERE org_id = ?";
 
 async fn app_at(db: &impl Db, org_id: &str, place: &str) -> Result<Option<App>, ApiError> {
     let sql = format!("{APP} AND place = ?");
@@ -155,13 +161,14 @@ struct Release {
     checks: String,
     words: Option<String>,
     by: Option<String>,
+    user_id: Option<String>,
     at_ms: i64,
 }
 
 /// The newest releases of an app, newest first.
 async fn releases(db: &impl Db, app_id: &str) -> Result<Vec<Release>, ApiError> {
     let sql = "SELECT r.number, r.kind, r.version, r.state, r.view_id, r.upload, r.checks, r.words, \
-         u.display_name AS by_name, r.created_at_ms \
+         r.user_id, u.display_name AS by_name, r.created_at_ms \
          FROM live_releases r LEFT JOIN users u ON u.id = r.user_id \
          WHERE r.app_id = ? ORDER BY r.number DESC LIMIT 100";
     let rows = db.query(sql, &[app_id.into()]).await.map_err(failed)?;
@@ -176,6 +183,7 @@ async fn releases(db: &impl Db, app_id: &str) -> Result<Vec<Release>, ApiError> 
             checks: text(row, "checks")?,
             words: opt_text(row, "words")?,
             by: opt_text(row, "by_name")?,
+            user_id: opt_text(row, "user_id")?,
             at_ms: int(row, "created_at_ms")?,
         })
     };
@@ -228,39 +236,105 @@ fn app_json(app: &App, all: &[Release], now_ms: i64) -> Value {
     })
 }
 
-async fn set(db: &impl Db, app: &App, number: i64, to: &str, value: &str) -> Result<(), ApiError> {
-    let sql = match to {
-        "upload" => "UPDATE live_releases SET upload = ?1 WHERE app_id = ?2 AND number = ?3",
-        "failed" => {
-            "UPDATE live_releases SET state = 'failed', words = ?1 WHERE app_id = ?2 AND number = ?3"
-        }
-        _ => "UPDATE live_releases SET state = ?1 WHERE app_id = ?2 AND number = ?3",
+/// Ends a release that is `sending`, as `to`, and says so in the audit log. `false` when it had ended
+/// already: whoever ended it was right.
+async fn end(
+    db: &impl Db,
+    org_id: &str,
+    app: &App,
+    one: &mut Release,
+    to: Result<&str, String>,
+) -> Result<bool, ApiError> {
+    let (state, words) = match to {
+        Ok(state) => (state, None),
+        Err(words) => ("failed", Some(words)),
     };
-    let params = [value.into(), app.id.as_str().into(), number.into()];
-    db.execute(sql, &params).await.map(drop).map_err(failed)
+    let sql = "UPDATE live_releases SET state = ?1, words = ?2 \
+         WHERE app_id = ?3 AND number = ?4 AND state = 'sending'";
+    let params = [
+        state.into(),
+        Param::opt(words.as_deref()),
+        app.id.as_str().into(),
+        one.number.into(),
+    ];
+    if db.execute(sql, &params).await.map_err(failed)? == 0 {
+        return Ok(false);
+    }
+    one.state = state.to_owned();
+    one.words = words;
+    let action = match one.kind.as_str() {
+        "undo" => "app.live_undo",
+        "off" => "app.live_off",
+        _ => "app.live",
+    };
+    let event = Event {
+        org_id,
+        actor_user_id: one.user_id.as_deref().unwrap_or_default(),
+        actor_device_id: "",
+        action,
+        target_kind: "live_app",
+        target_id: &app.id,
+        request_id: "",
+        detail: json!({ "release": one.number, "ok": state != "failed" }),
+    };
+    audit::record(db, &event).await?;
+    Ok(true)
 }
 
-async fn set_open(db: &impl Db, app: &mut App, open: bool) -> Result<(), ApiError> {
-    let sql = "UPDATE live_apps SET is_open = ? WHERE id = ?";
-    let params = [open.into(), app.id.as_str().into()];
-    db.execute(sql, &params).await.map_err(failed)?;
-    app.open = open;
-    Ok(())
+/// Whether the release is still on its way as far as anybody knows: what a slow one asks before it
+/// changes what is public.
+async fn still_sending(db: &impl Db, app: &App, number: i64) -> Result<bool, ApiError> {
+    let sql = "SELECT 1 FROM live_releases WHERE app_id = ? AND number = ? AND state = 'sending'";
+    let of = [app.id.as_str().into(), number.into()];
+    let rows = db.query(sql, &of).await.map_err(failed)?;
+    Ok(!rows.is_empty())
 }
 
-/// Begins a release, unless one is on its way. Answers its number.
+/// Whether what the release was to do is so at Cloudflare; `None` while that can't be known.
+async fn there<H: Host>(account: &Account<H>, app: &App, one: &Release) -> Option<bool> {
+    let gone = |refusal: Refusal| (refusal == Refusal::Gone).then_some(false);
+    let open = match account.is_open(&app.name).await {
+        Ok(open) => open,
+        Err(refusal) => gone(refusal)?,
+    };
+    if one.kind == "off" {
+        return Some(!open);
+    }
+    if !open || one.upload.is_none() {
+        return Some(false);
+    }
+    match account.deployed(&app.name).await {
+        Ok(version) => Some(version == one.upload),
+        Err(refusal) => gone(refusal),
+    }
+}
+
+/// What a release that arrived is from then on.
+fn arrived(one: &Release) -> &'static str {
+    if one.kind == "off" {
+        "live"
+    } else {
+        "checking"
+    }
+}
+
+/// Begins a release after the newest in `all`, which the person's yes was held against, unless one is on
+/// its way or came meanwhile. Answers it.
 async fn begin(
     db: &impl Db,
     caller: &Principal,
     app: &App,
-    new: &Release,
-) -> Result<i64, ApiError> {
+    all: &[Release],
+    new: Release,
+) -> Result<Release, ApiError> {
+    let newest = all.first().map_or(0, |one| one.number);
     let sql = "INSERT INTO live_releases \
          (app_id, number, kind, version, state, view_id, upload, checks, user_id, created_at_ms) \
          SELECT ?1, COALESCE(MAX(number), 0) + 1, ?2, \
            CASE WHEN ?3 > 0 THEN ?3 ELSE COALESCE(MAX(CASE WHEN state <> 'failed' THEN version END), 0) + 1 END, \
            'sending', ?4, ?5, ?6, ?7, ?8 FROM live_releases WHERE app_id = ?1 \
-         HAVING NOT EXISTS (SELECT 1 FROM live_releases WHERE app_id = ?1 AND state = 'sending')";
+         HAVING COALESCE(MAX(number), 0) = ?9 \
+           AND NOT EXISTS (SELECT 1 FROM live_releases WHERE app_id = ?1 AND state = 'sending')";
     let params = [
         app.id.as_str().into(),
         new.kind.as_str().into(),
@@ -270,48 +344,43 @@ async fn begin(
         new.checks.as_str().into(),
         caller.user_id.as_str().into(),
         new.at_ms.into(),
+        newest.into(),
     ];
-    if db.execute(sql, &params).await.map_err(failed)? == 0 {
-        return Err(conflict(
+    let begun = db.execute(sql, &params).await.map_err(failed)?;
+    let now = releases(db, &app.id).await?.into_iter().next();
+    let now = now.filter(|one| one.state == "sending");
+    match now {
+        Some(one) if begun > 0 && one.number == newest + 1 => Ok(one),
+        Some(_) => Err(conflict(
             "busy",
             "this app is on its way to the internet already",
-        ));
+        )),
+        None => Err(changed()),
     }
-    let sql = "SELECT number FROM live_releases WHERE app_id = ? AND state = 'sending'";
-    let rows = db.query(sql, &[app.id.as_str().into()]).await;
-    let rows = rows.map_err(failed)?;
-    int(rows.first().ok_or_else(no_such_app)?, "number").map_err(failed)
 }
 
-/// Ends a release that was cut off on its way, by what Cloudflare has now.
+/// Looks how a release that nobody saw end did, by what Cloudflare has now.
 async fn settle<H: Host>(
     db: &impl Db,
     account: &Account<H>,
-    app: &App,
+    (org_id, app): (&str, &App),
     all: &mut [Release],
     now_ms: i64,
 ) -> Result<(), ApiError> {
     let Some(one) = all.first_mut().filter(|one| one.state == "sending") else {
         return Ok(());
     };
-    if now_ms - one.at_ms < CUT_OFF_MS {
-        return Ok(());
+    match there(account, app, one).await {
+        Some(true) => {
+            end(db, org_id, app, one, Ok(arrived(one))).await?;
+        }
+        Some(false) if now_ms - one.at_ms > CUT_OFF_MS => {
+            let words = "It was cut off on the way. What was there before still is. Try again.";
+            end(db, org_id, app, one, Err(words.to_owned())).await?;
+        }
+        _ => {}
     }
-    let there = match account.deployed(&app.name).await {
-        Ok(there) => there,
-        Err(Refusal::Gone) => None,
-        // Not known yet: the next look asks again.
-        Err(_) => return Ok(()),
-    };
-    let arrived = one.kind != "off" && app.open && there.is_some() && there == one.upload;
-    let words = "It was cut off on the way. Nothing changed for the people who use it. Try again.";
-    one.state = if arrived { "checking" } else { "failed" }.to_owned();
-    if arrived {
-        set(db, app, one.number, "state", "checking").await
-    } else {
-        one.words = Some(words.to_owned());
-        set(db, app, one.number, "failed", words).await
-    }
+    Ok(())
 }
 
 /// Opens the public address as anybody would; once every check holds, the release is live.
@@ -346,51 +415,59 @@ async fn look<H: Host>(
         }
     }
     one.state = "live".to_owned();
-    set(db, app, number, "state", "live").await
+    let sql = "UPDATE live_releases SET state = 'live' \
+         WHERE app_id = ? AND number = ? AND state = 'checking'";
+    let of = [app.id.as_str().into(), number.into()];
+    db.execute(sql, &of).await.map(drop).map_err(failed)
 }
 
 /// How an app is on the internet now: a look, which moves on what is on its way.
 async fn state<H: Host>(
     db: &impl Db,
     account: &Account<H>,
-    app: &App,
+    (org_id, app): (&str, &App),
     now_ms: i64,
 ) -> Result<Value, ApiError> {
     let mut all = releases(db, &app.id).await?;
-    settle(db, account, app, &mut all, now_ms).await?;
+    settle(db, account, (org_id, app), &mut all, now_ms).await?;
     look(db, account, app, &mut all).await?;
     Ok(app_json(app, &all, now_ms))
 }
 
-/// The live app that a view is a copy of, or `null`.
-pub async fn of_view<H: Host>(
+/// How the app at `place` stands: the live app, what waits for a second yes, or `null`.
+pub async fn at_place<H: Host>(
     db: &impl Db,
     account: &Account<H>,
     org_id: &str,
-    view_id: &str,
+    place: &str,
     now_ms: i64,
 ) -> Result<Value, ApiError> {
-    let sql = "SELECT place FROM app_views WHERE id = ? AND org_id = ?";
-    let rows = db.query(sql, &[view_id.into(), org_id.into()]).await;
-    let rows = rows.map_err(failed)?;
-    let Some(row) = rows.first() else {
-        return Ok(Value::Null);
+    let now = match app_at(db, org_id, place).await? {
+        Some(app) => state(db, account, (org_id, &app), now_ms).await?,
+        None => Value::Null,
     };
-    let place = text(row, "place").map_err(failed)?;
-    if let Some(app) = app_at(db, org_id, &place).await? {
-        let now = state(db, account, &app, now_ms).await?;
-        if now["state"] != "none" || !now["failed"].is_null() {
-            return Ok(now);
-        }
+    if !now.is_null() && now["state"] != "none" {
+        return Ok(now);
     }
-    asked(db, org_id, &place).await
+    // Why the last try didn't get there stays beside what is asked now.
+    let mut asked = asked(db, org_id, place).await?;
+    if asked.is_null() {
+        return Ok(if now["failed"].is_null() {
+            Value::Null
+        } else {
+            now
+        });
+    }
+    asked["failed"] = now["failed"].clone();
+    Ok(asked)
 }
 
-/// The app that waits for a second person's yes, `{state: "asked", asked: {view_id, by, at_ms}}`, or
-/// `null`. An ask holds for as long as whoever asked is in the org and its view can be opened.
+/// The app that waits for a second person's yes, `{state: "asked", asked: {view_id, number, title, by,
+/// at_ms}}`, or `null`. An ask holds for as long as whoever asked may put an app live and its view can be opened.
 async fn asked(db: &impl Db, org_id: &str, place: &str) -> Result<Value, ApiError> {
-    let sql = "SELECT a.view_id, a.user_id, u.display_name AS by_name, a.created_at_ms \
-         FROM live_asks a JOIN members m ON m.org_id = a.org_id AND m.user_id = a.user_id \
+    let sql = "SELECT a.view_id, v.number, v.title, a.user_id, u.display_name AS by_name, \
+         a.created_at_ms FROM live_asks a \
+         JOIN members m ON m.org_id = a.org_id AND m.user_id = a.user_id AND m.role <> 'viewer' \
          JOIN users u ON u.id = a.user_id JOIN app_views v ON v.id = a.view_id AND v.wiped = 0 \
          WHERE a.org_id = ? AND a.place = ?";
     let rows = db.query(sql, &[org_id.into(), place.into()]).await;
@@ -400,6 +477,8 @@ async fn asked(db: &impl Db, org_id: &str, place: &str) -> Result<Value, ApiErro
     };
     Ok(json!({ "state": "asked", "asked": {
         "view_id": row["view_id"],
+        "number": row["number"],
+        "title": row["title"],
         "by": { "id": row["user_id"], "name": row["by_name"] },
         "at_ms": row["created_at_ms"],
     } }))
@@ -473,7 +552,7 @@ pub async fn list<H: Host>(
     let mut apps = Vec::new();
     for row in &rows.map_err(failed)? {
         let app = app_of(row).map_err(failed)?;
-        let one = state(db, account, &app, now_ms).await?;
+        let one = state(db, account, (&caller.org_id, &app), now_ms).await?;
         if one["state"] != "none" {
             apps.push(one);
         }
@@ -485,12 +564,14 @@ fn refused(refusal: &Refusal) -> ApiError {
     ApiError::new(502, "cloudflare", refusal.to_string())
 }
 
-/// Gives a new app its address: a name that nothing has, in the account or here.
+/// Gives an app its address: a name that nothing has, in the account or here. Also a second time, when
+/// another Worker took the name before the app got there (`old`).
 async fn place_app<H: Host>(
     db: &impl Db,
     account: &Account<H>,
     org_id: &str,
     (place, title): (&str, &str),
+    old: Option<&App>,
     now_ms: i64,
 ) -> Result<App, ApiError> {
     let taken = account.names().await.map_err(|error| refused(&error))?;
@@ -507,20 +588,29 @@ async fn place_app<H: Host>(
         }
         let url = account.address_of(&name).await;
         let url = url.map_err(|error| refused(&error))?;
-        let sql = "INSERT INTO live_apps (id, org_id, place, name, title, url, created_at_ms) \
-             VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING";
-        let params = [
-            id.as_str().into(),
-            org_id.into(),
-            place.into(),
-            name.as_str().into(),
-            title.into(),
-            url.into(),
-            now_ms.into(),
-        ];
-        db.execute(sql, &params).await.map_err(failed)?;
+        let done = if let Some(old) = old {
+            let sql = "UPDATE OR IGNORE live_apps SET name = ?, url = ? WHERE id = ? AND made = 0";
+            let params = [name.as_str().into(), url.into(), old.id.as_str().into()];
+            db.execute(sql, &params).await
+        } else {
+            let sql = "INSERT INTO live_apps (id, org_id, place, name, title, url, created_at_ms) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING";
+            let params = [
+                id.as_str().into(),
+                org_id.into(),
+                place.into(),
+                name.as_str().into(),
+                title.into(),
+                url.into(),
+                now_ms.into(),
+            ];
+            db.execute(sql, &params).await
+        };
+        let done = done.map_err(failed)? > 0;
         // Ours, or that of somebody who pressed at the same moment.
-        if let Some(app) = app_at(db, org_id, place).await? {
+        if let Some(app) = app_at(db, org_id, place).await?
+            && (done || old.is_none())
+        {
             return Ok(app);
         }
     }
@@ -600,16 +690,29 @@ pub async fn ship<H: Host>(
     }
     let mut app = match known {
         Some(app) => app,
-        None => place_app(db, account, org_id, (&view.place, &view.title), now_ms).await?,
+        None => {
+            let named = (view.place.as_str(), view.title.as_str());
+            place_app(db, account, org_id, named, None, now_ms).await?
+        }
     };
     let mut all = releases(db, &app.id).await?;
-    settle(db, account, &app, &mut all, now_ms).await?;
+    settle(db, account, (org_id, &app), &mut all, now_ms).await?;
     still(&all, yes.instead_of)?;
-    let there = done(&all).next().filter(|now| now.kind != "off");
-    if there.is_some_and(|now| now.view_id.as_deref() == Some(view_id)) {
+    let now_there = done(&all).next().filter(|now| now.kind != "off");
+    if now_there.is_some_and(|now| now.view_id.as_deref() == Some(view_id)) {
         return Err(conflict("already_live", "this version is live already"));
     }
-    let first = !all.iter().any(|one| one.upload.is_some());
+    if !app.made
+        && account
+            .names()
+            .await
+            .map_err(|error| refused(&error))?
+            .contains(&app.name)
+    {
+        // A first try that never got to Cloudflare left it its name, and somebody else has it now.
+        let named = (view.place.as_str(), view.title.as_str());
+        app = place_app(db, account, org_id, named, Some(&app), now_ms).await?;
+    }
     let new = Release {
         number: 0,
         kind: "ship".to_owned(),
@@ -620,83 +723,78 @@ pub async fn ship<H: Host>(
         checks: Value::from(checks_of(&view.files)).to_string(),
         words: None,
         by: None,
+        user_id: None,
         at_ms: now_ms,
     };
-    let number = begin(db, caller, &app, &new).await?;
-    let sent = async {
-        let upload = account.upload(&app.name, &view.files, first).await?;
-        // Kept before it is live, so that one that is cut off here is known by it.
-        set(db, &app, number, "upload", &upload)
-            .await
-            .map_err(|_| Refusal::Silent)?;
-        Ok(upload)
+    let first = !all.iter().any(|one| one.upload.is_some());
+    let mut one = begin(db, caller, &app, &all, new).await?;
+    // From here on a Worker of that name is this app's, also when no answer comes.
+    let sql = "UPDATE live_apps SET made = 1, title = ? WHERE id = ?";
+    let params = [view.title.as_str().into(), app.id.as_str().into()];
+    db.execute(sql, &params).await.map_err(failed)?;
+    app.title = view.title;
+    match account.upload(&app.name, &view.files, first).await {
+        Ok(upload) => {
+            let sql = "UPDATE live_releases SET upload = ? WHERE app_id = ? AND number = ?";
+            let params = [
+                upload.as_str().into(),
+                app.id.as_str().into(),
+                one.number.into(),
+            ];
+            db.execute(sql, &params).await.map_err(failed)?;
+            one.upload = Some(upload);
+            turn(db, account, (org_id, &app), &mut one).await?;
+            if one.state != "failed" {
+                forget_ask(db, org_id, &view.place).await?;
+            }
+        }
+        // Nothing public changes by an upload, so there is nothing to find out.
+        Err(refusal) => {
+            end(db, org_id, &app, &mut one, Err(refusal.to_string())).await?;
+        }
     }
-    .await;
-    let result = match sent {
-        Ok(upload) => turn(db, account, &mut app, &upload).await,
-        Err(refusal) => Err(refusal),
-    };
-    let title = "UPDATE live_apps SET title = ? WHERE id = ?";
-    if result.is_ok() {
-        let params = [view.title.as_str().into(), app.id.as_str().into()];
-        db.execute(title, &params).await.map_err(failed)?;
-        app.title = view.title;
-        forget_ask(db, org_id, &view.place).await?;
-    }
-    finish(
-        db,
-        account,
-        caller,
-        (&app, number, "app.live"),
-        result,
-        now_ms,
-    )
-    .await
+    state(db, account, (org_id, &app), now_ms).await
 }
 
-/// Makes `upload` what the app's address answers.
+/// Does what is public of a release, and ends it once it is known how it went.
 async fn turn<H: Host>(
     db: &impl Db,
     account: &Account<H>,
-    app: &mut App,
-    upload: &str,
-) -> Result<(), Refusal> {
-    if account.deployed(&app.name).await?.as_deref() != Some(upload) {
-        let sent = account.deploy(&app.name, upload).await;
-        // An answer that got lost: what is there says whether it went through.
-        if sent == Err(Refusal::Silent) {
-            if account.deployed(&app.name).await?.as_deref() != Some(upload) {
-                return Err(Refusal::Silent);
-            }
-        } else {
-            sent?;
+    (org_id, app): (&str, &App),
+    one: &mut Release,
+) -> Result<(), ApiError> {
+    let name = app.name.as_str();
+    let result = if one.kind == "off" {
+        account.open(name, false).await
+    } else {
+        let upload = one.upload.clone().unwrap_or_default();
+        // It took so long that it counts as cut off, and others may have gone on since.
+        if !still_sending(db, app, one.number).await? {
+            return Ok(());
         }
-    }
-    if !app.open {
-        account.open(&app.name, true).await?;
-        set_open(db, app, true).await.map_err(|_| Refusal::Silent)?;
-    }
-    Ok(())
-}
-
-async fn finish<H: Host>(
-    db: &impl Db,
-    account: &Account<H>,
-    caller: &Principal,
-    (app, number, action): (&App, i64, &str),
-    result: Result<(), Refusal>,
-    now_ms: i64,
-) -> Result<Value, ApiError> {
-    let ok = result.is_ok();
-    match result {
-        Ok(()) if action == "app.live_off" => set(db, app, number, "state", "live").await?,
-        Ok(()) => set(db, app, number, "state", "checking").await?,
-        Err(refusal) => set(db, app, number, "failed", &refusal.to_string()).await?,
-    }
-    let detail = json!({ "release": number, "ok": ok });
-    let event = Event::by(caller, action, "live_app", &app.id, "", detail);
-    audit::record(db, &event).await?;
-    state(db, account, app, now_ms).await
+        let mut result = match account.deployed(name).await {
+            Ok(Some(there)) if there == upload => Ok(()),
+            _ => account.deploy(name, &upload).await,
+        };
+        if result.is_ok() {
+            if !still_sending(db, app, one.number).await? {
+                return Ok(());
+            }
+            result = account.open(name, true).await;
+        }
+        result
+    };
+    let to = match result {
+        Ok(()) => Ok(arrived(one)),
+        Err(refusal) => match there(account, app, one).await {
+            Some(true) => Ok(arrived(one)),
+            // It may still go through: the next looks find out.
+            Some(false) if refusal == Refusal::Silent => return Ok(()),
+            None => return Ok(()),
+            Some(false) => Err(refusal.to_string()),
+        },
+    };
+    end(db, org_id, app, one, to).await.map(drop)
 }
 
 /// `POST /v1/live/{app_id}/undo`: puts back what was live before. Answers how it stands then.
@@ -708,9 +806,10 @@ pub async fn undo<H: Host>(
     now_ms: i64,
 ) -> Result<Value, ApiError> {
     caller.require(Role::Member)?;
-    let mut app = app_by(db, &caller.org_id, app_id).await?;
+    let org_id = caller.org_id.as_str();
+    let app = app_by(db, org_id, app_id).await?;
     let mut all = releases(db, &app.id).await?;
-    settle(db, account, &app, &mut all, now_ms).await?;
+    settle(db, account, (org_id, &app), &mut all, now_ms).await?;
     let Some(back) = before(&all) else {
         return Err(conflict(
             "nothing_before",
@@ -720,23 +819,14 @@ pub async fn undo<H: Host>(
     if back.version != to {
         return Err(changed());
     }
-    let upload = back.upload.clone().unwrap_or_default();
     let new = Release {
         kind: "undo".to_owned(),
         at_ms: now_ms,
         ..back.clone()
     };
-    let number = begin(db, caller, &app, &new).await?;
-    let result = turn(db, account, &mut app, &upload).await;
-    finish(
-        db,
-        account,
-        caller,
-        (&app, number, "app.live_undo"),
-        result,
-        now_ms,
-    )
-    .await
+    let mut one = begin(db, caller, &app, &all, new).await?;
+    turn(db, account, (org_id, &app), &mut one).await?;
+    state(db, account, (org_id, &app), now_ms).await
 }
 
 /// `POST /v1/live/{app_id}/off`: its address stops answering. Its versions stay, so it can come back.
@@ -748,31 +838,26 @@ pub async fn off<H: Host>(
     now_ms: i64,
 ) -> Result<Value, ApiError> {
     caller.require(Role::Member)?;
-    let mut app = app_by(db, &caller.org_id, app_id).await?;
+    let org_id = caller.org_id.as_str();
+    let app = app_by(db, org_id, app_id).await?;
     let mut all = releases(db, &app.id).await?;
-    settle(db, account, &app, &mut all, now_ms).await?;
-    let Some(there) = done(&all).next().filter(|now| now.kind != "off") else {
+    settle(db, account, (org_id, &app), &mut all, now_ms).await?;
+    let now = done(&all).next().filter(|now| now.kind != "off");
+    // Whatever is known here, one that answers can be taken off.
+    let last = match now {
+        Some(now) => Some(now),
+        None if account.is_open(&app.name).await == Ok(true) => all.first(),
+        None => None,
+    };
+    let Some(last) = last else {
         return Err(conflict("not_live", "it isn't on the internet"));
     };
     let new = Release {
         kind: "off".to_owned(),
         at_ms: now_ms,
-        ..there.clone()
+        ..last.clone()
     };
-    let number = begin(db, caller, &app, &new).await?;
-    let mut result = account.open(&app.name, false).await;
-    if result.is_ok() {
-        result = set_open(db, &mut app, false)
-            .await
-            .map_err(|_| Refusal::Silent);
-    }
-    finish(
-        db,
-        account,
-        caller,
-        (&app, number, "app.live_off"),
-        result,
-        now_ms,
-    )
-    .await
+    let mut one = begin(db, caller, &app, &all, new).await?;
+    turn(db, account, (org_id, &app), &mut one).await?;
+    state(db, account, (org_id, &app), now_ms).await
 }

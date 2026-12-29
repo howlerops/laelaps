@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -37,12 +38,16 @@ struct Cloud {
     calls: Vec<String>,
     /// The next call whose line has these words answers so: `None` does it, but the answer is lost.
     fault: Option<(&'static str, Option<u16>)>,
+    /// Nothing is answered any more, though it is done.
+    dark: bool,
+    /// What else happens here while the call whose line has these words is on its way.
+    meanwhile: Option<(&'static str, &'static str)>,
     /// How many looks at a public page still get what was there before.
     slow: usize,
     urls: Vec<String>,
 }
 
-struct Stand(RefCell<Cloud>);
+struct Stand(RefCell<Cloud>, Rc<Fake>);
 
 impl Cloud {
     fn answer(&mut self, method: &str, path: &str, call: &Call) -> (u16, Value) {
@@ -144,6 +149,10 @@ impl Cloud {
                 script.previews = body["previews_enabled"] != false;
                 ok(json!({}))
             }
+            ("GET", ["scripts", name, "subdomain"]) => match self.scripts.get(*name) {
+                Some(script) => ok(json!({ "enabled": script.open })),
+                None => none,
+            },
             _ => panic!("{method} {path}"),
         }
     }
@@ -184,6 +193,10 @@ impl Host for Stand {
         }
         let line = format!("{} {path}", call.method);
         cloud.calls.push(line.clone());
+        if let Some((_, sql)) = cloud.meanwhile.filter(|(words, _)| line.contains(words)) {
+            cloud.meanwhile = None;
+            block_on(self.1.execute(sql, &[])).expect("meanwhile");
+        }
         let fault = cloud.fault.filter(|(words, _)| line.contains(words));
         if fault.is_some() {
             cloud.fault = None;
@@ -192,7 +205,7 @@ impl Host for Stand {
             return Ok((status, json!({ "errors": [{ "code": 10021 }] })));
         }
         let answer = cloud.answer(call.method, &path, &call);
-        if fault.is_some() {
+        if fault.is_some() || cloud.dark {
             return Err("the line broke".to_owned());
         }
         Ok(answer)
@@ -229,7 +242,7 @@ impl Host for Stand {
 }
 
 struct World {
-    db: Fake,
+    db: Rc<Fake>,
     blobs: MemoryBlobs,
     ann: Principal,
     account: Account<Stand>,
@@ -237,14 +250,14 @@ struct World {
 
 impl World {
     fn new() -> Self {
-        let db = Fake::new();
+        let db = Rc::new(Fake::new());
         let ann = seed_org(&db, "org_1", "usr_ann");
         Self {
-            db,
+            db: Rc::clone(&db),
             blobs: MemoryBlobs::new(),
             ann,
             account: Account {
-                host: Stand(RefCell::default()),
+                host: Stand(RefCell::default(), db),
                 api: API.to_owned(),
                 id: "acc_1".to_owned(),
                 token: "key".to_owned(),
@@ -283,7 +296,7 @@ impl World {
             title,
             now_ms: T0,
         };
-        block_on(views::show(&self.db, &self.blobs, &on, app)).expect("show");
+        block_on(views::show(&*self.db, &self.blobs, &on, app)).expect("show");
         let sql = "SELECT id FROM app_views ORDER BY seq DESC LIMIT 1";
         let rows = block_on(self.db.query(sql, &[])).expect("id");
         rows[0]["id"].as_str().expect("id").to_owned()
@@ -295,7 +308,7 @@ impl World {
             instead_of,
         };
         block_on(live::ship(
-            &self.db,
+            &*self.db,
             &self.blobs,
             &self.account,
             &self.ann,
@@ -305,13 +318,23 @@ impl World {
     }
 
     fn look(&self, view: &str, now: i64) -> Value {
-        block_on(live::of_view(&self.db, &self.account, "org_1", view, now)).expect("look")
+        let sql = format!("SELECT place FROM app_views WHERE id = '{view}'");
+        let rows = block_on(self.db.query(&sql, &[])).expect("place");
+        let place = rows[0]["place"].as_str().expect("place");
+        block_on(live::at_place(
+            &*self.db,
+            &self.account,
+            "org_1",
+            place,
+            now,
+        ))
+        .expect("look")
     }
 
     fn undo(&self, app: &Value, to: i64, now: i64) -> Result<Value, ApiError> {
         let id = app["id"].as_str().expect("id");
         block_on(live::undo(
-            &self.db,
+            &*self.db,
             &self.account,
             &self.ann,
             (id, to),
@@ -321,7 +344,7 @@ impl World {
 
     fn off(&self, app: &Value, now: i64) -> Result<Value, ApiError> {
         let id = app["id"].as_str().expect("id");
-        block_on(live::off(&self.db, &self.account, &self.ann, id, now))
+        block_on(live::off(&*self.db, &self.account, &self.ann, id, now))
     }
 
     fn front(&self, name: &str) -> Option<String> {
@@ -425,7 +448,7 @@ fn an_update_keeps_the_address_and_an_undo_brings_the_one_before_back() {
         (&json!("live"), &json!(1))
     );
     assert_eq!(w.front("bars").as_deref(), Some("two"));
-    let all = block_on(live::list(&w.db, &w.account, &w.ann, T0 + 7)).expect("list");
+    let all = block_on(live::list(&*w.db, &w.account, &w.ann, T0 + 7)).expect("list");
     assert_eq!(all["apps"].as_array().map(Vec::len), Some(1));
 }
 
@@ -437,7 +460,7 @@ fn nothing_goes_live_without_a_persons_yes_to_that() {
         public: false,
         instead_of: None,
     };
-    let sent = live::ship(&w.db, &w.blobs, &w.account, &w.ann, (&one, no), T0);
+    let sent = live::ship(&*w.db, &w.blobs, &w.account, &w.ann, (&one, no), T0);
     assert_eq!(block_on(sent).unwrap_err().status, 400);
     // What they saw live is what they replace.
     assert_eq!(w.ship(&one, Some(3), T0).unwrap_err().code, "changed");
@@ -491,7 +514,7 @@ fn the_first_time_takes_a_second_person_where_there_is_one() {
     );
     assert!(w.cloud().calls.is_empty());
     // A no ends it.
-    block_on(live::decline(&w.db, &w.ann, &two)).expect("no");
+    block_on(live::decline(&*w.db, &w.ann, &two)).expect("no");
     assert_eq!(w.look(&two, T0), Value::Null);
     assert_eq!(w.ship(&two, None, T0 + 3).expect("ask")["state"], "asked");
     w.ann.user_id = "usr_ann".to_owned();
@@ -604,15 +627,18 @@ fn one_that_was_cut_off_ends_by_what_is_there() {
     // On its way: nobody starts another.
     assert_eq!(w.look(&one, T0 + 1000)["state"], "sending");
     assert_eq!(w.ship(&two, Some(1), T0 + 1000).unwrap_err().code, "busy");
-    let after = w.look(&one, T0 + 200_000);
+    let after = w.look(&one, T0 + 301_000);
     assert_eq!(
         (&after["state"], &after["version"]),
         (&json!("live"), &json!(1))
     );
     assert!(after["failed"].as_str().expect("why").contains("cut off"));
+    // One that comes back after it counts as cut off changes nothing.
+    let sql = "SELECT COUNT(*) AS n FROM audit_log WHERE action = 'app.live'";
+    assert_eq!(block_on(w.db.query(sql, &[])).expect("audit")[0]["n"], 2);
     // This one had arrived.
     cut(3, "v0");
-    let after = w.look(&one, T0 + 200_000);
+    let after = w.look(&one, T0 + 301_000);
     assert_eq!(
         (&after["state"], &after["version"]),
         (&json!("live"), &json!(2))
@@ -643,4 +669,134 @@ fn a_form_is_written_as_forms_are() {
              Content-Type: application/wasm\r\n\r\nAGFzbQ==\r\n--{boundary}--\r\n"
         )
     );
+}
+
+/// What the database says is public, and what is.
+fn both(w: &World, view: &str, now: i64) -> (Value, Option<String>) {
+    (w.look(view, now)["state"].clone(), w.front("bars"))
+}
+
+#[test]
+fn an_answer_that_got_lost_is_found_out_and_never_guessed() {
+    // The first time: it is public, and that is what is said.
+    let w = World::new();
+    let one = w.show("ann/bars:dist", "Bars", "one");
+    w.cloud().fault = Some(("POST scripts/bars/subdomain", None));
+    assert_eq!(w.ship(&one, None, T0).expect("ship")["state"], "live");
+    assert_eq!(both(&w, &one, T0), (json!("live"), Some("one".to_owned())));
+
+    // The line is dead from the deploy on: nobody says how it went until it is known.
+    let two = w.show("ann/bars:dist", "Bars", "two");
+    w.cloud().fault = Some(("POST scripts/bars/deployments", None));
+    let ship = |w: &World| {
+        let sent = w.ship(&two, Some(1), T0 + 1);
+        sent.expect("ship")["state"].clone()
+    };
+    w.cloud().dark = false;
+    assert_eq!(ship(&w), "live");
+    let live = w.look(&two, T0 + 2);
+    w.cloud().dark = true;
+    // Not even the undo's question is answered, so it hasn't begun to matter.
+    let undone = w.undo(&live, 1, T0 + 3).expect("undo");
+    assert_eq!(undone["state"], "sending");
+    assert_eq!(w.look(&two, T0 + 400_000)["state"], "sending");
+    w.cloud().dark = false;
+    assert_eq!(
+        both(&w, &two, T0 + 500_000),
+        (json!("live"), Some("one".to_owned()))
+    );
+
+    // Off, with its answer lost, is off; and an update after it opens the address again.
+    w.cloud().fault = Some(("POST scripts/bars/subdomain", None));
+    let live = w.look(&two, T0 + 500_000);
+    let off = w.off(&live, T0 + 500_001).expect("off");
+    assert_eq!((&off["state"], w.front("bars")), (&json!("off"), None));
+    assert_eq!(
+        w.ship(&two, None, T0 + 500_002).expect("ship")["state"],
+        "live"
+    );
+    assert_eq!(w.front("bars").as_deref(), Some("two"));
+}
+
+#[test]
+fn a_name_that_somebody_took_meanwhile_is_theirs() {
+    let w = World::new();
+    let one = w.show("ann/bars:dist", "Bars", "one");
+    // It has its name here, and dies before Cloudflare hears of it.
+    let sql = "INSERT INTO live_apps (id, org_id, place, name, title, url, created_at_ms) VALUES \
+         ('app_1', 'org_1', 'ann/bars:dist', 'bars', 'Bars', 'https://bars.our-apps.workers.dev', 1)";
+    block_on(w.db.execute(sql, &[])).expect("app");
+    w.cloud()
+        .scripts
+        .insert("bars".to_owned(), Script::default());
+    let live = w.ship(&one, None, T0).expect("ship");
+    assert_eq!(live["url"], "https://bars-2.our-apps.workers.dev");
+    assert!(w.cloud().scripts["bars"].versions.is_empty());
+    assert_eq!(w.look(&one, T0)["state"], "live");
+}
+
+#[test]
+fn an_ask_is_seen_beside_what_failed_and_ends_with_the_right_to_ask() {
+    let mut w = World::new();
+    for sql in [
+        "INSERT INTO users (id, display_name) VALUES ('usr_bo', 'Bo')",
+        "INSERT INTO members (org_id, user_id, role) VALUES ('org_1', 'usr_bo', 'member')",
+    ] {
+        block_on(w.db.execute(sql, &[])).expect("person");
+    }
+    let one = w.show("ann/bars:dist", "Bars", "one");
+    w.ship(&one, None, T0).expect("ask");
+    w.ann.user_id = "usr_bo".to_owned();
+    w.cloud().fault = Some(("PUT scripts/bars", Some(400)));
+    let failed = w.ship(&one, None, T0 + 1).expect("yes");
+    assert!(
+        failed["failed"]
+            .as_str()
+            .expect("why")
+            .contains("reason 10021")
+    );
+    let two = w.show("ann/bars:dist", "Bars 2", "two");
+    w.ship(&two, None, T0 + 2).expect("ask");
+    let now = w.look(&two, T0 + 3);
+    assert_eq!(now["state"], "asked");
+    assert_eq!(
+        (&now["asked"]["number"], &now["asked"]["title"]),
+        (&json!(2), &json!("Bars 2"))
+    );
+    assert!(
+        now["failed"]
+            .as_str()
+            .expect("why")
+            .contains("reason 10021")
+    );
+    // Somebody who may only look by now asks for nothing.
+    let sql = "UPDATE members SET role = 'viewer' WHERE user_id = 'usr_bo'";
+    block_on(w.db.execute(sql, &[])).expect("role");
+    assert_eq!(w.look(&two, T0 + 3)["state"], "none");
+}
+
+#[test]
+fn one_that_comes_back_late_changes_nothing() {
+    let w = World::new();
+    let one = w.show("ann/bars:dist", "Bars", "one");
+    let two = w.show("ann/bars:dist", "Bars", "two");
+    w.ship(&one, None, T0).expect("ship");
+    // While its files went up it was given up for cut off.
+    let given_up = "UPDATE live_releases SET state = 'failed', words = 'cut off' WHERE number = 2";
+    w.cloud().meanwhile = Some(("POST scripts/bars/versions", given_up));
+    let live = w.ship(&two, Some(1), T0 + 1).expect("ship");
+    assert_eq!(
+        (&live["version"], &live["failed"]),
+        (&json!(1), &json!("cut off"))
+    );
+    assert_eq!(w.front("bars").as_deref(), Some("one"));
+    // Somebody else's release came between the look and the press.
+    let theirs = "INSERT INTO live_releases (app_id, number, kind, version, state, upload, created_at_ms) \
+         SELECT id, 3, 'ship', 2, 'live', 'v1', 1 FROM live_apps";
+    let three = w.show("ann/bars:dist", "Bars", "three");
+    block_on(w.db.execute("UPDATE live_apps SET made = 0", &[])).expect("made");
+    w.cloud().scripts.remove("bars");
+    w.cloud().meanwhile = Some(("GET scripts", theirs));
+    let error = w.ship(&three, Some(1), T0 + 2).unwrap_err();
+    assert_eq!(error.code, "changed");
 }

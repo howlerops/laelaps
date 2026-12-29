@@ -1,8 +1,9 @@
 // The app a task built (APP-003), in its conversation: one press opens it in the browser, privately,
 // before anything goes live. Earlier versions stay one press away. Under it, going live (LiveApp.tsx).
+// A task that built two apps has a card for each.
 
 import { cleanup, effect, signal, Text, untracked, View } from "nsh";
-import { type AppView, listApps, openApp, type Shown } from "../apps";
+import { type AppView, type LiveApp as Live, listApps, openApp, type Shown } from "../apps";
 import { Button, isWide, Meta } from "../components";
 import { ago } from "../ideas";
 import { LiveApp } from "./LiveApp";
@@ -11,11 +12,7 @@ import { LiveApp } from "./LiveApp";
 const LOOK_MS = 15_000;
 
 export function AppCard(props: { thread: string; running: boolean }) {
-  const shown = signal<Shown>({ apps: [], live: null, can: false });
-  const apps = () => shown().apps;
-  const earlier = signal(false);
-  const busy = signal(false);
-  const note = signal("");
+  const shown = signal<Shown>({ apps: [], live: {}, can: false });
   let alive = true;
   cleanup(() => (alive = false));
   const look = () =>
@@ -33,6 +30,29 @@ export function AppCard(props: { thread: string; running: boolean }) {
     const timer = setInterval(look, LOOK_MS);
     cleanup(() => clearInterval(timer));
   });
+  const which = () => [...new Set(shown().apps.map((a) => a.app))];
+  return (
+    <Each of={which()} key={(app) => app}>
+      {(app) => (
+        <OneApp
+          apps={shown().apps.filter((a) => a.app === app())}
+          can={shown().can}
+          live={shown().live[app()] ?? null}
+          onLook={look}
+          onChange={(live) => shown.set({ ...shown(), live: { ...shown().live, [app()]: live } })}
+        />
+      )}
+    </Each>
+  );
+}
+
+function OneApp(props: { apps: AppView[]; can: boolean; live: Live | null; onLook: () => void; onChange: (live: Live | null) => void }) {
+  const apps = () => props.apps;
+  const earlier = signal(false);
+  const busy = signal(false);
+  const note = signal("");
+  let alive = true;
+  cleanup(() => (alive = false));
   const open = async (app: AppView) => {
     if (busy()) return;
     busy.set(true);
@@ -71,8 +91,8 @@ export function AppCard(props: { thread: string; running: boolean }) {
         <If when={!!note()}>
           <Text testID="task-app-note" class="text-row text-destructive">{note()}</Text>
         </If>
-        <If when={shown().can}>
-          <LiveApp newest={newest()} live={shown().live} onLook={look} onChange={(live) => shown.set({ ...shown(), live })} />
+        <If when={props.can}>
+          <LiveApp newest={newest()} live={props.live} onLook={props.onLook} onChange={props.onChange} />
         </If>
       </View>
     </If>

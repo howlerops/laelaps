@@ -585,7 +585,7 @@ impl<S: Rs256, H: GithubHttp> GithubApp<S, H> {
         let answer = self.call("POST", path, token, Some(body)).await?;
         match answer.status {
             201 => Ok(true),
-            422 => Ok(false),
+            422 if answer.body.to_string().contains("already exists") => Ok(false),
             status => Err(upstream(format!(
                 "GitHub didn't make the repo ({status}): {}",
                 message_of(&answer.body)

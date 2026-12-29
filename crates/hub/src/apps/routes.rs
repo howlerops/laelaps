@@ -74,13 +74,18 @@ async fn list(
         let caller = person(&db, &headers).await?;
         let mut answer = views::list(&db, &caller, &thread_id).await?;
         let account = account(&env);
-        // How the newest one stands on the internet, whichever task put it there.
-        answer["live"] = match (&account, answer["apps"][0]["id"].as_str()) {
-            (Some(account), Some(view)) => {
-                live::of_view(&db, account, &caller.org_id, view, now_ms()).await?
+        // How each app among them stands on the internet, whichever task put it there.
+        let mut live = serde_json::Map::new();
+        if let Some(account) = &account {
+            for view in answer["apps"].as_array().into_iter().flatten() {
+                let place = view["app"].as_str().unwrap_or_default();
+                if !live.contains_key(place) {
+                    let how = live::at_place(&db, account, &caller.org_id, place, now_ms()).await?;
+                    live.insert(place.to_owned(), how);
+                }
             }
-            _ => Value::Null,
-        };
+        }
+        answer["live"] = live.into();
         answer["can_go_live"] = account.is_some().into();
         Ok(answer)
     }

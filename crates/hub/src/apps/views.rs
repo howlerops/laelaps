@@ -177,6 +177,7 @@ fn view_json(row: &Row) -> Result<Value, DbError> {
     Ok(json!({
         "id": text(row, "id")?,
         "number": int(row, "number")?,
+        "app": text(row, "place")?,
         "title": text(row, "title")?,
         "files": int(row, "file_count")?,
         "bytes": int(row, "bytes")?,
@@ -197,7 +198,7 @@ pub async fn list(db: &impl Db, caller: &Principal, thread_id: &str) -> Result<V
     if owner.as_deref() != Some(caller.org_id.as_str()) {
         return Err(ApiError::not_found("no such thread"));
     }
-    let sql = "SELECT v.id, v.number, v.title, json_array_length(v.files) AS file_count, v.bytes, \
+    let sql = "SELECT v.id, v.number, v.place, v.title, json_array_length(v.files) AS file_count, v.bytes, \
          v.commit_sha, v.changed, v.user_id, u.display_name AS by_name, v.agent, v.created_at_ms \
          FROM app_views v JOIN users u ON u.id = v.user_id \
          WHERE v.org_id = ? AND v.thread_id = ? AND v.wiped = 0 ORDER BY v.number DESC";
@@ -310,7 +311,9 @@ async fn held(
          JOIN members m ON m.org_id = v.org_id AND m.user_id = p.user_id \
          WHERE p.hash = ? AND p.kind = ? AND p.expires_at_ms > ? \
          AND (p.session_id IS NULL OR EXISTS (SELECT 1 FROM sessions s \
-           WHERE s.id = p.session_id AND s.revoked_at IS NULL))";
+           JOIN devices d ON d.id = s.device_id AND d.revoked_at IS NULL \
+           WHERE s.id = p.session_id AND s.revoked_at IS NULL \
+           AND s.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')))";
     let params = [hash_token(secret).into(), kind.into(), now_ms.into()];
     let mut rows = db.query(sql, &params).await.map_err(failed)?;
     Ok(rows.pop())

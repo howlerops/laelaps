@@ -284,7 +284,14 @@ impl<H: Host> Account<H> {
         self.own("POST", &path, Body::Json(body)).await.map(drop)
     }
 
-    /// Whether the app's address answers. Versions never get an address of their own.
+    /// Whether the app's address answers.
+    pub async fn is_open(&self, name: &str) -> Result<bool, Refusal> {
+        let path = format!("/scripts/{name}/subdomain");
+        let found = self.own("GET", &path, Body::None).await?;
+        found["enabled"].as_bool().ok_or(Refusal::Silent)
+    }
+
+    /// Lets the app's address answer, or not. Versions never get an address of their own.
     pub async fn open(&self, name: &str, open: bool) -> Result<(), Refusal> {
         let path = format!("/scripts/{name}/subdomain");
         let body = json!({ "enabled": open, "previews_enabled": false });

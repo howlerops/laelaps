@@ -6,7 +6,8 @@ import { ApiError, request } from "./hub";
 import type { Person } from "./ideas";
 import { sentence } from "./pulls";
 
-export type AppView = { id: string; number: number; title: string; files: number; bytes: number; commit: string | null; changed: boolean; by: Person; created_at_ms: number };
+/** `app` is which app it is a copy of: the same folder of the same repo, over all tasks. */
+export type AppView = { id: string; number: number; app: string; title: string; files: number; bytes: number; commit: string | null; changed: boolean; by: Person; created_at_ms: number };
 
 /** An app on the internet: which version is there, since when, and what Undo would put there. */
 export type LiveApp = {
@@ -24,14 +25,20 @@ export type LiveApp = {
   undo: { version: number; at_ms: number } | null;
   /** Why the last try didn't get there. */
   failed: string | null;
-  asked?: { view_id: string; by: Person; at_ms: number };
+  asked?: { view_id: string; number: number; title: string; by: Person; at_ms: number };
 };
-export type Shown = { apps: AppView[]; live: LiveApp | null; can: boolean };
+/** `live` by `AppView.app`. */
+export type Shown = { apps: AppView[]; live: Record<string, LiveApp | null>; can: boolean };
 
-/** What a task showed that can still be opened, newest first, and how the newest stands on the internet. */
+/** What a task showed that can still be opened, newest first, and how each app stands on the internet. */
 export async function listApps(thread: string): Promise<Shown> {
-  const found = await request<{ apps?: AppView[]; live?: LiveApp | null; can_go_live?: boolean }>("GET", `/v1/threads/${encodeURIComponent(thread)}/apps`);
-  return { apps: found?.apps ?? [], live: found?.live ?? null, can: found?.can_go_live === true };
+  const found = await request<{ apps?: AppView[]; live?: Shown["live"] | null; can_go_live?: boolean }>("GET", `/v1/threads/${encodeURIComponent(thread)}/apps`);
+  return { apps: found?.apps ?? [], live: found?.live ?? {}, can: found?.can_go_live === true };
+}
+
+/** Every app of the org that was put on the internet, also of tasks that were deleted. */
+export async function listLive(): Promise<LiveApp[]> {
+  return (await request<{ apps?: LiveApp[] }>("GET", "/v1/live"))?.apps ?? [];
 }
 
 /** Puts a version on the internet, for anybody with the address, in place of what the person saw there. */

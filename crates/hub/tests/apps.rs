@@ -275,6 +275,7 @@ impl Cloud {
                 self.deployed = id.as_str().expect("id")[1..].parse().expect("n");
                 json!({})
             }
+            ("GET", "scripts/bars/subdomain") => json!({ "enabled": self.open }),
             ("POST", "scripts/bars/subdomain") => {
                 assert_eq!(json()["previews_enabled"], false);
                 self.open = json()["enabled"] == true;
@@ -326,8 +327,8 @@ fn an_app_goes_live_on_a_press_and_comes_back_on_another() {
         reply.json()
     };
     assert_eq!(
-        (&shown()["live"], &shown()["can_go_live"]),
-        (&Value::Null, &json!(true))
+        (shown()["live"].clone(), &shown()["can_go_live"]),
+        (json!({}), &json!(true))
     );
     let one = put_view(&thread, 2, "<!doctype html><p>one");
     let press = |view: &str, body: Value| {
@@ -356,7 +357,7 @@ fn an_app_goes_live_on_a_press_and_comes_back_on_another() {
 
     // A later version is known as the same app.
     let two = put_view(&thread, 3, "<!doctype html><p>two");
-    assert_eq!(shown()["live"]["view_id"], *one);
+    assert_eq!(shown()["live"][format!("{thread}:bars")]["view_id"], *one);
     assert_eq!(press(&two, yes).status, 409);
     let live = press(&two, json!({ "public": true, "instead_of": 1 }));
     assert_eq!(

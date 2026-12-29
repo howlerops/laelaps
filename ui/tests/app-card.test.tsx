@@ -9,7 +9,7 @@ type Req = { method: string; url: string; body?: string | null };
 type Stub = { status?: number; body?: unknown; error?: string };
 type App = Awaited<ReturnType<typeof open>>;
 
-const view = (number: number) => ({ id: `apv_${number}`, number, title: "Bars", files: 3, bytes: 900, commit: null, changed: false, by: { id: "u", name: "Ada", agent: "teumi" }, created_at_ms: Date.now() });
+const view = (number: number, app = "ada/bars:dist") => ({ id: `apv_${number}`, number, app, title: "Bars", files: 3, bytes: 900, commit: null, changed: false, by: { id: "u", name: "Ada", agent: "teumi" }, created_at_ms: Date.now() });
 const live = (more: Record<string, unknown>) => ({ id: "app_1", title: "Bars", url: URL, state: "live", version: 1, view_id: "apv_1", by: "Ada", at_ms: Date.now(), late: false, undo: null, failed: null, ...more });
 
 /** `now` is what the hub has; a press answers with what the test puts there. */
@@ -21,7 +21,8 @@ const start = async (now: { apps?: unknown[]; live?: unknown; can?: boolean }, w
     return answer;
   };
   const network = {
-    [`GET ${APPS}`]: () => ({ body: { apps: hub.apps, live: hub.live, can_go_live: hub.can } }),
+    [`GET ${APPS}`]: () => ({ body: { apps: hub.apps, live: { "ada/bars:dist": hub.live }, can_go_live: hub.can } }),
+    [`POST ${HUB}/v1/apps/apv_1/open`]: { status: 201, body: { url: "https://apps.test/v/one" } },
     [`POST ${HUB}/v1/apps/apv_1/live`]: press,
     [`POST ${HUB}/v1/apps/apv_2/live`]: press,
     [`DELETE ${HUB}/v1/apps/apv_1/live`]: () => ((hub.live = null), { body: null }),
@@ -107,7 +108,7 @@ test("what went wrong is said, and what is there stays", async () => {
 });
 
 test("the first time waits for a second person, who sees who asked", async () => {
-  const asked = (id: string, name: string) => ({ state: "asked", asked: { view_id: "apv_1", by: { id, name }, at_ms: Date.now() } });
+  const asked = (id: string, name: string) => ({ state: "asked", asked: { view_id: "apv_1", number: 1, title: "Bars", by: { id, name }, at_ms: Date.now() } });
   const { app, hub } = await start({});
   await tell(app, "live-app-ship");
   hub.next = { body: asked("u", "Ada") };
@@ -120,10 +121,46 @@ test("the first time waits for a second person, who sees who asked", async () =>
 
   // Bo asked for the first version, and there is a newer one: the yes is to Bo's.
   const other = await start({ apps: [view(2), view(1)], live: asked("u2", "Bo") });
-  await other.app.waitFor("text:Bo wants to put this on the internet, just now. It takes your yes too, since anyone could open it.");
+  await other.app.waitFor("text:Bo wants to put version 1 on the internet, just now. It takes your yes too, since anyone could open it.");
+  await other.app.press("id:live-app-look");
+  await other.app.waitUntil(() => other.app.openedUrls().includes("https://apps.test/v/one"));
   await tell(other.app, "live-app-ship");
+  expect(other.app.texts().some((t) => t.startsWith("Put version 1 on the internet?"))).toBe(true);
   other.hub.next = { body: live({}) };
   await other.app.press("id:live-app-yes");
   await other.app.waitFor("id:live-app-address");
-  expect(said(other.app)).toEqual([["/v1/apps/apv_1/live", { public: true, instead_of: null }]]);
+  expect(said(other.app).slice(1)).toEqual([["/v1/apps/apv_1/live", { public: true, instead_of: null }]]);
+});
+
+test("the yes is to what was on the screen when the question opened", async () => {
+  const at_ms = Date.now();
+  const { app, hub } = await start({ live: live({ state: "checking", version: 4, undo: { version: 3, at_ms } }) });
+  await tell(app, "live-app-undo");
+  // Somebody else puts another one live while the question is open.
+  hub.live = live({ version: 5, view_id: "apv_9", undo: { version: 4, at_ms } });
+  await app.waitFor("text:Live, put there just now by Ada. The version above isn't live yet.", { timeout: 6000 });
+  hub.next = { status: 409, body: { error: "changed", message: "what is live changed meanwhile" } };
+  await app.press("id:live-app-yes");
+  await app.waitFor("text:What is live changed meanwhile.");
+  expect(said(app)).toEqual([["/v1/live/app_1/undo", { to: 3 }]]);
+});
+
+test("a task that built two apps has a card for each", async () => {
+  const { app } = await start({ apps: [view(2, "ada/bars:admin"), view(1)], live: live({}) });
+  const many = (words: string) => app.texts().filter((t) => t === words).length;
+  expect([many("Open the app"), many("Put it live"), many("Take it off")]).toEqual([2, 1, 1]);
+});
+
+test("Settings lists what is on the internet and takes it off", async () => {
+  let there = true;
+  const network = {
+    [`GET ${HUB}/v1/live`]: () => ({ body: { apps: there ? [live({}), live({ id: "app_2", title: "Old", state: "off" })] : [] } }),
+    [`POST ${HUB}/v1/live/app_1/off`]: () => ((there = false), { body: live({ state: "off" }) }),
+  };
+  const app = await open("./LiveAppsAlone.tsx", { network: network as never, width: 390, height: 900 });
+  await app.waitFor("text:Bars");
+  expect(app.shows("text:Old")).toBe(false);
+  await app.press("id:live-app_1-off");
+  await app.press("id:live-app_1-yes");
+  await app.waitUntil(() => !app.shows("id:settings-live-apps"));
 });

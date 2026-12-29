@@ -235,7 +235,9 @@ impl GithubHttp for FakeGithub {
             }
             ("POST", ["orgs", _, "repos"]) => {
                 let taken = request.body.as_ref().is_some_and(|b| b["name"] == "taken");
-                answer(if taken { 422 } else { 201 }, json!({}))
+                let why = json!({ "message": "Repository creation failed.",
+                    "errors": [{ "message": "name already exists on this account" }] });
+                answer(if taken { 422 } else { 201 }, why)
             }
             _ => answer(404, json!({ "message": "Not Found" })),
         };

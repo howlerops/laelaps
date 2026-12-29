@@ -64,8 +64,23 @@ enum Checks {
     Hidden,
 }
 
-fn checks_of(answer: &Value) -> Checks {
-    let runs = answer["check_runs"].as_array().cloned().unwrap_or_default();
+/// Of a commit's check runs and its statuses, the two ways a tool reports on GitHub. `None`: not shown.
+fn checks_of(runs: Option<&Value>, statuses: Option<&Value>) -> Checks {
+    let whole = |answer: Option<&Value>, list: &str| {
+        answer.is_some_and(|answer| {
+            let seen = answer[list].as_array().map_or(0, Vec::len);
+            answer["total_count"]
+                .as_u64()
+                .is_none_or(|all| all <= seen as u64)
+        })
+    };
+    let all_seen = whole(runs, "check_runs") && whole(statuses, "statuses");
+    let list = |answer: Option<&Value>, name: &str| {
+        let all = answer.and_then(|answer| answer[name].as_array().cloned());
+        all.unwrap_or_default()
+    };
+    let runs = list(runs, "check_runs");
+    let statuses = list(statuses, "statuses");
     let is = |run: &Value, field: &str, any: &[&str]| {
         run[field]
             .as_str()
@@ -75,14 +90,25 @@ fn checks_of(answer: &Value) -> Checks {
     let failed: Vec<String> = runs
         .iter()
         .filter(|run| is(run, "conclusion", &bad))
-        .filter_map(|run| run["name"].as_str().map(str::to_owned))
+        .map(|run| &run["name"])
+        .chain(
+            statuses
+                .iter()
+                .filter(|one| is(one, "state", &["failure", "error"]))
+                .map(|one| &one["context"]),
+        )
+        .filter_map(|name| name.as_str().map(str::to_owned))
         .take(NAMES_MAX)
         .collect();
     if !failed.is_empty() {
         Checks::Failed(failed)
-    } else if runs.iter().any(|run| !is(run, "status", &["completed"])) {
+    } else if runs.iter().any(|run| !is(run, "status", &["completed"]))
+        || statuses.iter().any(|one| is(one, "state", &["pending"]))
+    {
         Checks::Running
-    } else if runs.is_empty() {
+    } else if !all_seen {
+        Checks::Hidden
+    } else if runs.is_empty() && statuses.is_empty() {
         Checks::None
     } else {
         Checks::Passed
@@ -207,13 +233,18 @@ async fn see<D: Db, H: AccountsHttp>(
         return Ok(None);
     };
     let sha = answer.body["head"]["sha"].as_str().unwrap_or_default();
-    let path = format!("/repos/{}/commits/{sha}/check-runs?per_page=100", pull.repo);
-    let open = answer.body["state"] == "open";
-    let checks = match linked.get(account, &path, now_ms).await {
-        _ if !open => Checks::Hidden,
-        Ok(Some(checks)) if checks.status == 200 => checks_of(&checks.body),
-        _ => Checks::Hidden,
-    };
+    let mut reports = [None, None];
+    if answer.body["state"] == "open" {
+        for (report, what) in reports.iter_mut().zip(["check-runs", "status"]) {
+            let path = format!("/repos/{}/commits/{sha}/{what}?per_page=100", pull.repo);
+            if let Ok(Some(found)) = linked.get(account, &path, now_ms).await
+                && found.status == 200
+            {
+                *report = Some(found.body);
+            }
+        }
+    }
+    let checks = checks_of(reports[0].as_ref(), reports[1].as_ref());
     Ok(Some(Seen {
         account: account.clone(),
         push,
@@ -306,13 +337,18 @@ pub async fn merge<D: Db, H: AccountsHttp>(
     let path = format!("{}/merge", pull.path());
     let answer = linked
         .call(&seen.account, ("PUT", &path, &body), now_ms)
-        .await?;
-    let status = answer.as_ref().map_or(401, |answer| answer.status);
-    let ok = status == 200;
+        .await;
+    // `null` where no answer came: it may be merged.
+    let status = match &answer {
+        Ok(answer) => Some(answer.as_ref().map_or(401, |answer| answer.status)),
+        Err(_) => None,
+    };
+    let ok = status.map(|status| status == 200);
     let detail = json!({ "repo": pull.repo, "number": pull.number, "head": seen.head(), "ok": ok });
     let event = Event::by(caller, "pull.merge", "thread", what.thread_id, "", detail);
     audit::record(linked.db, &event).await?;
-    match status {
+    answer?;
+    match status.unwrap_or_default() {
         200 => {}
         401 => {
             return Err(conflict(

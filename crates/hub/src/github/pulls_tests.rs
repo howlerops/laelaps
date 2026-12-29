@@ -22,6 +22,7 @@ struct Github {
     repo: Value,
     pull: Value,
     checks: Option<Value>,
+    statuses: Value,
     /// What a merge answers instead of doing it.
     refuse: Option<u16>,
     done: Vec<String>,
@@ -51,6 +52,10 @@ impl AccountsHttp for Stand {
                             None => answer(403, Value::Null),
                         }
                     }
+                    "/repos/acme/bars/commits/c0ffee/status?per_page=100" => answer(
+                        200,
+                        json!({ "statuses": github.statuses, "total_count": 0 }),
+                    ),
                     _ => panic!("{path}"),
                 }
             }
@@ -136,6 +141,7 @@ impl World {
                 "base": { "ref": "main" }, "changed_files": 12, "additions": 300, "deletions": 4,
             }),
             checks: Some(json!([])),
+            statuses: json!([]),
             refuse: None,
             done: Vec::new(),
         };
@@ -326,4 +332,21 @@ fn what_github_says_at_the_merge_counts() {
         w.github().done,
         ["PUT /repos/acme/bars/pulls/1/merge ann-pushes rebase"]
     );
+}
+
+#[test]
+fn a_tool_that_reports_by_status_counts_like_a_check() {
+    let w = World::new();
+    let ok = json!([{ "name": "ui", "status": "completed", "conclusion": "success" }]);
+    w.github().checks = Some(ok);
+    for (state, shown) in [
+        ("success", "passed"),
+        ("pending", "running"),
+        ("error", "failed"),
+    ] {
+        w.github().statuses = json!([{ "context": "deploy/preview", "state": state }]);
+        assert_eq!(w.look()["checks"], shown);
+    }
+    let words = w.merge(1, "c0ffee").unwrap_err().message;
+    assert!(words.contains("deploy/preview"), "{words}");
 }

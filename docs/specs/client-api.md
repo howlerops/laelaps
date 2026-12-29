@@ -261,7 +261,8 @@ GitHub would not let that person see or merge is not seen or merged here. Served
 - **`GET /v1/threads/{thread_id}/pulls`** (viewer) → `{pulls}`, one for each link of §5.2d (at most ten):
   `{repo, number, title, state, head, into, files, added, removed, checks, can_merge, stop}`. `state` is
   `open`, `merged`, `closed` or `unseen` (none of the caller's accounts reaches it, or GitHub did not answer).
-  `checks` is `none`, `running`, `passed`, `failed` or `hidden` (GitHub does not show them to this account).
+  `checks`, of check runs and commit statuses together, is `none`, `running`, `passed`, `failed` or `hidden`
+  (GitHub does not show them all to this account).
   `stop` is `null`, or why it can't be merged now: `{code, words}` with `no_access`, `conflicts`,
   `checks_failed`, `checks_running`, `blocked` (the repo's own rules), `closed` or `merged`.
 - **`POST /v1/threads/{thread_id}/pulls/merge`** `{repo, number, head}` (member) → the same object, merged.
@@ -1709,7 +1710,7 @@ Worker (`crates/desk-worker`), forwarded by the hub.
 
 | Route | Answer |
 | ----- | ------ |
-| `GET /v1/threads/{thread_id}/apps` | viewer; `{apps, live, can_go_live}`: `apps` newest first, `{id, number, title, files, bytes, commit, changed, by, created_at_ms}`; `live`, how the newest one's app stands on the internet, or `null`; `can_go_live`, whether this hub has an account for apps |
+| `GET /v1/threads/{thread_id}/apps` | viewer; `{apps, live, can_go_live}`: `apps` newest first, `{id, number, app, title, files, bytes, commit, changed, by, created_at_ms}`, `app` being which app it is a copy of; `live`, by `app`, how each stands on the internet, or `null`; `can_go_live`, whether this hub has an account for apps |
 | `POST /v1/apps/{id}/open` | viewer; 201 `{url}`: opens it once, within two minutes, in the browser it is opened in; `409 no_app_address` when the hub has no address for apps |
 | `POST /v1/apps/{id}/live` | member; `{public: true, instead_of}`: puts the view on the internet; answers the live app |
 | `GET /v1/live` | viewer; `{apps}`: every live app of the org, also of tasks that were deleted |
@@ -1736,13 +1737,14 @@ Worker (`crates/desk-worker`), forwarded by the hub.
   Worker of the account has is never taken.
 - **The first time takes two** (APP-007). Where the org has two people or more who can (member and up), an app
   that was never live needs a second one's yes: the first `POST` answers `{state: "asked", asked: {view_id,
-  by, at_ms}}`, and the same `POST` for the same view by somebody else puts it live. `DELETE
+  number, title, by, at_ms}}`, and the same `POST` for the same view by somebody else puts it live. `DELETE
   /v1/apps/{id}/live` takes it back, or says no. Updates, Undo and Take it off take one person. Audited as
   `app.live_ask` and `app.live_no`.
 - **A live app** is `{id, title, url, state, version, view_id, by, at_ms, late, undo, failed}`. `state` is
   `none` (it never got there), `sending`, `checking`, `live` or `off`. After it was sent it is `checking` until
   the public address, opened as anybody would, answers with those files and types: the front page and one file
-  of each other type. Each `GET` looks again; `late` after two minutes. `failed` says in words why the last try
+  of each other type. `sending` also covers one whose end isn't known yet: the hub asks Cloudflare which version
+  answers and whether the address does, and never says more than it knows. Each `GET` looks again; `late` after two minutes. `failed` says in words why the last try
   did not get there; what was live before still is. One change at a time: `409 busy`.
 - **Undo** puts back the version that was live before, as Cloudflare kept it: nothing is built again. `undo` is
   that version, `{version, at_ms}`, or `null`. Undoing an undo goes forth again; undoing `off` puts the same
