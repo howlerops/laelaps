@@ -223,7 +223,7 @@ fn task() -> TaskRef {
     TaskRef {
         thread_id: "th_1".to_owned(),
         task_id: Some("tk_1".to_owned()),
-        title: None,
+        ..TaskRef::default()
     }
 }
 
@@ -283,11 +283,12 @@ fn only_changed_repos_get_a_draft_pull_request() {
     assert_eq!(created.len(), 1, "one pull request, for the changed repo");
     let (repo, title, head, base, body) = &created[0];
     assert_eq!(repo, "acme/api");
-    assert_eq!(title, "Laelaps: sm/fix-login");
+    // No answer and no title: a plain title, never the branch or an id (Dec 29).
+    assert_eq!(title, PLAIN_TITLE);
     assert_eq!(head, "sm/fix-login");
     assert_eq!(base, "main", "the clone's default branch");
     assert!(
-        body.contains("task tk_1") && body.contains("thread th_1"),
+        body.contains("opened by Laelaps") && !body.contains("tk_1") && !body.contains("th_1"),
         "{body}"
     );
     // The changed repo was committed as the agent and pushed; the other was not touched.
@@ -493,7 +494,7 @@ fn pull_requests_of_one_task_link_each_other_and_the_task() {
     assert_eq!(bodies.len(), 2, "each pull request's body set once");
     let (repo, number, body) = &bodies[0];
     assert_eq!((repo.as_str(), *number), ("acme/api", 101));
-    assert!(body.contains("task tk_1"), "{body}");
+    assert!(body.contains("opened by Laelaps"), "{body}");
     assert!(
         body.contains("acme/web#102: https://github.com/acme/web/pull/102"),
         "{body}"
@@ -1069,5 +1070,71 @@ fn attached_files_in_the_repo_are_never_committed() {
             ".sm".to_owned()
         ])),
         "{calls:?}"
+    );
+}
+
+// ---- the words of a pull request (Dec 29) ----------------------------------------------------
+
+fn worded(ask: Option<&str>, answer: Option<&str>) -> TaskRef {
+    TaskRef {
+        ask: ask.map(str::to_owned),
+        answer: answer.map(str::to_owned),
+        ..task()
+    }
+}
+
+#[test]
+fn the_title_is_the_answers_first_line_when_short_and_plain() {
+    let p = entry("acme/api", "api");
+    let t = worded(
+        Some("make the login page work"),
+        Some("## Fixed the login redirect\n\nIt now goes back to the page you came from."),
+    );
+    assert_eq!(title_for(&t, &p, false), "Fixed the login redirect");
+    let long = "x ".repeat(60);
+    let t = worded(
+        Some("Make the login page work on phones, please, and keep the old cookie name"),
+        Some(&long),
+    );
+    // A long answer: the ask in a private repo, cut at a word.
+    let private = title_for(&t, &p, true);
+    assert!(
+        private.starts_with("Make the login page work on phones"),
+        "{private}"
+    );
+    assert!(private.chars().count() <= 71, "{private}");
+    // A public repo never shows the person's ask.
+    assert_eq!(title_for(&t, &p, false), PLAIN_TITLE);
+    // Code in the first line is not a title.
+    let t = worded(None, Some("`cargo test` passes now"));
+    assert_eq!(title_for(&t, &p, false), PLAIN_TITLE);
+}
+
+#[test]
+fn the_words_ping_nobody_close_nothing_and_hold_no_key() {
+    let p = entry("acme/api", "api");
+    let key = fake_token();
+    let t = worded(
+        None,
+        Some(&format!(
+            "Fixes #12 for @octocat\nThe token {key} is gone.\nMore\nlines\nhere\nand\nhere\ntoo"
+        )),
+    );
+    let title = title_for(&t, &p, false);
+    assert!(
+        !title.contains("#12") && !title.contains("@octocat"),
+        "{title}"
+    );
+    assert!(
+        title.contains("Fixes #\u{2060}12") && title.contains("@\u{2060}octocat"),
+        "{title}"
+    );
+    let body = body(&t, &[]);
+    assert!(!body.contains(&key), "{body}");
+    assert!(body.contains("[redacted]"), "{body}");
+    assert!(!body.contains("too"), "only the first lines: {body}");
+    assert!(
+        body.ends_with("review it before marking it ready.\n"),
+        "{body}"
     );
 }
