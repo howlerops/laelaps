@@ -396,11 +396,25 @@ impl Router {
             workspace,
             permission_mode,
             parent_thread_id,
+            again,
             ..
         } = &incoming.command
         else {
             return Ok(());
         };
+        // Dec 29: the hub sends a thread's message again after this process started. With no
+        // record of the thread (a computer brought back with only its files), a new session would
+        // start without the conversation; refused, the hub sends it once more with the earlier
+        // turns as a note.
+        if *again
+            && !self.sessions.contains_key(thread_id)
+            && !super::session_dir(&self.ctx.state_dir, thread_id).is_dir()
+        {
+            return Err((
+                CommandErrorCode::UnknownThread,
+                format!("no record of thread {thread_id} on this machine"),
+            ));
+        }
         // Dec 29: a delegated child shares its parent's workspace; its run must not push the
         // parent's unfinished work (the pull request flow skips it).
         if parent_thread_id.is_some() {
