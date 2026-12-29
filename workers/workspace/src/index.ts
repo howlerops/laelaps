@@ -360,7 +360,8 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     if (!authorized(request, env)) return fail("not_found", "no such route");
     const url = new URL(request.url);
-    const m = /^\/w\/([A-Za-z0-9_.-]{1,128})(\/.*)$/.exec(url.pathname);
+    // A name may be `org:workspace`, as the hub names them, so a full copy (forkFrom) can be tried.
+    const m = /^\/w\/([A-Za-z0-9_.-]{1,128}(?::[A-Za-z0-9_.-]{1,128})?)(\/.*)$/.exec(url.pathname);
     if (!m) return fail("not_found", "use /w/<workspaceId>/rpc/<method>");
     const stub = env.WORKSPACE.getByName(m[1] as string);
     url.pathname = m[2] as string;
