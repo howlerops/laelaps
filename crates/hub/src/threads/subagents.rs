@@ -99,7 +99,7 @@ impl<S: ThreadStore> ThreadCore<S> {
         })
     }
 
-    fn stored_links(&self) -> Result<Vec<Link>, ApiError> {
+    pub(super) fn stored_links(&self) -> Result<Vec<Link>, ApiError> {
         match self.store.get_meta(LINKS_KEY)? {
             None | Some(Value::Null) => Ok(Vec::new()),
             Some(value) => serde_json::from_value(value)

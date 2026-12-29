@@ -152,7 +152,19 @@ impl Launch {
     /// The `dispatch` with the issue seed before its text, when the seed is this task's: a task
     /// of the launch thread (any thread when there is none) that `sidecar::repo::take_seed`
     /// gives it to. Any other command is unchanged.
-    pub(super) fn seeded(&self, mut command: Command) -> Command {
+    #[cfg(test)]
+    pub(super) fn seeded(&self, command: Command) -> Command {
+        self.seeded_with_failures(command).0
+    }
+
+    /// [`Self::seeded`], and the events that tell the person which repos could not be cloned
+    /// (`repo_clone_failed`, Dec 29), when the seed went to this task: the same task asking again
+    /// gets them again, and the page shows each repo once.
+    pub(super) fn seeded_with_failures(
+        &self,
+        mut command: Command,
+    ) -> (Command, Vec<protocol::turn_event::Envelope>) {
+        let mut events = Vec::new();
         if let Command::Dispatch {
             thread_id, task_id, ..
         } = &command
@@ -162,9 +174,18 @@ impl Launch {
                 .is_none_or(|launch| launch == thread_id)
             && let Some(seed) = sidecar::repo::take_seed(&self.meta, thread_id, task_id)
         {
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+            events = sidecar::repo::failed_clones(&self.meta)
+                .iter()
+                .map(|(repo, reason)| {
+                    crate::pulls::clone_failed_event(thread_id, Some(task_id), repo, reason, now_ms)
+                })
+                .collect();
             prepend(&mut command, seed);
         }
-        command
+        (command, events)
     }
 }
 
@@ -399,6 +420,42 @@ mod tests {
             texts(&seeded)
         );
         assert_eq!(texts(&again.seeded(dispatch("th_1", "tk_2", "c"))), ["c"]);
+    }
+
+    #[test]
+    fn repos_that_failed_to_clone_go_to_the_person_with_the_seed() {
+        let (launch, dir) = launch_of(Readiness::ready(), HOLD_BOUND, Some("th_1"));
+        std::fs::write(
+            dir.path().join(sidecar::repo::SEED_FILE),
+            "Laelaps could not clone these repos\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join(sidecar::repo::REPORT_FILE),
+            r#"{"repos":[{"repo":"acme/app","dir":"app","status":"cloned"},
+               {"repo":"acme/private","dir":"private","status":"failed","reason":"fatal: repository not found"}]}"#,
+        )
+        .unwrap();
+        let (_, none) = launch.seeded_with_failures(dispatch("th_0", "tk_0", "a"));
+        assert!(none.is_empty(), "not the launch thread");
+        let (command, events) = launch.seeded_with_failures(dispatch("th_1", "tk_1", "go"));
+        assert_eq!(
+            texts(&command),
+            ["Laelaps could not clone these repos\n", "go"]
+        );
+        assert_eq!(events.len(), 1);
+        let json = serde_json::to_value(&events[0]).unwrap();
+        assert_eq!(json["thread_id"], "th_1");
+        assert_eq!(json["event"]["name"], "repo_clone_failed");
+        assert_eq!(json["event"]["value"]["repo"], "acme/private");
+        assert_eq!(json["event"]["value"]["task_id"], "tk_1");
+        assert_eq!(
+            json["event"]["value"]["reason"],
+            "fatal: repository not found"
+        );
+        // The next task: nothing again.
+        let (_, later) = launch.seeded_with_failures(dispatch("th_1", "tk_2", "c"));
+        assert!(later.is_empty());
     }
 
     #[test]

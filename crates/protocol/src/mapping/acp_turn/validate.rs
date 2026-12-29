@@ -123,6 +123,18 @@ struct Task {
     steps: BTreeSet<(String, Option<u64>)>,
 }
 
+/// The open run of a task and what is still open in it ([`SequenceValidator::open_parts`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OpenParts {
+    pub task_id: String,
+    pub run_id: String,
+    pub messages: Vec<String>,
+    pub tool_calls: Vec<String>,
+    pub interrupts: Vec<String>,
+    pub subagents: Vec<String>,
+    pub steps: Vec<(String, Option<u64>)>,
+}
+
 /// Incremental form of [`validate_sequence`].
 #[derive(Debug, Default, Clone)]
 pub struct SequenceValidator {
@@ -199,6 +211,27 @@ impl SequenceValidator {
         let task = self.task.as_ref()?;
         let run = task.run.as_ref()?;
         Some((task.id.as_str(), run.id.as_str()))
+    }
+
+    /// What the open run still has open, so that something other than its runner can end it
+    /// (Dec 29: a runner that restarted mid-turn lost it). `None` when no run is open.
+    pub fn open_parts(&self) -> Option<OpenParts> {
+        let task = self.task.as_ref()?;
+        let run = task.run.as_ref()?;
+        Some(OpenParts {
+            task_id: task.id.clone(),
+            run_id: run.id.clone(),
+            messages: run.open_messages.iter().cloned().collect(),
+            tool_calls: task
+                .tool_calls
+                .iter()
+                .filter(|(_, open)| **open)
+                .map(|(id, _)| id.clone())
+                .collect(),
+            interrupts: task.open_interrupts.iter().cloned().collect(),
+            subagents: task.subagents.iter().cloned().collect(),
+            steps: task.steps.iter().cloned().collect(),
+        })
     }
 
     /// `true` when no task is open: the log so far ends at a task boundary.

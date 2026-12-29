@@ -447,6 +447,10 @@ async fn run_with(
             Some(crate::host::HARNESS_USER.to_owned()),
         );
     }
+    // Dec 29: a run this runner had open when it stopped (a restart, a crash, a wake) is lost
+    // with its agent. Each one goes up as `run_lost`, and the hub ends it, so the task does not
+    // stay on Working for good.
+    report_lost_runs(&options.state_dir, &sink);
     // M1A-012: a sandbox runner checkpoints `/workspace` (shadow commit + the hub's backup) each
     // time a run settles, before its `RunFinished` goes up.
     if crate::host::mode() == crate::host::HostMode::Sandbox {
@@ -545,6 +549,70 @@ pub(crate) fn session_dir(state_dir: &Path, thread_id: &str) -> PathBuf {
     state_dir.join("sessions").join(thread_id)
 }
 
+/// The `run_lost` events for the runs an earlier process of this runner left open: each task
+/// a thread's store still has as `running` (a paused one waits on an answer, and the bridge
+/// ends it when it reopens). Each is marked `failed` in its store, so it goes up once.
+pub(crate) fn lost_runs(state_dir: &Path, now_ms: u64) -> Vec<protocol::turn_event::Envelope> {
+    let Ok(dirs) = std::fs::read_dir(state_dir.join("sessions")) else {
+        return Vec::new();
+    };
+    let mut events = Vec::new();
+    for dir in dirs.flatten() {
+        let Some(thread_id) = dir.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if !protocol::turn_event::is_valid_id(&thread_id)
+            || !dir.path().join(sidecar::store::DB_FILE).exists()
+        {
+            continue;
+        }
+        let tasks = Store::open(&dir.path()).and_then(|store| {
+            let lost: Vec<String> = store
+                .tasks_for_thread(&thread_id)?
+                .into_iter()
+                .filter(|task| task.state == "running")
+                .map(|task| task.task_id)
+                .collect();
+            for task_id in &lost {
+                store.upsert_task(task_id, &thread_id, "failed")?;
+            }
+            Ok(lost)
+        });
+        match tasks {
+            Ok(tasks) => events.extend(tasks.into_iter().map(|task_id| {
+                tracing::warn!(%thread_id, %task_id, "a run was open when the runner stopped");
+                protocol::turn_event::Envelope::new(
+                    thread_id.clone(),
+                    None,
+                    None,
+                    protocol::turn_event::format_timestamp(now_ms),
+                    protocol::turn_event::Custom {
+                        name: protocol::turn_event::Custom::RUN_LOST.to_owned(),
+                        value: serde_json::json!({ "task_id": task_id })
+                            .as_object()
+                            .cloned()
+                            .unwrap_or_default(),
+                    },
+                )
+            })),
+            Err(error) => tracing::warn!(%error, %thread_id, "could not read a thread's store"),
+        }
+    }
+    events
+}
+
+fn report_lost_runs(state_dir: &Path, sink: &crate::tunnel::TunnelSink) {
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+    let events = lost_runs(state_dir, now_ms);
+    if !events.is_empty()
+        && let Err(error) = sink.send_events(&events)
+    {
+        tracing::warn!(%error, "could not report the runs lost in a restart");
+    }
+}
+
 #[cfg(test)]
 mod file_policy_tests {
     use super::FilePolicy;
@@ -579,5 +647,46 @@ mod file_policy_tests {
         let policy = FilePolicy::loopback_for_tests(1024);
         assert!(policy.allows_loopback());
         assert_eq!(policy.max_bytes, 1024);
+    }
+}
+
+#[cfg(test)]
+mod lost_run_tests {
+    use super::*;
+
+    #[test]
+    fn a_run_left_open_by_an_earlier_process_goes_up_once_as_run_lost() {
+        let state = tempfile::tempdir().unwrap();
+        let dir = session_dir(state.path(), "th_1");
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open(&dir).unwrap();
+        store.upsert_task("tk_done", "th_1", "completed").unwrap();
+        store.upsert_task("tk_paused", "th_1", "paused").unwrap();
+        store.upsert_task("tk_open", "th_1", "running").unwrap();
+        drop(store);
+        // Not a thread's folder.
+        std::fs::create_dir_all(state.path().join("sessions").join("not a thread")).unwrap();
+
+        let events = lost_runs(state.path(), 1_000);
+        assert_eq!(events.len(), 1);
+        let json = serde_json::to_value(&events[0]).unwrap();
+        assert_eq!(json["thread_id"], "th_1");
+        assert!(json["task_id"].is_null() && json["run_id"].is_null());
+        assert_eq!(json["event"]["type"], "Custom");
+        assert_eq!(json["event"]["name"], "run_lost");
+        assert_eq!(json["event"]["value"]["task_id"], "tk_open");
+        // Once: the next start finds nothing.
+        assert!(lost_runs(state.path(), 2_000).is_empty());
+        let tasks = Store::open(&dir).unwrap().tasks_for_thread("th_1").unwrap();
+        let open = tasks.iter().find(|t| t.task_id == "tk_open").unwrap();
+        assert_eq!(open.state, "failed");
+        let paused = tasks.iter().find(|t| t.task_id == "tk_paused").unwrap();
+        assert_eq!(paused.state, "paused");
+    }
+
+    #[test]
+    fn without_sessions_nothing_is_lost() {
+        let state = tempfile::tempdir().unwrap();
+        assert!(lost_runs(state.path(), 1_000).is_empty());
     }
 }

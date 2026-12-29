@@ -338,6 +338,48 @@ fn a_failed_clone_does_not_stop_the_others() {
     assert_eq!(report["repos"][0]["status"], "failed");
     assert_eq!(report["repos"][0]["reason"], "fatal: repository not found");
     assert_eq!(report["repos"][1]["status"], "cloned");
+    // Dec 29: the agent is told once, in the first prompt, which repos are missing and why.
+    let seed = prepared
+        .seed
+        .expect("a failed clone seeds the first prompt");
+    assert!(seed.starts_with("Laelaps could not clone these repos"));
+    assert!(seed.contains("- acme/private: fatal: repository not found"));
+    assert!(seed.contains("- acme/bad: "));
+    assert!(!seed.contains("acme/app:"));
+    assert_eq!(std::fs::read_to_string(meta.join(SEED_FILE)).unwrap(), seed);
+    // And the runner can read them back to tell the person.
+    let failed = failed_clones(&meta);
+    assert_eq!(
+        failed
+            .iter()
+            .map(|(repo, _)| repo.as_str())
+            .collect::<Vec<_>>(),
+        ["acme/private", "acme/bad", "acme/opt"]
+    );
+    assert_eq!(failed[0].1, "fatal: repository not found");
+}
+
+#[test]
+fn an_issue_whose_repo_failed_to_clone_does_not_say_it_was_cloned() {
+    let root = tempfile::tempdir().unwrap();
+    let meta = root.path().join(".sm");
+    let mut app = entry("acme/app", "app");
+    app.issue = Some(3);
+    let git = FakeGit {
+        fail: vec!["acme/app".to_owned()],
+        ..FakeGit::default()
+    };
+    let prepared = prepare(root.path(), &meta, &[app], &git, &FakeIssues::default());
+    let seed = prepared.seed.unwrap();
+    assert!(seed.contains("- acme/app: fatal: repository not found"));
+    assert!(seed.contains("Laelaps could not clone this repo, so it is not in the workspace."));
+    assert!(!seed.contains("The repo is cloned in"));
+}
+
+#[test]
+fn without_a_report_no_clone_failed() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(failed_clones(dir.path()).is_empty());
 }
 
 #[test]
@@ -417,7 +459,7 @@ fn one_issue_reads_as_one_and_a_long_body_is_cut() {
         body: "x".repeat(30_000),
         html_url: "https://github.com/acme/app/issues/1".to_owned(),
     });
-    let seed = seed_prompt(Path::new("/workspace"), &[(&app, &issue)]);
+    let seed = seed_prompt(Path::new("/workspace"), &[(&app, &issue, true)]);
     assert!(seed.starts_with("Work on this GitHub issue.\n\n## acme/app#1: Title\n"));
     assert!(seed.contains("The repo is cloned in /workspace/app on branch sm/fix-login."));
     assert!(seed.len() < 21_000, "{}", seed.len());
