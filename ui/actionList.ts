@@ -97,6 +97,7 @@ export const ACTIONS = {
   "ask-about-thought": { label: "Ask about", words: ["thought", "teumi"] },
   "open-thought": { label: "Open the notes of", words: ["thought", "where"] },
   "delete-thought": { label: "Delete the thought", words: ["remove"] },
+  "more-of-thought": { label: "Show everything you can do with", words: ["thought", "more"] },
   "all-thoughts": { label: "Show all or less of what stood out" },
   // the sentence that is chosen in a talk
   "hear-sentence": { label: { Play: "Play the chosen sentence", Pause: "Pause the recording" }, words: ["hear", "listen"] },

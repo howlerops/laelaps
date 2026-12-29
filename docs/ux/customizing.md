@@ -37,7 +37,7 @@ Or edit by hand:
 
 | File | What it holds |
 | --- | --- |
-| `settings.json` | appearance (system, dark, light), theme, layout, density, font size, sounds, times |
+| `settings.json` | appearance (system, dark, light), view (full, focused), theme, layout, density, font size, sounds, times |
 | `keys.json` | shortcuts: command id → keys (`"mod+k"`, `"g n"`, `null` to unbind) |
 | `themes/<name>.json` | a theme: only the tokens you change, per appearance |
 | `layouts/<name>.json` | sidebar sections and order, home groups, row fields, panes |

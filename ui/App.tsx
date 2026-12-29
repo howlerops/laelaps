@@ -26,9 +26,9 @@ import { cleanup, computed, effect, lifecycle, mount, platform, signal, UrlSchem
 import { Window } from "nsh/desktop";
 import { onScreen } from "./actions";
 import { AppShell, CommandPalette, isWide, Meta, type PaletteCommand } from "./components";
-import { forgetProfile, loadUi, paletteCommands, runCommand, safeMode, setAppearance, startProfileSync } from "./config/profile";
+import { forgetProfile, loadUi, paletteCommands, runCommand, safeMode, setAppearance, setView, startProfileSync } from "./config/profile";
 import { backFromIdea } from "./detours";
-import { bindKey, keyOf, loadSidePanel, setSidePanel, sidebarHidden, sidePanel } from "./config/ui";
+import { bindKey, focused, keyOf, loadSidePanel, setSidePanel, sidebarHidden, sidePanel } from "./config/ui";
 import { clearSession, hub, load, notice, pageOrigin, session, signOut } from "./hub";
 import { addressTarget } from "./address";
 import { contextOn } from "./context";
@@ -238,6 +238,9 @@ function SignedIn() {
     { id: "notifications", label: "Notifications", group: "Actions", keywords: ["push"], run: () => go({ name: "settings" }) },
     { id: "sidebar.toggle", label: "Show or hide the sidebar", group: "Actions", shortcut: keyOf("sidebar.toggle") || undefined, run: () => sidebarHidden.set(!sidebarHidden()) },
     { id: "side-panel.toggle", label: sidePanel() ? "Hide the side panel" : "Show the side panel", group: "Actions", keywords: ["steps", "files"], run: () => setSidePanel(!sidePanel()) },
+    focused()
+      ? { id: "view-full", label: "Show everything", group: "Actions", keywords: ["full", "focused", "more", "view"], run: () => void setView("full") }
+      : { id: "view-focused", label: "Show less: ideas first", group: "Actions", keywords: ["focused", "full", "simple", "view"], run: () => void setView("focused") },
     { id: "appearance-dark", label: "Appearance: dark", group: "Actions", keywords: ["theme"], run: () => void setAppearance("dark") },
     { id: "appearance-light", label: "Appearance: light", group: "Actions", keywords: ["theme"], run: () => void setAppearance("light") },
     { id: "appearance-system", label: "Appearance: system", group: "Actions", keywords: ["theme"], run: () => void setAppearance("system") },

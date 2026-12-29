@@ -6,7 +6,7 @@
 import { cleanup, effect, platform, signal, Text, untracked, View } from "nsh";
 import { Input, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import { Button, Icon, IconButton, Meta, StatusDot } from "../components";
-import { bindKey, sends } from "../config/ui";
+import { bindKey, focused, sends } from "../config/ui";
 import { type AgentId, agentLabel, AGENTS, agentSignins, ownWorkspaces, session, takesClaudeKey, usesClaudeKey, workspaceBody } from "../hub";
 import { type GithubRepo, listGithubRepos } from "../repos";
 import { cloud, computer, go, knownComputer } from "../store";
@@ -172,27 +172,30 @@ export function TaskBox(props: { placeholder: string; roomy?: boolean }) {
           <Text>Another repo or branch…</Text>
         </MenuItem>
       </Menu>
-      <Menu
-        placement="bottom"
-        align="start"
-        offset={6}
-        popupClass={popup}
-        backdropClass="bg-scrim"
-        trigger={
-          <View testID="task-agent-chip" accessibilityLabel={`Agent: ${agentWords(draft.agent())}. Change`} class={`shrink-0 ${chip}`}>
-            <Text class="text-row text-foreground">{agentWords(draft.agent())}</Text>
-            <Icon name="chevron-down" tone="muted-foreground" class="size-3" />
-          </View>
-        }
-      >
-        <Each of={AGENTS} key={(a) => a.id}>
-          {(a) => (
-            <MenuItem testID={`task-agent-pick-${a().id}`} class={item} onSelect={() => draft.agent.set(a().id)}>
-              <Text class={a().id === draft.agent() ? "text-popover-foreground" : "text-muted-foreground"}>{agentWords(a().id)}</Text>
-            </MenuItem>
-          )}
-        </Each>
-      </Menu>
+      {/* Focused leaves the agent to the full form, one press away. */}
+      <If when={!focused()}>
+        <Menu
+          placement="bottom"
+          align="start"
+          offset={6}
+          popupClass={popup}
+          backdropClass="bg-scrim"
+          trigger={
+            <View testID="task-agent-chip" accessibilityLabel={`Agent: ${agentWords(draft.agent())}. Change`} class={`shrink-0 ${chip}`}>
+              <Text class="text-row text-foreground">{agentWords(draft.agent())}</Text>
+              <Icon name="chevron-down" tone="muted-foreground" class="size-3" />
+            </View>
+          }
+        >
+          <Each of={AGENTS} key={(a) => a.id}>
+            {(a) => (
+              <MenuItem testID={`task-agent-pick-${a().id}`} class={item} onSelect={() => draft.agent.set(a().id)}>
+                <Text class={a().id === draft.agent() ? "text-popover-foreground" : "text-muted-foreground"}>{agentWords(a().id)}</Text>
+              </MenuItem>
+            )}
+          </Each>
+        </Menu>
+      </If>
     </>
   );
   const attach = () => <AttachButtons id="task-" of={files} onNote={(text) => note.set(text)} />;

@@ -207,6 +207,10 @@ fn the_hand_written_check_and_the_schemas_list_the_same_values() {
         owned(TIMES)
     );
     assert_eq!(
+        schema_enum("settings.json", "/properties/view/enum"),
+        owned(VIEWS)
+    );
+    assert_eq!(
         schema_enum("keys.json", "/$defs/commandId/anyOf/0/enum"),
         owned(COMMAND_IDS)
     );

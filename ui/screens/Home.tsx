@@ -2,8 +2,11 @@
 // you, what is working, and the rest under Earlier; the person's own computers and Your computer come
 // last. On wide screens the same list is the sidebar, and the main pane holds the box and the questions
 // that wait. What shows, and in what order, comes from the layout (config/defaults.ts).
+//
+// Focused (IDEA-028) is the same home with ideas first: the box starts an idea, and what somebody who
+// thinks in ideas seldom needs (the task box, computers, Context) is one press away, never gone.
 
-import { safeArea, Scroll, signal, Text, View } from "nsh";
+import { effect, safeArea, Scroll, signal, Text, View } from "nsh";
 import { Button as BaseButton, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import {
   AppMark,
@@ -28,15 +31,18 @@ import {
   Trail,
 } from "../components";
 import { modsIn } from "../config/mods";
-import { keyLabel, layout, settings, sidebarHidden } from "../config/ui";
+import type { RowField } from "../config/defaults";
+import { setView, viewSaid } from "../config/profile";
+import { focused, keyLabel, layout, settings, sidebarHidden } from "../config/ui";
 import { type Machine, session, type ThreadRow } from "../hub";
+import { ideas, ideasOn } from "../ideas";
 import { age, machinePresence, rowTime, STATUS, statusLine, threadStatus } from "../status";
 import { answered, computer, go, isAdmin, isCloudId, listedAt, listError, loaded, machineName, machines, page, placeOf, threads, titleOf } from "../store";
 import { Approval } from "./Approval";
-import { openBox } from "./draft";
+import { boxWanted, draft, launchError, launching, openBox } from "./draft";
 import { ModHomeSections, ModTrailing } from "./Mods";
 import { ContextLink } from "./Context";
-import { IdeasLink } from "./Ideas";
+import { IdeaRows, IdeasLink, NewIdea } from "./Ideas";
 import { computerLine } from "./Setup";
 import { TaskBox } from "./TaskBox";
 import { ideaWaits } from "../transcript";
@@ -53,6 +59,93 @@ const earlier = () =>
 const own = () => machines().filter((m) => !isCloudId(m.machine_id));
 /** Earlier tasks shown before "Show more". */
 const EARLIER = 12;
+
+// ---- focused (IDEA-028) ------------------------------------------------------------------------
+
+/** Ideas come first: Focused is on, and this hub has ideas. */
+const ideasFirst = () => focused() && ideasOn() === true;
+/** Ideas and earlier tasks that show there before one asks for more. */
+const FEW = 5;
+/** What Focused keeps behind More is open. */
+const moreOpen = signal(false);
+/** What a task's row says there: not which computer, branch or folder it is in. */
+const TECHNICAL: RowField[] = ["machine", "branch", "path", "agent"];
+const plain = (fields: RowField[]) => (focused() ? fields.filter((f) => !TECHNICAL.includes(f)) : fields);
+/** The task box was asked for, or holds something. */
+const codeOpen = signal(false);
+const codeShown = () => !ideasFirst() || codeOpen() || boxWanted() || !!draft.prompt().trim() || draft.files.list().length > 0 || !!launching() || !!launchError();
+
+/** The box an idea starts in, and the task box one press under it. */
+function IdeasFirst(props: { roomy?: boolean }) {
+  // The box takes the wish for it as it opens, and stays.
+  effect(() => {
+    if (boxWanted()) codeOpen.set(true);
+  });
+  return (
+    <View class="gap-5">
+      <NewIdea />
+      <If when={isAdmin() && codeShown()}>
+        <View testID="code-box" class="gap-2">
+          <Text class="text-row font-medium text-foreground">Have code written</Text>
+          <TaskBox placeholder="Fix a bug, add a page, answer a question" roomy={props.roomy} />
+        </View>
+      </If>
+      {/* The sidebar has it where there is one. */}
+      <If when={isAdmin() && !codeShown() && (!props.roomy || sidebarHidden())}>
+        <Button testID="code-open" variant="ghost" size={props.roomy ? "sm" : "md"} class="self-start" label="Have code written" onPress={openBox} />
+      </If>
+    </View>
+  );
+}
+
+/** The newest ideas, on the home itself. */
+function NewestIdeas() {
+  return (
+    <If when={ideas().length > 0}>
+      <ListGroup testID="home-ideas" label="Ideas" flat>
+        <IdeaRows most={FEW} />
+        <If when={ideas().length > FEW}>
+          <Button testID="home-ideas-all" variant="ghost" size="sm" class="self-start" label="All ideas" onPress={() => go({ name: "ideas" })} />
+        </If>
+      </ListGroup>
+    </If>
+  );
+}
+
+/** Which of the two somebody new wants, asked once. Settings has it later. */
+function HowMuch() {
+  const unsaid = () => {
+    // Read again when a choice, or a profile that names it, comes in.
+    settings();
+    return !viewSaid();
+  };
+  const ways = [
+    { id: "focused", label: "Ideas first", detail: "A box for your idea, and your ideas. Everything else is one press away." },
+    { id: "full", label: "Everything", detail: "Tasks, computers and ideas side by side." },
+  ] as const;
+  return (
+    <If when={unsaid() && ideasOn() === true && loaded() && threads().length === 0 && ideas().length === 0}>
+      <View testID="how-much" class="gap-3 rounded-md bg-card p-4">
+        <View class="gap-0.5">
+          <Text class="text-body font-semibold text-foreground max-wide:text-input">How much do you want to see?</Text>
+          <Text class="text-row text-muted-foreground">Both can do the same things. You can change it in Settings.</Text>
+        </View>
+        <Each of={ways}>
+          {(way) => (
+            <BaseButton
+              testID={`how-much-${way().id}`}
+              onPress={() => void setView(way().id)}
+              class="min-h-11 gap-0.5 rounded-md bg-raised px-3.5 py-2.5 hover:bg-accent active:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              <Text class="text-body font-medium text-foreground max-wide:text-input">{way().label}</Text>
+              <Text class="text-row text-muted-foreground">{way().detail}</Text>
+            </BaseButton>
+          )}
+        </Each>
+      </View>
+    </If>
+  );
+}
 const selectedThread = () => {
   const r = page();
   return r.name === "thread" ? r.id : "";
@@ -174,7 +267,9 @@ const selectedMachine = () => {
 };
 const onComputer = () => ["computer", "workspaces", "workspace", "terminal", "setup"].includes(page().name);
 const showAll = signal(false);
-const shownEarlier = () => (showAll() ? earlier() : earlier().slice(0, EARLIER));
+const shownEarlier = () => (showAll() ? earlier() : earlier().slice(0, ideasFirst() ? FEW : EARLIER));
+/** Computers, Context and Your computer: behind More where ideas come first. */
+const restShown = () => !ideasFirst() || moreOpen();
 
 /** The sidebar rows in the order the arrows walk them, as the layout orders its sections. */
 const navOrder = () =>
@@ -183,7 +278,7 @@ const navOrder = () =>
     .flatMap((s) =>
       s.id === "needs-you"
         ? waiting().map((t) => `needs-${t.thread_id}`)
-        : [...[...working(), ...shownEarlier()].map((t) => `session-${t.thread_id}`), ...own().map((m) => `machine-open-${m.machine_id}`)],
+        : [...[...working(), ...shownEarlier()].map((t) => `session-${t.thread_id}`), ...(restShown() ? own() : []).map((m) => `machine-open-${m.machine_id}`)],
     );
 
 function TaskSection(props: { label: string; tasks: ThreadRow[]; nav: ListNav }) {
@@ -196,7 +291,7 @@ function TaskSection(props: { label: string; tasks: ThreadRow[]; nav: ListNav })
             nav={props.nav}
             navId={`session-${t().thread_id}`}
             row={rowOf(t())}
-            fields={layout().sidebar.row}
+            fields={plain(layout().sidebar.row)}
             selected={selectedThread() === t().thread_id}
             onPress={() => go({ name: "thread", id: t().thread_id })}
             trailing={<ModTrailing thread={t()} />}
@@ -256,7 +351,7 @@ export function HomeSidebar(props: { onPalette: () => void; onSignOut: () => voi
               class="mx-3 h-9 flex-row items-center gap-2 rounded-md bg-raised px-3 hover:bg-accent active:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
             >
               <Text class="font-mono text-row font-medium text-attention">❯</Text>
-              <Text class="text-row font-medium text-foreground">New task</Text>
+              <Text class="text-row font-medium text-foreground">{ideasFirst() ? "Have code written" : "New task"}</Text>
             </BaseButton>
           </If>
           <IdeasLink />
@@ -264,20 +359,22 @@ export function HomeSidebar(props: { onPalette: () => void; onSignOut: () => voi
       }
       footer={
         <View class="border-t border-sidebar-border">
-          <ContextLink />
-          <BaseButton
-            testID="computer-open"
-            accessibilityLabel={`Your computer. ${computerLine()}`}
-            selected={onComputer()}
-            onPress={() => go({ name: "computer" })}
-            class="min-h-12 flex-row items-center gap-3 px-4 py-2 hover:bg-accent/60 selected:bg-sidebar-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
-          >
-            <MarkStrip />
-            <View class="flex-1">
-              <Text class="text-row font-medium text-foreground">Your computer</Text>
-              <Text class="text-meta text-muted-foreground truncate">{computerLine()}</Text>
-            </View>
-          </BaseButton>
+          <If when={restShown()}>
+            <ContextLink />
+            <BaseButton
+              testID="computer-open"
+              accessibilityLabel={`Your computer. ${computerLine()}`}
+              selected={onComputer()}
+              onPress={() => go({ name: "computer" })}
+              class="min-h-12 flex-row items-center gap-3 px-4 py-2 hover:bg-accent/60 selected:bg-sidebar-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+            >
+              <MarkStrip />
+              <View class="flex-1">
+                <Text class="text-row font-medium text-foreground">Your computer</Text>
+                <Text class="text-meta text-muted-foreground truncate">{computerLine()}</Text>
+              </View>
+            </BaseButton>
+          </If>
           <View class="flex-row items-center gap-1 px-2 pb-2">
             <AccountMenu onSignOut={props.onSignOut} />
             <IconButton testID="settings" icon="settings" label="Settings" onPress={() => go({ name: "settings" })} />
@@ -319,12 +416,22 @@ export function HomeSidebar(props: { onPalette: () => void; onSignOut: () => voi
                 <If when={earlier().length > shownEarlier().length}>
                   <SidebarAction testID="earlier-more" icon="chevron-down" label={`Show ${earlier().length - shownEarlier().length} more`} onPress={() => showAll.set(true)} />
                 </If>
-                <SidebarSection label="Your own computers">
-                  <Each of={own()} key={(m) => m.machine_id}>
-                    {(m) => <OwnComputer machine={m()} nav={nav} />}
-                  </Each>
-                  <SidebarAction testID="device" icon="plus" label="Add a computer" onPress={() => go({ name: "device", code: "" })} />
-                </SidebarSection>
+                <If when={ideasFirst()}>
+                  <View class="pt-2">
+                    <SidebarAction testID="more-open" icon={moreOpen() ? "chevron-down" : "chevron"} label={moreOpen() ? "Less" : "More"} onPress={() => moreOpen.set(!moreOpen())} />
+                    <If when={moreOpen()}>
+                      <SidebarAction testID="view-all" icon="expand" label="Always show everything" onPress={() => void setView("full")} />
+                    </If>
+                  </View>
+                </If>
+                <If when={restShown()}>
+                  <SidebarSection label="Your own computers">
+                    <Each of={own()} key={(m) => m.machine_id}>
+                      {(m) => <OwnComputer machine={m()} nav={nav} />}
+                    </Each>
+                    <SidebarAction testID="device" icon="plus" label="Add a computer" onPress={() => go({ name: "device", code: "" })} />
+                  </SidebarSection>
+                </If>
               </View>
             )
           }
@@ -346,7 +453,7 @@ function WaitingCard(props: { thread: ThreadRow }) {
         >
           <Text class="text-body font-medium text-foreground">{titleOf(props.thread)}</Text>
         </BaseButton>
-        <Meta>{[placeOf(props.thread.machine_id), age(props.thread.updated_at)].filter(Boolean).join(" · ")}</Meta>
+        <Meta>{[!focused() && placeOf(props.thread.machine_id), age(props.thread.updated_at)].filter(Boolean).join(" · ")}</Meta>
       </View>
       <Each of={props.thread.pending_interrupts ?? []} key={(i) => i.interrupt_id}>
         {(interrupt) =>
@@ -369,7 +476,17 @@ export function MainHome() {
   return (
     <Scroll class="flex-1">
       <View class="w-full max-w-[640px] gap-6 self-center px-6 pb-10 pt-16">
-        <If when={isAdmin()}>
+        <HowMuch />
+        <If when={ideasFirst()}>
+          <View class="gap-4">
+            <View class="flex-row items-center gap-4">
+              <AppMark size="lg" />
+              <Title>What's on your mind?</Title>
+            </View>
+            <IdeasFirst roomy />
+          </View>
+        </If>
+        <If when={!ideasFirst() && isAdmin()}>
           <View class="gap-4">
             <View class="flex-row items-center gap-4">
               <AppMark size="lg" />
@@ -393,7 +510,10 @@ export function MainHome() {
             </Each>
           </View>
         </If>
-        <If when={threads().length === 0 && loaded()}>
+        <If when={ideasFirst()}>
+          <NewestIdeas />
+        </If>
+        <If when={threads().length === 0 && loaded() && !ideasFirst()}>
           <NothingYet />
         </If>
         <If when={modsIn("home.section").length > 0}>
@@ -422,6 +542,58 @@ const hidden = (t: ThreadRow) => {
 export function PhoneHome(props: { onSignOut: () => void }) {
   const tasks = (id: string) => (id === "waiting" ? waiting() : id === "working" ? working() : shownEarlier()).filter((t) => !hidden(t));
   const label = (id: string) => (id === "waiting" ? "Waiting for you" : id === "working" ? "Working" : "Earlier");
+  const groups = (ids: () => ReturnType<typeof homeGroups>) => (
+    <Each of={ids()}>
+      {(id) =>
+        id() === "machines" ? (
+          <If when={own().length > 0 && restShown()}>
+            <ListGroup label="Your own computers" flat>
+              <Each of={own()} key={(m) => m.machine_id}>
+                {(m) => {
+                  const presence = () => machinePresence(m());
+                  return (
+                    <ListRow
+                      task
+                      testID={`machine-${m().machine_id}`}
+                      row={{
+                        title: machineName(m().machine_id),
+                        subtitle: presence().label,
+                        status: presence().status,
+                        statusLabel: presence().label,
+                        statusTestID: `presence-${m().machine_id}`,
+                      }}
+                      fields={["status", "title", "subtitle"]}
+                      onPress={() => go({ name: "machine", id: m().machine_id })}
+                    />
+                  );
+                }}
+              </Each>
+            </ListGroup>
+          </If>
+        ) : (
+          <If when={tasks(id()).length > 0}>
+            <ListGroup label={label(id())} attention={id() === "waiting"} flat>
+              <Each of={tasks(id())} key={(t) => t.thread_id}>
+                {(t) => (
+                  <ListRow
+                    task
+                    you={id() === "waiting"}
+                    testID={id() === "waiting" ? `open-${t().thread_id}` : `session-${t().thread_id}`}
+                    row={rowOf(t())}
+                    fields={plain(layout().home.row)}
+                    onPress={() => go({ name: "thread", id: t().thread_id })}
+                  />
+                )}
+              </Each>
+              <If when={id() === "earlier" && earlier().length > shownEarlier().length}>
+                <Button testID="earlier-more" variant="ghost" size="sm" class="self-start" label={`Show ${earlier().length - shownEarlier().length} more`} onPress={() => showAll.set(true)} />
+              </If>
+            </ListGroup>
+          </If>
+        )
+      }
+    </Each>
+  );
   return (
     <View class="flex-1">
       <Scroll class="flex-1">
@@ -434,81 +606,53 @@ export function PhoneHome(props: { onSignOut: () => void }) {
             <AccountMenu compact onSignOut={props.onSignOut} />
           </View>
           <Notes />
-          <If when={isAdmin()}>
-            <TaskBox placeholder="What should we work on?" />
+          <HowMuch />
+          <If when={ideasFirst()}>
+            <IdeasFirst />
           </If>
-          <IdeasLink />
-          <Each of={homeGroups()}>
-            {(id) =>
-              id() === "machines" ? (
-                <If when={own().length > 0}>
-                  <ListGroup label="Your own computers" flat>
-                    <Each of={own()} key={(m) => m.machine_id}>
-                      {(m) => {
-                        const presence = () => machinePresence(m());
-                        return (
-                          <ListRow
-                            task
-                            testID={`machine-${m().machine_id}`}
-                            row={{
-                              title: machineName(m().machine_id),
-                              subtitle: presence().label,
-                              status: presence().status,
-                              statusLabel: presence().label,
-                              statusTestID: `presence-${m().machine_id}`,
-                            }}
-                            fields={["status", "title", "subtitle"]}
-                            onPress={() => go({ name: "machine", id: m().machine_id })}
-                          />
-                        );
-                      }}
-                    </Each>
-                  </ListGroup>
-                </If>
-              ) : (
-                <If when={tasks(id()).length > 0}>
-                  <ListGroup label={label(id())} attention={id() === "waiting"} flat>
-                    <Each of={tasks(id())} key={(t) => t.thread_id}>
-                      {(t) => (
-                        <ListRow
-                          task
-                          you={id() === "waiting"}
-                          testID={id() === "waiting" ? `open-${t().thread_id}` : `session-${t().thread_id}`}
-                          row={rowOf(t())}
-                          fields={layout().home.row}
-                          onPress={() => go({ name: "thread", id: t().thread_id })}
-                        />
-                      )}
-                    </Each>
-                    <If when={id() === "earlier" && earlier().length > shownEarlier().length}>
-                      <Button testID="earlier-more" variant="ghost" size="sm" class="self-start" label={`Show ${earlier().length - shownEarlier().length} more`} onPress={() => showAll.set(true)} />
-                    </If>
-                  </ListGroup>
-                </If>
-              )
-            }
-          </Each>
-          <If when={threads().length === 0 && loaded()}>
+          <If when={!ideasFirst()}>
+            <If when={isAdmin()}>
+              <TaskBox placeholder="What should we work on?" />
+            </If>
+            <IdeasLink />
+          </If>
+          {/* What waits for the person stays on top; their ideas come before the rest. */}
+          <If when={ideasFirst()}>{groups(() => homeGroups().filter((g) => g === "waiting"))}</If>
+          <If when={ideasFirst()}>
+            <NewestIdeas />
+          </If>
+          {groups(() => homeGroups().filter((g) => !ideasFirst() || g !== "waiting"))}
+          <If when={threads().length === 0 && loaded() && !ideasFirst()}>
             <NothingYet />
           </If>
           <ModHomeSections />
+          <If when={ideasFirst()}>
+            <View class="flex-row flex-wrap items-center gap-2">
+              <Button testID="more-open" variant="ghost" size="md" class="-ml-4" label={moreOpen() ? "Less" : "More"} onPress={() => moreOpen.set(!moreOpen())} />
+              <If when={moreOpen()}>
+                <Button testID="view-all" variant="ghost" size="md" label="Always show everything" onPress={() => void setView("full")} />
+              </If>
+            </View>
+          </If>
         </View>
       </Scroll>
-      <ContextLink />
-      <BaseButton
-        testID="computer-open"
-        accessibilityLabel={`Your computer. ${computerLine()}`}
-        onPress={() => go({ name: "computer" })}
-        class="min-h-14 flex-row items-center gap-4 border-t border-border bg-background px-5 pt-2 active:bg-accent"
-        style={{ paddingBottom: 10 + safeArea().bottom }}
-      >
-        <MarkStrip />
-        <View class="flex-1">
-          <Text class="text-body font-medium text-foreground">Your computer</Text>
-          <Text class="text-meta text-muted-foreground truncate">{listError() ? "Not connected" : computerLine()}</Text>
-        </View>
-        <Icon name="chevron" tone="muted-foreground" />
-      </BaseButton>
+      <If when={restShown()}>
+        <ContextLink />
+        <BaseButton
+          testID="computer-open"
+          accessibilityLabel={`Your computer. ${computerLine()}`}
+          onPress={() => go({ name: "computer" })}
+          class="min-h-14 flex-row items-center gap-4 border-t border-border bg-background px-5 pt-2 active:bg-accent"
+          style={{ paddingBottom: 10 + safeArea().bottom }}
+        >
+          <MarkStrip />
+          <View class="flex-1">
+            <Text class="text-body font-medium text-foreground">Your computer</Text>
+            <Text class="text-meta text-muted-foreground truncate">{listError() ? "Not connected" : computerLine()}</Text>
+          </View>
+          <Icon name="chevron" tone="muted-foreground" />
+        </BaseButton>
+      </If>
     </View>
   );
 }

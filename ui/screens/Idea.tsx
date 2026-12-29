@@ -5,7 +5,7 @@
 import { cleanup, computed, effect, openUrl, safeArea, signal, Text, untracked, View } from "nsh";
 import { Input, Menu, MenuItem, TextView } from "nsh/base";
 import { Button, ButtonRow, Dialog, Field, Icon, isWide, Meta, Note, Offer, PaneBody, PaneHeader, RowButton, SectionLabel, toast } from "../components";
-import { bindKey, roomForPanel } from "../config/ui";
+import { bindKey, focused, roomForPanel } from "../config/ui";
 import { ApiError } from "../hub";
 import {
   addTalk,
@@ -822,6 +822,9 @@ function Talks(props: { idea: string; talks: Talk[]; onOpen: (id: string) => voi
 /** What was picked out of the talks, in the words it was said in. */
 function Thoughts(props: { idea: string; thoughts: Thought[]; onAsk: (t: Thought) => void; onOff: (t: Thought) => void; onOpen: (t: Thought) => void; onDelete: (t: Thought) => void }) {
   const all = signal(false);
+  /** The thought whose other choices are open. Focused (IDEA-028) shows the two that go on with it. */
+  const wide = signal("");
+  const rest = (id: string) => !focused() || wide() === id;
   cleanup(stopHearing);
   const few = () => (all() ? props.thoughts : props.thoughts.slice(0, FEW));
   return (
@@ -839,8 +842,15 @@ function Thoughts(props: { idea: string; thoughts: Thought[]; onAsk: (t: Thought
                 <HearThought idea={props.idea} thought={thought()} />
                 <Button testID={`thought-ask-${thought().id}`} action="ask-about-thought" about={`“${thought().words}”`} variant="ghost" size={isWide() ? "sm" : "md"} label="Ask about it" onPress={() => props.onAsk(thought())} />
                 <Button testID={`thought-off-${thought().id}`} action="go-off-on-thought" about={`“${thought().words}”`} variant="ghost" size={isWide() ? "sm" : "md"} label="Explore it" onPress={() => props.onOff(thought())} />
-                <Button testID={`thought-open-${thought().id}`} action="open-thought" about={`“${thought().words}”`} variant="ghost" size={isWide() ? "sm" : "md"} label="Open the notes" onPress={() => props.onOpen(thought())} />
-                <Button testID={`thought-delete-${thought().id}`} action="delete-thought" about={`“${thought().words}”`} variant="ghost" size={isWide() ? "sm" : "md"} label="Delete" onPress={() => props.onDelete(thought())} />
+                <If when={rest(thought().id)}>
+                  <Button testID={`thought-open-${thought().id}`} action="open-thought" about={`“${thought().words}”`} variant="ghost" size={isWide() ? "sm" : "md"} label="Open the notes" onPress={() => props.onOpen(thought())} />
+                  <Button testID={`thought-delete-${thought().id}`} action="delete-thought" about={`“${thought().words}”`} variant="ghost" size={isWide() ? "sm" : "md"} label="Delete" onPress={() => props.onDelete(thought())} />
+                </If>
+                <If when={!rest(thought().id)}>
+                  <Offer action="open-thought" about={`“${thought().words}”`} run={() => props.onOpen(thought())} />
+                  <Offer action="delete-thought" about={`“${thought().words}”`} run={() => props.onDelete(thought())} />
+                  <Button testID={`thought-more-${thought().id}`} action="more-of-thought" about={`“${thought().words}”`} variant="ghost" size={isWide() ? "sm" : "md"} label="More" onPress={() => wide.set(thought().id)} />
+                </If>
               </View>
               <HearNote thought={thought()} />
             </View>

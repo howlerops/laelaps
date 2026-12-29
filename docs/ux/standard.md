@@ -183,6 +183,28 @@ A stack:
    type, or the question that waits, in the same place.
 3. A question is never a sheet over the page: it stands where the person's thumb already is.
 
+### Focused or Full (IDEA-028)
+
+Each person picks how much shows; the powers are the same. Full is everything above. Focused is the same
+screens with ideas first, where the hub has ideas:
+
+- **Home**: the box starts an idea, then what waits for the person, their five newest ideas and their
+  tasks, whose rows name no computer, branch or folder. The task box is behind "Have code written" and
+  opens by itself while it holds words. The person's own computers, Context and Your computer are behind
+  **More**, with "Always show everything".
+- **New task** asks for the words and the repo. The agent, what pays, the key check and the name are one
+  line, "More choices", which says what they come to.
+- **Ask Teumi** says "Ready" or "Not connected"; which computer is in its menu.
+- **A question** about a step in the task's own copy says what a yes does, and shows the command or the
+  change on "Show exactly what it does". One that can delete things, one about AGENTS.md or CLAUDE.md, and
+  every one on a computer of the person's own shows it at once.
+- **A thought** has "Ask about it" and "Explore it"; its notes and Delete are behind More.
+
+Nothing is out of reach in either: the palette (Cmd/Ctrl+K) lists the same in both, and has "Show less:
+ideas first" and "Show everything". It is chosen in Settings, and somebody with no idea and no task yet is
+asked once on the home. The choice is `settings.view` in the person's UI profile (§11), so it is the same
+on every device. It is never tied to a role or a person.
+
 ### Terminal (`laelaps ui`)
 
 The same two panes, drawn by nsh's terminal host. Colours map to the 16 ANSI colours (attention
@@ -233,7 +255,7 @@ screen. Screens never set raw colours, sizes or radii.
 | **A computer of your own** | Title with its dot, its tasks in state order (layout `machine.row`), an About group; "Add a computer" opens the flow below. |
 | **Add a computer** | Dialog (sheet on phones) over the page it was opened from, which is there again after it: the whole command to run on the computer, this hub's address in it, and behind "Laelaps is not on it yet" how to install it; code field (OtpInput, 8 characters, `ABCD-EFGH`), "Check code" primary; then the request's origin (code, time, country, IP) in a muted panel and Deny / Approve. A code named by the opened link is only shown for comparison, never filled in. |
 | **Members** | Settings sub-page: rows with avatar letter, name, email in `muted` (when the hub sends one), role Select, an overflow menu with Remove (confirm dialog, destructive). No invites: nothing accepts them (GitHub sign-in, back since M2-003i, signs in only linked members and the owner). |
-| **Settings** | Sections: Notifications (Switch), Appearance (System / Dark / Light), the side panel (Switch), Your UI (§11), Organization (Members), Account (Sign out; "Link GitHub" where GitHub sign-in is on). |
+| **Settings** | Sections: Notifications (Switch), Appearance (How much to show: Focused / Full; System / Dark / Light), the side panel (Switch), Your UI (§11), Organization (Members), Account (Sign out; "Link GitHub" where GitHub sign-in is on). |
 
 ### The app's name and mark
 
@@ -344,7 +366,7 @@ the default the files start from, not a ceiling. How to use it: [customizing.md]
 ```
 ~/.config/laelaps/ui/
 ├── AGENTS.md         what an agent can change, the schemas, examples, how to check and undo
-├── settings.json     appearance (system | dark | light), theme name, density, font size, sounds
+├── settings.json     appearance (system | dark | light), view (full | focused), theme name, density, font size, sounds
 ├── keys.json         shortcuts: command id → keys
 ├── themes/
 │   └── <name>.json   nsh theme format: any §4 token, per appearance
@@ -401,7 +423,9 @@ computer with `laelaps ui pull`.
   others still apply. `density: comfortable` gives rows more room; `times: absolute` shows
   clock times in rows; `sounds` is kept, but nothing plays yet.
 - **Appearance chosen in the app** (Settings, the palette) wins over the profile's
-  `appearance` until a new version of the profile arrives that names one.
+  `appearance` until a new version of the profile arrives that names one. **Focused or Full** chosen in
+  the app holds at once and goes into the hub's copy too (`settings.view`, nothing else in it changes),
+  so the person's other devices follow; with a local folder it stays on that device.
 - **What a local host can read.** nsh grants file access by fixed roots in `nsh.json`; the app
   asks for read access to `~/.config/laelaps/ui` and the old `~/.config/sprite-machine/ui` only.
   A folder elsewhere (a `LAELAPS_UI_CONFIG_DIR` or `XDG_CONFIG_HOME` outside those paths) cannot be read, and the app uses the
@@ -415,7 +439,7 @@ computer with `laelaps ui pull`.
 | Layer | Examples | Where it works |
 | --- | --- | --- |
 | Theme | any colour, the radius, fonts (from a fixed list on web), density | everywhere |
-| Settings | appearance, font size, density, sounds, relative or absolute times | everywhere |
+| Settings | appearance, focused or full, font size, density, sounds, relative or absolute times | everywhere |
 | Layout | sidebar sections and order, hiding a group, which fields a row shows, the phone home groups, a second pane | everywhere |
 | Keys and commands | rebinding (an idea's actions too: `"command:edit-page": "w"`, ids in `ui/actionList.ts`), palette entries that run `sm` commands or send a fixed prompt | everywhere (commands that run `sm` only where `sm` runs) |
 | Mods | new row badges, a header action, a custom panel, a timer on each session | local hosts only |

@@ -9,7 +9,7 @@ import { asked as askedBack } from "../answers";
 import { Button, Icon, IconButton, isWide, Meta, Note, Offer } from "../components";
 import { StatusDot, Trail } from "../components/Status";
 import { Transcript } from "../components/Transcript";
-import { keyLabel, roomForPanel } from "../config/ui";
+import { focused, keyLabel, roomForPanel } from "../config/ui";
 import { type Detours, NONE } from "../detours";
 import type { Next } from "../next";
 import { followTask } from "../follow";
@@ -463,10 +463,10 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
           <View class="flex-1 flex-row items-center gap-1">
             <StatusDot testID="ask-computer" status={at()!.online ? "online" : "offline"} label={at()!.online ? "Connected" : "Not connected"} />
             <If when={!isAdmin()}>
-              <Meta class="flex-1 truncate">{at()!.name}</Meta>
+              <Meta class="flex-1 truncate">{placeWords(at()!)}</Meta>
             </If>
             <If when={isAdmin()}>
-              <Places name={at()!.name} computers={choices()} picked={inCloud() ? CLOUD : picked() || (state()?.computer?.id ?? mineOnline()[0]?.id ?? "")} onPick={pick} />
+              <Places name={at()!.name} online={at()!.online} computers={choices()} picked={inCloud() ? CLOUD : picked() || (state()?.computer?.id ?? mineOnline()[0]?.id ?? "")} onPick={pick} />
               <View class="flex-1" />
             </If>
           </View>
@@ -630,8 +630,11 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
   );
 }
 
+/** Where Teumi answers. Focused (IDEA-028) says whether it can, and its menu says where. */
+const placeWords = (at: { name: string; online: boolean }) => (!focused() ? at.name : at.online ? "Ready" : "Not connected");
+
 /** Where Teumi answers, as the header says it, and a press to change it: what is connected, or the cloud. */
-function Places(props: { name: string; computers: { id: string; name: string; presence: string }[]; picked: string; onPick: (id: string) => void }) {
+function Places(props: { name: string; online: boolean; computers: { id: string; name: string; presence: string }[]; picked: string; onPick: (id: string) => void }) {
   const all = () => [...props.computers, { id: CLOUD, name: "The cloud", presence: "online" }];
   const label = (c: { name: string; presence: string }) => (c.presence === "online" ? c.name : `${c.name}, not connected`);
   const add = () => go({ name: "device", code: "" });
@@ -649,7 +652,7 @@ function Places(props: { name: string; computers: { id: string; name: string; pr
         backdropClass="bg-scrim"
         trigger={
           <View testID="ask-places" accessibilityLabel={`Teumi answers ${props.name}. Change`} class="h-7 shrink flex-row items-center gap-1 rounded-sm px-1 hover:bg-accent max-wide:h-11">
-            <Text class="shrink text-meta text-muted-foreground truncate">{props.name}</Text>
+            <Text class="shrink text-meta text-muted-foreground truncate">{placeWords(props)}</Text>
             <Icon name="chevron-down" tone="muted-foreground" class="size-3" />
           </View>
         }
