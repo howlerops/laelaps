@@ -19,10 +19,22 @@ fork="probe:sm-fork-$(openssl rand -hex 4)"
 body=$(mktemp)
 trap 'rm -f "$body"' EXIT
 
-rpc() {
+# Cloudflare's own edge can answer a request to a just-deployed preview Worker with a bare
+# "error code: 10xx" (1042, 1104 seen on Dec 28) before the Worker runs at all: try such a call
+# again, up to 3 times, 2 s apart. Any answer from the Worker itself counts as it is.
+rpc_once() {
   printf 'header = "authorization: Bearer %s"\n' "$SM_SPIKE_TOKEN" |
     curl -sS -K - -o "$body" -w '%{http_code}' --max-time 300 -X POST \
       -H 'content-type: application/json' --data "$2" "$SM_SPIKE_URL/w/${3:-$ws}/rpc/$1"
+}
+rpc() {
+  local code
+  for _ in 1 2 3; do
+    code=$(rpc_once "$@")
+    grep -Eq '^error code: 1[0-9]{3}' "$body" || break
+    sleep 2
+  done
+  printf '%s' "$code"
 }
 answer() { jq -c '.error // .value // .' "$body" 2>/dev/null || head -c 2000 "$body" | jq -Rs .; }
 
