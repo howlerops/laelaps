@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { WorkspaceCore, type KvStore } from "../src/core";
 import { FakeSandbox } from "../src/fake";
 import type { WorkspaceDO } from "../src/index";
-import { KEEP_CHECK_MS, KEEP_MARGIN_MS, KEEP_MAX_MS, HARNESS_AGENT_DIRS, HARNESS_CLAUDE_DIR, HARNESS_DRIVEN_CLAUDE_DIR, HARNESS_KEPT_TOOLS_DIR, SLEEP_DIRS, SLEEP_PREPARE_SCRIPT, SLEEP_RETRY_MS, WAKE_MARKER, WAKE_MARKER_ENV, WAKE_OWNERS_SCRIPT, type Result } from "../src/types";
+import { KEEP_CHECK_MS, KEEP_MARGIN_MS, KEEP_MAX_MS, HARNESS_AGENT_DIRS, HARNESS_CLAUDE_DIR, HARNESS_DRIVEN_CLAUDE_DIR, HARNESS_KEPT_TOOLS_DIR, SLEEP_DIRS, SLEEP_PREPARE_SCRIPT, SLEEP_RECORD_PATH, SLEEP_RECORD_SCRIPT, SLEEP_RETRY_MS, WAKE_MARKER, WAKE_MARKER_ENV, WAKE_OWNERS_SCRIPT, type Result } from "../src/types";
 
 function ok<T>(r: Result<T>): T {
   if (!r.ok) throw new Error(`expected ok, got ${r.error.code}: ${r.error.message}`);
@@ -88,8 +88,8 @@ describe("sleep", () => {
     // The sleep dirs made where missing first (an older image may lack Claude Code's, M4-008b, or
     // the other agents', M4-009a), then a
     // look for the setup token and for a ChatGPT sign-in to lend, which `loginStatus` answers
-    // from while asleep (M4-008c, M4-009b).
-    expect(port.calls).toEqual(["exec", "exec", "exec", ...SLEEP_DIRS.map(() => "backup"), "stop"]);
+    // from while asleep (M4-008c, M4-009b), and the record of what was running (Dec 29).
+    expect(port.calls).toEqual(["exec", "exec", "exec", "exec", ...SLEEP_DIRS.map(() => "backup"), "stop"]);
     expect(port.running).toBe(false);
     const st = ok(await core.status());
     expect(st).toMatchObject({ state: "stopped", asleep: true, sleptAt: 1_030_000, idleAt: null });
@@ -442,6 +442,43 @@ describe("a container that stops on its own (Dec 29)", () => {
     expect(st).toMatchObject({ state: "stopped", asleep: false });
     // Stopped by hand, it starts fresh.
     ok(await core.start({ image: IMG }));
+  });
+});
+
+describe("what a sleep stopped (Dec 29)", () => {
+  it("is recorded before the sleep backup, names and ports only", async () => {
+    const { core, port, clock } = setup();
+    ok(await core.start({ image: IMG, sleepAfterMs: 30_000 }));
+    clock.now += 30_000;
+    port.calls.length = 0;
+    await core.onAlarm();
+    expect(port.scripts).toContain(SLEEP_RECORD_SCRIPT);
+    expect(port.calls.indexOf("exec")).toBeLessThan(port.calls.indexOf("backup"));
+    expect(SLEEP_RECORD_SCRIPT).toContain("/comm");
+    expect(SLEEP_RECORD_SCRIPT).not.toContain("cmdline");
+    expect(SLEEP_RECORD_SCRIPT).toContain(`f=${SLEEP_RECORD_PATH}`);
+    expect(SLEEP_RECORD_PATH.startsWith("/home/runner/.sm/")).toBe(true);
+  });
+
+  it("a wake from older backups drops the old record, so no old list is taken for current", async () => {
+    const { core, port, clock } = setup();
+    ok(await core.start({ image: IMG, sleepAfterMs: 30_000, env: SECRET }));
+    clock.now += 30_000;
+    await core.onAlarm();
+    ok(await core.wake({ env: SECRET }));
+    port.vanish();
+    ok(await core.status());
+    port.calls.length = 0;
+    ok(await core.wake({ env: SECRET }));
+    expect(port.calls.filter((c) => c === "exec").length).toBe(4);
+    // An ordinary wake keeps the record for the runner.
+    const plain = setup();
+    ok(await plain.core.start({ image: IMG, sleepAfterMs: 30_000, env: SECRET }));
+    plain.clock.now += 30_000;
+    await plain.core.onAlarm();
+    plain.port.calls.length = 0;
+    ok(await plain.core.wake({ env: SECRET }));
+    expect(plain.port.calls.filter((c) => c === "exec").length).toBe(3);
   });
 });
 

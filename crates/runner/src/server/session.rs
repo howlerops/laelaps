@@ -150,6 +150,8 @@ impl CommandSource for SessionCommands {
         // After the hub restored a checkpoint into the sandbox, the harness hears of it with the
         // thread's next prompt (M1A-012; nothing in local mode).
         crate::checkpoint::sandbox::note_restore(&mut command);
+        // After a wake, what the sleep stopped (Dec 29; nothing unless this runner woke).
+        crate::wake_note::add_note(&mut command);
         Some(command)
     }
 
