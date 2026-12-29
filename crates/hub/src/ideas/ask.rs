@@ -342,6 +342,31 @@ async fn conversation(
     }))
 }
 
+/// The person's conversations about the idea before the one they are in, newest first: the page keeps
+/// them all, however many a sleeping or lost computer made of one.
+async fn earlier(db: &impl Db, caller: &Principal, idea_id: &str) -> Result<Vec<Value>, ApiError> {
+    let sql = "SELECT t.thread_id, t.created_at_ms, k.title FROM idea_threads t \
+         JOIN tasks k ON k.org_id = ? AND k.thread_id = t.thread_id AND k.deleted_at IS NULL \
+         WHERE t.idea_id = ? AND t.user_id = ? AND t.thread_id IS NOT \
+         (SELECT l.thread_id FROM idea_threads l WHERE l.idea_id = t.idea_id AND l.user_id = t.user_id \
+          ORDER BY l.created_at_ms DESC, l.rowid DESC LIMIT 1) \
+         ORDER BY t.created_at_ms DESC, t.rowid DESC LIMIT 50";
+    let [org, user] = own(caller);
+    let rows = db
+        .query(sql, &[org, idea_id.into(), user])
+        .await
+        .map_err(failed)?;
+    rows.iter()
+        .map(|row| {
+            Ok(json!({
+                "thread_id": text(row, "thread_id").map_err(failed)?,
+                "title": text(row, "title").map_err(failed)?,
+                "created_at_ms": int(row, "created_at_ms").map_err(failed)?,
+            }))
+        })
+        .collect()
+}
+
 /// `GET /v1/ideas/{id}/ask`: the conversation so far, the computers that could answer, and the
 /// person's workspace for ideas when they have one.
 pub async fn state(db: &impl Db, caller: &Principal, idea_id: &str) -> Result<Value, ApiError> {
@@ -363,6 +388,7 @@ pub async fn state(db: &impl Db, caller: &Principal, idea_id: &str) -> Result<Va
         "computer": computer.map(Computer::json),
         "computers": all.iter().map(Computer::json).collect::<Vec<_>>(),
         "over": last.as_ref().is_some_and(|last| last.over),
+        "earlier": earlier(db, caller, idea_id).await?,
         "cloud": cloud.as_ref().map(|cloud| cloud.machine_id.as_str()),
     }))
 }

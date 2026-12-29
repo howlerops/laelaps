@@ -128,16 +128,15 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
     const app = await open("../App.tsx", { storage: storage(), network: net, ...size });
     await app.waitFor("id:session-th_now");
     expect(app.texts()).not.toContain("an app that shows how sorting works");
-    expect(app.count("text:Sorting, step by step")).toBeGreaterThan(1);
+    expect(app.count("text:Sorting, step by step")).toBeGreaterThan(0);
     await app.press("id:session-th_now");
     await app.waitFor("id:idea-page-id_1");
     await app.waitFor("id:ask-panel");
     expect(app.shows("id:composer")).toBe(false);
-    // One that a newer conversation took the place of is only there as a task.
+    // One that a newer conversation took the place of is on that page, not in the list of tasks.
     // On a phone the way there is over the page and the list of ideas.
     if (size.width < 900) for (const _ of [1, 2, 3]) await app.press("id:back");
-    await app.waitFor("id:session-th_old");
-    await app.press("id:session-th_old");
-    await app.waitFor("id:composer");
+    await app.waitFor("id:session-th_now");
+    expect(app.shows("id:session-th_old")).toBe(false);
   });
 }

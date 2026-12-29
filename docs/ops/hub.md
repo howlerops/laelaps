@@ -326,9 +326,10 @@ Sketches (IDEA-026) open on the Worker `laelaps-sketch` (`crates/sketch-worker`)
 A2A Worker by `deploy-hub.yml`. A sketch is a page an agent wrote, so it is served from an address of
 its own, `https://laelaps-sketch.jacobbeck-dev.workers.dev`: never put a route of the app's domain on
 it, and never loosen its sandbox, since the hub answers on the same workers.dev account. The address is `SKETCH_URL` in `[env.production.vars]` of
-`crates/a2a-worker/wrangler.toml`; without it no link can be turned on. The Worker has no database, no
-secret and no cookie: it asks the A2A Worker for the one page a link opens, on every visit. To close
-every link at once, deploy with `IDEAS = "0"`, or from `crates/hub` run `wrangler d1 execute DB --remote
+`crates/a2a-worker/wrangler.toml`; without it no link can be turned on. The Worker has no database and no
+secret: it asks the A2A Worker for the one page a link opens, on every visit. Its one cookie is for one
+sketch and one signed-in person (IDEA-043), and closes when they sign out; `DELETE FROM sketch_passes`
+closes them all. To close every link at once, deploy with `IDEAS = "0"`, or from `crates/hub` run `wrangler d1 execute DB --remote
 --env production --command "UPDATE idea_sketches SET link = NULL, link_by = NULL, link_at_ms = NULL
 WHERE link IS NOT NULL"`.
 

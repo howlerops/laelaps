@@ -21,6 +21,7 @@ const hub = (start: { title: string; body: string } | null) => {
   const thoughts: { id: string; talk_id: string; talk_title: string; words: string; by: typeof ADA; created_at_ms: number }[] = [];
   const sketches: { id: string; title: string; version: number; by: object; updated_at_ms: number; link: object | null; versions: object[] }[] = [];
   let links = 0;
+  let opens = 0;
   let exists = false;
   let down = false;
   const add = (by: typeof ADA, title: string, body: string, second = false) => {
@@ -72,6 +73,12 @@ const hub = (start: { title: string; body: string } | null) => {
       sketches.length = 0;
       return { body: {} };
     }),
+    [`POST ${HUB}/v1/ideas/id_1/sketches/ids_1/open`]: (r) =>
+      answer(() => {
+        const version = read(r).version;
+        opens += 1;
+        return { body: { url: `https://sketch.test/open/${opens}${version ? `/${version}` : ""}` } };
+      })(),
     ...Object.fromEntries(
       [true, false].map((on) => [
         `${on ? "POST" : "DELETE"} ${HUB}/v1/ideas/id_1/sketches/ids_1/link`,
@@ -294,29 +301,37 @@ test("a save that doesn't get through keeps the words, and says so", async () =>
   expect(at.wordings.at(-1)!.body).toBe("One. Two.");
 });
 
-test("a sketch opens in the browser while its link is on, and each time it is another link", async () => {
+test("a sketch opens for whoever is signed in, and its link is a choice of its own", async () => {
   const at = hub({ title: "Inbox", body: "One." });
   const by = { ...ADA, agent: "teumi" };
-  const version = (number: number) => ({ number, title: "The bell", by, created_at_ms: number, url: `https://sketch.test/v${number}` });
+  const version = (number: number) => ({ number, title: "The bell", by, created_at_ms: number, url: null });
   at.sketches.push({ id: "ids_1", title: "The bell", version: 2, by, updated_at_ms: 2, link: null, versions: [version(2), version(1)] });
   const app = await start(at.network, "phone");
   await toIdea(app);
-  await app.waitFor("id:sketch-on-ids_1");
+  await app.waitFor("id:sketch-open-ids_1");
   await says(app, "Version 2 · by Teumi, for you");
-  // Off, there is nothing to open or to hand on.
-  expect(app.shows("id:sketch-open-ids_1")).toBe(false);
-  await app.press("id:sketch-on-ids_1");
-  await pressWhenThere(app, "id:sketch-open-ids_1");
-  await app.waitUntil(() => app.openedUrls().includes("https://sketch.test/1"));
+  await says(app, "Only people signed in to this Laelaps can open it.");
+  // Each press is an address of its own, and turns nothing on.
+  await app.press("id:sketch-open-ids_1");
+  await app.waitUntil(() => app.openedUrls().includes("https://sketch.test/open/1"));
   await app.press("id:sketch-earlier-ids_1");
   await pressWhenThere(app, "id:sketch-open-ids_1-1");
-  await app.waitUntil(() => app.openedUrls().includes("https://sketch.test/v1"));
-  await app.press("id:sketch-copy-ids_1");
+  await app.waitUntil(() => app.openedUrls().includes("https://sketch.test/open/2/1"));
+  expect(at.sketches[0]!.link).toBe(null);
+  expect(app.shows("id:sketch-copy-ids_1")).toBe(false);
+  await app.press("id:sketch-on-ids_1");
+  await pressWhenThere(app, "id:sketch-copy-ids_1");
   await says(app, "Copied");
+  await says(app, "Anyone with its link can open the newest version");
+  await app.press("id:sketch-open-ids_1");
+  await app.waitUntil(() => app.openedUrls().includes("https://sketch.test/open/3"));
   await app.press("id:sketch-off-ids_1");
-  await pressWhenThere(app, "id:sketch-on-ids_1");
-  await pressWhenThere(app, "id:sketch-open-ids_1");
-  await app.waitUntil(() => app.openedUrls().includes("https://sketch.test/2"));
+  await app.waitFor("id:sketch-on-ids_1");
+  expect(app.shows("id:sketch-copy-ids_1")).toBe(false);
+  at.down(true);
+  await app.press("id:sketch-open-ids_1");
+  await says(app, "Couldn't open it right now.");
+  at.down(false);
   // Deleting it asks first.
   await app.press("id:sketch-delete-ids_1");
   await app.waitFor("id:idea-dialog");

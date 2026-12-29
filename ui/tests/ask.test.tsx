@@ -3,9 +3,9 @@
 // tools. The conversation's WebSocket is not stubbed; crates/cli e2e and ui/e2e/ideas drive it live.
 import { expect, open, test } from "nsh/test";
 import { type Idea } from "../ideas";
-import { cutOffFrom, idledFrom, permission, unknownThere, wentAway } from "../screens/Ask";
+import { cutOffFrom, forgottenFrom, idledFrom, permission, standsNow, unknownThere, wentAway } from "../screens/Ask";
 import { statusLine } from "../status";
-import { apply, blocks, empty, footerOf, stepWords } from "../transcript";
+import { apply, blocks, empty, failureOf, footerOf, stepWords } from "../transcript";
 
 const HUB = "https://hub.test";
 const SESSION = JSON.stringify({ token: "t", user: { id: "u", display_name: "Ada" }, org: { id: "o", name: "Lab" }, role: "owner" });
@@ -553,7 +553,7 @@ test("a cloud computer that was started over says that the conversation is a new
   await app.waitFor("id:ask-fresh");
   await app.type("id:ask-text", "Hi");
   await app.press("id:ask-send");
-  await app.waitFor("text:Teumi started over, so this is a new conversation. The earlier one is in your tasks.");
+  await app.waitFor("text:Teumi started over, so this is a new conversation. The earlier one is above.");
 });
 
 test("a sign-in that the hub refuses can be made again, and the question sent", async () => {
@@ -1073,4 +1073,97 @@ test("what somebody stopped does not read as an error", () => {
   expect(unknownThere(t.items)).toBe(true);
   apply(t, env(4, { type: "RunError", reason: "error", message: "boom" }));
   expect(t.items.at(-1)?.status).toBe("error");
+});
+
+test("what is sent leaves the box at once, and what a sleeping computer is asked says that it starts", async () => {
+  const asleep = { ...inCloud, away_since: "2026-12-29T17:20:00.000Z" };
+  const state = { thread_id: "th_1", computer: asleep, computers: [], cloud: inCloud.id };
+  const app = await start(signedIn(network({ body: state }, { status: 202, delay: 1500, body: { thread_id: "th_1", task_id: "tk_1", computer: asleep } }), true), "wide");
+  await app.waitFor("id:ask-fresh");
+  await app.type("id:ask-text", "Why?");
+  await app.press("id:ask-send");
+  await app.waitFor("id:ask-pending");
+  expect(app.value("id:ask-text")).toBe("");
+  expect(app.texts().filter((text) => text === "Why?").length).toBe(1);
+  expect(app.texts()).toContain("Starting the cloud computer. It takes about half a minute.");
+  // Typed meanwhile, the next one stays.
+  await app.type("id:ask-text", "And then?");
+  await app.waitFor("id:ask-sent");
+  expect(app.value("id:ask-text")).toBe("And then?");
+  expect(asks(app).length).toBe(1);
+});
+
+test("a question that did not go is in the box again, over what was typed meanwhile", async () => {
+  const app = await start(signedIn(network({ body: { thread_id: "th_1", computer: inCloud, computers: [], cloud: inCloud.id } }, { status: 502, delay: 1200, body: { error: "x", message: "x" } }), true), "wide");
+  await app.waitFor("id:ask-fresh");
+  await app.type("id:ask-text", "Why?");
+  await app.press("id:ask-send");
+  await app.waitFor("id:ask-pending");
+  await app.type("id:ask-text", "And then?");
+  await app.waitUntil(() => app.value("id:ask-text") === "Why?\nAnd then?");
+  // Left meanwhile, it waits there too.
+  await app.press("id:ask-send");
+  await app.waitUntil(() => asks(app).length === 2);
+  expect(app.value("id:ask-text")).toBe("");
+  await app.press("id:back");
+  await app.press("id:idea-id_1");
+  await app.waitUntil(() => app.value("id:ask-text") === "Why?\nAnd then?");
+});
+
+test("a question stands in the conversation once it is said there once more than before", () => {
+  expect(standsNow(["Why?"], ["Why?"], "Why?")).toBe(false);
+  expect(standsNow(["Why?"], ["Why?", "Why?"], "Why?")).toBe(true);
+  expect(standsNow([], ["Something else"], "Why?")).toBe(false);
+  // Out loud it reads as its own words.
+  expect(standsNow(["Why?"], ["Why?", "It should be blue."], "What I just said")).toBe(true);
+});
+
+test("a computer that came back without the conversation is told from any other error", () => {
+  const user = { id: "u", kind: "user", key: "u", text: "Show me" } as never;
+  const run = (key: string, message?: string) => ({ id: key, kind: "run", key, status: message ? "error" : "finished", message }) as never;
+  const lost = run("run_failed_tk_2", "unknown_thread: unknown thread th_1");
+  expect(forgottenFrom([run("run_1"), user, lost])).toEqual({ words: "Show me", files: false, at: 0, anew: true });
+  expect(forgottenFrom([user, run("run_failed_tk_2", "capacity: full")])).toBe(null);
+  expect(forgottenFrom([user, run("run_1")])).toBe(null);
+  expect(forgottenFrom([user, lost, { kind: "note", text: "Its files came back." } as never])?.words).toBe("Show me");
+  // Asked again since.
+  expect(forgottenFrom([user, lost, user])).toBe(null);
+  expect(failureOf({ message: "unknown_thread: unknown thread th_1" }, "Teumi").title).toBe("The computer no longer knows this conversation");
+  // The hub sends it again there, and goes on in the same conversation when that didn't work either.
+  for (const what of ["conversation", "task"]) {
+    const said = `The workspace lost its record of this ${what}, so this message didn't run. Send it again to go on.`;
+    const kept = run("run_failed_tk_2", said);
+    expect(forgottenFrom([run("run_1"), user, kept])).toEqual({ words: "Show me", files: false, at: 0, anew: false });
+    expect(unknownThere([run("run_1"), user, kept])).toBe(false);
+    expect(failureOf({ message: said }, "Teumi").meaning).toContain("Send it again to go on");
+  }
+});
+
+for (const size of ["wide", "phone"] as const) {
+  test(`${size}: the conversations before this one are on the idea's page`, async () => {
+    const earlier = [{ thread_id: "th_0", title: "An app that sorts", created_at_ms: Date.now() - 7_200_000 }];
+    const app = await start(network({ body: { thread_id: "th_1", computer: mac, computers: [mac], earlier } }), size);
+    await app.waitFor("id:ask-earlier-show");
+    expect(app.shows("id:ask-earlier-th_0")).toBe(false);
+    await app.press("id:ask-earlier-show");
+    await app.waitFor("text:An app that sorts");
+    await app.press("id:ask-earlier-th_0");
+    await app.waitFor("id:ask-earlier-read");
+    await app.press("id:ask-earlier-th_0");
+    expect(app.shows("id:ask-earlier-read")).toBe(false);
+    // Started over, the one that was on screen is among them at once.
+    await app.press("id:ask-fresh");
+    await app.waitFor("id:ask-earlier-th_1");
+    expect(app.shows("id:ask-earlier-th_0")).toBe(true);
+  });
+}
+
+test("the lists name an idea once: an older conversation only while it works or waits", async () => {
+  const row = (thread_id: string, status: string, now: boolean) => ({ thread_id, title: "x", status, machine_id: "mch_1", updated_at: "2026-12-29T17:20:00.000Z", idea: { id: "id_1", title: `Of ${thread_id}`, now } });
+  const net = network({ body: { thread_id: "th_1", computer: mac, computers: [mac] } });
+  net[`GET ${HUB}/v1/threads`] = { body: { threads: [row("th_1", "done", true), row("th_0", "failed", false), row("th_2", "running", false)] } };
+  const app = await open("../App.tsx", { storage: { "sm.hub": HUB, "sm.session": SESSION }, network: net, ...sizes.wide });
+  await app.waitFor("text:Of th_1");
+  expect(app.texts()).toContain("Of th_2");
+  expect(app.texts()).not.toContain("Of th_0");
 });
