@@ -26,6 +26,8 @@ export type Step = {
   /** What the line says when late. */
   lateText?: string;
   retry?: Retry;
+  /** Past the limit, its sign-in is worth a look: the line offers the page it is on. */
+  signin?: boolean;
 };
 
 export const LIMITS: Record<StepKey, number | null> = {
@@ -89,7 +91,7 @@ export function currentStep(input: StepInput): Step | null {
     const since = Math.max(time(asked?.at, lastAt), input.wokenAt ?? 0);
     if (input.inCloud && input.runState && input.runState !== "running")
       return step(input, "waking", "Waking this task's copy", since, {
-        lateText: "Its copy hasn't woken up after a minute.",
+        lateText: "Its copy hasn't woken up yet.",
         retry: "wake",
       });
     if (!input.online)
@@ -98,8 +100,9 @@ export function currentStep(input: StepInput): Step | null {
         retry: input.inCloud ? "wake" : undefined,
       });
     return step(input, "starting", `Starting ${agent}`, since, {
-      lateText: `${agent[0]!.toUpperCase()}${agent.slice(1)} hasn't started after a minute and a half.`,
+      lateText: `${agent[0]!.toUpperCase()}${agent.slice(1)} hasn't started yet. ${input.inCloud ? "Its sign-in may be missing or over. Stop the task, check the sign-in, then send your message again." : "Check on that computer that it is signed in, or stop the task and send your message again."}`,
       retry: "stop",
+      signin: input.inCloud,
     });
   }
   if (run.status !== "running") return null;

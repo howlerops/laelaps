@@ -747,7 +747,7 @@ export function stepWords(item: Item): { verb: string; what: string } {
 
 /** A run that ended in an error, in plain words: what happened and what it means. The agent's own
  * words go under it, whole. */
-export function failureOf(item: Pick<Item, "message">, agent: string): { title: string; meaning: string; signin: boolean } {
+export function failureOf(item: Pick<Item, "message">, agent: string): { title: string; meaning: string; signin: boolean; /** It never began. */ start?: boolean } {
   const said = item.message ?? "";
   if (/\b(token|context|input)[ -](budget|window|limit)\b|budget exceeded|(prompt|input|conversation|context) (is )?too long/i.test(said)) {
     return { title: "This conversation is too long to go on", meaning: "What it did so far is kept. Start a new conversation to go on.", signin: false };
@@ -766,7 +766,9 @@ export function failureOf(item: Pick<Item, "message">, agent: string): { title: 
     return { title: `${agent || "The agent"}'s account isn't allowed to do this`, meaning: "The account it is signed in with was refused. Whoever runs that account can allow it. Your message is saved.", signin: false };
   }
   // On a person's own computer it signs in there: nothing here can do it.
-  if (/not signed in|\/auth\b/i.test(said)) {
+  // Teumi without a sign-in ends at once with "cannot start: anthropic: request failed", though it asked
+  // nobody yet: it only reads its sign-in and settings before it starts (0.1.21).
+  if (/not signed in|\/auth\b|\bcannot start:? (provider )?[`a-z]/i.test(said)) {
     return { title: `${agent || "The agent"} isn't signed in`, meaning: "It stopped before it could go on. On your own computer, open teumi in a terminal, type /auth and sign in, then ask again. Your message is saved.", signin: true };
   }
   if (/authentication|unauthori[sz]ed|oauth|not logged in|log ?in again|sign ?in again|invalid.{0,12}(api|x-api).?key|\b401\b/i.test(said)) {
@@ -774,6 +776,9 @@ export function failureOf(item: Pick<Item, "message">, agent: string): { title: 
   }
   if (/usage limit|rate.?limit|too many requests|quota|\b429\b/i.test(said)) {
     return { title: "The plan's limit is used up for now", meaning: "It stopped here. Your message is saved, so you can send it again later.", signin: false };
+  }
+  if (/^could not start\b|\bdid not start within\b|\bsession ended before it read this\b/i.test(said)) {
+    return { title: `${agent || "The agent"} didn't start`, meaning: "It never began on your message, which is saved. Send it again. If it ends the same way, check the sign-in first.", signin: false, start: true };
   }
   return { title: "It stopped with an error", meaning: "What it did so far is kept. You can send another message to go on.", signin: false };
 }

@@ -254,6 +254,14 @@ export function Session(props: { id: string }) {
   };
 
   const stopping = signal(false);
+  /** The task that "Stopping…" is about: the line goes when it has stopped. */
+  let stoppingTask: string | null = null;
+  effect(() => {
+    const task = model().task;
+    if (stoppingTask === null || task === stoppingTask) return;
+    stoppingTask = null;
+    if (untracked(sendNote) === STOPPING) sendNote.set("");
+  });
   const stop = async () => {
     const task = model().task;
     if (!task || stopping()) return;
@@ -261,7 +269,11 @@ export function Session(props: { id: string }) {
     sendNote.set("");
     try {
       await request("POST", path("/cancel"), { body: { task_id: task }, key: true });
-      sendNote.set("Stopping…");
+      // It can have stopped before the answer came: then there is nothing left to say.
+      if (model().task === task) {
+        stoppingTask = task;
+        sendNote.set(STOPPING);
+      }
     } catch {
       sendNote.set("Couldn't stop it. Try again.");
     }
@@ -346,6 +358,8 @@ export function Session(props: { id: string }) {
   const running = () => model().task !== null && questions().length === 0 && started();
   /** Cloud work whose agent has not begun: its copy is still being made ready. */
   const gettingReady = () => live() && !!workspace() && !started() && (model().items.length > 0 || workspace()?.launch_thread_id === props.id);
+  /** It takes too long: the page names the step it is stuck on, and what to do. */
+  const readyLate = () => gettingReady() && !!step()?.late && now() - step()!.since > READY_LIMIT_MS;
   const readyTimer = setInterval(() => {
     if (gettingReady()) void refreshCloud();
   }, 4000);
@@ -412,7 +426,7 @@ export function Session(props: { id: string }) {
   const standing = (): string => {
     if (!live()) return connection();
     if (waiting()) return "Waiting for you";
-    if (gettingReady()) return "Getting ready";
+    if (gettingReady() && !readyLate()) return "Getting ready";
     const s = step();
     if (s && s.key !== "running" && s.key !== "thinking") return s.text;
     if (running()) return "Working";
@@ -420,16 +434,18 @@ export function Session(props: { id: string }) {
     if (!last) return "Ready";
     if (last.status === "error") return "Failed";
     if (last.asks) return "Waiting for you";
-    if (row()?.status === "cancelled") return "Stopped";
+    // Its own end says so at once; the list of tasks hears it only with the next poll.
+    if (last.status === "stopped") return "Stopped";
     return notPushed(model()) ? "Not pushed" : "Done";
   };
 
   /** The last run ended because the agent's sign-in did: cloud work starts over in a new copy, which
    * takes the new sign-in along. */
-  const signedOut = () => {
+  const failed = () => {
     const last = lastRun();
-    return live() && !running() && inCloud() && isAdmin() && last?.status === "error" && failureOf(last, agent()).signin;
+    return live() && !running() && inCloud() && isAdmin() && last?.status === "error" ? failureOf(last, agent()) : null;
   };
+  const signedOut = () => failed()?.signin === true;
   const startAgain = () => {
     const words = model().items.find((item) => item.kind === "user")?.text ?? "";
     const repos = (workspace()?.repos ?? []).map((r) => ({ repo: r.repo, branch: r.branch ?? "", issue: r.issue ? String(r.issue) : "" }));
@@ -599,11 +615,11 @@ export function Session(props: { id: string }) {
             <View class="w-full max-w-[808px] gap-4 self-center p-4 wide:px-6">
               <StartedWith data={context.data()} />
               <Transcript items={model().items} running={running() && !beforeRun()} agent={agent()} backups={(workspace()?.repos ?? []).length > 0} onKeep={canKeep() ? keepMessage : undefined} />
-              <If when={gettingReady()}>
+              <If when={gettingReady() && !readyLate()}>
                 <GettingReady copyOf={workspace()?.fork_from ? copyName(workspace()!.fork_from) : ""} awake={workspace()?.run_state === "running"} connected={machineOf(row()?.machine_id ?? "")?.presence?.state === "online"} agent={agent()} />
               </If>
-              <If when={!gettingReady() && !!step()}>
-                <StepLine step={step()!} now={now()} live={live()} busy={retrying()} note={wakeNote()} onRetry={(s) => void retryStep(s)} />
+              <If when={(!gettingReady() || readyLate()) && !!step()}>
+                <StepLine step={step()!} now={now()} live={live()} busy={retrying()} note={wakeNote()} onRetry={(s) => void retryStep(s)} onSignin={isAdmin() ? () => go({ name: "computer" }) : undefined} />
               </If>
               <If when={back().answers.length > 0 && back().key !== answeredHere()}>
                 <Answers answers={back().answers} onPick={(words) => (answeredHere.set(back().key), void post([{ type: "text", text: words }], words))} />
@@ -618,6 +634,11 @@ export function Session(props: { id: string }) {
                     <Button testID="signed-out-signin" variant="primary" label="Sign in again" onPress={() => go({ name: "computer" })} />
                     <Button testID="signed-out-again" label="Start this task again" onPress={startAgain} />
                   </View>
+                </View>
+              </If>
+              <If when={failed()?.start === true}>
+                <View class="flex-row">
+                  <Button testID="not-started-signin" size="sm" label="Check the sign-in" onPress={() => go({ name: "computer" })} />
                 </View>
               </If>
               <If when={!!ciRefused(model()) && !!workspace() && !running()}>
@@ -781,11 +802,15 @@ export function Session(props: { id: string }) {
   );
 }
 
+const STOPPING = "Stopping…";
+/** How long a new task's copy may take to be made and its agent to start, before the page says it is late. */
+const READY_LIMIT_MS = 180_000;
+
 /** A step before the agent is at work: the trail runs beside it. */
 const onItsWay = (step: Step | null) => !!step && ["sending", "waking", "connecting", "starting"].includes(step.key);
 
 /** The task's current step (M7-018): what it is, for how long, and past its limit what is wrong. */
-export function StepLine(props: { step: Step; now: number; live: boolean; busy: boolean; /** What came of the last press. */ note?: string; onRetry: (s: Step) => void }) {
+export function StepLine(props: { step: Step; now: number; live: boolean; busy: boolean; /** What came of the last press. */ note?: string; onRetry: (s: Step) => void; /** Opens the page its sign-in is on. */ onSignin?: () => void }) {
   const label = () => (props.step.retry === "send" ? "Send again" : props.step.retry === "wake" ? "Wake it again" : "Stop the task");
   /** On its way, and not late: past its limit nothing moves, and the line says what is wrong. */
   const moving = () => props.live && !props.step.late && onItsWay(props.step);
@@ -807,8 +832,11 @@ export function StepLine(props: { step: Step; now: number; live: boolean; busy: 
         <View testID="step-late" class="gap-2 pl-6">
           <Text class="text-row text-muted-foreground">{props.step.lateText ?? ""}</Text>
           <If when={!!props.step.retry}>
-            <View class="flex-row">
+            <View class="flex-row flex-wrap gap-2">
               <Button testID="step-retry" size="sm" label={label()} disabled={props.busy} onPress={() => props.onRetry(props.step)} />
+              <If when={!!props.step.signin && !!props.onSignin}>
+                <Button testID="step-signin" variant="ghost" size="sm" label="Check the sign-in" onPress={() => props.onSignin?.()} />
+              </If>
             </View>
           </If>
           <If when={props.step.retry === "wake" && !!props.note}>
