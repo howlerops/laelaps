@@ -27,6 +27,9 @@ use super::store::{
 
 /// The runner feature that says it takes `dispatch.parent_thread_id` (Dec 29).
 pub const CHILD_DISPATCH: &str = crate::fleet::CHILD_DISPATCH;
+/// A runner that lists it reads `again` on a `dispatch` and refuses one for a thread it has no
+/// record of, so a lost conversation is sent again with its note (Dec 29).
+pub const DISPATCH_AGAIN: &str = "dispatch_again";
 
 /// The `boot:<id>` feature of a runner's hello: a new id each time its process starts.
 pub const BOOT_FEATURE: &str = "boot:";
@@ -626,6 +629,7 @@ impl<S: MachineStore> MachineCore<S> {
         let mut sender = self.sender(&rows);
         let mut frames = Vec::new();
         let child_dispatch = self.has_feature(CHILD_DISPATCH);
+        let dispatch_again = self.has_feature(DISPATCH_AGAIN);
         while let Some((position, row)) = sender.next_to_send() {
             let seq = self.state.down_base + position;
             let mut command = row.command;
@@ -636,6 +640,11 @@ impl<S: MachineStore> MachineCore<S> {
                 && !child_dispatch
             {
                 *parent_thread_id = None;
+            }
+            if let Command::Dispatch { again, .. } = &mut command
+                && !dispatch_again
+            {
+                *again = false;
             }
             frames.push(Frame::Command {
                 seq,
