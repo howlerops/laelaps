@@ -916,10 +916,11 @@ where
     let already = found.get("status").and_then(Value::as_str) == Some("archived");
     if archive && !already {
         // Deleting it deletes its files and the sign-ins saved in it for good, so only the person
-        // whose workspace it is may do that (as only they may start it, #222); one with nobody on
-        // record is the org owner's.
+        // whose workspace it is may do that (as only they may start it, #222), and the org owner:
+        // every workspace runs on the org owner's account, so they can remove one that costs them.
+        // One with nobody on record is the org owner's. Other admins get 403.
         let owner = found.get("owner_user_id").and_then(Value::as_str);
-        if !crate::machines::owner::is_theirs(caller, owner) {
+        if !crate::machines::owner::is_theirs(caller, owner) && caller.role != Role::Owner {
             return Err(ApiError::new(
                 403,
                 "forbidden",
@@ -944,7 +945,11 @@ where
                 "workspace",
                 workspace_id,
                 request_id,
-                json!({ "backups_deleted": gone.deleted, "backups_waiting": gone.waiting }),
+                json!({
+                    "owner_user_id": found.get("owner_user_id").cloned().unwrap_or(Value::Null),
+                    "backups_deleted": gone.deleted,
+                    "backups_waiting": gone.waiting,
+                }),
             ),
         )
         .await?;

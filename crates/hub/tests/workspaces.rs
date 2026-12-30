@@ -940,3 +940,43 @@ fn only_the_workspaces_owner_may_delete_it_with_its_backups() {
     assert_eq!(text(&w.row("ws_1"), "status").as_deref(), Some("archived"));
     assert_eq!(checkpoints_of(&w, "ws_1"), 0);
 }
+
+#[test]
+fn the_org_owner_may_delete_another_persons_workspace_and_the_log_says_whose() {
+    let w = world(one_standard_2());
+    let ws = workspace();
+    let bob = principal("u_bob", Role::Admin);
+    assert_eq!(
+        w.create_as(&bob, &ws, "ws_1", json!({ "name": "bobs" }))
+            .unwrap()
+            .status(),
+        201
+    );
+    checkpoint(&w, "ck_1", None);
+    // Another admin may not.
+    let other = principal("u_other", Role::Admin);
+    let refused = block_on(hub::workspaces::stop(
+        &w.db,
+        &w.machines,
+        &ws,
+        &other,
+        "ws_1",
+        true,
+        "r",
+    ))
+    .expect_err("not theirs");
+    assert_eq!(refused.status, 403);
+    assert!(ws.inner.forgets().is_empty());
+    // The org owner (Ann) may: it runs on their account.
+    w.stop(&ws, "ws_1");
+    assert_eq!(text(&w.row("ws_1"), "status").as_deref(), Some("archived"));
+    assert_eq!(ws.inner.forgets(), vec![vec!["bak-ck_1".to_owned()]]);
+    let rows = block_on(w.db.query(
+        "SELECT actor_user_id, detail_json FROM audit_log WHERE action = 'workspace.archive'",
+        &[],
+    ))
+    .unwrap();
+    assert_eq!(text(&rows[0], "actor_user_id").as_deref(), Some("u_ann"));
+    let detail: Value = serde_json::from_str(&text(&rows[0], "detail_json").unwrap()).unwrap();
+    assert_eq!(detail["owner_user_id"], "u_bob");
+}
