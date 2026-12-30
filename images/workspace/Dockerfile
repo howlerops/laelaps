@@ -3,7 +3,7 @@
 # The sprite-machine workspace image (M0-008c, docs/PLAN-v2-ade.md §4.3).
 #
 # Built only in CI (.github/workflows/workspace-image.yml), never on a laptop. Every input is
-# pinned: base images and Bun by digest, rustup-init, Teumi and the `sm` binary by sha256, the ACP
+# pinned: base images and Bun by digest, rustup-init, Teumi, nsh and the `sm` binary by sha256, the ACP
 # adapters, omp and Codex by the integrity hashes in adapters/package-lock.json. `build.sh --dry-run`
 # checks the pins without a docker daemon.
 #
@@ -118,6 +118,32 @@ RUN work="$(mktemp -d)" \
  && ln -s "/usr/local/lib/teumi/${TEUMI_VERSION}/teumi" /usr/local/bin/teumi \
  && rm -rf "$work" \
  && HOME=/tmp/teumi-check teumi --version && rm -rf /tmp/teumi-check
+
+# nsh (longbridge/nsh, the project behind nsh.dev): the screens of the apps people build here. Its
+# installer downloads from GitHub releases, which a cloud task cannot reach, and nsh fetches its web
+# runtime on first use the same way, so both come in the image: the release for this platform and
+# its web runtime, pinned by version and by sha256 (each checked against the release's .sha256 file
+# and GitHub's own digest, Dec 30). Both unpack under nsh/ (bin, runtime/linux, runtime/web,
+# components); nsh finds its runtimes next to bin/nsh, so the directory stays whole. It needs glibc
+# 2.39 (the base is Debian 13). build.sh then makes and packages a small web app with no network.
+ARG NSH_VERSION=0.9.0
+ARG NSH_SHA256=d6fd87bed647299bafbe81da9b1f5d65a035e4c8af420a237c285cbd632cd200
+ARG NSH_WEB_SHA256=25b0b940799c221c70b54a1e4716808fce2d1c844f84216d46f3bdda8ecfb32f
+RUN work="$(mktemp -d)" \
+ && rel="https://github.com/longbridge/nsh/releases/download/v${NSH_VERSION}" \
+ && curl -fsSLo "$work/nsh.tar.gz" "$rel/nsh-linux-x86_64.tar.gz" \
+ && echo "${NSH_SHA256}  $work/nsh.tar.gz" | sha256sum -c - \
+ && curl -fsSLo "$work/web.tar.gz" "$rel/nsh-web.tar.gz" \
+ && echo "${NSH_WEB_SHA256}  $work/web.tar.gz" | sha256sum -c - \
+ && install -d "/usr/local/lib/nsh/${NSH_VERSION}" \
+ && tar -xzf "$work/nsh.tar.gz" -C "/usr/local/lib/nsh/${NSH_VERSION}" --strip-components=1 nsh \
+ && tar -xzf "$work/web.tar.gz" -C "/usr/local/lib/nsh/${NSH_VERSION}" --strip-components=1 nsh \
+ && test -x "/usr/local/lib/nsh/${NSH_VERSION}/bin/nsh" \
+ && test -s "/usr/local/lib/nsh/${NSH_VERSION}/runtime/web/nsh-browser.wasm" \
+ && chmod -R a+rX,go-w "/usr/local/lib/nsh/${NSH_VERSION}" \
+ && ln -s "/usr/local/lib/nsh/${NSH_VERSION}/bin/nsh" /usr/local/bin/nsh \
+ && rm -rf "$work" \
+ && HOME=/tmp/nsh-check nsh --version && rm -rf /tmp/nsh-check
 
 # Claude Code (M4-008b, docs/ops/harness-login.md): the unmodified binary as Anthropic publishes
 # it, so the person can sign in with their own Claude account in the workspace terminal and use
