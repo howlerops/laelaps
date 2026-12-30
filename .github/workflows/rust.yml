@@ -180,6 +180,9 @@ jobs:
       - name: The shared list of actions (every button on an idea's pages is on it)
         if: matrix.host == 'headless'
         run: node --test ui/actions.test.mjs
+      - name: The rules for a task's steps and files (docs/ux/steps-examples.json, shared with Teumi)
+        if: matrix.host == 'headless'
+        run: node --test ui/worksteps.test.mjs
       - name: Package the app for the hub (fails loudly if nsh cannot)
         run: SM_REQUIRE_UI=1 bash scripts/hub-assets.sh
       - name: App tests against a local hub (headless)
