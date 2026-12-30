@@ -1736,13 +1736,13 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
 ### 5.22 Apps
 
 The web app a cloud task built: to try before anything goes live (APP-003), and on the internet (APP-004). Its agent calls the tool `app_show`
-(`{folder, title?}`, on the fleet server of a task that runs in a cloud workspace and is about no idea),
+(`{folder, title?, server?}`, on the fleet server of a task that runs in a cloud workspace and is about no idea),
 and the hub keeps a copy of the folder's files as they are at that moment: a view. Served by the desk
 Worker (`crates/desk-worker`), forwarded by the hub.
 
 | Route | Answer |
 | ----- | ------ |
-| `GET /v1/threads/{thread_id}/apps` | viewer; `{apps, live, can_go_live}`: `apps` newest first, `{id, number, app, title, files, bytes, commit, changed, by, created_at_ms}`, `app` being which app it is a copy of; `live`, by `app`, how each stands on the internet, or `null`; `can_go_live`, whether this hub has an account for apps |
+| `GET /v1/threads/{thread_id}/apps` | viewer; `{apps, live, can_go_live}`: `apps` newest first, `{id, number, app, title, files, bytes, commit, changed, server, by, created_at_ms}`, `server` being whether it has one of its own, `app` being which app it is a copy of; `live`, by `app`, how each stands on the internet, or `null`; `can_go_live`, whether this hub has an account for apps |
 | `POST /v1/apps/{id}/open` | viewer; 201 `{url}`: opens it once, within two minutes, in the browser it is opened in; `409 no_app_address` when the hub has no address for apps |
 | `POST /v1/apps/{id}/live` | member; `{public: true, instead_of}`: puts the view on the internet; answers the live app |
 | `GET /v1/live` | viewer; `{apps}`: every live app of the org, also of tasks that were deleted |
@@ -1759,7 +1759,17 @@ Worker (`crates/desk-worker`), forwarded by the hub.
   anywhere else.
 - **Where.** On the app Worker's own address (`APP_URL`, `crates/app-worker`), never one under the hub's,
   since it is code nobody has read. It runs in a frame without an origin: it reads and calls its own
-  files and nothing else, and what it stores is gone when it is closed. Nothing of it runs on a server.
+  files and its own server and nothing else, and what it stores in the browser is gone when it is closed.
+- **An app's own server** (APP-008). `server` of the tool is the folder `worker-build` wrote: `index.js` and
+  its `.wasm`, at most 8 modules and 6 MB, with one Durable Object class named `App`. It answers everything under
+  `/api/`; every other address is a file. The app Worker runs it (`crates/app-worker/src/server.rs`) in a
+  Worker of its own that Cloudflare's Worker Loader makes: no network, no bindings, no keys, half a second of
+  work and 1 MB for each request. `App` has its own SQLite storage, one for each view, so all who open that
+  version find the same things in it, and a new version starts empty. It goes a week after its last use. Of
+  what a page sends, the server gets its path, query, body and a few headers; of its answer, the page gets
+  the status, the body, the type and `x-…` headers, never a cookie or a redirect. A server that fails
+  answers `502` with its own words. WebSockets and alarms are not there. An app with a server is not put on
+  the internet yet: `409 has_server`.
 - **Going live** (APP-004). A person's press alone does it; no tool of an agent leads here. What goes live is
   the files of the view as people opened them, each with the type it is served as, on
   `https://<name>.<apps' account>.workers.dev`. `public` has to be `true`: anybody with the address can open

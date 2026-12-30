@@ -15,6 +15,9 @@ use crate::workspace_do::ExecRequest;
 /// Most files and bytes of one app. It is a preview of plain web files, read through the hub.
 pub const FILES_MAX: usize = 300;
 pub const BYTES_MAX: usize = 12 * 1024 * 1024;
+/// Most modules and bytes of an app's own server: what `worker-build` writes is two.
+pub const MODULES_MAX: usize = 8;
+pub const CODE_MAX: usize = 6 * 1024 * 1024;
 /// Most bytes, and files, read out in one go: the workspace answers with all of it at once.
 const GO_BYTES: usize = 3 * 1024 * 1024;
 const GO_FILES: usize = 100;
@@ -80,6 +83,8 @@ pub struct App {
     pub commit: Option<String>,
     /// Whether the repo had changes on top of `commit`.
     pub changed: bool,
+    /// The modules of its own server; none for an app that is files alone ([`read_server`]).
+    pub server: Vec<File>,
 }
 
 fn refuse(message: impl Into<String>) -> ApiError {
@@ -113,12 +118,19 @@ fn listed(line: &str) -> Option<(usize, &str)> {
     Some((size.parse().ok()?, path))
 }
 
-/// Reads the app in `folder`, which has to be inside `root`.
-pub async fn read(shell: &impl Shell, folder: &str, root: &str) -> Result<App, ApiError> {
-    let folder = placed(folder, root)?;
+/// What is in a folder: its place, the commit it is at with whether there is more on top, and each file
+/// with its size.
+struct Listed {
+    place: String,
+    commit: Option<String>,
+    changed: bool,
+    files: Vec<(usize, String)>,
+}
+
+async fn list(shell: &impl Shell, folder: &str, root: &str) -> Result<Listed, ApiError> {
     // Each file may have two packed twins, which don't count.
     let most = (3 * FILES_MAX + 1).to_string();
-    let (code, list) = shell.run(LIST, &[&folder, root, &most]).await?;
+    let (code, list) = shell.run(LIST, &[folder, root, &most]).await?;
     match code {
         0 => {}
         3 => return Err(refuse(format!("there is no folder {folder}"))),
@@ -138,18 +150,33 @@ pub async fn read(shell: &impl Shell, folder: &str, root: &str) -> Result<App, A
     };
     let mut all = Vec::new();
     for line in lines {
-        all.push(listed(line).ok_or_else(|| {
+        let (size, path) = listed(line).ok_or_else(|| {
             refuse("a file in it has a name that can't be part of a web address: rename it")
-        })?);
+        })?;
+        all.push((size, path.to_owned()));
     }
-    if !all.iter().any(|(_, path)| *path == "index.html") {
+    Ok(Listed {
+        place,
+        commit: Some(commit.to_owned()).filter(|commit| !commit.is_empty()),
+        changed,
+        files: all,
+    })
+}
+
+/// Reads the app in `folder`, which has to be inside `root`.
+pub async fn read(shell: &impl Shell, folder: &str, root: &str) -> Result<App, ApiError> {
+    let folder = placed(folder, root)?;
+    let found = list(shell, &folder, root).await?;
+    let mut all = found.files;
+    if !all.iter().any(|(_, path)| path == "index.html") {
         return Err(refuse(format!(
             "{folder} has no index.html at its top. Build the app first, and give the folder the build \
              writes to"
         )));
     }
     // What a build packs for a server of its own (`app.js.br` beside `app.js`): nobody here asks for it.
-    let paths: std::collections::HashSet<&str> = all.iter().map(|(_, path)| *path).collect();
+    let paths: std::collections::HashSet<String> =
+        all.iter().map(|(_, path)| path.clone()).collect();
     all.retain(|(_, path)| {
         let whole = path.strip_suffix(".br").or(path.strip_suffix(".gz"));
         whole.is_none_or(|whole| !paths.contains(whole))
@@ -167,8 +194,72 @@ pub async fn read(shell: &impl Shell, folder: &str, root: &str) -> Result<App, A
             BYTES_MAX >> 20
         )));
     }
+    Ok(App {
+        place: found.place,
+        files: bytes_of(shell, &folder, &all).await?,
+        commit: found.commit,
+        changed: found.changed,
+        server: Vec::new(),
+    })
+}
+
+/// Reads the app's own server in `folder`: the modules at its top, `index.js` with the class `App` among
+/// them. What else a build leaves there is not read.
+pub async fn read_server(
+    shell: &impl Shell,
+    folder: &str,
+    root: &str,
+) -> Result<Vec<File>, ApiError> {
+    let folder = placed(folder, root)?;
+    let mut all = list(shell, &folder, root).await?.files;
+    all.retain(|(_, path)| {
+        let module = [".js", ".mjs", ".wasm"]
+            .iter()
+            .any(|end| path.ends_with(end));
+        module && !path.contains('/')
+    });
+    if !all.iter().any(|(_, path)| path == "index.js") {
+        return Err(refuse(format!(
+            "{folder} has no index.js at its top. Build the server with worker-build first, and give the \
+             folder it writes to (build)"
+        )));
+    }
+    let total: usize = all.iter().map(|(size, _)| size).sum();
+    if all.len() > MODULES_MAX || total > CODE_MAX {
+        return Err(refuse(format!(
+            "the server in {folder} is {} modules and {} KB, and a preview holds {MODULES_MAX} and {} KB. \
+             Build it with --release",
+            all.len(),
+            total.div_ceil(1024),
+            CODE_MAX >> 10
+        )));
+    }
+    let files = bytes_of(shell, &folder, &all).await?;
+    let class = |file: &File| {
+        let text = String::from_utf8_lossy(&file.bytes);
+        let mut words = text.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '$');
+        words.any(|word| word == "App")
+    };
+    if !files
+        .iter()
+        .any(|file| file.path == "index.js" && class(file))
+    {
+        return Err(refuse(
+            "the server has no class App. It is one Durable Object with that name, which answers what \
+             comes in under /api/",
+        ));
+    }
+    Ok(files)
+}
+
+/// The bytes of `all`, files of `folder`, none of them a key or with one in it.
+async fn bytes_of(
+    shell: &impl Shell,
+    folder: &str,
+    all: &[(usize, String)],
+) -> Result<Vec<File>, ApiError> {
     let mut files = Vec::with_capacity(all.len());
-    let mut rest = all.as_slice();
+    let mut rest = all;
     while !rest.is_empty() {
         let mut bytes = 0;
         let some = rest
@@ -182,8 +273,8 @@ pub async fn read(shell: &impl Shell, folder: &str, root: &str) -> Result<App, A
             .max(1);
         let (now, later) = rest.split_at(some);
         rest = later;
-        let mut args = vec![folder.as_str()];
-        args.extend(now.iter().map(|(_, path)| *path));
+        let mut args = vec![folder];
+        args.extend(now.iter().map(|(_, path)| path.as_str()));
         let (code, text) = shell.run(READ, &args).await?;
         let mut read = text.lines();
         for (size, path) in now {
@@ -206,15 +297,10 @@ pub async fn read(shell: &impl Shell, folder: &str, root: &str) -> Result<App, A
                 )));
             }
             files.push(File {
-                path: (*path).to_owned(),
+                path: path.clone(),
                 bytes,
             });
         }
     }
-    Ok(App {
-        place,
-        files,
-        commit: Some(commit.to_owned()).filter(|commit| !commit.is_empty()),
-        changed,
-    })
+    Ok(files)
 }

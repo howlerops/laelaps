@@ -2,6 +2,8 @@
 //! headers, the same changes to a page, and a page that has no origin. So a test can see that what a tool
 //! builds runs in a preview, without Laelaps (`scripts/preview-nsh.sh`).
 //!
+//! The app's own server (`/api/`) is not run here: it answers with the path and the query it was asked.
+//!
 //! `cargo run -p app-worker --example preview -- FOLDER`: prints the app's address and serves until it is
 //! stopped, to this computer alone.
 
@@ -33,8 +35,8 @@ fn answer(folder: &Path, host: &str, mut to: TcpStream) -> std::io::Result<()> {
         .transpose()?
         .is_some_and(|line| !line.is_empty())
     {}
-    let path = first.split(' ').nth(1).unwrap_or_default();
-    let path = path.split('?').next().unwrap_or_default();
+    let whole = first.split(' ').nth(1).unwrap_or_default();
+    let path = whole.split('?').next().unwrap_or_default();
     let file = match app_worker::asked(path) {
         Some(app_worker::Asked::File(FRAME, "")) => Some("index.html"),
         Some(app_worker::Asked::File(FRAME, file)) => Some(file),
@@ -50,6 +52,12 @@ fn answer(folder: &Path, host: &str, mut to: TcpStream) -> std::io::Result<()> {
         let bytes = std::fs::read(folder.join(file)).ok()?;
         Some((kind(file), bytes))
     });
+    let asked = whole
+        .strip_prefix(&format!("/f/{FRAME}/"))
+        .filter(|asked| app_worker::server::is_server(asked.split('?').next().unwrap_or_default()));
+    let found = asked
+        .map(|asked| ("text/plain; charset=utf-8", asked.as_bytes().to_vec()))
+        .or(found);
     let (status, kind, body) = match found {
         Some((kind, bytes)) if kind.starts_with("text/html") => {
             let page = app_worker::page(&String::from_utf8_lossy(&bytes), FRAME);

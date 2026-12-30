@@ -37,9 +37,11 @@ and behave. It is not the app: don't copy its file into the repository.\n\
 - Look at the repository. When there is an app in it already, follow how it is built and what its \
 AGENTS.md and README say. When it holds nothing yet, start the app at its root: screens in nsh.dev \
 (`nsh init`, then `nsh package --target web`, which writes the folder to show) and what runs on a server \
-in Rust, on Cloudflare Workers, unless the brief says otherwise. Look for both on this computer first \
-(`nsh --version`, `cargo --version`). An app that does all its work in the browser has no server and \
-needs no Rust. Rust inside an nsh app takes many minutes to build the first time: use it there only for \
+in Rust, on Cloudflare Workers, unless the brief says otherwise. Look for them on this computer first \
+(`nsh --version`, `cargo --version`, `worker-build --version`). An app that does all its work in the \
+browser has no server and needs no Rust. One that keeps something for more than one person, or longer than \
+a browser does, has one, in the shape that app_show asks for as `server`; Laelaps can show such an app and \
+not put it live yet, so say that in your last answer. Rust inside an nsh app takes many minutes to build the first time: use it there only for \
 work that is too slow without it.\n\
 - Use both wherever they apply, and take each on its own: when one can't be had here, still use the \
 other. Only for the one that can't be had, use plain web files that Cloudflare can serve instead. Say so \

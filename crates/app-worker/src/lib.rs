@@ -7,6 +7,7 @@
 //!   opens with the cookie alone, so its address is worth nothing to anybody else.
 //! - `/f/{frame}/…`: the app's files, for that frame. `{frame}` is made anew each time the page above is
 //!   opened, and no address a person sees has it.
+//! - `/f/{frame}/api/…`: the app's own server, when it has one ([`server`]).
 //!
 //! Who may open what is the desk Worker's to say (`hub::apps`): this Worker keeps nothing and cannot
 //! read the database. It asks on every request, so an app closes for a person the moment they sign out.
@@ -23,6 +24,8 @@
 //! - **It cannot pass for the real thing.** The strip is outside the frame.
 
 use serde_json::Value;
+
+pub mod server;
 
 const STYLE: &str = include_str!("strip.css");
 const SHIM: &str = include_str!("shim.js");
@@ -141,11 +144,17 @@ fn document(title: &str, body: &str) -> String {
     )
 }
 
-/// The page around an app. `view` is what the desk Worker answered: `{title, number, newest, frame}`.
+/// The page around an app. `view` is what the desk Worker answered: `{title, number, newest, frame,
+/// server}`.
 pub fn around(view: &Value) -> String {
     let title = view["title"].as_str().unwrap_or_default();
     let frame = view["frame"].as_str().unwrap_or_default();
     let (number, newest) = (&view["number"], &view["newest"]);
+    let kept = if view["server"] == true {
+        "Private. Keeps things for a week"
+    } else {
+        "Private. Nothing in it is kept"
+    };
     let which = if number == newest {
         String::new()
     } else {
@@ -155,7 +164,7 @@ pub fn around(view: &Value) -> String {
         &format!("Preview: {title}"),
         &format!(
             "<header><b>Preview</b><span class=\"title\">{}</span>{which}\
-             <span class=\"note\">Private. Nothing in it is kept</span></header>\
+             <span class=\"note\">{kept}</span></header>\
              <iframe title=\"The app\" sandbox=\"{SANDBOX}\" allow=\"fullscreen; autoplay\" \
              referrerpolicy=\"no-referrer\" src=\"/f/{}/\"></iframe>",
             escaped(title),
@@ -230,11 +239,12 @@ mod entry {
     use serde_json::Value;
     use worker::{Context, Env, Headers, Method, Request, RequestInit, Response, Result, event};
 
-    use super::Asked;
+    use super::{Asked, server};
 
     const DESK_BINDING: &str = "DESK";
     const LIMITER: &str = "RATE_LIMIT_APP";
     const DEV_FIXTURES_HEADER: &str = "x-sm-dev-fixtures";
+    const DESK: &str = "https://desk.internal/internal/apps";
 
     fn headers(kind: &str, policy: &str) -> Result<Headers> {
         let headers = Headers::new();
@@ -254,18 +264,20 @@ mod entry {
             .with_headers(headers))
     }
 
+    fn is_dev(env: &Env) -> bool {
+        env.var("DEV_FIXTURES")
+            .is_ok_and(|var| var.to_string() == "1")
+    }
+
     /// The desk Worker's answer: `None` when it opens nothing.
     async fn ask(env: &Env, method: Method, path: &str) -> Result<Option<Response>> {
         let headers = Headers::new();
-        if env
-            .var("DEV_FIXTURES")
-            .is_ok_and(|var| var.to_string() == "1")
-        {
+        if is_dev(env) {
             headers.set(DEV_FIXTURES_HEADER, "1")?;
         }
         let mut init = RequestInit::new();
         init.with_method(method).with_headers(headers);
-        let url = format!("https://desk.internal/internal/apps/{path}");
+        let url = format!("{DESK}/{path}");
         let request = Request::new_with_init(&url, &init)?;
         let reply = env.service(DESK_BINDING)?.fetch_request(request).await?;
         // As in sketch-worker: built beside the hub, `worker` answers an `http::Response`.
@@ -326,16 +338,11 @@ mod entry {
         // Its front page has no path, and the desk's route for it no slash.
         let at = format!("file/{frame}/{path}");
         let found = ask(env, Method::Get, at.trim_end_matches('/')).await?;
-        let url = req.url()?;
-        let host = url.origin().ascii_serialization();
         let kind = match &found {
             Some(reply) => reply.headers().get("content-type")?.unwrap_or_default(),
             None => "text/plain; charset=utf-8".to_owned(),
         };
-        let headers = headers(&kind, &super::inside(&host))?;
-        // A page without an origin is another site even to its own files.
-        headers.set("access-control-allow-origin", "*")?;
-        headers.set("cross-origin-resource-policy", "cross-origin")?;
+        let headers = framed(req, &kind)?;
         let Some(mut reply) = found else {
             let none = Response::ok("There is no such file in this app.")?;
             return Ok(none.with_status(404).with_headers(headers));
@@ -348,13 +355,83 @@ mod entry {
         Ok(answer.with_headers(headers))
     }
 
-    #[event(fetch)]
-    pub async fn main(req: Request, env: Env, _ctx: Context) -> Result<Response> {
-        let path = req.path();
-        let asked = match req.method() {
-            Method::Get | Method::Head => super::asked(&path),
-            _ => None,
+    /// Our headers on what goes into a frame, readable for its page: without an origin it is another site
+    /// even to its own files.
+    fn framed(req: &Request, kind: &str) -> Result<Headers> {
+        let host = req.url()?.origin().ascii_serialization();
+        let headers = headers(kind, &super::inside(&host))?;
+        headers.set("access-control-allow-origin", "*")?;
+        headers.set("cross-origin-resource-policy", "cross-origin")?;
+        Ok(headers)
+    }
+
+    /// What a page asks of the app's own server; `None` when the app has none, or the frame is closed.
+    async fn served(
+        req: &mut Request,
+        env: &Env,
+        frame: &str,
+        path: &str,
+    ) -> Result<Option<Response>> {
+        let to = req.headers().get("sec-fetch-dest")?;
+        if !super::in_a_frame(to.as_deref()) {
+            return Ok(None);
+        }
+        if req.method() == Method::Options {
+            // The browser asks this before a page without an origin may send more than a plain form.
+            let headers = framed(req, "text/plain; charset=utf-8")?;
+            let any = "GET, HEAD, POST, PUT, PATCH, DELETE";
+            headers.set("access-control-allow-methods", any)?;
+            headers.set("access-control-allow-headers", "authorization, *")?;
+            headers.set("access-control-max-age", "600")?;
+            let yes = Response::empty()?.with_status(204);
+            return Ok(Some(yes.with_headers(headers)));
+        }
+        let Some(mut app) = ask(env, Method::Get, &format!("server/{frame}")).await? else {
+            return Ok(None);
         };
+        let app: Value = app.json().await?;
+        let says = |name: &str| req.headers().get(name).ok().flatten();
+        let long = says("content-length").and_then(|n| n.parse::<usize>().ok());
+        let plain = "text/plain; charset=utf-8";
+        let too_much = |req: &Request| {
+            let words = "A preview takes 1 MB at once, and this was more.";
+            let answer = Response::ok(words)?.with_status(413);
+            Ok(Some(answer.with_headers(framed(req, plain)?)))
+        };
+        if long.is_some_and(|long| long > server::BODY_MAX) {
+            return too_much(req);
+        }
+        let body = match req.method() {
+            Method::Get | Method::Head => Vec::new(),
+            _ => req.bytes().await?,
+        };
+        if body.len() > server::BODY_MAX {
+            return too_much(req);
+        }
+        // The address the app knows: the one it would have if it were live.
+        let query = req.url()?.query().map(|query| format!("?{query}"));
+        let at = format!("https://app.internal/{path}{}", query.unwrap_or_default());
+        let from = format!("{DESK}/server/{frame}");
+        let from = (from.as_str(), is_dev(env).then_some(DEV_FIXTURES_HEADER));
+        let what = (req.method(), at.as_str(), req.headers(), body);
+        let reply = server::run::ask(env, &app, from, what).await?;
+        let headers = framed(req, plain)?;
+        headers.set("access-control-expose-headers", "*")?;
+        for (name, value) in reply.headers() {
+            if server::goes_out(&name) {
+                headers.set(&name, &value)?;
+            }
+        }
+        Ok(Some(reply.with_headers(headers)))
+    }
+
+    #[event(fetch)]
+    pub async fn main(mut req: Request, env: Env, _ctx: Context) -> Result<Response> {
+        let path = req.path();
+        let reads = matches!(req.method(), Method::Get | Method::Head);
+        let asked = super::asked(&path).filter(|asked| {
+            matches!(asked, Asked::File(_, path) if server::is_server(path)) || reads
+        });
         let Some(asked) = asked else {
             return answer(404, &super::closed());
         };
@@ -364,6 +441,15 @@ mod entry {
         let answered = match asked {
             Asked::Open(ticket) => enter(&env, ticket).await,
             Asked::View(id) => view(&req, &env, id).await,
+            Asked::File(frame, path) if server::is_server(path) => {
+                match served(&mut req, &env, frame, path).await {
+                    // An app without a server may have a folder of that name.
+                    Ok(None) if reads => file(&req, &env, frame, path).await,
+                    Ok(None) => answer(404, &super::closed()),
+                    Ok(Some(reply)) => Ok(reply),
+                    Err(error) => Err(error),
+                }
+            }
             Asked::File(frame, path) => file(&req, &env, frame, path).await,
         };
         answered.or_else(|error| {
