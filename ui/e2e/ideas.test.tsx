@@ -36,9 +36,14 @@ const tidy = async (machineId: string) => {
   await owner("DELETE", `/v1/machines/${machineId}`);
 };
 
-const story = async (machine: { machine_id: string; credential: string }) => {
+type Machine = { machine_id: string; credential: string };
+const serve = async (machine: Machine) => {
   await computer("/serve", { machine_id: machine.machine_id, credential: machine.credential }, 60000);
   await until("the computer", () => read("/v1/machines"), (all) => all.machines.some((m: any) => m.machine_id === machine.machine_id && m.presence?.state === "online"), 60000);
+};
+
+const story = async (machine: Machine) => {
+  await serve(machine);
 
   // Somebody else's idea: what Teumi must not reach from this one.
   const other = (await owner("POST", "/v1/ideas", { title: "Not this one", body: "Keep out." })).body;
@@ -202,4 +207,34 @@ test(
     }
   },
   240000,
+);
+
+// The first page a save makes takes half of a wide window, and the conversation moves aside for it.
+// Answers that stood there before moved away under a press, which then did nothing.
+test(
+  "the answers to Teumi's question wait for the page that moves them",
+  async () => {
+    const machine = await pairMachine(unique("studio"));
+    try {
+      await serve(machine);
+      const { base } = await computer("/slow", { path: "^/v1/ideas/[^/?]+$", ms: 1000 });
+      const app = await open(APP, { storage: { ...storage(await session()), "sm.hub": base }, network: "live", width: 1440, height: 900 });
+      await pressWhenThere(app, "id:ideas-open");
+      const title = unique("Out of the way");
+      await app.waitFor("id:idea-new", { timeout: 30000 });
+      await app.type("id:idea-new", `${title}: You say it out loud.`);
+      await app.press("id:idea-start");
+      await app.waitFor("text:Let Teumi update the page?", { timeout: 60000 });
+      await app.press("text:/^Yes, this once$/");
+      await app.waitFor("id:answer-2", { timeout: 30000 });
+      expect(app.shows("id:idea-text")).toBe(true);
+      await app.press("id:answer-2");
+      await says(app, "Question 2, version 2, no change.");
+      const { id } = (await read("/v1/ideas")).ideas.find((i: any) => i.title === title);
+      for (const how of ["", "?for_good=1"]) expect((await owner("DELETE", `/v1/ideas/${id}${how}`)).status).toBe(200);
+    } finally {
+      await tidy(machine.machine_id);
+    }
+  },
+  180000,
 );
