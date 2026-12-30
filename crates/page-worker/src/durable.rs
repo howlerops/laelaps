@@ -334,6 +334,8 @@ impl DurableObject for PageRoom {
     }
 
     async fn websocket_close(&self, ws: WebSocket, _: usize, _: String, _: bool) -> Result<()> {
+        // Complete the close handshake, or the window waits for it. 1005/1006 cannot be sent.
+        let _ = ws.close(Some(1000), Some("bye"));
         self.left(&ws).await
     }
 

@@ -10909,6 +10909,7 @@ items:
       - 'crates/hub/src/ideas/mod.rs'
       - 'ui/together.ts'
       - 'ui/sharedPage.ts'
+      - 'ui/box.ts'
       - 'ui/live.ts'
       - 'ui/screens/Together.tsx'
       - 'ui/e2e/together.test.tsx'

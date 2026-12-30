@@ -35,6 +35,11 @@ pub struct Taken {
     pub change: Option<Change>,
 }
 
+/// The text with one kind of line end, which is all that the box on the screen knows.
+fn lines(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Room {
     pub text: String,
@@ -58,13 +63,14 @@ pub struct Draft {
 
 impl Room {
     pub fn open(version: i64, title: &str, text: &str) -> Self {
+        let text = lines(text);
         Self {
-            text: text.to_owned(),
+            text: text.clone(),
             title: title.to_owned(),
             rev: 0,
             log: VecDeque::new(),
             base: version,
-            base_text: text.to_owned(),
+            base_text: text,
             base_title: title.to_owned(),
         }
     }
@@ -157,8 +163,9 @@ impl Room {
     /// The idea was saved somewhere else: an agent wrote on it, somebody went back to an older wording.
     /// What that changed goes into the text, beside what people are typing. Answers what changed here.
     pub fn merge(&mut self, version: i64, title: &str, text: &str) -> (Option<Change>, bool) {
+        let text = lines(text);
         let ours = diff(&self.base_text, &self.text);
-        let theirs = diff(&self.base_text, text);
+        let theirs = diff(&self.base_text, &text);
         let change = match transform(&ours, &theirs) {
             Ok((_, theirs)) if !theirs.is_nothing() => {
                 theirs.apply(&self.text).ok().map(|now| (now, theirs))
@@ -179,7 +186,7 @@ impl Room {
             self.title = title.to_owned();
         }
         self.base = version;
-        self.base_text = text.to_owned();
+        self.base_text = text;
         self.base_title = title.to_owned();
         (change, titled)
     }
@@ -245,6 +252,16 @@ mod tests {
     use super::*;
 
     const MOST: usize = 1000;
+
+    #[test]
+    fn a_page_with_other_line_ends_is_no_new_version_until_somebody_writes() {
+        let mut room = Room::open(1, "Lunch", "We eat.\r\nAt noon.\r");
+        assert_eq!(room.text, "We eat.\nAt noon.\n");
+        assert!(room.unsaved().is_none());
+        let (change, _) = room.merge(2, "Lunch", "We eat.\r\nAt one.\r");
+        assert_eq!(room.text, "We eat.\nAt one.\n");
+        assert!(change.is_some() && room.unsaved().is_none());
+    }
 
     #[test]
     fn two_people_type_at_once_and_a_resent_change_is_taken_once() {

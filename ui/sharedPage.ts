@@ -31,6 +31,9 @@ export class SharedPage {
   /** Why the last change didn't go: the page would be too long. */
   tooLong = false;
 
+  /** Hears of every change of the text that wasn't typed. */
+  onText: ((change: Change) => void) | null = null;
+
   private wantsSave = false;
   private rev = 0;
   private room = "";
@@ -78,10 +81,13 @@ export class SharedPage {
 
   // ---- mine -------------------------------------------------------------------------------------
 
-  /** The box says `text` now: whatever I did to it goes to the others. */
+  /** The page says `text` now. */
   write(text: string): void {
-    if (text === this.text) return;
     const change = typed(this.text, text);
+    if (!isNothing(change)) this.type(change);
+  }
+  /** I typed `change`: it goes to the others. The box it was typed in has it already. */
+  type(change: Change): void {
     const back = inverse(change, this.text);
     const now = this.now();
     // Letters typed in one go are one step.
@@ -100,6 +106,7 @@ export class SharedPage {
     this.undos.push(inverse(change, this.text));
     this.redos = [];
     this.mine(change);
+    this.onText?.(change);
   }
 
   /** Takes back my own last step, and leaves what the others wrote. Answers where the caret goes. */
@@ -117,6 +124,7 @@ export class SharedPage {
     to.push(inverse(change, this.text));
     this.typedAt = Number.NEGATIVE_INFINITY;
     this.mine(change);
+    this.onText?.(change);
     return endOf(change);
   }
 
@@ -236,7 +244,11 @@ export class SharedPage {
         // Too long for one page, or no longer mine to write on: what didn't go is taken back.
         if (said.why === "long") this.tooLong = true;
         else this.writes = false;
-        this.text = this.agreed;
+        {
+          const back = typed(this.text, this.agreed);
+          this.text = this.agreed;
+          this.onText?.(back);
+        }
         this.sent = null;
         this.waiting = null;
         this.undos = [];
@@ -296,9 +308,12 @@ export class SharedPage {
         this.rebase(theirs);
         this.text = applied(mine, text);
         this.waiting = isNothing(mine) ? null : mine;
+        this.onText?.(theirs);
       } else {
-        if (again) this.rebase(typed(this.text, text));
+        const theirs = typed(this.text, text);
+        if (again) this.rebase(theirs);
         this.text = text;
+        this.onText?.(theirs);
       }
     }
     this.connected = true;
@@ -326,6 +341,7 @@ export class SharedPage {
     if (this.waiting) [here, this.waiting] = transform(here, this.waiting);
     this.text = applied(here, this.text);
     this.rebase(here);
+    this.onText?.(here);
     const end = endOf(here);
     this.others = this.others.map((o) => ({ ...o, at: o.conn === conn ? [end, end] : o.at && movedCaret(o.at, here, true) }));
     if (this.caret) this.caret = movedCaret(this.caret, here, true);

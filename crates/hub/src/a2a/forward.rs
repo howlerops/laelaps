@@ -93,10 +93,7 @@ pub fn routes() -> Router<AppState> {
         .route("/v1/threads/{thread_id}/context", any(forward))
         // Ideas (IDEA-001, `ideas`).
         .route("/v1/ideas", any(forward))
-        // The room of an idea's page (IDEA-044): a ticket for it, and its WebSocket.
-        .route("/v1/ideas/{idea_id}/live-ticket", any(forward_page))
-        .route("/v1/ideas/{idea_id}/live", any(forward_page))
-        .route("/v1/ideas/{*rest}", any(forward))
+        .route("/v1/ideas/{*rest}", any(forward_idea))
         // Connected GitHub accounts, their repos and branches (M6-001c, `github::accounts`).
         .route("/v1/github/{*rest}", any(forward))
         // A yes to one CI change where a repo's switch is off (M1A-017f, `github::ci_files`).
@@ -125,8 +122,13 @@ async fn forward_desk(State(env): State<AppState>, req: Request) -> Response {
     pass(&env, req, DESK_BINDING, false).await
 }
 
+/// An idea's routes, but for the room of its page (IDEA-044): a ticket for it, and its WebSocket. The router
+/// takes no `/v1/ideas/{id}/live` beside `/v1/ideas/{*rest}`.
 #[worker::send]
-async fn forward_page(State(env): State<AppState>, req: Request) -> Response {
+async fn forward_idea(State(env): State<AppState>, req: Request) -> Response {
+    if !crate::ideas::live::of_the_room(req.uri().path()) {
+        return pass(&env, req, A2A_BINDING, false).await;
+    }
     if env.service(PAGE_BINDING).is_err() {
         return error_response(&ApiError::not_found("nobody writes together here"));
     }

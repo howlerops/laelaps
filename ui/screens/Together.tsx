@@ -6,6 +6,7 @@ import { cleanup, effect, keymap, Text, untracked, View } from "nsh";
 import { Editor, type EditorDecoration, type EditorRef, type EditorSelection } from "nsh/base";
 import { Button, Field, isWide, Meta } from "../components";
 import { session } from "../hub";
+import { Box, positions } from "../box";
 import { type LivePage, peopleHere, whereabouts } from "../live";
 
 /** Who else has the page open, and where they are writing. Nothing while nobody else is. */
@@ -27,33 +28,6 @@ export function Here(props: { live: LivePage }) {
   );
 }
 
-type Position = { line: number; column: number };
-/** Places in the text as lines and columns. */
-export function positions(text: string, places: number[]): Position[] {
-  const starts = [0];
-  for (let i = text.indexOf("\n"); i >= 0; i = text.indexOf("\n", i + 1)) starts.push(i + 1);
-  return places.map((place) => {
-    const at = Math.max(0, Math.min(place, text.length));
-    let [low, high] = [0, starts.length - 1];
-    while (low < high) {
-      const mid = (low + high + 1) >> 1;
-      if (starts[mid] <= at) low = mid;
-      else high = mid - 1;
-    }
-    return { line: low, column: at - starts[low] };
-  });
-}
-/** A line and column as a place in the text. */
-export function placeOf(text: string, at: Position): number {
-  let start = 0;
-  for (let line = 0; line < at.line; line++) {
-    const next = text.indexOf("\n", start);
-    if (next < 0) return text.length;
-    start = next + 1;
-  }
-  return Math.min(start + at.column, text.length);
-}
-
 /** Where the others are: what they selected, or the word at their caret, and a mark beside the line. */
 function marks(live: LivePage): EditorDecoration[] {
   const text = live.text();
@@ -72,16 +46,27 @@ export function Together(props: { live: LivePage; note: string; onDone: () => vo
   const live = props.live;
   const page = live.page;
   let editor: EditorRef | undefined;
+  /** The box keeps its own text (box.ts): it is told what the others wrote as edits to that. */
+  const box = new Box(page.text, (edits) => {
+    if (!editor) return false;
+    editor.edit(edits);
+    ask();
+    return true;
+  });
+  const ask = () => void editor?.value().then((text) => box.still(text), () => {});
+  page.onText = (change) => box.follow(change);
+  cleanup(() => {
+    page.onText = null;
+  });
   const selected = ({ selections }: { selections: EditorSelection[] }) => {
     const one = selections[selections.length - 1];
-    if (one) page.stand([placeOf(page.text, one.anchor), placeOf(page.text, one.head)]);
+    if (one) page.stand([box.place(one.anchor), box.place(one.head)]);
   };
   const step = (go: () => number | null) => {
     const at = go();
     if (at === null) return;
     const [caret] = positions(page.text, [at]);
-    // Once the box has the words.
-    queueMicrotask(() => editor?.setSelections([{ anchor: caret, head: caret }]));
+    editor?.setSelections([{ anchor: caret, head: caret }]);
   };
   // The box's own Undo would take back what the others wrote, too.
   const keys: [string, () => number | null][] = [
@@ -99,6 +84,15 @@ export function Together(props: { live: LivePage; note: string; onDone: () => vo
   };
   cleanup(unbind);
   cleanup(() => page.stand(null));
+  // What changed before the box was there.
+  effect(() =>
+    untracked(() => {
+      box.push();
+      // You write on where the page ends, until you press somewhere else.
+      const [end] = positions(box.text, [box.text.length]);
+      editor?.setSelections([{ anchor: end, head: end }]);
+    }),
+  );
   effect(() => {
     if (isWide()) untracked(() => editor?.focus());
   });
@@ -117,8 +111,12 @@ export function Together(props: { live: LivePage; note: string; onDone: () => vo
           <Editor
             ref={editor}
             testID="idea-text-edit"
-            value={live.text()}
-            onChange={({ value }) => page.write(value)}
+            defaultValue={page.text}
+            onChange={({ value }) => {
+              const typed = box.says(value);
+              if (typed) page.type(typed);
+              if (box.waits) ask();
+            }}
             onSelectionChange={selected}
             onFocus={bind}
             onBlur={() => {

@@ -2,6 +2,7 @@
 // of its own here. The real room is crates/page-worker; ui/e2e/together.test.tsx has two windows on it.
 import { expect, test } from "nsh/test";
 import pairs from "../../crates/shared-text/tests/pairs.json";
+import { Box, type BoxEdit, edited } from "../box";
 import { SharedPage } from "../sharedPage";
 import { applied, type Change, compose, inverse, moved, transform, typed } from "../together";
 
@@ -176,6 +177,71 @@ test("words from before the window was open go in beside what is there", () => {
   expect(kim.page.text).toBe("We eat at one. Bring a coat.");
   kim.page.hear({ t: "no", why: "long", n: 1 });
   expect([kim.page.text, kim.page.tooLong]).toEqual(["We eat at one.", true]);
+});
+
+/** The same numbers from 0 to 1 every time, for a seed above 0. */
+const random = (seed: number) => () => {
+  seed ^= seed << 13;
+  seed ^= seed >>> 17;
+  seed ^= seed << 5;
+  return (seed >>> 0) / 2 ** 32;
+};
+
+test("a box that is behind, or ahead, of the page ends with the same words, and loses nobody's", () => {
+  for (let round = 0; round < 400; round++) {
+    const chance = random((round + 1) * 7919);
+    const pick = (n: number) => Math.floor(chance() * n);
+    const start = "Soup.\nBread.\n\nTea.";
+    const room = new Room(start);
+    const kim = new Window(room, 1);
+    kim.page.hear(kim.box.shift()!);
+    // The Editor: its text and caret, what it is asked, and what it says. Both are late.
+    let [text, caret] = [start, 2];
+    const asked: (BoxEdit[] | "?")[] = [];
+    const says: { changed?: string; is?: string }[] = [];
+    const box = new Box(start, (edits) => (asked.push(edits, "?"), true));
+    kim.page.onText = (change) => box.follow(change);
+    let [rev, mine, theirs, theirText] = [0, "", "", start];
+    const hears = () => {
+      const said = says.shift();
+      if (!said) return;
+      if (said.is !== undefined) return box.still(said.is);
+      const typed = box.says(said.changed!);
+      if (typed) kim.page.type(typed);
+      if (box.waits) asked.push("?");
+    };
+    const does = () => {
+      const what = asked.shift();
+      if (!what) return;
+      if (what === "?") return void says.push({ is: text });
+      const now = edited(text, what);
+      if (now === text) return;
+      caret = moved(caret, typed(text, now), true);
+      text = now;
+      says.push({ changed: text });
+    };
+    for (let step = 0; step < 80; step++) {
+      const which = chance();
+      if (which < 0.3) {
+        const letter = pick(8) === 0 ? "\n" : String.fromCharCode(97 + (mine.length % 26));
+        mine += letter;
+        text = text.slice(0, caret) + letter + text.slice(caret);
+        caret++;
+        says.push({ changed: text });
+      } else if (which < 0.45) {
+        const letter = pick(6) === 0 ? "\n" : String.fromCharCode(65 + (theirs.length % 26));
+        theirs += letter;
+        const at = pick(theirText.length + 1);
+        kim.page.hear({ t: "change", rev: ++rev, change: [at, letter, theirText.length - at].filter((p) => p !== 0) as Change, conn: "c2" });
+        theirText = theirText.slice(0, at) + letter + theirText.slice(at);
+      } else if (which < 0.72) hears();
+      else does();
+    }
+    for (let i = 0; i < 1000 && (says.length || asked.length); i++) says.length ? hears() : does();
+    expect(text).toBe(kim.page.text);
+    const letters = (all: string) => [...all].sort().join("");
+    expect(letters(text)).toBe(letters(start + mine + theirs));
+  }
 });
 
 test("Done makes a version with the last words in it, however they are on their way", () => {

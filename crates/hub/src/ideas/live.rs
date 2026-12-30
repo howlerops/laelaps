@@ -42,3 +42,36 @@ pub async fn ask_room(env: &worker::Env, idea_id: &str, what: &str) {
         Err(error) => worker::console_error!("the room of {idea_id}: {what}: {error}"),
     }
 }
+
+/// Whether a path is a route of the room: `/v1/ideas/{id}/live-ticket` or `/v1/ideas/{id}/live`.
+pub fn of_the_room(path: &str) -> bool {
+    let Some((id, what)) = path
+        .strip_prefix("/v1/ideas/")
+        .and_then(|rest| rest.split_once('/'))
+    else {
+        return false;
+    };
+    !id.is_empty() && matches!(what, "live-ticket" | "live")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::of_the_room;
+
+    #[test]
+    fn only_two_paths_are_the_rooms() {
+        assert!(of_the_room("/v1/ideas/idea_1/live"));
+        assert!(of_the_room("/v1/ideas/idea_1/live-ticket"));
+        for path in [
+            "/v1/ideas/live",
+            "/v1/ideas//live",
+            "/v1/ideas/idea_1",
+            "/v1/ideas/idea_1/lives",
+            "/v1/ideas/idea_1/live/flush",
+            "/v1/ideas/idea_1/talks/live",
+            "/internal/ideas/idea_1/live",
+        ] {
+            assert!(!of_the_room(path), "{path}");
+        }
+    }
+}

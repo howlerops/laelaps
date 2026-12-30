@@ -10,6 +10,8 @@ import { type Change, transform, typed } from "./together";
 
 const AGAIN_MS = 1500;
 const PING_MS = 25_000;
+/** A socket that answers no ping for so long is dead, though nobody closed it: a phone that changed networks. */
+const DEAD_MS = 60_000;
 /** So long the first answer may take before the page is written the old way. */
 const FIRST_MS = 6000;
 /** Words that wait longer than this for the room are kept on the device. */
@@ -33,13 +35,17 @@ export function livePage(id: string) {
   /** Something is on the device: what this window took up, too. */
   let kept = false;
   let since = 0;
+  let heardAt = 0;
   const page = new SharedPage(
     (said) => socket?.send(JSON.stringify(said)),
     () => tick.set(untracked(tick) + 1),
   );
 
   const again = () => {
+    // Not waited for: a dead line closes when it likes.
+    const old = socket;
     socket = null;
+    old?.close();
     page.away();
     if (stopped) return;
     if (untracked(state) === "live") state.set("connecting");
@@ -54,14 +60,16 @@ export function livePage(id: string) {
       const back = before ? `&room=${encodeURIComponent(before.room)}&rev=${before.rev}` : "";
       const ws = new WebSocket(socketUrl(path(`/live?ticket=${encodeURIComponent(ticket)}&window=${window}${back}`)));
       socket = ws;
+      heardAt = Date.now();
       ws.onmessage = (event: { data: unknown }) => {
         if (socket !== ws || typeof event.data !== "string") return;
+        heardAt = Date.now();
         const said = JSON.parse(event.data) as { t: string };
         try {
           page.hear(said);
         } catch {
           // A message is missing. Open again and get what was missed.
-          return ws.close();
+          return again();
         }
         if (said.t === "page" && !stopped) void first();
       };
@@ -89,13 +97,20 @@ export function livePage(id: string) {
     state.set("live");
   };
   /** Puts in what I wrote over other words than the page has now. */
-  const putIn = (from: string, body: string) => {
+  const putIn = (before: string, now: string) => {
+    // The page has one kind of line end (crates/page-worker, room.rs).
+    const [from, body] = [before, now].map((text) => text.replace(/\r\n?/g, "\n"));
     const mine: Change = typed(from, body);
     page.putIn(transform(typed(from, page.text), mine)[1]);
   };
   void open();
-  const late = setTimeout(() => !page.ready && untracked(state) === "connecting" && (state.set("off"), socket?.close()), FIRST_MS);
+  const late = setTimeout(() => {
+    if (page.ready || untracked(state) !== "connecting") return;
+    state.set("off");
+    again();
+  }, FIRST_MS);
   const beat = setInterval(() => {
+    if (socket && Date.now() - heardAt > DEAD_MS) return again();
     try {
       socket?.send('{"t":"ping"}');
     } catch {
