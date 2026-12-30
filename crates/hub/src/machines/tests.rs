@@ -3015,21 +3015,50 @@ fn a_failed_wake_ends_the_waiting_tasks_with_its_reason() {
     );
 }
 
-/// A runner that came back before the failure was told takes its messages as usual.
+/// Dec 30: a slow wake (a first start on a new image has taken 61 s) whose answer came late or
+/// errored. The runner comes up meanwhile: the message goes down once, the late failure ends
+/// nothing, and the message is never sent twice.
 #[test]
-fn a_late_wake_failure_leaves_a_connected_runner_its_messages() {
+fn a_slow_wake_runs_the_message_once_and_a_late_failure_ends_nothing() {
     let world = new_world();
     let mut runner = Runner::new();
     world.push(&mut runner, vec![prompt(1)], false, NOW);
-    world.connect(&mut runner, NOW + 10_000);
+    // The container takes 61 s; the runner says hello and gets the message.
+    let conn = world.connect(&mut runner, NOW + 61_000);
     assert_eq!(runner.seen_down, [1]);
-    wake_failed(&world, "too late", NOW + 30_000);
+    // The wake's late error arrives while the runner works on it.
+    wake_failed(&world, "too late", NOW + 120_000);
     assert!(world.host.types().is_empty(), "{:?}", world.host.types());
     assert_eq!(
         world.core.borrow().store().outbox_len(),
         1,
         "held by the runner"
     );
+    // The runner takes it; a failure told even later changes nothing.
+    world.ack_down(conn, &mut runner, NOW + 121_000);
+    assert_eq!(world.core.borrow().store().outbox_len(), 0);
+    wake_failed(&world, "later still", NOW + 240_000);
+    assert!(world.host.types().is_empty(), "{:?}", world.host.types());
+    // The runner goes and comes back: nothing goes down a second time.
+    world.drop_socket(conn, false, NOW + 300_000);
+    let mut again = Runner::new();
+    again.token = runner.token.clone();
+    world.connect(&mut again, NOW + 310_000);
+    assert!(again.got.is_empty(), "sent twice: {:?}", again.got);
+}
+
+/// A runner socket that is open but has not said hello yet is coming: its messages stay.
+#[test]
+fn a_failure_told_while_the_runner_connects_ends_nothing() {
+    let world = new_world();
+    let mut runner = Runner::new();
+    world.push(&mut runner, vec![prompt(1)], false, NOW);
+    let conn = world.accept(NOW + 60_000);
+    wake_failed(&world, "too late", NOW + 60_500);
+    assert!(world.host.types().is_empty(), "{:?}", world.host.types());
+    let hello = runner.hello();
+    world.frame(conn, &mut runner, &hello, NOW + 61_000);
+    assert_eq!(runner.seen_down, [1]);
 }
 
 /// A message already on the wire to a runner that went away stays for its resumed stream; only

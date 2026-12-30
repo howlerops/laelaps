@@ -95,9 +95,6 @@ impl WakeGate {
     }
 }
 
-/// How long a wake that failed waits before it is tried once more (Dec 30).
-pub const WAKE_SECOND_TRY_MS: u64 = 20_000;
-
 /// What the Machine DO does with the answer to its wake (Dec 30). The wake runs after the
 /// message was taken, so nobody waits on it; a wake that cannot be done must end the waiting
 /// tasks with a reason, or they would wait 7 days for a runner that is not coming.
@@ -105,7 +102,8 @@ pub const WAKE_SECOND_TRY_MS: u64 = 20_000;
 pub enum WakeAnswer {
     /// Woken, already awake or waking, or stopped by hand (its messages run once it is started).
     Done,
-    /// It failed in a way another try may fix: try once more, then end the tasks with this.
+    /// It failed in a way another try may fix, or the container is still starting: look again
+    /// after `WAKE_RETRY_MS` ([`after_failed_wake`]).
     Retry(String),
     /// It cannot be woken: end the tasks that wait for it with this reason.
     Fail(String),
@@ -143,6 +141,37 @@ pub fn read_wake_answer(status: Option<u16>, body: &str) -> WakeAnswer {
     WakeAnswer::Retry(format!("the wake failed ({status}): {detail}"))
 }
 
+/// What the Machine DO does `WAKE_RETRY_MS` after a wake that failed (Dec 30). A first start on
+/// a new image has taken 61 s, so a wake that errored may still be starting the container: a
+/// runner that is connected or connecting means it worked, and a newer push that asked again
+/// has its own check. Only otherwise is the wake asked once more, and its answer decides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AfterFailedWake {
+    /// The runner is back, or another wake is under way: the messages stay.
+    Leave,
+    /// Ask once more; end the waiting tasks only if that fails too ([`reason_to_end`]).
+    AskAgain,
+}
+
+/// See [`AfterFailedWake`]. `gate_due` is [`WakeGate::due`] at the check (a yes is the ask).
+pub fn after_failed_wake(runner_connecting: bool, gate_due: bool) -> AfterFailedWake {
+    if runner_connecting || !gate_due {
+        AfterFailedWake::Leave
+    } else {
+        AfterFailedWake::AskAgain
+    }
+}
+
+/// The reason the waiting tasks end with, from the last answer: `None` while the wake worked,
+/// is under way (`not_asleep`) or waits for a start by hand.
+pub fn reason_to_end(answer: &WakeAnswer) -> Option<String> {
+    match answer {
+        WakeAnswer::Done => None,
+        WakeAnswer::Fail(reason) => Some(reason.clone()),
+        WakeAnswer::Retry(detail) => Some(wake_failed_reason(detail)),
+    }
+}
+
 /// The reason a task ends with when its workspace's wake failed twice.
 pub fn wake_failed_reason(detail: &str) -> String {
     format!(
@@ -154,6 +183,53 @@ pub fn wake_failed_reason(detail: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Dec 30: a slow wake (a first start on a new image has taken 61 s) that answers late, or
+    /// errors while the container still starts, ends no task.
+    #[test]
+    fn a_slow_wake_that_works_in_the_end_ends_no_task() {
+        // It answers late but well: nothing to end.
+        assert_eq!(
+            reason_to_end(&read_wake_answer(Some(200), r#"{"woke":true}"#)),
+            None
+        );
+        // It errored at first, and by the check the runner is back (or connecting).
+        assert_eq!(after_failed_wake(true, true), AfterFailedWake::Leave);
+        // Another push asked for a wake since: that one has its own check.
+        assert_eq!(after_failed_wake(false, false), AfterFailedWake::Leave);
+        // The runner is not back yet but the container is up: the second ask says not asleep.
+        assert_eq!(after_failed_wake(false, true), AfterFailedWake::AskAgain);
+        let again = read_wake_answer(Some(200), r#"{"woke":false,"reason":"not_asleep"}"#);
+        assert_eq!(reason_to_end(&again), None);
+    }
+
+    #[test]
+    fn a_wake_that_fails_twice_ends_the_tasks_with_its_reason() {
+        let again = read_wake_answer(Some(503), r#"{"error":"x","message":"no capacity"}"#);
+        let reason = reason_to_end(&again).expect("ended");
+        assert!(
+            reason.starts_with("Laelaps could not wake this workspace"),
+            "{reason}"
+        );
+        assert!(reason.contains("no capacity"), "{reason}");
+        let gone = read_wake_answer(Some(200), r#"{"woke":false,"reason":"no_workspace"}"#);
+        assert!(reason_to_end(&gone).is_some());
+    }
+
+    #[test]
+    fn the_check_after_a_failed_wake_is_one_ask_per_window() {
+        let gate = WakeGate::default();
+        assert!(gate.due(false, 0), "the push's own wake");
+        // The check comes WAKE_RETRY_MS later: one ask, and a second check finds it taken.
+        assert_eq!(
+            after_failed_wake(false, gate.due(false, WAKE_RETRY_MS)),
+            AfterFailedWake::AskAgain
+        );
+        assert_eq!(
+            after_failed_wake(false, gate.due(false, WAKE_RETRY_MS + 1)),
+            AfterFailedWake::Leave
+        );
+    }
 
     #[test]
     fn a_wake_that_woke_or_needs_none_is_done() {
