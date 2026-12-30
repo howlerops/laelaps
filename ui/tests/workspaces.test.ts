@@ -235,6 +235,8 @@ test("a workspace says what is known of it: its machine's word, not that it was 
   // It has never connected: its `since` is only when it was made.
   expect(workspacePresence(started, { presence: { state: "offline", since: "2026-12-29T11:59:40Z" }, capabilities: null }, now).label).toBe("Not connected yet");
   expect(workspacePresence(started, undefined, now)).toMatchObject({ label: "Unknown", online: false });
+  // The hub has no machine for it any more.
+  expect(workspacePresence(started, null, now)).toMatchObject({ label: "Not connected", online: false });
   expect(workspacePresence({ run_state: "queued" }, undefined, now).label).toBe("Waiting for room");
   expect(workspacePresence({ run_state: "stopped" }, machine("online"), now).label).toBe("Asleep");
   expect(workspacePresence(undefined, undefined, now).label).toBe("Unknown");

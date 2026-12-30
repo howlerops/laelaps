@@ -769,6 +769,10 @@ const SESSION_ENDED = /(could not attach: |the agent's session ended before it (
 export function failureOf(item: Pick<Item, "message">, agent: string): Failure {
   const said = item.message ?? "";
   const name = agent || "The agent";
+  // The hub's own words for a turn whose computer started anew (`RUN_LOST_MESSAGE` in crates/hub/src/threads/core.rs).
+  if (/\bworkspace restarted before this turn finished\b/.test(said)) {
+    return { title: "Its computer restarted", meaning: "It stopped in the middle of this. Your message is saved: send it again to go on.", signin: false, again: true, told: true };
+  }
   const ended = SESSION_ENDED.exec(said);
   if (ended) {
     const why = ended[3]!.toLowerCase();
