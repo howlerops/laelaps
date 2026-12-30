@@ -149,6 +149,19 @@ for (const size of ["wide", "phone"] as const) {
   });
 }
 
+test("Ask Teumi beside a file puts the cursor in the box: what is typed next is the question", async () => {
+  const net = { ...network({ body: { thread_id: null, computer: mac, computers: [mac] } }), [`GET ${HUB}/v1/ideas/id_1/files`]: { body: { files: [filed(1, "plan.pdf", "application/pdf")], deleted: [] } } };
+  const app = await start(net, "wide");
+  await app.waitFor("id:file-ask-idf_1");
+  await app.press("id:file-ask-idf_1");
+  await app.waitFor("id:ask-file-idf_1");
+  // Beside the box, "h" opens the earlier wordings and "t" asks for the microphone.
+  for (const letter of ["h", "t"]) await app.keyboard.press(letter);
+  await app.waitUntil(() => app.value("id:ask-text") === "ht");
+  expect(app.shows("id:idea-wordings-page")).toBe(false);
+  expect(app.shows("id:record-asks")).toBe(false);
+});
+
 test("a question whose answer was lost is sent again as the same one, and its words stay", async () => {
   let down = true;
   const app = await start(

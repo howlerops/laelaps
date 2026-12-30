@@ -103,7 +103,26 @@ test("the words before are deleted: it says so and changes nothing", async () =>
   await app.press("id:last-change-undo");
   await says("The wording before this is deleted, so there is nothing to go back to.");
   await app.press("id:last-change-open");
-  await app.press("id:wording-changes");
   await says("The wording before it is deleted, so what changed can't be shown.");
   expect(all.length).toBe(2);
+});
+
+test("See what changed shows the change at once, in the words the page shows", async () => {
+  const { app, says } = await start([[ADA, "It costs $20."], [TEUMI, "It costs $20.\n\n## From the files\n\n**notes.txt** says:\n\n- Call Bo.\n- Pay 2 * 3 dollars."]]);
+  await app.press("id:last-change-open");
+  await app.waitFor("id:changes");
+  await says("One paragraph unchanged");
+  const words = app.texts().join("|");
+  for (const shown of ["From the files", "notes.txt says:", "• Call Bo.", "• Pay 2 * 3 dollars."]) expect(words).toContain(shown);
+  for (const mark of ["##", "**", "- Call"]) expect(words.includes(mark)).toBe(false);
+  // It is the page as it is now: deleting it isn't offered here.
+  expect(app.shows("id:wording-delete")).toBe(false);
+  await app.press("id:wording-changes");
+  await app.waitFor("id:wording-text");
+});
+
+test("when only the look changed, it says so", async () => {
+  const { app, says } = await start([[ADA, "Call Bo."], [TEUMI, "## Call Bo."]]);
+  await app.press("id:last-change-open");
+  await says("Only how it looks changed.");
 });

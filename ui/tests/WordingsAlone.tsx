@@ -8,6 +8,11 @@ import { LastChange, Wording, Wordings } from "../screens/Wordings";
 function Alone() {
   const idea = signal<Idea | null>(null);
   const shown = signal("");
+  const changes = signal(false);
+  const see = (id: string, what: boolean) => {
+    changes.set(what);
+    shown.set(id);
+  };
   hub.set("https://hub.test");
   session.set({ token: "t", user: { id: "u", display_name: "Ada" }, org: { id: "o", name: "Lab" }, role: "owner" } as never);
   void getIdea("id_1").then((found) => idea.set(found));
@@ -18,12 +23,12 @@ function Alone() {
   return (
     <View class="flex-1 p-4">
       <If when={!!idea()}>
-        <LastChange idea={idea()!} onOpen={(id) => shown.set(id)} onBack={back} />
+        <LastChange idea={idea()!} onOpen={(id) => see(id, false)} onChanges={(id) => see(id, true)} onBack={back} />
         <If when={!shown()}>
-          <Wordings idea={idea()!} onOpen={(id) => shown.set(id)} />
+          <Wordings idea={idea()!} onOpen={(id) => see(id, false)} />
         </If>
         <If when={!!shown()}>
-          <Wording idea={idea()!} id={shown()} writing={false} onBack={back} onDelete={() => {}} />
+          <Wording idea={idea()!} id={shown()} changes={changes()} writing={false} onBack={back} onDelete={() => {}} />
         </If>
       </If>
     </View>

@@ -495,6 +495,9 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
     untracked(() => {
       handed.set(null);
       pressed = goes(now) ? JSON.stringify(now) : "";
+      // The next thing is to type the question, so the cursor is in the box: letters typed beside it are
+      // the page's shortcuts.
+      if ("about" in now || "file" in now) queueMicrotask(() => alive && box?.focus?.());
       if ("about" in now) text.set(`${text().trim() ? `${text().trimEnd()}\n` : ""}About “${now.about}”: `);
       else if ("file" in now) give(now.file);
       else if (nowhere()) {
