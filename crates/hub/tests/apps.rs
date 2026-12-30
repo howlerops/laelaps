@@ -536,14 +536,19 @@ fn an_app_goes_live_on_a_press_and_comes_back_on_another() {
         format!("http://127.0.0.1:{port}/at/our-apps/bars")
     );
     assert_eq!(
-        (&live["state"], &live["version"]),
-        (&json!("live"), &json!(1)),
+        (&live["state"], &live["new_address"], &live["version"]),
+        (&json!("checking"), &json!(true), &json!(1)),
         "{live}"
     );
+    // Two minutes on, the address is new no more, and its page is looked at.
+    let sql = "UPDATE live_releases SET created_at_ms = created_at_ms - 120000";
+    wrangler(&["d1", "execute", "DB", "--command", sql]);
+    let place = format!("{thread}:bars");
+    assert_eq!(shown()["live"][&place]["state"], "live");
 
     // A later version is known as the same app.
     let two = put_view(&thread, 3, "<!doctype html><p>two");
-    assert_eq!(shown()["live"][format!("{thread}:bars")]["view_id"], *one);
+    assert_eq!(shown()["live"][&place]["view_id"], *one);
     assert_eq!(press(&two, yes).status, 409);
     let live = press(&two, json!({ "public": true, "instead_of": 1 }));
     assert_eq!(

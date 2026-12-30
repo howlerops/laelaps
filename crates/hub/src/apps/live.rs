@@ -28,6 +28,10 @@ use crate::threads::ApiError;
 const CUT_OFF_MS: i64 = 5 * 60 * 1000;
 /// From then on the public page is late, and people are told.
 const LATE_MS: i64 = 2 * 60 * 1000;
+/// An address that had nothing on it reaches Cloudflare's machines one by one: on the first real app, Dec 30,
+/// our own look was fine after 20 s, and other people still got "nothing here yet" for 105 s. So "live" is
+/// said of it no sooner.
+const NEW_ADDRESS_MS: i64 = 2 * 60 * 1000;
 /// Most files the public page is checked by.
 const CHECKS: usize = 6;
 const NAME_MAX: usize = 40;
@@ -83,14 +87,15 @@ fn digest(bytes: &[u8]) -> String {
     digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// What the public address has to answer: the front page, and one file of each other type, since a type
-/// that is wrong breaks every file that has it.
+/// What the public address has to answer: the front page, the largest file, which is the program where
+/// there is one, and one file of each other type, since a type that is wrong breaks every file that has it.
 fn checks_of(files: &[Sending]) -> Vec<Value> {
     let mut checks: Vec<Value> = Vec::new();
     let front = files.iter().filter(|file| file.path == "index.html");
     // Pages have more than one address each; the front one is enough.
-    let others = files.iter().filter(|file| !file.path.ends_with(".html"));
-    for file in front.chain(others) {
+    let others = || files.iter().filter(|file| !file.path.ends_with(".html"));
+    let largest = others().max_by_key(|file| file.bytes.len());
+    for file in front.chain(largest).chain(others()) {
         let known = checks.iter().any(|check| check["type"] == *file.kind);
         if !known && checks.len() < CHECKS {
             let path = if file.path == "index.html" {
@@ -197,6 +202,13 @@ fn done(all: &[Release]) -> impl Iterator<Item = &Release> {
     all.iter().filter(took)
 }
 
+/// Until when the address counts as new: from the first change that put something on it, an update
+/// meanwhile or not.
+fn new_until(all: &[Release]) -> i64 {
+    let open = done(all).take_while(|one| one.kind != "off");
+    open.last().map_or(0, |one| one.at_ms + NEW_ADDRESS_MS)
+}
+
 /// What an undo puts there: what was there before what is there now. After an `off` that is the same
 /// files, back on the address.
 fn before(all: &[Release]) -> Option<&Release> {
@@ -220,6 +232,8 @@ fn app_json(app: &App, all: &[Release], now_ms: i64) -> Value {
         Some(_) => "live",
         None => "none",
     };
+    let new_until = new_until(all);
+    let late = |now: &Release| now_ms - now.at_ms.max(new_until) > LATE_MS;
     let brief = |one: &Release| json!({ "version": one.version, "at_ms": one.at_ms });
     json!({
         "id": app.id,
@@ -230,7 +244,8 @@ fn app_json(app: &App, all: &[Release], now_ms: i64) -> Value {
         "view_id": now.and_then(|now| now.view_id.clone()),
         "by": now.and_then(|now| now.by.clone()),
         "at_ms": now.map(|now| now.at_ms),
-        "late": state == "checking" && now.is_some_and(|now| now_ms - now.at_ms > LATE_MS),
+        "new_address": state == "checking" && now_ms < new_until,
+        "late": state == "checking" && now.is_some_and(late),
         "undo": before(all).map(brief),
         "failed": newest.filter(|one| one.state == "failed").map(|one| one.words.clone()),
     })
@@ -383,17 +398,22 @@ async fn settle<H: Host>(
     Ok(())
 }
 
-/// Opens the public address as anybody would; once every check holds, the release is live.
+/// Opens the public address as anybody would; once every check holds, the release is live. At a new
+/// address one good answer says little, so it isn't asked before [`NEW_ADDRESS_MS`].
 async fn look<H: Host>(
     db: &impl Db,
     account: &Account<H>,
     app: &App,
     all: &mut [Release],
+    now_ms: i64,
 ) -> Result<(), ApiError> {
     let number = done(all).next().filter(|one| one.state == "checking");
     let Some(number) = number.map(|one| one.number) else {
         return Ok(());
     };
+    if now_ms < new_until(all) {
+        return Ok(());
+    }
     let Some(one) = all.iter_mut().find(|one| one.number == number) else {
         return Ok(());
     };
@@ -430,7 +450,7 @@ async fn state<H: Host>(
 ) -> Result<Value, ApiError> {
     let mut all = releases(db, &app.id).await?;
     settle(db, account, (org_id, app), &mut all, now_ms).await?;
-    look(db, account, app, &mut all).await?;
+    look(db, account, app, &mut all, now_ms).await?;
     Ok(app_json(app, &all, now_ms))
 }
 

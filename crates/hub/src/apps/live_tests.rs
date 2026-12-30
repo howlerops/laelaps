@@ -335,6 +335,12 @@ impl World {
         .expect("look")
     }
 
+    /// As if all of it was put there some minutes earlier, so that no address is new any more.
+    fn later(&self) {
+        let sql = "UPDATE live_releases SET created_at_ms = created_at_ms - 200000";
+        block_on(self.db.execute(sql, &[])).expect("later");
+    }
+
     fn undo(&self, app: &Value, to: i64, now: i64) -> Result<Value, ApiError> {
         let id = app["id"].as_str().expect("id");
         block_on(live::undo(
@@ -376,8 +382,21 @@ fn an_app_goes_live_as_people_tried_it_and_counts_once_its_page_answers() {
         (&live["state"], &live["version"]),
         (&json!("checking"), &json!(1))
     );
-    assert_eq!(w.look(&one, T0 + 1000)["late"], false);
-    let live = w.look(&one, T0 + 121_000);
+    // The address is new, and one good answer says little about it: nobody asks for two minutes.
+    let live = w.look(&one, T0 + 119_000);
+    assert_eq!(
+        (&live["state"], &live["new_address"], &live["late"]),
+        (&json!("checking"), &json!(true), &json!(false))
+    );
+    assert!(w.cloud().urls.is_empty());
+    for (after, late) in [(120_000, false), (241_000, true)] {
+        let live = w.look(&one, T0 + after);
+        assert_eq!(
+            (&live["state"], &live["new_address"], &live["late"]),
+            (&json!("checking"), &json!(false), &json!(late))
+        );
+    }
+    let live = w.look(&one, T0 + 242_000);
     assert_eq!(
         (&live["state"], &live["undo"]),
         (&json!("live"), &Value::Null)
@@ -391,7 +410,7 @@ fn an_app_goes_live_as_people_tried_it_and_counts_once_its_page_answers() {
         ("application/wasm".to_owned(), b"\0asm".to_vec())
     );
     assert_eq!(files["/my app.js"].0, "text/javascript; charset=utf-8");
-    // The page was opened anew each time, and one file of each type with it.
+    // The page was opened anew each time, and with it the largest file and one of each other type.
     let last: Vec<&str> = cloud.urls[cloud.urls.len() - 3..]
         .iter()
         .map(|url| url.split('?').next().expect("path"))
@@ -415,6 +434,7 @@ fn an_update_keeps_the_address_and_an_undo_brings_the_one_before_back() {
     // Another task, the same app: only what changed is uploaded.
     let two = w.show("ann/bars:dist", "Better bars", "two");
     assert_eq!(w.look(&two, T0)["version"], 1);
+    w.later();
     let live = w.ship(&two, Some(1), T0 + 1).expect("ship");
     assert_eq!(
         (&live["state"], &live["version"]),
@@ -446,11 +466,18 @@ fn an_update_keeps_the_address_and_an_undo_brings_the_one_before_back() {
     let live = w.off(&live, T0 + 5).expect("off");
     assert_eq!((&live["state"], w.front("bars")), (&json!("off"), None));
     assert_eq!(w.off(&live, T0 + 5).unwrap_err().code, "not_live");
+    // The address is new again.
     let live = w.undo(&live, 2, T0 + 6).expect("on");
     assert_eq!(
         (&live["state"], &live["undo"]["version"]),
-        (&json!("live"), &json!(1))
+        (&json!("checking"), &json!(1))
     );
+    // An update meanwhile makes it no older, and no newer.
+    let live = w.undo(&live, 1, T0 + 60_000).expect("undo");
+    assert_eq!(live["state"], "checking");
+    assert_eq!(w.look(&two, T0 + 120_005)["new_address"], true);
+    assert_eq!(w.look(&two, T0 + 120_006)["state"], "live");
+    w.undo(&live, 2, T0 + 120_007).expect("redo");
     assert_eq!(w.front("bars").as_deref(), Some("two"));
     let all = block_on(live::list(&*w.db, &w.account, &w.ann, T0 + 7)).expect("list");
     assert_eq!(all["apps"].as_array().map(Vec::len), Some(1));
@@ -535,8 +562,10 @@ fn the_first_time_takes_a_second_person_where_there_is_one() {
     assert_eq!(w.look(&two, T0), Value::Null);
     assert_eq!(w.ship(&two, None, T0 + 3).expect("ask")["state"], "asked");
     w.ann.user_id = "usr_ann".to_owned();
-    assert_eq!(w.ship(&two, None, T0 + 4).expect("yes")["state"], "live");
+    let live = w.ship(&two, None, T0 + 4).expect("yes");
+    assert_eq!(live["state"], "checking");
     assert_eq!(w.front("bars").as_deref(), Some("two"));
+    w.later();
     // From then on it is public, and each of them updates it.
     assert_eq!(
         w.ship(&one, Some(1), T0 + 5).expect("update")["state"],
@@ -599,9 +628,10 @@ fn what_goes_wrong_on_the_way_leaves_what_was_live() {
     let live = w.ship(&one, None, T0 + 1).expect("ship");
     assert_eq!(
         (&live["state"], &live["failed"]),
-        (&json!("live"), &Value::Null)
+        (&json!("checking"), &Value::Null)
     );
     assert_eq!(live["version"], 1);
+    w.later();
 
     let two = w.show("ann/bars:dist", "Bars", "two");
     fault("versions", Some(500));
@@ -699,7 +729,9 @@ fn an_answer_that_got_lost_is_found_out_and_never_guessed() {
     let w = World::new();
     let one = w.show("ann/bars:dist", "Bars", "one");
     w.cloud().fault = Some(("POST scripts/bars/subdomain", None));
-    assert_eq!(w.ship(&one, None, T0).expect("ship")["state"], "live");
+    let live = w.ship(&one, None, T0).expect("ship");
+    assert_eq!(live["state"], "checking");
+    w.later();
     assert_eq!(both(&w, &one, T0), (json!("live"), Some("one".to_owned())));
 
     // The line is dead from the deploy on: nobody says how it went until it is known.
@@ -730,7 +762,7 @@ fn an_answer_that_got_lost_is_found_out_and_never_guessed() {
     assert_eq!((&off["state"], w.front("bars")), (&json!("off"), None));
     assert_eq!(
         w.ship(&two, None, T0 + 500_002).expect("ship")["state"],
-        "live"
+        "checking"
     );
     assert_eq!(w.front("bars").as_deref(), Some("two"));
 }
@@ -749,6 +781,7 @@ fn a_name_that_somebody_took_meanwhile_is_theirs() {
     let live = w.ship(&one, None, T0).expect("ship");
     assert_eq!(live["url"], "https://bars-2.our-apps.workers.dev");
     assert!(w.cloud().scripts["bars"].versions.is_empty());
+    w.later();
     assert_eq!(w.look(&one, T0)["state"], "live");
 }
 
