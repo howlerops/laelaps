@@ -327,14 +327,25 @@ fn scrub_word(word: &str) -> String {
 }
 
 /// A run of 32 or more letters, digits, `_` or `-` with both letters and digits: an opaque
-/// token or key, whatever its prefix.
+/// token or key, whatever its prefix. Dec 30: unless it is words joined by `-` or `_`, each all
+/// letters or all digits, like the branch `laelaps-no-such-branch-1798647708` ([`mixes_in_a_part`]).
 fn long_opaque(word: &str) -> bool {
     word.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
         .any(|run| {
             run.len() >= 32
                 && run.chars().any(|c| c.is_ascii_digit())
                 && run.chars().any(|c| c.is_ascii_alphabetic())
+                && mixes_in_a_part(run)
         })
+}
+
+/// Whether some part of `run` between separators (`-`, `_`, `.`, `/`, `+`) holds both letters and
+/// digits. A key or token, random or hex, nearly always does; a name made of words and numbers
+/// (a branch, a file, a package and its version) does not, so it is left as it is.
+pub(crate) fn mixes_in_a_part(run: &str) -> bool {
+    run.split(['-', '_', '.', '/', '+']).any(|part| {
+        part.chars().any(|c| c.is_ascii_digit()) && part.chars().any(|c| c.is_ascii_alphabetic())
+    })
 }
 
 fn dir_args(dest: &Path, rest: &[&str]) -> Vec<String> {

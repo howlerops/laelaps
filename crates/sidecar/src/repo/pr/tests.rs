@@ -1241,3 +1241,36 @@ fn a_build_of_an_idea_says_nothing_of_it_in_a_public_repo() {
     assert_eq!(title_for(&t, &p, true), "The secret plan works.");
     assert!(body(&t, &p, true, &[]).contains("I guessed its colours."));
 }
+
+/// Dec 30 live run: the failed clone's reason read "Remote branch [redacted] not found", since
+/// the branch `laelaps-no-such-branch-1798647708` is 33 characters of letters and digits. Words
+/// and numbers joined by `-` stay; keys and tokens, hyphenated or not, are still cut.
+#[test]
+fn a_branch_named_with_words_and_a_number_is_not_taken_for_a_secret() {
+    let reason = failure_reason(
+        "fatal: Remote branch laelaps-no-such-branch-1798647708 not found in upstream origin",
+    );
+    assert_eq!(
+        reason,
+        "fatal: Remote branch laelaps-no-such-branch-1798647708 not found in upstream origin"
+    );
+    for name in [
+        "release_2026_12_30_nightly_build_of_the_app",
+        "feature/add-the-weekly-backup-of-shared-memory-218",
+    ] {
+        assert!(
+            failure_reason(&format!("no branch {name}")).contains(name),
+            "{name}"
+        );
+    }
+    for secret in [
+        "550e8400-e29b-41d4-a716-446655440000-0f3c9a1b".to_owned(),
+        "Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MGFiY2RlZmdo".to_owned(),
+        "aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3zA5bC7d-eF9g".to_owned(),
+        format!("abc-{}", "x9".repeat(16)),
+    ] {
+        let reason = failure_reason(&format!("push refused with {secret}"));
+        assert!(!reason.contains(&secret), "{reason}");
+        assert!(reason.contains("[redacted]"), "{reason}");
+    }
+}
