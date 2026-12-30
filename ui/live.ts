@@ -8,7 +8,9 @@ import { getVersion, listVersions, liveDrafts } from "./ideas";
 import { type Other, SharedPage } from "./sharedPage";
 import { type Change, transform, typed } from "./together";
 
+/** So long before the socket is opened again: longer each time it fails, up to the second. */
 const AGAIN_MS = 1500;
+const AGAIN_MOST_MS = 30_000;
 const PING_MS = 25_000;
 /** A socket that answers no ping for so long is dead, though nobody closed it: a phone that changed networks. */
 const DEAD_MS = 60_000;
@@ -36,6 +38,7 @@ export function livePage(id: string) {
   let kept = false;
   let since = 0;
   let heardAt = 0;
+  let failed = 0;
   const page = new SharedPage(
     (said) => socket?.send(JSON.stringify(said)),
     () => tick.set(untracked(tick) + 1),
@@ -49,7 +52,7 @@ export function livePage(id: string) {
     page.away();
     if (stopped) return;
     if (untracked(state) === "live") state.set("connecting");
-    if (untracked(state) !== "off") retry = setTimeout(() => void open(), AGAIN_MS);
+    if (untracked(state) !== "off") retry = setTimeout(() => void open(), Math.min(AGAIN_MS * 2 ** failed++, AGAIN_MOST_MS));
   };
   const open = async () => {
     if (stopped) return;
@@ -71,6 +74,7 @@ export function livePage(id: string) {
           // A message is missing. Open again and get what was missed.
           return again();
         }
+        if (said.t === "page") failed = 0;
         if (said.t === "page" && !stopped) void first();
       };
       ws.onclose = () => socket === ws && again();
