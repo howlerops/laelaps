@@ -85,6 +85,7 @@ export function LiveApp(props: { newest: AppView; live: Live | null; onChange: (
     if (busy() && (asking()?.step === "ship" || asking()?.step === "undo")) return "Putting it on the internet…";
     if (waits()) return mine() ? "Waiting for the yes of someone else here, since anyone could open it." : `${waits()!.by.name} wants to put version ${waits()!.number} on the internet, ${ago(waits()!.at_ms)}. It takes your yes too, since anyone could open it.`;
     if (live?.state === "sending") return "Putting it on the internet…";
+    if (live?.state === "checking" && live.new_address) return "Sent. The address is new, so it takes about two minutes until it opens for everyone…";
     if (live?.state === "checking") return live.late ? "It was sent, but its page doesn't answer as it should yet. Laelaps keeps looking." : "Sent. Checking that its page opens…";
     if (live?.state === "live") return `Live, put there ${ago(live.at_ms ?? 0)}${live.by ? ` by ${live.by}` : ""}.${isNewest() ? "" : " The version above isn't live yet."}`;
     if (live?.state === "off") return `Taken off the internet ${ago(live.at_ms ?? 0)}.`;

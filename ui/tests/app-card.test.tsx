@@ -58,6 +58,9 @@ test("going live asks first and says who can open it; Not now sends nothing", as
     await app.press("id:live-app-yes");
     await app.waitFor("text:Sent. Checking that its page opens…");
     expect(said(app)).toEqual([["/v1/apps/apv_1/live", { public: true, instead_of: null }]]);
+    // The address had nothing on it: it doesn't open for everyone at once.
+    hub.live = live({ state: "checking", new_address: true });
+    await app.waitFor("text:Sent. The address is new, so it takes about two minutes until it opens for everyone…", { timeout: 6000 });
     // It looks again by itself, until the page answered.
     hub.live = live({});
     await app.waitFor("text:Live, put there just now by Ada.", { timeout: 6000 });
