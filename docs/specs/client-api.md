@@ -1450,7 +1450,7 @@ kept entry that keeping this one would replace, for the person to see first.
 - `DELETE /v1/context/{id}` takes the entry in any state, its earlier wordings and the stored notes
   that told a task about it. Whoever kept it can, and an admin; a suggestion, any member. The words
   a task was already told, or said itself, stay in that task. The database's own point-in-time
-  copies (docs/ops/dr.md) hold them until they run out.
+  copies hold them for up to 30 days, and the weekly copies for up to 8 weeks (docs/ops/dr.md).
 - Every change is audited (`context.create`, `.edit`, `.keep`, `.dismiss`, `.retire`,
   `.erase`), without the words.
 
