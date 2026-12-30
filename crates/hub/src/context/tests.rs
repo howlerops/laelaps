@@ -47,9 +47,10 @@ impl World {
     }
 
     fn keep_new(&self, title: &str, now_ms: i64) -> Value {
-        block_on(self.change(&self.owner, now_ms).create(&map(
-            json!({ "project": REPO, "kind": "decision", "title": title }),
-        )))
+        block_on(self.change(&self.owner, now_ms).create(
+            &map(json!({ "project": REPO, "kind": "decision", "title": title })),
+            None,
+        ))
         .expect("create")
     }
 
@@ -106,10 +107,13 @@ fn it_is_off_without_the_var() {
 #[test]
 fn a_person_keeps_edits_replaces_and_retires() {
     let w = World::new(&[REPO]);
-    let first = block_on(w.change(&w.owner, T0).create(&map(json!({
-        "project": "HowlerOps/Laelaps", "kind": "decision",
-        "title": "  Teumi is\nthe default ", "body": " Others stay. ",
-    }))))
+    let first = block_on(w.change(&w.owner, T0).create(
+        &map(json!({
+            "project": "HowlerOps/Laelaps", "kind": "decision",
+            "title": "  Teumi is\nthe default ", "body": " Others stay. ",
+        })),
+        None,
+    ))
     .expect("create");
     assert_eq!(first["project"], REPO);
     assert_eq!(first["title"], "Teumi is the default");
@@ -133,9 +137,12 @@ fn a_person_keeps_edits_replaces_and_retires() {
     .expect_err("stale");
     assert_eq!(stale.status, 409);
 
-    let second = block_on(w.change(&w.owner, T0 + 3).create(&map(json!({
-        "project": REPO, "kind": "decision", "title": "Codex first", "replaces": id,
-    }))))
+    let second = block_on(w.change(&w.owner, T0 + 3).create(
+        &map(json!({
+            "project": REPO, "kind": "decision", "title": "Codex first", "replaces": id,
+        })),
+        None,
+    ))
     .expect("replace");
     let old = w.list(T0 + 4).into_iter().find(|e| e["id"] == id).unwrap();
     assert_eq!(old["state"], "replaced");
@@ -147,9 +154,12 @@ fn a_person_keeps_edits_replaces_and_retires() {
                 .edit(id, &map(json!({ "title": "x" }))),
         ),
         block_on(w.change(&w.owner, T0 + 5).put_away(id, false)),
-        block_on(w.change(&w.owner, T0 + 5).create(&map(json!({
-            "project": REPO, "kind": "decision", "title": "again", "replaces": id,
-        })))),
+        block_on(w.change(&w.owner, T0 + 5).create(
+            &map(json!({
+                "project": REPO, "kind": "decision", "title": "again", "replaces": id,
+            })),
+            None,
+        )),
     ] {
         assert_eq!(result.expect_err("over").status, 409);
     }
@@ -163,11 +173,167 @@ fn a_person_keeps_edits_replaces_and_retires() {
     );
 }
 
+fn earlier_of(w: &World, id: &str) -> Vec<Value> {
+    block_on(earlier(&w.db, &w.owner, id)).expect("earlier")["wordings"]
+        .as_array()
+        .expect("wordings")
+        .clone()
+}
+
+#[test]
+fn every_wording_stays_with_who_changed_it() {
+    let w = World::new(&[REPO]);
+    let kept = w.keep_new("One price table", T0);
+    let id = kept["id"].as_str().unwrap();
+    assert_eq!(kept["earlier"], 0);
+    let edit = |title: &str, body: &str, at: i64| {
+        block_on(
+            w.change(&w.owner, at)
+                .edit(id, &map(json!({ "title": title, "body": body }))),
+        )
+        .expect("edit")
+    };
+    edit("One price table", "The invoice reads it.", T0 + 1);
+    let now = edit("Two price tables", "The invoice reads it.", T0 + 2);
+    assert_eq!(now["earlier"], 2);
+    let had = earlier_of(&w, id);
+    let words: Vec<_> = had
+        .iter()
+        .map(|e| {
+            (
+                &e["version"],
+                e["title"].as_str().unwrap(),
+                e["body"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        words,
+        [
+            (&json!(2), "One price table", "The invoice reads it."),
+            (&json!(1), "One price table", ""),
+        ]
+    );
+    assert_eq!(had[0]["changed_by"]["name"], "Owner usr_1");
+    assert_eq!(had[0]["changed_at_ms"], T0 + 2);
+
+    // The same words again, and a retire, leave no wording behind; going back to an old one does.
+    edit("Two price tables", "The invoice reads it.", T0 + 3);
+    assert_eq!(earlier_of(&w, id).len(), 2);
+    edit("One price table", "", T0 + 4);
+    assert_eq!(earlier_of(&w, id)[0]["title"], "Two price tables");
+    block_on(w.change(&w.owner, T0 + 5).put_away(id, false)).expect("retire");
+    assert_eq!(earlier_of(&w, id).len(), 3);
+
+    // An agent's words stay too when a person changes them on keeping.
+    w.attach("th_1", T0);
+    w.suggest(
+        &block(json!([{ "kind": "plan", "title": "Its words" }])),
+        T0,
+    );
+    let suggested = w
+        .list(T0)
+        .into_iter()
+        .find(|e| e["state"] == "suggested")
+        .unwrap();
+    let id = suggested["id"].as_str().unwrap();
+    block_on(
+        w.change(&w.owner, T0 + 6)
+            .keep(id, &map(json!({ "title": "Our words" }))),
+    )
+    .expect("keep");
+    assert_eq!(earlier_of(&w, id)[0]["title"], "Its words");
+
+    let other = seed_org(&w.db, "org_2", "usr_2");
+    assert_eq!(
+        block_on(earlier(&w.db, &other, id))
+            .expect_err("another org")
+            .status,
+        404
+    );
+}
+
+#[test]
+fn a_save_sent_twice_is_one_entry() {
+    let w = World::new(&[REPO]);
+    let old = w.keep_new("Old", T0);
+    let body = map(json!({ "project": REPO, "title": "New", "replaces": old["id"] }));
+    let save = |key| block_on(w.change(&w.owner, T0 + 1).create(&body, key));
+    let first = save(Some("idk_1")).expect("first");
+    // The second answers the first's entry, although what it replaces is over by now.
+    assert_eq!(save(Some("idk_1")).expect("again")["id"], first["id"]);
+    assert_eq!(save(Some("idk_2")).expect_err("a new save").status, 409);
+    assert_eq!(save(Some("not a key")).expect_err("bad").status, 400);
+    assert_eq!(w.list(T0 + 2).len(), 2);
+}
+
+#[test]
+fn a_replacement_and_what_it_replaces_change_in_one_statement() {
+    let w = World::new(&[REPO]);
+    let old = w.keep_new("Old", T0);
+    // Straight to the table, as if the Worker stopped right after its first write.
+    w.db.exec(&format!(
+        "INSERT INTO context_entries (id, org_id, project, kind, state, title, user_id, replaces, \
+         created_at_ms, updated_at_ms) \
+         VALUES ('ctx_new', 'org_1', '{REPO}', 'decision', 'kept', 'New', 'usr_1', '{}', 1, 1)",
+        old["id"].as_str().unwrap()
+    ));
+    let now = w
+        .list(T0)
+        .into_iter()
+        .find(|e| e["id"] == old["id"])
+        .unwrap();
+    assert_eq!(now["state"], "replaced");
+    assert_eq!(now["replaced_by"], "ctx_new");
+}
+
+#[test]
+fn an_entry_deleted_for_good_leaves_no_words() {
+    let w = World::new(&[REPO]);
+    let member = Principal {
+        user_id: "usr_9".into(),
+        role: Role::Member,
+        ..w.owner.clone()
+    };
+    let kept = w.keep_new("A private name", T0);
+    let other = w.keep_new("Stays", T0);
+    let id = kept["id"].as_str().unwrap();
+    block_on(
+        w.change(&w.owner, T0 + 1)
+            .edit(id, &map(json!({ "title": "A name" }))),
+    )
+    .expect("edit");
+    w.attach("th_1", T0 + 2);
+    assert_eq!(
+        block_on(w.change(&member, T0 + 3).erase(id))
+            .expect_err("not theirs")
+            .status,
+        403
+    );
+    block_on(w.change(&w.owner, T0 + 3).erase(id)).expect("erase");
+    for table in ["context_words", "context_notes"] {
+        assert_eq!(
+            w.db.count(&format!("SELECT COUNT(*) AS n FROM {table}")),
+            0,
+            "{table}"
+        );
+    }
+    let left = w.list(T0 + 4);
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0]["id"], other["id"]);
+    assert_eq!(
+        block_on(w.change(&w.owner, T0 + 5).erase(id))
+            .expect_err("gone")
+            .status,
+        404
+    );
+}
+
 #[test]
 fn bad_words_and_projects_are_refused() {
     let w = World::new(&[REPO]);
     let create = |body: Value| {
-        block_on(w.change(&w.owner, T0).create(&map(body)))
+        block_on(w.change(&w.owner, T0).create(&map(body), None))
             .expect_err("refused")
             .status
     };
@@ -216,7 +382,7 @@ fn a_viewer_reads_and_another_org_sees_nothing() {
         block_on(of_thread(&w.db, &other, "th_1", T0)),
         block_on(
             w.change(&other, T0)
-                .create(&map(json!({ "thread_id": "th_1", "title": "x" }))),
+                .create(&map(json!({ "thread_id": "th_1", "title": "x" })), None),
         ),
     ];
     for result in missing {
@@ -272,9 +438,12 @@ fn ideas_retired_and_suggested_entries_stay_out_of_the_note() {
             .put_away(gone["id"].as_str().unwrap(), false),
     )
     .unwrap();
-    block_on(w.change(&w.owner, T0).create(&map(json!({
-        "project": REPO, "kind": "idea", "title": "Someday",
-    }))))
+    block_on(w.change(&w.owner, T0).create(
+        &map(json!({
+            "project": REPO, "kind": "idea", "title": "Someday",
+        })),
+        None,
+    ))
     .unwrap();
     w.attach("th_1", T0);
     w.suggest(
@@ -414,9 +583,12 @@ fn a_thread_with_no_note_suggests_nothing() {
 #[test]
 fn a_message_is_kept_on_its_threads_first_repo() {
     let w = World::new(&["Howlerops/teumi", REPO]);
-    let entry = block_on(w.change(&w.owner, T0).create(&map(json!({
-        "thread_id": "th_1", "message_id": "msg_2", "title": "Kept from a message",
-    }))))
+    let entry = block_on(w.change(&w.owner, T0).create(
+        &map(json!({
+            "thread_id": "th_1", "message_id": "msg_2", "title": "Kept from a message",
+        })),
+        None,
+    ))
     .expect("create");
     assert_eq!(entry["project"], "howlerops/teumi");
     assert_eq!(entry["kind"], "decision");
@@ -428,9 +600,12 @@ fn a_search_finds_kept_entries_of_the_threads_repos_only() {
     let w = World::new(&[REPO]);
     w.keep_new("Teumi is the default", T0);
     let kept = |project: &str, kind: &str, title: &str, body: &str, at: i64| {
-        block_on(w.change(&w.owner, at).create(&map(json!({
-            "project": project, "kind": kind, "title": title, "body": body,
-        }))))
+        block_on(w.change(&w.owner, at).create(
+            &map(json!({
+                "project": project, "kind": kind, "title": title, "body": body,
+            })),
+            None,
+        ))
         .expect("create")
     };
     kept(

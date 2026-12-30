@@ -17,7 +17,7 @@ import { attachments } from "../attachments";
 import { enqueue, flushOutbox, outbox, removeEntry, retryEntry } from "../outbox";
 import { apply, changedFiles, ciAllowNote, ciRefused, empty, type Envelope, type Failure, failureOf, type Item, notPushed, pendingTasks, PUSH_AGAIN, stepWords, type Transcript as Model } from "../transcript";
 import { answered, cloud, computer, go, isAdmin, isCloudId, machineName, machineOf, refresh, refreshCloud, threads, workspaceOf } from "../store";
-import { contextOn, createEntry, wordsFrom } from "../context";
+import { contextOn, entrySaver, wordsFrom } from "../context";
 import { Answers } from "./Answers";
 import { Approval, detailOf } from "./Approval";
 import { type Draft, Editor, StartedWith, taskContext, TaskSuggestions } from "./Context";
@@ -549,14 +549,16 @@ export function Session(props: { id: string }) {
     ran = busy;
   });
   cleanup(() => clearTimeout(again));
-  const keepMessage = (item: Item) =>
+  const keepMessage = (item: Item) => {
+    const save = entrySaver();
     drafting.set({
       title: "Keep this",
       action: "Keep",
       words: wordsFrom(item.text ?? ""),
-      save: (words) => createEntry({ ...words, thread_id: props.id, message_id: item.key }),
+      save: (words) => save({ ...words, thread_id: props.id, message_id: item.key }),
       done: "Kept",
     });
+  };
   const canKeep = () => contextOn() === true && (context.data()?.projects ?? []).length > 0;
 
   const panel = () => roomForPanel() && sidePanel();
