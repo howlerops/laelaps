@@ -199,6 +199,10 @@ pub struct CreateThreadBody {
     pub workspace: Workspace,
     #[serde(default)]
     pub permission_mode: Option<String>,
+    /// The model the thread starts with (APP-007), as if somebody had picked it (§5.5a). An agent that
+    /// has no model of that name keeps its own.
+    #[serde(default)]
+    pub model: Option<String>,
     #[serde(default)]
     pub title: Option<String>,
     #[serde(default)]
@@ -1213,6 +1217,15 @@ impl<S: ThreadStore> ThreadCore<S> {
             self.store
                 .put_meta(CONTEXT_META, &json!({ "waiting": note }))?;
         }
+        if let Some(model) = body.model {
+            self.keep_pick(&SessionBody {
+                mode_id: None,
+                config: Some(SessionConfigBody {
+                    id: "model".to_owned(),
+                    value: json!(model),
+                }),
+            })?;
+        }
 
         let Some((task_id, message_id, parts)) = prompt else {
             return Ok(Reply::new(
@@ -1249,6 +1262,7 @@ impl<S: ThreadStore> ThreadCore<S> {
         };
         self.store
             .queue_command(idempotency_key, &format_timestamp(now_ms), &command)?;
+        self.pick_again(now_ms)?;
         Ok(Reply::new(
             201,
             json!({ "thread_id": self.thread_id, "task_id": task_id, "status": "started" }),

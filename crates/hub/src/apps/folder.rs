@@ -116,7 +116,8 @@ fn listed(line: &str) -> Option<(usize, &str)> {
 /// Reads the app in `folder`, which has to be inside `root`.
 pub async fn read(shell: &impl Shell, folder: &str, root: &str) -> Result<App, ApiError> {
     let folder = placed(folder, root)?;
-    let most = (FILES_MAX + 1).to_string();
+    // Each file may have two packed twins, which don't count.
+    let most = (3 * FILES_MAX + 1).to_string();
     let (code, list) = shell.run(LIST, &[&folder, root, &most]).await?;
     match code {
         0 => {}
@@ -147,6 +148,12 @@ pub async fn read(shell: &impl Shell, folder: &str, root: &str) -> Result<App, A
              writes to"
         )));
     }
+    // What a build packs for a server of its own (`app.js.br` beside `app.js`): nobody here asks for it.
+    let paths: std::collections::HashSet<&str> = all.iter().map(|(_, path)| *path).collect();
+    all.retain(|(_, path)| {
+        let whole = path.strip_suffix(".br").or(path.strip_suffix(".gz"));
+        whole.is_none_or(|whole| !paths.contains(whole))
+    });
     if all.len() > FILES_MAX {
         return Err(refuse(format!(
             "it has more than {FILES_MAX} files. Give the folder of the built app, not of its source"
