@@ -46,6 +46,17 @@ check_pins() {
   grep -q 'NSH_SHA256}  ' "$dockerfile" || fail "the Dockerfile must check nsh's tarball against NSH_SHA256"
   grep -q 'NSH_WEB_SHA256}  ' "$dockerfile" || fail "the Dockerfile must check nsh's web runtime against NSH_WEB_SHA256"
   grep -q 'releases/download/v${NSH_VERSION}' "$dockerfile" || fail "nsh must come from its pinned release"
+  local pin
+  for pin in WASM_BINDGEN WORKER_BUILD ESBUILD; do
+    [[ "$(arg ${pin}_VERSION)" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+      || fail "${pin}_VERSION must be an exact version, got '$(arg ${pin}_VERSION)'"
+    [[ "$(arg ${pin}_SHA256)" =~ ^[0-9a-f]{64}$ ]] || fail "${pin}_SHA256 is not a sha256"
+    grep -q "${pin}_SHA256}  " "$dockerfile" || fail "the Dockerfile must check ${pin}_SHA256"
+  done
+  grep -q 'cargo install --locked' "$dockerfile" || fail "worker-build must build with its own Cargo.lock"
+  [[ -f "$here/checks/worker-check/Cargo.lock" ]] || fail "no checks/worker-check/Cargo.lock"
+  grep -q "^version = \"$(arg WASM_BINDGEN_VERSION)\"" <(grep -A1 '^name = "wasm-bindgen"$' "$here/checks/worker-check/Cargo.lock") \
+    || fail "checks/worker-check must lock wasm-bindgen $(arg WASM_BINDGEN_VERSION), the image's"
   grep -q '"@openai/codex": "[0-9]*\.[0-9]*\.[0-9]*"' "$here/adapters/package.json" \
     || fail "adapters/package.json must pin @openai/codex to an exact version"
   grep -q 'sha256sum -c' "$dockerfile" || fail "the Dockerfile does not check sha256 sums"
@@ -76,6 +87,7 @@ Workspace image build plan
   adapters:  npm ci --ignore-scripts from adapters/package-lock.json (claude-agent-acp, codex-acp, omp, codex)
   claude:    Claude Code $(arg CLAUDE_CODE_VERSION) linux-x64, manifest signed by $(arg CLAUDE_CODE_KEY_FINGERPRINT), sha256 from the manifest
   teumi:     Teumi $(arg TEUMI_VERSION) x86_64-unknown-linux-gnu, the teumi binary only (sha256 $(arg TEUMI_SHA256))
+  rust apps: wasm-bindgen $(arg WASM_BINDGEN_VERSION), worker-build $(arg WORKER_BUILD_VERSION) (crates.io), esbuild $(arg ESBUILD_VERSION)
   nsh:       nsh $(arg NSH_VERSION) linux-x86_64 (sha256 $(arg NSH_SHA256)) and its web runtime (sha256 $(arg NSH_WEB_SHA256))
   sm:        bin/sm (x86_64-unknown-linux-musl, built in CI, sha256 passed as SM_SHA256)
   users:     runner (owns /home/runner/.sm, 0700), harness (owns /workspace and /home/harness/{.claude,.codex,.omp,.teumi,.config/teumi}, 0700)
@@ -121,6 +133,34 @@ case "${1:-}" in
       cd check-app && nsh package --target web
       find . -name index.html | grep -q .
     ' || fail "nsh must make and package a web app with no network (Dec 30)"
+    # A Worker with a Rust server (Dec 30): its crates are fetched first, as a task fetches them from
+    # crates.io; then it builds with no network at all, so nothing comes from GitHub or npm. The
+    # same app locked to another wasm-bindgen must fail and name the version.
+    wc="$(mktemp -d)"
+    cp -r "$here/checks/worker-check" "$wc/ok"
+    cp -r "$here/checks/worker-check" "$wc/other"
+    chmod -R a+rwX "$wc"
+    docker run --rm --user harness -e HOME=/tmp -e CARGO_HOME=/w/cargo -v "$wc:/w" --entrypoint sh "$tag" -c '
+      set -eu
+      cd /w/ok && cargo fetch --locked
+      cd /w/other && sed -i "s/^wasm-bindgen = .*/wasm-bindgen = \"=0.2.131\"/" Cargo.toml \
+        && rm Cargo.lock && cargo generate-lockfile -q && cargo fetch --locked
+    ' || fail "the worker check could not fetch its crates"
+    docker run --rm --user harness -e HOME=/tmp -e CARGO_HOME=/w/cargo -e CARGO_NET_OFFLINE=true \
+      --network none -v "$wc:/w" --entrypoint sh "$tag" -c '
+      set -eu
+      cd /w/ok && worker-build --release
+      test -s build/index.js && ls build
+    ' || fail "worker-build must build a Rust Worker with no network (Dec 30)"
+    if out="$(docker run --rm --user harness -e HOME=/tmp -e CARGO_HOME=/w/cargo -e CARGO_NET_OFFLINE=true \
+      --network none -v "$wc:/w" --entrypoint sh "$tag" -c 'cd /w/other && worker-build --release' 2>&1)"; then
+      fail "a Worker locked to wasm-bindgen 0.2.131 must not build with the image's $(arg WASM_BINDGEN_VERSION)"
+    fi
+    printf '%s\n' "$out" | tail -n 15
+    printf '%s\n' "$out" | grep -q '0\.2\.131' \
+      || fail "the wasm-bindgen mismatch must name the version the app asks for"
+    docker run --rm --user root -v "$wc:/w" --entrypoint sh "$tag" -c 'rm -rf /w/*'
+    rm -rf "$wc"
     for dir in .codex .omp .teumi .config/teumi; do
       docker run --rm --user root --entrypoint stat "$tag" -c '%U %a' "/home/harness/$dir" | grep -qx 'harness 700' \
         || fail "/home/harness/$dir must be owned by harness, mode 700 (M4-009a)"
