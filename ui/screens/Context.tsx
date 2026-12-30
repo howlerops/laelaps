@@ -20,7 +20,7 @@ import {
   kindLabel,
   listEntries,
   retireEntry,
-  saver,
+  entrySaver,
   stillTrue,
   type ThreadContext,
   threadContext,
@@ -311,7 +311,7 @@ export function Context() {
   const over = () => entries().filter((e) => e.project === picked() && (e.state === "replaced" || e.state === "retired"));
 
   const add = (into?: string, old?: Entry) => {
-    const save = saver();
+    const save = entrySaver();
     draft.set({
       title: old ? "Replace this" : "Add to context",
       action: old ? "Replace" : "Keep",

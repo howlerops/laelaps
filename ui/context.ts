@@ -65,7 +65,7 @@ export const threadContext = (threadId: string) => request<ThreadContext>("GET",
 type NewEntry = Words & { project?: string; thread_id?: string; message_id?: string; replaces?: string };
 /** Saves new entries for one form. The same words sent again (no answer came the first time) carry
  * the same key, so the hub keeps them once. */
-export function saver(): (body: NewEntry) => Promise<Entry> {
+export function entrySaver(): (body: NewEntry) => Promise<Entry> {
   let last = "";
   let key = "";
   return (body) => {

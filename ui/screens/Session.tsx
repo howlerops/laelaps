@@ -17,7 +17,7 @@ import { attachments } from "../attachments";
 import { enqueue, flushOutbox, outbox, removeEntry, retryEntry } from "../outbox";
 import { apply, changedFiles, ciAllowNote, ciRefused, empty, type Envelope, failureOf, type Item, notPushed, pendingTasks, PUSH_AGAIN, stepWords, type Transcript as Model } from "../transcript";
 import { answered, cloud, go, isAdmin, isCloudId, machineName, machineOf, refresh, refreshCloud, threads, workspaceOf } from "../store";
-import { contextOn, saver, wordsFrom } from "../context";
+import { contextOn, entrySaver, wordsFrom } from "../context";
 import { Answers } from "./Answers";
 import { Approval, detailOf } from "./Approval";
 import { type Draft, Editor, StartedWith, taskContext, TaskSuggestions } from "./Context";
@@ -495,7 +495,7 @@ export function Session(props: { id: string }) {
   });
   cleanup(() => clearTimeout(again));
   const keepMessage = (item: Item) => {
-    const save = saver();
+    const save = entrySaver();
     drafting.set({
       title: "Keep this",
       action: "Keep",
