@@ -744,6 +744,80 @@ fn a_wake_gives_a_new_credential_and_keeps_the_resume_token() {
     assert!(!json!(audit).to_string().contains(&second));
 }
 
+/// Dec 29, sorting-visualizer: a workspace given a sign-in (`login_from`) wakes with its source,
+/// so a lost container's missing sign-in is copied again; a source that is gone is said so.
+fn with_login_from(db: &Fake, source_owner: &str, source_status: &str) {
+    block_on(async {
+        db.execute(
+            "INSERT INTO workspaces (id, org_id, name, kind, owner_user_id, login_from) VALUES \
+             ('ws_1', 'org_acme', 'copy', 'cloud', 'u_ann', 'ws_src')",
+            &[],
+        )
+        .await
+        .unwrap();
+        db.execute(
+            "INSERT INTO workspaces (id, org_id, name, kind, owner_user_id, status) VALUES \
+             ('ws_src', 'org_acme', 'source', 'cloud', ?, ?)",
+            &[source_owner.into(), source_status.into()],
+        )
+        .await
+        .unwrap();
+    });
+}
+
+#[test]
+fn a_wake_copies_a_lost_sign_in_again_from_the_same_source_and_owner() {
+    let db = seeded();
+    with_login_from(&db, "u_ann", "active");
+    let machines = Machines::default();
+    let ws = workspace();
+    start(&db, &machines, &ws, None);
+    ws.inner.sleep();
+    ws.inner.lose_login();
+    let woken = wake(&db, &machines, &ws, NOW + 60_000).expect("wake");
+    assert_eq!(
+        ws.inner.woke_login(),
+        Some((Some("org_acme:ws_src".to_owned()), false, false))
+    );
+    assert_eq!(woken.wake["login"], json!("copied"));
+    // The next wake finds it there and leaves it alone.
+    ws.inner.sleep();
+    let again = wake(&db, &machines, &ws, NOW + 120_000).expect("wake");
+    assert_eq!(again.wake["login"], json!("kept"));
+}
+
+#[test]
+fn a_wake_whose_sign_in_source_is_gone_or_someone_elses_says_it_is_lost() {
+    for (owner, status) in [("u_ann", "archived"), ("u_bob", "active")] {
+        let db = seeded();
+        with_login_from(&db, owner, status);
+        let machines = Machines::default();
+        let ws = workspace();
+        start(&db, &machines, &ws, None);
+        ws.inner.sleep();
+        ws.inner.lose_login();
+        let woken = wake(&db, &machines, &ws, NOW + 60_000).expect("wake");
+        assert_eq!(
+            ws.inner.woke_login(),
+            Some((None, false, true)),
+            "{owner} {status}"
+        );
+        assert_eq!(woken.wake["login"], json!("missing"));
+    }
+}
+
+#[test]
+fn a_wake_of_a_workspace_given_no_sign_in_says_nothing_of_one() {
+    let db = seeded();
+    let machines = Machines::default();
+    let ws = workspace();
+    start(&db, &machines, &ws, None);
+    ws.inner.sleep();
+    let woken = wake(&db, &machines, &ws, NOW + 60_000).expect("wake");
+    assert_eq!(ws.inner.woke_login(), None);
+    assert!(woken.wake.get("login").is_none());
+}
+
 #[test]
 fn a_fresh_start_forgets_the_resume_token() {
     let db = seeded();
