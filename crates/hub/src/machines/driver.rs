@@ -1339,13 +1339,51 @@ where
         ack_at_host(host, &acks).await;
     }
     for row in fx.expired {
-        expire_task(core, host, &row, now_ms).await;
+        fail_row(
+            core,
+            host,
+            &row,
+            "expired",
+            "the command waited 7 days for its machine and expired",
+            now_ms,
+        )
+        .await;
+    }
+    if let Some((reason, rows)) = fx.unwoken {
+        for row in rows {
+            fail_row(core, host, &row, "wake_failed", &reason, now_ms).await;
+        }
     }
     Ok(())
 }
 
-async fn expire_task<S, H>(core: &Core<S>, host: &H, row: &OutboxRow, now_ms: u64)
+/// The workspace of this sandbox machine could not be woken (Dec 30): the tasks that wait for
+/// its runner end with `reason` (`MachineCore::fail_unwoken`). A runner that came back in the
+/// meantime changes nothing.
+pub async fn wake_failed<S, H>(
+    core: &Core<S>,
+    host: &H,
+    reason: &str,
+    now_ms: u64,
+    emit: &mut impl FnMut(Out),
+) -> StoreResult<()>
 where
+    S: MachineStore,
+    H: ThreadHost,
+{
+    let fx = core.borrow_mut().fail_unwoken(reason, now_ms)?;
+    apply(core, host, fx, now_ms, emit).await
+}
+
+/// Fails the task of a command that left the queue undelivered.
+async fn fail_row<S, H>(
+    core: &Core<S>,
+    host: &H,
+    row: &OutboxRow,
+    code: &str,
+    message: &str,
+    now_ms: u64,
+) where
     S: MachineStore,
     H: ThreadHost,
 {
@@ -1359,15 +1397,7 @@ where
         state: super::store::ForwardState::Expired,
         updated_ms: now_ms,
     };
-    let _ = fail_task(
-        core,
-        host,
-        &record,
-        "expired",
-        "the command waited 7 days for its machine and expired",
-        now_ms,
-    )
-    .await;
+    let _ = fail_task(core, host, &record, code, message, now_ms).await;
 }
 
 async fn ack_at_host<H: ThreadHost>(host: &H, acks: &ThreadAcks) {
