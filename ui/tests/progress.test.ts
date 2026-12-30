@@ -46,7 +46,11 @@ test("a follow-up to a sleeping task names the wake, not Done, and is late after
 
 test("then connecting, then starting the agent", () => {
   const t = followUp();
-  expect(currentStep(base({ transcript: t, online: false }))?.key).toBe("connecting");
+  // A copy that sleeps is "running" too, with its computer away: that is a wake, with a wake's time.
+  const wakes = (now: number) => currentStep(base({ now, transcript: t, online: false }));
+  expect(wakes(T0 + 40_000)).toMatchObject({ key: "waking", late: false });
+  expect(wakes(T0 + 61_000)).toMatchObject({ key: "waking", late: true, retry: "wake" });
+  expect(currentStep(base({ transcript: t, online: false, inCloud: false }))?.key).toBe("connecting");
   expect(currentStep(base({ transcript: t }))?.text).toBe("Starting Teumi");
   // Late, it says what is most often wrong, and offers the page the sign-in is on.
   const late = currentStep(base({ now: T0 + 91_000, transcript: t }));

@@ -1,6 +1,6 @@
 // Ported from web/tests/transcript.spec.js and composer.spec.js: events stream into the transcript
 // over the subscription; a prompt from the composer is sent with an idempotency key.
-import { open, test } from "nsh/test";
+import { expect, open, test } from "nsh/test";
 import { addHostedThread, appendEvent, example, machine as sharedMachine, sendPrompt, session, storage, tall, unique } from "./hubapi";
 
 const APP = "../App.tsx";
@@ -57,8 +57,11 @@ test("a prompt from the composer reaches the thread and shows in the transcript"
   const text = unique("hello from the app");
   await app.type("id:composer", text);
   await app.press("id:send");
-  await app.waitFor("text:/^(Sent\\.|Queued)/", { timeout: 15000 });
   await app.waitFor(`label:You: ${text}`, { timeout: 15000 });
+  // It stands there once, and nothing under it says that it is still on its way.
+  await app.waitFor("text:/^(Sending…|Sent\\.)$/", { state: "gone", timeout: 15000 });
+  await app.waitFor(`label:Waiting to send: ${text}`, { state: "gone", timeout: 15000 });
+  expect((await app.texts()).filter((shown) => shown === text).length).toBe(1);
 });
 
 test("an empty message is not sent", async () => {
