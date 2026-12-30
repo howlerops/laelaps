@@ -39,6 +39,13 @@ check_pins() {
     || fail "TEUMI_VERSION must be an exact version, got '$(arg TEUMI_VERSION)'"
   [[ "$(arg TEUMI_SHA256)" =~ ^[0-9a-f]{64}$ ]] || fail "TEUMI_SHA256 is not a sha256"
   grep -q 'TEUMI_SHA256}  ' "$dockerfile" || fail "the Dockerfile must check Teumi's tarball against TEUMI_SHA256"
+  [[ "$(arg NSH_VERSION)" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+    || fail "NSH_VERSION must be an exact version, got '$(arg NSH_VERSION)'"
+  [[ "$(arg NSH_SHA256)" =~ ^[0-9a-f]{64}$ ]] || fail "NSH_SHA256 is not a sha256"
+  [[ "$(arg NSH_WEB_SHA256)" =~ ^[0-9a-f]{64}$ ]] || fail "NSH_WEB_SHA256 is not a sha256"
+  grep -q 'NSH_SHA256}  ' "$dockerfile" || fail "the Dockerfile must check nsh's tarball against NSH_SHA256"
+  grep -q 'NSH_WEB_SHA256}  ' "$dockerfile" || fail "the Dockerfile must check nsh's web runtime against NSH_WEB_SHA256"
+  grep -q 'releases/download/v${NSH_VERSION}' "$dockerfile" || fail "nsh must come from its pinned release"
   grep -q '"@openai/codex": "[0-9]*\.[0-9]*\.[0-9]*"' "$here/adapters/package.json" \
     || fail "adapters/package.json must pin @openai/codex to an exact version"
   grep -q 'sha256sum -c' "$dockerfile" || fail "the Dockerfile does not check sha256 sums"
@@ -69,6 +76,7 @@ Workspace image build plan
   adapters:  npm ci --ignore-scripts from adapters/package-lock.json (claude-agent-acp, codex-acp, omp, codex)
   claude:    Claude Code $(arg CLAUDE_CODE_VERSION) linux-x64, manifest signed by $(arg CLAUDE_CODE_KEY_FINGERPRINT), sha256 from the manifest
   teumi:     Teumi $(arg TEUMI_VERSION) x86_64-unknown-linux-gnu, the teumi binary only (sha256 $(arg TEUMI_SHA256))
+  nsh:       nsh $(arg NSH_VERSION) linux-x86_64 (sha256 $(arg NSH_SHA256)) and its web runtime (sha256 $(arg NSH_WEB_SHA256))
   sm:        bin/sm (x86_64-unknown-linux-musl, built in CI, sha256 passed as SM_SHA256)
   users:     runner (owns /home/runner/.sm, 0700), harness (owns /workspace and /home/harness/{.claude,.codex,.omp,.teumi,.config/teumi}, 0700)
   cmd:       sm --host sandbox
@@ -105,6 +113,14 @@ case "${1:-}" in
     docker run --rm --user harness -e HOME=/tmp -e CODEX_HOME=/tmp/codex --entrypoint codex "$tag" --version
     docker run --rm --user harness -e HOME=/tmp --entrypoint teumi "$tag" --version
     docker run --rm --user harness -e HOME=/tmp --entrypoint omp "$tag" --version
+    # nsh (Dec 30): a small web app is made and packaged with no network at all, as in a cloud task.
+    docker run --rm --user harness -e HOME=/tmp --network none --entrypoint sh "$tag" -c '
+      set -eu
+      nsh --version
+      cd /tmp && nsh init check-app --template ts
+      cd check-app && nsh package --target web
+      find . -name index.html | grep -q .
+    ' || fail "nsh must make and package a web app with no network (Dec 30)"
     for dir in .codex .omp .teumi .config/teumi; do
       docker run --rm --user root --entrypoint stat "$tag" -c '%U %a' "/home/harness/$dir" | grep -qx 'harness 700' \
         || fail "/home/harness/$dir must be owned by harness, mode 700 (M4-009a)"
