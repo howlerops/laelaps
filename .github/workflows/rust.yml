@@ -46,6 +46,8 @@ jobs:
         run: cargo build -p sketch-worker --target wasm32-unknown-unknown
       - name: Desk and app Workers build for wasm32 (APP-003)
         run: cargo build -p desk-worker --target wasm32-unknown-unknown && cargo build -p app-worker --target wasm32-unknown-unknown
+      - name: A copy of shared context restores (scripts/context_backup.py, CTX-005)
+        run: python3 scripts/context_backup_test.py
       - name: No tokio runtime in the hub
         run: bash scripts/check-no-tokio-runtime.sh hub && bash scripts/check-no-tokio-runtime.sh flows-worker && bash scripts/check-no-tokio-runtime.sh a2a-worker && bash scripts/check-no-tokio-runtime.sh desk-worker
 

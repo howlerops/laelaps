@@ -1835,6 +1835,65 @@ fn a_snapshot_push_withdraws_a_command_that_never_went_out() {
     assert_eq!(world.core.borrow().store().outbox_len(), 1);
 }
 
+/// Dec 30 (sorting-visualizer): a message the runner took and never answered, stopped by the
+/// person, came back on the next resumed stream and ran. Its resend is a cancel of that task
+/// now, the next message after it runs, and a cancel never reaches a newer task.
+#[test]
+fn a_stopped_tasks_command_on_the_wire_is_resent_as_a_cancel_of_that_task() {
+    let world = new_world();
+    let mut runner = Runner::new();
+    let conn = world.connect(&mut runner, NOW);
+    world.push(&mut runner, vec![prompt(1)], true, NOW);
+    assert_eq!(runner.seen_down, [1]);
+    // The runner read it but never answered (its session died). The person stops the task: the
+    // Thread DO takes the prompt back, but it is on the wire, so it stays.
+    world.push(&mut runner, vec![], true, NOW + 1);
+    assert_eq!(world.core.borrow().store().outbox_len(), 1);
+    world.drop_socket(conn, false, NOW + 2);
+
+    // The wake resumes the stream from the runner's kept state: nothing of it was processed.
+    let mut woken = Runner::new();
+    woken.token = runner.token.clone();
+    let conn = world.connect(&mut woken, NOW + 10);
+    assert_eq!(woken.welcome.map(|w| w.0), Some(true), "resumed");
+    assert_eq!(woken.seen_down, [1]);
+    match woken.got.as_slice() {
+        [Command::Cancel { thread_id, task_id }] => {
+            assert_eq!((thread_id.as_str(), task_id.as_str()), (THREAD, "tk_1"));
+        }
+        other => panic!("the stopped message went out again: {other:?}"),
+    }
+    // The next message, a newer task of the same thread, goes out as itself and after it.
+    world.push(&mut woken, vec![prompt(2)], true, NOW + 11);
+    assert_eq!(woken.seen_down, [1, 2]);
+    match &woken.got[1] {
+        Command::Prompt { task_id, .. } => assert_eq!(task_id, "tk_2"),
+        other => panic!("expected the next message, got {other:?}"),
+    }
+    world.ack_down(conn, &mut woken, NOW + 12);
+    assert_eq!(world.core.borrow().store().outbox_len(), 0);
+}
+
+/// A stop of a task whose run truly goes on leaves its command as it is (the Thread DO keeps it
+/// and sends a cancel of its own), so only a taken-back command is ever replaced.
+#[test]
+fn a_command_the_thread_still_lists_is_resent_as_itself() {
+    let world = new_world();
+    let mut runner = Runner::new();
+    let conn = world.connect(&mut runner, NOW);
+    world.push(&mut runner, vec![prompt(1)], true, NOW);
+    world.push(&mut runner, vec![prompt(1)], true, NOW + 1);
+    world.drop_socket(conn, false, NOW + 2);
+    let mut woken = Runner::new();
+    woken.token = runner.token.clone();
+    world.connect(&mut woken, NOW + 10);
+    assert!(
+        matches!(woken.got.as_slice(), [Command::Prompt { .. }]),
+        "{:?}",
+        woken.got
+    );
+}
+
 #[test]
 fn queued_commands_expire_after_seven_days_and_fail_their_task() {
     let world = new_world();

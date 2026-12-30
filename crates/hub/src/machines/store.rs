@@ -86,6 +86,10 @@ pub struct MachineState {
     pub presence_since: String,
     /// The runner said it is going to sleep (`presence{asleep}` or `close{going_to_sleep}`).
     pub asleep_hint: bool,
+    /// Dec 30: outbox rows (`id`) whose prompt or dispatch the thread took back (a stopped task)
+    /// after they were on the wire. They cannot be withdrawn, since the runner may hold them; a
+    /// resend carries a cancel of that task in their place.
+    pub withdrawn_on_wire: Vec<u64>,
 }
 
 /// A command waiting in the durable outbox. The wire `seq` is not stored: it is

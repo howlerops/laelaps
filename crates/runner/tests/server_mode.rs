@@ -2162,3 +2162,85 @@ async fn a_prompt_whose_session_dies_before_reading_it_is_answered_not_lost() {
     assert_eq!(ended["unread"], 1, "{ended:#}");
     assert!(ended.get("error").is_none(), "{ended:#}");
 }
+
+/// Dec 30: an agent that will not start says why only on stderr, as Teumi 0.1.21 does with no
+/// sign-in. The task ends with our words and then its last line, masked.
+#[tokio::test]
+async fn an_agent_that_will_not_start_has_its_last_stderr_line_in_the_reason() {
+    let rig = Rig::new(&[one("never")]).await;
+    let stub = rig.root.join("bin/opencode");
+    fs::write(
+        &stub,
+        "#!/bin/sh\necho 'starting' >&2\necho 'error: cannot start: anthropic: request failed for https://api.example.com/v1 key=sk-ant-made-up' >&2\nexit 1\n",
+    )
+    .unwrap();
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+    let running = start(sandbox_options(&rig));
+    let (mut conn, _) = rig.hub.accept().await;
+    let key = conn.dispatch("th_1", "tk_1", "opencode", &rig.work()).await;
+    let frames = conn.until(|f| is_result(f, &key)).await;
+    let result = frames.last().unwrap();
+    assert_eq!(
+        result["message"],
+        "the agent's session ended before it read this: the agent stopped. Send it again to try \
+         once more. The agent said: error: cannot start: anthropic: request failed for [link] \
+         key=[secret]",
+        "{result:#}"
+    );
+    running.stop().await;
+}
+
+/// Dec 30 live run: a workspace whose one repo could not be cloned. The task's folder is
+/// missing, and the task must end saying which repo failed and why, with the page told by a
+/// `repo_clone_failed` event, never only that a folder is missing.
+#[tokio::test]
+async fn a_dispatch_into_a_repo_that_failed_to_clone_says_which_repo_and_why() {
+    let rig = Rig::new(&[one("never")]).await;
+    let repos = rig.state().join("repos");
+    fs::create_dir_all(&repos).unwrap();
+    fs::write(
+        repos.join(sidecar::repo::REPORT_FILE),
+        r#"{"repos":[{"repo":"acme/app","dir":"app","status":"failed",
+            "reason":"fatal: Remote branch no-such-branch not found in upstream origin"}]}"#,
+    )
+    .unwrap();
+    let running = start(sandbox_options(&rig));
+    let (mut conn, _) = rig.hub.accept().await;
+    let key = conn
+        .dispatch("th_1", "tk_1", "opencode", &rig.work().join("app"))
+        .await;
+    let frames = conn.until(|f| is_result(f, &key)).await;
+    let told = frames
+        .iter()
+        .find(|f| f["envelope"]["event"]["name"] == "repo_clone_failed")
+        .unwrap_or_else(|| panic!("no repo_clone_failed in {frames:#?}"));
+    assert_eq!(told["envelope"]["event"]["value"]["repo"], "acme/app");
+    assert_eq!(told["envelope"]["event"]["value"]["task_id"], "tk_1");
+    let result = frames.last().unwrap();
+    assert_eq!(result["ok"], false, "{result:#}");
+    let message = result["message"].as_str().unwrap_or_default();
+    assert!(
+        message
+            .starts_with("the repo acme/app could not be cloned, so this task could not start: "),
+        "{result:#}"
+    );
+    assert!(message.contains("no-such-branch"), "{result:#}");
+    running.stop().await;
+}
+
+/// Dec 30 (sorting-visualizer): after a wake, the hub sends a cancel in place of a stopped
+/// task's old message. The runner takes it as nothing to do, and the next message runs and
+/// answers.
+#[tokio::test]
+async fn a_cancel_of_a_task_never_run_here_leaves_the_next_message_to_run() {
+    let rig = Rig::new(&[one("answered")]).await;
+    let running = start(sandbox_options(&rig));
+    let (mut conn, _) = rig.hub.accept().await;
+    conn.command(json!({ "kind": "cancel", "thread_id": "th_1", "task_id": "tk_old" }))
+        .await;
+    conn.dispatch("th_1", "tk_new", "opencode", &rig.work())
+        .await;
+    let frames = conn.until(run_finished("tk_new")).await;
+    assert!(has_text(&frames, "answered"), "{frames:#?}");
+    running.stop().await;
+}

@@ -3,7 +3,7 @@
 // with a note of what is kept. The calls, the shapes, and the words the screens show for them.
 
 import { signal } from "nsh";
-import { ApiError, request } from "./hub";
+import { ApiError, newId, request } from "./hub";
 
 export type Kind = "decision" | "plan" | "idea";
 export const KINDS: { id: Kind; label: string; plural: string }[] = [
@@ -30,24 +30,12 @@ export type Entry = {
   version: number;
   created_at_ms: number;
   updated_at_ms: number;
-  home: "saved" | "waiting" | "refused" | "both_changed";
-  home_error: string | null;
-  /** knowledge-ops's copy, while both sides changed it. */
-  theirs: { title?: string; text?: string; state?: string } | null;
+  /** How many wordings it had before this one (`earlierWordings`). */
+  earlier: number;
 };
+/** What an entry said before, and who changed it to the next wording. */
+export type Wording = Words & { version: number; changed_by: { id: string; name: string | null } | null; changed_at_ms: number };
 export type ThreadContext = { note: string | null; projects: string[]; entries: Entry[] };
-export type Home = {
-  /** Whether this hub is set up for knowledge-ops. While it is not, nothing about it shows. */
-  available: boolean;
-  state: "none" | "checking" | "ok" | "refused" | "elsewhere";
-  person: string | null;
-  expires_at_ms: number | null;
-  workspace: { slug: string; name: string | null } | null;
-  waiting: number;
-  conflicts: number;
-  refused: number;
-  retrying: boolean;
-};
 export type Words = { kind: Kind; title: string; body: string };
 
 // ---- calls --------------------------------------------------------------------------------------
@@ -69,26 +57,34 @@ async function asked<T>(call: Promise<T>): Promise<T> {
 
 const path = (id: string, act = "") => `/v1/context/${encodeURIComponent(id)}${act}`;
 
-/** `fresh`: the hub also looks for what changed in knowledge-ops (it answers with what it has). */
-export async function listEntries(fresh = false): Promise<Entry[]> {
-  return (await asked(request<{ entries: Entry[] }>("GET", fresh ? "/v1/context?fresh=1" : "/v1/context")))?.entries ?? [];
+export async function listEntries(): Promise<Entry[]> {
+  return (await asked(request<{ entries: Entry[] }>("GET", "/v1/context")))?.entries ?? [];
 }
+export const earlierWordings = async (id: string) => (await request<{ wordings: Wording[] }>("GET", path(id, "/earlier"))).wordings;
 export const threadContext = (threadId: string) => request<ThreadContext>("GET", `/v1/threads/${encodeURIComponent(threadId)}/context`);
-export const createEntry = (body: Words & { project?: string; thread_id?: string; message_id?: string; replaces?: string }) =>
-  request<Entry>("POST", "/v1/context", { body, key: true });
+type NewEntry = Words & { project?: string; thread_id?: string; message_id?: string; replaces?: string };
+/** Saves new entries for one form. The same words sent again (no answer came the first time) carry
+ * the same key, so the hub keeps them once. */
+export function entrySaver(): (body: NewEntry) => Promise<Entry> {
+  let last = "";
+  let key = "";
+  return (body) => {
+    const words = JSON.stringify(body);
+    if (words !== last) [last, key] = [words, newId("idk")];
+    return request<Entry>("POST", "/v1/context", { body, key });
+  };
+}
 export const editEntry = (e: Entry, words: Words) => request<Entry>("PATCH", path(e.id), { body: { ...words, version: e.version } });
 export const keepEntry = (e: Entry, words?: Words) =>
   request<Entry>("POST", path(e.id, "/keep"), { body: words ? { ...words, version: e.version } : {}, key: true });
 export const dismissEntry = (e: Entry) => request("POST", path(e.id, "/dismiss"), { key: true });
 export const retireEntry = (e: Entry) => request("POST", path(e.id, "/retire"), { key: true });
-export const resolveEntry = (e: Entry, use: "mine" | "theirs") => request<Entry>("POST", path(e.id, "/resolve"), { body: { use }, key: true });
-export const getHome = () => request<Home>("GET", "/v1/context/home");
-export const connectHome = (token: string) => request<Home>("PUT", "/v1/context/home", { body: { token: token.trim() } });
-export const disconnectHome = () => request<Home>("DELETE", "/v1/context/home");
+/** Deletes an entry for good, with every wording it had. */
+export const eraseEntry = (e: Entry) => request("DELETE", path(e.id), { key: true });
 
 export function contextFailure(error: unknown): string {
   if (!(error instanceof ApiError)) return "Could not reach Laelaps. Try again.";
-  if (error.status === 400 || error.status === 503) return sentence(error.message);
+  if (error.status === 400) return sentence(error.message);
   if (error.status === 403) return "Your role does not allow that.";
   if (error.status === 404) return "That entry is gone.";
   if (error.status === 409) return "Someone changed this meanwhile. Look at how it stands now, then try again.";
@@ -117,38 +113,20 @@ export function day(ms: number, now = Date.now()): string {
   return `${MONTHS[d.getMonth()]} ${d.getDate()}${year}`;
 }
 
-/** Under an entry's title: who and when, and where it stands with knowledge-ops when that matters
- * (`connected`: this person has knowledge-ops connected). */
-export function entryLine(e: Entry, connected: boolean, now = Date.now()): string {
+/** Under an entry's title: who and when, and whether it is over. */
+export function entryLine(e: Entry, now = Date.now()): string {
   const parts = [e.by?.name, day(e.updated_at_ms, now)].filter(Boolean) as string[];
   if (e.state === "replaced") parts.push("replaced");
   else if (e.state === "retired") parts.push("retired");
-  else if (e.home === "refused") parts.push("not in knowledge-ops");
-  else if (e.home === "waiting" && connected) parts.push("on its way to knowledge-ops");
   return parts.join(" · ");
 }
+
+/** Over an earlier wording: until when it stood, and who changed it. */
+export const wordingLine = (w: Wording, now = Date.now()) => `Until ${day(w.changed_at_ms, now)}${w.changed_by?.name ? `, changed by ${w.changed_by.name}` : ""}`;
 
 const PLAN_STALE_MS = 30 * 24 * 60 * 60 * 1000;
 /** A plan nobody touched for 30 days gets "Still true?" beside it. */
 export const stillTrue = (e: Entry, now = Date.now()) => e.state === "kept" && e.kind === "plan" && now - e.updated_at_ms > PLAN_STALE_MS;
-
-const WARN_MS = 14 * 24 * 60 * 60 * 1000;
-/** Where the person's knowledge-ops connection stands, in a line; `ask` when it needs them. */
-export function homeLine(h: Home, now = Date.now()): { text: string; ask: boolean } {
-  const wait = h.waiting === 1 ? "1 entry waits" : `${h.waiting} entries wait`;
-  if (!h.available) return { text: "This Laelaps is not set up for knowledge-ops, so entries stay here.", ask: false };
-  if (h.state === "none") return { text: "Entries stay in Laelaps until you connect knowledge-ops, their permanent home.", ask: true };
-  if (h.state === "refused")
-    return { text: `knowledge-ops no longer takes your token. Connect a new one${h.waiting ? `; ${wait} here until then` : ""}.`, ask: true };
-  if (h.state === "elsewhere") return { text: "That token opens another knowledge-ops workspace than this Laelaps uses. Connect one from the same workspace.", ask: true };
-  const left = (h.expires_at_ms ?? Infinity) - now;
-  if (left <= 0) return { text: "Your knowledge-ops token is over 90 days old and stops working any time now. Connect a new one.", ask: true };
-  if (left < WARN_MS) return { text: `Your knowledge-ops token runs out by ${day(h.expires_at_ms!, now)}. Connect a new one before then.`, ask: true };
-  if (h.state === "checking") return { text: "Checking your token. knowledge-ops can take a few minutes to wake up.", ask: false };
-  const where = h.workspace?.name || h.workspace?.slug || "knowledge-ops";
-  if (h.waiting) return { text: `Connected to ${where} in knowledge-ops. ${wait} to be sent${h.retrying ? "; it has not answered yet" : ""}.`, ask: false };
-  return { text: `Everything is saved in ${where} in knowledge-ops${h.person ? `, as ${h.person}` : ""}.`, ask: false };
-}
 
 // ---- a task ------------------------------------------------------------------------------------
 
