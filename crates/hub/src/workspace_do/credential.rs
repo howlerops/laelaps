@@ -635,6 +635,48 @@ async fn wake_login(
     })
 }
 
+/// Dec 30: the sign-in a bare runner start (`POST /v1/workspaces/{id}/runner`) copies, as
+/// `POST /v1/workspaces/{id}/start` does: the source's DO name and whether it lends its ChatGPT
+/// session, for a workspace that was given one (`login_from`). Only its owner may start it then
+/// (`403`), and only from a source that is still theirs and not archived (`409`), so a start never
+/// runs an agent without the sign-in it was given. `(None, false)` for a workspace given none.
+pub async fn start_login(
+    db: &impl Db,
+    caller: &Principal,
+    workspace_id: &str,
+) -> Result<(Option<String>, bool), ApiError> {
+    let rows = db
+        .query(
+            "SELECT login_from, owner_user_id FROM workspaces WHERE id = ? AND org_id = ?",
+            &[workspace_id.into(), caller.org_id.as_str().into()],
+        )
+        .await
+        .map_err(db_failure)?;
+    let Some(row) = rows.first() else {
+        return Ok((None, false));
+    };
+    if row.get("login_from").and_then(Value::as_str).is_none() {
+        return Ok((None, false));
+    }
+    if row.get("owner_user_id").and_then(Value::as_str) != Some(caller.user_id.as_str()) {
+        return Err(ApiError::new(
+            403,
+            "forbidden",
+            "only the workspace's owner may start it: it starts with that person's own sign-in",
+        ));
+    }
+    let login = wake_login(db, &caller.org_id, workspace_id).await?;
+    if login.lost {
+        return Err(ApiError::new(
+            409,
+            "invalid_state",
+            "the workspace this one copies its sign-in from is gone or no longer yours: sign in \
+             again in a workspace of yours and copy it from there",
+        ));
+    }
+    Ok((login.from, login.borrow))
+}
+
 /// The wake itself, once the workspace is known to be asleep: the workspace's credentials, a new
 /// machine credential that keeps the resume token, then the DO's wake. A failed wake revokes the
 /// new credential.

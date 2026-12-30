@@ -870,6 +870,9 @@ async fn runner_action(
                     )
                 })?),
             };
+            // Dec 30: the sign-in the workspace was given, as its start copies it.
+            let (login_from, borrow_chatgpt) =
+                crate::workspace_do::credential::start_login(&db, &caller, workspace_id).await?;
             let keys = keys(env).await;
             let options = crate::workspace_do::credential::RunnerOptions {
                 image,
@@ -878,8 +881,8 @@ async fn runner_action(
                 egress: None,
                 keys: keys.as_ref(),
                 github: Some(github.as_ref()),
-                login_from: None,
-                borrow_chatgpt: false,
+                login_from,
+                borrow_chatgpt,
                 copy_setup: false,
                 fork_from: None,
             };

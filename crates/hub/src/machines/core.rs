@@ -633,6 +633,15 @@ impl<S: MachineStore> MachineCore<S> {
         while let Some((position, row)) = sender.next_to_send() {
             let seq = self.state.down_base + position;
             let mut command = row.command;
+            // A stopped task's command taken back on the wire: its resend cancels the task.
+            if self.state.withdrawn_on_wire.contains(&row.id)
+                && let Some((thread_id, task_id)) = task_of_run(&command)
+            {
+                command = Command::Cancel {
+                    thread_id: thread_id.to_owned(),
+                    task_id: task_id.to_owned(),
+                };
+            }
             // An older runner refuses a field it does not know (Dec 29).
             if let Command::Dispatch {
                 parent_thread_id, ..
@@ -693,6 +702,15 @@ impl<S: MachineStore> MachineCore<S> {
     ) -> StoreResult<()> {
         let ids: Vec<u64> = rows.iter().map(|row| row.id).collect();
         self.store.outbox_remove(&ids)?;
+        if self
+            .state
+            .withdrawn_on_wire
+            .iter()
+            .any(|id| ids.contains(id))
+        {
+            self.state.withdrawn_on_wire.retain(|id| !ids.contains(id));
+            self.save()?;
+        }
         for row in rows {
             self.mark(row, state, now_ms)?;
         }
@@ -872,13 +890,28 @@ impl<S: MachineStore> MachineCore<S> {
         let rows = self.store.outbox()?;
         let on_wire = usize::try_from(self.state.down_sent.saturating_sub(self.state.down_base))
             .unwrap_or(usize::MAX);
+        let missing = |row: &OutboxRow| {
+            row.thread_id == body.thread_id
+                && !body.commands.iter().any(|c| c.source_id == row.source_id)
+        };
+        // Dec 30 (sorting-visualizer): a stopped task's prompt or dispatch already on the wire.
+        // The runner may hold it, so it stays; a resend after a reconnect cancels the task
+        // instead of running a message the person stopped.
+        let taken_back: Vec<u64> = rows
+            .iter()
+            .take(on_wire)
+            .filter(|row| missing(row) && task_of_run(&row.command).is_some())
+            .map(|row| row.id)
+            .filter(|id| !self.state.withdrawn_on_wire.contains(id))
+            .collect();
+        if !taken_back.is_empty() {
+            self.state.withdrawn_on_wire.extend(taken_back);
+            self.save()?;
+        }
         let withdrawn: Vec<OutboxRow> = rows
             .into_iter()
             .skip(on_wire)
-            .filter(|row| {
-                row.thread_id == body.thread_id
-                    && !body.commands.iter().any(|c| c.source_id == row.source_id)
-            })
+            .filter(|row| missing(row))
             .collect();
         if !withdrawn.is_empty() {
             self.finish_rows(&withdrawn, ForwardState::Retracted, now_ms)?;
@@ -999,5 +1032,19 @@ pub fn command_task(command: &Command) -> String {
         | Command::Cancel { task_id, .. }
         | Command::Steer { task_id, .. } => task_id.clone(),
         Command::SessionConfig { .. } => String::new(),
+    }
+}
+
+/// The thread and task of a command that runs a message (`prompt`, `dispatch`), which a stopped
+/// task takes back (Dec 30). `None` for any other command.
+fn task_of_run(command: &Command) -> Option<(&str, &str)> {
+    match command {
+        Command::Prompt {
+            thread_id, task_id, ..
+        }
+        | Command::Dispatch {
+            thread_id, task_id, ..
+        } => Some((thread_id, task_id)),
+        _ => None,
     }
 }

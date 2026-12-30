@@ -806,6 +806,34 @@ fn a_wake_whose_sign_in_source_is_gone_or_someone_elses_says_it_is_lost() {
     }
 }
 
+/// Dec 30 live run: a bare runner start of a workspace given a sign-in copies it, as its start
+/// does, and is its owner's alone.
+#[test]
+fn a_bare_runner_start_copies_the_given_sign_in_for_its_owner_only() {
+    use hub::workspace_do::credential::start_login;
+    let db = seeded();
+    with_login_from(&db, "u_ann", "active");
+    assert_eq!(
+        block_on(start_login(&db, &owner(), "ws_1")).expect("owner"),
+        (Some("org_acme:ws_src".to_owned()), false)
+    );
+    let other = block_on(start_login(&db, &principal("u_bob", Role::Admin), "ws_1"))
+        .expect_err("not the owner");
+    assert_eq!(other.status, 403);
+    assert_eq!(
+        block_on(start_login(&db, &owner(), "ws_other")).expect("none given"),
+        (None, false)
+    );
+    let gone = seeded();
+    with_login_from(&gone, "u_ann", "archived");
+    assert_eq!(
+        block_on(start_login(&gone, &owner(), "ws_1"))
+            .expect_err("source gone")
+            .status,
+        409
+    );
+}
+
 #[test]
 fn a_wake_of_a_workspace_given_no_sign_in_says_nothing_of_one() {
     let db = seeded();
