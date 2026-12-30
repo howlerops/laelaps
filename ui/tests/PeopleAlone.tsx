@@ -23,8 +23,4 @@ function Alone() {
   );
 }
 
-mount(() => (
-  <Window title="People">
-    <Alone />
-  </Window>
-));
+mount(() => <Window id="main">{Alone}</Window>);

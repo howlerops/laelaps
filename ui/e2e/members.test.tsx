@@ -44,7 +44,8 @@ test("an admin sees everyone, changes roles and removes members", async () => {
   await app.press("id:invite");
   await app.type("id:invite-login", "stand-in-person");
   await app.press("id:invite-look");
-  await app.press("id:invite-send", { timeout: 15000 });
+  await app.waitFor("id:invite-send", { timeout: 15000 });
+  await app.press("id:invite-send");
   await app.waitFor("id:invite-message", { timeout: 15000 });
   await app.press("id:invite-done");
   const open_ = async () => (await api("GET", "/v1/invites", { token: admin.session.token })).body.invites;

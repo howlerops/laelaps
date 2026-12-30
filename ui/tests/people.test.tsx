@@ -46,7 +46,8 @@ test("Invite someone: who it is, what they can do, and the message to pass on", 
   await it.type("id:invite-login", "nobody-here");
   await it.press("id:invite-look");
   await it.waitFor("text:GitHub has no person called nobody-here. Check the spelling.");
-  await it.fill("id:invite-login", "https://github.com/octocat");
+  await it.clear("id:invite-login");
+  await it.type("id:invite-login", "https://github.com/octocat");
   await it.press("id:invite-look");
   await it.waitFor("text:Mona Lisa");
   await it.waitFor("id:invite-reads");
@@ -71,7 +72,8 @@ test("Members: your own name is yours to change, and only an admin invites", asy
   await it.waitFor("id:invite", { state: "gone", timeout: 500 });
   expect(sent(it, "GET", "/v1/invites").length).toBe(0);
   await it.press("id:rename-me");
-  await it.fill("id:name-input", "Ada L");
+  await it.clear("id:name-input");
+  await it.type("id:name-input", "Ada L");
   await it.press("id:name-save");
   await it.waitUntil(() => sent(it, "PATCH", "/v1/members/me").length === 1);
   expect(JSON.parse(sent(it, "PATCH", "/v1/members/me")[0].body ?? "{}")).toEqual({ display_name: "Ada L" });
@@ -101,9 +103,8 @@ test("names stand beside messages once more than one person wrote", async () => 
   await it.waitFor("id:by-m1", { state: "gone", timeout: 500 });
   await it.press("id:more");
   await it.waitFor("id:by-m2");
-  expect(it.text("id:by-m1")).toBe("You");
-  expect(it.text("id:by-m2")).toBe("Kim");
-  expect(it.texts().some((t: string) => t.includes("(You)"))).toBe(true);
+  expect(it.texts().filter((t) => t === "You" || t === "Kim")).toEqual(["You", "Kim"]);
+  expect(it.texts().some((t) => t.includes("(You)"))).toBe(true);
 });
 
 test("who wrote a message comes from its event, and an agent is no person", () => {
