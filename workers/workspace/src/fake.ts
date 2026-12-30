@@ -61,6 +61,7 @@ export class FakeSandbox implements SandboxPort {
     this.backups = bucket ?? new Map();
   }
   private seq = 0;
+  private static backupIds = 0;
   private failures = new Map<FakeOp, string>();
 
   /** Make the next call of `op` throw a sandbox_error with `message`. */
@@ -135,7 +136,8 @@ export class FakeSandbox implements SandboxPort {
   async backup(dir: string, name?: string): Promise<BackupHandle> {
     this.enter("backup");
     const handle: BackupHandle = {
-      id: `bak-${++this.seq}`,
+      // One count for every fake, so fakes sharing a bucket never reuse an id (as R2 keys don't).
+      id: `bak-${++FakeSandbox.backupIds}`,
       dir,
       size: 2048,
       sha256: "0".repeat(64),

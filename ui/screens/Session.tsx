@@ -882,7 +882,7 @@ export function Session(props: { id: string }) {
           <Text testID="delete-unpushed" class="text-body text-attention">It has no pull request yet, so work that wasn't pushed is lost.</Text>
         </If>
         <If when={!!ownCopy()}>
-          <Text testID="delete-copy" class="text-body text-muted-foreground">Its own cloud copy is stopped and removed too, with the sign-in copied into it.</Text>
+          <Text testID="delete-copy" class="text-body text-muted-foreground">Its own cloud copy is stopped and removed too. Its files, its backups and the sign-in copied into it are deleted for good.</Text>
         </If>
         <If when={deleteNote()}>
           <Text testID="delete-note" class="text-body text-destructive">{deleteNote()}</Text>
