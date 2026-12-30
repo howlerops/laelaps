@@ -74,7 +74,7 @@ const ITEM = "h-9 flex-row items-center rounded-md px-3 text-body text-popover-f
 const POPUP = "min-w-52 rounded-lg border border-border bg-popover p-1 shadow-[0_8px_24px_rgb(0_0_0/0.35)]";
 
 /** What the page shows: the idea, a talk being read or pasted, the earlier wordings, one of them, or what of a detour goes back. */
-type At = { name: "page" } | { name: "paste" } | { name: "talk"; id: string } | { name: "wordings" } | { name: "wording"; id: string } | { name: "back" } | { name: "ask" };
+type At = { name: "page" } | { name: "paste" } | { name: "talk"; id: string } | { name: "wordings" } | { name: "wording"; id: string; changes?: true } | { name: "back" } | { name: "ask" };
 /** What a dialog asks before it deletes for good. */
 type Asking = { title: string; text: string; run: () => Promise<unknown>; then: () => void };
 
@@ -369,7 +369,7 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
   const back = () => {
     const here = at();
     if (here.name === "page") go(untracked(backFromIdea));
-    else open(here.name === "wording" ? { name: "wordings" } : { name: "page" });
+    else open(here.name === "wording" && !here.changes ? { name: "wordings" } : { name: "page" });
   };
   // A detour is on the page of its idea, so that is where back goes.
   effect(() => {
@@ -484,6 +484,10 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
     const here = at();
     return "id" in here ? here.id : "";
   };
+  const seesChanges = () => {
+    const here = at();
+    return here.name === "wording" && here.changes === true;
+  };
   /** The conversation is beside the page where there is room, and then never in its place. */
   const view = () => (at().name === "ask" && roomForPanel() ? "page" : at().name);
   /** A started idea with nothing but its first words: the conversation has the screen. */
@@ -505,7 +509,7 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
     if (here.name === "paste") return "Paste notes or a transcript";
     if (here.name === "talk") return talks().find((t) => t.id === here.id)?.title ?? "Notes";
     if (here.name === "wordings") return "Earlier wordings";
-    if (here.name === "wording") return "An earlier wording";
+    if (here.name === "wording") return here.changes ? "What changed" : "An earlier wording";
     if (here.name === "back") return "Bring back";
     if (here.name === "ask") return "Ask Teumi";
     return idea()?.title ?? (gone() ? "Idea" : "Loading…");
@@ -610,7 +614,7 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
             <Wordings idea={idea()!} onOpen={(id) => open({ name: "wording", id })} />
           </If>
           <If when={!!idea() && view() === "wording"}>
-            <Wording idea={idea()!} id={shown()} writing={!!draft()} onBack={wentBack} onDelete={() => askWording(shown())} />
+            <Wording idea={idea()!} id={shown()} changes={seesChanges()} writing={!!draft()} onBack={wentBack} onDelete={() => askWording(shown())} />
           </If>
           <If when={!!idea() && view() === "back" && !!detours().of}>
             <BringBack idea={untracked(idea)!} of={detours().of!} />
@@ -630,7 +634,7 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
                 <Writer draft={draft()!} newer={newer()} note={note()} busy={busy()} onChange={change} onSave={() => void save()} onCancel={cancel} />
               </If>
               <If when={mode() === "read"}>
-                <LastChange idea={idea()!} onOpen={(id) => open({ name: "wording", id })} onBack={undone} />
+                <LastChange idea={idea()!} onOpen={(id) => open({ name: "wording", id })} onChanges={(id) => open({ name: "wording", id, changes: true })} onBack={undone} />
                 <Page idea={idea()!} note={note()} onWrite={write} onShow={sketches().length === 0 && looked() && !phoneNext()?.steps.some((s) => s.id === "show-me") ? () => hand({ say: "Show me" }) : undefined} />
                 {/* Beside the page the conversation says this itself. */}
                 <If when={!!phoneNext()}>

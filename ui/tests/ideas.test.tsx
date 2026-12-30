@@ -578,3 +578,16 @@ test("a person's own command with the name of an action keeps its keys", async (
   await app.waitFor("text:Edit with my prompt");
   expect(shown(app, "Edit the page")).toBe(true);
 });
+
+test("See what changed is one press to the change, and one back to the page", async () => {
+  const at = hub({ title: "Inbox", body: "One." });
+  at.wordings.push({ id: "iv_2", number: 2, title: "Inbox", body: "One. Two.", by: { ...ADA, agent: "teumi" }, created_at_ms: 1_002, deleted: null, ...{ base: 1 } } as Wording);
+  const app = await start(at.network);
+  await toIdea(app);
+  await pressWhenThere(app, "id:last-change-open");
+  await app.waitFor("id:changes");
+  expect(app.texts()).toContain("What changed");
+  await app.press("id:back");
+  await app.waitFor("id:idea-body");
+  expect(app.shows("id:idea-wordings-page")).toBe(false);
+});
