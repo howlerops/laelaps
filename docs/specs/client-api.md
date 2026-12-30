@@ -1800,11 +1800,12 @@ Worker (`crates/desk-worker`), forwarded by the hub.
   number, title, by, at_ms}}`, and the same `POST` for the same view by somebody else puts it live. `DELETE
   /v1/apps/{id}/live` takes it back, or says no. Updates, Undo and Take it off take one person. Audited as
   `app.live_ask` and `app.live_no`.
-- **A live app** is `{id, title, url, state, version, view_id, by, at_ms, late, undo, failed}`. `state` is
+- **A live app** is `{id, title, url, state, version, view_id, by, at_ms, new_address, late, undo, failed}`. `state` is
   `none` (it never got there), `sending`, `checking`, `live` or `off`. After it was sent it is `checking` until
-  the public address, opened as anybody would, answers with those files and types: the front page and one file
-  of each other type. `sending` also covers one whose end isn't known yet: the hub asks Cloudflare which version
-  answers and whether the address does, and never says more than it knows. Each `GET` looks again; `late` after two minutes. `failed` says in words why the last try
+  the public address, opened as anybody would, answers with those files and types: the front page, the largest
+  file and one of each other type. An address that had nothing on it opens for people one by one, so for two
+  minutes from then on it stays `checking`, with `new_address: true`. `sending` also covers one whose end isn't known yet: the hub asks Cloudflare which version
+  answers and whether the address does, and never says more than it knows. Each `GET` looks again; `late` after two minutes more. `failed` says in words why the last try
   did not get there; what was live before still is. One change at a time: `409 busy`.
 - **Undo** puts back the version that was live before, as Cloudflare kept it: nothing is built again. `undo` is
   that version, `{version, at_ms}`, or `null`. Undoing an undo goes forth again; undoing `off` puts the same
