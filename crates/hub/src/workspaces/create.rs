@@ -918,10 +918,29 @@ where
     W: WorkspaceControl,
 {
     caller.require(Role::Admin)?;
-    row(db, &caller.org_id, workspace_id).await?;
+    let found = row(db, &caller.org_id, workspace_id).await?;
+    let already = found.get("status").and_then(Value::as_str) == Some("archived");
     let stopped = stop_runner(db, machines, workspace, caller, workspace_id, request_id).await?;
     set_run_state(db, workspace_id, "stopped").await?;
-    if archive {
+    // Dec 30 (Jacob: "Delete backups too"): deleting it deletes its sleep backups and its
+    // checkpoints first; if that fails it is not archived, so a second try finishes it. One
+    // archived before this keeps what it has.
+    if archive && !already {
+        let gone =
+            crate::checkpoints::backup::forget_all(db, workspace, &caller.org_id, workspace_id)
+                .await?;
+        audit::record(
+            db,
+            &Event::by(
+                caller,
+                "workspace.archive",
+                "workspace",
+                workspace_id,
+                request_id,
+                json!({ "backups_deleted": gone.deleted, "backups_waiting": gone.waiting }),
+            ),
+        )
+        .await?;
         db.execute(
             "UPDATE workspaces SET status = 'archived', \
              archived_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?",

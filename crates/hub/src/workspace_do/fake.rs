@@ -11,11 +11,11 @@ use std::rc::Rc;
 
 use super::{
     BackupHandle, BackupRequest, BackupResponse, DeleteBackupRequest, DeleteBackupResponse,
-    ErrorCode, ExecRequest, ExecResponse, InstanceType, PreviewRequest, PreviewResponse,
-    RestoreBackupRequest, RestoreBackupResponse, RestoreRequest, RestoreResponse, SnapshotRequest,
-    SnapshotResponse, StartRequest, StartResponse, StatusRequest, StatusResponse, StopRequest,
-    StopResponse, TouchRequest, TouchResponse, WakeLogin, WakeRequest, WakeResponse,
-    WorkspaceControl, WorkspaceError, WorkspaceState,
+    ErrorCode, ExecRequest, ExecResponse, ForgetRequest, ForgetResponse, InstanceType,
+    PreviewRequest, PreviewResponse, RestoreBackupRequest, RestoreBackupResponse, RestoreRequest,
+    RestoreResponse, SnapshotRequest, SnapshotResponse, StartRequest, StartResponse, StatusRequest,
+    StatusResponse, StopRequest, StopResponse, TouchRequest, TouchResponse, WakeLogin, WakeRequest,
+    WakeResponse, WorkspaceControl, WorkspaceError, WorkspaceState,
 };
 
 /// The instance size used when a request does not name one (`DEFAULT_INSTANCE` in `core.ts`).
@@ -68,6 +68,10 @@ struct State {
     woke_login: Option<(Option<String>, bool, bool)>,
     /// Whether the sign-in is missing in the container: a wake then copies it again.
     lost_login: bool,
+    /// Dec 30: `forget` calls, each with the ids of its `also`.
+    forgets: Vec<Vec<String>>,
+    /// The next `forget` fails.
+    fail_forget: bool,
 }
 
 /// One in-memory workspace. Methods take `&self` (interior mutability), as the trait requires. A
@@ -181,6 +185,16 @@ impl FakeWorkspace {
     /// The backup ids `deleteBackup` removed, in order.
     pub fn deleted_backups(&self) -> Vec<String> {
         self.state.borrow().deleted.clone()
+    }
+
+    /// The `forget` calls (Dec 30), each with the ids of the checkpoints it was given.
+    pub fn forgets(&self) -> Vec<Vec<String>> {
+        self.state.borrow().forgets.clone()
+    }
+
+    /// The next `forget` fails, as one the DO cannot finish does.
+    pub fn fail_next_forget(&self) {
+        self.state.borrow_mut().fail_forget = true;
     }
 
     /// The backup ids `restoreBackup` restored, in order.
@@ -522,6 +536,34 @@ impl WorkspaceControl for FakeWorkspace {
         Ok(DeleteBackupResponse {
             deleted: true,
             id: handle.id.clone(),
+        })
+    }
+
+    async fn forget(&self, req: ForgetRequest) -> Result<ForgetResponse, WorkspaceError> {
+        let mut state = self.state.borrow_mut();
+        if std::mem::take(&mut state.fail_forget) {
+            return Err(WorkspaceError::new(
+                ErrorCode::SandboxError,
+                "the workspace could not be stopped",
+            ));
+        }
+        if req.also.len() > super::FORGET_BATCH {
+            return Err(invalid_argument(
+                "also must be a list of at most 200 backups",
+            ));
+        }
+        state.running = false;
+        state.started_at = None;
+        state.asleep = false;
+        let ids: Vec<String> = req.also.iter().map(|h| h.id.clone()).collect();
+        for id in &ids {
+            state.backups.remove(id);
+            state.deleted.push(id.clone());
+        }
+        state.forgets.push(ids.clone());
+        Ok(ForgetResponse {
+            deleted: ids.len() as u32,
+            waiting: 0,
         })
     }
 

@@ -275,6 +275,12 @@ impl WorkspaceControl for Workspace {
     ) -> Result<hub::workspace_do::PreviewResponse, hub::workspace_do::WorkspaceError> {
         self.inner.preview(req).await
     }
+    async fn forget(
+        &self,
+        req: hub::workspace_do::ForgetRequest,
+    ) -> Result<hub::workspace_do::ForgetResponse, hub::workspace_do::WorkspaceError> {
+        self.inner.forget(req).await
+    }
 }
 
 fn workspace() -> Workspace {
@@ -773,4 +779,130 @@ fn sizes_and_limits_follow_cloudflare() {
         memory_mib: 0,
     };
     assert!(!full.fits(InstanceType::Lite, Limits::from_vars(Some("10"), None)));
+}
+
+/// Dec 30 (Jacob: "Delete backups too"): a checkpoint row of `ws_1`, with its backup's handle.
+fn checkpoint(w: &World, id: &str, name: Option<&str>) {
+    let handle = json!({ "id": format!("bak-{id}"), "dir": "/workspace", "size": 1, "sha256": "0", "format": "tar+zstd/1" });
+    block_on(w.db.execute(
+        "INSERT INTO checkpoints (id, org_id, workspace_id, label, name, handle) VALUES (?, 'org_acme', 'ws_1', 'turn', ?, ?)",
+        &[
+            id.into(),
+            name.map_or(Param::Null, |n| Param::Text(n.to_owned())),
+            handle.to_string().into(),
+        ],
+    ))
+    .unwrap();
+}
+
+fn checkpoints_of(w: &World, id: &str) -> usize {
+    block_on(w.db.query(
+        "SELECT id FROM checkpoints WHERE workspace_id = ?",
+        &[id.into()],
+    ))
+    .unwrap()
+    .len()
+}
+
+fn archive_audits(w: &World) -> Vec<Row> {
+    block_on(w.db.query(
+        "SELECT target_id, detail_json FROM audit_log WHERE action = 'workspace.archive'",
+        &[],
+    ))
+    .unwrap()
+}
+
+#[test]
+fn deleting_a_workspace_deletes_its_backups_and_checkpoints_and_records_it() {
+    let w = world(one_standard_2());
+    let ws = workspace();
+    assert_eq!(
+        w.create(&ws, "ws_1", json!({ "name": "one" }))
+            .unwrap()
+            .status(),
+        201
+    );
+    checkpoint(&w, "ck_1", None);
+    checkpoint(&w, "ck_2", Some("before the refactor"));
+    w.stop(&ws, "ws_1");
+    assert_eq!(text(&w.row("ws_1"), "status").as_deref(), Some("archived"));
+    // The DO was asked to forget the workspace, named checkpoints too, and the rows are gone.
+    assert_eq!(
+        ws.inner.forgets(),
+        vec![vec!["bak-ck_1".to_owned(), "bak-ck_2".to_owned()]]
+    );
+    assert_eq!(checkpoints_of(&w, "ws_1"), 0);
+    let audits = archive_audits(&w);
+    assert_eq!(audits.len(), 1);
+    let detail: Value = serde_json::from_str(&text(&audits[0], "detail_json").unwrap()).unwrap();
+    assert_eq!(
+        detail,
+        json!({ "backups_deleted": 2, "backups_waiting": 0 })
+    );
+}
+
+#[test]
+fn a_failed_delete_of_its_backups_leaves_it_unarchived_for_a_second_try() {
+    let w = world(one_standard_2());
+    let ws = workspace();
+    assert_eq!(
+        w.create(&ws, "ws_1", json!({ "name": "one" }))
+            .unwrap()
+            .status(),
+        201
+    );
+    checkpoint(&w, "ck_1", None);
+    ws.inner.fail_next_forget();
+    let failed = block_on(hub::workspaces::stop(
+        &w.db,
+        &w.machines,
+        &ws,
+        &owner(),
+        "ws_1",
+        true,
+        "r",
+    ));
+    assert!(failed.is_err(), "the delete answers the failure");
+    assert_ne!(text(&w.row("ws_1"), "status").as_deref(), Some("archived"));
+    assert_eq!(checkpoints_of(&w, "ws_1"), 1, "nothing forgotten");
+    assert!(archive_audits(&w).is_empty());
+    // The second try finishes it.
+    w.stop(&ws, "ws_1");
+    assert_eq!(text(&w.row("ws_1"), "status").as_deref(), Some("archived"));
+    assert_eq!(checkpoints_of(&w, "ws_1"), 0);
+}
+
+#[test]
+fn one_archived_before_keeps_what_it_has_and_a_plain_stop_deletes_nothing() {
+    let w = world(one_standard_2());
+    let ws = workspace();
+    assert_eq!(
+        w.create(&ws, "ws_1", json!({ "name": "one" }))
+            .unwrap()
+            .status(),
+        201
+    );
+    checkpoint(&w, "ck_1", None);
+    // The runner's own stop only stops it.
+    block_on(hub::workspaces::stop(
+        &w.db,
+        &w.machines,
+        &ws,
+        &owner(),
+        "ws_1",
+        false,
+        "r",
+    ))
+    .unwrap();
+    assert!(ws.inner.forgets().is_empty());
+    assert_eq!(checkpoints_of(&w, "ws_1"), 1);
+    // A workspace archived before Dec 30: deleting it again leaves its backups alone.
+    block_on(w.db.execute(
+        "UPDATE workspaces SET status = 'archived' WHERE id = 'ws_1'",
+        &[],
+    ))
+    .unwrap();
+    w.stop(&ws, "ws_1");
+    assert!(ws.inner.forgets().is_empty());
+    assert_eq!(checkpoints_of(&w, "ws_1"), 1);
 }

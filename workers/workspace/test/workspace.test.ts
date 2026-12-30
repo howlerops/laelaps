@@ -54,6 +54,8 @@ describe("lifecycle: stopped -> running -> stopped", () => {
       sleptAt: null,
       idleAt: null,
       sleepLog: [],
+      backupsToDelete: 0,
+      deleted: false,
     });
   });
 

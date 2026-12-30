@@ -431,7 +431,7 @@ export function WorkspacePage(props: { id: string }) {
       </PaneBody>
       <Dialog open={archiving()} onClose={() => archiving.set(false)} title={`Archive ${workspace()?.name ?? "this copy"}?`} testID="archive-dialog">
         <Text class="text-body text-muted-foreground">
-          It stops now and leaves the list. Its task stays readable, and its pull requests stay on GitHub. Sign-ins kept in it go with it.
+          It stops now and leaves the list. Its files, its backups and the sign-ins saved in it are deleted for good. Its task stays readable, and its pull requests stay on GitHub.
         </Text>
         <ButtonRow class="justify-end">
           <Button testID="archive-cancel" label="Cancel" onPress={() => archiving.set(false)} />
