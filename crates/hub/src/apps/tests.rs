@@ -413,6 +413,10 @@ mod on_disk {
             .put("site/js/app one's.js", "go()")
             .put("site/empty.txt", "")
             .put("site/calc.wasm", &wasm)
+            // Packed twins of a file that is there stay out; one that stands alone is a file like any.
+            .put("site/calc.wasm.br", "packed")
+            .put("site/js/app one's.js.gz", "packed")
+            .put("site/log.gz", "packed")
             .put("site/.env", "KEY=1")
             .put("site/.git/config", "x")
             .put("site/node_modules/a/index.js", "x")
@@ -423,7 +427,13 @@ mod on_disk {
         // What starts with a dot, what was installed, and links stay out.
         assert_eq!(
             paths(&app),
-            ["calc.wasm", "empty.txt", "index.html", "js/app one's.js"]
+            [
+                "calc.wasm",
+                "empty.txt",
+                "index.html",
+                "js/app one's.js",
+                "log.gz"
+            ]
         );
         let of = |path: &str| {
             let found = app.files.iter().find(|file| file.path == path);

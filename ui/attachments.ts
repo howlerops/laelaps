@@ -52,11 +52,16 @@ export function attachments() {
     list.set(list().map((entry) => (entry.id === id ? { ...entry, ...fields } : entry)));
 
   async function uploadAll(picked: { name: string; type: string; size: number; file: Blob | null }[]) {
-    for (const file of picked) {
+    // All are listed before the first goes up, so whoever looks now sees every one.
+    const all = picked.map((file) => {
       const entry: Attachment = { id: newId("att"), name: file.name || "file", status: "uploading" };
       const problem = sizeProblem(file.size) ?? (file.file ? null : "This file is over 20 MB.");
-      list.set([...list(), problem ? { ...entry, status: "error", error: problem } : entry]);
-      if (problem || !file.file) continue;
+      return { file, entry: problem ? ({ ...entry, status: "error", error: problem } as Attachment) : entry };
+    });
+    list.set([...list(), ...all.map((each) => each.entry)]);
+    for (const { file, entry } of all) {
+      // Refused, or taken off again meanwhile.
+      if (entry.status === "error" || !file.file || !list().some((each) => each.id === entry.id)) continue;
       try {
         change(entry.id, { status: "ready", part: await upload(entry.name, file.type, file.size, file.file) });
       } catch (error) {

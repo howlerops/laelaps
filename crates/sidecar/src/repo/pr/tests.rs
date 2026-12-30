@@ -1237,7 +1237,8 @@ fn a_build_of_an_idea_says_nothing_of_it_in_a_public_repo() {
     let public = body(&t, &p, false, &[]);
     assert!(!public.contains("secret") && !public.contains("guessed"));
     assert!(public.starts_with("This draft was opened by Laelaps"));
-    // In a private one it reads as any other task's.
-    assert_eq!(title_for(&t, &p, true), "The secret plan works.");
+    // In a private one it is named by what was asked for, and says what came of it.
+    let named = "Build \"A secret plan\" from brief 3.";
+    assert_eq!(title_for(&t, &p, true), named);
     assert!(body(&t, &p, true, &[]).contains("I guessed its colours."));
 }
