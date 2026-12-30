@@ -42,13 +42,13 @@ fail() { echo "FAIL: $*"; exit 1; }
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 row() { jq -c --arg t "$1" '.threads[]? | select(.thread_id == $t) | {status, updated_at}' "$body"; }
 
-# `wait_status THREAD STATUS AFTER`: the thread's row reads STATUS, updated at or after AFTER.
+# `wait_status THREAD "STATUS..." AFTER`: the thread's row reads one of the STATUSes, updated at or after AFTER.
 wait_status() {
   local deadline=$(( $(date +%s) + WAIT_S )) seen=""
   while (( $(date +%s) < deadline )); do
     if [[ "$(api GET "/v1/threads?machine_id=$machine")" == 200 ]]; then
       seen=$(row "$1")
-      if [[ -n "$seen" ]] && [[ "$(jq -r .status <<<"$seen")" == "$2" ]] &&
+      if [[ -n "$seen" ]] && [[ " $2 " == *" $(jq -r .status <<<"$seen") "* ]] &&
         [[ ! "$(jq -r .updated_at <<<"$seen")" < "$3" ]]; then
         return 0
       fi
@@ -117,7 +117,8 @@ create "$(jq -nc --arg name "clone-check-$(date +%s)" --arg repo "$REPO" --arg b
     github:"github_app", task:{prompt:"run the demo", agent:"teumi"}}')"
 echo "1. workspace $ws, task thread $thread, repo $REPO at branch $branch"
 
-wait_status "$thread" done "$started" || fail "the task did not end"
+# A failed clone ends the task as failed (a RunError), which is the point: it never stays on Working.
+wait_status "$thread" "done failed" "$started" || fail "the task did not end"
 echo "2. the task ended"
 wait_export "$thread" '"repo_clone_failed"' || fail "the page was not told that the clone failed"
 grep -qF -- "$REPO" "$body" || fail "repo_clone_failed does not name $REPO"
