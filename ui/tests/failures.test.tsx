@@ -11,7 +11,7 @@ const LATE = "the agent did not start in time. Send it again to try once more.";
 const STOPPED = "the agent stopped. Send it again to try once more.";
 
 test("each way a session ends reads in plain words, whatever stands before it", () => {
-  for (const before of [READ, ANSWERED, ""]) {
+  for (const before of [READ, ANSWERED, "", `harness_missing: ${READ}`, `harness_missing: ${ANSWERED}`]) {
     const says = (ending: string) => failureOf({ message: before + ending }, "Teumi");
     expect(says(NONE)).toMatchObject({ title: "Teumi isn't signed in", signin: true, again: true, told: true });
     expect(says(REFUSED)).toMatchObject({ title: "Teumi's sign-in has ended", signin: true, again: true, told: true });
@@ -20,9 +20,14 @@ test("each way a session ends reads in plain words, whatever stands before it", 
     for (const ending of [NONE, REFUSED, LATE, STOPPED]) expect(says(ending).meaning).toContain("saved");
   }
   expect(failureOf({ message: `could not attach: ${REFUSED}` }, "Teumi")).toMatchObject({ title: "Teumi's sign-in has ended", signin: true });
+  expect(failureOf({ message: `its own long story: ${STOPPED}` }, "Teumi")).toMatchObject({ title: "Teumi stopped by itself", told: false });
   // One that never read the message did nothing with it.
+  expect(failureOf({ message: `harness_missing: ${READ}${STOPPED}` }, "Teumi").meaning).toContain("It never began on your message");
   expect(failureOf({ message: READ + STOPPED }, "Teumi").meaning).toContain("It never began on your message");
   expect(failureOf({ message: STOPPED }, "Teumi").meaning).toContain("what it did so far");
+  // Teumi without a sign-in may only be known to have stopped.
+  expect(failureOf({ message: READ + STOPPED }, "Teumi")).toMatchObject({ start: true, signin: false });
+  expect(failureOf({ message: STOPPED }, "Teumi").start).toBe(false);
 });
 
 test("a failed request alone is no missing sign-in, and an ending nobody knows keeps its own words", () => {

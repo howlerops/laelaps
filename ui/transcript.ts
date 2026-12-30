@@ -760,8 +760,9 @@ export type Failure = {
 };
 
 /** How the cloud's runner says that an agent's session ended (crates/runner): whether it had read the
- * message, and why it ended. */
-const SESSION_ENDED = /^(could not attach: |the agent's session ended before it (read|answered) this: )?the agent('s sign-in was refused or has expired| isn't signed in in this workspace| did not start in time| stopped)\./i;
+ * message, and why it ended. Anywhere in the message: the hub puts the runner's code in front
+ * ("harness_missing: the agent's session ended before it read this: …"). */
+const SESSION_ENDED = /(could not attach: |the agent's session ended before it (read|answered) this: )?the agent('s sign-in was refused or has expired| isn't signed in in this workspace| did not start in time| stopped)\./i;
 
 /** A run that ended in an error, in plain words: what happened and what it means. The agent's own
  * words go under it, whole. */
@@ -771,12 +772,16 @@ export function failureOf(item: Pick<Item, "message">, agent: string): Failure {
   const ended = SESSION_ENDED.exec(said);
   if (ended) {
     const why = ended[3]!.toLowerCase();
-    const unread = ended[2]?.toLowerCase() === "read" || said.toLowerCase().startsWith("could not attach");
+    // With more in front than a code, the rest is worth reading too.
+    const told = /^([a-z_]+: )?$/.test(said.slice(0, ended.index));
+    const unread = ended[2]?.toLowerCase() === "read" || ended[1]?.toLowerCase().startsWith("could not attach") === true;
     const kept = unread ? "It never began on your message, which is saved." : "It stopped before it could finish. Your message and what it did so far are saved.";
-    if (why.includes("refused")) return { title: `${name}'s sign-in has ended`, meaning: `It was refused, or it is too old. ${kept}`, signin: true, again: true, told: true };
-    if (why.includes("signed in")) return { title: `${name} isn't signed in`, meaning: kept, signin: true, again: true, told: true };
-    if (why.includes("start")) return { title: `${name} didn't start in time`, meaning: `${kept} Sending it again often helps.`, signin: false, again: true, told: true };
-    return { title: `${name} stopped by itself`, meaning: `${kept} Send it again to go on.`, signin: false, again: true, told: true };
+    // Teumi without a sign-in stops before it reads anything, and the runner may not know why.
+    const check = unread ? " If it ends the same way, check the sign-in." : "";
+    if (why.includes("refused")) return { title: `${name}'s sign-in has ended`, meaning: `It was refused, or it is too old. ${kept}`, signin: true, again: true, told };
+    if (why.includes("signed in")) return { title: `${name} isn't signed in`, meaning: kept, signin: true, again: true, told };
+    if (why.includes("start")) return { title: `${name} didn't start in time`, meaning: `${kept} Sending it again often helps.${check}`, signin: false, again: true, start: unread, told };
+    return { title: `${name} stopped by itself`, meaning: `${kept} Send it again to go on.${check}`, signin: false, again: true, start: unread, told };
   }
   if (/\b(token|context|input)[ -](budget|window|limit)\b|budget exceeded|(prompt|input|conversation|context) (is )?too long/i.test(said)) {
     return { title: "This conversation is too long to go on", meaning: "What it did so far is kept. Start a new conversation to go on.", signin: false };
