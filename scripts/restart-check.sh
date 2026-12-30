@@ -129,7 +129,8 @@ echo "1. the command started"
 
 code=$(api DELETE "/v1/workspaces/$ws/runner")
 [[ "$code" == 200 ]] || fail "the stop answered $code: $(head -c 400 "$body")"
-code=$(api POST "/v1/workspaces/$ws/runner" '{}')
+# The start the page uses, which copies the sign-in again (the bare runner route does not).
+code=$(api POST "/v1/workspaces/$ws/start" '{}')
 [[ "$code" == 200 || "$code" == 201 ]] || fail "the start answered $code: $(head -c 400 "$body")"
 echo "2. the workspace was stopped mid-turn and started again on a fresh disk"
 
