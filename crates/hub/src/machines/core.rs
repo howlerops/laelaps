@@ -111,6 +111,9 @@ pub struct Effects {
     pub acks: Vec<ThreadAcks>,
     /// Commands dropped after 7 days: fail their tasks.
     pub expired: Vec<OutboxRow>,
+    /// Commands dropped because their workspace could not be woken (Dec 30): fail their tasks
+    /// with this reason.
+    pub unwoken: Option<(String, Vec<OutboxRow>)>,
     /// This `hello` came from a new runner process (another `boot:` feature than the last one):
     /// tell the hosted threads, which end what the old one lost (Dec 29).
     pub restarted: bool,
@@ -753,6 +756,34 @@ impl<S: MachineStore> MachineCore<S> {
         fx.add_acks(&expired);
         fx.expired.extend(expired);
         Ok(count)
+    }
+
+    /// The workspace of this sandbox machine could not be woken (Dec 30). With no runner
+    /// connected, every prompt and dispatch that never went on the wire leaves the queue and its
+    /// task ends with `reason`, so it does not wait 7 days for a runner that is not coming. A
+    /// runner that is connected, or connecting, takes them as usual; other commands (a cancel, a
+    /// steer) and anything already on the wire stay.
+    pub fn fail_unwoken(&mut self, reason: &str, now_ms: u64) -> StoreResult<Effects> {
+        let mut fx = Effects::default();
+        if !self.is_provisioned() || self.state.cur_conn != 0 {
+            return Ok(fx);
+        }
+        let on_wire = usize::try_from(self.state.down_sent.saturating_sub(self.state.down_base))
+            .unwrap_or(usize::MAX);
+        let rows: Vec<OutboxRow> = self
+            .store
+            .outbox()?
+            .into_iter()
+            .skip(on_wire)
+            .filter(|row| matches!(command_kind(&row.command), "prompt" | "dispatch"))
+            .collect();
+        if rows.is_empty() {
+            return Ok(fx);
+        }
+        self.finish_rows(&rows, ForwardState::Expired, now_ms)?;
+        fx.add_acks(&rows);
+        fx.unwoken = Some((reason.to_owned(), rows));
+        Ok(fx)
     }
 
     /// The scheduled sweep (M2B-002a), run by the Machine DO's alarm so a machine that never

@@ -172,6 +172,7 @@ impl DurableObject for Machine {
                     "revoke" => self.revoke().await,
                     "disconnect" => self.disconnect().await,
                     "commands" => self.push(&body).await,
+                    "wake-failed" => self.wake_failed(&body).await,
                     "relay" => self.relay_call(body).await,
                     _ => json_response(404, &error_body("no such internal route")),
                 }
@@ -516,11 +517,17 @@ impl Machine {
     /// A command was pushed to a sandbox machine whose runner is away: if its workspace went to
     /// sleep, wake it (M1A-010b), once per sleep. The A2A Worker does the wake (new credential,
     /// resume token kept) at its internal route, which only the hub reaches; the command waits
-    /// in the outbox and goes down when the runner says `hello`. A failed ask only loses this
-    /// one: the next command asks again after `WAKE_RETRY_MS`.
-    async fn wake_workspace(&self) {
+    /// in the outbox and goes down when the runner says `hello`.
+    ///
+    /// Dec 30: the wake runs after the push has answered, under `wait_until`, which keeps this
+    /// object running until it ends (pending I/O, compatibility date 2026-10-01). A wake that
+    /// fails is tried once more after `WAKE_SECOND_TRY_MS`; one that still fails, or a workspace
+    /// that cannot be woken, ends the tasks that wait for it with a reason (`wake-failed`), so
+    /// none waits on Working for a runner that is not coming.
+    fn wake_workspace(&self) {
+        use crate::workspace_do::keepalive::{WAKE_SECOND_TRY_MS, WakeAnswer};
         let Ok(core) = self.core() else { return };
-        let (path, body) = {
+        let (machine_id, path, body) = {
             let core = core.borrow();
             let state = core.state();
             let Some(workspace_id) = &state.workspace_id else {
@@ -531,22 +538,58 @@ impl Machine {
                 return;
             }
             (
+                state.machine_id.clone(),
                 format!("https://a2a.internal/internal/workspaces/{workspace_id}/wake"),
                 json!({ "org_id": state.org_id, "machine_id": state.machine_id }).to_string(),
             )
         };
-        let mut init = worker::RequestInit::new();
-        init.with_method(Method::Post).with_body(Some(body.into()));
-        let answer = async {
-            self.env
-                .service(crate::a2a::forward::A2A_BINDING)?
-                .fetch(path, Some(init))
-                .await
-        }
-        .await;
-        if let Err(error) = answer {
-            worker::console_log!("machine: waking workspace: {error}");
-        }
+        let env = self.env.clone();
+        self.state.wait_until(async move {
+            let mut answer = ask_wake(&env, &path, &body).await;
+            if let WakeAnswer::Retry(reason) = &answer {
+                worker::console_log!("machine: waking workspace: {reason}; trying once more");
+                worker::Delay::from(std::time::Duration::from_millis(WAKE_SECOND_TRY_MS)).await;
+                answer = match ask_wake(&env, &path, &body).await {
+                    WakeAnswer::Retry(reason) => WakeAnswer::Fail(
+                        crate::workspace_do::keepalive::wake_failed_reason(&reason),
+                    ),
+                    other => other,
+                };
+            }
+            let WakeAnswer::Fail(reason) = answer else {
+                return;
+            };
+            worker::console_log!("machine: waking workspace: {reason}");
+            let told = crate::machines::internal::call(
+                &env,
+                crate::machines::internal::MACHINE_BINDING,
+                &machine_id,
+                Method::Post,
+                &format!("/internal/machines/{machine_id}/wake-failed"),
+                Some(&json!({ "reason": reason })),
+            )
+            .await;
+            if let Err(error) = told {
+                worker::console_log!("machine: ending the tasks of a failed wake: {error}");
+            }
+        });
+    }
+
+    /// `POST /internal/machines/{id}/wake-failed` `{reason}`, from this object's own wake
+    /// (`wake_workspace`): ends the tasks that wait for the runner with `reason`. A runner that
+    /// came back in the meantime changes nothing.
+    async fn wake_failed(&self, body: &Value) -> worker::Result<Response> {
+        let Some(reason) = body.get("reason").and_then(Value::as_str) else {
+            return json_response(400, &error_body("reason is missing"));
+        };
+        let core = self.core()?;
+        driver::wake_failed(core, &self.host(), reason, now_ms(), &mut |out| {
+            self.send_current(out);
+        })
+        .await
+        .map_err(storage_error)?;
+        self.schedule_sweep().await;
+        json_response(200, &json!({ "ok": true }))
     }
 
     fn send_out(&self, ws: &WebSocket, out: Out) {
@@ -1129,7 +1172,10 @@ impl Machine {
         match result {
             Ok(()) => {
                 self.keep_workspace_awake().await;
-                self.wake_workspace().await;
+                // Dec 30: the message is stored, so answer now. The wake (seconds, sometimes a
+                // minute) goes on after the answer: its gate is set before it, so a repeat of
+                // this push starts no second wake.
+                self.wake_workspace();
                 json_response(200, &json!({ "queued": queued }))
             }
             Err(error) => json_response(409, &error_body(&error.0)),
@@ -1248,4 +1294,35 @@ fn error_body(message: &str) -> Value {
 
 fn now_ms() -> u64 {
     worker::Date::now().as_millis()
+}
+
+/// Most bytes of a wake's answer read: it is a short JSON object.
+const WAKE_ANSWER_LIMIT: usize = 64 * 1024;
+
+/// One ask for a workspace's wake at the A2A Worker, read as a
+/// [`crate::workspace_do::keepalive::WakeAnswer`].
+async fn ask_wake(env: &Env, path: &str, body: &str) -> crate::workspace_do::keepalive::WakeAnswer {
+    let mut init = worker::RequestInit::new();
+    init.with_method(Method::Post)
+        .with_body(Some(body.to_owned().into()));
+    let answer = async {
+        let response = env
+            .service(crate::a2a::forward::A2A_BINDING)?
+            .fetch(path, Some(init))
+            .await?;
+        let status = response.status().as_u16();
+        let body = axum::body::Body::new(response.into_body());
+        let bytes = axum::body::to_bytes(body, WAKE_ANSWER_LIMIT)
+            .await
+            .unwrap_or_default();
+        Ok::<_, worker::Error>((status, String::from_utf8_lossy(&bytes).into_owned()))
+    }
+    .await;
+    match answer {
+        Ok((status, text)) => crate::workspace_do::keepalive::read_wake_answer(Some(status), &text),
+        Err(error) => {
+            worker::console_log!("machine: waking workspace: {error}");
+            crate::workspace_do::keepalive::read_wake_answer(None, "")
+        }
+    }
 }

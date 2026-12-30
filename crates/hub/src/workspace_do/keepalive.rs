@@ -95,9 +95,114 @@ impl WakeGate {
     }
 }
 
+/// How long a wake that failed waits before it is tried once more (Dec 30).
+pub const WAKE_SECOND_TRY_MS: u64 = 20_000;
+
+/// What the Machine DO does with the answer to its wake (Dec 30). The wake runs after the
+/// message was taken, so nobody waits on it; a wake that cannot be done must end the waiting
+/// tasks with a reason, or they would wait 7 days for a runner that is not coming.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WakeAnswer {
+    /// Woken, already awake or waking, or stopped by hand (its messages run once it is started).
+    Done,
+    /// It failed in a way another try may fix: try once more, then end the tasks with this.
+    Retry(String),
+    /// It cannot be woken: end the tasks that wait for it with this reason.
+    Fail(String),
+}
+
+/// Most characters of the wake's own error kept in a task's reason.
+const DETAIL_LIMIT: usize = 200;
+
+/// Reads the answer of `POST /internal/workspaces/{id}/wake`: its status (`None` when the call
+/// itself failed) and body. Only the hub's own answer is read, never a page's.
+pub fn read_wake_answer(status: Option<u16>, body: &str) -> WakeAnswer {
+    let Some(status) = status else {
+        return WakeAnswer::Retry("the wake could not be asked for".to_owned());
+    };
+    let value = serde_json::from_str::<serde_json::Value>(body).unwrap_or_default();
+    let text = |key: &str| value.get(key).and_then(serde_json::Value::as_str);
+    if (200..300).contains(&status) {
+        return match text("reason") {
+            Some("no_workspace") => WakeAnswer::Fail(
+                "this workspace was archived or deleted, so this message did not run.".to_owned(),
+            ),
+            Some("owner_not_admin") => WakeAnswer::Fail(
+                "this workspace's owner can no longer start it, so this message did not run."
+                    .to_owned(),
+            ),
+            _ => WakeAnswer::Done,
+        };
+    }
+    let detail: String = text("message")
+        .unwrap_or("no reason given")
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(DETAIL_LIMIT)
+        .collect();
+    WakeAnswer::Retry(format!("the wake failed ({status}): {detail}"))
+}
+
+/// The reason a task ends with when its workspace's wake failed twice.
+pub fn wake_failed_reason(detail: &str) -> String {
+    format!(
+        "Laelaps could not wake this workspace, so this message did not run: {detail}. Send it \
+         again to try once more."
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wake_that_woke_or_needs_none_is_done() {
+        assert_eq!(
+            read_wake_answer(Some(200), r#"{"woke":true,"wake":{}}"#),
+            WakeAnswer::Done
+        );
+        for reason in ["not_asleep", "not_running"] {
+            let body = format!(r#"{{"woke":false,"reason":"{reason}"}}"#);
+            assert_eq!(
+                read_wake_answer(Some(200), &body),
+                WakeAnswer::Done,
+                "{reason}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_workspace_that_cannot_be_woken_fails_its_messages() {
+        let gone = read_wake_answer(Some(200), r#"{"woke":false,"reason":"no_workspace"}"#);
+        assert!(matches!(gone, WakeAnswer::Fail(ref r) if r.contains("archived or deleted")));
+        let owner = read_wake_answer(Some(200), r#"{"woke":false,"reason":"owner_not_admin"}"#);
+        assert!(matches!(owner, WakeAnswer::Fail(ref r) if r.contains("can no longer start")));
+    }
+
+    #[test]
+    fn a_failed_wake_is_tried_again_with_its_reason_kept_short() {
+        assert_eq!(
+            read_wake_answer(None, ""),
+            WakeAnswer::Retry("the wake could not be asked for".to_owned())
+        );
+        let long = format!(
+            r#"{{"error":"internal","message":"no room\n{}"}}"#,
+            "x".repeat(500)
+        );
+        let WakeAnswer::Retry(reason) = read_wake_answer(Some(503), &long) else {
+            panic!("a 503 is tried again");
+        };
+        assert!(
+            reason.starts_with("the wake failed (503): no room"),
+            "{reason}"
+        );
+        assert!(!reason.contains('\n'));
+        assert!(reason.len() < 260, "{}", reason.len());
+        assert_eq!(
+            read_wake_answer(Some(500), "not json"),
+            WakeAnswer::Retry("the wake failed (500): no reason given".to_owned())
+        );
+    }
 
     #[test]
     fn work_frames_keep_the_workspace_awake() {

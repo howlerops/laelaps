@@ -2964,3 +2964,91 @@ fn a_hello_from_a_new_runner_process_tells_the_hosted_threads_and_a_reconnect_do
     world.connect(&mut old, NOW + 6);
     assert_eq!(restarts(&world.host).len(), 1);
 }
+
+fn wake_failed(world: &World, reason: &str, now: u64) -> Vec<Out> {
+    let mut outs = Vec::new();
+    block_on(driver::wake_failed(
+        &world.core,
+        &world.host,
+        reason,
+        now,
+        &mut |o| outs.push(o),
+    ))
+    .expect("wake failed");
+    outs
+}
+
+/// Dec 30: the hub answers a message before its workspace's wake, so a wake that fails must end
+/// the task with its reason. Without it the message waited 7 days on Working.
+#[test]
+fn a_failed_wake_ends_the_waiting_tasks_with_its_reason() {
+    let world = new_world();
+    let mut runner = Runner::new();
+    world.push(&mut runner, vec![prompt(1)], false, NOW);
+    wake_failed(
+        &world,
+        "Laelaps could not wake this workspace",
+        NOW + 30_000,
+    );
+    assert_eq!(world.core.borrow().store().outbox_len(), 0);
+    assert_eq!(world.host.types(), ["RunStarted", "RunError"]);
+    let appended = world.host.appended.borrow();
+    let error = appended
+        .iter()
+        .find(|a| a.2["event"]["type"] == "RunError")
+        .expect("RunError");
+    assert_eq!(error.2["task_id"], "tk_1");
+    assert_eq!(error.2["event"]["code"], "wake_failed");
+    assert_eq!(
+        error.2["event"]["message"],
+        "Laelaps could not wake this workspace"
+    );
+    drop(appended);
+    // Acked at the Thread DO, so it is not pushed again.
+    assert!(
+        world
+            .host
+            .acked
+            .borrow()
+            .iter()
+            .any(|(_, ids)| ids == &["1".to_owned()])
+    );
+}
+
+/// A runner that came back before the failure was told takes its messages as usual.
+#[test]
+fn a_late_wake_failure_leaves_a_connected_runner_its_messages() {
+    let world = new_world();
+    let mut runner = Runner::new();
+    world.push(&mut runner, vec![prompt(1)], false, NOW);
+    world.connect(&mut runner, NOW + 10_000);
+    assert_eq!(runner.seen_down, [1]);
+    wake_failed(&world, "too late", NOW + 30_000);
+    assert!(world.host.types().is_empty(), "{:?}", world.host.types());
+    assert_eq!(
+        world.core.borrow().store().outbox_len(),
+        1,
+        "held by the runner"
+    );
+}
+
+/// A message already on the wire to a runner that went away stays for its resumed stream; only
+/// what never went out ends.
+#[test]
+fn a_failed_wake_ends_only_what_never_went_out() {
+    let world = new_world();
+    let mut runner = Runner::new();
+    let conn = world.connect(&mut runner, NOW);
+    world.push(&mut runner, vec![prompt(1)], false, NOW);
+    world.drop_socket(conn, false, NOW + 1);
+    world.push(&mut runner, vec![prompt(2)], false, NOW + 2);
+    wake_failed(&world, "no wake", NOW + 30_000);
+    assert_eq!(world.core.borrow().store().outbox_len(), 1);
+    let appended = world.host.appended.borrow();
+    let failed: Vec<&Value> = appended
+        .iter()
+        .filter(|a| a.2["event"]["type"] == "RunError")
+        .map(|a| &a.2["task_id"])
+        .collect();
+    assert_eq!(failed, [&json!("tk_2")]);
+}
