@@ -1072,7 +1072,7 @@ fn a_version_says_who_wrote_it_together() {
     assert_eq!(w.versions()[0]["by"]["with"], with);
     assert_eq!(w.versions()[1]["by"].get("with"), None);
     let audited = "SELECT COUNT(*) AS n FROM audit_log WHERE action = 'idea.save' \
-         AND detail LIKE '%usr_ben%' AND detail NOT LIKE '%Name%'";
+         AND detail_json LIKE '%usr_ben%' AND detail_json NOT LIKE '%Name%'";
     assert_eq!(w.db.count(audited), 1);
 }
 
