@@ -135,10 +135,15 @@ type App = Awaited<ReturnType<typeof open>>;
  * item: `members`, `notifications` (Settings) or `signout`. */
 export async function fromAccountMenu(app: App, item: "members" | "notifications" | "signout"): Promise<void> {
   // An admin with no computer and no task of their own is asked to set one up first (Setup.tsx).
-  await app.waitUntil(() => app.shows("id:account") || app.shows("id:setup-skip"), { timeout: 15000 });
-  if (app.shows("id:setup-skip")) await app.press("id:setup-skip");
-  await app.waitFor("id:account", { timeout: 15000 });
-  await app.press("id:account");
+  // The app may stand there for a moment before it knows, so the menu is opened again after it.
+  for (let i = 0; i < 2; i++) {
+    await app.waitUntil(() => app.shows("id:account") || app.shows("id:setup-skip"), { timeout: 15000 });
+    if (app.shows("id:setup-skip")) await app.press("id:setup-skip");
+    await app.waitFor("id:account", { timeout: 15000 });
+    await app.press("id:account");
+    await app.waitUntil(() => app.shows(`id:${item}`) || app.shows("id:setup-skip"), { timeout: 15000 });
+    if (app.shows(`id:${item}`)) break;
+  }
   await app.waitFor(`id:${item}`, { timeout: 15000 });
   await app.press(`id:${item}`);
 }
