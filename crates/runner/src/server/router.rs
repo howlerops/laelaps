@@ -66,6 +66,8 @@ struct Session {
     worktree: Option<Worktree>,
     /// Where the session runs.
     cwd: PathBuf,
+    /// The agent's last stderr line, masked (Dec 30).
+    stderr: sidecar::acp::stderr::StderrTail,
 }
 
 type Reject = (CommandErrorCode, String);
@@ -880,9 +882,17 @@ impl Router {
         };
         let spawn_found = found.clone();
         let spawn_cwd = cwd.clone();
-        let bridge = Bridge::spawn_with(
+        // Dec 30: the agent's last stderr line, for the reason a task ends with if it dies.
+        let stderr = sidecar::acp::stderr::StderrTail::default();
+        let spawn_tail = stderr.clone();
+        let bridge = Bridge::connect_with(
             config,
-            move || tokio::process::Command::from(harness::spawn_command(&spawn_found, &spawn_cwd)),
+            Box::new(move || {
+                sidecar::acp::client::Transport::spawn_tailed(
+                    tokio::process::Command::from(harness::spawn_command(&spawn_found, &spawn_cwd)),
+                    &spawn_tail,
+                )
+            }),
             store,
             Arc::new(UlidIds::new()),
             sink,
@@ -908,6 +918,7 @@ impl Router {
                 task,
                 worktree,
                 cwd,
+                stderr,
             },
         );
         self.announce(thread_id);
@@ -940,6 +951,14 @@ impl Router {
         {
             let _ = tokio::time::timeout(ENDED_GRACE, &mut session.task).await;
         }
+        // Dec 30: what the agent last said on stderr, masked, once its stderr has ended.
+        let said = match self.sessions.get(thread_id) {
+            Some(session) if error.is_some() => {
+                session.stderr.settled(STDERR_GRACE).await;
+                session.stderr.last()
+            }
+            _ => None,
+        };
         // Commands handed to the bridge that it never read (its agent did not start, Dec 27):
         // answer each, so the hub ends its task with the reason instead of waiting for ever.
         let unread = self
@@ -961,13 +980,21 @@ impl Router {
         }
         // What the person reads: a plain reason, never the error's text, which can quote the agent.
         // The page knows the start of these texts (Dec 29); the rest is ours, never the error's.
-        let reason = session_ended_reason(
+        let refused = error
+            .as_deref()
+            .into_iter()
+            .chain(said.as_deref())
+            .any(sidecar::bridge::signin::looks_like_sign_in);
+        let ours = session_ended_reason(
             session_end_code(error.as_deref()),
             super::login_missing(&self.ctx.state_dir),
-            error
-                .as_deref()
-                .is_some_and(sidecar::bridge::signin::looks_like_sign_in),
+            refused,
         );
+        // Our words first; then, where it said something, the agent's own last line, masked.
+        let reason = match &said {
+            Some(said) => format!("{ours} The agent said: {said}"),
+            None => ours.to_owned(),
+        };
         for (seq, key) in unread {
             let message = format!("the agent's session ended before it read this: {reason}");
             tracing::warn!(%thread_id, %key, "{message}");
@@ -1126,6 +1153,9 @@ fn session_ended_reason(code: &str, missing: bool, refused: bool) -> &'static st
         "the agent stopped. Send it again to try once more."
     }
 }
+
+/// How long [`Router::ended`] waits for a dead agent's stderr to end, for its last line.
+const STDERR_GRACE: Duration = Duration::from_millis(500);
 
 /// How long [`Router::ended`] waits for a session's task to finish after its bridge said so.
 const ENDED_GRACE: Duration = Duration::from_secs(2);
