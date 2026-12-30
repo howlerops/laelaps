@@ -72,10 +72,11 @@ export function machinePresence(machine: Pick<Machine, "presence"> | undefined):
 /** What is known of a cloud workspace. `run_state` says only that it was started: it stays `running`
  * while the workspace sleeps, or when its computer is gone. Whether it runs now is what its machine
  * (`machineOf(w.machine_id)`) says, and since when it is away. */
-export function workspacePresence(workspace: Pick<Workspace, "run_state"> | undefined, machine: Pick<Machine, "presence" | "capabilities"> | undefined, now = Date.now()): Presence {
+export function workspacePresence(workspace: Pick<Workspace, "run_state"> | undefined, machine: Pick<Machine, "presence" | "capabilities"> | null | undefined, now = Date.now()): Presence {
   const state = workspace?.run_state ?? "";
   if (state === "queued") return { status: "idle", label: "Waiting for room", online: false };
   if (state === "stopped") return { status: "offline", label: "Asleep", online: false };
+  if (state === "running" && machine === null) return { status: "offline", label: "Not connected", online: false };
   if (state !== "running" || !machine?.presence) return { status: "offline", label: "Unknown", online: false };
   if (machine.presence.state === "online") return { status: "online", label: "Running", online: true };
   if (machine.presence.state === "asleep") return { status: "offline", label: "Asleep", online: false };

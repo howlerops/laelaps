@@ -33,7 +33,7 @@ import {
   type Workspace,
 } from "../hub";
 import { age, workspacePresence } from "../status";
-import { cloud, computer, go, isAdmin, machineOf, workspaceNote } from "../store";
+import { cloud, computer, go, isAdmin, machineKnown, workspaceNote } from "../store";
 import { AgentPicker } from "./NewTask";
 import { copyName, mayCopy, openBox, openCopy } from "./draft";
 import { failure } from "./signins";
@@ -103,7 +103,7 @@ export function Workspaces() {
           </If>
           <Each of={list()} key={(w) => w.workspace_id}>
             {(w) => {
-              const presence = () => workspacePresence(w(), machineOf(w().machine_id ?? ""));
+              const presence = () => workspacePresence(w(), machineKnown(w().machine_id ?? ""));
               return (
                 <ListRow
                   testID={`workspace-${w().workspace_id}`}
@@ -230,7 +230,7 @@ export function WorkspacePage(props: { id: string }) {
     }
     if (alive) taskBusy.set(false);
   };
-  const presence = () => workspacePresence(workspace() ?? undefined, machineOf(workspace()?.machine_id ?? ""));
+  const presence = () => workspacePresence(workspace() ?? undefined, machineKnown(workspace()?.machine_id ?? ""));
   const running = () => workspace()?.run_state === "running";
   /** The defaults its own list doesn't name: one that it does name is allowed in full. */
   const downloads = () => (workspace()?.egress_downloads ?? []).filter((host) => !(workspace()?.egress ?? []).includes(host));

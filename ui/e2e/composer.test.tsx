@@ -92,3 +92,25 @@ test("an agent that stopped by itself is told in plain words, and the message go
   const again = (await app.requests()).find((r) => r.method === "POST" && r.url.endsWith("/prompts"));
   expect(JSON.parse(again?.body ?? "{}").parts).toEqual([{ type: "text", text: "first prompt" }]);
 });
+
+test("a task whose cloud copy was archived says so, shows no machine id, and starts again in a new copy", async () => {
+  const copy = `mch_ws_${"0f".repeat(12)}`;
+  const thread = (await addHostedThread(copy, unique("Gone"))).thread_id;
+  await sendPrompt(thread, "add a footer");
+  const app = await open(APP, { storage: storage(await session()), network: "live", ...tall });
+  await app.waitFor(`id:session-${thread}`, { timeout: 15000 });
+  await app.press(`id:session-${thread}`);
+  await app.waitFor("text:Its copy is gone", { timeout: 15000 });
+  await app.waitFor("id:step-retry");
+  expect((await app.texts()).some((text) => text.includes("mch_ws_"))).toBe(false);
+  // Its list of copies was asked for once, not again and again.
+  const lists = async () => (await app.requests()).filter((r) => r.method === "GET" && r.url.endsWith("/v1/workspaces")).length;
+  const before = await lists();
+  await app.press("id:step-retry");
+  await app.waitFor("id:copy-gone", { timeout: 15000 });
+  expect((await lists()) - before <= 2).toBe(true);
+  expect(app.shows("id:send-again")).toBe(false);
+  await app.press("id:copy-gone-again");
+  await app.waitFor("id:copy-gone", { state: "gone", timeout: 15000 });
+  expect((await app.texts()).some((text) => text.includes("mch_ws_"))).toBe(false);
+});

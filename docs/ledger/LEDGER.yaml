@@ -11877,3 +11877,27 @@ items:
       - 'cd ui && nsh test tests/workspaces.test.ts tests/workspace-screens.test.tsx tests/progress.test.ts tests/screens.test.tsx tests/trail.test.tsx tests/failures.test.tsx'
       - 'SM_UI_TESTS=e2e/composer.test.tsx bash ui/e2e/run.sh'
     evidence: 'CI of the pull request; the Stop test fails on the page before this change'
+  - id: TASK-007
+    title: "A task whose cloud copy is gone says so, and shows no machine id"
+    milestone: M7
+    phase: P4
+    lane: ui
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [TASK-006]
+    paths:
+      - 'ui/store.ts'
+      - 'ui/status.ts'
+      - 'ui/progress.ts'
+      - 'ui/transcript.ts'
+      - 'ui/screens/Session.tsx'
+      - 'ui/screens/Setup.tsx'
+      - 'ui/screens/Workspaces.tsx'
+    acceptance:
+      - "A task whose copy was archived says that it is gone, offers Stop for a message that waits, and a start in a new copy"
+      - 'No page shows the id of a cloud machine; a quiet copy is not said to be up'
+    verify:
+      - 'cd ui && nsh test tests/progress.test.ts tests/workspaces.test.ts tests/failures.test.tsx'
+      - 'SM_UI_TESTS=e2e/composer.test.tsx bash ui/e2e/run.sh'
+    evidence: 'CI of the pull request; seen on the live site on Dec 30 before the change'

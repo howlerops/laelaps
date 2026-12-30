@@ -8,7 +8,7 @@ import { safeArea, Scroll, Text, View } from "nsh";
 import { AppMark, Button, Display, IconButton, isWide, ListGroup, ListRow, MarkStrip, Meta, Note, PaneBody, PaneHeader, SectionLabel, StatusDot } from "../components";
 import type { Workspace } from "../hub";
 import { machinePresence, workspacePresence } from "../status";
-import { cloud, computer, computerUnread, go, isAdmin, isCloudId, loadComputer, machineName, machineOf, machines, skipSetup, threads } from "../store";
+import { cloud, computer, computerUnread, go, isAdmin, isCloudId, loadComputer, machineName, machineKnown, machines, skipSetup, threads } from "../store";
 import { IdeasLink } from "./Ideas";
 import { mayCopy, openCopy } from "./draft";
 import { GithubActions, SigninButton, SigninNotes, SigninRows, type SigninState, useSignins } from "./signins";
@@ -112,7 +112,7 @@ export function Setup() {
   );
 }
 
-const stateOf = (w: Workspace | undefined) => workspacePresence(w, machineOf(w?.machine_id ?? ""));
+const stateOf = (w: Workspace | undefined) => workspacePresence(w, machineKnown(w?.machine_id ?? ""));
 
 /** Your computer's state in a line: "Running. Signed in to Claude". */
 export function computerLine(): string {
