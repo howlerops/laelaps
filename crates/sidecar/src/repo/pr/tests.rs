@@ -21,6 +21,8 @@ struct Clone {
     status: Option<String>,
     /// What `git diff --name-only <base>...HEAD` prints.
     history: String,
+    /// What `git diff --name-only <base> HEAD` prints: the files that differ from the base.
+    differs: String,
     /// The work branch is on `origin` (false: a fork's, before its first push).
     on_origin: bool,
 }
@@ -35,6 +37,7 @@ impl Default for Clone {
             origin_head: Some("origin/main".to_owned()),
             status: None,
             history: String::new(),
+            differs: "src/lib.rs\n".to_owned(),
             on_origin: true,
         }
     }
@@ -103,7 +106,8 @@ impl FakeGit {
                 String::new()
             }),
             "add" | "reset" => Ok(String::new()),
-            "diff" => Ok(clone.history.clone()),
+            "diff" if rest.iter().any(|a| a.contains("...")) => Ok(clone.history.clone()),
+            "diff" => Ok(clone.differs.clone()),
             "commit" => {
                 clone.dirty = false;
                 clone.ahead += 1;
@@ -332,6 +336,34 @@ fn nothing_changed_means_no_push_and_no_pull_request() {
     assert!(github.created.borrow().is_empty());
     assert!(github.asked_open.borrow().is_empty());
     assert_eq!(published.opened().count(), 0);
+}
+
+/// Dec 30 (sorting-visualizer): a branch ahead of the base by commits whose files all equal the
+/// base's opens no pull request and pushes nothing.
+#[test]
+fn commits_that_change_no_file_open_no_pull_request() {
+    let s = setup();
+    let plan = vec![entry("acme/api", "api")];
+    let same_files = Clone {
+        ahead: 1,
+        unpushed: 1,
+        differs: String::new(),
+        ..Clone::default()
+    };
+    let git = FakeGit::default().with(&s.root.join("api"), same_files);
+    let github = FakeGithub::default();
+    let published = publish(
+        &s.root,
+        &s.meta,
+        &plan,
+        &task(),
+        &git,
+        &github,
+        &s.meta.join("approvals"),
+    );
+    assert_eq!(published.repos[0].outcome, PrOutcome::Unchanged);
+    assert!(git.calls_for("push").is_empty());
+    assert!(github.created.borrow().is_empty());
 }
 
 /// M4-013a: a fork's clone holds its source's pushed commits. Alone they are the source's to review;

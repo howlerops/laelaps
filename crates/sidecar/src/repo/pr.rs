@@ -591,6 +591,16 @@ fn one_repo(
     if ahead == 0 {
         return Ok(PrOutcome::Unchanged);
     }
+    // Dec 30 (sorting-visualizer): commits whose files all equal the base's (an empty commit, or
+    // one undone by the next) leave nothing to review. Compared in the clone itself, file by
+    // file, so no list from GitHub can be cut short.
+    let differs = git.read(&dir_args(
+        &dest,
+        &["diff", "--name-only", &base_ref, "HEAD"],
+    ))?;
+    if differs.trim().is_empty() {
+        return Ok(PrOutcome::Unchanged);
+    }
     // The agent's own commits may hold one too (it can skip the commit check): flagged.
     let history = git.read(&dir_args(
         &dest,
