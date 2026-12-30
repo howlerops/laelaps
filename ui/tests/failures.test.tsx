@@ -25,6 +25,9 @@ test("each way a session ends reads in plain words, whatever stands before it", 
   expect(failureOf({ message: `harness_missing: ${READ}${STOPPED}` }, "Teumi").meaning).toContain("It never began on your message");
   expect(failureOf({ message: READ + STOPPED }, "Teumi").meaning).toContain("It never began on your message");
   expect(failureOf({ message: STOPPED }, "Teumi").meaning).toContain("what it did so far");
+  // Teumi without a sign-in may only be known to have stopped.
+  expect(failureOf({ message: READ + STOPPED }, "Teumi")).toMatchObject({ start: true, signin: false });
+  expect(failureOf({ message: STOPPED }, "Teumi").start).toBe(false);
 });
 
 test("a failed request alone is no missing sign-in, and an ending nobody knows keeps its own words", () => {
