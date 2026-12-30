@@ -2162,3 +2162,41 @@ async fn a_prompt_whose_session_dies_before_reading_it_is_answered_not_lost() {
     assert_eq!(ended["unread"], 1, "{ended:#}");
     assert!(ended.get("error").is_none(), "{ended:#}");
 }
+
+/// Dec 30 live run: a workspace whose one repo could not be cloned. The task's folder is
+/// missing, and the task must end saying which repo failed and why, with the page told by a
+/// `repo_clone_failed` event, never only that a folder is missing.
+#[tokio::test]
+async fn a_dispatch_into_a_repo_that_failed_to_clone_says_which_repo_and_why() {
+    let rig = Rig::new(&[one("never")]).await;
+    let repos = rig.state().join("repos");
+    fs::create_dir_all(&repos).unwrap();
+    fs::write(
+        repos.join(sidecar::repo::REPORT_FILE),
+        r#"{"repos":[{"repo":"acme/app","dir":"app","status":"failed",
+            "reason":"fatal: Remote branch no-such-branch not found in upstream origin"}]}"#,
+    )
+    .unwrap();
+    let running = start(sandbox_options(&rig));
+    let (mut conn, _) = rig.hub.accept().await;
+    let key = conn
+        .dispatch("th_1", "tk_1", "opencode", &rig.work().join("app"))
+        .await;
+    let frames = conn.until(|f| is_result(f, &key)).await;
+    let told = frames
+        .iter()
+        .find(|f| f["envelope"]["event"]["name"] == "repo_clone_failed")
+        .unwrap_or_else(|| panic!("no repo_clone_failed in {frames:#?}"));
+    assert_eq!(told["envelope"]["event"]["value"]["repo"], "acme/app");
+    assert_eq!(told["envelope"]["event"]["value"]["task_id"], "tk_1");
+    let result = frames.last().unwrap();
+    assert_eq!(result["ok"], false, "{result:#}");
+    let message = result["message"].as_str().unwrap_or_default();
+    assert!(
+        message
+            .starts_with("the repo acme/app could not be cloned, so this task could not start: "),
+        "{result:#}"
+    );
+    assert!(message.contains("no-such-branch"), "{result:#}");
+    running.stop().await;
+}
