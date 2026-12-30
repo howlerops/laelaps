@@ -336,3 +336,70 @@ fn a_claude_plan_token_is_never_saved_as_an_agents_api_key() {
     assert_eq!(saved["secret"]["hint"], "WXYZ");
     assert!(!saved.to_string().contains("abcdefghijklmnop"));
 }
+
+#[test]
+fn a_credential_is_its_persons_alone() {
+    let db = Fake::new();
+    let owner = seed_org(&db, "org_a", "usr_owner");
+    let ada = session(&db, &owner, "admin");
+    let ben = session(&db, &owner, "admin");
+    let k = keys(1, None);
+    let run = |who: &str, method: &str, path: &str, body: Value| {
+        call(&db, Some(&k), who, method, path, body)
+    };
+    let key = || json!({ "kind": "agent_api_key", "value": "sk-ant-api03-0123456789abcdef" });
+    run(&ada, "PUT", "/v1/secrets/anthropic-key", key()).expect("Ada's key");
+
+    // Ben sees that it is there, and can neither replace, test, delete nor use it.
+    let (_, listed) = run(&ben, "GET", "/v1/secrets", Value::Null).expect("list");
+    assert_eq!(listed["secrets"][0]["mine"], false);
+    for (method, path, body) in [
+        ("PUT", "/v1/secrets/anthropic-key", key()),
+        ("POST", "/v1/secrets/anthropic-key/test", Value::Null),
+        ("DELETE", "/v1/secrets/anthropic-key", Value::Null),
+    ] {
+        let error = run(&ben, method, path, body).expect_err("not his");
+        assert_eq!((error.status, error.code), (403, "forbidden"), "{method}");
+    }
+    let who = |bearer: &str| {
+        block_on(crate::auth::authenticate(&db, Some(bearer), false)).expect("a session")
+    };
+    let bind = |bearer: &str, source: &str| {
+        let body = json!({ "host": "api.anthropic.com", "paths": ["/v1/*"], "header": "x-api-key",
+            "source": source });
+        block_on(crate::credentials::checked(
+            &db,
+            &who(bearer),
+            "anthropic",
+            &body,
+        ))
+        .map(drop)
+        .map_err(|error| error.status)
+    };
+    assert_eq!(bind(&ada, "org_credential:anthropic-key"), Ok(()));
+    assert_eq!(bind(&ben, "org_credential:anthropic-key"), Err(403));
+    assert_eq!(bind(&ben, "org_credential:nope"), Err(404));
+    // What whoever runs the hub keeps in Secrets Store is the owner's to use.
+    assert_eq!(bind(&ben, "secrets_store:ANTHROPIC_KEY"), Err(403));
+
+    // His own, beside hers.
+    run(&ben, "PUT", "/v1/secrets/anthropic-key-ben", key()).expect("Ben's key");
+    assert_eq!(bind(&ben, "org_credential:anthropic-key-ben"), Ok(()));
+    let owners = |method: &str, path: &str| {
+        let policy = super::secret_policy(method, path).expect("a route");
+        block_on(handle(
+            &db,
+            Some(&k),
+            &owner,
+            &policy,
+            method,
+            &Value::Null,
+            T0,
+            "req_o",
+        ))
+    };
+    // The org's owner may take one away, not use it.
+    let error = owners("POST", "/v1/secrets/anthropic-key/test").expect_err("not theirs");
+    assert_eq!(error.status, 403);
+    owners("DELETE", "/v1/secrets/anthropic-key").expect("the owner removes it");
+}

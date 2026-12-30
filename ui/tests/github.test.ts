@@ -25,8 +25,9 @@ test("the challenge is the S256 of the verifier (RFC 7636 appendix B)", async ()
   expect(await challengeOf("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk")).toBe("E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
 });
 
-test("a refused account points to email sign-in and linking", () => {
-  expect(githubFailure(new GithubError("access_denied"))).toContain("Sign in by email");
+test("a refused account asks which one was invited, and points to email sign-in and linking", () => {
+  expect(githubFailure(new GithubError("access_denied"))).toContain("which GitHub account they invited");
+  expect(githubFailure(new GithubError("access_denied"))).toContain("link GitHub in Settings");
   expect(githubFailure(new GithubError("state"))).toContain("Try again");
   expect(githubFailure(new Error("offline"))).toContain("Can't reach Laelaps");
 });

@@ -259,8 +259,8 @@ pub async fn borrow_check(
 /// sandbox machine, a thread with an agent that can use the workspace's own sign-ins
 /// ([`SIGNED_IN_AGENTS`]: Claude Code's Claude login, and the ChatGPT sign-ins of Codex,
 /// oh-my-pi and Teumi, M4-009a), or any thread on a workspace that holds a copied login, is the
-/// workspace owner's alone (`403`). Other machines,
-/// and other threads, are not checked here.
+/// workspace owner's alone (`403`). A person's own computer is theirs alone, for any agent
+/// (`machines::owner`). Other machines, and other threads, are not checked here.
 pub async fn guard_thread(
     db: &impl Db,
     principal: &Principal,
@@ -268,7 +268,7 @@ pub async fn guard_thread(
     body: &Value,
 ) -> Result<(), ApiError> {
     if !machine_id.starts_with("mch_ws_") {
-        return Ok(());
+        return crate::machines::owner::guard(db, principal, machine_id).await;
     }
     let signed_in = body
         .get("agent")
@@ -336,8 +336,8 @@ pub async fn signins(
 /// The thread actions that steer a task (a prompt, a run, an approval, cancel, the session, a
 /// queued task's removal, a rename). On a cloud workspace only its owner takes them: the
 /// workspace pushes with the owner's GitHub access and runs on the owner's sign-ins, so another
-/// member of the org must not drive it (Jacob 2026-12-27: follow the repositories' own rules).
-/// Reading, exporting and an admin's delete stay open to the org.
+/// member of the org must not drive it (Jacob 2026-12-27: follow the repositories' own rules). A
+/// person's own computer is the same, and theirs. Reading, exporting and an admin's delete stay open to the org.
 pub const STEERING: &[&str] = &[
     "thread.prompt",
     "thread.cancel",
@@ -347,9 +347,62 @@ pub const STEERING: &[&str] = &[
     "thread.update",
 ];
 
+/// Whose the cloud workspace is that `machine_id` is the machine of; `None` when there is none
+/// (any more).
+async fn owner_at(
+    db: &impl Db,
+    org_id: &str,
+    machine_id: &str,
+) -> Result<Option<Option<String>>, ApiError> {
+    let rows = db
+        .query(
+            "SELECT id, owner_user_id FROM workspaces WHERE org_id = ? AND kind = 'cloud'",
+            &[org_id.into()],
+        )
+        .await
+        .map_err(failed)?;
+    let here = |row: &&crate::db::Row| {
+        row.get("id")
+            .and_then(Value::as_str)
+            .is_some_and(|id| sandbox_machine_id(org_id, id) == machine_id)
+    };
+    Ok(rows.iter().find(here).map(|row| {
+        let owner = row.get("owner_user_id").and_then(Value::as_str);
+        owner.map(str::to_owned)
+    }))
+}
+
+/// The person who steers `thread_id`: whose cloud workspace or computer it runs on, as far as that
+/// is on record. They are the one its notifications are for.
+pub async fn person_of(
+    db: &impl Db,
+    org_id: &str,
+    thread_id: &str,
+) -> Result<Option<String>, ApiError> {
+    let host = db
+        .query(
+            "SELECT h.machine_id, m.approved_by_user_id FROM thread_hosts h \
+             LEFT JOIN machines m ON m.id = h.machine_id AND m.kind = 'local' \
+             WHERE h.thread_id = ? AND h.org_id = ?",
+            &[thread_id.into(), org_id.into()],
+        )
+        .await
+        .map_err(failed)?;
+    let Some(row) = host.first() else {
+        return Ok(None);
+    };
+    let field = |key: &str| row.get(key).and_then(Value::as_str);
+    match field("machine_id") {
+        Some(machine) if machine.starts_with("mch_ws_") => {
+            Ok(owner_at(db, org_id, machine).await?.flatten())
+        }
+        _ => Ok(field("approved_by_user_id").map(str::to_owned)),
+    }
+}
+
 /// Refuses `action` on `thread_id` when its host is a cloud workspace that `principal` does not
-/// own ([`STEERING`]). A thread on a person's own computer, or one whose workspace is gone, is
-/// left to the checks it had.
+/// own, or another person's own computer ([`STEERING`]). A thread whose workspace is gone is left
+/// to the checks it had.
 pub async fn guard_steer(
     db: &impl Db,
     principal: &Principal,
@@ -374,23 +427,12 @@ pub async fn guard_steer(
         return Ok(());
     };
     if !machine_id.starts_with("mch_ws_") {
-        return Ok(());
+        return crate::machines::owner::guard(db, principal, machine_id).await;
     }
-    let rows = db
-        .query(
-            "SELECT id, owner_user_id FROM workspaces WHERE org_id = ? AND kind = 'cloud'",
-            &[principal.org_id.as_str().into()],
-        )
-        .await
-        .map_err(failed)?;
-    let Some(row) = rows.iter().find(|row| {
-        row.get("id")
-            .and_then(Value::as_str)
-            .is_some_and(|id| sandbox_machine_id(&principal.org_id, id) == machine_id)
-    }) else {
+    let Some(owner) = owner_at(db, &principal.org_id, machine_id).await? else {
         return Ok(());
     };
-    if row.get("owner_user_id").and_then(Value::as_str) != Some(principal.user_id.as_str()) {
+    if owner.as_deref() != Some(principal.user_id.as_str()) {
         return Err(ApiError::new(
             403,
             "forbidden",

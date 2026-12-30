@@ -206,7 +206,7 @@ function SignedIn() {
       group: "Tasks",
       run: () => openTask(t),
     })),
-    ...machines().map((m) => ({
+    ...machines().filter((m) => m.mine !== false).map((m) => ({
       id: `machine:${m.machine_id}`,
       label: machineName(m.machine_id),
       keywords: ["machine", "computer"],

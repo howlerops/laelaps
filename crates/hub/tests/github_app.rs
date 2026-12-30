@@ -1597,7 +1597,7 @@ fn an_owner_removed_from_a_repo_loses_the_workspace_at_the_next_wake_and_refresh
 }
 
 #[test]
-fn only_a_cloud_workspaces_owner_steers_its_tasks() {
+fn only_the_person_whose_cloud_workspace_or_computer_it_is_steers_its_tasks() {
     let db = seeded();
     let ws = Recorder::default();
     let app = app(FakeGithub::with(&[("acme", 11), ("other", 22)]));
@@ -1609,7 +1609,14 @@ fn only_a_cloud_workspaces_owner_steers_its_tasks() {
     ))
     .unwrap();
     block_on(db.execute(
-        "INSERT INTO thread_hosts (thread_id, org_id, machine_id) VALUES ('th_laptop', 'org_acme', 'mch_laptop')",
+        "INSERT INTO machines (id, org_id, name, kind, credential_hash, approved_by_user_id) \
+         VALUES ('mch_laptop', 'org_acme', 'laptop', 'local', ?, 'u_ann')",
+        &["0".repeat(64).into()],
+    ))
+    .unwrap();
+    block_on(db.execute(
+        "INSERT INTO thread_hosts (thread_id, org_id, machine_id) VALUES \
+         ('th_laptop', 'org_acme', 'mch_laptop'), ('th_gone', 'org_acme', 'mch_gone')",
         &[],
     ))
     .unwrap();
@@ -1631,11 +1638,27 @@ fn only_a_cloud_workspaces_owner_steers_its_tasks() {
         for action in ["thread.export", "thread.delete"] {
             steer(&other, "th_cloud", action).expect(action);
         }
-        // A thread on a person's own computer keeps the checks it had.
-        steer(&other, "th_laptop", "thread.prompt").expect("not a cloud workspace");
+        // Nor a task on Ann's own computer: it works with her files and sign-ins.
+        for action in hub::workspaces::login::STEERING {
+            let error = steer(&other, "th_laptop", action).expect_err(action);
+            assert_eq!((error.status, error.code), (403, "forbidden"), "{action}");
+        }
+        steer(&other, "th_laptop", "thread.export").expect("reading stays open");
+        // A machine that is gone keeps the checks it had.
+        steer(&other, "th_gone", "thread.prompt").expect("no machine there");
     }
     for action in hub::workspaces::login::STEERING {
         steer(&owner(), "th_cloud", action).expect("the owner steers");
+        steer(&owner(), "th_laptop", action).expect("and on her computer");
+    }
+    // Whose a task is decides who hears of it.
+    for (thread, person) in [
+        ("th_cloud", Some("u_ann")),
+        ("th_laptop", Some("u_ann")),
+        ("th_gone", None),
+    ] {
+        let found = block_on(hub::workspaces::login::person_of(&db, "org_acme", thread));
+        assert_eq!(found.unwrap().as_deref(), person, "{thread}");
     }
 }
 

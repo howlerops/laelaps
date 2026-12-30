@@ -31,7 +31,8 @@ export type Item = {
   interruptKind?: string;
   options?: { option_id: string; name: string; kind?: string }[];
   outcome?: { type?: string; option_id?: string } | null;
-  resolvedBy?: unknown;
+  /** Who wrote a message, or answered a question: a person of the org, an agent or a client. */
+  by?: Author;
   message?: string;
   name?: string;
   /** A user message's file names. */
@@ -67,6 +68,16 @@ export type Item = {
   /** The point of the plan that was going on when a tool call or a helper began (ui/worksteps.ts). */
   point?: string;
 };
+
+export type Author = { id: string; name: string; person: boolean };
+const authorOf = (actor: unknown): Author | undefined => {
+  const a = actor && typeof actor === "object" ? (actor as Record<string, unknown>) : null;
+  return a && typeof a.id === "string" ? { id: a.id, name: typeof a.name === "string" && a.name ? a.name : "Someone", person: a.kind === "user" } : undefined;
+};
+/** Whether more than the person reading has written or answered here: then each message says who. */
+export const severalWrote = (items: Item[], me: string | undefined): boolean => items.some((item) => item.by?.person === true && item.by.id !== me);
+/** The name beside a message, or "" where the one reading is the only one who wrote. */
+export const byLine = (item: Item, me: string | undefined, several: boolean): string => (!several || !item.by?.person ? "" : item.by.id === me ? "You" : item.by.name);
 
 export type PlanPoint = { text: string; status: "pending" | "in_progress" | "completed" };
 
@@ -387,7 +398,7 @@ export function apply(t: Transcript, env: Envelope): boolean {
   const run = env.run_id ?? `seq${env.seq}`;
   switch (env.event.type) {
     case "UserMessage":
-      upsert(t, "user", str(e.message_id) ?? `seq${env.seq}`, env, { text: textOf(e.parts, t.idea ? "beside" : "anywhere"), files: filesOf(e.parts, t.idea ? "beside" : "anywhere") });
+      upsert(t, "user", str(e.message_id) ?? `seq${env.seq}`, env, { text: textOf(e.parts, t.idea ? "beside" : "anywhere"), files: filesOf(e.parts, t.idea ? "beside" : "anywhere"), by: authorOf(e.author) });
       break;
     case "TextMessageStart":
       message(t, "text", e, env, "start");
@@ -459,7 +470,7 @@ export function apply(t: Transcript, env: Envelope): boolean {
     case "InterruptResolved":
       upsert(t, "interrupt", str(e.interrupt_id) ?? `seq${env.seq}`, env, {
         outcome: (e.outcome as Item["outcome"]) ?? { type: "resolved" },
-        resolvedBy: e.resolved_by ?? null,
+        by: authorOf(e.resolved_by),
       });
       break;
     case "RunStarted": {
@@ -866,10 +877,10 @@ export function footerOf(item: Item): string {
 
 /** The line a screen reader (and the plain-text copy) reads for an item, or null for items the
  * screen leaves out. */
-export function lineOf(item: Item): string | null {
+export function lineOf(item: Item, by = ""): string | null {
   switch (item.kind) {
     case "user":
-      return `You: ${[item.text ?? "", item.files?.length ? `[${item.files.join(", ")}]` : ""].filter(Boolean).join(" ")}`;
+      return `${by || "You"}: ${[item.text ?? "", item.files?.length ? `[${item.files.join(", ")}]` : ""].filter(Boolean).join(" ")}`;
     case "text":
       return `Agent: ${item.text ?? ""}`;
     case "reasoning":
@@ -877,7 +888,7 @@ export function lineOf(item: Item): string | null {
     case "tool":
       return `${item.title ?? item.key}: ${item.status ?? ""}`;
     case "interrupt":
-      return item.outcome ? `${item.title ?? "Approval"}: ${outcomeOf(item)}` : `${item.title ?? "Approval"}: waiting for you`;
+      return item.outcome ? `${item.title ?? "Approval"}: ${outcomeOf(item)}${by ? ` (${by})` : ""}` : `${item.title ?? "Approval"}: waiting for you`;
     case "run":
       return footerOf(item);
     case "subagent":

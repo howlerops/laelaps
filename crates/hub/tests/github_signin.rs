@@ -1166,3 +1166,156 @@ fn a_link_start_needs_the_allowed_return_and_counts_against_the_limit() {
     let error = block_on(github::link_start(&db, &config, &me, &body, Some(IP), NOW)).unwrap_err();
     assert_eq!(error.status, 429);
 }
+
+// ---- invites (AUTH-010) -----------------------------------------------------------------------
+
+const DAY: i64 = 24 * 60 * 60 * 1000;
+
+/// An open invite to `org_t` by the admin `usr_ada`, made `age_ms` before [`NOW`].
+fn seed_invite(db: &Fake, id: &str, login: &str, github_id: Option<i64>, role: &str, age_ms: i64) {
+    let made = NOW - age_ms;
+    let github_id = github_id.map_or("NULL".to_owned(), |i| i.to_string());
+    db.sql(&format!(
+        "INSERT INTO org_invites (id, org_id, github_login, github_id, role, invited_by_user_id, \
+         created_at_ms, expires_at_ms) VALUES ('{id}', 'org_t', '{login}', {github_id}, '{role}', \
+         'usr_ada', {made}, {});",
+        made + 14 * DAY,
+    ));
+}
+
+fn org_with_ada() -> Fake {
+    let db = Fake::new();
+    seed_org(&db);
+    seed_member(
+        &db,
+        "usr_ada",
+        "admin",
+        Some(1),
+        Some("ada"),
+        None,
+        30 * DAY,
+    );
+    db
+}
+
+#[test]
+fn an_invited_github_account_joins_by_signing_in_and_signs_in_again_as_the_same_person() {
+    let db = org_with_ada();
+    // The login was renamed since the invite: the numeric id decides.
+    seed_invite(&db, "inv_1", "old-name", Some(2002), "admin", 10 * DAY);
+    let gh = FakeGithub::account(2002, "New-Name");
+    let back = sign_in_return(&db, &config(None), &gh);
+    let (status, body) = redeem(
+        &db,
+        get(&back, "code").expect("a code"),
+        APP_VERIFIER,
+        None,
+        NOW + 2_000,
+    )
+    .unwrap();
+    assert_eq!(status, 201);
+    assert_eq!(body["role"], "admin");
+    assert_eq!(body["org"]["id"], "org_t");
+    assert_eq!(body["user"]["display_name"], "Test Person");
+    let who = session_of(&db, &body);
+    let row = db.one("SELECT accepted_at_ms, accepted_user_id FROM org_invites");
+    assert_eq!(row["accepted_user_id"], json!(who.user_id));
+    assert_eq!(row["accepted_at_ms"], json!(NOW + 1_000));
+    let actions = audit_actions(&db);
+    let joined = actions.iter().find(|(action, _)| action == "member.join");
+    assert_eq!(
+        joined.expect("audited").1,
+        json!({ "github_login": "New-Name", "role": "admin", "invited_by": "usr_ada" })
+    );
+
+    // Again: the same person, no second one.
+    let back = sign_in_return(&db, &config(None), &gh);
+    let (_, again) = redeem(
+        &db,
+        get(&back, "code").unwrap(),
+        APP_VERIFIER,
+        None,
+        NOW + 2_000,
+    )
+    .unwrap();
+    assert_eq!(again["user"]["id"], json!(who.user_id));
+    assert_eq!(db.count("SELECT count(*) AS n FROM users"), 2);
+}
+
+#[test]
+fn an_invite_lets_in_only_the_account_it_names_while_it_is_open() {
+    let refused = |db: &Fake, gh: &FakeGithub, why: &str| {
+        let before = db.snapshot();
+        let back = sign_in_return(db, &config(None), gh);
+        assert_eq!(get(&back, "error"), Some("access_denied"), "{why}");
+        assert_eq!(db.snapshot(), before, "{why}");
+    };
+    // The login was taken over by another account.
+    let db = org_with_ada();
+    seed_invite(&db, "inv_1", "keith", Some(2002), "member", 0);
+    refused(&db, &FakeGithub::account(3003, "keith"), "another id");
+    // Without an id the login decides, for a week.
+    let db = org_with_ada();
+    seed_invite(&db, "inv_1", "keith", None, "member", 8 * DAY);
+    refused(&db, &FakeGithub::account(2002, "keith"), "an old login");
+    let db = org_with_ada();
+    seed_invite(&db, "inv_1", "keith", None, "member", 6 * DAY);
+    let back = sign_in_return(&db, &config(None), &FakeGithub::account(2002, "Keith"));
+    assert!(get(&back, "code").is_some(), "a young login");
+    // Expired, taken back, or by somebody who is no admin here any more.
+    for (sql, why) in [
+        ("UPDATE org_invites SET expires_at_ms = 1", "expired"),
+        ("UPDATE org_invites SET revoked_at_ms = 1", "taken back"),
+        ("UPDATE members SET role = 'member'", "a demoted inviter"),
+        ("DELETE FROM members", "an inviter who left"),
+    ] {
+        let db = org_with_ada();
+        seed_invite(&db, "inv_1", "keith", Some(2002), "member", 0);
+        db.sql(sql);
+        refused(&db, &FakeGithub::account(2002, "keith"), why);
+    }
+}
+
+#[test]
+fn somebody_removed_earlier_comes_back_as_the_same_person_and_a_member_keeps_their_role() {
+    let db = org_with_ada();
+    seed_member(
+        &db,
+        "usr_k",
+        "member",
+        Some(2002),
+        Some("keith"),
+        None,
+        30 * DAY,
+    );
+    db.sql("DELETE FROM members WHERE user_id = 'usr_k';");
+    seed_invite(&db, "inv_1", "keith", Some(2002), "admin", 0);
+    let gh = FakeGithub::account(2002, "keith");
+    let back = sign_in_return(&db, &config(None), &gh);
+    let (_, body) = redeem(
+        &db,
+        get(&back, "code").unwrap(),
+        APP_VERIFIER,
+        None,
+        NOW + 2_000,
+    )
+    .unwrap();
+    assert_eq!(
+        (&body["user"]["id"], &body["role"]),
+        (&json!("usr_k"), &json!("admin"))
+    );
+
+    // An invite that was made meanwhile changes nothing for a member.
+    db.sql("UPDATE members SET role = 'viewer' WHERE user_id = 'usr_k';");
+    seed_invite(&db, "inv_2", "keith", Some(2002), "owner", 0);
+    let back = sign_in_return(&db, &config(None), &gh);
+    let (_, body) = redeem(
+        &db,
+        get(&back, "code").unwrap(),
+        APP_VERIFIER,
+        None,
+        NOW + 2_000,
+    )
+    .unwrap();
+    assert_eq!(body["role"], "viewer");
+}

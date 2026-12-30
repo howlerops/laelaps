@@ -36,13 +36,14 @@ export const STATUS: Record<Status, StatusInfo> = {
   offline: { label: "Offline", mark: "hollow", tone: "subtle", pill: null, glyph: "○" },
 };
 
-/** A thread's state: an open approval always means it needs you. */
-export function threadStatus(thread: Pick<ThreadRow, "status" | "pending_interrupts">): Status {
-  if ((thread.pending_interrupts ?? []).length > 0) return "needs_you";
+/** Whether it waits for an answer, whoever has to give it. */
+const waits = (thread: Pick<ThreadRow, "status" | "pending_interrupts">) => (thread.pending_interrupts ?? []).length > 0 || thread.status === "needs_you" || thread.status === "waiting";
+
+/** A thread's state: an open approval always means it needs you, unless it is somebody else's task:
+ * only they can answer there. */
+export function threadStatus(thread: Pick<ThreadRow, "status" | "pending_interrupts" | "person">): Status {
+  if (waits(thread)) return thread.person ? "idle" : "needs_you";
   switch (thread.status) {
-    case "needs_you":
-    case "waiting":
-      return "needs_you";
     case "running":
     case "working":
       return "working";
@@ -93,6 +94,7 @@ export function statusLine(thread: ThreadRow): string {
     const first = (thread.pending_interrupts ?? [])[0];
     return ideaWaits(first?.title) ?? (first?.title || "Waiting for you");
   }
+  if (thread.person) return waits(thread) ? `Waiting for ${thread.person}` : `${STATUS[status].label} · ${thread.person}`;
   return STATUS[status].label;
 }
 

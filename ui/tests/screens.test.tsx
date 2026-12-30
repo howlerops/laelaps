@@ -1,6 +1,6 @@
 // Phase 2 screens (docs/ux/standard.md §5–§7) against a stub hub: a machine's page, Approve a
 // computer (OtpInput, the origin panel, the link's code only shown), Members (role Select, Remove
-// behind a confirm dialog, no invites), Settings (Members entry, the workspace image row), the keyboard (sidebar arrows, the
+// behind a confirm dialog; invites are people.test.tsx), Settings (Members entry, the workspace image row), the keyboard (sidebar arrows, the
 // next "needs you" shortcut, the palette's shortcut) and the transcript's diff.
 import { expect, open, test } from "nsh/test";
 import { blocks, choiceOf, diffLines, failureOf, footerOf, type Item, stepsLine } from "../transcript";
@@ -96,12 +96,11 @@ test("a phone shows Add a computer as a sheet", async () => {
   expect(app.shows("id:device-dialog")).toBe(false);
 });
 
-test("Members: the role is a Select, Remove asks in a dialog, and there is no invite", async () => {
+test("Members: the role is a Select, and Remove asks in a dialog", async () => {
   const app = await open("../App.tsx", wide);
   await app.press("id:settings");
   await app.press("id:settings-members");
   await app.waitFor("id:member-u2");
-  expect(app.texts().some((t) => /invite/i.test(t))).toBe(false);
   // Your own row has no controls.
   await app.waitFor("id:member-more-u", { state: "gone", timeout: 500 });
   await app.press("id:role-u2");

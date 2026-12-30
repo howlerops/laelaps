@@ -129,11 +129,14 @@ export function storage(signedIn?: any): Record<string, string> {
   return values;
 }
 
-type App = { press(selector: string): Promise<void>; waitFor(selector: string, options?: { timeout?: number; state?: "gone" }): Promise<void> };
+type App = Awaited<ReturnType<typeof open>>;
 
 /** Opens the account menu (the sidebar's footer on wide screens, the avatar on phones) and picks an
  * item: `members`, `notifications` (Settings) or `signout`. */
 export async function fromAccountMenu(app: App, item: "members" | "notifications" | "signout"): Promise<void> {
+  // An admin with no computer and no task of their own is asked to set one up first (Setup.tsx).
+  await app.waitUntil(() => app.shows("id:account") || app.shows("id:setup-skip"), { timeout: 15000 });
+  if (app.shows("id:setup-skip")) await app.press("id:setup-skip");
   await app.waitFor("id:account", { timeout: 15000 });
   await app.press("id:account");
   await app.waitFor(`id:${item}`, { timeout: 15000 });
