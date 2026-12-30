@@ -128,7 +128,6 @@ async fn queue(
 async fn scheduled(event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
     crate::triggers::routes::sweep_scheduled(&env).await;
     if event.cron() == crate::triggers::SWEEP_CRON {
-        crate::context::routes::sync_scheduled(&env).await;
         return;
     }
     crate::devices::routes::purge_scheduled(&env).await;

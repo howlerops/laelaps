@@ -412,10 +412,6 @@ pub(crate) fn limits(env: &AppState) -> crate::workspaces::Limits {
 /// `POST` and `GET /v1/workspaces`.
 #[worker::send]
 async fn workspaces(State(env): State<AppState>, req: Request) -> Response {
-    let ctx = req
-        .extensions()
-        .get::<std::sync::Arc<worker::Context>>()
-        .cloned();
     let create = req.method() == axum::http::Method::POST;
     let result = async {
         let (headers, body) = if create {
@@ -509,8 +505,7 @@ async fn workspaces(State(env): State<AppState>, req: Request) -> Response {
                 worker::console_error!("a brief did not learn its task: {}", error.message);
             }
         }
-        let created =
-            launch_started(&db, &env, &caller, &workspace_id, created, &headers, ctx).await;
+        let created = launch_started(&db, &env, &caller, &workspace_id, created, &headers).await;
         Ok((created.status(), created.to_json()))
     }
     .await;
@@ -526,10 +521,6 @@ async fn workspace(
 ) -> Response {
     let method = req.method().clone();
     let start = req.uri().path().ends_with("/start");
-    let ctx = req
-        .extensions()
-        .get::<std::sync::Arc<worker::Context>>()
-        .cloned();
     let headers = req.headers().clone();
     let result = async {
         let database = database(&env)?;
@@ -568,7 +559,7 @@ async fn workspace(
             )
             .await?;
             let created =
-                launch_started(&db, &env, &caller, &workspace_id, created, &headers, ctx).await;
+                launch_started(&db, &env, &caller, &workspace_id, created, &headers).await;
             return Ok((created.status(), created.to_json()));
         }
         if method == axum::http::Method::DELETE {
@@ -601,16 +592,11 @@ async fn launch_started(
     workspace_id: &str,
     created: crate::workspaces::Created,
     headers: &HeaderMap,
-    ctx: Option<std::sync::Arc<worker::Context>>,
 ) -> crate::workspaces::Created {
     let threads = crate::a2a::routes::ThreadDo(env);
     let now_ms = i64::try_from(worker::Date::now().as_millis()).unwrap_or(i64::MAX);
     let dev = dev_fixtures_enabled(header(headers, DEV_FIXTURES_HEADER).as_deref());
     let on = crate::context::on(env, dev);
-    if on {
-        // CTX-003: what changed in knowledge-ops, for the next task: this one does not wait.
-        crate::context::routes::sync_if_stale(env, ctx, &caller.org_id).await;
-    }
     crate::workspaces::launch::launch_started(
         db,
         &threads,
