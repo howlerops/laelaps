@@ -46,6 +46,7 @@ import {
   whoOf,
 } from "../ideas";
 import { backFromIdea, type Detours as DetoursOf, detourFailure, goOff, ideaOfLink, listDetours, NONE, titleFrom } from "../detours";
+import { livePage } from "../live";
 import { stopHearing } from "../moments";
 import { type Build, listBuilds } from "../builds";
 import { go, isAdmin } from "../store";
@@ -62,6 +63,7 @@ import { recordings, Recordings } from "./Recordings";
 import { Sketches } from "./Sketches";
 import { build, Builds } from "./Build";
 import { Landing, TalkButton } from "./Talk";
+import { Here, Together } from "./Together";
 import { Underway } from "./Underway";
 import { LastChange, Wording, Wordings } from "./Wordings";
 
@@ -124,6 +126,16 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
   /** The words of a save that came second, as they were sent: the hub has these. */
   let aside: Draft | null = null;
   const pages = pageDrafts(props.id);
+  /** The page with everybody on it (IDEA-044). Where there is no room for it, one person writes at a time. */
+  const live = livePage(props.id);
+  const inRoom = () => live.state() === "live";
+  /** Writing on the page that everybody sees, not on a draft of my own. */
+  const writing = signal(false);
+  /** The idea as everybody sees it: what is being typed, too. */
+  const reads = (): IdeaRow | null => {
+    const now = idea();
+    return now && live.state() !== "off" && live.page.ready ? { ...now, title: live.title() || now.title, body: live.text() } : now;
+  };
   const pastes = talkDrafts(props.id);
   let alive = true;
   cleanup(() => {
@@ -159,7 +171,7 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
   /** The talks were read, or can't be: before that nobody knows what comes next. */
   const looked = signal(false);
   /** What Teumi offers next, from what is on the page. */
-  const next = (): Next | null => (!looked() ? null : nextOf({ body: idea()?.body ?? "", talks: talks(), thoughts: thoughts().length, sketches: sketches().length, detours: detours().detours.length, builds: isAdmin() ? builds().length : null }));
+  const next = (): Next | null => (!looked() ? null : nextOf({ body: reads()?.body ?? "", talks: talks(), thoughts: thoughts().length, sketches: sketches().length, detours: detours().detours.length, builds: isAdmin() ? builds().length : null }));
   /** Teumi and this person have a conversation about it: on a phone the page then leads back to that. */
   const begun = signal<boolean | null>(null);
   effect(() => {
@@ -188,6 +200,8 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
       // The same version again changes nothing on the page: a selection and the scroll stay.
       if (!had || had.version_id !== now.version_id || had.version !== now.version) idea.set(now);
       if (now.version > 1) talking.set(false);
+      // Saved past the room, by an agent or an older window: the room takes it in.
+      if (untracked(inRoom) && now.version !== live.page.version) live.page.look();
     } catch (error) {
       if (!alive) return;
       if (error instanceof ApiError && error.status === 404) gone.set(ideaFailure(error));
@@ -199,6 +213,12 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
     void readTalks().catch(() => {});
   }, POLL_MS);
   cleanup(() => clearInterval(timer));
+
+  // What the room saved, the idea says: its version, and who wrote it.
+  effect(() => {
+    const version = live.version();
+    if (live.page.ready && version !== untracked(idea)?.version) untracked(() => void look());
+  });
 
   // ---- writing ----------------------------------------------------------------------------------
   /** On a phone the page says it itself, until there is a conversation. */
@@ -215,6 +235,7 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
     if (!now) return;
     talking.set(false);
     note.set("");
+    if (live.state() !== "off" && live.page.ready) return live.page.writes ? writing.set(true) : note.set("You can read this page, not change it.");
     draft.set({ base: now.version, title: now.title, body: now.body ?? "" });
   };
   const settle = (now: IdeaRow) => {
@@ -222,6 +243,13 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
     draft.set(null);
     theirs.set(null);
     void pages.keep(null);
+    void loadIdeas();
+  };
+  /** Done writing with the others: it is a version now. */
+  const done = () => {
+    live.page.flush();
+    live.page.save();
+    writing.set(false);
     void loadIdeas();
   };
   const save = async () => {
@@ -261,13 +289,33 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
     }
     busy.set(false);
   };
+  /** Whether the page has a room, once that is known; a slow line isn't waited for with words in hand. */
+  const settled = () =>
+    new Promise<boolean>((tell) => {
+      const until = Date.now() + 1500;
+      const ask = () => {
+        const now = untracked(live.state);
+        if (now !== "connecting" || !alive || Date.now() > until) tell(now === "live");
+        else setTimeout(ask, 50);
+      };
+      ask();
+    });
   void (async () => {
     const kept = await pages.take();
     if (!alive) return;
     if (kept) {
       talking.set(false);
-      draft.set(kept);
-      note.set("Here is what you were writing. It isn't saved yet.");
+      // With a room, what was left goes in beside what the others wrote since.
+      const room = await settled();
+      if (!alive) return;
+      if (room && live.page.writes && (await live.putInOver(kept.base, kept.body).catch(() => false))) {
+        void pages.keep(null);
+        writing.set(true);
+        note.set("Here is what you were writing. It's on the page now.");
+      } else {
+        draft.set(kept);
+        note.set("Here is what you were writing. It isn't saved yet.");
+      }
     }
     await look();
     void readTalks().catch(() => {}).then(() => alive && looked.set(true));
@@ -322,7 +370,7 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
     if (newest) change({ base: newest.version });
     theirs.set(null);
   };
-  effect(() => bindKey("session.send", () => void (sendQuestion() || (at().name === "paste" ? add() : draft() ? save() : undefined)), { when: "always" }));
+  effect(() => bindKey("session.send", () => void (sendQuestion() || (at().name === "paste" ? add() : writing() ? done() : draft() ? save() : undefined)), { when: "always" }));
 
   // ---- talks ------------------------------------------------------------------------------------
   const pasted = signal<TalkDraft>({ title: talkTitle(), body: "", key: newKey() });
@@ -496,7 +544,7 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
   // With room beside the page the conversation is there, not in its place.
   effect(() => void (at().name === "ask" && roomForPanel() && at.set({ name: "page" })));
   /** How the page stands: read, being written, or two wordings to pick from. */
-  const mode = computed(() => (theirs() && draft() ? "second" : draft() ? "write" : "read"));
+  const mode = computed(() => (theirs() && draft() ? "second" : draft() ? "write" : writing() ? "together" : "read"));
   /** Said while a person writes over a version that is not the newest any more. */
   const newer = () => {
     const now = idea();
@@ -513,7 +561,7 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
     if (here.name === "wording") return here.changes ? "What changed" : "An earlier wording";
     if (here.name === "back") return "Bring back";
     if (here.name === "ask") return "Ask Teumi";
-    return idea()?.title ?? (gone() ? "Idea" : "Loading…");
+    return reads()?.title ?? (gone() ? "Idea" : "Loading…");
   };
   const under = () => {
     const here = at();
@@ -615,7 +663,7 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
             <Wordings idea={idea()!} onOpen={(id) => open({ name: "wording", id })} />
           </If>
           <If when={!!idea() && view() === "wording"}>
-            <Wording idea={idea()!} id={shown()} changes={seesChanges()} writing={!!draft()} onBack={wentBack} onDelete={() => askWording(shown())} />
+            <Wording idea={idea()!} id={shown()} changes={seesChanges()} writing={!!draft() || writing()} onBack={wentBack} onDelete={() => askWording(shown())} />
           </If>
           <If when={!!idea() && view() === "back" && !!detours().of}>
             <BringBack idea={untracked(idea)!} of={detours().of!} />
@@ -626,7 +674,11 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
                 <Note testID="idea-gone">{gone()}</Note>
               </If>
               <If when={!!detours().of}>
-                <WentOff idea={idea()!} of={detours().of!} writing={!!draft()} onBringBack={() => open({ name: "back" })} onChanged={changed} />
+                <WentOff idea={idea()!} of={detours().of!} writing={!!draft() || writing()} onBringBack={() => open({ name: "back" })} onChanged={changed} />
+              </If>
+              <Here live={live} />
+              <If when={mode() === "together"}>
+                <Together live={live} note={note()} onDone={done} onDraft={() => hand({ say: "Draft the page for me", start: true })} />
               </If>
               <If when={mode() === "second"}>
                 <Second mine={draft()!} theirs={theirs()!} busy={busy()} onMine={keepMine} note={note()} onTheirs={() => void keepTheirs()} onWrite={writeOn} />
@@ -636,7 +688,7 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
               </If>
               <If when={mode() === "read"}>
                 <LastChange idea={idea()!} onOpen={(id) => open({ name: "wording", id })} onChanges={(id) => open({ name: "wording", id, changes: true })} onBack={undone} />
-                <Page idea={idea()!} note={note()} onWrite={write} onShow={sketches().length === 0 && looked() && !phoneNext()?.steps.some((s) => s.id === "show-me") ? () => hand({ say: "Show me" }) : undefined} />
+                <Page idea={reads()!} note={note()} onWrite={write} onShow={sketches().length === 0 && looked() && !phoneNext()?.steps.some((s) => s.id === "show-me") ? () => hand({ say: "Show me" }) : undefined} />
                 {/* Beside the page the conversation says this itself. */}
                 <If when={!!phoneNext()}>
                   <PhoneNext next={phoneNext()!} onPick={hand} />

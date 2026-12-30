@@ -10892,6 +10892,40 @@ items:
       - 'cd ui && nsh test tests/ideas.test.tsx'
     evidence: 'CI of the pull request'
 
+  - id: IDEA-044
+    title: 'Several people write on an idea''s page at once, and what an agent writes goes in beside it'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-001, IDEA-004]
+    paths:
+      - 'crates/shared-text/**'
+      - 'crates/page-worker/**'
+      - 'crates/hub/migrations/0080_written_together.sql'
+      - 'crates/hub/src/ideas/live.rs'
+      - 'crates/hub/src/ideas/mod.rs'
+      - 'ui/together.ts'
+      - 'ui/sharedPage.ts'
+      - 'ui/live.ts'
+      - 'ui/screens/Together.tsx'
+      - 'ui/e2e/together.test.tsx'
+    acceptance:
+      - 'Two windows that type at the same moment end with the same words, and none of either is lost, also after a dropped line'
+      - 'Each sees who is there and where they write, and Undo takes back only one''s own'
+      - 'What an agent saves goes in beside what people wrote since it read the page; the same lines reworded by both are refused, as before'
+      - 'Every version stays, says everybody who wrote it, and reads and goes back as before'
+      - 'Whoever may only look reads along; whoever signs out or is removed is out within a minute'
+      - 'Without the page Worker the page is written as before'
+    verify:
+      - 'cargo test -p shared-text -p page-worker'
+      - 'cargo test -p hub --lib ideas::'
+      - 'cd ui && nsh test tests/shared-page.test.ts'
+      - 'bash ui/e2e/run.sh with SM_UI_TESTS=together'
+    evidence: 'CI of the pull request'
+
   - id: M4-014b
     title: 'A task whose agent does not start in time ends with an error that says so, and the task header never shows its raw id'
     milestone: M4

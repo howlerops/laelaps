@@ -1012,6 +1012,70 @@ fn an_agent_saves_over_the_newest_page_only_and_the_page_says_it_did() {
     assert_eq!(w.now()["by"].get("agent"), None);
 }
 
+/// IDEA-044: somebody writes on while the agent is at work. Its words go in beside theirs.
+#[test]
+fn what_an_agent_wrote_goes_in_beside_what_people_wrote_meanwhile() {
+    let w = World::new();
+    let page = "# Inbox\n\nIt reads mail.\n\n## Who\n\nMy sister.\n";
+    kept(w.save(&w.ann, T0 + 1, over(1, "Inbox", page)));
+    task(&w, &w.ann, "th_1");
+    let save = |args: Value| tool(&w, "th_1", "idea_save_page", args);
+    tool(&w, "th_1", "idea_read", json!({})).expect("read");
+
+    let bens = page.replace("My sister.", "My sister, and her shop.");
+    kept(w.save(&w.ben, T0 + 2, over(2, "Mail, sorted", &bens)));
+    let its = page.replace("It reads mail.", "It reads mail every hour.");
+    let said = save(json!({ "base": 2, "title": "Inbox, hourly", "body": its })).expect("beside");
+    assert!(said.contains("version 4"), "{said}");
+    let now = w.now();
+    let both = bens.replace("It reads mail.", "It reads mail every hour.");
+    assert_eq!(now["body"], both);
+    assert_eq!(
+        now["title"], "Mail, sorted",
+        "who changed the title keeps it"
+    );
+    assert_eq!(now["by"]["agent"], "teumi");
+    assert_eq!(
+        w.words_of(&w.versions()[1]["id"]),
+        bens,
+        "and Ben's version stays"
+    );
+
+    // It has not read that page, so it can't write over it by its number.
+    let blind = save(json!({ "base": 4, "body": "Mine." })).expect_err("not read");
+    assert_eq!(blind.status, 409);
+    // The same line, reworded by both: it is told to read again, and nothing of its is kept.
+    let again = page.replace("My sister.", "Nobody yet.");
+    let refused = save(json!({ "base": 2, "body": again })).expect_err("the same line");
+    assert_eq!((refused.status, refused.code), (409, "conflict"));
+    assert_eq!(w.now()["body"], both);
+    assert_eq!(w.versions().len(), 4);
+
+    // Words that somebody deleted don't come back through it.
+    let second = w.versions()[2]["id"].as_str().expect("id").to_owned();
+    block_on(writer(&w.db, &w.ann, T0 + 3).delete_version(&w.idea, &second)).expect("delete");
+    let from_gone = page.replace("It reads mail.", "It reads all mail.");
+    assert!(save(json!({ "base": 2, "body": from_gone })).is_err());
+}
+
+#[test]
+fn a_version_says_who_wrote_it_together() {
+    let w = World::new();
+    let with = json!([{ "id": "usr_ben", "name": "Name usr_ben" }]);
+    let body = over(1, "A factory", "Ann's words, and Ben's.");
+    let saved = kept(
+        block_on(writer(&w.db, &w.ann, T0 + 1).save_with(&w.idea, Some(&with.to_string()), &body))
+            .expect("save"),
+    );
+    assert_eq!(saved["by"]["id"], "usr_ann");
+    assert_eq!(saved["by"]["with"], with);
+    assert_eq!(w.versions()[0]["by"]["with"], with);
+    assert_eq!(w.versions()[1]["by"].get("with"), None);
+    let audited = "SELECT COUNT(*) AS n FROM audit_log WHERE action = 'idea.save' \
+         AND detail LIKE '%usr_ben%' AND detail NOT LIKE '%Name%'";
+    assert_eq!(w.db.count(audited), 1);
+}
+
 #[test]
 fn an_agent_never_empties_a_page_or_names_another() {
     let w = World::new();

@@ -28,6 +28,7 @@ wasm-opt = [
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+shared-text = { path = "../shared-text" }
 protocol = { path = "../protocol" }
 # The fleet MCP server (M5C-011) the Worker serves at /mcp/fleet (M5-014b).
 fleet-mcp = { path = "../fleet-mcp" }

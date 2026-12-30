@@ -28,6 +28,7 @@ export const ACTIONS = {
   // its page
   "edit-page": { label: "Edit the page", words: ["write", "change"], keys: "e", tools: ["idea_save_page"] },
   "save-page": { label: "Save the page", keys: "mod+s", typing: true, tools: ["idea_save_page"] },
+  "undo-typing": { label: "Undo what you typed", words: ["back", "revert"] },
   "stop-editing": { label: "Stop editing", words: ["cancel", "drop"] },
   "show-mine": { label: "Show my wording", words: ["mine", "keep"] },
   "show-theirs": { label: "Show the other wording", words: ["theirs", "keep"] },
