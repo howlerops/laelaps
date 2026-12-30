@@ -7,7 +7,7 @@ import { AfterFailure } from "../screens/Session";
 import { failureOf } from "../transcript";
 
 const SAID: Record<string, string> = {
-  none: "the agent's session ended before it read this: the agent isn't signed in in this workspace. Sign in again here, then send your message again.",
+  none: "harness_missing: the agent's session ended before it read this: the agent isn't signed in in this workspace. Sign in again here, then send your message again.",
   stopped: "the agent stopped. Send it again to try once more.",
   unsaid: "could not start the agent: the connection closed",
   limit: "429 rate limit",
