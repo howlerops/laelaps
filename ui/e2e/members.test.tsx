@@ -1,7 +1,7 @@
 // Ported from web/tests/members.spec.js: an admin sees everyone, changes roles with each row's role
 // Select and removes a member from its overflow menu (a confirm dialog first); a viewer sees the
-// list and nothing to change. There is no invite UI (GitHub sign-in, which accepted invites, is
-// gone). The members' sessions are issued by the owner (POST /v1/auth/sessions) in ui/e2e/run.sh
+// list and nothing to change. An admin invites a GitHub account and takes the invite back (the hub
+// sends nothing, and nobody signs in here). The members' sessions are issued by the owner (POST /v1/auth/sessions) in ui/e2e/run.sh
 // (env.members).
 import { expect, open, test } from "nsh/test";
 import { api, fromAccountMenu, storage, target } from "./hubapi";
@@ -38,8 +38,20 @@ test("an admin sees everyone, changes roles and removes members", async () => {
   const app = await membersScreen(admin);
   await app.waitFor(`text:${member.name}`, { timeout: 15000 });
   await app.waitFor(`id:member-${idOf(removable)}`, { timeout: 15000 });
-  // No invites: the GitHub invite flow is gone.
-  expect(app.texts().some((t: string) => /invite/i.test(t))).toBe(false);
+
+  // An invite is the hub's row and a message to pass on; taken back, it is gone. The hub here has no
+  // GitHub to ask who that is, and says so.
+  await app.press("id:invite");
+  await app.type("id:invite-login", "stand-in-person");
+  await app.press("id:invite-look");
+  await app.press("id:invite-send", { timeout: 15000 });
+  await app.waitFor("id:invite-message", { timeout: 15000 });
+  await app.press("id:invite-done");
+  const open_ = async () => (await api("GET", "/v1/invites", { token: admin.session.token })).body.invites;
+  const [made] = await open_();
+  expect([made.github_login, made.role]).toEqual(["stand-in-person", "admin"]);
+  await app.press(`id:invite-revoke-${made.id}`);
+  expect(await poll(async () => (await open_()).length, 0)).toBe(0);
 
   // The admin's own row has no controls, and nor has the owner's (a higher role).
   const owner = (await api("GET", "/v1/members", { token: admin.session.token })).body.members.find((m: any) => m.role === "owner");

@@ -221,6 +221,7 @@ async fn create(
             (Some(url), Some(card), None)
         }
         (Some(raw), Some(machine)) => {
+            crate::machines::owner::guard(db, caller, machine).await?;
             let listed = covering(db, &caller.org_id, machine, raw).await?;
             let policy = UrlPolicy::relayed(listed.clone());
             let net = relay.net(machine);

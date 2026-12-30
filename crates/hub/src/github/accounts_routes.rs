@@ -8,6 +8,7 @@
 //! | `GET /v1/github/repos`                | a member's session: the repos their accounts reach   |
 //! | `POST /v1/github/repos`               | a member's session: a new private repo (`new_repo`)  |
 //! | `GET /v1/github/branches?repo=o/n`    | a member's session: that repo's branches             |
+//! | `GET /v1/github/users/{login}`        | an admin's session: who that is, for an invite       |
 //! | `GET /v1/threads/{id}/pulls`          | a member's session: the task's pull requests (`pulls`) |
 //! | `POST /v1/threads/{id}/pulls/merge`   | a member's session: merges one, as themselves        |
 //!
@@ -48,6 +49,7 @@ pub fn account_routes() -> Router<AppState> {
         .route("/v1/github/accounts/{id}", any(run))
         .route("/v1/github/repos", any(run))
         .route("/v1/github/branches", any(run))
+        .route("/v1/github/users/{login}", any(run))
         .route("/v1/threads/{thread_id}/pulls", any(run))
         .route("/v1/threads/{thread_id}/pulls/merge", any(run))
 }
@@ -171,6 +173,9 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
                     .map(|(_, v)| v.as_str())
                     .unwrap_or_default();
                 accounts::branches(&linked, &caller, repo, now).await
+            }
+            (HttpMethod::GET, _, _) if let Some(login) = path.strip_prefix("/v1/github/users/") => {
+                accounts::person(&linked, &caller, login, now).await
             }
             _ if let Some(rest) = path.strip_prefix("/v1/threads/") => {
                 let (thread_id, what) = rest.split_once('/').unwrap_or_default();

@@ -47,7 +47,7 @@ export class GithubError extends Error {
 /** What a failed GitHub sign-in or link means to the person. */
 export function githubFailure(error: unknown): string {
   const code = error instanceof GithubError ? error.code : error instanceof ApiError ? (error.status === 409 ? "already_linked" : error.status === 429 ? "busy" : "grant") : "network";
-  if (code === "access_denied") return "This GitHub account has no access to this hub. Sign in by email, then link GitHub in Settings.";
+  if (code === "access_denied") return "This GitHub account has no access here. If somebody invited you, ask which GitHub account they invited. If you signed in by email before, do that, then link GitHub in Settings.";
   if (code === "already_linked") return "That GitHub account is already linked to another member.";
   if (code === "state") return "That GitHub sign-in was not started here, or it expired. Try again.";
   if (code === "open") return "GitHub sign-in works only on Laelaps's own web page.";

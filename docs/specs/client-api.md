@@ -96,6 +96,9 @@ All paths are under `https://<hub>/v1`.
 }
 ```
 
+A `local` machine also has `mine`, whether it is the caller's own (only then may they run and answer
+tasks there, §5.9), and `person`, the name of whose it is, or `null`.
+
 `features` names what a client may offer for a task on that machine, as its runner said hello
 (tunnel.md): `picks`, a running session's mode, model and effort can be changed (§5.5a) and the
 change holds; `steers`, a message can reach the agent while it works (§5.3 `now`). Left out until the
@@ -443,6 +446,8 @@ page), with `github_url`, the public origin, for the second.
 2. **`GET /auth/github/callback`** `?code&state` (GitHub's redirect) consumes the state, trades the
    code at GitHub (client id, client secret, the hub's verifier), reads `GET /user` and decides who
    that is:
+   - an open invite for that account (§5.9): they join its org with its role, or keep the role
+     they have there; else
    - the user whose `github_id` is the account's numeric id (their `github_login` is refreshed;
      another user holding that login loses it); else
    - a user with that login and no `github_id`, made less than 7 days ago (linked by id now); else
@@ -461,7 +466,7 @@ page), with `github_url`, the public origin, for the second.
    wrong verifier or `redirect_uri`, or a used, expired or unknown code → **400 `invalid_grant`**,
    and the code is spent. Audited: `auth.github.signin` (`github_login`, `by`), and
    `auth.github.link` when this sign-in linked the account (`by`: `login`, `email` or
-   `email_created`).
+   `email_created`). Joining by an invite is `member.join` (`github_login`, `role`, `invited_by`).
 
 **Link from Settings.** **`POST /v1/auth/github/link`** `{ "redirect_uri", "code_challenge",
 "code_challenge_method", "state" }` (any member's session; same checks and limit as step 1) → 200
@@ -505,23 +510,41 @@ Codes, tokens, verifiers and the client secret never reach an audit row, a log o
 
 ### 5.9 Members and invites
 
-> M2-003b. GitHub sign-in is §5.7a (M2-003i, through the GitHub App). Invites are still
-> recorded, but nothing accepts one: the GitHub sign-in signs in only linked members and the
-> owner. The members routes are unchanged.
+> M2-003b, AUTH-010. An invite is for one GitHub account, and that account accepts it by signing in
+> with GitHub (§5.7a). The hub sends nothing: whoever invites them passes the word on.
 
 **Members and invites** (all scoped to the org of the session; no session is 401):
 
 | Route | Role | Notes |
 | ----- | ---- | ----- |
 | `GET /v1/members` | viewer | `{ members: [{ user_id, display_name, github_login, role, joined_at }] }` |
-| `POST /v1/invites` `{ github_login, role? }` | admin | 201 `{ invite: { id, github_login, role, expires_at_ms } }`; `role` (default `member`) may not exceed the inviter's own (403); 409 if the account is already a member or has an open invite; the login is stored lowercase; valid 14 days |
+| `POST /v1/invites` `{ github_login, github_id?, role? }` | admin | 201 `{ invite: { id, github_login, github_id, role, expires_at_ms } }`; `github_id` is the account's numeric id (`GET /v1/github/users/{login}`, §5.19), a whole number above 0; `role` (default `member`) may not exceed the inviter's own (403); 409 if the account is already a member or has an open invite; the login is stored lowercase; valid 14 days |
 | `GET /v1/invites` | admin | open invites |
 | `DELETE /v1/invites/{id}` | admin | 404 if not an open invite of this org |
+| `PATCH /v1/members/me` `{ display_name }` | viewer | what the others see you as, 1 to 80 characters |
 | `PATCH /v1/members/{user_id}` `{ role }` | admin | never above your own role, never yourself, 404 for another org's user |
 | `DELETE /v1/members/{user_id}` | admin | same limits; the member's sessions in the org end at once |
 
-Every mutation is audited (`member.invite`, `member.invite.revoke`, `member.role`,
-`member.remove`). The hourly cron deletes expired invites.
+Every mutation is audited (`member.invite`, `member.invite.revoke`, `member.join`, `member.name`,
+`member.role`, `member.remove`). The hourly cron deletes expired invites.
+
+**Who an invite lets in.** With a `github_id`, the account with that id, whatever it is called now.
+Without one, the account that holds the login, for 7 days (a login can change hands). It works once,
+and only while whoever made it is still an admin or the owner there. Somebody who was removed comes
+back as the same person; a member keeps the role they have. A new person's name is their GitHub
+profile's, else the login, and theirs to change.
+
+**What stays a person's own**, whatever anybody's role (`403` for the others):
+
+- *A computer* (`kind: "local"`): only who paired it starts tasks there, writes to them, answers
+  their questions, stops them, or publishes an agent on it. A computer nobody is recorded for is the
+  org owner's. Publishing one (§5.13) lets the agents its rules name send it work: that is its
+  person's own choice.
+- *A cloud workspace*: as before, only its owner opens, starts and steers it (§5.18).
+- *An org credential* (§5.12): only who added it uses it in a workspace, replaces it or tests it.
+- *Push notifications* (§5.8) about a task go to the person whose computer or workspace it runs on.
+
+Everybody in the org can read every task, whosever it is.
 
 ### 5.10 Approval presets
 
@@ -591,6 +614,10 @@ starting with a letter or digit. `kind` is `github_token`, `agent_api_key`,
 characters of a value of 12 or more, else empty. `secret_name` is set only on a `model_key`. An
 `agent_api_key` whose value is a Claude plan OAuth token (`sk-ant-oat…`, from `claude
 setup-token`) is `400` (M4-009d): agents other than Claude Code never run on the Claude plan.
+
+A credential is its person's: only who added it may replace or test it, or name it in a workspace's
+bindings (**403** `forbidden`); the org's owner may delete one that isn't theirs. In a listing it has
+`mine`. A `secrets_store:<NAME>` source, a secret of whoever runs the hub, is the org owner's alone.
 
 **`GET /v1/secrets`** → 200 `{ "secrets": [...] }`, by name.
 
@@ -1390,6 +1417,7 @@ Every route takes any member's session and answers for the caller's own accounts
 | `GET /v1/github/repos` | `{accounts, installations, repos, install_url, master_key, truncated}` (below) |
 | `POST /v1/github/repos` `{owner, title}` | member (APP-006): makes a private repo in the organization `owner`, named after `title` (`-2` and so on when taken) → `{repo, push}`; `push` is whether the caller's own GitHub account can push to it. `409 no_access` where `can_create` is not `true`, `409 name_taken`. Audited as `github.repo.create` |
 | `GET /v1/github/branches?repo=owner/name` | `{repo, account_login, default_branch, branches: [names], truncated}`; none of the caller's accounts reaches it → `404`; not `owner/name` → `400` |
+| `GET /v1/github/users/{login}` | admin (AUTH-010): `{id, login, name}`, who has that GitHub username now, for an invite; nobody → `404`; the caller has no connected GitHub account to ask with → `409 no_account` |
 
 - `connected` is false when the hub keeps no usable token for the account (none was kept, GitHub
   refused it, or it no longer opens): the person reconnects it with the link. `master_key` is

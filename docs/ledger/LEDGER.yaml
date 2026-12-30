@@ -12022,3 +12022,36 @@ items:
       - 'cd ui && nsh test tests/progress.test.ts tests/workspaces.test.ts tests/failures.test.tsx'
       - 'SM_UI_TESTS=e2e/composer.test.tsx bash ui/e2e/run.sh'
     evidence: 'CI of the pull request; seen on the live site on Dec 30 before the change'
+  - id: AUTH-010
+    title: "The others can sign in: an invite for a GitHub account, and what is a person's stays theirs alone"
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M2-003i]
+    paths:
+      - 'crates/hub/migrations/0079_invite_github_id.sql'
+      - 'crates/hub/src/machines/owner.rs'
+      - 'crates/hub/src/members/accept.rs'
+      - 'crates/hub/src/members/mod.rs'
+      - 'crates/hub/src/auth/github.rs'
+      - 'crates/hub/src/secrets/mod.rs'
+      - 'crates/hub/src/notify/service.rs'
+      - 'ui/invites.ts'
+      - 'ui/screens/Members.tsx'
+      - 'ui/screens/Session.tsx'
+      - 'ui/transcript.ts'
+      - 'docs/specs/client-api.md'
+    acceptance:
+      - 'An invited GitHub account joins by signing in with GitHub; no other account does, and the hub sends nobody anything'
+      - "Only the person whose computer it is runs, writes to, answers or stops a task there, whatever anybody's role"
+      - "A saved key and a cloud workspace serve only who added them, and a push about a task goes to its person"
+      - "Another person's task is there to read, says whose it is, and shows who wrote each message and gave each answer once more than one person has"
+    verify:
+      - 'cargo test -p hub --lib'
+      - 'cargo test -p hub --test github_signin --test github_app'
+      - 'cd ui && nsh test tests/people.test.tsx tests/screens.test.tsx'
+      - 'SM_UI_TESTS=e2e/members.test.tsx bash ui/e2e/run.sh'
+    evidence: 'CI of the pull request, with stand-in accounts. The first real invite is its owner''s to send.'

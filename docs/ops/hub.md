@@ -299,8 +299,9 @@ Removed with it: GitHub sign-in (`/v1/auth/github/authorize`, `/v1/auth/github/t
 browser device-code sign-in (`/v1/auth/device/code`, `/approve`, `/token`) and the sign-in links
 `laelaps rc` printed (`/v1/devices/signin-links`, `/v1/auth/links/redeem`; `laelaps rc` now prints the hub's
 address). Their D1 tables (`signin_links`, `browser_pairings` from 0011, `oauth_requests` and
-`oauth_codes` from 0014) are left in place, unused; no migration drops them. `org_invites` and
-`POST /v1/invites` remain, but nothing accepts an invite any more.
+`oauth_codes` from 0014) are left in place, unused; no migration drops them. An invite
+(`POST /v1/invites`) is accepted by signing in with the GitHub account it names, through the GitHub
+App (client-api.md §5.9).
 
 UI profiles (`laelaps ui push`, client-api.md §5.17, migration 0036 `ui_profiles`): one row per user,
 at most 256 KB, checked before it is stored; they need no secret. The routes run in the A2A

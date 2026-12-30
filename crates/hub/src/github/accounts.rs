@@ -38,7 +38,7 @@ use serde_json::{Value, json};
 
 use crate::audit::{self, Event};
 use crate::auth::Principal;
-use crate::auth::github::{Grant, parse_grant, pct_encode};
+use crate::auth::github::{Grant, parse_grant, parse_user, pct_encode};
 use crate::auth::token::new_id;
 use crate::db::{Db, DbError, Param, Role, Row, int, opt_text, text};
 use crate::github::app::GithubResponse;
@@ -755,6 +755,41 @@ pub async fn list_accounts(
         "install_url": install_url,
         "master_key": keys.is_some(),
     }))
+}
+
+/// `GET /v1/github/users/{login}` (admin): `{id, login, name}` of the account GitHub has by that
+/// login now, for an invite: the inviter sees whom they are about to let in, and the invite keeps
+/// the id. Asked as the caller's own connected account; `404` when GitHub has no such person,
+/// `409 no_account` when the caller has no account to ask with.
+pub async fn person<D: Db, H: AccountsHttp>(
+    linked: &Linked<'_, D, H>,
+    caller: &Principal,
+    login: &str,
+    now_ms: i64,
+) -> Result<Value, ApiError> {
+    caller.require(Role::Admin)?;
+    if !crate::members::is_valid_login(login) {
+        return Err(ApiError::invalid_request("that is not a GitHub login"));
+    }
+    for account in accounts_of(linked.db, &caller.user_id).await? {
+        let path = format!("/users/{login}");
+        let Some(answer) = linked.get(&account, &path, now_ms).await? else {
+            continue;
+        };
+        return match answer.status {
+            200 if answer.body["type"] == "User" => {
+                let user = parse_user(&answer)?;
+                Ok(json!({ "id": user.id, "login": user.login, "name": user.name }))
+            }
+            200 | 404 => Err(ApiError::not_found("GitHub has no person by that login")),
+            _ => Err(upstream("GitHub did not answer")),
+        };
+    }
+    Err(ApiError::new(
+        409,
+        "no_account",
+        "connect your GitHub account in Settings to look people up",
+    ))
 }
 
 /// `DELETE /v1/github/accounts/{id}` (the person's own rows only): revokes the token at GitHub

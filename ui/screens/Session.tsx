@@ -312,6 +312,8 @@ export function Session(props: { id: string }) {
   const unsent = () => outbox().filter((entry) => entry.thread_id === props.id);
   // ---- what the screen reads --------------------------------------------------------------------
   const row = () => threads().find((t) => t.thread_id === props.id);
+  /** Whose task it is, when it isn't yours: you read along, and they alone write and answer. */
+  const person = () => row()?.person ?? "";
   // M7-017: a task on Teumi's test model says so wherever its agent is named.
   const agent = () => `${agentLabel(row()?.agent)}${workspace()?.test_model ? " (test model)" : ""}`;
   /** The cloud workspace it runs in, if it does. */
@@ -354,7 +356,7 @@ export function Session(props: { id: string }) {
    * the wrong mode) and `steers` (give the agent a message while it works). */
   const can = (feature: string) => (machineOf(row()?.machine_id ?? "")?.capabilities?.features ?? []).includes(feature);
   /** What the agent asked last, with its answers as buttons, while nothing runs or waits to go. */
-  const back = computed(() => (live() && model().task === null && !waiting() && unsent().length === 0 ? asked(model().items, true) : { answers: [], key: "" }));
+  const back = computed(() => (!person() && live() && model().task === null && !waiting() && unsent().length === 0 ? asked(model().items, true) : { answers: [], key: "" }));
   /** The question that was answered with a press, until the answer shows. */
   const answeredHere = signal("");
   /** On its way to the task. The trail runs once on the page: under the hound while there is nothing
@@ -447,7 +449,7 @@ export function Session(props: { id: string }) {
   /** How the task stands, in the bottom line's words. */
   const standing = (): string => {
     if (!live()) return connection();
-    if (waiting()) return "Waiting for you";
+    if (waiting()) return person() ? `Waiting for ${person()}` : "Waiting for you";
     if (gettingReady() && !readyLate()) return "Getting ready";
     const s = step();
     if (s && s.key !== "running" && s.key !== "thinking") return s.text;
@@ -455,7 +457,7 @@ export function Session(props: { id: string }) {
     const last = lastRun();
     if (!last) return "Ready";
     if (last.status === "error") return "Failed";
-    if (last.asks) return "Waiting for you";
+    if (last.asks) return person() ? `Waiting for ${person()}` : "Waiting for you";
     // Its own end says so at once; the list of tasks hears it only with the next poll.
     if (last.status === "stopped") return "Stopped";
     return notPushed(model()) ? "Not pushed" : "Done";
@@ -464,7 +466,7 @@ export function Session(props: { id: string }) {
   /** What the last run's end in an error comes to, while nothing else has begun. */
   const failed = () => {
     const last = lastRun();
-    return live() && model().task === null && unsent().length === 0 && last?.status === "error" ? failureOf(last, agent()) : null;
+    return !person() && live() && model().task === null && unsent().length === 0 && last?.status === "error" ? failureOf(last, agent()) : null;
   };
   /** Whether this copy can be signed in by itself: a wake doesn't copy the sign-in again, so one made on
    * Your computer reaches only new copies. ChatGPT's is lent by Your computer, and is renewed there. */
@@ -643,7 +645,7 @@ export function Session(props: { id: string }) {
                   <Text>{sidePanel() ? "Hide the side panel" : "Show the side panel"}</Text>
                 </MenuItem>
               </If>
-              <If when={isAdmin()}>
+              <If when={isAdmin() && !person()}>
                 <MenuItem
                   testID="session-delete"
                   class="h-9 flex-row items-center rounded-md px-3 text-body text-destructive hover:bg-accent focus:bg-accent"
@@ -676,17 +678,17 @@ export function Session(props: { id: string }) {
           <Scroll testID="transcript" class="flex-1" ref={(r: unknown) => (scroller = r as typeof scroller)}>
             <View class="w-full max-w-[808px] gap-4 self-center p-4 wide:px-6">
               <StartedWith data={context.data()} />
-              <Transcript items={model().items} running={running() && !beforeRun()} agent={agent()} backups={(workspace()?.repos ?? []).length > 0} onKeep={canKeep() ? keepMessage : undefined} />
+              <Transcript items={model().items} running={running() && !beforeRun()} me={session()?.user?.id} agent={agent()} backups={(workspace()?.repos ?? []).length > 0} onKeep={canKeep() ? keepMessage : undefined} />
               <If when={gettingReady() && !readyLate()}>
                 <GettingReady copyOf={workspace()?.fork_from ? copyName(workspace()!.fork_from) : ""} awake={workspace()?.run_state === "running"} connected={machineOf(row()?.machine_id ?? "")?.presence?.state === "online"} agent={agent()} />
               </If>
               <If when={(!gettingReady() || readyLate()) && !!step()}>
-                <StepLine step={step()!} now={now()} live={live()} busy={retrying()} note={wakeNote()} onRetry={(s) => void retryStep(s)} onSignin={isAdmin() ? () => go({ name: "computer" }) : undefined} />
+                <StepLine step={step()!} now={now()} live={live()} busy={retrying()} note={wakeNote()} onRetry={person() ? undefined : (s) => void retryStep(s)} onSignin={isAdmin() && !person() ? () => go({ name: "computer" }) : undefined} />
               </If>
               <If when={back().answers.length > 0 && back().key !== answeredHere()}>
                 <Answers answers={back().answers} onPick={(words) => (answeredHere.set(back().key), void post([{ type: "text", text: words }], words))} />
               </If>
-              <If when={live() && gone() && isAdmin() && model().task === null}>
+              <If when={live() && gone() && isAdmin() && !person() && model().task === null}>
                 <View testID="copy-gone" class="gap-3 rounded-md border-2 border-attention p-4">
                   <View class="gap-1">
                     <Text class="text-body font-semibold text-foreground max-wide:text-input">This task's copy is gone</Text>
@@ -710,7 +712,7 @@ export function Session(props: { id: string }) {
                   onRestart={startAgain}
                 />
               </If>
-              <If when={!!ciRefused(model()) && !!workspace() && !running()}>
+              <If when={!!ciRefused(model()) && !!workspace() && !running() && !person()}>
                 <View testID="ci-allow" class="gap-3 rounded-md border-2 border-attention p-4">
                   <View class="gap-1">
                     <Text class="text-body font-semibold text-foreground max-wide:text-input">{`Allow this CI change in ${ciRefused(model()) ?? ""}?`}</Text>
@@ -753,7 +755,7 @@ export function Session(props: { id: string }) {
                 text={task().preview || task().task_id}
                 state={task().sending ? `${agent()} gets it at its next step` : "Queued"}
               >
-                <If when={!task().sending}>
+                <If when={!task().sending && !person()}>
                   <If when={task().now && model().task !== null && online()}>
                     <Button testID={`now-${task().task_id}`} variant="ghost" size="sm" label="Send now" onPress={() => void sendNow(task().task_id)} />
                   </If>
@@ -779,8 +781,16 @@ export function Session(props: { id: string }) {
             )}
           </Each>
           <FileChips of={files} />
-          {() => question()}
-          <If when={!questionKey()}>
+          <If when={!!person()}>
+            <View testID="their-task" class="gap-1 rounded-md bg-raised px-4 py-3">
+              <Text class="text-body font-medium text-foreground max-wide:text-input">{`This is ${person()}'s task`}</Text>
+              <Text class="text-row leading-[1.45] text-muted-foreground">
+                {questionKey() ? `It asks: ${questions()[0]?.title ?? "a question"}. Only ${person()} can answer.` : `You can read along. Only ${person()} can write to it or answer what it asks.`}
+              </Text>
+            </View>
+          </If>
+          {() => (person() ? null : question())}
+          <If when={!questionKey() && !person()}>
           <View class="gap-1 rounded-md bg-raised px-3 py-2">
             <View class="flex-row items-start">
               <Text class="w-5 pt-px font-mono text-row leading-[1.5] text-attention max-wide:text-input">❯</Text>
@@ -821,11 +831,11 @@ export function Session(props: { id: string }) {
               <Trail testID="connecting-trail" />
             </If>
             <View class="flex-1" />
-            <If when={can("picks")}>
+            <If when={can("picks") && !person()}>
               <Picks threadId={props.id} session={model().states.session} awake={online()} agent={agent()} atNext={row()?.agent === "claude-code" && model().task !== null} />
             </If>
             {() =>
-              model().task !== null ? (
+              model().task !== null && !person() ? (
                 <Button testID="stop" size="sm" variant="ghost" label="Stop" disabled={stopping()} onPress={() => void stop()} />
               ) : (
                 <Text class="text-row text-muted-foreground">{agent()}</Text>
@@ -925,7 +935,7 @@ export function AfterFailure(props: {
 }
 
 /** The task's current step (M7-018): what it is, for how long, and past its limit what is wrong. */
-export function StepLine(props: { step: Step; now: number; live: boolean; busy: boolean; /** What came of the last press. */ note?: string; onRetry: (s: Step) => void; /** Opens the page its sign-in is on. */ onSignin?: () => void }) {
+export function StepLine(props: { step: Step; now: number; live: boolean; busy: boolean; /** What came of the last press. */ note?: string; /** Not for a task of somebody else's. */ onRetry?: (s: Step) => void; /** Opens the page its sign-in is on. */ onSignin?: () => void }) {
   const label = () => (props.step.retry === "send" ? "Send again" : props.step.retry === "wake" ? "Wake it again" : "Stop the task");
   /** On its way, and not late: past its limit nothing moves, and the line says what is wrong. */
   const moving = () => props.live && !props.step.late && onItsWay(props.step);
@@ -946,9 +956,9 @@ export function StepLine(props: { step: Step; now: number; live: boolean; busy: 
       <If when={props.step.late}>
         <View testID="step-late" class="gap-2 pl-6">
           <Text class="text-row text-muted-foreground">{props.step.lateText ?? ""}</Text>
-          <If when={!!props.step.retry}>
+          <If when={!!props.step.retry && !!props.onRetry}>
             <View class="flex-row flex-wrap gap-2">
-              <Button testID="step-retry" size="sm" label={label()} disabled={props.busy} onPress={() => props.onRetry(props.step)} />
+              <Button testID="step-retry" size="sm" label={label()} disabled={props.busy} onPress={() => props.onRetry?.(props.step)} />
               <If when={!!props.step.signin && !!props.onSignin}>
                 <Button testID="step-signin" variant="ghost" size="sm" label="Check the sign-in" onPress={() => props.onSignin?.()} />
               </If>

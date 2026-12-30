@@ -6,9 +6,9 @@
 import type { JSX } from "nsh";
 import { safeArea, Scroll, Text, View } from "nsh";
 import { AppMark, Button, Display, IconButton, isWide, ListGroup, ListRow, MarkStrip, Meta, Note, PaneBody, PaneHeader, SectionLabel, StatusDot } from "../components";
-import type { Workspace } from "../hub";
+import { ownWorkspaces, session, type Workspace } from "../hub";
 import { machinePresence, workspacePresence } from "../status";
-import { cloud, computer, computerUnread, go, isAdmin, isCloudId, loadComputer, machineName, machineKnown, machines, skipSetup, threads } from "../store";
+import { cloud, computer, computerUnread, go, isAdmin, loadComputer, machineName, machineKnown, ownComputers, skipSetup, threads } from "../store";
 import { IdeasLink } from "./Ideas";
 import { mayCopy, openCopy } from "./draft";
 import { GithubActions, SigninButton, SigninNotes, SigninRows, type SigninState, useSignins } from "./signins";
@@ -127,13 +127,13 @@ export function computerLine(): string {
 export function Computer() {
   const s = useSignins("computer");
   const mine = () => s.sourceOf();
-  const copies = () => cloud().filter((w) => w.workspace_id !== mine()?.workspace_id);
+  const copies = () => ownWorkspaces(cloud(), session()?.user?.id).filter((w) => w.workspace_id !== mine()?.workspace_id);
   const awake = () => copies().filter((w) => stateOf(w).online).length;
   const tasksOn = (id: string) => {
     const n = threads().filter((t) => t.machine_id === id).length;
     return n === 1 ? "1 task" : `${n} tasks`;
   };
-  const own = () => machines().filter((m) => !isCloudId(m.machine_id));
+  const own = ownComputers;
   return (
     <View testID="computer-page" class="flex-1">
       <PaneHeader title="Your computer" subtitle={mine() ? `${stateOf(mine() ?? undefined).label}. It sleeps when nothing uses it.` : "In the cloud"} onBack={() => go({ name: "home" })} />

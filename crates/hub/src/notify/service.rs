@@ -260,6 +260,10 @@ where
     let Some(org_id) = store::org_of_thread(db, &job.thread_id).await? else {
         return Ok(report);
     };
+    // Only the person whose task it is can answer it, so nobody else is woken for it.
+    let person = crate::workspaces::login::person_of(db, &org_id, &job.thread_id)
+        .await
+        .map_err(|error| DbError::Backend(error.message))?;
     let mut to_send = Vec::new();
     let mut prefs_by_user: HashMap<String, Prefs> = HashMap::new();
     for target in store::targets(db, &org_id).await? {
@@ -273,6 +277,13 @@ where
             .as_ref()
             .is_some_and(|ids| !ids.contains(&subscription.id))
         {
+            continue;
+        }
+        if person
+            .as_ref()
+            .is_some_and(|person| *person != subscription.user_id)
+        {
+            report.skipped += 1;
             continue;
         }
         // Only someone who may answer an approval is asked to.

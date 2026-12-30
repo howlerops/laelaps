@@ -514,3 +514,51 @@ fn admin_session(db: &Fake) -> (Principal, String) {
     let principal = block_on(crate::auth::authenticate(db, Some(&bearer), false)).expect("auth");
     (principal, bearer)
 }
+
+#[test]
+fn an_invite_keeps_the_accounts_id_and_everybody_names_themselves() {
+    let db = Fake::new();
+    let owner = seed_org(&db, "org_a", "usr_owner");
+    db.exec("INSERT INTO github_accounts (id, user_id, org_id, github_id, login, created_at_ms, updated_at_ms)
+             VALUES ('gha_1', 'usr_owner', 'org_a', 77, 'second-account', 1, 1)");
+    db.exec("INSERT INTO users (id, display_name) VALUES ('usr_adm', 'adm');
+             INSERT INTO members (org_id, user_id, role) VALUES ('org_a', 'usr_adm', 'admin');
+             INSERT INTO devices (id, org_id, user_id, name) VALUES ('dev_adm', 'org_a', 'usr_adm', 'cli')");
+    let (_, adm) = admin_session(&db);
+    let (viewer, view) = session(&db, &owner, "viewer", "vic");
+    let invite = |login: &str, id: Value| {
+        let body = json!({ "github_login": login, "github_id": id, "role": "admin" });
+        call(&db, Some(&adm), "POST", "/v1/invites", body, T0)
+    };
+    let (_, made) = invite("Octo-Cat", json!(583231)).expect("invite");
+    assert_eq!(made["invite"]["github_id"], json!(583231));
+    let (_, open) = call(&db, Some(&adm), "GET", "/v1/invites", json!({}), T0).expect("list");
+    assert_eq!(open["invites"][0]["github_id"], json!(583231));
+    // An account a member connected is theirs, under any login.
+    assert_eq!(
+        invite("second-account", Value::Null).unwrap_err().status,
+        409
+    );
+    assert_eq!(invite("renamed", json!(77)).unwrap_err().status, 409);
+    for bad in [json!(0), json!("583231"), json!(-1)] {
+        assert_eq!(invite("somebody", bad).unwrap_err().status, 400);
+    }
+
+    let name = |body: Value| call(&db, Some(&view), "PATCH", "/v1/members/me", body, T0);
+    let (status, _) = name(json!({ "display_name": "  Vic Ray " })).expect("rename");
+    assert_eq!(status, 200);
+    let (_, listed) = call(&db, Some(&view), "GET", "/v1/members", json!({}), T0).expect("list");
+    let me = listed["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["user_id"] == json!(viewer.user_id));
+    assert_eq!(me.expect("vic")["display_name"], "Vic Ray");
+    for bad in [
+        json!({}),
+        json!({ "display_name": " " }),
+        json!({ "display_name": "x".repeat(81) }),
+    ] {
+        assert_eq!(name(bad).unwrap_err().status, 400);
+    }
+}
