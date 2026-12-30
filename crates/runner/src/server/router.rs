@@ -428,6 +428,18 @@ impl Router {
         if !self.sessions.contains_key(thread_id) {
             let requested = PathBuf::from(&workspace.path);
             if !requested.is_dir() {
+                // Dec 30: its repo could not be cloned. The person is told which and why, and the
+                // task ends with that, not with a missing folder.
+                if let (Some(launch), Command::Dispatch { task_id, .. }) =
+                    (&self.ctx.launch, &incoming.command)
+                    && let Some((message, event)) =
+                        launch.missing_clone(thread_id, task_id, &requested)
+                {
+                    if let Err(error) = self.sink.send_events(&[event]) {
+                        tracing::warn!(%error, "could not report the repo that was not cloned");
+                    }
+                    return Err((CommandErrorCode::Invalid, message));
+                }
                 return Err((
                     CommandErrorCode::Invalid,
                     format!("workspace {} is not a directory", requested.display()),

@@ -120,8 +120,6 @@ HUB_PUBLIC_URL = "https://laelaps.howlerops.com"
 IDEAS = "1"
 # Shared context (CTX-001, crates/hub/src/context): "1" turns it on, here and on the hub.
 SHARED_CONTEXT = "1"
-# Where the entries of whoever connects their own token are kept too (CTX-003).
-KNOWLEDGE_OPS_URL = "https://knowledge-ops.fly.dev"
 # Where a sketch opens (IDEA-026): the sketch Worker's own address, never one under the app's domain.
 SKETCH_URL = "https://laelaps-sketch.jacobbeck-dev.workers.dev"
 # The reader of recordings (TALK-003, deploy/fly/talks). Without the secret TALKS_KEY, the same one the

@@ -157,6 +157,28 @@ impl Launch {
         self.seeded_with_failures(command).0
     }
 
+    /// Dec 30: a dispatch whose folder is missing because its repo could not be cloned (the one
+    /// repo of a workspace whose clone failed). The plain reason the task ends with, and the
+    /// `repo_clone_failed` event that tells the person which repo and why. `None` for a folder
+    /// that is missing for another reason.
+    pub(super) fn missing_clone(
+        &self,
+        thread_id: &str,
+        task_id: &str,
+        dir: &std::path::Path,
+    ) -> Option<(String, protocol::turn_event::Envelope)> {
+        let name = dir.file_name()?.to_str()?;
+        let (repo, reason) = sidecar::repo::failed_clone_at(&self.meta, name)?;
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+        let event =
+            crate::pulls::clone_failed_event(thread_id, Some(task_id), &repo, &reason, now_ms);
+        let message =
+            format!("the repo {repo} could not be cloned, so this task could not start: {reason}");
+        Some((message, event))
+    }
+
     /// [`Self::seeded`], and the events that tell the person which repos could not be cloned
     /// (`repo_clone_failed`, Dec 29), when the seed went to this task: the same task asking again
     /// gets them again, and the page shows each repo once.

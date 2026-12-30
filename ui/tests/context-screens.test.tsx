@@ -21,14 +21,10 @@ const entry = (id: string, extra: Record<string, unknown> = {}) => ({
   version: 1,
   created_at_ms: NOW,
   updated_at_ms: NOW,
-  home: "saved",
-  home_error: null,
-  theirs: null,
+  earlier: 0,
   ...extra,
 });
 const suggested = (id: string, extra: Record<string, unknown> = {}) => entry(id, { state: "suggested", by: null, agent: "claude-code", thread_id: "th_1", ...extra });
-const NONE = { available: true, state: "none", person: null, expires_at_ms: null, workspace: null, waiting: 0, conflicts: 0, refused: 0, retrying: false };
-const OK = { ...NONE, state: "ok", person: "Ada", expires_at_ms: NOW + 80 * 86_400_000, workspace: { slug: "lab", name: "Lab" } };
 
 type Req = { method: string; url: string; body?: string | null };
 type Stub = { status?: number; body?: unknown };
@@ -41,7 +37,7 @@ const base: Record<string, Stub> = {
   [`GET ${HUB}/v1/threads/th_1/links`]: { body: { links: [] } },
 };
 /** The hub's context routes over a list, noting each write. */
-const hub = (list: ReturnType<typeof entry>[], home: Record<string, unknown> = OK) => {
+const hub = (list: ReturnType<typeof entry>[], wordings: Record<string, unknown[]> = {}) => {
   const sent: { act: string; body: Record<string, unknown> }[] = [];
   const read = (r: Req) => (r.body ? (JSON.parse(r.body) as Record<string, unknown>) : {});
   const on = (act: string, change: (body: Record<string, unknown>) => unknown) => (r: Req) => {
@@ -52,9 +48,6 @@ const hub = (list: ReturnType<typeof entry>[], home: Record<string, unknown> = O
   const network: Record<string, Stub | ((r: Req) => Stub)> = {
     ...base,
     [`GET ${HUB}/v1/context`]: () => ({ body: { entries: list } }),
-    [`GET ${HUB}/v1/context?fresh=1`]: () => ({ body: { entries: list } }),
-    [`GET ${HUB}/v1/context/home`]: () => ({ body: home }),
-    [`PUT ${HUB}/v1/context/home`]: on("connect", () => Object.assign(home, OK)),
     [`GET ${HUB}/v1/threads/th_1/context`]: () => ({ body: { note: "Kept for acme/site:\n- One price table", projects: ["acme/site"], entries: list.filter((e) => e.thread_id === "th_1") } }),
     [`POST ${HUB}/v1/context`]: on("create", (body) => {
       const made = entry(`new_${list.length}`, { ...body, project: body.project ?? "acme/site" });
@@ -67,7 +60,8 @@ const hub = (list: ReturnType<typeof entry>[], home: Record<string, unknown> = O
     network[`PATCH ${HUB}/v1/context/${e.id}`] = on(`edit ${e.id}`, (body) => Object.assign(find(), body));
     for (const [act, state] of [["keep", "kept"], ["retire", "retired"]]) network[`POST ${HUB}/v1/context/${e.id}/${act}`] = on(`${act} ${e.id}`, (body) => Object.assign(find(), body, { state }));
     network[`POST ${HUB}/v1/context/${e.id}/dismiss`] = on(`dismiss ${e.id}`, () => void list.splice(list.indexOf(find()), 1));
-    network[`POST ${HUB}/v1/context/${e.id}/resolve`] = on(`resolve ${e.id}`, () => Object.assign(find(), { home: "saved", theirs: null }));
+    network[`DELETE ${HUB}/v1/context/${e.id}`] = on(`erase ${e.id}`, () => void list.splice(list.indexOf(find()), 1));
+    network[`GET ${HUB}/v1/context/${e.id}/earlier`] = () => ({ body: { wordings: wordings[e.id] ?? [] } });
   }
   return { network: network as Record<string, Stub>, sent };
 };
@@ -161,36 +155,64 @@ test("words typed while someone else changed the entry are kept, and a replaceme
   expect(sent[0].body.title).toBe("One price table for all");
 });
 
-test("an entry changed on both sides asks which one is right", async () => {
-  const { network, sent } = hub([entry("d1", { title: "Ours", home: "both_changed", theirs: { title: "Theirs", text: "Theirs", state: "active" } })]);
+test("what an entry said before can be read, and used again", async () => {
+  const was = { version: 1, kind: "decision", title: "Two price tables", body: "One per page.", changed_by: { id: "u", name: "Ada" }, changed_at_ms: NOW };
+  const { network, sent } = hub([entry("d1", { title: "One price table", version: 2, earlier: 1 }), entry("d2")], { d1: [was] });
   const app = await open("../App.tsx", wide(network));
   await toContext(app);
-  await app.waitFor("id:both-d1");
-  await app.press("id:both-theirs-d1");
-  await app.waitUntil(() => !app.shows("id:both-d1"));
-  expect(sent).toEqual([{ act: "resolve d1", body: { use: "theirs" } }]);
+  await app.waitFor("id:entry-d2");
+  await app.press("id:entry-open-d2");
+  expect(app.shows("id:entry-earlier-d2")).toBe(false);
+  await app.press("id:entry-open-d1");
+  await app.press("id:entry-earlier-d1");
+  await app.waitFor("id:wording-1");
+  expect(app.shows("text:One per page.")).toBe(true);
+  await app.press("id:wording-use-1");
+  await app.waitFor("id:context-editor");
+  await app.press("id:context-save");
+  await app.waitUntil(() => !app.shows("id:context-editor"));
+  expect(sent).toEqual([{ act: "edit d1", body: { kind: "decision", title: "Two price tables", body: "One per page.", version: 2 } }]);
 });
 
-test("a hub that is not set up for knowledge-ops says nothing about it", async () => {
-  const { network } = hub([entry("d1")], { ...NONE, available: false });
+test("an entry is deleted for good only after a second press", async () => {
+  const { network, sent } = hub([entry("d1"), entry("d2")]);
   const app = await open("../App.tsx", wide(network));
   await toContext(app);
   await app.waitFor("id:entry-d1");
-  expect(app.shows("id:context-home")).toBe(false);
+  await app.press("id:entry-open-d1");
+  await app.press("id:entry-erase-d1");
+  await app.waitFor("id:erase-dialog");
+  expect(sent).toEqual([]);
+  await app.press("id:erase-confirm");
+  await app.waitUntil(() => !app.shows("id:entry-d1"));
+  expect(sent.map((s) => s.act)).toEqual(["erase d1"]);
+  expect(app.shows("id:entry-d2")).toBe(true);
 });
 
-test("knowledge-ops is connected with a token, which is not shown again", async () => {
-  const { network, sent } = hub([entry("d1")], { ...NONE });
+test("a save whose answer never came is sent again as the same save", async () => {
+  const { network } = hub([entry("d1")]);
+  const keys: unknown[] = [];
+  let first = true;
+  const post = network[`POST ${HUB}/v1/context`] as unknown as (r: Req) => Stub;
+  (network as Record<string, unknown>)[`POST ${HUB}/v1/context`] = (r: Req & { headers?: Record<string, string> }) => {
+    keys.push(r.headers?.["idempotency-key"]);
+    if (!first) return post(r);
+    first = false;
+    return { status: 502, body: {} };
+  };
   const app = await open("../App.tsx", wide(network));
   await toContext(app);
-  await app.waitFor("id:context-connect");
-  await app.press("id:context-connect");
-  await app.waitFor("id:connect-token");
-  await app.type("id:connect-token", " token-for-a-test ");
-  await app.press("id:connect-save");
-  await app.waitUntil(() => app.texts().some((t) => t.startsWith("Everything is saved in Lab")));
-  expect(sent).toEqual([{ act: "connect", body: { token: "token-for-a-test" } }]);
-  expect(app.texts().some((t) => t.includes("token-for-a-test"))).toBe(false);
+  await app.waitFor("id:context-add");
+  await app.press("id:context-add");
+  await app.waitFor("id:context-line");
+  await app.type("id:context-line", "Once");
+  await app.press("id:context-save");
+  await app.waitFor("id:context-problem");
+  await app.press("id:context-save");
+  await app.waitFor("id:entry-new_1");
+  expect(keys.length).toBe(2);
+  expect(typeof keys[0]).toBe("string");
+  expect(keys[1]).toBe(keys[0]);
 });
 
 test("a task shows what it was told first and what its agent suggests", async () => {

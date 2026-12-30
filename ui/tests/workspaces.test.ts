@@ -223,11 +223,21 @@ test("a refusal is shown in the hub's own words", () => {
   expect(workspaceFailure(new Error("offline"))).toBe("Can't reach Laelaps right now. Try again.");
 });
 
-test("a workspace's run state in the status words", () => {
-  expect(workspacePresence({ run_state: "running" })).toEqual({ status: "online", label: "Awake", online: true });
-  expect(workspacePresence({ run_state: "queued" }).label).toBe("Waiting for room");
-  expect(workspacePresence({ run_state: "stopped" }).status).toBe("offline");
-  expect(workspacePresence(undefined).label).toBe("Unknown");
+test("a workspace says what is known of it: its machine's word, not that it was started once", () => {
+  const now = Date.parse("2026-12-29T12:00:00Z");
+  const started = { run_state: "running" };
+  const machine = (state: string, since = "2026-12-29T11:00:00Z") => ({ presence: { state, since }, capabilities: { harnesses: ["teumi"] } });
+  expect(workspacePresence(started, machine("online"), now)).toEqual({ status: "online", label: "Running", online: true });
+  expect(workspacePresence(started, machine("asleep"), now)).toMatchObject({ label: "Asleep", online: false });
+  // Started days ago and not heard since: `run_state` still says running.
+  expect(workspacePresence(started, machine("offline", "2026-12-26T11:00:00Z"), now)).toEqual({ status: "offline", label: "Last seen 3d ago", online: false });
+  expect(workspacePresence(started, machine("offline", "2026-12-29T11:59:40Z"), now).label).toBe("Last seen just now");
+  // It has never connected: its `since` is only when it was made.
+  expect(workspacePresence(started, { presence: { state: "offline", since: "2026-12-29T11:59:40Z" }, capabilities: null }, now).label).toBe("Not connected yet");
+  expect(workspacePresence(started, undefined, now)).toMatchObject({ label: "Unknown", online: false });
+  expect(workspacePresence({ run_state: "queued" }, undefined, now).label).toBe("Waiting for room");
+  expect(workspacePresence({ run_state: "stopped" }, machine("online"), now).label).toBe("Asleep");
+  expect(workspacePresence(undefined, undefined, now).label).toBe("Unknown");
 });
 
 // ---- the terminal's text ----------------------------------------------------------------------

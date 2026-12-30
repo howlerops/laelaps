@@ -38,6 +38,8 @@ import {
   MIN_SLEEP_AFTER_MS,
   SLEEP_DIRS,
   SLEEP_PREPARE_SCRIPT,
+  SLEEP_RECORD_DROP,
+  SLEEP_RECORD_SCRIPT,
   SLEEP_RETRY_MS,
   keepFor,
   START_MODES,
@@ -898,6 +900,8 @@ export class WorkspaceCore {
     // and a backup of a missing directory fails: make sure each exists, or the workspace would
     // never sleep. Best effort; a real failure shows in the backup below.
     await this.port.exec(["sh", "-c", SLEEP_PREPARE_SCRIPT], {}).catch(() => undefined);
+    // What was running, for the note after the wake (Dec 29). Best effort.
+    await this.port.exec(["sh", "-c", SLEEP_RECORD_SCRIPT], {}).catch(() => undefined);
     // What `loginStatus` answers while asleep (M4-008c, M4-009b).
     await this.lookForLogins().catch(() => undefined);
     p = await this.load();
@@ -988,6 +992,9 @@ export class WorkspaceCore {
           await this.port.restoreBackup(h);
           p = this.log(p, { event: "wake_restore", at: this.now(), dir: h.dir, ms: this.now() - t1 });
         }
+        // Woken from older backups, the record is not of what ran last: the note then says only
+        // that programs stopped (Dec 29). Best effort.
+        if (p.lostAt != null) await this.port.exec([...SLEEP_RECORD_DROP], {}).catch(() => undefined);
         // Best effort: a failure here leaves the owners as the restore made them.
         const owners = await this.port.exec(["sh", "-c", WAKE_OWNERS_SCRIPT], {}).catch(() => null);
         const fixed = owners?.exitCode === 0 ? Number.parseInt(owners.stdout.trim(), 10) : Number.NaN;

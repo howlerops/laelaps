@@ -3,6 +3,7 @@
 
 import { computed, signal, Storage } from "nsh";
 import { ApiError, getSignins, listWorkspaces, type Machine, ownWorkspaces, request, session, signinHome, type Signins, type TerminalProgram, type ThreadRow, type Workspace } from "./hub";
+import { threadStatus } from "./status";
 
 export type Route =
   | { name: "home" }
@@ -33,8 +34,8 @@ export type Route =
   // sign-ins (M7-012c).
   | { name: "terminal"; id: string; program: TerminalProgram; back?: SigninBack };
 /** The pages whose sign-ins open the terminal and take the person back. */
-export type SigninBack = "new-workspace" | "starting" | "setup" | "computer" | { idea: string };
-export const signinBack = (back: SigninBack): Route => (typeof back === "object" ? { name: "idea", id: back.idea, ask: true } : { name: back });
+export type SigninBack = "new-workspace" | "starting" | "setup" | "computer" | { idea: string } | { thread: string };
+export const signinBack = (back: SigninBack): Route => (typeof back !== "object" ? { name: back } : "thread" in back ? { name: "thread", id: back.thread } : { name: "idea", id: back.idea, ask: true });
 
 const HOME: Route = { name: "home" };
 export const route = signal<Route>(HOME);
@@ -188,5 +189,8 @@ export const machineName = (id: string) => {
 };
 /** A task on the test model (M7-017) says so in its title wherever it is listed. */
 export const titleOf = (t: ThreadRow) => `${workspaceOf(t.machine_id)?.test_model ? "Test model · " : ""}${t.idea?.title || t.title || t.thread_id}`;
+/** What the lists of tasks name. An idea's page has all its conversations, so of those only the newest
+ * is here, and an older one while it still works or waits for an answer. */
+export const listed = () => threads().filter((t) => !t.idea || t.idea.now || ["needs_you", "working"].includes(threadStatus(t)));
 /** Opens a task from a list. The conversation about an idea opens beside its page. */
 export const openTask = (t: ThreadRow) => go(t.idea?.now ? { name: "idea", id: t.idea.id, ask: true } : { name: "thread", id: t.thread_id });

@@ -409,6 +409,10 @@ fn events_map_to_jobs_with_ids_only() {
             Some("tk_5"),
             json!({"type": "RunFinished", "outcome": {"type": "interrupt", "interrupt_ids": ["int_9"]}}),
         ),
+        envelope(
+            Some("tk_6"),
+            json!({"type": "RunFinished", "outcome": {"type": "success", "stop_reason": "needs_person"}}),
+        ),
     ];
     let jobs = jobs_for(&appended);
     let kinds: Vec<(Kind, Option<&str>, Option<&str>)> = jobs
@@ -423,8 +427,12 @@ fn events_map_to_jobs_with_ids_only() {
             (Kind::TaskFailed, Some("tk_3"), None),
             // The RunFinished{interrupt} of tk_1 is covered by its Interrupt; tk_4 was cancelled.
             (Kind::ApprovalNeeded, Some("tk_5"), Some("int_9")),
+            (Kind::ApprovalNeeded, Some("tk_6"), None),
         ]
     );
+    let title = |job: &NotifyJob| Notification::new(job.clone()).payload()["title"].clone();
+    assert_eq!(title(&jobs[0]), "Approval needed");
+    assert_eq!(title(&jobs[4]), "Waiting for you", "nothing to approve");
     assert_eq!(jobs[0].allow_option_id.as_deref(), Some("allow_once"));
     assert_eq!(jobs[0].deny_option_id.as_deref(), Some("reject_once"));
 

@@ -245,6 +245,29 @@ export function keepFor(sleepAfterMs: number | undefined): number {
 }
 
 /**
+ * Where the sleep records what was running (Dec 29), in the runner's state folder, which the
+ * sleep backs up: the runner reads it once after the wake and tells each thread what stopped
+ * (crates/runner/src/wake_note.rs, SLEEP_RECORD).
+ */
+export const SLEEP_RECORD_PATH = "/home/runner/.sm/sleep-programs";
+/**
+ * Run before a sleep backup (Dec 29): the harness user's program names (`/proc/<pid>/comm`, never
+ * a command line, which can hold a key) and the TCP ports it listens on, one `program <name>` or
+ * `port <n>` a line, the agents and shells left out. Owned by the runner, 0600. Best effort.
+ */
+export const SLEEP_RECORD_SCRIPT = [
+  'u=$(id -u harness 2>/dev/null) || exit 0',
+  `f=${SLEEP_RECORD_PATH}`,
+  't="$f.tmp"',
+  '{',
+  'for p in /proc/[0-9]*; do [ "$(stat -c %u "$p" 2>/dev/null)" = "$u" ] || continue; n=$(cat "$p/comm" 2>/dev/null) || continue; case "$n" in teumi|claude|codex|omp|sh|bash|dash|sleep|sudo|sm) continue ;; esac; echo "program $n"; done | sort -u',
+  `for h in $(awk -v u="$u" 'FNR > 1 && $4 == "0A" && $8 == u { split($2, a, ":"); print a[2] }' /proc/net/tcp /proc/net/tcp6 2>/dev/null | sort -u); do printf 'port %d\\n' "0x$h"; done`,
+  '} > "$t" && chown runner:runner "$t" && chmod 600 "$t" && mv "$t" "$f"',
+].join("\n");
+/** Run after a wake from older backups (a container that stopped on its own): its record is old. */
+export const SLEEP_RECORD_DROP = ["rm", "-f", SLEEP_RECORD_PATH];
+
+/**
  * Run on a wake after the restores (Dec 27): whatever a restore left owned by another user goes
  * back to its user, so the runner reads its state and the agent its own (a Teumi that cannot
  * read /home/harness/.config/teumi never starts, and the message for it waited with no answer).

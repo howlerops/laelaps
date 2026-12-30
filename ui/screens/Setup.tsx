@@ -6,8 +6,9 @@
 import type { JSX } from "nsh";
 import { safeArea, Scroll, Text, View } from "nsh";
 import { AppMark, Button, Display, IconButton, isWide, ListGroup, ListRow, MarkStrip, Meta, Note, PaneBody, PaneHeader, SectionLabel, StatusDot } from "../components";
+import type { Workspace } from "../hub";
 import { machinePresence, workspacePresence } from "../status";
-import { cloud, computer, computerUnread, go, isAdmin, isCloudId, loadComputer, machineName, machines, skipSetup, threads } from "../store";
+import { cloud, computer, computerUnread, go, isAdmin, isCloudId, loadComputer, machineName, machineOf, machines, skipSetup, threads } from "../store";
 import { IdeasLink } from "./Ideas";
 import { mayCopy, openCopy } from "./draft";
 import { GithubActions, SigninButton, SigninNotes, SigninRows, type SigninState, useSignins } from "./signins";
@@ -111,13 +112,15 @@ export function Setup() {
   );
 }
 
-/** Your computer's state in a line: "Awake. Signed in to Claude". */
+const stateOf = (w: Workspace | undefined) => workspacePresence(w, machineOf(w?.machine_id ?? ""));
+
+/** Your computer's state in a line: "Running. Signed in to Claude". */
 export function computerLine(): string {
   const mine = computer();
   if (!mine) return !isAdmin() ? "Only admins can set up cloud work" : computerUnread() ? "Couldn't check it" : "Checking…";
   const names = [mine.signins.claude ? "Claude" : "", mine.signins.chatgpt ? "ChatGPT" : ""].filter(Boolean);
   if (!mine.id || names.length === 0) return "Not signed in yet";
-  const state = workspacePresence(cloud().find((w) => w.workspace_id === mine.id)).label;
+  const state = stateOf(cloud().find((w) => w.workspace_id === mine.id)).label;
   return `${state}. Signed in to ${names.join(" and ")}`;
 }
 
@@ -125,7 +128,7 @@ export function Computer() {
   const s = useSignins("computer");
   const mine = () => s.sourceOf();
   const copies = () => cloud().filter((w) => w.workspace_id !== mine()?.workspace_id);
-  const awake = () => copies().filter((w) => w.run_state === "running").length;
+  const awake = () => copies().filter((w) => stateOf(w).online).length;
   const tasksOn = (id: string) => {
     const n = threads().filter((t) => t.machine_id === id).length;
     return n === 1 ? "1 task" : `${n} tasks`;
@@ -133,7 +136,7 @@ export function Computer() {
   const own = () => machines().filter((m) => !isCloudId(m.machine_id));
   return (
     <View testID="computer-page" class="flex-1">
-      <PaneHeader title="Your computer" subtitle={mine() ? `${workspacePresence(mine() ?? undefined).label}. It sleeps when nothing uses it.` : "In the cloud"} onBack={() => go({ name: "home" })} />
+      <PaneHeader title="Your computer" subtitle={mine() ? `${stateOf(mine() ?? undefined).label}. It sleeps when nothing uses it.` : "In the cloud"} onBack={() => go({ name: "home" })} />
       <PaneBody measure="list">
         <Note>What you sign in to here, every new task starts signed in to.</Note>
         <If when={isAdmin()}>
@@ -150,7 +153,7 @@ export function Computer() {
             task
             chevron
             testID="workspaces-open"
-            row={{ title: copies().length === 1 ? "1 task copy" : `${copies().length} task copies`, subtitle: awake() ? `${awake()} awake` : "All asleep" }}
+            row={{ title: copies().length === 1 ? "1 task copy" : `${copies().length} task copies`, subtitle: awake() ? `${awake()} running` : "None running" }}
             fields={["title", "subtitle"]}
             onPress={() => go({ name: "workspaces" })}
           />

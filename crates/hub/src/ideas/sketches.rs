@@ -3,8 +3,9 @@
 //!
 //! A sketch is code an agent wrote, so nothing here ever serves it from the hub's address: the sketch
 //! Worker (crates/sketch-worker) does, on an address of its own, cut off from the app and from the
-//! internet. It knows a sketch only by the secret in its link ([`opened`]), which a person turns on
-//! and off. No agent can, and none is told the link.
+//! internet. It knows a sketch by the secret in its link ([`opened`]), which a person turns on and off,
+//! or by a pass that a signed-in person's press makes (`sketch_passes`). No agent can do either, and
+//! none is told the link.
 
 use serde_json::{Map, Value, json};
 
@@ -52,7 +53,7 @@ fn full() -> ApiError {
     )
 }
 
-fn no_such_sketch() -> ApiError {
+pub(super) fn no_such_sketch() -> ApiError {
     ApiError::not_found("no such sketch on this idea")
 }
 
@@ -191,7 +192,7 @@ pub async fn version(
     page_json(row).map_err(failed)
 }
 
-fn page_json(row: &Row) -> Result<Value, DbError> {
+pub(super) fn page_json(row: &Row) -> Result<Value, DbError> {
     Ok(json!({
         "number": int(row, "number")?,
         "title": text(row, "title")?,

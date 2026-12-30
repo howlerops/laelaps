@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::webpush::b64_encode;
+use crate::threads::needs_person;
 
 /// What happened, and the event class a user's prefs switch on or off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -125,7 +126,8 @@ impl NotifyJob {
 ///
 /// - `Interrupt` (any kind): [`Kind::ApprovalNeeded`]. An approval with options also carries the
 ///   ids of its first allow and reject options, so the phone can answer it.
-/// - `RunFinished{success}`: [`Kind::TaskDone`].
+/// - `RunFinished{success}`: [`Kind::TaskDone`], or [`Kind::ApprovalNeeded`] without an interrupt
+///   when the agent stopped itself and waits for the person's word.
 /// - `RunFinished{interrupt}`: [`Kind::ApprovalNeeded`] for the first open interrupt, unless the
 ///   same batch already holds that interrupt.
 /// - `RunError`: [`Kind::TaskFailed`]. A run the user cancelled is not a failure and is skipped.
@@ -163,6 +165,9 @@ pub fn jobs_for(appended: &[Envelope]) -> Vec<NotifyJob> {
                 jobs.push(job);
             }
             Event::RunFinished(finished) => match &finished.outcome {
+                RunOutcome::Success { .. } if needs_person(&envelope.event) => {
+                    jobs.push(base(Kind::ApprovalNeeded));
+                }
                 RunOutcome::Success { .. } => jobs.push(base(Kind::TaskDone)),
                 RunOutcome::Interrupt { interrupt_ids } => {
                     let Some(first) = interrupt_ids.first() else {
@@ -257,7 +262,11 @@ impl Notification {
         let job = &self.job;
         let mut body = json!({
             "kind": job.kind.as_str(),
-            "title": job.kind.title(),
+            "title": match (job.kind, &job.interrupt_id) {
+                // There is nothing to approve: the agent waits for a message.
+                (Kind::ApprovalNeeded, None) => "Waiting for you",
+                (kind, _) => kind.title(),
+            },
             "thread_id": job.thread_id,
         });
         body["task_id"] = json!(job.task_id);

@@ -1960,6 +1960,139 @@ fn a_long_sketch_is_read_in_parts_that_miss_nothing() {
     assert_eq!(loose.expect_err("no version").status, 400);
 }
 
+/// One sketch with two versions and no link, and Ann and Ben signed in, each on a device of theirs.
+fn shown_to_who_is_signed_in() -> (World, String) {
+    let mut w = World::new();
+    task(&w, &w.ann, "th_1");
+    let save = |args: Value| saved(&tool(&w, "th_1", "idea_save_sketch", args).expect("save"));
+    let (id, _) = save(json!({ "title": "The bell", "html": DRAWN }));
+    let next = DRAWN.replace("Ring", "Ring again");
+    save(json!({ "sketch": id, "base": 1, "title": "The bell", "html": next }));
+    for (n, who) in [&mut w.ann, &mut w.ben].into_iter().enumerate() {
+        let (user, org) = (&who.user_id, &who.org_id);
+        w.db.exec(&format!(
+            "INSERT OR IGNORE INTO devices (id, user_id) VALUES ('dev_{user}', '{user}');
+             INSERT INTO sessions (id, token_hash, user_id, device_id, org_id, expires_at) VALUES \
+             ('ses_{user}', '{}', '{user}', 'dev_{user}', '{org}', '2099-01-01T00:00:00.000Z');",
+            n.to_string().repeat(64)
+        ));
+        who.session_id = Some(format!("ses_{user}"));
+    }
+    (w, id)
+}
+
+/// Where a press of `who` sends the browser: the ticket, and the version it names.
+fn pressed(w: &World, who: &Principal, id: &str, version: Option<i64>) -> (String, Option<String>) {
+    let at = (w.idea.as_str(), id);
+    let url = block_on(sketch_passes::open(&w.db, who, at, version, AT, T0)).expect("open");
+    let url = url["url"].as_str().expect("url").to_owned();
+    let path = url.strip_prefix(&format!("{AT}open/")).expect("a ticket");
+    match path.split_once('/') {
+        Some((ticket, number)) => (ticket.to_owned(), Some(number.to_owned())),
+        None => (path.to_owned(), None),
+    }
+}
+
+fn entered(w: &World, ticket: &str, now: i64) -> Option<String> {
+    let entered = block_on(sketch_passes::enter(&w.db, ticket, now)).expect("enter")?;
+    Some(entered["visit"].as_str().expect("visit").to_owned())
+}
+
+fn seen(w: &World, id: &str, visit: &str, number: i64, now: i64) -> Option<Value> {
+    block_on(sketch_passes::visit(&w.db, id, visit, number, now)).expect("visit")
+}
+
+#[test]
+fn a_press_opens_a_sketch_in_one_browser_and_turns_no_link_on() {
+    let (w, id) = shown_to_who_is_signed_in();
+    let (ticket, version) = pressed(&w, &w.ann, &id, None);
+    assert_eq!(version, None);
+    let visit = entered(&w, &ticket, T0 + 1).expect("in");
+    let page = seen(&w, &id, &visit, 0, T0 + 2).expect("the newest");
+    assert_eq!((&page["number"], &page["newest"]), (&json!(2), &json!(2)));
+    assert!(page["html"].as_str().expect("html").contains("Ring again"));
+    assert_eq!(
+        seen(&w, &id, &visit, 1, T0 + 2).expect("the first")["html"],
+        DRAWN
+    );
+    assert_eq!(seen(&w, &id, &visit, 3, T0 + 2), None);
+    assert_eq!(drawn(&w, &w.ann)[0]["link"], Value::Null);
+
+    // Whoever is sent the same address comes too late, and no secret does the work of another.
+    assert_eq!(entered(&w, &ticket, T0 + 2), None);
+    let (other, version) = pressed(&w, &w.ben, &id, Some(1));
+    assert_eq!(version.as_deref(), Some("1"));
+    assert_eq!(seen(&w, &id, &other, 0, T0 + 2), None);
+    assert_eq!(entered(&w, &visit, T0 + 2), None);
+    assert_eq!(
+        block_on(sketches::opened(&w.db, &visit, None)),
+        Ok(None),
+        "it is no link either"
+    );
+    // It is for that sketch alone.
+    let more = json!({ "title": "Another", "html": DRAWN.replace("Ring", "Other") });
+    let (second, _) = saved(&tool(&w, "th_1", "idea_save_sketch", more).expect("save"));
+    assert_eq!(seen(&w, &second, &visit, 0, T0 + 2), None);
+    // Neither secret is in the database.
+    for secret in [&visit, &other] {
+        let sql = "SELECT 1 AS n FROM sketch_passes WHERE hash = ? OR instr(hash, ?) > 0";
+        let rows = block_on(w.db.query(sql, &[secret.as_str().into(), secret.as_str().into()]));
+        assert!(rows.expect("rows").is_empty());
+    }
+    // A ticket is over after two minutes, and a visit after half a day.
+    assert_eq!(entered(&w, &other, T0 + 121_000), None);
+    assert!(seen(&w, &id, &visit, 0, T0 + sketch_passes::VISIT_MS).is_some());
+    assert_eq!(
+        seen(&w, &id, &visit, 0, T0 + sketch_passes::VISIT_MS + 2),
+        None
+    );
+}
+
+#[test]
+fn a_sketch_closes_when_its_person_signs_out_or_leaves_and_when_it_is_deleted() {
+    let (w, id) = shown_to_who_is_signed_in();
+    let enter = |who: &Principal| entered(&w, &pressed(&w, who, &id, None).0, T0).expect("in");
+    let (ann, ben) = (enter(&w.ann), enter(&w.ben));
+    let open = |visit: &str| seen(&w, &id, visit, 0, T0 + 1).is_some();
+    let of_ann = "user_id = 'usr_ann'";
+    // Signed out, over by itself, or on a device that was taken away: a ticket stops there too.
+    let (ticket, _) = pressed(&w, &w.ann, &id, None);
+    for (table, is, was) in [
+        ("sessions", "revoked_at = 'now'", "revoked_at = NULL"),
+        (
+            "sessions",
+            "expires_at = '2020-01-01T00:00:00.000Z'",
+            "expires_at = '2099-01-01T00:00:00.000Z'",
+        ),
+        ("devices", "revoked_at = 'now'", "revoked_at = NULL"),
+    ] {
+        w.db.exec(&format!("UPDATE {table} SET {is} WHERE {of_ann}"));
+        assert_eq!((open(&ann), open(&ben)), (false, true), "{table}: {is}");
+        assert_eq!(entered(&w, &ticket, T0), None, "{table}: {is}");
+        w.db.exec(&format!("UPDATE {table} SET {was} WHERE {of_ann}"));
+        assert!(open(&ann));
+    }
+    w.db.exec("DELETE FROM members WHERE user_id = 'usr_ann'");
+    assert_eq!((open(&ann), open(&ben)), (false, true));
+
+    // Somebody of another org gets no ticket, and nobody gets one where there is no address.
+    let at = (w.idea.as_str(), id.as_str());
+    let mut eve = w.ben.clone();
+    eve.org_id = "org_else".to_owned();
+    let refused = |who: &Principal, at: (&str, &str), version, address: &str| {
+        let open = sketch_passes::open(&w.db, who, at, version, address, T0);
+        block_on(open).expect_err("refused").code
+    };
+    assert_eq!(refused(&eve, at, None, AT), "not_found");
+    assert_eq!(refused(&w.ben, (at.0, "ids_none"), None, AT), "not_found");
+    assert_eq!(refused(&w.ben, at, Some(9), AT), "not_found");
+    assert_eq!(refused(&w.ben, at, None, ""), "no_sketch_address");
+
+    block_on(writer(&w.db, &w.ben, T0).delete_sketch(&w.idea, &id)).expect("delete");
+    assert!(!open(&ben));
+    assert_eq!(refused(&w.ben, at, None, AT), "not_found");
+}
+
 #[test]
 fn a_link_opens_while_it_is_on_and_never_again_after() {
     let w = World::new();
