@@ -65,7 +65,7 @@ test("a copy that is gone is late from the start, and offers Stop", () => {
   expect(step).toMatchObject({ text: "Its copy is gone", since: T0, late: true, retry: "stop" });
   expect(step?.lateText).toContain("start the task again");
   // One that is only quiet isn't said to be up.
-  expect(currentStep(base({ now: T0 + 31_000, transcript: followUp(), online: false }))?.lateText).toBe("Its copy isn't answering.");
+  expect(currentStep(base({ now: T0 + 31_000, transcript: followUp(), online: false }))?.lateText).toBe("Its copy hasn't woken up yet.");
 });
 
 test("a running step is named, quiet for 5 minutes is late, and a question waits with no limit", () => {
