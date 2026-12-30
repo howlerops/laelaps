@@ -162,7 +162,8 @@ export function Members() {
   const invites = signal<Invite[]>([]);
   /** The invite whose message is shown again. */
   const again = signal<Invite | null>(null);
-  const naming = signal<string | null>(null);
+  const naming = signal(false);
+  const name = signal("");
   let alive = true;
   cleanup(() => {
     alive = false;
@@ -190,12 +191,12 @@ export function Members() {
   };
   const rename = () =>
     run(async () => {
-      const name = (naming() ?? "").trim();
-      if (!name) return;
-      await request("PATCH", "/v1/members/me", { body: { display_name: name } });
+      const mine = name().trim();
+      if (!mine) return;
+      await request("PATCH", "/v1/members/me", { body: { display_name: mine } });
       const s = session();
-      if (s?.user) await saveSession({ ...s, user: { ...s.user, display_name: name } });
-      naming.set(null);
+      if (s?.user) await saveSession({ ...s, user: { ...s.user, display_name: mine } });
+      naming.set(false);
     });
   const offered = ROLES.filter((r) => rank(r) <= myRank).map((r) => ({ value: r, title: ROLE_TITLE[r] }));
   const nameOf = (m: Member) => m.display_name || m.user_id;
@@ -260,7 +261,7 @@ export function Members() {
                       </Text>
                     )}
                     <If when={m().user_id === myId}>
-                      <Button testID="rename-me" variant="ghost" size="sm" label="Change your name" onPress={() => naming.set(m().display_name ?? "")} />
+                      <Button testID="rename-me" variant="ghost" size="sm" label="Change your name" onPress={() => (name.set(m().display_name ?? ""), naming.set(true))} />
                     </If>
                     <If when={manageable()}>
                       <Menu
@@ -319,11 +320,11 @@ export function Members() {
           <Message invite={again()!} />
         </If>
       </Dialog>
-      <Dialog open={naming() !== null} onClose={() => naming.set(null)} title="Your name" testID="name-dialog">
-        <Field testID="name-input" label="The others see it beside what you write" value={naming() ?? ""} onChange={(v) => naming.set(v)} onSubmit={() => void rename()} />
+      <Dialog open={naming()} onClose={() => naming.set(false)} title="Your name" testID="name-dialog">
+        <Field testID="name-input" label="The others see it beside what you write" value={name()} onChange={(v) => name.set(v)} onSubmit={() => void rename()} />
         <ButtonRow class="justify-end">
-          <Button testID="name-cancel" label="Cancel" onPress={() => naming.set(null)} />
-          <Button testID="name-save" variant="primary" label="Save" disabled={busy() || !(naming() ?? "").trim()} onPress={() => void rename()} />
+          <Button testID="name-cancel" label="Cancel" onPress={() => naming.set(false)} />
+          <Button testID="name-save" variant="primary" label="Save" disabled={busy() || !name().trim()} onPress={() => void rename()} />
         </ButtonRow>
       </Dialog>
       <Dialog open={!!removing()} onClose={() => removing.set(null)} title={removing() ? `Remove ${nameOf(removing()!)}?` : ""} testID="remove-dialog">
