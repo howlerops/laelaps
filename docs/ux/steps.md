@@ -30,7 +30,7 @@ with the person's words, and open on a press. The Files tab is the whole task.
 - Order: what stood before the plan, then the plan's own order.
 
 **Name.** The point's text. Without a plan, the first sentence of what the agent said, 60 characters at
-most. Without words, what it did: "Changed 118 files", "Ran cargo test", "Looked around".
+most. Without words, what it did: "Changed 118 files", "Ran cargo test", "Looked around"; such a row has no count of its own.
 
 **Why.** What the agent said between the call before and the step's first call; if nothing, its first words
 in the step. Without a plan, what is left after the name's sentence. Markdown's marks go, and 200 characters
@@ -105,6 +105,8 @@ shared change stays folded, and the Same change row says so: "15 are CI or packa
 - A row under the keys' cursor and one under the pointer are the same row to every action. After a click the cursor is
   there too.
 - A drag that began on a row selects text and presses nothing.
+- **Changed** opens the Files tab on that step's files, with a row on top that names the step and shows all again.
+- A step's name is never cut: it takes a second line. Paths are cut at their start, so the file's name stays.
 - On a phone rows are 44 px. A step is a heading to a screen reader, with its state in words.
 
 **Laelaps' terminal** gets presses, the wheel and keys from nsh for every pressable view, so a row must be one
