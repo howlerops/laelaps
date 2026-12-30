@@ -205,7 +205,7 @@ fn a_save_answers_its_own_words_even_when_another_follows_at_once() {
     let w = World::new();
     let ann = writer(&w.db, &w.ann, T0 + 1);
     assert!(
-        block_on(ann.add(&w.idea, 1, "A factory", "Ann's words.", None))
+        block_on(ann.add(&w.idea, 1, "A factory", "Ann's words.", By::default()))
             .expect("add")
             .is_some()
     );
@@ -260,7 +260,7 @@ fn a_create_that_stopped_half_way_is_not_listed_and_its_retry_finishes_it() {
     assert_eq!(all["ideas"].as_array().map(Vec::len), Some(1));
     let ann = writer(&w.db, &w.ann, T0);
     assert!(
-        block_on(ann.add("idea_half", 0, "Half", "", None))
+        block_on(ann.add("idea_half", 0, "Half", "", By::default()))
             .expect("add")
             .is_some()
     );
@@ -462,7 +462,7 @@ fn an_idea_deleted_for_good_takes_every_wording_with_it_and_does_not_come_back()
     }
     // Nor does a save that was under way when it went.
     assert_eq!(
-        block_on(ann.add(&w.idea, 2, "A", "Back?", None)).expect("add"),
+        block_on(ann.add(&w.idea, 2, "A", "Back?", By::default())).expect("add"),
         None
     );
     block_on(ann.set_aside(&w.idea, 1, "A", "Back?")).expect_err("set aside");
@@ -525,7 +525,7 @@ fn the_lists_go_on_past_one_answer() {
     let ann = writer(&w.db, &w.ann, T0);
     for base in 1..=PAGE as i64 {
         assert!(
-            block_on(ann.add(&w.idea, base, "t", "b", None))
+            block_on(ann.add(&w.idea, base, "t", "b", By::default()))
                 .expect("add")
                 .is_some()
         );
