@@ -177,9 +177,11 @@ function Tries(props: { ran: Ran }) {
     <Each of={numbered(props.ran.items)} key={(t) => t.it.id}>
       {(t) => (
         <View class="gap-1 pb-1.5">
-          <Text class={join("text-meta leading-[1.5]", t().it.status === "failed" ? "text-destructive" : "text-muted-foreground")}>
-            {props.ran.items.length > 1 ? `Try ${t().n}, ${words(t().it)}` : words(t().it).replace(/^./, (c) => c.toUpperCase())}
-          </Text>
+          <If when={props.ran.items.length > 1 || !(t().it.output || t().it.result)}>
+            <Text class={join("text-meta leading-[1.5]", t().it.status === "failed" ? "text-destructive" : "text-muted-foreground")}>
+              {props.ran.items.length > 1 ? `Try ${t().n}, ${words(t().it)}` : "It printed nothing."}
+            </Text>
+          </If>
           <If when={!!(t().it.output || t().it.result)}>
             <View class="rounded-sm bg-raised px-2 py-1">
               <Tail text={(t().it.output || t().it.result) ?? ""} />
@@ -920,10 +922,10 @@ export function StepDone(props: { view: WorkView; at: StepAt }) {
       accessibilityLabel={`${name()}: ${MARK[step().state].words.toLowerCase()}${files() ? `, ${files()}` : ""}. See the step`}
       onPress={() => props.view.showStep(props.at.turn, step())}
       hitSlop={6}
-      class={join("flex-row items-center gap-1 rounded-sm hover:bg-accent/60", terminal ? "" : "min-h-7 max-wide:min-h-11", FOCUS)}
+      class={join("flex-row items-center gap-2 rounded-sm hover:bg-accent/60", terminal ? "" : "min-h-7 max-wide:min-h-11", FOCUS)}
     >
       <StepMark state={step().state} />
-      <Text class="flex-1 text-body leading-[1.5] text-muted-foreground">{name()}</Text>
+      <Text class="-ml-1 flex-1 text-body leading-[1.5] text-muted-foreground">{name()}</Text>
       <If when={notFixed(step()) > 0}>
         <Text class="shrink-0 text-row text-destructive">{`${notFixed(step())} failed`}</Text>
       </If>
