@@ -128,7 +128,7 @@ function WhichRepo(props: { onPick: (repo: string) => void }) {
     making.set(owner);
     note.set("");
     try {
-      const made = await makeRepo(owner, (launching()?.title ?? "").replace(/^build-/, "") || "App");
+      const made = await makeRepo(owner, draft.build()?.title || launching()?.title || "App");
       if (!alive) return;
       if (made.push) return props.onPick(made.repo);
       note.set(`${made.repo} is there, but your GitHub account can't work on it yet. Ask an owner of ${owner} to give you access to it, then pick it here.`);

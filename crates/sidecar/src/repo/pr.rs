@@ -404,7 +404,8 @@ pub const PLAIN_TITLE: &str = "Changes from a Laelaps task";
 
 /// The title (Dec 29): the task's own title; else the first line of the agent's answer when it
 /// is short and plain; else, in a private repo, the first line of the ask, cut at a word; else a
-/// plain one. Never a branch name or an id. Credentials are scrubbed, an `@name` pings nobody and
+/// plain one. A build of an idea in a private repo is what was asked for, `Build "…" from brief 1`, whatever
+/// the agent said last (APP-007). Never a branch name or an id. Credentials are scrubbed, an `@name` pings nobody and
 /// `Fixes #12` closes nothing. In a repo that is not known to be private, a build of an idea gives its
 /// brief's number alone (APP-001).
 pub fn title_for(task: &TaskRef, plan: &RepoPlan, private: bool) -> String {
@@ -420,7 +421,8 @@ pub fn title_for(task: &TaskRef, plan: &RepoPlan, private: bool) -> String {
     if let Some(t) = given {
         return harmless(&clip(t, TITLE_MAX_CHARS));
     }
-    let answer = task.answer.as_deref().and_then(first_plain_line);
+    let answer = task.answer.as_deref().filter(|_| plan.brief.is_none());
+    let answer = answer.and_then(first_plain_line);
     if let Some(line) = answer.filter(|l| l.chars().count() <= SHORT_TITLE_CHARS) {
         return harmless(&line);
     }

@@ -138,6 +138,9 @@ stricter than the machine's own local mode (`plan` < `default` < `acceptEdits` <
 advertises that local mode as `capabilities.permission_mode` in `GET /v1/machines` (omitted when
 unknown), and clients offer only modes up to it and say when a choice was lowered. The thread's
 `current_mode_id` state shows the effective mode.
+`model` (optional, APP-007) is the value of the agent's `model` option to start with, as if somebody had
+picked it right after the start (§5.5a): it is kept for every later session of the thread. An agent
+without that option, or without that value, keeps its own model; the `session` state says which it is.
 `workspace.spawn` is `same_dir` or `worktree` (plan §4.10); anything else is `400 invalid_request`,
 and so is a mode the machine did not list in `capabilities.spawn` (once it has said hello). Nothing
 is created or queued in either case.
@@ -1091,7 +1094,7 @@ oh-my-pi and Teumi run Claude models on (M4-009d, below), and so never the Claud
   install the app on it. A GitHub failure there is `502 upstream_error`. Other sources are not
   checked this way.
 - `task` (M4-007b): the workspace's first task, `{prompt, files?, title?, agent?,
-  permission_mode?}`; missing or `null` is none. `prompt` is text of 1 to 32 KiB (32,768 bytes),
+  permission_mode?, model?}`; missing or `null` is none. `prompt` is text of 1 to 32 KiB (32,768 bytes),
   not blank; `files` (M7-019) at most 10 file parts as `POST /v1/attachments` (§5.6) answered them,
   sent after the prompt's text; `title`
   1-200 characters (trimmed); `agent` a harness id of 1-128 `[A-Za-z0-9_:.-]`, default `teumi`
@@ -1099,7 +1102,8 @@ oh-my-pi and Teumi run Claude models on (M4-009d, below), and so never the Claud
   `claude-code`, `omp`, `codex` (`codex-acp`) and `teumi` (`teumi acp`, M4-009a); the app's
   New task offers these four; `permission_mode` one of
   `plan`, `default`, `acceptEdits`, `bypassPermissions` (default `default`, capped by the runner's
-  own mode as for any thread). Anything else is `400` and nothing is written. A `teumi` task (the
+  own mode as for any thread); `model` (APP-007) the model it starts with, 1-128 `[A-Za-z0-9_:.-]`, by
+  the agent's own name for it (§5.2). Anything else is `400` and nothing is written. A `teumi` task (the
   default) runs on the copied Claude token (`login_from`), a borrowed ChatGPT sign-in (M4-009b) or
   a Claude API key bound on `api.anthropic.com`, and on nothing else: without one of them the
   create is `400` ("Teumi needs a sign-in to run on ...", naming what to sign in to) and nothing is
