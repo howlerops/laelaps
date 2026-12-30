@@ -2200,3 +2200,20 @@ async fn a_dispatch_into_a_repo_that_failed_to_clone_says_which_repo_and_why() {
     assert!(message.contains("no-such-branch"), "{result:#}");
     running.stop().await;
 }
+
+/// Dec 30 (sorting-visualizer): after a wake, the hub sends a cancel in place of a stopped
+/// task's old message. The runner takes it as nothing to do, and the next message runs and
+/// answers.
+#[tokio::test]
+async fn a_cancel_of_a_task_never_run_here_leaves_the_next_message_to_run() {
+    let rig = Rig::new(&[one("answered")]).await;
+    let running = start(sandbox_options(&rig));
+    let (mut conn, _) = rig.hub.accept().await;
+    conn.command(json!({ "kind": "cancel", "thread_id": "th_1", "task_id": "tk_old" }))
+        .await;
+    conn.dispatch("th_1", "tk_new", "opencode", &rig.work())
+        .await;
+    let frames = conn.until(run_finished("tk_new")).await;
+    assert!(has_text(&frames, "answered"), "{frames:#?}");
+    running.stop().await;
+}
