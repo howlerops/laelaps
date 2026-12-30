@@ -72,7 +72,8 @@ test("from a step to its files, to one file, and back, in a wide window", async 
   await app.waitFor("id:files-only", { state: "gone" });
   // What can do harm stands first; what every file got is one row.
   await app.waitFor("id:file-.github/workflows/ci.yml");
-  await app.waitFor("id:file-crates/old/Cargo.toml");
+  // One that is gone has no line that came.
+  expect(app.accessibility("id:file-crates/old/Cargo.toml")?.label).toBe("crates/old/Cargo.toml: 0 added, 2 removed");
   await app.waitFor("text:Moved, 1");
   await shot(app, "web-files");
   expect(app.shows("id:file-crates/core/part-0/file_0.rs")).toBe(false);

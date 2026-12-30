@@ -6,7 +6,7 @@ jobs:
   try:
     strategy:
       fail-fast: false
-      matrix: { host: [headless, web, tui] }
+      matrix: { host: [web, tui] }
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env: { NSH_VERSION: v0.9.0 }

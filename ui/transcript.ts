@@ -360,7 +360,7 @@ export function workedFor(item: Pick<Item, "startedAt" | "endedAt">): string {
 /** A line diff of two texts, with at most `context` unchanged lines kept around each change. A new file
  * (`old` null) is all added lines. */
 export function diffLines(old: string | null, next: string, context = 3): DiffLine[] {
-  const split = (s: string) => (s.endsWith("\n") ? s.slice(0, -1) : s).split("\n");
+  const split = (s: string) => (s === "" ? [] : (s.endsWith("\n") ? s.slice(0, -1) : s).split("\n"));
   const b = split(next);
   if (old === null) return b.map((text) => ({ op: "+", text }));
   const a = split(old);

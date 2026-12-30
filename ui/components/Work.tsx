@@ -12,6 +12,7 @@ import { cachedHunks, clip, type FileGroups, foldedLine, lookedLine, notFixed, t
 import { PART, type StepAt, type WorkView } from "../workview";
 import { Icon, IconButton } from "./Button";
 import { isWide } from "./Shell";
+import { StatusDot } from "./Status";
 import { Tail } from "./Transcript";
 
 const join = (...parts: (string | undefined | false | null)[]) => parts.filter(Boolean).join(" ");
@@ -32,6 +33,21 @@ const MARK: Record<StepState, { glyph: string; tone: string; words: string }> = 
 };
 
 export function StepMark(props: { state: StepState }) {
+  // The half circle is drawn, as in every list: the typeface has none.
+  if (!terminal)
+    return (
+      <View class="h-5 w-4 shrink-0 justify-center">
+        {() =>
+          props.state === "working" ? (
+            <StatusDot status="working" label={MARK.working.words} />
+          ) : (
+            <Text accessibilityLabel={MARK[props.state].words} class={join("font-mono text-row leading-none", MARK[props.state].tone)}>
+              {MARK[props.state].glyph}
+            </Text>
+          )
+        }
+      </View>
+    );
   return (
     <Text accessibilityLabel={MARK[props.state].words} class={join("w-4 shrink-0 font-mono text-row leading-[1.45]", MARK[props.state].tone)}>
       {MARK[props.state].glyph}
@@ -178,7 +194,9 @@ function Tries(props: { ran: Ran }) {
 /** How long the call going on has been at it. */
 const since = (item: Item, now: number): string => {
   const s = item.at ? Math.max(0, Math.round((now - Date.parse(item.at)) / 1000)) : 0;
-  return s < 1 || !Number.isFinite(s) ? "" : s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
+  if (s < 1 || !Number.isFinite(s)) return "";
+  if (s < 60) return `${s}s`;
+  return s < 3600 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
 };
 
 function StepInside(props: { view: WorkView; keys: Keys; turn: WorkTurn; step: WorkStep; now: number }) {
@@ -451,7 +469,8 @@ function FileRow(props: { view: WorkView; keys: Keys; file: Changed; under?: str
   const shown = () => (props.under && props.file.path.startsWith(`${props.under}/`) ? props.file.path.slice(props.under.length + 1) : props.file.path);
   const at = () => shown().lastIndexOf("/") + 1;
   return (
-    <PressRow id={`file:${props.file.path}`} keys={props.keys} testID={`file-${props.file.path}`} label={`${props.file.path}: ${props.file.added} added, ${props.file.removed} removed`} selected={props.view.path() === props.file.path} onPress={() => props.view.openFile(props.file.path)} class="pl-7">
+    <PressRow id={`file:${props.file.path}`} keys={props.keys} testID={`file-${props.file.path}`} label={`${props.file.path}: ${props.file.added} added, ${props.file.removed} removed`} selected={props.view.path() === props.file.path} onPress={() => props.view.openFile(props.file.path)}>
+      <View class="w-4 shrink-0" />
       <View class="flex-1 flex-row">
         <If when={at() > 0}>
           <Text class="shrink font-mono text-meta leading-[1.6] text-muted-foreground truncate">{shown().slice(0, at())}</Text>
@@ -492,7 +511,8 @@ function FilesList(props: { view: WorkView; keys: Keys }) {
         {(file) => <FileRow view={v} keys={props.keys} file={file()} under={under?.()} />}
       </Each>
       <If when={files().length > PART && !v.isOpen(`more:${key()}`)}>
-        <PressRow id={`more:${key()}`} keys={props.keys} testID="files-more" label={`${files().length - PART} more`} onPress={() => v.toggle(`more:${key()}`)} class="pl-7">
+        <PressRow id={`more:${key()}`} keys={props.keys} testID="files-more" label={`${files().length - PART} more`} onPress={() => v.toggle(`more:${key()}`)}>
+          <View class="w-4 shrink-0" />
           <Text class={join("text-muted-foreground", WORDS)}>{`${num(files().length - PART)} more`}</Text>
         </PressRow>
       </If>
@@ -535,11 +555,11 @@ function FilesList(props: { view: WorkView; keys: Keys }) {
       </Each>
       <Each of={KINDS.filter(([kind]) => g().kinds[kind].length > 0)} key={([kind]) => kind}>
         {(kind) => (
-          <View class="mt-2 border-t border-border pt-2">
+          <View class={terminal ? undefined : "mt-2 border-t border-border pt-2"}>
             {group(
               () => `${scope()}/${kind()[0]}`,
               () => `${kind()[1]}, ${num(g().kinds[kind()[0]].length)}`,
-              () => (kind()[0] === "same" ? swapWords(g()) : kind()[0] === "generated" ? "lock files and the like" : ""),
+              () => (kind()[0] === "same" ? swapWords(g()) : kind()[0] === "generated" ? "lock files" : ""),
               () => false,
               () => false,
               () => g().kinds[kind()[0]],
