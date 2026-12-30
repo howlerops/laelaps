@@ -247,7 +247,6 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
   };
   /** Done writing with the others: it is a version now. */
   const done = () => {
-    live.page.flush();
     live.page.save();
     writing.set(false);
     void loadIdeas();

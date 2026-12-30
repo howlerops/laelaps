@@ -178,6 +178,26 @@ test("words from before the window was open go in beside what is there", () => {
   expect([kim.page.text, kim.page.tooLong]).toEqual(["We eat at one.", true]);
 });
 
+test("Done makes a version with the last words in it, however they are on their way", () => {
+  const room = new Room("Soup");
+  const kim = new Window(room, 1);
+  kim.page.hear(kim.box.shift()!);
+  kim.out = [];
+  kim.page.write("Soup f");
+  kim.page.write("Soup first");
+  kim.page.save();
+  expect(kim.out.map((m) => m.t)).toEqual(["change"]);
+  kim.page.hear({ t: "took", n: 1, rev: 1 });
+  kim.page.hear({ t: "took", n: 2, rev: 2 });
+  expect(kim.out.map((m) => m.t)).toEqual(["change", "change", "save"]);
+  // Without a line, once it is back.
+  kim.page.away();
+  kim.page.save();
+  expect(kim.out.length).toBe(3);
+  kim.page.hear({ t: "page", room: "r1", version: 1, title: "T", saved: false, writes: true, there: [], missed: [] });
+  expect(kim.out.map((m) => m.t)).toEqual(["change", "change", "save", "save"]);
+});
+
 test("the screens put changes together as the room does", () => {
   for (const p of pairs as unknown as { text: string; a: Change; b: Change; a_after: Change; b_after: Change; both: string; whole: Change; moved: [number, number][] }[]) {
     expect(transform(p.a, p.b)).toEqual([p.a_after, p.b_after]);

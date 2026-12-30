@@ -31,6 +31,7 @@ export class SharedPage {
   /** Why the last change didn't go: the page would be too long. */
   tooLong = false;
 
+  private wantsSave = false;
   private rev = 0;
   private room = "";
   /** What the room has at `rev`. */
@@ -150,9 +151,10 @@ export class SharedPage {
     this.push();
   }
 
-  /** What is there becomes a version of the idea now. */
+  /** What is there becomes a version of the idea now: with the last words I typed, once they are there. */
   save(): void {
-    if (this.connected) this.send({ t: "save" });
+    this.wantsSave = true;
+    this.flush();
   }
   /** Somebody saved past the room, for all this window knows. */
   look(): void {
@@ -172,13 +174,17 @@ export class SharedPage {
     if (this.waiting) {
       if (isNothing(this.waiting)) {
         this.waiting = null;
-        return;
+        return this.push();
       }
       this.sent = { n: ++this.n, change: this.waiting };
       this.waiting = null;
       this.sentAt = this.now();
       this.send({ t: "change", n: this.sent.n, rev: this.rev, change: this.sent.change });
       return;
+    }
+    if (this.wantsSave) {
+      this.wantsSave = false;
+      this.send({ t: "save" });
     }
     // While I type, the others follow my caret by what I type.
     const at = JSON.stringify(this.caret);
