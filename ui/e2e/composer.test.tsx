@@ -78,7 +78,7 @@ test("an agent that stopped by itself is told in plain words, and the message go
   const { app, thread, task } = await runningThread();
   await appendEvent(thread, {
     ...example("RunStarted", { task_id: task, run_id: "run_c" }),
-    event: { type: "RunError", reason: "error", code: "harness_exited", message: "the agent's session ended before it answered this: the agent stopped. Send it again to try once more." },
+    event: { type: "RunError", reason: "error", code: "harness_missing", message: "harness_missing: the agent's session ended before it answered this: the agent stopped. Send it again to try once more." },
   });
   await app.waitFor("id:run-failed", { timeout: 15000 });
   const texts = await app.texts();
