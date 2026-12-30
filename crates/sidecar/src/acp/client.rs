@@ -255,6 +255,24 @@ impl Transport {
         }
     }
 
+    /// [`Self::spawn`], with the agent's stderr read by `tail` (Dec 30): passed on to this
+    /// process's stderr, and its last line kept, masked, for the reason a task ends with.
+    pub fn spawn_tailed(
+        mut command: Command,
+        tail: &super::stderr::StderrTail,
+    ) -> Result<Self, ClientError> {
+        command.stderr(std::process::Stdio::piped());
+        let mut transport = Self::spawn(command)?;
+        if let Some(stderr) = transport
+            .child
+            .as_mut()
+            .and_then(|child| child.stderr.take())
+        {
+            tail.follow(stderr);
+        }
+        Ok(transport)
+    }
+
     /// Spawns an agent process and talks to it over its stdin and stdout. The process is killed
     /// when the client made from this transport is dropped. The agent's stderr is left as the
     /// command sets it.

@@ -4,5 +4,6 @@ pub mod client;
 pub mod fs;
 pub mod reattach;
 pub mod sessions;
+pub mod stderr;
 pub mod steer;
 pub mod terminal;
