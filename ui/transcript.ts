@@ -3,6 +3,8 @@
 // as their later events arrive. Events at or below the last applied seq are dropped, so a replay
 // after a reconnect changes nothing.
 
+import { lineChanges } from "./lines";
+
 export type Envelope = {
   seq: number;
   ts?: string;
@@ -62,6 +64,8 @@ export type Item = {
   asks?: boolean;
   /** A plan's points, as the agent last told them (TASK-001). */
   plan?: PlanPoint[];
+  /** The point of the plan that was going on when a tool call or a helper began (ui/worksteps.ts). */
+  point?: string;
 };
 
 export type PlanPoint = { text: string; status: "pending" | "in_progress" | "completed" };
@@ -94,6 +98,12 @@ export function pendingTasks(t: Transcript): PendingTask[] {
   const thread = t.states.thread as { pending_tasks?: unknown } | undefined;
   const list = thread?.pending_tasks;
   return Array.isArray(list) ? (list as PendingTask[]).filter((task) => task && typeof task.task_id === "string") : [];
+}
+
+/** The point of a task's plan that is going on; what comes after the last one is still part of it. */
+function pointNow(t: Transcript, task: string | undefined): string | undefined {
+  const plan = t.items.find((item) => item.id === `plan:${task ?? "thread"}`)?.plan ?? [];
+  return (plan.find((point) => point.status === "in_progress") ?? plan.filter((point) => point.status === "completed").at(-1))?.text;
 }
 
 function track(t: Transcript, env: Envelope): void {
@@ -153,7 +163,8 @@ function upsert(t: Transcript, kind: string, key: string, env: Envelope, fields:
   const id = `${kind}:${key}`;
   let at = t.items.findIndex((item) => item.id === id);
   if (at < 0) {
-    t.items = [...t.items, { id, kind, key, seq: env.seq, ...(env.task_id ? { taskId: env.task_id } : {}), ...(env.ts ? { at: env.ts } : {}) }];
+    const point = kind === "tool" || kind === "subagent" ? pointNow(t, env.task_id) : undefined;
+    t.items = [...t.items, { id, kind, key, seq: env.seq, ...(env.task_id ? { taskId: env.task_id } : {}), ...(env.ts ? { at: env.ts } : {}), ...(point ? { point } : {}) }];
     at = t.items.length - 1;
   }
   const next = { ...t.items[at], ...fields };
@@ -303,11 +314,10 @@ function activity(t: Transcript, e: E, env: Envelope) {
     const diffs = [...(at?.diffs ?? [])];
     const old = diffs.findIndex((d) => d.path === path);
     const newText = str(content.new_text) ?? "";
-    const next: Diff = {
-      path,
-      oldText: content.old_text === null ? null : (str(content.old_text) ?? ""),
-      newText: mode === "append" && old >= 0 ? diffs[old].newText + newText : newText,
-    };
+    const oldText = content.old_text === null || content.old_text === undefined ? null : (str(content.old_text) ?? "");
+    // A long one comes in pieces, both sides of it.
+    const more = mode === "append" ? diffs[old] : undefined;
+    const next: Diff = { path, oldText: more ? (more.oldText === null ? null : more.oldText + (oldText ?? "")) : oldText, newText: (more?.newText ?? "") + newText };
     if (old >= 0) diffs[old] = next;
     else diffs.push(next);
     upsert(t, "tool", key, env, { diffs, title: at?.title ?? `Edit ${path}`, status: at?.status ?? "completed", toolKind: at?.toolKind ?? "edit" });
@@ -347,41 +357,20 @@ export function workedFor(item: Pick<Item, "startedAt" | "endedAt">): string {
   return `${Math.floor(m / 60)}h ${m % 60}m`;
 }
 
-/** A line diff of two texts (an LCS over lines), with at most `context` unchanged lines kept around
- * each change. A new file (`old` null) is all added lines. Big inputs fall back to old-then-new. */
+/** A line diff of two texts, with at most `context` unchanged lines kept around each change. A new file
+ * (`old` null) is all added lines. */
 export function diffLines(old: string | null, next: string, context = 3): DiffLine[] {
-  const split = (s: string) => (s.endsWith("\n") ? s.slice(0, -1) : s).split("\n");
+  const split = (s: string) => (s === "" ? [] : (s.endsWith("\n") ? s.slice(0, -1) : s).split("\n"));
   const b = split(next);
   if (old === null) return b.map((text) => ({ op: "+", text }));
   const a = split(old);
-  let lines: DiffLine[];
-  if (a.length * b.length > 250_000) {
-    lines = [...a.map((text) => ({ op: "-" as const, text })), ...b.map((text) => ({ op: "+" as const, text }))];
-  } else {
-    // lcs[i][j]: the longest common run of a[i..] and b[j..].
-    const lcs: number[][] = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
-    for (let i = a.length - 1; i >= 0; i -= 1) {
-      for (let j = b.length - 1; j >= 0; j -= 1) {
-        lcs[i][j] = a[i] === b[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
-      }
-    }
-    lines = [];
-    let i = 0;
-    let j = 0;
-    while (i < a.length || j < b.length) {
-      if (i < a.length && j < b.length && a[i] === b[j]) {
-        lines.push({ op: " ", text: a[i] });
-        i += 1;
-        j += 1;
-      } else if (i < a.length && (j >= b.length || lcs[i + 1][j] >= lcs[i][j + 1])) {
-        // Removed lines first, then the lines that replace them (as `git diff` reads).
-        lines.push({ op: "-", text: a[i] });
-        i += 1;
-      } else {
-        lines.push({ op: "+", text: b[j] });
-        j += 1;
-      }
-    }
+  const lines: DiffLine[] = [];
+  let i = 0;
+  for (const change of [...lineChanges(a, b), { from: a.length, to: a.length, at: b.length, end: b.length }]) {
+    for (; i < change.from; i += 1) lines.push({ op: " ", text: a[i]! });
+    // Removed lines first, then the lines that replace them (as `git diff` reads).
+    for (; i < change.to; i += 1) lines.push({ op: "-", text: a[i]! });
+    for (let j = change.at; j < change.end; j += 1) lines.push({ op: "+", text: b[j]! });
   }
   // Keep the changed lines and `context` unchanged lines on either side of each.
   const keep = lines.map((l, at) => l.op !== " " || lines.slice(Math.max(0, at - context), at + context + 1).some((n) => n.op !== " "));
@@ -566,7 +555,7 @@ export function lostWords(lost: NonNullable<Item["lost"]>, agent: string, files:
 // ---- what a person reads (standard §6 Transcript) ------------------------------------------------
 
 /** A file the agent changed in one turn: its diffs, and the lines they add and remove. */
-export type Changed = { path: string; diffs: Diff[]; added: number; removed: number };
+export type Changed = { path: string; diffs: Diff[]; added: number; removed: number; /** Where it was before it moved. */ from?: string; /** It is no longer there. */ gone?: boolean };
 
 /** The transcript as it is drawn: a message, an answer or a failure is its own block; the steps
  * between them fold into one; a turn's plan and changed files come after its last answer. */
@@ -597,10 +586,12 @@ export function changedFiles(items: Item[]): Changed[] {
   const files = new Map<string, Changed>();
   for (const item of items) {
     if (item.status === "failed") continue;
+    // An edit that takes a passage out leaves nothing in its place, and the file stays.
+    const takes = item.toolKind === "delete" || item.toolKind === "move" || item.toolKind === "execute" || !!commandOf(item);
     for (const diff of item.diffs ?? []) {
       const file = files.get(diff.path) ?? { path: diff.path, diffs: [], added: 0, removed: 0 };
       const { added, removed } = countLines(diff);
-      files.set(diff.path, { ...file, diffs: [...file.diffs, diff], added: file.added + added, removed: file.removed + removed });
+      files.set(diff.path, { ...file, diffs: [...file.diffs, diff], added: file.added + added, removed: file.removed + removed, gone: takes && diff.newText === "" && (diff.oldText ?? "") !== "" });
     }
   }
   return [...files.values()];
