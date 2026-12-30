@@ -11,7 +11,7 @@ import {
   agentSignins,
   ApiError,
   CLAUDE_KEY_AGENTS,
-  CLAUDE_KEY_BINDING,
+  claudeKeyBinding,
   CLAUDE_KEY_NAME,
   claudeKeyLine,
   claudeKeyProblem,
@@ -302,7 +302,7 @@ test("oh-my-pi and Teumi on the Claude API key: the key's binding, and no sign-i
   const both = ["@claude-code", "@openai"];
   const binding = { host: "api.anthropic.com", paths: ["/v1/*"], header: "x-api-key", source: "org_credential:anthropic-key" };
   expect(CLAUDE_KEY_NAME).toBe("anthropic-key");
-  expect(CLAUDE_KEY_BINDING).toEqual(binding);
+  expect(claudeKeyBinding()).toEqual(binding);
   expect(CLAUDE_KEY_AGENTS).toEqual(["omp", "teumi"]);
   for (const agent of ["omp", "teumi"] as const) {
     // The sign-in workspace given is dropped: the plan or the key, never both.

@@ -686,6 +686,8 @@ async fn put_agent(
     let Some(machine) = machines.first() else {
         return Err(ApiError::not_found(format!("no machine {machine_id}")));
     };
+    // Whoever holds one of the org's keys can then run it there, so that is its person's to say.
+    crate::machines::owner::guard(db, caller, machine_id).await?;
     let capabilities = opt_text(machine, "capabilities").map_err(db_error)?;
     let offered = crate::fleet::agents(capabilities.as_deref(), None);
     if !offered.is_empty() && !offered.iter().any(|a| a.id == harness) {

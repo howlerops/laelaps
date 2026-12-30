@@ -8,15 +8,16 @@
 
 import { cleanup, computed, effect, openUrl, platform, safeArea, Scroll, signal, Storage, Text, untracked, View } from "nsh";
 import { Button as BaseButton, Input, Menu, MenuItem } from "nsh/base";
-import { Button, ButtonRow, Dialog, Icon, isWide, MarkStrip, OnTheTrail, PaneHeader, SectionLabel, StatusDot, Trail, Transcript } from "../components";
+import { Button, ButtonRow, Dialog, FileView, Icon, isWide, MarkStrip, OnTheTrail, PaneHeader, StatusDot, Trail, Transcript, WorkBody, WorkLine, WorkPage } from "../components";
 import { bindKey, keyLabel, layout, roomForPanel, setSidePanel, sidePanel } from "../config/ui";
 import { agentLabel, AGENTS, ApiError, archiveWorkspace, newId, ownWorkspaces, reachesClaude, request, session, SIGNIN_PROGRAM, socketUrl, startWorkspace, type ThreadLink, threadLinks, wakeWorkspace, workspaceFailure } from "../hub";
 import { asked } from "../answers";
 import { currentStep, lasted, type Step } from "../progress";
 import { attachments } from "../attachments";
 import { enqueue, flushOutbox, landed, outbox, removeEntry, retryEntry } from "../outbox";
-import { apply, changedFiles, ciAllowNote, ciRefused, empty, type Envelope, type Failure, failureOf, type Item, notPushed, pendingTasks, PUSH_AGAIN, stepWords, type Transcript as Model } from "../transcript";
+import { apply, ciAllowNote, ciRefused, empty, type Envelope, type Failure, failureOf, type Item, notPushed, pendingTasks, PUSH_AGAIN, type Transcript as Model } from "../transcript";
 import { answered, cloud, computer, go, isAdmin, isCloudId, isGone, lookForCopy, machineName, machineOf, refresh, refreshCloud, threads, workspaceOf } from "../store";
+import { workView } from "../workview";
 import { contextOn, entrySaver, wordsFrom } from "../context";
 import { Answers } from "./Answers";
 import { Approval, detailOf } from "./Approval";
@@ -312,6 +313,8 @@ export function Session(props: { id: string }) {
   const unsent = () => outbox().filter((entry) => entry.thread_id === props.id);
   // ---- what the screen reads --------------------------------------------------------------------
   const row = () => threads().find((t) => t.thread_id === props.id);
+  /** Whose task it is, when it isn't yours: you read along, and they alone write and answer. */
+  const person = () => row()?.person ?? "";
   // M7-017: a task on Teumi's test model says so wherever its agent is named.
   const agent = () => `${agentLabel(row()?.agent)}${workspace()?.test_model ? " (test model)" : ""}`;
   /** The cloud workspace it runs in, if it does. */
@@ -354,7 +357,7 @@ export function Session(props: { id: string }) {
    * the wrong mode) and `steers` (give the agent a message while it works). */
   const can = (feature: string) => (machineOf(row()?.machine_id ?? "")?.capabilities?.features ?? []).includes(feature);
   /** What the agent asked last, with its answers as buttons, while nothing runs or waits to go. */
-  const back = computed(() => (live() && model().task === null && !waiting() && unsent().length === 0 ? asked(model().items, true) : { answers: [], key: "" }));
+  const back = computed(() => (!person() && live() && model().task === null && !waiting() && unsent().length === 0 ? asked(model().items, true) : { answers: [], key: "" }));
   /** The question that was answered with a press, until the answer shows. */
   const answeredHere = signal("");
   /** On its way to the task. The trail runs once on the page: under the hound while there is nothing
@@ -447,7 +450,7 @@ export function Session(props: { id: string }) {
   /** How the task stands, in the bottom line's words. */
   const standing = (): string => {
     if (!live()) return connection();
-    if (waiting()) return "Waiting for you";
+    if (waiting()) return person() ? `Waiting for ${person()}` : "Waiting for you";
     if (gettingReady() && !readyLate()) return "Getting ready";
     const s = step();
     if (s && s.key !== "running" && s.key !== "thinking") return s.text;
@@ -455,7 +458,7 @@ export function Session(props: { id: string }) {
     const last = lastRun();
     if (!last) return "Ready";
     if (last.status === "error") return "Failed";
-    if (last.asks) return "Waiting for you";
+    if (last.asks) return person() ? `Waiting for ${person()}` : "Waiting for you";
     // Its own end says so at once; the list of tasks hears it only with the next poll.
     if (last.status === "stopped") return "Stopped";
     return notPushed(model()) ? "Not pushed" : "Done";
@@ -464,7 +467,7 @@ export function Session(props: { id: string }) {
   /** What the last run's end in an error comes to, while nothing else has begun. */
   const failed = () => {
     const last = lastRun();
-    return live() && model().task === null && unsent().length === 0 && last?.status === "error" ? failureOf(last, agent()) : null;
+    return !person() && live() && model().task === null && unsent().length === 0 && last?.status === "error" ? failureOf(last, agent()) : null;
   };
   /** Whether this copy can be signed in by itself: a wake doesn't copy the sign-in again, so one made on
    * Your computer reaches only new copies. ChatGPT's is lent by Your computer, and is renewed there. */
@@ -583,7 +586,14 @@ export function Session(props: { id: string }) {
   };
   const canKeep = () => contextOn() === true && (context.data()?.projects ?? []).length > 0;
 
+  // ---- its steps and files (docs/ux/steps.md) ------------------------------------------------------
   const panel = () => roomForPanel() && sidePanel();
+  const work = workView({ items: () => model().items, running: () => model().task !== null && started(), root: () => row()?.workspace ?? "", beside: panel });
+  /** Where there is no room for the panel its page takes the whole place, and an opened file with it. */
+  const paged = () => !panel() && (work.page() || work.path() !== null);
+  const foot = () => (
+    <WorkFoot links={links()} prName={prName} onOpen={openLink} where={gone() ? "A copy that is gone" : inCloud() ? "Its own copy in the cloud" : machine() ? `On ${machine()}` : ""} agent={agent()} />
+  );
   const shownTitle = () => `${workspace()?.test_model ? "Test model · " : ""}${plainTitle()}`;
   const plainTitle = () => {
     const named = title() || row()?.title;
@@ -594,6 +604,7 @@ export function Session(props: { id: string }) {
 
   return (
     <View class="flex-1">
+    <View class={join("flex-1", paged() && "invisible")}>
       <PaneHeader
         title={shownTitle()}
         subtitle={meta()}
@@ -643,7 +654,7 @@ export function Session(props: { id: string }) {
                   <Text>{sidePanel() ? "Hide the side panel" : "Show the side panel"}</Text>
                 </MenuItem>
               </If>
-              <If when={isAdmin()}>
+              <If when={isAdmin() && !person()}>
                 <MenuItem
                   testID="session-delete"
                   class="h-9 flex-row items-center rounded-md px-3 text-body text-destructive hover:bg-accent focus:bg-accent"
@@ -673,20 +684,23 @@ export function Session(props: { id: string }) {
       </If>
       <View class="flex-1 flex-row">
         <View class="flex-1">
+          {/* An opened file stands over the conversation, which stays where it was read. */}
+          <View class="flex-1">
+          <View class={join("flex-1", panel() && work.path() !== null && "invisible")}>
           <Scroll testID="transcript" class="flex-1" ref={(r: unknown) => (scroller = r as typeof scroller)}>
             <View class="w-full max-w-[808px] gap-4 self-center p-4 wide:px-6">
               <StartedWith data={context.data()} />
-              <Transcript items={model().items} running={running() && !beforeRun()} agent={agent()} backups={(workspace()?.repos ?? []).length > 0} onKeep={canKeep() ? keepMessage : undefined} />
+              <Transcript items={model().items} running={running() && !beforeRun()} me={session()?.user?.id} agent={agent()} backups={(workspace()?.repos ?? []).length > 0} onKeep={canKeep() ? keepMessage : undefined} work={work} />
               <If when={gettingReady() && !readyLate()}>
                 <GettingReady copyOf={workspace()?.fork_from ? copyName(workspace()!.fork_from) : ""} awake={workspace()?.run_state === "running"} connected={machineOf(row()?.machine_id ?? "")?.presence?.state === "online"} agent={agent()} />
               </If>
               <If when={(!gettingReady() || readyLate()) && !!step()}>
-                <StepLine step={step()!} now={now()} live={live()} busy={retrying()} note={wakeNote()} onRetry={(s) => void retryStep(s)} onSignin={isAdmin() ? () => go({ name: "computer" }) : undefined} />
+                <StepLine step={step()!} now={now()} live={live()} busy={retrying()} note={wakeNote()} onRetry={person() ? undefined : (s) => void retryStep(s)} onSignin={isAdmin() && !person() ? () => go({ name: "computer" }) : undefined} />
               </If>
               <If when={back().answers.length > 0 && back().key !== answeredHere()}>
                 <Answers answers={back().answers} onPick={(words) => (answeredHere.set(back().key), void post([{ type: "text", text: words }], words))} />
               </If>
-              <If when={live() && gone() && isAdmin() && model().task === null}>
+              <If when={live() && gone() && isAdmin() && !person() && model().task === null}>
                 <View testID="copy-gone" class="gap-3 rounded-md border-2 border-attention p-4">
                   <View class="gap-1">
                     <Text class="text-body font-semibold text-foreground max-wide:text-input">This task's copy is gone</Text>
@@ -710,7 +724,7 @@ export function Session(props: { id: string }) {
                   onRestart={startAgain}
                 />
               </If>
-              <If when={!!ciRefused(model()) && !!workspace() && !running()}>
+              <If when={!!ciRefused(model()) && !!workspace() && !running() && !person()}>
                 <View testID="ci-allow" class="gap-3 rounded-md border-2 border-attention p-4">
                   <View class="gap-1">
                     <Text class="text-body font-semibold text-foreground max-wide:text-input">{`Allow this CI change in ${ciRefused(model()) ?? ""}?`}</Text>
@@ -739,11 +753,21 @@ export function Session(props: { id: string }) {
               </If>
             </View>
           </Scroll>
+          </View>
+          <If when={panel() && work.path() !== null}>
+            <View class="absolute inset-0">
+              <FileView view={work} backTo="Conversation" />
+            </View>
+          </If>
+          </View>
 
           {/* Where you type, or the question that stands in its place; then how the task stands.
               Pinned to the bottom, above the keyboard and the home indicator. */}
           <View testID="composer-bar" class="gap-2 bg-background px-3 pt-2 wide:px-6" style={{ paddingBottom: 10 + (isWide() ? 0 : safeArea().bottom) }}>
             <View class="w-full max-w-[760px] gap-1 self-center">
+          <If when={!panel()}>
+            <WorkLine view={work} />
+          </If>
           <ModFooter threadId={props.id} />
           <Each of={pendingTasks(model())} key={(task) => task.task_id}>
             {(task) => (
@@ -753,7 +777,7 @@ export function Session(props: { id: string }) {
                 text={task().preview || task().task_id}
                 state={task().sending ? `${agent()} gets it at its next step` : "Queued"}
               >
-                <If when={!task().sending}>
+                <If when={!task().sending && !person()}>
                   <If when={task().now && model().task !== null && online()}>
                     <Button testID={`now-${task().task_id}`} variant="ghost" size="sm" label="Send now" onPress={() => void sendNow(task().task_id)} />
                   </If>
@@ -779,8 +803,16 @@ export function Session(props: { id: string }) {
             )}
           </Each>
           <FileChips of={files} />
-          {() => question()}
-          <If when={!questionKey()}>
+          <If when={!!person()}>
+            <View testID="their-task" class="gap-1 rounded-md bg-raised px-4 py-3">
+              <Text class="text-body font-medium text-foreground max-wide:text-input">{`This is ${person()}'s task`}</Text>
+              <Text class="text-row leading-[1.45] text-muted-foreground">
+                {questionKey() ? `It asks: ${questions()[0]?.title ?? "a question"}. Only ${person()} can answer.` : `You can read along. Only ${person()} can write to it or answer what it asks.`}
+              </Text>
+            </View>
+          </If>
+          {() => (person() ? null : question())}
+          <If when={!questionKey() && !person()}>
           <View class="gap-1 rounded-md bg-raised px-3 py-2">
             <View class="flex-row items-start">
               <Text class="w-5 pt-px font-mono text-row leading-[1.5] text-attention max-wide:text-input">❯</Text>
@@ -821,11 +853,11 @@ export function Session(props: { id: string }) {
               <Trail testID="connecting-trail" />
             </If>
             <View class="flex-1" />
-            <If when={can("picks")}>
+            <If when={can("picks") && !person()}>
               <Picks threadId={props.id} session={model().states.session} awake={online()} agent={agent()} atNext={row()?.agent === "claude-code" && model().task !== null} />
             </If>
             {() =>
-              model().task !== null ? (
+              model().task !== null && !person() ? (
                 <Button testID="stop" size="sm" variant="ghost" label="Stop" disabled={stopping()} onPress={() => void stop()} />
               ) : (
                 <Text class="text-row text-muted-foreground">{agent()}</Text>
@@ -836,7 +868,9 @@ export function Session(props: { id: string }) {
           </View>
         </View>
         <If when={panel()}>
-          <SidePanel items={model().items} links={links()} prName={prName} onOpen={openLink} where={gone() ? "A copy that is gone" : inCloud() ? "Its own copy in the cloud" : machine()} agent={agent()} />
+          <View testID="side-panel" class="w-[340px] shrink-0 border-l border-border">
+            <WorkBody view={work} agent={agent()} now={now()} foot={foot()} />
+          </View>
         </If>
       </View>
       <Editor draft={drafting()} onClose={() => drafting.set(null)} onSaved={() => void context.load()} />
@@ -858,6 +892,12 @@ export function Session(props: { id: string }) {
           <Button testID="delete-confirm" variant="destructive" label="Delete" busy={deleteBusy()} disabled={deleteBusy()} onPress={() => void deleteTask()} />
         </ButtonRow>
       </Dialog>
+    </View>
+    <If when={paged()}>
+      <View class="absolute inset-0">
+        <WorkPage view={work} agent={agent()} now={now()} standing={standing()} waiting={waiting()} foot={foot()} />
+      </View>
+    </If>
     </View>
   );
 }
@@ -925,7 +965,7 @@ export function AfterFailure(props: {
 }
 
 /** The task's current step (M7-018): what it is, for how long, and past its limit what is wrong. */
-export function StepLine(props: { step: Step; now: number; live: boolean; busy: boolean; /** What came of the last press. */ note?: string; onRetry: (s: Step) => void; /** Opens the page its sign-in is on. */ onSignin?: () => void }) {
+export function StepLine(props: { step: Step; now: number; live: boolean; busy: boolean; /** What came of the last press. */ note?: string; /** Not for a task of somebody else's. */ onRetry?: (s: Step) => void; /** Opens the page its sign-in is on. */ onSignin?: () => void }) {
   const label = () => (props.step.retry === "send" ? "Send again" : props.step.retry === "wake" ? "Wake it again" : "Stop the task");
   /** On its way, and not late: past its limit nothing moves, and the line says what is wrong. */
   const moving = () => props.live && !props.step.late && onItsWay(props.step);
@@ -946,9 +986,9 @@ export function StepLine(props: { step: Step; now: number; live: boolean; busy: 
       <If when={props.step.late}>
         <View testID="step-late" class="gap-2 pl-6">
           <Text class="text-row text-muted-foreground">{props.step.lateText ?? ""}</Text>
-          <If when={!!props.step.retry}>
+          <If when={!!props.step.retry && !!props.onRetry}>
             <View class="flex-row flex-wrap gap-2">
-              <Button testID="step-retry" size="sm" label={label()} disabled={props.busy} onPress={() => props.onRetry(props.step)} />
+              <Button testID="step-retry" size="sm" label={label()} disabled={props.busy} onPress={() => props.onRetry?.(props.step)} />
               <If when={!!props.step.signin && !!props.onSignin}>
                 <Button testID="step-signin" variant="ghost" size="sm" label="Check the sign-in" onPress={() => props.onSignin?.()} />
               </If>
@@ -990,63 +1030,18 @@ export function GettingReady(props: { copyOf?: string; awake: boolean; connected
   );
 }
 
-/** Beside a task, with room for it: its steps, the files it changed, its pull requests, where it runs. */
-function SidePanel(props: { items: Item[]; links: ThreadLink[]; prName: (l: ThreadLink) => string; onOpen: (l: ThreadLink) => void; where: string; agent: string }) {
-  const steps = () => props.items.filter((item) => item.kind === "tool").slice(-30);
-  const files = () => changedFiles(props.items);
+/** Under the steps and files: the task's pull requests, and where it runs. */
+function WorkFoot(props: { links: ThreadLink[]; prName: (l: ThreadLink) => string; onOpen: (l: ThreadLink) => void; where: string; agent: string }) {
   return (
-    <View testID="side-panel" class="w-72 shrink-0 border-l border-border">
-      <Scroll class="flex-1">
-        <View class="gap-6 p-5">
-          <If when={steps().length > 0}>
-            <View class="gap-2">
-              <SectionLabel>Steps in this task</SectionLabel>
-              <Each of={steps()} key={(s) => s.id}>
-                {(s) => (
-                  <View class="flex-row items-start gap-2">
-                    <StatusDot status={s().status === "failed" ? "failed" : s().status === "completed" ? "done" : "working"} />
-                    <Text class="flex-1 text-meta leading-[1.35] text-foreground truncate">
-                      {stepWords(s()).verb ? `${stepWords(s()).verb} ` : ""}
-                      <Text class="font-mono">{stepWords(s()).what}</Text>
-                    </Text>
-                  </View>
-                )}
-              </Each>
-            </View>
-          </If>
-          <If when={files().length > 0}>
-            <View class="gap-2">
-              <SectionLabel>Changed</SectionLabel>
-              <Each of={files()} key={(f) => f.path}>
-                {(f) => (
-                  <View class="flex-row items-center gap-2">
-                    <Text class="flex-1 font-mono text-meta text-foreground truncate">{f().path}</Text>
-                    <Text class="font-mono text-meta text-done">{`+${f().added}`}</Text>
-                    <Text class="font-mono text-meta text-destructive">{`−${f().removed}`}</Text>
-                  </View>
-                )}
-              </Each>
-            </View>
-          </If>
-          <If when={props.links.length > 0}>
-            <View class="items-start gap-2">
-              <SectionLabel>Pull request</SectionLabel>
-              <Each of={props.links} key={(l) => l.url}>
-                {(l) => (
-                  <BaseButton onPress={() => props.onOpen(l())} accessibilityLabel={`Open ${props.prName(l())}`} class="rounded-sm focus-visible:outline-2 focus-visible:outline-ring">
-                    <Text class="text-row text-link underline">{l().repo && l().number ? `${l().repo} #${l().number}` : props.prName(l())}</Text>
-                  </BaseButton>
-                )}
-              </Each>
-            </View>
-          </If>
-          <View class="gap-1">
-            <SectionLabel>Runs on</SectionLabel>
-            <Text class="text-row text-foreground">{props.where || "Unknown"}</Text>
-            <Text class="text-meta text-muted-foreground">{props.agent}</Text>
-          </View>
-        </View>
-      </Scroll>
+    <View testID="work-foot" class="mx-4 gap-1 border-t border-border py-2.5">
+      <Each of={props.links} key={(l) => l.url}>
+        {(l) => (
+          <BaseButton onPress={() => props.onOpen(l())} accessibilityLabel={`Open ${props.prName(l())}`} class="flex-row items-center rounded-sm focus-visible:outline-2 focus-visible:outline-ring max-wide:min-h-11">
+            <Text class="text-row text-link underline">{l().repo && l().number ? `${l().repo} #${l().number}` : props.prName(l())}</Text>
+          </BaseButton>
+        )}
+      </Each>
+      <Text class="text-meta text-muted-foreground">{[props.where, props.agent].filter(Boolean).join(" · ")}</Text>
     </View>
   );
 }

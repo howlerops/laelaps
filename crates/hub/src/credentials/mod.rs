@@ -426,6 +426,29 @@ fn view(row: &Row) -> Result<Value, ApiError> {
     }))
 }
 
+/// [`check`], and the workspace is the caller's own: its tasks work with what is bound to it.
+async fn check_own(db: &impl Db, caller: &Principal, workspace_id: &str) -> Result<(), ApiError> {
+    check(db, caller, workspace_id).await?;
+    let rows = db
+        .query(
+            "SELECT owner_user_id FROM workspaces WHERE id = ? AND org_id = ?",
+            &[workspace_id.into(), caller.org_id.as_str().into()],
+        )
+        .await
+        .map_err(db_error)?;
+    let owner = rows
+        .first()
+        .and_then(|row| row.get("owner_user_id")?.as_str());
+    if owner.is_some_and(|owner| owner != caller.user_id) {
+        return Err(ApiError::new(
+            403,
+            "forbidden",
+            "only the workspace's owner may change its credentials",
+        ));
+    }
+    Ok(())
+}
+
 /// The caller is an admin and the workspace is one of the org's cloud workspaces, not archived.
 async fn check(db: &impl Db, caller: &Principal, workspace_id: &str) -> Result<(), ApiError> {
     caller.require(Role::Admin)?;
@@ -494,7 +517,8 @@ pub async fn get(
     Ok(json!({ "credential": view(&row)? }))
 }
 
-/// Checks a binding's id and body, and that the org credential it names exists.
+/// Checks a binding's id and body, and that the org credential it names exists and is the
+/// caller's own.
 pub async fn checked(
     db: &impl Db,
     caller: &Principal,
@@ -508,16 +532,15 @@ pub async fn checked(
     }
     let binding = parse_body(body)?;
     if let Some(name) = binding.source.strip_prefix(ORG_CREDENTIAL) {
-        let found = db
-            .query(
-                "SELECT 1 AS found FROM org_secrets WHERE org_id = ? AND name = ?",
-                &[caller.org_id.as_str().into(), name.into()],
-            )
-            .await
-            .map_err(db_error)?;
-        if found.is_empty() {
-            return Err(ApiError::not_found(format!("no org credential {name}")));
-        }
+        crate::secrets::usable(db, caller, name).await?;
+    }
+    // Secrets Store has no person on record for a secret: whoever runs the hub put it there.
+    if binding.source.starts_with(SECRETS_STORE) && caller.role != Role::Owner {
+        return Err(ApiError::new(
+            403,
+            "forbidden",
+            "only the org's owner may use a Secrets Store secret: add a credential of your own",
+        ));
     }
     Ok(binding)
 }
@@ -562,7 +585,7 @@ pub async fn put(
     now_ms: i64,
     request_id: &str,
 ) -> Result<(u16, Value), ApiError> {
-    check(db, caller, workspace_id).await?;
+    check_own(db, caller, workspace_id).await?;
     let binding = checked(db, caller, binding_id, body).await?;
     // M4-009d: a Claude API key never joins the Claude plan's sign-in in one workspace.
     if binding.host() == crate::workspaces::claude_key::ANTHROPIC_HOST {
@@ -673,7 +696,7 @@ pub async fn delete(
     binding_id: &str,
     request_id: &str,
 ) -> Result<Value, ApiError> {
-    check(db, caller, workspace_id).await?;
+    check_own(db, caller, workspace_id).await?;
     let removed = db
         .execute(
             "DELETE FROM workspace_credentials WHERE org_id = ? AND workspace_id = ? AND id = ?",

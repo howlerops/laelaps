@@ -38,7 +38,7 @@ import { focused, keyLabel, layout, settings, sidebarHidden } from "../config/ui
 import { type Machine, session, type ThreadRow } from "../hub";
 import { ideas, ideasOn } from "../ideas";
 import { age, machinePresence, rowTime, STATUS, statusLine, threadStatus } from "../status";
-import { answered, computer, go, isAdmin, isCloudId, listed, listedAt, listError, loaded, machineName, machines, openTask, page, placeOf, threads, titleOf } from "../store";
+import { answered, computer, go, isAdmin, listed, listedAt, listError, loaded, machineName, openTask, ownComputers, page, placeOf, threads, titleOf } from "../store";
 import { Approval } from "./Approval";
 import { boxWanted, draft, launchError, launching, openBox } from "./draft";
 import { ModHomeSections, ModTrailing } from "./Mods";
@@ -59,7 +59,9 @@ const earlier = () =>
     // Where ideas come first they have a list of their own, and this would name each one twice.
     .filter((t) => !t.idea?.now || !ideasFirst())
     .sort((a, b) => (b.updated_at ?? "").localeCompare(a.updated_at ?? ""));
-const own = () => machines().filter((m) => !isCloudId(m.machine_id));
+const own = ownComputers;
+/** Nothing of the person's own is here, whatever the others have. */
+const nothingOwn = () => threads().every((t) => !!t.person);
 /** Earlier tasks shown before "Show more". */
 const EARLIER = 12;
 
@@ -128,7 +130,7 @@ function HowMuch() {
     { id: "full", label: "Everything", detail: "Tasks, computers and ideas side by side." },
   ] as const;
   return (
-    <If when={unsaid() && ideasOn() === true && loaded() && threads().length === 0 && ideas().length === 0}>
+    <If when={unsaid() && ideasOn() === true && loaded() && nothingOwn() && ideas().length === 0}>
       <View testID="how-much" class="gap-3 rounded-md bg-card p-4">
         <View class="gap-0.5">
           <Text class="text-body font-semibold text-foreground max-wide:text-input">How much do you want to see?</Text>
@@ -668,4 +670,4 @@ export function PhoneHome(props: { onSignOut: () => void }) {
 
 /** The home's first moment for someone with nothing here: until Your computer has been read, there is
  * no telling whether this is a first visit. */
-export const homeUndecided = (unread: boolean) => isAdmin() && threads().length === 0 && machines().every((m) => isCloudId(m.machine_id)) && !listError() && !unread && computer() === null;
+export const homeUndecided = (unread: boolean) => isAdmin() && nothingOwn() && own().length === 0 && !listError() && !unread && computer() === null;
