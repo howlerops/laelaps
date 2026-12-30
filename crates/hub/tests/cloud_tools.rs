@@ -55,6 +55,11 @@ struct Runner {
 
 impl Runner {
     fn start(dir: &Path, machine: &str, credential: &str, script: &Path) -> Self {
+        Self::start_with(dir, machine, credential, Some(script))
+    }
+
+    /// Without a script the agent is on no test model, and there is no sign-in here either.
+    fn start_with(dir: &Path, machine: &str, credential: &str, script: Option<&Path>) -> Self {
         let log = dir.join("runner.log");
         let out = std::fs::OpenOptions::new()
             .create(true)
@@ -62,7 +67,8 @@ impl Runner {
             .open(&log)
             .expect("open its log");
         let port = authority().rsplit(':').next().expect("port").to_owned();
-        let child = Command::new(var("SM_BIN"))
+        let mut command = Command::new(var("SM_BIN"));
+        command
             .args(["--host", "sandbox"])
             .env_clear()
             .env("PATH", format!("{}:/usr/bin:/bin", var("TEUMI_DIR")))
@@ -72,13 +78,15 @@ impl Runner {
             .env("SM_HUB_URL", format!("http://hub.internal:{port}"))
             .env("SM_MACHINE_ID", machine)
             .env("SM_MACHINE_CREDENTIAL", credential)
-            .env("SM_TEST_MODEL", "1")
-            .env("TEUMI_MOCK_SCRIPT", script)
             .stdin(Stdio::null())
             .stdout(out.try_clone().expect("its log"))
-            .stderr(out)
-            .spawn()
-            .expect("start the runner");
+            .stderr(out);
+        if let Some(script) = script {
+            command
+                .env("SM_TEST_MODEL", "1")
+                .env("TEUMI_MOCK_SCRIPT", script);
+        }
+        let child = command.spawn().expect("start the runner");
         Self { child, log }
     }
 }
@@ -505,4 +513,66 @@ fn a_turn_lost_with_its_container_ends_and_the_next_question_runs() {
     // The next question is not stuck behind the lost one.
     assert_eq!(ask("Are you there"), thread, "one conversation");
     until(&thread, &runner, "I am here.");
+}
+
+/// Dec 29: a workspace woke without its sign-in, Teumi ended at once, and the page said "Starting
+/// Teumi" for good. The message ends with a reason the page knows (ui/transcript.ts, `SESSION_ENDED`),
+/// and runs when it is sent again once the sign-in is back.
+#[test]
+fn a_wake_without_a_sign_in_ends_the_message_with_a_reason_and_it_can_be_sent_again() {
+    let _turn = my_turn();
+    let machine = own_workspace("Signed out", "");
+    let credential = dev_credential(&machine);
+    let dir = PathBuf::from(var("CLOUD_TEST_DIR")).join("signed-out");
+    std::fs::create_dir_all(&dir).expect("its directory");
+    let script = dir.join("script.json");
+    let runs = json!({ "runs": [
+        { "prompt": "Say one", "turns": [{ "text": "One." }] },
+        { "prompt": "Say two", "turns": [{ "text": "Two." }] },
+    ]});
+    std::fs::write(&script, runs.to_string()).expect("write the script");
+
+    let runner = Runner::start(&dir, &machine, &credential, &script);
+    let thread = free_task(&machine, &runner, "Say one");
+    let path = format!("/v1/threads/{thread}");
+    let ended = |kind: &str| -> Vec<Value> {
+        let log = events(&thread);
+        log.into_iter()
+            .map(|e| e["event"].clone())
+            .filter(|e| e["type"] == kind)
+            .collect()
+    };
+    let say_two = || {
+        let body = json!({ "parts": [{ "type": "text", "text": "Say two" }] });
+        send("POST", &format!("{path}/prompts"), body, 202);
+    };
+    wait(&path, &runner, |_| ended("RunFinished").len() == 1);
+    drop(runner);
+
+    for (lost, reason) in [
+        (false, "the agent stopped. "),
+        (true, "the agent isn't signed in in this workspace. "),
+    ] {
+        // What the Workspace DO leaves for the runner when a wake can't bring the sign-in back.
+        if lost {
+            std::fs::write(dir.join("state/login-missing"), "").expect("say it is lost");
+        }
+        let before = ended("RunError").len();
+        let runner = Runner::start_with(&dir, &machine, &credential, None);
+        say_two();
+        wait(&path, &runner, |_| ended("RunError").len() > before);
+        let error = ended("RunError").pop().expect("its end");
+        eprintln!("ENDED {error}");
+        let message = error["message"].as_str().expect("why");
+        assert!(
+            message.contains("the agent's session ended before it "),
+            "{message}"
+        );
+        assert!(message.contains(reason), "{message}");
+    }
+
+    std::fs::remove_file(dir.join("state/login-missing")).expect("signed in again");
+    let runner = Runner::start(&dir, &machine, &credential, &script);
+    say_two();
+    wait(&path, &runner, |_| ended("RunFinished").len() == 2);
 }
