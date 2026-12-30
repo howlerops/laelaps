@@ -58,11 +58,37 @@ test("a waiting message the agent takes stands in the conversation once, and lea
   expect(app.shows("text:Queued (1 ahead).")).toBe(false);
 });
 
-test("Stop cancels the running task", async () => {
-  const { app, task } = await runningThread();
+test("Stop cancels the running task, and the page says Stopped as soon as it has", async () => {
+  const { app, thread, task } = await runningThread();
   await app.press("id:stop");
   await app.waitFor("text:/^(Stopping…|Couldn't stop)/", { timeout: 15000 });
   expect((await app.texts()).includes("Couldn't stop it. Try again.")).toBe(false);
   const cancel = (await app.requests()).find((r) => r.method === "POST" && r.url.endsWith("/cancel"));
   expect(JSON.parse(cancel?.body ?? "{}").task_id).toBe(task);
+  // The runner ends it. The page has it from the task itself: not Done until the list of tasks is
+  // read again, and nothing says Stopping any more.
+  await appendEvent(thread, { ...example("RunStarted", { task_id: task, run_id: "run_c" }), event: { type: "RunError", reason: "cancelled", message: "stopped" } });
+  await app.waitFor("id:working", { state: "gone", timeout: 15000 });
+  const texts = await app.texts();
+  expect(texts).toContain("Stopped");
+  expect(texts.includes("Done") || texts.includes("Stopping…")).toBe(false);
+});
+
+test("an agent that stopped by itself is told in plain words, and the message goes again with one press", async () => {
+  const { app, thread, task } = await runningThread();
+  await appendEvent(thread, {
+    ...example("RunStarted", { task_id: task, run_id: "run_c" }),
+    event: { type: "RunError", reason: "error", code: "harness_exited", message: "the agent's session ended before it answered this: the agent stopped. Send it again to try once more." },
+  });
+  await app.waitFor("id:run-failed", { timeout: 15000 });
+  const texts = await app.texts();
+  expect(texts.some((text) => text.endsWith("stopped by itself"))).toBe(true);
+  expect(texts).toContain("Failed");
+  // Its own words would only say the same again.
+  expect(texts.some((text) => text.includes("session ended"))).toBe(false);
+  await app.press("id:send-again");
+  await app.waitFor("id:run-failed", { timeout: 15000 });
+  await app.waitFor("id:send-again", { state: "gone", timeout: 15000 });
+  const again = (await app.requests()).find((r) => r.method === "POST" && r.url.endsWith("/prompts"));
+  expect(JSON.parse(again?.body ?? "{}").parts).toEqual([{ type: "text", text: "first prompt" }]);
 });

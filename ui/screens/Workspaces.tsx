@@ -33,7 +33,7 @@ import {
   type Workspace,
 } from "../hub";
 import { age, workspacePresence } from "../status";
-import { cloud, computer, go, isAdmin, workspaceNote } from "../store";
+import { cloud, computer, go, isAdmin, machineOf, workspaceNote } from "../store";
 import { AgentPicker } from "./NewTask";
 import { copyName, mayCopy, openBox, openCopy } from "./draft";
 import { failure } from "./signins";
@@ -103,7 +103,7 @@ export function Workspaces() {
           </If>
           <Each of={list()} key={(w) => w.workspace_id}>
             {(w) => {
-              const presence = () => workspacePresence(w());
+              const presence = () => workspacePresence(w(), machineOf(w().machine_id ?? ""));
               return (
                 <ListRow
                   testID={`workspace-${w().workspace_id}`}
@@ -230,8 +230,10 @@ export function WorkspacePage(props: { id: string }) {
     }
     if (alive) taskBusy.set(false);
   };
-  const presence = () => workspacePresence(workspace() ?? undefined);
+  const presence = () => workspacePresence(workspace() ?? undefined, machineOf(workspace()?.machine_id ?? ""));
   const running = () => workspace()?.run_state === "running";
+  /** The defaults its own list doesn't name: one that it does name is allowed in full. */
+  const downloads = () => (workspace()?.egress_downloads ?? []).filter((host) => !(workspace()?.egress ?? []).includes(host));
   const created = () => {
     const at = age(workspace()?.created_at);
     return at ? (at === "now" ? "Just now" : `${at} ago`) : "";
@@ -348,7 +350,10 @@ export function WorkspacePage(props: { id: string }) {
           <If when={onKey()}>
             <Fact testID="workspace-models" label="Claude models" value="On your Claude API key" />
           </If>
-          <Fact label="Allowed hosts" value={(workspace()?.egress ?? []).join(", ") || "None"} />
+          <Fact testID="workspace-hosts" label="Allowed hosts" value={(workspace()?.egress ?? []).join(", ") || "None"} />
+          <If when={downloads().length > 0}>
+            <Fact testID="workspace-hosts-default" label="Allowed by default" value={`${downloads().join(", ")} (downloads only)`} />
+          </If>
           <Fact label="Image" value={workspace()?.image_tag ?? "Default"} />
           <Fact label="Made" value={created() || "—"} />
         </ListGroup>

@@ -994,7 +994,7 @@ M4-002 (repos: M4-003; launch with a task: M4-007b; a copied Claude login: M4-00
 | `DELETE /v1/workspaces/{id}` | admin; audited | stops the sandbox, revokes its credential, archives the workspace |
 | `GET /v1/workspaces/{id}/signins` | the workspace's owner (M7-012c) | `{claude, chatgpt, checked_at}`, below |
 
-A workspace is `{workspace_id, name, status, instance, egress, run_state, image_tag, created_at,
+A workspace is `{workspace_id, name, status, instance, egress, egress_downloads, run_state, image_tag, created_at,
 repos, machine_id, launch_thread_id, owner_user_id, login_from, borrows_chatgpt, copies_setup,
 claude_api_key}`.
 `owner_user_id` is who made it (M7-012c): only they may open its terminal or read its sign-ins. `machine_id` is its sandbox
@@ -1016,13 +1016,17 @@ oh-my-pi and Teumi run Claude models on (M4-009d, below), and so never the Claud
   `auth.openai.com` and `chatgpt.com`, for the ChatGPT sign-in of Codex, oh-my-pi and Teumi in
   the terminal and their work (docs/ops/agents-in-workspaces.md). A preset's hosts count toward
   the 64.
+- `egress_downloads` (read only): the hosts every cloud workspace may download from (`GET` and
+  `HEAD`) though its `egress` does not name them: `registry.npmjs.org`, `index.crates.io`,
+  `static.crates.io` and `nsh.dev`. A host that `egress` names keeps what that allows.
 - `image`: a registered image tag (M4-001); without one the org's default version.
 - `run_state`: `queued`, `running` or `stopped`. Admission sums the vCPU and memory of every
   running cloud workspace of the account against `ACCOUNT_VCPU_LIMIT` and
   `ACCOUNT_MEMORY_MIB_LIMIT` (the A2A Worker's vars; defaults 1,500 vCPU and 6 TiB, Cloudflare's
   account limits). A start that does not fit, or that has others queued ahead of it, waits:
   `429` with `position` (1 is next). `POST .../start` asks again. A workspace asleep (M0-011)
-  still counts until it is stopped.
+  still counts until it is stopped: `running` says it was started, not that it runs now. Its
+  machine's `presence` (§5.1, `machine_id`) says that, and since when it is away.
 - The runner machine is the workspace's sandbox machine (`machines.kind` `sandbox`, M1A-016).
 - `credentials`: bindings to store before the first start, an object of binding id to a binding
   body as below. A bad one refuses the whole create (nothing is written).

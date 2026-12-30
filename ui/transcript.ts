@@ -745,10 +745,39 @@ export function stepWords(item: Item): { verb: string; what: string } {
   return { verb: "", what: item.title ?? item.key };
 }
 
+/** What a run's end in an error comes to. */
+export type Failure = {
+  title: string;
+  meaning: string;
+  /** Only a new sign-in helps. */
+  signin: boolean;
+  /** Sending the same message again may well help. */
+  again?: boolean;
+  /** It didn't start and nobody said why: the sign-in is worth a look. */
+  start?: boolean;
+  /** The message is Laelaps' own and `title` and `meaning` say all of it: it isn't shown under them. */
+  told?: boolean;
+};
+
+/** How the cloud's runner says that an agent's session ended (crates/runner): whether it had read the
+ * message, and why it ended. */
+const SESSION_ENDED = /^(could not attach: |the agent's session ended before it (read|answered) this: )?the agent('s sign-in was refused or has expired| isn't signed in in this workspace| did not start in time| stopped)\./i;
+
 /** A run that ended in an error, in plain words: what happened and what it means. The agent's own
  * words go under it, whole. */
-export function failureOf(item: Pick<Item, "message">, agent: string): { title: string; meaning: string; signin: boolean } {
+export function failureOf(item: Pick<Item, "message">, agent: string): Failure {
   const said = item.message ?? "";
+  const name = agent || "The agent";
+  const ended = SESSION_ENDED.exec(said);
+  if (ended) {
+    const why = ended[3]!.toLowerCase();
+    const unread = ended[2]?.toLowerCase() === "read" || said.toLowerCase().startsWith("could not attach");
+    const kept = unread ? "It never began on your message, which is saved." : "It stopped before it could finish. Your message and what it did so far are saved.";
+    if (why.includes("refused")) return { title: `${name}'s sign-in has ended`, meaning: `It was refused, or it is too old. ${kept}`, signin: true, again: true, told: true };
+    if (why.includes("signed in")) return { title: `${name} isn't signed in`, meaning: kept, signin: true, again: true, told: true };
+    if (why.includes("start")) return { title: `${name} didn't start in time`, meaning: `${kept} Sending it again often helps.`, signin: false, again: true, told: true };
+    return { title: `${name} stopped by itself`, meaning: `${kept} Send it again to go on.`, signin: false, again: true, told: true };
+  }
   if (/\b(token|context|input)[ -](budget|window|limit)\b|budget exceeded|(prompt|input|conversation|context) (is )?too long/i.test(said)) {
     return { title: "This conversation is too long to go on", meaning: "What it did so far is kept. Start a new conversation to go on.", signin: false };
   }
@@ -774,6 +803,11 @@ export function failureOf(item: Pick<Item, "message">, agent: string): { title: 
   }
   if (/usage limit|rate.?limit|too many requests|quota|\b429\b/i.test(said)) {
     return { title: "The plan's limit is used up for now", meaning: "It stopped here. Your message is saved, so you can send it again later.", signin: false };
+  }
+  // "cannot start: anthropic: request failed" is what Teumi 0.1.21 prints without a sign-in, and for other
+  // faults in its settings too: no word on which.
+  if (/\b(could not|cannot) start\b|\bdid not start within\b|\bsession ended before it (read|answered) this\b/i.test(said)) {
+    return { title: `${name} didn't start`, meaning: "Your message is saved. Send it again. If it ends the same way, check the sign-in first.", signin: false, again: true, start: true };
   }
   return { title: "It stopped with an error", meaning: "What it did so far is kept. You can send another message to go on.", signin: false };
 }
