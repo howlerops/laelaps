@@ -529,6 +529,19 @@ fn base_branch(
     }
 }
 
+/// Whether the clone's `HEAD` holds the same files as the base, freshly fetched as `base_ref`.
+/// `false` when the fetch or the compare fails.
+fn same_files_as_base(dest: &Path, base: &str, base_ref: &str, git: &impl Git) -> bool {
+    if git
+        .run(&dir_args(dest, &["fetch", "--quiet", "origin", base]))
+        .is_err()
+    {
+        return false;
+    }
+    git.read(&dir_args(dest, &["diff", "--name-only", base_ref, "HEAD"]))
+        .is_ok_and(|differs| differs.trim().is_empty())
+}
+
 fn one_repo(
     root: &Path,
     plan: &RepoPlan,
@@ -591,14 +604,12 @@ fn one_repo(
     if ahead == 0 {
         return Ok(PrOutcome::Unchanged);
     }
-    // Dec 30 (sorting-visualizer): commits whose files all equal the base's (an empty commit, or
-    // one undone by the next) leave nothing to review. Compared in the clone itself, file by
-    // file, so no list from GitHub can be cut short.
-    let differs = git.read(&dir_args(
-        &dest,
-        &["diff", "--name-only", &base_ref, "HEAD"],
-    ))?;
-    if differs.trim().is_empty() {
+    // Dec 30 (sorting-visualizer): commits whose files all equal the base's (a branch whose work
+    // went into the base as a squash merge, an empty commit, one undone by the next) leave
+    // nothing to review. The base is fetched fresh first, since a stale copy would still differ,
+    // and compared in the clone itself, file by file, so no list from GitHub can be cut short.
+    // A fetch or a compare that fails proves nothing: the flow goes on as before.
+    if same_files_as_base(&dest, &base, &base_ref, git) {
         return Ok(PrOutcome::Unchanged);
     }
     // The agent's own commits may hold one too (it can skip the commit check): flagged.

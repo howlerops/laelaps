@@ -23,6 +23,9 @@ struct Clone {
     history: String,
     /// What `git diff --name-only <base> HEAD` prints: the files that differ from the base.
     differs: String,
+    /// `git fetch` of the base fails, as does that compare when `compare_fails`.
+    fetch_fails: bool,
+    compare_fails: bool,
     /// The work branch is on `origin` (false: a fork's, before its first push).
     on_origin: bool,
 }
@@ -38,6 +41,8 @@ impl Default for Clone {
             status: None,
             history: String::new(),
             differs: "src/lib.rs\n".to_owned(),
+            fetch_fails: false,
+            compare_fails: false,
             on_origin: true,
         }
     }
@@ -107,7 +112,10 @@ impl FakeGit {
             }),
             "add" | "reset" => Ok(String::new()),
             "diff" if rest.iter().any(|a| a.contains("...")) => Ok(clone.history.clone()),
+            "diff" if clone.compare_fails => Err("fatal: bad revision".to_owned()),
             "diff" => Ok(clone.differs.clone()),
+            "fetch" if clone.fetch_fails => Err("fatal: unable to access the remote".to_owned()),
+            "fetch" => Ok(String::new()),
             "commit" => {
                 clone.dirty = false;
                 clone.ahead += 1;
@@ -364,6 +372,49 @@ fn commits_that_change_no_file_open_no_pull_request() {
     assert_eq!(published.repos[0].outcome, PrOutcome::Unchanged);
     assert!(git.calls_for("push").is_empty());
     assert!(github.created.borrow().is_empty());
+    // The base was fetched fresh right before the compare.
+    let calls = git.calls();
+    let fetched = calls.iter().position(|c| c.contains(&"fetch".to_owned()));
+    let compared = calls
+        .iter()
+        .position(|c| c.contains(&"diff".to_owned()) && c.contains(&"HEAD".to_owned()));
+    assert!(
+        matches!((fetched, compared), (Some(f), Some(d)) if f < d),
+        "{calls:?}"
+    );
+}
+
+/// A fetch or a compare that fails proves nothing: the pull request opens as before.
+#[test]
+fn a_failed_fetch_or_compare_never_counts_as_unchanged() {
+    for (fetch_fails, compare_fails) in [(true, false), (false, true)] {
+        let s = setup();
+        let plan = vec![entry("acme/api", "api")];
+        let clone = Clone {
+            ahead: 1,
+            unpushed: 1,
+            differs: String::new(),
+            fetch_fails,
+            compare_fails,
+            ..Clone::default()
+        };
+        let git = FakeGit::default().with(&s.root.join("api"), clone);
+        let github = FakeGithub::default();
+        let published = publish(
+            &s.root,
+            &s.meta,
+            &plan,
+            &task(),
+            &git,
+            &github,
+            &s.meta.join("approvals"),
+        );
+        assert!(
+            matches!(published.repos[0].outcome, PrOutcome::Opened(_)),
+            "fetch fails {fetch_fails}, compare fails {compare_fails}: {:?}",
+            published.repos[0].outcome
+        );
+    }
 }
 
 /// M4-013a: a fork's clone holds its source's pushed commits. Alone they are the source's to review;
