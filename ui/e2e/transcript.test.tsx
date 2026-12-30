@@ -31,11 +31,15 @@ test("text, tool calls and runs update in place as events stream in", async () =
   await appendEvent(thread, example("ToolCallStart", at));
   await app.waitFor("id:tool-tc_1", { timeout: 15000 });
   await appendEvent(thread, example("ToolCallEnd", at));
-  // Finished steps fold into one line, which opens to them.
-  await app.waitFor("id:steps:tool:tc_1", { timeout: 15000 });
-  await app.press("id:steps:tool:tc_1");
-  await app.waitFor("id:tool-tc_1", { timeout: 15000 });
+  // What it did stands on a page of its own, one line away.
+  await app.waitFor("id:work-line", { timeout: 15000 });
+  await app.press("id:work-line");
+  await app.waitFor("id:step-row-1", { timeout: 15000 });
+  await app.press("id:work-back");
+  await app.waitFor("id:work-page", { state: "gone" });
   await appendEvent(thread, example("RunFinished", at));
+  // The finished step is one line in the conversation.
+  await app.waitFor("id:done-step-1", { timeout: 15000 });
   await app.waitFor("text:/^(Worked for .+|Done)$/", { timeout: 15000 });
 });
 

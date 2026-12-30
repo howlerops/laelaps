@@ -8,15 +8,16 @@
 
 import { cleanup, computed, effect, openUrl, platform, safeArea, Scroll, signal, Storage, Text, untracked, View } from "nsh";
 import { Button as BaseButton, Input, Menu, MenuItem } from "nsh/base";
-import { Button, ButtonRow, Dialog, Icon, isWide, MarkStrip, OnTheTrail, PaneHeader, SectionLabel, StatusDot, Trail, Transcript } from "../components";
+import { Button, ButtonRow, Dialog, FileView, Icon, isWide, MarkStrip, OnTheTrail, PaneHeader, StatusDot, Trail, Transcript, WorkBody, WorkLine, WorkPage } from "../components";
 import { bindKey, keyLabel, layout, roomForPanel, setSidePanel, sidePanel } from "../config/ui";
 import { agentLabel, AGENTS, ApiError, archiveWorkspace, newId, ownWorkspaces, reachesClaude, request, session, SIGNIN_PROGRAM, socketUrl, startWorkspace, type ThreadLink, threadLinks, wakeWorkspace, workspaceFailure } from "../hub";
 import { asked } from "../answers";
 import { currentStep, lasted, type Step } from "../progress";
 import { attachments } from "../attachments";
 import { enqueue, flushOutbox, landed, outbox, removeEntry, retryEntry } from "../outbox";
-import { apply, changedFiles, ciAllowNote, ciRefused, empty, type Envelope, type Failure, failureOf, type Item, notPushed, pendingTasks, PUSH_AGAIN, stepWords, type Transcript as Model } from "../transcript";
+import { apply, ciAllowNote, ciRefused, empty, type Envelope, type Failure, failureOf, type Item, notPushed, pendingTasks, PUSH_AGAIN, type Transcript as Model } from "../transcript";
 import { answered, cloud, computer, go, isAdmin, isCloudId, isGone, lookForCopy, machineName, machineOf, refresh, refreshCloud, threads, workspaceOf } from "../store";
+import { workView } from "../workview";
 import { contextOn, entrySaver, wordsFrom } from "../context";
 import { Answers } from "./Answers";
 import { Approval, detailOf } from "./Approval";
@@ -585,7 +586,14 @@ export function Session(props: { id: string }) {
   };
   const canKeep = () => contextOn() === true && (context.data()?.projects ?? []).length > 0;
 
+  // ---- its steps and files (docs/ux/steps.md) ------------------------------------------------------
   const panel = () => roomForPanel() && sidePanel();
+  const work = workView({ items: () => model().items, running: () => model().task !== null && started(), root: () => row()?.workspace ?? "", beside: panel });
+  /** Where there is no room for the panel its page takes the whole place, and an opened file with it. */
+  const paged = () => !panel() && (work.page() || work.path() !== null);
+  const foot = () => (
+    <WorkFoot links={links()} prName={prName} onOpen={openLink} where={gone() ? "A copy that is gone" : inCloud() ? "Its own copy in the cloud" : machine() ? `On ${machine()}` : ""} agent={agent()} />
+  );
   const shownTitle = () => `${workspace()?.test_model ? "Test model · " : ""}${plainTitle()}`;
   const plainTitle = () => {
     const named = title() || row()?.title;
@@ -596,6 +604,7 @@ export function Session(props: { id: string }) {
 
   return (
     <View class="flex-1">
+    <View class={join("flex-1", paged() && "invisible")}>
       <PaneHeader
         title={shownTitle()}
         subtitle={meta()}
@@ -675,10 +684,13 @@ export function Session(props: { id: string }) {
       </If>
       <View class="flex-1 flex-row">
         <View class="flex-1">
+          {/* An opened file stands over the conversation, which stays where it was read. */}
+          <View class="flex-1">
+          <View class={join("flex-1", panel() && work.path() !== null && "invisible")}>
           <Scroll testID="transcript" class="flex-1" ref={(r: unknown) => (scroller = r as typeof scroller)}>
             <View class="w-full max-w-[808px] gap-4 self-center p-4 wide:px-6">
               <StartedWith data={context.data()} />
-              <Transcript items={model().items} running={running() && !beforeRun()} me={session()?.user?.id} agent={agent()} backups={(workspace()?.repos ?? []).length > 0} onKeep={canKeep() ? keepMessage : undefined} />
+              <Transcript items={model().items} running={running() && !beforeRun()} me={session()?.user?.id} agent={agent()} backups={(workspace()?.repos ?? []).length > 0} onKeep={canKeep() ? keepMessage : undefined} work={work} />
               <If when={gettingReady() && !readyLate()}>
                 <GettingReady copyOf={workspace()?.fork_from ? copyName(workspace()!.fork_from) : ""} awake={workspace()?.run_state === "running"} connected={machineOf(row()?.machine_id ?? "")?.presence?.state === "online"} agent={agent()} />
               </If>
@@ -741,11 +753,21 @@ export function Session(props: { id: string }) {
               </If>
             </View>
           </Scroll>
+          </View>
+          <If when={panel() && work.path() !== null}>
+            <View class="absolute inset-0">
+              <FileView view={work} backTo="Conversation" />
+            </View>
+          </If>
+          </View>
 
           {/* Where you type, or the question that stands in its place; then how the task stands.
               Pinned to the bottom, above the keyboard and the home indicator. */}
           <View testID="composer-bar" class="gap-2 bg-background px-3 pt-2 wide:px-6" style={{ paddingBottom: 10 + (isWide() ? 0 : safeArea().bottom) }}>
             <View class="w-full max-w-[760px] gap-1 self-center">
+          <If when={!panel()}>
+            <WorkLine view={work} />
+          </If>
           <ModFooter threadId={props.id} />
           <Each of={pendingTasks(model())} key={(task) => task.task_id}>
             {(task) => (
@@ -846,7 +868,9 @@ export function Session(props: { id: string }) {
           </View>
         </View>
         <If when={panel()}>
-          <SidePanel items={model().items} links={links()} prName={prName} onOpen={openLink} where={gone() ? "A copy that is gone" : inCloud() ? "Its own copy in the cloud" : machine()} agent={agent()} />
+          <View testID="side-panel" class="w-[340px] shrink-0 border-l border-border">
+            <WorkBody view={work} agent={agent()} now={now()} foot={foot()} />
+          </View>
         </If>
       </View>
       <Editor draft={drafting()} onClose={() => drafting.set(null)} onSaved={() => void context.load()} />
@@ -868,6 +892,12 @@ export function Session(props: { id: string }) {
           <Button testID="delete-confirm" variant="destructive" label="Delete" busy={deleteBusy()} disabled={deleteBusy()} onPress={() => void deleteTask()} />
         </ButtonRow>
       </Dialog>
+    </View>
+    <If when={paged()}>
+      <View class="absolute inset-0">
+        <WorkPage view={work} agent={agent()} now={now()} standing={standing()} waiting={waiting()} foot={foot()} />
+      </View>
+    </If>
     </View>
   );
 }
@@ -1000,63 +1030,18 @@ export function GettingReady(props: { copyOf?: string; awake: boolean; connected
   );
 }
 
-/** Beside a task, with room for it: its steps, the files it changed, its pull requests, where it runs. */
-function SidePanel(props: { items: Item[]; links: ThreadLink[]; prName: (l: ThreadLink) => string; onOpen: (l: ThreadLink) => void; where: string; agent: string }) {
-  const steps = () => props.items.filter((item) => item.kind === "tool").slice(-30);
-  const files = () => changedFiles(props.items);
+/** Under the steps and files: the task's pull requests, and where it runs. */
+function WorkFoot(props: { links: ThreadLink[]; prName: (l: ThreadLink) => string; onOpen: (l: ThreadLink) => void; where: string; agent: string }) {
   return (
-    <View testID="side-panel" class="w-72 shrink-0 border-l border-border">
-      <Scroll class="flex-1">
-        <View class="gap-6 p-5">
-          <If when={steps().length > 0}>
-            <View class="gap-2">
-              <SectionLabel>Steps in this task</SectionLabel>
-              <Each of={steps()} key={(s) => s.id}>
-                {(s) => (
-                  <View class="flex-row items-start gap-2">
-                    <StatusDot status={s().status === "failed" ? "failed" : s().status === "completed" ? "done" : "working"} />
-                    <Text class="flex-1 text-meta leading-[1.35] text-foreground truncate">
-                      {stepWords(s()).verb ? `${stepWords(s()).verb} ` : ""}
-                      <Text class="font-mono">{stepWords(s()).what}</Text>
-                    </Text>
-                  </View>
-                )}
-              </Each>
-            </View>
-          </If>
-          <If when={files().length > 0}>
-            <View class="gap-2">
-              <SectionLabel>Changed</SectionLabel>
-              <Each of={files()} key={(f) => f.path}>
-                {(f) => (
-                  <View class="flex-row items-center gap-2">
-                    <Text class="flex-1 font-mono text-meta text-foreground truncate">{f().path}</Text>
-                    <Text class="font-mono text-meta text-done">{`+${f().added}`}</Text>
-                    <Text class="font-mono text-meta text-destructive">{`−${f().removed}`}</Text>
-                  </View>
-                )}
-              </Each>
-            </View>
-          </If>
-          <If when={props.links.length > 0}>
-            <View class="items-start gap-2">
-              <SectionLabel>Pull request</SectionLabel>
-              <Each of={props.links} key={(l) => l.url}>
-                {(l) => (
-                  <BaseButton onPress={() => props.onOpen(l())} accessibilityLabel={`Open ${props.prName(l())}`} class="rounded-sm focus-visible:outline-2 focus-visible:outline-ring">
-                    <Text class="text-row text-link underline">{l().repo && l().number ? `${l().repo} #${l().number}` : props.prName(l())}</Text>
-                  </BaseButton>
-                )}
-              </Each>
-            </View>
-          </If>
-          <View class="gap-1">
-            <SectionLabel>Runs on</SectionLabel>
-            <Text class="text-row text-foreground">{props.where || "Unknown"}</Text>
-            <Text class="text-meta text-muted-foreground">{props.agent}</Text>
-          </View>
-        </View>
-      </Scroll>
+    <View testID="work-foot" class="mx-4 gap-1 border-t border-border py-2.5">
+      <Each of={props.links} key={(l) => l.url}>
+        {(l) => (
+          <BaseButton onPress={() => props.onOpen(l())} accessibilityLabel={`Open ${props.prName(l())}`} class="flex-row items-center rounded-sm focus-visible:outline-2 focus-visible:outline-ring max-wide:min-h-11">
+            <Text class="text-row text-link underline">{l().repo && l().number ? `${l().repo} #${l().number}` : props.prName(l())}</Text>
+          </BaseButton>
+        )}
+      </Each>
+      <Text class="text-meta text-muted-foreground">{[props.where, props.agent].filter(Boolean).join(" · ")}</Text>
     </View>
   );
 }
