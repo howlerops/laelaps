@@ -8,12 +8,12 @@ import { test } from "node:test";
 import { ACTIONS } from "./actionList.ts";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
-const SCREENS = ["AddTo", "Answers", "Ask", "Detours", "Idea", "IdeaFiles", "Ideas", "Moments", "NextStep", "Recorder", "Recordings", "Sketches", "Talk", "Trash", "Wordings"];
+const SCREENS = ["AddTo", "Answers", "Ask", "Build", "Detours", "Idea", "IdeaFiles", "Ideas", "Moments", "NextStep", "Recorder", "Recordings", "Sketches", "Talk", "Trash", "Wordings"];
 /** Screens from before the list: their commands are in App.tsx, and they move here one at a time.
  * TaskBox is a part of Home and Files one of Session (M7-019). Repos is a Settings page (M1A-017e).
  * CloudSetup only signs in, which is not on the list. Context keeps what was agreed per repo (CTX-005),
  * and its command is in App.tsx. Picks is a part of Session (TASK-002). Underway only places the rows of IdeaFiles and Recorder. */
-const LATER = ["Approval", "CloudSetup", "Context", "Customize", "Device", "Files", "Home", "Machine", "Members", "Mods", "NewTask", "Picks", "Repos", "Session", "Settings", "Setup", "SignIn", "Starting", "TaskBox", "Terminal", "Underway", "Workspaces", "signins"];
+const LATER = ["AppCard", "Approval", "CloudSetup", "Context", "Customize", "Device", "Files", "Home", "Machine", "Members", "Mods", "NewTask", "Picks", "Repos", "Session", "Settings", "Setup", "SignIn", "Starting", "TaskBox", "Terminal", "Underway", "Workspaces", "signins"];
 /** They answer what the page just asked, and mean nothing without the question. */
 const ANSWERS = ["idea-dialog-no", "idea-dialog-yes", "purge-${props.what}-no", "purge-${props.what}-yes"];
 

@@ -4,7 +4,7 @@
 
 import { signal, Storage } from "nsh";
 import { attachments, MAX_FILES } from "../attachments";
-import { type AgentId, AGENTS, DEFAULT_AGENT, ownWorkspaces, session, takesClaudeKey, type Workspace, type WorkspaceForm } from "../hub";
+import { type AgentId, AGENTS, type BuildOf, DEFAULT_AGENT, ownWorkspaces, session, takesClaudeKey, type Workspace, type WorkspaceForm } from "../hub";
 import type { Branches } from "../repos";
 import { cloud, computer, go, isAdmin } from "../store";
 
@@ -33,6 +33,8 @@ export const draft = {
   noRepo: signal(false),
   /** The copy this task starts as a full copy of (M4-013a), or "" for a clean one. */
   forkFrom: signal(""),
+  /** The brief of an idea that this task builds (APP-002). */
+  build: signal<BuildOf | null>(null),
 };
 export const formOf = (): WorkspaceForm => ({
   ...(draft.files.ready().length > 0 ? { files: draft.files.ready() } : {}),
@@ -44,6 +46,7 @@ export const formOf = (): WorkspaceForm => ({
   claudeKey: draft.claudeKey(),
   noCredentialCheck: draft.noCredentialCheck(),
   ...(draft.forkFrom() ? { forkFrom: draft.forkFrom() } : {}),
+  ...(draft.build() ? { build: draft.build()! } : {}),
 });
 export function setForm(form: WorkspaceForm): void {
   draft.name.set(form.name);
@@ -60,6 +63,7 @@ export function setForm(form: WorkspaceForm): void {
   draft.agent.set(form.agent || DEFAULT_AGENT);
   draft.claudeKey.set(form.claudeKey === true);
   draft.forkFrom.set(form.forkFrom ?? "");
+  draft.build.set(form.build ?? null);
   draft.noCredentialCheck.set(form.noCredentialCheck === true);
   draft.files.restore(form.files ?? []);
   draft.noRepo.set(false);
@@ -72,8 +76,28 @@ export function draftProblem(): string {
   if (!draft.prompt().trim() && draft.files.list().length > 0) return "Write what you want done with it.";
   return "";
 }
+/** What somebody had typed when a build took the form. */
+let aside: WorkspaceForm | null = null;
+/** Clears the form for a build of an idea. What was typed there comes back with the next `resetForm`:
+ * once the build has started, or when it did not. */
+export function setAside(): void {
+  const typed = formOf();
+  if (!typed.build && (typed.prompt.trim() || typed.files)) aside = typed;
+  setForm({ name: "", repos: [], prompt: "", loginFrom: "", agent: lastTask().agent, claudeKey: lastTask().claudeKey });
+}
+/** Why the last build of an idea did not start, for that idea's page. */
+export const buildError = signal<{ idea: string; why: string } | null>(null);
+/** Nothing of this person's stays on the device. */
+export const clearForm = () => {
+  aside = null;
+  buildError.set(null);
+  resetForm();
+};
 /** An empty form, but for what the last task here was made with. */
 export const resetForm = () => {
+  const typed = aside;
+  aside = null;
+  if (typed) return setForm(typed);
   const last = lastTask();
   setForm({ name: "", repos: last.repo ? [{ repo: last.repo, branch: last.branch, issue: "" }] : [], prompt: "", loginFrom: "", agent: last.agent, claudeKey: last.claudeKey });
   draft.noRepo.set(last.noRepo === true);

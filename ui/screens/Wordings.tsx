@@ -62,10 +62,17 @@ export function Wordings(props: { idea: Idea; onOpen: (id: string) => void }) {
   );
 }
 
+/** The words as the page shows them: without the marks a heading, a list or bold words are written with. */
+export const unmarked = (body: string) =>
+  body
+    .replace(/^#{1,6}[ \t]+/gm, "")
+    .replace(/^([ \t]*)[-*+][ \t]+(?:\[[ xX]\][ \t]+)?/gm, "$1• ")
+    .replace(/\*\*(?=\S)([^*\n]+?)(?<=\S)\*\*/g, "$1");
+
 /** What changed, as sentences: what went is struck through, what came is on green. */
 export function Changes(props: { old: Pick<Version, "title" | "body">; next: Pick<Version, "title" | "body"> }) {
   const title = (): Stretch[] => wordDiff(props.old.title, props.next.title);
-  const page = (): Stretch[] => wordDiff(props.old.body ?? "", props.next.body ?? "");
+  const page = (): Stretch[] => wordDiff(unmarked(props.old.body ?? ""), unmarked(props.next.body ?? ""));
   const seen = (s: Stretch) => "same" in s || s.parts.some((p) => p.op !== "same" && p.text.trim());
   const spacing = () => title().length === 0 && page().length > 0 && !page().some((s) => "parts" in s && seen(s));
   return (
@@ -74,7 +81,7 @@ export function Changes(props: { old: Pick<Version, "title" | "body">; next: Pic
         <Changed stretch={title()[0]} class="text-title font-semibold leading-[1.3]" />
       </If>
       <If when={title().length === 0 && page().length === 0}>
-        <Note>It says the same as the wording before it.</Note>
+        <Note>{(props.old.body ?? "") === (props.next.body ?? "") ? "It says the same as the wording before it." : "It says the same as the wording before it. Only how it looks changed."}</Note>
       </If>
       <If when={spacing()}>
         <Note>Only the empty lines changed.</Note>
@@ -110,6 +117,8 @@ function Changed(props: { stretch: Stretch; class: string }) {
 export function Wording(props: {
   idea: Idea;
   id: string;
+  /** Opened to see what it changed, from the line on the page. */
+  changes?: boolean;
   /** The person has words of their own on the page that are not saved yet. */
   writing: boolean;
   onBack: (idea: Idea) => void;
@@ -117,7 +126,7 @@ export function Wording(props: {
   onDelete: () => void;
 }) {
   const { found: wording, note } = once(() => getVersion(props.idea.id, props.id));
-  const changed = signal(false);
+  const changed = signal(untracked(() => props.changes === true));
   const before = signal<Version | null | undefined>(undefined);
   const busy = signal(false);
   const said = signal("");
@@ -176,14 +185,16 @@ export function Wording(props: {
         <If when={changed() && before() === null}>
           <Note class={PROSE}>The wording before it is deleted, so what changed can't be shown.</Note>
         </If>
-        <Button testID="wording-delete" action="delete-wording" variant="ghost" size={size()} class="self-start -ml-3 max-wide:-ml-4" label="Delete this wording" onPress={props.onDelete} />
+        <If when={!props.changes}>
+          <Button testID="wording-delete" action="delete-wording" variant="ghost" size={size()} class="self-start -ml-3 max-wide:-ml-4" label="Delete this wording" onPress={props.onDelete} />
+        </If>
       </If>
     </PaneBody>
   );
 }
 
 /** Under the page while its newest words are Teumi's, and after an undo: what changed, and a way back. */
-export function LastChange(props: { idea: Idea; onOpen: (version: string) => void; onBack: (idea: Idea) => void }) {
+export function LastChange(props: { idea: Idea; onOpen: (version: string) => void; onChanges: (version: string) => void; onBack: (idea: Idea) => void }) {
   /** The version an undo made, while it is what the page says. */
   const made = signal(0);
   const busy = signal(false);
@@ -219,7 +230,7 @@ export function LastChange(props: { idea: Idea; onOpen: (version: string) => voi
           {/* On a phone both under the line, their words in line with it. */}
           <View class="flex-row items-center gap-x-2 max-wide:-ml-4">
             <If when={!undone()}>
-              <Button testID="last-change-open" action="see-change" variant="ghost" size={size()} label="See what changed" onPress={() => props.onOpen(props.idea.version_id)} />
+              <Button testID="last-change-open" action="see-change" variant="ghost" size={size()} label="See what changed" onPress={() => props.onChanges(props.idea.version_id)} />
             </If>
             <Button testID="last-change-undo" action="undo-change" variant="ghost" size={size()} label={undone() ? "Undo that" : "Undo"} accessibilityLabel={undone() ? "Bring the change back" : "Undo the last change"} disabled={busy()} onPress={() => void undo()} />
           </View>

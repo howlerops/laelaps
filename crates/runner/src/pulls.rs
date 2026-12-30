@@ -458,6 +458,7 @@ mod tests {
                 issue: None,
                 dir: repo.trim_start_matches("acme/").to_owned(),
                 work_branch: "sm/fix".to_owned(),
+                brief: None,
             })
             .collect();
         let task = TaskRef {
@@ -525,6 +526,7 @@ mod tests {
             issue: None,
             dir: "api".to_owned(),
             work_branch: "sm/fix".to_owned(),
+            brief: None,
         }];
         let task = TaskRef {
             thread_id: "th_1".to_owned(),
@@ -595,6 +597,7 @@ mod tests {
             issue: None,
             dir: "api".to_owned(),
             work_branch: "sm/fix".to_owned(),
+            brief: None,
         }];
         let task = TaskRef {
             thread_id: "th_1".to_owned(),
@@ -640,6 +643,7 @@ mod tests {
             issue: None,
             dir: "api".to_owned(),
             work_branch: "sm/fix".to_owned(),
+            brief: None,
         };
         let value =
             serde_json::to_value(pr_failed_event("th_1", Some("tk_1"), &plan, line, 0)).unwrap();

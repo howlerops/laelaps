@@ -52,6 +52,8 @@ export type StepInput = {
   runState?: string | null;
   /** When "Wake it again" was last pressed and taken, for cloud work: it has the usual time from then. */
   wokenAt?: number;
+  /** Its cloud copy was archived: nothing can run there any more. */
+  gone?: boolean;
   /** The runner's computer is online. */
   online: boolean;
   agent: string;
@@ -82,6 +84,13 @@ export function currentStep(input: StepInput): Step | null {
   const t = input.transcript;
   const task = t.task;
   if (!task) return null;
+  // Late from the start: no wait helps.
+  if (input.gone)
+    return step(input, "connecting", "Its copy is gone", time(t.items.filter((item) => item.kind === "user").at(-1)?.at, input.now), {
+      late: true,
+      lateText: "It was removed, so this can't go on there. Stop it, then start the task again in a new copy.",
+      retry: "stop",
+    });
   const agent = input.agent || "the agent";
   const items = t.items.filter((item) => item.taskId === task);
   const asked = items.find((item) => item.kind === "user");
@@ -96,7 +105,7 @@ export function currentStep(input: StepInput): Step | null {
       });
     if (!input.online)
       return step(input, "connecting", "Connecting to it", since, {
-        lateText: input.inCloud ? "Its copy is up but hasn't connected yet." : "Its computer isn't connected.",
+        lateText: input.inCloud ? "Its copy isn't answering." : "Its computer isn't connected.",
         retry: input.inCloud ? "wake" : undefined,
       });
     return step(input, "starting", `Starting ${agent}`, since, {

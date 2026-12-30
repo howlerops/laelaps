@@ -27,7 +27,7 @@ use hub::workspace_do::{
     StopResponse, TouchRequest, TouchResponse, WakeRequest, WakeResponse, WorkspaceControl,
     WorkspaceError,
 };
-use hub::workspaces::repos::{REPOS_ENV, work_branch};
+use hub::workspaces::repos::{REPOS_ENV, build_branch, parse_repos, plan, work_branch};
 use hub::workspaces::{Created, Limits};
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{Connection, params_from_iter};
@@ -588,6 +588,20 @@ fn repos_sharing_a_name_clone_into_owner_name_directories() {
 
 #[test]
 fn the_work_branch_is_sm_and_a_slug_of_the_workspace_name() {
+    // A build of an idea: nothing of the idea.
+    assert_eq!(build_branch(3, "ws_0A1b2c3d4e5f"), "sm/build-3-0a1b2c3d");
+    let chosen = parse_repos(Some(&json!([{ "repo": "acme/api" }]))).expect("repos");
+    let of =
+        |brief| plan(&chosen, "build a secret", "ws_0A1b2c3d4e5f", brief).expect("plan")[0].clone();
+    assert!(
+        !serde_json::to_string(&of(Some(3)))
+            .expect("json")
+            .contains("secret")
+    );
+    assert_eq!(of(Some(3)).brief, Some(3));
+    let other = serde_json::to_value(of(None)).expect("json");
+    assert_eq!(other["work_branch"], "sm/build-a-secret");
+    assert!(other.get("brief").is_none());
     assert_eq!(work_branch("Fix login", "ws_1"), "sm/fix-login");
     assert_eq!(
         work_branch("  My Feature: fix #12!! ", "ws_1"),

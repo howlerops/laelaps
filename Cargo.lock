@@ -201,6 +201,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
+name = "app-worker"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "worker",
+ "worker-macros",
+]
+
+[[package]]
 name = "approx"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -932,6 +941,18 @@ dependencies = [
  "rustc_version",
  "syn 2.0.119",
  "unicode-xid",
+]
+
+[[package]]
+name = "desk-worker"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "hub",
+ "serde_json",
+ "tower-service",
+ "worker",
+ "worker-macros",
 ]
 
 [[package]]

@@ -80,6 +80,12 @@ script_name = "sm-hub-flows"
 binding = "A2A"
 service = "sm-hub-a2a"
 
+# APP-003: the desk Worker (crates/desk-worker) has the apps that tasks built; the hub forwards their
+# routes through this binding, and asks it for the tool that shows one.
+[[services]]
+binding = "DESK"
+service = "laelaps-desk"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["TracerHub"]
@@ -254,6 +260,10 @@ script_name = "sm-hub-flows-production"
 [[env.production.services]]
 binding = "A2A"
 service = "sm-hub-a2a-production"
+
+[[env.production.services]]
+binding = "DESK"
+service = "laelaps-desk-production"
 
 [[env.production.migrations]]
 tag = "v1"

@@ -170,11 +170,33 @@ export async function refreshCloud(): Promise<void> {
 export const machineOf = (id: string) => machines().find((m) => m.machine_id === id);
 /** The hub enrols a workspace's machine as "sandbox ws_…": a name for the hub, not for a person. */
 const isCloud = (m: Pick<Machine, "name">) => /^sandbox ws_/.test(m.name);
+/** The hub's id for a cloud workspace's machine (`sandbox_machine_id`): it stays on its tasks after the
+ * workspace is archived and the machine is gone. */
+const CLOUD_ID = /^mch_ws_/;
 /** Whether a machine is a cloud workspace's. */
 export const isCloudId = (id: string) => {
   const m = machineOf(id);
-  return !!workspaceOf(id) || (!!m && isCloud(m));
+  return CLOUD_ID.test(id) || !!workspaceOf(id) || (!!m && isCloud(m));
 };
+const gone = signal<string[]>([]);
+const asked = new Set<string>();
+/** A task's cloud copy was archived: nothing it is sent can run any more. */
+export const isGone = (id: string) => gone().includes(id) && !workspaceOf(id);
+/** Finds out, once, whether a task's copy is gone. A copy is made before its task, so a list asked for
+ * after the task was seen has it; the one read before may only be too old for a new copy. */
+export async function lookForCopy(id: string): Promise<void> {
+  if (!CLOUD_ID.test(id) || workspaceOf(id) || asked.has(id)) return;
+  asked.add(id);
+  try {
+    const list = await listWorkspaces();
+    cloud.set(list);
+    if (!list.some((w) => w.machine_id === id)) gone.set([...gone(), id]);
+  } catch {
+    asked.delete(id);
+  }
+}
+/** A machine as far as it is known: null when the hub has none by that id, undefined until it was asked. */
+export const machineKnown = (id: string): Machine | null | undefined => machineOf(id) ?? (loaded() ? null : undefined);
 export const workspaceOf = (machineId: string) => cloud().find((w) => w.machine_id === machineId);
 /** Where a task works, for its row: the repo of cloud work, else the computer's name. */
 export const placeOf = (id: string) => {
@@ -184,6 +206,7 @@ export const placeOf = (id: string) => {
 /** What a person calls a machine: its own name, or its workspace's when it is a cloud one. */
 export const machineName = (id: string) => {
   const m = machineOf(id);
+  if (CLOUD_ID.test(id) && !workspaceOf(id)) return isGone(id) ? "A copy that is gone" : "Cloud";
   if (!m) return id;
   return isCloud(m) ? (workspaceOf(id)?.name ?? "Cloud") : m.name;
 };

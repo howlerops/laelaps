@@ -255,7 +255,8 @@ finishes successfully, that runner commits each repo whose tree changed as the a
 pull request per repo against the chosen branch, else the repo's default branch. A repo already
 with an open pull request for its work branch is only pushed; a repo with nothing ahead of its
 base gets none. When a run opens one and the task has more than one, every body names the task
-and links the others. The runner's `repos/prs.json` records each repo's result. The hub stores a
+and links the others. In a repo that GitHub doesn't call private, a build of an idea's brief gives
+its number alone in the commit's and the pull request's title, and not the agent's answer. The runner's `repos/prs.json` records each repo's result. The hub stores a
 link only when its repo is one of the workspace's repos (the workspace whose sandbox machine
 hosts the thread) and its url is exactly `https://github.com/<repo>/pull/<number>`; anything else
 is dropped. Each link is stored once (`task_links`, keyed by org, thread and url) and sends one
@@ -1040,7 +1041,9 @@ oh-my-pi and Teumi run Claude models on (M4-009d, below), and so never the Claud
   also has `dir`, the directory under `/workspace` it is cloned into (the repo's name, or
   `owner-name` when two chosen repos share a name), and `work_branch`, `sm/<slug>` with the slug
   from the workspace's name (lowercase `[a-z0-9-]`, at most 40; the workspace id when the name
-  gives none). Repos add `github.com` and `api.github.com` to `egress` (still at most 64). The
+  gives none). A workspace that builds an idea's brief (`build`, §5.21) has
+  `sm/build-<brief>-<piece of its id>` and the number in `brief`: a branch of a public repo can be
+  read by everybody, and an idea is private. Repos add `github.com` and `api.github.com` to `egress` (still at most 64). The
   runner gets the list as `SM_REPOS` at every start and wake, clones each repo not yet there
   (`git clone [--branch <branch>]`, then `git checkout -B <work_branch>`), leaves an existing
   clone as it is, and reads the issues into the first prompt. A clone that fails is reported
@@ -1690,7 +1693,8 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
     "Sketch" and "Type nothing private": in Safari and Firefox a page that is out to do harm can still
     pass on what is typed into it (`crates/sketch-worker/src/lib.rs` says how).
 - **Builds** (APP-001): `{number, version, title, sketch, by, created_at_ms, repos, workspace_id,
-  thread_id, pulls: [{repo, number, url}]}`. A brief is one version of the page and one version of a
+  thread_id, pulls: [{repo, number, url}], app}`; `app` is the newest app its task showed (§5.22), or
+  `null`. A brief is one version of the page and one version of a
   sketch; neither ever changes under it. `sketch` in the body is a sketch's id, `null` for none, and
   the newest one when it is left out. The answer to the `POST` is `{number, version, title, sketch,
   prompt, files: [{name, mime_type, text}]}`: the client uploads the files (§5.3) and starts the task
@@ -1705,6 +1709,30 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
   `idea.restore` and `idea.purge`, without the words and without a link's address; the cron's own step
   is not audited. What an agent did is under its person, with the task as
   the request and no device.
+
+### 5.22 Apps
+
+The web app a cloud task built, before anything goes live (APP-003). Its agent calls the tool `app_show`
+(`{folder, title?}`, on the fleet server of a task that runs in a cloud workspace and is about no idea),
+and the hub keeps a copy of the folder's files as they are at that moment: a view. Served by the desk
+Worker (`crates/desk-worker`), forwarded by the hub.
+
+| Route | Answer |
+| ----- | ------ |
+| `GET /v1/threads/{thread_id}/apps` | viewer; `{apps}`, newest first: `{id, number, title, files, bytes, commit, changed, by, created_at_ms}` |
+| `POST /v1/apps/{id}/open` | viewer; 201 `{url}`: opens it once, within two minutes, in the browser it is opened in; `409 no_app_address` when the hub has no address for apps |
+
+- **What a view is.** Plain web files with an `index.html` at the top: at most 300 files and 12 MB. Names
+  that start with a dot, `node_modules` and links are left out. A file that is a key by its name, or has
+  a key or a token written in it, refuses the whole call. `commit` is the one the folder was at, `changed`
+  whether the repo had changes on top. A task keeps its ten newest; deleting the task deletes them.
+- **Who opens it.** Only people signed in to this hub, of the org. The `url` is worth nothing after it was
+  used: it leaves a cookie in that browser, for that view alone, for 12 hours. It ends sooner when the
+  person signs out where they pressed, or leaves the org. The address in the browser opens nothing
+  anywhere else.
+- **Where.** On the app Worker's own address (`APP_URL`, `crates/app-worker`), never one under the hub's,
+  since it is code nobody has read. It runs in a frame without an origin: it reads and calls its own
+  files and nothing else, and what it stores is gone when it is closed. Nothing of it runs on a server.
 
 ## 6. Who emits what
 

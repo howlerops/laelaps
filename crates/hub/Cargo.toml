@@ -243,3 +243,7 @@ required-features = ["live"]
 [[test]]
 name = "ideas"
 required-features = ["live"]
+
+[[test]]
+name = "apps"
+required-features = ["live"]

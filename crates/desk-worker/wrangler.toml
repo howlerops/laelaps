@@ -1,0 +1,64 @@
+# The laelaps-desk Worker (APP-003, src/lib.rs): the apps that cloud tasks built. No public URL: the hub
+# (binding DESK) and the app Worker (crates/app-worker) are its only callers. docs/ops/hub.md, "Apps".
+# scripts/hub-test.sh runs it in the hub's `wrangler dev` session.
+name = "laelaps-desk"
+main = "build/index.js"
+compatibility_date = "2026-10-01"
+workers_dev = false
+preview_urls = false
+
+[vars]
+# Where an app opens: the app Worker (crates/app-worker); a local run has its own.
+APP_URL = "http://localhost:8798"
+
+[build]
+# The same steps as the hub's [build].
+cwd = "../desk-worker"
+command = "env ${HUB_WASM_TARGET_DIR:+CARGO_TARGET_DIR=$HUB_WASM_TARGET_DIR} worker-build --profile wasm-release && ${HUB_STRIP_BIN:-${CARGO_TARGET_DIR:-../../target}/debug/cli} wasm strip-names build/index_bg.wasm"
+
+# The workspace an app is read out of.
+[[durable_objects.bindings]]
+name = "WORKSPACE"
+class_name = "WorkspaceDO"
+script_name = "sm-workspace"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "sm-hub"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "../hub/migrations"
+
+# The files of the apps, in the hub's attachment bucket, under apps/.
+[[r2_buckets]]
+binding = "BLOBS"
+bucket_name = "sm-blobs"
+
+# ---- Production --------------------------------------------------------------------------------
+
+# Deployed by .github/workflows/deploy-hub.yml before the hub, which binds it.
+[env.production]
+name = "laelaps-desk-production"
+workers_dev = false
+preview_urls = false
+build = { cwd = "../desk-worker", command = "env ${HUB_WASM_TARGET_DIR:+CARGO_TARGET_DIR=$HUB_WASM_TARGET_DIR} worker-build --profile wasm-release && ${HUB_STRIP_BIN:-${CARGO_TARGET_DIR:-../../target}/debug/cli} wasm strip-names build/index_bg.wasm" }
+
+[env.production.vars]
+# The app Worker's own address, never one under the app's domain. Without it no task has the tool that
+# shows an app, and none can be opened.
+APP_URL = "https://laelaps-app.jacobbeck-dev.workers.dev"
+
+[[env.production.durable_objects.bindings]]
+name = "WORKSPACE"
+class_name = "WorkspaceDO"
+script_name = "sm-workspace"
+
+[[env.production.d1_databases]]
+binding = "DB"
+database_name = "sm-hub"
+database_id = "6b65194f-4317-471b-a718-f89d8fdcfbeb"
+migrations_dir = "../hub/migrations"
+
+# The files of the apps, in the hub's attachment bucket, under apps/.
+[[env.production.r2_buckets]]
+binding = "BLOBS"
+bucket_name = "sm-hub-blobs"

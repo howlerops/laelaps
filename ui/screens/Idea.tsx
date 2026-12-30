@@ -47,9 +47,10 @@ import {
 } from "../ideas";
 import { backFromIdea, type Detours as DetoursOf, detourFailure, goOff, ideaOfLink, listDetours, NONE, titleFrom } from "../detours";
 import { stopHearing } from "../moments";
-import { go } from "../store";
+import { type Build, listBuilds } from "../builds";
+import { go, isAdmin } from "../store";
 import { uploadsOf } from "../ideaFiles";
-import { type Next, nextOf } from "../next";
+import { type Next, nextOf, type Step } from "../next";
 import { AddTo } from "./AddTo";
 import { Ask, type Hand, handed, sendQuestion } from "./Ask";
 import { asideBox, BringBack, Detours, WentOff } from "./Detours";
@@ -59,6 +60,7 @@ import { NextStep } from "./NextStep";
 import { RecordBar } from "./Recorder";
 import { recordings, Recordings } from "./Recordings";
 import { Sketches } from "./Sketches";
+import { build, Builds } from "./Build";
 import { Landing, TalkButton } from "./Talk";
 import { Underway } from "./Underway";
 import { LastChange, Wording, Wordings } from "./Wordings";
@@ -72,7 +74,7 @@ const ITEM = "h-9 flex-row items-center rounded-md px-3 text-body text-popover-f
 const POPUP = "min-w-52 rounded-lg border border-border bg-popover p-1 shadow-[0_8px_24px_rgb(0_0_0/0.35)]";
 
 /** What the page shows: the idea, a talk being read or pasted, the earlier wordings, one of them, or what of a detour goes back. */
-type At = { name: "page" } | { name: "paste" } | { name: "talk"; id: string } | { name: "wordings" } | { name: "wording"; id: string } | { name: "back" } | { name: "ask" };
+type At = { name: "page" } | { name: "paste" } | { name: "talk"; id: string } | { name: "wordings" } | { name: "wording"; id: string; changes?: true } | { name: "back" } | { name: "ask" };
 /** What a dialog asks before it deletes for good. */
 type Asking = { title: string; text: string; run: () => Promise<unknown>; then: () => void };
 
@@ -130,17 +132,20 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
 
   const thoughts = signal<Thought[]>([]);
   const sketches = signal<Sketch[]>([]);
+  const builds = signal<Build[]>([]);
   const detours = signal<DetoursOf>(NONE);
   const readTalks = async () => {
-    const [found, split, drawn, off] = await Promise.all([
+    const [found, split, drawn, off, built] = await Promise.all([
       listTalks(props.id),
       listThoughts(props.id),
       listSketches(props.id).catch(() => untracked(sketches)),
       listDetours(props.id).catch(() => untracked(detours)),
+      listBuilds(props.id).catch(() => untracked(builds)),
     ]);
     if (!alive) return;
     if (JSON.stringify(off) !== JSON.stringify(untracked(detours))) detours.set(off);
     if (JSON.stringify(drawn) !== JSON.stringify(untracked(sketches))) sketches.set(drawn);
+    if (JSON.stringify(built) !== JSON.stringify(untracked(builds))) builds.set(built);
     talks.set(found);
     if (JSON.stringify(split) !== JSON.stringify(untracked(thoughts))) thoughts.set(split);
   };
@@ -153,7 +158,7 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
   /** The talks were read, or can't be: before that nobody knows what comes next. */
   const looked = signal(false);
   /** What Teumi offers next, from what is on the page. */
-  const next = (): Next | null => (!looked() ? null : nextOf({ body: idea()?.body ?? "", talks: talks(), thoughts: thoughts().length, sketches: sketches().length, detours: detours().detours.length }));
+  const next = (): Next | null => (!looked() ? null : nextOf({ body: idea()?.body ?? "", talks: talks(), thoughts: thoughts().length, sketches: sketches().length, detours: detours().detours.length, builds: isAdmin() ? builds().length : null }));
   /** Teumi and this person have a conversation about it: on a phone the page then leads back to that. */
   const begun = signal<boolean | null>(null);
   effect(() => {
@@ -163,7 +168,8 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
   /** A file is held over the page. */
   const over = signal(false);
   /** Hands something to the conversation, beside the page or on its own screen. */
-  const hand = (what: Hand) => {
+  const hand = (what: Step["hand"]) => {
+    if ("build" in what) return void build(props.id);
     handed.set({ ...what, idea: props.id });
     if (!roomForPanel()) open({ name: "ask" });
   };
@@ -363,7 +369,7 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
   const back = () => {
     const here = at();
     if (here.name === "page") go(untracked(backFromIdea));
-    else open(here.name === "wording" ? { name: "wordings" } : { name: "page" });
+    else open(here.name === "wording" && !here.changes ? { name: "wordings" } : { name: "page" });
   };
   // A detour is on the page of its idea, so that is where back goes.
   effect(() => {
@@ -478,6 +484,10 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
     const here = at();
     return "id" in here ? here.id : "";
   };
+  const seesChanges = () => {
+    const here = at();
+    return here.name === "wording" && here.changes === true;
+  };
   /** The conversation is beside the page where there is room, and then never in its place. */
   const view = () => (at().name === "ask" && roomForPanel() ? "page" : at().name);
   /** A started idea with nothing but its first words: the conversation has the screen. */
@@ -499,7 +509,7 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
     if (here.name === "paste") return "Paste notes or a transcript";
     if (here.name === "talk") return talks().find((t) => t.id === here.id)?.title ?? "Notes";
     if (here.name === "wordings") return "Earlier wordings";
-    if (here.name === "wording") return "An earlier wording";
+    if (here.name === "wording") return here.changes ? "What changed" : "An earlier wording";
     if (here.name === "back") return "Bring back";
     if (here.name === "ask") return "Ask Teumi";
     return idea()?.title ?? (gone() ? "Idea" : "Loading…");
@@ -604,7 +614,7 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
             <Wordings idea={idea()!} onOpen={(id) => open({ name: "wording", id })} />
           </If>
           <If when={!!idea() && view() === "wording"}>
-            <Wording idea={idea()!} id={shown()} writing={!!draft()} onBack={wentBack} onDelete={() => askWording(shown())} />
+            <Wording idea={idea()!} id={shown()} changes={seesChanges()} writing={!!draft()} onBack={wentBack} onDelete={() => askWording(shown())} />
           </If>
           <If when={!!idea() && view() === "back" && !!detours().of}>
             <BringBack idea={untracked(idea)!} of={detours().of!} />
@@ -624,7 +634,7 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
                 <Writer draft={draft()!} newer={newer()} note={note()} busy={busy()} onChange={change} onSave={() => void save()} onCancel={cancel} />
               </If>
               <If when={mode() === "read"}>
-                <LastChange idea={idea()!} onOpen={(id) => open({ name: "wording", id })} onBack={undone} />
+                <LastChange idea={idea()!} onOpen={(id) => open({ name: "wording", id })} onChanges={(id) => open({ name: "wording", id, changes: true })} onBack={undone} />
                 <Page idea={idea()!} note={note()} onWrite={write} onShow={sketches().length === 0 && looked() && !phoneNext()?.steps.some((s) => s.id === "show-me") ? () => hand({ say: "Show me" }) : undefined} />
                 {/* Beside the page the conversation says this itself. */}
                 <If when={!!phoneNext()}>
@@ -632,6 +642,7 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
                 </If>
               </If>
               <Sketches idea={props.id} sketches={sketches()} onShow={() => hand({ say: "Show me" })} onChanged={() => void readTalks().catch(() => {})} onDelete={askSketch} />
+              <Builds idea={props.id} builds={builds()} />
               <Thoughts idea={props.id} thoughts={thoughts()} onAsk={(t) => hand({ about: t.words.replace(/\s+/g, " ") })} onOff={(t) => void goOffOn(t)} onOpen={(t) => open({ name: "talk", id: t.talk_id })} onDelete={askThought} />
               <Detours idea={props.id} detours={detours().detours} starting={beside()} onStarting={(is) => beside.set(is)} />
               <Talks idea={props.id} talks={talks()} onOpen={(id) => open({ name: "talk", id })} />
@@ -695,7 +706,7 @@ function Page(props: { idea: IdeaRow; note: string; onWrite: () => void; /** Whi
 }
 
 /** Where the conversation is a screen of its own, the page itself says what comes next, until there is one. */
-function PhoneNext(props: { next: Next; onPick: (hand: Hand) => void }) {
+function PhoneNext(props: { next: Next; onPick: (hand: Step["hand"]) => void }) {
   return (
     <View class="rounded-md bg-card p-4">
       <NextStep next={props.next} onPick={props.onPick} />
