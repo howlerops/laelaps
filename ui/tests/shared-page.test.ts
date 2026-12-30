@@ -187,8 +187,9 @@ const random = (seed: number) => () => {
   return (seed >>> 0) / 2 ** 32;
 };
 
-test("a box that is behind, or ahead, of the page ends with the same words, and loses nobody's", () => {
-  for (let round = 0; round < 400; round++) {
+// Four hundred rounds, in four tests: one test has two seconds, and a busy machine needs more for them all.
+for (const from of [0, 100, 200, 300]) test(`a box that is behind, or ahead, of the page ends with the same words, and loses nobody's (rounds ${from + 1} to ${from + 100})`, () => {
+  for (let round = from; round < from + 100; round++) {
     const chance = random((round + 1) * 7919);
     const pick = (n: number) => Math.floor(chance() * n);
     const start = "Soup.\nBread.\n\nTea.";
