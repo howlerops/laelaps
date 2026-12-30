@@ -42,6 +42,8 @@ export const route = signal<Route>(HOME);
 
 /** Whether the person may make and start cloud work (the hub checks it again). */
 export const isAdmin = () => ["admin", "owner"].includes(session()?.role ?? "");
+/** The org's owner: everything runs on their account, so they may delete anyone's copy (Dec 30). */
+export const isOrgOwner = () => session()?.role === "owner";
 
 /** What became of the last answer to an approval; kept after the approval leaves the list. */
 export const answered = signal("");

@@ -912,10 +912,47 @@ where
     W: WorkspaceControl,
 {
     caller.require(Role::Admin)?;
-    row(db, &caller.org_id, workspace_id).await?;
+    let found = row(db, &caller.org_id, workspace_id).await?;
+    let already = found.get("status").and_then(Value::as_str) == Some("archived");
+    if archive && !already {
+        // Deleting it deletes its files and the sign-ins saved in it for good, so only the person
+        // whose workspace it is may do that (as only they may start it, #222), and the org owner:
+        // every workspace runs on the org owner's account, so they can remove one that costs them.
+        // One with nobody on record is the org owner's. Other admins get 403.
+        let owner = found.get("owner_user_id").and_then(Value::as_str);
+        if !crate::machines::owner::is_theirs(caller, owner) && caller.role != Role::Owner {
+            return Err(ApiError::new(
+                403,
+                "forbidden",
+                "only the workspace's owner may delete it: its files and saved sign-ins go for good",
+            ));
+        }
+    }
     let stopped = stop_runner(db, machines, workspace, caller, workspace_id, request_id).await?;
     set_run_state(db, workspace_id, "stopped").await?;
-    if archive {
+    // Dec 30 (Jacob: "Delete backups too"): deleting it deletes its sleep backups and its
+    // checkpoints first; if that fails it is not archived, so a second try finishes it. One
+    // archived before this keeps what it has.
+    if archive && !already {
+        let gone =
+            crate::checkpoints::backup::forget_all(db, workspace, &caller.org_id, workspace_id)
+                .await?;
+        audit::record(
+            db,
+            &Event::by(
+                caller,
+                "workspace.archive",
+                "workspace",
+                workspace_id,
+                request_id,
+                json!({
+                    "owner_user_id": found.get("owner_user_id").cloned().unwrap_or(Value::Null),
+                    "backups_deleted": gone.deleted,
+                    "backups_waiting": gone.waiting,
+                }),
+            ),
+        )
+        .await?;
         db.execute(
             "UPDATE workspaces SET status = 'archived', \
              archived_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?",

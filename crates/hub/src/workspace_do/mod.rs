@@ -520,6 +520,25 @@ pub struct DeleteBackupResponse {
     pub id: String,
 }
 
+/// `ForgetRequest` (Dec 30): the workspace is deleted. `also` are the hub's checkpoint backups of
+/// it, deleted with its own sleep backups. At most [`FORGET_BATCH`] a call.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ForgetRequest {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<BackupHandle>,
+}
+
+/// The most backups one `forget` call takes in `also`.
+pub const FORGET_BATCH: usize = 200;
+
+/// `ForgetResponse`: the backups deleted now, and those that wait (lent to a copy a moment ago,
+/// or a delete that failed, which the DO tries again on its own).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForgetResponse {
+    pub deleted: u32,
+    pub waiting: u32,
+}
+
 /// `ExecRequest`: `cmd` is argv, not a shell line.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ExecRequest {
@@ -673,6 +692,21 @@ pub trait WorkspaceControl {
             Err(WorkspaceError::new(
                 ErrorCode::Internal,
                 "this workspace control cannot delete backups",
+            ))
+        }
+    }
+
+    /// `forget` (Dec 30): the workspace is deleted, with its backups. A control that does not
+    /// implement it refuses with `internal`, so the workspace is not archived with them left.
+    fn forget(
+        &self,
+        req: ForgetRequest,
+    ) -> impl Future<Output = Result<ForgetResponse, WorkspaceError>> {
+        let _ = req;
+        async {
+            Err(WorkspaceError::new(
+                ErrorCode::Internal,
+                "this workspace control cannot delete a workspace's backups",
             ))
         }
     }

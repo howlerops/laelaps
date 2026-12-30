@@ -10,11 +10,11 @@ use worker::{Env, Headers, Method, Request, RequestInit};
 
 use super::{
     BackupRequest, BackupResponse, DeleteBackupRequest, DeleteBackupResponse, ErrorCode,
-    ExecRequest, ExecResponse, PreviewRequest, PreviewResponse, RestoreBackupRequest,
-    RestoreBackupResponse, RestoreRequest, RestoreResponse, SnapshotRequest, SnapshotResponse,
-    StartRequest, StartResponse, StatusRequest, StatusResponse, StopRequest, StopResponse,
-    TouchRequest, TouchResponse, WakeRequest, WakeResponse, WorkspaceControl, WorkspaceError,
-    decode_response,
+    ExecRequest, ExecResponse, ForgetRequest, ForgetResponse, PreviewRequest, PreviewResponse,
+    RestoreBackupRequest, RestoreBackupResponse, RestoreRequest, RestoreResponse, SnapshotRequest,
+    SnapshotResponse, StartRequest, StartResponse, StatusRequest, StatusResponse, StopRequest,
+    StopResponse, TouchRequest, TouchResponse, WakeRequest, WakeResponse, WorkspaceControl,
+    WorkspaceError, decode_response,
 };
 
 /// The binding name in `crates/hub/wrangler.toml`.
@@ -130,6 +130,10 @@ impl WorkspaceControl for WorkspaceDoBinding<'_> {
         req: DeleteBackupRequest,
     ) -> Result<DeleteBackupResponse, WorkspaceError> {
         self.call("deleteBackup", &req).await
+    }
+
+    async fn forget(&self, req: ForgetRequest) -> Result<ForgetResponse, WorkspaceError> {
+        self.call("forget", &req).await
     }
 
     async fn preview(&self, req: PreviewRequest) -> Result<PreviewResponse, WorkspaceError> {

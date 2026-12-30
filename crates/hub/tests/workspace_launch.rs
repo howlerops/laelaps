@@ -296,6 +296,12 @@ impl WorkspaceControl for Workspace {
     ) -> Result<hub::workspace_do::PreviewResponse, hub::workspace_do::WorkspaceError> {
         self.inner.preview(req).await
     }
+    async fn forget(
+        &self,
+        req: hub::workspace_do::ForgetRequest,
+    ) -> Result<hub::workspace_do::ForgetResponse, hub::workspace_do::WorkspaceError> {
+        self.inner.forget(req).await
+    }
 }
 
 fn workspace() -> Workspace {
