@@ -475,7 +475,7 @@ export function Context() {
       </Dialog>
       <Dialog open={!!erasing()} onClose={() => erasing.set(null)} title="Delete this for good?" testID="erase-dialog">
         <Body>{erasing()?.title ?? ""}</Body>
-        <Note>Its words and every earlier wording go, and nobody can bring them back here. A task that already read it may still know them. To keep it readable, retire it instead.</Note>
+        <Note>Its words and every earlier wording go, and nobody can bring them back here. A task that already read it may still know them, and our backups hold them for up to 8 weeks. To keep it readable, retire it instead.</Note>
         <ButtonRow class="justify-end">
           <Button testID="erase-cancel" label="Cancel" onPress={() => erasing.set(null)} />
           <Button testID="erase-confirm" variant="destructive" label="Delete" onPress={() => void leave(erasing()!, true)} />
