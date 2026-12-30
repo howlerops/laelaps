@@ -57,6 +57,7 @@ pub mod readings_net;
 mod readings_tests;
 #[cfg(target_arch = "wasm32")]
 pub mod routes;
+pub mod sketch_passes;
 #[cfg(target_arch = "wasm32")]
 pub mod sketch_routes;
 pub mod sketches;

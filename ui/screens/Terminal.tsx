@@ -390,7 +390,7 @@ export function Terminal(props: { id: string; program: TerminalProgram; back?: S
     <View testID={`terminal-page-${props.program}`} class="flex-1">
       <PaneHeader
         title={(props.back ? SIGNIN_TITLE[props.program] : undefined) ?? TITLE[props.program]}
-        subtitle={props.back ? "Your computer" : name() || "In this copy"}
+        subtitle={!props.back ? name() || "In this copy" : typeof props.back === "object" && "thread" in props.back ? "This task's copy" : "Your computer"}
         onBack={leave}
         status={
           <>

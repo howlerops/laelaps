@@ -5,7 +5,7 @@ import { Button } from "../components";
 import type { Step } from "../progress";
 import { GettingReady, StepLine } from "../screens/Session";
 
-const step = (key: Step["key"], late = false): Step => ({ key, text: `The step ${key}`, since: 0, limitMs: 30_000, late, lateText: "It is late.", retry: "wake" });
+const step = (key: Step["key"], late = false): Step => ({ key, text: `The step ${key}`, since: 0, limitMs: 30_000, late, lateText: "It is late.", retry: "wake", signin: key === "starting" });
 
 function Alone() {
   const shown = signal<Step | null>(null);
@@ -26,7 +26,7 @@ function Alone() {
         })}
       </View>
       <If when={shown()}>
-        <StepLine step={shown()!} now={5000} live={live()} busy={false} note={note()} onRetry={() => note.set("It couldn't be woken.")} />
+        <StepLine step={shown()!} now={5000} live={live()} busy={false} note={note()} onRetry={() => note.set("It couldn't be woken.")} onSignin={() => note.set("The sign-in page.")} />
       </If>
       <If when={ready() > 0}>
         <GettingReady awake={ready() > 1} connected={ready() > 2} agent="Teumi" />
