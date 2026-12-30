@@ -285,7 +285,7 @@ export type WorkspaceBody = {
   repos?: { repo: string; branch?: string; issue?: number }[];
   github?: "github_app";
   /** `files`: the parts `POST /v1/attachments` answered (M7-019). */
-  task?: { prompt: string; agent?: AgentId; files?: FilePart[] };
+  task?: { prompt: string; agent?: AgentId; files?: FilePart[]; /** The model it starts with (APP-007). */ model?: string };
   login_from?: string;
   /** Another workspace of the caller's: this one starts with its files and kept tools (M4-013a). */
   fork_from?: string;
@@ -297,7 +297,7 @@ export type WorkspaceBody = {
   build?: BuildOf;
 };
 /** A brief: which idea's, and its number there. */
-export type BuildOf = { idea: string; number: number };
+export type BuildOf = { idea: string; number: number; /** What the app is called; only the screens use it. */ title?: string; /** The Claude model it was asked to be built with. */ model?: string };
 /** A credential binding (`PUT /v1/workspaces/{id}/credentials/{binding}`'s body): the host and
  * paths the outbound handler sets `header` on, from `source`. Never a value. */
 export type CredentialBinding = { host: string; paths: string[]; header: string; source: string };
@@ -344,7 +344,7 @@ export function readDraft(raw: string | null, now: number): WorkspaceForm | null
     });
     const agent = AGENTS.find((a) => a.id === f.agent)?.id ?? "";
     const of = f.build && typeof f.build === "object" ? (f.build as Partial<BuildOf>) : {};
-    const build = typeof of.idea === "string" && typeof of.number === "number" ? { idea: of.idea.slice(0, 100), number: of.number } : null;
+    const build = typeof of.idea === "string" && typeof of.number === "number" ? { idea: of.idea.slice(0, 100), number: of.number, ...(of.title ? { title: text(of.title, 200) } : {}), ...(of.model ? { model: text(of.model, 128) } : {}) } : null;
     const files = (Array.isArray(f.files) ? (f.files as Partial<FilePart>[]) : []).slice(0, 10).filter((p): p is FilePart => p?.type === "file" && typeof p.name === "string" && typeof p.url === "string");
     return { name: text(f.name, 200), repos, prompt: text(f.prompt, 40_000), loginFrom: text(f.loginFrom, 100), agent, ...(f.claudeKey === true ? { claudeKey: true } : {}), ...(files.length > 0 ? { files } : {}), ...(text(f.forkFrom, 100) ? { forkFrom: text(f.forkFrom, 100) } : {}), ...(build ? { build } : {}) };
   } catch {
@@ -478,7 +478,10 @@ export function workspaceBody(form: WorkspaceForm): { body: WorkspaceBody } | { 
   else if (form.loginFrom) body.login_from = form.loginFrom;
   if (form.noCredentialCheck) body.credential_check = false;
   if (form.forkFrom) body.fork_from = form.forkFrom;
-  if (form.build) body.build = form.build;
+  if (form.build) {
+    body.build = { idea: form.build.idea, number: form.build.number };
+    if (body.task && form.build.model) body.task.model = form.build.model;
+  }
   return { body };
 }
 

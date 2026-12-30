@@ -327,14 +327,25 @@ fn scrub_word(word: &str) -> String {
 }
 
 /// A run of 32 or more letters, digits, `_` or `-` with both letters and digits: an opaque
-/// token or key, whatever its prefix.
+/// token or key, whatever its prefix. Dec 30: unless it is words joined by `-` or `_`, each all
+/// letters or all digits, like the branch `laelaps-no-such-branch-1798647708` ([`mixes_in_a_part`]).
 fn long_opaque(word: &str) -> bool {
     word.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
         .any(|run| {
             run.len() >= 32
                 && run.chars().any(|c| c.is_ascii_digit())
                 && run.chars().any(|c| c.is_ascii_alphabetic())
+                && mixes_in_a_part(run)
         })
+}
+
+/// Whether some part of `run` between separators (`-`, `_`, `.`, `/`, `+`) holds both letters and
+/// digits. A key or token, random or hex, nearly always does; a name made of words and numbers
+/// (a branch, a file, a package and its version) does not, so it is left as it is.
+pub(crate) fn mixes_in_a_part(run: &str) -> bool {
+    run.split(['-', '_', '.', '/', '+']).any(|part| {
+        part.chars().any(|c| c.is_ascii_digit()) && part.chars().any(|c| c.is_ascii_alphabetic())
+    })
 }
 
 fn dir_args(dest: &Path, rest: &[&str]) -> Vec<String> {
@@ -393,7 +404,8 @@ pub const PLAIN_TITLE: &str = "Changes from a Laelaps task";
 
 /// The title (Dec 29): the task's own title; else the first line of the agent's answer when it
 /// is short and plain; else, in a private repo, the first line of the ask, cut at a word; else a
-/// plain one. Never a branch name or an id. Credentials are scrubbed, an `@name` pings nobody and
+/// plain one. A build of an idea in a private repo is what was asked for, `Build "…" from brief 1`, whatever
+/// the agent said last (APP-007). Never a branch name or an id. Credentials are scrubbed, an `@name` pings nobody and
 /// `Fixes #12` closes nothing. In a repo that is not known to be private, a build of an idea gives its
 /// brief's number alone (APP-001).
 pub fn title_for(task: &TaskRef, plan: &RepoPlan, private: bool) -> String {
@@ -409,7 +421,8 @@ pub fn title_for(task: &TaskRef, plan: &RepoPlan, private: bool) -> String {
     if let Some(t) = given {
         return harmless(&clip(t, TITLE_MAX_CHARS));
     }
-    let answer = task.answer.as_deref().and_then(first_plain_line);
+    let answer = task.answer.as_deref().filter(|_| plan.brief.is_none());
+    let answer = answer.and_then(first_plain_line);
     if let Some(line) = answer.filter(|l| l.chars().count() <= SHORT_TITLE_CHARS) {
         return harmless(&line);
     }

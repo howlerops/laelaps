@@ -126,6 +126,9 @@ pub struct Task {
     pub agent: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<String>,
+    /// The model it starts with, by the agent's own name for it (APP-007).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 /// Whether `part` is a file part (`ContentPart::File`) as the Thread DO reads it, so that a bad one
@@ -148,7 +151,7 @@ fn is_file_part(part: &Value) -> bool {
             .is_none_or(|hash| hash.is_string() || hash.is_null())
 }
 
-/// Reads `task`: `{prompt, files?, title?, agent?, permission_mode?}`; missing or `null` is none.
+/// Reads `task`: `{prompt, files?, title?, agent?, permission_mode?, model?}`; missing or `null` is none.
 /// The prompt is 1 to [`PROMPT_MAX_BYTES`] bytes and not blank, the files at most [`FILES_MAX`]
 /// file parts, the title 1 to `MAX_TITLE_CHARS` characters as a thread's, the agent a harness id
 /// (default [`DEFAULT_AGENT`]) and the mode one of [`PERMISSION_MODES`]. `400` otherwise.
@@ -224,12 +227,22 @@ pub fn parse_task_for(
             ));
         }
     };
+    let model = match field("model")? {
+        None => None,
+        Some(model) if is_valid_id(model) => Some(model.to_owned()),
+        Some(_) => {
+            return Err(ApiError::invalid_request(
+                "task.model must be 1-128 characters of [A-Za-z0-9_:.-]",
+            ));
+        }
+    };
     Ok(Some(Task {
         prompt: prompt.to_owned(),
         files,
         title,
         agent: agent.to_owned(),
         permission_mode,
+        model,
     }))
 }
 
@@ -309,6 +322,9 @@ pub fn thread_body(task: &Task, machine_id: &str, task_id: &str, path: &str) -> 
     }
     if let Some(mode) = &task.permission_mode {
         body["permission_mode"] = json!(mode);
+    }
+    if let Some(model) = &task.model {
+        body["model"] = json!(model);
     }
     body
 }
@@ -463,6 +479,15 @@ mod tests {
         assert_eq!(task.agent, DEFAULT_AGENT);
         assert_eq!(task.title.as_deref(), Some("Fix"));
         assert_eq!(task.permission_mode, None);
+        assert_eq!(task.model, None);
+        assert!(thread_body(&task, "mch_1", "tk_1", WORKSPACE_PATH)["model"].is_null());
+        let task = parse_task(Some(
+            &json!({ "prompt": "p", "model": "claude-sonnet-5-6" }),
+        ))
+        .unwrap()
+        .unwrap();
+        let body = thread_body(&task, "mch_1", "tk_1", WORKSPACE_PATH);
+        assert_eq!(body["model"], "claude-sonnet-5-6");
     }
 
     fn photo() -> Value {
@@ -512,6 +537,8 @@ mod tests {
             json!({ "prompt": "p", "agent": "" }),
             json!({ "prompt": "p", "agent": "bad agent" }),
             json!({ "prompt": "p", "permission_mode": "yolo" }),
+            json!({ "prompt": "p", "model": "" }),
+            json!({ "prompt": "p", "model": "the best one" }),
             json!({ "prompt": "p", "title": "" }),
             json!({ "prompt": "p", "title": "t".repeat(MAX_TITLE_CHARS + 1) }),
         ] {

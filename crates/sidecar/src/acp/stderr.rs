@@ -155,7 +155,11 @@ fn looks_like_secret(word: &str) -> bool {
         .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | '+'));
     let digits = word.chars().filter(char::is_ascii_digit).count();
     let letters = word.chars().filter(char::is_ascii_alphabetic).count();
-    tokenish && word.len() >= 20 && digits >= 2 && letters >= 2
+    tokenish
+        && word.len() >= 20
+        && digits >= 2
+        && letters >= 2
+        && crate::repo::pr::mixes_in_a_part(word)
 }
 
 #[cfg(test)]
@@ -207,5 +211,18 @@ mod tests {
         let long = format!("failed {}", "word ".repeat(100));
         assert_eq!(mask_line(&long).unwrap().chars().count(), LINE_LIMIT);
         assert_eq!(mask_line("   \u{7}  "), None);
+    }
+
+    /// Dec 30: a branch or file named with words and a number stays; a key is still cut.
+    #[test]
+    fn names_made_of_words_and_numbers_stay() {
+        let said =
+            mask_line("error: no branch laelaps-no-such-branch-1798647708 on origin").unwrap();
+        assert_eq!(
+            said,
+            "error: no branch laelaps-no-such-branch-1798647708 on origin"
+        );
+        let said = mask_line("error: token aB3dE5fG7hJ9kL1mN3pQ5 refused").unwrap();
+        assert!(!said.contains("aB3dE5fG7hJ9kL1mN3pQ5"), "{said}");
     }
 }

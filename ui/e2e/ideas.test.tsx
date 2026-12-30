@@ -228,9 +228,16 @@ test(
       await app.press("text:/^Yes, this once$/");
       await app.waitFor("id:answer-2", { timeout: 30000 });
       expect(app.shows("id:idea-text")).toBe(true);
+      // With enough on the page to build from, Build it is there beside the open question (APP-007).
+      expect(app.shows("id:next-build-it")).toBe(false);
+      const { id, version } = (await read("/v1/ideas")).ideas.find((i: any) => i.title === title);
+      const longer = await owner("POST", `/v1/ideas/${id}/versions`, { base: version, title, body: "You say it out loud. It listens. ".repeat(30) });
+      expect(longer.status).toBe(200);
+      await app.waitFor("id:next-build-it", { timeout: 60000 });
+      expect(app.shows("id:answer-2")).toBe(true);
+      expect(app.shows("id:next-interview-me")).toBe(false);
       await app.press("id:answer-2");
-      await says(app, "Question 2, version 2, no change.");
-      const { id } = (await read("/v1/ideas")).ideas.find((i: any) => i.title === title);
+      await says(app, `Question 2, version ${version + 1}, with the page.`);
       for (const how of ["", "?for_good=1"]) expect((await owner("DELETE", `/v1/ideas/${id}${how}`)).status).toBe(200);
     } finally {
       await tidy(machine.machine_id);

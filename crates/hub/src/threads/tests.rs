@@ -3481,6 +3481,46 @@ fn said(task: &str, run: &str, words: &str) -> Vec<Envelope> {
 }
 
 #[test]
+fn a_thread_that_names_a_model_starts_with_it_and_keeps_it() {
+    let start = |model: Option<&str>| {
+        let mut core = core();
+        let mut body = json!({
+            "machine_id": "mch_1",
+            "agent": "teumi",
+            "workspace": { "path": "/workspace" },
+            "prompt": { "task_id": "tk_1", "parts": [{ "type": "text", "text": "go" }] },
+        });
+        if let Some(model) = model {
+            body["model"] = json!(model);
+        }
+        let body = serde_json::from_value(body).expect("a body");
+        core.create_thread(&actor("usr_1"), "idk_1", body, NOW)
+            .expect("created");
+        commands(&core)
+    };
+    let plain = start(None);
+    assert!(
+        matches!(plain[..], [Command::Dispatch { .. }]),
+        "{plain:#?}"
+    );
+    // Right behind the dispatch: the runner refuses it for an agent that has no such model.
+    let picked = start(Some("claude-sonnet-5-6"));
+    let [
+        Command::Dispatch { .. },
+        Command::SessionConfig {
+            mode_id: None,
+            config: Some(config),
+            ..
+        },
+    ] = &picked[..]
+    else {
+        panic!("{picked:#?}");
+    };
+    assert_eq!(config.id, "model");
+    assert_eq!(config.value, json!("claude-sonnet-5-6"));
+}
+
+#[test]
 fn a_message_that_goes_again_opens_the_session_as_the_person_picked() {
     let mut core = hosted_core();
     let me = actor("usr_1");
