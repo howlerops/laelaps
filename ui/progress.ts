@@ -98,15 +98,15 @@ export function currentStep(input: StepInput): Step | null {
   const lastAt = time(t.lastAt, input.now);
   if (!run) {
     const since = Math.max(time(asked?.at, lastAt), input.wokenAt ?? 0);
-    if (input.inCloud && input.runState && input.runState !== "running")
+    // A copy that sleeps has the run state `running` too: it is its computer that is away.
+    if (input.inCloud && (!input.online || (input.runState && input.runState !== "running")))
       return step(input, "waking", "Waking this task's copy", since, {
         lateText: "Its copy hasn't woken up yet.",
         retry: "wake",
       });
     if (!input.online)
       return step(input, "connecting", "Connecting to it", since, {
-        lateText: input.inCloud ? "Its copy isn't answering." : "Its computer isn't connected.",
-        retry: input.inCloud ? "wake" : undefined,
+        lateText: "Its computer isn't connected.",
       });
     return step(input, "starting", `Starting ${agent}`, since, {
       lateText: `${agent[0]!.toUpperCase()}${agent.slice(1)} hasn't started yet. ${input.inCloud ? "Its sign-in may be missing or over. Stop the task, check the sign-in, then send your message again." : "Check on that computer that it is signed in, or stop the task and send your message again."}`,
