@@ -837,7 +837,7 @@ fn deleting_a_workspace_deletes_its_backups_and_checkpoints_and_records_it() {
     let detail: Value = serde_json::from_str(&text(&audits[0], "detail_json").unwrap()).unwrap();
     assert_eq!(
         detail,
-        json!({ "backups_deleted": 2, "backups_waiting": 0 })
+        json!({ "owner_user_id": "u_ann", "backups_deleted": 2, "backups_waiting": 0 })
     );
 }
 
