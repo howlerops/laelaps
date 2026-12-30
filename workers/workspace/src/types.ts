@@ -289,6 +289,11 @@ export type SleepEventKind =
   | "wake_restore"
   | "wake_owners"
   | "wake_ready"
+  /**
+   * Dec 29: on a wake of a workspace that was given a sign-in (`loginFrom`), what became of it:
+   * `kept` (it was there), `copied` (copied again from its source), `missing` (it could not be).
+   */
+  | "wake_login"
   /** The container had stopped on its own (no sleep, no stop): the DO made it a sleep (Dec 29). */
   | "lost";
 export interface SleepEvent {
@@ -299,7 +304,21 @@ export interface SleepEvent {
   error?: string;
   /** wake_owners: how many restored entries had another owner and were given back. */
   fixed?: number;
+  /** wake_login: what became of the copied sign-in. */
+  login?: WakeLogin;
 }
+
+/** What a wake did with a workspace's copied sign-in (Dec 29). */
+export type WakeLogin = "kept" | "copied" | "missing";
+
+/**
+ * Dec 29: written into the runner's state when a wake could not bring back the sign-in the
+ * workspace was given; the runner then ends a task whose agent cannot start with a plain "sign
+ * in again" (crates/runner/src/server/mod.rs `LOGIN_MISSING_FILE`). Removed once one is there.
+ */
+export const LOGIN_MISSING_FILE = "/home/runner/.sm/login-missing";
+export const LOGIN_MISSING_SET_SCRIPT = `install -o runner -g runner -m 0600 /dev/null ${LOGIN_MISSING_FILE}`;
+export const LOGIN_MISSING_CLEAR_SCRIPT = `rm -f ${LOGIN_MISSING_FILE}`;
 
 /**
  * One credential the outbound handler injects (M4-004): for HTTPS requests from the sandbox to
@@ -501,6 +520,8 @@ export interface WakeRequest {
 export interface WakeResponse {
   state: "running";
   restored: number;
+  /** Dec 29: what became of the workspace's copied sign-in; absent for one that was given none. */
+  login?: WakeLogin;
   /** From the wake request to the restores being done. */
   wakeMs: number;
 }

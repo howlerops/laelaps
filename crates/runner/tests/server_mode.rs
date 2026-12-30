@@ -1985,6 +1985,81 @@ async fn a_restarted_sandbox_runner_runs_a_prompt_for_its_thread_on_a_fresh_stre
     a_prompt_after_a_restart_runs(false).await;
 }
 
+/// Dec 29 (sorting-visualizer's wake): an agent that refuses to open the session after the bridge
+/// took the message. The task ends with a plain reason, never the agent's text, and a refused
+/// sign-in, or the workspace's note that its sign-in is gone, asks the person to sign in again.
+async fn a_session_refused(refusal: &str, login_missing: bool) -> String {
+    let script =
+        json!({ "refuse_initialize": refusal, "turns": [{ "steps": [{ "text": "never" }] }] });
+    let rig = Rig::new(&[script]).await;
+    if login_missing {
+        fs::create_dir_all(rig.state()).unwrap();
+        fs::write(rig.state().join(server::LOGIN_MISSING_FILE), "").unwrap();
+    }
+    let running = start(sandbox_options(&rig));
+    let (mut conn, _) = rig.hub.accept().await;
+    let key = conn.dispatch("th_1", "tk_1", "opencode", &rig.work()).await;
+    let frames = conn.until(|f| is_result(f, &key)).await;
+    let result = frames.last().unwrap();
+    assert_eq!(result["ok"], false, "{result:#}");
+    running.stop().await;
+    result["message"].as_str().unwrap_or_default().to_owned()
+}
+
+#[tokio::test]
+async fn a_session_that_dies_holding_a_message_ends_its_task_with_a_plain_reason() {
+    let said = a_session_refused("the model's service is down: secret-ish detail", false).await;
+    assert_eq!(
+        said,
+        "the agent's session ended before it read this: the agent stopped. Send it again to try once more."
+    );
+}
+
+#[tokio::test]
+async fn a_refused_sign_in_or_a_lost_one_asks_to_sign_in_again() {
+    use sidecar::bridge::signin::{SIGN_IN_MISSING, SIGN_IN_REFUSED};
+    let ended = "the agent's session ended before it read this: ";
+    assert_eq!(
+        a_session_refused("401 Unauthorized: token has expired", false).await,
+        format!("{ended}{SIGN_IN_REFUSED}")
+    );
+    assert_eq!(
+        a_session_refused("the model's service is down", true).await,
+        format!("{ended}{SIGN_IN_MISSING}")
+    );
+    // Teumi 0.1.21 with no sign-in says only this: not read as a sign-in on its own.
+    assert_eq!(
+        a_session_refused("anthropic: request failed", false).await,
+        format!("{ended}the agent stopped. Send it again to try once more.")
+    );
+}
+
+#[tokio::test]
+async fn an_agent_that_refuses_its_sign_in_when_the_session_opens_asks_to_sign_in_again() {
+    let script = json!({
+        "refuse_new": "Authentication failed: invalid x-api-key",
+        "turns": [{ "steps": [{ "text": "never" }] }]
+    });
+    let rig = Rig::new(&[script]).await;
+    let running = start(sandbox_options(&rig));
+    let (mut conn, _) = rig.hub.accept().await;
+    conn.dispatch("th_1", "tk_1", "opencode", &rig.work()).await;
+    let frames = conn
+        .until(|f| f["envelope"]["event"]["type"] == "RunError")
+        .await;
+    let error = &frames.last().unwrap()["envelope"]["event"];
+    let message = error["message"].as_str().unwrap_or_default();
+    assert!(
+        message
+            == format!(
+                "could not attach: {}",
+                sidecar::bridge::signin::SIGN_IN_REFUSED
+            ),
+        "{error:#}"
+    );
+    running.stop().await;
+}
+
 /// Dec 29: a dispatch the hub sends again after a restart. `kept`: the new runner starts on the
 /// old one's state, as after a sleep, and carries on; otherwise only the files came back, as
 /// for a lost computer, and it refuses the thread as unknown, so the hub sends the message again

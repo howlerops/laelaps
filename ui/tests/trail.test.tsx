@@ -38,6 +38,19 @@ test("a late step stands still and keeps its words, what is wrong and what to do
   await app.waitFor("text:It couldn't be woken.");
 });
 
+test("an agent that doesn't start offers a look at its sign-in; a copy that doesn't wake has none to look at", async () => {
+  const { app } = await start();
+  await app.press("id:waking");
+  await app.press("id:late");
+  await app.waitFor("id:step-retry");
+  expect(app.shows("id:step-signin")).toBe(false);
+  await app.press("id:starting");
+  expect(app.shows("id:step-signin")).toBe(false);
+  await app.press("id:late");
+  await app.press("id:step-signin");
+  await app.waitFor("text:The sign-in page.");
+});
+
 test("while the page itself reconnects, the step stands still: the foot has the trail", async () => {
   const { app, drawn } = await start();
   await app.press("id:starting");
