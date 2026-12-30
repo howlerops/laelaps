@@ -106,9 +106,29 @@ fn a_cloud_task_starts_with_what_is_kept_searches_it_and_suggests_more() {
     let now = send("POST", &format!("/v1/context/{id}/keep"), json!({}), 200);
     assert_eq!(now["state"], "kept", "{now}");
 
-    // The cron's look for knowledge-ops passes with nothing connected, and the entries stay.
-    let cron = http("GET", "/__scheduled?cron=*/5+*+*+*+*", false, None, None);
-    assert_eq!(cron.status, 200, "{}", cron.body);
+    // An edit leaves the old words, and a delete takes them all.
+    let edited = send(
+        "PATCH",
+        &format!("/v1/context/{id}"),
+        json!({ "title": "Yearly in April" }),
+        200,
+    );
+    assert_eq!(edited["earlier"], 1, "{edited}");
+    let had = get(&format!("/v1/context/{id}/earlier"));
+    assert_eq!(
+        had["wordings"][0]["title"], "Yearly prices in March",
+        "{had}"
+    );
+    let extra = send(
+        "POST",
+        "/v1/context",
+        json!({ "project": "acme/site", "title": "A slip" }),
+        201,
+    );
+    let extra = format!("/v1/context/{}", extra["id"].as_str().expect("id"));
+    send("DELETE", &extra, json!({}), 200);
+    send("DELETE", &extra, json!({}), 404);
+
     let all = get("/v1/context");
     let ids: Vec<&Value> = all["entries"]
         .as_array()

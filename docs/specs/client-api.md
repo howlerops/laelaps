@@ -1398,17 +1398,19 @@ route takes a person's session. Reading needs `viewer`, the rest `member`.
 
 | Route | Answer |
 | ----- | ------ |
-| `GET /v1/context?project=owner/name` | `{entries}`, newest change first, at most 500; without `project`, every project of the org |
+| `GET /v1/context?project=owner/name` | `{entries}`, what is kept or waits before what is over, each newest change first, at most 500; without `project`, every project of the org |
 | `POST /v1/context` | 201, the entry, kept at once (below) |
 | `PATCH /v1/context/{id}` | the entry, after `{kind?, title?, body?, version?}` |
 | `POST /v1/context/{id}/keep` | the entry: a suggestion becomes `kept`, with the same optional changes |
 | `POST /v1/context/{id}/dismiss` | `{id, state}`: a suggestion is no longer listed, and is not suggested again under that title |
 | `POST /v1/context/{id}/retire` | `{id, state}`: a kept entry leaves the note |
+| `GET /v1/context/{id}/earlier` | `{wordings}`: what the entry said before, newest first |
+| `DELETE /v1/context/{id}` | `{id, state: "erased"}`: the entry is deleted for good |
 | `GET /v1/threads/{id}/context` | `{note, projects, entries}`: the exact note the thread started with (`null`: none) and the entries that came from it |
 
 An entry: `{id, project, kind: "decision"|"plan"|"idea", state:
 "suggested"|"kept"|"replaced"|"retired", title, body, by: {id, name}|null, agent, thread_id,
-task_id, message_id, replaces, replaces_title, replaced_by, version, created_at_ms, updated_at_ms}`. `by` is the
+task_id, message_id, replaces, replaces_title, replaced_by, version, earlier, created_at_ms, updated_at_ms}`. `by` is the
 person who kept it, `agent` the harness that suggested it. `replaces_title` is the title of the
 kept entry that keeping this one would replace, for the person to see first.
 
@@ -1435,38 +1437,22 @@ kept entry that keeping this one would replace, for the person to see first.
   included, of the repos of the calling thread's workspace that hold every word of the query. It
   reads the hub's own copy.
 
-**knowledge-ops, the permanent home** (CTX-003, `context::home`). Laelaps keeps the working copy
-that notes and searches read; knowledge-ops keeps every version. Each person connects their own
-personal token, which is stored sealed with the hub's master key and sent to knowledge-ops alone.
+**Nothing is lost to a later change** (CTX-004). Shared context lives in Laelaps alone.
 
-| Route | Answer |
-| ----- | ------ |
-| `GET /v1/context/home` | `{available, state, person, expires_at_ms, workspace, waiting, conflicts, refused, pulled_at_ms, retrying}` |
-| `PUT /v1/context/home` `{token}` | the same; `state` is `checking` until knowledge-ops first answers |
-| `DELETE /v1/context/home` | the same; the token is forgotten, the entries stay in both places |
-| `POST /v1/context/{id}/resolve` `{use: "mine"\|"theirs"}` | the entry, once a person picked a copy |
-
-- `state` (the caller's own token): `none`, `checking`, `ok`, `refused` (expired or revoked: connect
-  a new one) or `elsewhere` (it opens another knowledge-ops workspace than the org's).
-  `available: false` means that the hub is not set up for it (no `KNOWLEDGE_OPS_URL`, or no master
-  key); the app then shows nothing about it. A token lasts 90 days there; `expires_at_ms`
-  counts from the day it was pasted, so the real end can be sooner.
-- An entry has `home`: `saved`, `waiting`, `refused` (with `home_error`) or `both_changed` (with
-  `theirs`, knowledge-ops's copy). `both_changed` waits for `resolve`; neither copy is overwritten.
-- A change is sent right after its answer, with the token of the person who kept the entry. What
-  still waits (knowledge-ops sleeps when idle and can take two minutes to wake) goes with the
-  hub's five-minute cron, further apart after each failure, up to 6 hours. With nothing waiting it
-  is left asleep. Changes made there are read after a send, and when someone asks for the list with
-  `?fresh=1` or starts a cloud workspace's task more than ten minutes after the last read.
-- The org's entries live in one knowledge-ops workspace, the first one connected. Someone alone can
-  move them by connecting a token of another; while anyone else in the org has one, also one that
-  ran out, they cannot.
-- Entries whose project there is not a GitHub repo stay there only. One erased there is deleted
-  here, with the stored notes that held it.
-- `KNOWLEDGE_OPS_URL` on the A2A Worker names its address. Without it nobody can connect, and
-  entries live in Laelaps alone.
+- Every wording an entry had stays: `earlier` counts them, and `GET /v1/context/{id}/earlier` answers
+  `{version, kind, title, body, changed_by: {id, name}|null, changed_at_ms}` for each, `changed_by`
+  being who changed it to the next one and `changed_at_ms` when. Triggers in the database write them,
+  in the statement that makes the change. Going back is a `PATCH` with the old words.
+- An entry that takes the place of another and the one it replaces change in one statement. Two
+  people who replace the same entry get one replacement, and `409`.
+- `POST /v1/context` with an `Idempotency-Key` that this person already saved an entry with answers
+  that entry, and saves nothing.
+- `DELETE /v1/context/{id}` takes the entry in any state, its earlier wordings and the stored notes
+  that told a task about it. Whoever kept it can, and an admin; a suggestion, any member. The words
+  a task was already told, or said itself, stay in that task. The database's own point-in-time
+  copies (docs/ops/dr.md) hold them until they run out.
 - Every change is audited (`context.create`, `.edit`, `.keep`, `.dismiss`, `.retire`,
-  `.resolve`, `.home.connect`, `.home.disconnect`), without the words.
+  `.erase`), without the words.
 
 ### 5.21 Ideas
 
