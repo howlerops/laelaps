@@ -23,7 +23,9 @@
 //! 2. a member an admin made with this login and no GitHub id yet, while younger than
 //!    [`LINK_BY_LOGIN_MAX_AGE_MS`] (an older login may have been renamed and re-registered by
 //!    someone else). A member whose stored id differs is never taken by login;
-//! 3. the owner on first use: when the account's primary email, verified by GitHub (`GET
+//! 3. somebody an admin invited (`members::accept`, AUTH-010): they and their membership are made
+//!    now. Looked for before 2, so that whoever was invited joins the org they were invited to;
+//! 4. the owner on first use: when the account's primary email, verified by GitHub (`GET
 //!    /user/emails`, the app's "Email addresses: read-only" permission), is the hub's
 //!    `SIGNIN_EMAIL`, the account is linked to whoever the email sign-in would sign in
 //!    (`email::find_account`: the user with that email, the org and owner the bootstrap claim
@@ -82,6 +84,8 @@ pub const STATE_TTL_MS: i64 = 10 * 60 * 1000;
 pub const CODE_TTL_MS: i64 = 2 * 60 * 1000;
 /// A member made with a login and no GitHub id is linked by that login only while this young.
 pub const LINK_BY_LOGIN_MAX_AGE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+/// The longest name taken from a GitHub profile.
+const MAX_NAME_CHARS: usize = 80;
 /// GitHub sends the browser back here; it is also the web page's `redirect_uri`.
 pub const CALLBACK_PATH: &str = "/auth/github/callback";
 /// The device name of a GitHub sign-in session.
@@ -278,6 +282,15 @@ pub trait SigninHttp {
 pub struct GithubUser {
     pub id: i64,
     pub login: String,
+    /// The name on their profile, if they gave one.
+    pub name: Option<String>,
+}
+
+impl GithubUser {
+    /// What people here see them as until they say otherwise.
+    pub fn shown_name(&self) -> &str {
+        self.name.as_deref().unwrap_or(&self.login)
+    }
 }
 
 /// A GitHub login: 1-39 characters of `[A-Za-z0-9-]`, no leading or trailing hyphen.
@@ -361,9 +374,18 @@ pub fn parse_user(response: &GithubResponse) -> Result<GithubUser, ApiError> {
         .and_then(Value::as_str)
         .filter(|login| is_valid_login(login))
         .ok_or_else(bad)?;
+    let name = response.body.get("name").and_then(Value::as_str);
+    let name: String = name
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_NAME_CHARS)
+        .collect();
+    let name = name.trim();
     Ok(GithubUser {
         id,
         login: login.to_owned(),
+        name: (!name.is_empty()).then(|| name.to_owned()),
     })
 }
 
@@ -878,8 +900,18 @@ async fn sign_in_account(
     user: &GithubUser,
     now_ms: i64,
 ) -> Result<Option<(String, String, &'static str)>, ApiError> {
+    let known = user_by_github_id(db, user.id).await?;
+    // 3. Somebody an admin invited, for the first time or again.
+    if let Some((user_id, org)) =
+        crate::members::accept::accept(db, user, known.as_deref(), now_ms).await?
+    {
+        if known.is_some() {
+            set_github(db, &user_id, user.id, &user.login).await?;
+        }
+        return Ok(Some((user_id, org, "invite")));
+    }
     // 1. By the numeric id: a renamed account keeps its member.
-    if let Some(user_id) = user_by_github_id(db, user.id).await? {
+    if let Some(user_id) = known {
         let Some(org) = best_org(db, &user_id).await? else {
             return Ok(None);
         };
@@ -904,7 +936,7 @@ async fn sign_in_account(
             return Ok(Some((user_id, org, "login")));
         }
     }
-    // 3. The owner on first use: GitHub's verified primary email is the hub's SIGNIN_EMAIL.
+    // 4. The owner on first use: GitHub's verified primary email is the hub's SIGNIN_EMAIL.
     let Some(allowed) = config.signin_email.as_deref() else {
         return Ok(None);
     };

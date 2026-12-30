@@ -668,6 +668,14 @@ where
     if text("status").as_deref() == Some("archived") {
         return Err(ApiError::new(404, "not_found", "no such workspace"));
     }
+    // Its tasks work with its owner's sign-ins, keys and GitHub access, so its owner starts it.
+    if text("owner_user_id").is_some_and(|owner| owner != caller.user_id) {
+        return Err(ApiError::new(
+            403,
+            "forbidden",
+            "only the workspace's owner may start it: it works with that person's own sign-ins and access",
+        ));
+    }
     match text("run_state").as_deref() {
         Some("running") => {
             return Err(ApiError::new(
@@ -694,13 +702,6 @@ where
     // start, from a source they still own.
     let login_from = text("login_from");
     if let Some(source) = &login_from {
-        if text("owner_user_id").as_deref() != Some(caller.user_id.as_str()) {
-            return Err(ApiError::new(
-                403,
-                "forbidden",
-                "only the workspace's owner may start it: it starts with that person's own Claude login",
-            ));
-        }
         super::login::owned_source(db, caller, source)
             .await
             .map_err(|error| ApiError::new(409, "invalid_state", error.message))?;
@@ -712,13 +713,6 @@ where
     // A fork copies its source's files again at each start (M4-013a): the owner's to start too.
     let fork_from = text("fork_from");
     if let Some(source) = &fork_from {
-        if text("owner_user_id").as_deref() != Some(caller.user_id.as_str()) {
-            return Err(ApiError::new(
-                403,
-                "forbidden",
-                "only the workspace's owner may start it: it starts with that person's own files",
-            ));
-        }
         super::login::owned_fork_source(db, caller, source)
             .await
             .map_err(|error| ApiError::new(409, "invalid_state", error.message))?;

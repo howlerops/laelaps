@@ -21,6 +21,9 @@ export type Machine = {
   presence?: Presence;
   /** `features`: what its runner can do that a screen has to know (`picks`, `steers`). */
   capabilities?: { harnesses?: string[]; features?: string[] } | null;
+  /** A person's own computer: whether it is yours (only you run tasks on it), and whose it is. */
+  mine?: boolean;
+  person?: string | null;
 };
 export type InterruptOption = { option_id: string; name: string; kind?: string };
 export type PendingInterrupt = {
@@ -40,6 +43,8 @@ export type ThreadRow = {
   pending_interrupts?: PendingInterrupt[];
   /** The person's own idea it is the conversation about, and whether the idea's page shows this one. */
   idea?: { id: string; title: string; now: boolean };
+  /** Whose task it is, when it is somebody else's: they alone write to it and answer it (`store.ts`). */
+  person?: string;
 };
 
 const SESSION_KEY = "sm.session";
@@ -380,19 +385,24 @@ export const takesClaudeKey = (agent: AgentId | "" | undefined) => !!agent && CL
 /** The org credential the Claude API key is saved as (`PUT /v1/secrets/{name}`, kind
  * `agent_api_key`): its value is never shown again, only its last four characters. */
 export const CLAUDE_KEY_NAME = "anthropic-key";
+/** A key is its person's alone, and names are the whole org's: where somebody else's has the plain
+ * name, yours has one of its own. */
+const ownKeyName = () => `${CLAUDE_KEY_NAME}-${(session()?.user?.id ?? "").toLowerCase().replace(/[^a-z0-9]/g, "").slice(-16)}`;
+/** The name yours is saved under, as last read. */
+const keyName = signal(CLAUDE_KEY_NAME);
 /** The binding a workspace on the Claude API key gets: the key as `x-api-key` on Anthropic's API,
  * set by the outbound handler on requests from inside the sandbox. */
-export const CLAUDE_KEY_BINDING: CredentialBinding = {
+export const claudeKeyBinding = (): CredentialBinding => ({
   host: "api.anthropic.com",
   paths: ["/v1/*"],
   header: "x-api-key",
-  source: `org_credential:${CLAUDE_KEY_NAME}`,
-};
+  source: `org_credential:${keyName()}`,
+});
 /** Whether a form runs Claude models on the Claude API key: chosen, with oh-my-pi or Teumi. */
 export const usesClaudeKey = (form: Pick<WorkspaceForm, "agent" | "claudeKey">) => !!form.claudeKey && takesClaudeKey(form.agent);
 
 /** An org credential as `GET /v1/secrets` lists it (§5.12): never its value. */
-export type SecretRow = { name: string; kind: string; version?: number; hint?: string; updated_at_ms?: number };
+export type SecretRow = { name: string; kind: string; version?: number; hint?: string; updated_at_ms?: number; /** You added it, so you may use it. */ mine?: boolean };
 
 /** What is wrong with a typed Claude API key, or "" when it looks like one. A Claude plan token
  * (`sk-ant-oat…`, from `claude setup-token`) is refused: a plan token is not an API key. */
@@ -417,16 +427,19 @@ export function claudeKeyLine(read: KeyRead): string {
   return read.saved.hint ? `Your Claude API key is saved (ends in ${read.saved.hint}).` : "Your Claude API key is saved.";
 }
 
-/** The saved Claude API key (`GET /v1/secrets`, admin), or null when there is none. */
+/** Your saved Claude API key (`GET /v1/secrets`, admin), or null when there is none. */
 export async function getClaudeKey(): Promise<SecretRow | null> {
   const answer = await request<{ secrets?: SecretRow[] }>("GET", "/v1/secrets");
-  return (answer?.secrets ?? []).find((s) => s.name === CLAUDE_KEY_NAME && s.kind === "agent_api_key") ?? null;
+  const keys = (answer?.secrets ?? []).filter((s) => s.kind === "agent_api_key" && (s.name === CLAUDE_KEY_NAME || s.name === ownKeyName()));
+  const mine = keys.find((s) => s.mine !== false) ?? null;
+  keyName.set(mine?.name ?? (keys.some((s) => s.name === CLAUDE_KEY_NAME) ? ownKeyName() : CLAUDE_KEY_NAME));
+  return mine;
 }
 
-/** Saves (or replaces) the Claude API key: `PUT /v1/secrets/anthropic-key` `{kind, value}`, sealed
+/** Saves (or replaces) your Claude API key: `PUT /v1/secrets/{name}` `{kind, value}`, sealed
  * by the hub and never returned. Resolves to the saved row (its last four characters). */
 export async function saveClaudeKey(value: string): Promise<SecretRow> {
-  const answer = await request<{ secret: SecretRow }>("PUT", `/v1/secrets/${CLAUDE_KEY_NAME}`, {
+  const answer = await request<{ secret: SecretRow }>("PUT", `/v1/secrets/${keyName()}`, {
     body: { kind: "agent_api_key", value: value.trim() },
     key: true,
   });
@@ -461,7 +474,7 @@ export function workspaceBody(form: WorkspaceForm): { body: WorkspaceBody } | { 
   if (prompt) body.task = agent ? { prompt, agent } : { prompt };
   // M4-009d: the Claude plan's sign-in or a Claude API key, never both. On the key the workspace
   // copies and borrows no sign-in.
-  if (usesClaudeKey(form)) body.credentials = { anthropic: { ...CLAUDE_KEY_BINDING, paths: [...CLAUDE_KEY_BINDING.paths] } };
+  if (usesClaudeKey(form)) body.credentials = { anthropic: claudeKeyBinding() };
   else if (form.loginFrom) body.login_from = form.loginFrom;
   if (form.noCredentialCheck) body.credential_check = false;
   if (form.forkFrom) body.fork_from = form.forkFrom;

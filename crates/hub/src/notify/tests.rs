@@ -649,6 +649,21 @@ fn an_approval_goes_to_members_of_the_threads_org_only() {
 }
 
 #[test]
+fn a_task_on_somebodys_own_computer_tells_that_person_alone() {
+    let db = subscribed_world();
+    db.exec(&format!(
+        "INSERT INTO machines (id, org_id, name, kind, credential_hash, approved_by_user_id)
+         VALUES ('m_1', 'org_a', 'laptop', 'local', '{}', 'u_bob')",
+        "0".repeat(64)
+    ));
+    for job in [approval_job(), job_for("th_1", Kind::TaskDone)] {
+        let web = Recording::new(Delivery::Delivered);
+        run(&db, &web, &job, NOON);
+        assert_eq!(users(&web), ["u_bob"], "{:?}", job.kind);
+    }
+}
+
+#[test]
 fn prefs_decide_class_mute_and_quiet_hours() {
     let db = subscribed_world();
     let bob = principal("bob", "org_a", Role::Member);

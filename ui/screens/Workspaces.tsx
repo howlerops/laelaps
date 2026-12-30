@@ -22,8 +22,10 @@ import {
   DEFAULT_AGENT,
   getWorkspace,
   listWorkspaces,
+  ownWorkspaces,
   reachesClaude,
   reachesOpenAI,
+  session,
   startedNote,
   startTask,
   startWorkspace,
@@ -33,7 +35,7 @@ import {
   type Workspace,
 } from "../hub";
 import { age, workspacePresence } from "../status";
-import { cloud, computer, go, isAdmin, machineKnown, workspaceNote } from "../store";
+import { cloud, computer, go, isAdmin, machineKnown, personAt, workspaceNote } from "../store";
 import { AgentPicker } from "./NewTask";
 import { copyName, mayCopy, openBox, openCopy } from "./draft";
 import { failure } from "./signins";
@@ -63,7 +65,7 @@ export function Workspaces() {
     try {
       const next = await listWorkspaces();
       if (!alive) return;
-      list.set(next);
+      list.set(ownWorkspaces(next, session()?.user?.id));
       cloud.set(next);
       message.set("");
     } catch (error) {
@@ -232,6 +234,8 @@ export function WorkspacePage(props: { id: string }) {
   };
   const presence = () => workspacePresence(workspace() ?? undefined, machineKnown(workspace()?.machine_id ?? ""));
   const running = () => workspace()?.run_state === "running";
+  /** Whose copy it is, when it isn't yours: its owner alone wakes it, works in it and signs in there. */
+  const person = () => personAt(workspace()?.machine_id ?? "");
   /** The defaults its own list doesn't name: one that it does name is allowed in full. */
   const downloads = () => (workspace()?.egress_downloads ?? []).filter((host) => !(workspace()?.egress ?? []).includes(host));
   const created = () => {
@@ -246,7 +250,7 @@ export function WorkspacePage(props: { id: string }) {
         badge={<StatusDot testID={`workspace-presence-${props.id}`} status={presence().status} label={presence().label} />}
         onBack={() => go({ name: "workspaces" })}
         actions={
-          <If when={isAdmin() && !!workspace() && !running()}>
+          <If when={isAdmin() && !!workspace() && !running() && !person()}>
             <Button testID="workspace-start" size="sm" label="Wake" disabled={busy()} onPress={() => void start()} />
           </If>
         }
@@ -287,7 +291,7 @@ export function WorkspacePage(props: { id: string }) {
           </ListGroup>
         </If>
 
-        <If when={running()}>
+        <If when={running() && !person()}>
           <View testID="workspace-new-task" class="gap-2 px-4">
             <SectionLabel>New task here</SectionLabel>
             <AgentPicker testID="task-agent" picked={pickedAgent()} onPick={(id) => taskAgent.set(id)} />
@@ -342,6 +346,9 @@ export function WorkspacePage(props: { id: string }) {
 
         <ListGroup label="About" testID="workspace-about">
           <Fact label="State" value={presence().label} />
+          <If when={!!person()}>
+            <Fact testID="workspace-person" label="Whose" value={person()} />
+          </If>
           <Fact label="Size" value={workspace()?.instance ?? "—"} />
           <Fact testID="workspace-login-from" label="Sign-in from" value={nameOf(workspace()?.login_from) || "None"} />
           <If when={!!workspace()?.fork_from}>
@@ -358,6 +365,7 @@ export function WorkspacePage(props: { id: string }) {
           <Fact label="Made" value={created() || "—"} />
         </ListGroup>
 
+        <If when={!person()}>
         <ListGroup
           label="Claude Code"
           testID="workspace-claude"
@@ -422,6 +430,7 @@ export function WorkspacePage(props: { id: string }) {
             </Each>
           </If>
         </ListGroup>
+        </If>
 
         <If when={isAdmin() && !!workspace()}>
           <View class="items-start px-4">
