@@ -906,3 +906,37 @@ fn one_archived_before_keeps_what_it_has_and_a_plain_stop_deletes_nothing() {
     assert!(ws.inner.forgets().is_empty());
     assert_eq!(checkpoints_of(&w, "ws_1"), 1);
 }
+
+#[test]
+fn only_the_workspaces_owner_may_delete_it_with_its_backups() {
+    let w = world(one_standard_2());
+    let ws = workspace();
+    assert_eq!(
+        w.create(&ws, "ws_1", json!({ "name": "one" }))
+            .unwrap()
+            .status(),
+        201
+    );
+    checkpoint(&w, "ck_1", None);
+    // Another admin of the org (#222: a person's cloud copy is theirs).
+    let other = principal("u_other", Role::Admin);
+    let refused = block_on(hub::workspaces::stop(
+        &w.db,
+        &w.machines,
+        &ws,
+        &other,
+        "ws_1",
+        true,
+        "r",
+    ))
+    .expect_err("not theirs");
+    assert_eq!(refused.status, 403);
+    assert!(ws.inner.forgets().is_empty(), "nothing deleted");
+    assert_eq!(checkpoints_of(&w, "ws_1"), 1);
+    assert_ne!(text(&w.row("ws_1"), "status").as_deref(), Some("archived"));
+    assert_eq!(ws.inner.starts(), 1, "and it was not stopped either");
+    // Its owner may.
+    w.stop(&ws, "ws_1");
+    assert_eq!(text(&w.row("ws_1"), "status").as_deref(), Some("archived"));
+    assert_eq!(checkpoints_of(&w, "ws_1"), 0);
+}

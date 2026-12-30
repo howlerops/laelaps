@@ -914,6 +914,19 @@ where
     caller.require(Role::Admin)?;
     let found = row(db, &caller.org_id, workspace_id).await?;
     let already = found.get("status").and_then(Value::as_str) == Some("archived");
+    if archive && !already {
+        // Deleting it deletes its files and the sign-ins saved in it for good, so only the person
+        // whose workspace it is may do that (as only they may start it, #222); one with nobody on
+        // record is the org owner's.
+        let owner = found.get("owner_user_id").and_then(Value::as_str);
+        if !crate::machines::owner::is_theirs(caller, owner) {
+            return Err(ApiError::new(
+                403,
+                "forbidden",
+                "only the workspace's owner may delete it: its files and saved sign-ins go for good",
+            ));
+        }
+    }
     let stopped = stop_runner(db, machines, workspace, caller, workspace_id, request_id).await?;
     set_run_state(db, workspace_id, "stopped").await?;
     // Dec 30 (Jacob: "Delete backups too"): deleting it deletes its sleep backups and its
