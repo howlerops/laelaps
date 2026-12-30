@@ -18,6 +18,7 @@ pub mod settings;
 pub mod setup;
 pub mod setup_copy;
 pub mod sleep;
+pub mod teumi_limit;
 pub mod tracer;
 pub mod trust;
 pub mod tui;

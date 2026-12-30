@@ -975,6 +975,52 @@ fn env_changes(cmd: &Command) -> Vec<(String, Option<String>)> {
 }
 
 #[test]
+fn teumi_hears_that_the_cloud_filters_its_network_and_nowhere_else() {
+    use runner::host::HostMode;
+    let teumi = Found {
+        harness: "teumi",
+        program: PathBuf::from("/usr/local/bin/teumi"),
+        args: strings(&["acp"]),
+    };
+    let set = (
+        harness::TEUMI_EGRESS_FILTERED_ENV.to_owned(),
+        Some("1".to_owned()),
+    );
+    let cloud = env_changes(&harness::spawn_command_in(
+        HostMode::Sandbox,
+        &teumi,
+        Path::new("/workspace"),
+    ));
+    assert!(cloud.contains(&set), "{cloud:?}");
+    let own = env_changes(&harness::spawn_command_in(
+        HostMode::Local,
+        &teumi,
+        Path::new("/tmp"),
+    ));
+    assert!(
+        !own.iter()
+            .any(|(k, _)| k == harness::TEUMI_EGRESS_FILTERED_ENV),
+        "{own:?}"
+    );
+    let omp = Found {
+        harness: "omp",
+        program: PathBuf::from("/usr/local/bin/omp"),
+        args: strings(&["acp"]),
+    };
+    let other = env_changes(&harness::spawn_command_in(
+        HostMode::Sandbox,
+        &omp,
+        Path::new("/workspace"),
+    ));
+    assert!(
+        !other
+            .iter()
+            .any(|(k, _)| k == harness::TEUMI_EGRESS_FILTERED_ENV),
+        "{other:?}"
+    );
+}
+
+#[test]
 fn agents_signed_in_in_a_workspace_keep_their_state_in_the_harness_home_and_never_get_the_claude_token()
  {
     use runner::host::HostMode;
@@ -1349,4 +1395,38 @@ fn a_test_model_workspace_runs_teumi_on_its_test_model_with_no_sign_in_wrapper()
         .last()
         .and_then(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()));
     assert_eq!(provider.as_deref(), Some("mock"));
+}
+
+#[test]
+fn teumi_in_a_cloud_workspace_starts_under_the_token_limit_and_nowhere_else() {
+    use runner::host::HostMode;
+    let args = |harness: &'static str, mode: HostMode| -> Vec<String> {
+        let found = Found {
+            harness,
+            program: PathBuf::from(format!("/usr/local/bin/{harness}")),
+            args: strings(&["acp"]),
+        };
+        harness::spawn_command_in(mode, &found, Path::new("/workspace"))
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect()
+    };
+    let cloud = args("teumi", HostMode::Sandbox);
+    let at = cloud
+        .iter()
+        .position(|a| a == "teumi-limit")
+        .unwrap_or_else(|| panic!("{cloud:?}"));
+    assert_eq!(cloud[at + 1], "--");
+    // Teumi itself comes after it, through `sm claude-plan` where the workspace has a sign-in.
+    assert!(
+        cloud[at + 2..].iter().any(|a| a == "/usr/local/bin/teumi"),
+        "{cloud:?}"
+    );
+    for (harness, mode) in [("teumi", HostMode::Local), ("omp", HostMode::Sandbox)] {
+        let other = args(harness, mode);
+        assert!(
+            !other.iter().any(|a| a == "teumi-limit"),
+            "{harness}: {other:?}"
+        );
+    }
 }

@@ -387,6 +387,34 @@ pub struct WakeRequest {
         skip_serializing_if = "Option::is_none"
     )]
     pub newest_checkpoint: Option<NewestCheckpoint>,
+    /// Dec 29: the DO name of the workspace whose sign-in this one was given (`login_from`),
+    /// checked here as at a start: the wake copies it again only if a lost container took it.
+    #[serde(rename = "loginFrom", default, skip_serializing_if = "Option::is_none")]
+    pub login_from: Option<String>,
+    /// With `login_from`: the sign-in is the source's borrowed ChatGPT session (M4-009b).
+    #[serde(
+        rename = "borrowChatgpt",
+        default,
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub borrow_chatgpt: bool,
+    /// Dec 29: the workspace was given a sign-in whose source is gone (archived, or no longer
+    /// its owner's): a missing one cannot come back, and the runner is told so.
+    #[serde(
+        rename = "loginLost",
+        default,
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub login_lost: bool,
+}
+
+/// What a wake did with a workspace's copied sign-in (Dec 29).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WakeLogin {
+    Kept,
+    Copied,
+    Missing,
 }
 
 /// A checkpoint's backup and when it was made (RFC 3339, as D1 keeps it).
@@ -403,6 +431,9 @@ pub struct WakeResponse {
     pub state: WorkspaceState,
     pub restored: u32,
     pub wake_ms: u64,
+    /// Dec 29: what became of the workspace's copied sign-in; `None` for one given none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login: Option<WakeLogin>,
 }
 
 /// `SnapshotRequest`.

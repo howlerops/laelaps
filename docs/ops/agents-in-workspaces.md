@@ -8,7 +8,7 @@ owner's own ChatGPT account:
 | --- | --- | --- | --- | --- | --- |
 | Codex | official CLI `@openai/codex` 0.179.0 (npm, lockfile integrity) at `/usr/local/bin/codex`; `codex-acp` (`@zed-industries/codex-acp` 0.16.0) for tasks | `codex` = `codex-acp` with `CODEX_HOME=/home/harness/.codex` | `codex-login` = `codex login --device-auth` | `codex-status` = `codex login status` | `/home/harness/.codex/auth.json` |
 | oh-my-pi | `@oh-my-pi/pi-coding-agent` 19.6.1 (already there) | `omp` = `omp acp` | `omp-login` = `omp login openai-codex-device` | (none: omp's `login` prints the account it saved) | `/home/harness/.omp/agent/agent.db` (provider `openai-codex`) |
-| Teumi | release v0.1.20, the `teumi` binary only (sha256 of the tarball pinned) at `/usr/local/bin/teumi` | `teumi` = `teumi acp`, which reads its own task's idea and searches shared context without asking (`--allow`; the search is checked by `crates/hub/tests/context_teumi.rs`) with `TEUMI_DEFAULT_PROVIDER=chatgpt` | `teumi-login` = `teumi auth login --provider chatgpt` | `teumi-status` = `teumi auth status` | `/home/harness/.teumi/auth/openai.json`, `/home/harness/.config/teumi` |
+| Teumi | release v0.1.21, the `teumi` binary only (sha256 of the tarball pinned) at `/usr/local/bin/teumi` | `teumi` = `teumi acp`, which reads its own task's idea and searches shared context without asking (`--allow`; the search is checked by `crates/hub/tests/context_teumi.rs`) with `TEUMI_DEFAULT_PROVIDER=chatgpt` | `teumi-login` = `teumi auth login --provider chatgpt` | `teumi-status` = `teumi auth status` | `/home/harness/.teumi/auth/openai.json`, `/home/harness/.config/teumi` |
 
 Every program runs as the `harness` user in a pseudo-terminal in `/workspace`, with
 `HOME=/home/harness` and `CODEX_HOME=/home/harness/.codex`, through the same fixed allowlist as
@@ -27,6 +27,14 @@ Code, oh-my-pi and Codex stay choices (`task.agent`, or the picker). Teumi runs 
   `sm claude-plan`, M4-009e);
 - a borrowed ChatGPT sign-in (`login_from` from a workspace with `codex-login`, M4-009b);
 - a Claude API key bound on `api.anthropic.com` (M4-009d).
+
+A copied or borrowed sign-in comes back at every wake too (Dec 29). The hub sends the wake the
+source it was given (`loginFrom`, checked as at a start: same org and owner, not archived), and the
+Workspace DO copies it again only where it is missing, as after a lost container, which comes back
+with `/workspace` alone. One that is there is left as it is. When it cannot be copied, the wake
+still goes on and the DO leaves the runner a note (`~/.sm/login-missing`), so the next task that
+cannot start ends with "the agent isn't signed in in this workspace. Sign in again here, then send
+your message again." in place of waiting.
 
 With none of them the hub refuses the create (`400`) before anything is written, saying what to sign
 in to ("Teumi needs a sign-in to run on ...": Sign in to Claude or Sign in with ChatGPT and

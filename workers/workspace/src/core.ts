@@ -43,6 +43,10 @@ import {
   START_MODES,
   WAKE_MARKER,
   WAKE_MARKER_ENV,
+  CODEX_AUTH_FILE,
+  LOGIN_MISSING_CLEAR_SCRIPT,
+  LOGIN_MISSING_SET_SCRIPT,
+  type WakeLogin,
   WAKE_OWNERS_SCRIPT,
   type SleepEvent,
   type TouchResponse,
@@ -942,6 +946,17 @@ export class WorkspaceCore {
       const refresh = credentialRefresh(o["credentialRefresh"]);
       const check = credentialCheck(o["credentialCheck"]);
       const hubNewest = newestCheckpoint(o["newestCheckpoint"]);
+      // Dec 29: the sign-in the workspace was given, checked by the hub (same owner, the source
+      // not archived), to copy again if a lost container took it; `loginLost` when the hub found
+      // the source gone.
+      const from = loginFrom(o["loginFrom"], this.logins);
+      const borrowChatgpt = o["borrowChatgpt"];
+      if (borrowChatgpt !== undefined && typeof borrowChatgpt !== "boolean") bad("borrowChatgpt must be a boolean");
+      const borrow = borrowChatgpt === true;
+      if (borrow && from === undefined) bad("borrowChatgpt goes with loginFrom");
+      const loginLost = o["loginLost"];
+      if (loginLost !== undefined && typeof loginLost !== "boolean") bad("loginLost must be a boolean");
+      if (loginLost === true && from !== undefined) bad("loginLost goes without loginFrom");
       if (this.port.running) state("workspace is already running");
       let p = await this.settle();
       if (p.sleptAt == null || p.image === null) state("workspace is not asleep");
@@ -961,6 +976,7 @@ export class WorkspaceCore {
       });
       p = this.log(p, { event: "wake_start", at: this.now(), ms: this.now() - t0 });
       const backups = this.wakeBackups(p, hubNewest);
+      let login: WakeLogin | undefined;
       try {
         // A restore needs its folder's parent: the image may lack one that sleep made, like
         // /home/harness/.config/laelaps for claude-driven (M4-009e), and the restore then fails
@@ -976,6 +992,11 @@ export class WorkspaceCore {
         const owners = await this.port.exec(["sh", "-c", WAKE_OWNERS_SCRIPT], {}).catch(() => null);
         const fixed = owners?.exitCode === 0 ? Number.parseInt(owners.stdout.trim(), 10) : Number.NaN;
         p = this.log(p, { event: "wake_owners", at: this.now(), ...(Number.isFinite(fixed) ? { fixed } : { error: "owner check failed" }) });
+        // Before the runner goes on, so its first task finds the sign-in, or the note that it is gone.
+        if (from !== undefined || loginLost === true) {
+          login = await this.wakeLogin(from, borrow && p.borrow?.source === from);
+          p = this.log(p, { event: "wake_login", at: this.now(), login });
+        }
         if (m === "runner") {
           const r = await this.port.exec(["touch", WAKE_MARKER], {});
           if (r.exitCode !== 0) throw new SandboxPortError("sandbox_error", `touch ${WAKE_MARKER} exited ${r.exitCode}: ${r.stderr.trim()}`);
@@ -991,8 +1012,48 @@ export class WorkspaceCore {
       // The restored /workspace is the newest backup of it now (Dec 29).
       const workspace = backups.find((h) => h.dir === WORKSPACE_DIR);
       await this.active({ ...p, image, sleptAt: null, startedAt: this.now(), lostAt: null, lastWorkspaceBackup: p.lostAt != null ? (workspace ?? null) : (p.lastWorkspaceBackup ?? null) });
-      return { state: "running", restored: backups.length, wakeMs } as const;
+      return { state: "running", restored: backups.length, wakeMs, ...(login ? { login } : {}) } as const;
     });
+  }
+
+  /**
+   * Dec 29: on a wake, the sign-in this workspace was given. One that is there is left as it is;
+   * a missing one (a lost container comes back with /workspace only) is copied again from
+   * `from`, as at a start but without the settings. When it cannot be, the runner gets a note
+   * (LOGIN_MISSING_FILE) and its next task asks the person to sign in again. Never fails the
+   * wake: the files and the conversation come back either way.
+   */
+  private async wakeLogin(from: string | undefined, borrow: boolean): Promise<WakeLogin> {
+    const note = async (missing: boolean) => {
+      await this.port.exec(["sh", "-c", missing ? LOGIN_MISSING_SET_SCRIPT : LOGIN_MISSING_CLEAR_SCRIPT], {}).catch(() => undefined);
+    };
+    const there = await this.port.exec(["test", "-s", borrow ? CODEX_AUTH_FILE : HARNESS_TOKEN_FILE], {}).catch(() => null);
+    if (there?.exitCode === 0) {
+      await note(false);
+      return "kept";
+    }
+    if (from === undefined || !this.logins) {
+      await note(true);
+      return "missing";
+    }
+    let copy: ExportLoginResponse | undefined;
+    try {
+      const exported = await this.logins.exportFrom(from, borrow ? { chatgpt: true, copy: this.logins.self as string } : {});
+      if (!exported.ok || (borrow && exported.value.chatgpt !== true)) {
+        if (exported.ok && exported.value.temporary) await this.port.deleteBackup(exported.value.handle).catch(() => undefined);
+        await note(true);
+        return "missing";
+      }
+      copy = exported.value;
+      await this.importLogin(copy, borrow, false);
+    } catch {
+      await note(true);
+      return "missing";
+    } finally {
+      if (copy?.temporary) await this.port.deleteBackup(copy.handle).catch(() => undefined);
+    }
+    await note(false);
+    return "copied";
   }
 
   /**
