@@ -8,4 +8,5 @@ export { CommandPalette, Dialog, EmptyState, type PaletteCommand, Sheet, toast, 
 export { AppShell, isWide, PaneBody, PaneHeader, paletteKey } from "./Shell";
 export { Count, LetterTile, OnTheTrail, Pill, StatusDot, Trail } from "./Status";
 export { DiffBlock, Transcript } from "./Transcript";
+export { FileView, WorkBody, WorkLine, WorkPage } from "./Work";
 export { Body, Display, Meta, Mono, Note, SectionLabel, Title } from "./Type";

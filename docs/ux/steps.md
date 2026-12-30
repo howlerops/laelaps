@@ -33,7 +33,7 @@ with the person's words, and open on a press. The Files tab is the whole task.
 most. Without words, what it did: "Changed 118 files", "Ran cargo test", "Looked around"; such a row has no count of its own.
 
 **Why.** What the agent said between the call before and the step's first call; if nothing, its first words
-in the step. Without a plan, what is left after the name's sentence. Markdown's marks go, and 200 characters
+in the step. Without a plan, what is left after the name's sentence, or all of it when the name was cut; then no words means the name said it all. Markdown's marks go, and 200 characters
 stay. Never made up: a step with no words says "No reason given" when it is open, and nothing when closed.
 
 **State.** `◐` working (one at a time), `✓` done, `✗` the run ended in an error at this step, `■` stopped
@@ -49,6 +49,7 @@ closed row then also says "1 failed" in red, when no later run of that command p
 | Ran | commands | "cargo test 3 times: 2 failed, last passed" |
 | Used | tools of any other kind | their names |
 | Helpers | helpers it started | "2 helpers, 1 working" |
+| Thought | the agent's own thoughts, where it tells them | "3 times" |
 | Now | the call that is going on | the command, and for how long |
 
 The same command in a step is one row, however often it ran (spaces don't count). One or two commands are named;

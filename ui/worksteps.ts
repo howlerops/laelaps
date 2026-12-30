@@ -3,8 +3,8 @@
 // work. The list grows with the steps, never with the files. Teumi's terminal has the same rules in
 // Rust, and both pass docs/ux/steps-examples.json.
 
-import { type Changed, changedFiles, commandOf, type Item, isGoing, type PlanPoint } from "./transcript";
-import { type FileIn, type FileKind, folderOf, hunksOf, sortFiles, type Sorted } from "./filekinds";
+import { type Changed, changedFiles, commandOf, type Diff, type Item, isGoing, type PlanPoint } from "./transcript";
+import { type FileIn, type FileKind, folderOf, type Hunk, hunksOf, looksFirst, sortFiles, type Sorted } from "./filekinds";
 
 export type StepState = "working" | "done" | "failed" | "stopped" | "next";
 
@@ -25,6 +25,14 @@ export type WorkStep = {
   /** Tools of other kinds (an MCP server's), by name. */
   used: Item[];
   helpers: Item[];
+  /** What the agent thought on the way, where it says so. */
+  thought: Item[];
+  /** The call that is going on. */
+  now: Item | null;
+  /** What it did in words of ours: "Changed 118 files", "Ran cargo test", "Looked around". */
+  did: string;
+  /** Its calls, in order: the conversation puts its line after the last one. */
+  items: Item[];
 };
 
 const starts = (item: Item) => item.kind === "user" && !item.during;
@@ -78,7 +86,7 @@ function ranOf(items: Item[]): Ran[] {
   return [...out.values()];
 }
 
-type Draft = Pick<WorkStep, "id" | "name" | "from" | "why"> & { items: Item[]; status?: PlanPoint["status"] };
+type Draft = Pick<WorkStep, "id" | "name" | "from" | "why"> & { items: Item[]; thought: Item[]; status?: PlanPoint["status"] };
 
 const LOOKS = new Set(["read", "search", "fetch"]);
 const WRITES = new Set(["edit", "delete", "move"]);
@@ -86,9 +94,8 @@ const WRITES = new Set(["edit", "delete", "move"]);
 function finish(draft: Draft, state: StepState): WorkStep {
   const tools = draft.items.filter((item) => item.kind === "tool" && !isHelper(item));
   const kindOf = (item: Item) => item.toolKind ?? (commandOf(item) ? "execute" : "");
-  return {
+  const step = {
     id: draft.id,
-    name: draft.name,
     from: draft.from,
     why: draft.why,
     state,
@@ -97,11 +104,16 @@ function finish(draft: Draft, state: StepState): WorkStep {
     ran: ranOf(tools.filter((item) => kindOf(item) === "execute")),
     used: tools.filter((item) => !LOOKS.has(kindOf(item)) && !WRITES.has(kindOf(item)) && kindOf(item) !== "execute" && kindOf(item) !== "think"),
     helpers: draft.items.filter(isHelper),
+    thought: draft.thought,
+    now: state === "working" ? (draft.items.filter(isGoing).at(-1) ?? null) : null,
+    items: draft.items,
   };
+  const did = didLine(step);
+  return { ...step, did, name: draft.name || did };
 }
 
 /** What a step with no words of its own did: "Changed 118 files". */
-function didLine(step: WorkStep): string {
+function didLine(step: Pick<WorkStep, "changed" | "ran" | "helpers" | "used">): string {
   if (step.changed.length > 0) return `Changed ${plural(step.changed.length, "file")}`;
   if (step.ran.length === 1) return clip(`Ran ${step.ran[0]!.command}`, NAME_MAX);
   if (step.ran.length > 1) return `Ran ${plural(step.ran.length, "command")}`;
@@ -120,7 +132,13 @@ export function turnSteps(items: Item[], running: boolean): WorkStep[] {
   /** The agent's words since the last thing it did. */
   let said = "";
   let last: Draft | null = null;
+  /** Thoughts belong to the call they led to. */
+  let thoughts: Item[] = [];
   for (const item of items) {
+    if (item.kind === "reasoning") {
+      if (item.text) thoughts.push(item);
+      continue;
+    }
     if (item.kind === "text" && item.text) {
       const words = plain(item.text);
       if (words) said = said ? `${said} ${words}` : words;
@@ -130,7 +148,7 @@ export function turnSteps(items: Item[], running: boolean): WorkStep[] {
     if (item.point !== undefined) {
       let draft = byPoint.get(item.point);
       if (!draft) {
-        draft = { id: `step:${item.point}`, name: item.point, from: "plan", why: clip(said, WHY_MAX), items: [], status: planned.get(item.point)?.status ?? "completed" };
+        draft = { id: `step:${item.point}`, name: item.point, from: "plan", why: clip(said, WHY_MAX), items: [], thought: [], status: planned.get(item.point)?.status ?? "completed" };
         byPoint.set(item.point, draft);
         drafts.push(draft);
       }
@@ -139,17 +157,20 @@ export function turnSteps(items: Item[], running: boolean): WorkStep[] {
       last = draft;
     } else if (said || !last || last.from === "plan") {
       const [name, rest] = firstSentence(said);
-      last = { id: `step:${item.id}`, name: clip(name, NAME_MAX), from: said ? "words" : "did", why: clip(rest, WHY_MAX), items: [] };
+      last = { id: `step:${item.id}`, name: clip(name, NAME_MAX), from: said ? "words" : "did", why: clip(name.length > NAME_MAX ? said : rest, WHY_MAX), items: [], thought: [] };
       drafts.push(last);
     }
     last!.items.push(item);
+    last!.thought.push(...thoughts);
+    thoughts = [];
     said = "";
   }
+  last?.thought.push(...thoughts);
   // The plan's own order, with what stood before it or left it where it began.
   const order = drafts.filter((draft) => draft.from !== "plan" || !planned.has(draft.name));
   for (const point of plan) {
     const id = `step:${point.text}`;
-    const draft = byPoint.get(point.text) ?? { id, name: point.text, from: "plan" as const, why: "", items: [], status: point.status };
+    const draft = byPoint.get(point.text) ?? { id, name: point.text, from: "plan" as const, why: "", items: [], thought: [], status: point.status };
     if (!order.some((d) => d.id === id)) order.push({ ...draft, status: point.status });
   }
   const working = running ? (order.find((d) => d.status === "in_progress") ?? order.filter((d) => d.items.length > 0).at(-1)) : undefined;
@@ -163,20 +184,22 @@ export function turnSteps(items: Item[], running: boolean): WorkStep[] {
       : over && (draft.status === "in_progress" || (draft.status === undefined && draft === ended)) ? over
       : draft.status === "in_progress" ? "stopped"
       : "done";
-    const step = finish(draft, state);
-    return step.name ? step : { ...step, name: didLine(step) };
+    return finish(draft, state);
   });
 }
 
-/** The turns of a task, each with the message that began it and its steps. */
-export function workTurns(items: Item[], running: boolean): { id: string; words: string; steps: WorkStep[] }[] {
+/** A question and the steps that answered it; `id` is the question's key ("start" without one). */
+export type WorkTurn = { id: string; words: string; steps: WorkStep[] };
+
+/** The turns of a task that did something. */
+export function workTurns(items: Item[], running: boolean): WorkTurn[] {
   const turns: Item[][] = [];
   for (const item of items) {
     if (starts(item) || turns.length === 0) turns.push([]);
     turns.at(-1)!.push(item);
   }
   return turns
-    .map((turn, at) => ({ id: turn[0]!.key, words: turn[0]!.kind === "user" ? plain(turn[0]!.text ?? "") : "", steps: turnSteps(turn, running && at === turns.length - 1) }))
+    .map((turn, at) => ({ id: starts(turn[0]!) ? turn[0]!.key : "start", words: starts(turn[0]!) ? plain(turn[0]!.text ?? "") : "", steps: turnSteps(turn, running && at === turns.length - 1) }))
     .filter((turn) => turn.steps.length > 0);
 }
 
@@ -191,12 +214,22 @@ export type FileGroups = {
   /** The files to read, those to look at first apart, then folder by folder. */
   folders: { folder: string; first?: boolean; files: Changed[] }[];
   sorted: Sorted;
+  /** Files among the folded ones that got the shared change and are CI, packages and the like. */
+  risky: number;
 };
+
+/** The hunks of a diff, worked out once: every event of a task reads them. */
+const known = new WeakMap<Diff, Hunk[]>();
+export function cachedHunks(diff: Diff): Hunk[] {
+  const hunks = known.get(diff) ?? hunksOf(diff);
+  known.set(diff, hunks);
+  return hunks;
+}
 
 /** What a changed file is to the sorting rules. */
 const fileIn = (file: Changed): FileIn => ({
   path: file.path,
-  hunks: file.diffs.flatMap(hunksOf),
+  hunks: file.diffs.flatMap(cachedHunks),
   ...(file.diffs.length > 0 && file.diffs.at(-1)!.newText === "" && (file.diffs.at(-1)!.oldText ?? "") !== "" ? { deleted: true } : {}),
 });
 
@@ -218,6 +251,7 @@ export function fileGroups(files: Changed[]): FileGroups {
     kinds,
     folders: first.length > 0 ? [{ folder: "Look here first", first: true, files: first }, ...folders] : folders,
     sorted,
+    risky: kinds.same.filter((file) => looksFirst(file.path)).length,
   };
 }
 

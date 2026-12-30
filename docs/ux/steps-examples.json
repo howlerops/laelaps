@@ -2,6 +2,17 @@
   "about": "Checked by both apps (docs/ux/steps.md). `steps`: a turn's log in short, then what the list shows. `files`: edits, then each file's kind. A log line is [\"say\", words], [\"plan\", [[point, status]…]], [\"tool\", kind, what, status, files?] or [\"helper\", name, status]; `files` is a count of files that call changed.",
   "steps": [
     {
+      "name": "without a plan, a name that had to be cut leaves the whole of the words as why",
+      "log": [
+        ["say", "Folders and crate names go first, so that every later edit already has its final path."],
+        ["tool", "edit", "a.rs", "completed", 1]
+      ],
+      "running": false,
+      "want": [
+        { "name": "Folders and crate names go first, so that every later edit…", "from": "words", "why": "Folders and crate names go first, so that every later edit already has its final path.", "state": "done", "changed": 1 }
+      ]
+    },
+    {
       "name": "the plan names the steps, and what the agent said before each is why",
       "log": [
         ["say", "I'll look for the old name first."],

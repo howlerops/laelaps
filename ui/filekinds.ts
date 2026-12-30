@@ -79,17 +79,25 @@ function swapsOf(before: string, after: string): Swap[] | null {
   return out;
 }
 
+/** The swaps in a hunk, worked out once: a hunk never changes, and the files are sorted again as more come. */
+const found = new WeakMap<Hunk, Swap[]>();
+function swapsIn(hunk: Hunk): Swap[] {
+  const known = found.get(hunk);
+  if (known) return known;
+  const out =
+    hunk.old.length === hunk.new.length ?
+      hunk.old.flatMap((line, at) => (swapsOf(line, hunk.new[at]!) ?? []).filter((swap) => /\w/.test(swap.old) && /\w/.test(swap.new)))
+    : [];
+  found.set(hunk, out);
+  return out;
+}
+
 /** The swaps that enough files share, the most common first. A swap has words on both sides. */
 export function sharedSwaps(files: FileIn[]): Swap[] {
   const count = new Map<string, { swap: Swap; files: number }>();
   for (const file of files) {
     const mine = new Map<string, Swap>();
-    for (const hunk of file.hunks) {
-      if (hunk.old.length !== hunk.new.length) continue;
-      hunk.old.forEach((line, at) => {
-        for (const swap of swapsOf(line, hunk.new[at]!) ?? []) if (/\w/.test(swap.old) && /\w/.test(swap.new)) mine.set(JSON.stringify([swap.old, swap.new]), swap);
-      });
-    }
+    for (const hunk of file.hunks) for (const swap of swapsIn(hunk)) mine.set(JSON.stringify([swap.old, swap.new]), swap);
     for (const [key, swap] of mine) count.set(key, { swap, files: (count.get(key)?.files ?? 0) + 1 });
   }
   const enough = Math.max(SHARED_FILES, files.length * SHARED_PART);
