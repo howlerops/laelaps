@@ -149,9 +149,10 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
     talks.set(found);
     if (JSON.stringify(split) !== JSON.stringify(untracked(thoughts))) thoughts.set(split);
   };
+  /** Over once the page itself is read. */
   const changed = () => {
-    void look();
     void readTalks().catch(() => {});
+    return look();
   };
   /** Somebody is starting a side thought, or left one half typed. */
   const beside = signal(!!typedQuestion(asideBox(props.id)));

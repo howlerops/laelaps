@@ -29,6 +29,8 @@ const POLL_MS = 5000;
 const STARTING_MS = 5000;
 /** How long a cloud computer has to wake for a question before the page says that it is gone. */
 const GONE_MS = 75_000;
+/** At most this long the answers to a question wait for the page that was just saved. */
+const SETTLE_MS = 3000;
 const POPUP = "min-w-52 max-w-80 rounded-lg border border-border bg-popover p-1 shadow-[0_8px_24px_rgb(0_0_0/0.35)]";
 const ITEM = "h-9 max-wide:h-11 flex-row items-center rounded-md px-3 text-body text-popover-foreground hover:bg-accent focus:bg-accent";
 
@@ -60,7 +62,7 @@ type Open = { words: string; files: boolean; at: number; stop: () => Promise<unk
 let waited: { hand: Handed; at: number } | null = null;
 const WAITED_MS = 10 * 60_000;
 
-export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onChanged: () => void }) {
+export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onChanged: () => Promise<void> }) {
   const state = signal<AskState | null>(null);
   const text = signal(typedQuestion(props.idea.id));
   effect(() => keepQuestion(props.idea.id, text()));
@@ -893,7 +895,7 @@ function Before(props: { id: string }) {
   );
 }
 
-function Conversation(props: { id: string; cloud: boolean; sent: string; idea: Idea; near: Detours; onChanged: () => void; onSay: (words: string) => void; busy: boolean; over: boolean; sentAs: string; onAnswer: (words: string) => void; onAsks: (is: boolean) => void; onWorking: (is: boolean) => void; onLive: (is: boolean) => void; onNew: () => void; onDead: (is: boolean) => void; onEnded: (is: boolean) => void; onCutOff: (words: string) => void; onIdled: (words: string) => void; onForgot: (is: Forgotten | null) => void; onSaid: (all: string[]) => void; wakes: string; onOpen: (is: Open | null) => void; gone: boolean }) {
+function Conversation(props: { id: string; cloud: boolean; sent: string; idea: Idea; near: Detours; onChanged: () => Promise<void>; onSay: (words: string) => void; busy: boolean; over: boolean; sentAs: string; onAnswer: (words: string) => void; onAsks: (is: boolean) => void; onWorking: (is: boolean) => void; onLive: (is: boolean) => void; onNew: () => void; onDead: (is: boolean) => void; onEnded: (is: boolean) => void; onCutOff: (words: string) => void; onIdled: (words: string) => void; onForgot: (is: Forgotten | null) => void; onSaid: (all: string[]) => void; wakes: string; onOpen: (is: Open | null) => void; gone: boolean }) {
   const task = followTask(props.id);
   const items = () => task.model().items;
   const questions = () => items().filter((item) => item.kind === "interrupt" && !item.outcome && (item.options ?? []).length > 0);
@@ -906,22 +908,30 @@ function Conversation(props: { id: string; cloud: boolean; sent: string; idea: I
     return all.some((item, at) => item.kind === "run" && (at > asked || item.status === "running"));
   };
   const running = () => task.model().task !== null && questions().length === 0;
+  /** The page is being read after a save. A first page takes its place beside the conversation then, which
+   * moves everything here: buttons that show before that slip away under a press. */
+  const settling = signal(0);
   /** Asked, and not in the conversation yet. */
   const waiting = () => !!props.sent && !items().some((item) => item.kind === "user" && (props.sentAs ? item.taskId === props.sentAs : item.text === props.sent));
-  effect(() => props.onWorking(task.model().task !== null || waiting()));
+  effect(() => props.onWorking(task.model().task !== null || waiting() || settling() > 0));
   effect(() => props.onLive(task.state() === "live"));
   /** What Teumi asked last, with its answers as buttons, once it is done talking. */
-  const back = computed(() => (task.state() !== "live" || props.over || running() || waiting() ? { items: items(), answers: [] } : askedBack(items())));
+  const back = computed(() => (task.state() !== "live" || props.over || running() || waiting() || settling() > 0 ? { items: items(), answers: [] } : askedBack(items())));
   effect(() => props.onAsks(back().answers.length > 0));
   const note = signal("");
   const stopping = signal(false);
 
   // The page is read again the moment the agent has saved it.
+  const settle = async () => {
+    settling.set(untracked(settling) + 1);
+    await Promise.race([props.onChanged(), new Promise((done) => setTimeout(done, SETTLE_MS))]);
+    settling.set(untracked(settling) - 1);
+  };
   const saves = () => items().filter((item) => ideaTool(item)?.writes && item.status === "completed").length;
   let seen = 0;
   effect(() => {
     const now = saves();
-    if (now > seen && task.state() === "live") untracked(props.onChanged);
+    if (now > seen && task.state() === "live") untracked(settle);
     seen = now;
   });
   effect(() => {
