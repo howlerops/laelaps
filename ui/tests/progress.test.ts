@@ -56,6 +56,14 @@ test("then connecting, then starting the agent", () => {
   expect(own).toMatchObject({ late: true, retry: "stop", signin: false });
 });
 
+test("a copy that is gone is late from the start, and offers Stop", () => {
+  const step = currentStep(base({ transcript: followUp(), gone: true, online: false, runState: undefined }));
+  expect(step).toMatchObject({ text: "Its copy is gone", since: T0, late: true, retry: "stop" });
+  expect(step?.lateText).toContain("start the task again");
+  // One that is only quiet isn't said to be up.
+  expect(currentStep(base({ now: T0 + 31_000, transcript: followUp(), online: false }))?.lateText).toBe("Its copy isn't answering.");
+});
+
 test("a running step is named, quiet for 5 minutes is late, and a question waits with no limit", () => {
   const tool: Envelope = { seq: 6, task_id: "tk_2", run_id: "r_tk_2", ts: iso(30), event: { type: "ToolCallStart", tool_call_id: "c1", title: "git status" } };
   const t = followUp([{ seq: 5, task_id: "tk_2", run_id: "r_tk_2", ts: iso(20), event: { type: "RunStarted" } }, tool]);

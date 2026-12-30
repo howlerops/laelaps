@@ -30,6 +30,11 @@ test("each way a session ends reads in plain words, whatever stands before it", 
   expect(failureOf({ message: STOPPED }, "Teumi").start).toBe(false);
 });
 
+test("a turn whose computer started anew says so, and offers the message again", () => {
+  const said = failureOf({ message: "The workspace restarted before this turn finished, so it stopped. Send your message again to go on." }, "Teumi");
+  expect(said).toMatchObject({ title: "Its computer restarted", signin: false, again: true, told: true });
+});
+
 test("a failed request alone is no missing sign-in, and an ending nobody knows keeps its own words", () => {
   for (const message of ["request failed", "anthropic: request failed", "error: cannot start: anthropic: request failed"]) expect(failureOf({ message }, "Teumi").signin).toBe(false);
   expect(failureOf({ message: "error: cannot start: anthropic: request failed" }, "Teumi")).toMatchObject({ title: "Teumi didn't start", start: true, again: true });

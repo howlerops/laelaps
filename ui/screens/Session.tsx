@@ -16,7 +16,7 @@ import { currentStep, lasted, type Step } from "../progress";
 import { attachments } from "../attachments";
 import { enqueue, flushOutbox, outbox, removeEntry, retryEntry } from "../outbox";
 import { apply, changedFiles, ciAllowNote, ciRefused, empty, type Envelope, type Failure, failureOf, type Item, notPushed, pendingTasks, PUSH_AGAIN, stepWords, type Transcript as Model } from "../transcript";
-import { answered, cloud, computer, go, isAdmin, isCloudId, machineName, machineOf, refresh, refreshCloud, threads, workspaceOf } from "../store";
+import { answered, cloud, computer, go, isAdmin, isCloudId, isGone, lookForCopy, machineName, machineOf, refresh, refreshCloud, threads, workspaceOf } from "../store";
 import { contextOn, createEntry, wordsFrom } from "../context";
 import { Answers } from "./Answers";
 import { Approval, detailOf } from "./Approval";
@@ -336,7 +336,13 @@ export function Session(props: { id: string }) {
       .join(" · ");
   };
   const inCloud = () => !!row() && isCloudId(row()!.machine_id);
-  const where = () => (inCloud() ? "in this task's own copy" : machine() ? `on ${machine()}` : "");
+  /** Its cloud copy was archived: what is here stays readable, and nothing more can run. */
+  const gone = () => !!row() && isGone(row()!.machine_id);
+  effect(() => {
+    const id = row()?.machine_id;
+    if (id) untracked(() => void lookForCopy(id));
+  });
+  const where = () => (gone() ? "in a copy that is gone" : inCloud() ? "in this task's own copy" : machine() ? `on ${machine()}` : "");
   const questions = () => model().items.filter((item) => item.kind === "interrupt" && !item.outcome && (item.options ?? []).length > 0);
   const waiting = () => questions().length > 0 || (row()?.pending_interrupts ?? []).length > 0;
   const toolOf = (interrupt: Item) => model().items.find((item) => item.kind === "tool" && item.key === interrupt.toolCallId);
@@ -378,6 +384,7 @@ export function Session(props: { id: string }) {
       unsent: unsent().map((entry) => ({ at: Date.parse(entry.queued_at) || now(), failed: !!entry.error })),
       transcript: model(),
       inCloud: inCloud(),
+      gone: gone(),
       runState: workspace()?.run_state ?? null,
       online: online(),
       agent: agent(),
@@ -662,7 +669,18 @@ export function Session(props: { id: string }) {
               <If when={back().answers.length > 0 && back().key !== answeredHere()}>
                 <Answers answers={back().answers} onPick={(words) => (answeredHere.set(back().key), void post([{ type: "text", text: words }], words))} />
               </If>
-              <If when={!!failed()}>
+              <If when={live() && gone() && isAdmin() && model().task === null}>
+                <View testID="copy-gone" class="gap-3 rounded-md border-2 border-attention p-4">
+                  <View class="gap-1">
+                    <Text class="text-body font-semibold text-foreground max-wide:text-input">This task's copy is gone</Text>
+                    <Text class="text-row leading-[1.45] text-muted-foreground">What it did stays readable here. To go on, start the task again in a new copy.</Text>
+                  </View>
+                  <View class="flex-row">
+                    <Button testID="copy-gone-again" label="Start this task again" onPress={startAgain} />
+                  </View>
+                </View>
+              </If>
+              <If when={!!failed() && !gone()}>
                 <AfterFailure
                   failure={failed()!}
                   cloud={inCloud() && isAdmin()}
@@ -810,7 +828,7 @@ export function Session(props: { id: string }) {
           </View>
         </View>
         <If when={panel()}>
-          <SidePanel items={model().items} links={links()} prName={prName} onOpen={openLink} where={inCloud() ? "Its own copy in the cloud" : machine()} agent={agent()} />
+          <SidePanel items={model().items} links={links()} prName={prName} onOpen={openLink} where={gone() ? "A copy that is gone" : inCloud() ? "Its own copy in the cloud" : machine()} agent={agent()} />
         </If>
       </View>
       <Editor draft={drafting()} onClose={() => drafting.set(null)} onSaved={() => void context.load()} />
