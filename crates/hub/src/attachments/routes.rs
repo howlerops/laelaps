@@ -130,6 +130,15 @@ pub async fn delete_thread_attachments(
     super::service::delete_for_thread(&D1::new(&database), &blobs, org_id, attachment_ids).await
 }
 
+/// The same for the apps the thread's task showed (APP-003, `apps::views`).
+pub async fn delete_thread_apps(env: &Env, org_id: &str, thread_id: &str) -> Result<(), ApiError> {
+    let database = env
+        .d1("DB")
+        .map_err(|error| ApiError::internal(format!("D1 binding DB: {error}")))?;
+    let blobs = bucket(env)?;
+    crate::apps::views::delete_for_thread(&D1::new(&database), &blobs, org_id, thread_id).await
+}
+
 /// The R2 bucket behind the [`Blobs`] trait.
 #[derive(Clone)]
 pub(crate) struct R2(pub(crate) worker::Bucket);

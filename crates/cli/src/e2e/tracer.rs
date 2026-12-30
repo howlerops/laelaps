@@ -104,10 +104,10 @@ pub(super) async fn interrupted() {
 }
 
 async fn tracer(work: &TempDir) -> Result<()> {
-    // The Workers the hub binds (the Flow DO Worker by script_name, the A2A Worker by service
+    // The Workers the hub binds (the Flow DO Worker by script_name, the A2A and desk Workers by service
     // binding): built and size-checked here; the tracer's wrangler session runs the hub alone
     // (the tracer starts no flow and calls no A2A route).
-    for sibling in ["flows-worker", "a2a-worker"] {
+    for sibling in ["flows-worker", "a2a-worker", "desk-worker"] {
         let dir = sibling_worker_dir(&hub_dir()?, sibling)?;
         build_hub(&dir, work).await?;
     }

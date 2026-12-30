@@ -300,6 +300,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../../migrations/0073_idea_builds.sql"),
     ),
     (
+        "0074_app_views.sql",
+        include_str!("../../migrations/0074_app_views.sql"),
+    ),
+    (
         "0077_sketch_passes.sql",
         include_str!("../../migrations/0077_sketch_passes.sql"),
     ),

@@ -44,10 +44,12 @@ jobs:
         run: cargo build -p a2a-worker --target wasm32-unknown-unknown
       - name: Sketch Worker builds for wasm32 (IDEA-026)
         run: cargo build -p sketch-worker --target wasm32-unknown-unknown
+      - name: Desk and app Workers build for wasm32 (APP-003)
+        run: cargo build -p desk-worker --target wasm32-unknown-unknown && cargo build -p app-worker --target wasm32-unknown-unknown
       - name: A copy of shared context restores (scripts/context_backup.py, CTX-005)
         run: python3 scripts/context_backup_test.py
       - name: No tokio runtime in the hub
-        run: bash scripts/check-no-tokio-runtime.sh hub && bash scripts/check-no-tokio-runtime.sh flows-worker && bash scripts/check-no-tokio-runtime.sh a2a-worker
+        run: bash scripts/check-no-tokio-runtime.sh hub && bash scripts/check-no-tokio-runtime.sh flows-worker && bash scripts/check-no-tokio-runtime.sh a2a-worker && bash scripts/check-no-tokio-runtime.sh desk-worker
 
   macos:
     runs-on: macos-latest
@@ -100,6 +102,8 @@ jobs:
         run: cargo run -p cli -- e2e wake
       - name: ideas, saves at the same moment through a real hub (IDEA-001)
         run: bash scripts/hub-test.sh ideas
+      - name: an app a task shows opens for whoever is signed in, and for nobody else (APP-003)
+        run: bash scripts/hub-test.sh apps
       - name: ideas are off without their switch (IDEA-001)
         run: HUB_DEV_FIXTURES=0 bash scripts/hub-test.sh ideas
       - name: the workspace image's Teumi searches shared context through a real hub (CTX-004)

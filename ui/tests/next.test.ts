@@ -24,6 +24,17 @@ test("once there is a sketch, what is still open comes next", () => {
   expect(ids({ body: "a", sketches: 1 })).toEqual(["interview-me", "draft-detours"]);
 });
 
+test("a page and a sketch are enough to build from; before that it stands behind", () => {
+  const long = "a".repeat(SHORT);
+  expect(ids({ body: long, sketches: 1, builds: 0 })).toEqual(["build-it", "interview-me", "draft-detours"]);
+  expect(ids({ body: long, builds: 0 })).toEqual(["show-me", "build-it", "interview-me"]);
+  expect(ids({ body: "a", sketches: 1, builds: 0 })).toEqual(["interview-me", "build-it", "draft-detours"]);
+  expect(ids({ body: "a", builds: 0 })).toEqual(["interview-me", "show-me", "draft-page"]);
+  expect(nextOf(held({ body: long, sketches: 1, builds: 2 })).steps[1]!.label).toBe("Build it again");
+  // Whoever can't start a task is not offered it.
+  expect(ids({ body: long, sketches: 1, builds: null })).toEqual(["interview-me", "draft-detours"]);
+});
+
 test("notes that nobody went through come before anything", () => {
   const talks = [{ id: "tk_2", title: "Tuesday" }, { id: "tk_1", title: "Monday" }];
   expect(nextOf(held({ talks })).steps[0]!.hand).toEqual({ split: "tk_2" });
@@ -32,7 +43,7 @@ test("notes that nobody went through come before anything", () => {
 });
 
 test("never more than three", () => {
-  for (const body of ["", "a", "a".repeat(SHORT)]) for (const sketches of [0, 1]) expect(ids({ body, sketches }).length).toBeLessThan(4);
+  for (const body of ["", "a", "a".repeat(SHORT)]) for (const sketches of [0, 1]) for (const builds of [null, 0, 1]) expect(ids({ body, sketches, builds }).length).toBeLessThan(4);
 });
 
 test("a press is known by its words, so that it can be asked again whole", () => {

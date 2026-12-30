@@ -11,16 +11,16 @@ import { StatusDot, Trail } from "../components/Status";
 import { Transcript } from "../components/Transcript";
 import { focused, keyLabel, roomForPanel } from "../config/ui";
 import { type Detours, NONE } from "../detours";
-import type { Next } from "../next";
 import { followTask } from "../follow";
 import { ApiError } from "../hub";
 import { type AskAt, askFailure, askIdea, askPlace, type AskState, askState, CLOUD, ago, type Computer, dropFirst, type Earlier as EarlierOne, type Fill, type Given, GIVEN_MAX, givenFiles, type Going, goingNow, type Idea, keepAskPlace, keepGiven, keepNext, keepQuestion, keptNext, newKey, type Question, setGoing, takeFirst, typedQuestion } from "../ideas";
 import { go, isAdmin, page } from "../store";
-import { pressOf } from "../next";
+import { type Next, pressOf, type Step } from "../next";
 import { failureOf, ideaTool, type Item } from "../transcript";
 import { Answers } from "./Answers";
 import { Approval, type ApprovalDetail, detailOf } from "./Approval";
 import { CloudSetup } from "./CloudSetup";
+import { build } from "./Build";
 import { NextStep } from "./NextStep";
 import { TalkButton } from "./Talk";
 
@@ -495,6 +495,9 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
     untracked(() => {
       handed.set(null);
       pressed = goes(now) ? JSON.stringify(now) : "";
+      // The next thing is to type the question, so the cursor is in the box: letters typed beside it are
+      // the page's shortcuts.
+      if ("about" in now || "file" in now) queueMicrotask(() => alive && box?.focus?.());
       if ("about" in now) text.set(`${text().trim() ? `${text().trimEnd()}\n` : ""}About “${now.about}”: `);
       else if ("file" in now) give(now.file);
       else if (nowhere()) {
@@ -549,7 +552,7 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
     return c ? { name: `on ${c.name}`, online: c.presence === "online" } : null;
   };
   const mine = () => void send();
-  const press = (hand: Hand) => handed.set({ ...hand, idea: props.idea.id });
+  const press = (hand: Step["hand"]) => ("build" in hand ? void build(props.idea.id) : handed.set({ ...hand, idea: props.idea.id }));
   const idle = () => !!props.next && live() && !!thread() && !!state() && !busy() && !working() && !asks() && !lost() && !ended() && !cutOff() && !forgot() && online() && !first();
   let box: { focus?: () => void } | null = null;
   offer({ id: "ask-teumi", off: nowhere, run: () => box?.focus?.() });

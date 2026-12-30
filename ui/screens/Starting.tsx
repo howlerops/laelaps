@@ -11,7 +11,7 @@ import { lasted } from "../progress";
 import { Button, isWide, Meta, PaneBody, PaneHeader, Trail, Transcript } from "../components";
 import { type AgentId, agentLabel, agentSignins, createWorkspace, DEFAULT_AGENT, type SigninKind, startedNote, type WorkspaceBody } from "../hub";
 import { go, LAST_LOGIN_KEY, page, refresh, refreshCloud, workspaceNote } from "../store";
-import { draft, formOf, keepLastTask, type Launching, launchError, launching, nameFrom, resetForm } from "./draft";
+import { buildError, draft, formOf, keepLastTask, type Launching, launchError, launching, nameFrom, resetForm } from "./draft";
 import { KIND_NAME, SigninButton, SigninNotes, useSignins } from "./signins";
 import { pickRepo, repos } from "./TaskBox";
 import { GettingReady } from "./Session";
@@ -58,10 +58,14 @@ export async function launch(
   const back = (text: string) => {
     if (!mine()) return;
     const here = watched();
-    launchError.set(text);
+    const of = from === "home" ? draft.build() : null;
     launching.set(null);
+    if (of) {
+      buildError.set({ idea: of.idea, why: text });
+      resetForm();
+    } else launchError.set(text);
     if (!here) return;
-    go({ name: from });
+    go(of ? { name: "idea", id: of.idea } : { name: from });
   };
   try {
     if (files.length > 0) {
@@ -100,16 +104,25 @@ export async function launch(
   }
 }
 
+/** Takes back a start that nothing was sent of yet: to the box, which has its words still, or to the
+ * idea it was going to build. */
+function takeBack(): void {
+  const of = draft.build();
+  launching.set(null);
+  if (of) resetForm();
+  go(of ? { name: "idea", id: of.idea } : { name: "home" });
+}
+
 /** The one question before a first task: a press answers it, and the task goes on. */
 function WhichRepo(props: { onPick: (repo: string) => void }) {
   return (
     <View testID="starting-repo" class="gap-3 rounded-md border-2 border-attention p-4">
-      <Text class="text-body font-semibold text-foreground max-wide:text-input">Which repo is this about?</Text>
+      <Text class="text-body font-semibold text-foreground max-wide:text-input">{draft.build() ? "Which repo should the app's code go in?" : "Which repo is this about?"}</Text>
       <View class="flex-row flex-wrap gap-2">
         <Each of={repos()} key={(r) => r}>
           {(r) => <Button testID={`starting-repo-${r().replace("/", "-")}`} size={isWide() ? "sm" : "md"} label={r()} onPress={() => props.onPick(r())} />}
         </Each>
-        <Button testID="starting-repo-none" size={isWide() ? "sm" : "md"} label="None, start from scratch" onPress={() => props.onPick("")} />
+        <Button testID="starting-repo-none" size={isWide() ? "sm" : "md"} label={draft.build() ? "None for now" : "None, start from scratch"} onPress={() => props.onPick("")} />
         <Button testID="starting-repo-other" variant="ghost" size={isWide() ? "sm" : "md"} label="Another one…" onPress={() => (launching.set(null), go({ name: "new-workspace" }))} />
       </View>
     </View>
@@ -147,7 +160,10 @@ export function Starting() {
   // Left while it asks something, for anything but the sign-in: nothing goes on by itself later. The box
   // has the words still.
   cleanup(() => {
-    if (untracked(launching)?.asks && !["starting", "terminal"].includes(untracked(page).name)) launching.set(null);
+    if (untracked(launching)?.asks && !["starting", "terminal"].includes(untracked(page).name)) {
+      launching.set(null);
+      if (untracked(draft.build)) resetForm();
+    }
   });
   const clock = setInterval(() => now.set(Date.now()), 1000);
   cleanup(() => clearInterval(clock));
@@ -175,7 +191,7 @@ export function Starting() {
           <NeedsSignin agent={task()?.agent ?? DEFAULT_AGENT} onReady={(from) => (draft.loginFrom.set(from), task()?.answer?.())} />
         </If>
         <If when={!!task()?.asks}>
-          <Button testID="starting-change" size="sm" variant="ghost" label="Change what I wrote" class="self-start" onPress={() => (launching.set(null), go({ name: "home" }))} />
+          <Button testID="starting-change" size="sm" variant="ghost" label={draft.build() ? "Back to the idea" : "Change what I wrote"} class="self-start" onPress={takeBack} />
         </If>
         <If when={!!task() && !task()!.asks}>
           <If when={!unsent()}>
@@ -196,12 +212,9 @@ export function Starting() {
             <Button
               testID="starting-change"
               size="sm"
-              label="Go back and change it"
+              label={draft.build() ? "Back to the idea" : "Go back and change it"}
               class="self-start"
-              onPress={() => {
-                launching.set(null);
-                go({ name: "home" });
-              }}
+              onPress={takeBack}
             />
           </If>
         </If>

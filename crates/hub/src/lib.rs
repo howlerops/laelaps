@@ -6,6 +6,7 @@
 pub mod a2a;
 pub mod agents;
 pub mod agui;
+pub mod apps;
 pub mod attachments;
 pub mod audit;
 pub mod auth;

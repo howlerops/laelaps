@@ -38,6 +38,16 @@ pub async fn ask(env: &Env, ask: &Value) -> worker::Result<Option<Value>> {
     if !has.map_err(failed)? {
         return Ok(None);
     }
+    tools_of(env, A2A_BINDING, PATH, ask).await
+}
+
+/// Asks the Worker behind `binding`, which has the tools the hub's own server lacks.
+pub(crate) async fn tools_of(
+    env: &Env,
+    binding: &str,
+    path: &str,
+    ask: &Value,
+) -> worker::Result<Option<Value>> {
     let headers = Headers::new();
     headers.set("content-type", "application/json")?;
     headers.set(FLEET_HEADER, "1")?;
@@ -49,8 +59,8 @@ pub async fn ask(env: &Env, ask: &Value) -> worker::Result<Option<Value>> {
         .with_headers(headers)
         .with_body(Some(ask.to_string().into()));
     let response = env
-        .service(A2A_BINDING)?
-        .fetch(format!("https://a2a.internal{PATH}"), Some(init))
+        .service(binding)?
+        .fetch(format!("https://worker.internal{path}"), Some(init))
         .await?;
     let status = response.status();
     if status == StatusCode::NOT_FOUND {

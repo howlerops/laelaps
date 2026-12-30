@@ -26,6 +26,9 @@ use crate::worker::AppState;
 
 /// The service binding to the A2A Worker.
 pub const A2A_BINDING: &str = "A2A";
+/// The service binding to the desk Worker (crates/desk-worker, APP-003), which has the apps that tasks
+/// built. Like the A2A Worker it has no public URL, and gets its requests the same way.
+pub const DESK_BINDING: &str = "DESK";
 /// Set by the hub (to `1`) when its dev fixtures are on; read by the A2A Worker only.
 pub const DEV_FIXTURES_HEADER: &str = "x-sm-dev-fixtures";
 /// Set by the hub (to `1`) on the calls its fleet MCP server makes for a task (IDEA-003,
@@ -72,6 +75,9 @@ pub fn routes() -> Router<AppState> {
         )
         // A thread's links, its pull requests (M6-001, `github`).
         .route("/v1/threads/{thread_id}/links", any(forward))
+        // The apps a task shows (APP-003, `apps`), from the desk Worker.
+        .route("/v1/threads/{thread_id}/apps", any(forward_desk))
+        .route("/v1/apps/{*rest}", any(forward_desk))
         // Shared context (CTX-001, `context`).
         .route("/v1/context", any(forward))
         .route("/v1/context/{*rest}", any(forward))
@@ -99,17 +105,22 @@ pub fn routes() -> Router<AppState> {
 
 #[worker::send]
 async fn forward(State(env): State<AppState>, req: Request) -> Response {
-    pass(&env, req, false).await
+    pass(&env, req, A2A_BINDING, false).await
+}
+
+#[worker::send]
+async fn forward_desk(State(env): State<AppState>, req: Request) -> Response {
+    pass(&env, req, DESK_BINDING, false).await
 }
 
 /// The sign-in routes also carry the hub's `SIGNIN_EMAIL`: the GitHub sign-in links the account
 /// whose verified primary email it is, and the options say whether email sign-in is on.
 #[worker::send]
 async fn forward_signin(State(env): State<AppState>, req: Request) -> Response {
-    pass(&env, req, true).await
+    pass(&env, req, A2A_BINDING, true).await
 }
 
-async fn pass(env: &Env, mut req: Request, signin: bool) -> Response {
+async fn pass(env: &Env, mut req: Request, binding: &str, signin: bool) -> Response {
     req.headers_mut().remove(DEV_FIXTURES_HEADER);
     req.headers_mut().remove(SIGNIN_EMAIL_HEADER);
     req.headers_mut().remove(FLEET_HEADER);
@@ -137,7 +148,7 @@ async fn pass(env: &Env, mut req: Request, signin: bool) -> Response {
             .insert(DEV_FIXTURES_HEADER, HeaderValue::from_static("1"));
     }
     let answer = async {
-        let fetcher = env.service(A2A_BINDING)?;
+        let fetcher = env.service(binding)?;
         let req = worker::Request::try_from(req)?;
         // A `302` from the A2A Worker goes back to the client, never followed here.
         let init = worker::web_sys::RequestInit::new();
@@ -150,8 +161,12 @@ async fn pass(env: &Env, mut req: Request, signin: bool) -> Response {
         Ok(response) => response.map(axum::body::Body::new).into_response(),
         Err(error) => error_response(&ApiError::new(
             502,
-            "a2a_unavailable",
-            format!("the A2A Worker did not answer: {error}"),
+            if binding == A2A_BINDING {
+                "a2a_unavailable"
+            } else {
+                "desk_unavailable"
+            },
+            format!("the {binding} Worker did not answer: {error}"),
         )),
     }
 }
