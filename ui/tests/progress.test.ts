@@ -48,6 +48,12 @@ test("then connecting, then starting the agent", () => {
   const t = followUp();
   expect(currentStep(base({ transcript: t, online: false }))?.key).toBe("connecting");
   expect(currentStep(base({ transcript: t }))?.text).toBe("Starting Teumi");
+  // Late, it says what is most often wrong, and offers the page the sign-in is on.
+  const late = currentStep(base({ now: T0 + 91_000, transcript: t }));
+  expect(late).toMatchObject({ late: true, retry: "stop", signin: true });
+  expect(late?.lateText).toContain("Its sign-in may be missing or over.");
+  const own = currentStep(base({ now: T0 + 91_000, transcript: t, inCloud: false }));
+  expect(own).toMatchObject({ late: true, retry: "stop", signin: false });
 });
 
 test("a running step is named, quiet for 5 minutes is late, and a question waits with no limit", () => {

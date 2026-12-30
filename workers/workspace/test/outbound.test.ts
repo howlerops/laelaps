@@ -95,6 +95,11 @@ describe("handleEgress: hosts", () => {
     ]);
   });
 
+  it("says egress policy, the words Teumi's fetch tool looks for (Dec 29)", async () => {
+    const { response } = await run(new Request("https://evil.example/"));
+    expect(await response.text()).toContain("egress policy");
+  });
+
   it("refuses plain HTTP to a host that is not allowed too", async () => {
     const { response, logs } = await run(new Request("http://169.254.169.254/latest/meta-data"));
     expect(response.status).toBe(403);
@@ -152,7 +157,9 @@ describe("handleEgress: npm, crates.io and nsh.dev for every task, downloads onl
     for (const [method, url] of tries) {
       const { response, sent, logs } = await run(new Request(url, { method, body: "x" }), bare);
       expect(response.status, `${method} ${url}`).toBe(403);
-      expect(await response.text()).toContain("only download");
+      const text = await response.text();
+      expect(text).toContain("only download");
+      expect(text).toContain("egress policy");
       expect(sent).toHaveLength(0);
       expect(logs[0]?.reason).toBe("read_only");
     }

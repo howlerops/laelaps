@@ -120,7 +120,7 @@ const story = async (machine: { machine_id: string; credential: string }) => {
   const drawn = (await read(`/v1/ideas/${idea.id}/sketches`)).sketches[0];
   expect([drawn.title, drawn.version, drawn.versions.length, drawn.link, drawn.by.agent]).toEqual(["The bell", 2, 2, null, "teumi"]);
   await pressWhenThere(app, `id:sketch-on-${drawn.id}`);
-  await app.waitFor(`id:sketch-open-${drawn.id}`, { timeout: 30000 });
+  await app.waitFor(`id:sketch-copy-${drawn.id}`, { timeout: 30000 });
   expect((await read(`/v1/ideas/${idea.id}/sketches`)).sketches[0].link.url).toMatch(/\/[0-9a-f]{32}$/);
 
   // From an old version it is refused, and nothing is kept of it.

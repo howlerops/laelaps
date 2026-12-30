@@ -23,6 +23,7 @@ import {
   footerOf,
   type Item,
   lineOf,
+  lostWords,
   outcomeOf,
   isGoing,
   planLine,
@@ -317,15 +318,15 @@ function RunEnd(props: { item: Item; agent: string }) {
         <Text class={join(PROSE, "flex-1 font-semibold")}>{failure().title}</Text>
       </View>
       <Text class={join(PROSE, "pl-5")}>{failure().meaning}</Text>
-      <If when={props.item.message}>
-        <Text class={join(MONO, "pl-5 pt-1 text-muted-foreground")}>{props.item.message}</Text>
+      <If when={props.item.message && !failure().told}>
+        <Text class={join(MONO, "pl-5 pt-1 text-muted-foreground")}>{props.item.message?.replace(/^harness_missing: /, "")}</Text>
       </If>
     </View>
   );
 }
 
 /** The conversation, in order. `agent` is the agent's name ("Claude Code"), for what went wrong. */
-export function Transcript(props: { items: Item[]; running: boolean; agent: string; testID?: string; /** Offers Keep on what a person wrote and on each turn's last answer. */ onKeep?: (item: Item) => void }) {
+export function Transcript(props: { items: Item[]; running: boolean; agent: string; /** Its files are kept by backups (a cloud copy with a repo). */ backups?: boolean; testID?: string; /** Offers Keep on what a person wrote and on each turn's last answer. */ onKeep?: (item: Item) => void }) {
   /** The folds that are open, by block id. */
   const open = signal<Record<string, boolean>>({});
   const isOpen = (id: string) => open()[id] === true;
@@ -413,7 +414,7 @@ export function Transcript(props: { items: Item[]; running: boolean; agent: stri
             case "note":
               return (
                 <Text testID={`note-${item().key}`} class={join("text-meta", item().status === "error" ? "text-destructive" : "text-muted-foreground")}>
-                  {item().text ?? ""}
+                  {item().lost ? lostWords(item().lost!, props.agent, props.backups === true) : (item().text ?? "")}
                 </Text>
               );
             default:

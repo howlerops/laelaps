@@ -203,6 +203,34 @@ test("one press records once, and nothing records for a page that was left meanw
   expect(app.shows("id:record-bar")).toBe(false);
 });
 
+test("while the browser asks for the microphone the page says so, and Not now leaves it", async () => {
+  const got = await here({ asks: true });
+  if (!got) return;
+  const { app, mic, state } = got;
+  // No press here waits: the browser's question stays open behind each of them.
+  void app.press("id:record");
+  await app.waitUntil(() => app.shows("id:record-asks"), LATER);
+  await says(app, "Your browser asks for the microphone");
+  void app.press("id:record-leave");
+  await app.waitUntil(() => !app.shows("id:record-asks"));
+  // A yes after that starts nothing.
+  mic.allow();
+  await app.waitUntil(() => state.calls.includes("close"), LATER);
+  expect(app.shows("id:record-bar")).toBe(false);
+  expect(state.calls).toEqual(["close"]);
+  // Left and pressed again while the same question stands: its answer counts.
+  void app.press("id:record");
+  await app.waitUntil(() => app.shows("id:record-leave"), LATER);
+  void app.press("id:record-leave");
+  await app.waitUntil(() => !app.shows("id:record-leave"), LATER);
+  void app.press("id:record");
+  await app.waitUntil(() => app.shows("id:record-asks"), LATER);
+  expect(state.starts).toBe(2);
+  mic.allow();
+  await app.waitUntil(() => app.shows("id:record-bar"), LATER);
+  expect(app.shows("id:record-asks")).toBe(false);
+});
+
 test("leaving the idea ends it, and what was said is saved", async () => {
   const got = await here();
   if (!got) return;
@@ -221,7 +249,7 @@ test("a microphone that is refused, silent or taken away says so", async () => {
   const no = await here({ refused: "denied" });
   if (!no) return;
   await no.app.press("id:record");
-  await says(no.app, "Laelaps may not use the microphone.");
+  await says(no.app, "Laelaps may not use the microphone. Allow it for this site");
   expect(no.state.calls).toEqual([]);
   expect(no.app.shows("id:record")).toBe(true);
 

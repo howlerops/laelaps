@@ -20,7 +20,7 @@ export type Machine = {
   kind?: string;
   presence?: Presence;
   /** `features`: what its runner can do that a screen has to know (`picks`, `steers`). */
-  capabilities?: { harnesses?: string[]; features?: string[] };
+  capabilities?: { harnesses?: string[]; features?: string[] } | null;
 };
 export type InterruptOption = { option_id: string; name: string; kind?: string };
 export type PendingInterrupt = {
@@ -237,7 +237,10 @@ export type Workspace = {
   status?: string;
   instance?: string;
   egress?: string[];
-  /** `queued`, `running` or `stopped`. */
+  /** The hosts every cloud task may download from, whatever `egress` says. */
+  egress_downloads?: string[];
+  /** `queued`, `running` or `stopped`. `running` while it sleeps, too: its machine's presence says
+   * whether it runs now (`workspacePresence`). */
   run_state?: string;
   image_tag?: string | null;
   created_at?: string;
@@ -526,6 +529,16 @@ export async function startWorkspace(id: string): Promise<Started> {
     const wait = queued(error);
     if (wait) return wait;
     throw error;
+  }
+}
+
+/** `POST /v1/workspaces/{id}/runner/wake`: a workspace that went to sleep when idle is up again when it
+ * answers. One that is up already is no error. */
+export async function wakeWorkspace(id: string): Promise<void> {
+  try {
+    await request("POST", `/v1/workspaces/${encodeURIComponent(id)}/runner/wake`, { body: {}, key: true });
+  } catch (error) {
+    if (!(error instanceof ApiError && error.status === 409)) throw error;
   }
 }
 
