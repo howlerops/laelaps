@@ -14,7 +14,7 @@ import { agentLabel, AGENTS, ApiError, archiveWorkspace, newId, ownWorkspaces, r
 import { asked } from "../answers";
 import { currentStep, lasted, type Step } from "../progress";
 import { attachments } from "../attachments";
-import { enqueue, flushOutbox, outbox, removeEntry, retryEntry } from "../outbox";
+import { enqueue, flushOutbox, landed, outbox, removeEntry, retryEntry } from "../outbox";
 import { apply, changedFiles, ciAllowNote, ciRefused, empty, type Envelope, type Failure, failureOf, type Item, notPushed, pendingTasks, PUSH_AGAIN, stepWords, type Transcript as Model } from "../transcript";
 import { answered, cloud, computer, go, isAdmin, isCloudId, isGone, lookForCopy, machineName, machineOf, refresh, refreshCloud, threads, workspaceOf } from "../store";
 import { contextOn, entrySaver, wordsFrom } from "../context";
@@ -22,6 +22,7 @@ import { Answers } from "./Answers";
 import { Approval, detailOf } from "./Approval";
 import { type Draft, Editor, StartedWith, taskContext, TaskSuggestions } from "./Context";
 import { AppCard } from "./AppCard";
+import { PullCards } from "./PullCards";
 import { copyName, mayCopy, openCopy, openTaskLike } from "./draft";
 import { AttachButtons, FileChips } from "./Files";
 import { ModFooter, ModHeaderActions } from "./Mods";
@@ -158,20 +159,21 @@ export function Session(props: { id: string }) {
     // carries the same Idempotency-Key.
     const message = newId("msg");
     const entry = await enqueue(props.id, { task_id: newId("tk"), message_id: message, parts, now: can("steers") && online() }, preview);
-    noted.set("");
     sendNote.set("Sending…");
+    // The hub's answer can take as long as a wake. The conversation shows the message before.
+    noted.set(message);
     // One that was already going when this was queued did not have it.
     const outcome = (await flushOutbox()).get(entry.key) ?? (await flushOutbox()).get(entry.key);
     if (outcome?.state === "sent") {
       const reply = outcome.reply;
-      // Over once the conversation shows the message, which may be before this line.
-      noted.set(message);
       // One on its way to the agent, or waiting, has a line of its own above the box.
       sendNote.set(reply?.sending ? "" : reply?.status === "pending" ? `Queued (${reply.position ?? 1} ahead).` : "Sent.");
+      // Over once the conversation shows the message, which may be before this line.
+      noted.set(message);
     } else if (outcome?.state === "failed") sendNote.set(`That didn't go through (${outcome.status}).`);
     else {
-      noted.set(message);
       sendNote.set("Waiting to send. It goes as soon as you are back online.");
+      noted.set(message);
     }
   };
   const send = async () => {
@@ -308,7 +310,6 @@ export function Session(props: { id: string }) {
     }
   };
   const unsent = () => outbox().filter((entry) => entry.thread_id === props.id);
-
   // ---- what the screen reads --------------------------------------------------------------------
   const row = () => threads().find((t) => t.thread_id === props.id);
   // M7-017: a task on Teumi's test model says so wherever its agent is named.
@@ -376,6 +377,19 @@ export function Session(props: { id: string }) {
   const now = signal(Date.now());
   const clock = setInterval(() => now.set(Date.now()), 1000);
   cleanup(() => clearInterval(clock));
+  // A message the conversation shows, or that waits its turn there, has arrived: the hub's answer to it
+  // can take as long as a wake. For one that waits, the answer says more, so it has a moment to come.
+  effect(() => {
+    const going = unsent();
+    if (going.length === 0) return;
+    const queue = pendingTasks(model());
+    for (const entry of going) {
+      const at = queue.findIndex((task) => task.task_id === entry.body.task_id);
+      const shown = model().items.some((item) => item.kind === "user" && item.key === entry.body.message_id);
+      if (shown || (at >= 0 && now() - Date.parse(entry.queued_at) > ANSWER_MS))
+        untracked(() => void landed(entry.key, at < 0 ? null : { status: "pending", position: at + 1, sending: queue[at]!.sending }));
+    }
+  });
   /** When a wake was last asked for here, and what came of it, beside its button. */
   const wokenAt = signal(0);
   const wakeNote = signal("");
@@ -715,17 +729,7 @@ export function Session(props: { id: string }) {
                 </View>
               </If>
               <AppCard thread={props.id} running={model().task !== null} />
-              <Each of={links()} key={(l) => l.url}>
-                {(l) => (
-                  <View testID={`pr-${l().number ?? l().url}`} class="flex-row items-center gap-3 rounded-md bg-raised py-3 pl-4 pr-3">
-                    <View class="flex-1 gap-0.5">
-                      <Text class="text-body font-medium text-foreground max-wide:text-input">{prName(l())}</Text>
-                      <Text class="text-row text-muted-foreground truncate">{l().repo ?? l().url}</Text>
-                    </View>
-                    <Button testID={`pr-open-${l().number ?? l().url}`} variant="primary" size="sm" label="Review on GitHub" onPress={() => openLink(l())} />
-                  </View>
-                )}
-              </Each>
+              <PullCards thread={props.id} links={links()} running={model().task !== null} onOpen={openLink} />
               <TaskSuggestions data={context.data()} onEdit={(d) => drafting.set(d)} onChanged={() => void context.load()} />
               <If when={blank() && connecting()}>
                 <OnTheTrail testID="opening" text={connection() === "Connecting…" ? "Opening this task" : "Trying to reach this task again"} />
@@ -861,6 +865,8 @@ export function Session(props: { id: string }) {
 const STOPPING = "Stopping…";
 /** How long a new task's copy may take to be made and its agent to start, before the page says it is late. */
 const READY_LIMIT_MS = 180_000;
+/** How long the hub's own answer to a message that waits its turn may take, before the page goes by the queue. */
+const ANSWER_MS = 3_000;
 
 /** A step before the agent is at work: the trail runs beside it. */
 const onItsWay = (step: Step | null) => !!step && ["sending", "waking", "connecting", "starting"].includes(step.key);

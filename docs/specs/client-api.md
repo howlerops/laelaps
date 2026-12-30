@@ -260,7 +260,24 @@ its number alone in the commit's and the pull request's title, and not the agent
 link only when its repo is one of the workspace's repos (the workspace whose sandbox machine
 hosts the thread) and its url is exactly `https://github.com/<repo>/pull/<number>`; anything else
 is dropped. Each link is stored once (`task_links`, keyed by org, thread and url) and sends one
-`pr_opened` push (§5.8); a repeated event sends nothing. Nothing is merged, approved or deleted.
+`pr_opened` push (§5.8); a repeated event sends nothing. The runner merges, approves and deletes nothing.
+
+### 5.2e A task's pull requests, and merging one (APP-005)
+
+Both ask GitHub with the **caller's own** connected accounts (§5.18), never with the app's access: what
+GitHub would not let that person see or merge is not seen or merged here. Served by the A2A Worker.
+
+- **`GET /v1/threads/{thread_id}/pulls`** (viewer) → `{pulls}`, one for each link of §5.2d (at most ten):
+  `{repo, number, title, state, head, into, files, added, removed, checks, can_merge, stop}`. `state` is
+  `open`, `merged`, `closed` or `unseen` (none of the caller's accounts reaches it, or GitHub did not answer).
+  `checks`, of check runs and commit statuses together, is `none`, `running`, `passed`, `failed` or `hidden`
+  (GitHub does not show them all to this account).
+  `stop` is `null`, or why it can't be merged now: `{code, words}` with `no_access`, `conflicts`,
+  `checks_failed`, `checks_running`, `blocked` (the repo's own rules), `closed` or `merged`.
+- **`POST /v1/threads/{thread_id}/pulls/merge`** `{repo, number, head}` (member) → the same object, merged.
+  `head` is the commit the person saw: `409 changed` when the task pushed since. A `stop` is `409` with its
+  code. The draft mark is taken off first; the merge is a squash where the repo allows one, else a merge
+  commit, else a rebase. The branch stays. Audited as `pull.merge`, also when GitHub refused.
 
 ### 5.3 Prompts and pending tasks
 
@@ -1371,6 +1388,7 @@ Every route takes any member's session and answers for the caller's own accounts
 | `GET /v1/github/accounts` | `{accounts: [{id, login, connected}], install_url, master_key}` |
 | `DELETE /v1/github/accounts/{id}` | `{removed: true, id}`; audited `github.account.remove`; another person's or unknown id → `404` |
 | `GET /v1/github/repos` | `{accounts, installations, repos, install_url, master_key, truncated}` (below) |
+| `POST /v1/github/repos` `{owner, title}` | member (APP-006): makes a private repo in the organization `owner`, named after `title` (`-2` and so on when taken) → `{repo, push}`; `push` is whether the caller's own GitHub account can push to it. `409 no_access` where `can_create` is not `true`, `409 name_taken`. Audited as `github.repo.create` |
 | `GET /v1/github/branches?repo=owner/name` | `{repo, account_login, default_branch, branches: [names], truncated}`; none of the caller's accounts reaches it → `404`; not `owner/name` → `400` |
 
 - `connected` is false when the hub keeps no usable token for the account (none was kept, GitHub
@@ -1378,7 +1396,8 @@ Every route takes any member's session and answers for the caller's own accounts
   false when the hub has no master key, so no token can be kept. `install_url` is
   `https://github.com/apps/<slug>/installations/select_target` (install the app on another
   account or org), or `null` when the hub does not know the app's slug.
-- `installations`: `[{id, account_login, owner, owner_type, repository_selection, manage_url}]`,
+- `installations`: `[{id, account_login, owner, owner_type, repository_selection, manage_url,
+  can_create}]`,
   each installation once (`account_login` is the first connected account that sees it).
   `manage_url` is where its repos are chosen: `https://github.com/settings/installations/{id}`
   for a user, `https://github.com/organizations/{owner}/settings/installations/{id}` for an org.
@@ -1712,15 +1731,19 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
 
 ### 5.22 Apps
 
-The web app a cloud task built, before anything goes live (APP-003). Its agent calls the tool `app_show`
+The web app a cloud task built: to try before anything goes live (APP-003), and on the internet (APP-004). Its agent calls the tool `app_show`
 (`{folder, title?}`, on the fleet server of a task that runs in a cloud workspace and is about no idea),
 and the hub keeps a copy of the folder's files as they are at that moment: a view. Served by the desk
 Worker (`crates/desk-worker`), forwarded by the hub.
 
 | Route | Answer |
 | ----- | ------ |
-| `GET /v1/threads/{thread_id}/apps` | viewer; `{apps}`, newest first: `{id, number, title, files, bytes, commit, changed, by, created_at_ms}` |
+| `GET /v1/threads/{thread_id}/apps` | viewer; `{apps, live, can_go_live}`: `apps` newest first, `{id, number, app, title, files, bytes, commit, changed, by, created_at_ms}`, `app` being which app it is a copy of; `live`, by `app`, how each stands on the internet, or `null`; `can_go_live`, whether this hub has an account for apps |
 | `POST /v1/apps/{id}/open` | viewer; 201 `{url}`: opens it once, within two minutes, in the browser it is opened in; `409 no_app_address` when the hub has no address for apps |
+| `POST /v1/apps/{id}/live` | member; `{public: true, instead_of}`: puts the view on the internet; answers the live app |
+| `GET /v1/live` | viewer; `{apps}`: every live app of the org, also of tasks that were deleted |
+| `POST /v1/live/{app_id}/undo` | member; `{to}`, a version: puts back what was live before; answers the live app |
+| `POST /v1/live/{app_id}/off` | member; its address stops answering; answers the live app |
 
 - **What a view is.** Plain web files with an `index.html` at the top: at most 300 files and 12 MB. Names
   that start with a dot, `node_modules` and links are left out. A file that is a key by its name, or has
@@ -1733,6 +1756,30 @@ Worker (`crates/desk-worker`), forwarded by the hub.
 - **Where.** On the app Worker's own address (`APP_URL`, `crates/app-worker`), never one under the hub's,
   since it is code nobody has read. It runs in a frame without an origin: it reads and calls its own
   files and nothing else, and what it stores is gone when it is closed. Nothing of it runs on a server.
+- **Going live** (APP-004). A person's press alone does it; no tool of an agent leads here. What goes live is
+  the files of the view as people opened them, each with the type it is served as, on
+  `https://<name>.<apps' account>.workers.dev`. `public` has to be `true`: anybody with the address can open
+  it. `instead_of` is the version the person saw live, `null` for none; `409 changed` when that is no longer
+  so. The files are looked through for keys once more (`409 private`). The same folder of the same repo is the
+  same app, over all tasks, and keeps its address; a folder outside a repo is one app per task. A name another
+  Worker of the account has is never taken.
+- **The first time takes two** (APP-007). Where the org has two people or more who can (member and up), an app
+  that was never live needs a second one's yes: the first `POST` answers `{state: "asked", asked: {view_id,
+  number, title, by, at_ms}}`, and the same `POST` for the same view by somebody else puts it live. `DELETE
+  /v1/apps/{id}/live` takes it back, or says no. Updates, Undo and Take it off take one person. Audited as
+  `app.live_ask` and `app.live_no`.
+- **A live app** is `{id, title, url, state, version, view_id, by, at_ms, late, undo, failed}`. `state` is
+  `none` (it never got there), `sending`, `checking`, `live` or `off`. After it was sent it is `checking` until
+  the public address, opened as anybody would, answers with those files and types: the front page and one file
+  of each other type. `sending` also covers one whose end isn't known yet: the hub asks Cloudflare which version
+  answers and whether the address does, and never says more than it knows. Each `GET` looks again; `late` after two minutes. `failed` says in words why the last try
+  did not get there; what was live before still is. One change at a time: `409 busy`.
+- **Undo** puts back the version that was live before, as Cloudflare kept it: nothing is built again. `undo` is
+  that version, `{version, at_ms}`, or `null`. Undoing an undo goes forth again; undoing `off` puts the same
+  version back. It changes the app's files alone: what people saved in the app stays as it is.
+- Without the two secrets of the apps' account (docs/ops/hub.md, "Apps") nothing of this is offered, and the
+  routes answer `409 no_apps_account`.
+- Audited as `app.live`, `app.live_undo` and `app.live_off`.
 
 ## 6. Who emits what
 

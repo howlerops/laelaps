@@ -769,6 +769,18 @@ const SESSION_ENDED = /(could not attach: |the agent's session ended before it (
 export function failureOf(item: Pick<Item, "message">, agent: string): Failure {
   const said = item.message ?? "";
   const name = agent || "The agent";
+  // The hub's own words for a message whose computer couldn't be woken (`wake_failed_reason` and
+  // `read_wake_answer` in crates/hub/src/workspace_do/keepalive.rs). First: the cause in them can name
+  // a limit or a start that failed, and neither is the agent's.
+  if (/^(wake_failed: )?Laelaps could not wake this workspace\b/.test(said)) {
+    return { title: "Laelaps couldn't wake its computer", meaning: "Your message is saved, but it didn't run. Send it again to try once more.", signin: false, again: true };
+  }
+  if (/^(wake_failed: )?this workspace was archived or deleted\b/.test(said)) {
+    return { title: "Its computer is gone", meaning: "It was archived or deleted, so your message didn't run. Start a new task to go on.", signin: false, told: true };
+  }
+  if (/^(wake_failed: )?this workspace's owner can no longer start it\b/.test(said)) {
+    return { title: "Its computer can't be started", meaning: "The person it belongs to can't start it any more, so your message didn't run. Start a new task to go on.", signin: false, told: true };
+  }
   // The hub's own words for a turn whose computer started anew (`RUN_LOST_MESSAGE` in crates/hub/src/threads/core.rs).
   if (/\bworkspace restarted before this turn finished\b/.test(said)) {
     return { title: "Its computer restarted", meaning: "It stopped in the middle of this. Your message is saved: send it again to go on.", signin: false, again: true, told: true };

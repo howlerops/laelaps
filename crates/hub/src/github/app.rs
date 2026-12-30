@@ -324,6 +324,20 @@ pub trait AppTokens: fmt::Debug {
     /// The key refresh grants are signed with; `None` when the app is not configured.
     fn grant_key(&self) -> Option<[u8; 32]>;
 
+    /// Makes a private repo in the organization `installation` is on (`new_repo`, APP-006): `true`, or
+    /// `false` when that name is taken.
+    fn make_repo<'a>(
+        &'a self,
+        installation: u64,
+        (owner, name, description): (&'a str, &'a str, &'a str),
+        now_ms: u64,
+    ) -> Pin<Box<dyn Future<Output = Result<bool, ApiError>> + 'a>> {
+        let _ = (installation, owner, name, description, now_ms);
+        Box::pin(std::future::ready(Err(not_configured(
+            "this hub has no GitHub App",
+        ))))
+    }
+
     /// The app's slug (`GET /app`, M6-001c), for its install address; `None` when unknown.
     fn slug<'a>(&'a self, now_ms: u64) -> Pin<Box<dyn Future<Output = Option<String>> + 'a>> {
         let _ = now_ms;
@@ -541,6 +555,44 @@ impl<S: Rs256, H: GithubHttp> GithubApp<S, H> {
             .map(str::to_owned)
     }
 
+    /// See [`AppTokens::make_repo`]. The token it is made with can do that one thing, and is not kept.
+    async fn new_repo(
+        &self,
+        installation: u64,
+        (owner, name, description): (&str, &str, &str),
+        now_ms: u64,
+    ) -> Result<bool, ApiError> {
+        let jwt = self.jwt(now_ms).await?;
+        let path = format!("/app/installations/{installation}/access_tokens");
+        let asked = json!({ "permissions": { "repository_creation": "write" } });
+        let answer = self.call("POST", path, &jwt, Some(asked)).await?;
+        let token = answer.body["token"].as_str().unwrap_or_default();
+        if answer.status >= 300 || token.is_empty() || token.contains(['\r', '\n', '\0']) {
+            return Err(upstream(format!(
+                "GitHub gave no access to make a repo in {owner} ({}): {}",
+                answer.status,
+                message_of(&answer.body)
+            )));
+        }
+        // With a first commit, so that there is a branch to clone.
+        let body = json!({
+            "name": name,
+            "description": description,
+            "private": true,
+            "auto_init": true,
+        });
+        let path = format!("/orgs/{owner}/repos");
+        let answer = self.call("POST", path, token, Some(body)).await?;
+        match answer.status {
+            201 => Ok(true),
+            422 if answer.body.to_string().contains("already exists") => Ok(false),
+            status => Err(upstream(format!(
+                "GitHub didn't make the repo ({status}): {}",
+                message_of(&answer.body)
+            ))),
+        }
+    }
+
     /// An installation token for `owner`'s `repos` (names) with [`TOKEN_PERMISSIONS`].
     pub async fn mint(
         &self,
@@ -661,6 +713,15 @@ impl<S: Rs256, H: GithubHttp> AppTokens for GithubApp<S, H> {
 
     fn grant_key(&self) -> Option<[u8; 32]> {
         Some(self.key.grant_key())
+    }
+
+    fn make_repo<'a>(
+        &'a self,
+        installation: u64,
+        what: (&'a str, &'a str, &'a str),
+        now_ms: u64,
+    ) -> Pin<Box<dyn Future<Output = Result<bool, ApiError>> + 'a>> {
+        Box::pin(self.new_repo(installation, what, now_ms))
     }
 
     fn slug<'a>(&'a self, now_ms: u64) -> Pin<Box<dyn Future<Output = Option<String>> + 'a>> {

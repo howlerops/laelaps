@@ -345,6 +345,24 @@ the app Worker last. The address is `APP_URL` in `[env.production.vars]` of
 app at once, from `crates/hub` run `wrangler d1 execute DB --remote --env production --command "DELETE FROM
 app_passes"`.
 
+Going live (APP-004, migration 0075): off until the desk Worker has the two secrets below. They are of a
+**Cloudflare account that has these apps and nothing else**: a token that may make a Worker may change every
+Worker of its account, so never use the one Laelaps is in. No agent and no cloud computer can read them; the
+desk alone calls Cloudflare, on a person's press.
+
+1. Cloudflare dashboard → **Accounts** → **Create Account**: a second free account under the same sign-in.
+2. In it, open **Workers & Pages** once: pick its `workers.dev` name (it is in every app's address), and copy
+   the **Account ID**.
+3. **Manage account** → **Settings** → **Account API tokens** → **Create token** → **Start from scratch**, scope
+   **Entire Account**, **Workers**: **Admin** (making a Worker needs it), nothing else.
+4. In the account Laelaps is in: **Workers & Pages** → `laelaps-desk-production` → **Settings** → **Variables and
+   Secrets** → **Add**, type **Secret**, for both, then **Deploy**: `APPS_CLOUDFLARE_ACCOUNT_ID` and
+   `APPS_CLOUDFLARE_API_TOKEN`. Or, from `crates/desk-worker`, `wrangler secret put <name> --env production`.
+
+Each app is one Worker there without code. On the free plan its files cost nothing to serve, an account has
+100 Workers, and an undo reaches the 100 newest versions. To switch going live off, delete the token's
+secret: what is live stays, and is taken off in that account's dashboard.
+
 Then set the secrets below. Recovery: [dr.md](dr.md). Alerts: [alerts.md](alerts.md).
 
 ## Secrets (after the first deploy, M2-014a)

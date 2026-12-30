@@ -8,12 +8,14 @@
 import { cleanup, effect, signal, Storage, Text, untracked, View } from "nsh";
 import { titleFrom } from "../detours";
 import { lasted } from "../progress";
+import { sentence } from "../pulls";
+import { makeRepo } from "../repos";
 import { Button, isWide, Meta, PaneBody, PaneHeader, Trail, Transcript } from "../components";
-import { type AgentId, agentLabel, agentSignins, createWorkspace, DEFAULT_AGENT, type SigninKind, startedNote, type WorkspaceBody } from "../hub";
+import { type AgentId, agentLabel, agentSignins, ApiError, createWorkspace, DEFAULT_AGENT, type SigninKind, startedNote, type WorkspaceBody } from "../hub";
 import { go, LAST_LOGIN_KEY, page, refresh, refreshCloud, workspaceNote } from "../store";
 import { buildError, draft, formOf, keepLastTask, type Launching, launchError, launching, nameFrom, resetForm } from "./draft";
 import { KIND_NAME, SigninButton, SigninNotes, useSignins } from "./signins";
-import { pickRepo, repos } from "./TaskBox";
+import { makesIn, pickRepo, readReach, repos } from "./TaskBox";
 import { GettingReady } from "./Session";
 
 /** How long a start may take here before the page says it is slow (M7-018). */
@@ -113,18 +115,47 @@ function takeBack(): void {
   go(of ? { name: "idea", id: of.idea } : { name: "home" });
 }
 
-/** The one question before a first task: a press answers it, and the task goes on. */
+/** The one question before a first task: a press answers it, and the task goes on. An app can have a new
+ * repo of its own, made here (APP-006). */
 function WhichRepo(props: { onPick: (repo: string) => void }) {
+  const making = signal("");
+  const note = signal("");
+  let alive = true;
+  cleanup(() => (alive = false));
+  readReach();
+  const make = async (owner: string) => {
+    if (making()) return;
+    making.set(owner);
+    note.set("");
+    try {
+      const made = await makeRepo(owner, (launching()?.title ?? "").replace(/^build-/, "") || "App");
+      if (!alive) return;
+      if (made.push) return props.onPick(made.repo);
+      note.set(`${made.repo} is there, but your GitHub account can't work on it yet. Ask an owner of ${owner} to give you access to it, then pick it here.`);
+    } catch (error) {
+      if (!alive) return;
+      note.set(error instanceof ApiError && error.status === 409 ? sentence(error.message) : "GitHub didn't make it. Try again in a moment, or pick another one.");
+    }
+    making.set("");
+  };
   return (
     <View testID="starting-repo" class="gap-3 rounded-md border-2 border-attention p-4">
       <Text class="text-body font-semibold text-foreground max-wide:text-input">{draft.build() ? "Which repo should the app's code go in?" : "Which repo is this about?"}</Text>
       <View class="flex-row flex-wrap gap-2">
+        <If when={!!draft.build()}>
+          <Each of={makesIn()} key={(o) => o}>
+            {(o) => <Button testID={`starting-repo-new-${o()}`} variant="primary" size={isWide() ? "sm" : "md"} label={makesIn().length > 1 ? `A new private one in ${o()}` : "A new private one"} busy={making() === o()} disabled={!!making()} onPress={() => void make(o())} />}
+          </Each>
+        </If>
         <Each of={repos()} key={(r) => r}>
           {(r) => <Button testID={`starting-repo-${r().replace("/", "-")}`} size={isWide() ? "sm" : "md"} label={r()} onPress={() => props.onPick(r())} />}
         </Each>
         <Button testID="starting-repo-none" size={isWide() ? "sm" : "md"} label={draft.build() ? "None for now" : "None, start from scratch"} onPress={() => props.onPick("")} />
         <Button testID="starting-repo-other" variant="ghost" size={isWide() ? "sm" : "md"} label="Another one…" onPress={() => (launching.set(null), go({ name: "new-workspace" }))} />
       </View>
+      <If when={!!note()}>
+        <Text testID="starting-repo-note" class="text-row leading-[1.45] text-destructive">{note()}</Text>
+      </If>
     </View>
   );
 }

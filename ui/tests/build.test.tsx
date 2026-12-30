@@ -90,6 +90,27 @@ for (const [size, width] of [["wide", 1440], ["phone", 390]] as const) {
   });
 }
 
+test("the app can have a new private repo, made with one press, and the task goes on with it", async () => {
+  const at = (owner: string, can: boolean) => ({ id: owner.length, account_login: "ada", owner, owner_type: "Organization", repository_selection: "selected", manage_url: null, can_create: can });
+  const list = { accounts: [], installations: [at("acme", true), at("closed", false)], repos: [repo("site")], install_url: null, master_key: true, truncated: false };
+  let answer: Stub = { status: 409, body: { error: "name_taken", message: "acme has repos of that name already. Pick one" } };
+  const app = await start({ [`GET ${HUB}/v1/github/repos`]: { body: list }, [`POST ${HUB}/v1/github/repos`]: () => answer });
+  await toIdea(app);
+  await press(app, "id:next-build-it");
+  await press(app, "id:starting-repo-new-acme");
+  await app.waitFor("text:Acme has repos of that name already. Pick one.");
+  answer = { body: { repo: "acme/sorting", push: false } };
+  await press(app, "id:starting-repo-new-acme");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("Ask an owner of acme to give you access")));
+  expect(posts(app, "/v1/workspaces").length).toBe(0);
+  answer = { body: { repo: "acme/sorting", push: true } };
+  await press(app, "id:starting-repo-new-acme");
+  await app.waitUntil(() => posts(app, "/v1/workspaces").length === 1);
+  expect(JSON.parse(posts(app, "/v1/workspaces")[0]!.body ?? "{}").repos).toEqual([{ repo: "acme/sorting" }]);
+  expect(JSON.parse(posts(app, "/v1/github/repos")[0]!.body ?? "{}")).toEqual({ owner: "acme", title: "sorting" });
+  expect(app.shows("id:starting-repo-new-closed")).toBe(false);
+});
+
 test("one that was built has its task and its pull request, and goes to the same repo again", async () => {
   const app = await start({ [`GET ${HUB}/v1/ideas/id_1/builds`]: { body: { builds: [built] } } });
   await toIdea(app);

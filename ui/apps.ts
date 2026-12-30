@@ -4,12 +4,62 @@
 import { openUrl } from "nsh";
 import { ApiError, request } from "./hub";
 import type { Person } from "./ideas";
+import { sentence } from "./pulls";
 
-export type AppView = { id: string; number: number; title: string; files: number; bytes: number; commit: string | null; changed: boolean; by: Person; created_at_ms: number };
+/** `app` is which app it is a copy of: the same folder of the same repo, over all tasks. */
+export type AppView = { id: string; number: number; app: string; title: string; files: number; bytes: number; commit: string | null; changed: boolean; by: Person; created_at_ms: number };
 
-/** What a task showed that can still be opened, newest first. */
-export async function listApps(thread: string): Promise<AppView[]> {
-  return (await request<{ apps?: AppView[] }>("GET", `/v1/threads/${encodeURIComponent(thread)}/apps`))?.apps ?? [];
+/** An app on the internet: which version is there, since when, and what Undo would put there. */
+export type LiveApp = {
+  id: string;
+  title: string;
+  url: string;
+  /** `none`: it never got there; `off`: it was there; `checking`: sent, and its page is looked at. `asked`:
+   * it waits for a second person's yes (APP-007), and has nothing but `asked` yet. */
+  state: "none" | "asked" | "sending" | "checking" | "live" | "off";
+  version: number | null;
+  view_id: string | null;
+  by: string | null;
+  at_ms: number | null;
+  late: boolean;
+  undo: { version: number; at_ms: number } | null;
+  /** Why the last try didn't get there. */
+  failed: string | null;
+  asked?: { view_id: string; number: number; title: string; by: Person; at_ms: number };
+};
+/** `live` by `AppView.app`. */
+export type Shown = { apps: AppView[]; live: Record<string, LiveApp | null>; can: boolean };
+
+/** What a task showed that can still be opened, newest first, and how each app stands on the internet. */
+export async function listApps(thread: string): Promise<Shown> {
+  const found = await request<{ apps?: AppView[]; live?: Shown["live"] | null; can_go_live?: boolean }>("GET", `/v1/threads/${encodeURIComponent(thread)}/apps`);
+  return { apps: found?.apps ?? [], live: found?.live ?? {}, can: found?.can_go_live === true };
+}
+
+/** Every app of the org that was put on the internet, also of tasks that were deleted. */
+export async function listLive(): Promise<LiveApp[]> {
+  return (await request<{ apps?: LiveApp[] }>("GET", "/v1/live"))?.apps ?? [];
+}
+
+/** Puts a version on the internet, for anybody with the address, in place of what the person saw there. */
+export const putLive = (view: string, live: LiveApp | null) =>
+  request<LiveApp>("POST", `/v1/apps/${encodeURIComponent(view)}/live`, { body: { public: true, instead_of: isThere(live) ? live!.version : null } });
+/** Takes back what waits for a yes, or says no to it. */
+export const declineLive = (view: string) => request<null>("DELETE", `/v1/apps/${encodeURIComponent(view)}/live`);
+export const undoLive = (app: LiveApp) => request<LiveApp>("POST", `/v1/live/${encodeURIComponent(app.id)}/undo`, { body: { to: app.undo?.version } });
+export const takeOff = (app: LiveApp) => request<LiveApp>("POST", `/v1/live/${encodeURIComponent(app.id)}/off`, { body: {} });
+
+/** Whether its address answers, as far as the hub knows. */
+export const isThere = (live: LiveApp | null) => live?.state === "live" || live?.state === "checking" || (live?.state === "sending" && live.version !== null);
+
+/** What went wrong with one of these presses, in words. */
+export function liveFailure(error: unknown): string {
+  if (error instanceof ApiError && ["private", "changed", "busy", "already_live", "no_name", "cloudflare", "nothing_before", "not_live"].includes(error.code)) {
+    return sentence(error.message);
+  }
+  if (error instanceof ApiError && error.status === 403) return "You can look at this Laelaps, but not put apps live.";
+  if (error instanceof ApiError && error.status === 404) return "This version isn't kept any more. Ask for it again in the task.";
+  return "No answer came. It may have gone through: this looks again by itself.";
 }
 
 /** Opens one in the browser. Its address is made for this press and works once. Answers what went wrong

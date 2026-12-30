@@ -48,9 +48,10 @@ pub fn routes() -> Router<AppState> {
         // The registry of agents (M2-004).
         .route("/v1/agents", any(forward))
         .route("/v1/agents/{*rest}", any(forward))
-        // The UI profile (M7-016, `uiprofile`): its check is too big for the hub's bundle.
-        .route("/v1/ui/profile", any(forward))
-        .route("/v1/ui/profile/{*rest}", any(forward))
+        // The UI profile (M7-016, `uiprofile`): its check is too big for the hub's bundle and
+        // the A2A Worker's, so the desk Worker has it.
+        .route("/v1/ui/profile", any(forward_desk))
+        .route("/v1/ui/profile/{*rest}", any(forward_desk))
         // The workspace runner routes (M1A-016, M0-011, `workspace_do::routes`), for room. Named
         // one by one, not `/v1/workspaces/{*rest}`: the hub serves `/v1/workspaces/{id}/image`.
         .route("/v1/workspaces/{workspace_id}/runner", any(forward))
@@ -75,9 +76,14 @@ pub fn routes() -> Router<AppState> {
         )
         // A thread's links, its pull requests (M6-001, `github`).
         .route("/v1/threads/{thread_id}/links", any(forward))
+        // How they stand on GitHub, and merging one (APP-005, `github::pulls`).
+        .route("/v1/threads/{thread_id}/pulls", any(forward))
+        .route("/v1/threads/{thread_id}/pulls/merge", any(forward))
         // The apps a task shows (APP-003, `apps`), from the desk Worker.
         .route("/v1/threads/{thread_id}/apps", any(forward_desk))
         .route("/v1/apps/{*rest}", any(forward_desk))
+        .route("/v1/live", any(forward_desk))
+        .route("/v1/live/{*rest}", any(forward_desk))
         // Shared context (CTX-001, `context`).
         .route("/v1/context", any(forward))
         .route("/v1/context/{*rest}", any(forward))

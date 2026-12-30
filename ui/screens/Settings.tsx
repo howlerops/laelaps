@@ -16,6 +16,7 @@ import { hub, imageLine, type ImagesRead, listImages, makeDefaultImage, newerIma
 import { disablePush, enablePush, push, pushNote } from "../push";
 import { go } from "../store";
 import { openCustomizing, profileLine, ResetDialog } from "./Customize";
+import { LiveApps } from "./LiveApps";
 import { ModSettingsRows } from "./Mods";
 
 const join = (...parts: (string | undefined | false | null)[]) => parts.filter(Boolean).join(" ");
@@ -236,6 +237,7 @@ export function Settings(props: { onSignOut: () => void }) {
             <ImageRow />
           </If>
         </Section>
+        <LiveApps />
         <Section label="Account">
           <View class="ml-4 min-h-14 flex-row items-center gap-3 py-2 pr-4">
             <LetterTile name={who()} size="lg" />

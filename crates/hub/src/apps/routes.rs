@@ -13,7 +13,10 @@ use axum::{
 use serde_json::{Value, json};
 use worker::Env;
 
-use super::folder::Shell;
+use super::cloudflare::Account;
+use super::cloudflare_net::{Net, account};
+use super::folder::{Shell, as_the_agent};
+use super::live::{self, Yes};
 use super::{ADDRESS_VAR, tools, views};
 use crate::a2a::forward::{DESK_BINDING, DEV_FIXTURES_HEADER, FLEET_HEADER};
 use crate::attachments::routes::bucket;
@@ -23,9 +26,9 @@ use crate::ideas::agent_routes::tools_of;
 use crate::machines::routes::{database, respond};
 use crate::threads::ApiError;
 use crate::worker::AppState;
+use crate::workspace_do::WorkspaceControl;
 use crate::workspace_do::binding::WorkspaceDoBinding;
 use crate::workspace_do::credential::workspace_object;
-use crate::workspace_do::{ExecRequest, WorkspaceControl};
 
 const TOOLS_PATH: &str = "/internal/apps/tools";
 
@@ -33,6 +36,10 @@ pub fn app_routes() -> Router<AppState> {
     Router::new()
         .route("/v1/threads/{thread_id}/apps", get(list))
         .route("/v1/apps/{view_id}/open", post(open))
+        .route("/v1/apps/{view_id}/live", post(ship).delete(decline))
+        .route("/v1/live", get(all_live))
+        .route("/v1/live/{app_id}/undo", post(undo))
+        .route("/v1/live/{app_id}/off", post(off))
         .route(TOOLS_PATH, post(tool))
         .route("/internal/apps/enter/{ticket}", post(enter))
         .route("/internal/apps/visit/{view_id}/{visit}", post(visit))
@@ -65,7 +72,22 @@ async fn list(
         let database = database(&env)?;
         let db = D1::new(&database);
         let caller = person(&db, &headers).await?;
-        views::list(&db, &caller, &thread_id).await
+        let mut answer = views::list(&db, &caller, &thread_id).await?;
+        let account = account(&env);
+        // How each app among them stands on the internet, whichever task put it there.
+        let mut live = serde_json::Map::new();
+        if let Some(account) = &account {
+            for view in answer["apps"].as_array().into_iter().flatten() {
+                let place = view["app"].as_str().unwrap_or_default();
+                if !live.contains_key(place) {
+                    let how = live::at_place(&db, account, &caller.org_id, place, now_ms()).await?;
+                    live.insert(place.to_owned(), how);
+                }
+            }
+        }
+        answer["live"] = live.into();
+        answer["can_go_live"] = account.is_some().into();
+        Ok(answer)
     }
     .await;
     respond(result, StatusCode::OK)
@@ -88,6 +110,112 @@ async fn open(
     }
     .await;
     respond(result, StatusCode::CREATED)
+}
+
+fn set_up(env: &Env) -> Result<Account<Net>, ApiError> {
+    account(env).ok_or_else(|| {
+        let words = "this Laelaps has no Cloudflare account for apps yet";
+        ApiError::new(409, "no_apps_account", words)
+    })
+}
+
+/// The body of a press, a few words of JSON.
+async fn body(req: Request) -> Result<Value, ApiError> {
+    let bytes = axum::body::to_bytes(req.into_body(), 4096)
+        .await
+        .map_err(|_| ApiError::invalid_request("the body is too large"))?;
+    serde_json::from_slice(&bytes)
+        .map_err(|error| ApiError::invalid_request(format!("not JSON: {error}")))
+}
+
+#[worker::send]
+async fn ship(
+    State(env): State<AppState>,
+    Path(view_id): Path<String>,
+    headers: HeaderMap,
+    req: Request,
+) -> Response {
+    let result = async {
+        let database = database(&env)?;
+        let db = D1::new(&database);
+        let caller = person(&db, &headers).await?;
+        let body = body(req).await?;
+        let yes = Yes {
+            public: body["public"] == true,
+            instead_of: body["instead_of"].as_i64(),
+        };
+        let account = set_up(&env)?;
+        let what = (view_id.as_str(), yes);
+        live::ship(&db, &bucket(&env)?, &account, &caller, what, now_ms()).await
+    }
+    .await;
+    respond(result, StatusCode::OK)
+}
+
+#[worker::send]
+async fn decline(
+    State(env): State<AppState>,
+    Path(view_id): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let result = async {
+        let database = database(&env)?;
+        let db = D1::new(&database);
+        let caller = person(&db, &headers).await?;
+        live::decline(&db, &caller, &view_id).await
+    }
+    .await;
+    respond(result, StatusCode::OK)
+}
+
+#[worker::send]
+async fn all_live(State(env): State<AppState>, headers: HeaderMap) -> Response {
+    let result = async {
+        let database = database(&env)?;
+        let db = D1::new(&database);
+        let caller = person(&db, &headers).await?;
+        match account(&env) {
+            Some(account) => live::list(&db, &account, &caller, now_ms()).await,
+            None => Ok(json!({ "apps": [] })),
+        }
+    }
+    .await;
+    respond(result, StatusCode::OK)
+}
+
+#[worker::send]
+async fn undo(
+    State(env): State<AppState>,
+    Path(app_id): Path<String>,
+    headers: HeaderMap,
+    req: Request,
+) -> Response {
+    let result = async {
+        let database = database(&env)?;
+        let db = D1::new(&database);
+        let caller = person(&db, &headers).await?;
+        let to = body(req).await?["to"].as_i64();
+        let to = to.ok_or_else(|| ApiError::invalid_request("to is the version to go back to"))?;
+        live::undo(&db, &set_up(&env)?, &caller, (&app_id, to), now_ms()).await
+    }
+    .await;
+    respond(result, StatusCode::OK)
+}
+
+#[worker::send]
+async fn off(
+    State(env): State<AppState>,
+    Path(app_id): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let result = async {
+        let database = database(&env)?;
+        let db = D1::new(&database);
+        let caller = person(&db, &headers).await?;
+        live::off(&db, &set_up(&env)?, &caller, &app_id, now_ms()).await
+    }
+    .await;
+    respond(result, StatusCode::OK)
 }
 
 fn closed() -> ApiError {
@@ -145,23 +273,9 @@ struct Workspace<'a>(WorkspaceDoBinding<'a>);
 
 impl Shell for Workspace<'_> {
     async fn run(&self, script: &str, args: &[&str]) -> Result<(i32, String), ApiError> {
-        // As the agent's own user (images/workspace/Dockerfile): `runner`, who this starts as, has the
-        // machine's credential. sudo drops the environment too.
-        let cmd = [
-            "sudo", "-n", "-H", "-u", "harness", "--", "sh", "-c", script, "sh",
-        ];
-        let cmd = cmd
-            .iter()
-            .chain(args)
-            .map(|arg| (*arg).to_owned())
-            .collect();
         let answer = self
             .0
-            .exec(ExecRequest {
-                cmd,
-                env: None,
-                cwd: None,
-            })
+            .exec(as_the_agent(script, args))
             .await
             .map_err(|error| ApiError::internal(format!("apps: the workspace: {error}")))?;
         Ok((answer.exit_code, answer.stdout))

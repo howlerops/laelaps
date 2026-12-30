@@ -233,6 +233,12 @@ impl GithubHttp for FakeGithub {
                     )
                 }
             }
+            ("POST", ["orgs", _, "repos"]) => {
+                let taken = request.body.as_ref().is_some_and(|b| b["name"] == "taken");
+                let why = json!({ "message": "Repository creation failed.",
+                    "errors": [{ "message": "name already exists on this account" }] });
+                answer(if taken { 422 } else { 201 }, why)
+            }
             _ => answer(404, json!({ "message": "Not Found" })),
         };
         ready(out)
@@ -698,6 +704,37 @@ fn a_missing_or_bad_configuration_is_503_not_configured() {
         assert!(error.message.contains(names), "{}", error.message);
         assert!(error.message.contains("docs/ops/github-app.md"));
     }
+}
+
+#[test]
+fn a_new_repo_is_private_and_its_token_can_do_nothing_else() {
+    let app = app(FakeGithub::with(&[("acme", 11)]));
+    let make = |name: &str| block_on(app.make_repo(11, ("acme", name, "Bars"), NOW));
+    assert_eq!(make("bars"), Ok(true));
+    assert_eq!(make("taken"), Ok(false));
+    let log = app.http.log.borrow();
+    assert_eq!(log[0].path, "/app/installations/11/access_tokens");
+    assert_eq!(
+        log[0].body,
+        Some(json!({ "permissions": { "repository_creation": "write" } }))
+    );
+    assert_eq!(
+        (log[1].method, log[1].path.as_str()),
+        ("POST", "/orgs/acme/repos")
+    );
+    assert_eq!(log[1].bearer, fake_token(11, 1));
+    assert_eq!(
+        log[1].body,
+        Some(json!({ "name": "bars", "description": "Bars", "private": true, "auto_init": true }))
+    );
+    drop(log);
+    let refused = FakeGithub {
+        refuse_tokens: true,
+        ..FakeGithub::with(&[("acme", 11)])
+    };
+    let app = self::app(refused);
+    let error = block_on(app.make_repo(11, ("acme", "bars", "Bars"), NOW)).unwrap_err();
+    assert_eq!(error.status, 502);
 }
 
 #[test]

@@ -9,6 +9,7 @@
 
 use serde_json::{Value, json};
 
+use super::cloudflare::Sending;
 use super::failed;
 use super::folder::App;
 use super::kinds;
@@ -176,6 +177,7 @@ fn view_json(row: &Row) -> Result<Value, DbError> {
     Ok(json!({
         "id": text(row, "id")?,
         "number": int(row, "number")?,
+        "app": text(row, "place")?,
         "title": text(row, "title")?,
         "files": int(row, "file_count")?,
         "bytes": int(row, "bytes")?,
@@ -196,7 +198,7 @@ pub async fn list(db: &impl Db, caller: &Principal, thread_id: &str) -> Result<V
     if owner.as_deref() != Some(caller.org_id.as_str()) {
         return Err(ApiError::not_found("no such thread"));
     }
-    let sql = "SELECT v.id, v.number, v.title, json_array_length(v.files) AS file_count, v.bytes, \
+    let sql = "SELECT v.id, v.number, v.place, v.title, json_array_length(v.files) AS file_count, v.bytes, \
          v.commit_sha, v.changed, v.user_id, u.display_name AS by_name, v.agent, v.created_at_ms \
          FROM app_views v JOIN users u ON u.id = v.user_id \
          WHERE v.org_id = ? AND v.thread_id = ? AND v.wiped = 0 ORDER BY v.number DESC";
@@ -204,6 +206,43 @@ pub async fn list(db: &impl Db, caller: &Principal, thread_id: &str) -> Result<V
     let rows = db.query(sql, &these).await.map_err(failed)?;
     let apps: Result<Vec<Value>, DbError> = rows.iter().map(view_json).collect();
     Ok(json!({ "apps": apps.map_err(failed)? }))
+}
+
+/// A view on its way to the internet (`live`): which app it is, and its files.
+pub struct Leaving {
+    pub place: String,
+    pub title: String,
+    pub files: Vec<Sending>,
+}
+
+pub async fn to_send(
+    db: &impl Db,
+    blobs: &impl Blobs,
+    org_id: &str,
+    view_id: &str,
+) -> Result<Leaving, ApiError> {
+    let sql = "SELECT place, title, files FROM app_views WHERE id = ? AND org_id = ? AND wiped = 0";
+    let rows = db.query(sql, &[view_id.into(), org_id.into()]).await;
+    let rows = rows.map_err(failed)?;
+    let row = rows.first().ok_or_else(no_such_view)?;
+    let listed: Vec<Value> = serde_json::from_str(&text(row, "files").map_err(failed)?)
+        .map_err(|error| ApiError::internal(format!("apps: files of a view: {error}")))?;
+    let mut files = Vec::with_capacity(listed.len());
+    for (n, file) in listed.iter().enumerate() {
+        let key = format!("{}{n}", prefix(org_id, view_id));
+        let stored = blobs.get(&key).await.map_err(blobs_failed)?;
+        let path = file["path"].as_str().unwrap_or_default();
+        files.push(Sending {
+            path: path.to_owned(),
+            kind: kinds::type_of(path).to_owned(),
+            bytes: stored.ok_or_else(no_such_view)?.bytes,
+        });
+    }
+    Ok(Leaving {
+        place: text(row, "place").map_err(failed)?,
+        title: text(row, "title").map_err(failed)?,
+        files,
+    })
 }
 
 /// A new pass, and what it is by its hash.

@@ -25,7 +25,7 @@ where
     local_hub_with(work, vars, &[], check).await
 }
 
-/// [`local_hub`] with the sibling Workers in `siblings` (`flows-worker`, `a2a-worker`) running in
+/// [`local_hub`] with the sibling Workers in `siblings` (`flows-worker`, `a2a-worker`, `desk-worker`) running in
 /// the same wrangler session, for checks that call the routes they serve.
 pub(super) async fn local_hub_with<T, F, Fut>(
     work: &TempDir,

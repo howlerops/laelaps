@@ -304,6 +304,14 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../../migrations/0074_app_views.sql"),
     ),
     (
+        "0075_live_apps.sql",
+        include_str!("../../migrations/0075_live_apps.sql"),
+    ),
+    (
+        "0076_live_asks.sql",
+        include_str!("../../migrations/0076_live_asks.sql"),
+    ),
+    (
         "0077_sketch_passes.sql",
         include_str!("../../migrations/0077_sketch_passes.sql"),
     ),

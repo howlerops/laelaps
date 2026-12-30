@@ -58,7 +58,7 @@ fn db_failure(error: DbError) -> ApiError {
     ApiError::internal(format!("github accounts: {error}"))
 }
 
-fn upstream(message: impl Into<String>) -> ApiError {
+pub(super) fn upstream(message: impl Into<String>) -> ApiError {
     ApiError::new(502, "upstream_error", message)
 }
 
@@ -113,6 +113,14 @@ impl OauthClient {
 pub enum Call<'a> {
     /// `GET https://api.github.com{path}` with the person's access token.
     Get { path: &'a str, token: &'a str },
+    /// `{method} https://api.github.com{path}` with the person's access token and a JSON body
+    /// (`pulls`, APP-005).
+    Change {
+        method: &'static str,
+        path: &'a str,
+        token: &'a str,
+        body: &'a Value,
+    },
     /// `POST https://github.com/login/oauth/access_token` (form [`Call::refresh_form`],
     /// `Accept: application/json`).
     Refresh {
@@ -131,6 +139,11 @@ impl fmt::Debug for Call<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Get { path, .. } => f.debug_struct("Get").field("path", path).finish(),
+            Self::Change { method, path, .. } => f
+                .debug_struct("Change")
+                .field("method", method)
+                .field("path", path)
+                .finish(),
             Self::Refresh { client, .. } => {
                 f.debug_struct("Refresh").field("client", client).finish()
             }
@@ -618,10 +631,21 @@ impl<D: Db, H: AccountsHttp> Linked<'_, D, H> {
 
     /// `GET path` as `account`, with a fresh token; `None` when the account has none (it then
     /// needs a reconnect). A `401` forgets the tokens.
-    async fn get(
+    pub(super) async fn get(
         &self,
         account: &Account,
         path: &str,
+        now_ms: i64,
+    ) -> Result<Option<GithubResponse>, ApiError> {
+        self.call(account, ("GET", path, &Value::Null), now_ms)
+            .await
+    }
+
+    /// [`Linked::get`], for any method: `(method, path, JSON body)`.
+    pub(super) async fn call(
+        &self,
+        account: &Account,
+        (method, path, body): (&'static str, &str, &Value),
         now_ms: i64,
     ) -> Result<Option<GithubResponse>, ApiError> {
         let token = match self.token(account, now_ms).await? {
@@ -631,9 +655,18 @@ impl<D: Db, H: AccountsHttp> Linked<'_, D, H> {
         };
         let answer = self
             .http
-            .send(Call::Get {
-                path,
-                token: &token,
+            .send(if method == "GET" {
+                Call::Get {
+                    path,
+                    token: &token,
+                }
+            } else {
+                Call::Change {
+                    method,
+                    path,
+                    token: &token,
+                    body,
+                }
             })
             .await
             .map_err(|_| upstream("GitHub could not be reached"))?;
@@ -807,6 +840,8 @@ struct Installation {
     owner: String,
     owner_type: String,
     selection: String,
+    /// Whether the app may make a repo there (`new_repo`).
+    can_create: bool,
 }
 
 fn installation_of(entry: &Value) -> Option<Installation> {
@@ -829,6 +864,9 @@ fn installation_of(entry: &Value) -> Option<Installation> {
             .and_then(Value::as_str)
             .unwrap_or("selected")
             .to_owned(),
+        // An app makes repos in organizations alone.
+        can_create: account.get("type").and_then(Value::as_str) == Some("Organization")
+            && entry.pointer("/permissions/repository_creation") == Some(&json!("write")),
     })
 }
 
@@ -988,6 +1026,7 @@ pub async fn list_repos<D: Db, H: AccountsHttp>(
                 "owner": i.owner,
                 "owner_type": i.owner_type,
                 "repository_selection": i.selection,
+                "can_create": i.can_create,
                 "manage_url": manage_url(&i.owner, &i.owner_type, i.id),
             })
         })
@@ -1000,6 +1039,32 @@ pub async fn list_repos<D: Db, H: AccountsHttp>(
         "master_key": linked.keys.is_some(),
         "truncated": truncated,
     }))
+}
+
+/// The app's installation on the organization `owner`, when one of `user_id`'s own accounts sees it and the
+/// app may make repos there.
+pub(super) async fn makes_repos_in<D: Db, H: AccountsHttp>(
+    linked: &Linked<'_, D, H>,
+    user_id: &str,
+    owner: &str,
+    now_ms: i64,
+) -> Result<Option<u64>, ApiError> {
+    let mut problem = None;
+    for account in accounts_of(linked.db, user_id).await? {
+        let path = "/user/installations";
+        match pages(linked, &account, path, "installations", now_ms).await {
+            Ok(found) => {
+                let found = found.map(|(all, _)| all).unwrap_or_default();
+                let mut all = found.iter().filter_map(installation_of);
+                let it = all.find(|i| i.can_create && i.owner.eq_ignore_ascii_case(owner));
+                if let Some(it) = it {
+                    return Ok(Some(it.id));
+                }
+            }
+            Err(error) => problem = Some(error),
+        }
+    }
+    problem.map_or(Ok(None), Err)
 }
 
 /// Splits `owner/name`, both valid GitHub names; `None` otherwise.
