@@ -62,6 +62,8 @@ export type Item = {
   asks?: boolean;
   /** A plan's points, as the agent last told them (TASK-001). */
   plan?: PlanPoint[];
+  /** The point of the plan that was going on when a tool call or a helper began (ui/worksteps.ts). */
+  point?: string;
 };
 
 export type PlanPoint = { text: string; status: "pending" | "in_progress" | "completed" };
@@ -94,6 +96,12 @@ export function pendingTasks(t: Transcript): PendingTask[] {
   const thread = t.states.thread as { pending_tasks?: unknown } | undefined;
   const list = thread?.pending_tasks;
   return Array.isArray(list) ? (list as PendingTask[]).filter((task) => task && typeof task.task_id === "string") : [];
+}
+
+/** The point of a task's plan that is going on; what comes after the last one is still part of it. */
+function pointNow(t: Transcript, task: string | undefined): string | undefined {
+  const plan = t.items.find((item) => item.id === `plan:${task ?? "thread"}`)?.plan ?? [];
+  return (plan.find((point) => point.status === "in_progress") ?? plan.filter((point) => point.status === "completed").at(-1))?.text;
 }
 
 function track(t: Transcript, env: Envelope): void {
@@ -153,7 +161,8 @@ function upsert(t: Transcript, kind: string, key: string, env: Envelope, fields:
   const id = `${kind}:${key}`;
   let at = t.items.findIndex((item) => item.id === id);
   if (at < 0) {
-    t.items = [...t.items, { id, kind, key, seq: env.seq, ...(env.task_id ? { taskId: env.task_id } : {}), ...(env.ts ? { at: env.ts } : {}) }];
+    const point = kind === "tool" || kind === "subagent" ? pointNow(t, env.task_id) : undefined;
+    t.items = [...t.items, { id, kind, key, seq: env.seq, ...(env.task_id ? { taskId: env.task_id } : {}), ...(env.ts ? { at: env.ts } : {}), ...(point ? { point } : {}) }];
     at = t.items.length - 1;
   }
   const next = { ...t.items[at], ...fields };
